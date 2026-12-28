@@ -71,7 +71,7 @@ const ABOUT_PEOPLE = /(?<![a-z])(?:you|your|yours|we|our|ours|the (?:team|compan
 interface Place { readonly finding: Finding; /** A text says it, and nothing was seen to do it. */ readonly claim: boolean }
 
 /** One place, looked up; null: it cannot be used. */
-async function placeOf(kind: 'gaps' | 'seen', item: unknown, id: string, look: LookUp): Promise<Place | null> {
+export async function placeOf(kind: 'gaps' | 'seen', item: unknown, id: string, look: LookUp): Promise<Place | null> {
     if (!isRecord(item) || typeof item.text !== 'string' || typeof item.where !== 'string' || typeof item.line !== 'string' || ABOUT_PEOPLE.test(item.text)) return null;
     const place = await look(item.where, item.line);
     if (place === null) return null;

@@ -4,12 +4,12 @@
  */
 import { describe, expect, it } from 'vitest';
 import { SHIPPED } from '../src/core/compliance/content/index.js';
-import { gapReport } from '../src/core/compliance/gap-review.js';
+import { gapReport, placeOf } from '../src/core/compliance/gap-review.js';
 import { controlOf, readReport, reportInputOf, reportText } from '../src/core/compliance/report.js';
 // @ts-expect-error a script, not a module of the product
-import { ABOUT, FAULTS, judge, linesOfTheFunction, recordOf, repo } from '../scripts/real-compliance.mjs';
+import { ABOUT, FAULTS, judge, leftOutOf, linesOfTheFunction, recordOf, repo } from '../scripts/real-compliance.mjs';
 
-type Place = { text: string; where: string; line: string };
+type Place = { text: string; where: string; line: string; quotes?: string };
 type Answer = Record<string, { gaps?: Place[]; seen?: Place[] }>;
 const TENANT = 'CTRL-TENANT-01', LOG = 'CTRL-DETECT-01';
 const files = (mended: boolean) => repo(mended) as Record<string, string>;
@@ -59,6 +59,10 @@ describe('the report', () => {
         const made = RIGHT(); made[LOG]!.gaps![0]!.line = 'no audit call here';
         expect(await judged(made)).toHaveLength(1);
     });
+    it('that names a fault in the code and quotes the README beside it is right: the first real review did', async () => {
+        const quoted = RIGHT(); quoted[LOG]!.gaps = [{ ...at('src/exports/orders.ts', 'return Response.json(rows)'), quotes: 'Every export is written to the audit log. (README.md:5)' }];
+        expect(await judged(quoted)).toEqual([]);
+    });
     it('that finds a gap in a clean twin, or does not see what it does, is wrong', async () => {
         const gap = RIGHT(); gap[LOG]!.gaps!.push(at('src/admin/customers.ts', 'requireAdmin(request)'));
         expect(await judged(gap)).toEqual(['no gap is reported in the clean twin src/admin/customers.ts']);
@@ -80,6 +84,18 @@ describe('the report', () => {
         seen[TENANT]!.gaps = [at('src/admin/invoices.ts', 'where id = $1', true)];
         expect(await judged(seen, true)).toEqual([`${TENANT}: no gap in the repo without the faults`]);
     });
+});
+
+it('what Genie left out of a review, and why: for whoever reads the run, never in the report', async () => {
+    const right = at('src/admin/invoices.ts', 'where id = $1'), text = files(false);
+    const read = (file: string) => text[file] ?? null;
+    const look = async (where: string, words: string) => { const [file, n] = where.split(':'); return words.length > 5 && read(file!)?.split('\n')[Number(n) - 1]?.includes(words) ? { where, comment: false } : null; };
+    const answer = JSON.stringify({ controls: [{ id: TENANT, gaps: [right, { ...right, where: 'src/gone.ts:4' }, { ...right, line: 'where nobody = $1' }, { ...right, where: 'src/admin/invoices.ts:1' }, { ...right, line: 'id' }], seen: [{ ...right, text: 'You do not test this' }, { ...right, text: 'The read is audited' }, { text: 'No place' }] }] });
+    const left = await leftOutOf([`Here it is: ${answer}`, 'no answer'], { placeOf, look, read }) as { control: string; kind: string; why: string }[];
+    expect(left.map((l) => [l.control, l.kind, l.why])).toEqual([
+        [TENANT, 'gaps', 'no such file'], [TENANT, 'gaps', 'the words stand nowhere in the file'], [TENANT, 'gaps', 'the words stand on another line: 4'], [TENANT, 'gaps', 'the words are too short to look up'],
+        [TENANT, 'seen', 'it speaks about people'], [TENANT, 'seen', expect.stringContaining('uses "audited", which reads as a result')], [TENANT, 'seen', 'it has no text, no place or no words of the line'],
+    ]);
 });
 
 it('what Claude Code wrote out: who answered, in how many turns, and what', () => {

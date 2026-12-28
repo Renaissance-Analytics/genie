@@ -116,6 +116,11 @@ export function judge(controls, mended = false) {
     return said;
 }
 
+/** What Genie left out of a review, and why. */
+export async function leftOutOf(answers, { placeOf, look, read }) {
+    return [answers, placeOf, look, read].slice(4);
+}
+
 /** What Claude Code itself wrote out in one start: the models that answered, how many turns, and the answers. */
 export function recordOf(text) {
     const frames = text.split('\n').flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
