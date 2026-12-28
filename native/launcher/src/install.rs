@@ -253,6 +253,7 @@ pub fn install_from_with(roots: &Roots, options: &InstallOptions, keys: &[Verify
         checked.push(check_package(roots, options, keys, &st, *track)?);
     }
     host_ships_with_its_client(&checked, &st)?;
+    let _held = state::held(roots, "install");
     progress(Progress::Checked { files: checked.iter().map(|c| c.manifest.files.len()).sum() });
     let mut staged: Vec<Staged> = Vec::new();
     for c in checked {

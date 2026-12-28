@@ -84,6 +84,46 @@ fn state_json_is_written_whole_and_points_current_and_previous() {
 }
 
 #[test]
+fn a_change_of_the_state_writes_what_changed_and_nothing_when_it_refuses_or_changes_nothing() {
+    let r = roots(&temp_dir("state-change"));
+    state::change(&r, "test", |_| Ok(())).expect("changing nothing is no fault");
+    assert!(!r.state_file().exists(), "nothing changed, nothing written");
+    let why = state::change(&r, "test", |st| {
+        st.point("client", "2026.11.25-1", "stable");
+        Err::<(), _>("no".to_string())
+    });
+    assert_eq!(why, Err("no".to_string()));
+    assert!(!r.state_file().exists(), "refused, nothing written");
+    state::change(&r, "test", |st| Ok(st.point("client", "2026.11.25-1", "stable"))).unwrap();
+    state::change(&r, "test", |st| Ok(st.point("host", "2026.11.25-1", "stable"))).unwrap();
+    let st = state::read(&r.state_file()).unwrap();
+    assert!(st.track("client").is_some() && st.track("host").is_some(), "each change starts from what is there: {st:?}");
+    // A file that is not a state is not written over.
+    std::fs::write(r.state_file(), b"not json").unwrap();
+    assert!(state::change(&r, "test", |st| Ok(st.point("host", "2026.11.26-1", "stable"))).is_err());
+    assert_eq!(std::fs::read(r.state_file()).unwrap(), b"not json");
+}
+
+#[test]
+fn a_change_that_cannot_have_the_lock_is_refused_and_nothing_is_written() {
+    let r = roots(&temp_dir("state-refused"));
+    std::fs::write(r.data.join("hold-first.txt"), b"").unwrap();
+    let first = {
+        let r = r.clone();
+        std::thread::spawn(move || state::change(&r, "first", |st| Ok(st.point("client", "2026.11.25-1", "stable"))))
+    };
+    let held = r.data.join("held-first.txt");
+    common::live::wait_for("the first change stands still", 30, || held.exists());
+    let why = state::change(&r, "second", |st| Ok(st.point("host", "2026.11.25-1", "stable"))).unwrap_err();
+    assert!(why.contains("Nothing was changed"), "{why}");
+    assert!(!r.state_file().exists(), "never written without the lock");
+    std::fs::remove_file(&held).unwrap();
+    first.join().unwrap().expect("the first change went through");
+    let st = state::read(&r.state_file()).unwrap();
+    assert!(st.track("client").is_some() && st.track("host").is_none(), "{st:?}");
+}
+
+#[test]
 fn install_from_lays_out_every_track_verified_and_points_at_them() {
     let base = temp_dir("install");
     let r = roots(&base);

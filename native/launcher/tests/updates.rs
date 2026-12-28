@@ -1528,3 +1528,158 @@ fn the_launchers_own_check_updates_the_launcher_before_the_rest() {
     let (own, rest) = (body.find("self_update(").expect("the launcher's own"), body.find("apply_window(").expect("the client and the browser"));
     assert!(own < rest, "the launcher first");
 }
+
+// --- WHAT ONE WRITES, ANOTHER DOES NOT UNDO (Tynn #1445): state.json is read, changed and written by the launcher's
+// threads and by other `genie` processes. Each test holds one of them in the code between its read and its write
+// (`state::held`), so which goes first is said and never left to a clock. ---
+
+const NEWER: &str = "2026.11.27-1";
+/// Newer than OLD, older than NEW.
+const BETWEEN: &str = "2026.11.25-2";
+
+fn hold(r: &Roots, place: &str) {
+    std::fs::write(r.data.join(format!("hold-{place}.txt")), b"").unwrap();
+}
+
+fn stands_still(r: &Roots, place: &str) {
+    wait_for(&format!("CONTROL: held at {place}"), 30, || r.data.join(format!("held-{place}.txt")).exists());
+}
+
+/// Let go, and back once it is through (what it writes is written).
+fn let_go(r: &Roots, place: &str) {
+    std::fs::remove_file(r.data.join(format!("held-{place}.txt"))).unwrap();
+    wait_for(&format!("CONTROL: {place} went on"), 30, || r.data.join(format!("went-on-{place}.txt")).exists());
+}
+
+/// How many have found the state's lock taken and wait for it.
+fn waiting(r: &Roots) -> usize {
+    std::fs::read_to_string(r.data.join("state-waits.txt")).unwrap_or_default().lines().count()
+}
+
+/// The end of a window of the client on trial being judged, held between the read and the write.
+fn judged_and_held(r: &Roots, w: &mut Wire) {
+    client_mode(r, "fail");
+    hold(r, "watch");
+    ok(&w.call("launcher.openWindow", json!([])));
+    stands_still(r, "watch");
+    assert_eq!(quick(r), (true, 0), "CONTROL: nothing is written yet");
+}
+
+/// `genie install` in a process of its own: a client and a browser of `build`.
+fn installing(base: &Path, r: &Roots, key: &ed25519_dalek::SigningKey, build: &str) -> std::process::Child {
+    let from = base.join(format!("from-{build}"));
+    write_package(&from, key, &fake_client_package(build));
+    write_package(&from, key, &browser_package(build));
+    let piped = std::process::Stdio::piped;
+    genie_in(r, key).args(["install", "--profile", "client", "--yes", "--from"]).arg(&from).stdin(std::process::Stdio::null()).stdout(piped()).stderr(piped()).spawn().expect("genie install starts")
+}
+
+fn installed(child: std::process::Child) {
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "CONTROL: genie install: {}", text(&out));
+}
+
+#[test]
+fn two_windows_of_a_client_on_trial_that_end_at_the_same_moment_are_two_tries() {
+    let _one = one_at_a_time();
+    let (_base, r, _key, _feed, _l, mut w) = client_applied("u-two-ends");
+    judged_and_held(&r, &mut w);
+    ok(&w.call("launcher.openWindow", json!([])));
+    wait_for("CONTROL: the second end is written, or waits for the first", 30, || quick(&r) == (true, 1) || waiting(&r) == 1);
+    let_go(&r, "watch");
+    wait_for("both ends are counted", 15, || quick(&r) == (true, 2));
+    assert_eq!(current(&r, "client"), NEW);
+}
+
+/// `track`'s update to `build` applied while a window's end is judged; back when both are through.
+fn applied_while_judged(r: &Roots, w: &mut Wire, track: &'static str, build: &str) {
+    judged_and_held(r, w);
+    let applying = {
+        let r = r.clone();
+        std::thread::spawn(move || Wire::hello(&r).call("launcher.apply", json!([{"track": track}])))
+    };
+    wait_for("CONTROL: the update is applied, or waits for the judging", 30, || current(r, track) == build || waiting(r) == 1);
+    let_go(r, "watch");
+    let answer = applying.join().unwrap();
+    assert_eq!(ok(&answer)["build"], build, "CONTROL: it was said to be applied");
+}
+
+#[test]
+fn a_newer_client_applied_while_a_windows_end_is_judged_stays_applied() {
+    let _one = one_at_a_time();
+    let (_base, r, key, feed, _l, mut w) = client_applied("u-apply-client");
+    write_package(&feed.dir, &key, &fake_client_package(NEWER));
+    feed.publish("client", NEWER, false);
+    ok(&w.call("launcher.check", json!([])));
+    applied_while_judged(&r, &mut w, "client", NEWER);
+    assert_eq!(current(&r, "client"), NEWER, "{}", state(&r));
+    assert_eq!(quick(&r), (true, 0), "its own trial has just begun");
+}
+
+#[test]
+fn a_browser_update_applied_while_a_windows_end_is_judged_stays_applied() {
+    let _one = one_at_a_time();
+    let (_base, r, key, feed, _l, mut w) = client_applied("u-apply-browser");
+    write_package(&feed.dir, &key, &browser_package(NEW));
+    feed.publish("browser", NEW, false);
+    ok(&w.call("launcher.check", json!([])));
+    applied_while_judged(&r, &mut w, "browser", NEW);
+    assert_eq!(current(&r, "browser"), NEW, "{}", state(&r));
+    assert_eq!(quick(&r), (true, 1), "and the end is counted");
+}
+
+#[test]
+fn what_another_genie_installs_while_a_windows_end_is_judged_stays_installed() {
+    let _one = one_at_a_time();
+    let (base, r, key, _feed, _l, mut w) = client_applied("u-install-judged");
+    judged_and_held(&r, &mut w);
+    let child = installing(&base, &r, &key, NEWER);
+    wait_for("CONTROL: it is installed, or waits for the judging", 60, || current(&r, "client") == NEWER || waiting(&r) == 1);
+    let_go(&r, "watch");
+    installed(child);
+    assert_eq!((current(&r, "client"), current(&r, "browser")), (json!(NEWER), json!(NEWER)), "{}", state(&r));
+}
+
+/// A host update (with its client, NEW) applied while another `genie` installs the client and the browser of `build`: it has
+/// checked them and not unpacked them yet. Applying does not wait for the unpacking.
+fn host_update_applied_while_installing(name: &str, build: &str) -> (Roots, Launcher, Feed) {
+    let (base, r, key, feed, l, mut w, _old) = host_update_ready(name, &[], None);
+    ok(&w.call("launcher.stopHost", json!([])));
+    hold(&r, "install");
+    let child = installing(&base, &r, &key, build);
+    stands_still(&r, "install");
+    ok(&w.call("launcher.apply", json!([{"track": "host"}])));
+    assert_eq!((current(&r, "host"), current(&r, "client")), (json!(NEW), json!(NEW)), "CONTROL: applied while the other one still unpacks");
+    let_go(&r, "install");
+    installed(child);
+    (r, l, feed)
+}
+
+#[test]
+fn a_host_update_applied_while_another_genie_installs_stays_applied() {
+    let _one = one_at_a_time();
+    let (r, _l, _feed) = host_update_applied_while_installing("u-install-host", NEWER);
+    assert_eq!(current(&r, "host"), NEW, "{}", state(&r));
+    assert_eq!((current(&r, "client"), current(&r, "browser")), (json!(NEWER), json!(NEWER)), "and what it installed is in: {}", state(&r));
+}
+
+#[test]
+fn an_install_never_takes_back_a_newer_build_applied_while_it_unpacked() {
+    let _one = one_at_a_time();
+    let (r, _l, _feed) = host_update_applied_while_installing("u-install-older", BETWEEN);
+    assert_eq!(current(&r, "client"), NEW, "{}", state(&r));
+    assert_eq!(current(&r, "browser"), BETWEEN, "what was not updated meanwhile is installed: {}", state(&r));
+}
+
+#[test]
+fn open_genie_from_the_tray_does_not_wait_for_a_host_that_is_being_swapped() {
+    let _one = one_at_a_time();
+    let extra = [TRAY[0], ("GENIE_LAUNCHER_HOST_READY_MS", "20000")];
+    let (_base, r, _key, _feed, _l, mut w, _old) = host_update_ready("u-tray-swap", &extra, Some("hang"));
+    ok(&w.call("launcher.apply", json!([{"track": "host"}])));
+    wait_for("CONTROL: the new host stands still as it starts", 60, || verbs(&r).contains(&"hang".to_string()));
+    tray_opens(&r, &mut w, "openGenie");
+    let v = ok(&w.call("launcher.updates", json!([{"tools": false}]))).clone();
+    assert_eq!(v["hostUpdate"]["phase"], "starting", "Genie was opened while the host was still being swapped: {v}");
+    wait_for("the old host is back", 60, || host_build(&r).as_deref() == Some(OLD));
+}

@@ -929,6 +929,7 @@ pub fn watch_client(shared: std::sync::Arc<Shared>, roots: Roots, pid: u32, buil
         }
     }
     let Ok(mut st) = state::read(&roots.state_file()) else { return };
+    let _held = state::held(&roots, "watch");
     let Some(t) = st.tracks.get_mut(Track::Client.as_str()) else { return };
     if !t.trial || t.current.as_deref() != Some(build.as_str()) {
         return;
