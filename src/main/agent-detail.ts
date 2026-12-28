@@ -60,6 +60,7 @@ export function agentDetailFor(ports: AgentDetailPorts, agentId: AgentId): Agent
             id: record.id,
             workspaceId: record.workspaceId,
             name: record.name,
+            ...(record.renaming === undefined ? {} : { renaming: record.renaming }),
             provider: record.provider,
             // Every registered agent speaks ACP; `observed` while its Take Over window is open; `remote` belongs to
             // another workstation.

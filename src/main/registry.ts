@@ -1,5 +1,6 @@
 import { observedRowFor, type TakeOverProbe } from '../core/observed.js';
 import { ACP_PROVIDERS, isAcpProvider, type AcpProvider } from '../core/engine.js';
+import { formerAfter, sameName } from '../core/agent-folder.js';
 import type { CarryOver } from '../core/carry-over.js';
 import { OS_AGENT_NAME, agentRecord, mintAgentId, type AgentRecord, type AgentId, type AgentPermissions, type PlanStepRecord, planStepsKept, threadIdIsResumable } from '../core/identity.js';
 import type { IssueWatchSetting } from '../core/issue-watch.js';
@@ -505,7 +506,7 @@ export class Registry {
         const record = agentRecord({ id: mintAgentId(), ...input });
         // THE FIRST AGENT IS THE DEFAULT (Tynn #1015): a workspace with none gets this one, automatically.
         const first = this.#workspaces.some((w) => w.id === input.workspaceId && w.defaultAgentId === undefined);
-        const writing = this.#commitAgents([...this.#agents, record]).then(() => (first ? this.#commitWorkspaces(this.#withDefault(this.#workspaces, input.workspaceId, record.id, true)) : undefined));
+        const writing = this.#commitAgents([...withoutFormer(this.#agents, input.workspaceId, input.name), record]).then(() => (first ? this.#commitWorkspaces(this.#withDefault(this.#workspaces, input.workspaceId, record.id, true)) : undefined));
         // Refresh also waits for an already-started creation: its in-memory rows precede durable storage.
         // A failed write still rejects register(), while refresh must remain able to read the actual store.
         this.#registrations = Promise.allSettled([this.#registrations, writing]).then(() => {});
@@ -934,6 +935,32 @@ export class Registry {
         this.#workspaces = adopt(this.#workspaces, written, change);
     }
 
+    /**
+     * ITS NEW NAME AND ITS PERSONA FILE (Tynn #1277), in one write. Its old name is kept for what still uses it; another agent
+     * there that once had the new one does not answer to it any more.
+     */
+    async rename(agentId: AgentId, name: string, instructions: string | null): Promise<AgentRecord | null> {
+        const existing = this.#agents.find((a) => a.id === agentId);
+        if (!existing || isOsAgent(existing)) return null;
+        if (this.#agents.some((a) => a.id !== agentId && a.workspaceId === existing.workspaceId && sameName(a.name, name))) throw new Error(`This workspace already has an agent named ${name}.`);
+        const { renaming: _done, formerNames: _were, ...rest } = existing;
+        const former = formerAfter(existing, name);
+        const record: AgentRecord = { ...rest, name, instructions, ...(former.length > 0 ? { formerNames: former } : {}) };
+        await this.#commitAgents(withoutFormer(this.#agents, existing.workspaceId, name).map((a) => (a.id === agentId ? record : a)), { persistFirst: true, sets: { id: agentId, fields: ['name', 'instructions', 'renaming'] } });
+        this.#changed(agentId);
+        return this.#agents.find((a) => a.id === agentId) ?? null;
+    }
+
+    /** Written before its files are moved, so a Genie that ends in the middle goes on (agent-rename.ts). null = there is nothing to go on with. */
+    async setRenaming(agentId: AgentId, to: string | null): Promise<AgentRecord | null> {
+        return this.#update(agentId, ({ renaming: _was, ...a }) => (to === null ? a : { ...a, renaming: to }), ['renaming']);
+    }
+
+    /** Where its persona is, once git has brought a renamed agent's folder. */
+    async setInstructions(agentId: AgentId, instructions: string): Promise<AgentRecord | null> {
+        return this.#update(agentId, (a) => ({ ...a, instructions }), ['instructions']);
+    }
+
     async setBudget(agentId: AgentId, dailyBudgetUsd: number | null): Promise<AgentRecord | null> {
         return this.#update(agentId, (a) => ({ ...a, dailyBudgetUsd }), ['dailyBudgetUsd']);
     }
@@ -1031,6 +1058,15 @@ export class Registry {
         this.#emit();
         for (const listener of this.#recordListeners) listener(agentId);
     }
+}
+
+/** An agent of this workspace is called `name` now: it is no other's old name there any more (Tynn #1277). */
+function withoutFormer(agents: readonly AgentRecord[], workspaceId: string, name: string): AgentRecord[] {
+    return agents.map((a) => {
+        if (a.workspaceId !== workspaceId || a.formerNames?.some((n) => sameName(n, name)) !== true) return a;
+        const { formerNames, ...rest } = a, left = formerNames.filter((n) => !sameName(n, name));
+        return left.length > 0 ? { ...rest, formerNames: left } : rest;
+    });
 }
 
 /** The person set this one here: it is no longer kept aside from Tynn's (Tynn #1274). */

@@ -139,9 +139,12 @@ export function resolveAddress(text: string, roster: readonly AgentRecord[], slu
     const address = parseAddress(text);
     if (address === null) return { kind: 'none' };
     const name = address.name.toLowerCase();
+    const called = (r: AgentRecord) => r.name.toLowerCase() === name;
+    // RENAMED (Tynn #1277): an old name reaches it still, until another agent of its workspace has that name.
+    const wasCalled = (r: AgentRecord) => r.formerNames?.some((n) => n.toLowerCase() === name) === true && !roster.some((o) => o.workspaceId === r.workspaceId && called(o));
     const matches = roster.filter(
         (r) =>
-            r.name.toLowerCase() === name &&
+            (called(r) || wasCalled(r)) &&
             (address.provider === null || r.provider === address.provider) &&
             (address.workspace === null || r.workspaceId === address.workspace || workspaceWord(r, slugs) === address.workspace),
     );

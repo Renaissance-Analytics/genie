@@ -90,6 +90,9 @@ export function tynnAgentTokens(credentials?: AgentCredentialPorts) {
         places: async (agentId: string) => identities?.places(agentId) ?? [],
         whoIs: async (projectId: string, remoteId: string) => identities?.whoIs(projectId, remoteId) ?? [],
         lostKeys: { ids: async (): Promise<string[]> => identities?.lostKeys.ids() ?? [], forget: async (): Promise<number> => identities?.lostKeys.forget() ?? 0 },
+        /** Another name here, and a new record in place of a damaged one (Tynn #1277). */
+        renamed: async (agentId: string, name: string): Promise<void> => { await identities?.renamed(agentId, name); },
+        startAnew: async (): Promise<boolean> => identities?.startAnew() ?? false,
         /** Taken off this computer, and what is then owed to Tynn (tynn-agent-identities.ts, Tynn #1016). */
         release: async (agentIds: readonly string[]): Promise<void> => { await identities?.release(agentIds); },
         settleOwed: async (tynn: TynnSessionPort | null): Promise<boolean> => identities?.settleOwed(tynn) ?? false,

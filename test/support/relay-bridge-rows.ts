@@ -46,6 +46,8 @@ export const FAMILIES: Record<string, readonly Row[]> = {
         row('agents.setDrivePages', 'allow', [A, true], [[B, true]]),
         // The app wake cap (Tynn #1053) is the host owner's to set: a share-link guest is refused, the owner reaches the host.
         row('agents.setAppWakeCap', 'refuse', [A, 12]),
+        // An agent's name (Tynn #1277): its files on the host's disk move, and Tynn is told as the host's person.
+        row('agents.rename', 'refuse', [A, 'nova']),
         // A new Tynn key (Tynn #1289) is made with the host's own pairing: full control of the workstation, not one workspace's link.
         row('agents.renewTynnKey', 'refuse', [A]),
         // So is a choice about a shared agent's setting (Tynn #1005): it can widen what the agent does on this machine.

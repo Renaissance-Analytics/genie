@@ -15,6 +15,12 @@ export function settleSyncDoor<A extends unknown[], R>(state: (ControlHolder & {
     return (...a) => settle(agentId, ...a);
 }
 
+/** Another name for an agent (Tynn #1277): its files move on that machine's disk, so for whoever has full control of it. */
+export function renameDoor<R>(state: (ControlHolder & { readonly connected: boolean }) | null | undefined, rename: ((agentId: string, to: string) => Promise<R>) | undefined, agentId: string): ((to: string) => Promise<R>) | undefined {
+    if (!rename || (state?.connected === true && !hasFullControl(state))) return undefined;
+    return (to) => rename(agentId, to);
+}
+
 /**
  * "Make a new key" for an agent (Tynn #1289), made with that machine's own pairing: for whoever has full control of it. Who may
  * only look, or was given one workspace, reads the line and has no button. `state`: the machine this window drives; none = this one.

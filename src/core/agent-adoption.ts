@@ -1,6 +1,7 @@
 import type { AgentConfig } from './agent-config.js';
 import type { IssueWatchSetting } from './issue-watch.js';
 import type { WiderSettings } from './shared-agent-settings.js';
+import { folderOf, type NamedAgent } from './agent-folder.js';
 import { isAcpProvider, type AcpProvider } from './engine.js';
 
 /**
@@ -81,8 +82,9 @@ function providerOf(config: AgentConfig | undefined, fallback: AcpProvider): Acp
  * The agents a workspace brought and has not registered, alphabetically — each with its reason when it cannot be adopted,
  * so a refused file is said rather than silently missing. A name already registered in the workspace (any case) is left out.
  */
-export function importedAgents(input: { files: readonly AgentFile[]; registered: readonly { name: string }[]; configs?: Readonly<Record<string, AgentConfig>>; sacredName?: string | null; defaultProvider?: AcpProvider }): ImportedAgent[] {
-    const have = new Set(input.registered.map((a) => a.name.trim().toLowerCase()));
+export function importedAgents(input: { files: readonly AgentFile[]; registered: readonly NamedAgent[]; configs?: Readonly<Record<string, AgentConfig>>; sacredName?: string | null; defaultProvider?: AcpProvider }): ImportedAgent[] {
+    // Renamed on another computer, it is still in the folder of its old name here (Tynn #1277).
+    const have = new Set(input.registered.flatMap((a) => [a.name.trim().toLowerCase(), folderOf(a).toLowerCase()]));
     return [...input.files]
         .filter((f) => !have.has(f.folder.toLowerCase()))
         .sort((a, b) => a.folder.localeCompare(b.folder))

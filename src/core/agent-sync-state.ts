@@ -3,7 +3,7 @@ import type { AgentPermissions, AgentRecord } from './identity.js';
 /**
  * HOW AN AGENT'S SETTINGS STAND WITH TYNN (Tynn #1005), for the one small mark on its page and the lines under it.
  */
-export const SYNC_KEYS = ['provider', 'model', 'instructions', 'permissions', 'mode', 'auto_approve', 'access_scope', 'skills_off', 'mcp_off', 'issue_watch', 'purpose'] as const;
+export const SYNC_KEYS = ['provider', 'model', 'instructions', 'permissions', 'mode', 'auto_approve', 'access_scope', 'skills_off', 'mcp_off', 'issue_watch', 'purpose', 'name'] as const;
 export type SyncKey = (typeof SYNC_KEYS)[number];
 
 export type AgentSyncState =
@@ -48,6 +48,8 @@ export interface SyncedHere {
     readonly provider?: string; readonly model?: string | null; readonly permissions?: AgentPermissions; readonly mode?: AgentRecord['mode'];
     readonly autoApprove?: boolean; readonly accessScope?: AgentRecord['accessScope']; readonly skillsOff?: readonly string[]; readonly mcpOff?: readonly string[];
     readonly issueWatch?: AgentRecord['issueWatch'] | null; readonly purpose?: string;
+    /** Taken over as it is: no file is moved for it here (Tynn #1277). */
+    readonly name?: string;
 }
 
 /** The mark's few words (none where all is well), and the whole of it, on hover and for a screen reader. */

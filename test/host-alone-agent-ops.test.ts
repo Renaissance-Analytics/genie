@@ -138,6 +138,7 @@ const CALLS: Record<string, (id: string) => unknown[]> = {
     'agents.setPermissions': (id) => [id, 'edits'],
     'agents.setModel': (id) => [id, 'opus'],
     'agents.models': (id) => [id, false],
+    'agents.rename': (id) => [id, 'nova'],
     'agents.renewTynnKey': (id) => [id, false],
     'agents.settleTynnSync': (id) => [id, 'mine', 'model', 'opus'],
     'agents.diagnose': (id) => [id],
@@ -294,7 +295,7 @@ describe('the wiring', () => {
     it('every write in the adapter refreshes what clients see', () => {
         const whole = src('src/main/agent-ops-api.ts');
         const adapter = whole.slice(whole.indexOf('export function agentOpsApi'));
-        for (const method of ['restart', 'repairClaudeConfig', 'switchOffCodexEntry', 'putBackCodexEntry', 'delete', 'switchDriver', 'setBudget', 'setMode', 'setAccessScope', 'setAccessAgents', 'setAutoApprove', 'setManageTabs', 'setDrivePages', 'setAppWakeCap', 'setMcpServer', 'setSkill', 'setIssueWatch', 'setPermissions', 'setModel', 'renewTynnKey']) {
+        for (const method of ['restart', 'repairClaudeConfig', 'switchOffCodexEntry', 'putBackCodexEntry', 'delete', 'switchDriver', 'setBudget', 'setMode', 'setAccessScope', 'setAccessAgents', 'setAutoApprove', 'setManageTabs', 'setDrivePages', 'setAppWakeCap', 'setMcpServer', 'setSkill', 'setIssueWatch', 'setPermissions', 'setModel', 'rename', 'renewTynnKey']) {
             const line = adapter.split('\n').find((l) => l.trimStart().startsWith(`${method}:`));
             expect(line, method).toBeDefined();
             expect(line, method).toContain('.finally(touch)');

@@ -1,6 +1,7 @@
 import { Button, Icon } from '@particle-academy/react-fancy';
 import { useContext, useEffect, useRef, useState } from 'react';
-import { RENEW_BUSY, renewable, renewedWords, renewLabel, revokesUnused, tynnKeyWords, type RenewTynnKeyAnswer, type TynnKeyState } from '../../core/tynn-key-state.js';
+import { TYNN_HOST } from '../../core/tynn.js';
+import { AGENT_KEYS_PAGE, RENEW_BUSY, renewable, renewedWords, renewLabel, revokesUnused, tynnKeyWords, type RenewTynnKeyAnswer, type TynnKeyState } from '../../core/tynn-key-state.js';
 import { Acts } from '../only-look.js';
 import { TynnTooOldContext } from './TynnTooOldNotice.js';
 import { UpdateGenieButton } from './UpdateGenieButton.js';
@@ -36,6 +37,7 @@ export function TynnKeyStrip({ state, onRenew, className = 'px-5 py-2', touch = 
         <div data-tynn-key={state} className={`flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-[var(--border-1)] text-xs text-[var(--fg-1)] ${className}`}>
             <p className="flex min-w-0 flex-1 basis-64 items-start gap-2"><Icon name="key-round" size="xs" className="mt-0.5 shrink-0 text-[var(--warning)]" /><span>{tynnKeyWords(state)}</span></p>
             {renewable(state) && onRenew ? <Acts><Button type="button" size="xs" color="blue" data-action="renew-tynn-key" loading={busy} disabled={busy} className={`shrink-0 whitespace-nowrap ${touch}`} onClick={press}>{busy ? RENEW_BUSY : renewLabel(state)}</Button></Acts> : null}
+            {state === 'damaged' ? <Button variant="ghost" size="xs" href={`${TYNN_HOST}${AGENT_KEYS_PAGE}`} target="_blank" rel="noreferrer" icon="external-link" data-action="tynn-agent-keys" className={`shrink-0 whitespace-nowrap ${touch}`}>Your agent keys in Tynn</Button> : null}
             {state === 'update-genie' && updates ? <UpdateGenieButton updates={updates} hostOlder={hostOlder} className={`whitespace-nowrap ${touch}`} /> : null}
             {refused !== null ? <p role="alert" className="w-full text-[var(--danger)]">{refused.why}</p> : null}
         </div>

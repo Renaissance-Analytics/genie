@@ -211,7 +211,7 @@ export interface ElementSources {
     readonly services: readonly ServiceInstance[];
     readonly workspace: WorkspaceSettingsInput;
     /** Each of the workspace's agents and how it hears IssueWatch (`null` = never chosen). */
-    readonly agents: readonly { readonly name: string; readonly issueWatch: IssueWatchSetting | null }[];
+    readonly agents: readonly { readonly name: string; /** What its entry may still be called: a renamed agent's (Tynn #1277). */ readonly formerly?: readonly string[]; readonly issueWatch: IssueWatchSetting | null }[];
     /** This workspace's flows (Tynn #756, PR5), saved as `.flows/<name>.json`. Absent: the model's files are left as they are. */
     readonly flows?: readonly FlowSource[];
     /** This workspace's background processes and scheduled tasks (Tynn #756, PR6), saved as `.processes/<name>.json`. Absent: the model's files are left as they are. */
@@ -232,13 +232,14 @@ export function withElements(model: LiveModel, sources: ElementSources, workspac
     if (isRecord(manifest.agents)) {
         const agents: Record<string, unknown> = { ...manifest.agents };
         for (const a of sources.agents) {
-            const entry = agents[a.name];
-            if (!isRecord(entry)) continue;
+            const key = [a.name, ...(a.formerly ?? [])].find((n) => isRecord(agents[n]));
+            const entry = key === undefined ? undefined : agents[key];
+            if (key === undefined || !isRecord(entry)) continue;
             if (a.issueWatch !== null) {
-                agents[a.name] = { ...entry, issueWatch: { delivery: a.issueWatch.delivery, kinds: [...a.issueWatch.kinds] } };
+                agents[key] = { ...entry, issueWatch: { delivery: a.issueWatch.delivery, kinds: [...a.issueWatch.kinds] } };
             } else {
                 const { issueWatch: _gone, ...rest } = entry;
-                agents[a.name] = rest;
+                agents[key] = rest;
             }
         }
         manifest.agents = agents;

@@ -24,14 +24,16 @@ export type TynnKeyState =
     /** The same, while Genie and Tynn are too far apart in version, and which has to be updated, or Tynn's version could not be checked (Tynn #1313). */
     | TynnMismatchKind
     /** What Genie keeps of its keys could not be read or saved on this computer (Tynn #1338). The keychain is not what failed. */
-    | 'not-kept';
+    | 'not-kept'
+    /** That record can be read and is not one: every agent of this computer goes without, until the person starts a new one (Tynn #1277). */
+    | 'damaged';
 
 export const RENEW_BUSY = 'Making a new key…';
 
 /** Does the button revoke what is unused first? Then its name says so: the click is the person's yes to both. */
 export const revokesUnused = (state: TynnKeyState): boolean => state === 'unused-key' || state === 'unused-keys';
 export const renewLabel = (state: TynnKeyState): string =>
-    revokesUnused(state) ? `Revoke the unused ${state === 'unused-key' ? 'key' : 'keys'} and make a new one` : 'Make a new key';
+    state === 'damaged' ? 'Start a new record' : revokesUnused(state) ? `Revoke the unused ${state === 'unused-key' ? 'key' : 'keys'} and make a new one` : 'Make a new key';
 
 /** Is a new key the answer? Not while Tynn has the agent put away. */
 export const renewable = (state: TynnKeyState): boolean => state !== 'suspended' && state !== 'archived' && state !== 'not-allowed' && state !== 'signed-out' && state !== 'no-answer' && state !== 'not-kept' && !isApart(state);
@@ -46,6 +48,7 @@ export function tynnKeyWords(state: TynnKeyState): string {
     if (state === 'signed-out') return 'This agent gets its Tynn key when you sign in to Tynn (Settings → Accounts).';
     if (state === 'no-answer') return 'Tynn did not answer. This agent gets its Tynn key as soon as it does.';
     if (state === 'not-kept') return 'Genie could not read or save its record of this agent’s Tynn key, so it has no Tynn tools. Restart Genie, then start this agent again.';
+    if (state === 'damaged') return 'Genie’s record of this computer’s Tynn keys is damaged, so its agents have no Tynn tools. A new record asks Tynn for new keys. The old ones still work in Tynn until you revoke them there: Genie no longer knows which were its own.';
     if (isApart(state)) return `${apartWords(state).why}, so this agent has no Tynn tools. It gets its Tynn key ${apartWords(state).until}.`;
     return `This agent is ${state} in Tynn, so it has no Tynn tools.`;
 }
@@ -54,6 +57,7 @@ export function tynnKeyWords(state: TynnKeyState): string {
 export function tynnKeyNote(state: TynnKeyState): string {
     if (state === 'revoked') return `This agent’s Tynn key on this computer no longer works, so it started without its Tynn tools. Press “${renewLabel(state)}” on this agent’s page.`;
     if (state === 'unconfirmed') return `An earlier request for a Tynn key is unconfirmed, so this agent started without its Tynn tools. Press “${renewLabel(state)}” on this agent’s page.`;
+    if (state === 'damaged') return `Genie’s record of this computer’s Tynn keys is damaged, so this agent started without its Tynn tools. Press “${renewLabel(state)}” on this agent’s page.`;
     if (revokesUnused(state)) return `Genie got no answer to its request for a Tynn key, so this agent started without its Tynn tools. Press “${renewLabel(state)}” on this agent’s page.`;
     if (state === 'not-allowed') return 'Tynn has no such project for your account, or your account may not change its agents. So this agent started without its Tynn tools.';
     if (state === 'signed-out' || state === 'no-answer' || state === 'not-kept' || isApart(state)) return tynnKeyWords(state);
@@ -63,6 +67,9 @@ export function tynnKeyNote(state: TynnKeyState): string {
 /** After the click. `made` false: the key it has turned out to work. */
 export const renewedWords = (made: boolean): string =>
     `${made ? 'New key made.' : 'This agent’s Tynn key works.'} This agent has its Tynn tools from its next session.`;
+
+/** Where a person sees and revokes their agents' keys. */
+export const AGENT_KEYS_PAGE = '/account/security';
 
 /** `state`: what was the matter when it was answered, so the page shows the reason beside that and nothing later. */
 export type RenewTynnKeyAnswer = { readonly ok: true; readonly made: boolean } | { readonly ok: false; readonly reason: string; readonly state?: TynnKeyState };

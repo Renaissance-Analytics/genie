@@ -1,4 +1,5 @@
 import type { OlderReply } from '../core/older-chat.js';
+import type { RenameAnswer } from '../core/agent-names.js';
 import type { RenewTynnKeyAnswer } from '../core/tynn-key-state.js';
 import type { SyncAnswer } from '../core/agent-sync-state.js';
 import type { LocalFramePort } from '../core/local-frame.js';
@@ -409,6 +410,7 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
             setIssueWatch: (id, setting) => requestAgent((agents) => agents.setIssueWatch(id, setting)),
             setPermissions: (id, permissions) => requestAgent((agents) => agents.setPermissions(id, permissions)),
             setModel: (id, model) => requestAgent((agents) => agents.setModel(id, model)),
+            rename: (id, to) => requestAgent<RenameAnswer>((agents) => agents.rename?.(id, to) ?? Promise.resolve({ ok: false as const, reason: 'this host renames no agents' })),
             renewTynnKey: (id, revokeUnused) => requestAgent<RenewTynnKeyAnswer>((agents) => agents.renewTynnKey?.(id, revokeUnused) ?? Promise.resolve({ ok: false as const, reason: 'this host makes no Tynn keys' })),
             settleTynnSync: (id, choice, key, seen) => requestAgent<SyncAnswer>((agents) => agents.settleTynnSync?.(id, choice, key, seen) ?? Promise.resolve({ ok: false as const, reason: 'this host sends no agent settings to Tynn' })),
             models: (id, refresh) => requestAgent((agents) => agents.models!(id, refresh)),

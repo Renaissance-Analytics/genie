@@ -1,0 +1,22 @@
+import type { AgentRecord } from './identity.js';
+
+/**
+ * AN AGENT'S NAMES AND ITS FOLDER (Tynn #1277). A renamed agent keeps its old names for what still uses them. Its folder is the one
+ * its record names: on another computer that is the old one until git brings the new one.
+ */
+export type NamedAgent = { readonly name: string; readonly instructions?: string | null; readonly formerNames?: readonly string[] };
+export const sameName = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
+export const personaFile = (folder: string): string => `.agents/${folder}/AGENT.md`;
+/** The folder under `.agents/` that its record names, or null when it names none. */
+export const ownFolder = (agent: Pick<AgentRecord, 'instructions'> | NamedAgent): string | null => /^\.agents\/([^/]+)\/AGENT\.md$/.exec(agent.instructions ?? '')?.[1] ?? null;
+export const folderOf = (agent: NamedAgent): string => ownFolder(agent) ?? agent.name;
+/** What its files and its entry in project.json may go by, the newest first. */
+export const namesOf = (agent: NamedAgent): string[] => [...new Set([agent.name, folderOf(agent), ...(agent.formerNames ?? [])])];
+/** Its entry in project.json's `agents`, or null. */
+export const configKeyOf = (agents: Readonly<Record<string, unknown>>, agent: NamedAgent): string | null => namesOf(agent).find((name) => Object.hasOwn(agents, name)) ?? null;
+/** Which folders the agents here use, by folder. */
+export const foldersOf = (agents: readonly NamedAgent[]): Record<string, string> => Object.fromEntries(agents.map((a) => [folderOf(a).toLowerCase(), a.name]));
+
+const KEPT = 10;
+/** The names it had, once it is called `to`. */
+export const formerAfter = (agent: NamedAgent, to: string): string[] => [...new Set([agent.name, ...(agent.formerNames ?? [])])].filter((name) => !sameName(name, to)).slice(0, KEPT);

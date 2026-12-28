@@ -28,6 +28,7 @@ export interface HostAgentKeysOptions {
     readonly readAgainFor?: AgentTynnPrepOptions['readAgainFor'];
     /** An agent as it is now, for a mount that is finished later (Tynn #1016). */
     readonly current?: AgentTynnPrepOptions['current'];
+    readonly agents?: AgentTynnPrepOptions['agents'];
     readonly onSettled?: AgentTynnPrepOptions['onSettled'];
     readonly log?: AgentTynnPrepOptions['log'];
     /** A mounted agent takes the settings Tynn holds for it, before its first session gets its servers (Tynn #1016). */
@@ -60,6 +61,8 @@ export type HostAgentKeys = ((agent: AgentRecord, cwd: string, signal?: AbortSig
     restored(agent: AgentRecord): Promise<void>;
     /** The mounts that were unfinished when Genie last ended are owed again. */
     owedFromBefore(): Promise<void>;
+    /** It has another name here (Tynn #1277): its record says so too. */
+    renamed(agentId: string, name: string): Promise<void>;
     /** Has it a key here, for anyone? What the question before it leaves says (Tynn #1016). */
     hasKey(agentId: string): Promise<boolean>;
     recovery(options?: { readonly secretsMoved?: boolean }): Promise<string[]>;
@@ -88,6 +91,7 @@ export function hostAgentKeys(options: HostAgentKeysOptions): HostAgentKeys {
         ...(options.whereabouts ? { whereabouts: options.whereabouts } : {}),
         ...(options.readAgainFor ? { readAgainFor: options.readAgainFor } : {}),
         ...(options.current ? { current: options.current } : {}),
+        ...(options.agents ? { agents: options.agents } : {}),
         ...(options.onSettled ? { onSettled: options.onSettled } : {}),
         ...(options.log ? { log: options.log } : {}),
         ...(options.unfinished ? { unfinished: options.unfinished } : {}),
@@ -104,5 +108,5 @@ export function hostAgentKeys(options: HostAgentKeysOptions): HostAgentKeys {
     const mount = async (agent: AgentRecord): Promise<string | null> => { try { return await prep.mount(agent); } finally { options.onPrepared?.(); } };
     // An agent mounted by it has its settings to send, as after a Take Over's asking.
     const recovery = async (asked?: { readonly secretsMoved?: boolean }): Promise<string[]> => { try { return await prep.recovery(asked); } finally { options.onTakeOverAsked?.(); } };
-    return Object.assign(read, { takeOver: prep.takeOver, mount, missing: prep.missing, leave: prep.leave, hasKey: prep.hasKey, placeOf: prep.placeOf, whoIs: prep.whoIs, restored: prep.restored, owedFromBefore: prep.owedFromBefore, recovery, waiting: prep.waiting, lostKeys: prep.lostKeys, bindings: prep.bindings, purposeOf: prep.purposeOf, keyState: prep.keyState, renew: prep.renew });
+    return Object.assign(read, { takeOver: prep.takeOver, renamed: prep.renamed, mount, missing: prep.missing, leave: prep.leave, hasKey: prep.hasKey, placeOf: prep.placeOf, whoIs: prep.whoIs, restored: prep.restored, owedFromBefore: prep.owedFromBefore, recovery, waiting: prep.waiting, lostKeys: prep.lostKeys, bindings: prep.bindings, purposeOf: prep.purposeOf, keyState: prep.keyState, renew: prep.renew });
 }

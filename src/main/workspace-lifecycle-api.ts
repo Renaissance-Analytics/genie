@@ -47,6 +47,8 @@ export interface WorkspaceLifecycleWiring {
     readonly leaveTynn?: WorkspaceOpsPorts['leaveTynn'];
     /** The Tynn agents an agent here is bound to, by their ids there. */
     readonly boundInTynn?: (agentId: string) => Promise<readonly string[]>;
+    /** Its renamed agents go over to the folder git brought meanwhile (agent-rename.ts, Tynn #1277). */
+    readonly followFolders?: AgentAdoptionPorts['followFolders'];
     /** Agents deleted for everyone and restored (agent-archive.ts, Tynn #1275). */
     readonly archive?: Pick<AgentArchive, 'of' | 'isLeaving' | 'usedAgain' | 'choose' | 'restore'>;
     readonly defaultEnvFile: () => string;
@@ -159,6 +161,7 @@ export function workspaceLifecyclePorts(w: WorkspaceLifecycleWiring): WorkspaceL
             return sharedAgentsOf({ projectId: await tynnProjectOf(workspaceId), tynn: w.tynn(), hasIt: (remoteId, externalId) => bound.has(remoteId) || agents.some((a) => a.id === externalId), ...(w.archive ? { isLeaving: w.archive.isLeaving } : {}) });
         },
         ...(w.mountInTynn ? { mountInTynn: w.mountInTynn } : {}),
+        ...(w.followFolders ? { followFolders: w.followFolders } : {}),
         ...(w.archive ? { usedAgain: w.archive.usedAgain, isLeaving: (id: string, name: string) => w.archive!.of(id).some((a) => a.name.toLowerCase() === name.toLowerCase()) } : {}),
         applyShared: async (id, wider) => { await registry().applyMountedSettings(id as AgentId, wider); },
     };

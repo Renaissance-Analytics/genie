@@ -82,7 +82,7 @@ describe('a rename', () => {
         const c = await computer(); await writeFile(at('.ai', 'handoff', 'nova.md'), 'An old one.\n');
         expect(await c.rename('nova')).toMatchObject({ ok: true });
         expect(await readFile(at('.ai', 'handoff', 'nova.md'), 'utf8')).toBe('Half way.\n');
-        const [entry] = await readdir(at('.trash'));
+        const [entry] = (await readdir(at('.trash'))).filter((name) => name.startsWith('genie-'));
         expect(JSON.parse(await readFile(at('.trash', entry!, 'genie-trash.json'), 'utf8')).origin.rel).toBe('.ai/handoff/nova.md');
     });
     it('an agent with no project.json and no folder of its own is renamed all the same', async () => {

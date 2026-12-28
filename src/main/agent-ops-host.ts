@@ -1,3 +1,5 @@
+import { folderOf } from '../core/agent-folder.js';
+import type { RenameAnswer } from '../core/agent-names.js';
 import { withSkill } from '../core/agent-skill-switches.js';
 import type { RenewTynnKeyAnswer } from '../core/tynn-key-state.js';
 import type { SyncAnswer, SyncChoice, SyncedHere, SyncKey, WaitChoice } from '../core/agent-sync-state.js';
@@ -145,6 +147,8 @@ export interface AgentOpsPorts {
         decide?(record: AgentRecord, choice: WaitChoice, token: string): Promise<SyncAnswer>;
         startAnew(): Promise<SyncAnswer>;
     };
+    /** Its name (agent-rename.ts, Tynn #1277): changed by the person here, or taken over from Tynn. Absent = this Genie renames none. */
+    readonly renaming?: { rename(agentId: string, to: string): Promise<RenameAnswer>; take(agentId: string, to: string): Promise<SyncAnswer> };
     /** Write what an agent is for to its workspace's project.json. */
     setPurpose?(record: AgentRecord, purpose: string): Promise<SyncAnswer>;
     /** Claude Code's .claude.json of the account in use (Tynn #1226): the plan, or the repair once `agreed` to. Absent = refused. */
@@ -286,7 +290,7 @@ async function planFor(ports: AgentOpsPorts, record: AgentRecord, outcome: 'unmo
     // Tynn's word on it is for the question: a delete goes on without it, and what is owed waits.
     if (outcome === 'delete') outlook = await ports.archive?.outlook(record.id).catch(() => 'no-answer' as const) ?? null;
     try {
-        return { ok: true, plan: deletePlan({ outcome, agentName: record.name, personaDir: `.agents/${record.name}`, linkedSystems: ports.linkedSystems(record), alsoRemoveFrom, tynnKey, outlook }) };
+        return { ok: true, plan: deletePlan({ outcome, agentName: record.name, personaDir: `.agents/${folderOf(record)}`, linkedSystems: ports.linkedSystems(record), alsoRemoveFrom, tynnKey, outlook }) };
     } catch (error) {
         return { ok: false, reason: error instanceof Error ? error.message : String(error) };
     }
@@ -310,7 +314,7 @@ async function personaFolderToRemove(ports: AgentOpsPorts, record: AgentRecord):
     const workspace = ports.workspacePathFor(record);
     if (!workspace) return { ok: true, folder: null };
     const agentsDir = join(workspace, '.agents');
-    const folder = join(agentsDir, record.name);
+    const folder = join(agentsDir, folderOf(record));
     const refuse = (where: string): Refusal => ({ ok: false, reason: `${record.name}'s folder ${where} is not inside ${agentsDir}, so Genie will not delete it — unmount the agent instead, which removes no file` });
     if (!strictlyInside(resolve(agentsDir), resolve(folder))) return refuse(resolve(folder));
     const real = await ports.realPath(folder);
@@ -385,7 +389,7 @@ export async function deleteAgent(ports: AgentOpsPorts, agentId: string, outcome
     // .agents/ files do not". Without a fresh one, an old note goes with the agent as before.
     const keepNote = handoff === 'landed';
     const trashed: Trashed = outcome === 'delete' && folder.folder !== null
-        ? await ports.toTrash(record, agentFiles(record.name).slice(0, keepNote ? 1 : undefined))
+        ? await ports.toTrash(record, agentFiles(record.name, folderOf(record)).slice(0, keepNote ? 1 : undefined))
         : { ok: true, undo: async () => {} };
     if (!trashed.ok) return { ok: false, reason: `${record.name} is stopped but was not deleted. ${trashed.reason}` };
     /** It stays after all: its files are put back where they were. */
@@ -719,6 +723,12 @@ export async function setIssueWatch(ports: AgentOpsPorts, agentId: string, raw: 
     return updated ? { ok: true, record: updated } : UNKNOWN;
 }
 
+/** The person gives an agent another name (Tynn #1277). */
+export async function renameAgent(ports: Pick<AgentOpsPorts, 'renaming'>, agentId: string, to: unknown): Promise<RenameAnswer> {
+    if (typeof to !== 'string') return { ok: false, reason: 'The agent needs a name.' };
+    return ports.renaming?.rename(agentId, to) ?? { ok: false, reason: 'This Genie renames no agents.' };
+}
+
 /** "Make a new key" on the agent's page (Tynn #1289). */
 export async function renewTynnKey(ports: AgentOpsPorts, agentId: string, revokeUnused = false): Promise<RenewTynnKeyAnswer> {
     const record = ports.registry.find(agentId);
@@ -758,6 +768,7 @@ export async function putSettings(ports: AgentOpsPorts, agentId: AgentRecord['id
     // One this machine has switched on against its workspace is off now, as Tynn has it.
     if (put.mcpOff !== undefined) steps.push(() => kept(ports.registry.setMcpOff(agentId, put.mcpOff!, (ports.registry.find(agentId)?.mcpOn ?? []).filter((name) => !put.mcpOff!.includes(name)))));
     if (put.issueWatch !== undefined) steps.push(() => (put.issueWatch === null ? kept(ports.registry.setIssueWatch(agentId, null)) : setIssueWatch(ports, agentId, put.issueWatch)));
+    if (put.name !== undefined) steps.push(async () => ports.renaming?.take(agentId, put.name!) ?? { ok: false, reason: 'This Genie renames no agents.' });
     if (put.purpose !== undefined) steps.push(async () => { const record = ports.registry.find(agentId); return record && ports.setPurpose ? ports.setPurpose(record, put.purpose!) : UNKNOWN; });
     if (steps.length === 0) return { ok: false, reason: 'This Genie does not know that value.' };
     for (const step of steps) {

@@ -1,3 +1,4 @@
+import { namesOf, type NamedAgent } from '../core/agent-folder.js';
 import type { IssueWatchSetting } from '../core/issue-watch.js';
 import type { ServiceInstance } from '../core/services.js';
 import { withElements, type ElementSources } from '../core/workspace-elements.js';
@@ -15,7 +16,7 @@ export interface SourcePorts {
         /** The default someone CHOSE: an automatic one (the first agent, Tynn #1015) is not saved as a choice. */
         chosenDefaultAgentOf(workspaceId: string): string | null;
         workspaceMcpOff(workspaceId: string): string[];
-        listAgents(): readonly { id: string; name: string; workspaceId: string; issueWatch?: IssueWatchSetting }[];
+        listAgents(): readonly (NamedAgent & { id: string; workspaceId: string; issueWatch?: IssueWatchSetting })[];
         listWorkspaces(): readonly { id: string; envFile?: string }[];
     };
     /** The flow store (Tynn #756, PR5). Absent: flows are not saved. */
@@ -35,7 +36,8 @@ export function elementSourcesFor(ports: SourcePorts, workspaceId: string): Elem
             envFile: ports.registry.listWorkspaces().find((w) => w.id === workspaceId)?.envFile ?? null,
             mcpOff: ports.registry.workspaceMcpOff(workspaceId),
         },
-        agents: agents.map((a) => ({ name: a.name, issueWatch: a.issueWatch ?? null })),
+        // Its entry has its old name until git brings the new one (Tynn #1277).
+        agents: agents.map((a) => ({ name: a.name, ...(namesOf(a).length > 1 ? { formerly: namesOf(a).slice(1) } : {}), issueWatch: a.issueWatch ?? null })),
         // Name, workspace and document only: the store's id, arming, runs and history stay on this machine.
         ...(ports.flows ? { flows: ports.flows.list(workspaceId).filter((f) => f.workspaceId === workspaceId).map((f) => ({ name: f.name, workspaceId: f.workspaceId, document: f.document })) } : {}),
         // Name, command, folder, restart and schedule only: the book's id, the person's intent and the run history stay on this machine.

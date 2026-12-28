@@ -22,6 +22,7 @@ import type { HostLocalPorts } from './host-local-ports.js';
 import type { HostOwnerOps } from './host-owner-ops.js';
 import { buildHostApi, type HostApiDeps, type LocalOwnerDeps } from './host-api.js';
 import type { AgentArchive } from './agent-archive.js';
+import type { AgentRenaming } from './agent-rename.js';
 import { createAgent, type AgentCreatePorts } from './agent-create-host.js';
 import { nodeAgentConfigFs } from './agent-config-host.js';
 import { existsSync } from 'node:fs';
@@ -59,7 +60,7 @@ export const PHONE_METHODS: ReadonlySet<RemoteMethod> = new Set<RemoteMethod>([
 export const CLIENT_AGENT_METHODS: ReadonlySet<RemoteMethod> = new Set<RemoteMethod>([
     'agents.restart', 'agents.repairClaudeConfig', 'agents.switchOffCodexEntry', 'agents.putBackCodexEntry', 'agents.previewDelete', 'agents.delete', 'agents.switchDriver', 'agents.setBudget', 'agents.setAppWakeCap', 'agents.setMode', 'agents.setAccessScope',
     'agents.setAccessAgents', 'agents.setAutoApprove', 'agents.setManageTabs', 'agents.setDrivePages', 'agents.setMcpServer', 'agents.setSkill', 'agents.setIssueWatch', 'agents.setPermissions',
-    'agents.setModel', 'agents.models', 'agents.renewTynnKey', 'agents.settleTynnSync', 'agents.diagnose', 'agents.toolOutput', 'agents.attachment', 'agents.olderMessages',
+    'agents.setModel', 'agents.models', 'agents.rename', 'agents.renewTynnKey', 'agents.settleTynnSync', 'agents.diagnose', 'agents.toolOutput', 'agents.attachment', 'agents.olderMessages',
     // What someone is typing (Tynn #730): with no window open, a client and a guest still see each other's.
     'agents.typing',
 ]);
@@ -160,6 +161,8 @@ export interface HostAlonePorts {
     readonly startSession?: AgentOpsWiring['startSession'];
     /** How an agent's settings stand with Tynn, and the person's choice where two differ (Tynn #1005). */
     readonly tynnSync?: (NonNullable<AgentOpsWiring['tynnSync']> & { view(agentId: string): AgentSyncView | null; serve?(put: (agentId: string, settings: SyncedHere) => Promise<SyncAnswer>): void }) | undefined;
+    /** Another name for an agent (agent-rename.ts, Tynn #1277). `serve`: what a running one does about it. Absent = this host renames none. */
+    readonly renaming?: (Pick<AgentRenaming, 'rename' | 'take' | 'followAll'> & { serve?(changed: (id: AgentId) => void): void }) | undefined;
     /** The host's lifecycle log, for the agents' operations: a changed setting is one line (Tynn #1053). */
     readonly lifecycleLog?: ((line: string) => void) | undefined;
     /** The sign-ins (Tynn #896, host-sign-ins.ts): the provider's own login for whoever asked. Absent = this host cannot. */
@@ -307,7 +310,9 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
         ...(ports.archive ? { archive: ports.archive } : {}),
         ...(ports.tynnSync ? { tynnSync: ports.tynnSync } : {}),
         ...(ports.withConfig ? { withConfig: ports.withConfig } : {}),
+        ...(ports.renaming ? { renaming: ports.renaming } : {}),
     });
+    ports.renaming?.serve?.((id) => { settingApplier.requested(id); });
     // What Tynn has for an agent goes on by the same doors as its settings page (Tynn #1277).
     ports.tynnSync?.serve?.((id, settings) => putSettings(agentOps, id as AgentId, settings).finally(() => registry.touch()));
     // A model change waiting for its agent to be free applies the moment it is, with or without a window.
@@ -322,7 +327,7 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
         },
         ...(ports.schedule ? { schedule: (fn: () => void, ms: number) => { ports.schedule!(ms, fn); } } : {}),
     });
-    const lifecycleWiring: WorkspaceLifecycleWiring = { ...ports.workspaceLifecycle, registry: () => registry, engine: ports.engine, finished: () => ports.attention.finished(), ...mountInTynn, ...(inTynn ? { leaveTynn: inTynn.leave, boundInTynn: (id: string) => inTynn.bound(id) } : {}), ...(ports.archive ? { archive: ports.archive } : {}) };
+    const lifecycleWiring: WorkspaceLifecycleWiring = { ...ports.workspaceLifecycle, registry: () => registry, engine: ports.engine, finished: () => ports.attention.finished(), ...mountInTynn, ...(ports.renaming ? { followFolders: ports.renaming.followAll } : {}), ...(inTynn ? { leaveTynn: inTynn.leave, boundInTynn: (id: string) => inTynn.bound(id) } : {}), ...(ports.archive ? { archive: ports.archive } : {}) };
     const lifecycle = workspaceLifecyclePorts(lifecycleWiring);
     const setColor = async (id: string, color: string) => {
         const workspace = registry.workspace(id);

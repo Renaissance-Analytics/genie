@@ -230,6 +230,7 @@ import type { SyncAnswer, SyncedHere } from '../core/agent-sync-state.js';
 import { agentSyncQueue, type AgentSyncQueue } from './agent-sync-queue.js';
 import { putBackFromTrash } from './agent-trash.js';
 import { hostAgentKeys } from './host-agent-keys.js';
+import { agentRenaming, type AgentRenaming } from './agent-rename.js';
 import { chmod, mkdir, readFile as readFileText, stat as statFile } from 'node:fs/promises';
 import { attachWebSocketServer } from '@particle-academy/fancy-ws';
 import { LOCAL_EVENTS, transportHub, type CallContext, type RemoteMethod } from '../core/remote-protocol.js';
@@ -579,6 +580,7 @@ async function main(): Promise<void> {
     let shuttingDown = false;
     /** What Tynn has for this machine's agents, once the registry is up. */
     let agentSettingsNow: AgentSyncQueue | null = null;
+    let agentRenamingNow: AgentRenaming | null = null;
     let lastBusy = Date.now();
     // The spawn-host children (the host split, P2.1), bound late: they and the engine server refer to each other.
     let relay: SpawnRelay | null = null;
@@ -1213,6 +1215,7 @@ async function main(): Promise<void> {
         whereabouts: (agent) => hostRegistry.whereabouts(agent),
         readAgainFor: (id) => hostRegistry.readAgainFor(id),
         current: (id) => (phoneRegistryNow ?? hostRegistry).find(id as AgentId),
+        agents: () => (phoneRegistryNow ?? hostRegistry).listAgents(),
         onSettled: () => { tynnRecovery?.kick(); },
         // A mount that has no key yet is finished at the sign-in, also after Genie was started again (Tynn #1275).
         unfinished: agentSyncFile(join(home, 'agent-mounts', 'unfinished.json')),
@@ -2657,7 +2660,7 @@ async function main(): Promise<void> {
     // EVERY SESSION STARTS ON WHAT TYNN HAS FOR ITS AGENT (Tynn #1277).
     const sessionStarts = agentStart({
         start: (record, cwd, how) => host.start(record, cwd, how), running: (id) => host.probe(id)?.running === true,
-        find: (id) => hostRegistry.find(id), beforeStart: async (id) => { await agentSettingsNow?.beforeStart(id); }, stopping: () => shuttingDown,
+        find: (id) => hostRegistry.find(id), beforeStart: async (id) => { await agentRenamingNow?.follow(id).catch(() => {}); await agentSettingsNow?.beforeStart(id); }, stopping: () => shuttingDown,
         refusal: (record) => startRefusal({ registry: hostRegistry, missing: missingWorkspaces }, record),
         changed: (id) => phoneRegistryNow?.touchAgent(id),
     });
@@ -2756,6 +2759,7 @@ async function main(): Promise<void> {
         arrive: {
             providerHere: (provider) => providerHealth.installed(provider) && providerHealth.signedIn(provider),
             activity: (id) => (host.probe(id as AgentId)?.running !== true ? 'stopped' : host.quiet(id as AgentId) ? 'idle' : 'busy'),
+            nameHere: (id, name) => agentRenamingNow?.nameHere(id, name) ?? null,
             put: async (id, settings) => (putOnAgent ? putOnAgent(id, settings) : { ok: false, reason: 'Genie is still starting.' }),
             ready: () => tynnOpening.catch(() => null),
         },
@@ -2771,6 +2775,22 @@ async function main(): Promise<void> {
         let was = account.status().signedIn;
         account.onChange(() => { const now = account.status().signedIn; if (now && !was) void settingsQueue.look('signed-in'); was = now; });
     }, () => {}).finally(() => { void settingsQueue.look('start'); });
+    // AN AGENT GETS ANOTHER NAME (Tynn #1277). What the last run did not finish is finished before any agent starts.
+    let nameChanged: ((id: AgentId) => void) | null = null;
+    const renaming = agentRenamingNow = agentRenaming({
+        registry: () => phoneRegistry,
+        busy: (id) => sessionStarts.starting(id) || (host.probe(id)?.running === true && !host.quiet(id)),
+        takenOver: (id) => takeOverHost.probe(id) !== null,
+        inUse: () => openFolders(),
+        isLeaving: (workspaceId, name) => archive.of(workspaceId).some((a) => a.name.toLowerCase() === name.toLowerCase()),
+        sacredName: (workspaceId) => sacredNameHere(workspaceId),
+        tynn: { rename: settingsQueue.rename },
+        vaultName: (id, name) => agentKeys.renamed(id, name),
+        applyOnStart: (id) => nameChanged?.(id),
+        withConfig,
+        log: lifecycleLog,
+    });
+    await renaming.finish();
     phoneRegistry.setWorkspaceNamer(workspaceNameFor);
     // The Dashboard's comms (Tynn #956): this machine's window has been served from this registry since Tynn #898 2d-4b, and
     // the SessionHost's probe carries none, so the rows take them from the host's own inbox (main/dashboard-comms.ts).
@@ -3160,6 +3180,8 @@ async function main(): Promise<void> {
         if (!w || w.asleep === true) throw new Error('That workspace is not open on this machine.');
         return w.path;
     };
+    /** The reserved name this workspace's Tynn project was given, or null. */
+    const sacredNameHere = async (workspaceId: string): Promise<string | null> => { const projectId = workspaceTynnProject(workspaceId); return projectId === null || !tynnAccountNow ? null : sacredNameOf(await tynnAccountNow.projects(), projectId); };
     const chatFilesOf = async (id: string): Promise<ChatFile[]> => {
         const out: ChatFile[] = [];
         for (const a of hostRegistry.listAgents().filter(agent => agent.workspaceId === id)) {
@@ -3168,10 +3190,13 @@ async function main(): Promise<void> {
         return out;
     };
     // WHAT IS WORKING WHERE (Tynn #946): a worktree a terminal, a running process or a running agent is in is never offered.
-    const storageInUse = (): InUseFolder[] => [
+    const openFolders = (): InUseFolder[] => [
         ...terminalHost.list().flatMap(t => (t.cwd ? [{ path: t.cwd, by: `a terminal (${basename(t.shell)})` }] : [])),
         ...processSupervisor.list().filter(p => p.state === 'running' || p.state === 'restarting')
             .flatMap(p => { const cwd = processSupervisor.cwd(p.id); return cwd ? [{ path: cwd, by: `the process ${p.name}` }] : []; }),
+    ];
+    const storageInUse = (): InUseFolder[] => [
+        ...openFolders(),
         ...hostRegistry.listAgents().filter(a => host.probe(a.id)?.running === true)
             .flatMap(a => { const w = hostRegistry.workspace(a.workspaceId); return w ? [{ path: w.path, by: `the agent ${a.name}` }] : []; }),
     ];
@@ -3467,6 +3492,7 @@ async function main(): Promise<void> {
         startSession: startAgent,
         tynnSync: { view: settingsQueue.view, resolve: settingsQueue.resolve, decide: settingsQueue.decide, startAnew: settingsQueue.startAnew, serve: (put) => { putOnAgent = put; } },
         withConfig,
+        renaming: { rename: renaming.rename, take: renaming.take, followAll: renaming.followAll, serve: (changed) => { nameChanged = changed; } },
         // The sign-ins (Tynn #896): the provider's own login, started here for the caller, whose window shows it.
         signIns,
         // A PROVIDER'S PROGRAM (Tynn #577; #897 2c-3): the .exe the owner picked on this host's disk, from any of their
@@ -3554,7 +3580,7 @@ async function main(): Promise<void> {
         // Opening a terminal, adding an agent and sending one a file are genie-host's too (Tynn #898 step 2d-2).
         serviceEnvFor: (workspaceId) => engine.serviceEnvFor(workspaceId),
         uploads: uploadSender({ resolve: (to) => resolveOnRoster(to, hostRegistry.listAgents(), hostRegistry.workspaceSlugs()), send: (input) => own.inbox.send(input) }),
-        agentCreate: { sacredName: async (workspaceId) => { const projectId = workspaceTynnProject(workspaceId); return projectId === null || !tynnAccountNow ? null : sacredNameOf(await tynnAccountNow.projects(), projectId); } },
+        agentCreate: { sacredName: sacredNameHere },
         takeOver: (id) => takeOverHost.probe(id),
         headroom: headroomFeed,
         models: providerModels,

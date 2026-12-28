@@ -44,6 +44,8 @@ export interface ArrivePorts {
     activity(agentId: string): 'stopped' | 'idle' | 'busy';
     /** Put settings on this machine's record, by the same doors as the agent's settings page. */
     put(agentId: string, settings: SyncedHere): Promise<SyncAnswer>;
+    /** Why an agent here cannot be called that, in words, or null (Tynn #1277). */
+    nameHere?(agentId: string, name: string): string | null;
     /** When it is known whether somebody is signed in to Tynn. */
     ready?(): Promise<unknown>;
 }
@@ -75,6 +77,9 @@ const RETRY_MS: readonly number[] = [30_000, 120_000, 600_000, 1_800_000];
 /** Tynn takes 60 changes a minute from one person, and theirs are not the only ones. */
 const CHANGES_A_GO = 10;
 const NEXT_GO_MS = 15_000;
+/** What is said of a name Tynn keeps for another agent, after "stays on this computer". */
+const NAME_TAKEN = 'another agent of this project already has it in Tynn. Choose another name';
+const MAY_NOT = 'Tynn has no such project for your account, or your account may not change its agents. Nothing was renamed.';
 /** A change refused because the agent moved on is made again from what Tynn has now, this often in one go. */
 const TRIES = 5;
 /** Asked so short a time ago, a start does not ask again. */
@@ -124,6 +129,9 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
     const due = new Map<string, 'idle' | 'stopped'>();
     const askedAt = new Map<string, number>();
     const putting = new Map<string, Promise<unknown>>();
+    /** Names the person asked for that Tynn is asked about first: its record has the old one until Tynn says yes. */
+    const wanted = new Map<string, string>();
+    const valuesNow = (agent: AgentRecord, purpose: string | null): Values => { const values = valuesOf(agent, purpose), name = wanted.get(agent.id); return name === undefined ? values : { ...values, name }; };
     let timer: (() => void) | null = null;
     let failures = 0;
     /** Tynn was asked what it has and did not say: the next try asks for that too, not only for what waits here. */
@@ -160,11 +168,11 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
         return pendingKeys(e).filter((k) => {
             const refused = n.refused.get(k);
             if (refused && !sameValue(refused.value, e.seen[k])) n.refused.delete(k);
-            return !n.refused.has(k) && privateKind(e.seen[k]) === null && (n.numbered !== false || KNOWN_KEYS.includes(k));
+            return !n.refused.has(k) && privateKind(e.seen[k]) === null && (n.numbered !== false || k === 'name' || KNOWN_KEYS.includes(k));
         });
     };
 
-    const arrivals = (e: Entry, agent: AgentRecord): { readonly [K in SyncKey]?: Arrival } => (ports.arrive ? arrivalsOf(e, e.more ?? NOTHING_ARRIVES, agent, (p) => ports.arrive!.providerHere(p)) : {});
+    const arrivals = (e: Entry, agent: AgentRecord): { readonly [K in SyncKey]?: Arrival } => (ports.arrive ? arrivalsOf(e, e.more ?? NOTHING_ARRIVES, agent, (p) => ports.arrive!.providerHere(p), (name) => ports.arrive!.nameHere?.(agent.id, name) ?? null) : {});
     /** One the person was told of, or kept their own of, and sets here now: Tynn's value was known, so this is the newer choice. */
     const answered = (e: Entry, now: Values, agent: AgentRecord): Entry => {
         const how = arrivals(e, asSeen(agent, e.seen)), here: Record<string, unknown> = { ...e.here };
@@ -185,7 +193,9 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
             looked.set(agent.id, sign); bound.set(agent.id, bindings);
             for (const b of bindings) {
                 const key = JSON.stringify([b.userId, b.projectId, agent.id]);
-                const was = list[key], kept = keptOf(agent);
+                const held = list[key], kept = keptOf(agent);
+                // A list from before names were in it (Tynn #1277): its name here was agreed until now.
+                const was = held && !Object.hasOwn(held.seen, 'name') ? { ...held, here: { ...held.here, name: now.name }, seen: { ...held.seen, name: now.name }, tynn: held.tynn && { ...held.tynn, name: now.name } } : held;
                 if (was?.remoteId !== b.remoteId) { list[key] = { ...b, agentId: agent.id, here: now, seen: now, tynn: null, clash: {}, kept }; notes.delete(key); changed.add(key); continue; }
                 const own = who === null || who === b.userId;
                 const next = { ...was, ...observed(own ? answered(was, now, agent) : was, now, kept, own) };
@@ -303,7 +313,7 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
                 // As it is now: Tynn's answer took a moment, and the person may have set something in it. The next look reads the
                 // record anew, whatever it was at the last one: a narrower value may go on it here, and be set back at once.
                 looked.delete(e.agentId);
-                const { next, narrower } = reconciled(observed(e, valuesOf(agent, (e.seen.purpose ?? null) as string | null), keptOf(agent), true), heldValues(remote), agent);
+                const { next, narrower } = reconciled(observed(e, valuesNow(agent, (e.seen.purpose ?? null) as string | null), keptOf(agent), true), heldValues(remote), agent);
                 set(next);
                 if (narrower) {
                     try { await ports.applyNarrower(e.agentId, narrower); set(narrowed(all[key]!)); log(`agent=${e.agentId} narrower applied ${Object.keys(narrower).join(',')}`); }
@@ -342,7 +352,7 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
             }
             const errors = isRecord(answer.body) && isRecord(answer.body.errors) ? Object.keys(answer.body.errors) : [];
             const named = keysNamed(errors).filter((k) => keys.includes(k));
-            for (const k of named.length > 0 ? named : keys) n.refused.set(k, { value: sending.values[k], why: 'Tynn does not take it' });
+            for (const k of named.length > 0 ? named : keys) n.refused.set(k, { value: sending.values[k], why: k === 'name' ? NAME_TAKEN : 'Tynn does not take it' });
             set({ sending: undefined });
             log(`agent=${e.agentId} refused ${answer.status} ${(named.length > 0 ? named : keys).join(',')}`);
         }
@@ -427,7 +437,8 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
     const comes = (key: string): Pick<AgentSyncView, 'waits' | 'stays' | 'comes'> => {
         const e = entries![key]!, agent = ports.agents().find((a) => a.id === e.agentId), n = note(key);
         if (!agent) return {};
-        const how = Object.entries(arrivals(e, agent)) as [SyncKey, Arrival][];
+        // A Tynn from before revisions sends nothing here, so nothing of it is said to come.
+        const how = (Object.entries(arrivals(e, agent)) as [SyncKey, Arrival][]).filter(([k]) => k !== 'name' || n.numbered !== false);
         const refused = (k: SyncKey) => { const s = n.stays.get(k); return s?.sign === signNow(e, k) ? s.why : null; };
         const waits = waiting(key).map(({ by, at, words, token }) => ({ by, at, words, token }));
         const stays = how.flatMap(([k, a]) => { if (a.how === 'stays') return [a.why]; const why = a.how === 'apply' ? refused(k) : null; return why === null ? [] : [`${labelOf(k)}: Tynn’s value could not be used here. ${why}`]; });
@@ -566,6 +577,73 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
             looked.delete(agent.id);
             await pass('write', new Set([...changed, ...(done.ok && choice === 'mine' ? [id] : [])]));
             return done;
+        }),
+        /**
+         * THE PERSON GIVES AN AGENT ANOTHER NAME (Tynn #1277). Tynn is asked first: a name it keeps for another agent changes nothing
+         * here. When it cannot be asked, the agent has its new name here at once (`later`), and the same Tynn agent gets it as any
+         * other change made meanwhile. `apply` renames it on this computer; when that fails, Tynn is given the old name back.
+         */
+        rename: (agent: AgentRecord, to: string, apply: () => Promise<SyncAnswer>): Promise<SyncAnswer & { readonly later?: true }> => inTurn(async () => {
+            const id = agent.id;
+            const here = async (later: boolean): Promise<SyncAnswer & { readonly later?: true }> => {
+                wanted.delete(id);
+                const done = await apply().catch((error: unknown): SyncAnswer => { log(`agent=${id} not renamed here code=${said(error)}`); return { ok: false, reason: 'Genie could not rename it here.' }; });
+                looked.delete(id);
+                void look('write');
+                return done.ok && later ? { ok: true, later: true } : done;
+            };
+            if (!await load()) return here((bound.get(id)?.length ?? 0) > 0);
+            looked.delete(id);
+            await observe('write');
+            const found = mine(id), user = signedIn();
+            // No place in Tynn, or none for whoever is signed in: another person's goes when they are.
+            if (!found) return here(Object.values(entries!).some((e) => e.agentId === id));
+            const [key, { projectId, remoteId, userId }] = found;
+            if (user === null || user !== userId) return here(true);
+            const n = note(key), now = () => entries![key]!;
+            const go = { made: 0 };
+            let before: { readonly here: Values; readonly seen: Values; readonly refused: ReturnType<Note['refused']['get']> } | null = null;
+            /** Tynn has not taken it: the entry says of the name what it said. */
+            const asBefore = (): void => {
+                wanted.delete(id); looked.delete(id);
+                if (before === null) return;
+                const e = now(), { name: _clash, ...clash } = e.clash;
+                entries![key] = { ...e, clash, here: { ...e.here, name: before.here.name }, seen: { ...e.seen, name: before.seen.name } };
+                if (before.refused) n.refused.set('name', before.refused); else n.refused.delete('name');
+            };
+            const refused = async (reason: string): Promise<SyncAnswer> => {
+                asBefore();
+                await take(key);
+                try { await save(); } catch { /* It is on the agent's record, and found equal at the next look. */ }
+                tell();
+                return { ok: false, reason };
+            };
+            try {
+                let agents = await list(user, projectId);
+                const remote = () => agents?.find((a) => a.id === remoteId);
+                if (agents !== null && remote() && (now().sending !== undefined || now().tynn === null || pendingKeys(now()).length > 0)) {
+                    // What waited goes first, and by itself: its answer is not this one's.
+                    await settle(key, remote(), user, go);
+                    agents = await list(user, projectId);
+                }
+                if (agents === null) return await refused(MAY_NOT);
+                const there = remote();
+                if (!there || there.status === 'archived') return here(there !== undefined);
+                const holder = agents.find((a) => a.id !== remoteId && a.name.trim().toLowerCase() === to.toLowerCase());
+                if (holder) return await refused(`Tynn already has an agent called ${holder.name} in this project${holder.status === 'archived' ? '. It is archived, and keeps its name' : ''}.`);
+                before = { here: now().here, seen: now().seen, refused: n.refused.get('name') };
+                wanted.set(id, to);
+                await settle(key, there, user, { made: 0 });
+                const e = now();
+                if (n.outcome === 'not-allowed') return await refused(MAY_NOT);
+                if (e.clash.name !== undefined) return await refused(`Somebody called it ${String(e.tynn?.name)} in Tynn meanwhile. Look at it first.`);
+                if (n.refused.has('name')) return await refused(`Tynn already has an agent called ${to} in this project.`);
+                await save();
+                return await here(e.sending !== undefined || !sameValue(e.here.name, to));
+            } catch (error) {
+                if (!(error instanceof Later)) log(`agent=${id} rename not asked code=${said(error)}`);
+                return here(true);
+            }
         }),
         /** The list cannot be read: put it aside and begin again. What differs is then shown, never guessed. */
         startAnew: (): Promise<SyncAnswer> => inTurn(async () => {

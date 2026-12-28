@@ -92,6 +92,13 @@ export interface AgentRecord {
     readonly provider: AcpProvider;
     /** The human-facing name. Identity is the NAME, never the provider or a session id. */
     readonly name: string;
+    /**
+     * The names it had (Tynn #1277), the newest first: mail and flows that use one still reach it, until another agent of its
+     * workspace takes that name. Absent = none. OPTIONAL and not in AGENT_RECORD_FIELDS: older records load.
+     */
+    readonly formerNames?: readonly string[];
+    /** The name its files are being moved to (Tynn #1277). There after a start of Genie = that did not finish. OPTIONAL. */
+    readonly renaming?: string;
     /** Path to the committed persona, e.g. `.agents/atlas/AGENT.md`. */
     readonly instructions: string | null;
     /**

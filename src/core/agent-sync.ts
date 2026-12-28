@@ -1,3 +1,4 @@
+import { sameName } from './agent-folder.js';
 import type { AgentRecord } from './identity.js';
 import { SYNC_KEYS, type SyncedHere, type SyncKey, type SyncLine } from './agent-sync-state.js';
 import { isWider, splitShared, type SharedAgentSettings } from './shared-agent-settings.js';
@@ -12,7 +13,7 @@ export type Values = { readonly [K in SyncKey]?: unknown };
 export const KNOWN_KEYS: readonly SyncKey[] = ['provider', 'model', 'instructions', 'permissions', 'mode', 'auto_approve', 'access_scope'];
 const LABEL: Record<SyncKey, string> = {
     provider: 'Provider', model: 'Model', instructions: 'Persona file', permissions: 'Tools', mode: 'Mode', auto_approve: 'Works without asking',
-    access_scope: 'Takes messages from', skills_off: 'Skills off', mcp_off: 'MCP servers off', issue_watch: 'IssueWatch', purpose: 'Purpose',
+    access_scope: 'Takes messages from', skills_off: 'Skills off', mcp_off: 'MCP servers off', issue_watch: 'IssueWatch', purpose: 'Purpose', name: 'Name',
 };
 /** Tynn's name of each setting that decides what the agent may do, and its name on the record. */
 const ACCESS = { auto_approve: 'autoApprove', permissions: 'permissions', access_scope: 'accessScope' } as const;
@@ -34,17 +35,17 @@ export const sameValue = (a: unknown, b: unknown): boolean => JSON.stringify(a ?
 export function valuesOf(agent: AgentRecord, purpose: string | null): Values {
     const raw: Record<SyncKey, unknown> = {
         provider: agent.provider, model: agent.model, instructions: agent.instructions, permissions: [agent.permissions ?? 'all'], mode: agent.mode,
-        auto_approve: agent.autoApprove === true, access_scope: agent.accessScope, skills_off: agent.skillsOff, mcp_off: agent.mcpOff, issue_watch: agent.issueWatch, purpose,
+        auto_approve: agent.autoApprove === true, access_scope: agent.accessScope, skills_off: agent.skillsOff, mcp_off: agent.mcpOff, issue_watch: agent.issueWatch, purpose, name: agent.name,
     };
     return Object.fromEntries(SYNC_KEYS.map((k) => [k, plain(k, raw[k])]));
 }
 
 /** An agent as Tynn answers it. */
-export interface Held { readonly config?: unknown; readonly purpose?: unknown }
+export interface Held { readonly config?: unknown; readonly purpose?: unknown; readonly name?: unknown }
 export function heldValues(remote: Held): Values {
     const config = isRecord(remote.config) ? remote.config : {};
     const purpose = isRecord(remote.purpose) ? remote.purpose.description : null;
-    return Object.fromEntries(SYNC_KEYS.map((k) => [k, plain(k, k === 'purpose' ? purpose : config[k])]));
+    return Object.fromEntries(SYNC_KEYS.map((k) => [k, plain(k, k === 'purpose' ? purpose : k === 'name' ? remote.name : config[k])]));
 }
 
 /** The settings this machine keeps its own of since it mounted the agent (Tynn #1274), by Tynn's names. */
@@ -81,7 +82,8 @@ export function observed(s: Standing, now: Values, kept: readonly SyncKey[], own
         if (s.kept.includes(k) && !kept.includes(k) && s.tynn) here[k] = s.tynn[k] ?? null;
         if (sameValue(now[k], s.seen[k])) continue;
         if (own && !clash[k]?.applied) continue;
-        here[k] = (own ? s.tynn?.[k] : now[k]) ?? null;
+        // A name is the agent's, whoever is signed in when it goes (Tynn #1277).
+        here[k] = (own || k === 'name' ? s.tynn?.[k] : now[k]) ?? null;
         delete clash[k];
     }
     // Set to what Tynn has: nothing is left to choose. A provider and its model are one choice.
@@ -123,6 +125,8 @@ export function reconciled(s: Standing, remote: Values, agent: AgentRecord): { r
         const r = remote[k] ?? null, mine = s.seen[k] ?? null;
         if (sameValue(r, mine)) { if (!clash[k]?.applied) delete clash[k]; here[k] = mine; continue; }
         if (clash[k]?.applied) delete clash[k];
+        // Its own old name: this computer's is the newer one. Any other was given elsewhere, and arrives.
+        if (first && k === 'name') { here[k] = typeof r === 'string' && agent.formerNames?.some((n) => sameName(n, r)) ? r : mine; continue; }
         if (clash[k] || s.kept.includes(k) || sameValue(r, here[k])) continue;
         if (first && r === null) { here[k] = null; continue; }
         // Changed on Tynn's side alone: it arrives another way (Tynn #1277), and is not undone from here.
@@ -196,15 +200,15 @@ export function toPutHere(s: Standing, key: SyncKey, choice: 'mine' | 'tynn'): S
  * The body of a change. The settings this machine does not change are said as Tynn just had them, so a Tynn that replaces
  * the seven it knows (one from before revisions, also when it became that a moment ago) loses none.
  */
-export function changeBody(s: Standing, keys: readonly SyncKey[], raw: Held): { config: Record<string, unknown>; purpose?: Record<string, unknown> } {
+export function changeBody(s: Standing, keys: readonly SyncKey[], raw: Held): { config: Record<string, unknown>; purpose?: Record<string, unknown>; name?: unknown } {
     const held = isRecord(raw.config) ? raw.config : {};
     const config: Record<string, unknown> = {};
     for (const k of SYNC_KEYS) {
-        if (k === 'purpose') continue;
+        if (k === 'purpose' || k === 'name') continue;
         if (keys.includes(k)) config[k] = s.seen[k] ?? null;
         else if (KNOWN_KEYS.includes(k) && held[k] !== undefined && held[k] !== null) config[k] = held[k];
     }
-    return { config, ...(keys.includes('purpose') ? { purpose: { ...(isRecord(raw.purpose) ? raw.purpose : {}), description: s.seen.purpose ?? null } } : {}) };
+    return { config, ...(keys.includes('name') ? { name: s.seen.name } : {}), ...(keys.includes('purpose') ? { purpose: { ...(isRecord(raw.purpose) ? raw.purpose : {}), description: s.seen.purpose ?? null } } : {}) };
 }
 
 /** The shapes a key has, and a folder of one computer: Tynn's own list (PrivateValue there), asked here first so none leaves. */

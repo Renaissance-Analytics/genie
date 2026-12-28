@@ -200,6 +200,8 @@ const FULL_CONTROL_ONLY: readonly string[] = ['workspaces.previewAdd', 'workspac
     'workspaces.movePreview', 'workspaces.move', 'workspaces.moveStatus', 'workspaces.moveCancel',
     // An agent's app wake cap (Tynn #1053): how often an app may spend the owner's turns.
     'agents.setAppWakeCap',
+    // An agent's name (Tynn #1277): its files on this disk move, and Tynn is told as this host's person.
+    'agents.rename',
     // A new Tynn key for an agent (Tynn #1289), made with this host's own pairing: the asker hears only that it was made.
     'agents.renewTynnKey',
     // Whose value of a shared agent's setting it is (Tynn #1005): it may widen what an agent does here, and speaks to Tynn as this host's person.

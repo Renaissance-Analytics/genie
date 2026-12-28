@@ -1,5 +1,5 @@
-import { AGENT_NAME, RESERVED_AGENT_NAMES } from './agent-adoption.js';
 import { agentPersonaText } from './agent-config.js';
+import { agentNameRefusal } from './agent-names.js';
 import { ACP_PROVIDERS } from './engine.js';
 
 /**
@@ -25,18 +25,14 @@ export interface NewAgentInput {
     readonly existing: readonly string[];
     /** The workspace's one Tynn grant (`sacred_agent_name`), which unlocks exactly that reserved name. */
     readonly sacredName: string | null;
+    /** The folders its agents use, by folder: a renamed one may still be in the folder of its old name (Tynn #1277). */
+    readonly folders?: Readonly<Record<string, string>>;
 }
 
 /** Why this cannot be created, in words a person can act on — or `null`. */
 export function newAgentRefusal(input: NewAgentInput): string | null {
-    const name = input.name;
-    if (name === '') return 'The agent needs a name.';
-    if (!AGENT_NAME.test(name)) return `"${name}" cannot be an agent name: start with a letter, then lower-case letters, digits and dashes, at most 40.`;
-    if (RESERVED_AGENT_NAMES.includes(name)) {
-        const granted = (input.sacredName ?? '').trim().toLowerCase();
-        if (granted !== name) return `"${name}" is a reserved name and cannot be used for an agent. Reserved: ${RESERVED_AGENT_NAMES.join(', ')}.`;
-    }
-    if (input.existing.some((n) => n.trim().toLowerCase() === name)) return `This workspace already has an agent named ${name}.`;
+    const refused = agentNameRefusal(input);
+    if (refused !== null) return refused;
     if (input.purpose.trim() === '') return 'The agent needs a purpose: what it is for. It goes into its AGENT.md and the workspace’s project.json.';
     if (!(ACP_PROVIDERS as readonly string[]).includes(input.provider)) return `An agent here runs on ${ACP_PROVIDERS.join(' or ')}; "${input.provider}" is not one of them.`;
     return null;

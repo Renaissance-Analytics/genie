@@ -2,6 +2,7 @@ import { lstat, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { McpServer } from '@particle-academy/prism-acp';
 import { agentConfigsOf } from '../core/agent-config.js';
+import { configKeyOf } from '../core/agent-folder.js';
 import type { AgentRecord } from '../core/identity.js';
 import type { Doubt, LookedFor } from '../core/agent-whereabouts.js';
 import { tynnProjectIdOf } from '../core/issue-watch.js';
@@ -53,6 +54,8 @@ export interface AgentTynnPrepOptions {
     readonly log?: (line: string) => void;
     /** The agent as it is now, for a mount that is finished later; null = no longer here (Tynn #1016). Absent = as it was. */
     readonly current?: (id: string) => AgentRecord | null;
+    /** This machine's agents: with a new record of keys each asks for its own again (Tynn #1277). */
+    readonly agents?: () => readonly AgentRecord[];
     /** What was owed to Tynn was looked at after an unmount: some of it may wait for Tynn. */
     readonly onSettled?: () => void;
     /** How long a click waits for a mount. Absent = {@link MOUNT_WAIT_MS}. */
@@ -510,7 +513,28 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
     /** What the agent is for, as its workspace's project.json says it. */
     const purposeOf = async (agent: AgentRecord): Promise<string | null> => {
         const text = await linkedText(agent);
-        return text === null ? null : agentConfigsOf(JSON.parse(text))[agent.name]?.purpose ?? null;
+        const configs = agentConfigsOf(text === null ? null : JSON.parse(text)), key = configKeyOf(configs, agent);
+        return key === null ? null : configs[key]!.purpose;
+    };
+
+    /**
+     * THE DAMAGED RECORD OF THIS COMPUTER'S KEYS IS PUT ASIDE (Tynn #1277), and each agent here whose workspace is linked asks for a
+     * key again: a running one through `recovery`, as after a sign-in. False: it can be read after all. Words: why not.
+     */
+    const newRecord = async (asked: AgentRecord): Promise<boolean | string> => {
+        if (options.tynn()?.status().signedIn !== true) return 'Sign in to Tynn first (Settings → Accounts), then start a new record.';
+        try { if (!await tokens.startAnew()) return false; } catch { return 'The damaged record could not be put aside. Try again.'; }
+        options.log?.('the record of this computer’s Tynn keys was damaged: put aside, and a new one is begun');
+        await begun(asked.id);
+        for (const agent of options.agents?.() ?? []) {
+            const text = agent.id === asked.id ? null : await linkedText(agent).catch(() => null);
+            if (text === null || tynnProjectIdOf(text) === null) continue;
+            keep(agent.id, null);
+            await begun(agent.id);
+            const path = options.workspaces()!.find((w) => w.id === agent.workspaceId)!.path;
+            if (without.has(agent.id)) without.set(agent.id, 'refused'); else { owing.set(agent.id, { held: { agent, path, text }, code: 'refused' }); tell(agent.id); }
+        }
+        return true;
     };
 
     /**
@@ -524,7 +548,11 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         let text: string | null;
         try { text = await projectText(workspace.path); } catch { return { ok: false, reason: 'The workspace’s link to Tynn could not be read.' }; }
         await options.ready?.();
-        const result = await tokens.ensure({ ...about({ agent, path: workspace.path, text }, options.tynn() ?? null), renew: true, revokeUnused });
+        const anew = keys.get(agent.id) === 'damaged' ? await newRecord(agent) : null;
+        if (typeof anew === 'string') return { ok: false, reason: anew };
+        const held: Held = { agent, path: workspace.path, text };
+        const result = anew ? await keyOf(held, options.tynn() ?? null) : await tokens.ensure({ ...about(held, options.tynn() ?? null), renew: true, revokeUnused });
+        if (anew) mounted(held, result);
         if (result.status === 'unlinked') return { ok: false, reason: 'This workspace is not linked to Tynn.' };
         if (result.status === 'failed') { if (result.key) keep(agent.id, result.key); return { ok: false, reason: result.reason, ...(result.key ? { state: result.key } : {}) }; }
         const made = result.status === 'minted';
@@ -533,5 +561,5 @@ export function agentTynnPrep(options: AgentTynnPrepOptions) {
         return { ok: true, made };
     };
 
-    return { mount, missing, leave, hasKey, placeOf, whoIs: tokens.whoIs, restored, owedFromBefore, settleOwed, prepare, takeOver, note, recovery, waiting, bindings, purposeOf, renew, keyState, legacyKeys: tokens.legacyKeys, lostKeys: tokens.lostKeys };
+    return { renamed: tokens.renamed, mount, missing, leave, hasKey, placeOf, whoIs: tokens.whoIs, restored, owedFromBefore, settleOwed, prepare, takeOver, note, recovery, waiting, bindings, purposeOf, renew, keyState, legacyKeys: tokens.legacyKeys, lostKeys: tokens.lostKeys };
 }

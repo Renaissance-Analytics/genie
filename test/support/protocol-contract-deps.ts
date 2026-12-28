@@ -46,6 +46,7 @@ export function protocolContractDeps(root: string): HostApiDeps {
             setAutoApprove: async () => ({ ok: true }), setManageTabs: async () => ({ ok: true }), setDrivePages: async () => ({ ok: true }), setAppWakeCap: async () => ({ ok: true }), setMcpServer: async () => ({ ok: true }), setSkill: async () => ({ ok: true }),
             setIssueWatch: async () => ({ ok: true }), setPermissions: async () => ({ ok: true }), setModel: async () => ({ ok: true }),
             models: async () => ({ ok: true }),
+            rename: async () => ({ ok: true, name: 'nova' }),
             renewTynnKey: async () => ({ ok: true, made: true }),
             settleTynnSync: async () => ({ ok: true }),
             diagnose: async () => ({ ok: true, diagnosis: { state: 'healthy', fault: false, cause: null, repair: null } }),

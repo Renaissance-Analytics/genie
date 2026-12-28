@@ -79,6 +79,7 @@ function fakes() {
             setAccessScope: async (id, scope) => { calls.push(`agent-scope:${id}:${scope}`); return { ok: true }; },
             setAccessAgents: async (id, ids) => { calls.push(`agent-chosen:${id}:${ids === null ? 'off' : ids.join(',')}`); return { ok: true }; },
             models: async (id, refresh) => { calls.push(`agent-models:${id}:${refresh}`); return { ok: true }; },
+            rename: async (id, to) => { calls.push(`agent-rename:${id}:${String(to)}`); return { ok: true, name: String(to) }; },
             renewTynnKey: async (id, revokeUnused) => { calls.push(`agent-renew-tynn-key:${id}:${String(revokeUnused)}`); return { ok: true, made: true }; },
             settleTynnSync: async (...asked) => { calls.push(`agent-sync:${JSON.stringify(asked)}`); return { ok: true }; },
             setAutoApprove: async (id, on) => { calls.push(`agent-auto:${id}:${on}`); return { ok: true }; },
@@ -187,6 +188,12 @@ describe('invoke', () => {
         expect(f.calls).toEqual(['agent-restart:agent_a:fresh', 'agent-delete:agent_a:delete', 'agent-switch:agent_a:codex', 'agent-budget:agent_a:null']);
     });
 
+    it('agents.rename names the agent, and leaves the name to the operation (Tynn #1277)', async () => {
+        const f = fakes(), api = buildHostApi(f.deps);
+        expect(await api.invoke('agents.rename', [null, 'nova'])).toMatchObject({ ok: false });
+        expect(await api.invoke('agents.rename', ['agent_a', 'nova'])).toEqual({ ok: true, name: 'nova' });
+        expect(f.calls.filter((c) => c.startsWith('agent-rename'))).toEqual(['agent-rename:agent_a:nova']);
+    });
     it('agents.settleTynnSync takes a known setting, whose value, and what was shown, and nothing else (Tynn #1005)', async () => {
         const f = fakes();
         const api = buildHostApi(f.deps);

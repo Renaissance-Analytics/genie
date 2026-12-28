@@ -27,6 +27,8 @@ export const HOST_ACTIONS = {
     // Tynn answers a second one as it did the first (Tynn #1275).
     'agent.restore': check,
     'agent.settle-delete': check,
+    // Asked again it is "already called that": nothing is moved twice (Tynn #1277).
+    'agent.rename': answer,
     'agent.start': answer,
     'agent.stop': answer,
     'agent.stop-turn': progress,

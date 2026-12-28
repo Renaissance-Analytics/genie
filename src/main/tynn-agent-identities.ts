@@ -1,6 +1,7 @@
 import type { TynnMismatchKind } from '../core/tynn-api-version.js';
 import { answeredApart, isApart, tynnApart } from '../core/tynn-apart.js';
-import { readFile } from 'node:fs/promises';
+import { readFile, rename } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import type { Doubt, LookedFor } from '../core/agent-whereabouts.js';
 import { isAcpProvider } from '../core/engine.js';
 import type { AgentRecord } from '../core/identity.js';
@@ -65,7 +66,7 @@ interface Stored {
     readonly projectId: string;
     readonly genieId: string;
     readonly remoteAgentId: string;
-    /** Its name here, which never changes; a record from before Tynn #1315 has none, and Tynn's name stands for it. */
+    /** Its name here (`renamed`, Tynn #1277); a record from before Tynn #1315 has none, and Tynn's name stands for it. */
     readonly name?: string;
     /**
      * `owed` (Tynn #1315): this agent is no longer on this computer and another one here has its Tynn agent now. Its key still
@@ -154,7 +155,7 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
             const records = object(parsed?.records);
             if (parsed?.version !== 1 || !records) throw new Error();
             return records as unknown as Record<string, Stored>;
-        } catch { throw new ProvisionFailure('storage', 'The private Tynn agent vault is invalid; no new key was requested.'); }
+        } catch { throw new ProvisionFailure('storage', 'The private Tynn agent vault is invalid; no new key was requested.', 'damaged'); }
     };
 
     /** `change` answers the records as they are to be, or null to leave them. */
@@ -320,8 +321,11 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
         let adopted: TynnAgentSettings | undefined;
         let kept: WiderSettings | undefined;
         if (!remote) {
-            const named = agents.filter((a) => a!.name.toLowerCase() === agent.name.toLowerCase()) as RemoteAgent[];
-            const same = named.length === 1 && named[0]!.name === agent.name && named[0]!.external_id !== null ? named[0]! : undefined;
+            const called = (name: string) => agents.filter((a) => a!.name.toLowerCase() === name.toLowerCase()) as RemoteAgent[];
+            // Renamed here before Tynn heard of it (Tynn #1277): it is the shared agent of its old name, which then gets the new one.
+            const name = [agent.name, ...(agent.formerNames ?? [])].find((n) => called(n).length > 0) ?? agent.name;
+            const named = called(name);
+            const same = named.length === 1 && named[0]!.name === name && named[0]!.external_id !== null ? named[0]! : undefined;
             /*
              * THE SHARED AGENT (Tynn #1016; the owner's ruling #1003: agents belong to the workspace, keys are minted per
              * person on mount). Tynn's agent of exactly this name, registered by ANOTHER machine, is this agent: it gets a key
@@ -531,7 +535,31 @@ export function tynnAgentIdentities(ports: AgentCredentialPorts) {
         if (owed.wiped) await drop();
     }
 
+    /** An agent here has another name (Tynn #1277). What is owed to Tynn for one that left keeps its own. */
+    async function renamed(genieId: string, name: string): Promise<void> {
+        await rewrite((records) => {
+            const mine = Object.entries(records).filter(([, r]) => object(r) && r.genieId === genieId && r.state !== 'owed' && r.name !== name);
+            return mine.length === 0 ? null : { ...records, ...Object.fromEntries(mine.map(([key, r]) => [key, { ...r, name }])) };
+        });
+    }
+    /**
+     * A NEW RECORD IN PLACE OF A DAMAGED ONE (Tynn #1277), for the person's click alone. The damaged one is put aside as it is.
+     * False: it can be read, and nothing is done.
+     */
+    function startAnew(): Promise<boolean> {
+        const run = async (): Promise<boolean> => {
+            try { await load(); return false; } catch (error) { if (!(error instanceof ProvisionFailure) || error.key !== 'damaged') throw error; }
+            // Beside its folder: that one holds this record alone (private-credentials.ts).
+            try { await rename(ports.file, `${dirname(ports.file)}.json.corrupt-${Date.now()}`); } catch { throw notKept('save'); }
+            offered.clear();
+            return true;
+        };
+        const work = writes.then(run, run); writes = work.catch(() => {}); return work;
+    }
+
     return {
+        renamed,
+        startAnew,
         bindings,
         places,
         whoIs,

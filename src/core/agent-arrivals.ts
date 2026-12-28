@@ -48,7 +48,7 @@ export function lastChanges(rows: readonly Record<string, unknown>[], upTo: numb
     for (const row of rows) {
         if ((row.revision as number) > upTo || !isRecord(row.changes)) continue;
         for (const k of ARRIVES) {
-            const field = row.changes[`config.${k}`];
+            const field = row.changes[k === 'name' ? 'name' : `config.${k}`];
             if (found[k] !== undefined || field === undefined) continue;
             const person = isRecord(row.person) && words(row.person.id) ? { id: row.person.id, name: words(row.person.name) ? row.person.name : '' } : null;
             found[k] = {
@@ -75,6 +75,7 @@ const onAgain = (mine: unknown, tynn: unknown): string[] => names(mine).filter((
 function known(key: SyncKey, v: unknown): boolean {
     switch (key) {
         case 'provider': return typeof v === 'string' && isAcpProvider(v);
+        case 'name': return words(v);
         case 'model': return v === null || (words(v) && !v.startsWith('-'));
         case 'mode': return v === 'automated' || v === 'manual';
         case 'permissions': case 'auto_approve': case 'access_scope': return sharedOf(key, v) !== null;
@@ -94,7 +95,7 @@ function widens(key: SyncKey, tynn: unknown, s: Standing, agent: AgentRecord): b
 const NARROWS: readonly SyncKey[] = ['permissions', 'auto_approve', 'access_scope'];
 
 /** What becomes of each setting on its way here. A provider and its model are one choice. */
-export function arrivalsOf(s: Standing, more: Arriving, agent: AgentRecord, providerHere: (provider: string) => boolean): { readonly [K in SyncKey]?: Arrival } {
+export function arrivalsOf(s: Standing, more: Arriving, agent: AgentRecord, providerHere: (provider: string) => boolean, /** Why it cannot be called that here, or null. */ nameHere: (name: string) => string | null = () => null): { readonly [K in SyncKey]?: Arrival } {
     const out: Partial<Record<SyncKey, Arrival>> = {};
     const there = changedThere(s);
     for (const k of there) {
@@ -107,6 +108,7 @@ export function arrivalsOf(s: Standing, more: Arriving, agent: AgentRecord, prov
         else if (!known(k, v)) { if (v !== null) out[k] = { how: 'stays', why: `${labelOf(k)}: this Genie does not know Tynn’s value, so ${agent.name} keeps its own here.` }; }
         else if (more.keep[k] === sign && !change.own) out[k] = { how: 'kept' };
         else if (k === 'provider' && !providerHere(v as string)) out[k] = { how: 'stays', why: `Tynn says ${providerName(v)}. It is not set up here, so ${agent.name} stays on ${providerName(agent.provider)}.` };
+        else if (k === 'name' && nameHere(v as string) !== null) out[k] = { how: 'stays', why: nameHere(v as string)! };
         else {
             const wider = widens(k, v, s, agent), allowed = more.allow[k] === sign;
             out[k] = wider && !change.own && !allowed ? { how: 'ask' } : { how: 'apply', narrows: NARROWS.includes(k) && !wider, allowed };

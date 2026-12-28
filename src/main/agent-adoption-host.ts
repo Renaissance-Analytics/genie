@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { importedAgents, type AgentFile, type ImportedAgent, type SharedOnly } from '../core/agent-adoption.js';
 import { agentConfigsOf } from '../core/agent-config.js';
+import type { NamedAgent } from '../core/agent-folder.js';
 import type { ArchivedAgent } from '../core/agent-archive.js';
 import type { AcpProvider } from '../core/engine.js';
 import type { IssueWatchSetting } from '../core/issue-watch.js';
@@ -18,7 +19,9 @@ import type { SharedAgents } from './tynn-shared-settings.js';
 
 export interface AgentAdoptionPorts extends AgentConfigFs {
     workspace(id: string): { id: string; path: string } | null;
-    agentsOf(workspaceId: string): readonly { id?: string; name: string }[];
+    agentsOf(workspaceId: string): readonly (NamedAgent & { readonly id?: string })[];
+    /** Its renamed agents go over to the folder git brought meanwhile (agent-rename.ts, Tynn #1277). */
+    followFolders?(workspaceId: string): Promise<void>;
     register(input: { workspaceId: string; provider: AcpProvider; name: string; instructions: string }): Promise<{ id: string; name: string }>;
     /** The mount's Tynn half (agent-tynn-prep.ts `mount`, Tynn #1016), asked last: what the person took of the shared settings is then the agent's own. */
     mountInTynn?(agentId: string): Promise<string | null>;
@@ -65,6 +68,7 @@ export async function readImportedAgents(ports: AgentAdoptionPorts, workspaceId:
     if (!workspace) return { ok: false, reason: `no workspace ${workspaceId}` };
     // A move that cannot be made (no project.json, a newer schema) leaves the files as they are; the listing goes on.
     await moveAgentFrontmatter(ports, workspace.path);
+    await ports.followFolders?.(workspaceId).catch(() => {});
     const dir = join(workspace.path, '.agents');
     let folders: readonly string[];
     try {

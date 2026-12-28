@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { agentConfigWrite } from '../core/agent-config.js';
 import { agentFileText, agentSlug, newAgentRefusal } from '../core/agent-create.js';
+import { foldersOf, type NamedAgent } from '../core/agent-folder.js';
 import type { AcpProvider } from '../core/engine.js';
 import { moveAgentFrontmatter, type AgentConfigFs } from './agent-config-host.js';
 
@@ -19,7 +20,7 @@ import { moveAgentFrontmatter, type AgentConfigFs } from './agent-config-host.js
 
 export interface AgentCreatePorts extends AgentConfigFs {
     workspace(id: string): { id: string; path: string } | null;
-    agentsOf(workspaceId: string): readonly { name: string }[];
+    agentsOf(workspaceId: string): readonly NamedAgent[];
     exists(path: string): Promise<boolean>;
     mkdirp(dir: string): Promise<void>;
     register(input: { workspaceId: string; provider: AcpProvider; name: string; instructions: string }): Promise<{ id: string; name: string }>;
@@ -50,7 +51,7 @@ export async function createAgent(
     try {
         let sacredName: string | null = null;
         try { sacredName = (await ports.sacredName?.(workspaceId)) ?? null; } catch { sacredName = null; }
-        const refusal = newAgentRefusal({ name, purpose: input.purpose, provider: input.provider, existing: ports.agentsOf(workspaceId).map((a) => a.name), sacredName });
+        const refusal = newAgentRefusal({ name, purpose: input.purpose, provider: input.provider, existing: ports.agentsOf(workspaceId).map((a) => a.name), folders: foldersOf(ports.agentsOf(workspaceId)), sacredName });
         if (refusal !== null) return { ok: false, reason: refusal };
 
         await moveAgentFrontmatter(ports, workspace.path);

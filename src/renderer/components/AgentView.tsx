@@ -86,6 +86,8 @@ import { costWords } from '../../core/cost-words.js';
 import { ProviderQuote } from './ProviderQuote.js';
 import { ChatNotSaved } from './ChatNotSaved.js';
 import { StartFailureCard, type StartFixAnswer } from './StartFailureCard.js';
+import type { RenameAnswer } from '../../core/agent-names.js';
+import { AgentName } from './AgentName.js';
 import { TynnKeyStrip } from './TynnKeyStrip.js';
 import { TynnSyncMark, TynnSyncStrip, type SettleSync } from './TynnSync.js';
 import type { AgentSyncView } from '../../core/agent-sync-state.js';
@@ -191,6 +193,8 @@ export interface AgentOpsProps {
     /** The agent's own half of who may message it (§6.4). */
     readonly accessScope: 'none' | 'self' | 'specific' | 'all';
     readonly onSetMode: (mode: 'automated' | 'manual') => void;
+    /** Another name for it (Tynn #1277). Absent = an older host, or this window may not. */
+    readonly onRename?: ((to: string) => Promise<RenameAnswer>) | undefined;
     /** "Make a new key" (Tynn #1289). Absent = an older host. */
     readonly onRenewTynnKey?: ((revokeUnused: boolean) => Promise<RenewTynnKeyAnswer>) | undefined;
     /** Whose value of a setting is used, its own or Tynn's (Tynn #1005). Absent = this window may not say. */
@@ -1214,7 +1218,7 @@ function AgentViewBody({
                         const sections = settingsSections({
                             name: agent.name, workspaceId: agent.workspaceId,
                             fidelity: agent.fidelity, provider: agent.provider, ops: ops !== undefined,
-                            model: ops?.onSetModel !== undefined, tools: ops?.onSetPermissions !== undefined, autonomous: ops?.onSetAutoApprove !== undefined,
+                            rename: ops?.onRename !== undefined, model: ops?.onSetModel !== undefined, tools: ops?.onSetPermissions !== undefined, autonomous: ops?.onSetAutoApprove !== undefined,
                             manageTabs: ops?.onSetManageTabs !== undefined, drivePages: ops?.onSetDrivePages !== undefined,
                             issueWatch: ops?.onSetIssueWatch !== undefined && ops.issueWatch !== undefined,
                             persona: persona !== null, skills: session?.extensions != null || (ops?.skillsOff?.length ?? 0) > 0, mcp: ops?.mcp !== undefined,
@@ -1308,6 +1312,7 @@ function AgentViewBody({
                                         <LookOff>
                                         <div data-settings-section={shown} className="mx-auto max-w-[820px] px-5 py-3">
                                             {/* ── GENERAL: provider and model first (the owner's first ask), mode, run controls; Remove at the foot. */}
+                                            {ops?.onRename && has.has('name') ? <AgentName key={agent.id} agentId={agent.id} name={agent.name} renaming={agent.renaming} onRename={ops.onRename} /> : null}
                                             {ops && has.has('provider') ? (
                                                 <div data-settings-row="provider-model" className="grid grid-cols-1 gap-3 border-b border-[var(--border-1)] pb-3 md:grid-cols-2">
                                                     {/* PROVIDER: the CLI it runs on; changing it is Switch driver — identity, inbox and history stay, and
