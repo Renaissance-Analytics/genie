@@ -307,7 +307,8 @@ try {
         return page.evaluate(async (d, places) => {
             const i = new Image(); i.src = `data:image/png;base64,${d}`; await i.decode();
             const c = new OffscreenCanvas(i.width, i.height).getContext('2d'); c.drawImage(i, 0, 0);
-            return places.map(([x, y]) => [...c.getImageData(Math.round(x), Math.round(y), 1, 1).data].slice(0, 3).join(','));
+            const dots = i.width / innerWidth;
+            return places.map(([x, y]) => [...c.getImageData(Math.round(x * dots), Math.round(y * dots), 1, 1).data].slice(0, 3).join(','));
         }, data, at);
     };
     /** Nothing of the open mail is wider than its place. */
@@ -330,11 +331,12 @@ try {
     const drawn = async (label) => { await sleep(700); const b = await frameBox(); const [band] = await colours([b.x + b.width / 2, b.y + 20]); return { label, ...b, band }; };
     const desk = await drawn('desktop');
     check('13', desk.inside >= 600 && desk.band === '0,170,119', 'as wide as a desktop: at least 600 px, by the mail’s own rules too', desk);
-    const linkAt = await (async () => {
-        // The green button: the first place down the frame, a little in from the card's left edge, that has its colour.
-        const x = desk.x + desk.width / 2 - 200, ys = Array.from({ length: Math.floor(desk.height / 12) }, (_, i) => desk.y + 60 + i * 12), found = await colours(...ys.map((y) => [x, y]));
+    /** The mail's green button: the first place down the frame, a little in from the card's left edge, that has its colour. */
+    const greenAt = async (b) => {
+        const x = b.x + b.width / 2 - 200, ys = Array.from({ length: Math.floor((b.height - 66) / 6) }, (_, i) => b.y + 60 + i * 6), found = await colours(...ys.map((y) => [x, y]));
         const i = found.indexOf('15,118,110'); return i === -1 ? null : { x, y: ys[i] + 4 };
-    })();
+    };
+    const linkAt = await greenAt(desk);
     demand(linkAt, 'the mail’s button is not on the screen');
     const corner = [desk.x + 4, desk.y + desk.height - 6], around = [[linkAt.x, linkAt.y + 60], [linkAt.x + 150, linkAt.y + 62], [linkAt.x + 60, linkAt.y - 30]];
     const before2 = await colours(corner, ...around);
@@ -346,13 +348,26 @@ try {
     const [off] = await colours(corner);
     await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...linkAt }); await sleep(500);
     const [on] = await colours(corner);
-    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: desk.x + 300, y: desk.y - 125 }); await sleep(500);
-    const [once] = await colours(corner);
-    // A mouse that leaves goes on moving.
-    for (let i = 1; i <= 5; i++) { await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: desk.x + 300 + 10 * i, y: desk.y - 125 }); await sleep(100); }
-    await sleep(400);
-    const [out] = await colours(corner);
-    check('14b', off === before2[0] && on === '24,24,27' && out === before2[0], 'and it goes with the mouse: beside the link, and out of the mail', { off, on, once, out });
+    check('14b', off === before2[0] && on === '24,24,27', 'and it goes when the mouse goes from the link to what is beside it', { off, on });
+    // Out of the mail: with the machine's own pointer, since DevTools' mouse goes to one frame and does not tell the other that it left.
+    if (WIN) console.log('NOTE not checked on Windows: that the address goes when the mouse leaves the mail');
+    else {
+        await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: linkAt.x, y: linkAt.y + 90 });
+        await page.send('Emulation.clearDeviceMetricsOverride'); await sleep(1000);
+        const { moveCursor } = await import('./launcher-row-lib.mjs');
+        const clients = JSON.parse(spawnSync('hyprctl', ['-i', '0', '-j', 'clients'], { encoding: 'utf8', timeout: 10_000 }).stdout || '[]'), w = clients.find((c) => c.pid === app.pid);
+        demand(w, 'the window is not on the screen');
+        // This window is lower than the pictures' one: the whole frame is brought into sight.
+        await page.evaluate(() => { document.querySelector('iframe[data-mail-html]').scrollIntoView({ block: 'end' }); return true; }); await sleep(500);
+        const inner = await page.evaluate(() => [innerWidth, innerHeight]), at = [w.at[0] + (w.size[0] - inner[0]) / 2, w.at[1] + w.size[1] - inner[1]];
+        const b = await frameBox(), link = await greenAt(b), edge = [b.x + 4, b.y + b.height - 6];
+        demand(link, 'the mail’s button is not on the screen');
+        const real = async (x, y) => { const how = moveCursor(Math.round(at[0] + x), Math.round(at[1] + y)); await sleep(700); return { how, edge: (await colours(edge))[0] }; };
+        const beside = await real(b.x + b.width / 2, b.y - 60), over = await real(link.x, link.y), left = await real(b.x + b.width / 2, b.y - 60);
+        check('14c', beside.edge !== '24,24,27' && over.edge === '24,24,27' && left.edge === beside.edge, 'with the machine’s own pointer: there on the link, gone when it leaves the mail', { window: [w.at, w.size, inner], beside, over, left });
+        await real(3, 3);
+        await windowIs(1920); await sleep(700);
+    }
     await press('[data-mail-wide="phone"]');
     const phone = await drawn('phone');
     check('15', phone.inside === 390 && phone.width === 390 && phone.band === '170,0,119', 'as wide as a phone: 390 px of the frame itself, and the mail’s rules for narrow screens act', phone);
