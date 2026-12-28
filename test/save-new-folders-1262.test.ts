@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { nodeEnvelopeFs } from '../src/main/envelope-sites-host.js';
 import { WorkspaceSave, type SaveGit } from '../src/main/workspace-save-host.js';
+import { withProjectJson } from './helpers/project-json.js';
 
 /**
  * SAVE TO REPO ON A REAL DISK (Tynn #1262). A workspace that never had a flow, a process or tabs in its repo has no `.flows`,
@@ -108,7 +109,7 @@ describe('a save that stops part of the way', () => {
     const failing = (path: string, error: Error) => {
         const real = nodeEnvelopeFs();
         const live = async () => ({ manifest: { name: 'Acme two' }, manifestText: await readFile(join(ws, 'project.json'), 'utf8'), files: [FLOW, PROCESS].map((p) => ({ path: p, value: { saved: p } })) });
-        return new WorkspaceSave({ git, liveModel: live, fs: { ...real, writeTextAtomic: async (at, text) => { if (at.endsWith(path)) throw error; await real.writeTextAtomic(at, text); } } });
+        return new WorkspaceSave({ git, liveModel: live, fs: withProjectJson({ ...real, writeTextAtomic: async (at: string, text: string) => { if (at.endsWith(path)) throw error; await real.writeTextAtomic(at, text); } }) });
     };
     const coded = (code: string, message: string) => Object.assign(new Error(message), { code });
 

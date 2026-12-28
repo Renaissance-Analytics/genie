@@ -8,17 +8,18 @@ import { EnvelopeSites } from '../src/main/envelope-sites-host.js';
 import { ProcessSupervisor } from '../src/main/process-supervisor.js';
 import { SiteManager } from '../src/main/site-manager.js';
 import type { PtyPort } from '../src/main/terminal-host.js';
+import { withProjectJson } from './helpers/project-json.js';
 
 const pty: PtyPort = { open: () => { throw new Error('this fixture never starts a site'); }, write: () => true, resize: () => true, kill: () => true, scrollback: () => '', onData: () => () => {}, onExit: () => () => {} };
 function fixture() {
     const root = join('/fixture', 'ghost');
     const files = new Map<string, string>(), reads: string[] = [], writes: string[] = [];
     const sites = new SiteManager({ supervisor: new ProcessSupervisor(pty, { now: () => 0, schedule: () => () => {} }), allocatePort: () => 4500, caddyBin: '/fake/caddy', configDir: '/fake/config', writeConfig: () => {}, phpWorkers: 1 });
-    const envelope = new EnvelopeSites(sites, { fs: {
-        readText: async (path) => { reads.push(path); return files.get(path) ?? null; },
-        exists: async (path) => { reads.push(path); return path === root || files.has(path); },
-        writeTextAtomic: async (path, text) => { writes.push(path); files.set(path, text); },
-    }, runState: { load: async () => [], save: async () => {} }, trust: { load: async () => null, save: async () => {} }, envFor: () => ({}) });
+    const envelope = new EnvelopeSites(sites, { fs: withProjectJson({
+        readText: async (path: string) => { reads.push(path); return files.get(path) ?? null; },
+        exists: async (path: string) => { reads.push(path); return path === root || files.has(path); },
+        writeTextAtomic: async (path: string, text: string) => { writes.push(path); files.set(path, text); },
+    }), runState: { load: async () => [], save: async () => {} }, trust: { load: async () => null, save: async () => {} }, envFor: () => ({}) });
     const manifest = (name: string) => files.set(join(root, 'project.json'), JSON.stringify({ name: 'Ghost', sites: { entry: { repo: '', name, kind: 'http', runMode: 'host', enabled: false, hostPort: 4500 } } }));
     return { root, reads, writes, sites, envelope, manifest };
 }
