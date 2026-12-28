@@ -337,6 +337,8 @@ describe('on screen', () => {
         await click([...block.querySelectorAll('button, [role="radio"]')].find((b) => b.textContent?.trim() === 'Choose'));
         expect(asked(onAct)).toEqual([{ kind: 'follow', provider: 'claude', mode: 'choose', parts: SAME }]);
         const chosen = settings(view('choose', SAME), onAct);
+        // The change of mode is over once the host shows it; until then no part of the list changes (Tynn #1285).
+        await act(async () => {});
         expect([...chosen.querySelectorAll('[data-follow-part]')].map((p) => [p.getAttribute('data-follow-part'), p.getAttribute('data-on')])).toEqual(ALL.map((id) => [id, 'true']));
         expect(chosen.querySelector('[data-follow-part="plugins"] [data-follow-found]')!.textContent).toBe('3 found');
         expect(chosen.querySelector('[data-follow-never]')!.textContent).toContain('Never shared');
