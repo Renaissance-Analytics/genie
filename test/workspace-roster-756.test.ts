@@ -3,6 +3,7 @@ import { importedAgents } from '../src/core/agent-adoption.js';
 import { agentConfigsOf } from '../src/core/agent-config.js';
 import { adoptAgent, type AgentAdoptionPorts } from '../src/main/agent-adoption-host.js';
 import { restoreWorkspaceSettings, type RestorePorts } from '../src/main/workspace-restore-host.js';
+import { withProjectJson } from './helpers/project-json.js';
 
 /**
  * A CLONE'S ROSTER AND WORKSPACE SETTINGS (Tynn #756, PR8). The agents a clone came with are OFFERED, never automatic (Genie 1's rule:
@@ -43,8 +44,7 @@ function adoption(manifest: Record<string, unknown>, over: { defaultAgent?: stri
         workspace: (id) => (id === 'acme' ? { id, path: ROOT } : null),
         agentsOf: () => [],
         listDirs: async () => ['lift', 'scout'],
-        readText: async (p) => files[p.replace(/\\/g, '/')] ?? null,
-        writeTextAtomic: async () => {},
+        ...withProjectJson({ readText: async (p) => files[p.replace(/\\/g, '/')] ?? null, writeTextAtomic: async () => {} }),
         register: async (input) => { registered.push(input); return { id: `agent_${input.name}`, name: input.name }; },
         setIssueWatch: async (id, setting) => { watches.push([id, setting]); },
         chosenDefaultAgentOf: () => over.defaultAgent ?? null,

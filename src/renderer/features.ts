@@ -12,6 +12,7 @@ import type { FlowForm, KnowledgeForm, Problem, ServiceForm, SiteForm, SiteFormD
 import type { DockerView } from '../core/docker-keeper.js';
 import type { ServiceInstance } from '../core/services.js';
 import type { ToolStatus } from '../core/toolchain.js';
+import type { ComposerView } from '../core/php-composer.js';
 import type { KeptPatch } from '../core/patch-line.js';
 import type { RepairFinding } from '../core/toolchain-repair.js';
 import type { DeckItem } from '../core/deck.js';
@@ -372,7 +373,9 @@ export interface ToolchainSection {
     /** Each language's default version (`null` = the system's own), read from Genie's `current/<lang>` links. */
     readonly defaults?: Readonly<Record<'node' | 'go' | 'php' | 'python' | 'dotnet' | 'rust' | 'ruby' | 'java', string | null>>;
     /** The machine's own PATH: whether Genie's defaults are on it, where, and exactly what would change (plan TC3b). */
-    readonly machinePath?: { readonly applied: boolean; readonly where: readonly string[]; readonly entries: readonly string[]; readonly targets: readonly string[] };
+    readonly machinePath?: { readonly applied: boolean; readonly where: readonly string[]; readonly entries: readonly string[]; readonly targets: readonly string[]; readonly missing?: readonly string[] };
+    /** Genie's own Composer, the other copies, and the old aliases that go past it (Tynn #1396). */
+    readonly composer?: ComposerView;
 }
 
 export interface FeatureData {
@@ -667,6 +670,8 @@ export type FeatureAction =
     | { kind: 'toolchain.setDefault'; lang: 'node' | 'go' | 'php' | 'python' | 'dotnet' | 'rust' | 'ruby' | 'java'; version: string | null }
     /** Put Genie's defaults on the machine's own PATH (`apply`, with `consent`), or take them off (Undo). */
     | { kind: 'toolchain.machinePath'; apply: boolean; consent?: boolean }
+    /** Take one old `alias composer=…` line out of a startup file; a copy of the file is kept (Tynn #1396). `consent` is the person's click. */
+    | { kind: 'toolchain.composerAlias'; file: string; text: string; consent: boolean }
     /** An inline answer on a Deck item (the Deck resolves; core/deck-resolve.ts says what it means). */
     /** `note`: the person's words with the answer (beta.33 item 16), delivered to the asking agent. */
     /** `item`: the id it answers (core/deck-answer-wire.ts, Tynn #861); the host answers from its own record, never this copy. */
