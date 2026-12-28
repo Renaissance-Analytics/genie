@@ -300,7 +300,7 @@ describe('a finding does not turn on one word of the reviewer\'s', () => {
         // The first as a real review said it (Azure, 2026-12-28), and Genie left it out.
         for (const text of ['A session is refused once its expiry time has passed.', 'After the deadline has passed, the link is refused', 'Rows are removed when the retention period has passed.', 'A token is refused once its end date had passed and it is not renewed',
             // So did the review of the same day, of a session that is not over yet.
-            'Session lookup only accepts a session whose expiry time has not passed.', 'A session whose expiry time has passed is refused', 'The link works while its end date has not yet passed']) {
+            'Session lookup only accepts a session whose expiry time has not passed.', 'A session is refused whose expiry time has passed', 'The link works while its end date has not yet passed']) {
             expect([text, await told(text)]).toEqual([text, { finding: { text, where: TOLD.where }, claim: false }]);
         }
         for (const text of ['The check has passed', 'This passed the review', 'This has passed the last security audit.', 'All tests passed after the deadline has passed', 'The deadline has passed and the check has passed',

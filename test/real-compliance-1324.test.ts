@@ -47,7 +47,7 @@ async function judged(answer: Answer, mended = false): Promise<string[]> {
     const read = readReport('x.md', reportText(input.input, '2026-12-27', { state: 'none' }, SHIPPED));
     if (read.state !== 'known') throw new Error('not a report');
     const controls = new Map([...read.bodies].map(([id, body]) => [id, controlOf(body)!]));
-    return (judge(controls, readAll(mended), mended, Object.values(outputs).map((o) => o.reply)) as { ok: boolean; name: string }[]).filter((s) => !s.ok).map((s) => s.name);
+    return (judge(controls, readAll(mended), mended, Object.values(outputs as Record<string, { reply: string }>).map((o) => o.reply)) as { ok: boolean; name: string }[]).filter((s) => !s.ok).map((s) => s.name);
 }
 
 describe('the made-up repo', () => {
