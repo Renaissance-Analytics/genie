@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { cloudInstall } from '../src/core/cloud-accounts.js';
-import { AWS_SIGNER, CloudPrograms, installThroughToolchain, withCloudPrograms, type CloudProgramPorts } from '../src/main/cloud-programs.js';
+import { AWS_KEY, AWS_KEY_FINGERPRINT } from '../src/main/aws-signing-key.js';
+import { CloudPrograms, installThroughToolchain, withCloudPrograms, type CloudProgramPorts } from '../src/main/cloud-programs.js';
 import { cloudProgramStarter } from '../src/main/cloud-sign-in.js';
 import { pgpKey, signatureProblem } from '../src/main/pgp-signature.js';
 import { unzip } from '../src/main/unzip.js';
@@ -67,7 +68,7 @@ describe('a detached signature is checked against one key (Tynn #752)', () => {
         expect(() => pgpKey(s.armored, signer().fingerprint)).toThrow(/fingerprint/);
     });
     it('Amazon’s own key is the one Amazon names', () => {
-        expect(AWS_SIGNER.fingerprint).toBe('fb5db77fd5c118b80511ada8a6310acc4672475c');
+        expect(pgpKey(AWS_KEY, AWS_KEY_FINGERPRINT).fingerprint).toBe('fb5db77fd5c118b80511ada8a6310acc4672475c');
     });
 });
 
@@ -98,7 +99,7 @@ function machine(over: Partial<CloudProgramPorts> = {}) {
     const answers = { version: '', signature: { status: 'Valid', subject: AMAZON as string | null }, msi: 0 };
     const get = (url: string) => { fetched.push(url); return served.get(url) ?? null; };
     const ports: CloudProgramPorts = {
-        platform: 'linux', arch: 'x64', root: '/g/cloud', systemRoot: 'C:/Windows', localAppData: 'C:/Users/example/AppData/Local', awsKey: s.key,
+        platform: 'linux', arch: 'x64', root: '/g/cloud', systemRoot: 'C:/Windows', localAppData: 'C:/Users/example/AppData/Local', awsKey: () => s.key,
         fs: {
             exists: (p) => under(p).length > 0,
             list: (d) => [...new Set(under(d).map((f) => f.slice(clean(d).length + 1).split('/')[0]!))],
@@ -143,7 +144,7 @@ function machine(over: Partial<CloudProgramPorts> = {}) {
         };
         served.set(`${G}/components-2.json`, JSON.stringify({ version, components: [part('core', undefined, ['core-nix', 'core-win', 'python-nix', 'python-win']), part('core-nix', 'LINUX'), part('core-win', 'WINDOWS'), part('python-nix', 'LINUX', ['core']), part('python-win', 'WINDOWS', ['core']), part('kubectl')] }));
     };
-    return { programs: new CloudPrograms(ports), calls, fetched, events, served, answers, serveAws, serveGoogle, under };
+    return { ports, programs: new CloudPrograms(ports), calls, fetched, events, served, answers, serveAws, serveGoogle, under };
 }
 const TOOLS = ['aws-cli', 'gcloud'] as const;
 const windows = { platform: 'win32' as const, root: 'C:/g/cloud' };
@@ -161,6 +162,22 @@ describe('installing one of them (Tynn #752)', () => {
         // Only what this system needs, and nothing left of the download.
         if (tool === 'gcloud') expect(m.fetched.filter((u) => u.endsWith('.tar.gz')).map((u) => u.split('/').at(-1)).sort()).toEqual(['core-nix.tar.gz', 'core.tar.gz', 'python-nix.tar.gz']);
         expect(m.under('/g/cloud').filter((f) => f.includes('.new-'))).toEqual([]);
+    });
+    it('a key of Amazon’s that cannot be read stops no host: only an AWS archive is refused', async () => {
+        vi.resetModules();
+        vi.doMock('../src/main/aws-signing-key.js', () => ({ AWS_KEY: 'not a key', AWS_KEY_FINGERPRINT }));
+        try {
+            // What genie-host does with it at its start.
+            const { CloudPrograms: Fresh } = await import('../src/main/cloud-programs.js');
+            const m = machine(), programs = new Fresh({ ...m.ports, awsKey: undefined }); m.serveAws('2.44.8'); m.serveGoogle('596.0.2');
+            expect(programs.own('aws')).toBeNull();
+            expect(await programs.statuses()).toEqual([]);
+            const r = await programs.install('aws-cli', true);
+            expect(r).toMatchObject({ kind: 'not-installed' });
+            expect(reasonOf(r)).toContain('Amazon’s key could not be read');
+            expect(m.events).toEqual([]);
+            expect(await programs.install('gcloud', true)).toMatchObject({ kind: 'installed' });
+        } finally { vi.doUnmock('../src/main/aws-signing-key.js'); vi.resetModules(); }
     });
     it('without a yes nothing is even fetched', async () => {
         const m = machine(); m.serveAws('2.44.8');

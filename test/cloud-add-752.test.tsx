@@ -94,6 +94,49 @@ describe('in the host (Tynn #752)', () => {
         await vi.waitFor(() => expect(w.s.failures()[0]).toMatchObject({ reason: 'No room on the disk.', install: { tool: 'aws-cli' } }));
         expect(w.s.failures()[0]!.installing).toBeUndefined();
     });
+    it('installed, but what follows it breaks: the card is back with Retry, and nothing is left unhandled', async () => {
+        const unhandled = vi.fn();
+        process.on('unhandledRejection', unhandled);
+        try {
+            const account = { id: 'account_1', provider: 'claude', label: 'Work account', home: '/h', legacy: false, identity: { name: null, email: null, plan: null }, createdAt: '2026-12-28T00:00:00.000Z', configDir: '/g/account_1', method: 'cloud', cloud: AWS } as AccountRecord;
+            let there = false;
+            const w = world({ get: () => account, installProgram: async () => { there = true; return { ok: true }; },
+                cloudState: async () => { if (there) throw new Error('The account book could not be read.'); return { state: 'missing', reason: 'x' }; } });
+            await w.s.switchTo(account.id, undefined, { perUse: true });
+            await w.over();
+            await w.s.install(w.s.failures()[0]!.key);
+            await vi.waitFor(() => expect(w.s.failures()).toMatchObject([{ reason: 'The account book could not be read.', retry: { kind: 'switch', id: account.id, perUse: true } }]));
+            // The program is there now: Retry is what is left to press.
+            expect(w.s.failures()[0]).not.toHaveProperty('install');
+            expect(w.s.failures()[0]).not.toHaveProperty('installing');
+            await new Promise((go) => { setTimeout(go, 0); });
+            expect(unhandled).not.toHaveBeenCalled();
+        } finally { process.off('unhandledRejection', unhandled); }
+    });
+    it('two that wait for the same program share one install, and both go on', async () => {
+        const w = world();
+        for (const label of ['Work account', 'Second account']) await w.s.addCloud(label, AWS, undefined, { perUse: true, activate: false });
+        await w.over();
+        let done: () => void = () => {};
+        const waits = new Promise<void>((ok) => { done = ok; }), real = w.install.getMockImplementation()!;
+        w.install.mockImplementation(async (tool) => { await waits; return real(tool); });
+        for (const { key } of w.s.failures()) expect(await w.s.install(key)).toEqual({ ok: true });
+        done();
+        await vi.waitFor(() => expect(w.book.size).toBe(2));
+        await w.over();
+        expect(w.install).toHaveBeenCalledTimes(1);
+        expect(w.s.failures()).toEqual([]);
+    });
+    it('one that was not pressed is not signed in by the other’s install: it has its Retry, and says the program is there', async () => {
+        const w = world();
+        for (const label of ['Work account', 'Second account']) await w.s.addCloud(label, AWS, undefined, { perUse: true, activate: false });
+        await w.over();
+        await w.s.install('cloud:Work account');
+        await vi.waitFor(() => expect(w.book.size).toBe(1));
+        await w.over();
+        expect(w.s.failures()).toMatchObject([{ key: 'cloud:Second account', reason: 'The AWS CLI is on this machine now. Press Retry to sign Second account in.', retry: { kind: 'add-cloud', label: 'Second account' } }]);
+        expect(w.s.failures()[0]).not.toHaveProperty('install');
+    });
     it('put away while it installs, nothing is signed in after', async () => {
         const w = world();
         await w.s.addCloud('Work account', AWS, undefined, { perUse: true });
