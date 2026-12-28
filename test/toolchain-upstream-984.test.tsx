@@ -12,6 +12,8 @@ import type { FeatureState } from '../src/main/feature-ipc.js';
 import { nativeFeatureToolchain } from '../src/main/feature-native-toolchain.js';
 import { applyToolchainCoreFeatureAction } from '../src/main/feature-toolchain.js';
 import { LanguageReleaseFeed, type LanguageFeedPorts } from '../src/main/language-release-feed.js';
+import { withPacmanLatest } from '../src/main/pacman.js';
+import { listPlaywrightBrowsers } from '../src/main/playwright-browsers.js';
 import { ProviderHealthBook } from '../src/main/provider-health.js';
 import { ToolchainSurface } from '../src/renderer/components/FeatureSurfaces.js';
 import { EMPTY_FEATURES, type FeatureAction, type ToolchainSection } from '../src/renderer/features.js';
@@ -223,6 +225,30 @@ describe('a dead line (Tynn #984)', () => {
         expect(unbounded).toEqual([]);
         expect(row).toMatchObject({ tool, latest: null });
     }, 90_000);
+
+    it('which Playwright is newest is given up on, as npm does not by itself', async () => {
+        const fs = { exists: () => false, readText: () => null, list: () => [], size: () => 0 } as unknown as Parameters<typeof listPlaywrightBrowsers>[0]['fs'];
+        const limits: Array<number | undefined> = [];
+        const view = await listPlaywrightBrowsers({ platform: 'linux', toolchainDir: home, fs, run: async (_binary, _args, options) => {
+            limits.push(options?.timeoutMs);
+            throw Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' });
+        } });
+        expect(limits).toEqual([10_000]);
+        expect(view.latest).toBeNull();
+    });
+
+    it('Arch’s package lists are waited for 20 seconds, then the row asks elsewhere', async () => {
+        vi.useFakeTimers();
+        try {
+            const sync = { info: () => new Promise<never>(() => {}) } as unknown as Parameters<typeof withPacmanLatest>[1]['sync'];
+            let row: unknown = 'held';
+            void withPacmanLatest(async () => null, { packageManager: async () => 'pacman', sync })('git').then((r) => { row = r; });
+            await vi.advanceTimersByTimeAsync(19_000);
+            expect(row).toBe('held');
+            await vi.advanceTimersByTimeAsync(1_001);
+            expect(row).toBeNull();
+        } finally { vi.useRealTimers(); }
+    });
 });
 
 describe.skipIf(process.arch !== 'x64' || process.platform === 'darwin')('installing what the page shows (Tynn #984)', () => {
@@ -337,6 +363,8 @@ describe('what the card and the panel show (Tynn #984)', () => {
         expect(box.querySelector('[data-list-stands="dotnet"]')!.textContent).toContain('builds.dotnet.microsoft.com could not be read. This list is 3 days old.');
         expect(box.querySelector('[data-version-note="9.0.321"]')!.textContent).toBe(NOTE);
         const button = box.querySelector<HTMLElement>('[data-read-versions="dotnet"]')!;
+        // The page has asked for its own look by now.
+        sent.length = 0;
         await act(async () => { button.click(); });
         expect(sent).toEqual([{ kind: 'toolchain.readVersions', lang: 'dotnet' }]);
         expect(box.querySelector('[data-read-versions="dotnet"]')!.getAttribute('aria-busy')).toBe('true');

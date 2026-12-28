@@ -472,7 +472,6 @@ const SWALLOWS: Readonly<Record<string, readonly [times: number, why: typeof LOO
     'clipboard-ipc.ts': [1, LOOKED],
     'codex-config-off.ts': [1, LOOKED],
     'composer-tool.ts': [1, BOTH],
-    'council-requests.ts': [1, OWN],
     'doctor-data.ts': [1, LOOKED],
     'doctor-run.ts': [1, LOOKED],
     'doctor.ts': [2, OWN],

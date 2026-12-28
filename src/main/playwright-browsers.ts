@@ -87,7 +87,8 @@ const VERSION = /^\d+\.\d+\.\d+$/;
 async function latestPlaywright(ports: PlaywrightBrowsersPorts): Promise<string | null> {
     try {
         const [binary, args] = platformArgv('npm', ['view', 'playwright', 'version'], ports.platform);
-        const r = await ports.run(binary, args);
+        // The Toolchain waits for this: npm alone asks a dead line for many minutes (Tynn #984).
+        const r = await ports.run(binary, args, { timeoutMs: 10_000 });
         const v = r.stdout.trim().split(/\r?\n/).pop()?.trim() ?? '';
         return r.exitCode === 0 && VERSION.test(v) ? v : null;
     } catch {

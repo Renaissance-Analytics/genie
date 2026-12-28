@@ -13,7 +13,7 @@
  *
  * One picture of each state in each look. `### toolchain-versions <check>=PASS|FAIL`, then `### toolchain-versions=`.
  */
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { connect, createServer } from 'node:net';
@@ -111,7 +111,16 @@ async function open(selector) {
     await p.size(1440, 900);
     await closeWhatsNew((e) => p.evaluate(e));
     await p.evaluate(`window.location.hash = '#genie://settings/toolchain'; true`);
-    if (!(await has(p, selector, 180_000))) throw new Error(`the Toolchain never drew ${selector}`);
+    const asked = Date.now();
+    if (!(await has(p, selector, 180_000))) {
+        // What it still waits for: the programs under it.
+        const said = WIN
+            ? spawnSync('powershell.exe', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ParentProcessId) $($_.ProcessId) $($_.CommandLine)" }'], { encoding: 'utf8', timeout: 30_000 })
+            : spawnSync('ps', ['-eo', 'ppid,pid,etimes,args'], { encoding: 'utf8', timeout: 30_000 });
+        for (const line of (said.stdout ?? '').split('\n')) if (/npm|node|pacman|checkupdates|winget|claude|codex|php|docker/i.test(line)) console.log(`STILL RUNNING ${line.trim().slice(0, 220)}`);
+        throw new Error(`the Toolchain never drew ${selector}`);
+    }
+    console.log(`the Toolchain was there after ${Math.round((Date.now() - asked) / 1000)} s, the network ${carries ? 'on' : 'dead'}`);
 }
 async function startAgain(between, selector) {
     p.close();

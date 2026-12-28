@@ -165,7 +165,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
     const phpReleasesFile = () => join(toolchainDataDir(), 'php-releases.json');
     const phpFeed = new PhpReleaseFeed({
         platform: process.platform as PhpVersionsPorts['platform'],
-        fetchText: httpFetch.text,
+        fetchText: httpFetchOver(askNewest).text,
         now: Date.now,
         ...(deps.phpPatch?.log ? { log: deps.phpPatch.log } : {}),
         store: {

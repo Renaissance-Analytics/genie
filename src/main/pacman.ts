@@ -78,7 +78,10 @@ export function withPacmanLatest(base: LatestIndex, ports: { packageManager: () 
         const pkg = HOST_TOOLS.find((t) => t.name === tool)?.packages.pacman;
         if (!pkg || (await ports.packageManager()) !== 'pacman') return base(tool, installed);
         try {
-            const hit = (await ports.sync.info([pkg]))?.get(pkg);
+            // The Toolchain waits for this: a copy that takes longer goes on, and is there for the next look (Tynn #984).
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), 20_000); });
+            const hit = (await Promise.race([ports.sync.info([pkg]), late]).finally(() => clearTimeout(timer)))?.get(pkg);
             if (hit && OFFICIAL_REPOSITORIES.includes(hit.repository)) return { version: pacmanVersion(hit.version), source: `pacman (${hit.repository})` };
         } catch {
             // the honest unknown, below
