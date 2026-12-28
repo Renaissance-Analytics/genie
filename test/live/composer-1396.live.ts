@@ -94,7 +94,8 @@ const spawnIn = (command: string, args: string[], path = process.env['PATH']!, c
 };
 let n = 0;
 const script = (ext: string, text: string): string => { const file = join(root, `line-${n += 1}.${ext}`); writeFileSync(file, text); return file; };
-const GIT = 'C:\\Program Files\\Git';
+// Where its installer puts it, or beside the git that is on the PATH.
+const GIT = ['C:\\Program Files\\Git', ...process.env['PATH']!.split(delimiter).map((d) => dirname(d))].find((d) => existsSync(join(d, 'bin', 'bash.exe')) && existsSync(join(d, 'cmd', 'git.exe'))) ?? 'C:\\Program Files\\Git';
 const BASH = WINDOWS ? join(GIT, 'bin', 'bash.exe') : 'bash';
 const git = WINDOWS ? join(GIT, 'cmd', 'git.exe') : 'git';
 const bash: Shell = { name: WINDOWS ? 'Git Bash' : 'bash', run: (line, path, cwd) => spawnIn(BASH, [script('sh', `${line}\n`).replaceAll('\\', '/')], path, cwd) };

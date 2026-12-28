@@ -243,6 +243,19 @@ describe('keeping it new', () => {
         expect(r.ports.fs.list(r.dirs.versions)).toEqual(['2.11.4']);
         expect([...r.files.keys()].filter((f) => f.includes('.staging-') || f.includes('.new-'))).toEqual([]);
     });
+    it('two at the same moment, and the other one put it there first: that is the one, and nothing failed', async () => {
+        const r = rig(), rename = r.ports.fs.rename, dir = posix.join(r.dirs.versions, '2.11.4');
+        let first = 0;
+        (r.ports.fs as { rename: ComposerFs['rename'] }).rename = (from, to) => {
+            if (to !== dir) return rename(from, to);
+            first += 1;
+            r.put(posix.join(dir, 'composer.phar'), r.files.get(posix.join(from, 'composer.phar'))!);
+            throw new Error('EEXIST: file already exists');
+        };
+        expect(await r.composer.install(true)).toMatchObject({ kind: 'installed', version: '2.11.4' });
+        expect(first).toBe(1);
+        expect(r.ports.fs.list(r.dirs.versions)).toEqual(['2.11.4']);
+    });
     it('Windows, composer.exe running: the new one is put beside it and takes its name', async () => {
         const r = rig({ platform: 'win32' });
         await r.composer.pass();

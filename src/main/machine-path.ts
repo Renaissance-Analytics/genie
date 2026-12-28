@@ -86,13 +86,12 @@ export async function machinePathStatus(ports: MachinePathPorts): Promise<{ appl
         return on([WHERE_WINDOWS], later.filter((e) => !windowsPathHas(raw, [e])));
     }
     const lacks = new Set<string>();
+    const textOf = (f: string): string | null => { try { return ports.fs.readText(f); } catch { return null; } };
     const where = shellFiles(ports).filter((f) => {
-        try {
-            const text = ports.fs.readText(f);
-            if (text === null || !hasShellBlock(text)) return false;
-            for (const e of shellBlockLacks(text, later)) lacks.add(e);
-            return true;
-        } catch { return false; }
+        const text = textOf(f);
+        if (text === null || !hasShellBlock(text)) return false;
+        for (const e of shellBlockLacks(text, later)) lacks.add(e);
+        return true;
     });
     return where.length > 0 ? on(where, later.filter((e) => lacks.has(e))) : { applied: false, where };
 }

@@ -67,6 +67,6 @@ export const CUTOVER_ALLOW: readonly Allow[] = [
     {
         files: ['src/core/php-composer.ts'],
         reason: '(e) letters inside the release key Composer publishes (base64); the key stands as it was published',
-        tokens: ['PBdHlWipDK'],
+        tokens: ['sHEq5ynIXd5lhv6tC5PBdHlWipDK'],
     },
 ];
