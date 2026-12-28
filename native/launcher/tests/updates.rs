@@ -327,6 +327,95 @@ fn a_client_that_came_up_and_is_closed_three_times_quickly_stays() {
     assert!(!client_file(&r).exists());
 }
 
+/// The client NEW applied while a window of OLD is open: that window's pid.
+fn client_applied_beside_a_window(name: &str) -> (Roots, Feed, Launcher, Wire, u32) {
+    let (base, r, key) = setup(name);
+    install_fakes(&r, &key, &base);
+    let feed = Feed::start(&base.join("feed"));
+    write_package(&feed.dir, &key, &fake_client_package(NEW));
+    feed.publish("client", NEW, false);
+    let l = start_with(&r, &key, launcher_reading(&r, &key, &feed, None, &[]));
+    let mut w = Wire::hello(&r);
+    client_mode(&r, "stay");
+    let window = ok(&w.call("launcher.openWindow", json!([])))["pid"].as_u64().unwrap() as u32;
+    wait_for("the window attached", 15, || attached(&mut w).contains(&window));
+    ok(&w.call("launcher.check", json!([])));
+    ok(&w.call("launcher.apply", json!([{"track": "client"}])));
+    assert_eq!(quick(&r), (true, 0), "CONTROL: it is on trial");
+    (r, feed, l, w, window)
+}
+
+fn client_mode(r: &Roots, mode: &str) {
+    std::fs::write(r.data.join("fake-client-mode.txt"), mode).unwrap();
+}
+
+fn attached(w: &mut Wire) -> Vec<u32> {
+    ok(&w.call("launcher.status", json!([])))["clients"].as_array().unwrap().iter().map(|p| p.as_u64().unwrap() as u32).collect()
+}
+
+/// The client's trial, and how many starts in a row ended before it came up.
+fn quick(r: &Roots) -> (bool, u64) {
+    let t = &state(r)["tracks"]["client"];
+    (t["trial"] == true, t["quick_exits"].as_u64().unwrap_or(0))
+}
+
+#[test]
+fn a_start_that_hands_over_to_the_open_window_is_no_try_of_the_new_client() {
+    // Genie runs once: a second start hands over to the open window and ends with 0 (Tynn #1364).
+    let _one = one_at_a_time();
+    let (r, _feed, _l, mut w, window) = client_applied_beside_a_window("u-client-hands-over");
+    client_mode(&r, "fail");
+    closes_at_once(&mut w, 1);
+    assert_eq!(quick(&r), (true, 1), "CONTROL: an error is a try");
+    client_mode(&r, "");
+    closes_at_once(&mut w, 3);
+    assert_eq!(current(&r, "client"), NEW, "a good update is not taken back");
+    assert_eq!(quick(&r), (true, 1), "neither for it nor against it: {}", state(&r));
+    assert!(!client_file(&r).exists());
+    // The window is closed: the next starts are tries again.
+    kill(window);
+    wait_for("the window is gone", 10, || !attached(&mut w).contains(&window));
+    closes_at_once(&mut w, 1);
+    assert_eq!(quick(&r), (true, 2), "with no window open, an end with 0 counts");
+    closes_at_once(&mut w, 1);
+    wait_for("the client went back to previous", 15, || current(&r, "client") == OLD);
+}
+
+#[test]
+fn a_new_client_that_ends_with_an_error_goes_back_also_beside_an_open_window() {
+    let _one = one_at_a_time();
+    let (r, _feed, _l, mut w, window) = client_applied_beside_a_window("u-client-fails-beside");
+    client_mode(&r, "fail");
+    closes_at_once(&mut w, 3);
+    wait_for("the client went back to previous", 15, || current(&r, "client") == OLD);
+    wait_for("it is kept", 5, || client_file(&r).exists());
+    assert!(attached(&mut w).contains(&window), "CONTROL: the window was open all along");
+}
+
+#[test]
+fn a_start_counts_when_the_open_window_was_closed_before_it_ended() {
+    let _one = one_at_a_time();
+    let (r, _feed, _l, mut w, window) = client_applied_beside_a_window("u-client-window-closed");
+    client_mode(&r, "linger");
+    ok(&w.call("launcher.openWindow", json!([])));
+    assert!(attached(&mut w).contains(&window), "CONTROL: open as it starts");
+    kill(window);
+    wait_for("the try is counted", 15, || quick(&r) == (true, 1));
+}
+
+#[test]
+fn a_start_ended_from_outside_counts_beside_an_open_window() {
+    // On Linux a process ended by a signal has no exit code; on Windows it is an error's.
+    let _one = one_at_a_time();
+    let (r, _feed, _l, mut w, window) = client_applied_beside_a_window("u-client-no-code");
+    client_mode(&r, "never-up");
+    let pid = ok(&w.call("launcher.openWindow", json!([])))["pid"].as_u64().unwrap() as u32;
+    std::thread::sleep(Duration::from_millis(1000));
+    kill(pid);
+    wait_for("the try is counted", 15, || quick(&r) == (true, 1));
+    assert!(attached(&mut w).contains(&window), "CONTROL: the window was open all along");
+}
+
 #[test]
 fn a_host_update_that_brings_the_client_that_went_back_ends_it_with_a_host_running_or_none() {
     for running in [true, false] {
