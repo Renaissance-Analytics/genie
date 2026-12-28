@@ -182,11 +182,11 @@ describe('what is said of a press', () => {
     it('a toast that comes after the switch names the computer, and offers nothing that would be done on this one', async () => {
         const said: object[] = [], first: ((t: { title: string; body: string; action?: { label: string; run: () => void } }) => void)[] = [];
         const show = (t: object) => { said.push(t); };
-        const Probe = ({ on }: { on: string }) => { first.push(useAlertFrom(show, on)); return null; };
+        const Probe = ({ on }: { on: string }) => { first.push(useAlertFrom(show, on, on === '' ? null : 'studio')); return null; };
         const toast = { title: 'The agent was not told', body: 'The disk is full.', action: { label: 'Retry', run: () => {} } };
         await draw(<Probe on="" />);
         first[0]!(toast);
-        await draw(<Probe on="studio" />);
+        await draw(<Probe on="relay:ws_2" />);
         first[0]!(toast);
         first.at(-1)!(toast);
         await draw(<Probe on="" />);
