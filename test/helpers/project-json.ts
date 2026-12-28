@@ -1,12 +1,16 @@
 import { join } from 'node:path';
+import type { AgentConfigFs } from '../../src/main/agent-config-host.js';
 import type { ProjectJsonWrite } from '../../src/main/project-json.js';
+
+interface TextFiles { readText(path: string): Promise<string | null>; writeTextAtomic(path: string, text: string): Promise<void> }
 
 /**
  * `changeProjectJson` over a test's own files (Tynn #1370), for a test that keeps no real folder: its `readText` and `writeTextAtomic`,
  * and nothing else happens in between. What holds of two changes at once and of a hand edit is proven on real folders
  * (project-json-both-stay-1370.test.ts).
+ * `NoInfer`: what is given is what it is, never all that the place it goes to needs.
  */
-export function withProjectJson<F extends { readText(path: string): Promise<string | null>; writeTextAtomic(path: string, text: string): Promise<void> }>(fs: F) {
+export function withProjectJson<M extends object>(fs: TextFiles & M): TextFiles & NoInfer<M> & Pick<AgentConfigFs, 'changeProjectJson'> {
     return {
         ...fs,
         async changeProjectJson<W extends ProjectJsonWrite>(workspace: string, change: (text: string | null) => W): Promise<W | { readonly ok: false; readonly reason: string }> {

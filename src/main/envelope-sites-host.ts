@@ -108,6 +108,9 @@ export interface SiteActor {
     readonly person?: boolean;
 }
 
+/** The manifest as it was when the entry was set, and what was set (null = taken out). */
+interface ChangedSite { readonly manifest: Record<string, unknown>; readonly key: string; readonly entry: Record<string, unknown> | null }
+
 export class EnvelopeSites {
     readonly #sites: SiteManager;
     readonly #ports: EnvelopeSitesPorts;
@@ -554,8 +557,8 @@ export class EnvelopeSites {
      * One entry of the workspace's `sites`, set as `pick` says of the manifest as it is at the write (null = taken out), so a site or a
      * colour written at the same moment stays (Tynn #1370). Thrown when nothing was written.
      */
-    async #changeSite(m: { readonly path: string; readonly workspacePath: string }, pick: (now: Record<string, unknown>) => { key: string; entry: Record<string, unknown> | null }): Promise<{ manifest: Record<string, unknown>; key: string; entry: Record<string, unknown> | null }> {
-        let did: { manifest: Record<string, unknown>; key: string; entry: Record<string, unknown> | null } | null = null;
+    async #changeSite(m: { readonly path: string; readonly workspacePath: string }, pick: (now: Record<string, unknown>) => { key: string; entry: Record<string, unknown> | null }): Promise<ChangedSite> {
+        let did: ChangedSite | null = null;
         const written = await this.#ports.fs.changeProjectJson(m.workspacePath, (text) => {
             const manifest = manifestIn(m.path, text), { key, entry } = pick(manifest);
             did = { manifest, key, entry };
@@ -585,7 +588,7 @@ export class EnvelopeSites {
         this.#entryFor(m, m.manifest, input);
 
         const info = this.#sites.create(input);
-        let kept: Awaited<ReturnType<EnvelopeSites['#changeSite']>>;
+        let kept: ChangedSite;
         try {
             kept = await this.#changeSite(m, (now) => {
                 let key = siteKeyFor(input.workspaceId, input.name);
