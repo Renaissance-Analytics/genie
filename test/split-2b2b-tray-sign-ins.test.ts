@@ -23,7 +23,7 @@ import { allowEveryPairing } from './support/allow-every-pairing.js';
  * (2026-11-19): the tray is a client like any other. main gets a small protocol client of its own, whose connections are
  * carried over a SECOND tunnel door on main's engine link to genie-host's RemoteHost, admitted there as this machine's
  * own window ("Genie's tray"). It says hello, makes one call, and closes. The tray's Log in is `logins.provider` (a new
- * sign-in, owner-only like the others: SIGN_IN_METHODS) and its Claude Design login is `logins.design`. genie-host runs
+ * sign-in, owner-only like the others: SIGN_IN_METHODS). genie-host runs
  * the PROVIDER'S OWN login and asks main to open its window; closing that window cancels it there. Genie never touches a
  * credential. main's own sign-in (`signIn`, engine `login`) and its `cancelLogin` on a window's close are gone.
  *
@@ -61,7 +61,6 @@ describe('logins.provider: the tray’s Log in, a sign-in like the others', () =
             signIns: {
                 loginFor: async (provider: string, context?: CallContext) => { asked.push([provider, context]); return { ok: true, terminalId: 't1', route: `login/${provider}/t1` }; },
                 providerLogin: async () => { throw new Error('not this one'); },
-                design: async () => { throw new Error('not this one'); },
                 switchAccount: async () => { throw new Error('not this one'); },
             },
         } as unknown as HostApiDeps);
@@ -112,7 +111,6 @@ const signInsSeen = () => {
         asked,
         signIns: {
             loginFor: async (provider: string, context?: CallContext) => answer('loginFor', provider, context),
-            design: async (context?: CallContext) => answer('design', 'design', context),
             providerLogin: async () => { throw new Error('not this one'); },
             switchAccount: async () => { throw new Error('not this one'); },
         },
@@ -131,13 +129,6 @@ describe('main’s own protocol client: hello, one call, close, over the tray’
         expect(answer).toEqual({ ok: true, value: { ok: true, terminalId: 't_claude', route: 'login/claude' } });
         expect(seen.asked.map(([what, provider]) => [what, provider])).toEqual([['loginFor', 'claude']]);
         expect(seen.asked[0]![2]).toMatchObject({ origin: 'local-window', isOwner: true, workspaceId: null, readonly: false, label: TRAY });
-    });
-
-    it('the tray’s Claude Design login is logins.design, the same way', async () => {
-        const seen = signInsSeen();
-        const h = await hostAndTray(seen.signIns);
-        expect(await h.own.call('logins.design' as RemoteMethod, [])).toMatchObject({ ok: true, value: { ok: true } });
-        expect(seen.asked.map(([what]) => what)).toEqual(['design']);
     });
 
     it('closes its connection once answered: the tunnel carries nothing after the call', async () => {
@@ -227,11 +218,10 @@ describe('a share-link guest is still refused logins.provider (owner-only)', () 
 describe('main’s tray uses its protocol client; main’s own sign-in is gone (source guards)', () => {
     const main = code(src('src/main/main.ts'));
 
-    it('Log in and Claude Design\u2019s login are the window\u2019s (the launcher\u2019s tray opens Genie to them, Tynn #1058 L5); main has no tray handler', () => {
-        expect(main).not.toMatch(/onProviderLogin:|onDesignLogin:/);
+    it('Log in is the window\u2019s (the launcher\u2019s tray opens Genie to it, Tynn #1058 L5); main has no tray handler', () => {
+        expect(main).not.toMatch(/onProviderLogin:/);
         const session = code(src('src/renderer/local-session.ts'));
         expect(session).toMatch(/providerLogin: \(id\) => answered\(\(b\) => b\.providerLogin\(id\)\),/);
-        expect(session).toMatch(/designLogin: \(id\) => answered\(\(b\) => b\.designLogin!\(id\)\),/);
     });
 
     it('main has no sign-in of its own: no signIn, no engine login, no cancelLogin when a window closes', () => {

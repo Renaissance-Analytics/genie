@@ -30,7 +30,9 @@ export class HostCouncils {
     readonly proofs: OwnerProofs;
     /** Where an agent's request for a new council goes (council-requests.ts); null until genie-host has it. */
     asks: CouncilsForAgents['request'] | null = null;
-    /** What the `council` tool is given: an agent's eight actions, by name, and not the desk they are on. */
+    /** The same of a request to change a council's members (council-changes.ts). */
+    asksChange: CouncilsForAgents['request_change'] | null = null;
+    /** What the `council` tool is given: an agent's nine actions, by name, and not the desk they are on. */
     readonly forAgents: CouncilsForAgents;
 
     constructor(options: HostCouncilsOptions) {
@@ -42,6 +44,7 @@ export class HostCouncils {
             list: (me) => desk.list(me), get: (me, what) => desk.get(me, what), propose: (me, council, input) => desk.propose(me, council, input), vote: (me, ref, vote) => desk.vote(me, ref, vote),
             revise: (me, ref, approach) => desk.revise(me, ref, approach), withdraw: (me, ref) => desk.withdraw(me, ref), ruling: (me, what) => desk.ruling(me, what),
             request: async (me, input) => { if (!this.asks) throw new CouncilError('Genie’s councils are still starting; try again in a moment'); return this.asks(me, input); },
+            request_change: async (me, input) => { if (!this.asksChange) throw new CouncilError('Genie’s councils are still starting; try again in a moment'); return this.asksChange(me, input); },
         };
     }
 

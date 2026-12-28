@@ -20,7 +20,7 @@ import { LookOff, OnlyLookLine } from '../only-look.js';
 const card = 'flex min-h-[132px] flex-col items-start gap-2 rounded-lg border border-[var(--border-1)] bg-[var(--bg-1)] p-4 text-left hover:border-[var(--violet-400)] hover:bg-[var(--bg-2)] justify-start';
 const groupLabel = 'text-[11px] font-semibold uppercase tracking-wide text-[var(--fg-4)]';
 const button = 'rounded-md border border-[var(--border-1)] px-3 py-1 text-xs hover:bg-[var(--bg-2)] disabled:opacity-50';
-const primary = 'flex items-center gap-1.5 rounded-md bg-[var(--violet-500)] px-3 py-1 text-xs font-medium text-white hover:bg-[var(--violet-400)] disabled:opacity-50';
+const primary = 'flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium disabled:opacity-50';
 
 /** One card — a call, not a component, so the chooser stays one hook-free tree a test can walk and press. */
 function sourceCard({ id, icon, title, desc, onClick }: { id: string; icon: string; title: string; desc: string; onClick: () => void }) {
@@ -110,7 +110,7 @@ export function NewWorkspaceForm({ name, parent, sep, busy, error, onName, onBro
             <OnlyLookLine />
             <div className="flex items-center justify-end gap-2">
                 <Button size="xs" type="button" data-action="cancel-add" onClick={onCancel} className={button}>Cancel</Button>
-                <LookOff><Button size="xs" labelClassName="contents" type="button" data-action="create-workspace" disabled={!ready} onClick={onCreate} className={primary}><Icon name="check" size="xs" />{busy ? 'Working…' : 'Create workspace'}</Button></LookOff>
+                <LookOff><Button size="xs" color="violet" labelClassName="contents" type="button" data-action="create-workspace" disabled={!ready} onClick={onCreate} className={primary}><Icon name="check" size="xs" />{busy ? 'Working…' : 'Create workspace'}</Button></LookOff>
             </div>
         </div>
     );

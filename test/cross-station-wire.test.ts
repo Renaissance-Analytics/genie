@@ -260,7 +260,7 @@ describe('nit: a locked host takes no mail between workstations', () => {
         host.lock();
         const c = await relay(OWNER_FROM_A);
         const r = await c.call('xstation.deliver', deliver);
-        expect(r).toMatchObject({ ok: false, reason: expect.stringMatching(/locked/) });
+        expect(r).toMatchObject({ ok: false, reason: expect.stringMatching(/changes are blocked/) });
         expect('code' in r).toBe(false);
         expect(await c.call('xstation.read', { reads: [] })).toMatchObject({ ok: false });
         expect(handled).toEqual([]);

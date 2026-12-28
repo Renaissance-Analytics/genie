@@ -5,7 +5,7 @@ import type { CommsLink } from './comms.js';
 import type { Approval } from './approval.js';
 import type { AgentRow, Delivery } from './dashboard-view.js';
 import type { StartFailure } from './claude-start-failure.js';
-import type { AgentRecord } from './identity.js';
+import type { AgentRecord, PlanStepRecord } from './identity.js';
 import type { OverloadRetryState, TurnState } from './session.js';
 import type { ProviderExtensions } from './provider-commands.js';
 import type { ProviderStopState } from './provider-stops.js';
@@ -67,8 +67,6 @@ export interface LiveSession {
     accountPaused?: AccountPause | null | undefined;
     /** Its chat is not being saved (Tynn #1251): why, and the one button. Absent / `null` = it is, or not reported. */
     notSaved?: NotSaved | null | undefined;
-    /** Waiting on the Claude Design login (core/design-login.ts, #1081): `Log in to Claude Design`. Absent = not waiting. */
-    designLogin?: boolean | undefined;
     /**
      * The account it is really on (Tynn #1084), and the active one it moves to when that differs (Tynn #1248: at the end of the
      * step it is in, or after what `after` names).
@@ -77,7 +75,7 @@ export interface LiveSession {
     account?: {
         readonly id: string;
         readonly label: string;
-        readonly movesTo?: { readonly id: string; readonly label: string; readonly after?: MoveAfter };
+        readonly movesTo?: { readonly id: string; readonly label: string; readonly after?: MoveAfter; readonly whenQuiet?: true };
         /** Its process starts again on this account now (Tynn #1248): the old one has ended or is ending, the new one is not up. */
         readonly restarting?: true;
         /** It cannot move to the active account (`id`, `label`), and why, in plain words: it stays. */
@@ -103,6 +101,8 @@ export interface LiveSession {
     inTurn?: boolean | undefined;
     /** Still coming up (`AgentSession.starting`): `Starting` in the header and the chat. Absent = not reported. */
     starting?: boolean | undefined;
+    /** What was sent to it waits a moment for Genie's reading of its account's usage to leave (Tynn #1378). */
+    waitsForReading?: true | undefined;
     /** Epoch ms. `null` when the session never recorded a start. */
     startedAt: number | null;
     /**
@@ -148,7 +148,7 @@ export interface LiveSession {
      * That plan's steps — the kept plan's at a run's start, before any plan row of this run is in the rows (identity.ts
      * `plan`). Absent or `null` (an older remote host does not send it) = the column reads its steps from the rows.
      */
-    planSteps?: readonly { content: string; status: string }[] | null | undefined;
+    planSteps?: readonly PlanStepRecord[] | null | undefined;
     /** What started this turn and the tool it is in now (core/turn-now.ts); absent or `null` = not reported. */
     asked?: string | null | undefined;
     tool?: string | null | undefined;
@@ -275,8 +275,7 @@ export function agentRowFor(
         limit: session?.limit ?? null,
         signedOut: session?.signedOut === true,
         accountPaused: session?.accountPaused ?? null,
-        designLogin: session?.designLogin === true,
-        ...(session?.account ? { account: { label: session.account.label, ...(session.account.movesTo ? { movesTo: session.account.movesTo.label, ...(session.account.movesTo.after ? { after: session.account.movesTo.after } : {}) } : {}), ...(session.account.restarting ? { restarting: true as const } : {}), ...(session.account.stays ? { stays: session.account.stays.why } : {}) } } : {}),
+        ...(session?.account ? { account: { label: session.account.label, ...(session.account.movesTo ? { movesTo: session.account.movesTo.label, ...(session.account.movesTo.after ? { after: session.account.movesTo.after } : {}), ...(session.account.movesTo.whenQuiet ? { whenQuiet: true as const } : {}) } : {}), ...(session.account.restarting ? { restarting: true as const } : {}), ...(session.account.stays ? { stays: session.account.stays.why } : {}) } } : {}),
         // Only a running process has work running: a process that exited leaves its last count behind, until its next `run`.
         background: session?.running ? session.background ?? null : null,
     };

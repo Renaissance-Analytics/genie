@@ -73,6 +73,14 @@ export function heldRows<R>(seq: number, rows: readonly R[]): HeldRows<R> {
 }
 
 /**
+ * WHICH LISTS ONLY GREW FROM ONE ANOTHER (Tynn #1404): the page's lists of one agent share a mark for as long as each push added rows or
+ * replaced the newest one. A push that changed an earlier row begins a new mark. The patch says it, so nobody has to compare the rows, and
+ * it holds as well for a reader that skipped some of the lists between.
+ */
+const marks = new WeakMap<readonly unknown[], object>();
+export const grewTogether = (rows: readonly unknown[]): object | undefined => marks.get(rows);
+
+/**
  * The receiving end: one per agent the window watches. `apply` answers the whole detail, rows rebuilt, or `undefined`
  * when the payload was a patch for a base it does not hold (it waits for the full ledger main sends a new watcher).
  */
@@ -88,6 +96,8 @@ export class AgentDetailReceiver<D extends object, R> {
             if (this.#held === null || this.#held.seq !== rows.base) return undefined;
             next = rows.keep === this.#held.rows.length && rows.append.length === 0 ? this.#held.rows : [...this.#held.rows.slice(0, rows.keep), ...rows.append];
         }
+        const was = rows.base === null ? null : this.#held;
+        if (next !== was?.rows) marks.set(next, (was !== null && rows.keep >= was.rows.length - 1 && next.length >= was.rows.length ? marks.get(was.rows) : undefined) ?? {});
         this.#held = { seq: payload.seq, rows: next };
         return payload.detail === null ? null : { ...payload.detail, rows: next };
     }

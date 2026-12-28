@@ -13,7 +13,10 @@ import type { ActOutcome, FeatureAction, HostedSite } from './features.js';
 /** What this window's person may do with the sites it shows; undefined = everything: this machine's own window, or full control of the other (core/full-control.ts). */
 export function siteGuestOf(state: { connected: boolean; isOwner: boolean; workspaceId: string | null; readonly?: boolean; viewOnly?: boolean; locked?: boolean } | null | undefined): SiteGuest | undefined {
     if (!state || !state.connected) return undefined;
-    return onlyLook(state) !== null ? 'look' : hasFullControl(state) ? undefined : 'open';
+    const look = onlyLook(state);
+    // Blocked changes still let the owner's own devices open its sites, as the machine does (remote-host.ts).
+    if (look === 'locked' && state.isOwner) return 'open';
+    return look !== null ? 'look' : hasFullControl(state) ? undefined : 'open';
 }
 
 /** A shared site as the Sites window draws one. */

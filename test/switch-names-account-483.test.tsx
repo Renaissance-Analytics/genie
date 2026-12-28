@@ -66,12 +66,14 @@ describe('a Switch on one account names it', () => {
     afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; });
     const click = (el: Element) => act(() => { el.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
 
-    it('from its popover section, and from an offer\'s first target: its email', () => {
+    it('from its popover section, and from an offer\'s first target: its email', async () => {
         const onSwitchAccount = vi.fn();
         act(() => root.render(<RateLimitPills limits={{}} accounts={{ providers: accountsView(KNOWN, readings, { claude: A }), offers: [OFFER] }} now={NOW} onSwitchAccount={onSwitchAccount} />));
         click(host.querySelector('[data-account-chip="claude"]')!);
         const pop = document.querySelector('[data-account-popover="claude"]')!;
         click(pop.querySelector(`[data-account="${B}"] [data-action="account-switch"]`)!);
+        // Both are a switch to the same account: the second takes a press once the first is answered (Tynn #1378).
+        await act(async () => { await Promise.resolve(); });
         click(pop.querySelector('[data-action="switch-offer-switch"]')!);
         expect(onSwitchAccount.mock.calls).toEqual([['claude', ADA], ['claude', ADA]]);
     });

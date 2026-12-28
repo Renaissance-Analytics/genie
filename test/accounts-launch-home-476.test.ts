@@ -5,7 +5,6 @@ import { childEnv } from '@particle-academy/prism-acp';
 import type { SessionStore } from '@particle-academy/prism-harness';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccountRecord, ProviderAccountHome } from '../src/core/accounts.js';
-import { DESIGN_LOGIN } from '../src/core/design-login.js';
 import type { AcpProvider } from '../src/core/engine.js';
 import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
 import type { ProcessTree } from '../src/core/process-tree.js';
@@ -157,9 +156,9 @@ describe('S3: host launch and resume', () => {
 
 describe('S3: login and its status carry no home (Tynn #753)', () => {
     // Claude's sign-in is the browser one now (Tynn #1011, no terminal): pinned in test/claude-browser-sign-in-1011.test.ts.
-    it.each(['codex', DESIGN_LOGIN])('%s opens the terminal and runs the completion status in the normal provider home', async provider => {
+    it('codex opens the terminal and runs the completion status in the normal provider home', async () => {
         const scratch = await directory();
-        const a = account(provider === 'codex' ? 'codex' : 'claude');
+        const a = account('codex');
         let current = a, exit: ((id: string, code: number) => void) | undefined;
         const opened: Array<{ env?: Env | undefined }> = [], statuses: Array<{ command: string }> = [];
         const options: LoginHostOptions & { accountFor(provider: string): AccountRecord } = {
@@ -171,14 +170,13 @@ describe('S3: login and its status carry no home (Tynn #753)', () => {
             runStatus: async (command: string) => { statuses.push({ command }); return 0; },
         };
         const login = new LoginHost(options);
-        expect(login.start(provider).ok).toBe(true);
+        expect(login.start('codex').ok).toBe(true);
         // Completing the terminal must not resolve a different home after it opened.
         current = account(a.provider, 'b');
         exit!('login', 0);
-        if (provider !== DESIGN_LOGIN) await vi.waitFor(() => expect(statuses).toHaveLength(1));
+        await vi.waitFor(() => expect(statuses).toHaveLength(1));
         noHome(opened[0]?.env ?? {});
-        if (provider === DESIGN_LOGIN) expect(statuses).toEqual([]);
-        else expect(statuses).toHaveLength(1); // Design closure never claims authorization.
+        expect(statuses).toHaveLength(1);
     });
 });
 

@@ -31,7 +31,7 @@ export type AppInboxEvent = { readonly kind: 'dump'; readonly dump: AppInboxDump
 
 export interface AppInboxHostDeps {
     readonly home: string;
-    readonly inbox: Pick<InboxStore, 'send' | 'unread' | 'all'>;
+    readonly inbox: Pick<InboxStore, 'send' | 'unread' | 'all'> & Partial<Pick<InboxStore, 'closed'>>;
     readonly roster: () => readonly AgentRecord[];
     readonly slugs?: () => ReadonlyMap<string, string>;
     readonly defaultAgentOf?: (workspaceId: string) => string | null;

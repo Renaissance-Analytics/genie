@@ -1,5 +1,5 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, readdir, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path, { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -10,6 +10,7 @@ import { InboxStore } from '../src/main/inbox-store.js';
 import { genieTools, type Caller, type GenieToolsDeps, type Registration } from '../src/main/mcp-tools.js';
 import { insideRoot } from '../src/main/workspace-confine.js';
 import { itWithFileSymlinks } from './helpers/file-symlinks.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * AGENTINBOX ATTACHMENTS STAY INSIDE THE CALLER'S WORKSPACE (genie#1347).
@@ -91,7 +92,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-    await rm(base, { recursive: true, force: true });
+    await rmHome(base, { recursive: true, force: true });
 });
 
 const blobs = async () => readdir(store.attachmentsDir).catch(() => [] as string[]);

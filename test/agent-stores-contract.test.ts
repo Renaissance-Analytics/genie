@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -8,6 +8,7 @@ import { ApprovalQueue } from '../src/main/approval-queue.js';
 import { AttentionStore } from '../src/main/attention-store.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import { KnowledgeStore } from '../src/main/knowledge-store.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * THE STORES AGENTS WRITE TO LIVE IN GENIE-HOST (the host split, P3.1: plan §11d). The window's replicas of them left with
@@ -19,7 +20,7 @@ const tick = async (n = 4) => { for (let i = 0; i < n; i += 1) await new Promise
 const A = 'agent_aaaa' as AgentId;
 
 const dirs: string[] = [];
-afterEach(async () => { for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
+afterEach(async () => { for (const d of dirs.splice(0)) await rmHome(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
 
 async function rig() {
     const dir = await mkdtemp(join(tmpdir(), 'stores-contract-'));

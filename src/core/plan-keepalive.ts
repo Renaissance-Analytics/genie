@@ -12,6 +12,9 @@
  * so "send a message to go on" is true. A stop GENIE did itself (an interrupt it restarted the agent from) is not the
  * person's Stop and is nudged; only the person's own Stop is respected. And every turn end that is not nudged says why
  * (`skipped`), so an agent left alone is explained.
+ *
+ * TYNN #1377. An agent that WAITS for another one is not nudged (core/agent-waits.ts), and the nudges come at growing distances
+ * ({@link NUDGE_AFTER_MS}), never two within a minute.
  */
 
 export interface KeepGoingState {
@@ -27,17 +30,22 @@ export interface KeepGoingState {
     readonly background?: number | null | undefined;
     /** The turn ended on the PERSON's Stop (`AgentSession.stoppedByYou`). A stop Genie did itself (an interrupt it restarted) is nudgeable. */
     readonly stoppedByYou?: boolean | undefined;
+    /** It waits for another agent, or for something it named, and that is not over (Tynn #1377). */
+    readonly waiting?: boolean | undefined;
+    /** What it waits for outside Genie, longer than it said or than Genie waits in silence: the nudge names it. */
+    readonly outside?: string | undefined;
 }
 
 /** Why a turn's end was NOT nudged, said in the host's log so the person can see why an agent was left. */
 export type SkipReason =
     | 'manual' | 'no-turn' | 'stopped-by-you' | 'failed' | 'held' | 'signed-out' | 'no-plan' | 'plan-complete'
-    | 'waiting-on-person' | 'background' | 'busy' | 'gone' | 'stalled';
+    | 'waiting-on-person' | 'waiting' | 'background' | 'busy' | 'gone' | 'stalled';
 
 /** What ended the turn: a reply, or a stop Genie did itself and restarted from (`restarted`: a new session, no turn of its own yet). */
 export type TurnEndCause = 'replied' | 'interrupted' | 'restarted';
 
 export interface PlanKeepalivePorts {
+    readonly now?: (() => number) | undefined;
     readonly graceMs: number;
     /** The grace after Genie restarted the agent's session (it needs a moment to take a prompt); absent = `graceMs`. */
     readonly restartGraceMs?: number | undefined;
@@ -53,16 +61,21 @@ export interface PlanKeepalivePorts {
 
 /** Nudges in a row that complete no step before the nudging stops. */
 export const KEEPALIVE_STRIKES = 3;
+/** How long after the last nudge the next one comes: after one that moved the plan, after the first that did not, after the second. */
+export const NUDGE_AFTER_MS = [60_000, 2 * 60_000, 10 * 60_000] as const;
+/** The same for an agent that waits for something Genie cannot see. */
+export const NUDGE_OUTSIDE_MS = 30 * 60_000;
 
 /** The nudge: what is left, and what to do. */
-export function keepGoingPrompt(plan: NonNullable<KeepGoingState['plan']>): string {
+export function keepGoingPrompt(plan: NonNullable<KeepGoingState['plan']>, outside?: string): string {
     const left = plan.of - plan.step;
     const now = plan.doing ? ` The step in progress: "${plan.doing}".` : '';
+    if (outside !== undefined) return `You have been waiting for ${outside}. Look whether it is over and go on with your plan (${left} of ${plan.of} steps left).${now} If it is not, say until when in the step's waits_for with the plan tool; if you are blocked on a decision only the person can make, ask it with ForceTheQuestion.`;
     return `Your plan has ${left} of ${plan.of} steps left, and you are in automated mode, so carry on with the next step.${now} If you are blocked on a decision only the person can make, ask it with ForceTheQuestion; if the plan changed, update it with the plan tool; if it is finished, mark its steps completed.`;
 }
 
 /** Why this turn end is not nudged now, or `null` when it is. */
-function skipReason(s: KeepGoingState | null, cause: TurnEndCause): SkipReason | null {
+export function skipReason(s: KeepGoingState | null, cause: TurnEndCause): SkipReason | null {
     if (s === null) return 'gone';
     if (s.mode !== 'automated') return 'manual';
     switch (s.lastTurnEnd) {
@@ -79,6 +92,7 @@ function skipReason(s: KeepGoingState | null, cause: TurnEndCause): SkipReason |
     if (s.plan.step >= s.plan.of) return 'plan-complete';
     if (s.waitingOnPerson) return 'waiting-on-person';
     if ((s.background ?? 0) !== 0) return 'background';
+    if (s.waiting === true) return 'waiting';
     return null;
 }
 
@@ -87,6 +101,8 @@ export class PlanKeepalive {
     readonly #pending = new Map<string, () => void>();
     /** Per agent: the plan as it stood when last nudged, and how many nudges in a row moved nothing. */
     readonly #last = new Map<string, { done: number; of: number; doing: string; strikes: number; stalled: boolean }>();
+    /** When Genie last wrote to it, whatever became of the plan since. */
+    readonly #wrote = new Map<string, number>();
 
     constructor(ports: PlanKeepalivePorts) {
         this.#ports = ports;
@@ -94,15 +110,36 @@ export class PlanKeepalive {
 
     /** A turn of this agent ended (`cause`: a reply, or a stop Genie did itself and, for `restarted`, a new session began from). */
     turnEnded(agentId: string, cause: TurnEndCause = 'replied'): void {
-        if (this.#pending.has(agentId)) return;
-        const why = skipReason(this.#ports.read(agentId), cause);
-        if (why !== null) { this.#ports.skipped?.(agentId, why); return; }
-        const cancel = this.#ports.schedule(cause === 'restarted' ? this.#ports.restartGraceMs ?? this.#ports.graceMs : this.#ports.graceMs, () => {
+        // The one that waits is weighed again: the plan may have moved, and who it waits for may have changed.
+        this.#pending.get(agentId)?.();
+        this.#pending.delete(agentId);
+        const s = this.#ports.read(agentId), why = skipReason(s, cause);
+        if (why !== null || s === null) { this.#ports.skipped?.(agentId, why ?? 'gone'); return; }
+        const grace = cause === 'restarted' ? this.#ports.restartGraceMs ?? this.#ports.graceMs : this.#ports.graceMs;
+        const cancel = this.#ports.schedule(Math.max(grace, this.#distance(agentId, s)), () => {
             this.#pending.delete(agentId);
             this.#fire(agentId, cause);
         });
         this.#pending.set(agentId, cancel);
     }
+
+    /** How long until the next nudge may come. One that would only say that the nudging stops waits for nothing. */
+    #distance(agentId: string, s: KeepGoingState): number {
+        const wrote = this.#wrote.get(agentId), last = this.#last.get(agentId);
+        if (wrote === undefined) return 0;
+        const strikes = last === undefined || s.plan === null || this.#moved(last, s.plan) ? 0 : last.strikes;
+        if (strikes >= KEEPALIVE_STRIKES) return 0;
+        return wrote + (strikes > 0 && s.outside !== undefined ? NUDGE_OUTSIDE_MS : NUDGE_AFTER_MS[strikes]!) - (this.#ports.now ?? Date.now)();
+    }
+    #moved(before: { done: number; of: number; doing: string }, plan: NonNullable<KeepGoingState['plan']>): boolean {
+        return plan.step > before.done || plan.of !== before.of || plan.doing !== before.doing;
+    }
+
+    /** A nudge of its own is still to come. */
+    pending(agentId: string): boolean { return this.#pending.has(agentId); }
+
+    /** Genie wrote to it about something else: no nudge follows on its heels. */
+    wrote(agentId: string): void { this.#wrote.set(agentId, (this.#ports.now ?? Date.now)()); }
 
     /** The person began a turn of their own (a message they typed): the count of nudges that moved nothing starts again. */
     personTurnStarted(agentId: string): void {
@@ -121,7 +158,7 @@ export class PlanKeepalive {
         if (why !== null || s === null || s.plan === null) { this.#ports.skipped?.(agentId, why ?? 'gone'); return; }
         if (!s.promptable) { this.#ports.skipped?.(agentId, 'busy'); return; }
         const before = this.#last.get(agentId);
-        const moved = before === undefined || s.plan.step > before.done || s.plan.of !== before.of || s.plan.doing !== before.doing;
+        const moved = before === undefined || this.#moved(before, s.plan);
         const strikes = moved ? 1 : before.strikes + 1;
         if (!moved && before.stalled) { this.#ports.skipped?.(agentId, 'stalled'); return; }
         if (strikes > KEEPALIVE_STRIKES) {
@@ -131,6 +168,7 @@ export class PlanKeepalive {
             return;
         }
         this.#last.set(agentId, { done: s.plan.step, of: s.plan.of, doing: s.plan.doing, strikes, stalled: false });
-        this.#ports.prompt(agentId, keepGoingPrompt(s.plan));
+        this.wrote(agentId);
+        this.#ports.prompt(agentId, keepGoingPrompt(s.plan, s.outside));
     }
 }

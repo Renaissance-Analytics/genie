@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +17,7 @@ import { Registry } from '../src/main/registry.js';
 import { hostRegistryAnswers, registryWatchFeed } from '../src/main/registry-protocol.js';
 import { Store } from '../src/main/store.js';
 import { openWindowRegistryStore } from '../src/main/window-registry-store.js';
+import { rmHome } from './helpers/mail.js';
 
 /*
  * AN AGENT'S SETTINGS ARE NEVER LOST (Tynn #1007; measured 2026-11-25, sandbox/mount-1016/run-1124-225604.log): on one
@@ -37,7 +38,7 @@ const dirs: string[] = [];
 const closers: Array<() => void> = [];
 afterEach(async () => {
     for (const c of closers.splice(0)) c();
-    for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    for (const d of dirs.splice(0)) await rmHome(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
 /** A seeded PRNG (mulberry32): the same seed, the same interleaving, so a red run is a reproducible one. */

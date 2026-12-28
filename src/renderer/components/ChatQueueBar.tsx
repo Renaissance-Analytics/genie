@@ -38,7 +38,7 @@ export function ChatQueueBar({ agentId, turn, stopping = false, agentName, waiti
             {report}
             <div data-chat-queue="undelivered" className={bar}>
                 <span className="text-[var(--danger)]">{undelivered} not delivered</span>
-                {onSendAll ? <HostButton action="queue.send-all" of={of} underWay={busy} size="xs" type="button" data-action="send-all" title={`Send every message not delivered to ${agentName}, in the order you wrote them`} run={onSendAll} className="rounded-lg border border-[var(--primary-hover)] bg-[var(--primary)] px-2.5 py-1 text-[12px] text-white">{busy && sending ? sendAllWords(sending) : 'Send all now'}</HostButton> : null}
+                {onSendAll ? <HostButton action="queue.send-all" of={of} underWay={busy} size="xs" color="blue" type="button" data-action="send-all" title={`Send every message not delivered to ${agentName}, in the order you wrote them`} run={onSendAll} className="rounded-lg px-2.5 py-1 text-[12px]">{busy && sending ? sendAllWords(sending) : 'Send all now'}</HostButton> : null}
                 {onDiscardAll ? <HostButton action="queue.discard" of={of} size="xs" type="button" data-action="discard-all" disabled={busy} run={onDiscardAll} className={button}>Discard all</HostButton> : null}
             </div>
             </>

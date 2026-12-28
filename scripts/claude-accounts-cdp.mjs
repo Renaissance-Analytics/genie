@@ -15,8 +15,7 @@
  *   Sign in, not Switch → Switch on another account makes it active with one click (the chip and the book follow; no login
  *   window opens) → Add account takes a name and signs it in in the browser; cancelled, nothing of it is left (Tynn #1181)
  *   → Sign in runs prism-acp's hidden login, the CLI's code is pasted back; no terminal, no window.
- *   Nothing in the popover or in Settings speaks of Claude Design, and the state file an older Genie left is not touched (Tynn #1333);
- *   the Design sign-in an agent's notice opens runs Claude Code in the ACTIVE account's folder and names that account (Tynn #1161).
+ *   Nothing in the popover or in Settings speaks of Claude Design, and the state file an older Genie left is not touched (Tynn #1333).
  *   Settings: a signed-out account is signed in again from its row; its other actions are in the row's menu (Tynn #1181).
  *   The person's own Claude Code settings follow into every account's folder, but not a key planted in them (Tynn #1182, #1186). Their
  *   hooks and status line do too; after a switch the popover says only which deny rule is missing (Tynn #1243).
@@ -115,13 +114,17 @@ if (args[0] === 'auth' && args[1] === 'login') {
     return;
 }
 if (args[0] === 'auth' && args[1] === 'logout') {
-    const t = JSON.parse(fs.readFileSync(${JSON.stringify(tableFile)}, 'utf8'));
-    delete t[dir ?? ''];
-    fs.writeFileSync(${JSON.stringify(tableFile)}, JSON.stringify(t));
-    console.log('Successfully logged out from your Anthropic account.');
-    process.exit(0);
+    // It takes a moment, as the real one does: the row says meanwhile that it signs out.
+    setTimeout(() => {
+        const t = JSON.parse(fs.readFileSync(${JSON.stringify(tableFile)}, 'utf8'));
+        delete t[dir ?? ''];
+        fs.writeFileSync(${JSON.stringify(tableFile)}, JSON.stringify(t));
+        console.log('Successfully logged out from your Anthropic account.');
+        process.exit(0);
+    }, 3_000);
+    return;
 }
-// The interactive CLI (Claude Design's sign-in opens it with no arguments): it stays open, as the real one does.
+// The interactive CLI (no arguments): it stays open, as the real one does.
 // It ends when its input does: on Windows it runs under the stand-in .exe, whose end closes it.
 if (args.length === 0) { console.log('stand-in claude, interactive, in ' + dir); setInterval(() => {}, 60_000); process.stdin.on('end', () => process.exit(0)); process.stdin.resume(); return; }
 console.log('stand-in claude: ' + args.join(' '));
@@ -132,8 +135,7 @@ const browserRecorder = join(root, 'browser-recorder.sh');
 writeFileSync(browserRecorder, `#!/bin/sh\nprintf '%s\\n' "$1" >> "${opened}"\n`);
 chmodSync(browserRecorder, 0o755);
 /**
- * ON WINDOWS THE STAND-IN IS AN .EXE, as the real Claude Code is (Tynn #1165): Design sign-in types its path into a terminal,
- * where a script does not run as itself. Built on the test VM with the .NET Framework's own csc.exe from the stub the drain row
+ * ON WINDOWS THE STAND-IN IS AN .EXE, as the real Claude Code is (Tynn #1165). Built on the test VM with the .NET Framework's own csc.exe from the stub the drain row
  * uses (stub-cli-exe-1067.cs), which runs `stub-claude-cli-1067.mjs` beside it: here, one line that loads the stand-in. A .cmd
  * wrapper (the 4ac1f9c2 gate) is not something prism-acp spawns: its describe never ran, and every live state read nothing.
  */
@@ -420,26 +422,10 @@ try {
     const statusCalls = (existsSync(join(root, 'standin-calls.log')) ? readFileSync(join(root, 'standin-calls.log'), 'utf8') : '').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((c) => c.args[1] === 'status');
     check([dirOf(WORK), dirOf(LAB)].every((d) => statusCalls.some((c) => c.dir === d)), '21. the host asked each account\'s OWN directory (describe), never only the default', `${statusCalls.length} status calls`);
 
-    // DESIGN SIGN-IN, as an agent's notice asks for it (#1081; the notice itself: usage-on-switch): as the active account, Lab, in Lab's own
-    // folder, and its window says so (Tynn #1161). The accounts no longer offer it (Tynn #1333).
     {
         await openPopover(cdp);
-        // The sign-in window is still loading at first: no answer yet is asked again.
-        const inPage = (page, fn, ...values) => page.evaluate(fn, ...values).catch(() => undefined);
-        check(await inPage(cdp, saysNoDesign, POP) === true, '26. with every account signed in, the popover says nothing about Claude Design');
+        check(await cdp.evaluate(saysNoDesign, POP), '26. with every account signed in, the popover says nothing about Claude Design', await cdp.evaluate(textOf, POP));
         await cdp.shot('claude-accounts-1333-popover.png');
-        const started = await inPage(cdp, async () => window.genieTest.designLogin(''));
-        check(started?.ok === true, '27. the sign-in an agent\'s notice asks for starts', JSON.stringify(started));
-        const design = await Cdp.connect((all) => all.find((t) => t.type === 'page' && /login=claude-design/.test(t.url)) ?? null);
-        let named = null;
-        for (const until = Date.now() + 20_000; Date.now() < until && !named; await sleep(300)) named = await inPage(design, () => document.querySelector('[data-login-notice="claude-design"] [data-design-account]')?.textContent ?? null);
-        check(named === 'Lab', '28. its window says Claude Code opened with Lab', String(named));
-        let ran = null;
-        for (const until = Date.now() + 20_000; Date.now() < until && !ran; await sleep(300)) ran = calls().find((c) => c.args.length === 0) ?? null;
-        check(ran?.dir === dirOf(LAB), '29. Claude Code runs in Lab\'s own folder', JSON.stringify(ran));
-        await sleep(1_500);
-        await design.shot('claude-accounts-1161-design-sign-in.png');
-        design.close();
     }
 
     // SETTINGS (Tynn #1181): a signed-out account says so and is signed in again there; the other actions are in its menu.
@@ -580,7 +566,6 @@ try {
         await closePopover(cdp);
     }
 
-    // LAB'S DESIGN SIGN-IN WINDOW IS STILL OPEN (check 28): its folder stays while it is (Tynn #1161).
     {
         await openPopover(cdp);
         check(await press(cdp, `${POP} [data-account="${WORK}"] [data-action="account-switch"]`)
@@ -589,19 +574,19 @@ try {
         check(await cdp.evaluate(saysNoDesign, POP), '61. and still nothing about Claude Design', await cdp.evaluate(textOf, POP));
         await closePopover(cdp);
         await cdp.evaluate(`window.location.hash = '#genie://settings/providers'; true`);
-        const LAB_ROW = `[data-settings-account="${LAB}"]`;
-        const LOGOUTS = () => calls().filter((c) => c.args[0] === 'auth' && c.args[1] === 'logout' && c.dir === dirOf(LAB)).length;
-        check(await waitFor(cdp, [has, `${LAB_ROW} [data-row-menu]`], 15_000) && await press(cdp, `${LAB_ROW} [data-row-menu]`), '62. the menu of Lab takes a click');
-        await waitFor(cdp, `document.querySelectorAll('[data-row-item]').length > 0`, 5_000);
-        check(await cdp.evaluate(`(() => { const el = [...document.querySelectorAll('[data-row-item]')].find((e) => e.textContent.trim() === 'Sign out and remove'); el?.click(); return Boolean(el); })()`), '63. Sign out and remove takes a click');
-        const REFUSED = `${LAB_ROW} [data-account-refused="sign-out"]`;
-        check(await waitFor(cdp, [(sel) => (document.querySelector(sel)?.textContent ?? '').includes('A Design sign-in window is open on this account. Close it first.'), REFUSED], 15_000), '64. it is refused: Lab\'s Design sign-in window is open', await cdp.evaluate(textOf, LAB_ROW));
-        check(existsSync(dirOf(LAB)) && LOGOUTS() === 0 && readBook().accounts.some((a) => a.id === LAB), '65. Lab was not signed out, and its folder and account are still there');
-        await cdp.evaluate(toMiddle, LAB_ROW);
-        await cdp.shot('claude-accounts-1161-sign-out-refused.png');
+        check(await waitFor(cdp, [has, `[data-settings-account="${LAB}"]`], 15_000), '62. Settings lists the accounts');
         await cdp.evaluate((sel) => { document.querySelector(sel)?.scrollIntoView({ block: 'start' }); return true; }, '[data-settings-accounts-provider="claude"]');
         await cdp.shot('claude-accounts-1333-settings.png');
         check(readFileSync(DESIGN_FILE, 'utf8') === DESIGN_KEPT, '66. the state file the older Genie left is as it was: not read for anything shown, not written, not deleted');
+
+        // SIGN OUT AND REMOVE takes a while, and the row says so from the press (Tynn #1378).
+        const TEAM_ROW = `[data-settings-account="${TEAM}"]`;
+        check(await press(cdp, `${TEAM_ROW} [data-row-menu]`) && await waitFor(cdp, `document.querySelectorAll('[data-row-item="sign-out"]').length > 0`, 5_000)
+            && await cdp.evaluate(`(() => { document.querySelector('[data-row-item="sign-out"]').click(); return true; })()`), '67. Sign out and remove on Team API takes a click');
+        check(await waitFor(cdp, [has, `${TEAM_ROW} [data-account-leaving]`], 1_000) && await cdp.evaluate(textOf, `${TEAM_ROW} [data-account-leaving]`) === 'Signing out…', '68. from the press on, its row says Signing out…, and has no button', await cdp.evaluate(textOf, TEAM_ROW));
+        await cdp.evaluate(toMiddle, TEAM_ROW);
+        await cdp.shot('claude-accounts-1378-signing-out.png');
+        check(await waitFor(cdp, [gone, TEAM_ROW], 45_000) && !existsSync(dirOf(TEAM)) && !readBook().accounts.some((a) => a.id === TEAM), '69. then it is gone: signed out, its folder and its account', await cdp.evaluate(textOf, TEAM_ROW));
     }
 } catch (error) {
     check(false, 'the run did not finish', error instanceof Error ? error.message : String(error));

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -20,6 +20,7 @@ import { HostCouncils } from '../src/main/host-councils.js';
 import { HostRegistry } from '../src/main/host-registry.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import type { KeychainRead, KeychainResult, SecretName } from '../src/main/keychain.js';
+import { MailDb } from '../src/main/mail-db.js';
 import { Store } from '../src/main/store.js';
 import { ApprovalToastStack } from '../src/renderer/components/ApprovalToasts.js';
 import { DeckRow } from '../src/renderer/components/DeckRow.js';
@@ -27,6 +28,7 @@ import { MobileShell } from '../src/renderer/components/MobileShell.js';
 import { presentationFixture } from './helpers/features-host-presentation.js';
 import { CALLER_A } from './helpers/features-host-workspace-caller.js';
 import { markupText } from './helpers/markup-text.js';
+import { rmHomeSync } from './helpers/mail.js';
 
 /**
  * WHO A COUNCIL TELLS, AND WHAT IT ASKS THE PERSON (Tynn #866, spec #499 §6), over the real store, desk, inbox and Deck
@@ -42,7 +44,7 @@ const dirs: string[] = [];
 afterEach(() => {
     vi.restoreAllMocks();
     for (const r of running.splice(0)) r.stop();
-    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    for (const d of dirs.splice(0)) rmHomeSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
 const charter = (over: Partial<NewCharter> = {}): NewCharter => ({
@@ -297,9 +299,9 @@ describe('nothing twice, nothing skipped', () => {
         const send = () => r.inbox.send({ from: 'app:genie:councils' as never, to: 'agent-a' as never, text: 'x', key: 'k1', app: { source: { kind: 'genie', id: 'councils', name: 'Councils', workspaceId: 'w' }, label: 'l', subject: 's', level: 'info' } });
         const heard = vi.fn();
         r.inbox.onSend(heard);
-        const file = vi.spyOn(r.inbox, 'mailFile', 'get').mockReturnValue(join(r.home, 'gone', '\0', 'mail.json'));
-        await expect(send()).rejects.toThrow();
-        file.mockRestore();
+        const disk = vi.spyOn(MailDb.prototype, 'write').mockImplementationOnce(() => { throw new Error('no space'); });
+        await expect(send()).rejects.toThrow('no space');
+        disk.mockRestore();
         const first = await send(), second = await send();
         expect(second.id).toBe(first.id);
         expect(r.inbox.snapshot().messages.filter((m) => m.key === 'k1')).toHaveLength(1);

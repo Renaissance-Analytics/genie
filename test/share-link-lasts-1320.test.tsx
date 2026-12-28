@@ -23,13 +23,13 @@ afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; });
 const words = (s: string) => (document.querySelector(s)?.textContent ?? '').replace(/\s+/g, ' ');
 
 describe('the person who opened a link', () => {
-    const row = { id: 'ws_link', name: 'Studio desk', status: 'active', is_local: true, connectable: true, source: 'share', session_only: true, registered_by_you: false, online: true };
+    const row = { id: 'ws_link', name: 'Studio desk', status: 'active', is_local: true, connectable: true, source: 'share', share_origin: 'link', session_only: false, registered_by_you: false, online: true };
     const listed = async (over: object) => { const r = await connectableWorkstations(async () => json(200, { workstations: [{ ...row, ...over }] }), new Set()); return r.ok ? r.workstations[0] : null; };
     it('until when it opens the machine comes with it; a Tynn that does not say leaves it out', async () => {
         expect([(await listed({ access_until: END }))?.accessUntil, (await listed({ access_until: null }))?.accessUntil]).toEqual([END, null]);
         expect(await listed({})).not.toHaveProperty('accessUntil');
-        // A share for good has no end date to show, whatever the row carries.
-        expect(await listed({ session_only: false, access_until: END })).not.toHaveProperty('accessUntil');
+        // A share that is no link has no end date to show, whatever the row carries. `session_only` does not tell the two apart: it is false for a link too (Tynn #1382).
+        expect(await listed({ share_origin: 'member', access_until: END })).not.toHaveProperty('accessUntil');
     });
     const draw = (over: Partial<TynnWorkstationRow>, open = vi.fn()) => act(async () => { root.render(<ConnectMenu workstations={{ ok: true, workstations: [{ id: 'ws_link', name: 'Studio desk', active: true, connectable: true, local: true, source: 'share', mine: false, online: true, sessionOnly: true, ...over }] }} onOpenSurface={() => {}} onOpenWorkstation={open} />); });
     it('it stands under Shared with you with its end date, and one click opens it again', async () => {

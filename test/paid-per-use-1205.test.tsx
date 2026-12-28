@@ -602,11 +602,11 @@ it('how an account is paid is read again when it must be fresh, or was last read
 it('the host and the other windows are wired to it', () => {
     const host = src('src/main/genie-host.ts');
     // Every way to the active account goes through the question: by id, by a switch, by a new account.
-    expect(host).toMatch(/const asked = await signInsOf\(target\.id\)\.perUseAsked\(target\.id, action\.perUse === true\);\n\s*if \(asked\) return asked;\n\s*await accounts\.setActive\(/);
+    expect(host).toMatch(/const asked = await signInsOf\(target\.id\)\.perUseAsked\(target\.id, action\.perUse === true\);\n\s*if \(asked\) return asked;\n\s*await makeActive\(target\.provider, target\.id\);/);
     expect(host).toMatch(/switchTo\(action\.id, context, \{ perUse: action\.perUse === true \}\)/);
     expect(host).toMatch(/useAnother\(action\.method, context, \{ label: action\.label, activate: action\.activate, perUse: action\.perUse \}\)/);
     expect(host).toMatch(/payment: paymentOf,\n\s*agents: \(\) => host\.runningOf\(own\)/);
-    expect(host).toMatch(/upToDate\(fresh \? 0 : 60_000\)/);
+    expect(host).toMatch(/fresh \? await lives\.nowOf\(id\) : \(await lives\.upToDate\(60_000, Date\.now\(\), MESSAGE_WAIT_MS\)\)/);
     // A switch by a name has nowhere to say yes: it is sent to the menu.
     expect(host.match(/= askedInTheMenu\(await (claude|codex)SignIns\.switchTo\(/g)).toHaveLength(2);
     // Outside the panel (the line in the chat, a retry in a notice) the same question is asked in a notice.

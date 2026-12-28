@@ -20,7 +20,7 @@ import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } fr
 import { TynnTooOldContext, TynnTooOldNotice } from './TynnTooOldNotice.js';
 import { McpServerPanel } from './McpServerPanel.js';
 import { mcpRetryOf } from './StartHeld.js';
-import { Avatar, Badge, Button, Icon, Input, Kbd, Modal, Progress, Select, Sidebar, Skeleton, Switch, Table, Tabs, Textarea, Tooltip, browserPlatformHints, detectPlatform } from '@particle-academy/react-fancy';
+import { Avatar, Badge, Button, Card, Icon, Input, Kbd, Modal, Progress, Select, Sidebar, Skeleton, Switch, Table, Tabs, Textarea, Tooltip, browserPlatformHints, detectPlatform } from '@particle-academy/react-fancy';
 import { LicenceRow } from './LicenceRow.js';
 import { BINDING_SETTING, DEFAULT_HOTKEYS, bindingProblem, bindingsFrom, type BindingName, type HotkeyBindings } from '../../core/hotkeys.js';
 import { DEFAULT_SEND_KEY, SEND_KEY_SETTING, keycaps, newlineKeyFor, sendKeyFrom, sendKeyProblem } from '../../core/send-key.js';
@@ -50,6 +50,7 @@ import { useSiteActions, type SitePending, type SiteRefusal } from '../site-acti
 import { useWorking, type Working } from '../working.js';
 import type { RemoteState } from '../remote-bridge.js';
 import type { KnownHost } from '../remote-session.js';
+import { LockAskLine } from './LockAskLine.js';
 import { agoText } from '../../core/remote-window.js';
 import type { HostUpgradeStep } from '../../core/host-upgrade.js';
 import type { TynnWorkstationList, TynnWorkstationRow } from '../relay-transport.js';
@@ -77,6 +78,7 @@ import { SWITCH_OFFER_WINDOWS_SETTING } from '../../core/switch-offer.js';
 import { ACTIVE_OUT_SETTING } from '../../core/active-out.js';
 import { CopyAnnounce, copyWords, useCopyText } from './CopyText.js';
 import { UNLOCK_WORDS } from '../../core/keyring-unlock.js';
+import type { MachineLockView } from '../../core/machine-lock.js';
 import { Acts, LookOff, OnlyLookLine, useOnlyLook } from '../only-look.js';
 
 /**
@@ -967,9 +969,9 @@ export function DeleteDataConfirm({ instance, workspaces, onAction, onCancel }: 
             {verdict.allowed ? (
                 <>
                     <span>Removes {instance.engine} {instance.version} and deletes {verdict.deletes}. This cannot be undone.</span>
-                    <ActButton size="xs"
+                    <ActButton size="xs" color="red"
                         type="button"
-                        className="ml-auto rounded-lg bg-[var(--danger)] px-2.5 py-1 text-[13px] text-white"
+                        className="ml-auto rounded-lg px-2.5 py-1 text-[13px]"
                         ask={{ kind: 'services.remove', serviceId: instance.id, deleteData: true, ...(holder ? { workspaceId: holder } : {}) }} onAction={onAction}
                     >
                         Delete the data
@@ -2349,7 +2351,7 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
                                     <PluginsPage plugins={data.plugins} onAction={onAction} marketplace={marketplace ? <MarketplacePane api={marketplace} /> : undefined} />
                                 </>
                             ) : null}
-                            {active === 'remote' ? <RemoteAccess remote={data.remote} workspaces={workspaces} onAction={onAction} connect={remoteConnect} /> : null}
+                            {active === 'remote' ? <RemoteAccess remote={data.remote} workspaces={workspaces} onAction={onAction} onNavigate={onNavigate} connect={remoteConnect} /> : null}
                             {active === 'access' && access ? <WhoHasAccess api={access} workspaces={workspaces.map((w) => ({ id: w.id, name: workspaceLabel(workspaces, w.id) }))} signedInAs={data.integrations?.tynn.user?.email ?? null} onSignIn={() => onNavigate('genie://settings/tynn')} pairedDevices={(data.remote?.devices.length ?? 0) > 0 ? () => onNavigate('genie://settings/remote') : undefined} /> : null}
                             {active === 'terminals' ? <SetSection title="Terminals" desc="Shells and builds in your workspaces.">{rows('terminals')}</SetSection> : null}
                             {/* TOOLCHAIN LIVES HERE (beta.33 item 20; the owner: "Tool chain is a Settings thing, it should not be its own page in the menu"): the whole of it, in this section. */}
@@ -2797,7 +2799,7 @@ export function ConnectRemote({ state, remembered, onConnect, onDisconnect, know
     if (state?.connected && state.host) {
         return (
             <div data-remote-connected className="flex flex-wrap items-center gap-3 text-sm">
-                <span>Driving {state.host} — {state.viewOnly ? 'view only' : state.locked ? 'locked' : state.driving ? 'you hold the baton' : state.driver ? `${state.driver} is driving` : 'nobody is driving'}</span>
+                <span>Driving {state.host} — {state.viewOnly ? 'view only' : state.locked ? 'changes blocked' : state.driving ? 'you hold the baton' : state.driver ? `${state.driver} is driving` : 'nobody is driving'}</span>
                 {upgradeLine}
                 {/* The host's OWNER only: a shared workspace cannot change the host itself (main/remote-host.ts refuses it). */}
                 {onUpgradeHost && hasFullControl(state) && !upgrading ? <Button size="xs" type="button" data-action="upgrade-host" className={`ml-auto ${button}`} onClick={onUpgradeHost}>Upgrade {state.host}</Button> : null}
@@ -3154,7 +3156,7 @@ function HostUpgradeRow({ host, upgrade, onUpgradeHost }: { host: string; upgrad
  * own window, the row moves on without a relaunch. While Genie's Install is under way it is the same button, busy and
  * disabled: nothing moves, and a second click opens no second installer (Tynn #748).
  */
-function TailscaleRow({ tailscale, outcome, host, browse, onAction, button }: { tailscale: NonNullable<RemoteSection['tailscale']>; outcome: string | null; host: string; browse: boolean; onAction: SurfaceProps['onAction']; button: string }) {
+function TailscaleRow({ tailscale, outcome, browse, onAction, button }: { tailscale: NonNullable<RemoteSection['tailscale']>; outcome: string | null; browse: boolean; onAction: SurfaceProps['onAction']; button: string }) {
     const askRead = useRef(onAction);
     askRead.current = onAction;
     useEffect(() => {
@@ -3164,12 +3166,13 @@ function TailscaleRow({ tailscale, outcome, host, browse, onAction, button }: { 
         return () => window.removeEventListener('focus', read);
     }, []);
     const installing = tailscale.installing === true;
+    const tailnetName = tailscale.self?.dnsName || tailscale.self?.hostname;
     return (
         <div data-tailscale={tailscale.state} className="flex flex-wrap items-center gap-3 text-sm">
             <span className="font-medium">Tailscale</span>
             {tailscale.state === 'running' ? (
                 <>
-                    <span>Connected as <span className="font-mono">{tailscale.self?.dnsName ?? tailscale.self?.hostname ?? host}</span></span>
+                    {tailnetName ? <span>Connected as <span className="font-mono">{tailnetName}</span></span> : <span>Connected</span>}
                     {browse ? <span className="text-xs text-[var(--fg-3)]">{tailscale.peers.length} {tailscale.peers.length === 1 ? 'device' : 'devices'} on your tailnet</span> : null}
                 </>
             ) : (
@@ -3269,7 +3272,32 @@ function sinceWords(since: number, now: number = Date.now()): string {
     return at.toDateString() === new Date(now).toDateString() ? time : `${at.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${time}`;
 }
 
-export function RemoteAccess({ remote, workspaces, onAction, connect, now = Date.now() }: { remote: FeatureData['remote']; workspaces: readonly { id: string; path: string; name?: string | undefined }[]; onAction: SurfaceProps['onAction']; connect?: RemoteConnectProps | undefined; now?: number | undefined }) {
+/** Locked at Tynn (Tynn #1351), said where a device would be paired. What undoes it is on Tynn; what this machine needs to hear of it is here. */
+function MachineLockedNotice({ lock, removed, tooOld, onNavigate }: { lock: MachineLockView; removed: boolean; tooOld: boolean; onNavigate: (route: string) => void }) {
+    const button = (label: string, route: string, action: string) => <Button size="sm" variant="ghost" className="border border-[var(--border-2)]" data-action={action} onClick={() => onNavigate(route)}>{label}</Button>;
+    const state = tooOld ? 'too-old' : lock.signedOut ? 'signed-out' : removed ? 'removed' : 'locked';
+    const next = {
+        'too-old': 'Update Genie first: Tynn no longer answers this version, so an unlock there is not heard here.',
+        'signed-out': 'Sign in to Tynn to unlock it.',
+        removed: 'It is not on Tynn any more, so it cannot be unlocked there. Add it again under Who has access.',
+        locked: `You unlock it on ${lock.tynn}.`,
+    }[state];
+    return (
+        <Card padding="none" data-machine-locked={state} style={{ borderColor: 'var(--warning)' }} className="flex flex-wrap items-center gap-3 px-3.5 py-3">
+            <Icon name="lock" size="sm" className="text-[var(--warning)]" />
+            <div className="min-w-0 flex-1">
+                <p className="text-[13px] font-semibold">This computer is locked</p>
+                <p className="text-xs text-[var(--fg-3)]">No device can connect to it or pair with it. {next}</p>
+                {state === 'locked' ? <LockAskLine tynn={lock.tynn} /> : null}
+            </div>
+            {state === 'locked' ? <Button size="sm" variant="ghost" className="border border-[var(--border-2)]" icon="external-link" href={lock.url} target="_blank" rel="noreferrer" data-action="machine-unlock">Unlock on {lock.tynn}</Button>
+                : state === 'signed-out' ? button('Sign in to Tynn', 'genie://settings/tynn', 'machine-lock-sign-in')
+                : state === 'removed' ? button('Who has access', 'genie://settings/access', 'machine-lock-access') : null}
+        </Card>
+    );
+}
+
+export function RemoteAccess({ remote, workspaces, onAction, onNavigate = () => {}, connect, now = Date.now() }: { onNavigate?: ((route: string) => void) | undefined; remote: FeatureData['remote']; workspaces: readonly { id: string; path: string; name?: string | undefined }[]; onAction: SurfaceProps['onAction']; connect?: RemoteConnectProps | undefined; now?: number | undefined }) {
     const button = 'rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px]';
     // The QR carries the PAGE a phone opens (§6.8), with the PIN in its hash — a socket URL is nothing a phone can scan into.
     const pairUrl = mobilePageUrl(remote?.url ?? null) ?? remote?.url ?? '';
@@ -3299,7 +3327,7 @@ export function RemoteAccess({ remote, workspaces, onAction, connect, now = Date
                         makes this machine reachable through the Tynn relay (main.ts relayAfterSwitch), so it says Tynn first. */}
                     <div data-remote-enabled={remote.enabled ? 'true' : 'false'} className="flex flex-wrap items-center gap-3 text-sm">
                         <HostChoice {...pressOfSetting('remote_access')} value={remote.enabled} run={(value) => onAction({ kind: 'settings.set', key: 'remote_access', value })}>{(at) => <Switch checked={remote.enabled} disabled={at.busy} onCheckedChange={at.change} aria-label="Let your other machines reach this Genie" />}</HostChoice>
-                        <span>{remote.enabled
+                        <span>{remote.enabled && remote.machineLock ? `Remote access is on, but nothing can reach ${remote.host} while it is locked.` : remote.enabled
                             // Too old for Tynn (Tynn #1106): the relay is off until Genie is updated; the tailnet is not Tynn's.
                             ? tynnTooOld.tooOld ? `Remote access is on, but your other machines cannot reach ${remote.host} through Tynn until Genie is updated. Devices on your tailnet still can.` : `Your other machines can reach ${remote.host} through Tynn, and devices on your tailnet.`
                             : `Remote access is off: your other machines cannot reach ${remote.host} through Tynn or your tailnet.`}</span>
@@ -3309,7 +3337,7 @@ export function RemoteAccess({ remote, workspaces, onAction, connect, now = Date
                     {remote.firewall ? <FirewallRow rule={remote.firewallRule ?? null} enabled={remote.enabled} outcome={remote.firewallOutcome ?? null} onAction={onAction} button={button} /> : null}
                     {/* TAILSCALE (Tynn #821; Genie 1's tailscale.status / install / up): remote access runs over the tailnet, so
                         where Tailscale stands, and the one action that moves it on. */}
-                    {remote.tailscale ? <TailscaleRow tailscale={remote.tailscale} outcome={remote.tailscaleOutcome ?? null} host={remote.host} browse={browse} onAction={onAction} button={button} /> : null}
+                    {remote.tailscale ? <TailscaleRow tailscale={remote.tailscale} outcome={remote.tailscaleOutcome ?? null} browse={browse} onAction={onAction} button={button} /> : null}
                     {/* THE TYNN NETWORK (Tynn #836): this machine registered with Tynn as a workstation — what a share, the
                         relay and the Tynn workstations list stand on — or why it is not. */}
                     {remote.tynnWorkstation ? (
@@ -3321,7 +3349,7 @@ export function RemoteAccess({ remote, workspaces, onAction, connect, now = Date
                                 <>
                                     <span>This machine is registered with <span className="font-mono">{remote.tynnWorkstation.host.replace(/^https?:\/\//, '')}</span> as workstation <span className="font-mono text-xs">{remote.tynnWorkstation.workstationId}</span></span>
                                     {/* Reachable over the Tynn relay (Tynn #838), or why not — Tynn's own words. */}
-                                    {remote.tynnWorkstation.relay ? (
+                                    {remote.tynnWorkstation.relay && !remote.machineLock ? (
                                         <span data-tynn-relay={remote.tynnWorkstation.relay.state} className="basis-full text-xs text-[var(--fg-3)]">
                                             {remote.tynnWorkstation.relay.state === 'reachable' ? `Reachable through the Tynn relay (${remote.tynnWorkstation.relay.relay.replace(/^wss?:\/\//, '')}).`
                                                 : remote.tynnWorkstation.relay.state === 'reconnecting' ? <>Reconnecting to the Tynn relay since <time dateTime={new Date(remote.tynnWorkstation.relay.since).toISOString()}>{sinceWords(remote.tynnWorkstation.relay.since, now)}</time>: {remote.tynnWorkstation.relay.reason}.</>
@@ -3336,15 +3364,16 @@ export function RemoteAccess({ remote, workspaces, onAction, connect, now = Date
                             )}
                         </div>
                     ) : null}
-                    {!remote.enabled ? null : remote.url === null ? (
+                    {remote.machineLock ? <MachineLockedNotice lock={remote.machineLock} removed={remote.tynnWorkstation?.registered === false && remote.tynnWorkstation.removed === true} tooOld={tynnTooOld.tooOld !== null} onNavigate={onNavigate} /> : null}
+                    {!remote.enabled || remote.machineLock ? null : remote.url === null ? (
                         <p className="text-sm text-[var(--fg-3)]">Nothing is listening on {remote.host}, so devices cannot connect yet: {remote.unavailable ?? 'no reason reported'}. The in-app surfaces are unaffected.</p>
                     ) : (
                         // Pair a device: the phone's app first, then the PIN; the address the phone keeps (Tynn #750, #752, #751).
                         <PairGuide remote={{ ...remote, url: remote.url }} pairUrl={pairUrl} now={now} onAction={onAction} button={button} />
                     )}
                     {remote.neverLocks && !remote.locked ? null : <div data-remote-lock="" className="flex items-center gap-3 text-sm">
-                        <ActButton size="xs" type="button" className={button} ask={{ kind: remote.locked ? 'remote.unlock' : 'remote.lock' }} onAction={onAction}>{remote.locked ? 'Unlock' : 'Lock'}</ActButton>
-                        <span className="text-xs text-[var(--fg-3)]">{remote.locked ? 'Locked: every remote change is refused until you unlock; reading still works.' : 'Lock refuses every remote change at once.'}</span>
+                        <ActButton size="xs" type="button" className={button} ask={{ kind: remote.locked ? 'remote.unlock' : 'remote.lock' }} onAction={onAction}>{remote.locked ? 'Allow changes' : 'Block changes'}</ActButton>
+                        <span className="text-xs text-[var(--fg-3)]">{remote.locked ? 'Changes from other machines are refused until you allow them again; they can still look.' : 'Refuses changes from other machines until you allow them again; they can still look.'}</span>
                     </div>}
                     <div>
                         <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--fg-4)]">Paired devices</h3>
@@ -3363,7 +3392,7 @@ export function RemoteAccess({ remote, workspaces, onAction, connect, now = Date
                                                     <span data-device-expiry-alert="" role="img" aria-label={expiry} className="px-1 text-[14px] font-bold leading-none text-[var(--warning)]">!</span>
                                                 </Tooltip>
                                             ) : null}
-                                            <span className="font-mono text-xs text-[var(--fg-4)]">paired {d.pairedAt} · seen {d.lastSeenAt}</span>
+                                            <span className="text-xs text-[var(--fg-4)]" title={`Paired ${new Date(d.pairedAt).toLocaleString()}, last seen ${new Date(d.lastSeenAt).toLocaleString()}`}>Paired {agoText(Date.parse(d.pairedAt), now)} · seen {agoText(Date.parse(d.lastSeenAt), now)}</span>
                                             {soon ? <ActButton size="xs" type="button" data-action="repair-device" className={`ml-auto ${button}`} ask={{ kind: 'remote.issuePin', replaces: d.id }} onAction={onAction}>Re-pair</ActButton> : null}
                                             <ActButton size="xs" type="button" className={`${soon ? '' : 'ml-auto '}${button}`} ask={{ kind: 'remote.revokeDevice', deviceId: d.id }} onAction={onAction}>Revoke</ActButton>
                                         </li>
