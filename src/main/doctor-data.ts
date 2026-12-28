@@ -1,3 +1,4 @@
+import { onceCalled } from '../core/agent-folder.js';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { confinePath, OutsideWorkspaceError } from './workspace-confine.js';
@@ -121,7 +122,7 @@ export function doctorDataTools(deps: { genieHome: string }): Registration[] {
                 root = w.record.path;
             }
             const here = data.agents.filter((a) => a.workspaceId === workspaceId);
-            const agent = here.find((a) => a.name === name);
+            const agent = here.find((a) => a.name === name) ?? onceCalled(here, name);
             if (!agent) return err(`no agent "${name}" there; its agents: ${names(here.map((a) => a.name))}`);
             // The persona path is the record's — confined to the workspace, like every path an agent's record carries.
             let persona: { path: string; text: string } | null = null;

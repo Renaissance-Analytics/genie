@@ -1,3 +1,4 @@
+import { onceCalled } from './agent-folder.js';
 import { fileLinkTarget, linkFileRefs } from './chat-file-links.js';
 
 /**
@@ -26,7 +27,7 @@ export interface ChatRefs {
     /** Files can be opened: the chat has a workspace to open them in. */
     readonly files: boolean;
     /** Agents a pill may open, by id or by name. Empty = agent pills are words. */
-    readonly agents: readonly { readonly id: string; readonly name: string }[];
+    readonly agents: readonly { readonly id: string; readonly name: string; readonly formerNames?: readonly string[] | undefined }[];
     /** Workspaces a pill may open, by id or by name. Empty = workspace pills are words. */
     readonly workspaces: readonly { readonly id: string; readonly name: string }[];
 }
@@ -38,10 +39,10 @@ export const NO_REFS: ChatRefs = { files: false, agents: [], workspaces: [] };
  * so the chat can keep one object across pushes and a memoised reply does not re-render its Markdown on every one.
  */
 export function chatRefLists(
-    agents: readonly { id: string; name: string }[],
+    agents: readonly { id: string; name: string; formerNames?: readonly string[] | undefined }[],
     workspaces: readonly { id: string; name?: string | null | undefined }[],
 ): { key: string; agents: ChatRefs['agents']; workspaces: ChatRefs['workspaces'] } {
-    const a = agents.map(({ id, name }) => ({ id, name }));
+    const a = agents.map(({ id, name, formerNames }) => ({ id, name, ...(formerNames?.length ? { formerNames } : {}) }));
     const w = workspaces.map(({ id, name }) => ({ id, name: name || id }));
     return { key: JSON.stringify([a, w]), agents: a, workspaces: w };
 }
@@ -187,9 +188,9 @@ function workspacePath(id: string): string | null {
 const encodePath = (p: string) => p.split('').map((c) => (c === '/' || c === ':' ? c : encodeURIComponent(c))).join('');
 const linkText = (s: string) => s.replace(/([[\]\\])/g, '\\$1');
 
-function find(list: ChatRefs['agents'], key: string) {
+function find<A extends ChatRefs['agents'][number]>(list: readonly A[], key: string): A | null {
     const k = key.trim();
-    return list.find((x) => x.id === k) ?? list.find((x) => x.name.toLowerCase() === k.toLowerCase()) ?? null;
+    return list.find((x) => x.id === k) ?? list.find((x) => x.name.toLowerCase() === k.toLowerCase()) ?? onceCalled(list, k);
 }
 
 /** A destination resolved: its Genie link and the record's own name — or `null`, Genie has nowhere to open it. */

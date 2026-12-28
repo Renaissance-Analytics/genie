@@ -1,3 +1,4 @@
+import { onceCalled, sameName } from '../core/agent-folder.js';
 import {
     DefiniteRefusal, findStation, notConnectedWords, opensFrom, parseStationAddress, peerParticipant, readPeer, rosterOf, sendPlan, stationWord,
     type CrossStationMethod, type CrossStationMode, type RosterEntry, type StationRow,
@@ -110,7 +111,7 @@ export const QUEUE_LIMITS: QueueLimits = { count: 500, bytes: 16 * 1024 * 1024, 
 const MAX_TEXT = 256 * 1024;
 const SEGMENT = /^[A-Za-z0-9._-]+$/;
 
-interface DeliverArg { id: string; from: { name: string; workspace: string; shared: string | null }; to: string; text: string; sentAt: string }
+interface DeliverArg { id: string; from: { name: string; /** Its names before (Tynn #1277): who was written to under one of them may answer. */ was?: readonly string[]; workspace: string; shared: string | null }; to: string; text: string; sentAt: string }
 
 /** Genie itself, telling an agent what became of its mail to another workstation (core/app-inbox.ts kind `genie`). */
 function genieSource(workspaceId: string): AppSource {
@@ -197,13 +198,15 @@ export class CrossStationHost {
         if (!station || station.mine !== true) return { ok: false, reason: `${parsed.station} is not one of your workstations; nothing was sent` };
         if (self === null) return { ok: false, reason: 'this workstation is not registered with Tynn, so it cannot send to your other workstations' };
         const word = stationWord(station.id, rows);
-        const address = `${parsed.name}@${parsed.workspace}@${word}`;
         const myShared = this.#p.sharedIdOf(caller.workspaceId);
-        const recipient = peerParticipant(station.id, parsed.name, parsed.workspace);
         // What that station said it holds, when known: refused here rather than queued for nobody.
         const known = this.#rosters.get(station.id);
-        const entry = known?.find((e) => e.name.toLowerCase() === parsed.name.toLowerCase() && e.workspace === parsed.workspace);
-        const answered = this.#p.inbox.hasWritten(recipient, caller.id);
+        const there = known?.filter((e) => e.workspace === parsed.workspace) ?? [];
+        // By a name it had before (Tynn #1277): written to under the one it has now, as its answers come from that one.
+        const entry = there.find((e) => sameName(e.name, parsed.name)) ?? onceCalled(there.map((e) => ({ ...e, formerNames: e.was })), parsed.name) ?? undefined;
+        const name = entry && !sameName(entry.name, parsed.name) ? entry.name : parsed.name, address = `${name}@${parsed.workspace}@${word}`;
+        const recipient = peerParticipant(station.id, name, parsed.workspace);
+        const answered = [name, parsed.name].some((n) => this.#p.inbox.hasWritten(peerParticipant(station.id, n, parsed.workspace), caller.id));
         if (known && !entry && !answered) return { ok: false, reason: `nobody at ${parsed.name}@${parsed.workspace} on ${word}; use \`agentinbox list\` for the addresses that resolve` };
         if (entry && !opensFrom(entry, myShared) && !answered) return { ok: false, reason: `${address} is not reachable from ${caller.name}: its agent scope does not open to this workspace (permission, not liveness)` };
 
@@ -341,7 +344,7 @@ export class CrossStationHost {
                 if (!sender || !to || self === null) { await this.#p.inbox.settleOutbound(m.id, { state: 'refused', reason: 'its sender is no longer in Genie' }); continue; }
                 const arg: DeliverArg = {
                     id: m.id,
-                    from: { name: sender.name, workspace: this.#p.slugs().get(sender.workspaceId) ?? sender.workspaceId, shared: this.#p.sharedIdOf(sender.workspaceId) },
+                    from: { name: sender.name, ...(sender.formerNames?.length ? { was: sender.formerNames } : {}), workspace: this.#p.slugs().get(sender.workspaceId) ?? sender.workspaceId, shared: this.#p.sharedIdOf(sender.workspaceId) },
                     to: `${to.name}@${to.workspace}`, text: m.text, sentAt: m.sentAt,
                 };
                 try {
@@ -459,7 +462,7 @@ export class CrossStationHost {
         const record = records.find((r) => r.id === target.id)!;
         const entry = rosterOf([record], this.#p.slugs(), asleep, this.#p.sharedIdOf)[0];
         // While the mail cannot be opened this throws, and that is no refusal for good: the sender keeps the message.
-        const answered = this.#p.inbox.hasWritten(record.id, sender);
+        const answered = [d.from.name, ...(d.from.was ?? [])].some((name) => this.#p.inbox.hasWritten(record.id, peerParticipant(station, name, d.from.workspace)));
         if (!answered && (!entry || !opensFrom(entry, d.from.shared))) throw new DefiniteRefusal('scope', `${d.to} on ${myWord} is not reachable from ${d.from.name}@${d.from.workspace}: its agent scope does not allow it (permission, not liveness)`);
         // Not capable of receiving now (the owner's rule): not taken, and NOT definite, so the sender keeps it and tries again.
         const cannot = this.#p.cannotReceive?.(record.id) ?? null;
@@ -479,7 +482,8 @@ function deliverArgOf(arg: unknown): DeliverArg {
         && typeof a.to === 'string' && a.to.length <= 300 && typeof a.text === 'string' && a.text.length <= MAX_TEXT
         && typeof a.sentAt === 'string' && !Number.isNaN(Date.parse(a.sentAt));
     if (!ok) throw new Error('that is not a message this workstation takes');
-    return { id: a.id as string, from: { name: from.name as string, workspace: from.workspace as string, shared: shared as string | null }, to: a.to as string, text: a.text as string, sentAt: a.sentAt as string };
+    const was = namesOnly(from.was);
+    return { id: a.id as string, from: { name: from.name as string, ...(was.length > 0 ? { was } : {}), workspace: from.workspace as string, shared: shared as string | null }, to: a.to as string, text: a.text as string, sentAt: a.sentAt as string };
 }
 
 function readsOf(arg: unknown): Array<{ id: string; readAt: string }> {
@@ -488,6 +492,9 @@ function readsOf(arg: unknown): Array<{ id: string; readAt: string }> {
     return reads.filter((r): r is { id: string; readAt: string } => typeof (r as { id?: unknown })?.id === 'string' && typeof (r as { readAt?: unknown }).readAt === 'string' && !Number.isNaN(Date.parse((r as { readAt: string }).readAt)));
 }
 
+/** The names somebody was called before, as another station says them. */
+const namesOnly = (said: unknown): string[] => (Array.isArray(said) ? said.filter((n): n is string => typeof n === 'string' && SEGMENT.test(n)).slice(0, 10) : []);
+
 function rosterFrom(answer: unknown): RosterEntry[] {
     const agents = (answer as { agents?: unknown } | null)?.agents;
     if (!Array.isArray(agents)) return [];
@@ -495,6 +502,7 @@ function rosterFrom(answer: unknown): RosterEntry[] {
         const r = e as Record<string, unknown>;
         if (typeof r.name !== 'string' || !SEGMENT.test(r.name) || typeof r.workspace !== 'string' || !SEGMENT.test(r.workspace)) return [];
         const opens = r.opensFrom === 'all' ? 'all' as const : Array.isArray(r.opensFrom) ? r.opensFrom.filter((w): w is string => typeof w === 'string') : [];
-        return [{ name: r.name, workspace: r.workspace, opensFrom: opens }];
+        const was = namesOnly(r.was);
+        return [{ name: r.name, workspace: r.workspace, opensFrom: opens, ...(was.length > 0 ? { was } : {}) }];
     });
 }

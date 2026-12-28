@@ -1,3 +1,4 @@
+import { sameName } from './agent-folder.js';
 import type { AgentId, AgentRecord } from './identity.js';
 import type { LiveSession } from './roster.js';
 import { isOsAgent } from './os-agent.js';
@@ -104,6 +105,14 @@ export const UNNAMED_AGENT = 'an agent no longer in Genie';
 
 export function agentAddress(record: AgentRecord, slugs: ReadonlyMap<string, string>): string {
     return `${record.name}@${workspaceWord(record, slugs)}`;
+}
+
+/** The same address with the name its agent has now (Tynn #1277), for what is written where nobody knows the old one. */
+export function addressNow(text: string, roster: readonly AgentRecord[], slugs?: ReadonlyMap<string, string>): string {
+    const said = parseAddress(text), found = said === null ? null : resolveAddress(text, roster, slugs);
+    const agent = found?.kind === 'one' ? roster.find((r) => r.id === found.id) : undefined;
+    if (said === null || !agent || text === agent.id || sameName(agent.name, said.name)) return text;
+    return text.includes('@') ? `${agent.name}${text.slice(text.indexOf('@'))}` : `${text.slice(0, text.length - said.name.length)}${agent.name}`;
 }
 
 export type Resolution =

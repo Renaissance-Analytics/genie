@@ -230,6 +230,7 @@ import type { SyncAnswer, SyncedHere } from '../core/agent-sync-state.js';
 import { agentSyncQueue, type AgentSyncQueue } from './agent-sync-queue.js';
 import { putBackFromTrash } from './agent-trash.js';
 import { hostAgentKeys } from './host-agent-keys.js';
+import { onceCalled } from '../core/agent-folder.js';
 import { agentRenaming, type AgentRenaming } from './agent-rename.js';
 import { chmod, mkdir, readFile as readFileText, stat as statFile } from 'node:fs/promises';
 import { attachWebSocketServer } from '@particle-academy/fancy-ws';
@@ -1044,7 +1045,7 @@ async function main(): Promise<void> {
         // The verdict its agents read, at each click (Tynn #364).
         untrustedNow: (record) => hostUntrustedNow(record),
         // ...and not in an account's folder that is being signed in, as no launch is (Tynn #1183).
-        heldNow: (record) => providerHold.words(record.provider) ?? takeOverSignInWords(accounts.activeFor(record.provider), (dir) => claudeSignIns.busy(dir) || codexSignIns.busy(dir)) ?? mcpHold.words(GENIE_MCP),
+        heldNow: (record) => agentRenamingNow?.unfinished(record.id)?.words ?? providerHold.words(record.provider) ?? takeOverSignInWords(accounts.activeFor(record.provider), (dir) => claudeSignIns.busy(dir) || codexSignIns.busy(dir)) ?? mcpHold.words(GENIE_MCP),
         folderFree: (record) => folderFree(accounts.activeFor(record.provider)),
         onChange: (view) => engineRef?.takeOverEvent(view),
         opening: (record) => { waitingStarts?.stop(record.id, takenOverFirst); },
@@ -2660,6 +2661,9 @@ async function main(): Promise<void> {
     // EVERY SESSION STARTS ON WHAT TYNN HAS FOR ITS AGENT (Tynn #1277).
     const sessionStarts = agentStart({
         start: (record, cwd, how) => host.start(record, cwd, how), running: (id) => host.probe(id)?.running === true,
+        // Its renaming is not finished yet, on a drive that does not answer (Tynn #1277): it alone waits.
+        hold: (id) => agentRenamingNow?.unfinished(id) ?? null,
+        refusedLater: (id, reason) => { lifecycleLog(`agent start after its renaming refused agent=${id}: ${reason}`); restoreStates.failed(id, reason); phoneRegistryNow?.touchAgent(id); },
         find: (id) => hostRegistry.find(id), beforeStart: async (id) => { await agentRenamingNow?.follow(id).catch(() => {}); await agentSettingsNow?.beforeStart(id); }, stopping: () => shuttingDown,
         refusal: (record) => startRefusal({ registry: hostRegistry, missing: missingWorkspaces }, record),
         changed: (id) => phoneRegistryNow?.touchAgent(id),
@@ -2775,7 +2779,8 @@ async function main(): Promise<void> {
         let was = account.status().signedIn;
         account.onChange(() => { const now = account.status().signedIn; if (now && !was) void settingsQueue.look('signed-in'); was = now; });
     }, () => {}).finally(() => { void settingsQueue.look('start'); });
-    // AN AGENT GETS ANOTHER NAME (Tynn #1277). What the last run did not finish is finished before any agent starts.
+    // AN AGENT GETS ANOTHER NAME (Tynn #1277). What the last run did not finish is finished before any agent starts; an agent whose
+    // drive does not answer waits alone (`hold` above), and the host goes on after a moment.
     let nameChanged: ((id: AgentId) => void) | null = null;
     const renaming = agentRenamingNow = agentRenaming({
         registry: () => phoneRegistry,
@@ -2831,7 +2836,7 @@ async function main(): Promise<void> {
         account.onChange(() => { const now = account.status().signedIn; if (now !== was) void archive.settle(); was = now; });
     }, () => {}).finally(() => { void archive.settle(); });
     // AN AGENT THIS HOST IS ABOUT TO START IS NOT STOPPED (Tynn #1164): said beside its row to every window, station and phone.
-    phoneRegistry.setComing((id) => (sessionStarts.starting(id) ? { phase: 'starting' as const, words: ASKING_FIRST, now: true as const } : null) ?? restoreStates.coming(id, { held: providerHold.words(hostRegistry.find(id)?.provider ?? '') ?? mcpHold.words(GENIE_MCP), refusal: host.refusals.get(id) ?? null, refusalHeld: host.startHeld(id) }));
+    phoneRegistry.setComing((id) => (sessionStarts.starting(id) ? { phase: 'starting' as const, words: agentRenamingNow?.unfinished(id)?.words ?? ASKING_FIRST, now: true as const } : null) ?? restoreStates.coming(id, { held: providerHold.words(hostRegistry.find(id)?.provider ?? '') ?? mcpHold.words(GENIE_MCP), refusal: host.refusals.get(id) ?? null, refusalHeld: host.startHeld(id) }));
     // THE ACTIVITY RECORDER READS THE SAME ESTATE (Tynn #1139): an agent's row as it is when its event lands (a reply's first
     // line, a plan's step), and each snapshot against the last for the Deck's and the board's events, as a window's diff did.
     activityAgentNow = (agentId) => {
@@ -2863,6 +2868,7 @@ async function main(): Promise<void> {
     const tynnApprovals = new TynnApprovals({
         tynn: { signedIn: () => tynnAccountNow?.status().signedIn === true, credentialId: () => tynnAccountNow?.credentialId() ?? null, person: () => tynnAccountNow?.savedUserId() ?? null, request: (path, init) => tynnRequest(path, init) },
         workspaceOf: (projectId) => hostRegistry.listWorkspaces().find((w) => w.asleep !== true && tynnProjectOf(w.path) === projectId)?.id ?? null,
+        askedBy: (workspaceId, name) => onceCalled(hostRegistry.listAgents().filter((a) => a.workspaceId === workspaceId), name),
         agentNamed: (workspaceId, name) => hostRegistry.listAgents().find((a) => a.workspaceId === workspaceId && a.name === name) ?? null,
         create: async (workspaceId, agent) => {
             if (!phoneApi) return { ok: false, reason: 'Genie’s agents are still starting' };
@@ -4197,6 +4203,7 @@ async function main(): Promise<void> {
                 await mcpTurn(GENIE_MCP);
                 await turn(record.provider);
                 await folderFree(accounts.activeFor(record.provider));
+                await agentRenamingNow?.unfinished(record.id)?.over;
                 // Still on the list the shutdown wrote or kept: the next host starts it.
                 if (shuttingDown) throw new Error('Genie is shutting down');
                 const started = await startAgent(record, phoneCwd(record));

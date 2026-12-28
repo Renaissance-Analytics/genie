@@ -39,10 +39,22 @@ export interface AgentRenamePorts {
     applyOnStart?(id: AgentId): unknown;
     readonly withConfig?: <T>(path: string, run: () => Promise<T>) => Promise<T>;
     log?(line: string): void;
+    /** For tests: a drive that does not answer. Waited for before a workspace's folder is looked at. */
+    answers?(): Promise<void>;
     /** For tests: called before each step. */
     step?(which: 'handoff' | 'folder' | 'config' | 'record'): void;
 }
 
+/** How long genie-host waits, for all of them together, for what the last run did not finish. */
+export const FINISH_WAIT_MS = 10_000;
+/** How long a start waits for a look at its folder. */
+const FOLLOW_WAIT_MS = 2_000;
+/** `work`, or false when it takes longer; it goes on by itself then. */
+const inTime = async (work: Promise<unknown>, ms: number): Promise<boolean> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try { return await Promise.race([work.then(() => true), new Promise<false>((done) => { timer = setTimeout(() => done(false), ms); })]); }
+    finally { clearTimeout(timer); }
+};
 const IN_USE = new Set(['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY']);
 const why = (error: unknown): string => {
     const code = (error as NodeJS.ErrnoException | null)?.code ?? '';
@@ -141,11 +153,19 @@ export function agentRenaming(ports: AgentRenamePorts) {
         return { ok: true };
     };
 
-    /** One at a time: two names for one agent, or one name for two, are never on their way at once. */
-    let running: Promise<unknown> = Promise.resolve();
-    const inTurn = <T>(run: () => Promise<T>): Promise<T> => { const work = running.then(run, run); running = work.catch(() => {}); return work; };
+    /** One at a time in a workspace: two names for one agent, or one name for two, are never on their way at once. */
+    const running = new Map<string, Promise<unknown>>();
+    const inTurn = <T>(workspaceId: string, run: () => Promise<T>): Promise<T> => { const work = (running.get(workspaceId) ?? Promise.resolve()).then(run, run); running.set(workspaceId, work.catch(() => {})); return work; };
+    /** What the last run did not finish and is being finished now, by agent. */
+    const unfinished = new Map<string, { readonly workspaceId: string; readonly name: string; readonly words: string; readonly over: Promise<void> }>();
 
-    const rename = (id: string, typed: string): Promise<RenameAnswer> => inTurn(async () => {
+    const rename = async (id: string, typed: string): Promise<RenameAnswer> => {
+        const workspaceId = find(id)?.workspaceId ?? '', first = [...unfinished.values()].find((u) => u.workspaceId === workspaceId);
+        // Its drive may not answer at all: nobody waits behind that.
+        if (first) return { ok: false, reason: `Genie is still finishing the renaming of ${first.name}. Try again when that is done.` };
+        return inTurn(workspaceId, () => renameNow(id, typed));
+    };
+    const renameNow = async (id: string, typed: string): Promise<RenameAnswer> => {
         const agent = find(id), root = agent ? rootOf(agent) : null;
         if (!agent || isOsAgent(agent)) return { ok: false, reason: 'unknown agent' };
         if (root === null) return { ok: false, reason: 'This agent’s workspace is not open here.' };
@@ -177,7 +197,7 @@ export function agentRenaming(ports: AgentRenamePorts) {
             const done: SyncAnswer & { readonly later?: true } = ports.tynn ? await ports.tynn.rename(agent, to, apply) : await apply();
             return done.ok ? { ok: true, name: to, ...(done.later ? { later: true as const } : {}) } : done;
         } catch (error) { return { ok: false, reason: `${agent.name} keeps its name. ${why(error)}.` }; }
-    });
+    };
 
     const nameHere = (id: string, name: string): string | null => {
         const agent = find(id);
@@ -187,9 +207,10 @@ export function agentRenaming(ports: AgentRenamePorts) {
         return others(agent).some((a) => sameName(a.name, name) || sameName(folderOf(a), name)) ? `Tynn calls it ${name}, and another agent here has that name, ${keeps}` : null;
     };
 
-    const follow = async (id: string): Promise<void> => {
+    const followNow = async (id: string): Promise<void> => {
         const agent = find(id), root = agent ? rootOf(agent) : null;
         if (!agent || root === null || !agent.formerNames?.length || agent.renaming !== undefined || ownFolder(agent) === null) return;
+        await ports.answers?.();
         const taken = new Set(others(agent).map((a) => folderOf(a).toLowerCase()));
         for (const folder of namesOf(agent)) {
             if (taken.has(folder.toLowerCase()) || !(await there(join(root, '.agents', folder, 'AGENT.md')))) continue;
@@ -197,6 +218,8 @@ export function agentRenaming(ports: AgentRenamePorts) {
             return;
         }
     };
+
+    const follow = async (id: string): Promise<void> => { await inTime(followNow(id), FOLLOW_WAIT_MS); };
 
     return {
         /** The person gives it another name, on its page. */
@@ -218,15 +241,27 @@ export function agentRenaming(ports: AgentRenamePorts) {
         },
         /** Why an agent here cannot be called what Tynn calls it, or null. */
         nameHere,
-        /** What the last run of Genie did not finish. Before any agent starts. */
-        finish: (): Promise<void> => inTurn(async () => {
-            for (const agent of ports.registry()?.listAgents() ?? []) {
-                const root = agent.renaming === undefined ? null : rootOf(agent);
-                if (root === null || !(await there(root).catch(() => false))) continue;
-                const done = await move(agent, root, agent.renaming!, true);
-                if (!done.ok) ports.log?.(`agent rename not finished agent=${agent.id}`);
-            }
-        }),
+        /**
+         * What the last run of Genie did not finish, before any agent starts. Genie waits `ms` for all of it: a drive that does not
+         * answer holds that one agent alone (`unfinished`), and it goes on by itself.
+         */
+        finish: async (ms: number = FINISH_WAIT_MS): Promise<void> => {
+            const due = (ports.registry()?.listAgents() ?? []).flatMap((agent) => { const root = agent.renaming === undefined ? null : rootOf(agent); return root === null ? [] : [{ agent, root, to: agent.renaming! }]; });
+            const all = due.map(({ agent, root, to }) => {
+                const over = inTurn(agent.workspaceId, async () => {
+                    await ports.answers?.();
+                    if (!(await there(root).catch(() => false))) return;
+                    const done = await move(agent, root, to, true);
+                    if (!done.ok) ports.log?.(`agent rename not finished agent=${agent.id}`);
+                }).catch((error: unknown) => { ports.log?.(`agent rename not finished agent=${agent.id} ${why(error)}`); }).finally(() => { unfinished.delete(agent.id); });
+                unfinished.set(agent.id, { workspaceId: agent.workspaceId, name: agent.name, words: `Genie is still finishing the renaming of ${agent.name} to ${to}; this agent starts by itself when that is done.`, over });
+                return over;
+            });
+            if (all.length === 0 || await inTime(Promise.all(all), ms)) return;
+            for (const id of unfinished.keys()) ports.log?.(`agent rename still not finished after ${ms} ms agent=${id}: Genie goes on, and this agent waits for it`);
+        },
+        /** Its renaming is still being finished: what to say, and when that is over, done or not. It is not started before. */
+        unfinished: (id: string): { readonly words: string; readonly over: Promise<void> } | null => unfinished.get(id) ?? null,
         /** Git may have brought its new folder, or the old one back. */
         follow,
         followAll: async (workspaceId: string): Promise<void> => { for (const agent of ports.registry()?.agentsOf(workspaceId) ?? []) await follow(agent.id); },

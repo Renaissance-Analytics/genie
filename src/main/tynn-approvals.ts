@@ -59,6 +59,8 @@ export interface TynnApprovalPorts {
     /** The open workspace of a Tynn project, or null: a request for a project that is not open here is not shown here. */
     workspaceOf(projectId: string): string | null;
     agentNamed(workspaceId: string, name: string): { readonly id: string } | null;
+    /** The one that asked, when it has another name since (Tynn #1277). Never for the agent asked for: that is a new one. */
+    askedBy?(workspaceId: string, name: string): { readonly id: string } | null;
     /** Add agent, and Start: the person's own (project.json, AGENT.md, the registry; the session). */
     create(workspaceId: string, agent: { name: string; purpose: string }): Promise<{ ok: true; id: string } | { ok: false; reason: string }>;
     start(agentId: string): Promise<Done>;
@@ -131,7 +133,7 @@ export class TynnApprovals {
 
     items(): DeckItem[] {
         const waiting = this.#waiting.map(({ approval, workspaceId, why, n }) =>
-            tynnApprovalItem(approval, { workspaceId, agentId: approval.by === null ? null : this.ports.agentNamed(workspaceId, approval.by)?.id ?? null, exists: this.ports.agentNamed(workspaceId, approval.name) !== null }, why, n));
+            tynnApprovalItem(approval, { workspaceId, agentId: approval.by === null ? null : (this.ports.agentNamed(workspaceId, approval.by) ?? this.ports.askedBy?.(workspaceId, approval.by))?.id ?? null, exists: this.ports.agentNamed(workspaceId, approval.name) !== null }, why, n));
         // `noNote`: Try again and Dismiss send nothing on, so nobody would read one (Tynn #1203).
         return [...waiting, ...this.#left.map((l): DeckItem => ({
             id: l.id, source: 'agent-question', agentId: null, agentName: 'Tynn', workspaceId: l.workspaceId, title: l.title, why: l.why, noNote: true, blocking: false, priority: 'high', at: l.at,

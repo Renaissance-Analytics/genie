@@ -1,6 +1,6 @@
 import { observedRowFor, type TakeOverProbe } from '../core/observed.js';
 import { ACP_PROVIDERS, isAcpProvider, type AcpProvider } from '../core/engine.js';
-import { formerAfter, sameName } from '../core/agent-folder.js';
+import { sameName } from '../core/agent-folder.js';
 import type { CarryOver } from '../core/carry-over.js';
 import { OS_AGENT_NAME, agentRecord, mintAgentId, type AgentRecord, type AgentId, type AgentPermissions, type PlanStepRecord, planStepsKept, threadIdIsResumable } from '../core/identity.js';
 import type { IssueWatchSetting } from '../core/issue-watch.js';
@@ -506,7 +506,7 @@ export class Registry {
         const record = agentRecord({ id: mintAgentId(), ...input });
         // THE FIRST AGENT IS THE DEFAULT (Tynn #1015): a workspace with none gets this one, automatically.
         const first = this.#workspaces.some((w) => w.id === input.workspaceId && w.defaultAgentId === undefined);
-        const writing = this.#commitAgents([...withoutFormer(this.#agents, input.workspaceId, input.name), record]).then(() => (first ? this.#commitWorkspaces(this.#withDefault(this.#workspaces, input.workspaceId, record.id, true)) : undefined));
+        const writing = this.#commitAgents([...this.#agents, record]).then(() => (first ? this.#commitWorkspaces(this.#withDefault(this.#workspaces, input.workspaceId, record.id, true)) : undefined));
         // Refresh also waits for an already-started creation: its in-memory rows precede durable storage.
         // A failed write still rejects register(), while refresh must remain able to read the actual store.
         this.#registrations = Promise.allSettled([this.#registrations, writing]).then(() => {});
@@ -936,17 +936,16 @@ export class Registry {
     }
 
     /**
-     * ITS NEW NAME AND ITS PERSONA FILE (Tynn #1277), in one write. Its old name is kept for what still uses it; another agent
-     * there that once had the new one does not answer to it any more.
+     * ITS NEW NAME AND ITS PERSONA FILE (Tynn #1277), in one write. Its old name is kept for what still uses it, and another agent
+     * there that once had the new one does not answer to it any more: the store does both, from what the file says then.
      */
     async rename(agentId: AgentId, name: string, instructions: string | null): Promise<AgentRecord | null> {
         const existing = this.#agents.find((a) => a.id === agentId);
         if (!existing || isOsAgent(existing)) return null;
         if (this.#agents.some((a) => a.id !== agentId && a.workspaceId === existing.workspaceId && sameName(a.name, name))) throw new Error(`This workspace already has an agent named ${name}.`);
-        const { renaming: _done, formerNames: _were, ...rest } = existing;
-        const former = formerAfter(existing, name);
-        const record: AgentRecord = { ...rest, name, instructions, ...(former.length > 0 ? { formerNames: former } : {}) };
-        await this.#commitAgents(withoutFormer(this.#agents, existing.workspaceId, name).map((a) => (a.id === agentId ? record : a)), { persistFirst: true, sets: { id: agentId, fields: ['name', 'instructions', 'renaming'] } });
+        const { renaming: _done, ...rest } = existing;
+        const record: AgentRecord = { ...rest, name, instructions };
+        await this.#commitAgents(this.#agents.map((a) => (a.id === agentId ? record : a)), { persistFirst: true, sets: { id: agentId, fields: ['name', 'instructions', 'renaming'] } });
         this.#changed(agentId);
         return this.#agents.find((a) => a.id === agentId) ?? null;
     }
@@ -1060,15 +1059,6 @@ export class Registry {
     }
 }
 
-/** An agent of this workspace is called `name` now: it is no other's old name there any more (Tynn #1277). */
-function withoutFormer(agents: readonly AgentRecord[], workspaceId: string, name: string): AgentRecord[] {
-    return agents.map((a) => {
-        if (a.workspaceId !== workspaceId || a.formerNames?.some((n) => sameName(n, name)) !== true) return a;
-        const { formerNames, ...rest } = a, left = formerNames.filter((n) => !sameName(n, name));
-        return left.length > 0 ? { ...rest, formerNames: left } : rest;
-    });
-}
-
 /** The person set this one here: it is no longer kept aside from Tynn's (Tynn #1274). */
 function ownNow(agent: AgentRecord, key: WiderKey): AgentRecord {
     const { sharedKept, ...rest } = agent;
@@ -1112,7 +1102,7 @@ function recordChange<T extends { readonly id: string }>(before: readonly T[], a
 /**
  * This model's list, with the records a change touched taken back as the host wrote them (a record the host no longer
  * has leaves). A removal can change other records (a chosen-agents list, a governor's list), so then the host's whole
- * answer is taken.
+ * answer is taken. A new name can take an old one from another agent (Tynn #1277), so old names are always the host's.
  */
 function adopt<T extends { readonly id: string }>(local: readonly T[], written: readonly T[], change: RecordChange<T>): T[] {
     if ((change.remove?.length ?? 0) > 0) return [...written];
@@ -1120,11 +1110,19 @@ function adopt<T extends { readonly id: string }>(local: readonly T[], written: 
     const touched = new Set<string>([...(change.add ?? []).map((r) => r.id), ...(change.patch ?? []).map((p) => p.id)]);
     const out: T[] = [];
     for (const record of local) {
-        if (!touched.has(record.id)) out.push(record);
+        if (!touched.has(record.id)) out.push(withOldNames(record, host.get(record.id)));
         else if (host.has(record.id)) out.push(host.get(record.id)!);
     }
     for (const id of touched) if (host.has(id) && !out.some((r) => r.id === id)) out.push(host.get(id)!);
     return out;
+}
+
+/** The same record with the old names the host has for it; the same object when they are the same. */
+function withOldNames<T extends { readonly id: string }>(record: T, host: T | undefined): T {
+    const names = (r: T): unknown => (r as { formerNames?: unknown }).formerNames;
+    if (host === undefined || JSON.stringify(names(host)) === JSON.stringify(names(record))) return record;
+    const { formerNames: _were, ...rest } = record as T & { formerNames?: unknown };
+    return { ...rest, ...(names(host) === undefined ? {} : { formerNames: names(host) }) } as unknown as T;
 }
 
 /** A deleted agent leaves every chosen-agents list it was on (Tynn #526); a list it was not on is the same object. */

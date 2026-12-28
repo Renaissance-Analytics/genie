@@ -1,3 +1,4 @@
+import { onceCalled } from './agent-folder.js';
 import { councilRoute } from './council-page.js';
 import { mailRoute } from './person-inbox.js';
 import { formatRoute, parseRoute, WORKSPACE_VIEWS, type Route } from './route.js';
@@ -31,6 +32,7 @@ export interface AddressWorkspace {
 export interface AddressAgent {
     readonly id: string;
     readonly name: string;
+    readonly formerNames?: readonly string[] | undefined;
     readonly workspaceId: string;
 }
 export interface AddressContext {
@@ -155,7 +157,7 @@ function addressOfPage(r: Route, internal: string, ctx: AddressContext): string 
             return slug ? `genie://${ws}/${slug}/files` : internal;
         }
         case 'agent': {
-            const agent = ctx.agents.find((a) => a.id === r.agentId || a.name === r.agentId);
+            const agent = ctx.agents.find((a) => a.id === r.agentId || a.name === r.agentId) ?? onceCalled(ctx.agents, r.agentId);
             if (!agent) return internal;
             if (r.lane) params.set('lane', r.lane);
             const range = new URLSearchParams(formatRoute(r).split('?')[1] ?? '').get('range');
@@ -276,7 +278,7 @@ function routeOfPage(address: string, ctx: AddressContext): string | null {
         return `genie://workspace/${workspaceId}?${p.toString()}`;
     }
     const name = third.startsWith('@') ? third.slice(1) : third;
-    const agent = ctx.agents.find((a) => a.workspaceId === workspaceId && a.name === name);
+    const here = ctx.agents.filter((a) => a.workspaceId === workspaceId), agent = here.find((a) => a.name === name) ?? onceCalled(here, name);
     if (agent) return agentRoute(agent, fourth);
     // Its designed tabs not read yet: the workspace, until they are (the same address then resolves to the tab).
     if (!third.startsWith('@') && fourth === undefined && ctx.tabsOf?.(workspaceId) === undefined) return `genie://workspace/${workspaceId}`;

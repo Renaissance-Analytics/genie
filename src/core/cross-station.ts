@@ -1,3 +1,4 @@
+import { sameName } from './agent-folder.js';
 import type { AgentRecord } from './identity.js';
 import { SYSTEM_WORKSPACE } from './inbox.js';
 import { isOsAgent } from './os-agent.js';
@@ -28,7 +29,7 @@ export interface StationRow { readonly id: string; readonly name: string; readon
  * `opensFrom`: the SHARED workspaces (core `sharedWorkspaceId`, a Tynn project) whose agents may open a conversation with
  * this one, or `all`. Never slugs: the same slug on two stations is not the same workspace.
  */
-export interface RosterEntry { readonly name: string; readonly workspace: string; readonly opensFrom: 'all' | readonly string[] }
+export interface RosterEntry { readonly name: string; /** What it was called before (Tynn #1277), without a name another agent there has. */ readonly was?: readonly string[]; readonly workspace: string; readonly opensFrom: 'all' | readonly string[] }
 
 /**
  * A DEFINITE REFUSAL by the receiving host (the review of #2180, finding 1): the only answers that settle a message for
@@ -125,7 +126,8 @@ export function rosterOf(records: readonly AgentRecord[], slugs: ReadonlyMap<str
         // The OS agent's address workspace is `system` (core/inbox.ts agentAddress), never its internal id.
         const workspace = isOsAgent(r) ? SYSTEM_WORKSPACE : slugs.get(r.workspaceId) ?? r.workspaceId;
         const shared = r.accessScope === 'all' ? null : sharedIdOf(r.workspaceId);
-        out.push({ name: r.name, workspace, opensFrom: r.accessScope === 'all' ? 'all' : shared ? [shared] : [] });
+        const was = (r.formerNames ?? []).filter((name) => !records.some((o) => o.workspaceId === r.workspaceId && sameName(o.name, name)));
+        out.push({ name: r.name, workspace, opensFrom: r.accessScope === 'all' ? 'all' : shared ? [shared] : [], ...(was.length > 0 ? { was } : {}) });
     }
     return out;
 }

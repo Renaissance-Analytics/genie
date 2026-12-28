@@ -1,6 +1,7 @@
 import { renameOver } from '../core/atomic-rename.js';
 import { chmod, lstat, mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { formerAfter, sameName, type NamedAgent } from '../core/agent-folder.js';
 import { damagedRow, type DamagedRow } from '../core/agent-whereabouts.js';
 import { AGENT_RECORD_FIELDS, asAgentId, withoutAgentAccount, type AgentRecord } from '../core/identity.js';
 import { isOsAgent } from '../core/os-agent.js';
@@ -450,14 +451,15 @@ export class Store {
     /**
      * ONE RECORD AT A TIME (Tynn #1007), as `changeWorkspaces`: read-modify-write of the records named, under the file's
      * lock. A removed agent also leaves every chosen-agents list it was on (Tynn #526). A row that does not parse is kept
-     * as it is. Answers the agents as they are after.
+     * as it is. OLD NAMES (Tynn #1277) are worked out here, from the names in the file and not from what the writer knew: see
+     * `oldNames`. Answers the agents as they are after.
      */
     async changeAgents(change: RecordChange<AgentRecord>): Promise<readonly AgentRecord[]> {
         await (this.#accountsReady ??= migrateAgentAccounts(this.#dir));
         await (this.#inboxAccessReady ??= migrateAgentInboxAccess(this.#dir));
         return underRecordLock(this.agentsFile, async () => {
             const rows = await readJson<unknown[]>(this.agentsFile, []);
-            const next = applyRecordChange(rows, change, AGENT_RECORD_FIELDS);
+            const next = oldNames(rows, applyRecordChange(rows, change, AGENT_RECORD_FIELDS));
             const gone = new Set(change.remove ?? []);
             const after = gone.size === 0 ? next : next.map((row) => {
                 const chosen = (row as { accessAgents?: unknown }).accessAgents;
@@ -468,6 +470,28 @@ export class Store {
             return this.readAgents();
         });
     }
+}
+
+/**
+ * WHAT EACH AGENT WAS CALLED BEFORE (Tynn #1277), after a change. One whose name changed keeps the one it had. A name an agent got
+ * now, by a rename or by being made, is no longer an old name of another agent of its workspace.
+ */
+function oldNames(before: readonly unknown[], after: readonly unknown[]): unknown[] {
+    type Row = { readonly id?: unknown; readonly workspaceId?: unknown; readonly name?: unknown; readonly formerNames?: unknown };
+    const named = (row: unknown): row is Row & { name: string } => idOf(row) !== null && typeof (row as Row).name === 'string';
+    const kept = (row: Row): string[] => (Array.isArray(row.formerNames) ? row.formerNames.filter((n): n is string => typeof n === 'string') : []);
+    const was = new Map(before.filter(named).map((row) => [idOf(row), row]));
+    const got = after.filter(named).filter((row) => was.get(idOf(row))?.name !== row.name);
+    if (got.length === 0) return [...after];
+    return after.map((row) => {
+        if (!named(row)) return row;
+        const old = was.get(idOf(row)), mine = kept(row);
+        let names = old !== undefined && old.name !== row.name ? formerAfter({ name: old.name, formerNames: kept(old) } satisfies NamedAgent, row.name) : mine;
+        names = names.filter((name) => !got.some((o) => idOf(o) !== idOf(row) && o.workspaceId === row.workspaceId && sameName(o.name, name)));
+        if (JSON.stringify(names) === JSON.stringify(mine)) return row;
+        const { formerNames: _were, ...rest } = row;
+        return names.length > 0 ? { ...rest, formerNames: names } : rest;
+    });
 }
 
 /** One record's change: the fields set, and the fields removed. Never its id. */

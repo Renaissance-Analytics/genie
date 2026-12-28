@@ -1,3 +1,4 @@
+import { onceCalled } from './agent-folder.js';
 import type { MoveAfter } from './account-move.js';
 import { limitTitle, limitWords } from './limit-words.js';
 import { chatPlanView, type ChatPlanView } from './chat-plan.js';
@@ -475,7 +476,7 @@ export function chatTailStart(ledger: readonly TimedEvent[], lines: number): num
  * fewer lines than asked. Absent = this surface cannot page: the ledger is all there is.
  */
 export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, rows: readonly AgentRow[], _now: () => number, lines?: number, coming?: ComingAgent | null, older?: OlderPages): ChatThreadView {
-    const row = rows.find((r) => r.id === subjectId || r.name === subjectId) ?? null;
+    const row = rows.find((r) => r.id === subjectId || r.name === subjectId) ?? onceCalled(rows, subjectId);
     // Only the SUBJECT's detail is its conversation (a route may name it by id or, for genie, by name). A detail still
     // loaded for another agent is never drawn under this one's name.
     const own = detail !== null && (detail.agent.id === subjectId || detail.agent.id === row?.id || detail.agent.name === subjectId);

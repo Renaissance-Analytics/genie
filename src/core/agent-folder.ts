@@ -17,6 +17,12 @@ export const configKeyOf = (agents: Readonly<Record<string, unknown>>, agent: Na
 /** Which folders the agents here use, by folder. */
 export const foldersOf = (agents: readonly NamedAgent[]): Record<string, string> => Object.fromEntries(agents.map((a) => [folderOf(a).toLowerCase(), a.name]));
 
+/** The one that was called `name` before; null = none, or several. Ask it when none is called that now. */
+export const onceCalled = <A extends { readonly formerNames?: readonly string[] | undefined }>(agents: readonly A[], name: string): A | null => {
+    const had = agents.filter((a) => a.formerNames?.some((n) => sameName(n, name)));
+    return had.length === 1 ? had[0]! : null;
+};
+
 const KEPT = 10;
 /** The names it had, once it is called `to`. */
 export const formerAfter = (agent: NamedAgent, to: string): string[] => [...new Set([agent.name, ...(agent.formerNames ?? [])])].filter((name) => !sameName(name, to)).slice(0, KEPT);

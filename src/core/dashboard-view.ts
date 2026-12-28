@@ -89,6 +89,8 @@ export interface AgentRow {
     background?: number | null | undefined;
     id: string;
     name: string;
+    /** What it was called before (Tynn #1277): a link that says so still opens it. Absent = nothing. */
+    formerNames?: readonly string[] | undefined;
     provider: string;
     workspaceId: string;
     fidelity: Fidelity;

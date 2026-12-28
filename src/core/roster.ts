@@ -243,6 +243,7 @@ export function agentRowFor(
         // renders an empty one forever.
         id: record.id,
         name: record.name,
+        ...(record.formerNames?.length ? { formerNames: record.formerNames } : {}),
         provider: record.provider,
         workspaceId: record.workspaceId,
         fidelity,

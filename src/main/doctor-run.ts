@@ -1,3 +1,4 @@
+import { onceCalled } from '../core/agent-folder.js';
 import { writeGenieInstructions } from './genie-instructions.js';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { hostname } from 'node:os';
@@ -241,7 +242,7 @@ export class DoctorRun {
                     if (w.asleep) return err(`workspace "${key}" is hibernated; redock it first`);
                     workspaceId = w.id;
                 }
-                const record = opened.registry.listAgents().find((a) => a.workspaceId === workspaceId && a.name === name);
+                const here = opened.registry.listAgents().filter((a) => a.workspaceId === workspaceId), record = here.find((a) => a.name === name) ?? onceCalled(here, name);
                 if (!record) return err(`no agent "${name}" there`);
                 const startedIds = genie.running ? genie.agents ?? [] : [];
                 const may = doctorMayStart({

@@ -1,3 +1,4 @@
+import { onceCalled } from './agent-folder.js';
 import type { Route } from './route.js';
 import { workspaceLabel } from './workspace-label.js';
 
@@ -27,6 +28,7 @@ import { workspaceLabel } from './workspace-label.js';
 export interface ChatRosterAgent {
     readonly id: string;
     readonly name: string;
+    readonly formerNames?: readonly string[] | undefined;
     readonly workspaceId: string;
 }
 
@@ -52,7 +54,7 @@ export function resolveChatAgent(subject: string, roster: readonly ChatRosterAge
     const byId = roster.find((r) => r.id === subject);
     if (byId) return byId;
     const named = roster.filter((r) => r.name === subject);
-    return named.length === 1 ? named[0]! : null;
+    return named.length > 0 ? (named.length === 1 ? named[0]! : null) : onceCalled(roster, subject);
 }
 
 /** The workspace a route puts on screen: a workspace's own, an agent's (from the roster), or none. */

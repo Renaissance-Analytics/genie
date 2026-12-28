@@ -20,6 +20,10 @@ export interface AgentStartPorts {
     stopping(): boolean;
     /** Why this agent may not start any more, though it could when it was asked for: its workspace was put to sleep. */
     refusal?(record: AgentRecord): string | null;
+    /** It may not start yet, and why (Tynn #1277: its renaming is still being finished). It starts by itself when that is over. */
+    hold?(id: AgentId): { readonly words: string; readonly over: Promise<void> } | null;
+    /** One that waited for that could not start. */
+    refusedLater?(id: AgentId, reason: string): void;
     /** `starting` changed: its page is told. */
     changed?(id: AgentId): void;
 }
@@ -54,6 +58,13 @@ export function agentStart(ports: AgentStartPorts): AgentStarts {
     const starting = (id: string): boolean => waiting.get(id)?.ended === null;
     const start: AgentStart = (record, cwd, how) => {
         if (record.workspaceId === OS_WORKSPACE || ports.running(record.id)) return (async () => ports.start(record, cwd, how))();
+        const hold = ports.hold?.(record.id) ?? null, first = !waiting.has(record.id), answer = waits(record, cwd, how);
+        if (hold === null) return answer;
+        // Whoever asked is not kept waiting for a drive that may never answer.
+        if (first) void answer.then((done) => { if (!done.ok && !done.held) ports.refusedLater?.(record.id, done.reason); }, (error: unknown) => { ports.refusedLater?.(record.id, error instanceof Error ? error.message : String(error)); });
+        return Promise.resolve({ ok: false, held: true, reason: hold.words });
+    };
+    const waits = (record: AgentRecord, cwd: string, how: StartHow | undefined): Promise<Answer> => {
         const held = waiting.get(record.id), was = held ? held.was : ports.find(record.id);
         // A start asked for with no conversation, of an agent that has one, is a new conversation.
         const anew = record.threadId === null && was !== null && was.threadId !== null;
@@ -71,6 +82,7 @@ export function agentStart(ports: AgentStartPorts): AgentStarts {
     };
     const asked = async (w: Waiting): Promise<Answer> => {
         const id = w.record.id;
+        await ports.hold?.(id)?.over.catch(() => {});
         try { await ports.beforeStart(id); } catch { /* It starts with what is here. */ }
         const { record, cwd, how } = w, now = ports.find(id), name = now?.name ?? record.name;
         // Taken off this computer, stopped, or Genie began to close, while Tynn was asked.
