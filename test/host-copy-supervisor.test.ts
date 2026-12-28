@@ -63,6 +63,34 @@ const copyOf = (input: HostRuntimeInput, ...rel: string[]) => join(input.genieHo
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'host-copy-sup-')); });
 afterEach(() => { rmSync(root, { recursive: true, force: true }); });
 
+describe('Genie’s own Windows program goes with the copy (Tynn #1193)', () => {
+    const shipped = (input: HostRuntimeInput) => join(dirname(input.unpackedRoot), 'bin', 'genie-launch.exe'), copied = (input: HostRuntimeInput) => join(input.genieHome, 'host', 'abc123', 'genie-launch.exe');
+
+    it('it is beside the host’s files; a copy that lost it is made again', async () => {
+        const input = install();
+        write(shipped(input), 'the program');
+        expect((await materializeHostRuntime(input)).error).toBeNull();
+        expect(readFileSync(copied(input), 'utf8')).toBe('the program');
+        rmSync(copied(input));
+        expect(await materializeHostRuntime(input)).toMatchObject({ error: null, copied: true });
+        expect(readFileSync(copied(input), 'utf8')).toBe('the program');
+    });
+
+    it('a newer one in the install makes no new copy: the host that runs holds the old', async () => {
+        const input = install();
+        write(shipped(input), 'the program');
+        await materializeHostRuntime(input);
+        write(shipped(input), 'signed again');
+        expect(await materializeHostRuntime(input)).toMatchObject({ error: null, copied: false });
+    });
+
+    it('a build without it: the copy is made all the same', async () => {
+        const none = install();
+        expect((await materializeHostRuntime(none)).error).toBeNull();
+        expect(existsSync(copied(none))).toBe(false);
+    });
+});
+
 describe('the copy, when the archive lists a supervisor the build did not ship', () => {
     it('is made: this machine’s supervisor is in it, byte for byte, and the host runs from it', async () => {
         const input = install();

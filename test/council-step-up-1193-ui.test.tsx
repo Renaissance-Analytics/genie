@@ -50,6 +50,15 @@ describe('the switches in a council’s settings', () => {
         expect(sent).toEqual([{ kind: 'set-charter', council: 'c1', version: 4, charter: { default_weight: 1, default_silence_policy: 'escalate', ballot_visibility: 'members', owner_step_up: { ...NEVER, override: 'required', member_change: 'required' } } }]);
     });
 
+    it('the ? says in one sentence what the check is and is not, and closes again', async () => {
+        await show(settings());
+        expect(has('[data-council-help="check"]')).toBe(false);
+        await press('[data-council-ask-help="check"]');
+        expect(at('[data-council-help="check"]').textContent).toBe('It asks this computer whether the person at it confirms; it does not protect against a program that already changes Genie’s own files under your account.');
+        await press('[data-council-ask-help="check"]');
+        expect(has('[data-council-help="check"]')).toBe(false);
+    });
+
     it('switching off is not warned about; what was not touched is not sent', async () => {
         const s = settings({ charter: { default_weight: 1, default_silence_policy: 'escalate', ballot_visibility: 'members', owner_step_up: { ...NEVER, revoke: 'required' } } });
         const sent = await show(s);

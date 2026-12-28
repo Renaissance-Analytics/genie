@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { elevationPromptEvent, type ElevationPromptEvent } from '../src/core/elevation.js';
 import { classifyDataPath } from '../src/main/data-root.js';
@@ -386,6 +386,27 @@ describe('where it can be asked', () => {
         expect(await ownerCheckHere({ ...ports, platform: 'darwin' }).cannot()).toBe('Genie cannot check who you are on a Mac yet');
         expect(await why(ownerCheckHere({ ...ports, platform: 'darwin' }).ask(ASK))).toBe('Genie cannot check who you are on a Mac yet');
         expect(await ownerCheckHere({ ...ports, platform: 'freebsd' }).cannot()).toMatch(/Linux and Windows/);
+    });
+
+    it('WINDOWS IS ASKED BY THE PROGRAM OF THIS INSTALL, found from where the host runs; what the environment names is not used', async () => {
+        const root = mkdtempSync(join(tmpdir(), 'own-part-')), was = { exe: process.env.GENIE_LAUNCHER_EXE, resources: process.env.GENIE_RESOURCES };
+        try {
+            const put = (...p: string[]) => { const f = join(root, ...p); mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, 'x'); return f; };
+            process.env.GENIE_LAUNCHER_EXE = put('elsewhere', 'Genie.exe');
+            process.env.GENIE_RESOURCES = dirname(dirname(put('elsewhere', 'bin', 'genie-launch.exe')));
+            const from = join(root, 'home', 'host', 'abc123', 'dist', 'main'), ran: string[] = [];
+            const check = ownerCheckHere({ home: root, ask: async () => ({ password: '66324' }), changed: () => {}, platform: 'win32', from, system: () => '10.0.26100', run: async (helper) => { ran.push(helper); return { code: 0, out: 'Verified' }; } });
+            expect(await check.cannot()).toMatch(/is missing/);
+            expect(await why(check.ask(ASK))).toMatch(/is missing/);
+            expect(ran).toEqual([]);
+            // CONTROL: its own is there.
+            const own = put('home', 'host', 'abc123', 'genie-launch.exe');
+            expect(await check.ask(ASK)).toMatchObject({ method: 'windows-hello' });
+            expect(ran).toEqual([own]);
+        } finally {
+            for (const [key, value] of [['GENIE_LAUNCHER_EXE', was.exe], ['GENIE_RESOURCES', was.resources]] as const) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+            rmSync(root, { recursive: true, force: true });
+        }
     });
 
     it('the count of wrong tries is this machine’s own file: it goes to no other', () => {

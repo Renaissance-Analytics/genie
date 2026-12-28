@@ -689,6 +689,10 @@ try {
     check(await press('[data-council-some="check/override"]') && Boolean(await says('[data-council-says="check-on"]', 'only on this machine')), '10h-what-follows-is-said-before-it-is-on', await textOf('[data-council-says="check-on"]'));
     await center('[data-council-says="check-on"]');
     await shot('21-second-check-switches');
+    check(await press('[data-council-ask-help="check"]') && Boolean(await says('[data-council-help="check"]', 'does not protect against')), '10h-the-question-mark-says-what-it-is-not', await textOf('[data-council-help="check"]'));
+    await center('[data-council-help="check"]');
+    await shot('21b-second-check-help');
+    await press('[data-council-ask-help="check"]');
     const before = (await theCouncil())?.settings.version;
     await press('[data-council-save="charter"]');
     check(Boolean(await says(prompt, 'knows that it is you')) && Boolean(await says('[data-elevation-shows]', '→')) && !/administrator|sudo/.test(await textOf(prompt)), '10i-switching-it-on-asks-who-you-are', await textOf(prompt));
