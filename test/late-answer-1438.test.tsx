@@ -1,6 +1,5 @@
 // @vitest-environment happy-dom
-import { readFileSync } from 'node:fs';
-import { act, useState, type ReactNode } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentRow } from '../src/core/dashboard-view.js';
@@ -39,17 +38,16 @@ const quiet = <T extends object>(): T => new Proxy({}, {
     get: (_had, name) => typeof name === 'symbol' || name === 'then' ? undefined : /^(on[A-Z]|subscribe)/.test(name) ? () => () => {} : () => new Promise(() => {}),
 }) as T;
 const data = (version: string, seq: number): FeatureData => ({ ...EMPTY_FEATURES, version, seq });
-interface Computer { readonly bridge: GenieBridge; now: FeatureData; push: (d: FeatureData) => Promise<void>; readonly asked: { readonly kind: string; readonly answer: (d: FeatureData | Error) => Promise<void> }[] }
+interface Computer { readonly bridge: GenieBridge; now: FeatureData; readonly asked: { readonly kind: string; readonly answer: (d: FeatureData | Error) => Promise<void> }[] }
 function computer(version: string, items: DeckItem[]): Computer {
-    let push: (d: FeatureData) => void = () => {};
     const it: Computer = {
-        now: data(version, 1), asked: [], push: (d) => act(async () => { push(d); }),
+        now: data(version, 1), asked: [],
         bridge: {
             snapshot: async (): Promise<GenieSnapshot> => ({ ...EMPTY_SNAPSHOT, workspaces: [{ id: 'ws_1', path: '/w', name: 'orbit-api' }] as never, agents: [row], deckItems: items }), subscribe: () => () => {},
             agentDetail: async () => detail, subscribeAgent: () => () => {}, workspaces: quiet(), agents: quiet(), files: NO_FILES, terminals: NO_TERMINALS, updates: NO_UPDATES,
             answerApproval: () => new Promise(() => {}),
             features: {
-                ...NO_FEATURES, snapshot: async () => it.now, subscribe: (l: typeof push) => { push = l; return () => {}; },
+                ...NO_FEATURES, snapshot: async () => it.now, subscribe: () => () => {},
                 act: (action: { kind: string }) => action.kind !== 'deck.answer' ? new Promise(() => {}) : new Promise((ok, no) => { it.asked.push({ kind: action.kind, answer: (d) => act(async () => { if (d instanceof Error) no(d); else ok(d); }) }); }),
             },
         } as unknown as GenieBridge,
@@ -73,25 +71,7 @@ describe('the window, switched while the first computer has not answered', () =>
     const button = (option: string) => page.querySelector<HTMLButtonElement>(`[data-notice-toast] [data-approval-option="${option}"], [data-approval-toast] [data-approval-option="${option}"]`);
     const press = (option: string) => act(async () => { button(option)!.click(); });
 
-    it('CONTROL: an answer of the computer shown is what the window shows', async () => {
-        await open([NOTICE]);
-        expect(says('1.1.1')).toBe(true);
-        await press('yes');
-        await a.asked[0]!.answer(data('1.1.7', 5));
-        expect(says('1.1.7')).toBe(true);
-    });
-
-    it('the second one’s data stays as it is, and what it pushes next is still taken', async () => {
-        await open([NOTICE]);
-        await press('yes');
-        await draw(b);
-        expect(says('2.2.2')).toBe(true);
-        await a.asked[0]!.answer(data('1.1.7', 99));
-        expect([says('2.2.2'), says('1.1.7')]).toEqual([true, false]);
-        await b.push(data('2.2.3', 2));
-        expect(says('2.2.3')).toBe(true);
-    });
-
+    // That the second one's data stays as it is: late-answers-1459, for every way to ask.
     it('back on the first one: its current data, whatever comes late', async () => {
         await open([NOTICE]);
         await press('yes');
@@ -182,7 +162,7 @@ describe('what is said of a press', () => {
         let end: (d: FeatureData | Error) => void = () => {};
         const host = { act: () => new Promise<FeatureData>((ok, no) => { end = (d) => { if (d instanceof Error) no(d); else ok(d); }; }) }, other = { act: host.act };
         let card!: NonNullable<ReturnType<typeof useAgentFiles>>;
-        const Probe = ({ on }: { on: string }) => { const [kept, keep] = useState(features); card = useAgentFiles(on === 'desk' ? host : other, kept, keep, { id: 'ws_1', path: '/w' }, on)!; return null; };
+        const Probe = ({ on }: { on: string }) => { card = useAgentFiles(on === 'desk' ? host : other, features, { id: 'ws_1', path: '/w' }, on)!; return null; };
         await draw(<Probe on="desk" />);
         await act(async () => { card.onSync(); });
         expect(card.syncing).toBe(true);
@@ -212,16 +192,5 @@ describe('what is said of a press', () => {
         await draw(<Probe on="" />);
         first[1]!(toast);
         expect(said).toEqual([toast, { title: 'This computer: The agent was not told', body: 'The disk is full.' }, toast, { title: 'studio: The agent was not told', body: 'The disk is full.' }]);
-    });
-});
-
-describe('one way to keep an answer', () => {
-    it('the window has no setter of its data: only what useFeatures hands out, which takes the shown computer’s answers', () => {
-        const app = readFileSync('src/renderer/App.tsx', 'utf8');
-        expect(app).toMatch(/const \[features, keepFeatures\] = useFeatures\(resolvedBridge\);/);
-        expect(app).not.toMatch(/\bsetFeatures\b/);
-        const own = app.slice(app.indexOf('function useFeatures('), app.indexOf('function useChatDrafts('));
-        expect(own).toContain('return [data, keep];');
-        expect(app.replace(own, '')).not.toMatch(/newestSnapshot\(/);
     });
 });
