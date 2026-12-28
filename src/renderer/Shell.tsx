@@ -1283,6 +1283,8 @@ function ShellBody({
                                 list={(show) => featureAsk({ kind: 'mail.list', show }).then((d) => d.mail?.list ?? { items: [], total: 0, problem: 'Genie Mail is not running here.' })}
                                 read={(id) => featureAsk({ kind: 'mail.read', id }).then((d) => { if (!d.mail?.message) throw new Error('Genie Mail did not answer with that message'); return d.mail.message; })}
                                 pictures={(id, urls) => featureAsk({ kind: 'mail.pictures', id, urls }).then((d) => { if (d.mail?.pictures?.id !== id) throw new Error('Genie Mail did not answer with its pictures'); return d.mail.pictures.pictures; })}
+                                source={(id) => featureAsk({ kind: 'mail.source', id }).then((d) => { if (d.mail?.source?.id !== id) throw new Error('Genie Mail did not answer with its source'); return d.mail.source; })}
+                                file={(id, part, from) => featureAsk({ kind: 'mail.file', id, part, from }).then((d) => { if (d.mail?.file?.id !== id || d.mail.file.part !== part) throw new Error('Genie Mail did not answer with that file'); return d.mail.file; })}
                                 whose={() => featureAsk({ kind: 'mail.whose' }).then((d) => { if (!d.mail?.whose) throw new Error('Genie Mail did not say what it has'); return d.mail.whose; })}
                                 remove={(ids, show) => featureAsk({ kind: 'mail.delete', ids, show }).then(mailCame)}
                                 readAll={(show) => featureAsk({ kind: 'mail.readAll', show }).then(mailCame)}

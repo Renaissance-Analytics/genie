@@ -371,7 +371,7 @@ function withoutPairRequests(value: unknown): unknown {
 }
 
 /** What these ask for is in the reply alone (features-host.ts), never in the features a revision has the window read. */
-const ANSWERED_ALONE: readonly unknown[] = ['inbox.thread', 'inbox.search', 'inbox.question', 'inbox.attachment', 'mail.list', 'mail.read', 'mail.pictures', 'mail.whose', 'mail.delete', 'mail.readAll'];
+const ANSWERED_ALONE: readonly unknown[] = ['inbox.thread', 'inbox.search', 'inbox.question', 'inbox.attachment', 'mail.list', 'mail.read', 'mail.pictures', 'mail.whose', 'mail.source', 'mail.file', 'mail.delete', 'mail.readAll'];
 
 const isSetMode = (args: unknown[]): boolean => typeof args[0] === 'object' && args[0] !== null && (args[0] as { kind?: unknown }).kind === 'remote.setMode';
 const isSetAgentMail = (args: unknown[]): boolean => typeof args[0] === 'object' && args[0] !== null && (args[0] as { kind?: unknown }).kind === 'remote.setAgentMail';

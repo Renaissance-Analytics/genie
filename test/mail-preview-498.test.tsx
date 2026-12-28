@@ -12,7 +12,7 @@ vi.mock('../src/renderer/clipboard.js', async (real) => ({ ...(await real<object
 
 /**
  * ONE MAIL, FOR SOMEBODY WHO TESTS WHAT AN APP SENDS (Tynn #498), the page's half. What Chromium makes of it, at both widths and in
- * both themes, with a real Mailpit: scripts/mail-preview-cdp.mjs.
+ * both themes, with a real Mailpit: scripts/mail-html-cdp.mjs.
  */
 const item: GenieMailItem = { id: 'm1', from: 'no-reply@example.test', fromName: 'Storefront', to: ['new.member@example.test'], subject: 'You are invited', snippet: '', at: Date.parse('2026-12-27T14:02:11Z'), unread: false, attachments: 0, inboxes: [], workspaces: ['storefront'] };
 const LIST: GenieMailList = { total: 2, items: [item, { ...item, id: 'm2', subject: 'Another' }] };

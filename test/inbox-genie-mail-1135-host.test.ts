@@ -48,7 +48,7 @@ describe('1. a message as the Inbox shows it (host)', () => {
     it('an opened message’s text is Mailpit’s, and no markup is in it', () => {
         const message = mailMessageOf(fullMessage('m2'), INBOXES, { id: 'shared', sendApiClosed: true }, (id) => NAMES[id] ?? null);
         expect(message).toMatchObject({ id: 'm2', subject: 'Welcome aboard', text: expect.stringContaining('your code is 4821'), htmlOnly: false, inboxes: ['app@orbit.mail.gen'], unread: false });
-        expect(message.attachmentFiles).toEqual([{ name: 'invoice.pdf', size: 2048 }]);
+        expect(message.attachmentFiles).toEqual([{ name: 'invoice.pdf', size: 2048, type: 'application/pdf', part: '2' }]);
         const wire = JSON.stringify(message);
         expect(wire).not.toContain('<p>');
         expect(wire).not.toContain('<b>');

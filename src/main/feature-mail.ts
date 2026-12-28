@@ -1,12 +1,13 @@
 import { GENIE_MAIL_LIST_MAX, MAIL_HTML_MAX, setupWords, type GenieMailFile, type GenieMailItem, type GenieMailList, type GenieMailMessage, type GenieMailPictures, type GenieMailSection, type GenieMailSetup, type GenieMailSource } from '../core/genie-mail-inbox.js';
 import { idsShown, keptDays, MAIL_KEPT_FIRST, MAIL_KEPT_KEY, mailGroups, olderMail, whoseMail, type GenieMailDone, type GenieMailWhose, type MailShow } from '../core/genie-mail-keep.js';
+import { bodiesOf, headersOf, MAIL_FILE_MAX, MAIL_FILE_PIECE, MAIL_RAW_LOOKED_AT, MAIL_RAW_SHOWN, MAIL_TEXT_MAX, type MailBodies } from '../core/mail-source.js';
 import type { Inbox } from '../core/mail.js';
 import { routeMessage, type MailSource, type MailSummary } from '../core/mail-routing.js';
 import type { MailEventsSource, MailEventsSubscription } from './mailpit-events.js';
 import { inlinePictures, remotePictures, type PictureFetch } from './mail-pictures.js';
 import type { MailSetup } from './mail-setup.js';
 import type { MailPort } from './mcp-tools-mail.js';
-import { summaries, type MailpitMessage, type MailpitReader, type MailpitSummary } from './mailpit-reader.js';
+import { summaries, type MailpitMessage, type MailpitPart, type MailpitReader, type MailpitSummary } from './mailpit-reader.js';
 import type { SettingsStore } from './settings-store.js';
 
 /**
@@ -82,6 +83,10 @@ const PART = 100;
 /** What is older goes every hour; a Mailpit that did not answer is tried again sooner. */
 const SWEEP_MS = 3_600_000;
 const SWEEP_AGAIN_MS = 5 * 60_000;
+const TOO_LARGE = `that file is larger than ${MAIL_FILE_MAX / 1024 / 1024} MB, which is more than Genie saves`;
+function mailId(id: unknown): void {
+    if (typeof id !== 'string' || id.trim() === '' || id.length > ID_MAX) throw new Error('a mail is read by its message id, from the Inbox’s list');
+}
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** Everything Mailpit holds, each once: one that arrives while the pages are read moves the rest along. */
@@ -125,11 +130,13 @@ export function mailItemOf(s: MailpitSummary, inboxes: readonly Inbox[], source:
     };
 }
 
+const fileOf = (a: MailpitPart) => ({ name: a.FileName, size: a.Size, type: a.ContentType, part: a.PartID });
+
 /**
  * One message as the Inbox opens it, but for its HTML (`read` adds that). Mailpit marked it read by being asked for it. Routed on
  * its recipients (the whole message carries no SMTP user, so an inbox that only SENT it is not named here).
  */
-export function mailMessageOf(m: MailpitMessage, inboxes: readonly Inbox[], source: MailSource, name: (id: string) => string | null): GenieMailMessage {
+export function mailMessageOf(m: MailpitMessage, inboxes: readonly Inbox[], source: MailSource, name: (id: string) => string | null, bodies: MailBodies = { text: null, html: null }): GenieMailMessage {
     const text = typeof m.Text === 'string' ? m.Text : '';
     const html = typeof m.HTML === 'string' ? m.HTML : '';
     const summaryLike: MailSummary = { ID: m.ID, From: m.From ?? null, To: m.To ?? [], Cc: m.Cc ?? [], Bcc: m.Bcc ?? [] };
@@ -144,8 +151,10 @@ export function mailMessageOf(m: MailpitMessage, inboxes: readonly Inbox[], sour
         at: Date.parse(m.Date),
         unread: false,
         attachments: (m.Attachments ?? []).length,
-        attachmentFiles: (m.Attachments ?? []).map((a) => ({ name: a.FileName, size: a.Size })),
-        text,
+        attachmentFiles: [...(m.Attachments ?? []).map((a) => fileOf(a)), ...(m.Inline ?? []).map((a) => ({ ...fileOf(a), inline: true }))],
+        text: text.slice(0, MAIL_TEXT_MAX),
+        ...(text.length > MAIL_TEXT_MAX ? { textCut: true } : {}),
+        details: { bcc: addresses(m.Bcc), replyTo: addresses(m.ReplyTo), returnPath: m.ReturnPath ?? '', messageId: m.MessageID ?? '', size: m.Size, bodies },
         htmlOnly: text.trim() === '' && html.trim() !== '',
         ...routed(summaryLike, inboxes, source, name),
     };
@@ -380,9 +389,8 @@ export class PersonMail {
     }
 
     async #message(id: string): Promise<{ reader: MailpitReader; message: MailpitMessage }> {
-        if (typeof id !== 'string' || id.trim() === '' || id.length > ID_MAX) throw new Error('a mail is read by its message id, from the Inbox’s list');
-        const reader = this.#port?.reader() ?? null;
-        if (!reader) throw new Error(NOT_RUNNING);
+        mailId(id);
+        const reader = this.#reader();
         return { reader, message: await reader.message(id) };
     }
 
@@ -397,7 +405,7 @@ export class PersonMail {
     /** One message. Mailpit marks it read; the count is read again and the window told. */
     async read(id: string): Promise<GenieMailMessage> {
         const { reader, message } = await this.#message(id);
-        const view = mailMessageOf(message, this.#port!.inboxes(), reader.source, (w) => this.#port!.workspaceName(w));
+        const view = mailMessageOf(message, this.#port!.inboxes(), reader.source, (w) => this.#port!.workspaceName(w), await this.#bodies(reader, id));
         await this.refresh();
         this.#tell(true);
         const html = typeof message.HTML === 'string' ? message.HTML : '';
@@ -411,8 +419,45 @@ export class PersonMail {
         };
     }
 
-    async source(id: string): Promise<GenieMailSource> { void id; throw new Error('not built yet'); }
-    async file(id: string, part: string | null, from: number): Promise<GenieMailFile> { void id; void part; void from; throw new Error('not built yet'); }
+    /** Which bodies the app wrote (Tynn #498): Mailpit makes a text from the HTML and does not say so. Not known when its source is not read. */
+    async #bodies(reader: MailpitReader, id: string): Promise<MailBodies> {
+        const read = await reader.raw?.(id, MAIL_RAW_LOOKED_AT).catch(() => null) ?? null;
+        return read ? bodiesOf(Buffer.from(read.bytes).toString('latin1'), read.whole) : { text: null, html: null };
+    }
+
+    #rawOf(id: string): { reader: MailpitReader; raw: NonNullable<MailpitReader['raw']> } {
+        mailId(id);
+        const reader = this.#reader();
+        if (!reader.raw) throw new Error('this Genie Mail hands out no source');
+        return { reader, raw: reader.raw.bind(reader) };
+    }
+
+    /** The mail as it was sent (Tynn #498), the first MAIL_RAW_SHOWN of it. */
+    async source(id: string): Promise<GenieMailSource> {
+        const { bytes, whole } = await this.#rawOf(id).raw(id, MAIL_RAW_SHOWN), raw = Buffer.from(bytes).toString('utf8');
+        return { id, raw, cut: !whole, headers: headersOf(raw) };
+    }
+
+    /** One piece of a file of it, or of the mail itself (`part: null`), from this byte on. Only a part it has is asked of Mailpit. */
+    async file(id: string, part: string | null, from: number): Promise<GenieMailFile> {
+        const bytes = part === null ? await this.#wholeMail(id) : await this.#partOf(id, part);
+        if (!Number.isSafeInteger(from) || from < 0 || from > bytes.byteLength) throw new Error('there is no such place in that file');
+        const end = Math.min(bytes.byteLength, from + MAIL_FILE_PIECE);
+        return { id, part, base64: Buffer.from(bytes.subarray(from, end)).toString('base64'), next: end < bytes.byteLength ? end : null };
+    }
+
+    async #wholeMail(id: string): Promise<Uint8Array> {
+        const { bytes, whole } = await this.#rawOf(id).raw(id, MAIL_FILE_MAX);
+        if (!whole) throw new Error(TOO_LARGE);
+        return bytes;
+    }
+
+    async #partOf(id: string, part: string): Promise<Uint8Array> {
+        const { reader, message } = await this.#message(id), has = [...(message.Attachments ?? []), ...(message.Inline ?? [])].find((a) => a.PartID === part);
+        if (!has || !reader.part) throw new Error('that mail has no such file');
+        if (has.Size > MAIL_FILE_MAX) throw new Error(TOO_LARGE);
+        return await reader.part(id, part);
+    }
 
     /** Listen to Mailpit's websocket while a window listens: each new message reads the count again and tells the window. */
     watch(): () => void {

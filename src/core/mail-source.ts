@@ -20,5 +20,66 @@ export type MailBody = 'there' | 'empty' | 'missing';
 /** `null` = not known: the source goes on past what was looked at. */
 export interface MailBodies { readonly text: MailBody | null; readonly html: MailBody | null }
 
-export function headersOf(raw: string): MailHeader[] { void raw; return []; }
-export function bodiesOf(raw: string, whole: boolean): MailBodies { void raw; void whole; return { text: null, html: null }; }
+const PARTS_MAX = 500;
+const DEPTH_MAX = 10;
+const HEADERS_MAX = 256 * 1024;
+
+/** The headers from `from` on, and where what is under them begins. */
+function split(raw: string, from: number, to: number): { head: string; body: number } {
+    const area = raw.slice(from, Math.min(to, from + HEADERS_MAX));
+    // None at all: it starts with the empty line.
+    const none = /^\r?\n/.exec(area);
+    if (none) return { head: '', body: from + none[0].length };
+    const end = /\r?\n\r?\n/.exec(area);
+    return end ? { head: area.slice(0, end.index), body: from + end.index + end[0].length } : { head: area, body: to };
+}
+
+function headersIn(head: string): MailHeader[] {
+    const out: Array<{ name: string; value: string }> = [];
+    for (const line of head.split(/\r?\n/)) {
+        const last = out.at(-1), at = line.indexOf(':');
+        if (/^[ \t]/.test(line)) { if (last) last.value = `${last.value} ${line.trim()}`.trim(); }
+        else if (at > 0) out.push({ name: line.slice(0, at).trim(), value: line.slice(at + 1).trim() });
+    }
+    return out;
+}
+
+/** The headers, in the order they came, each on one line, as it was sent: nothing is decoded. */
+export function headersOf(raw: string): MailHeader[] { return headersIn(split(raw, 0, raw.length).head); }
+
+/** Which bodies the app wrote. A file that came with it is none, whatever its type. */
+export function bodiesOf(raw: string, whole: boolean): MailBodies {
+    const found: { text: MailBody | null; html: MailBody | null } = { text: null, html: null };
+    let parts = 0, unread = !whole;
+    const look = (from: number, to: number, depth: number): void => {
+        if (++parts > PARTS_MAX || depth > DEPTH_MAX) { unread = true; return; }
+        const { head, body } = split(raw, from, to), headers = headersIn(head);
+        const of = (name: string): string => headers.find((h) => h.name.toLowerCase() === name)?.value ?? '';
+        const written = of('content-type'), placed = of('content-disposition');
+        const type = (written.split(';')[0] ?? '').trim().toLowerCase() || 'text/plain';
+        const boundary = /;\s*boundary\s*=\s*(?:"([^"]+)"|([^;\s]+))/i.exec(written);
+        if (type.startsWith('multipart/') && boundary) {
+            const mark = `--${boundary[1] ?? boundary[2]}`;
+            // Each mark stands at the start of a line; the last one ends in `--`.
+            const next = (from: number): number => {
+                for (let i = raw.indexOf(mark, from); i !== -1 && i < to; i = raw.indexOf(mark, i + mark.length)) if (i === body || raw[i - 1] === '\n') return i;
+                return -1;
+            };
+            for (let at = next(body); at !== -1 && !raw.startsWith('--', at + mark.length);) {
+                const line = raw.indexOf('\n', at + mark.length);
+                if (line === -1 || line >= to) return;
+                const end = next(line + 1);
+                look(line + 1, end === -1 ? to : end, depth + 1);
+                at = end;
+            }
+            return;
+        }
+        if (type !== 'text/plain' && type !== 'text/html') return;
+        if (/^attachment\b/i.test(placed) || /;\s*(?:file)?name\*?\d*\*?\s*=/i.test(`${placed}${written.slice(written.indexOf(';'))}`)) return;
+        const kind = type === 'text/plain' ? 'text' : 'html';
+        if (found[kind] !== 'there') found[kind] = /\S/.test(raw.slice(body, to)) ? 'there' : 'empty';
+    };
+    look(0, raw.length, 0);
+    const none = unread ? null : 'missing';
+    return { text: found.text ?? none, html: found.html ?? none };
+}

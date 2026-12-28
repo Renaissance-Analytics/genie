@@ -7,7 +7,7 @@ import { fakeMailpit, who } from './inbox-genie-mail-1135.fixtures.js';
 
 /**
  * A MAIL AS AN APP SENT IT (Tynn #498), the host's half: what its source says, and what of it goes to the window.
- * What the real Mailpit keeps of one was measured first (queue item 1228-063850-8bbc6b). The page: mail-preview-498.test.tsx.
+ * What the real Mailpit keeps of one was measured first (queue item 1228-070317-deef77). The page: mail-preview-498.test.tsx.
  */
 const mail = (...lines: string[]) => lines.join('\r\n');
 const HEAD = ['From: Storefront <no-reply@example.test>', 'To: new.member@example.test', 'Subject: Hello'];

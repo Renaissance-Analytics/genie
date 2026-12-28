@@ -428,7 +428,7 @@ export function withAnswer(current: FeatureData, answer: FeatureData): FeatureDa
     if ('settings' in answer) return answer;
     const { mail, seq } = answer as Pick<FeatureData, 'mail' | 'seq'>;
     if (!mail || (seq !== undefined && current.seq !== undefined && seq < current.seq)) return current;
-    const { list: _list, message: _message, pictures: _pictures, whose: _whose, ...section } = mail;
+    const { list: _list, message: _message, pictures: _pictures, source: _source, file: _file, whose: _whose, ...section } = mail;
     return { ...current, mail: section };
 }
 

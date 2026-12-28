@@ -113,6 +113,19 @@ export function mailpitReader(baseUrl: string, fetchImpl: typeof fetch = fetch):
             if (!res.ok) throw new Error(`Genie's Mailpit answered ${res.status} for a part of a message`);
             return new Uint8Array(await res.arrayBuffer());
         },
+        raw: async (messageId, max) => {
+            const res = await fetchImpl(`${base}/api/v1/message/${id(messageId)}/raw`);
+            if (!res.ok || !res.body) throw new Error(`Genie's Mailpit answered ${res.status} for the source of a message`);
+            const pieces: Uint8Array[] = [];
+            let size = 0;
+            // Leaving the loop early stops the answer.
+            for await (const piece of res.body as unknown as AsyncIterable<Uint8Array>) {
+                pieces.push(piece);
+                size += piece.byteLength;
+                if (size > max) break;
+            }
+            return { bytes: new Uint8Array(Buffer.concat(pieces).subarray(0, max)), whole: size <= max };
+        },
         headers: (messageId) => json<Record<string, string[]>>(`/api/v1/message/${id(messageId)}/headers`),
         remove: async (ids) => {
             const body = JSON.stringify({ IDs: named(ids) });
