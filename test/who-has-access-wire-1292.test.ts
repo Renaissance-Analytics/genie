@@ -6,6 +6,7 @@ import { Baton, PairingPins } from '../src/core/remote.js';
 import { capabilityOf, inMemoryPair, parseMessage, REMOTE_METHODS, RESTRICTED_CALL_CONTEXT, type CallContext, type PreAuth, type RemoteMethod, type ServerConnection, type WireMessage } from '../src/core/remote-protocol.js';
 import { DeviceStore } from '../src/main/remote-devices.js';
 import { RemoteHost, type HostApi } from '../src/main/remote-host.js';
+import { answerProjectJsonWrite } from '../src/main/project-json-write.js';
 import { accessOwnAnswers } from '../src/main/who-has-access.js';
 import { allowEveryPairing } from './support/allow-every-pairing.js';
 
@@ -18,8 +19,10 @@ const ACCESS = REMOTE_METHODS.filter((m) => m.startsWith('access.'));
 const ARGS: Readonly<Record<string, unknown>> = { 'access.newLink': { workspaceId: 'shop', capability: 'readonly', expiresInDays: 7 }, 'access.endLink': 'ln_1', 'access.takeAway': { id: 'sh_1', by: 'share' }, 'access.letIn': '123456' };
 const asked = { read: vi.fn(async () => ({ state: 'signed-out' as const })), newLink: vi.fn(async () => ({ ok: false as const, reason: 'x' })), endLink: vi.fn(async () => ({ ok: true as const })), takeAway: vi.fn(async () => ({ ok: true as const })),
     lock: vi.fn(async () => ({ ok: true as const })), letFewerIn: vi.fn(async () => ({ ok: true as const })), remove: vi.fn(async () => ({ ok: true as const })), addAgain: vi.fn(async () => ({ ok: true as const })) };
-const answers = accessOwnAnswers(() => asked) as Readonly<Record<string, (args: unknown[], context?: CallContext) => Promise<unknown>>>;
-const times = () => Object.values(asked).reduce((n, f) => n + f.mock.calls.length, 0);
+/** What a window's passes have written into a project.json (Tynn #1370): counted with the rest. */
+const written = { color: vi.fn(async () => ({ ok: true as const, color: '#2563eb' })), agentSettings: vi.fn(async () => ({ ok: true as const, moved: [] })) };
+const answers = { ...accessOwnAnswers(() => asked), 'projectJson.write': (_args: unknown[], context?: CallContext) => answerProjectJsonWrite(written, ['color', 'shop', '#2563eb'], context) } as Readonly<Record<string, (args: unknown[], context?: CallContext) => Promise<unknown>>>;
+const times = () => [...Object.values(asked), ...Object.values(written)].reduce((n, f) => n + f.mock.calls.length, 0);
 
 let dir: string, devices: DeviceStore, host: RemoteHost, accept: (c: ServerConnection) => void;
 beforeEach(async () => {
