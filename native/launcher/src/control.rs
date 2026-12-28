@@ -1263,8 +1263,9 @@ fn hand_over(ctx: &Arc<Context>, build: &str, guard: std::sync::MutexGuard<'_, (
         program
     };
     let put_back = |st_before: &Option<state::TrackState>| {
-        // The old program back over the new one (a rename replaces it), or the new one away where there was none. Windows may hold the image of a process it has just
-        // ended for a moment after it has gone, so it is tried again for up to 10 s, and a failure is said.
+        // The old program back over the new one (a rename replaces it), or the new one away where there was none. Windows may
+        // hold the image of a process it has just ended for a moment after it has gone, so it is tried again for up to
+        // 10 s, and a failure is said.
         #[cfg(windows)]
         {
             let t = std::time::Instant::now();
