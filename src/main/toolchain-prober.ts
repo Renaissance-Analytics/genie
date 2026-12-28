@@ -1,3 +1,4 @@
+import { programLookupCache } from '../core/program-lookup.js';
 import { pacmanCheck, type PacmanPending, type PacmanSync } from './pacman.js';
 import { kernelRestartNote, systemUpdateItem, type SystemUpdateOffer } from '../core/pacman.js';
 import { HOST_TOOLS, pacmanInstalls, pacmanSystemUpdateSteps, parseVersionOutput, planUpdate, platformArgv, repairOutcome, toolStatus, type PackageManager, type Platform, type RepairOutcome, type ToolStatus } from '../core/toolchain.js';
@@ -37,6 +38,8 @@ export async function probeInstalled(tool: (typeof HOST_TOOLS)[number], run: Com
 
 /** The same, and whether the tool was asked and ran out of time: that is no "not installed" (Tynn #1259). */
 async function askInstalled(tool: (typeof HOST_TOOLS)[number], run: CommandRunner, platform: Platform): Promise<{ readonly installed: string | null; readonly silent?: string }> {
+    // What was put there since stands before what was found a moment ago, on the same PATH (Tynn #1396).
+    programLookupCache.clear();
     try {
         // `go version` is the one banner not behind `--version`; its probe lists both so the registry
         // test can see the flag, and the real call drops it.

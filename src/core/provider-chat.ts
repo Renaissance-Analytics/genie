@@ -34,7 +34,7 @@ const count = (v: unknown): number | null => (typeof v === 'number' && Number.is
 const BREAK = '\n\n---\n\n';
 /** How each thing Genie puts ABOVE a person's words begins. */
 const ABOVE = [
-    /^Account switched to .+: /, /^The active account is .+ now, but you are still running on /, /^\[Genie\] Your previous turn was stopped by the provider \(/, /^You have \d+% until you hit your rate limit\./,
+    /^Account switched to .+: /, /^The active account is .+ now, but you are still running on /, /^\[Genie\] Your previous turn was stopped by the provider \(/, /^You have \d+% until you hit your rate limit[.,]/,
     /^Conversation so far, from .+:/, /^This workspace was redocked from hibernation at /,
 ];
 /** How each message Genie sends by itself begins: it is Genie's, never the person's. */

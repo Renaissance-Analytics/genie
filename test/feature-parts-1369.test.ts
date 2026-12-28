@@ -27,6 +27,12 @@ describe('two that began from the same view', () => {
         const first = withChange(began, one), second = withChange(first.state, two);
         expect([first.langs, first.tools, second.langs, second.tools]).toEqual([[], [], ['node'], ['git']]);
     });
+    it('Composer: a look that read it before an install put it there is read again, not believed', () => {
+        const seen = (version: string | null) => ({ version, newest: '2.9', others: [], aliases: [] });
+        const looked = changedParts(view(), view({ toolchainComposer: seen(null) }), 1), installed = changedParts(view(), view({ toolchainComposer: seen('2.9') }), 2);
+        const first = withChange(view(), installed);
+        expect([first.tools, withChange(first.state, looked).tools]).toEqual([[], ['composer']]);
+    });
 });
 
 describe('what the person opened last stays', () => {
