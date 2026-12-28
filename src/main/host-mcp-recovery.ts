@@ -83,7 +83,7 @@ export function hostMcpRecovery(ports: HostMcpRecoveryPorts): HostMcpRecovery {
         for (;;) {
             if (!await ports.between(agentId, Math.max(0, due - ports.now())) || !stillMine()) return;
             // Not two at once to the same address, nor into a wait that has begun there meanwhile.
-            const left = Math.max(0, ...servers.map(({ server }) => ports.waits.turn(server.url)));
+            const left = ports.waits.turn(servers.map(({ server }) => server.url));
             if (left === 0) break;
             await ports.waits.sleep(left);
             if (!stillMine()) return;

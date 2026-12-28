@@ -356,7 +356,7 @@ describe('a server that is full for an hour', () => {
         expect(started).toEqual([]);
         await clock.go(10_000);
         expect(started).toEqual([{ id: 'atlas', at: 120_000 }, { id: 'vega', at: 123_000 }, { id: 'lyra', at: 126_000 }]);
-        expect(log.filter((l) => l.startsWith('atlas'))).toEqual(['atlas is started now: held for 2 minutes for tools.example.invalid, other.example.invalid, still full']);
+        expect(log.filter((l) => l.startsWith('atlas'))).toEqual(['atlas is started now: held for 2 minutes for tools.example.invalid, other.example.invalid']);
         waits.close();
     });
 });

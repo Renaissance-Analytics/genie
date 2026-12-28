@@ -2534,9 +2534,9 @@ async function main(): Promise<void> {
     // kept on its record (Tynn #628). A server that says "too many requests" is waited for, and no turn is cut for it (Tynn #1483).
     const later = (run: () => void, ms: number): (() => void) => { const timer = setTimeout(run, ms); timer.unref?.(); return () => clearTimeout(timer); };
     const toolServerWaits = new ServerWaits({
-        post: async (url, headers, body) => {
+        post: async (url, headers, body, signal) => {
             const memory = await proxyMemory;
-            return hostHttpsFetch({ proxyRoutes: (target) => memory.routesFor(target), log: say, maxResponseBytes: 65_536 })(url, { method: 'POST', headers: { ...headers }, body, credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(15_000) });
+            return hostHttpsFetch({ proxyRoutes: (target) => memory.routesFor(target), log: say, maxResponseBytes: 65_536 })(url, { method: 'POST', headers: { ...headers }, body, credentials: 'omit', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) });
         },
         now: () => Date.now(), later, random: Math.random, log: say,
     });
@@ -4177,7 +4177,7 @@ async function main(): Promise<void> {
                 await turn(record.provider);
                 await folderFree(accounts.activeFor(record.provider));
                 // A tool server that said "too many requests" to one started before it (Tynn #1483): not into the same full minute.
-                await toolServerWaits.hold();
+                await toolServerWaits.hold(record.name);
                 // Still on the list the shutdown wrote or kept: the next host starts it.
                 if (shuttingDown) throw new Error('Genie is shutting down');
                 const started = await startAgent(record, phoneCwd(record), { why: 'boot-restore' });
