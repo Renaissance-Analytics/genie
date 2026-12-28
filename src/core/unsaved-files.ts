@@ -9,7 +9,13 @@ export interface UnsavedFile {
     readonly path: string;
     readonly text: string;
     readonly read: { readonly text: string; readonly sha: string };
+    readonly editor?: string | undefined;
 }
+
+export type AskedOfWindow =
+    | { readonly what: 'hand-over' }
+    | { readonly what: 'save'; readonly at: { readonly machine: string; readonly workspaceId: string }; readonly path: string; readonly file: UnsavedFile | null };
+export type SavedInWindow = 'saved' | 'not-here' | { readonly why: string };
 
 /** A files window that stays open for the person's answer, and the documents it is about. */
 export interface FilesWaiting {

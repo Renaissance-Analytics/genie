@@ -44,7 +44,7 @@ export type WorkbenchAction =
     | { kind: 'close'; path: string }
     | { kind: 'plugin-dirty'; path: string; dirty: boolean }
     | { kind: 'disk-changed'; paths: readonly string[] }
-    | { kind: 'renamed'; from: string; to: string }
+    | { kind: 'renamed'; from: string; to: string; documents?: readonly UnsavedFile[] | undefined }
     | { kind: 'deleted'; path: string }
     /** What was typed in the panel this workspace had before, brought along (Tynn #1312). */
     | { kind: 'brought'; files: readonly UnsavedFile[] }

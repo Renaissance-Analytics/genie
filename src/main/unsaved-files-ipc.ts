@@ -20,7 +20,7 @@ function placeOf(raw: unknown): UnsavedPlace | null {
 const NOTHING: ShelfTaken = { files: [], notKept: {}, others: [] };
 
 /** `freed`: a panel of window `from` let go of what it had there. */
-export function registerUnsavedFiles(ipcMain: UnsavedIpc, shelf: UnsavedShelf, freed: (at: UnsavedPlace, from: number) => void): void {
+export function registerUnsavedFiles(ipcMain: UnsavedIpc, shelf: UnsavedShelf, freed: (at: UnsavedPlace, from: number) => void, _answered: (from: number, id: unknown, value: unknown) => void = () => {}): () => readonly { readonly id: number; send(channel: string, ...args: unknown[]): void }[] {
     const known = new Set<number>();
     /** The panel's name in the shelf, or `null` for what is no panel. */
     const panelOf = (sender: Sender, panel: unknown): string | null => {
@@ -65,4 +65,8 @@ export function registerUnsavedFiles(ipcMain: UnsavedIpc, shelf: UnsavedShelf, f
         if (!isText(machine) || named !== workspaceId || named === '') throw new Error('that is no workspace and no machine');
         shelf.letGo(machine, named);
     });
+    ipcMain.on('genie:unsaved-files-not-handed', () => {});
+    ipcMain.on('genie:unsaved-files-here', () => {});
+    ipcMain.on('genie:unsaved-files-answer', () => {});
+    return () => [];
 }

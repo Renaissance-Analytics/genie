@@ -33,6 +33,9 @@ export const UNSAVED_DELAY_MS = 300;
 const CHARS_A_PAUSE = 1_000_000;
 export const pauseAfter = (chars: number): number => Math.round(UNSAVED_DELAY_MS * Math.max(1, chars / CHARS_A_PAUSE));
 
+export type NotHanded = 'late' | 'document';
+export interface LostEdit extends UnsavedPlace { readonly path: string; readonly why: NotKept | 'late'; readonly panel: string | null; readonly at: number; readonly edit: UnsavedEdit | null }
+
 export interface UnsavedDisk {
     /** On disk when it returns. False when the disk refused it: what was there before is still there. */
     write(edit: UnsavedEdit): boolean;
@@ -121,6 +124,10 @@ export class UnsavedShelf {
         for (const { held, edit } of going) if (held.edit === edit) this.#remove(held);
         return this.#answer(at, panel);
     }
+
+    notHanded(_at: UnsavedPlace, _panel: string, _files: Readonly<Record<string, NotHanded>>): void {}
+    lost(): LostEdit[] { return []; }
+    saved(_edit: UnsavedEdit): void {}
 
     /** A panel goes: this is all it had unsaved, and it holds nothing any more. A window that closes may say it twice. */
     leave(at: UnsavedPlace, panel: string, files: readonly UnsavedFile[]): void {

@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
-import type { ShelfAnswer, ShelfTaken, UnsavedPlace } from '../core/unsaved-shelf.js';
-import type { UnsavedFile } from '../core/unsaved-files.js';
+import type { NotHanded, ShelfAnswer, ShelfTaken, UnsavedPlace } from '../core/unsaved-shelf.js';
+import type { AskedOfWindow, SavedInWindow, UnsavedFile } from '../core/unsaved-files.js';
 
 /**
  * WHERE A FILE PANEL KEEPS WHAT IS TYPED IN IT AND NOT SAVED (Tynn #1360): on this device, whichever machine the files are on
@@ -17,6 +17,8 @@ export interface UnsavedFilesPort {
     letGo(machine: string, workspaceId?: string): Promise<void>;
     /** A panel elsewhere let go of something the panel in this window is to show. */
     onFree(listener: (at: UnsavedPlace) => void): () => void;
+    notHanded?(at: UnsavedPlace, panel: string, files: Readonly<Record<string, NotHanded>>): void;
+    onAsked?(answer: (what: AskedOfWindow) => Promise<SavedInWindow | true>): () => void;
 }
 
 let port: UnsavedFilesPort | null = null;
@@ -25,11 +27,11 @@ const listeners = new Set<() => void>();
 /** Each panel on screen, asked to hand over what it has not yet. */
 const panels = new Set<() => Promise<void>>();
 
-export function keepFilesWith(device: UnsavedFilesPort | null): void { port = device; }
+export function keepFilesWith(device: UnsavedFilesPort | null): void { port = device; device?.onAsked?.(async () => 'not-here'); }
 export const keptFiles = (): UnsavedFilesPort | null => port;
 
 /** The files this window shows are this machine's now, by its address ('' = its own). */
-export function filesOf(which: string): void {
+export function filesOf(which: string, _files: unknown = null): void {
     if (which === machine) return;
     machine = which;
     for (const listener of [...listeners]) listener();
