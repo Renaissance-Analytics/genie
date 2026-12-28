@@ -1,0 +1,276 @@
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TIGHT_HEIGHT, TIGHT_WIDTH, toastsTight } from '../src/core/approval-toasts.js';
+import { deckApproval } from '../src/core/approval-answering.js';
+import { needsYouCount, type DeckItem } from '../src/core/deck.js';
+import type { RefusedAnswer } from '../src/core/sent-answers.js';
+import { sentKey } from '../src/core/sent-answers.js';
+import { reachDeckItems } from '../src/core/site-reach.js';
+import { EMPTY_SNAPSHOT, type GenieSnapshot } from '../src/renderer/bridge.js';
+import type { AlertToast } from '../src/renderer/components/AlertToasts.js';
+import { ApprovalHold, ApprovalHoldContext, REST_AT_MOST_MS } from '../src/renderer/approval-hold.js';
+import { EMPTY_FEATURES } from '../src/renderer/features.js';
+import { Shell } from '../src/renderer/Shell.js';
+import { drawNoticeToasts } from './helpers/deck-on-dashboard.js';
+
+/**
+ * NOTICES LEAVE A NARROW WINDOW USABLE (Tynn #1435, genie#2263): at 1024 and 1050 wide with the chat open, three cards lay over
+ * nearly all of the page. In a narrow or low page one card is open, in at most half its height, with its buttons in view; every
+ * other is a line that opens on a click. Nothing that waits is taken away or counted less, and what is written in a card is kept.
+ */
+const NOW = 1_760_000_000_000;
+const notice = (n: number, over: Partial<DeckItem> = {}): DeckItem => ({
+    id: `genie:ask:${n}`, source: 'genie', notice: 'action', agentId: null, agentName: null, workspaceId: null, title: `Genie asks number ${n}`, blocking: false, priority: 'normal', at: NOW + n,
+    answer: { kind: 'inline', options: [{ id: 'yes', label: `Do ${n}`, tone: 'ok' }] }, forwardedFrom: null, ...over,
+});
+const approval = (n: number, over: Partial<DeckItem> = {}): DeckItem => ({
+    id: `appr_${n}`, source: 'agent-question', agentId: 'a_kai', agentName: 'kai', workspaceId: 'ws_shop', workspaceName: 'shop.example', title: `kai wants to add service ${n}`, blocking: true, priority: 'high', at: NOW + n,
+    answer: { kind: 'inline', options: [{ id: 'allow', label: 'Allow', tone: 'ok' }, { id: 'deny', label: 'Deny', tone: 'bad' }] }, forwardedFrom: null, ...over,
+});
+const THREE = [notice(1), notice(2), notice(3)];
+
+const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+let host: HTMLDivElement, root: Root;
+/** The page column's size, and what tells of a change. */
+const page = { width: 512, height: 732 };
+let watching: (() => void)[] = [];
+beforeEach(() => {
+    g.IS_REACT_ACT_ENVIRONMENT = true;
+    Object.assign(page, { width: 512, height: 732 });
+    watching = [];
+    hold = new ApprovalHold();
+    vi.stubGlobal('ResizeObserver', class { constructor(private readonly say: () => void) { watching.push(say); } observe() { this.say(); } unobserve() {} disconnect() {} });
+    const size = (side: 'width' | 'height') => function (this: HTMLElement): number { return this.hasAttribute('data-toast-region') ? page[side] : 0; };
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(size('width'));
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(size('height'));
+    host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host);
+});
+afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+let answered: [string, string][] = [];
+/** The window's own: which cards are on the screen, and how long a new one rests. */
+let hold = new ApprovalHold();
+const window_ = (items: readonly DeckItem[], over: { route?: string; alerts?: readonly AlertToast[]; refused?: RefusedAnswer | null } = {}) => {
+    const snapshot: GenieSnapshot = { ...EMPTY_SNAPSHOT, workspaces: [{ id: 'ws_shop', path: '/w/shop.example', name: 'shop.example' }] as never, deckItems: [...items] };
+    return (
+        <Shell
+            route={over.route ?? 'genie://dashboard'} snapshot={snapshot} features={EMPTY_FEATURES} servable={['dashboard', 'agent', 'settings']} agentDetail={null} agentResolved selectedRowId={null}
+            chatThread={null} pinned={null} onNavigate={() => {}} onOpenAgent={() => {}} onAddAgent={() => {}} onAddWorkspace={() => {}} onOpenPalette={() => {}}
+            onSelectRow={() => {}} onSend={() => {}} onCloseChat={() => {}} answeringApproval={null} onAnswerApproval={() => {}} onAnswerDeckItem={(item, option) => { answered.push([item.id, option]); }}
+            refusedAnswer={over.refused ?? null} alertToasts={over.alerts ?? []} onDismissAlert={() => {}}
+        />
+    );
+};
+const show = (...args: Parameters<typeof window_>) => { answered = []; act(() => root.render(<ApprovalHoldContext.Provider value={hold}>{window_(...args)}</ApprovalHoldContext.Provider>)); };
+const resize = (width: number, height: number) => { Object.assign(page, { width, height }); act(() => { for (const say of watching) say(); }); };
+const q = <T extends HTMLElement = HTMLElement>(s: string) => host.querySelector<T>(s);
+const all = (s: string) => [...host.querySelectorAll<HTMLElement>(s)];
+const lines = () => all('[data-toast-line]').map((e) => e.getAttribute('data-toast-line'));
+const seen = (e: Element | null): boolean => { for (let at = e; at; at = at.parentElement) if (at.classList.contains('hidden')) return false; return e !== null; };
+/** The cards a person sees whole. */
+const open = () => all('[data-approval-toast], [data-notice-toast], [data-alert-toast]').filter(seen).map((e) => e.getAttribute('data-approval-toast') ?? e.getAttribute('data-notice-toast') ?? e.getAttribute('data-alert-toast'));
+const openLine = (id: string) => act(() => { q(`[data-toast-line="${id}"]`)!.click(); });
+const type = (selector: string, words: string) => act(() => {
+    const field = q<HTMLInputElement>(selector)!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, words);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+});
+const NOTE = 'input[data-approval-note], [data-approval-note] input';
+
+describe('when a page is too small for whole cards', () => {
+    it('a narrow one and a low one are; the page of a 1440x900 window with the chat open is not; one not measured is not', () => {
+        for (const [width, height] of [[512, 732], [512, 684], [TIGHT_WIDTH - 1, 2000], [2000, TIGHT_HEIGHT - 1]] as const) expect(toastsTight(width, height), `${width}x${height}`).toBe(true);
+        for (const [width, height] of [[712, 864], [TIGHT_WIDTH, TIGHT_HEIGHT], [0, 0], [0, 732], [512, 0]] as const) expect(toastsTight(width, height), `${width}x${height}`).toBe(false);
+    });
+});
+
+describe('in a narrow page', () => {
+    it('three notices are one card and two lines, each line saying what it is; a click opens it and folds the other', () => {
+        show(THREE);
+        expect(open()).toEqual(['genie:ask:1']);
+        expect(lines()).toEqual(['genie:ask:2', 'genie:ask:3']);
+        expect(q('[data-toast-line="genie:ask:2"]')!.textContent).toContain('Genie asks number 2');
+        expect(q('[data-toast-line="genie:ask:2"]')!.getAttribute('aria-expanded')).toBe('false');
+        openLine('genie:ask:3');
+        expect(open()).toEqual(['genie:ask:3']);
+        expect(lines()).toEqual(['genie:ask:1', 'genie:ask:2']);
+        // The keyboard goes with it.
+        expect(document.activeElement!.closest('[data-toast-fold]')!.getAttribute('data-toast-id')).toBe('genie:ask:3');
+    });
+
+    it('CONTROL: in a wide page all three are cards, and there is no line', () => {
+        Object.assign(page, { width: 712, height: 864 });
+        show(THREE);
+        expect(open()).toEqual(['genie:ask:1', 'genie:ask:2', 'genie:ask:3']);
+        expect(lines()).toEqual([]);
+        expect(q('[data-toast-column]')!.className).not.toContain('max-h-[50%]');
+    });
+
+    it('it follows the window: made smaller, one card; made larger, all of them again', () => {
+        Object.assign(page, { width: 712, height: 864 });
+        show(THREE);
+        resize(512, 864);
+        expect(open()).toEqual(['genie:ask:1']);
+        resize(712, 864);
+        expect(open()).toHaveLength(3);
+        resize(712, 400);
+        expect(open()).toEqual(['genie:ask:1']);
+    });
+
+    it('one card over all kinds: an approval first, then Genie’s notices, then what only tells', () => {
+        show([...THREE, approval(1)], { alerts: [{ id: 'alert_1', title: 'kai@shop.example', body: 'Finished' }] });
+        expect(open()).toEqual(['appr_1']);
+        expect(lines()).toEqual(['genie:ask:1', 'genie:ask:2', 'genie:ask:3', 'alert_1']);
+        expect(q('[data-toast-line="alert_1"]')!.textContent).toContain('kai@shop.example');
+        openLine('alert_1');
+        expect(open()).toEqual(['alert_1']);
+        expect(q('[data-toast-line="appr_1"]')!.textContent).toContain('kai wants to add service 1');
+    });
+
+    it('nothing that waits is counted less, and it stays: only an answer takes it away', () => {
+        vi.useFakeTimers();
+        const items = [...THREE, approval(1)];
+        show(items);
+        act(() => { vi.advanceTimersByTime(3_600_000); });
+        expect([...open(), ...lines()].sort()).toEqual(['appr_1', 'genie:ask:1', 'genie:ask:2', 'genie:ask:3']);
+        expect(q('[data-deck-badge]')?.getAttribute('data-deck-badge')).toBe(String(needsYouCount(items)));
+        show([THREE[0]!, THREE[2]!]);
+        expect([...open(), ...lines()].sort()).toEqual(['genie:ask:1', 'genie:ask:3']);
+    });
+
+    it('a notice that only tells still leaves by itself, as a line too', () => {
+        vi.useFakeTimers();
+        show([notice(1), notice(2, { notice: 'info' })]);
+        expect(lines()).toEqual(['genie:ask:2']);
+        act(() => { vi.advanceTimersByTime(12_100); });
+        expect(lines()).toEqual([]);
+        expect(open()).toEqual(['genie:ask:1']);
+    });
+
+    it('the column takes half the page at most, on every page; a wide page keeps it below the row of numbers', () => {
+        for (const route of ['genie://dashboard', 'genie://settings']) {
+            show(THREE, { route });
+            expect(q('[data-toast-column]')!.className, route).toContain('max-h-[50%]');
+        }
+        resize(712, 864);
+        expect(q('[data-toast-column]')!.className).toContain('max-h-[calc(100%-9rem)]');
+    });
+});
+
+describe('the card a person is in', () => {
+    it('stays open when something else arrives, however urgent', () => {
+        show([notice(2)]);
+        show([notice(2), approval(1), notice(1, { priority: 'high' })]);
+        expect(open()).toEqual(['genie:ask:2']);
+        expect(lines()).toContain('appr_1');
+    });
+
+    it('keeps what is written in it when another is opened, and when the window gets smaller', () => {
+        show([approval(1), notice(1)]);
+        act(() => { q('[data-approval-note-open]')!.click(); });
+        type(NOTE, 'only on Mondays');
+        openLine('genie:ask:1');
+        expect(open()).toEqual(['genie:ask:1']);
+        openLine('appr_1');
+        expect(q<HTMLInputElement>(NOTE)!.value).toBe('only on Mondays');
+        resize(900, 900);
+        expect(q<HTMLInputElement>(NOTE)!.value).toBe('only on Mondays');
+    });
+
+    it('the window made smaller around what is being typed in leaves that one open', () => {
+        Object.assign(page, { width: 900, height: 900 });
+        show([notice(1), approval(1), approval(2)]);
+        act(() => { q('[data-toast-more]')!.click(); });
+        const second = q('[data-approval-toast="appr_2"]')!;
+        act(() => { second.querySelector<HTMLElement>('[data-approval-note-open]')!.click(); });
+        act(() => { second.querySelector<HTMLInputElement>('input')!.focus(); });
+        resize(512, 732);
+        expect(open()).toEqual(['appr_2']);
+    });
+
+    it('an answer the host refused comes back open, with why', () => {
+        const items = [approval(1), notice(1)];
+        show(items);
+        show([notice(1)]);
+        expect(open()).toEqual(['genie:ask:1']);
+        show(items, { refused: { key: sentKey(items[0]!), reason: 'The disk is full.', note: '' } });
+        expect(open()).toEqual(['appr_1']);
+        expect(q('[data-approval-refusal]')!.textContent).toContain('The disk is full.');
+        // And the person may open another all the same.
+        openLine('genie:ask:1');
+        expect(open()).toEqual(['genie:ask:1']);
+    });
+
+    it('a link to one notice opens it', () => {
+        show(THREE, { route: 'genie://dashboard?item=genie%3Aask%3A2' });
+        expect(open()).toEqual(['genie:ask:2']);
+    });
+});
+
+describe('a press is for what the person saw', () => {
+    it('a folded approval counts as not on the screen, so no key answers it, and its buttons rest once it is opened', () => {
+        vi.useFakeTimers();
+        const asked = deckApproval(approval(1, { request: 'r1' }));
+        show([notice(1)]);
+        show([notice(1), approval(1, { request: 'r1' })]);
+        expect(hold.onScreen(asked)).toBe(false);
+        act(() => { vi.advanceTimersByTime(REST_AT_MOST_MS + 100); });
+        const allow = () => q<HTMLButtonElement>('[data-approval-toast="appr_1"] [data-approval-option="allow"]')!;
+        expect(seen(allow())).toBe(false);
+        openLine('appr_1');
+        expect(hold.onScreen(asked)).toBe(true);
+        expect(allow().disabled).toBe(true);
+        act(() => { vi.advanceTimersByTime(REST_AT_MOST_MS + 100); });
+        expect(allow().disabled).toBe(false);
+        act(() => { allow().click(); });
+        expect(answered).toEqual([['appr_1', 'allow']]);
+    });
+});
+
+describe('an opened card has its buttons in view', () => {
+    const LONG = Array.from({ length: 60 }, (_, i) => `line ${i + 1}`).join('\n');
+    /** Whether `e` lies in something of its card that scrolls. */
+    const scrolls = (e: Element, card: Element): boolean => { for (let at = e.parentElement; at && at !== card; at = at.parentElement) if (/overflow-y-auto/.test(at.className)) return true; return false; };
+
+    it('an approval, all of it shown: what is asked scrolls, the answers do not, and the card has a height', () => {
+        show([approval(1, { title: LONG })]);
+        act(() => { q('[data-approval-show-all]')!.click(); });
+        const card = q('[data-approval-toast]')!;
+        expect(card.className).toMatch(/max-h-\[/);
+        expect(scrolls(q('[data-approval-question]')!, card)).toBe(true);
+        expect(scrolls(q('[data-approval-option="allow"]')!, card)).toBe(false);
+        expect(q('[data-approval-body]')!.className).toContain('min-h-0');
+    });
+
+    it('a notice of Genie’s, opened: why, its lines and its detail scroll; its buttons come after them and do not', () => {
+        show([notice(1, { why: 'Because.', detail: LONG, lines: [{ label: 'One', text: 'thing' }] })]);
+        act(() => { q('[data-action="deck-expand"]')!.click(); });
+        const card = q('[data-notice-toast]')!, button = q('[data-notice-toast] [data-approval-option="yes"]')!;
+        expect(card.className).toMatch(/max-h-\[/);
+        for (const part of ['[data-deck-why]', '[data-deck-line]', '[data-deck-detail]']) {
+            const at = q(part)!;
+            expect(scrolls(at, card), part).toBe(true);
+            expect(at.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING, part).toBeTruthy();
+        }
+        expect(scrolls(button, card)).toBe(false);
+    });
+});
+
+describe('a title never looks like a button', () => {
+    const [reach] = reachDeckItems({ trust: { trusted: true, sites: 1, host: 'shop.gen', deferredFor: null, thumbprint: 't', at: NOW }, hosts: { added: ['shop.gen'], removed: [], manualBlock: '127.0.0.1 shop.gen', at: NOW } });
+
+    it('the site’s ask: its title is plain words; only its answers look like buttons, and Show all is a quiet one', () => {
+        const box = document.createElement('div');
+        box.innerHTML = drawNoticeToasts([reach!], NOW);
+        const card = box.querySelector('[data-notice-toast]')!, title = card.querySelector('[data-deck-title]')!;
+        expect(title.textContent).toContain('shop.gen');
+        const buttons = [...card.querySelectorAll('button')].map((b) => b.textContent!.trim());
+        expect(buttons).toEqual(['Show all', 'Open in browser', 'Not now', 'Copy the block']);
+        const words = card.querySelector('[data-deck-preview]')!;
+        expect(words.tagName).toBe('SPAN');
+        expect(words.closest('button')).toBeNull();
+        expect(words.className).toContain('line-clamp-2');
+    });
+});

@@ -310,8 +310,8 @@ describe('the page can be scrolled clear of the cards', () => {
         expect(scroll.className).toContain('scroll-pb-[var(--toast-clear');
         const column = (route: string, items = [START]) => window_(route, items).match(/<div[^>]*data-toast-column=""[^>]*>/)![0];
         expect(column('genie://councils/ui-kit')).toContain('max-h-[50%]');
-        // On any page while an approval waits (Tynn #1255); a notice alone keeps the column's own height.
+        // On any page while an approval waits (Tynn #1255); a notice alone keeps the column's own height, which ends below the Dashboard's row of numbers (Tynn #1435).
         expect(column('genie://dashboard')).toContain('max-h-[50%]');
-        expect(column('genie://dashboard', [FILES])).toContain('max-h-[calc(100%-2rem)]');
+        expect(column('genie://dashboard', [FILES])).toContain('max-h-[calc(100%-9rem)]');
     });
 });
