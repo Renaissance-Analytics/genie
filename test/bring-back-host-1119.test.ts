@@ -32,6 +32,8 @@ const command = (id: string, line: string, description: string) => [
 ];
 const nested = (id: string, owner: string, description: string) => task({ event: 'started', taskId: id, toolUseId: `toolu_${id}`, taskType: 'local_bash', description, isBackgrounded: true, parentTaskId: owner });
 const over = (id: string, status = 'completed') => task({ event: 'ended', taskId: id, status, summary: 'over' });
+/** The first frame of each of a Claude process's turns, those it takes by itself included. */
+const begins = () => ({ sessionUpdate: 'notice', notice: { level: 'debug', message: 'session started' }, _meta: { 'particle.academy/cli_session_id': THREAD } });
 const says = (text: string) => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
 
 const H1 = 'a336841d170a4a15b', H2 = 'a1da01a0c0b835d6a';
@@ -144,6 +146,44 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         w.quiet();
         expect(await asked(w)).toContain(H1);
         all(w); w.say(nested('bnest2', H1, 'again')); w.endTurn();
+        expect(await asked(w, 2)).toBe('what is new?');
+        expect(w.chat()).toEqual(['Started again after the restart: 2 helpers, 2 background commands.']);
+    });
+
+    it('what the old process left is reported long before the turns that come of it: it is not asked until the first of those has begun', async () => {
+        const w = busy('prepared');
+        await w.restart();
+        await vi.waitFor(() => expect(w.drivers).toHaveLength(2));
+        w.last().answer(true);
+        w.say(over(H1, 'stopped'), over('bwait', 'stopped'));
+        for (let i = 0; i < 10; i += 1) { await vi.waitFor(() => expect(w.waitsForQuiet()).toBe(true)); w.quiet(); await w.host.settled(); }
+        expect(w.last().prompts).toEqual([]);
+        w.say(begins());
+        await vi.waitFor(() => { w.quiet(); expect(w.last().prompts).toHaveLength(1); }, { timeout: 10_000 });
+        expect(w.last().prompts[0]).toContain(H1);
+    });
+
+    it('one whose turns never come is asked anyway', async () => {
+        const w = busy(true);
+        await w.restart();
+        w.last().answer(true);
+        w.say(over(H1, 'stopped'));
+        await vi.waitFor(() => { w.quiet(); expect(w.last().prompts).toHaveLength(1); }, { timeout: 10_000, interval: 5 });
+        expect(w.last().prompts[0]).toContain(H1);
+    });
+
+    it('a turn that ends with nothing in it is not the answer: nothing is said or asked again, and the message still waits', async () => {
+        const w = busy();
+        await w.restart();
+        await asked(w);
+        w.host.prompt(record.id, 'what is new?', 'you');
+        w.endTurn();
+        await w.host.settled();
+        expect(w.last().prompts).toHaveLength(1);
+        expect(w.chat()).toEqual([]);
+        expect(waiting(w, 'what is new?')).toMatchObject({ queued: true, queuedForBackground: true });
+        all(w); w.say(nested('bnest2', H1, 'again'), says('Both run again.'));
+        w.endTurn();
         expect(await asked(w, 2)).toBe('what is new?');
         expect(w.chat()).toEqual(['Started again after the restart: 2 helpers, 2 background commands.']);
     });
@@ -272,8 +312,8 @@ describe('a new process and the background work of the one before (Tynn #1119)',
     it('asked twice and still nothing: said so, and never a third time', async () => {
         const w = busy();
         await w.restart();
-        await asked(w); w.endTurn();
-        await asked(w, 2); w.endTurn();
+        await asked(w); w.say(says('On it.')); w.endTurn();
+        await asked(w, 2); w.say(says('Yes.')); w.endTurn();
         await vi.waitFor(() => expect(w.chat()).toHaveLength(1));
         expect(w.chat()[0]).toContain('Fix the links (the agent did not say why)');
         expect(w.chat()[0]).toContain('wait for the build of the links (its helper did not come back)');
@@ -300,6 +340,7 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         expect(w.last().prompts).toHaveLength(1);
         w.minute();
         expect(w.last().prompts[1]).toBe('what is new?');
+        w.say(says('Nothing.'));
         w.endTurn();
         await vi.waitFor(() => expect(w.chat()).toHaveLength(1));
         expect(w.last().prompts).toHaveLength(2);
@@ -420,6 +461,21 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         again.host.start(record, dir, { why: 'boot-restore' });
         again.host.prompt(record.id, 'still there?', 'you');
         expect(await asked(again)).toBe('still there?');
+    });
+
+    it('what was not started again, and said so, is over with: the next start of Genie does not ask for it', async () => {
+        const before = busy();
+        await before.restart();
+        await asked(before);
+        before.say(helper(H1, 'Fix the links'), nested('bnest2', H1, 'again'), says(`- ${H2}: it was done\n- bwait: the build is over`));
+        before.endTurn();
+        await vi.waitFor(() => expect(before.chat()).toHaveLength(1));
+        before.say(over(H1), over('bnest2'));
+        await end();
+        const w = world();
+        w.host.start(record, dir, { why: 'boot-restore' });
+        w.host.prompt(record.id, 'still there?', 'you');
+        expect(await asked(w)).toBe('still there?');
     });
 
     it('Genie ended without a word (a crash): what the saved rows say was running is asked for', async () => {

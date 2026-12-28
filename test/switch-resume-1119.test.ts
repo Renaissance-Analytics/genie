@@ -34,6 +34,7 @@ const acct = (suffix: string, configDir: string): AccountRecord => ({
 const A = acct('1', '/genie/accounts/claude/a');
 const B = acct('2', '/genie/accounts/claude/b');
 const MIN = 60_000;
+const says = (text: string) => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
 const REPLIED: TurnOutcomeLike = { stopReason: 'end_turn', isError: false, raw: 'end_turn' };
 
 /** Claude's task notices as prism-acp carries them (the shapes recorded in the owner's ledgers, 2026-12-16). */
@@ -214,10 +215,12 @@ describe('an account move with background agents and a scheduled job (Tynn #1119
         // The agent resumes ONE of them with SendMessage: Claude reports it started again under the same task id.
         ev.onUpdate?.(agentStarted(SUB2.id, 'toolu_resume2', SUB2.description));
         if (isOver) ev.onUpdate?.(agentEnded(SUB2.id));
+        ev.onUpdate?.(says('One runs again.'));
         ev.onTurnEnd?.(REPLIED);
         // Asked once more, for the one that is missing.
         await vi.waitFor(() => expect(w.drivers[1]!.prompts).toHaveLength(2));
         expect(listed(textOf(w.drivers[1]!.prompts[1]))).toEqual([EXPECTED_LIST[0]]);
+        ev.onUpdate?.(says('It is not needed.'));
         ev.onTurnEnd?.(REPLIED);
         await vi.waitFor(() => {
             const notes = w.host.rowsFor(w.record.id).flatMap((r) => (r.event.kind === 'notice' && r.event.chat === true && /started again/i.test(r.event.message) ? [r.event.message] : []));
