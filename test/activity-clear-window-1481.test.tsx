@@ -126,6 +126,7 @@ describe('the × of a row', () => {
         expect(h.asked).toEqual([['r2', 'r1']]);
         await h.answer();
         expect(shown()).toEqual(['q', 'p', 'f']);
+        expect(cross('f')).not.toBeNull();
         await h.step(() => cross('f')!.click());
         await h.answer();
         expect(shown()).toEqual(['q', 'p']);
