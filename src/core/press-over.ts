@@ -56,6 +56,11 @@ export function pressOver(action: HostActionName, of: string, before: HostSays |
         const was = before?.flows?.find((f) => f.flowId === of);
         return was !== undefined && now.flows != null && !now.flows.some((f) => f.flowId === of && f.at === was.at);
     }
+    // The agent has another name than when it was pressed (Tynn #1277).
+    if (action === 'agent.rename') {
+        const was = before?.rows?.find((r) => r.id === of)?.name, is = now.rows?.find((r) => r.id === of)?.name;
+        return was !== undefined && is !== undefined && was !== is;
+    }
     // The link that was asked for is in the list it was asked from.
     if (action === 'access.new-link') {
         const was = before?.links, is = now.links;
