@@ -1902,7 +1902,7 @@ export class SessionHost {
 
     /** The folders a provider's agents run in now, and their workspaces (Tynn #752): what a switch to a cloud account looks at first. */
     foldersOf(provider: string): Array<{ readonly workspace: string; readonly cwd: string }> {
-        return [...this.#running.values()].flatMap(({ provider: on, record, cwd }) => (on === provider && record !== undefined && cwd !== undefined ? [{ workspace: record.workspaceId, cwd }] : []));
+        return [...this.#running.values()].flatMap(({ provider: on, startRecord, cwd }) => (on === provider && startRecord !== undefined && cwd !== undefined ? [{ workspace: startRecord.workspaceId, cwd }] : []));
     }
 
     /**
