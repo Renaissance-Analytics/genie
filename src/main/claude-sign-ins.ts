@@ -3,6 +3,7 @@ import { claudeAccounts, claudeSignInUrl, type ClaudeAccountOptions } from '@par
 import type { AccountIdentity, AccountRecord } from '../core/accounts.js';
 import { forgetRefusal } from '../core/account-settings.js';
 import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
+import { CLOUD_NAMES } from '../core/cloud-accounts.js';
 import { perUseWords, type AccountPayment, type PerUseQuestion } from '../core/account-payment.js';
 import { isCodexSignInUrl } from '../core/codex-accounts.js';
 import { claudeEmailHint, isClaudeSignInUrl, type ClaudeSignInFailure, type ClaudeSignInView } from '../core/claude-accounts.js';
@@ -219,6 +220,8 @@ export class ClaudeSignIns {
         const account = this.#p.get(id);
         if (!account || account.provider !== this.#cli.provider) return { ok: false, reason: 'Genie does not know that account.' };
         if (this.#leaving(account)) return { ok: false, reason: `${account.label} is being removed.` };
+        // Its provider signs it in, never Claude (Tynn #752).
+        if (account.cloud !== undefined) return { ok: false, reason: `${account.label} is signed in with ${CLOUD_NAMES[account.cloud.kind]}, not with Claude.` };
         // A click that asks for it to become active, on one already signing in, is heard.
         const flying = this.#running.get(id);
         if (flying && how.activate === true) { flying.activate = true; flying.perUse ||= how.perUse === true; }
@@ -387,7 +390,7 @@ export class ClaudeSignIns {
         // Only an email prism-acp will take as the hint; any other and the sign-in runs without one.
         const email = this.#cli.emailHint(how.email ?? account.identity.email);
         const options: ClaudeLoginOptions = {
-            ...(account.method ? { method: account.method } : {}),
+            ...(account.method && account.method !== 'cloud' ? { method: account.method } : {}),
             ...(email !== undefined ? { email } : {}),
             signal: running.abort.signal,
             onUrl: (url) => {
