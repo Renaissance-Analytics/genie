@@ -136,6 +136,10 @@ impl Roots {
     pub fn state_file(&self) -> PathBuf {
         self.code.join("state.json")
     }
+    /// Locked while state.json is changed (`state::change`); empty.
+    pub fn state_lock_file(&self) -> PathBuf {
+        self.code.join("state.lock")
+    }
     pub fn runtime_dir(&self) -> PathBuf {
         self.data.join("runtime")
     }
