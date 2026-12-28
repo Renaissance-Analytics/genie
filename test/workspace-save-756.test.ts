@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { savePathProblem, scanForMachineState } from '../src/core/workspace-save-guard.js';
 import { applyMerge, diffFiles, elementsOf, mergeElements, planSave, requiredRevision, type LiveModel, type MergeDecision } from '../src/core/workspace-save.js';
 import { WorkspaceSave, type SaveFs, type SaveGit } from '../src/main/workspace-save-host.js';
+import { withProjectJson } from './helpers/project-json.js';
 
 /**
  * SAVE TO REPO (Tynn #756, PR2): the planner, the guard that keeps a machine out of a repo, the diff, and the
@@ -323,7 +324,8 @@ describe('Save to repo, in main', () => {
         const calls: string[] = [];
         const disk: Record<string, string> = { [file('project.json')]: json(BASE), ...(options.onDisk ?? {}) };
         const writes: [string, string][] = [];
-        const fs: SaveFs = {
+        const fs: { -readonly [K in keyof SaveFs]: SaveFs[K] } = {
+            changeProjectJson: () => Promise.reject(new Error('set below')),
             async folderProblem() { return null; }, async makeFolder() {},
             async readText(path) { calls.push(`read ${path}`); return disk[path] ?? null; },
             async writeTextAtomic(path, text) {
@@ -340,6 +342,8 @@ describe('Save to repo, in main', () => {
             async show(_cwd, ref, path) { calls.push(`show ${ref} ${path}`); return ref === 'base1' ? (path === 'project.json' ? json(BASE) : null) : ref === 'origin/main' && path === 'project.json' ? json(THEIRS) : null; },
         };
         const live = options.live === undefined ? modelOf(LOCAL) : options.live;
+        // This model is not read from `disk`: at the write project.json says what the model says it does.
+        fs.changeProjectJson = withProjectJson({ readText: async () => live?.manifestText ?? null, writeTextAtomic: fs.writeTextAtomic }).changeProjectJson;
         const save = new WorkspaceSave({ fs, git, liveModel: async () => live, ...(options.mayRead === undefined ? {} : { mayReadFolder: () => options.mayRead! }) });
         return { save, calls, writes, disk };
     }

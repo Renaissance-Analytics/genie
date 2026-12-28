@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -8,6 +8,7 @@ import { DefiniteRefusal, type CrossStationMode, type StationRow } from '../src/
 import { HUMAN } from '../src/core/inbox.js';
 import { CrossStationHost, StationRefused, type StationLink } from '../src/main/cross-station-host.js';
 import { InboxStore } from '../src/main/inbox-store.js';
+import { rmHome } from './helpers/mail.js';
 
 /*
  * TWO OF THE OWNER'S WORKSTATIONS, A AND B, EACH WITH ITS OWN HOST AND INBOX (P9, own stations first). A's agent mails
@@ -35,6 +36,8 @@ interface Side {
     slowMs: number;
     /** Agents whose provider has them paused (they cannot take mail now), and hibernated workspaces. */
     paused: Set<string>; asleepWs: Set<string>;
+    /** What this side wrote to its own log. */
+    said: string[];
 }
 let offsetMs = 0;
 const sides: Record<'A' | 'B', Side> = {} as never;
@@ -56,7 +59,7 @@ async function side(id: string, other: () => Side): Promise<Side> {
     const s: Side = {
         id, inbox, atlas, bolt, extra: [], online: true, person: new Set(), links: 0, dir, host: null as never,
         dials: 0, booting: false, hang: false, slowMs: 0, shared: new Map([[ws, 'tynn:proj_p8x']]), slugs: new Map([[ws, 'p8x'], ['ws_other', 'other']]),
-        paused: new Set(), asleepWs: new Set(),
+        paused: new Set(), asleepWs: new Set(), said: [],
     };
     s.host = new CrossStationHost({
         inbox,
@@ -64,8 +67,8 @@ async function side(id: string, other: () => Side): Promise<Side> {
         slugs: () => s.slugs,
         sharedIdOf: (workspaceId) => s.shared.get(workspaceId) ?? null,
         asleep: () => s.asleepWs,
-        cannotReceive: (agentId) => (s.paused.has(agentId) ? 'this agent is paused and cannot take mail right now' : null),
         recipientRefusal: (address) => (s.asleepWs.size > 0 && address.endsWith('@p8x') ? `${address} is in a hibernated workspace; wake it to send` : null),
+        cannotReceive: (agentId) => (s.paused.has(agentId) ? 'this agent is paused and cannot take mail right now' : null),
         self: () => id,
         stations: async () => rows, // every workstation of the owner, this one too
         link: async (station): Promise<StationLink> => {
@@ -90,7 +93,7 @@ async function side(id: string, other: () => Side): Promise<Side> {
         mode: () => mode,
         stationsTtlMs: 0,
         personConnected: (station) => s.person.has(station),
-        log: () => {},
+        log: (line) => { s.said.push(line); },
         schedule: (_ms, fn) => { timers.push(fn); return () => {}; },
     });
     s.host.start();
@@ -106,7 +109,7 @@ beforeEach(async () => {
     sides.B = await side(B, () => sides.A);
 });
 afterEach(async () => {
-    for (const s of Object.values(sides)) { s.host.stop(); await rm(s.dir, { recursive: true, force: true }); }
+    for (const s of Object.values(sides)) { s.host.stop(); await rmHome(s.dir, { recursive: true, force: true }); }
 });
 
 const sendFromA = (to: string, text: string) => sides.A.host.send(sides.A.atlas, to, text);
@@ -454,7 +457,7 @@ function rebuilt(s: Side, extra: Partial<ConstructorParameters<typeof CrossStati
  * THE OWNER'S RULE (2026-11-25, on #2180): "mail sent should get a message received response only when the agent is
  * capable of receiving messages". DELIVERED means the recipient agent can take it now: it exists, it is not hibernated, it
  * is not paused. Never only "B's host stored it". An agent that cannot receive now: the mail stays queued (paused), or is
- * refused in that reason (hibernated); nothing is said received, and nothing is stored for it.
+ * refused (hibernated: the sender is not told why, Tynn #1372); nothing is said received, and nothing is stored for it.
  */
 describe('the owner’s rule: received only when the agent is CAPABLE OF RECEIVING', () => {
     it('B’s bolt is paused: A’s send is not delivered but queued, nothing is stored on B; unpaused, the retry delivers it', async () => {
@@ -470,10 +473,15 @@ describe('the owner’s rule: received only when the agent is CAPABLE OF RECEIVI
         expect(sides.B.inbox.unread(sides.B.bolt.id).map((m) => m.text)).toEqual(['while you are paused']);
     });
 
-    it('B’s bolt is in a hibernated workspace: refused with that reason, never said received, nothing stored', async () => {
+    it('B’s bolt is in a hibernated workspace: refused as nobody there is, never said received, nothing stored; why is in B’s own log (Tynn #1372)', async () => {
         sides.B.asleepWs.add('ws_p8x');
-        const r = await sendFromA('bolt@p8x@laptop', 'are you asleep?');
-        expect(r).toMatchObject({ ok: false, reason: expect.stringMatching(/hibernated/) });
+        const r = await sendFromA('bolt@p8x@laptop', 'are you asleep?'), nobody = await sendFromA('nobody@p8x@laptop', 'anyone?');
+        expect(r).toMatchObject({ ok: false, reason: expect.stringMatching(/bolt@p8x.*it was not delivered/) });
+        // The sender reads the same words as for an address nobody ever had.
+        const words = (answer: typeof r) => (answer as { reason: string }).reason.replace(/bolt|nobody(?=@)/g, 'X');
+        expect(words(r)).toBe(words(nobody));
+        expect(JSON.stringify([r, sides.A.said])).not.toMatch(/hibernat/);
+        expect(sides.B.said.filter((l) => /hibernated/.test(l) && l.includes('bolt@p8x'))).toHaveLength(1);
         expect(sides.A.inbox.all().find((m) => m.text === 'are you asleep?')?.outbound).toMatchObject({ state: 'refused' });
         expect(sides.B.inbox.all().filter((m) => m.text === 'are you asleep?')).toEqual([]);
     });

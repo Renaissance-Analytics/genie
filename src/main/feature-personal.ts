@@ -1,5 +1,6 @@
 import { readFile, stat } from 'node:fs/promises';
 import { isAlertSoundKey } from '../core/alerts.js';
+import { mailClosedWords } from '../core/mail-closed.js';
 import { MAX_SOUND_BYTES, soundFileMime } from '../core/custom-sound.js';
 import { canonicalKind, problemFromText, saveProblems, type FlowProblem } from '../core/flow-canvas.js';
 import { canonicalFlowDocument, flowNodes, formEditable } from '../core/flow-form.js';
@@ -29,7 +30,7 @@ export interface PersonalFeatureServices {
     readonly flowScheduler: { runNow(id: string): Promise<unknown>; stopRun?(id: string, by: { kind: 'user' }): Promise<{ ok: boolean; reason?: string }> };
     /** Lift the provider-limit hold on an agent's login at once (Tynn #749's Resume now); absent = this host cannot. */
     resumeAgentLimit?(agentId: string): void;
-    readonly inbox: Pick<InboxStore, 'all' | 'unread' | 'involving' | 'send' | 'receive' | 'attachmentForPerson' | 'deleteThread'>;
+    readonly inbox: Pick<InboxStore, 'all' | 'unread' | 'involving' | 'send' | 'receive' | 'attachmentForPerson' | 'deleteThread'> & Partial<Pick<InboxStore, 'closed'>>;
     readonly attention: Pick<AttentionStore, 'asked'>;
     agentAddresses(): ReadonlyArray<{ address: string; agentId: string; name: string }>;
     resolveAddress(address: string): Resolution;
@@ -64,6 +65,7 @@ export async function personalFeatureSnapshot(services: PersonalFeatureServices,
         : (await services.knowledge.summaries({ scopes: 'all', limit: 200 })).hits;
     const roster = services.agentAddresses();
     const peers = roster.map((a) => ({ address: a.address, agentId: a.agentId, name: a.name, reachable: true }));
+    const closed = services.inbox.closed?.() ?? null;
     const mail = services.inbox.all();
     const nameOf = participantNamer(roster, mail);
     return {
@@ -74,6 +76,7 @@ export async function personalFeatureSnapshot(services: PersonalFeatureServices,
             unread: services.inbox.unread(HUMAN), peers, recent: services.inbox.involving(HUMAN, 200),
             threads: inboxThreads(mail, nameOf), uncollected: uncollected(mail),
             ...inboxAnswers(mail, state),
+            ...(closed ? { closed: closed.why } : {}),
         },
         settings: { values: services.settings.snapshot() },
     };
@@ -188,6 +191,9 @@ function consentDigest(document: unknown): string {
 
 /** Apply only this group, preserving the existing validation, human actor and refusal shapes. */
 export async function applyPersonalFeatureAction(services: PersonalFeatureServices, action: FeatureAction, state: FeatureState, next: FeatureState, ports: PersonalFeatureEffects, origin: FeatureOrigin): Promise<boolean> {
+    // Never an empty thread, or nothing found, from a mailbox that is not open (Tynn #1257).
+    const closed = action.kind.startsWith('inbox.') && action.kind !== 'inbox.question' ? services.inbox.closed?.() ?? null : null;
+    if (closed !== null) throw new Error(mailClosedWords(closed.why));
     switch (action.kind) {
         case 'knowledge.search':
             next.knowledgeQuery = action.query;

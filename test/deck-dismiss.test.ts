@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,6 +14,7 @@ import { handleFeatureAction } from '../src/main/feature-ipc.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import { QuestionWindow, type QuestionView } from '../src/main/question-window.js';
 import type { PtyPort } from '../src/main/terminal-host.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * NOTHING WAITS FOREVER (the owner, 2026-10-15: "the Deck pending questions is not in sync with FTQ. I see a bunch of
@@ -50,7 +51,7 @@ describe('the attention store dismisses', () => {
         inbox = await InboxStore.open(dir, now);
         store = await AttentionStore.open(dir, inbox, now);
     });
-    afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+    afterEach(async () => { await rmHome(dir, { recursive: true, force: true }); });
 
     it('one question: removed, and its agent mailed EXACTLY once, from the person, saying it was dismissed without an answer', async () => {
         const agent = mintAgentId();
@@ -125,7 +126,7 @@ describe('the feature actions the Deck and the window send', () => {
     });
     afterEach(async () => {
         await services.shutdown();
-        await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+        await rmHome(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
     });
 
     it('deck.dismiss removes the question from the Deck and mails its agent once', async () => {

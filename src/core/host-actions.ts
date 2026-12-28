@@ -51,6 +51,8 @@ export const HOST_ACTIONS = {
     // Read again it may cost again (Tynn #1205). Answered at once; the reading is under way until its result is there.
     'accounts.read-usage': progress,
     'accounts.switch': answer,
+    // An agent that is on its way already is left alone: safe.
+    'accounts.move-now': check,
     // An entry of a .codex/config.toml that Genie switched off (Tynn #1246).
     // Asked again it is "back already", and nothing is written: safe.
     'codex.put-back': check,
@@ -66,6 +68,10 @@ export const HOST_ACTIONS = {
     'mcp.retry': progress,
     'repo.locate': check,
     'toolchain.check': check,
+    // Each asked again finds it done: the line is out already, the newest is there already, Genie's versions are on the PATH (Tynn #1396).
+    'toolchain.composer-alias': check,
+    'toolchain.composer-install': check,
+    'toolchain.machine-path': check,
     'tynn.recheck': check,
     'update.check': check,
     'update.download': progress,

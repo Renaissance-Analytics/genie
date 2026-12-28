@@ -122,12 +122,12 @@ describe('the last host feature ports retain their human action contracts (Tynn 
             .toMatchObject({ ok: false, reason: expect.stringContaining('own screen') }); expect(pair).not.toHaveBeenCalled();
     });
     it('CONTROL: the canonical Deck answer itself records a real question answer without the aggregator', async () => {
-        const question = await ask(); await answerDeck({ kind: 'deck.answer', item: question, optionId: 'Yes' }, f.deck);
+        const question = await ask(); await answerDeck({ kind: 'deck.answer', item: question, optionId: 'Yes' }, { ...f.deck, hostErrors: undefined });
         expect(f.attention.asked(question.id)).toMatchObject({ outcome: 'answered', selections: [['Yes']] });
     });
     it('CONTROL: the canonical Deck rule itself refuses an out-of-date question without mutating it', async () => {
         const question = await ask(); question.revision = 1;
-        await expect(answerDeck({ kind: 'deck.answer', item: question, optionId: 'Yes' }, f.deck)).rejects.toThrow(/changed since you opened it/);
+        await expect(answerDeck({ kind: 'deck.answer', item: question, optionId: 'Yes' }, { ...f.deck, hostErrors: undefined })).rejects.toThrow(/changed since you opened it/);
         expect(f.attention.pending()).toHaveLength(1);
     });
 });

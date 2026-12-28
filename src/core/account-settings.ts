@@ -2,6 +2,9 @@ import { followProvider, isFollowMode, knownParts, type FollowMode, type FollowP
 import type { PerUseQuestion } from './account-payment.js';
 import type { AccountView } from './accounts-view.js';
 
+/** A switch pressed on the way back (Tynn #1428): no agent is cut for it. Absent: a switch like any other. */
+export type SwitchWay = 'back';
+
 /**
  * SETTINGS → PROVIDERS → ACCOUNTS (Tynn #484, Accounts S11). The person renames a known account and forgets one they no longer
  * use. Forgetting the account signed in on the host is refused, and says so: every agent of the provider uses it (Tynn #751),
@@ -17,7 +20,7 @@ export type AccountsAction =
      * Switch to THIS account, by its id (the review of #2139): the host makes it active when Claude Code says it is signed in,
      * and signs it in in the browser (active once it is) only when it is not.
      */
-    | { readonly kind: 'switch'; readonly id: string; readonly perUse?: true }
+    | { readonly kind: 'switch'; readonly id: string; readonly perUse?: true; readonly way?: SwitchWay }
     /** Tynn #1011: sign in in the browser (prism-acp login()); never a terminal. */
     | { readonly kind: 'sign-in'; readonly id: string }
     /** Stop it, or put away one that already failed (Tynn #1160). */
@@ -113,7 +116,8 @@ export function accountsActionOf(value: unknown): AccountsAction | null {
     }
     if (typeof v['id'] !== 'string' || v['id'] === '') return null;
     if (v['kind'] === 'sign-in' || v['kind'] === 'cancel-sign-in' || v['kind'] === 'sign-out') return { kind: v['kind'], id: v['id'] };
-    if (v['kind'] === 'set-active' || v['kind'] === 'switch') return { kind: v['kind'], id: v['id'], ...yes };
+    if (v['kind'] === 'set-active') return { kind: 'set-active', id: v['id'], ...yes };
+    if (v['kind'] === 'switch') return { kind: 'switch', id: v['id'], ...yes, ...(v['way'] === 'back' ? { way: 'back' as const } : {}) };
     if (v['kind'] === 'forget') return { kind: 'forget', id: v['id'] };
     if (v['kind'] === 'rename' && typeof v['label'] === 'string') return { kind: 'rename', id: v['id'], label: v['label'] };
     return null;

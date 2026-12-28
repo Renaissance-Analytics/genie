@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { ServiceInstance } from '../src/core/services.js';
 import type { ElementSources } from '../src/core/workspace-elements.js';
 import { workspaceSaveOps, type SaveFs, type SaveGit } from '../src/main/workspace-save-host.js';
+import { withProjectJson } from './helpers/project-json.js';
 
 /**
  * THE HOOK-UP (Tynn #756): Save to repo plans from project.json WITH the workspace's declarations in it. `workspaceSaveOps`
@@ -25,7 +26,7 @@ function rig(options: { withElements?: boolean; elements?: (id: string) => Eleme
     const asked: string[] = [];
     const disk: Record<string, string> = { '/w/acme/project.json': `${JSON.stringify({ $schema: V4, name: 'Acme', agents: { lift: { purpose: 'Builds.' } } }, null, 2)}\n` };
     const writes: [string, string][] = [];
-    const fs: SaveFs = { async folderProblem() { return null; }, async makeFolder() {}, async readText(p) { return disk[p] ?? null; }, async writeTextAtomic(p, t) { writes.push([p, t]); disk[p] = t; } };
+    const fs: SaveFs = withProjectJson({ async folderProblem() { return null; }, async makeFolder() {}, async readText(p: string) { return disk[p] ?? null; }, async writeTextAtomic(p: string, t: string) { writes.push([p, t]); disk[p] = t; } });
     const git: SaveGit = { async fetchUpstream() { return { ok: true }; }, async upstream() { return null; }, async mergeBase() { return null; }, async show() { return null; } };
     const elements = options.elements ?? ((id: string) => { asked.push(id); return sources(); });
     const ops = workspaceSaveOps({

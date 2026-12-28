@@ -1,9 +1,10 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AttentionStore } from '../src/main/attention-store.js';
 import { InboxStore } from '../src/main/inbox-store.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * DO NOT DISTURB (§6.3) — when the person has said they are away, an agent that asks is told so at
@@ -22,7 +23,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-    await rm(dir, { recursive: true, force: true });
+    await rmHome(dir, { recursive: true, force: true });
 });
 
 const q = { agentId: 'agent_a' as never, agentName: 'atlas', workspaceId: 'tynn', questions: [{ header: 'Deploy', question: 'Ship now?', options: [{ label: 'Agent: ship' }, { label: 'Agent: wait' }] }] };

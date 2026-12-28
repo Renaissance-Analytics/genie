@@ -1,5 +1,6 @@
 import { isApprovalToast, limitStack } from './approval-toasts.js';
 import { deckBand, noticeClass, type DeckItem } from './deck.js';
+import { HOST_ERROR_DECK_PREFIX } from './host-errors.js';
 
 /**
  * GENIE'S OWN NOTICES COME TO THE PERSON (Tynn #1068; the owner, 2026-11-26: "these genie notifications are still showing at
@@ -24,6 +25,14 @@ import { deckBand, noticeClass, type DeckItem } from './deck.js';
 
 /** How long an INFO notice is drawn before the window puts it away. */
 export const NOTICE_INFO_MS = 12_000;
+
+/**
+ * Whether the window also answers its Dismiss then, which takes it from the host. Not an error the host survived (Tynn #1362):
+ * everyone with full control is shown it, and one window's time says nothing of what the others saw. A person's Dismiss clears it.
+ */
+export function dismissedByTime(item: DeckItem): boolean {
+    return !item.id.startsWith(HOST_ERROR_DECK_PREFIX) && item.answer.kind === 'inline' && item.answer.options.some((o) => o.id === 'dismiss');
+}
 
 export interface NoticeState {
     /** Every notice id seen so far, so an arrival is told from one that was already there. */

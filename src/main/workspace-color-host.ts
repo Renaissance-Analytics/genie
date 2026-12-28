@@ -1,5 +1,6 @@
-import { assignWorkspaceColors, colorWrite, manifestColor } from '../core/workspace-color.js';
+import { assignWorkspaceColors, colorWrite, manifestColor, type ColorWrite } from '../core/workspace-color.js';
 import { nestGoverned } from '../core/rail-view.js';
+import type { ChangeProjectJson } from './project-json.js';
 
 /**
  * WORKSPACE COLOURS IN MAIN (genie#1300) — the half over `core/workspace-color.ts`.
@@ -7,9 +8,11 @@ import { nestGoverned } from '../core/rail-view.js';
  * The colour lives in the workspace's project.json (`appearance.color`), and nowhere else: there is no side file, so an
  * agent reads the colour a person sees, and an agent that sets it is what Genie shows after its next pass.
  *
- * - `ensure` reads every workspace's project.json, gives each one without a colour a palette colour (in the rail's
- *   order, so neighbours differ) and WRITES it there. A workspace Genie may not write (no project.json, a newer schema)
- *   still gets a colour on screen, held in memory — never written anywhere else.
+ * - `ensure` reads every workspace's project.json and gives each one without a colour a palette colour (in the rail's order, so
+ *   neighbours differ). A Genie window's pass has it written there, by genie-host (`assign`; Tynn #1370); genie-host's own pass only
+ *   shows it. A workspace Genie may not write (no project.json, a newer schema) still gets a colour on screen, held in memory —
+ *   never written anywhere else.
+ * - `keep` is that write, in genie-host: a workspace that has a colour by now keeps the one it has.
  * - `set` is the workspace's Settings: the chosen colour, written the same way.
  * - `colorOf` answers synchronously from what the last pass read, for the registry's snapshot.
  */
@@ -17,8 +20,6 @@ import { nestGoverned } from '../core/rail-view.js';
 export interface WorkspaceColorFs {
     /** The file's text, or `null` when it does not exist. */
     readText(path: string): Promise<string | null>;
-    /** Replace the file whole (temp + rename). */
-    writeTextAtomic(path: string, text: string): Promise<void>;
 }
 
 export interface WorkspaceColorsOptions {
@@ -27,15 +28,20 @@ export interface WorkspaceColorsOptions {
     /** Something a window shows changed: the registry re-emits its snapshot. */
     readonly onChanged: () => void;
     readonly log?: (line: string) => void;
+    /** Changes a project.json, in the one process that does: genie-host's (project-json.ts). Absent: `set` and `keep` refuse. */
+    readonly change?: ChangeProjectJson;
     /**
-     * Whether a pass WRITES the palette colour it gives a workspace without one (default `true`, the window). genie-host's
-     * pass is `false` (Tynn #956): it shows the same colour from memory, and the window stays the one that writes it, before
-     * its agent-config move, so two processes never write one project.json at once. `set` (a person's choice) always writes.
+     * Has the palette colour a pass gave a workspace without one written: a Genie window asks genie-host (`keep`), and is told the
+     * colour the file has now. Absent (genie-host's own pass, Tynn #956): it is shown from memory, and nothing is written, so a host
+     * with no window open changes no project.json that nobody asked it to.
      */
-    readonly writesAssigned?: boolean;
+    readonly assign?: (workspace: { readonly id: string; readonly path: string }, color: string) => Promise<Kept>;
 }
 
 type Result = { ok: true } | { ok: false; reason: string };
+/** The colour project.json has, or why none was written. */
+export type Kept = { ok: true; color: string } | { ok: false; reason: string };
+const NOT_HERE = { ok: false as const, reason: 'Genie’s host writes project.json, not this window' };
 
 /** A file in the workspace folder: `/` works on every platform, and keeps the path the one the caller gave. */
 const inFolder = (workspacePath: string, name: string): string => `${workspacePath.replace(/[\\/]+$/, '')}/${name}`;
@@ -51,7 +57,10 @@ export class WorkspaceColors {
     readonly #fs: WorkspaceColorFs;
     readonly #onChanged: () => void;
     readonly #log: (line: string) => void;
-    readonly #writesAssigned: boolean;
+    readonly #change: ChangeProjectJson | undefined;
+    readonly #assign: WorkspaceColorsOptions['assign'];
+    /** Why a workspace's colour was not written, as the log said it last. */
+    readonly #said = new Map<string, string>();
     /** What each workspace path shows: its project.json's colour, else the one assigned in memory. */
     readonly #colors = new Map<string, string>();
     /** One pass at a time; a call during one runs once more after it, with the latest list. */
@@ -63,7 +72,8 @@ export class WorkspaceColors {
         this.#fs = options.fs;
         this.#onChanged = options.onChanged;
         this.#log = options.log ?? (() => {});
-        this.#writesAssigned = options.writesAssigned ?? true;
+        this.#change = options.change;
+        this.#assign = options.assign;
     }
 
     colorOf(path: string): string | null {
@@ -100,17 +110,17 @@ export class WorkspaceColors {
             const w = workspaces[i]!;
             if (!this.#mayReadFolder(w.path)) continue;
             let color = assigned[w.id]!;
-            if (own[i] === null && this.#writesAssigned) {
-                const write = colorWrite(texts[i] ?? null, color);
-                if (write.ok && write.changed) {
-                    try {
-                        if (write.backup) await this.#fs.writeTextAtomic(inFolder(w.path, write.backup.name), write.backup.text);
-                        if (!this.#mayReadFolder(w.path)) continue;
-                        await this.#fs.writeTextAtomic(manifestPath(w.path), write.text);
-                        this.#log(`[workspace-color] ${w.id}: ${color} written to project.json`);
-                    } catch (error) {
-                        this.#log(`[workspace-color] ${w.id}: could not write project.json (${error instanceof Error ? error.message : String(error)}); shown, not saved`);
-                    }
+            // Asked only where the file as this pass read it can take one: none, not JSON or a newer schema is left alone.
+            if (own[i] === null && this.#assign && colorWrite(texts[i] ?? null, color).ok) {
+                const kept = await this.#assign(w, color).catch((error: unknown): Kept => ({ ok: false, reason: error instanceof Error ? error.message : String(error) }));
+                if (!this.#mayReadFolder(w.path)) continue;
+                if (kept.ok) {
+                    color = kept.color;
+                    this.#said.delete(w.path);
+                    this.#log(`[workspace-color] ${w.id}: ${color} is in project.json`);
+                } else if (this.#said.get(w.path) !== kept.reason) {
+                    this.#said.set(w.path, kept.reason);
+                    this.#log(`[workspace-color] ${w.id}: ${color} is shown, not saved: ${kept.reason}`);
                 }
             } else if (own[i] !== null) {
                 color = own[i]!;
@@ -123,19 +133,28 @@ export class WorkspaceColors {
         if (changed) this.#onChanged();
     }
 
+    /** A palette colour a window's pass gave this workspace, written unless its project.json has one by now. */
+    async keep(path: string, color: string): Promise<Kept> {
+        const kept = await this.#write(path, (text) => (manifestColor(parsed(text)) === null ? colorWrite(text, color) : { ok: true, text: text!, changed: false, backup: null }));
+        if (kept.ok && this.#colors.get(path) !== kept.color) {
+            this.#colors.set(path, kept.color);
+            this.#onChanged();
+        }
+        return kept;
+    }
+
+    async #write(path: string, make: (text: string | null) => ColorWrite): Promise<Kept> {
+        if (!this.#change) return NOT_HERE;
+        // Asked again at the write itself: it may have been put to sleep meanwhile.
+        const write = await this.#change(path, (text): ColorWrite => (this.#mayReadFolder(path) ? make(text) : { ok: false, reason: 'workspace is hibernated; redock it first' }));
+        return write.ok ? { ok: true, color: manifestColor(parsed(write.text))! } : write;
+    }
+
     async set(path: string, color: string): Promise<Result> {
         if (!this.#mayReadFolder(path)) return { ok: false, reason: 'workspace is hibernated; redock it first' };
-        let text: string | null;
-        try { text = await this.#fs.readText(manifestPath(path)); } catch (error) { return { ok: false, reason: error instanceof Error ? error.message : String(error) }; }
-        if (!this.#mayReadFolder(path)) return { ok: false, reason: 'workspace is hibernated; redock it first' };
-        const write = colorWrite(text, color);
-        if (!write.ok) return write;
-        if (write.changed) {
-            if (write.backup) await this.#fs.writeTextAtomic(inFolder(path, write.backup.name), write.backup.text);
-            if (!this.#mayReadFolder(path)) return { ok: false, reason: 'workspace is hibernated; redock it first' };
-            await this.#fs.writeTextAtomic(manifestPath(path), write.text);
-        }
-        const now = manifestColor(parsed(write.text))!;
+        const kept = await this.#write(path, (text) => colorWrite(text, color));
+        if (!kept.ok) return { ok: false, reason: `The colour was not saved: ${kept.reason}` };
+        const now = kept.color;
         if (this.#colors.get(path) !== now) {
             this.#colors.set(path, now);
             this.#onChanged();

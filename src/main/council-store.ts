@@ -110,6 +110,12 @@ export interface Member {
 
 interface MemberSettings { readonly weight?: number; readonly silence_policy?: SilencePolicy; readonly subjects?: Subjects; readonly watches?: Subjects }
 export interface NewMember extends MemberSettings { readonly agent: string; readonly ballot_key?: string }
+/** `request`: which one asked for it; `by`: the member that did. */
+export interface MembersChange {
+    readonly request: string; readonly by: string;
+    readonly add: readonly NewMember[]; readonly remove: readonly string[];
+    readonly change: readonly ({ readonly member: string } & Pick<MemberSettings, 'weight' | 'subjects'>)[];
+}
 
 export interface PetitionSeat {
     readonly council: string;
@@ -288,6 +294,8 @@ const LAST_RULING = 'SELECT record FROM rulings WHERE council = ? AND ref = ? OR
 const KEY_GONE = 'this workstation’s council key is not in its keychain';
 const NO_FLAGS = { approved_unopposed: false, approved_with_notes: false, blocking_below_threshold: false };
 const CHANGED = 'The council’s rules have changed since you opened them. Read them again, then change them';
+/** Of a card that is not the one on screen any more (Tynn #1394). */
+export const CHANGED_SINCE = 'The council has changed since you read this. Read it again, then answer. Nothing was changed.';
 const STEP_UP_CHANGE = 'This council’s charter asks for a second check of who you are before this is changed, and Genie cannot do that yet';
 const STEP_UP = 'This council’s charter asks for a second check of who you are before an owner decides over it, and Genie cannot do that yet';
 
@@ -515,17 +523,75 @@ export class CouncilStore {
     admit(council: string, input: NewMember): Promise<Member> {
         return this.#log.write((w) => {
             const { person } = this.#asOwner(council);
-            const { agent } = input;
-            if (!this.#ports.registered(agent)) throw new CouncilError(`${agent} is not an agent registered in Genie on this workstation`);
-            if (this.members(council).some((m) => m.member === agent && m.state !== 'removed')) throw new CouncilError(`${agent} is already a member`);
-            if (input.ballot_key !== undefined) keyIdOf(input.ballot_key);
-            const body = {
-                schema: 'genie/council-admission.v1' as const, council, member: agent, owner: person, ballot_key: input.ballot_key ?? null, admitted_at: w.at, key_id: keyIdOf(w.publicKey),
-            };
-            const admission: Admission = { ...body, signature: signText(canonicalize(body), w.secretKey) };
-            w.emit('member.admitted', council, { admission, ...settings(input, null, w.at) });
-            return this.#member(council, agent)!;
+            this.#admits(w, council, person, input);
+            return this.#member(council, input.agent)!;
         });
+    }
+
+    /** `more`: what else its event says, of who asked for it. */
+    #admits(w: LogWrite, council: string, person: string, input: NewMember, more: object = {}): void {
+        const { agent } = input;
+        if (!this.#ports.registered(agent)) throw new CouncilError(`${agent} is not an agent registered in Genie on this workstation`);
+        if (this.members(council).some((m) => m.member === agent && m.state !== 'removed')) throw new CouncilError(`${agent} is already a member`);
+        if (input.ballot_key !== undefined) keyIdOf(input.ballot_key);
+        const body = {
+            schema: 'genie/council-admission.v1' as const, council, member: agent, owner: person, ballot_key: input.ballot_key ?? null, admitted_at: w.at, key_id: keyIdOf(w.publicKey),
+        };
+        const admission: Admission = { ...body, signature: signText(canonicalize(body), w.secretKey) };
+        w.emit('member.admitted', council, { admission, ...settings(input, null, w.at), ...more });
+    }
+
+    /**
+     * WHAT A MEMBER ASKED FOR AND THE PERSON APPROVED (Tynn #1394): all of it in one write, or none. `still` is asked inside the
+     * write whether the council is as it was shown. Each event is one an older Genie knows, and says besides which request
+     * it came of and what was asked.
+     */
+    changeMembers(council: string, change: MembersChange, still: () => boolean): Promise<void> {
+        return this.#log.write((w) => {
+            const { person, charter } = this.#asOwner(council);
+            refuseWithoutCheck(charter, 'member_change');
+            if (!still()) throw new CouncilError(CHANGED_SINCE);
+            const more = (asked: object) => ({ request: change.request, asked: { by: change.by, ...asked } });
+            const member = (id: string): Member => {
+                const m = this.#member(council, id);
+                if (!m) throw new CouncilError(`${id} is not a member of this council`);
+                return m;
+            };
+            for (const id of change.remove) w.emit('member.removed', council, { member: member(id).member, ...more({}) });
+            for (const { member: id, ...to } of change.change) w.emit('member.updated', council, { member: id, ...settings(to, member(id), w.at), ...more(to) });
+            for (const input of change.add) this.#admits(w, council, person, input, more({ ...(input.weight === undefined ? {} : { weight: input.weight }), subjects: input.subjects ?? {} }));
+        });
+    }
+
+    /** Whether that request was done, also when Genie stopped before it could say so. */
+    changedBy(council: string, request: string): boolean {
+        return (['member.removed', 'member.updated', 'member.admitted'] as const).some((type) => this.#log.lastAt(type, council, { request }) !== null);
+    }
+
+    /**
+     * WHAT AN OPEN ROUND COMES TO WITHOUT SOME OF WHO MUST VOTE (Tynn #1394), by the tally that closes it: everyone else who has
+     * not voted approves. `gone`: those of them who have not voted. `then`: why it is not approved, when it would have been
+     * with them; null when their silence changes nothing. A forecast: nothing is recorded.
+     */
+    without(council: string, ref: string, leaving: readonly string[]): { readonly gone: readonly string[]; readonly then: TallyReason | null } {
+        const proposal = this.#proposal(council, ref), round = this.#round(council, ref);
+        if (proposal.state !== 'round_open' || !round) return { gone: [], then: null };
+        const seats = this.#seats(council, ref, round.number), cast = this.#ballots(council, ref, round.number);
+        const voted = new Set(cast.filter((b) => b.verified && b.signed.ballot.nonce === seats.find((s) => s.member === b.member)?.nonce).map((b) => b.member));
+        const gone = seats.filter((s) => s.tier === 'required' && leaving.includes(s.member) && !voted.has(s.member)).map((s) => s.member);
+        if (!gone.length) return { gone, then: null };
+        const input = this.#tallyInput(null, proposal, council, round, round.extended_until ?? round.closes_at), first = Math.max(0, ...cast.map((b) => b.ballot_id)) + 1;
+        const ends = (silent: readonly string[]): TallyReason | null => {
+            const result = tally({
+                ...input, round: { ...input.round, extended_until: round.extended_until ?? round.closes_at },
+                ballots: [...input.ballots, ...seats.filter((s) => !voted.has(s.member) && !silent.includes(s.member)).map((s, i) => ({
+                    ballot_id: first + i, member: s.member, verified: true, ballot_seq: this.nextBallotSeq(council, ref, s.member), signed_at: instant(Date.parse(round.closes_at) - HOUR),
+                    ballot: { schema: 'council/ballot.v1', proposal: ref, round: round.number, digest: round.digest, nonce: s.nonce, verdict: 'approve' },
+                }))],
+            });
+            return result.status === 'closed' && result.result.state !== 'approved' ? result.result.reason : null;
+        };
+        return { gone, then: ends([]) === null ? ends(gone) : null };
     }
 
     /** `was`: the weight this changes. */
@@ -716,13 +782,14 @@ export class CouncilStore {
         });
     }
 
-    #tallyInput(publicKey: string, proposal: Proposal, council: string, round: RoundRow, now: string): TallyInput {
+    /** `publicKey` null: for a forecast, which takes a ballot's own mark for it. */
+    #tallyInput(publicKey: string | null, proposal: Proposal, council: string, round: RoundRow, now: string): TallyInput {
         return {
             charter: this.charter(council, round.charter_version)!, workflow: this.workflow(council, proposal.project, proposal.kind, round.workflow_version)!, proposal,
             round: { number: round.number, digest: round.digest, closes_at: round.closes_at, extended_until: round.extended_until, result: round.result === null ? null : (JSON.parse(round.result) as RoundResult) },
             seats: this.#seats(council, proposal.ref, round.number).map((s) => ({ ...s, delivery: 'delivered' })),
             ballots: this.#ballots(council, proposal.ref, round.number).map((b) => ({
-                ballot_id: b.ballot_id, member: b.member, verified: b.verified && this.#admitted(publicKey, council, b) !== null, ballot_seq: b.signed.ballot_seq, signed_at: b.signed.signed_at, ballot: b.signed.ballot,
+                ballot_id: b.ballot_id, member: b.member, verified: b.verified && (publicKey === null || this.#admitted(publicKey, council, b) !== null), ballot_seq: b.signed.ballot_seq, signed_at: b.signed.signed_at, ballot: b.signed.ballot,
             })),
             declarations: this.members(council).filter((m) => m.state === 'active').map(({ member, declared_at }) => ({ member, declared_at })),
             now,

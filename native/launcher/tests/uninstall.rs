@@ -28,7 +28,7 @@ fn installed(roots: &Roots) {
     st.point("client", OLD, "stable");
     st.point("client", BUILD, "stable");
     st.point("host", BUILD, "stable");
-    state::write_atomic(&roots.state_file(), &st).unwrap();
+    state::change(roots, "test", |now| Ok(*now = st)).unwrap();
     std::fs::write(roots.code.join("trusted-keys.json"), b"[]").unwrap();
 }
 
@@ -54,7 +54,7 @@ fn a_foreign_file_in_the_code_root_is_kept() {
 
     assert_eq!(std::fs::read(roots.code.join("notes.txt")).unwrap(), b"not Genie's", "a file the launcher never wrote is kept");
     assert_eq!(std::fs::read(roots.code.join("client").join("my-stuff").join("keep.txt")).unwrap(), b"mine");
-    for gone in [roots.code.join("client").join(BUILD), roots.code.join("client").join(OLD), roots.code.join("host").join(BUILD), roots.code.join("host").join(format!("{BUILD}.partial")), roots.state_file(), roots.code.join("trusted-keys.json")] {
+    for gone in [roots.code.join("client").join(BUILD), roots.code.join("client").join(OLD), roots.code.join("host").join(BUILD), roots.code.join("host").join(format!("{BUILD}.partial")), roots.state_file(), roots.state_lock_file(), roots.code.join("trusted-keys.json")] {
         assert!(!gone.exists(), "{} is the launcher's and goes", gone.display());
     }
     assert!(!roots.code.join("host").exists(), "a track folder left empty goes");

@@ -1,6 +1,15 @@
 import tailwindcss from '@tailwindcss/vite';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 import { recordBundle } from './scripts/third-party-notices.mjs';
+
+/** In a test with a page only (test/helpers/node-sqlite.ts): what is built never has it, so a page that asks for a database still fails there. */
+const sqliteForPages = {
+    name: 'genie:sqlite-for-tests-with-a-page', enforce: 'pre' as const,
+    resolveId(this: { environment?: { name: string } }, id: string) {
+        return id === 'node:sqlite' && this.environment?.name === 'client' ? fileURLToPath(new URL('./test/helpers/node-sqlite.ts', import.meta.url)) : null;
+    },
+};
 
 /**
  * The renderer's build.
@@ -20,7 +29,7 @@ import { recordBundle } from './scripts/third-party-notices.mjs';
  */
 export default defineConfig({
     base: './',
-    plugins: [tailwindcss(), recordBundle('renderer')],
+    plugins: [tailwindcss(), recordBundle('renderer'), ...(process.env['VITEST'] ? [sqliteForPages] : [])],
     build: {
         outDir: 'dist/renderer',
         emptyOutDir: true,
