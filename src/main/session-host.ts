@@ -196,7 +196,7 @@ import { promptDeliveries, type PromptAction, type PromptDelivery } from '../cor
 import { isProviderCommand, slashCommandOf, unsupportedSlashCommand } from '../core/provider-commands.js';
 import { lastNumberedTurn, numberRow, numberTurns } from '../core/turn-numbers.js';
 import { codexThreadIn } from './codex-threads.js';
-import { choosesProvider, modelOn } from '../core/cloud-accounts.js';
+import { choosesProvider, modelOn, modelUsedWords } from '../core/cloud-accounts.js';
 import { cloudLaunchOptions, whoPaysProblem } from './cloud-launch.js';
 import { genieRoot, legacyProviderHomes, sessionsDir, userHome } from './paths.js';
 import type { StartWhy } from '../core/start-why.js';
@@ -1654,6 +1654,7 @@ export class SessionHost {
             ...(this.#onHeadroom ? { onHeadroom: (room: Headroom) => this.#onHeadroom!(record.provider, room, { ...this.#readingAccount(entry), runId }) } : {}),
             // Whose limit a rate-limit row is (Tynn #1084): the account this run is on when the reading comes.
             ...(entry.account ? { readingAccountLabel: () => this.#accountOn(entry)?.label ?? null } : {}),
+            ...(entry.account?.cloud ? { modelUsed: ((place, label) => (model: string) => modelUsedWords(record.model, model, place, label))(entry.account.cloud, entry.account.label) } : {}),
             onMcpServers: (reports) => this.#onMcpServers?.(record.id, reportedAsGiven(reports, given)),
             onRestartForQueue: () => this.#restartForQueue(record, cwd),
             // An overloaded agent that exited during the wait (Tynn #1060): reloaded on the same conversation, the failed prompt resent.
@@ -1897,6 +1898,11 @@ export class SessionHost {
             if (entry.waitsForReading === true) this.#folderGiven(id);
             if (entry.session.workWaiting) entry.session.releaseWork();
         }
+    }
+
+    /** The folders a provider's agents run in now, and their workspaces (Tynn #752): what a switch to a cloud account looks at first. */
+    foldersOf(provider: string): Array<{ readonly workspace: string; readonly cwd: string }> {
+        return [...this.#running.values()].flatMap(({ provider: on, record, cwd }) => (on === provider && record !== undefined && cwd !== undefined ? [{ workspace: record.workspaceId, cwd }] : []));
     }
 
     /**

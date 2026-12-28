@@ -90,7 +90,7 @@ export function vcRuntimeFiles(systemRoot: string): string[] {
  * was, and `npm install -g …` never ran. They go through `cmd.exe /d /s /c` — with arguments that are Genie's own
  * constants (`--version`, a package id from the tables above), never a person's or an agent's text.
  */
-const WINDOWS_SHIMS: ReadonlySet<string> = new Set(['npm', 'npx', 'composer', 'claude', 'codex']);
+const WINDOWS_SHIMS: ReadonlySet<string> = new Set(['npm', 'npx', 'composer', 'claude', 'codex', 'gcloud', 'az']);
 
 export function platformArgv(binary: string, args: readonly string[], platform: Platform, lookup: LookupPorts = { platform, env: process.env }): [string, string[]] {
     if (platform === 'win32' && WINDOWS_SHIMS.has(binary)) {

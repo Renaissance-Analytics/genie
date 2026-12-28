@@ -17,6 +17,11 @@ export type CloudPlace = (
 export const CLOUD_FIELDS = { bedrock: ['profile', 'region'], vertex: ['project', 'region'], foundry: ['resource'] } as const satisfies Record<CloudKind, readonly string[]>;
 export const CLOUD_NAMES: Readonly<Record<CloudKind, string>> = { bedrock: 'Amazon Bedrock', vertex: 'Google Vertex', foundry: 'Microsoft Foundry' };
 
+/** The provider's own program, which signs a person in there. */
+export const CLOUD_PROGRAMS: Readonly<Record<CloudKind, { readonly binary: string; readonly name: string }>> = {
+    bedrock: { binary: 'aws', name: 'The AWS CLI' }, vertex: { binary: 'gcloud', name: 'The Google Cloud CLI' }, foundry: { binary: 'az', name: 'The Azure CLI' },
+};
+
 /** Each becomes a variable and an argument of the provider's program: nothing that begins like an option, no line break. */
 const SHAPES: Readonly<Record<string, RegExp>> = {
     profile: /^[A-Za-z0-9_][A-Za-z0-9_.@+= -]{0,127}$/,
@@ -105,6 +110,20 @@ export function modelOn(model: string | undefined, place: CloudPlace | undefined
     if (place === undefined || SHORT.test(model)) return { model, changed: false };
     const family = familyOf(model);
     return family === undefined ? { changed: true } : { model: family, changed: true };
+}
+
+/**
+ * WHICH MODEL IT REALLY IS. At a start Claude Code looks whether the account may use its default model, and takes another by itself when not;
+ * that cannot be switched off, only avoided by naming the models. So what it then says it uses is compared with what was asked for.
+ */
+export function modelUsedWords(chosen: string | undefined, used: string, place: CloudPlace, label: string): { readonly level: 'info' | 'warning'; readonly message: string } | null {
+    const plain = (name: string) => name.replace(/\[1m\]$/i, '').toLowerCase();
+    const family = familyOf(modelOn(chosen, place).model ?? '');
+    const named = family === undefined ? undefined : place.models?.[family];
+    if (named !== undefined && plain(named) === plain(used)) return null;
+    if (named !== undefined || (family !== undefined && familyOf(used) !== family)) return { level: 'warning', message: `This agent asked for ${named ?? family} on ${label}, and Claude Code uses ${used} instead.` };
+    const why = family === undefined ? 'No model was chosen for it' : `The account names no model for ${family}`;
+    return { level: 'info', message: `On ${label} this agent uses ${used}. ${why}, so Claude Code chose it.` };
 }
 
 /** Said before a switch to it, one line for each model the provider's agents had chosen. */

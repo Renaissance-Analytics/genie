@@ -3,13 +3,14 @@ import { claudeAccounts, claudeSignInUrl, type ClaudeAccountOptions } from '@par
 import type { AccountIdentity, AccountRecord } from '../core/accounts.js';
 import { forgetRefusal } from '../core/account-settings.js';
 import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
-import { CLOUD_NAMES } from '../core/cloud-accounts.js';
+import type { CloudPlace } from '../core/cloud-accounts.js';
 import { perUseWords, type AccountPayment, type PerUseQuestion } from '../core/account-payment.js';
 import { isCodexSignInUrl } from '../core/codex-accounts.js';
 import { claudeEmailHint, isClaudeSignInUrl, type ClaudeSignInFailure, type ClaudeSignInView } from '../core/claude-accounts.js';
 import { claudePlanName, type ClaudePlanFacts } from '../core/plan-name.js';
 import type { CallContext } from '../core/remote-protocol.js';
 import { signedInNotice } from '../core/signed-in-notice.js';
+import type { CloudSignInState } from './cloud-sign-in.js';
 import { withPlanDisplay } from './claude-plan-display.js';
 import { afterSignedIn } from './login-host.js';
 
@@ -75,6 +76,12 @@ export interface ClaudeSignInPorts {
     readonly tell: (words: string, retry?: AccountsAction, about?: string) => void;
     readonly platform: NodeJS.Platform;
     readonly login: (configDir: string, options: ClaudeLoginOptions) => Promise<{ readonly signedIn: boolean; readonly email?: string } & ClaudePlanFacts>;
+    /** An account on somebody's cloud (Tynn #752): its provider's own program signs it in, never Claude Code. Throws, in words. */
+    readonly cloudLogin?: (place: CloudPlace, label: string, signal: AbortSignal) => Promise<{ readonly signedIn: boolean }>;
+    /** Whether that provider says it is signed in, or why it could not be asked, in words. */
+    readonly cloudState?: (account: AccountRecord) => Promise<CloudSignInState>;
+    /** Why the agents may not be moved to it now: settings of one of their workspaces that would change who pays. `null`: they may. */
+    readonly cloudRefusal?: (account: AccountRecord) => string | null;
     readonly logout: (configDir: string, options?: { signal?: AbortSignal }) => Promise<void>;
     readonly describe: (configDir: string) => Promise<{ readonly signedIn: boolean }>;
     /** How many agent runs are in that folder now (one still stopping included): a folder is never removed under one. */
@@ -220,8 +227,6 @@ export class ClaudeSignIns {
         const account = this.#p.get(id);
         if (!account || account.provider !== this.#cli.provider) return { ok: false, reason: 'Genie does not know that account.' };
         if (this.#leaving(account)) return { ok: false, reason: `${account.label} is being removed.` };
-        // Its provider signs it in, never Claude (Tynn #752).
-        if (account.cloud !== undefined) return { ok: false, reason: `${account.label} is signed in with ${CLOUD_NAMES[account.cloud.kind]}, not with Claude.` };
         // A click that asks for it to become active, on one already signing in, is heard.
         const flying = this.#running.get(id);
         if (flying && how.activate === true) { flying.activate = true; flying.perUse ||= how.perUse === true; }
@@ -274,9 +279,13 @@ export class ClaudeSignIns {
         // Already signing in: this click joins it, and it is active once it is in.
         const signingIn = this.#running.has(id) || this.#intents.has(`account:${id}`);
         if (signingIn && how.signIn === false) return { ok: false, reason: `${account.label} is still being signed in.` };
+        const refused = this.#p.cloudRefusal?.(account) ?? null;
+        if (refused !== null) return { ok: false, reason: refused };
         const perUse = how.perUse === true;
         if (signingIn) return await this.#ask(account, perUse, true) ?? this.signIn(id, context, { activate: true, perUse });
-        const signedIn = await this.#signedInNow(account);
+        const cloud = account.cloud === undefined ? undefined : await this.#p.cloudState?.(account);
+        if (cloud?.state === 'missing' || cloud?.state === 'unknown') return { ok: false, reason: cloud.reason };
+        const signedIn = cloud ? cloud.state === 'ready' : await this.#signedInNow(account);
         if (signedIn === null) return { ok: false, reason: this.#cannotAsk(account) };
         if (!signedIn && how.signIn === false) return { ok: false, reason: `${account.label} is not signed in.` };
         if (how.signIn === false) {
@@ -405,7 +414,10 @@ export class ClaudeSignIns {
                 this.#p.changed();
             }),
         };
-        void this.#p.login(configDir, options)
+        const { cloud } = account, { cloudLogin } = this.#p;
+        const signingIn = cloud === undefined ? this.#p.login(configDir, options)
+            : cloudLogin ? cloudLogin(cloud, account.label, running.abort.signal) : Promise.reject(new Error(`Genie cannot sign ${account.label} in here.`));
+        void signingIn
             .then((status) => this.#finished(running, account, how, status), (error: unknown) => this.#failed(running, account, how, error))
             // Nothing after a sign-in may end as a silent rejection: whatever went wrong is said.
             .catch((error: unknown) => { this.#say(`Signing in to ${account.label} ended, but Genie could not finish what follows it: ${words(error)}`); })
@@ -439,6 +451,9 @@ export class ClaudeSignIns {
             return;
         }
         if (running.activate) {
+            // Read again: a workspace's settings may have changed while the person signed in.
+            const refused = this.#p.cloudRefusal?.(account) ?? null;
+            if (refused !== null) { this.#say(`${account.label} is signed in. ${refused}`, signedInNotice(account.id)); return; }
             try { await this.#p.setActive(account.id); } catch (error) {
                 // Signed in and in the book, the active account unchanged: consistent, and said.
                 this.#say(`${account.label} is signed in, but Genie could not make it the active account: ${words(error)}. Switch to it from the account menu.`, signedInNotice(account.id));

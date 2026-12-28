@@ -73,6 +73,8 @@ import { runningAgentNote } from '../core/crash-record.js';
 import { accountLaunchDir, claudeLaunchConfigDir, providerBinary, realProgramPorts, realClaudeCliOptions, realCodexCliOptions, realDescribeClaude, realListModels, SessionHost } from './session-host.js';
 import { accountsToOffer, ClaudeAccountsLive, claudeSignedInNow, CodexAccountsLive, usageReadRefusal, WhoSignedIn } from './claude-accounts-live.js';
 import { RefusedSignIns } from '../core/refused-sign-ins.js';
+import { whoPaysProblems } from './cloud-launch.js';
+import { cloudSignedIn, signInToCloud } from './cloud-sign-in.js';
 import { claudeAccountNamed, claudeSignedInActive, ClaudeSignIns, CODEX_SIGN_IN, inItsFolder, realClaudeLogin, type ClaudeSignInPorts } from './claude-sign-ins.js';
 import { accountStartRefusal, removeCodexAccountDir } from './codex-account-dirs.js';
 import { describeCodexAccount, readCodexUsage, signInCodexAccount, signOutCodexAccount } from './codex-accounts.js';
@@ -1955,6 +1957,12 @@ async function main(): Promise<void> {
         activeOutHost?.goesBack(provider, null);
         if (provider === 'claude' && switchBackNow) await switchBackNow.leave(provider, id, set); else await set();
     };
+    /** Why the agents may not be moved to a cloud account now (Tynn #752): settings where they work that would change who pays. */
+    const cloudRefusal = (account: AccountRecord): string | null => {
+        if (account.cloud === undefined) return null;
+        const found = whoPaysProblems({ label: account.label, place: account.cloud, configDir: account.configDir ?? null }, host.foldersOf(account.provider));
+        return found.length === 0 ? null : found.map(({ workspace, problem }) => `${basename(hostRegistry.workspace(workspace)?.path ?? workspace)}: ${problem}`).join(' ');
+    };
     /** What a sign-in does around the provider's own CLI: the same for a Claude account and a Codex one (Tynn #1190). */
     const signInPorts = (own: AcpProvider) => ({
         get: (id) => accounts.get(id),
@@ -2006,6 +2014,14 @@ async function main(): Promise<void> {
             changes: () => { whoSignedIn.forget(); },
         }),
         describe: (configDir) => whoSignedIn.inTurn(configDir, FOLDER_WAIT_MS),
+        // An account on somebody's cloud (Tynn #752): asked of, and signed in by, that provider's own program.
+        cloudRefusal,
+        cloudState: (account) => cloudSignedIn(account.cloud!, account.label),
+        // Cancel is heard at once; the provider's program ends by itself when nobody finishes in its page.
+        cloudLogin: (place, label, signal) => new Promise((done, fail) => {
+            signal.addEventListener('abort', () => { fail(Object.assign(new Error('cancelled'), { code: 'cancelled' })); }, { once: true });
+            signInToCloud(place, label).then(done, fail);
+        }),
         // A Switch asks Claude Code about THAT account, fresh: active at once when signed in, a sign-in only when not. When a reading in
         // that folder does not leave in 3 seconds, what it was told as it began counts (Tynn #1378).
         signedInNow: (account) => refusedSignIns.signedInNow(account.id, () => claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => whoSignedIn.soon(dir, MESSAGE_WAIT_MS), defaultDir: () => claudeLaunchConfigDir({}) })),
@@ -2088,6 +2104,8 @@ async function main(): Promise<void> {
                 // One paid per use only with the person's yes to who is billed (Tynn #1205).
                 const asked = await signInsOf(target.id).perUseAsked(target.id, action.perUse === true);
                 if (asked) return asked;
+                // A cloud account goes by Switch (Tynn #752), which asks its provider and looks at the workspaces' settings first.
+                if (target.cloud !== undefined) { const switched = await claudeSignIns.switchTo(target.id, context, { perUse: action.perUse === true }); accountsChangedNow?.(); return switched; }
                 await makeActive(target.provider, target.id);
                 readingAttribution.signedIn(target.provider);
                 announceSwitch(target.provider, target.id);

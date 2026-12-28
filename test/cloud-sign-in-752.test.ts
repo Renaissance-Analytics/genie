@@ -102,7 +102,7 @@ describe('Sign in (Tynn #752)', () => {
         const ports = {
             get: () => account, activeId: () => now, setActive: async (to: string) => { now = to; active.push(to); }, activated: () => {}, tell: (words: string) => { said.push(words); }, changed: () => {},
             platform: 'linux', payment: async () => ({ payment: 'perUse', billedTo: null }), agents: () => 1, prepare: () => {}, ended: () => {}, signedInActive: () => {}, signedIn: () => {}, recordIdentity: async () => {},
-            login: vi.fn(async () => ({ signedIn: true })), cloudLogin: vi.fn(async () => ({ signedIn: true })), signedInNow: async () => false, cloudRefusal: () => null, ...over,
+            login: vi.fn(async () => ({ signedIn: true })), cloudLogin: vi.fn(async () => ({ signedIn: true })), signedInNow: async () => null, cloudState: async () => ({ state: 'signed-out', reason: 'made-up' }), cloudRefusal: () => null, ...over,
         } as unknown as ClaudeSignInPorts;
         return { it: new ClaudeSignIns(ports), ports, said, active };
     }
@@ -124,14 +124,21 @@ describe('Sign in (Tynn #752)', () => {
         await vi.waitFor(() => expect(s.active).toEqual([id]));
     });
 
+    it('a switch that cannot be asked about says why in its own words, and nothing changes', async () => {
+        const s = signIns({ cloudState: async () => ({ state: 'missing', reason: 'made-up: the program is not here' }) });
+        expect(await s.it.switchTo(id, undefined, { perUse: true })).toEqual({ ok: false, reason: 'made-up: the program is not here' });
+        expect(s.ports.cloudLogin).not.toHaveBeenCalled();
+        expect(s.active).toEqual([]);
+    });
+
     it('Genie never switches to it by itself', async () => {
-        const s = signIns({ signedInNow: async () => true });
+        const s = signIns({ cloudState: async () => ({ state: 'ready' }) });
         expect(await s.it.switchTo(id, undefined, { signIn: false, perUse: true })).toMatchObject({ ok: false });
         expect(s.active).toEqual([]);
     });
 
     it('settings of a workspace that would change who pays stop the switch, before it is asked for and after a sign-in', async () => {
-        const s = signIns({ signedInNow: async () => true, cloudRefusal: () => 'Shop: made-up reason' });
+        const s = signIns({ cloudState: async () => ({ state: 'ready' }), cloudRefusal: () => 'Shop: made-up reason' });
         expect(await s.it.switchTo(id, undefined, { perUse: true })).toEqual({ ok: false, reason: 'Shop: made-up reason' });
         let refusal: string | null = null;
         const later = signIns({ cloudRefusal: () => refusal, cloudLogin: async () => { refusal = 'Shop: made-up reason'; return { signedIn: true }; } });
