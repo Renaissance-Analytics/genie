@@ -81,11 +81,14 @@ writeFileSync(join(project, 'composer.json'), JSON.stringify({
 for (const php of phps) {
     console.log(php.name);
     php.run([phar, 'update', '--no-ansi']);
-    for (const args of [['--version'], ['--version', '--no-ansi'], ['show', '--format=json'], ['config', '--list'], ['validate', '--no-check-publish'], ['no-such-command']]) {
+    for (const args of [['--version'], ['--version', '--no-ansi'], ['show', '--format=json'], ['config', '--list'], ['validate', '--no-check-publish'], ['no-such-command'], ['list', '--format=json'], ['help', 'update'], ['show', 'nobody/nothing']]) {
         const own = php.run([phar, ...args]), ours = php.run([dirs.script, ...args]);
-        const same = own.stdout === ours.stdout && own.code === ours.code;
-        check(same, `composer ${args.join(' ')}: the same ${Buffer.byteLength(own.stdout)} bytes and exit ${own.code}`, same ? '' : `begins ${JSON.stringify(ours.stdout.slice(0, 120))}, exit ${ours.code}; Composer's begins ${JSON.stringify(own.stdout.slice(0, 80))}`);
+        const same = own.stdout === ours.stdout && own.stderr === ours.stderr && own.code === ours.code;
+        check(same, `composer ${args.join(' ')}: the same ${Buffer.byteLength(own.stdout)} bytes, ${Buffer.byteLength(own.stderr)} on stderr, and exit ${own.code}`, same ? '' : `begins ${JSON.stringify(ours.stdout.slice(0, 120))}, exit ${ours.code}; Composer's begins ${JSON.stringify(own.stdout.slice(0, 80))}; stderr ${JSON.stringify(ours.stderr.slice(0, 200))}, Composer's ${JSON.stringify(own.stderr.slice(0, 200))}`);
     }
+    // The two the comparison above is for: one that prints a lot, and one that only complains and fails.
+    const long = php.run([dirs.script, 'list', '--format=json']), fails = php.run([dirs.script, 'show', 'nobody/nothing']);
+    check(Buffer.byteLength(long.stdout) > 50_000 && fails.stderr !== '' && fails.code !== 0, 'one of them printed a lot, one wrote to stderr and failed', `${Buffer.byteLength(long.stdout)} bytes; ${Buffer.byteLength(fails.stderr)} on stderr, exit ${fails.code}`);
     let read: unknown = null;
     try { read = JSON.parse(php.run([dirs.script, 'show', '--format=json']).stdout); } catch { /* said below */ }
     check(read !== null, 'and its JSON is read as JSON');
