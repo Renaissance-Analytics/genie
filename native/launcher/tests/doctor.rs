@@ -155,6 +155,28 @@ mod on_windows {
         }
     }
 
+    /// One that ran during an update is still the build before it. Told to serve, it leaves its bytes nowhere.
+    #[test]
+    fn a_doctors_program_of_an_older_build_does_not_change_the_one_above_the_builds() {
+        use genie_launcher::forward;
+        let _one = one_at_a_time();
+        for genie_is_there in [true, false] {
+            let (base, r, key) = setup("doctor-older");
+            install_fakes(&r, &key, &base);
+            let (launcher, copy) = installed(&base);
+            let now = std::fs::read(&launcher).unwrap();
+            std::fs::write(&copy, [now.clone(), b"an older build".to_vec()].concat()).unwrap();
+            assert_eq!(forward::place(&r, &launcher), Ok(true));
+            if !genie_is_there {
+                std::fs::remove_file(&launcher).unwrap();
+            }
+            let _l = start_with(&r, &key, genie_at(&copy, &r, &key));
+            // It answers only once that part of its start is over.
+            drop(Wire::hello(&r));
+            assert!(std::fs::read(forward::path(&r)).unwrap() == now, "Genie.exe there: {genie_is_there}");
+        }
+    }
+
     #[test]
     fn a_copy_that_cannot_be_made_leaves_the_shortcut_as_it_was() {
         let _one = one_at_a_time();
