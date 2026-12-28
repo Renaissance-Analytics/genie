@@ -10,7 +10,6 @@
 import { spawn as start, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { availableParallelism, tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,6 +27,7 @@ import { httpFetchOver, installPhpVersion, managedPhp, nodePhpVersionsFs, phpVer
 import { nodeLinkFs, setDefault } from '../../src/main/toolchain-defaults.js';
 import { probeInstalled } from '../../src/main/toolchain-prober.js';
 import { execFileRunner } from '../../src/main/toolchain-runner.js';
+import { toolchainTrash } from '../../src/main/tree-trash.js';
 
 const WINDOWS = process.platform === 'win32';
 const platform = process.platform as 'win32' | 'linux';
@@ -48,6 +48,8 @@ const composerAt = (toolchainDir: string, home: string, online = true): GenieCom
 // One of two at the same moment: its own process, as two Genies are.
 if (process.argv[2] === '--one') {
     const out = await composerAt(process.argv[3]!, process.argv[4]!).install(true);
+    // A Genie runs on, and what it set aside goes behind it.
+    await toolchainTrash.idle();
     console.log(`ONE ${JSON.stringify(out)}`);
     process.exit(out.kind === 'installed' || out.kind === 'already-installed' ? 0 : 1);
 }
@@ -117,15 +119,16 @@ if (WINDOWS) told(`PowerShell 7 is ${existsSync(PWSH) ? 'here' : 'not on this ma
 const shells = WINDOWS ? [bash, hook, ps5, ...(existsSync(PWSH) ? [ps7] : []), cmd] : [bash, hook];
 
 console.log('2. composer require "x/y:^4.0"');
-const PACKAGES = ['3.0.0', '4.0.0', '4.2.0', '5.0.0'].map((v) => ({ type: 'package', package: { name: 'x/y', version: v, type: 'metapackage' } }));
+// One repository with all of them: of two that have a package, Composer looks into the first alone.
+const PACKAGES = { type: 'package', package: ['3.0.0', '4.0.0', '4.2.0', '5.0.0'].map((v) => ({ name: 'x/y', version: v, type: 'metapackage' })) };
 const fresh = (): void => {
-    writeFileSync(join(project, 'composer.json'), JSON.stringify({ name: 'a/b', repositories: [...PACKAGES, { 'packagist.org': false }], require: {} }));
+    writeFileSync(join(project, 'composer.json'), JSON.stringify({ name: 'a/b', repositories: [PACKAGES, { 'packagist.org': false }], require: {} }));
 };
 const asked = (): string => (JSON.parse(readFileSync(join(project, 'composer.json'), 'utf8')) as { require?: Record<string, string> }).require?.['x/y'] ?? 'nothing';
 for (const shell of shells) {
     fresh();
     const r = shell.run('composer require "x/y:^4.0"');
-    check(r.code === 0 && asked() === '^4.0' && /x\/y \(4\.2\.0\)/.test(r.out), `${shell.name}: ^4.0 is asked for and 4.2.0 comes`, `asked for ${asked()}, exit ${r.code}${r.code === 0 ? '' : ` ${short(r.out)}`}`);
+    check(r.code === 0 && asked() === '^4.0' && /x\/y \(4\.2\.0\)/.test(r.out), `${shell.name}: ^4.0 is asked for and 4.2.0 comes`, `asked for ${asked()}, exit ${r.code}${r.code === 0 ? '' : ` ${short(r.out, 1200)}`}`);
 }
 
 console.log('3. every argument, as it was typed');
@@ -207,13 +210,13 @@ if (WINDOWS) {
     }
     // Ctrl+C, in a real console: PHP answers it, and its code is the one that comes back.
     writeFileSync(join(echoDirs.versions, '9.9.9', 'composer.phar'), '<?php sapi_windows_set_ctrl_handler(function () { echo "PHP HEARD IT\\n"; exit(5); }); echo "WAITING\\n"; for ($i = 0; $i < 300; $i++) { usleep(100000); }');
-    const pty = createRequire(import.meta.url)('node-pty') as { spawn(file: string, args: string[], options: object): { onData(cb: (d: string) => void): void; onExit(cb: (e: { exitCode: number }) => void): void; write(d: string): void } };
+    const pty = realFancyTermPort();
     const said = await new Promise<{ code: number; out: string }>((done) => {
-        const t = pty.spawn(join(echoDirs.bin, 'composer.exe'), ['install'], { cols: 120, rows: 30, cwd: root, env: { ...process.env } });
         let out = '', sent = false;
         const late = setTimeout(() => done({ code: -1, out: `${out} (nothing after 25 s)` }), 25_000);
-        t.onData((d) => { out += d; if (!sent && out.includes('WAITING')) { sent = true; setTimeout(() => t.write('\u0003'), 500); } });
-        t.onExit((e) => { clearTimeout(late); done({ code: e.exitCode, out }); });
+        pty.onData((id, d) => { out += d; if (!sent && out.includes('WAITING')) { sent = true; setTimeout(() => pty.write(id, '\u0003'), 500); } });
+        pty.onExit((_id, code) => { clearTimeout(late); done({ code, out }); });
+        pty.open({ cwd: root, command: `"${join(echoDirs.bin, 'composer.exe')}" install`, cols: 120, rows: 30, env: { PATH: process.env['PATH']! } });
     });
     check(said.code === 5 && said.out.includes('PHP HEARD IT'), 'Ctrl+C is PHP\'s to answer', `${said.code} ${short(said.out)}`);
 } else {

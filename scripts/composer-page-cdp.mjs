@@ -20,7 +20,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, 
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
-import { click, gone, has, text } from './cdp-hands.mjs';
+import { click as press, gone, has, text } from './cdp-hands.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
 import { endOwnRun } from './end-own-tree.mjs';
@@ -76,6 +76,15 @@ async function stop() {
     return host === null || !alive(host);
 }
 
+/** What lies over the page is put away first, as a person does: Genie says here that it has no browsers for Playwright. A press that finds nothing to press is said. */
+async function click(page, selector) {
+    for (let n = 0; n < 4; n += 1) {
+        await page.evaluate(() => { for (const b of document.querySelectorAll('[data-notice-toast] button')) if (b.innerText.trim() === 'Dismiss') b.click(); });
+        if (await press(page, selector, 5_000)) return true;
+    }
+    console.log(`NOT PRESSED: ${selector}`);
+    return false;
+}
 const PANEL = '[data-tool-panel="composer"]', CARD = '[data-tool-card="composer"]';
 let p = null;
 const act = (action) => p.evaluate((a) => (window.genieTest ?? window.genie).features.act(a).then(() => 'ok', (e) => String(e)), action);
@@ -172,6 +181,8 @@ try {
     // 5. THE PERSON'S OWN PATH.
     if (!WIN) {
         const profile = join(home, '.profile'), profileText = () => (existsSync(profile) ? readFileSync(profile, 'utf8') : 'no .profile');
+        // Beside the cards, which the open tool covers in a window of this width.
+        await click(p, '[data-panel-close]');
         await click(p, '[data-machine-path-apply]');
         check(await has(p, '[data-machine-path-undo]', 30_000) && profileText().includes(`${composerDir}/bin`), '5-turned-on-now-it-has-composer', profileText());
         // As a Genie before this one wrote it.
