@@ -79,7 +79,7 @@ export interface HostFeaturesPorts {
     readonly settings: Pick<SettingsStore, 'snapshot' | 'get' | 'set' | 'reset' | 'onChange'>;
     readonly knowledge: Pick<KnowledgeStore, 'summaries' | 'search' | 'add' | 'get'>;
     readonly flows: FlowsApi;
-    readonly inbox: Pick<InboxStore, 'all' | 'unread' | 'involving' | 'send' | 'receive' | 'attachmentForPerson' | 'deleteThread' | 'onSend' | 'onRead'>;
+    readonly inbox: Pick<InboxStore, 'all' | 'unread' | 'involving' | 'send' | 'receive' | 'attachmentForPerson' | 'deleteThread' | 'onSend' | 'onRead'> & Partial<Pick<InboxStore, 'closed' | 'onOpen'>>;
     readonly attention: Pick<AttentionStore, 'asked'>;
     readonly roster: () => readonly AgentRecord[];
     readonly workspaceSlugs?: () => ReadonlyMap<string, string>;
@@ -203,7 +203,7 @@ export class HostFeatures {
         } });
         const changed = () => this.#changed();
         this.#mail = ports.mail ? new PersonMail(ports.mail, changed) : null;
-        this.#offs = [ports.settings.onChange(changed), ports.flows.onChange(changed), ports.inbox.onSend(changed), ports.inbox.onRead(changed)];
+        this.#offs = [ports.settings.onChange(changed), ports.flows.onChange(changed), ports.inbox.onSend(changed), ports.inbox.onRead(changed), ports.inbox.onOpen?.(changed) ?? (() => undefined)];
         if (h) this.#offs.push(h.api.engines.onChange(changed), h.api.sites.onChange(changed), h.processes.onChange(changed),
             h.supervisor.onChange(changed), h.supervisor.onOutput(changed), h.api.onFrontDoorChange(changed), h.api.onDockerChange(changed), h.api.trust.onVerdict(changed));
         if (m) this.#offs.push(m.onChange(changed));

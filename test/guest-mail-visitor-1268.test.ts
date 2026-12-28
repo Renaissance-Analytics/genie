@@ -1,5 +1,5 @@
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -18,6 +18,7 @@ import { openRelayMember, PopKeypair, type RelayMemberTransport } from '../src/m
 import { buildTicketHostHello, type PopJwk } from '../src/main/relay-wire.js';
 import { hostRemoteApi, RemoteAccessHost } from '../src/main/remote-access-host.js';
 import { fakeRelay } from './relay-fake.js';
+import { rmHome } from './helpers/mail.js';
 
 /*
  * AGENT MAIL OVER A SHARE LINK, FROM THE VISITOR'S SIDE (Tynn #1268): their Genie offers the agents the person ticked and no
@@ -84,7 +85,7 @@ beforeEach(async () => {
 afterEach(async () => {
     visitor.stop();
     for (const c of closers.splice(0)) await c();
-    await rm(home, { recursive: true, force: true });
+    await rmHome(home, { recursive: true, force: true });
 });
 
 const frames = (channel: string) => events.flatMap(({ event }) => (event.type === 'frame' && event.channel === channel ? [JSON.parse(event.text) as Record<string, unknown>] : []));

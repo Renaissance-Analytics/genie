@@ -1,5 +1,5 @@
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { isCouncilAsk } from '../src/core/council-request.js';
 import { CouncilError } from '../src/core/council/index.js';
@@ -8,6 +8,7 @@ import { makeCouncil } from '../src/main/council-maker.js';
 import { CouncilNotices } from '../src/main/council-notices.js';
 import { CouncilRequests, type CouncilRequestPorts } from '../src/main/council-requests.js';
 import { councilTools } from '../src/main/mcp-tools-council.js';
+import { runtimeDir } from '../src/main/paths.js';
 import type { DeckItem } from '../src/core/deck.js';
 import { PERSON, councilPageRig, endCouncilRigs } from './helpers/council-page-rig.js';
 
@@ -121,6 +122,36 @@ describe('asking', () => {
         await r.genie().notices.tick();
         expect(r.items().map((i) => i.id)).toEqual(ids);
         expect(r.items().map((i) => r.options(i))).toEqual([['approve', 'decline'], ['approve', 'decline']]);
+    });
+
+    it('WHAT WAITS IS NOT LOST when its file cannot be read for a while: nothing is asked meanwhile, and then it is there again (Tynn #1403)', async () => {
+        const r = await rig(), file = join(runtimeDir(r.home), 'council-requests.json');
+        await r.ask();
+        renameSync(file, `${file}.held`);
+        // Not missing, and not to be read.
+        mkdirSync(file);
+        r.restart();
+        expect(r.items()).toEqual([]);
+        expect(await r.ask({ name: 'Errors' }, 'b')).toMatchObject({ isError: true, error: expect.stringContaining('cannot be read right now') });
+        rmdirSync(file);
+        renameSync(`${file}.held`, file);
+        await r.genie().notices.tick();
+        expect(r.items().map((i) => i.agentId)).toEqual(['agent-a']);
+        expect(await r.ask({ name: 'Errors' }, 'b')).toMatchObject({ ok: true });
+        r.restart();
+        expect(r.items().map((i) => i.agentId)).toEqual(['agent-a', 'agent-b']);
+    });
+
+    it('A DAMAGED FILE is set aside and not written over; what can be read of it still waits (Tynn #1403)', async () => {
+        const r = await rig(), file = join(runtimeDir(r.home), 'council-requests.json');
+        await r.ask();
+        const damaged = JSON.stringify([...(JSON.parse(readFileSync(file, 'utf8')) as object[]), { id: 'no request' }]);
+        writeFileSync(file, damaged);
+        r.restart();
+        expect(r.items().map((i) => i.agentId)).toEqual(['agent-a']);
+        expect(await r.ask({ name: 'Errors' }, 'b')).toMatchObject({ ok: true });
+        const aside = readdirSync(dirname(file)).filter((name) => name.startsWith('council-requests.json.corrupt-'));
+        expect(aside.map((name) => readFileSync(join(dirname(file), name), 'utf8'))).toEqual([damaged]);
     });
 
     it('WORDS THAT READ LIKE INSTRUCTIONS are marked, on one line, as what that agent wrote', async () => {

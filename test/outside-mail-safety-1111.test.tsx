@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { JsonObject } from '@particle-academy/prism-mcp';
@@ -22,6 +22,7 @@ import { InboxStore } from '../src/main/inbox-store.js';
 import { genieTools, type Caller } from '../src/main/mcp-tools.js';
 import { FlowConfirm } from '../src/renderer/components/FeatureSurfaces.js';
 import { TitleBar } from '../src/renderer/components/TitleBar.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * WHAT ANOTHER WORKSTATION SENDS IS DATA (Tynn #1111, the review of the branch before it merged). Its mail starts flows, plays
@@ -78,7 +79,7 @@ describe('its text never reaches a shell', () => {
 describe('the trigger is the one the flow says', () => {
     let dir = '';
     beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'outside-mail-safety-')); });
-    afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+    afterEach(async () => { await rmHome(dir, { recursive: true, force: true }); });
     const user = { kind: 'user' as const };
     const log = [node('s', 'log', { message: 'hi' })];
 
@@ -125,7 +126,7 @@ describe('the trigger is the one the flow says', () => {
 describe('a flow cannot start itself with its own mail', () => {
     let dir = '';
     beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'outside-mail-loop-')); });
-    afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+    afterEach(async () => { await rmHome(dir, { recursive: true, force: true }); });
 
     it('a flow’s agentinbox step never leaves for another workstation, and what it sends here is no outside mail', async () => {
         const rhea = agentRecord({ id: mintAgentId(), workspaceId: 'ws_docs', provider: 'claude', name: 'rhea', accessScope: 'all' });

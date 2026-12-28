@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { chatSendFor, observedMail } from '../src/core/chat-view.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import { ChatFlyout, type ChatThread } from '../src/renderer/components/ChatFlyout.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * AN OBSERVED AGENT'S CHAT IS ITS INBOX THREAD (§4.4: "the AgentInbox thread only"). A Take Over window reports no
@@ -17,7 +18,7 @@ describe('InboxStore: a participant\'s conversation, and when mail is read', () 
     let dir: string;
     let store: InboxStore;
     beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie2-obsmail-')); store = await InboxStore.open(dir); });
-    afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+    afterEach(async () => { await rmHome(dir, { recursive: true, force: true }); });
 
     it('lists mail to or from the participant, oldest first, the newest N; mail between others is left out', async () => {
         await store.send({ from: 'human', to: 'agent_k' as never, text: 'one' });
