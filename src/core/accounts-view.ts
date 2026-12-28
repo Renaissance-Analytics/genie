@@ -51,6 +51,8 @@ export interface StillOnAccount {
     readonly count: number;
     /** What they wait for that has no time limit (Tynn #1248). */
     readonly after?: MoveAfter;
+    /** They follow when they are quiet: Genie went back by itself (Tynn #1428). */
+    readonly whenQuiet?: true;
     /** It cannot move to the active account: why, in plain words (Restart then starts it fresh, a new conversation). */
     readonly stays?: string;
 }

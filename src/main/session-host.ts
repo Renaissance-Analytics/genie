@@ -13,6 +13,7 @@ import { MESSAGE_WAIT_MS } from '../core/cli-readings.js';
 import { LiveReadings, planStepsOf } from '../core/live-readings.js';
 import { BackgroundCount } from '../core/background-count.js';
 import { MOVE_BOUND_MS, MOVE_EDIT_MS, MOVE_GAP_MS, MOVE_SETTLE_MS, moveAfter, moveWhen, restartingWords, runningWords, type MoveAfter, type MoveWhen } from '../core/account-move.js';
+import type { StillOnAccount } from '../core/accounts-view.js';
 import { followsWords, type Follower } from '../core/switch-back.js';
 import { cutWork, cutWorkWords, resumedWords, type CutWork, type MoveCut } from '../core/cut-work.js';
 import { agentActionOf, type AgentActionKind } from '../core/agent-actions.js';
@@ -1950,16 +1951,16 @@ export class SessionHost {
      * THE AGENTS NOT YET ON THE ACTIVE ACCOUNT (Tynn #1084): per account they are still on, how many, and what they wait for when
      * that has no time limit; the panel says so instead of leaving the person to guess.
      */
-    stillOn(provider: string): Array<{ accountId: string; label: string; count: number; stays?: string; after?: MoveAfter }> {
-        const out = new Map<string, { accountId: string; label: string; count: number; stays?: string; after?: MoveAfter }>();
+    stillOn(provider: string): StillOnAccount[] {
+        const out = new Map<string, StillOnAccount & { count: number }>();
         for (const entry of this.#running.values()) {
             if (entry.provider !== provider || !this.#movesTo(entry)) continue;
             const on = entry.account!;
             // One that cannot move is counted apart, with why it stays.
             const stays = this.#staysWhy(entry);
-            const after = stays === null ? moveAfter(this.#moveWhen(entry)) : undefined;
-            const key = `${on.id}|${stays ?? ''}|${after ?? ''}`;
-            const seen = out.get(key) ?? { accountId: on.id, label: on.label, count: 0, ...(stays !== null ? { stays } : {}), ...(after ? { after } : {}) };
+            const when = stays === null ? this.#moveWhen(entry) : undefined, after = when && moveAfter(when), quiet = when === 'quiet';
+            const key = `${on.id}|${stays ?? ''}|${quiet ? 'quiet' : after ?? ''}`;
+            const seen = out.get(key) ?? { accountId: on.id, label: on.label, count: 0, ...(stays !== null ? { stays } : {}), ...(after ? { after } : {}), ...(quiet ? { whenQuiet: true as const } : {}) };
             seen.count += 1;
             out.set(key, seen);
         }
@@ -2071,10 +2072,10 @@ export class SessionHost {
         const to = this.#movesTo(entry);
         const stays = this.#staysWhy(entry);
         if (to && stays !== null) return { account: { id: on.id, label: on.label, stays: { id: to.id, label: to.label, why: stays } } };
-        const after = to ? moveAfter(this.#moveWhen(entry)) : undefined;
+        const when = to ? this.#moveWhen(entry) : undefined, after = when && moveAfter(when);
         // Moved here and not up yet, or moved back to where it was: each is said while it lasts (Tynn #1248).
         const restarting = entry.sayRunning === true;
-        return { account: { id: on.id, label: on.label, ...(to ? { movesTo: { id: to.id, label: to.label, ...(after ? { after } : {}) } } : {}), ...(restarting ? { restarting: true as const } : {}) } };
+        return { account: { id: on.id, label: on.label, ...(to ? { movesTo: { id: to.id, label: to.label, ...(after ? { after } : {}), ...(when === 'quiet' ? { whenQuiet: true as const } : {}) } } : {}), ...(restarting ? { restarting: true as const } : {}) } };
     }
 
     /** Tynn #1089: what the held agents on each provider's spent ACTIVE account are shown (core/active-out.ts); absent = nothing. */
@@ -2260,7 +2261,8 @@ export class SessionHost {
      * the new account's folder: the call an approval was for gets its own time, however long the answer took.
      */
     #timeMove(agentId: AgentId, entry: Running): void {
-        if (this.#elsewhere(entry) === null || moveAfter(this.#moveWhen(entry)) !== undefined) {
+        const when = this.#moveWhen(entry);
+        if (this.#elsewhere(entry) === null || when === 'quiet' || moveAfter(when) !== undefined) {
             clearTimeout(entry.moveWait?.timer);
             delete entry.moveWait;
             return;

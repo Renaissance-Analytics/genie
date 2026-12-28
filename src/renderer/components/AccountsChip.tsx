@@ -89,7 +89,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
     /** What the line beside the chip says of the way back (Tynn #1428): everything it says that is not that the active account ran out. */
     const wayBack = view.activeOut && (view.activeOut.back || view.activeOut.moveNow || view.activeOut.calm) ? view.activeOut : null;
     // Those that follow are named there already.
-    const stillOn = (view.stillOn ?? []).filter((s) => !(wayBack?.moveNow && s.after === 'quiet'));
+    const stillOn = (view.stillOn ?? []).filter((s) => !(wayBack?.moveNow && s.whenQuiet));
     // A REFUSAL IS SHOWN, WITH RETRY (Tynn #1160): every action of the popover goes through here. It stays until the next action,
     // Dismiss, or another account being the active one (what was refused was about the old one).
     const [refused, setRefused] = useState<{ kind: AccountsAction['kind']; retry: AccountsAction | null; reason: string } | null>(null);
@@ -222,7 +222,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
                          * on the active account, a new chat, asked first.
                          */
                         <Callout color="amber" icon={<Icon name="info" size="sm" />} data-accounts-still-on="">
-                            {[undefined, 'answer', 'message', 'account', 'quiet'].map((after) => { const n = stillOn.filter((s) => s.stays === undefined && s.after === after).reduce((sum, s) => sum + s.count, 0); return n > 0 ? <p key={`moves|${after ?? ''}`}>{switchingWords(n, active.label, after as MoveAfter | undefined)}</p> : null; })}
+                            {[undefined, 'answer', 'message', 'account'].map((after) => { const n = stillOn.filter((s) => s.stays === undefined && !s.whenQuiet && s.after === after).reduce((sum, s) => sum + s.count, 0); return n > 0 ? <p key={`moves|${after ?? ''}`}>{switchingWords(n, active.label, after as MoveAfter | undefined)}</p> : null; })}
                             {stillOn.filter((s) => s.stays !== undefined).map((s) => <p key={`${s.accountId}|${s.stays}`}>{`${s.count} ${s.count === 1 ? 'agent stays' : 'agents stay'} on ${s.label}: ${s.stays}`}</p>)}
                             {onAccountsAct && stillOn.some((s) => s.stays !== undefined) ? (
                                 <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -272,7 +272,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
                 {view.activeOut.switchTo && onAccountsAct ? (
                     <HostButton action="accounts.switch" of={view.activeOut.switchTo.id} type="button" size="xs" icon="arrow-right-left" data-action="switch-account"
                         title={`Make ${view.activeOut.switchTo.label} the active account: every agent continues on it, on its own conversation`}
-                        run={() => onAccountsAct({ kind: 'switch', id: view.activeOut!.switchTo!.id, way: view.activeOut!.back ? 'back' : 'out' })}>
+                        run={() => onAccountsAct({ kind: 'switch', id: view.activeOut!.switchTo!.id, ...(view.activeOut!.back ? { way: 'back' as const } : {}) })}>
                         {view.activeOut.back ? 'Switch back' : `Switch to ${view.activeOut.switchTo.label}`}
                     </HostButton>
                 ) : null}

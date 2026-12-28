@@ -87,7 +87,7 @@ export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'deli
 
 export interface ChatThread {
     /** Tynn #1084: the account the agent is really on, and the one it moves to (core/account-move.ts). */
-    account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly restarting?: true; readonly stays?: string } | undefined;
+    account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly whenQuiet?: true; readonly restarting?: true; readonly stays?: string } | undefined;
     /** Tynn #1089: the active account ran out — the line, and under Ask me the account `Switch to` names. */
     activeOut?: { readonly words: string; readonly switchTo?: { readonly id: string; readonly label: string }; readonly back?: true; readonly moveNow?: true } | undefined;
     agentId: string;
@@ -380,7 +380,7 @@ export interface ChatFlyoutProps {
     notSaved?: NotSaved | null | undefined;
     onSaveChat?: ((agentId: string) => Promise<SaveAnswer>) | undefined;
     /** Tynn #1089: `Switch to <account>` on the active-out line — the normal switch (`accounts.act` switch). */
-    onSwitchAccount?: ((accountId: string, way: SwitchWay) => void) | undefined;
+    onSwitchAccount?: ((accountId: string, way?: SwitchWay) => void) | undefined;
     /** This agent follows to the account Genie went back to, now (Tynn #1428). */
     onSwitchNow?: (() => Promise<{ readonly ok: boolean; readonly reason?: string }>) | undefined;
     /** Tynn #1089: Send all, one message at a time with a result each (core/send-all.ts); `sending` is how far it is. */
@@ -926,7 +926,7 @@ function ChatFlyoutBody({
                             type="button"
                             data-action="switch-account"
                             title={`Make ${thread.activeOut.switchTo.label} the active account: every agent continues on it, on its own conversation`}
-                            onClick={() => onSwitchAccount(thread.activeOut!.switchTo!.id, thread.activeOut!.back ? 'back' : 'out')}
+                            onClick={() => onSwitchAccount(thread.activeOut!.switchTo!.id, ...(thread.activeOut!.back ? ['back' as const] : []))}
                             className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20 ${WARNING_IN_DARK}`}
                         >
                             {thread.activeOut.back ? 'Switch back' : `Switch to ${thread.activeOut.switchTo.label}`}

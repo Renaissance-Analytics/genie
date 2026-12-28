@@ -382,7 +382,7 @@ export interface ShellProps {
     /** Tynn #1089: Send all with a result each, how far it is, and the active-out line's `Switch to`. */
     onSendAllKept?: ((items: readonly import('../core/send-all.js').SendAllItem[]) => void) | undefined;
     sendAll?: import('../core/send-all.js').SendAllState | null | undefined;
-    onSwitchToAccount?: ((accountId: string, way: SwitchWay) => void) | undefined;
+    onSwitchToAccount?: ((accountId: string, way?: SwitchWay) => void) | undefined;
     /** This agent follows to the account Genie went back to, now (Tynn #1428). */
     onSwitchNow?: ((agentId: string) => Promise<AccountsActResult>) | undefined;
     /** Start an agent that is not running (the Agent view's Start). */

@@ -2,8 +2,8 @@ import { followProvider, isFollowMode, knownParts, type FollowMode, type FollowP
 import type { PerUseQuestion } from './account-payment.js';
 import type { AccountView } from './accounts-view.js';
 
-/** Where a switch was pressed (Tynn #1428): on the line that says the active account ran out, or on the way back. Absent: the person's own choice. */
-export type SwitchWay = 'out' | 'back';
+/** A switch pressed on the way back (Tynn #1428): no agent is cut for it. Absent: a switch like any other. */
+export type SwitchWay = 'back';
 
 /**
  * SETTINGS → PROVIDERS → ACCOUNTS (Tynn #484, Accounts S11). The person renames a known account and forgets one they no longer
@@ -117,7 +117,7 @@ export function accountsActionOf(value: unknown): AccountsAction | null {
     if (typeof v['id'] !== 'string' || v['id'] === '') return null;
     if (v['kind'] === 'sign-in' || v['kind'] === 'cancel-sign-in' || v['kind'] === 'sign-out') return { kind: v['kind'], id: v['id'] };
     if (v['kind'] === 'set-active') return { kind: 'set-active', id: v['id'], ...yes };
-    if (v['kind'] === 'switch') return { kind: 'switch', id: v['id'], ...yes, ...(v['way'] === 'out' || v['way'] === 'back' ? { way: v['way'] } : {}) };
+    if (v['kind'] === 'switch') return { kind: 'switch', id: v['id'], ...yes, ...(v['way'] === 'back' ? { way: 'back' as const } : {}) };
     if (v['kind'] === 'forget') return { kind: 'forget', id: v['id'] };
     if (v['kind'] === 'rename' && typeof v['label'] === 'string') return { kind: 'rename', id: v['id'], label: v['label'] };
     return null;

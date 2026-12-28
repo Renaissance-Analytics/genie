@@ -77,7 +77,7 @@ export interface LiveSession {
     account?: {
         readonly id: string;
         readonly label: string;
-        readonly movesTo?: { readonly id: string; readonly label: string; readonly after?: MoveAfter };
+        readonly movesTo?: { readonly id: string; readonly label: string; readonly after?: MoveAfter; readonly whenQuiet?: true };
         /** Its process starts again on this account now (Tynn #1248): the old one has ended or is ending, the new one is not up. */
         readonly restarting?: true;
         /** It cannot move to the active account (`id`, `label`), and why, in plain words: it stays. */
@@ -278,7 +278,7 @@ export function agentRowFor(
         signedOut: session?.signedOut === true,
         accountPaused: session?.accountPaused ?? null,
         designLogin: session?.designLogin === true,
-        ...(session?.account ? { account: { label: session.account.label, ...(session.account.movesTo ? { movesTo: session.account.movesTo.label, ...(session.account.movesTo.after ? { after: session.account.movesTo.after } : {}) } : {}), ...(session.account.restarting ? { restarting: true as const } : {}), ...(session.account.stays ? { stays: session.account.stays.why } : {}) } } : {}),
+        ...(session?.account ? { account: { label: session.account.label, ...(session.account.movesTo ? { movesTo: session.account.movesTo.label, ...(session.account.movesTo.after ? { after: session.account.movesTo.after } : {}), ...(session.account.movesTo.whenQuiet ? { whenQuiet: true as const } : {}) } : {}), ...(session.account.restarting ? { restarting: true as const } : {}), ...(session.account.stays ? { stays: session.account.stays.why } : {}) } } : {}),
         // Only a running process has work running: a process that exited leaves its last count behind, until its next `run`.
         background: session?.running ? session.background ?? null : null,
     };

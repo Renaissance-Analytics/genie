@@ -5,14 +5,15 @@ import { PROBE_STALE_MS } from './usage-probe.js';
 
 /**
  * THE WAY BACK (Tynn #1428; the owner: "genie needs to switch back to accounts when their 5hr rate limit clears"). An account that was left
- * because a limit of it was used up (core/active-out.ts: by itself under `switch`, or by the person's click on that line) is the
- * active one again once that limit has reset.
+ * with a limit nearly used is the active one again once that limit has reset, whoever left it and wherever that was pressed: the
+ * automatic switch, the line that says it ran out, the offer near a limit, the Accounts menu, a sign-in that makes another one active.
  *
  * WHEN: never on the clock alone. At the reset the account's usage is read once, and only that reading counts; it must leave more than
  * {@link LIMIT_DANGER_LEFT_PCT} in EVERY window. A limit that has reset while a longer one is nearly used is said, and waits for that one.
  * HOW: under `switch` Genie does it; under `ask` it is offered. No agent is cut for it: each follows once it is quiet (core/account-move.ts).
  * NOT: to an account that is signed out, or that is or may be paid per use. A way back that was refused is not tried again before
- * the next reset or sign-in. It ends when the person chooses an account, when the account is forgotten, and when Genie has gone back.
+ * the next reset or sign-in. It ends when an account with room in every window is left for another one (that is a plain choice), when the
+ * person goes back themselves, when the account is forgotten, and when Genie has gone back.
  *
  * What was left is kept in a file, so a restart in between changes nothing. Each machine has its own: two that use the same accounts
  * decide each for itself.
@@ -56,17 +57,18 @@ export const windowsOf = (room: Headroom | null): BackWindow[] => (room === null
 /** What is kept when an account is left for `taken`; `null`: there is nothing to go back for. */
 export function leaves(input: { readonly provider: string; readonly left: string; readonly taken: string; readonly room: Headroom | null; readonly refusedUntil: number | null; readonly now: number; readonly before: WayBack | null }): WayBack | null {
     const { provider, left, taken, now, before, refusedUntil } = input;
-    // B, taken for A, runs out too: A stays the one to go back to; and taken again, there is nothing left to do.
+    // Taken again, there is nothing left to do.
     if (before && before.left === taken) return null;
-    if (before && before.left !== left && before.taken === left) return { ...before, taken };
     let windows = windowsOf(input.room).filter((w) => w.resetsAtMs > now);
     if (refusedUntil !== null && refusedUntil > now) {
         const same = windows.find((w) => Math.abs(w.resetsAtMs - refusedUntil) < 60_000);
         windows = same ? windows.map((w) => (w === same ? { ...w, over: true } : w)) : [...windows, { window: null, leftPct: 0, resetsAtMs: refusedUntil, over: true }];
     }
-    const used = windows.filter((w) => w.over || w.leftPct <= 0);
+    const used = windows.filter(nearlyUsed);
     if (used.length === 0) return null;
-    const last = latest(windows.filter(nearlyUsed));
+    // B, taken for A, runs out too: A stays the one to go back to.
+    if (before && before.left !== left && before.taken === left) return { ...before, taken };
+    const last = latest(used);
     return { provider, left, taken, at: now, spent: used.map(({ window, resetsAtMs }) => ({ window, resetsAtMs })), windows, dueAt: last.resetsAtMs, dueWindow: last.window };
 }
 
@@ -164,7 +166,7 @@ export class SwitchBackService {
 
     entry(provider: string): WayBack | null { return this.#entries.get(provider) ?? null; }
 
-    /** The active account is left because it ran out: `make` is the switch to `taken`. What was left is kept once that has happened. */
+    /** The active account is left for `taken`: `make` makes that one active. What there is to go back to is kept once that has happened. */
     async leave<R extends Result>(provider: string, taken: string, make: () => Promise<R>): Promise<R> {
         const left = this.#p.activeId(provider), now = this.#p.now();
         const next = leaves({ provider, left, taken, room: this.#p.reading(left)?.room ?? null, refusedUntil: this.#p.refusedUntil(left), now, before: this.#standing(provider) });

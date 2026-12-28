@@ -1944,18 +1944,22 @@ async function main(): Promise<void> {
     };
     // EVERY CLAUDE SIGN-IN IN THE BROWSER (Tynn #1011; the owner: "I should not see any terminals nor do we store login keys"):
     // prism-acp's hidden login(), Anthropic's page opened on the screen of the window that asked; sign out is its logout().
-    /** Any switch but the way back is somebody's choice (Tynn #1428): every agent moves for it within moments, and the way back is over. */
-    const switchedTo = (provider: string, id: string): void => {
-        if (goingBackTo !== id) activeOutHost?.goesBack(provider, null);
-        switchBackNow?.check();
+    /**
+     * AN ACCOUNT BECOMES THE ACTIVE ONE, here and nowhere else (Tynn #1428): when the one it takes over from has a limit nearly used, Genie
+     * goes back to that one after its reset, wherever this was pressed. Only for Genie's own way back are the agents not moved within moments.
+     */
+    const makeActive = async (provider: AcpProvider, id: string): Promise<void> => {
+        const set = async (): Promise<AccountsActResult> => { await accounts.setActive(provider, id); return { ok: true }; };
+        if (goingBackTo === id) { await set(); return; }
+        activeOutHost?.goesBack(provider, null);
+        if (provider === 'claude' && switchBackNow) await switchBackNow.leave(provider, id, set); else await set();
     };
     /** What a sign-in does around the provider's own CLI: the same for a Claude account and a Codex one (Tynn #1190). */
     const signInPorts = (own: AcpProvider) => ({
         get: (id) => accounts.get(id),
         activeId: () => accounts.activeFor(own).id,
-        setActive: (id) => accounts.setActive(own, id),
+        setActive: (id) => makeActive(own, id),
         activated: (provider, id) => {
-            switchedTo(provider, id);
             readingAttribution.signedIn(provider);
             announceSwitch(provider, id);
             host.accountChanged(provider);
@@ -2063,9 +2067,7 @@ async function main(): Promise<void> {
                 const provider = accounts.get(action.id)?.provider ?? 'claude';
                 // Pressed on the line about the way back (Tynn #1428): no agent is cut for it, as when Genie goes by itself.
                 if (action.way === 'back' && switchBackNow) { const back = await switchBackNow.back(provider, action.id); accountsChangedNow?.(); return back.ok ? { ok: true } : { ok: false, reason: back.reason ?? 'It was refused.' }; }
-                const make = () => signInsOf(action.id).switchTo(action.id, context, { perUse: action.perUse === true });
-                // Pressed where the active account ran out: that one is gone back to once its limit has reset.
-                const switched = await (action.way === 'out' && switchBackNow && provider === 'claude' ? switchBackNow.leave(provider, action.id, make) : make());
+                const switched = await signInsOf(action.id).switchTo(action.id, context, { perUse: action.perUse === true });
                 accountsChangedNow?.();
                 return switched;
             }
@@ -2086,8 +2088,7 @@ async function main(): Promise<void> {
                 // One paid per use only with the person's yes to who is billed (Tynn #1205).
                 const asked = await signInsOf(target.id).perUseAsked(target.id, action.perUse === true);
                 if (asked) return asked;
-                await accounts.setActive(target.provider, target.id);
-                switchedTo(target.provider, target.id);
+                await makeActive(target.provider, target.id);
                 readingAttribution.signedIn(target.provider);
                 announceSwitch(target.provider, target.id);
                 host.accountChanged(target.provider);
@@ -2451,8 +2452,7 @@ async function main(): Promise<void> {
         heldOnActive: (provider) => activeOutHost?.heldOnActive(provider) ?? false,
         switchTo: async (id) => {
             switchedFor = activeOutHost?.heldOnActiveIds('claude') ?? [];
-            const make = () => claudeSignIns.switchTo(id, undefined, { signIn: false });
-            const switched = await (switchBackNow ? switchBackNow.leave('claude', id, make) : make());
+            const switched = await claudeSignIns.switchTo(id, undefined, { signIn: false });
             if (!switched.ok) say(`[accounts] when the active account runs out: no switch: ${switched.reason}`);
             // Refused: who is signed in is read again, so an account that is signed out is not chosen next.
             if (!switched.ok) void claudeLive.refresh();
