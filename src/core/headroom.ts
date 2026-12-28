@@ -1,6 +1,7 @@
 import { clockAmPm, fullDateTime } from './clock-words.js';
 import { planName } from './plan-name.js';
 import { providerLogin } from './provider-login.js';
+import type { SaveNote } from './save-note.js';
 import type { StreamEvent } from './stream-event.js';
 import type { TimedEvent } from './stream-view.js';
 
@@ -139,7 +140,7 @@ export function headroomOf(rows: readonly TimedEvent[]): Headroom | null {
 }
 
 /** Story389: a stale window cannot warn about a limit that has already reset. No reading means no notice. */
-export function rateLimitWarning(headroom: Headroom | null, nowMs: number): string | null {
+export function rateLimitWarning(headroom: Headroom | null, nowMs: number, _how: SaveNote = { nobody: false }): string | null {
     if (!headroom || !Number.isFinite(nowMs)) return null;
     let left = Infinity;
     for (const window of headroom.windows) {

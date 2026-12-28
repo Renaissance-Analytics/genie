@@ -41,6 +41,9 @@ export interface AccountsSettingsProps {
     /** The `when_active_account_out` setting as stored (Tynn #1089): `ask` (the default) or `switch`. */
     readonly whenOut?: unknown;
     readonly onSetWhenOut?: ((value: string) => void) | undefined;
+    /** The `tell_agents_to_save` setting as stored (Tynn #1441). */
+    readonly saveNote?: unknown;
+    readonly onSetSaveNote?: ((value: string) => void) | undefined;
     readonly onSwitch?: ((provider: string, choose?: string) => void) | undefined;
     readonly onAct?: ((action: AccountsAction) => Promise<AccountsActResult>) | undefined;
     readonly now?: number | undefined;
