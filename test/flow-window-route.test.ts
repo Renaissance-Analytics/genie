@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { AddressContext } from '../src/core/address.js';
+import { addressOf, type AddressContext } from '../src/core/address.js';
 import { DEFAULT_ROUTE, parseRoute, type Route } from '../src/core/route.js';
 import { windowLabelOf } from '../src/core/window-activation.js';
 import type { AgentRecord } from '../src/core/identity.js';
