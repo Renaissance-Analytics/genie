@@ -15,7 +15,7 @@ const TAKEN = /already has an agent called nova/;
 
 function genie(t: ReturnType<typeof agentTynn>, first: Named, remote: StandInAgent | null) {
     const roster: Named[] = [first], puts: SyncedHere[] = [], applied: string[] = [], disk = { text: null as string | null };
-    const state = { activity: 'stopped' as 'stopped' | 'idle' | 'busy', move: null as string | null, nameHere: (_name: string): string | null => null };
+    const state = { activity: 'stopped' as 'stopped' | 'idle' | 'busy', move: null as string | null, nameHere: (_name: string): string | null => null, noPut: null as string | null };
     let ids = 0;
     const file: SyncFile = { read: async () => disk.text, write: async (text) => { disk.text = text; }, setAside: async () => { disk.text = null; } };
     const called = (name: string) => { const was = roster[0]!; roster[0] = { ...was, name, formerNames: [was.name, ...(was.formerNames ?? [])].filter((n) => n !== name) } as Named; };
@@ -24,7 +24,7 @@ function genie(t: ReturnType<typeof agentTynn>, first: Named, remote: StandInAge
         purposeOf: async () => null, tynn: () => t.tynn as never, applyNarrower: async () => {},
         arrive: {
             providerHere: () => true, activity: () => state.activity, nameHere: (_id: string, name: string) => state.nameHere(name),
-            put: async (_id: string, settings: SyncedHere): Promise<SyncAnswer> => { puts.push(settings); const { name, ...rest } = settings as SyncedHere & { name?: string }; roster[0] = { ...roster[0]!, ...(rest as Partial<AgentRecord>) }; if (name) called(name); return { ok: true }; },
+            put: async (_id: string, settings: SyncedHere): Promise<SyncAnswer> => { if (state.noPut !== null) return { ok: false, reason: state.noPut }; puts.push(settings); const { name, ...rest } = settings as SyncedHere & { name?: string }; roster[0] = { ...roster[0]!, ...(rest as Partial<AgentRecord>) }; if (name) called(name); return { ok: true }; },
         } as never,
         schedule: () => () => {}, newId: () => `change-${String(++ids).padStart(4, '0')}`,
     });
@@ -185,6 +185,38 @@ describe('renamed elsewhere', () => {
         expect(t.patches()).toHaveLength(0);
         expect(await g.rename('vega'), 'the person can still choose another').toEqual({ ok: true });
         expect([remote.name, g.view()]).toEqual(['vega', { state: 'synced' }]);
+    });
+    it('the same, chosen while signed out: it goes at the sign-in, and nothing is asked', async () => {
+        const { t, g, remote } = await begun(); g.state.nameHere = (name) => `Tynn calls it ${name}, and another agent here has that name, so atlas keeps its own here.`;
+        t.elsewhere(remote, {}, { name: 'nova' }); await g.look();
+        t.state.signedIn = false;
+        expect(await g.rename('vega')).toEqual({ ok: true, later: true });
+        await g.signIn();
+        expect([g.name(), remote.name, g.view()]).toEqual(['vega', 'vega', { state: 'synced' }]);
+    });
+    it('Tynn’s name could not be put on it here: that is said too, and the person can still choose another', async () => {
+        const { t, g, remote } = await begun(); g.state.noPut = 'Its record could not be written.';
+        t.elsewhere(remote, {}, { name: 'nova' }); await g.look();
+        expect([g.name(), g.view()?.stays]).toEqual(['atlas', [expect.stringMatching(/could not be written/)]]);
+        expect(await g.rename('vega')).toEqual({ ok: true });
+        expect([g.name(), remote.name]).toEqual(['vega', 'vega']);
+    });
+    it('it has a third name there since the page said so: that one is not written over', async () => {
+        const { t, g, remote } = await begun(); g.state.nameHere = (name) => (name === 'nova' ? 'Tynn calls it nova, and another agent here has that name, so atlas keeps its own here.' : null);
+        t.elsewhere(remote, {}, { name: 'nova' }); await g.look();
+        t.elsewhere(remote, {}, { name: 'lyra' });
+        expect(await g.rename('vega')).toMatchObject({ ok: false, reason: expect.stringMatching(/lyra/) });
+        expect([remote.name, t.patches().length]).toEqual(['lyra', 0]);
+        await g.look();
+        expect(g.name()).toBe('lyra');
+    });
+    it('a Tynn that sends no names here: the refusal says its name once, and the next press is the person’s choice', async () => {
+        const { t, g, remote } = await begun({}, { revisions: false });
+        t.elsewhere(remote, {}, { name: 'nova' }); await g.look();
+        expect(await g.rename('vega')).toMatchObject({ ok: false, reason: expect.stringMatching(/nova/) });
+        expect([g.name(), remote.name]).toEqual(['atlas', 'nova']);
+        expect(await g.rename('vega')).toEqual({ ok: true });
+        expect([g.name(), remote.name]).toEqual(['vega', 'vega']);
     });
     it('and here too, signed out: both names are shown and the person says which', async () => {
         const { t, g, remote } = await begun(); t.state.signedIn = false; await g.rename('nova');
