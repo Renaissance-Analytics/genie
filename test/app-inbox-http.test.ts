@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +9,7 @@ import { HUMAN } from '../src/core/inbox.js';
 import { AppInboxKeys } from '../src/main/app-inbox-keys.js';
 import { AppInboxService, startAppInboxServer, type AppInboxRequest } from '../src/main/app-inbox-service.js';
 import { InboxStore } from '../src/main/inbox-store.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * THE APP DOOR (genie#1345): a loopback HTTP endpoint a site, a kept process or a script posts to. Every rule that makes
@@ -63,7 +64,7 @@ beforeEach(async () => {
         now: () => now,
     });
 });
-afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => { await rmHome(dir, { recursive: true, force: true }); });
 
 describe('send', () => {
     it('story394: a named hibernated recipient is refused before mail is stored and is reachable again after redock', async () => {

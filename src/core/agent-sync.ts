@@ -94,7 +94,7 @@ export function observed(s: Standing, now: Values, kept: readonly SyncKey[], own
     return { ...s, here, seen: now, kept: [...kept], clash };
 }
 
-function sharedOf(key: SyncKey, value: unknown): SharedAgentSettings | null {
+export function sharedOf(key: SyncKey, value: unknown): SharedAgentSettings | null {
     if (key === 'permissions') {
         const p = Array.isArray(value) && value.length === 1 ? value[0] : null;
         return p === 'all' || p === 'ask' || p === 'edits' ? { permissions: p } : null;
@@ -227,7 +227,8 @@ export function privateKind(value: unknown): 'a key' | 'a folder of this compute
 }
 
 const PROVIDER: Record<string, string> = { claude: 'Claude', codex: 'Codex' };
-const short = (text: string): string => { const one = text.replace(/\s+/g, ' ').trim(); return one.length > 80 ? `${one.slice(0, 79)}…` : one; };
+export const short = (text: string): string => { const one = text.replace(/\s+/g, ' ').trim(); return one.length > 80 ? `${one.slice(0, 79)}…` : one; };
+export const providerName = (v: unknown): string => (typeof v === 'string' ? PROVIDER[v] ?? short(v) : 'no provider');
 const TOOLS: Record<string, string> = { all: 'every tool', ask: 'asks before shell commands', edits: 'file edits only' };
 const REACH: Record<string, string> = { all: 'every workspace', self: 'this workspace', specific: 'chosen agents', none: 'nobody' };
 const HEARS: Record<string, string> = { push: 'at once', 'next-turn': 'when running', count: 'the count only', off: 'off' };

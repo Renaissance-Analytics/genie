@@ -26,6 +26,7 @@ import { SessionHost } from '../../src/main/session-host.js';
 import type { ClientTransport } from '../../src/core/remote-protocol.js';
 import type { PtyOpened, PtyPort, PtySpawnOptions } from '../../src/main/terminal-host.js';
 import type { FeatureAction, FeatureData } from '../../src/renderer/features.js';
+import { rmHome } from './mail.js';
 
 /**
  * genie-host's hosting, for a test: a real composeHosting stack under a supervisor on a fake pty, whose elevations are asked
@@ -140,8 +141,8 @@ export async function hostingRig(options: { /** Tynn #1103: this window's normal
         close: async () => {
             if (made) await (await made).close();
             await stack.shutdown();
-            await rm(home, { recursive: true, force: true });
-            await rm(ws, { recursive: true, force: true });
+            await rmHome(home, { recursive: true, force: true });
+            await rmHome(ws, { recursive: true, force: true });
         },
     };
 }

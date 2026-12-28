@@ -21,7 +21,7 @@ describe('which link carries agent mail', () => {
     it.each([
         ['a read-only link', { readonly: true }, /read-only/],
         ['a person set to view only here', { viewOnly: true }, /view only/],
-        ['a locked workstation', { locked: true }, /locked/],
+        ['a workstation where changes are blocked', { locked: true }, /changes are blocked/],
         ['agent mail turned off for this person', { mailOff: true }, /turned off/],
         ['a link that does not prove who it is', { guest: null }, /does not say who/],
         ['this machine’s own window', { local: true }, /another person/],

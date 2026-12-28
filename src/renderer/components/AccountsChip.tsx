@@ -20,7 +20,7 @@ import { askedOf, confirmedAction, isYes, type AccountsAction, type AccountsActR
 import type { ClaudeSignInFailure, ClaudeSignInView } from '../../core/claude-accounts.js';
 import { ProviderLogo, providerName } from './ProviderLogo.js';
 import { Acts } from '../only-look.js';
-import { UsageFailureNote } from './UsageFailureNote.js';
+import { UsageFailureNote, UsageReadAgain } from './UsageFailureNote.js';
 
 /**
  * THE PROVIDER'S ACCOUNT CHIP (Tynn #483, Accounts S10). The chip names the account signed in on the host, which every agent
@@ -86,6 +86,10 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
         return () => clearInterval(timer);
     }, [open, view.provider]);
     const active = activeAccountOf(view);
+    /** What the line beside the chip says of the way back (Tynn #1428): everything it says that is not that the active account ran out. */
+    const wayBack = view.activeOut && (view.activeOut.back || view.activeOut.moveNow || view.activeOut.calm) ? view.activeOut : null;
+    // Those that follow are named there already.
+    const stillOn = (view.stillOn ?? []).filter((s) => !(wayBack?.moveNow && s.whenQuiet));
     // A REFUSAL IS SHOWN, WITH RETRY (Tynn #1160): every action of the popover goes through here. It stays until the next action,
     // Dismiss, or another account being the active one (what was refused was about the old one).
     const [refused, setRefused] = useState<{ kind: AccountsAction['kind']; retry: AccountsAction | null; reason: string } | null>(null);
@@ -140,7 +144,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
     const mine = (x: { readonly provider?: 'codex' }): boolean => (x.provider ?? 'claude') === provider;
     const signingIn = (id: string): boolean => (signIns ?? []).some((x) => x.accountId === id);
     // The offer's Switch: the account it suggests BY ID (two accounts may share an email).
-    const switchToOffer = () => (onAccountsAct && firstTarget ? onAccountsAct({ kind: 'switch', id: firstTarget.accountId }) : switchTo(offerChoose));
+    const switchToOffer = (): unknown => (onAccountsAct && firstTarget ? onAccountsAct({ kind: 'switch', id: firstTarget.accountId }) : switchTo(offerChoose));
     const other = (a: AccountView, rank?: number) => <OtherAccount key={a.id} account={a} rank={rank} now={now} action={choose(a)} signingIn={signingIn(a.id)} onCheck={onAccountsAct ? () => onAccountsAct({ kind: 'read-usage', provider, id: a.id, manual: true }) : undefined} />;
     return (
         <span data-accounts-chip-wrap="" className="flex min-w-0 items-center gap-2">
@@ -207,16 +211,20 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
                     {view.follow?.left && onAccountsAct ? (
                         <SettingsLeftBehind provider={provider} left={view.follow.left} onAct={onAccountsAct} onChoose={onOpenSettings ? () => { setOpen(false); onOpenSettings(); } : undefined} />
                     ) : null}
-                    {view.stillOn && view.stillOn.length > 0 ? (
+                    {wayBack ? (
+                        // Whole here (Tynn #1428): beside the chip it may be cut short. A warning only when it failed, in all three places.
+                        <Callout color={wayBack.failed ? 'amber' : 'blue'} icon={<Icon name="info" size="sm" />} data-accounts-way-back="">{wayBack.words}</Callout>
+                    ) : null}
+                    {stillOn.length > 0 ? (
                         /*
                          * AGENTS NOT YET ON THE ACTIVE ACCOUNT (Tynn #1084). One that moves does so by itself, within moments (Tynn #1248):
                          * said, with nothing to press. One whose chat Genie could not look for STAYS, and says why; its Restart starts it fresh
                          * on the active account, a new chat, asked first.
                          */
                         <Callout color="amber" icon={<Icon name="info" size="sm" />} data-accounts-still-on="">
-                            {[undefined, 'answer', 'message', 'account'].map((after) => { const n = view.stillOn!.filter((s) => s.stays === undefined && s.after === after).reduce((sum, s) => sum + s.count, 0); return n > 0 ? <p key={`moves|${after ?? ''}`}>{switchingWords(n, active.label, after as MoveAfter | undefined)}</p> : null; })}
-                            {view.stillOn.filter((s) => s.stays !== undefined).map((s) => <p key={`${s.accountId}|${s.stays}`}>{`${s.count} ${s.count === 1 ? 'agent stays' : 'agents stay'} on ${s.label}: ${s.stays}`}</p>)}
-                            {onAccountsAct && view.stillOn.some((s) => s.stays !== undefined) ? (
+                            {[undefined, 'answer', 'message', 'account'].map((after) => { const n = stillOn.filter((s) => s.stays === undefined && !s.whenQuiet && s.after === after).reduce((sum, s) => sum + s.count, 0); return n > 0 ? <p key={`moves|${after ?? ''}`}>{switchingWords(n, active.label, after as MoveAfter | undefined)}</p> : null; })}
+                            {stillOn.filter((s) => s.stays !== undefined).map((s) => <p key={`${s.accountId}|${s.stays}`}>{`${s.count} ${s.count === 1 ? 'agent stays' : 'agents stay'} on ${s.label}: ${s.stays}`}</p>)}
+                            {onAccountsAct && stillOn.some((s) => s.stays !== undefined) ? (
                                 <div className="mt-1.5 flex flex-wrap gap-1.5">
                                     <Button type="button" size="xs" icon="rotate-cw" data-action="move-now" data-fresh="true" onClick={() => setAskFresh(true)}>{`Restart on ${active.label} now`}</Button>
                                 </div>
@@ -257,14 +265,22 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
             </Popover.Content>
         </Popover>
         {view.activeOut ? (
-            // THE ACTIVE ACCOUNT RAN OUT (Tynn #1089): said beside the chip, open or not; under Ask me, one click to switch.
-            <span data-accounts-active-out="" role="status" className="flex min-w-0 items-center gap-1.5 text-[11px] text-[var(--warning)]">
+            // THE ACTIVE ACCOUNT RAN OUT (Tynn #1089): said beside the chip, open or not; under Ask me, one click to switch. The way back to
+            // the account that was left is said in the same place (Tynn #1428), and is a warning only when it failed.
+            <span data-accounts-active-out="" role="status" className={`flex min-w-0 items-center gap-1.5 text-[11px] ${wayBack && !wayBack.failed ? 'text-[var(--fg-2)]' : 'text-[var(--warning)]'}`}>
                 <span className="max-w-[26rem] truncate" title={view.activeOut.words}>{view.activeOut.words}</span>
                 {view.activeOut.switchTo && onAccountsAct ? (
                     <HostButton action="accounts.switch" of={view.activeOut.switchTo.id} type="button" size="xs" icon="arrow-right-left" data-action="switch-account"
                         title={`Make ${view.activeOut.switchTo.label} the active account: every agent continues on it, on its own conversation`}
-                        run={() => onAccountsAct({ kind: 'switch', id: view.activeOut!.switchTo!.id })}>
-                        {`Switch to ${view.activeOut.switchTo.label}`}
+                        run={() => onAccountsAct({ kind: 'switch', id: view.activeOut!.switchTo!.id, ...(view.activeOut!.back ? { way: 'back' as const } : {}) })}>
+                        {view.activeOut.back ? 'Switch back' : `Switch to ${view.activeOut.switchTo.label}`}
+                    </HostButton>
+                ) : null}
+                {view.activeOut.moveNow && onAccountsAct ? (
+                    <HostButton action="accounts.move-now" of={provider} type="button" size="xs" icon="rotate-cw" data-action="switch-now"
+                        title={`Restart them on ${active.label} now: what they run is stopped, and each is told what was cut`}
+                        run={() => onAccountsAct({ kind: 'move-now', provider })}>
+                        Switch now
                     </HostButton>
                 ) : null}
             </span>
@@ -356,6 +372,7 @@ function UsageState({ account, onCheck }: { account: AccountView; onCheck?: (() 
                 // Never read: still "unknown" (#1070), and being read now.
                 ? <div data-account-usage-reading="" {...(account.read === false ? { 'data-account-usage-unknown': '' } : {})} className="flex items-center gap-2 text-[11px] text-[var(--fg-3)]">{ask ? null : <Icon name="loader" size="xs" className="animate-spin" />}<span>{account.read === false ? 'Usage unknown · Reading usage…' : 'Reading usage…'}</span></div>
                 : account.read === false && !paid ? <UsageUnknown /> : null}
+            {account.usage?.state === 'again' ? <UsageReadAgain /> : null}
             {!reading && account.usage?.state === 'failed'
                 ? <UsageFailureNote code={account.usage.code} reason={account.usage.reason} provider={account.provider} />
                 : null}

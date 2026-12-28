@@ -97,6 +97,9 @@ describe('writing Features, Domains and Repositories', () => {
         expect(featuresBody('repository.create', { url: ' https://github.com/x/y ', default_branch: 'main', kind: 'code', versioning_pattern: '', label: 'nope' }))
             .toEqual({ ok: true, body: { url: 'https://github.com/x/y', default_branch: 'main', kind: 'code', versioning_pattern: null } });
         expect(featuresBody('repository.update', { url: '' })).toEqual({ ok: false, reason: 'A repository needs its URL.' });
+        // What changes nothing in Genie or Tynn is never sent, so a value stored before stays as it is.
+        expect(featuresBody('repository.update', { url: 'https://github.com/x/y', default_branch: '', scm_provider: 'gitlab', repo_mode: 'read', ci_provider: 'x', ci_config_path: '', codeowners_path: null }))
+            .toEqual({ ok: true, body: { url: 'https://github.com/x/y', default_branch: null } });
         expect(featuresBody('feature.delete', { anything: 1 })).toEqual({ ok: true, body: undefined });
     });
 });
@@ -198,11 +201,36 @@ describe('the forms are the web forms, with their limits', () => {
 
     it('a repository: the web form\'s fields; the container offer opens it as the container, with no URL guessed', () => {
         const add = form({ kind: 'repository', row: null, view, onSubmit: noop, onCancel: noop });
-        for (const f of ['url', 'kind', 'versioning_pattern', 'default_branch', 'scm_provider', 'ci_provider', 'ci_config_path', 'codeowners_path']) expect(add).toMatch(new RegExp(`data-features-field="${f}"`));
+        const offered = (html: string) => [...new Set([...html.matchAll(/data-features-field="([^"]+)"/g)].map((m) => m[1]))];
+        expect(offered(add)).toEqual(['url', 'kind', 'versioning_pattern', 'default_branch']);
         expect(add).toContain('Add repository');
         const container = form({ kind: 'repository', row: null, view, container: true, onSubmit: noop, onCancel: noop });
-        expect(container).not.toMatch(/data-features-field="versioning_pattern"/);
+        expect(offered(container)).toEqual(['url', 'kind', 'default_branch']);
         expect(container).toMatch(/data-features-field="url"[^>]*value=""|value=""[^>]*data-features-field="url"/);
+    });
+});
+
+describe('a repository with values nothing reads', () => {
+    const old = { ...FEATURES.repositories[0]!, scm_provider: 'gitlab', repo_mode: 'read/write', ci_provider: 'old-ci', ci_config_path: 'ci/old.yml', codeowners_path: 'docs/OLD-OWNERS' };
+    const without = Object.fromEntries(Object.entries(old).filter(([k]) => !['scm_provider', 'repo_mode', 'ci_provider', 'ci_config_path', 'codeowners_path'].includes(k)));
+    const html = (repository: unknown, editing: boolean) => {
+        const view = parseFeatures({ ...FEATURES, repositories: [repository] })!;
+        return renderToStaticMarkup(editing
+            ? <TynnFeaturesForm kind="repository" row={view.repositories[0]!} view={view} onSubmit={noop} onCancel={noop} onDelete={noop} />
+            : <TynnFeaturesPanel state={{ state: 'ready', view }} onAct={noop} initialTab="repos" />);
+    };
+
+    it('shows them neither in the table nor in the form', () => {
+        for (const editing of [false, true]) expect(html(old, editing)).not.toMatch(/gitlab|old-ci|old[.]yml|OLD-OWNERS|Provider|CODEOWNERS|CI config/);
+        expect(html(old, false)).toContain('Release cycle');
+        expect(html(old, true)).toContain('Default branch');
+    });
+
+    it('is the same whether Tynn answers with them or without', () => {
+        for (const editing of [false, true]) {
+            const ids = (text: string) => text.replace(/(id|for|aria-[a-z]+)="[^"]*"/g, '');
+            expect(ids(html(without, editing))).toBe(ids(html(old, editing)));
+        }
     });
 });
 
