@@ -9,6 +9,8 @@ import { askedOf, confirmedAction, isYes, forgetRefusal, pressOf, SWITCH_OFFER_W
 import type { ClaudeSignInFailure, ClaudeSignInView } from '../../core/claude-accounts.js';
 import { shortDateTime } from '../../core/clock-words.js';
 import { usedWords } from '../../core/headroom.js';
+import { SAVE_NOTE_CHOICES, saveNoteChoice, SAVE_NOTE_SETTING } from '../../core/save-note.js';
+import { SETTINGS } from '../../core/settings.js';
 import { parseSwitchOfferWindows } from '../../core/switch-offer.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { PlanChip } from './AccountsChip.js';
@@ -44,12 +46,15 @@ export interface AccountsSettingsProps {
     /** The `when_active_account_out` setting as stored (Tynn #1089): `ask` (the default) or `switch`. */
     readonly whenOut?: unknown;
     readonly onSetWhenOut?: ((value: string) => unknown) | undefined;
+    /** The `tell_agents_to_save` setting as stored (Tynn #1441). */
+    readonly saveNote?: unknown;
+    readonly onSetSaveNote?: ((value: string) => unknown) | undefined;
     readonly onSwitch?: ((provider: string, choose?: string) => unknown) | undefined;
     readonly onAct?: ((action: AccountsAction) => Promise<AccountsActResult>) | undefined;
     readonly now?: number | undefined;
 }
 
-export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, whenOut, onSetWhenOut, onSwitch, onAct, now }: AccountsSettingsProps) {
+export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, whenOut, onSetWhenOut, saveNote, onSetSaveNote, onSwitch, onAct, now }: AccountsSettingsProps) {
     const at = now ?? Date.now();
     // Tynn #1084: open, this page asks for readings (under the probe's 15-min rules), and every 5 min while it stays open.
     const act = useRef(onAct);
@@ -84,6 +89,18 @@ export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, wh
                     </div>
                 ) : null}
             </div>
+            {onSetSaveNote ? (
+                <div data-save-note="" className="flex flex-col gap-1 text-xs text-[var(--fg-3)]">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span>Tell agents to save when the limit is nearly used</span>
+                        <HostChoice action="setting.save" of="tell_agents_to_save" value={saveNoteChoice(saveNote) as string} run={onSetSaveNote}>
+                            {({ change, busy }) => <MultiSwitch size="sm" className="max-sm:[&_button]:px-1.5" list={SAVE_NOTE_CHOICES.map((c) => ({ value: c.value, label: c.label }))}
+                                value={saveNoteChoice(saveNote)} disabled={busy} onValueChange={change} aria-label="Tell agents to save when the limit is nearly used" />}
+                        </HostChoice>
+                    </div>
+                    <p>{SETTINGS.find((s) => s.key === SAVE_NOTE_SETTING)?.description}</p>
+                </div>
+            ) : null}
             {snapshot === undefined ? <p className="text-sm text-[var(--fg-3)]">Accounts show once Genie’s host answers.</p> : null}
             {snapshot?.providers.map((p) => (
                 <div key={p.provider} data-settings-accounts-provider={p.provider} className="flex flex-col">

@@ -191,11 +191,19 @@ describe('every button of the accounts', () => {
         const w = await open(); const onAct = asks();
         await w.settings({ snapshot: snapshot([]), onAct });
         const menu = () => w.row(B).querySelector<HTMLButtonElement>('[data-row-menu]')!;
-        await w.click(menu()); await w.click(document.querySelector('[data-row-item="sign-out"]')!.closest('[role="menuitem"]'));
+        await w.click(menu()); await w.click(document.querySelector('[data-row-item="forget"]')!.closest('[role="menuitem"]'));
         expect(state(menu())).toEqual([true, true]);
-        expect(onAct.mock.calls.map((c) => c[0]).filter((a) => a.kind !== 'read-usage')).toEqual([{ kind: 'sign-out', id: B }]);
+        expect(onAct.mock.calls.map((c) => c[0]).filter((a) => a.kind !== 'read-usage')).toEqual([{ kind: 'forget', id: B }]);
         expect(menu().closest('li')!.getAttribute('data-settings-account')).toBe(B);
         expect(w.row(A).querySelector<HTMLButtonElement>('[data-row-menu]')!.getAttribute('aria-busy')).not.toBe('true');
+    });
+    it('signing out is said in words in place of the row’s buttons, so it cannot be asked twice', async () => {
+        const w = await open(); const onAct = asks();
+        await w.settings({ snapshot: snapshot([]), onAct });
+        await w.click(w.row(B).querySelector('[data-row-menu]')); await w.click(document.querySelector('[data-row-item="sign-out"]')!.closest('[role="menuitem"]'));
+        expect([w.row(B).querySelector('[data-account-leaving]')?.textContent, w.row(B).querySelector('[data-row-menu]')]).toEqual(['Signing out…', null]);
+        expect(onAct.mock.calls.map((c) => c[0]).filter((a) => a.kind !== 'read-usage')).toEqual([{ kind: 'sign-out', id: B }]);
+        expect(w.row(A).querySelector('[data-row-menu]')).not.toBeNull();
     });
     it('Add account works from the press and stays until the host has answered; a second press adds no second one', async () => {
         const w = await open(); let answer: (r: AccountsActResult) => void = () => {};

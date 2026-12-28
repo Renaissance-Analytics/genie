@@ -116,7 +116,7 @@ import { execFileRunner } from './toolchain-runner.js';
 import { latestIndex, type CommandRunner } from './toolchain-prober.js';
 import { type Platform } from '../core/toolchain.js';
 import { ensurePhpCaBundle, nodeToolchainFs, phpCaBundleNow, processEnv, restoreToolchainEnv } from './toolchain-ops.js';
-import { nodeLinkFs, restoreDefaultsEnv } from './toolchain-defaults.js';
+import { nodeLinkFs, restoreComposerPath, restoreDefaultsEnv } from './toolchain-defaults.js';
 import { runElevatedBatch, type PrivilegedStep } from './elevate.js';
 import { nodePhpVersionsFs, phpVersionsRoot, refreshAllManagedInis, type PhpCaPort, type PhpVersionsPorts } from './php-versions.js';
 import { BrowserPane } from './browser-pane.js';
@@ -1150,6 +1150,7 @@ async function boot(): Promise<void> {
     // chose, so everything Genie starts inherits them. Two file reads; nothing runs (toolchain-ops.ts).
     restoreToolchainEnv({ platform: process.platform as Platform, env: processEnv, fs: nodeToolchainFs(), dataDir: toolchainDataDir() });
     // Each language's chosen default goes first for everything Genie starts (main/toolchain-defaults.ts, plan TC3a).
+    restoreComposerPath({ platform: process.platform as Platform, toolchainDir: toolchainDataDir(), env: processEnv });
     restoreDefaultsEnv({ platform: process.platform as Platform, toolchainDir: toolchainDataDir(), fs: nodeLinkFs(process.platform as Platform), env: processEnv });
     // BEFORE any PHP starts (genie#1334): Genie's managed PHP has a CA bundle, and every managed version's php.ini names
     // it — the one `current/php` points at too, which no site start rewrites. A file read when the bundle is there; the

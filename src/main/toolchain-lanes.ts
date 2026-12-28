@@ -17,10 +17,12 @@ const named = (tool: string): string => NAMES[tool] ?? (LANG_LABEL as Readonly<R
 const CLI_TOOL: Readonly<Record<string, string>> = { claude: 'claude-code' };
 
 /** A tool that brings its own updater touches itself, or the language it comes with; any other goes through the system's package manager. */
-function lanesOf(tool: string): readonly string[] {
+function lanesOf(tool: string, platform: Platform): readonly string[] {
     if (tool === 'claude-code' || tool === 'codex') return [`tool ${tool}`];
     if (tool === 'rustc' || tool === 'cargo') return [langLane('rust')];
     if (tool === 'npm') return [langLane('node')];
+    // Genie downloads Composer itself, except on macOS (Tynn #1396).
+    if (tool === 'composer' && platform !== 'darwin') return ['tool composer'];
     return [PACKAGES, `tool ${tool}`];
 }
 
@@ -49,13 +51,13 @@ export function laneToolchain(tc: Toolchain, lanes: WorkLanes, platform: Platfor
         update: (tool, version, progress, elevate, options) => {
             const run = () => tc.update(tool, version, progress, elevate, options), same = `update ${tool} ${version ?? ''} ${options?.systemUpdate === true}`;
             if (genieUpdates(tool, platform)) return lanes.run({ lanes: [langLane(tool)], says: `the ${LANG_LABEL[tool]} update`, same, endable: true, run });
-            return lanes.run({ lanes: lanesOf(tool), says: `the update of ${named(tool)}`, same, run });
+            return lanes.run({ lanes: lanesOf(tool, platform), says: `the update of ${named(tool)}`, same, run });
         },
         ...(tc.repairCli ? { repairCli: (provider, progress) => { const tool = CLI_TOOL[provider] ?? provider; return change(`tool ${tool}`, `the repair of ${named(tool)}`, () => tc.repairCli!(provider, progress), `repair ${tool}`); } } : {}),
         ...(tc.install ? { install: (tool, consent, elevate, options) => {
             const run = () => tc.install!(tool, consent, elevate, options);
             if (consent !== true) return run();
-            return lanes.run({ lanes: lanesOf(tool), says: `the install of ${named(tool)}`, same: `install ${tool} ${options?.systemUpdate === true}`, run });
+            return lanes.run({ lanes: lanesOf(tool, platform), says: `the install of ${named(tool)}`, same: `install ${tool} ${options?.systemUpdate === true}`, run });
         } } : {}),
         // It reads what is there, and takes a language's lane only for what it changes (toolchain-ops.ts `turn`): two presses are one check.
         ...(tc.repair ? { repair: () => lanes.run({ lanes: [], says: 'the repair', same: 'repair', run: () => tc.repair!() }) } : {}),
@@ -86,6 +88,12 @@ export function laneToolchain(tc: Toolchain, lanes: WorkLanes, platform: Platfor
             ...tc.machinePath,
             apply: (consent) => change('path', 'the change of your PATH', () => tc.machinePath!.apply(consent)),
             remove: () => change('path', 'the change of your PATH', () => tc.machinePath!.remove()),
+        } } : {}),
+        ...(tc.composer ? { composer: {
+            ...tc.composer,
+            // The line stands in a startup file the PATH's own lines stand in too: the two never write one at once.
+            removeAlias: (file, text, consent) => (consent !== true ? tc.composer!.removeAlias(file, text, consent) : change('path', 'the old Composer line being taken out', () => tc.composer!.removeAlias(file, text, consent))),
+            ...(tc.composer.pass ? { pass: () => change('tool composer', 'Genie’s own look for a newer Composer', () => tc.composer!.pass!()) } : {}),
         } } : {}),
     };
 }
