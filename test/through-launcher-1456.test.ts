@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { ENGINE_PROTOCOL } from '../src/core/engine-protocol.js';
-import { openedPastTheLauncher } from '../src/core/launcher-link.js';
+import { openedPastTheLauncher, programForLinks } from '../src/core/launcher-link.js';
 import type { LineTransport } from '../src/core/line-transport.js';
 import { launcherOwnsHost, launcherProgram, type LauncherPlacePorts } from '../src/main/launcher-place.js';
 import { legacyLinkToHost } from '../src/main/legacy-host-start.js';
@@ -48,6 +48,21 @@ describe('a window opened past the launcher', () => {
         const handed = entry.indexOf("import('./through-launcher-process.js')");
         expect(handed).toBeGreaterThan(-1);
         expect(handed).toBeLessThan(entry.indexOf("import('./main.js')"));
+    });
+});
+
+describe('the program a genie:// link starts', () => {
+    const above = 'C:/Users/a b/AppData/Local/Genie/client/genie-client.exe';
+    it('is the one above the client’s builds, which an update never removes', () => {
+        expect(slashes(programForLinks(CLIENT, 'win32', (f) => slashes(f) === above) ?? '')).toBe(above);
+        const main = readFileSync('src/main/main.ts', 'utf8');
+        expect(main).toContain('programForLinks(process.execPath, process.platform, existsSync)');
+    });
+
+    it('is this program where there is none, and wherever nothing names a client build', () => {
+        expect(programForLinks(CLIENT, 'win32', () => false)).toBeNull();
+        expect(programForLinks(TREE, 'win32', () => true)).toBeNull();
+        expect(programForLinks('/home/a/.local/share/genie/client/2026.12.23-5/genie-client', 'linux', () => true)).toBeNull();
     });
 });
 

@@ -48,6 +48,10 @@ export function openedPastTheLauncher(execPath: string, env: Readonly<Record<str
     return clientBuildOf(execPath) !== null && launcherLink(env) === null;
 }
 
+export function programForLinks(_execPath: string, _platform: NodeJS.Platform, _exists: (file: string) => boolean): string | null {
+    return null;
+}
+
 /** How main hands that build to its window's preload (an argument of the page's process). */
 export const CLIENT_BUILD_ARG = '--genie-client-build=';
 

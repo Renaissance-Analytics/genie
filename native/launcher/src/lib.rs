@@ -26,6 +26,7 @@ pub mod control;
 pub mod desktop;
 pub mod feed;
 pub mod folder;
+pub mod forward;
 pub mod host;
 pub mod install;
 pub mod keys;
