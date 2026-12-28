@@ -4,7 +4,7 @@ import { guestAskNotice, newGuestAsks } from '../core/pair-confirm.js';
 import { HeadroomFeed, headroomBufferMs } from '../core/headroom-board.js';
 import type { Headroom, ReadingStamp } from '../core/headroom.js';
 import { MainErrorBook, dismissMainError, installMainErrorPolicy, retryHostCopy } from '../core/main-errors.js';
-import { updateIsIn } from '../core/update-failed.js';
+import { updateIsInWindow } from '../core/update-failed.js';
 import { forwardRendererConsole } from '../core/render-error.js';
 import { relayWorkstationOf, remoteFromSearch, remoteWindowSearch } from '../core/remote-window.js';
 import { takeOverRouteOf, takeOverTerminalOf } from '../core/take-over-route.js';
@@ -1521,7 +1521,7 @@ async function boot(): Promise<void> {
         // An update that was not installed (the host keeps its record): said until the person puts it away (Tynn #1361). A window that
         // is that update, or a later one, says nothing and has the record cleared: genie-host can be older than its window.
         replica.onFailedInstall((notice) => {
-            const isIn = notice !== null && updateIsIn(notice, app.getVersion());
+            const isIn = notice !== null && updateIsInWindow(notice, app.getVersion(), ownClientBuild);
             if (isIn) void replica.clearFailed(notice.at).catch((error: unknown) => { lifecycleLog(`update: the record of a failed update that is in by now was not cleared: ${error instanceof Error ? error.message : String(error)}`); });
             mainErrors.updateFailed(isIn ? null : notice);
         });

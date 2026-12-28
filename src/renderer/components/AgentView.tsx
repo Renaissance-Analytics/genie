@@ -625,7 +625,7 @@ function AgentViewBody({
 
     // THE ACCOUNT'S WORDS IN A NARROW BAR (Tynn #1297): at the top of the ⋯ menu, when they only tell. A move, a restart or an
     // account it stays on asks for the person's attention, and stays in the bar.
-    const accountSaid = session?.account ? accountLine({ label: session.account.label, movesTo: session.account.movesTo?.label, after: session.account.movesTo?.after, restarting: session.account.restarting }) : null;
+    const accountSaid = session?.account ? accountLine({ label: session.account.label, movesTo: session.account.movesTo?.label, after: session.account.movesTo?.after, whenQuiet: session.account.movesTo?.whenQuiet, restarting: session.account.restarting }) : null;
     const accountInMenu = barFolds(viewWidth) && menu.length > 0 && session?.account && !session.account.movesTo && !session.account.restarting && !session.account.stays ? accountSaid : null;
 
     // A tab the agent does not have falls back to its first one, rather than rendering an empty
