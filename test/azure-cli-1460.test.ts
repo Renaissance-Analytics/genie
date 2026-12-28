@@ -66,7 +66,7 @@ function machine(over: Partial<CloudProgramPorts> = {}, libc = 'glibc 2.39') {
     /** Microsoft's newest release: its files, the list of sums in its words, and GitHub's own sum of each. */
     const release = (version: string, change: { tag?: string; body?: (list: string) => string; digest?: (file: string, sum: string) => string | undefined; without?: string } = {}) => {
         says.azure = version;
-        const names = ['linux-x86_64.tar.gz', 'linux-arm64.tar.gz', 'x64.zip', 'x64.msi'].map((n) => `azure-cli-${version}-${n}`).filter((n) => change.without === undefined || !n.endsWith(change.without));
+        const names = ['linux-x86_64.tar.gz', 'linux-arm64.tar.gz', 'x64.zip', 'x64.msi'].map((n) => `azure-cli-${change.tag?.slice('azure-cli-'.length) ?? version}-${n}`).filter((n) => change.without === undefined || !n.endsWith(change.without));
         for (const n of names) served.set(`${AT}/azure-cli-${version}/${n}`, Buffer.from(n));
         const list = names.map((n) => `${sha(n)}  ${n}`).join('\n');
         served.set(NEWEST, JSON.stringify({
