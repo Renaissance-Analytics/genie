@@ -271,7 +271,8 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
     /** What came goes on here, as far as the agent is free for it. */
     const take = async (key: string): Promise<void> => {
         const arrive = ports.arrive, n = note(key), id = entries![key]!.agentId;
-        if (!arrive) return;
+        // A Tynn from before revisions sends nothing here, also not after it refused a name (Tynn #1277).
+        if (!arrive || n.numbered === false) return;
         due.delete(id);
         const units: (readonly SyncKey[])[] = [['provider', 'model'], ...SYNC_KEYS.filter((k) => k !== 'provider' && k !== 'model').map((k) => [k])];
         for (const unit of units) {
