@@ -276,7 +276,8 @@ function startWindowsAcl(body: string, given: readonly string[] = []): NativeAcl
             }),
         };
     }
-    const script = windowsScript(given.length === 0 ? body : `$given=@(${given.map(inScript).join(',')})\n${body}`);
+    // A launch pays for its script anyway, and whoever traces one reads the path in it (scripts/artboard-main-trace.mjs).
+    const script = windowsScript(body.replace(/\$given\[(\d+)\]/g, (_, at) => inScript(given[Number(at)]!)));
     const env = { ...process.env };
     for (const key of Object.keys(env)) if (key.toUpperCase() === 'PSMODULEPATH') delete env[key];
     const began = performance.now();
