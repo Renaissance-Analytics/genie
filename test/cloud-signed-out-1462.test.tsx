@@ -117,6 +117,13 @@ describe('on the card (Tynn #1462)', () => {
         expect(document.querySelector(`[data-account="${A}"] [data-action="account-sign-in"]`)?.textContent).toContain('Sign in again');
         act(() => root.unmount());
     });
+    it('one that was never signed in, so that no turn ran on it, still says "Sign in"', async () => {
+        const { refused } = book(), root = createRoot(box);
+        act(() => root.render(<AccountsChip view={view(refused)[0]!} offer={null} now={0} onAccountsAct={async () => ({ ok: true })} />));
+        await act(async () => { box.querySelector('[data-account-chip="claude"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+        expect(document.querySelector(`[data-account="${A}"] [data-action="account-sign-in"]`)!.textContent!.trim()).toBe('Sign in');
+        act(() => root.unmount());
+    });
     it('genie-host joins them: a turn, a test that worked and AWS’s own word all count', () => {
         const source = readFileSync(join(__dirname, '..', 'src', 'main', 'genie-host.ts'), 'utf8');
         expect(source).toContain('onTurnSignIn: (account, signedIn) => { refusedSignIns.turned(account, signedIn); }');
