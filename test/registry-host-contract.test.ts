@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -11,6 +11,7 @@ import { KnowledgeStore } from '../src/main/knowledge-store.js';
 import { Registry } from '../src/main/registry.js';
 import { HostRegistry } from '../src/main/host-registry.js';
 import { Store } from '../src/main/store.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * THE REGISTRY'S FILES ARE GENIE-HOST'S (the host split, P3.2: plan §11c). One writer of workspaces.json and agents.json:
@@ -27,7 +28,7 @@ const dirs: string[] = [];
 const closers: Array<() => void> = [];
 afterEach(async () => {
     for (const c of closers.splice(0)) c();
-    for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    for (const d of dirs.splice(0)) await rmHome(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
 async function rig() {

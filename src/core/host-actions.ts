@@ -25,7 +25,6 @@ export const HOST_ACTIONS = {
     'agent.choose-program': check,
     'agent.delete': answer,
     // Its login window is brought up when it is open already.
-    'agent.design-sign-in': check,
     'agent.diagnose': check,
     'agent.models': check,
     'agent.mount': answer,

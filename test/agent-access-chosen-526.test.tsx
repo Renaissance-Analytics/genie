@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { JsonObject } from '@particle-academy/prism-mcp';
@@ -17,6 +17,7 @@ import { genieTools, type Registration } from '../src/main/mcp-tools.js';
 import { Registry } from '../src/main/registry.js';
 import { Store } from '../src/main/store.js';
 import { AgentView, type AgentOpsProps } from '../src/renderer/components/AgentView.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * "WHO MAY MESSAGE <agent>" CAN NAME AGENTS (Tynn #526; the owner, 2026-11-08, on weaver's settings: "the agent access
@@ -61,7 +62,7 @@ async function prepare(): Promise<void> {
  */
 afterEach(async () => {
     await setup.catch(() => undefined);
-    await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+    await rmHome(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
 });
 
 const all = (): readonly AgentRecord[] => [...registry.listAgents()];

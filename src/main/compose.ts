@@ -463,6 +463,7 @@ export async function composeWith(input: ComposeInput): Promise<WindowServices> 
                 await flows.flushed();
                 await ownHosting?.settled();
                 knowledge.close();
+                await inbox.close();
             })();
             return down;
         },

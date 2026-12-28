@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -18,6 +18,7 @@ import { InboxStore } from '../src/main/inbox-store.js';
 import type { IssueWatchDump, IssueWatchHostEvent } from '../src/main/issue-watch-host.js';
 import { HOST_NATIVE_TOOLS, WINDOW_ACTIONS, hostRegistrations, runsInWindow, windowClosedRefusal } from '../src/main/mcp-host-tools.js';
 import { genieTools, type Caller, type Registration } from '../src/main/mcp-tools.js';
+import { rmHome } from './helpers/mail.js';
 
 /*
  * CLIENT/HOST SPLIT STEP 2g, THE TYNN FAMILY (Tynn #934 task #1474; the last `move:2g` rows of #913). What main still asked
@@ -197,7 +198,7 @@ describe('checkIssues runs in genie-host, on its own IssueWatch', () => {
         inbox = await InboxStore.open(dir);
         attention = await AttentionStore.open(dir, inbox);
     });
-    afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+    afterEach(async () => { await rmHome(dir, { recursive: true, force: true }); });
 
     /** genie-host's tools as it serves them (hostRegistrations), over a fake IssueWatch service, with NO window connected. */
     async function rig(dumpNow: IssueWatchDump, options: { refresh?: (workspaceId: string) => Promise<unknown> } = {}) {

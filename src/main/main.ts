@@ -4,7 +4,7 @@ import { guestAskNotice, newGuestAsks } from '../core/pair-confirm.js';
 import { HeadroomFeed, headroomBufferMs } from '../core/headroom-board.js';
 import type { Headroom, ReadingStamp } from '../core/headroom.js';
 import { MainErrorBook, dismissMainError, installMainErrorPolicy, retryHostCopy } from '../core/main-errors.js';
-import { updateIsIn } from '../core/update-failed.js';
+import { updateIsInWindow } from '../core/update-failed.js';
 import { forwardRendererConsole } from '../core/render-error.js';
 import { relayWorkstationOf, remoteFromSearch, remoteWindowSearch } from '../core/remote-window.js';
 import { takeOverRouteOf, takeOverTerminalOf } from '../core/take-over-route.js';
@@ -473,8 +473,8 @@ async function moveAgentConfigs(workspaces: readonly { id: string; path: string 
  */
 let hostSummaryNow: HostSummary = EMPTY_HOST_SUMMARY;
 /**
- * MAIN'S OWN PROTOCOL CLIENT (Tynn #896, 2b-2b): what main itself asks of the host (the tray's Log in and Claude Design
- * login) is a protocol call answered by genie-host, one connection per call, tunnelled over the engine link like the
+ * MAIN'S OWN PROTOCOL CLIENT (Tynn #896, 2b-2b): what main itself asks of the host (the tray's Log
+ * in) is a protocol call answered by genie-host, one connection per call, tunnelled over the engine link like the
  * window's door once the link is composed. Before that a call is refused as still starting.
  */
 const ownProtocol = ownProtocolClient();
@@ -1254,7 +1254,7 @@ async function boot(): Promise<void> {
             } else if (signal.kind === 'limit-alert' && typeof signal.title === 'string' && typeof signal.body === 'string') broadcast('genie:action', { agentId: null, kind: 'limit-alert', sound: typeof signal.sound === 'string' ? signal.sound : 'synth', title: signal.title, body: signal.body });
             // How an account switch came out (Tynn #482): every window shows it, with Retry when nothing changed.
             else if (signal.kind === 'account-switch') broadcast('genie:action', { agentId: null, kind: 'account-switch', outcome: (raw as { outcome?: unknown }).outcome });
-            // Something about the accounts changed in the host (Claude Design's authorization, Tynn #480): windows read them again.
+            // Something about the accounts changed in the host: windows read them again.
             else if (signal.kind === 'accounts-changed') broadcast('genie:action', { agentId: null, kind: 'accounts-changed' });
             // How a Claude sign-in or sign-out came out (Tynn #1011): every window says it, and reads the accounts again.
             else if (signal.kind === 'account-notice' && typeof signal.title === 'string' && typeof signal.body === 'string') broadcast('genie:action', { agentId: null, kind: 'account-notice', title: signal.title, body: signal.body, retry: (raw as { retry?: unknown }).retry, about: (raw as { about?: unknown }).about });
@@ -1520,7 +1520,7 @@ async function boot(): Promise<void> {
         // An update that was not installed (the host keeps its record): said until the person puts it away (Tynn #1361). A window that
         // is that update, or a later one, says nothing and has the record cleared: genie-host can be older than its window.
         replica.onFailedInstall((notice) => {
-            const isIn = notice !== null && updateIsIn(notice, app.getVersion());
+            const isIn = notice !== null && updateIsInWindow(notice, app.getVersion(), ownClientBuild);
             if (isIn) void replica.clearFailed(notice.at).catch((error: unknown) => { lifecycleLog(`update: the record of a failed update that is in by now was not cleared: ${error instanceof Error ? error.message : String(error)}`); });
             mainErrors.updateFailed(isIn ? null : notice);
         });

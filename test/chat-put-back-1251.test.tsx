@@ -11,7 +11,6 @@ import { buildCarryOver } from '../src/core/carry-over.js';
 import { chatMessages } from '../src/core/chat-view.js';
 import { resumeAfterCliUpdate } from '../src/core/cli-update-drain.js';
 import { cutWorkWords } from '../src/core/cut-work.js';
-import { DESIGN_LOGIN_RAN } from '../src/core/design-login.js';
 import { rateLimitWarning } from '../src/core/headroom.js';
 import { agentRecord, mintAgentId, threadKeyFor, type AgentId } from '../src/core/identity.js';
 import { reminderText } from '../src/core/inbox-reminders.js';
@@ -386,9 +385,11 @@ describe('whose words a line of the provider\'s file is', () => {
         for (const nobody of [codex(T, 'user', 'rules', 'agents_md.instructions'), codex(T, 'user', '<environment_context>x'), codex(T, 'user', '# AGENTS.md instructions for x'), codex(T, 'developer', 'rules')]) expect(words(nobody, 'codex')).toBeNull();
     });
 
+    /** What a Genie before beta.70 told its agents: chats of that time still hold it (Tynn #1381). */
+    const OLDER_DESIGN_LOGIN = 'Claude Design login was run on this machine. Retry what needed it (the call that asked for /design-login). If it is refused again, say so: Genie will offer the login again.';
     it('what Genie said is Genie\'s, never the person\'s: every message it sends by itself, and all it puts above theirs', () => {
         const cut = cutWorkWords({ subagents: [], tasks: [], jobs: [] } as never, { from: 'A', to: 'B', turnCut: true })!;
-        for (const own of [RESUME_AFTER_RESTART, RESUME_AFTER_USER_RESTART, SIGNED_IN_AGAIN, DESIGN_LOGIN_RAN, LIMIT_RESUME_PROMPT, OVERLOAD_RESUME_PROMPT, resumeAfterCliUpdate('Claude Code'), resumeAfterMove('/a', '/b'), cut, keepGoingPrompt({ step: 1, of: 3, doing: 'x' } as never)]) expect(words(user(T, own))).toBe(`genie: ${own}`);
+        for (const own of [RESUME_AFTER_RESTART, RESUME_AFTER_USER_RESTART, SIGNED_IN_AGAIN, OLDER_DESIGN_LOGIN, LIMIT_RESUME_PROMPT, OVERLOAD_RESUME_PROMPT, resumeAfterCliUpdate('Claude Code'), resumeAfterMove('/a', '/b'), cut, keepGoingPrompt({ step: 1, of: 3, doing: 'x' } as never)]) expect(words(user(T, own))).toBe(`genie: ${own}`);
         expect(words(user(T, reminderText(2)))).toBeNull();
         expect(words(user(T, 'AgentInbox delivery: 1 message\n[]'))).toBeNull();
         const carried = buildCarryOver({ from: 'codex', to: 'claude', agentName: 'atlas', since: null, plan: [], rows: [{ at: T, event: { kind: 'message', speaker: 'agent', peerName: null, text: 'above\n\n---\n\nbelow' } }] })!.text;

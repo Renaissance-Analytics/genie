@@ -699,7 +699,7 @@ probe "a-hostile-path-is-refused" src/main/login-host.ts \
     test/shell-line-callers.test.ts "a quote that closes them"
 
 probe "a-hostile-provider-is-refused" src/main/login-host.ts \
-    "        if (!design && !PLAIN_NAME.test(provider)) return" "        if (false) return" \
+    "        if (!PLAIN_NAME.test(provider)) return" "        if (false) return" \
     test/shell-line-callers.test.ts "refused, and no terminal opens"
 
 echo "=== restored: every probed test file (green expected)"

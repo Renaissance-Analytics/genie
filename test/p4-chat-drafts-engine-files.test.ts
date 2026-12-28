@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -15,6 +15,7 @@ import { InboxStore } from '../src/main/inbox-store.js';
 import { KnowledgeStore } from '../src/main/knowledge-store.js';
 import type { LocalDraftsStore } from '../src/main/local-drafts-api.js';
 import { resourceDoor, resultValue } from './support/local-resource-door.js';
+import { rmHome } from './helpers/mail.js';
 
 type SourceStore = ChatDraftStore & { openFile(ref: unknown, options?: { signal?: AbortSignal }): Promise<BlobSource | null> };
 const cleanups: Array<() => Promise<void>> = [];
@@ -36,7 +37,7 @@ async function rig(options: { size?: number } = {}) {
     const bytes = new Uint8Array(options.size ?? 37).fill(0xa5), ref = await drafts.putFile(bytes), empty = await drafts.putFile(new Uint8Array());
     cleanups.push(async () => {
         await vi.waitFor(() => expect(closed.length).toBe(opened.length)); knowledge.close();
-        await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+        await rmHome(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     });
     return { home, drafts, stores, bytes, ref, empty, opened, closed, control, legacyRead };
 }
