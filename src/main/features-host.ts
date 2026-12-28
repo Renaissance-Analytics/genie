@@ -5,6 +5,8 @@ import { LatestPush } from '../core/latest-push.js';
 import type { Resolution } from '../core/inbox.js';
 import { hasFullControl } from '../core/full-control.js';
 import type { CallContext } from '../core/remote-protocol.js';
+import type { GenieMailSection } from '../core/genie-mail-inbox.js';
+import { isMailRead, type MailRead } from '../core/mail-reads.js';
 import type { FeatureAction, FeatureData } from '../renderer/features.js';
 import type { AttentionStore } from './attention-store.js';
 import type { FlowsApi } from './flows-host.js';
@@ -32,6 +34,7 @@ import { applyMachineFeatureAction, machineFeatureSnapshot, type MachineFeatureP
 import { applyToolchainCoreFeatureAction, readLanguages, rowsOfLang, toolchainSection, type ToolchainCheckControl } from './feature-toolchain.js';
 import type { Elevate } from '../core/elevation.js';
 import { mailShow, PersonMail, type PersonMailPort } from './feature-mail.js';
+import { FeatureQueue } from './feature-queue.js';
 
 /** Owned machine contributors. Supplying these ports never constructs another service graph. */
 export interface HostFeatureMachinePorts {
@@ -129,7 +132,7 @@ const CALLER_PENDING_LIMIT = 32;
 interface FeatureCaller {
     state: FeatureState;
     picks: HostPicks;
-    tail: Promise<void>;
+    readonly queue: FeatureQueue;
     pending: number;
     live: boolean;
 }
@@ -223,18 +226,18 @@ export class HostFeatures {
             const caller = this.#caller(context.connectionId);
             if (caller.pending >= CALLER_PENDING_LIMIT) throw new Error('this feature caller has too many pending actions; wait for them to finish');
             caller.pending++;
+            // Reading mail changes nothing another action goes by, so it waits for none (Tynn #1447).
+            if (isMailRead(action)) try { return await this.#readMail(action, context, caller); } finally { caller.pending--; }
             // Same-caller actions see the last committed view, including after a refusal. Other callers never wait here.
             // A Stop cannot queue behind the run it stops: it is answered at once, outside the caller's queue.
             if (action.kind === 'toolchain.stopCheck') return await this.#act(action, context, caller);
-            const work = caller.tail.then(async () => {
+            return await caller.queue.run(action.kind, async () => {
                 try {
                     this.#check(context);
                     if (!caller.live) throw new Error('this feature caller disconnected before its action began');
                     return await this.#act(action, context, caller);
                 } finally { caller.pending--; }
             });
-            caller.tail = work.then(() => {}, () => {});
-            return await work;
         } catch (error) {
             if (action.kind.startsWith('deck.')) this.ports.lifecycleLog?.(deckRefusalLine(action, error));
             throw error;
@@ -337,7 +340,7 @@ export class HostFeatures {
         this.#check(context);
         // These are replies to the action that requested them, never the next read or a broadcast.
         const { inboxThread: _thread, inboxSearch: _search, servedAttachment: _attachment,
-            servedQuestion: _question, flowSaved: _saved, mailList: _mailList, mailMessage: _mailMessage, mailPictures: _mailPictures, mailWhose: _mailWhose, mailDone: _mailDone, ...retained } = next;
+            servedQuestion: _question, flowSaved: _saved, mailList: _mailList, mailDone: _mailDone, ...retained } = next;
         // A completed business operation may answer, but can never recreate a view released while it waited.
         if (caller.live) caller.state = retained;
         // Knowledge and the file-health report have no store change signal. Other owned stores invalidate themselves.
@@ -345,29 +348,46 @@ export class HostFeatures {
         return answer;
     }
 
-    /** THE SIDEBAR INBOX (Tynn #1135): Genie Mail's list and one message, answered to the action that asked. */
-    async #applyMail(action: FeatureAction, next: FeatureState, context: CallContext): Promise<boolean> {
-        if (action.kind !== 'mail.list' && action.kind !== 'mail.read' && action.kind !== 'mail.pictures' && action.kind !== 'mail.setUp'
-            && action.kind !== 'mail.whose' && action.kind !== 'mail.delete' && action.kind !== 'mail.readAll') return false;
+    #mailHere(): PersonMail {
         if (!this.#mail) throw new Error('this Genie has no Genie Mail (doctor mode runs none); nothing was read');
+        return this.#mail;
+    }
+
+    /**
+     * THE SIDEBAR INBOX, READ (Tynn #1135, #1447): the answer is the mail alone, so no other part of the snapshot is built or
+     * waited for. A window of an older Genie does not ask for it alone, and takes the answer for the whole snapshot: it gets that.
+     */
+    async #readMail(action: MailRead, context: CallContext, caller: FeatureCaller): Promise<FeatureData> {
+        const mail = this.#mailHere();
         // Making and starting an engine on this machine takes full control of it; anyone else is answered with how it stands (Tynn #1242).
-        const setUp = hasFullControl(context);
-        // Every workspace's mail is one Mailpit's, so what empties it is as much this machine's (Tynn #1431).
-        if (action.kind === 'mail.whose' || action.kind === 'mail.delete' || action.kind === 'mail.readAll') {
-            if (!setUp) throw new Error('only someone with full control of this machine deletes Genie Mail or marks it all read');
-            if (action.kind === 'mail.whose') { next.mailWhose = await this.#mail.whose(); return true; }
-            const show = mailShow(action.show);
-            next.mailDone = action.kind === 'mail.delete' ? await this.#mail.remove(action.ids) : await this.#mail.readAll(show);
-            // The list as it is now, so the rows change as the answer comes. Not read: what came of it is still the answer.
-            next.mailList = await this.#mail.list(undefined, { setUp: false, show }).catch(() => null);
+        const full = hasFullControl(context);
+        if (action.kind === 'mail.whose' && !full) throw new Error(MAIL_NOT_YOURS);
+        const asked: Partial<GenieMailSection> = action.kind === 'mail.list' ? { list: await mail.list(typeof action.limit === 'number' && Number.isFinite(action.limit) ? action.limit : undefined, { setUp: full, show: mailShow(action.show) }) }
+            : action.kind === 'mail.read' ? { message: await mail.read(action.id) }
+            : action.kind === 'mail.pictures' ? { pictures: await mail.pictures(action.id, action.urls) }
+            : { whose: await mail.whose() };
+        this.#check(context);
+        if (action.alone === true) return { seq: ++this.#seq, mail: { ...mail.section(), ...asked } } as FeatureData;
+        const whole = await this.#snapshot(this.#toolFacts.toolStatuses === null ? caller.state : { ...caller.state, ...this.#toolFacts }, context);
+        this.#check(context);
+        return { ...whole, mail: { ...mail.section(), ...asked } };
+    }
+
+    /** What changes Genie Mail (Tynn #1242, #1431), answered to the action that asked. */
+    async #applyMail(action: FeatureAction, next: FeatureState, context: CallContext): Promise<boolean> {
+        if (action.kind !== 'mail.setUp' && action.kind !== 'mail.delete' && action.kind !== 'mail.readAll') return false;
+        const mail = this.#mailHere(), full = hasFullControl(context);
+        if (action.kind === 'mail.setUp') {
+            if (!full) throw new Error('only someone with full control of this machine sets Genie Mail up');
+            await mail.setUp();
             return true;
         }
-        if (action.kind === 'mail.setUp') {
-            if (!setUp) throw new Error('only someone with full control of this machine sets Genie Mail up');
-            await this.#mail.setUp();
-        } else if (action.kind === 'mail.list') next.mailList = await this.#mail.list(typeof action.limit === 'number' && Number.isFinite(action.limit) ? action.limit : undefined, { setUp, show: mailShow(action.show) });
-        else if (action.kind === 'mail.pictures') next.mailPictures = await this.#mail.pictures(action.id, action.urls);
-        else next.mailMessage = await this.#mail.read(action.id);
+        // Every workspace's mail is one Mailpit's, so what empties it is as much this machine's (Tynn #1431).
+        if (!full) throw new Error(MAIL_NOT_YOURS);
+        const show = mailShow(action.show);
+        next.mailDone = action.kind === 'mail.delete' ? await mail.remove(action.ids) : await mail.readAll(show);
+        // The list as it is now, so the rows change as the answer comes. Not read: what came of it is still the answer.
+        next.mailList = await mail.list(undefined, { setUp: false, show }).catch(() => null);
         return true;
     }
 
@@ -436,7 +456,7 @@ export class HostFeatures {
             if (!oldest) throw new Error('feature callers are busy; try again when an action finishes');
             this.#release(oldest[0]);
         }
-        const caller: FeatureCaller = { state: emptyState(), picks: new HostPicks(), tail: Promise.resolve(), pending: 0, live: true };
+        const caller: FeatureCaller = { state: emptyState(), picks: new HostPicks(), queue: new FeatureQueue(this.ports.lifecycleLog), pending: 0, live: true };
         this.#callers.set(connectionId, caller);
         return caller;
     }
@@ -533,11 +553,12 @@ export class HostFeatures {
             toolchainUpdating: [...this.#work.values()].at(-1) ?? null,
             toolchainCheckRun: [...this.#checkRuns.values()].at(-1) ?? state.toolchainCheckRun ?? null });
         const browser = context ? this.#presentation(context)?.browser?.snapshot() : undefined;
-        const mail = this.#mail ? { ...this.#mail.section(), ...(state.mailList ? { list: state.mailList } : {}), ...(state.mailMessage ? { message: state.mailMessage } : {}), ...(state.mailPictures ? { pictures: state.mailPictures } : {}), ...(state.mailWhose ? { whose: state.mailWhose } : {}), ...(state.mailDone ? { done: state.mailDone } : {}) } : null;
+        const mail = this.#mail ? { ...this.#mail.section(), ...(state.mailList ? { list: state.mailList } : {}), ...(state.mailDone ? { done: state.mailDone } : {}) } : null;
         return { seq, ...personal, ...hosting, ...machine, ...(browser ? { browser: { ...hosting.browser, ...browser } } : {}), toolchain, mail };
     }
 }
 
+const MAIL_NOT_YOURS = 'only someone with full control of this machine deletes Genie Mail or marks it all read';
 const OWN_WINDOW = 'this feature action needs its caller’s own admitted local window; open Genie there and try again';
 function needsPresentation(action: FeatureAction): boolean {
     // Site opening keeps the shared hosting handler's canonical no-browser refusal; it receives only this caller's port.

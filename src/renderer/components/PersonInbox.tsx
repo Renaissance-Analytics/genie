@@ -40,6 +40,8 @@ export interface GenieMailPageViewProps {
     onOpen: (id: string | null) => void;
     /** Fetch these remote pictures of a mail; answers those that came, as data. */
     pictures?: AskPictures | undefined;
+    /** It has been read for LIST_WAIT_MS with no answer (Tynn #1447). */
+    late?: boolean | undefined;
     /** Read the list again, when it could not be read and nothing says what would mend that. */
     onAgain?: (() => void) | undefined;
     /** It is being read again. */
@@ -121,6 +123,36 @@ function SetupPane({ setup, onPress, busy, problem }: { setup: GenieMailSetup; o
             <span className="text-[14px] font-semibold text-[var(--fg-1)]">{say.title}</span>
             {why ? <span data-mail-setup-why="" className="max-w-full break-words text-[12px] text-[var(--fg-3)]">{why}</span> : null}
             <Button type="button" size="sm" color="blue" icon={say.go} loading={busy} disabled={busy} data-action="mail-setup" onClick={onPress}>{say.button}</Button>
+        </div>
+    );
+}
+
+/** How long a list is waited for before the page says that none came. One that comes later is still shown. */
+const LIST_WAIT_MS = 20_000;
+
+/** The list being read, with how long already. */
+function ReadingList() {
+    const [since] = useState(() => Date.now());
+    const [now, setNow] = useState(since);
+    useEffect(() => { const tick = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(tick); }, []);
+    return (
+        <div data-mail-loading="" className="flex min-h-0 flex-1 flex-col gap-3 px-6 py-10 text-[13px] text-[var(--fg-3)]">
+            <Progress indeterminate size="sm" color="blue" aria-label="Reading Genie Mail" />
+            <span className="flex items-center">
+                <span>Reading Genie Mail…</span>
+                <span data-mail-elapsed="" className="ml-auto font-mono text-[12px]">{formatElapsed(Math.max(0, now - since))}</span>
+            </span>
+        </div>
+    );
+}
+
+/** Why there is no list, and the button that reads it again. */
+function NoList({ reason, late, onAgain, busy }: { reason: string; late: boolean; onAgain?: (() => void) | undefined; busy: boolean }) {
+    return (
+        <div data-mail-problem="" {...(late ? { 'data-mail-late': '' } : {})} className="flex min-h-0 flex-1 flex-col items-center gap-3 px-6 py-10 text-center">
+            <Icon name="inbox" size="lg" className="text-[var(--fg-3)]" />
+            <span className="max-w-full break-words text-[13px] text-[var(--fg-2)]">{reason}</span>
+            {onAgain ? <Button type="button" size="sm" color="blue" icon="rotate-cw" loading={busy} disabled={busy} data-action="mail-again" onClick={onAgain}>Try again</Button> : null}
         </div>
     );
 }
@@ -277,17 +309,14 @@ function Reading({ id, item, message, problem, now, onBack, pictures, onDelete }
 
 export function GenieMailPageView(p: GenieMailPageViewProps) {
     const list = p.list;
+    const none = p.late ? <NoList late reason={`Genie Mail did not answer within ${LIST_WAIT_MS / 1000} seconds.`} onAgain={p.onAgain} busy={p.againBusy === true} /> : <ReadingList />;
     // One thing over the whole page while there is no mail to choose from and none open.
     const whole = p.setup ? (
         <SetupPane setup={p.setup} onPress={p.onSetup} busy={p.setupBusy === true} problem={p.setupProblem ?? null} />
     ) : list === null ? (
-        <p data-mail-loading="" className="px-4 py-10 text-center text-[13px] text-[var(--fg-4)]">Reading Genie Mail…</p>
+        none
     ) : list.problem ? (
-        <div data-mail-problem="" className="flex flex-col items-center gap-3 px-6 py-10 text-center">
-            <Icon name="inbox" size="lg" className="text-[var(--fg-3)]" />
-            <span className="max-w-full break-words text-[13px] text-[var(--fg-2)]">{list.problem}</span>
-            {p.onAgain ? <Button type="button" size="sm" color="blue" icon="rotate-cw" loading={p.againBusy === true} disabled={p.againBusy === true} data-action="mail-again" onClick={p.onAgain}>Try again</Button> : null}
-        </div>
+        <NoList late={false} reason={list.problem} onAgain={p.onAgain} busy={p.againBusy === true} />
     ) : list.items.length === 0 && p.openId === null ? (
         <div data-mail-empty="" className="flex flex-col items-center gap-3 px-6 py-10 text-center">
             <Icon name="inbox" size="lg" className="text-[var(--fg-4)]" />
@@ -347,7 +376,7 @@ export function GenieMailPageView(p: GenieMailPageViewProps) {
                                 </span>
                             </div>
                         ) : null}
-                        {coming ? <p data-mail-loading="" className="min-h-0 flex-1 px-4 py-10 text-center text-[13px] text-[var(--fg-4)]">Reading Genie Mail…</p> : (
+                        {coming ? none : (
                             <ul className="min-h-0 flex-1 overflow-y-auto pb-[var(--toast-clear,0px)]">
                                 {items.map((item) => <li key={item.id}><Row item={item} open={item.id === p.openId} now={p.now} tick={tools?.ticks?.has(item.id)} onOpen={tools?.ticks ? tools.onTick : p.onOpen} /></li>)}
                             </ul>
@@ -459,9 +488,9 @@ function MailOfOne(p: GenieMailPageProps) {
     const [messageProblem, setMessageProblem] = useState<string | null>(null);
     const [setupBusy, setSetupBusy] = useState(false);
     const [setupProblem, setSetupProblem] = useState<string | null>(null);
-    /** Times the person asked for the list again; and whether the last of them is not answered yet. */
-    const [again, setAgain] = useState(0);
+    /** The person asked for the list again, and is not answered yet. */
     const [againBusy, setAgainBusy] = useState(false);
+    const [late, setLate] = useState(false);
     const [show, setShow] = useState<MailShow>(null);
     const [ticks, setTicks] = useState<ReadonlySet<string> | null>(null);
     const [emptying, setEmptying] = useState<Emptying | null>(null);
@@ -476,12 +505,36 @@ function MailOfOne(p: GenieMailPageProps) {
     useEffect(() => { here.current = true; return () => { here.current = false; asking.current = null; }; }, []);
     const under = useSyncExternalStore(away.subscribe, away.all, away.all);
 
+    /**
+     * THE LIST, ONE READ AT A TIME (Tynn #1447). `last` and `shown` number the reads: an answer is shown when it is newer than the one
+     * on screen, also when mail has arrived since it was asked for; `more` then has it read once more. `open` is the read that is
+     * waited for, and none is waited for longer than LIST_WAIT_MS.
+     */
+    const reads = useRef<{ last: number; shown: number; more: boolean; open: { readonly n: number; readonly of: MailShow; readonly timer: ReturnType<typeof setTimeout> } | null }>({ last: 0, shown: 0, more: false, open: null });
+    const readList = (): void => {
+        const r = reads.current, n = ++r.last, of = showing.current;
+        if (r.open) clearTimeout(r.open.timer);
+        const over = (): void => {
+            if (r.open?.n !== n) return;
+            clearTimeout(r.open.timer);
+            r.open = null;
+            if (r.more) readList();
+        };
+        r.more = false;
+        r.open = { n, of, timer: setTimeout(() => { setLate(true); setAgainBusy(false); over(); }, LIST_WAIT_MS) };
+        const listed = (l: GenieMailList): void => {
+            if (!here.current) return;
+            if (n > r.shown && showing.current === of) { r.shown = n; setList(l); setLate(false); setAgainBusy(false); }
+            over();
+        };
+        ports.current.list(of).then(listed, (error: unknown) => listed({ items: [], total: 0, problem: why(error) }));
+    };
     useEffect(() => {
-        let live = true;
-        const listed = (l: GenieMailList): void => { if (live) { setList(l); setAgainBusy(false); } };
-        ports.current.list(show).then(listed, (error: unknown) => listed({ items: [], total: 0, problem: why(error) }));
-        return () => { live = false; };
-    }, [p.changed, again, show]);
+        const r = reads.current;
+        if (r.open?.of === show) r.more = true;
+        else { setLate(false); readList(); }
+    }, [p.changed, show]);
+    useEffect(() => () => { const r = reads.current; if (r.open) clearTimeout(r.open.timer); r.open = null; r.more = false; }, []);
 
     /** Another one's mail: what had a tick is out of sight, so it has none any more. */
     const showOf = (next: MailShow): void => { setShow(next); setTicks((t) => (t ? new Set() : null)); };
@@ -489,7 +542,7 @@ function MailOfOne(p: GenieMailPageProps) {
     const gone = show !== null && list !== null && !list.problem && !list.setup && (list.total === 0 || (list.show === show && list.groups?.some((g) => g.id === show) === false));
     useEffect(() => { if (gone) showOf(null); }, [gone]);
 
-    const came = (c: MailCame): void => { if (c.list && (c.list.total === 0 || (c.list.show ?? null) === showing.current)) setList(c.list); };
+    const came = (c: MailCame): void => { if (c.list && (c.list.total === 0 || (c.list.show ?? null) === showing.current)) { reads.current.shown = reads.current.last; setList(c.list); } };
     const remove = async (ids: readonly string[]): Promise<GenieMailDone> => {
         const c = await ports.current.remove!(ids, showing.current);
         came(c);
@@ -552,7 +605,7 @@ function MailOfOne(p: GenieMailPageProps) {
     return (<>
         <GenieMailPageView
             list={list} openId={openId} message={message} messageProblem={messageProblem} now={p.now ?? Date.now()} onOpen={p.onOpen}
-            onAgain={() => { setAgainBusy(true); setAgain((n) => n + 1); }} againBusy={againBusy}
+            onAgain={() => { setAgainBusy(true); readList(); }} againBusy={againBusy} late={late}
             pictures={p.pictures} setup={setup} onSetup={pressSetup} setupBusy={setupBusy} setupProblem={setupProblem}
             tools={tools} away={under.filter((a) => a.at === at && a.run !== emptying?.run)}
         />

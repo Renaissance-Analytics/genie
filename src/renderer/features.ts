@@ -420,8 +420,17 @@ export function newestSnapshot(current: FeatureData, next: FeatureData): Feature
     return next.seq >= current.seq ? next : current;
 }
 
-export function isMailRead(action: { readonly kind: string }): boolean { void action; return false; }
-export function withAnswer(current: FeatureData, next: FeatureData): FeatureData { void current; return next; }
+/**
+ * The snapshot after an action's answer. One that carries the mail alone (Tynn #1447) brings its count and nothing else, and only
+ * when it is newer than what the window has. The window keeps its own number: a push started before it still brings the rest.
+ */
+export function withAnswer(current: FeatureData, answer: FeatureData): FeatureData {
+    if ('settings' in answer) return answer;
+    const { mail, seq } = answer as Pick<FeatureData, 'mail' | 'seq'>;
+    if (!mail || (seq !== undefined && current.seq !== undefined && seq < current.seq)) return current;
+    const { list: _list, message: _message, pictures: _pictures, whose: _whose, ...section } = mail;
+    return { ...current, mail: section };
+}
 
 /**
  * The window now drives ANOTHER host: what of the previous host's snapshot is kept until the new host's first one lands.

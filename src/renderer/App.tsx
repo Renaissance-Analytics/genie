@@ -61,7 +61,8 @@ import { NOT_SAVED_DECK_PREFIX, SAVE_CHAT_OPTION } from '../core/not-saved.js';
 import { WorkInHand } from './work-in-hand.js';
 import { fixStart, phoneStartFixes } from './start-fix.js';
 import { switchedOffIds, type CodexPutBack } from '../core/codex-not-used.js';
-import { EMPTY_FEATURES, forgetHost, newestSnapshot, toolchainRefusalOf, type ActOutcome, type FeatureAction, type FeatureData } from './features.js';
+import { isMailRead } from '../core/mail-reads.js';
+import { EMPTY_FEATURES, forgetHost, newestSnapshot, toolchainRefusalOf, withAnswer, type ActOutcome, type FeatureAction, type FeatureData } from './features.js';
 import { refusalReason } from './site-actions.js';
 import { deckAnswerRoute } from '../core/deck-resolve.js';
 import { deckApproval, refusalWords } from '../core/approval-answering.js';
@@ -2766,7 +2767,7 @@ function DesktopApp({ bridge }: AppProps) {
             }
             // The AgentInbox flyout reads its actions' answers (a thread, an attachment) and a send's refusal.
             mailAt={answersAt}
-            featureAsk={(action) => (resolvedBridge?.features ?? NO_FEATURES).act(action).then((data) => { setFeatures(data); return data; })}
+            featureAsk={(action) => (resolvedBridge?.features ?? NO_FEATURES).act(isMailRead(action) ? { ...action, alone: true } : action).then((data) => { setFeatures((cur) => withAnswer(cur, data)); return data; })}
             onSend={(id, text, attachments) => (id ? send(id, text, attachments ?? []) : Promise.resolve<ChatSendOutcome>({ kind: 'failed', reason: 'No agent to send to.' }))}
             onRestartAndSend={restartAndSend}
             onSendAllKept={sendAllKept}

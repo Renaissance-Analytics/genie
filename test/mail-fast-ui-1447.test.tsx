@@ -3,8 +3,9 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GenieMailItem, GenieMailList, GenieMailSection } from '../src/core/genie-mail-inbox.js';
+import { isMailRead } from '../src/core/mail-reads.js';
 import { GenieMailPage, type GenieMailPageProps, type MailCame } from '../src/renderer/components/PersonInbox.js';
-import { EMPTY_FEATURES, isMailRead, withAnswer, type FeatureData } from '../src/renderer/features.js';
+import { EMPTY_FEATURES, withAnswer, type FeatureData } from '../src/renderer/features.js';
 import { settle } from './inbox-genie-mail-1135.fixtures.js';
 
 /**

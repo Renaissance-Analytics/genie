@@ -1,6 +1,6 @@
 import { applyMachineFeatureAction, machineFeatureSnapshot } from './feature-machine.js';
-import type { GenieMailList, GenieMailMessage, GenieMailPictures } from '../core/genie-mail-inbox.js';
-import type { GenieMailDone, GenieMailWhose } from '../core/genie-mail-keep.js';
+import type { GenieMailList } from '../core/genie-mail-inbox.js';
+import type { GenieMailDone } from '../core/genie-mail-keep.js';
 import { applyToolchainCoreFeatureAction, toolchainSection } from './feature-toolchain.js';
 export { toolchainSection, toolchainStateFrom } from './feature-toolchain.js';
 import { applyHostingFeatureAction, hostingFeatureSnapshot } from './feature-hosting.js';
@@ -343,14 +343,8 @@ export interface FeatureState {
     inboxSearch?: InboxSearchResult | null;
     /** Transient: a decided question's record an `inbox.question` action asked for, served once. */
     servedQuestion?: { id: string; record: AskedRecord | null } | null;
-    /** Transient (Tynn #1135): the Genie Mail list a `mail.list` action asked for, served in its answer only. */
+    /** Transient (Tynn #1431): what came of deleting mail or marking it read, and the list after it, served in the answer only. */
     mailList?: GenieMailList | null;
-    /** Transient (Tynn #1135): the message a `mail.read` action opened, served in its answer only. */
-    mailMessage?: GenieMailMessage | null;
-    /** Transient (Tynn #1247): the remote pictures a `mail.pictures` action asked for, served in its answer only. */
-    mailPictures?: GenieMailPictures | null;
-    /** Transient (Tynn #1431): every mail by workspace, and what came of deleting or marking read, served in the answer only. */
-    mailWhose?: GenieMailWhose | null;
     mailDone?: GenieMailDone | null;
 }
 
