@@ -236,6 +236,7 @@ try {
     finishHelper('builder', 'h4', 'completed', REPORT);
     const finishedAt = Date.now();
     check('4a. it is said in the panel at once', await says('[data-helper="h4"]', 'Finished · Eleven reports were copies'), await textOf('[data-helper="h4"]'));
+    check('4a2. on one line, cut, beside those at work', await ev(() => document.querySelectorAll('[data-helper-mark="works"]').length >= 2 && [...document.querySelectorAll('[data-helper="h4"] span[title]')].every((s) => s.scrollWidth > s.clientWidth && s.clientHeight <= 18)));
     await chatShots('2-one-finished-its-result-at-once');
     check('4b. a click opens one on its own steps', await press('[data-helper="h2"]') && await says('[data-helper-work="h2"]', 'Check every link'), await textOf('[data-helper-work]'));
     const own = await ev(() => [...document.querySelectorAll('[data-surface="agent"] [data-stream-row]')].map((r) => r.textContent));
@@ -271,7 +272,7 @@ try {
     }
     await size(1440, 900);
     check('6e. a failure is in the chat after a minute, and has left the panel', await there('[data-helper-end="failed"]', 90_000) && await ev(() => document.querySelector('[data-helper="p3"]') === null), await textOf('[data-helper-end="failed"]'));
-    await chatShots('8-one-failed');
+    await chatShots('8-a-failure-in-the-chat-and-gone-from-the-panel');
     begin('planner', 'p13', 'Part 13: read all of it once more');
 
     say('7. a phone');
@@ -302,7 +303,8 @@ try {
     await onPhone();
     await press('[data-action="back"]');
     check('7e. the other agent’s', await press(`[data-mobile-agent="${AGENTS.builder}"]`) && await says('[data-helpers-count]', '6 helpers'));
-    await both('2-one-waits_phone-390');
+    check('7f. a finished one says the start of its report there, on one line, beside those at work', await says('[data-helper="h4"]', 'Finished · Eleven reports were copies', 5_000) && await ev(() => document.querySelectorAll('[data-helper-mark="works"]').length >= 2 && [...document.querySelectorAll('[data-helper="h4"] span[title]')].every((s) => s.scrollWidth > s.clientWidth && s.clientHeight <= 18)), await textOf('[data-chat-helpers]'));
+    await both('2-one-finished-its-result-at-once_phone-390');
 
     say('8. ten quiet minutes');
     cdp = desk;
