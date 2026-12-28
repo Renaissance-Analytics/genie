@@ -14,6 +14,9 @@ use std::path::Path;
 /// The command Windows starts for a genie:// link, below HKEY_CURRENT_USER.
 pub const LINK_KEY: &str = r"Software\Classes\genie\shell\open\command";
 
+/// The programs Windows starts for others, each below a number of its own: the one for Genie's notices among them.
+pub const NOTICES_KEY: &str = r"Software\Classes\CLSID";
+
 /// Two paths that name the same place as Windows reads them: either separator, any case.
 fn same(a: &Path, b: &Path) -> bool {
     let parts = |p: &Path| p.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect::<Vec<_>>();
@@ -55,6 +58,12 @@ pub fn command(roots: &Roots, key: &str) -> Result<bool, String> {
         Some(new) => crate::logon::reg::write(key, "", &new).map(|_| true),
         None => Ok(false),
     }
+}
+
+/// Not made yet: what Windows starts for a pressed notice is left as it is.
+#[cfg(windows)]
+pub fn notices(_roots: &Roots, _all: &str) -> Result<usize, String> {
+    Ok(0)
 }
 
 /// How long a start of the launcher waits for this: Windows' own shortcut code reads folders that may be slow or away.

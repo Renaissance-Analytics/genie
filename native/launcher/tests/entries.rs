@@ -64,7 +64,7 @@ fn a_command_keeps_everything_but_its_program() {
 #[cfg(windows)]
 mod on_windows {
     use super::common::live::*;
-    use super::common::shortcuts::{key_says, places, plain, read, remove_key, write, write_key, LinkEntry, Mine, Said};
+    use super::common::shortcuts::{key_says, places, plain, read, remove_key, write, write_key, Key, LinkEntry, Mine, Said};
     use super::*;
     use std::path::Path;
     use std::process::Stdio;
@@ -162,6 +162,26 @@ mod on_windows {
         remove_key(&test_run_key(&r));
     }
 
+    /// Windows starts what this entry names when a notice is pressed and Genie is not running. It stands under a number of
+    /// its own, written without quotes, and only Genie's own is touched.
+    #[test]
+    fn what_windows_starts_for_a_pressed_notice_names_it_too() {
+        let base = temp_dir("entries-notice");
+        let r = roots(&base);
+        let all = format!(r"{}\CLSID", test_run_key(&r));
+        let of = |id: &str| format!(r"{all}\{id}\LocalServer32");
+        assert_eq!(entries::notices(&r, &all), Ok(0), "no such entries at all");
+        write_key(&of("0a"), r"C:\Windows\System32\notepad.exe");
+        write_key(&of("0b"), &in_build(&r, BUILD).display().to_string());
+        write_key(&format!(r"{all}\0c"), "a number with no program");
+        assert_eq!(entries::notices(&r, &all), Ok(1));
+        assert_eq!(key_says(&of("0b")), Some(format!("\"{}\"", forward::path(&r).display())));
+        assert_eq!(key_says(&of("0a")).as_deref(), Some(r"C:\Windows\System32\notepad.exe"));
+        assert_eq!(key_says(&of("0c")), None, "nothing is made");
+        assert_eq!(entries::notices(&r, &all), Ok(0));
+        remove_key(&test_run_key(&r));
+    }
+
     /// The case after an update from a Genie that wrote its own program everywhere: nothing opened yet, and each of the
     /// old entries is there. By the time the first window starts, none of them names a build.
     #[test]
@@ -186,6 +206,10 @@ mod on_windows {
         let was = std::fs::read(&other).unwrap();
         let _entry = LinkEntry::set(&format!("\"{}\" \"%1\"", in_build(&r, BUILD).display()));
 
+        let notice = format!(r"{}\{id}", entries::NOTICES_KEY);
+        let _notice = Key(notice.clone());
+        write_key(&format!(r"{notice}\LocalServer32"), &in_build(&r, BUILD).display().to_string());
+
         let err = std::fs::File::create(r.data.join("open-stderr.log")).unwrap();
         let child = genie_in(&r, &key).arg("open").stdin(Stdio::null()).stdout(Stdio::null()).stderr(err).spawn().expect("the launcher starts");
         let _l = Launcher { child, roots: r.clone() };
@@ -198,6 +222,7 @@ mod on_windows {
             assert!(std::fs::metadata(l).unwrap().modified().unwrap() <= at, "{} was corrected after the window opened", l.display());
         }
         assert_eq!(key_says(entries::LINK_KEY), Some(format!("\"{}\" \"%1\"", forward::path(&r).display())), "{}", log());
+        assert_eq!(key_says(&format!(r"{notice}\LocalServer32")), Some(format!("\"{}\"", forward::path(&r).display())), "{}", log());
         assert_eq!(std::fs::read(&other).unwrap(), was, "a shortcut to something else is not written");
     }
 }

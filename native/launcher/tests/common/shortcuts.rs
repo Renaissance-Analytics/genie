@@ -133,6 +133,14 @@ pub fn remove_key(key: &str) {
     unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(key).as_ptr()) };
 }
 
+/// A key of a test's own: gone with it.
+pub struct Key(pub String);
+impl Drop for Key {
+    fn drop(&mut self) {
+        remove_key(&self.0);
+    }
+}
+
 /// This user's real genie:// entry, put back as it was when the test ends.
 pub struct LinkEntry(Option<String>);
 impl LinkEntry {
