@@ -177,9 +177,10 @@ describe('what the window keeps of an answer', () => {
         expect(withAnswer(now, alone(6, section({ unread: 1, changed: 2 })))).toBe(now);
     });
 
-    it('everything, from a host of an older Genie or to another action: as before', () => {
-        const whole: FeatureData = { ...EMPTY_FEATURES, seq: 3, mail: section({ list: listOf('m1') }) };
+    it('everything, from a host of an older Genie or to another action: taken when it is the newer one (Tynn #1458)', () => {
+        const whole: FeatureData = { ...EMPTY_FEATURES, seq: 9, mail: section({ list: listOf('m1') }) };
         expect(withAnswer(now, whole)).toBe(whole);
+        expect(withAnswer(now, { ...whole, seq: 3 })).toBe(now);
     });
 
     it('which actions only read mail', () => {
