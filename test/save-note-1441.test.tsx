@@ -88,7 +88,7 @@ describe('the setting', () => {
     });
     it('Settings shows the three choices with one line of what it does, and sets the one that is pressed', async () => {
         const box = document.body.appendChild(document.createElement('div')), root = createRoot(box), set: string[] = [];
-        await act(async () => { root.render(<AccountsSettings snapshot={{ providers: [] }} offerWindows="both" onSetOfferWindows={() => {}} saveNote={undefined} onSetSaveNote={(v) => set.push(v)} />); });
+        await act(async () => { root.render(<AccountsSettings snapshot={{ providers: [], offers: [] }} offerWindows="both" onSetOfferWindows={() => {}} saveNote={undefined} onSetSaveNote={(v) => set.push(v)} />); });
         const block = box.querySelector('[data-save-note]')!;
         expect(block.textContent).toContain('Tell agents to save when the limit is nearly used');
         expect(block.querySelectorAll('p')).toHaveLength(1);

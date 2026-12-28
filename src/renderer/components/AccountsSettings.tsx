@@ -86,7 +86,7 @@ export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, wh
                 <div data-save-note="" className="flex flex-col gap-1 text-xs text-[var(--fg-3)]">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span>Tell agents to save when the limit is nearly used</span>
-                        <MultiSwitch size="sm" list={SAVE_NOTE_CHOICES.map((c) => ({ value: c.value, label: c.label }))}
+                        <MultiSwitch size="sm" className="max-sm:[&_button]:px-1.5" list={SAVE_NOTE_CHOICES.map((c) => ({ value: c.value, label: c.label }))}
                             value={saveNoteChoice(saveNote)} onValueChange={(v) => onSetSaveNote(v)} aria-label="Tell agents to save when the limit is nearly used" />
                     </div>
                     <p>{SETTINGS.find((s) => s.key === SAVE_NOTE_SETTING)?.description}</p>
