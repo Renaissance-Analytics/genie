@@ -234,6 +234,10 @@ describe('installing one of them (Tynn #752)', () => {
         expect(reasonOf(await m.programs.install('aws-cli', true))).toContain('1603');
         expect(await m.programs.status('aws-cli')).toBeNull();
     });
+    it('AWS on Windows: a computer whose rules forbid it is said to be that, not a number alone', async () => {
+        const m = machine(windows); m.serveAws('2.44.8'); m.answers.msi = 1625;
+        expect(reasonOf(await m.programs.install('aws-cli', true))).toContain('the rules of this computer do not let you install programs. Ask whoever manages it (Windows Installer code 1625)');
+    });
     it('Google on Windows starts its own Python, never a batch file', async () => {
         const m = machine(windows); m.serveGoogle('596.0.2');
         await m.programs.install('gcloud', true);

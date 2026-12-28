@@ -154,7 +154,7 @@ describe('Sign in (Tynn #752)', () => {
     }, 60_000);
 
     it('what is typed reaches the program, and one that is not there is ENOENT', async () => {
-        const echo = startCloudProgram(process.execPath, ['-e', "process.stdin.once('data', (d) => process.exit(String(d).trim() === 'made-up-code' ? 7 : 1))"], { env: process.env as Record<string, string> });
+        const echo = startCloudProgram(process.execPath, ['-e', "process.stdin.once('data', (d) => process.exit(String(d).trim() === 'made-up-code' ? 7 : 1))"], { env: process.env as Record<string, string>, onText: () => {} });
         echo.write('made-up-code\n');
         expect((await echo.ended).exitCode).toBe(7);
         await expect(startCloudProgram('genie-made-up-program', [], { env: process.env as Record<string, string> }).ended).rejects.toMatchObject({ code: 'ENOENT' });
