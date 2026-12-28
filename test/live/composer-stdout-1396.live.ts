@@ -14,8 +14,9 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 
 import { availableParallelism, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { composerDirs } from '../../src/core/php-composer.js';
-import { PHP_RECIPES } from '../../src/core/php-versions.js';
+import { catalogVersions } from '../../src/core/php-releases.js';
 import { GenieComposer, nodeComposerPorts } from '../../src/main/composer-tool.js';
+import { PhpReleaseFeed } from '../../src/main/php-release-feed.js';
 import { httpFetchOver, installPhpVersion, nodePhpVersionsFs, phpVersionsRoot } from '../../src/main/php-versions.js';
 import { execFileRunner } from '../../src/main/toolchain-runner.js';
 
@@ -40,16 +41,25 @@ const at = (name: string, program: string): Php => ({ name, run: (args, more) =>
 
 const phps: Php[] = [];
 if (WINDOWS) {
-    const lines = PHP_RECIPES.map((r) => r.version).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
-    for (const version of [lines[0]!, lines.at(-1)!]) {
-        const php = await installPhpVersion(version, true, { platform, root: phpVersionsRoot(toolchain), fs: nodePhpVersionsFs(), run: execFileRunner, fetchBytes: net.bytes, fetchText: net.text, cpus: availableParallelism() });
-        if (php.kind === 'installed') phps.push(at(`PHP ${php.version}`, join(php.dir, 'php.exe')));
-        else check(false, `PHP ${version} to test with`, JSON.stringify(php).slice(0, 300));
-    }
+    // The oldest and the newest line php.net supports today, as Genie reads them at its start; one that needs a newer runtime of
+    // Microsoft's than this machine has is told, and the next one is taken.
+    const lines = catalogVersions(await new PhpReleaseFeed({ platform, fetchText: net.text, now: Date.now, timeoutMs: 60_000 }).refresh()).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+    const install = async (from: readonly string[]): Promise<string | null> => {
+        for (const version of from) {
+            const php = await installPhpVersion(version, true, { platform, root: phpVersionsRoot(toolchain), fs: nodePhpVersionsFs(), run: execFileRunner, fetchBytes: net.bytes, fetchText: net.text, cpus: availableParallelism() });
+            if (php.kind === 'installed') { phps.push(at(`PHP ${php.version}`, join(php.dir, 'php.exe'))); return php.version; }
+            told(`PHP ${version} was not tested: ${JSON.stringify(php).slice(0, 300)}`);
+        }
+        return null;
+    };
+    const oldest = await install(lines), newest = await install(lines.filter((v) => v !== oldest).reverse());
+    check(oldest !== null && newest !== null, `an old and a new PHP to test with, of ${lines.join(', ')}`, `${oldest} and ${newest}`);
     const zip = await net.bytes('https://windows.php.net/downloads/releases/archives/php-7.4.33-nts-Win32-vc15-x64.zip');
     const dir = join(root, 'php74');
     mkdirSync(dir);
     if (zip.ok) { writeFileSync(join(root, 'php74.zip'), zip.body); sh(join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'tar.exe'), ['-xf', join(root, 'php74.zip'), '-C', dir]); }
+    // The zip has no php.ini, so no openssl either, and Composer needs it.
+    if (existsSync(join(dir, 'php.exe'))) writeFileSync(join(dir, 'php.ini'), `extension_dir = "${join(dir, 'ext')}"\nextension=openssl\nextension=mbstring\n`);
     if (existsSync(join(dir, 'php.exe'))) phps.push(at('PHP 7.4.33', join(dir, 'php.exe')));
     else told(`PHP 7.4 on Windows was not tested: ${zip.ok ? 'it could not be unpacked' : zip.error}`);
 } else {
