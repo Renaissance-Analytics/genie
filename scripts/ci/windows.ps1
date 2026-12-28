@@ -363,6 +363,15 @@ function Row-launcher-unit {
     } finally {
         Pop-Location
     }
+    # composer.exe (Tynn #1396, native/composer): with a stand-in PHP.
+    Push-Location (Join-Path $Repo 'native\composer')
+    try {
+        Run 'cargo test (composer.exe)' { cargo test --locked --no-fail-fast --features test-php }
+        Run 'cargo build --release (composer.exe)' { cargo build --locked --release --bin composer }
+        Write-Output "COMPOSER SIZE win32 $((Get-Item 'target\release\composer.exe').Length) bytes"
+    } finally {
+        Pop-Location
+    }
 }
 
 # The Windows suite, with its sampler beside it and the 30 s per-test budget ci.yml gives it (the Windows runner is

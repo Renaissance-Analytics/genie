@@ -29,6 +29,7 @@ describe('what the scan sees', () => {
         ['a kit colour', '<Button className="bg-blue-600 text-white">a</Button>', 'background bg-blue-600'],
         ['a colour of the theme', '<Button className="bg-[var(--danger)]">a</Button>', 'background bg-[var(--danger)]'],
         ['a constant', 'const p = "bg-[var(--primary)]"; const a = <HostButton className={`m-1 ${p}`}>a</HostButton>;', 'background bg-[var(--primary)]'],
+        ['a button of a feature action', '<ActButton className="bg-blue-600">a</ActButton>', 'background bg-blue-600'],
         ['a function that picks', 'const chip = (on) => (on ? "bg-[var(--accent)]/15" : ""); const a = <Button className={chip(true)}>a</Button>;', 'background bg-[var(--accent)]/15'],
         ['a class over Fancy’s own colour', '<Button color="blue" className="bg-[var(--accent)]">a</Button>', 'background bg-[var(--accent)]'],
         ['another text on Fancy’s colour', '<Button color="blue" className="text-[var(--primary-fg)]">a</Button>', 'text text-[var(--primary-fg)]'],

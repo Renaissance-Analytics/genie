@@ -214,7 +214,7 @@ pub fn restart(ctx: &Context) {
         eprintln!("genie: restart: {why}");
     }
     opened(&ctx.roots);
-    if let Err(why) = start_client(&ctx.roots, vec!["--open-window".to_string()]) {
+    if let Err(why) = start_watched(ctx, "client", vec!["--open-window".to_string()]) {
         eprintln!("genie: restart: {why}");
     }
 }
@@ -287,7 +287,7 @@ fn host_build_for_clients(roots: &Roots, st: &state::State) -> Option<String> {
 }
 
 /// A window component's current build, verified, started with its own arguments and then `extra`.
-pub fn start_component(roots: &Roots, c: &Component, extra: Vec<String>) -> Result<Value, String> {
+fn start_component(roots: &Roots, c: &Component, extra: Vec<String>) -> Result<Value, String> {
     let st = state::read(&roots.state_file())?;
     let name = c.track.as_str();
     let build = st.track(name).and_then(|t| t.current.clone()).ok_or_else(|| format!("No {name} is installed on this computer."))?;
@@ -317,8 +317,19 @@ pub fn start_component(roots: &Roots, c: &Component, extra: Vec<String>) -> Resu
     Ok(json!({"pid": pid, "build": build, "component": c.id, "program": program_build}))
 }
 
-fn start_client(roots: &Roots, args: Vec<String>) -> Result<Value, String> {
-    start_component(roots, component("client").ok_or("no client component")?, args)
+/// GENIE OR ITS BROWSER STARTED, AND WATCHED (Tynn #1429): the one way every asker takes (a client's window, the tray, Restart,
+/// the logon, the icon), so a build on trial is judged by each start of it, whoever asked. `start_component` is this file's
+/// own for that reason. `id`: a component's (`client`, `browser`).
+pub fn start_watched(ctx: &Context, id: &str, args: Vec<String>) -> Result<Value, String> {
+    let c = component(id).ok_or_else(|| format!("no {id} component"))?;
+    let v = start_component(&ctx.roots, c, args)?;
+    started_window(ctx, &v);
+    Ok(v)
+}
+
+/// `genie --doctor`: the one start nobody watches. It needs no launcher running, and says nothing of an update.
+pub fn start_doctor(roots: &Roots) -> Result<Value, String> {
+    start_component(roots, component("client").ok_or("no client component")?, vec!["--doctor".to_string()])
 }
 
 /// The frames that answer one line.
@@ -436,22 +447,14 @@ pub fn handle_line(ctx: &Context, conn: &mut Connection, line: &str) -> Vec<Valu
             let _g = busy();
             opened(roots);
             let wanted = args.first().and_then(|a| a["host"].as_str()).map(str::to_string);
-            let started = start_client(roots, match wanted {
+            start_watched(ctx, "client", match wanted {
                 Some(h) => vec!["--host".to_string(), h],
                 None => vec!["--open-window".to_string()],
-            });
-            if let Ok(v) = &started {
-                started_window(ctx, v);
-            }
-            started
+            })
         }
         "launcher.startBrowser" => {
             let _g = busy();
-            let started = component("browser").ok_or_else(|| "no browser component".to_string()).and_then(|c| start_component(roots, c, Vec::new()));
-            if let Ok(v) = &started {
-                started_window(ctx, v);
-            }
-            started
+            start_watched(ctx, "browser", Vec::new())
         }
         "launcher.updates" => Ok(if crate::updates::wants_tools(&args) { crate::updates::view(&ctx.updates, roots) } else { crate::updates::view_tracks(&ctx.updates, roots) }),
         // A client window's "Updates (N)" (L6): the launcher's Updates window, opened once this answer is sent.
@@ -692,18 +695,14 @@ pub fn apply_track(ctx: &Arc<Context>, track: Track) -> Result<Value, String> {
 pub fn open_window(ctx: &Context) -> Result<Value, String> {
     let _g = ctx.busy.lock().unwrap_or_else(|p| p.into_inner());
     opened(&ctx.roots);
-    let v = start_client(&ctx.roots, vec!["--open-window".to_string()])?;
-    started_window(ctx, &v);
-    Ok(v)
+    start_watched(ctx, "client", vec!["--open-window".to_string()])
 }
 
 /// A Genie window on a host this computer paired with (`launcher.openWindow {host}`): the tray panel's host rows.
 pub fn open_window_on(ctx: &Context, host: &str) -> Result<Value, String> {
     let _g = ctx.busy.lock().unwrap_or_else(|p| p.into_inner());
     opened(&ctx.roots);
-    let v = start_client(&ctx.roots, vec!["--host".to_string(), host.to_string()])?;
-    started_window(ctx, &v);
-    Ok(v)
+    start_watched(ctx, "client", vec!["--host".to_string(), host.to_string()])
 }
 
 /// `launcher.uiProbe {surface: panel|pad, click?, close?}`: the page's own words, and the window driven as a person does.
@@ -919,7 +918,7 @@ fn retry<T>(bound: std::time::Duration, mut f: impl FnMut() -> Result<T, String>
 /// The same, with `ready` run on its own thread once the wire answers (what `genie` alone does: open Genie). With
 /// `handover` (`serve --handover <pid>`, L6) this launcher takes the endpoint and the lock the old launcher `pid` is
 /// letting go of, waiting for them as long as the handover is allowed to take.
-pub fn serve_then(roots: Roots, handover: Option<u32>, ready: impl FnOnce(&Roots) + Send + 'static) -> Result<(), String> {
+pub fn serve_then(roots: Roots, handover: Option<u32>, ready: impl FnOnce(&Context) + Send + 'static) -> Result<(), String> {
     let runtime = roots.runtime_dir();
     private_dir(&runtime)?;
     let bound = handover_bound();
@@ -965,7 +964,7 @@ pub fn serve_then(roots: Roots, handover: Option<u32>, ready: impl FnOnce(&Roots
         let ctx = Arc::clone(&ctx);
         std::thread::spawn(move || {
             let _g = ctx.busy.lock().unwrap_or_else(|p| p.into_inner());
-            ready(&ctx.roots);
+            ready(&ctx);
         });
     }
     auto_check(&ctx);

@@ -394,7 +394,9 @@ describe('whose words a line of the provider\'s file is', () => {
         expect(words(user(T, 'AgentInbox delivery: 1 message\n[]'))).toBeNull();
         const carried = buildCarryOver({ from: 'codex', to: 'claude', agentName: 'atlas', since: null, plan: [], rows: [{ at: T, event: { kind: 'message', speaker: 'agent', peerName: null, text: 'above\n\n---\n\nbelow' } }] })!.text;
         const warning = rateLimitWarning({ windows: [{ window: '5h', leftPct: 4, resetsAtMs: T + DAY, over: false }] } as never, T)!;
-        const above = [switchNoteFor({ to: 'B', from: 'A', movesLater: false, headroom: null, nowMs: T }), switchNoteFor({ to: 'B', from: 'A', movesLater: true, headroom: null, nowMs: T }), providerStopNote(explainProviderStop('cyberPolicy', { providerMessage: 'a\n\n---\n\nb' }), 2), warning, redockReorientation(iso(T))];
+        // And as it reads when no other account takes over (Tynn #1441).
+        const alone = [null, T + DAY].map((firstResetAtMs) => rateLimitWarning({ windows: [{ window: '5h', leftPct: 4, resetsAtMs: T + DAY, over: false }] } as never, T, { nobody: true, firstResetAtMs })!);
+        const above = [switchNoteFor({ to: 'B', from: 'A', movesLater: false, headroom: null, nowMs: T }), switchNoteFor({ to: 'B', from: 'A', movesLater: true, headroom: null, nowMs: T }), providerStopNote(explainProviderStop('cyberPolicy', { providerMessage: 'a\n\n---\n\nb' }), 2), warning, ...alone, redockReorientation(iso(T))];
         for (const note of [...above, carried]) expect(words(user(T, `${note}\n\n---\n\nmy own words`))).toBe('you: my own words');
         expect(words(user(T, `${above.join('\n\n---\n\n')}\n\n---\n\nmy own words`))).toBe('you: my own words');
         for (const theirs of ['one part\n\n---\n\nanother part', 'You have a point.\n\n---\n\nDo it.', 'Your plan has a hole.']) expect(words(user(T, theirs))).toBe(`you: ${theirs}`);
