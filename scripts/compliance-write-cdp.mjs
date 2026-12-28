@@ -14,6 +14,7 @@
  * and in the workspace's Compliance tab (Tynn #519, #1290), pressed as a person presses it:
  *   7 the warning where the answer was given     8 added to .gitignore: saved, and what applies is up to date
  *   9 it did not work: why, and Retry            10 git has the files already     11 taken out of git
+ *   11b a report was added to git since the warning: it comes back and says so, and nothing was taken out (Tynn #1225)
  *   12 "Write anyway" while Genie works on it    13 written anyway
  *   14 on a phone, the card says the folder that is taken out, and that reports go too (Tynn #1207)
  *   15 on the phone, the workspace's Compliance screen (Tynn #520)
@@ -61,7 +62,7 @@ const temp = join(root, 'tmp');
 for (const d of [runtime, data, temp]) mkdirSync(d, { recursive: true });
 const git = (cwd, ...args) => { const r = spawnSync('git', args, { cwd, encoding: 'utf8' }); if (r.status !== 0) throw new Error(`git ${args[0]}: ${r.stderr}`); return r.stdout; };
 const PROFILE = join('.ai', 'compliance', 'profile.json');
-const folders = Object.fromEntries(['storefront', 'notes', 'ledger', 'catalog', 'blocked', 'archive', 'gallery'].map((name) => {
+const folders = Object.fromEntries(['storefront', 'notes', 'ledger', 'catalog', 'blocked', 'archive', 'gallery', 'press'].map((name) => {
     const at = join(root, name);
     mkdirSync(at);
     writeFileSync(join(at, 'project.json'), `${JSON.stringify({ name, repos: [{ name, slug: 'host', path: '.' }] }, null, 2)}\n`);
@@ -69,7 +70,7 @@ const folders = Object.fromEntries(['storefront', 'notes', 'ledger', 'catalog', 
     git(at, 'remote', 'add', 'origin', `https://github.com/example/${name}.git`);
     return [name, at];
 }));
-for (const name of ['ledger', 'archive']) {
+for (const name of ['ledger', 'archive', 'press']) {
     mkdirSync(join(folders[name], '.ai', 'compliance'), { recursive: true });
     writeFileSync(join(folders[name], PROFILE), '{"version":1,"answers":{}}\n');
     git(folders[name], 'add', '.ai');
@@ -91,7 +92,7 @@ seedWhatsNewSeen(genieHome);
 // ── THE FAKE GITHUB: two public repos; of `notes` it says what GitHub says of a repo this sign-in does not see ──
 /** How long GitHub takes to answer: what Genie shows meanwhile can be looked at. */
 let slow = 0;
-const PUBLIC = ['storefront', 'ledger', 'catalog', 'blocked', 'archive', 'gallery'].map((name) => `example/${name}`);
+const PUBLIC = ['storefront', 'ledger', 'catalog', 'blocked', 'archive', 'gallery', 'press'].map((name) => `example/${name}`);
 let github = null;
 
 class Cdp {
@@ -345,6 +346,18 @@ try {
     const out11 = await settled('untrack');
     check(out11?.includes('all of .ai/compliance/') === true && !git(folders.archive, 'ls-files').includes('.ai') && Object.keys(saved('archive') ?? {}).length === 1, '11-git-has-them-no-more-and-they-are-still-here', JSON.stringify({ out11, files: git(folders.archive, 'ls-files') }));
     await shot('11-page-taken-out-of-git');
+
+    // Tynn #1225: git has a report by the time it is pressed.
+    const noReport = await answerOnPage('press');
+    reportInGit('press');
+    const has = git(folders.press, 'ls-files');
+    await pressAt('[data-waiting-option="untrack"]');
+    const back = await until('the warning to come back', async () => { const w = await waits(); return w?.failed ? w : null; }, 20_000);
+    check(noReport?.text.includes(FOLDER) === true && !noReport.text.includes(REPORTS) && back?.text.includes(REPORTS) === true && back.failed.includes('Nothing was taken out') && back.whole && !back.cut && git(folders.press, 'ls-files') === has && Object.keys(saved('press') ?? {}).length === 0,
+        '11b-a-report-added-meanwhile-is-named-first-and-nothing-was-taken-out', JSON.stringify({ noReport, back, files: git(folders.press, 'ls-files') }));
+    await shot('11b-page-reports-would-go-too');
+    await pressAt('[data-waiting-option="untrack"]');
+    check((await settled('untrack')) !== null && !git(folders.press, 'ls-files').includes('.ai') && Object.keys(saved('press') ?? {}).length === 1, '11c-the-second-press-does-it', git(folders.press, 'ls-files'));
 
     await answerOnPage('gallery');
     slow = 4_000;
