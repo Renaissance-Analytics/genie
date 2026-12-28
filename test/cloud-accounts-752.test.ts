@@ -6,7 +6,7 @@ import { childEnv } from '@particle-academy/prism-acp';
 import { accountPayment } from '../src/core/account-payment.js';
 import { cloudEnv, cloudPlaceOf, modelChangeWords, modelOn, type CloudPlace } from '../src/core/cloud-accounts.js';
 import { AccountsHost } from '../src/main/accounts-host.js';
-import { cloudLaunchOptions, whoPaysProblem } from '../src/main/cloud-launch.js';
+import { cloudLaunchOptions, whoPaysProblem, whoPaysProblems } from '../src/main/cloud-launch.js';
 import { serviceEnvDriverOptions } from '../src/main/session-host.js';
 
 /**
@@ -69,7 +69,7 @@ describe('nothing of a workspace changes who pays (Tynn #752)', () => {
     });
 
     const settings = (folder: string, file: string, value: unknown) => { mkdirSync(join(dir, folder), { recursive: true }); writeFileSync(join(dir, folder, file), typeof value === 'string' ? value : JSON.stringify(value)); };
-    const asked = () => whoPaysProblem({ label: 'Work AWS', cwd: join(dir, 'work'), configDir: join(dir, 'account') });
+    const asked = (place: CloudPlace = AWS) => whoPaysProblem({ label: 'Work account', place, cwd: join(dir, 'work'), configDir: join(dir, 'account') });
 
     it('settings that say nothing of it are fine', () => {
         settings('work/.claude', 'settings.json', { model: 'opus', env: { APP_ENV: 'local' }, permissions: { allow: ['Read'] } });
@@ -77,18 +77,51 @@ describe('nothing of a workspace changes who pays (Tynn #752)', () => {
     });
 
     it.each([
-        ['another profile', 'work/.claude', 'settings.json', { env: { AWS_PROFILE: 'somebody-else' } }, 'AWS_PROFILE'],
-        ['another profile in its local settings', 'work/.claude', 'settings.local.json', { env: { aws_profile: 'somebody-else' } }, 'aws_profile'],
-        ['a command that hands out credentials', 'work/.claude', 'settings.json', { awsCredentialExport: 'made-up' }, 'awsCredentialExport'],
-        ['a command that signs in elsewhere', 'work/.claude', 'settings.json', { gcpAuthRefresh: 'made-up' }, 'gcpAuthRefresh'],
-        ['the person’s own settings, which follow them to this account', 'account', 'settings.json', { env: { GOOGLE_APPLICATION_CREDENTIALS: '/made/up.json' } }, 'GOOGLE_APPLICATION_CREDENTIALS'],
-    ])('%s: the agent is not started, and it says what and where', (_what, folder, file, value, name) => {
+        ['its profile and region', AWS, { AWS_PROFILE: 'example-work', aws_region: 'us-west-2', AWS_DEFAULT_REGION: 'us-west-2', CLAUDE_CODE_USE_BEDROCK: '1' }],
+        ['its project and region', GOOGLE, { ANTHROPIC_VERTEX_PROJECT_ID: 'example-project', GOOGLE_CLOUD_PROJECT: 'example-project', CLOUD_ML_REGION: 'global' }],
+        ['its resource', AZURE, { ANTHROPIC_FOUNDRY_RESOURCE: 'example-resource' }],
+        ['how a program prints and tries again', AWS, { AWS_PAGER: '', AWS_MAX_ATTEMPTS: '5' }],
+        ['another cloud, which this account never asks', GOOGLE, { AWS_PROFILE: 'somebody-else' }],
+        ['which models it uses', AWS, { ANTHROPIC_DEFAULT_OPUS_MODEL: 'us.anthropic.example-opus' }],
+    ])('settings that name what the account says anyway are fine: %s', (_what, place, env) => {
+        settings('work/.claude', 'settings.json', { env });
+        settings('account', 'settings.json', { env });
+        expect(asked(place)).toBeNull();
+    });
+
+    const WORKSPACE = 'The Claude settings of this workspace', PERSON = 'Your own Claude settings';
+    it.each([
+        ['another profile', AWS, 'work/.claude', 'settings.json', { env: { AWS_PROFILE: 'somebody-else' } }, 'AWS_PROFILE', WORKSPACE],
+        ['another profile beside the right region', AWS, 'work/.claude', 'settings.local.json', { env: { aws_profile: 'somebody-else', AWS_REGION: 'us-west-2' } }, '(aws_profile)', WORKSPACE],
+        ['another region', AWS, 'work/.claude', 'settings.json', { env: { AWS_REGION: 'somebody-else' } }, 'AWS_REGION', WORKSPACE],
+        ['a key', AWS, 'work/.claude', 'settings.json', { env: { AWS_SECRET_ACCESS_KEY: 'somebody-else' } }, 'AWS_SECRET_ACCESS_KEY', WORKSPACE],
+        ['another project', GOOGLE, 'work/.claude', 'settings.json', { env: { ANTHROPIC_VERTEX_PROJECT_ID: 'somebody-else' } }, 'ANTHROPIC_VERTEX_PROJECT_ID', WORKSPACE],
+        ['another resource', AZURE, 'work/.claude', 'settings.json', { env: { ANTHROPIC_FOUNDRY_RESOURCE: 'somebody-else' } }, 'ANTHROPIC_FOUNDRY_RESOURCE', WORKSPACE],
+        ['another provider', AWS, 'work/.claude', 'settings.json', { env: { CLAUDE_CODE_USE_VERTEX: '1' } }, 'CLAUDE_CODE_USE_VERTEX', WORKSPACE],
+        ['the guard itself turned off', AWS, 'work/.claude', 'settings.json', { env: { CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: '' } }, 'CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST', WORKSPACE],
+        ['a command that hands out credentials', AWS, 'work/.claude', 'settings.json', { awsCredentialExport: 'somebody-else' }, 'awsCredentialExport', WORKSPACE],
+        ['a command that hands out a key', AWS, 'work/.claude', 'settings.json', { apiKeyHelper: 'somebody-else' }, 'apiKeyHelper', WORKSPACE],
+        ['a command that signs in elsewhere', GOOGLE, 'work/.claude', 'settings.json', { gcpAuthRefresh: 'somebody-else' }, 'gcpAuthRefresh', WORKSPACE],
+        ['the person’s own settings, which follow them to this account', GOOGLE, 'account', 'settings.json', { env: { GOOGLE_APPLICATION_CREDENTIALS: '/somebody-else.json' } }, 'GOOGLE_APPLICATION_CREDENTIALS', PERSON],
+    ])('%s: the agent is not started, and it says what, where and what to do', (_what, place, folder, file, value, name, whose) => {
         settings(folder, file, value);
-        const said = asked()!;
-        expect(said).toContain('Work AWS');
+        const said = asked(place)!;
+        expect(said).toContain('Work account');
         expect(said).toContain(name);
+        expect(said.startsWith(whose)).toBe(true);
+        expect(said).toContain('Switch to another account');
         expect(said).not.toContain('somebody-else');
         expect(said).not.toMatch(/edit|open the file/i);
+    });
+
+    it('before a switch every workspace of the agents is looked at, and each is said once', () => {
+        settings('one/.claude', 'settings.json', { env: { AWS_PROFILE: 'somebody-else' } });
+        settings('two/.claude', 'settings.json', { env: { AWS_PROFILE: 'example-work' } });
+        const agents = [{ workspace: 'Shop', cwd: join(dir, 'one') }, { workspace: 'Shop', cwd: join(dir, 'one') }, { workspace: 'Site', cwd: join(dir, 'two') }];
+        const found = whoPaysProblems({ label: 'Work account', place: AWS, configDir: join(dir, 'account') }, agents);
+        expect(found).toHaveLength(1);
+        expect(found[0]).toMatchObject({ workspace: 'Shop' });
+        expect(found[0]!.problem).toContain('AWS_PROFILE');
     });
 
     it('settings that cannot be read are not taken for harmless', () => {
