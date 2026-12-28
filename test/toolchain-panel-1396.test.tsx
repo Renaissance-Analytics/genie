@@ -32,6 +32,8 @@ describe('an open tool', () => {
         const own = at('[data-toolchain-aside] [data-machine-path]');
         expect(own).not.toBeNull();
         expect(own.closest('[data-toolchain-aside-path]')!.className).toContain('@min-[860px]:hidden');
+        // The page asks for a scan of its own when it opens.
+        sent = [];
         click(own.querySelector<HTMLElement>('[data-machine-path-apply]')!);
         expect(sent).toEqual([{ kind: 'toolchain.machinePath', apply: true, consent: true }]);
         expect(open()).toBe(true);
