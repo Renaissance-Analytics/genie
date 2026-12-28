@@ -4,7 +4,7 @@ import type { CouncilAskInput } from '../core/council-request.js';
 import { instructionShaped } from '../core/instruction-shape.js';
 import { secretIn, type EnvValues } from '../core/secret-scan.js';
 import type { Council, CouncilStore, Member, MembersChange, NewMember, NewProposal, PutTo, RoundView, Vote } from './council-store.js';
-import type { Keychain, SecretName } from './keychain.js';
+import { notReadBack, type Keychain, type SecretName } from './keychain.js';
 
 /**
  * WHO MAY DO WHAT IN A COUNCIL (Tynn #865, spec #499 §4.2 to 4.4): the one caller of council-store.ts that acts for agents.
@@ -65,7 +65,7 @@ export interface CouncilsForAgents {
     request_change(me: Me, input: CouncilChangeInput): Promise<{ readonly name: string }>;
 }
 
-const NO_KEEP = 'This computer’s keychain did not keep the member’s ballot key, so it was not admitted';
+const NO_KEEP = 'This computer’s keychain did not keep the member’s ballot key, so';
 const ballotKey = (publicKey: string): SecretName => `council/ballot/${keyIdOf(publicKey)}`;
 
 /** The fields of what somebody wrote that read like instructions, by where they are. */
@@ -94,14 +94,31 @@ export class CouncilDesk implements Omit<CouncilsForAgents, 'request' | 'request
 
     // --- The owner's side --------------------------------------------------------------------------------------------
 
-    /** A new member's ballot key, kept in the keychain: its public half. */
-    async #newKey(): Promise<string> {
+    /** A new member's ballot key, kept in the keychain: its public half. `so`: what did not happen when it is not kept. */
+    async #newKey(so = 'it was not admitted'): Promise<string> {
         const key = generateKey();
         const name = ballotKey(key.public_key);
         const kept = await this.#p.keychain.set(name, key.secret_key);
-        const back = kept.ok ? await this.#p.keychain.get(name) : null;
-        if (back?.kind !== 'value' || back.value !== key.secret_key) throw new CouncilError(kept.ok ? NO_KEEP : `${NO_KEEP}: ${kept.reason}`);
-        return key.public_key;
+        const why = kept.ok ? notReadBack(await this.#p.keychain.get(name), key.secret_key) : kept.reason;
+        if (why === null) return key.public_key;
+        // It may show up later: nobody votes with it.
+        await this.#p.keychain.delete(name);
+        throw new CouncilError(`${NO_KEEP} ${so}: ${why}`);
+    }
+    /** A ballot key for each member of a council that is still to be made: all of them, or none and it throws (Tynn #1446). */
+    async keysFor(count: number): Promise<string[]> {
+        const made: string[] = [];
+        try {
+            while (made.length < count) made.push(await this.#newKey('nothing was made'));
+            return made;
+        } catch (error) {
+            await this.dropKeys(made);
+            throw error;
+        }
+    }
+    /** Keys of a council that was not made. */
+    async dropKeys(publicKeys: readonly string[]): Promise<void> {
+        for (const key of publicKeys) await this.#p.keychain.delete(ballotKey(key));
     }
     /**
      * Deletes those of these keys that no member votes with. Asked of the council itself, not of how the write ended: it can
@@ -117,9 +134,9 @@ export class CouncilDesk implements Omit<CouncilsForAgents, 'request' | 'request
         return store.members(council).find((m) => m.member === member && m.state !== 'removed')?.admission.ballot_key ?? null;
     }
 
-    /** Admits an agent, with a ballot key of its own. */
-    async admit(council: string, member: Omit<NewMember, 'ballot_key'>): Promise<Member> {
-        const store = this.#store(), key = await this.#newKey();
+    /** Admits an agent, with a ballot key of its own: made now, or one of `keysFor`. */
+    async admit(council: string, member: Omit<NewMember, 'ballot_key'>, made?: string): Promise<Member> {
+        const store = this.#store(), key = made ?? await this.#newKey();
         try {
             return await store.admit(council, { ...member, ballot_key: key });
         } finally {

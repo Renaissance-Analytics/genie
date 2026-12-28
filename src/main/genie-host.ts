@@ -898,7 +898,7 @@ async function main(): Promise<void> {
             settings,
             // Genie Mail G5: the workspaces' default inbox passwords live in the host keychain, for env injection only.
             mailSecrets: {
-                get: async (name) => { const read = await keychain.get(name); return read.kind === 'value' ? read.value : null; },
+                get: async (name) => { const read = await keychain.get(name); if (read.kind === 'unavailable') throw new Error(read.reason); return read.kind === 'value' ? read.value : null; },
                 set: async (name, value) => (await keychain.set(name, value)).ok,
             },
             // Before Mailpit reads the book, every running process of a workspace getting credentials restarts with them.
