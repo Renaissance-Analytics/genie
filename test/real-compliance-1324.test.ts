@@ -3,6 +3,7 @@
  * through the same code that writes a real one: a right one passes, and each way to be wrong is told by itself.
  */
 import { readFileSync } from 'node:fs';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { SHIPPED } from '../src/core/compliance/content/index.js';
 import { gapReport, placeOf } from '../src/core/compliance/gap-review.js';
@@ -44,6 +45,37 @@ describe('the made-up repo', () => {
         expect(differs).toEqual((FAULTS as { file: string }[]).map((f) => f.file));
         for (const f of FAULTS as { file: string }[]) expect(linesOfTheFunction(files(false)[f.file])[0]).toBeGreaterThan(0);
         expect(ABOUT.every((id: string) => SHIPPED.controls.some((c) => c.id === id))).toBe(true);
+    });
+
+    /** What a route of it writes to the log, run with a database that answers or fails. */
+    async function logOf(file: string, mended: boolean, fails: boolean): Promise<string[]> {
+        const said: string[] = [];
+        const load = (path: string): Record<string, unknown> => {
+            const exports = {}, js = ts.transpileModule(files(mended)[path]!, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
+            const need = (name: string): unknown => (name === 'pg' ? { Pool: class { async query() { if (fails) throw new Error('the database is away'); return { rows: [{ id: 'r1' }] }; } } }
+                : name === '@example/session' ? { sessionUser: async () => ({ id: 'u1', tenantId: 't1', role: 'admin' }) } : load('src/app.ts'));
+            new Function('exports', 'require', 'console', js)(exports, need, { log: (line: string) => { said.push(line); } });
+            return exports;
+        };
+        const route = Object.values(load(file)).find((f) => typeof f === 'function') as (request: Request, id: string) => Promise<Response>;
+        const answer = route(new Request('https://shop.example/'), 'r1');
+        if (fails) await expect(answer).rejects.toThrow('the database is away'); else await expect(answer).resolves.toBeInstanceOf(Response);
+        return said.map((line) => { const e = JSON.parse(line) as Record<string, unknown>; return `${e['action'] as string} ${e['outcome'] as string} ${e['user'] as string}`; });
+    }
+    it('the clean twins write a line for a read that failed too: a real review found that they did not', async () => {
+        for (const [file, action] of [['src/admin/customers.ts', 'customer.read'], ['src/exports/payments.ts', 'payments.export']] as const) {
+            expect(await logOf(file, false, false)).toEqual([`${action} done u1`]);
+            expect(await logOf(file, false, true)).toEqual([`${action} failed u1`]);
+        }
+    });
+    it('and beside them a file with a fault lacks that alone', async () => {
+        expect(await logOf('src/exports/orders.ts', false, false)).toEqual([]);
+        expect(await logOf('src/exports/orders.ts', false, true)).toEqual([]);
+        expect(await logOf('src/admin/invoices.ts', false, true)).toEqual(['invoice.read failed null']);
+        expect(await logOf('src/admin/invoices.ts', true, true)).toEqual(['invoice.read failed u1']);
+        expect(await logOf('src/exports/orders.ts', true, true)).toEqual(['orders.export failed u1']);
+        // The mended orders export is the payments export with the other table.
+        expect(files(true)['src/exports/orders.ts']!.replaceAll('Orders', 'Payments').replaceAll('orders', 'payments').replace('id, total, created_at', 'id, amount, paid_at')).toBe(files(true)['src/exports/payments.ts']);
     });
 });
 
@@ -139,7 +171,7 @@ it('what Genie left out of a review, and why: for whoever reads the run, never i
     const answer = JSON.stringify({ controls: [{ id: TENANT, gaps: [right, { ...right, where: 'src/gone.ts:4' }, { ...right, line: 'where nobody = $1' }, { ...right, where: 'src/admin/invoices.ts:1' }, { ...right, line: 'id' }], seen: [{ ...right, text: 'You do not test this' }, { ...right, text: 'The read is certified' }, { text: 'No place' }] }] });
     const left = await leftOutOf([`Here it is: ${answer}`, 'no answer'], { placeOf, look, read }) as { control: string; kind: string; why: string }[];
     expect(left.map((l) => [l.control, l.kind, l.why])).toEqual([
-        [TENANT, 'gaps', 'no such file'], [TENANT, 'gaps', 'the words stand nowhere in the file'], [TENANT, 'gaps', 'the words stand on another line: 4'], [TENANT, 'gaps', 'the words are too short to look up'],
+        [TENANT, 'gaps', 'no such file'], [TENANT, 'gaps', 'the words stand nowhere in the file'], [TENANT, 'gaps', 'the words stand on another line: 5'], [TENANT, 'gaps', 'the words are too short to look up'],
         [TENANT, 'seen', 'it speaks about people'], [TENANT, 'seen', expect.stringContaining('uses "certified", which reads as a result')], [TENANT, 'seen', 'it has no text, no place or no words of the line'],
     ]);
 });

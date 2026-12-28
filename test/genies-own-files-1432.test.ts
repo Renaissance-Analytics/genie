@@ -335,6 +335,9 @@ describe('the report says what was not looked at', () => {
     it('and the reviewer is told it before it looks', () => {
         for (const step of gapSteps()) expect(step.prompt).toContain('Genie does not look at files that git ignores, nor at what it writes for itself');
     });
+    it('and that a thing done in one place and missing in another is named in both', () => {
+        for (const step of gapSteps()) expect(step.prompt).toContain('When the same kind of thing is done in one place and missing in another, name both places: the one under "seen", the other under "gaps".');
+    });
 });
 
 it('a run with a real model says why such a place was left out (scripts/real-compliance.mjs)', async () => {
