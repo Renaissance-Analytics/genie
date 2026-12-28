@@ -109,6 +109,7 @@ const bridge: PreloadBridge = {
             return () => { ipcRenderer.removeListener('genie:unsaved-files-asked', handler); };
         },
         mayInstall: () => ipcRenderer.invoke('genie:unsaved-files-may-install') as Promise<boolean>,
+        notInstalled: () => { ipcRenderer.send('genie:unsaved-files-not-installed'); },
     },
     // The connected machine's questions in THIS machine's question window (Tynn #726): reported while driving it; an
     // answer main sends back is put to the host here, and how it went is said to main.

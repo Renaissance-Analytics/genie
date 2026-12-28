@@ -5,6 +5,7 @@ import type { SecurityAbout } from '../core/security-notices.js';
 import type { ApplyWhen, BudgetDecision, DeletePlan, SwitchDecision } from '../core/agent-ops.js';
 import type { FilesViewEvent, FilesViewWant } from '../core/local-files-watch.js';
 export type { FilesViewEvent, FilesViewWant } from '../core/local-files-watch.js';
+import { installAsked } from './kept-files.js';
 import { localSession, type LocalProtocolControl, type WorkspaceProtocolKey } from './local-session.js';
 import type { BoardActionInput, BoardLiveSignal, BoardScope, TynnBoardHost } from '../core/tynn-board.js';
 import type { TynnPage, TynnPageActionInput, TynnPageQuery, TynnTabHost } from '../core/tynn-pages.js';
@@ -912,8 +913,7 @@ export function pageBridge(preload: PreloadBridge): GenieBridge {
     const local = localSession(typeof window === 'undefined' ? undefined : window.genieLocalProtocol);
     const views = new AgentDetailViews<Omit<AgentDetail, 'rows'>, TimedEvent>(local.agentWire);
     const bridge: GenieBridge = { ...preload, workspaces: { ...preload.workspaces, ...local.workspaces }, agents: local.agents, localProtocol: local.control,
-        // Before anything of an update starts: it closes Genie, and what is typed and cannot be kept would go (Tynn #1360).
-        updates: { ...local.updates, install: async () => (await preload.unsavedFiles?.mayInstall?.() === false ? null : local.updates.install()) }, tynnRecheck: local.tynnRecheck, activity: local.activity, activityLog: local.activityLog, councils: local.councils, compliance: local.compliance, access: local.access, onHeadroom: local.onHeadroom, accountRetry: local.accountRetry,
+        updates: { ...local.updates, install: () => installAsked(preload.unsavedFiles, () => local.updates.install()) }, tynnRecheck: local.tynnRecheck, activity: local.activity, activityLog: local.activityLog, councils: local.councils, compliance: local.compliance, access: local.access, onHeadroom: local.onHeadroom, accountRetry: local.accountRetry,
         accounts: local.accounts, accountsAct: local.accountsAct, keepAccountKey: local.keepAccountKey, dismissSwitchOffer: local.dismissSwitchOffer,
         crashReport: local.crashReport,
         chooseProviderProgram: local.chooseProviderProgram,

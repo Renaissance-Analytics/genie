@@ -117,6 +117,7 @@ export const IPC_INVENTORY: readonly IpcInventoryEntry[] = [
     ['genie:unsaved-files-here', 'window:unsaved-file'],
     ['genie:unsaved-files-answer', 'window:unsaved-file'],
     ['genie:unsaved-files-may-install', 'window:unsaved-file'],
+    ['genie:unsaved-files-not-installed', 'window:unsaved-file'],
     // A plugin's document in the files window that is not saved (Tynn #1312).
     ['genie:files-unsaved-hold', 'window:pop-out'],
     ['genie:files-unsaved-stay', 'window:pop-out'],

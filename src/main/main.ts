@@ -1545,7 +1545,7 @@ async function boot(): Promise<void> {
         // them (core/quit.ts installQuit). Measured on Windows before: the window shut everything down, the host with it.
         replica.onInstalling((scope) => {
             const how = installQuit(scope, launcherLink(process.env) !== null);
-            if (how === 'stay') { lifecycleLog('update: the launcher has the new client; this window stays open on its own build'); return; }
+            if (how === 'stay') { closing?.stays(); lifecycleLog('update: the launcher has the new client; this window stays open on its own build'); return; }
             lifecycleLog(how === 'exit-window' ? 'update: only the window is updated; this window exits, genie-host keeps running' : 'update: the host is installing; this window quits');
             updateQuitReady = true;
             quit.markRecorded();
@@ -1566,6 +1566,7 @@ async function boot(): Promise<void> {
         updates = replica;
     }
     updates.onChange(() => { refreshAlerts(); });
+    updates.onChange((state) => { closing?.updating(state.phase === 'installing'); });
     // Every copy button writes through main (main/clipboard-ipc.ts): in a sandboxed window the page's clipboard can fail silently.
     registerClipboardIpc(ipcMain, electronClipboardPort(clipboard, ClipboardItem));
     // The native window buttons follow the theme (the owner: "not following color theme"): the renderer sends the
@@ -1700,6 +1701,8 @@ async function boot(): Promise<void> {
         const update = updates?.state();
         return update?.phase !== 'downloaded' || installQuit(update.scope, launcherLink(process.env) !== null) === 'stay' ? true : closing?.mayClose(WHEN_THE_PERSON_CLOSES) ?? true;
     });
+    // The install was refused before it began. One that goes on says itself how it ends (`updating`).
+    ipcMain.on('genie:unsaved-files-not-installed', () => { if (updates?.state().phase !== 'installing') closing?.stays(); });
     // A window that closes asks this and waits: it must set its `returnValue`, or that window stands still.
     ipcMain.on('genie:files-unsaved-hold', (event, workspaceId: string, paths: readonly string[]) => { filesWindows?.hold(workspaceId, paths); event.returnValue = null; });
     ipcMain.on('genie:files-unsaved-stay', (_event, workspaceId: string) => filesWindows?.stay(workspaceId));

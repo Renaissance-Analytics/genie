@@ -73,6 +73,7 @@ export class CloseQuestion {
     #out: AbortController | null = null;
     /** Given up by the person on the way to this end of Genie: a later step of the same end does not ask again. */
     #givenUp: ReadonlySet<string> = new Set();
+    #updating = false;
 
     constructor(ports: ClosePorts) { this.#ports = ports; }
 
@@ -95,7 +96,11 @@ export class CloseQuestion {
                 await Promise.all(this.#ports.windows().map((window) => this.#ports.handOver(window, times.handOverMs)));
                 if (out.signal.aborted) return false;
                 const lost = this.#lost(which).filter((l) => !given.has(keyOf(l)));
-                if (lost.length === 0) { this.#givenUp = given; return true; }
+                if (lost.length === 0) {
+                    // One window that goes is not the end of Genie: what comes after it asks for itself.
+                    if (which === ALL) this.#givenUp = given;
+                    return true;
+                }
                 const answer = await this.#answer(lost, times.answerMs, out.signal);
                 if (out.signal.aborted || answer === 'cancel') return false;
                 if (answer === null) { this.#ports.log(`closing without an answer: ${namesOf(lost.map((l) => l.path))} not saved`); return true; }
@@ -111,7 +116,11 @@ export class CloseQuestion {
     /** Genie did not go after all: what was given up counts again. */
     stays(): void { this.#givenUp = new Set(); }
 
-    updating(_on: boolean): void {}
+    /** How the update stands, each time it says so: one that is over with Genie still here did not close it. */
+    updating(on: boolean): void {
+        if (this.#updating && !on) this.stays();
+        this.#updating = on;
+    }
 
     /** The computer shuts down: nothing waits for an answer. */
     force(): void { this.#out?.abort(); }

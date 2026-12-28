@@ -482,7 +482,7 @@ function PanelOfWorkspace({ machine, workspace, files, visible = true, pinned, o
 
     const shown: OpenFile | null = held === null ? open : null;
     // CLOSING WHAT YOU HAVE NOT SAVED ASKS FIRST (Genie 1 showPrompt): a dirty tab, "Close others / all", the panel itself.
-    const [discard, setDiscard] = useState<{ paths: readonly string[]; then: () => void; leaving?: boolean; saving?: boolean } | null>(null);
+    const [discard, setDiscard] = useState<{ paths: readonly string[]; then: () => void; /** Its window goes. */ leaving?: boolean; /** It can be saved from here. */ savable?: boolean; saving?: boolean } | null>(null);
     const askClose = (paths: readonly string[], then: () => void) => {
         const unsaved = dirtyPaths(benchRef.current).filter((p) => paths.includes(p));
         if (unsaved.length === 0) then(); else setDiscard({ paths: unsaved, then });
@@ -506,13 +506,14 @@ function PanelOfWorkspace({ machine, workspace, files, visible = true, pinned, o
         // As they are now: a document that is read out goes along.
         void handOver();
         const alone = keptFiles() === null, documents = unsavedDocuments(benchRef.current).filter((path) => alone || stuckNow.current.includes(path));
-        if (documents.length > 0) { setDiscard({ paths: documents, then, leaving: true }); return; }
+        if (documents.length > 0) { setDiscard({ paths: documents, then, leaving: true, savable: true }); return; }
         if (popped) windows.hold(workspace.id, []);
         goes(then);
     };
     const moveRef = useRef(() => {});
     moveRef.current = () => move(onClose);
     useEffect(() => (popped ? windows?.onAsked((id) => { if (id === workspace.id) moveRef.current(); }) : undefined), [popped, windows, workspace.id]);
+    /** Saves what the question is about, and then does what was asked for. */
     const saveThenMove = (asked: NonNullable<typeof discard>) => {
         setDiscard({ ...asked, saving: true });
         void (async () => {
@@ -525,7 +526,7 @@ function PanelOfWorkspace({ machine, workspace, files, visible = true, pinned, o
                 return;
             }
             setDiscard(null);
-            if (popped) windows?.hold(workspace.id, []);
+            if (popped && asked.leaving) windows?.hold(workspace.id, []);
             setAnswered(asked);
         })();
     };
@@ -641,6 +642,20 @@ function PanelOfWorkspace({ machine, workspace, files, visible = true, pinned, o
             if (dialog.action === 'new-file' || dialog.action === 'duplicate') select(r.path);
         }, (error: unknown) => setFileOp({ dialog, error: error instanceof Error ? error.message : String(error), busy: false }));
     };
+    /** A renamed document opens again with what its editor gave. One that cannot give it would lose its edits, so that is asked first. */
+    const confirmFileOp = (dialog: FileOpDialog, typed: string) => {
+        if (dialog.action === 'rename') {
+            // As they are now.
+            if (keptFiles()) void handOver(); else unsavedNow();
+            const to = targetOf(dialog, typed), loses = unsavedDocuments(benchRef.current).filter((path) => stuckNow.current.includes(path) && tabsAfterRename([path], dialog.node.path, to)[0] !== path);
+            if (loses.length > 0) {
+                setFileOp(null);
+                setDiscard({ paths: loses, then: () => runFileOp(dialog, typed), savable: true });
+                return;
+            }
+        }
+        runFileOp(dialog, typed);
+    };
     const startFileOp = (action: FileOpAction, path: string, target: FileMenuTarget) => {
         const creating = action === 'new-file' || action === 'new-folder';
         const at = creating ? createIn(path, target === 'tree-folder' ? 'tree-folder' : target === 'tree-root' ? 'tree-root' : 'tree-file') : path;
@@ -697,8 +712,8 @@ function PanelOfWorkspace({ machine, workspace, files, visible = true, pinned, o
             {gitProblemRow}
             {looking ? <OnlyLookLine className="shrink-0 px-3 py-1.5" /> : null}
             {panel}
-            {discard ? <DiscardModal paths={discard.paths} saving={discard.saving} onSave={discard.leaving ? () => saveThenMove(discard) : undefined} onCancel={() => { if (!discard.saving) setDiscard(null); }} onDiscard={() => { act({ kind: 'discarded', paths: discard.paths }); setDiscard(null); setAnswered(discard); }} /> : null}
-            {fileOp && !looking && fileOp.dialog.action !== 'duplicate' ? <FileOpModal key={`${fileOp.dialog.action}:${fileOp.dialog.node.path}`} dialog={fileOp.dialog} error={fileOp.error} busy={fileOp.busy} onConfirm={(name) => runFileOp(fileOp.dialog, name)} onCancel={() => setFileOp(null)} /> : null}
+            {discard ? <DiscardModal paths={discard.paths} saving={discard.saving} onSave={discard.savable ? () => saveThenMove(discard) : undefined} onCancel={() => { if (!discard.saving) setDiscard(null); }} onDiscard={() => { act({ kind: 'discarded', paths: discard.paths }); setDiscard(null); setAnswered(discard); }} /> : null}
+            {fileOp && !looking && fileOp.dialog.action !== 'duplicate' ? <FileOpModal key={`${fileOp.dialog.action}:${fileOp.dialog.node.path}`} dialog={fileOp.dialog} error={fileOp.error} busy={fileOp.busy} onConfirm={(name) => confirmFileOp(fileOp.dialog, name)} onCancel={() => setFileOp(null)} /> : null}
         </>
     );
 }
