@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Icon, Modal, Progress } from '@particle-academy/react-fancy';
 import { ago } from '../../core/inbox-threads.js';
-import type { GenieMailItem, GenieMailList, GenieMailMessage, GenieMailSetup, GenieMailStep } from '../../core/genie-mail-inbox.js';
+import type { GenieMailFile, GenieMailItem, GenieMailList, GenieMailMessage, GenieMailSetup, GenieMailSource, GenieMailStep } from '../../core/genie-mail-inbox.js';
 import { idsShown, NO_WORKSPACE, type GenieMailDone, type GenieMailGroup, type GenieMailWhose, type MailShow } from '../../core/genie-mail-keep.js';
 import type { FeatureData } from '../features.js';
 import { mailDocument } from '../mail-html.js';
@@ -468,6 +468,9 @@ export interface GenieMailPageProps {
     read: (id: string) => Promise<GenieMailMessage>;
     /** The remote pictures of a mail, when the person asks for them. */
     pictures?: AskPictures | undefined;
+    /** The mail as it was sent, and a file of it, when they are looked at (Tynn #498). */
+    source?: ((id: string) => Promise<GenieMailSource>) | undefined;
+    file?: ((id: string, part: string | null, from: number) => Promise<GenieMailFile>) | undefined;
     /** How Genie Mail's set-up stands now, as the host pushes it (`features.mail.setup`). */
     setup?: GenieMailSetup | null | undefined;
     /** Do the one thing `setup` offers. Answers why it came to nothing, or null. */

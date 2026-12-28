@@ -487,6 +487,9 @@ export type FeatureAction =
     | { kind: 'mail.pictures'; id: string; urls: readonly string[]; alone?: true }
     /** Emptying it (Tynn #1431): every mail by workspace; delete exactly these, for good; mark read what is unread now of `show`'s. Answered in `mail.whose` / `mail.done`, with `show`'s list. */
     | { kind: 'mail.whose'; alone?: true }
+    /** A mail as it was sent, and one of its files or itself as a file, piece by piece (Tynn #498). */
+    | { kind: 'mail.source'; id: string; alone?: true }
+    | { kind: 'mail.file'; id: string; part: string | null; from: number; alone?: true }
     | { kind: 'mail.delete'; ids: readonly string[]; show?: MailShow }
     | { kind: 'mail.readAll'; show?: MailShow }
     /** The Inbox's own button (Tynn #1242): start a Genie Mail the person stopped, or try its set-up again. */

@@ -57,6 +57,8 @@ export interface MailpitReader {
     message(id: string): Promise<MailpitMessage>;
     /** One part of a message (GET /api/v1/message/{ID}/part/{PartID}): its bytes. */
     part?(id: string, partId: string): Promise<Uint8Array>;
+    /** The mail as it was sent (GET /api/v1/message/{ID}/raw), no more than `max` bytes of it; `whole`: that was all. Does not mark it read. */
+    raw?(id: string, max: number): Promise<{ readonly bytes: Uint8Array; readonly whole: boolean }>;
     headers(id: string): Promise<Record<string, string[]>>;
     /** Deletes these. Refuses an empty list (`named`), and so does `markRead`. */
     remove(ids: readonly string[]): Promise<void>;

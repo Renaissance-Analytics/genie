@@ -1,4 +1,4 @@
-import { GENIE_MAIL_LIST_MAX, MAIL_HTML_MAX, setupWords, type GenieMailItem, type GenieMailList, type GenieMailMessage, type GenieMailPictures, type GenieMailSection, type GenieMailSetup } from '../core/genie-mail-inbox.js';
+import { GENIE_MAIL_LIST_MAX, MAIL_HTML_MAX, setupWords, type GenieMailFile, type GenieMailItem, type GenieMailList, type GenieMailMessage, type GenieMailPictures, type GenieMailSection, type GenieMailSetup, type GenieMailSource } from '../core/genie-mail-inbox.js';
 import { idsShown, keptDays, MAIL_KEPT_FIRST, MAIL_KEPT_KEY, mailGroups, olderMail, whoseMail, type GenieMailDone, type GenieMailWhose, type MailShow } from '../core/genie-mail-keep.js';
 import type { Inbox } from '../core/mail.js';
 import { routeMessage, type MailSource, type MailSummary } from '../core/mail-routing.js';
@@ -410,6 +410,9 @@ export class PersonMail {
             ...(Object.keys(inline).length > 0 ? { inline } : {}),
         };
     }
+
+    async source(id: string): Promise<GenieMailSource> { void id; throw new Error('not built yet'); }
+    async file(id: string, part: string | null, from: number): Promise<GenieMailFile> { void id; void part; void from; throw new Error('not built yet'); }
 
     /** Listen to Mailpit's websocket while a window listens: each new message reads the count again and tells the window. */
     watch(): () => void {
