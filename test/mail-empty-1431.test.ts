@@ -265,7 +265,7 @@ describe('3. a delete that stops half way', () => {
     it('a Mailpit that says yes and deletes nothing is not asked for ever', async () => {
         const f = fakeMailpit({ messages: many(5, orbit, 'o') });
         let calls = 0;
-        f.reader.remove = async () => { calls += 1; };
+        f.reader.remove = async () => { calls += 1; if (calls > 20) throw new Error('asked for ever'); };
         const done = await new PersonMail(f.port, () => {}).remove(['o0', 'o1']);
         expect(done).toMatchObject({ left: 2, problem: expect.stringMatching(/still/) });
         expect(calls).toBe(1);
@@ -436,6 +436,17 @@ describe('4. how long mail is kept', () => {
         expect(k.value()).toBe('30');
         expect((await mail.list()).askKeep).toBeUndefined();
         mail.close();
+    });
+
+    it('after the end of the host nothing is looked at and nothing is chosen, though it is empty by then', async () => {
+        const f = fakeMailpit({ messages: [orbit('o1')] });
+        const k = keeping(null);
+        const mail = new PersonMail({ ...f.port, keep: k.keep }, () => {});
+        await vi.advanceTimersByTimeAsync(60_000);
+        mail.close();
+        f.pool.length = 0;
+        await vi.advanceTimersByTimeAsync(24 * HOUR);
+        expect(k.value()).toBeNull();
     });
 
     it('…but not one that does not answer, and not one that is not there: that is no empty one', async () => {

@@ -139,6 +139,13 @@ describe('the workspaces over the list', () => {
         expect(at<HTMLElement>('[data-mail-shows]').className).toMatch(/flex-wrap.*max-h-.*overflow-y-auto/);
     });
 
+    it('on a mail’s row a long name is cut too, so the list is never wider than its place; the whole name is on it', async () => {
+        await draw(both());
+        const tag = at('[data-mail-workspace]');
+        expect(tag.title).toBe(tag.textContent);
+        expect(tag.className.split(' ')).toEqual(expect.arrayContaining(['truncate', 'max-w-[60%]']));
+    });
+
     it('CONTROL: a Genie from before this, which counts none: the list as it was, and nothing to press that it cannot do', async () => {
         const old = both().list(null);
         await draw(both(), { list: async () => ({ items: old.items, total: old.total }) });
