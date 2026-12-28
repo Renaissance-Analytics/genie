@@ -117,7 +117,7 @@ export class Keychain {
     }
 
     get(name: SecretName): Promise<KeychainRead> {
-        return this.#inTurn(name, async () => {
+        return this.#inTurn(name, async (): Promise<KeychainRead> => {
             let read = await this.#read(name);
             for (const ms of this.#wrote.has(name) ? LOOK_AGAIN : ASK_TWICE) {
                 if (read.kind !== 'missing') break;
@@ -132,7 +132,7 @@ export class Keychain {
     async set(name: SecretName, value: string): Promise<KeychainResult> {
         if (value.length === 0) return { ok: false, reason: 'An empty secret is not kept: reading it back could not tell it from nothing.' };
         if (value.length > MAX_SECRET_CHARS) return { ok: false, reason: `${name} is ${value.length} characters, and the most the keychain can hold on every system is ${MAX_SECRET_CHARS}, so it was not saved.` };
-        return this.#inTurn(name, async () => {
+        return this.#inTurn(name, async (): Promise<KeychainResult> => {
             try {
                 await (await this.#entry(name)).setPassword(value);
                 this.#answered(true);
