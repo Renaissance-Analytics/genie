@@ -182,7 +182,7 @@ export function cloudModels(place: CloudPlace): SessionModelState {
 export const cloudWhere = (place: CloudPlace): string => [CLOUD_NAMES[place.kind], ...(place.kind === 'bedrock' ? [place.profile, place.region] : place.kind === 'vertex' ? [place.project, place.region] : [place.resource])].join(' \u00b7 ');
 
 /** What the test turn of an account said. */
-export type CloudTestState = { readonly state: 'running' } | { readonly state: 'works'; /** What answered. */ readonly model: string | null; readonly at: number } | { readonly state: 'failed'; readonly reason: string; readonly at: number };
+export type CloudTestState = { readonly state: 'running' } | { readonly state: 'works'; /** What Claude Code said it started on. */ readonly model: string | null; readonly at: number } | { readonly state: 'failed'; readonly reason: string; readonly at: number };
 
 /** Said before a switch to it (core/account-move.ts): the models, then what becomes of the agents' work. Nothing when none runs. */
 export function switchNotes(chosen: ReadonlyArray<string | undefined>, place: CloudPlace, label: string): string[] {
