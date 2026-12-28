@@ -14,6 +14,7 @@ import { foundIn } from '../src/core/compliance/which-apply.js';
 import { writeAgentSkills, type SkillFs } from '../src/main/agent-skills.js';
 import { configSyncTargets, writeAgentProtocol, type SyncFs } from '../src/main/config-sync-targets.js';
 import { repoPlaces } from '../src/main/repo-places.js';
+import { itWithFileSymlinks } from './helpers/file-symlinks.js';
 // @ts-expect-error a script, not a module of the product
 import { leftOutOf, repo } from '../scripts/real-compliance.mjs';
 
@@ -87,6 +88,13 @@ describe('what git ignores is not looked at', () => {
         await put('build/orders.js', 'readOrderById(request.id);\n');
         symlinkSync(join(dir, 'build'), join(dir, 'shown'), 'junction');
         expect(await find('shown/orders.js', 'readOrderById')).toBeNull();
+    });
+    itWithFileSymlinks('nor under a link to the file itself', async () => {
+        init();
+        await put('.gitignore', '/build\n');
+        await put('build/orders.js', 'readOrderById(request.id);\n');
+        symlinkSync(join(dir, 'build', 'orders.js'), join(dir, 'shown.js'), 'file');
+        expect(await find('shown.js', 'readOrderById')).toBeNull();
     });
     it('without git nothing is known to be ignored: the file counts', async () => {
         await put('.gitignore', '.env\n');
