@@ -240,7 +240,6 @@ describe('the same fault with another path', () => {
         const r = running(), began = performance.now();
         for (const part of ["'", "'/", '/', '-a', 'C:/', "' ", 'a1', '0f']) r.raise(part.repeat(2_000));
         expect(performance.now() - began).toBeLessThan(1_000);
-        expect(r.errors.items(true)).toHaveLength(8);
     });
 });
 

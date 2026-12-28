@@ -1,6 +1,6 @@
 import { realSchedule } from '../core/coalesce.js';
 import type { DeckItem } from '../core/deck.js';
-import { HOST_ERROR_DECK_PREFIX, HOST_ERRORS_MORE_ID, hostErrorItems } from '../core/host-errors.js';
+import { HOST_ERROR_DECK_PREFIX, HOST_ERRORS_MORE_ID, hostErrorItems, sameFault } from '../core/host-errors.js';
 import { installMainErrorPolicy, MAIN_ERROR_DECK_PREFIX, MAIN_ERROR_OVERFLOW_ID, MainErrorBook, type ErrorEventSource } from '../core/main-errors.js';
 
 /** How soon after a telling the windows are told again; it doubles while errors keep coming, up to the longest. */
@@ -33,7 +33,7 @@ export class HostErrors {
     constructor(who: { readonly host: string; readonly version: string }, clock: Clock = { now: Date.now, schedule: realSchedule }) {
         this.#who = who;
         this.#clock = clock;
-        this.#book = new MainErrorBook({ now: clock.now });
+        this.#book = new MainErrorBook({ now: clock.now, same: sameFault });
         this.#book.onChange(() => { this.#changed(); });
     }
 

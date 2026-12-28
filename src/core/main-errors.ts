@@ -216,9 +216,13 @@ export class MainErrorBook {
     #replacedAt = 0;
     readonly #listeners = new Set<() => void>();
 
-    constructor(options: { now?: () => number; max?: number } = {}) {
+    readonly #same: (message: string) => string;
+
+    /** `same`: the part of a message two errors share when they are the same fault. Absent = all of it. */
+    constructor(options: { now?: () => number; max?: number; same?: (message: string) => string } = {}) {
         this.#now = options.now ?? Date.now;
         this.#max = options.max ?? MAX_MAIN_ERRORS;
+        this.#same = options.same ?? ((message) => message);
     }
 
     record(kind: MainErrorKind, thrown: unknown): Recorded {
@@ -230,7 +234,7 @@ export class MainErrorBook {
     #keep(kind: MainErrorKind, thrown: unknown): Recorded {
         const { message, stack, topFrame } = describeThrown(thrown);
         // The host's copy is ONE item however it fails (Tynn #693): its error is its detail, so the latest replaces the last. So is a failed update.
-        const id = kind === 'host-copy' || kind === 'update-failed' ? mainErrorId(kind, '', '') : mainErrorId(kind, message, topFrame);
+        const id = kind === 'host-copy' || kind === 'update-failed' ? mainErrorId(kind, '', '') : mainErrorId(kind, this.#same(message), topFrame);
         const at = this.#now();
         const known = this.#errors.find((e) => e.id === id);
         let recorded: Recorded;

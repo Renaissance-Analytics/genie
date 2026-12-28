@@ -14,6 +14,20 @@ export const HOST_ERRORS_MORE_ID = `${HOST_ERROR_DECK_PREFIX}more`;
 /** A window that knows these items says so in its hello; one from before is sent none. */
 export const CAP_HOST_ERRORS = 'host-errors';
 
+/**
+ * An error's message without the parts that differ each time the same thing goes wrong: paths, ids, long numbers and the random end of
+ * a throwaway name (`-zKn3jY`). Raised at the same place, two with the same rest are one fault, seen twice. Only compared: never shown.
+ */
+export function sameFault(message: string): string {
+    return message
+        .replace(/(['"`])([^'"`\r\n]{0,1024})\1/g, (whole, _quote, inside: string) => (/^[a-z][a-z0-9+.-]{1,20}:\/\//i.test(inside) || !/[\\/]/.test(inside) ? whole : '<path>'))
+        .replace(/(^|[\s'"`(=,])(?:[A-Za-z]:[\\/]|~?\/|\\\\)[^\s'"`<>|]*/g, '$1<path>')
+        .replace(/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/gi, '<id>')
+        .replace(/-([A-Za-z0-9]{6})(?![A-Za-z0-9])/g, (whole, end: string) => (/[0-9]/.test(end) || (/[a-z]/.test(end) && /[A-Z]/.test(end.slice(1))) ? '-<id>' : whole))
+        .replace(/\b(?=[a-f]*[0-9])[0-9a-f]{12,}\b/gi, '<id>')
+        .replace(/[0-9]{5,}/g, '<number>');
+}
+
 export interface HostErrorViewer {
     /** The window is on this machine, so it can open the log; any other is told which machine has it. */
     readonly here: boolean;
