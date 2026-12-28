@@ -90,6 +90,8 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
     const wayBack = view.activeOut && (view.activeOut.back || view.activeOut.moveNow || view.activeOut.calm) ? view.activeOut : null;
     // Those that follow are named there already.
     const stillOn = (view.stillOn ?? []).filter((s) => !(wayBack?.moveNow && s.whenQuiet));
+    /** Those that do nothing now: they move with their next work, and nothing is wrong (Tynn #1480). */
+    const idle = stillOn.filter((s) => s.stays === undefined && s.withWork).reduce((sum, s) => sum + s.count, 0);
     // A REFUSAL IS SHOWN, WITH RETRY (Tynn #1160): every action of the popover goes through here. It stays until the next action,
     // Dismiss, or another account being the active one (what was refused was about the old one).
     const [refused, setRefused] = useState<{ kind: AccountsAction['kind']; retry: AccountsAction | null; reason: string } | null>(null);
@@ -221,8 +223,9 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
                          * said, with nothing to press. One whose chat Genie could not look for STAYS, and says why; its Restart starts it fresh
                          * on the active account, a new chat, asked first.
                          */
-                        <Callout color="amber" icon={<Icon name="info" size="sm" />} data-accounts-still-on="">
-                            {[undefined, 'answer', 'message', 'account'].map((after) => { const n = stillOn.filter((s) => s.stays === undefined && !s.whenQuiet && s.after === after).reduce((sum, s) => sum + s.count, 0); return n > 0 ? <p key={`moves|${after ?? ''}`}>{switchingWords(n, active.label, after as MoveAfter | undefined)}</p> : null; })}
+                        <Callout color={stillOn.every((s) => s.withWork && s.stays === undefined) ? 'blue' : 'amber'} icon={<Icon name="info" size="sm" />} data-accounts-still-on="">
+                            {[undefined, 'answer', 'message', 'account'].map((after) => { const n = stillOn.filter((s) => s.stays === undefined && !s.whenQuiet && !s.withWork && s.after === after).reduce((sum, s) => sum + s.count, 0); return n > 0 ? <p key={`moves|${after ?? ''}`}>{switchingWords(n, active.label, after as MoveAfter | undefined)}</p> : null; })}
+                            {idle > 0 ? <p data-accounts-idle="">{switchingWords(idle, active.label, undefined, 'work')}</p> : null}
                             {stillOn.filter((s) => s.stays !== undefined).map((s) => <p key={`${s.accountId}|${s.stays}`}>{`${s.count} ${s.count === 1 ? 'agent stays' : 'agents stay'} on ${s.label}: ${s.stays}`}</p>)}
                             {onAccountsAct && stillOn.some((s) => s.stays !== undefined) ? (
                                 <div className="mt-1.5 flex flex-wrap gap-1.5">

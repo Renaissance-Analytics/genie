@@ -78,6 +78,8 @@ export interface ClaudeSignInPorts {
     readonly describe: (configDir: string) => Promise<{ readonly signedIn: boolean }>;
     /** How many agent runs are in that folder now (one still stopping included): a folder is never removed under one. */
     readonly inUse: (configDir: string) => number;
+    /** The agents that do nothing in that folder move to the active account first (Tynn #1480): who works there, and who could not leave. */
+    readonly moveOut?: (configDir: string) => Promise<{ readonly working: number; readonly stuck: readonly { readonly name: string; readonly why: string }[] }>;
     /** Take Over windows open in that folder (Tynn #1183). */
     readonly takeOversIn?: (configDir: string) => number;
     /** Whether Claude Code says that account is signed in now; `null` when it could not be asked. */
@@ -129,6 +131,10 @@ interface How {
 type Result = AccountsActResult;
 const MACOS = 'Signing in from Genie is not supported on macOS yet.';
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** Who could not leave an account that is to be removed, and why. */
+export const stuckWords = (label: string, stuck: readonly { readonly name: string; readonly why: string }[]): string =>
+    `${label} was not removed: ${stuck.map((s) => `${s.name} could not move off it, because ${s.why}`).join('; ')}.`;
 
 /** How many agents are in an account's folder, in the words Sign out and remove refuses with. */
 export function inUseWords(count: number): string {
@@ -495,10 +501,18 @@ export class ClaudeSignIns {
         if (!account || account.provider !== this.#cli.provider) return { ok: false, reason: 'Genie does not know that account.' };
         if (account.configDir === undefined) return { ok: false, reason: `${account.label} has no folder of its own. Forget it here; sign it out in ${this.#cli.name}.` };
         const configDir = account.configDir;
-        const refused = forgetRefusal({ label: account.label, active: this.#p.activeId() === id });
+        const refusedNow = (): string | null => forgetRefusal({ label: account.label, active: this.#p.activeId() === id })
+            ?? (this.#leaving(account) ? `${account.label} is being removed.` : this.busy(configDir) ? `${account.label} is signing in right now. Cancel that first.` : null);
+        const refused = refusedNow();
         if (refused) return { ok: false, reason: refused };
-        if (this.#leaving(account)) return { ok: false, reason: `${account.label} is being removed.` };
-        if (this.busy(configDir)) return { ok: false, reason: `${account.label} is signing in right now. Cancel that first.` };
+        if ((this.#p.takeOversIn?.(configDir) ?? 0) === 0 && this.#p.inUse(configDir) > 0 && this.#p.moveOut) {
+            const left = await this.#p.moveOut(configDir);
+            if (left.working > 0) return { ok: false, reason: inUseWords(left.working) };
+            if (left.stuck.length > 0) return { ok: false, reason: stuckWords(account.label, left.stuck) };
+            // That can take a while: it may be the active one again, or in use for a sign-in.
+            const since = refusedNow();
+            if (since) return { ok: false, reason: since };
+        }
         const using = this.#stillUsed(configDir);
         if (using !== null) return { ok: false, reason: using };
         let gone = false;

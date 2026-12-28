@@ -909,9 +909,10 @@ describe('an account whose agents all rest is read', () => {
         await s.end();
     }, 20_000);
 
-    it('a switch with an idle agent: it moves, and then the account is read, with its process there', async () => {
+    it('a switch, and an idle agent moved now: it moves, and then the account is read, with its process there', async () => {
         const w = await resting();
         w.switchTo();
+        expect(w.host.moveNow('claude')).toBe(1);
         const asked = w.p.soon(w.to, () => w.host.atRestIn('claude', '/accounts/2'));
         await vi.waitFor(() => expect(w.h.began).toEqual(['read 1']), 10_000);
         expect(w.runs.map((r) => r.account)).toEqual([w.from.id, w.to.id]);

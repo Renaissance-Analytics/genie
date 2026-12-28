@@ -461,7 +461,7 @@ describe('a chat that is gone: the new one opens with what Genie recorded', { ti
         w.gone();
         w.host.start(w.record({ threadId: null, lastTurn: 0 }), dir);
         w.active = w.B;
-        w.host.accountChanged('claude');
+        expect(w.host.moveNow('claude')).toBe(1);
         await vi.waitFor(() => expect(w.runs).toHaveLength(2));
         await w.host.moved();
         expect([w.runs[1]!.account, w.runs[1]!.resume]).toEqual([w.B.id, null]);
