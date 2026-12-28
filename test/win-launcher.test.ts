@@ -42,6 +42,13 @@ describe('Genie’s own program, found from where the host runs (Tynn #1193)', (
         expect(ownLauncherPath({ platform: 'win32', from, exists: (p) => { asked.push(p); return false; } })).toBeNull();
         expect(asked).toEqual([own]);
     });
+    it('CONTROL: these are the folders the launcher and the installer really use', () => {
+        const layout = readFileSync('native/launcher/src/layout.rs', 'utf8');
+        expect(layout).toContain('HOST_ENTRY: &str = "app/dist/main/host.js"');
+        expect(layout).toMatch(/absolute_env[(]"LOCALAPPDATA"[)].*[.]join[(]"Genie"[)]/);
+        expect((JSON.parse(readFileSync('package.json', 'utf8')) as { name: string }).name).toBe('genie');
+        expect(readFileSync('electron-builder.yml', 'utf8')).toMatch(/oneClick: true[^]{0,4}perMachine: false/);
+    });
     it('off Windows: nowhere', () => {
         expect(ownLauncherPath({ platform: 'linux', from: places[0]![1], exists: () => true })).toBeNull();
     });

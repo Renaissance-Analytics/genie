@@ -58,6 +58,7 @@ export function CouncilSettingsPage({ council: c, view, state }: Props) {
     );
 }
 
+const CHECK_IS = 'It asks this computer whether the person at it confirms; it does not protect against a program that already changes Genie’s own files under your account.';
 const STEPS = (Object.keys(STEP_LOOK) as (keyof typeof STEP_LOOK)[]).map((id) => ({ id, label: STEP_LOOK[id] }));
 
 function CharterForm({ now, check, members, busy, onSave }: { now: CharterEdit; check: string | null | undefined; members: readonly MemberFace[]; busy: string | null; onSave: (charter: CharterEdit) => void }) {
@@ -74,7 +75,7 @@ function CharterForm({ now, check, members, busy, onSave }: { now: CharterEdit; 
             {weight === null || weight === now.default_weight ? null : theirs.length
                 ? <Said tone="warn" icon="scale" mark="weights">Their votes weigh this from the next round: {theirs.map((m) => `${m.name} ${m.weight} → ${weight}`).join(', ')}</Said>
                 : <Said tone="neutral" icon="scale" mark="weights">Nobody’s weight changes: each member has its own.</Said>}
-            {check === null ? <Some name="check" label="Genie checks that it is you before" value={steps} onChange={setSteps} options={STEPS} /> : check === undefined ? null : <Said tone="neutral" icon="lock" mark="check">No second check of you can be switched on or off here. {check}</Said>}
+            {check === null ? <Some name="check" label="Genie checks that it is you before" value={steps} onChange={setSteps} options={STEPS} help={CHECK_IS} /> : check === undefined ? null : <Said tone="neutral" icon="lock" mark="check">No second check of you can be switched on or off here. {check}</Said>}
             {check === null && steps.some((s) => !was.includes(s)) ? <Said tone="warn" icon="lock" mark="check-on">You can then do this only on this machine. If it can no longer check you, what is left is to let the members decide, or a new council.</Said> : null}
             {changed ? <div className="flex items-center gap-3"><Button type="submit" size="sm" icon="check" data-council-save="charter" loading={busy === 'set-charter'} disabled={busy !== null || weight === null}>Save</Button>{weight === null ? <span className="text-xs text-[var(--fg-3)]">The weight is a whole number from 0</span> : null}</div> : null}
         </form>
@@ -82,10 +83,16 @@ function CharterForm({ now, check, members, busy, onSave }: { now: CharterEdit; 
 }
 
 /** Some of a few: each can be on or off. */
-function Some<T extends string>({ name, label, options, value, onChange }: { name: string; label: string; options: readonly { readonly id: T; readonly label: ReactNode }[]; value: readonly T[]; onChange: (value: readonly T[]) => void }) {
+function Some<T extends string>({ name, label, options, value, onChange, help }: { name: string; label: string; /** One sentence behind a ?. */ help?: string; options: readonly { readonly id: T; readonly label: ReactNode }[]; value: readonly T[]; onChange: (value: readonly T[]) => void }) {
+    const [helped, setHelped] = useState(false);
     return (
         <div role="group" aria-label={label} className="flex flex-col gap-1.5">
-            <span className={LABEL}>{label}</span>
+            {help ? (
+                <span className="flex items-center gap-1"><span className={LABEL}>{label}</span>
+                    <Button type="button" size="xs" variant="ghost" icon="circle-help" data-council-ask-help={name} aria-expanded={helped} aria-label="What this is" title="What this is" onClick={() => setHelped(!helped)} />
+                </span>
+            ) : <span className={LABEL}>{label}</span>}
+            {help && helped ? <p data-council-help={name} className="text-xs text-[var(--fg-3)]">{help}</p> : null}
             <div className="flex flex-wrap gap-2">
                 {options.map((o) => { const on = value.includes(o.id); return <Button key={o.id} type="button" size="sm" aria-pressed={on} data-council-some={`${name}/${o.id}`} className={on ? ON : ''} onClick={() => onChange(on ? value.filter((v) => v !== o.id) : options.map((x) => x.id).filter((id) => id === o.id || value.includes(id)))}>{o.label}</Button>; })}
             </div>

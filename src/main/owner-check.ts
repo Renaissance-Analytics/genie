@@ -8,7 +8,7 @@ import type { AskedFrom, OwnerCheck } from './owner-proof.js';
 import { runtimeDir } from './paths.js';
 import { writeJsonAtomic } from './store.js';
 import { execFileRunner } from './toolchain-runner.js';
-import { winLauncherPath } from './win-launcher.js';
+import { ownLauncherPath } from './win-launcher.js';
 
 /**
  * HOW A PERSON SHOWS WHO THEY ARE, on this machine (Tynn #1193). Only owner-proof.ts asks, and only for this machine's own
@@ -22,12 +22,12 @@ import { winLauncherPath } from './win-launcher.js';
  * WRONG TRIES ARE COUNTED HERE, for the account and across restarts, since the helper itself counts none. A program that
  * runs as this person can call the helper without Genie; no count of Genie's reaches that.
  *
- * WINDOWS: Genie's window shows what is confirmed, then Windows Hello's own dialog asks over it. Genie's own signed program asks
- * Windows (native/launcher/src/owner_check.rs) and names that window. Only the word Verified counts. That Hello is there is not
+ * WINDOWS: Genie's window shows what is confirmed, then Windows Hello's own dialog asks over it. Genie's own program, the one
+ * of this install (ownLauncherPath), asks Windows (native/launcher/src/owner_check.rs) and names that window. Only the word Verified counts. That Hello is there is not
  * that somebody passed it.
  *
- * WHAT IT PROVES: that somebody who can pass it sat here when this was decided. It keeps out whoever finds the computer unlocked, and
- * every agent, flow and app that goes through Genie. It does not hold against a program with the full use of this account: that can change Genie itself.
+ * WHAT IT IS: Genie asks the system whether the person at the computer confirms, and keeps the answer it got. It does not protect
+ * against a program that already changes Genie's own files under the same account.
  */
 
 export const TRIES = 5;
@@ -245,13 +245,17 @@ export interface OwnerCheckPorts {
     changed(): void;
     log?(line: string): void;
     readonly platform?: NodeJS.Platform;
+    /** For a test: where the host runs, which Windows this is, and how the program is run. */
+    readonly from?: string;
+    readonly system?: HelloPorts['system'];
+    readonly run?: HelloPorts['run'];
 }
 const NOT_HERE = 'Genie can check who you are on Linux and Windows only so far', NOT_ON_A_MAC = 'Genie cannot check who you are on a Mac yet';
 
 /** This machine's own check. Handed over by genie-host, to host-councils.ts alone. */
-export function ownerCheckHere({ home, ask, changed, log, platform = process.platform }: OwnerCheckPorts): OwnerCheck {
+export function ownerCheckHere({ home, ask, changed, log, platform = process.platform, from, system = release, run = runHello }: OwnerCheckPorts): OwnerCheck {
     if (platform === 'linux') return passwordCheck({ ask, helper: passwordHelper, run: runHelper, user: () => userInfo().username, tries: new OwnerTries(join(runtimeDir(home), 'owner-check.json')), ...(log ? { log } : {}) });
-    if (platform === 'win32') return helloCheck({ ask, helper: winLauncherPath, run: runHello, system: release, now: Date.now, changed });
+    if (platform === 'win32') return helloCheck({ ask, helper: () => ownLauncherPath({ platform, ...(from === undefined ? {} : { from }) }), run, system, now: Date.now, changed });
     const none = platform === 'darwin' ? NOT_ON_A_MAC : NOT_HERE;
     return { cannot: async () => none, ask: async () => { throw new CouncilError(none); } };
 }

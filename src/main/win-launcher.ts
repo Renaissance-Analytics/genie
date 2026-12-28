@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launcherLink } from '../core/launcher-link.js';
 
@@ -37,4 +37,25 @@ export function winLauncherPath(options: {
         join(devRoot, 'build', 'win-launcher', WIN_LAUNCHER),
     ];
     return candidates.find((p) => exists(p)) ?? null;
+}
+
+/**
+ * THIS INSTALL'S OWN PROGRAM, worked out from where this code runs and from nothing else (Tynn #1193: it asks Windows Hello).
+ * What the environment names is not looked at. `from` is the folder of the host's bundle, `…/dist/main`. One place for each way Genie is installed:
+ *
+ *  - started by the launcher: the host is `<local>/Genie/host/<build>/app` (native/launcher/src/layout.rs), and the launcher
+ *    `<local>/Programs/Genie/Genie.exe`, the installer's one folder (electron-builder.yml: per user, one click, no choice of folder);
+ *  - the single app: beside the host's copy, where host-runtime.ts puts it; or the install's `resources/bin` when no copy could be made;
+ *  - a tree it was built in: `build/win-launcher`.
+ *
+ * `null`: it is not there. The caller refuses; it never looks further.
+ */
+export function ownLauncherPath(options: { readonly platform?: NodeJS.Platform; readonly from?: string; readonly exists?: (path: string) => boolean } = {}): string | null {
+    if ((options.platform ?? process.platform) !== 'win32') return null;
+    const app = dirname(dirname(options.from ?? dirname(fileURLToPath(import.meta.url)))), over = dirname(app);
+    const own = basename(app) === 'app' && basename(dirname(over)) === 'host' ? join(dirname(dirname(dirname(over))), 'Programs', 'Genie', 'Genie.exe')
+        : basename(over) === 'host' ? join(app, WIN_LAUNCHER)
+        : basename(app) === 'app.asar' ? join(over, 'bin', WIN_LAUNCHER)
+        : join(app, 'build', 'win-launcher', WIN_LAUNCHER);
+    return (options.exists ?? existsSync)(own) ? own : null;
 }
