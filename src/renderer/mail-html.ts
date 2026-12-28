@@ -9,9 +9,9 @@
  * A remote picture is left out and named (`remote`); it is drawn once it is handed in as data (`pictures`).
  */
 const POLICY = "default-src 'none'; img-src data:; style-src 'unsafe-inline'";
-/** Under the mail's own styles: paper, since mails are written for it; and a wide picture fits the page. */
 /** On a phone the scroll bar takes no room: with one the mail would have 375 of its 390 px. */
 const NO_BAR = '@layer{html{scrollbar-width:none!important}}';
+/** Under the mail's own styles: paper, since mails are written for it; and a wide picture fits the page. */
 const PAPER = 'html{background:#fff;color:#111;color-scheme:light}body{margin:16px;font:14px/1.5 system-ui,sans-serif;overflow-wrap:break-word}img{max-width:100%}';
 
 /**
