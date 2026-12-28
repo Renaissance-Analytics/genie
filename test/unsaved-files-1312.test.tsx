@@ -8,6 +8,7 @@ import { NO_FILES, NO_TERMINALS, type GenieBridge } from '../src/renderer/bridge
 import type { FilesPanelProps } from '../src/renderer/components/FilesPanel.js';
 import { FilesPanelContainer } from '../src/renderer/components/FilesPanelContainer.js';
 import type { PluginEditorBodyProps } from '../src/renderer/components/PluginEditorBody.js';
+import { NO_ANSWER_MS } from '../src/renderer/working.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
 import { PluginEditorsContext } from '../src/renderer/plugin-editors-context.js';
 import { Workspace } from '../src/renderer/components/Workspace.js';
@@ -37,7 +38,7 @@ beforeEach(() => {
     write = vi.fn(async (_ws: string, path: string, text: string, sha: string | null) => (disk[path]!.sha === sha ? { ok: true, sha: 's9' } : { ok: false, reason: 'changed', conflict: { path, onDisk: disk[path]!.text, sha: disk[path]!.sha } }));
     vi.spyOn(rig.port.unsaved, 'hold');
 });
-afterEach(async () => { for (const m of mounted) await act(async () => m.root.unmount()); document.body.innerHTML = ''; });
+afterEach(async () => { vi.useRealTimers(); for (const m of mounted) await act(async () => m.root.unmount()); document.body.innerHTML = ''; });
 
 const files = (): GenieBridge['files'] => ({ ...NO_FILES, open: async (_w, path) => ({ ok: true, path, ...disk[path]! }), write: write as unknown as GenieBridge['files']['write'], windows: rig.port });
 interface Panel { now(): FilesPanelProps; go(): Promise<void>; closed: ReturnType<typeof vi.fn>; out: ReturnType<typeof vi.fn> }
@@ -268,6 +269,64 @@ describe('a document cannot go along', () => {
         await act(async () => { rig.ask(WS); });
         await press('save-unsaved');
         expect([out.closed.mock.calls.length, out.now().active, out.now().problems]).toEqual([0, 'note.md', [{ of: 'save:note.md', words: 'note.md was not saved: The disk is full.' }]]);
+    });
+
+    describe('the question can be closed at any time (Tynn #1285)', () => {
+        const prompt = () => document.querySelector('[data-discard-prompt]');
+        /** The question is open, and Save was pressed. Each save waits for `answer`. */
+        const pressed = async () => {
+            const out = await dirty(), answers: ((ok: boolean | { ok: false; reason: string }) => void)[] = [];
+            const save = vi.fn(() => new Promise<boolean | { ok: false; reason: string }>((r) => { answers.push(r); }));
+            await act(async () => { body('note.md').registerSave(save); });
+            await act(async () => { rig.main.mayClose(WS); rig.ask(WS); });
+            await press('save-unsaved');
+            return { out, save, answer: (ok: boolean | { ok: false; reason: string }, n = 0) => act(async () => { if (ok === true) body('note.md').onDirtyChange(false); answers[n]!(ok); }) };
+        };
+
+        it('a host that never answers: Keep editing closes it at once, the panel stays and says that it saves', async () => {
+            const { out } = await pressed();
+            expect(button('discard')?.hasAttribute('disabled')).toBe(true);
+            expect(prompt()?.textContent).toContain('Saving…');
+            await press('keep-editing');
+            expect(prompt()).toBeNull();
+            expect([out.closed.mock.calls.length, rig.main.waiting(), out.now().doing]).toEqual([0, [], { words: 'Saving note.md…', late: false }]);
+        });
+
+        it('saved after Keep editing: nothing goes away', async () => {
+            const { out, answer } = await pressed();
+            await press('keep-editing'); await answer(true);
+            expect([prompt(), out.closed.mock.calls.length, out.now().doing, out.now().problems, out.now().unsaved]).toEqual([null, 0, null, [], ['a.txt']]);
+        });
+
+        it('not saved after Keep editing: the panel says why, and the file that is being read stays in front', async () => {
+            const { out, answer } = await pressed();
+            await press('keep-editing'); await open(out, 'a.txt'); await answer({ ok: false, reason: 'The disk is full.' });
+            expect([prompt(), out.closed.mock.calls.length, out.now().active, out.now().problems]).toEqual([null, 0, 'a.txt', [{ of: 'save:note.md', words: 'note.md was not saved: The disk is full.' }]]);
+        });
+
+        it('no answer for 30 seconds: the question says so, and may be answered', async () => {
+            vi.useFakeTimers();
+            const { out, save, answer } = await pressed();
+            await act(async () => { vi.advanceTimersByTime(NO_ANSWER_MS); });
+            expect(document.querySelector('[data-discard-late]')?.textContent).toBe('No answer yet. It may still be saved.');
+            expect(['keep-editing', 'discard', 'save-unsaved'].map((b) => button(b)?.hasAttribute('disabled'))).toEqual([false, false, false]);
+            await press('save-unsaved');
+            expect(save).toHaveBeenCalledTimes(2);
+            // The first one is refused at last: the second is still out, so the question waits for that.
+            await answer(false);
+            expect([prompt() === null, out.closed.mock.calls.length]).toEqual([false, 0]);
+            await answer(true, 1);
+            expect([prompt(), out.closed.mock.calls.length]).toEqual([null, 1]);
+        });
+
+        it('asked again after Keep editing while it still saves: no Discard until it answered, and Save waits for that same save', async () => {
+            const { out, save, answer } = await pressed();
+            await press('keep-editing');
+            await act(async () => { rig.ask(WS); });
+            expect(button('discard')?.hasAttribute('disabled')).toBe(true);
+            await press('save-unsaved'); await answer(true);
+            expect([save.mock.calls.length, prompt(), out.closed.mock.calls.length]).toEqual([1, null, 1]);
+        });
     });
 
     it('it is asked before the panel goes into a window of its own too', async () => {
