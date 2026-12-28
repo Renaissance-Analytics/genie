@@ -94,9 +94,9 @@ describe('a flow that starts when an agent on another computer writes to it', ()
             await store.arm((await store.create({ workspaceId: 'ws', name, document: { $schema: FLOW_SCHEMA_URL, version: 1, graph: { nodes, edges: [{ id: 't-s', source: 't', target: 's' }] } }, by: user })).id, user);
         }
         const scheduler = new FlowScheduler({ store, now: () => 0, schedule: () => () => {}, run: async (flow, trigger) => { ran.push({ flow: flow.name, mail: (trigger as { mail: object }).mail }); } });
-        let arrive: (to: string, message: never) => void = () => {};
+        let arrive: (to: string, message: never, was: readonly string[]) => void = () => {};
         startFlowsOnOutsideMail({ inbox: { onSend: (l) => { arrive = l as typeof arrive; return () => {}; } }, agents: () => agents, scheduler });
-        arrive(to.id, { id: 'msg_1', from: 'peer:st_1:kai@shop', to: to.id, text: 'It is green.', sentAt: '2026-01-01T00:00:00Z', origin: { station: 'st_1', stationName: 'studio' } } as never);
+        arrive(to.id, { id: 'msg_1', from: 'peer:st_1:kai@shop', to: to.id, text: 'It is green.', sentAt: '2026-01-01T00:00:00Z', origin: { station: 'st_1', stationName: 'studio' } } as never, []);
         await scheduler.settled();
         return ran;
     };

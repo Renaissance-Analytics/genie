@@ -1,13 +1,17 @@
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
 import { framedForAgent, isAppSender } from '../src/core/app-inbox.js';
 import { DefiniteRefusal, type CrossStationMode, type StationRow } from '../src/core/cross-station.js';
+import { FLOW_SCHEMA_URL } from '../src/core/flow-form.js';
 import { HUMAN } from '../src/core/inbox.js';
 import { CrossStationHost, StationRefused, type StationLink } from '../src/main/cross-station-host.js';
+import { FlowScheduler } from '../src/main/flow-scheduler.js';
+import { FlowStore } from '../src/main/flow-store.js';
 import { InboxStore } from '../src/main/inbox-store.js';
+import { startFlowsOnOutsideMail } from '../src/main/outside-mail-flows.js';
 import { rmHome } from './helpers/mail.js';
 
 /*
@@ -131,6 +135,35 @@ describe('mail between two of the owner’s workstations', () => {
             expect(sides.B.inbox.unread(nova.id).map((m) => m.text)).toEqual(['hello']);
             expect(sides.A.inbox.all().at(-1)!.to).toBe(`peer:${B}:nova@p8x`);
             expect(await sendFromA('nobody@p8x@laptop', 'hello'), 'nobody had that one').toMatchObject({ ok: false });
+        });
+        it('a flow on B that waits for mail from its old name still starts, and not for one whose old name somebody has now', async () => {
+            const dir = await mkdtemp(join(tmpdir(), 'from-old-name-')), user = { kind: 'user' as const }, ran: { flow: string; from: string }[] = [];
+            const flows = await FlowStore.open(dir);
+            for (const from of ['Crank@p8x@desk', 'nova@', 'comet@']) {
+                const nodes = [{ id: 't', kind: 'genie/outside_mail', position: { x: 0, y: 0 }, config: { workspace: 'ws_p8x', from } }, { id: 's', kind: 'genie/agent_prompt', position: { x: 240, y: 0 }, config: { agent: 'bolt@p8x', prompt: 'Go.' } }];
+                await flows.arm((await flows.create({ workspaceId: 'ws_p8x', name: from, document: { $schema: FLOW_SCHEMA_URL, version: 1, graph: { nodes, edges: [{ id: 't-s', source: 't', target: 's' }] } }, by: user })).id, user);
+            }
+            const scheduler = new FlowScheduler({ store: flows, now: () => 0, schedule: () => () => {}, run: async (flow, trigger) => { ran.push({ flow: flow.name, from: (trigger as { mail: { from: string } }).mail.from }); } });
+            const stop = startFlowsOnOutsideMail({ inbox: sides.B.inbox, agents: () => [sides.B.atlas, sides.B.bolt], scheduler });
+            const started = async (sender: AgentRecord) => {
+                ran.length = 0;
+                expect(await sides.A.host.send(sender, 'bolt@p8x@laptop', 'It is green.')).toMatchObject({ ok: true, delivered: true });
+                await scheduler.settled();
+                return ran.map((r) => r.flow).sort();
+            };
+            try {
+                const nova = extra(sides.A, 'nova', { formerNames: ['crank'] });
+                expect(await started(nova)).toEqual(['Crank@p8x@desk', 'nova@']);
+                expect(ran.map((r) => r.from), 'the steps are told the name it has now').toEqual(['nova@p8x@desk', 'nova@p8x@desk']);
+                // The old name goes with the delivery only: what is kept has the present one.
+                expect(JSON.stringify(sides.B.inbox.unread(sides.B.bolt.id))).not.toContain('crank');
+                const crank = extra(sides.A, 'crank');
+                expect(await started(nova), 'somebody has that name now').toEqual(['nova@']);
+                expect(await started(crank)).toEqual(['Crank@p8x@desk']);
+            } finally {
+                stop();
+                await rm(dir, { recursive: true, force: true });
+            }
         });
         it('one that was written to under its old name still answers one that is closed to others', async () => {
             const shy = extra(sides.B, 'shy', { accessScope: 'none' }), crank = extra(sides.A, 'crank');
