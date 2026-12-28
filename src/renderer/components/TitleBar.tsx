@@ -571,7 +571,7 @@ export function TitleBar(props: TitleBarProps) {
             ) : null}
             {/* THE ACCOUNT PILLS (Tynn #949), beside the workstation name. no-drag: in the bar's drag region a click is the OS's. */}
             {accountPills ? (
-                <div data-title-account-pills="" className="[-webkit-app-region:no-drag] flex shrink-0 items-center">
+                <div data-title-account-pills="" className="[-webkit-app-region:no-drag] flex min-w-0 max-w-full items-center">
                     <RateLimitPills {...accountPills} />
                 </div>
             ) : null}

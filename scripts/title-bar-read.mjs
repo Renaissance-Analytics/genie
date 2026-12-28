@@ -7,7 +7,7 @@ export const READ_TITLE_BAR = () => {
     const drawn = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && getComputedStyle(el).visibility === 'visible'; };
     const all = (sel) => [...bar.querySelectorAll(sel)].filter(drawn);
     const name = (el) => (el.getAttribute('aria-label') || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60);
-    const parts = [...all('button'), ...all('[data-title-workspace], [data-route], [data-workstation-health]'), ...all('[data-remote-badge] > span')];
+    const parts = [...all('button'), ...all('[data-title-workspace], [data-route], [data-workstation-health]'), ...all('[data-remote-badge] > span, [data-accounts-active-out] > .truncate')];
     const rects = parts.map((el) => ({ name: name(el), r: el.getBoundingClientRect() }));
     // The window's own buttons are over the first 36 px, at the right.
     const free = (r) => window.innerWidth - (r.top < 36 ? inset : 0);
@@ -16,9 +16,9 @@ export const READ_TITLE_BAR = () => {
     return {
         width: window.innerWidth, height: Math.round(box.height), second: bar.getAttribute('data-title-second'), inset,
         version: text('[data-running-version]'), address: text('[data-route]'), word: text('[data-title-word]'), workspace: text('[data-title-workspace]'), machine: text('[data-workstation-health]'), badge: text('[data-remote-badge]'),
-        icons: all('[data-title-icons] button').length, pills: all('[data-title-account-pills] button').map(name),
+        icons: all('[data-title-icons] button').length, pills: all('[data-title-account-pills] button').map(name), says: text('[data-accounts-active-out] > .truncate'),
         outside: rects.filter(({ r }) => r.left < 0 || r.right > free(r) + 1 || r.top < box.top - 1 || r.bottom > box.bottom + 1).map((p) => p.name),
-        // An address may be cut; a name, a badge or a pill may not.
+        // An address may be cut, and what the active account says; a name, a badge, a pill or a button may not.
         cut: all('[data-title-workspace] .truncate, [data-workstation-health] .truncate, [data-remote-badge] span, [data-title-account-pills] button').filter((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== 'inline').map(name),
         over: rects.flatMap((a, i) => rects.slice(i + 1).filter((b) => over(a.r, b.r)).map((b) => `${a.name} / ${b.name}`)),
         sideways: document.documentElement.scrollWidth - window.innerWidth,
