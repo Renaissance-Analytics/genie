@@ -406,12 +406,9 @@ pub fn handle_line(ctx: &Context, conn: &mut Connection, line: &str) -> Vec<Valu
             };
             conn.attach = Some(pid);
             ctx.updates.attaches.fetch_add(1, Ordering::SeqCst);
-            // A client from before Tynn #1456 has just named its own build for the genie:// links (entries.rs).
+            // It may name its own build for the genie:// links and for a pressed notice, now or later (entries.rs).
             #[cfg(windows)]
-            {
-                let roots = roots.clone();
-                std::thread::spawn(move || crate::entries::registered(&roots));
-            }
+            crate::entries::attached(roots, pid);
             Ok(json!({"attached": true, "pid": pid}))
         }
         "launcher.closeUi" => close_ui(ctx),
