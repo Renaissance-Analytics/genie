@@ -151,16 +151,16 @@ describe('what is missing is said', () => {
 
 describe('a long one', () => {
     it('is drawn a part at a time, and Copy has all of it', async () => {
-        const html = 'x'.repeat(450_000);
+        const html = 'x'.repeat(640 * 1024);
         await open(mail({ html }));
         await tab('html');
-        expect($('[data-mail-source="html"]')!.textContent).toHaveLength(200_000);
-        expect(words('[data-mail-more]')).toContain('44% is shown.');
+        expect($('[data-mail-source="html"]')!.textContent).toHaveLength(256 * 1024);
+        expect(words('[data-mail-more]')).toContain('40% is shown.');
         await click('[data-action="mail-copy"]');
         expect(copied.at(-1) === html).toBe(true);
         await click('[data-action="mail-more"]');
         await click('[data-action="mail-more"]');
-        expect($('[data-mail-source="html"]')!.textContent).toHaveLength(450_000);
+        expect($('[data-mail-source="html"]')!.textContent).toHaveLength(640 * 1024);
         expect($('[data-mail-more]')).toBeNull();
     });
 

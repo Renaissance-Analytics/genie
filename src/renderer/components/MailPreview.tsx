@@ -33,7 +33,7 @@ export interface MailAsks {
 }
 
 /** How much of a long text is drawn at once: a mail of some MB in one go holds the window up for seconds. */
-export const TEXT_STEP = 200_000;
+export const TEXT_STEP = 256 * 1024;
 /** A phone's width; and what the desktop one never goes under. */
 const PHONE = 390;
 const DESKTOP_MIN = 600;
