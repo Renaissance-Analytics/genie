@@ -32,14 +32,15 @@ beforeEach(async () => {
 afterEach(async () => { vi.useRealTimers(); vi.restoreAllMocks(); await rmHome(dir, { recursive: true, force: true }); });
 
 describe('story 394: a hibernated workspace supplies no data', () => {
-    it('a hidden duplicate name cannot shadow an active public mail address', async () => {
+    it('a hidden workspace keeps its name in addresses: mail for its agent is refused, and the other of that name keeps its number (Tynn #1372)', async () => {
         await store.writeWorkspaces([{ id: 'ghost', path: '/ghost', asleep: true }, { id: 'awake', path: '/awake' }]);
         await store.writeAgents([{ ...awake, name: 'Dormant' }, ghost]); await registry.refresh();
         registry.setWorkspaceNamer(() => 'ghost');
-        const refusal = (registry as unknown as { mailRefusal?: (text: string) => string | null }).mailRefusal;
-        expect(refusal?.call(registry, 'Dormant@ghost')).toBeNull();
         const host = new HostRegistry(store); await host.refresh(); host.setNames(new Map([['awake', 'ghost'], ['ghost', 'ghost']]));
-        expect((host as unknown as { mailRefusal?: (text: string) => string | null }).mailRefusal?.('Dormant@ghost')).toBeNull();
+        for (const its of [registry, host]) {
+            expect(its.mailRefusal('Dormant@ghost')).toBe("Dormant's workspace is hibernated; redock it first");
+            expect(its.mailRefusal('Dormant@ghost-2')).toBeNull();
+        }
     });
     it('child windows can follow workspace visibility without subscribing to every agent activity snapshot', async () => {
         const subscribe = (registry as unknown as { subscribeWorkspaceVisibility?: (listener: (snapshot: ReturnType<Registry['snapshot']>) => void) => () => void }).subscribeWorkspaceVisibility;
@@ -100,6 +101,12 @@ describe('story 394: a hibernated workspace supplies no data', () => {
         expect(color.mock.calls.flat()).not.toContain('/ghost');
         expect(JSON.stringify(ghosts)).not.toContain(ghost.id);
     });
+    it('says where a ghost stands among all of them, so the window’s addresses keep their numbers (Tynn #1285)', async () => {
+        const places = () => (registry.snapshot().hibernatedWorkspaces ?? []).map((w) => [w.id, w.place]);
+        expect(places()).toEqual([['ghost', 1]]);
+        await registry.setAsleep('awake', true); expect(places()).toEqual([['awake', 0], ['ghost', 1]]);
+        await registry.setAsleep('ghost', false); expect(places()).toEqual([['awake', 0]]);
+    });
     it('removes ghosts from window tool rosters, workspace selectors, search slugs and direct agent lookups', () => {
         expect(registry.listAgents().map((a) => a.id)).toContain(awake.id);
         expect(registry.listAgents().map((a) => a.id)).not.toContain(ghost.id);
@@ -156,6 +163,9 @@ it('workspace-scoped remote snapshots cannot leak another workspace’s sidebar 
     const scoped = filterSnapshotForWorkspace(snapshot, 'awake');
     expect(scoped.workspaces).toEqual([{ id: 'awake' }]);
     expect(scoped.hibernatedWorkspaces).toEqual([]);
+    // Its own, without where it stands: that counts the others (Tynn #1285).
+    const own = filterSnapshotForWorkspace({ hibernatedWorkspaces: [{ id: 'ghost', path: '/ghost', asleep: true, place: 7 }] }, 'ghost');
+    expect(own.hibernatedWorkspaces).toEqual([{ id: 'ghost', path: '/ghost', asleep: true }]);
 });
 
 describe('story 394: redocking requires each agent to reorient on its next turn', () => {

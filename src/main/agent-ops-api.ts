@@ -1,10 +1,9 @@
 import { realpath } from 'node:fs/promises';
-import { join } from 'node:path';
 import { agentConfigWrite } from '../core/agent-config.js';
 import { configKeyOf } from '../core/agent-folder.js';
 import { CARRY_OVER_BYTES, CARRY_OVER_ROWS } from '../core/carry-over.js';
 import type { AgentId, AgentRecord } from '../core/identity.js';
-import { nodeAgentConfigFs } from './agent-config-host.js';
+import { changeProjectJson } from './project-json.js';
 import { moveToTrash } from './agent-trash.js';
 import type { SyncAnswer } from '../core/agent-sync-state.js';
 import { sessionHostPort, type AgentOpsHostEngine } from './agent-ops-host-port.js';
@@ -123,18 +122,16 @@ export function agentOpsPorts(wiring: AgentOpsWiring): AgentOpsPorts {
         setPurpose: async (record, purpose) => {
             const workspace = workspaceOf(record);
             if (!workspace) return { ok: false, reason: 'This agent’s workspace is not open here.' };
-            const fs = nodeAgentConfigFs(), path = join(workspace, 'project.json');
             const write = async (): Promise<SyncAnswer> => {
-                const text = await fs.readText(path);
-                // The entry as it stands, also one that says no purpose yet: its provider and model stay.
-                const agents = (text === null ? null : JSON.parse(text) as { agents?: Record<string, object> } | null)?.agents ?? {};
-                // It may stand there under the name the agent had (Tynn #1277).
-                const key = configKeyOf(agents, record) ?? record.name;
-                const next = agentConfigWrite(text, { [key]: { ...agents[key], purpose } });
-                if (!next.ok) return next;
-                if (next.backup) await fs.writeTextAtomic(join(workspace, next.backup.name), next.backup.text);
-                if (next.changed) await fs.writeTextAtomic(path, next.text);
-                return { ok: true };
+                const next = await changeProjectJson(workspace, (text) => {
+                    // The entry as it stands, also one that says no purpose yet: its provider and model stay.
+                    let agents: Record<string, object> = {};
+                    try { agents = (text === null ? null : JSON.parse(text) as { agents?: Record<string, object> } | null)?.agents ?? {}; } catch { /* Said below, by the write. */ }
+                    // It may stand there under the name the agent had (Tynn #1277).
+                    const key = configKeyOf(agents, record) ?? record.name;
+                    return agentConfigWrite(text, { [key]: { ...agents[key], purpose } });
+                });
+                return next.ok ? { ok: true } : { ok: false, reason: `What ${record.name} is for was not saved: ${next.reason}` };
             };
             try { return await (wiring.withConfig ? wiring.withConfig(workspace, write) : write()); }
             catch { return { ok: false, reason: 'project.json could not be changed.' }; }

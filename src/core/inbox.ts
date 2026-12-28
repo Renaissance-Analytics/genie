@@ -125,7 +125,9 @@ export type Resolution =
 /** A known hibernated target is refused, without advertising it in the reachable roster. No folder reads. */
 export function hibernatedRecipientRefusal(text: string, records: readonly AgentRecord[], asleep: ReadonlySet<string>, slugs: ReadonlyMap<string, string>, workspaceScope?: string): string | null {
     const scoped = records.filter((r) => workspaceScope === undefined || r.workspaceId === workspaceScope);
-    if (resolveAddress(text, scoped.filter((r) => !asleep.has(r.workspaceId)), slugs).kind !== 'none') return null;
+    // As `resolveAddress` is asked for a letter: nobody awake answers to a hibernated one's name, so what is said is that it sleeps.
+    const taken = new Set([...slugs].filter(([id]) => asleep.has(id)).map(([, slug]) => slug));
+    if (resolveAddress(text, scoped.filter((r) => !asleep.has(r.workspaceId)), Object.assign(new Map(slugs), { taken })).kind !== 'none') return null;
     const hidden = scoped.filter((r) => asleep.has(r.workspaceId));
     const target = resolveAddress(text, hidden, slugs);
     if (target.kind === 'one') return `${hidden.find((r) => r.id === target.id)!.name}'s workspace is hibernated; redock it first`;
@@ -137,9 +139,10 @@ export function hibernatedRecipientRefusal(text: string, records: readonly Agent
  * Resolve an address against the roster.
  *
  * An ambiguous name is reported, never guessed: v1 routed `claude:review` to whichever agent registered first, and a
- * message meant for one workspace's reviewer landed in another's. A workspace is matched by its slug or its id.
+ * message meant for one workspace's reviewer landed in another's. A workspace is matched by its slug or its id, but not by an id
+ * that is a hibernated one's slug (`taken`, core/address.ts AwakeSlugs): the slug is what an address shows, so the letter is that one's.
  */
-export function resolveAddress(text: string, roster: readonly AgentRecord[], slugs: ReadonlyMap<string, string> = new Map()): Resolution {
+export function resolveAddress(text: string, roster: readonly AgentRecord[], slugs: ReadonlyMap<string, string> & { readonly taken?: ReadonlySet<string> } = new Map()): Resolution {
     if (text === HUMAN || text === 'you') return { kind: 'human' };
     // The `from` on mail is the sender's id, so the id is an address too: an answer goes back to
     // exactly who wrote, with no name to look up. Resolving is not permission — `reachable` still decides.
@@ -155,7 +158,7 @@ export function resolveAddress(text: string, roster: readonly AgentRecord[], slu
         (r) =>
             (called(r) || wasCalled(r)) &&
             (address.provider === null || r.provider === address.provider) &&
-            (address.workspace === null || r.workspaceId === address.workspace || workspaceWord(r, slugs) === address.workspace),
+            (address.workspace === null || (r.workspaceId === address.workspace && !slugs.taken?.has(address.workspace)) || workspaceWord(r, slugs) === address.workspace),
     );
     if (matches.length === 0) return { kind: 'none' };
     if (matches.length === 1) return { kind: 'one', id: matches[0]!.id };

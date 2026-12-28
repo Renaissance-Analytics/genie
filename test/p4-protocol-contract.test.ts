@@ -130,6 +130,8 @@ Object.assign(ROWS, {
     'elevation.answer': ['prompt_none', null],
     // Tynn #1007 (2g-4e): this host has no registry files, and says so the same both ways.
     'registry.write': ['changeAgents', [{}]],
+    // Tynn #1370: this host writes no project.json, and says so the same both ways.
+    'projectJson.write': ['color', 'work', '#2563eb'],
 });
 type ResultFrame = Extract<WireMessage, { kind: 'result' }>;
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
