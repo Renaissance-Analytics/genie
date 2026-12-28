@@ -374,9 +374,11 @@ const RULES_CATALOGUE = {
     wip_states: ['running', 'blocked', 'awaiting_review'],
     permissions: [{ key: 'permissions.start', action: 'start', label: 'Start work' }, { key: 'permissions.finish', action: 'finish', label: 'Finish work' }],
     approval_surfaces: [{ surface: 'work.slice', label: 'Slices' }],
-    approval_actions: ['start', 'accept'],
+    // Tynn #1400: not every action is asked on every surface; `overridable` names each approval there is.
+    approval_actions: ['start', 'finish', 'restart'],
     approval_levels: [{ value: 'none', label: 'No approval' }, { value: 'owner', label: 'The owner approves' }],
-    overridable: ['tier.ceiling', 'wip.limit', 'wip.per_agent', 'permissions.*', 'approvals.*'],
+    overridable: ['tier.ceiling', 'wip.limit', 'wip.per_agent', 'permissions.start', 'permissions.finish',
+        'approvals.default', 'approvals.work.slice.default', 'approvals.work.slice.start', 'approvals.work.slice.finish'],
 };
 // What each agent asked for; "from" and what widens are computed at every read, against the rules as they are then,
 // as tynn's RuleProposalView::present() does (from = the ruleset's stored value; widens = RuleProposals::widening).
@@ -1000,6 +1002,9 @@ try {
     await spikeFill('[data-override-form] [data-override-repo]', 'rp-1');
     await spikeFill('[data-override-form] [data-override-key]', 'permissions.start');
     await spikeFill('[data-override-form] [data-override-reason]', 'Lets it start its own Slices here');
+    const offered = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-override-form] [data-override-key] option')].map((o) => o.value))`) ?? '[]');
+    check(offered.includes('approvals.work.slice.finish') && !offered.includes('approvals.work.slice.restart'),
+        'F2d-only-the-names-tynn-lists-are-offered-for-an-override', JSON.stringify(offered));
     await sleep(300);
     await ev(`document.querySelector('[data-override-form]')?.scrollIntoView({ block: 'center' })`); await sleep(200);
     await shot('14c-rules-override-select');
