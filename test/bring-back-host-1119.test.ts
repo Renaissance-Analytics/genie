@@ -6,8 +6,9 @@ import { BRING_BACK_MS } from '../src/core/bring-back.js';
 import { chatMessages } from '../src/core/chat-view.js';
 import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
 import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
-import { QUIET_MS, type DriverEvents, type SessionDriver, type TurnOutcomeLike } from '../src/core/session.js';
+import { QUIET_MS, type DriverEvents, type SessionDriver, type SessionDriverFactory, type TurnOutcomeLike } from '../src/core/session.js';
 import type { StartWhy } from '../src/core/start-why.js';
+import { deferredDriverFactory } from '../src/main/deferred-driver.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
 
 /**
@@ -47,8 +48,8 @@ describe('a new process and the background work of the one before (Tynn #1119)',
     afterEach(async () => { await end(); await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
 
     const record: AgentRecord = { ...agentRecord({ id: mintAgentId(), workspaceId: 'workspace', provider: 'claude', name: 'atlas' }), threadId: THREAD };
-    /** `answers`: the provider can be asked whether it is there, and the test says when it answers; otherwise it cannot be asked. */
-    function world(answers = false) {
+    /** `answers`: the provider can be asked whether it is there, and the test says when it answers; otherwise it cannot be asked. `prepared`: that, and every process after the first begins as a real agent does, its provider there a moment after the start. */
+    function world(answers: boolean | 'prepared' = false) {
         const drivers: Driver[] = [];
         const timers: { ms: number; fire: () => void }[] = [];
         let processes: ProcessInfo[] = [{ pid: process.pid, ppid: 1, started: 1, name: 'genie-test' }];
@@ -56,7 +57,7 @@ describe('a new process and the background work of the one before (Tynn #1119)',
             snapshot: () => [...processes],
             killTree: (targets) => { const ids = new Set(targets.map((p) => p.pid)); processes = processes.filter((p) => !ids.has(p.pid)); return { killed: targets.length, refused: false }; },
         };
-        const driverFor: DriverFor = () => ({ events }) => {
+        const made: SessionDriverFactory = ({ events }) => {
             const pid = process.pid + 5_000_000 + drivers.length + 1;
             let running = false;
             let answer!: (yes: boolean) => void;
@@ -74,10 +75,12 @@ describe('a new process and the background work of the one before (Tynn #1119)',
                 },
                 get running() { return running; },
                 get cliSessionId() { return THREAD; },
-                ...(answers ? { ping: () => answered, get lastFrameAt() { return d.frame; } } : {}),
+                get lastFrameAt() { return d.frame; },
+                ...(answers ? { ping: () => answered } : {}),
             };
             return driver;
         };
+        const driverFor: DriverFor = () => (answers === 'prepared' && drivers.length > 0 ? deferredDriverFactory(() => Promise.resolve(made)) : made);
         const readLater = (ms: number, fire: () => void) => { const t = { ms, fire }; timers.push(t); return () => { const at = timers.indexOf(t); if (at >= 0) timers.splice(at, 1); }; };
         const host = new SessionHost({ userData: dir, driverFor, processTree: tree, stopGraceMs: 0, readLater });
         hosts.push(host);
@@ -96,7 +99,7 @@ describe('a new process and the background work of the one before (Tynn #1119)',
     }
     type World = ReturnType<typeof world>;
     /** Idle after its own turn, with two helpers (one of them with a wait of its own) and a command of its own running. */
-    function busy(answers = false): World {
+    function busy(answers: boolean | 'prepared' = false): World {
         const w = world(answers);
         expect(w.host.start(record, dir)).toEqual({ ok: true });
         w.host.prompt(record.id, 'work', 'you');
@@ -121,9 +124,10 @@ describe('a new process and the background work of the one before (Tynn #1119)',
      * in them, and a prompt it was handed before that is taken to have ended with the first of them. The agent was asked twice, and the chat
      * said that nothing had come back while all of it had.
      */
-    it('it is asked only once the new process answers and has said what the old one left', async () => {
-        const w = busy(true);
+    it.each([['there at once', true], ['there a moment later, as every real one is', 'prepared']] as const)('it is asked only once the new process answers and has said what the old one left; its provider %s', async (_what, answers) => {
+        const w = busy(answers);
         await w.restart();
+        await vi.waitFor(() => expect(w.drivers).toHaveLength(2));
         w.host.prompt(record.id, 'what is new?', 'you');
         await w.host.settled();
         expect(w.last().prompts).toEqual([]);
