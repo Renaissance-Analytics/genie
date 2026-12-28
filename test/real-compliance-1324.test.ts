@@ -90,11 +90,11 @@ it('what Genie left out of a review, and why: for whoever reads the run, never i
     const right = at('src/admin/invoices.ts', 'where id = $1'), text = files(false);
     const read = (file: string) => text[file] ?? null;
     const look = async (where: string, words: string) => { const [file, n] = where.split(':'); return words.length > 5 && read(file!)?.split('\n')[Number(n) - 1]?.includes(words) ? { where, comment: false } : null; };
-    const answer = JSON.stringify({ controls: [{ id: TENANT, gaps: [right, { ...right, where: 'src/gone.ts:4' }, { ...right, line: 'where nobody = $1' }, { ...right, where: 'src/admin/invoices.ts:1' }, { ...right, line: 'id' }], seen: [{ ...right, text: 'You do not test this' }, { ...right, text: 'The read is audited' }, { text: 'No place' }] }] });
+    const answer = JSON.stringify({ controls: [{ id: TENANT, gaps: [right, { ...right, where: 'src/gone.ts:4' }, { ...right, line: 'where nobody = $1' }, { ...right, where: 'src/admin/invoices.ts:1' }, { ...right, line: 'id' }], seen: [{ ...right, text: 'You do not test this' }, { ...right, text: 'The read is certified' }, { text: 'No place' }] }] });
     const left = await leftOutOf([`Here it is: ${answer}`, 'no answer'], { placeOf, look, read }) as { control: string; kind: string; why: string }[];
     expect(left.map((l) => [l.control, l.kind, l.why])).toEqual([
         [TENANT, 'gaps', 'no such file'], [TENANT, 'gaps', 'the words stand nowhere in the file'], [TENANT, 'gaps', 'the words stand on another line: 4'], [TENANT, 'gaps', 'the words are too short to look up'],
-        [TENANT, 'seen', 'it speaks about people'], [TENANT, 'seen', expect.stringContaining('uses "audited", which reads as a result')], [TENANT, 'seen', 'it has no text, no place or no words of the line'],
+        [TENANT, 'seen', 'it speaks about people'], [TENANT, 'seen', expect.stringContaining('uses "certified", which reads as a result')], [TENANT, 'seen', 'it has no text, no place or no words of the line'],
     ]);
 });
 
