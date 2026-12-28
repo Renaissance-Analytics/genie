@@ -70,6 +70,12 @@ describe('a row that failed stays failed', () => {
         expect(r.status).toBe(1);
     });
 
+    it('its own result says FAIL, although no check failed and the script exits with 0', () => {
+        const r = run([...GOOD.slice(0, 3), '### sample=FAIL  failed: something else']);
+        expect(r.out).toMatch(/^CHECKS sample 2 ran, 0 failed: its result is FAIL$/m);
+        expect(r.status).toBe(1);
+    });
+
     it('a failed tidying up fails it too', () => {
         const r = run([...GOOD.slice(0, 3), '### sample z-everything-started-is-ended=FAIL', '### sample=PASS']);
         expect(r.out).toMatch(/^CHECKS sample 2 ran, 1 failed: a check failed$/m);
