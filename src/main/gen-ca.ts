@@ -87,9 +87,9 @@ export async function prepareKeys(dir: string, log: (line: string) => void): Pro
 
 /**
  * A key: written in the folder prepareKeys made, so it is the person's only from its start, and moved to its place whole. Synchronous, as whoever asks for a certificate waits for it; its own
- * permissions, beside the ones it has from that folder, follow. Without the folder it is written in place: `mode` only applies when the file is created, so an existing file is chmod-ed too.
+ * permissions, beside the ones it has from that folder, follow (`following`, which GenCa.settled waits for). Without the folder it is written in place: `mode` only applies when the file is created, so an existing file is chmod-ed too.
  */
-function writePrivate(path: string, data: string | Buffer, options: GenCaOptions): void {
+function writePrivate(path: string, data: string | Buffer, options: GenCaOptions, following: Set<Promise<void>>): void {
     const { keyFolder: folder } = options;
     let moved = false;
     if (folder) {
@@ -107,7 +107,9 @@ function writePrivate(path: string, data: string | Buffer, options: GenCaOptions
         writeFileSync(path, data, { mode: 0o600 });
         chmodSync(path, 0o600);
     }
-    if (folder !== undefined) void makePrivate(path);
+    if (folder === undefined) return;
+    const own: Promise<void> = makePrivate(path).finally(() => { following.delete(own); });
+    following.add(own);
 }
 
 const spki = (key: KeyObject): Buffer => createPublicKey(key).export({ type: 'spki', format: 'der' });
@@ -168,6 +170,7 @@ export class GenCa {
     readonly certPath: string;
     readonly keyPath: string;
     readonly #options: GenCaOptions;
+    readonly #following: Set<Promise<void>>;
     readonly #issuer: CertIssuer;
     readonly #material: IssuedPem;
     readonly #cert: X509Certificate;
@@ -175,8 +178,9 @@ export class GenCa {
     readonly #leafKey: string;
     #leaf: LeafFacts | null | undefined = undefined;
 
-    private constructor(options: GenCaOptions, source: CaSource, material: IssuedPem) {
+    private constructor(options: GenCaOptions, source: CaSource, material: IssuedPem, following: Set<Promise<void>>) {
         this.#options = options;
+        this.#following = following;
         this.#issuer = options.issuer ?? x509Issuer;
         this.source = source;
         this.#material = material;
@@ -192,6 +196,7 @@ export class GenCa {
     static open(options: GenCaOptions): GenCa {
         const now = options.now();
         const log = options.log ?? (() => {});
+        const following = new Set<Promise<void>>();
         const certPath = join(options.dir, 'ca.crt');
         const keyPath = join(options.dir, 'ca.key');
         const certPem = readOwn(options.dir, 'ca.crt'), keyPem = readOwn(options.dir, 'ca.key');
@@ -199,15 +204,15 @@ export class GenCa {
         const v1 = options.v1Dirs.map((d) => caFacts(readText(join(d, V1_CA_FILES.cert)), readText(join(d, V1_CA_FILES.key))));
         const choice = chooseCa({ own, v1, now });
         mkdirSync(options.dir, { recursive: true });
-        if (choice.use === 'own') return new GenCa(options, 'own', { certPem: certPem!, keyPem: keyPem! });
+        if (choice.use === 'own') return new GenCa(options, 'own', { certPem: certPem!, keyPem: keyPem! }, following);
         if (choice.use === 'v1') {
             const from = options.v1Dirs[choice.index]!;
             // Bytes, not text: the copy is Genie 1's file exactly, whatever its line endings.
             const cert = readFileSync(join(from, V1_CA_FILES.cert));
             const key = readFileSync(join(from, V1_CA_FILES.key));
-            writePrivate(keyPath, key, options);
+            writePrivate(keyPath, key, options, following);
             writeFileSync(certPath, cert);
-            const ca = new GenCa(options, 'adopted-v1', { certPem: cert.toString('utf8'), keyPem: key.toString('utf8') });
+            const ca = new GenCa(options, 'adopted-v1', { certPem: cert.toString('utf8'), keyPem: key.toString('utf8') }, following);
             writeFileSync(join(options.dir, 'adopted.json'), `${JSON.stringify({ from, thumbprint: ca.thumbprint, at: new Date(now).toISOString() }, null, 2)}\n`, 'utf8');
             log(`[gen-ca] adopted Genie 1's CA from ${from} (${ca.thumbprint})`);
             return ca;
@@ -215,9 +220,9 @@ export class GenCa {
         const making = Date.now();
         const material = (options.issuer ?? x509Issuer).ca(now);
         const madeIn = Date.now() - making;
-        writePrivate(keyPath, material.keyPem, options);
+        writePrivate(keyPath, material.keyPem, options, following);
         writeFileSync(certPath, material.certPem, 'utf8');
-        const ca = new GenCa(options, 'created', material);
+        const ca = new GenCa(options, 'created', material, following);
         log(`[gen-ca] created a new CA in ${madeIn} ms (${ca.thumbprint}): ${choice.why}`);
         return ca;
     }
@@ -231,11 +236,22 @@ export class GenCa {
         if (need !== null) {
             const issued = this.#issuer.leaf(this.#material, want, now);
             // The key first: one that could not be written leaves the pair that was there.
-            writePrivate(this.#leafKey, issued.keyPem, this.#options);
+            writePrivate(this.#leafKey, issued.keyPem, this.#options, this.#following);
             writeFileSync(this.#leafCert, issued.certPem, 'utf8');
             this.#leaf = { hosts: want, notAfter: Date.parse(new X509Certificate(issued.certPem).validTo), fromCa: true };
         }
         return { certPath: this.#leafCert, keyPath: this.#leafKey, issued: need };
+    }
+
+    /**
+     * Every key written so far has its own permissions, or `withinMs` is over: a quit waits for them, and not for a Windows program that hangs. A key it did not wait for still has the ones of
+     * the folder it was written in.
+     */
+    async settled(withinMs = 5_000): Promise<void> {
+        let bound: ReturnType<typeof setTimeout> | undefined;
+        const all = async (): Promise<void> => { while (this.#following.size > 0) await Promise.all(this.#following); };
+        await Promise.race([all(), new Promise<void>((r) => { bound = setTimeout(r, withinMs); })]);
+        clearTimeout(bound);
     }
 
     /** Whether THIS person already said Not now to THIS CA (a renewed CA asks again). */
