@@ -3,7 +3,7 @@
  * A STAND-IN CLAUDE CODE FOR THE CLOUD ACCOUNTS ROW (Tynn #752, scripts/cloud-accounts-cdp.mjs); test machines only, never in the suite.
  *
  * It answers what Genie asks of Claude Code and pays nobody. How it answers stands in `claude.json` beside this file: `uses` is the model it says
- * it runs on a cloud, `delayMs` how long a test turn takes, `fail` the provider's words of a test turn that fails. Every start is a line in
+ * it runs on a cloud, `delayMs` how long a test turn takes, `fail` the provider's words of a test turn that fails, `signedOut` that no turn there gets credentials (Tynn #1462). Every start is a line in
  * `claude-calls.jsonl`: its arguments, and those names of its environment that say who pays.
  */
 import { appendFileSync, readFileSync } from 'node:fs';
@@ -27,12 +27,18 @@ const asked = args.includes('--model') ? args[args.indexOf('--model') + 1] : und
 const model = () => (!cloud ? 'claude-opus-5-5' : how().uses ?? pays[`ANTHROPIC_DEFAULT_${String(asked ?? 'opus').toUpperCase()}_MODEL`] ?? 'claude-sonnet-5-5');
 let turn = 0;
 async function answer() {
-    const id = `msg_752_${++turn}`, { fail, delayMs = 0 } = how(), usage = { input_tokens: 5, output_tokens: 1 };
+    const id = `msg_752_${++turn}`, { fail, signedOut, delayMs = 0 } = how(), usage = { input_tokens: 5, output_tokens: 1 };
     send({ type: 'system', subtype: 'init', session_id: SESSION, claude_code_version: VERSION, model: model(), tools: [], mcp_servers: [], cwd: process.cwd() });
     if (test && cloud) await new Promise((done) => { setTimeout(done, delayMs); });
     if (test && cloud && typeof fail === 'string') {
         send({ type: 'assistant', session_id: SESSION, parent_tool_use_id: null, error: 'invalid_request', message: { id, model: '<synthetic>', content: [{ type: 'text', text: fail }], usage } });
         send({ type: 'result', subtype: 'success', is_error: true, stop_reason: 'stop_sequence', session_id: SESSION, num_turns: 1, result: fail, usage });
+        return;
+    }
+    if (cloud && signedOut === true) {
+        const said = 'API Error: Could not load credentials from any providers';
+        send({ type: 'assistant', session_id: SESSION, parent_tool_use_id: null, error: 'cloud_credential_error', message: { id, model: '<synthetic>', content: [{ type: 'text', text: said }], usage } });
+        send({ type: 'result', subtype: 'success', is_error: true, stop_reason: 'stop_sequence', session_id: SESSION, num_turns: 1, result: said, usage });
         return;
     }
     if (!cloud) send({ type: 'rate_limit_event', session_id: SESSION, rate_limit_info: { status: 'allowed', rateLimitType: 'seven_day', resetsAt: Math.floor(Date.now() / 1000) + 3 * 86400, isUsingOverage: false, unifiedWindows: { seven_day: { utilization: 0.12, resetsAt: Math.floor(Date.now() / 1000) + 3 * 86400 } } } });

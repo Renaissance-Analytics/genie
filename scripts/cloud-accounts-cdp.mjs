@@ -13,6 +13,7 @@
  *
  *   D. (Linux; Tynn #1462) An AWS profile that is not there, set up from four names at the failure; one that is there with other names is left as it
  *      is and used; the same names in the form. In C the real AWS CLI writes one, with the network cut: nobody's sign-in page is asked for.
+ *      And in A a sign-in that has run out: the account says so with the first turn that hears of it, and the agent goes on after one sign-in.
  *
  *   GENIE_TEST_MACHINE=1 node scripts/cloud-accounts-cdp.mjs [out-dir]
  *
@@ -205,7 +206,9 @@ async function form(kind, label, fields = {}) {
     return true;
 }
 const SET_UP = { startUrl: 'https://example.awsapps.com/start', startRegion: 'us-east-1', accountId: '1234-5678-9012', role: 'ExampleRole' };
-const WRITTEN = { sso_region: 'us-east-1', sso_account_id: '123456789012', sso_role_name: 'ExampleRole', sso_start_url: 'https://example.awsapps.com/start' };
+/** What is written for a profile: its sign-in, which Amazon renews, and the profile that names it. */
+const signInOf = { sso_region: 'us-east-1', sso_registration_scopes: 'sso:account:access', sso_start_url: 'https://example.awsapps.com/start' };
+const profileOf = (profile) => ({ sso_session: `genie-${profile}`, sso_account_id: '123456789012', sso_role_name: 'ExampleRole' });
 /** The names an AWS profile is set up from, typed where they are asked for. */
 async function setUpNames(where, names) {
     for (const [name, value] of Object.entries(names)) if (!(await type(`${where} input[data-cloud-field="${name}"]`, value))) return false;
@@ -338,6 +341,31 @@ try {
         check(['default', 'opus', 'sonnet', 'haiku'].every((m) => list?.includes(m)), '7-its-models-are-that-accounts', JSON.stringify(list));
         await pictures('7b-its-models', '[data-model-list]', { looks: WIDE });
 
+        // 17. THE SIGN-IN HAS RUN OUT: no usage is read of such an account, so the turn that hears of it is what says so.
+        await go('#genie://settings/providers');
+        check(await has(p, row(work), 30_000) && !(await has(p, `${row(work)} [data-account-signed-out]`, 500)), '17-control-nothing-is-said-while-it-works', await text(p, row(work)));
+        rmSync(join(bin, 'aws.in'), { force: true });
+        claudeSays({ signedOut: true });
+        await go(`#genie://agent/${atlas.id}?tab=stream`);
+        await has(p, BOX, 30_000);
+        const runsBefore = agentRuns().length;
+        await say('The second item is the blue one.');
+        check(await has(p, '[data-action="provider-login"]', 60_000), '17-the-agent-waits-and-offers-the-sign-in', await text(p, CHAT));
+        await say('And the third is the green one.');
+        check(await until(async () => /third is the green one/.test(await text(p, CHAT) ?? ''), 20_000), '17-what-is-typed-meanwhile-stands-in-the-chat', await text(p, CHAT));
+        await pictures('17a-the-agent-waits', CHAT, { looks: WIDE });
+        await go('#genie://settings/providers');
+        check(/Sign in again before agents can use it/.test(await reads(`${row(work)} [data-account-signed-out]`, /\w/, 10_000) ?? ''), '17-the-account-says-sign-in-again', await text(p, row(work)));
+        await pictures('17b-sign-in-again', row(work));
+        claudeSays({ uses: 'us.example.sonnet-1' });
+        await click(`${row(work)} [data-action="account-sign-in"]`);
+        check(/BCDF-GHJK/.test(await reads(`${row(work)} [data-sign-in-page-code], ${PENDING} [data-sign-in-page-code]`, /\w/) ?? ''), '17-one-press-and-amazons-code-stands-there', await text(p, CLAUDE));
+        writeFileSync(join(bin, 'aws.in'), '');
+        check(await until(async () => agentRuns().slice(runsBefore).some((c) => c.cloud && c.args.includes('--resume')), 60_000), '17-signed-in-the-agent-goes-on-by-itself-on-its-chat', JSON.stringify(agentRuns().slice(runsBefore).map((c) => c.args.includes('--resume'))));
+        check(await gone(p, `${row(work)} [data-account-signed-out]`, 30_000), '17-and-the-account-says-it-no-more', await text(p, row(work)));
+        await go(`#genie://agent/${atlas.id}?tab=stream`);
+        check(await gone(p, '[data-action="provider-login"]', 60_000) && /third is the green one/.test(await text(p, CHAT) ?? ''), '17-nothing-typed-is-lost', await text(p, CHAT));
+
         // 8. A WORKSPACE THAT SAYS ANOTHER PROFILE stops the switch, and its value is not said.
         await go('#genie://settings/providers');
         await click(`${row(MAIN)} [data-action="account-switch"]`);
@@ -384,8 +412,9 @@ try {
         await pictures('15c-setting-up', `${PENDING}:has([data-sign-in-setting-up])`);
         rmSync(join(bin, 'aws-slow'));
         check(/BCDF-GHJK/.test(await reads(`${PENDING} [data-sign-in-page-code]`, /\w/, 60_000) ?? ''), '15-then-the-sign-in-goes-on-by-itself', await text(p, PENDING));
-        const made = json(book) ?? {};
-        check(JSON.stringify(made['example-set-up']) === JSON.stringify(WRITTEN) && JSON.stringify(made['example-other']) === JSON.stringify(others['example-other']), '15-the-four-names-are-there-and-the-other-profile-is-as-it-was', JSON.stringify(made));
+        const made = json(book) ?? {}, signInsMade = json(join(bin, 'aws-sign-ins.json'));
+        check(JSON.stringify(made['example-set-up']) === JSON.stringify(profileOf('example-set-up')) && JSON.stringify(made['example-other']) === JSON.stringify(others['example-other']), '15-the-profile-is-there-and-the-other-one-is-as-it-was', JSON.stringify(made));
+        check(JSON.stringify(signInsMade) === JSON.stringify({ 'genie-example-set-up': signInOf }), '15-its-sign-in-is-one-amazon-renews', JSON.stringify(signInsMade));
         await click(`${PENDING} [data-action="sign-in-cancel"]`);
         await gone(p, PENDING, 20_000);
 
@@ -440,7 +469,8 @@ try {
     await click(`${FAILED} [data-action="account-set-up-profile"]`);
     const after = await reads(FAILED, /did not sign New cloud in/, 6 * 60_000);
     const wrote = existsSync(config) ? readFileSync(config, 'utf8').replace(/\r/g, '') : '';
-    check(wrote.trim() === ['[profile example-new]', ...Object.entries(WRITTEN).map(([name, value]) => `${name} = ${value}`)].join('\n'), '12-amazons-own-program-wrote-the-four-names-and-nothing-else', wrote);
+    const lined = (values) => Object.entries(values).map(([name, value]) => `${name} = ${value}`);
+    check(wrote.split('\n').filter((l) => l.trim() !== '').join('\n') === ['[sso-session genie-example-new]', ...lined(signInOf), '[profile example-new]', ...lined(profileOf('example-new'))].join('\n'), '12-amazons-own-program-wrote-the-profile-and-its-sign-in-and-nothing-else', wrote);
     check(after !== null && await p.evaluate((s) => document.querySelector(s)?.value, `${FAILED} input[data-cloud-field="role"]`) === SET_UP.role, '12-a-sign-in-that-fails-then-gives-them-back', after ?? await text(p, CLAUDE));
     await pictures('12e-sign-in-failed-after-set-up', FAILED);
     network('carries');
