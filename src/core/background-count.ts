@@ -1,4 +1,4 @@
-import { agentShells } from './agent-shells.js';
+import { agentShells, type AgentShell } from './agent-shells.js';
 import type { StreamEvent } from './stream-event.js';
 import type { TimedEvent } from './stream-view.js';
 
@@ -13,14 +13,33 @@ export function touchesBackground(e: StreamEvent): boolean {
     return e.kind === 'run' || (e.kind === 'notice' && ((e.task !== undefined && e.task.event !== 'progress') || e.tasks !== undefined));
 }
 
+/** Each thing that runs, or may: a command the provider never reported on counts as running, unless its call failed (Tynn #1428). */
+export function mayStillRun(rows: readonly TimedEvent[]): AgentShell['kind'][] {
+    const { running, unreported } = agentShells(rows);
+    const live = running.filter((s) => !s.ambient).map((s) => s.kind);
+    if (unreported.length === 0) return live;
+    const failed = new Set(rows.flatMap(({ event: e }) => (e.kind === 'tool' && e.status === 'failed' ? [e.toolCallId] : [])));
+    return [...live, ...unreported.filter((s) => !failed.has(s.key)).map((s) => s.kind)];
+}
+
 export class BackgroundCount {
     #stale = true;
     #count = 0;
     #scans = 0;
+    #kindsStale = true;
+    #kinds: readonly AgentShell['kind'][] = [];
 
     /** A row arrived or was replaced: its event (and, for a replacement, the one it held). */
     changed(e: StreamEvent): void {
         if (touchesBackground(e)) this.#stale = true;
+        if (e.kind !== 'tool' && !touchesBackground(e)) return;
+        this.#kindsStale = true;
+    }
+
+    /** {@link mayStillRun}, read again when a tool call or a task changed it. */
+    kinds(rows: readonly TimedEvent[]): readonly AgentShell['kind'][] {
+        if (this.#kindsStale) { this.#kinds = mayStillRun(rows); this.#kindsStale = false; }
+        return this.#kinds;
     }
 
     /** The count, read again from `rows` only if something that can change it arrived. */
