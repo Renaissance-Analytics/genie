@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Baton, PairingPins } from '../src/core/remote.js';
 import { ACTIVITY_LOG_EVENT, capabilityOf, inMemoryPair, LOCAL_EVENTS, REMOTE_METHODS, type PreAuth, type ServerConnection, type WireMessage } from '../src/core/remote-protocol.js';
+import { ACTIVITY_LOG_MAX_ROWS } from '../src/core/activity-log.js';
 import type { NewCue, SoundCues } from '../src/core/sound-cues.js';
 import { ACTIVITY_LOG_FILE, ACTIVITY_LOG_METHODS, ActivityLogStore, activityLogOwnAnswers, activityLogPortOf } from '../src/main/activity-log-host.js';
 import { buildHostApi } from '../src/main/host-api.js';
@@ -112,6 +113,20 @@ describe('the activity history is on the one protocol', () => {
         store.add(cue('r3', 1000));
         expect(seenOf(await two.bridge.activityLog!.list())).toEqual([['r3', false], ['r2', true], ['r1', true]]);
         expect(await clearedOf(two)).toEqual(['r2', 'r1']);
+    });
+
+    it('A FULL LIST GOES IN ONE PRESS: 500 rows, every id through the connection and checked by the host (Tynn #1481)', async () => {
+        const store = await openStore(join(dir, ACTIVITY_LOG_FILE));
+        // One more than fits, so the log is at its cap.
+        for (let i = 0; i <= ACTIVITY_LOG_MAX_ROWS; i++) store.add(cue(`cue_mfull_4d2_${i}`, (ACTIVITY_LOG_MAX_ROWS - i + 1) * 1000, { context: 'Rebased on main; two conflicts resolved, tests green.' }));
+        const window = await server(store).local('the window');
+        const shown = (await window.bridge.activityLog!.list())!;
+        expect(shown).toHaveLength(500);
+        expect(await window.bridge.activityLog!.clear(shown.map((c) => c.id))).toEqual({ ok: true });
+        const after = (await window.bridge.activityLog!.list())!;
+        expect([after.length, after.filter((c) => c.cleared).length]).toEqual([500, 500]);
+        const again = await openStore(join(dir, ACTIVITY_LOG_FILE));
+        expect(again.cuesFor('owner').filter((c) => !c.cleared)).toEqual([]);
     });
 
     it('a guest clears its own list, of its workspace only; the owner\'s is as it was (Tynn #1481)', async () => {
