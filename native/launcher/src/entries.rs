@@ -1,6 +1,6 @@
 //! WHAT ON THIS COMPUTER STILL NAMES ONE BUILD OF GENIE'S CLIENT (Tynn #1456). On Windows the client used to write its own
-//! program into the Start menu's Genie and into the genie:// entry, and a person's own shortcut may name it too: a taskbar
-//! pin, one on the desktop. Opened so, Genie's window has no launcher behind it. The launcher corrects them as it starts,
+//! program into the Start menu's Genie, into the genie:// entry and into what a pressed notice starts, and a person's own
+//! shortcut may name it too: a taskbar pin, one on the desktop. Opened so, Genie's window has no launcher behind it. The launcher corrects them as it starts,
 //! before it opens a window or starts a host: they name the program above the builds instead (forward.rs).
 //!
 //! Only an entry that names `<code root>/client/<build>/genie-client.exe` is touched, and only its program: what it is
@@ -60,10 +60,17 @@ pub fn command(roots: &Roots, key: &str) -> Result<bool, String> {
     }
 }
 
-/// Not made yet: what Windows starts for a pressed notice is left as it is.
+/// What Windows starts for a pressed notice when Genie is not running, corrected below `all`: how many were. Electron
+/// writes it at a client's first notice, with that build's own program, under a number it has made up.
 #[cfg(windows)]
-pub fn notices(_roots: &Roots, _all: &str) -> Result<usize, String> {
-    Ok(0)
+pub fn notices(roots: &Roots, all: &str) -> Result<usize, String> {
+    let mut corrected = 0;
+    for id in crate::logon::reg::below(all) {
+        if command(roots, &format!(r"{all}\{id}\LocalServer32"))? {
+            corrected += 1;
+        }
+    }
+    Ok(corrected)
 }
 
 /// How long a start of the launcher waits for this: Windows' own shortcut code reads folders that may be slow or away.
@@ -81,6 +88,7 @@ pub fn correct(roots: &Roots) {
     let roots = roots.clone();
     std::thread::spawn(move || {
         said("the genie:// links", command(&roots, LINK_KEY));
+        said("a pressed notice", notices(&roots, NOTICES_KEY).map(|n| n > 0));
         for link in links::all() {
             said(&link.display().to_string(), shortcut(&roots, &link));
         }
