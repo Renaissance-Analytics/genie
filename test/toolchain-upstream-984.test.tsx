@@ -7,10 +7,11 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FEED_LANGS, availableFrom, listWords, mainOffer, offeredVersions, parseStoredLists, setLanguageList, type FeedLang } from '../src/core/language-releases.js';
 import { newestFirst } from '../src/core/patch-line.js';
+import { bakedPhpCatalog, currentPhpCatalog, setPhpCatalog } from '../src/core/php-releases.js';
 import { installableVersions, updateChoices } from '../src/core/toolchain-update.js';
 import type { FeatureState } from '../src/main/feature-ipc.js';
 import { nativeFeatureToolchain } from '../src/main/feature-native-toolchain.js';
-import { applyToolchainCoreFeatureAction } from '../src/main/feature-toolchain.js';
+import { applyToolchainCoreFeatureAction, rescanToolchain } from '../src/main/feature-toolchain.js';
 import { LanguageReleaseFeed, type LanguageFeedPorts } from '../src/main/language-release-feed.js';
 import { withPacmanLatest } from '../src/main/pacman.js';
 import { listPlaywrightBrowsers } from '../src/main/playwright-browsers.js';
@@ -237,6 +238,51 @@ describe('a dead line (Tynn #984)', () => {
         expect(view.latest).toBeNull();
     });
 
+    /** Every question goes out and nobody answers: each is given up on only after 45 seconds. */
+    const deadLine = () => {
+        const line = { asked: 0, gaveUp: 0 };
+        const tc = nativeFeatureToolchain({
+            home, busy: () => {}, activity: async () => ({ sessions: [], processes: [], engines: [] }), providerHealth: new ProviderHealthBook(async () => { throw new Error('nothing is probed here'); }),
+            download: () => { line.asked += 1; return new Promise((_, reject) => { setTimeout(() => { line.gaveUp += 1; reject(new Error('No answer in time.')); }, 45_000).unref(); }); },
+        });
+        return { tc, line };
+    };
+
+    it('the whole look at the tools is over before one question is given up on', async () => {
+        const { tc, line } = deadLine();
+        const rows = await tc.probe();
+        expect(rows.length).toBeGreaterThan(10);
+        expect(line.asked).toBeGreaterThan(0);
+        expect(line.gaveUp).toBe(0);
+    }, 90_000);
+
+    it('PHP’s versions from before are shown at once, while php.net does not answer', async () => {
+        const before = currentPhpCatalog();
+        try {
+            setPhpCatalog({ ...bakedPhpCatalog(), source: 'live' });
+            const { tc } = deadLine();
+            let shown = false;
+            vi.useFakeTimers();
+            void tc.php!.list([]).then(() => { shown = true; });
+            await vi.advanceTimersByTimeAsync(100);
+            vi.useRealTimers();
+            await vi.waitFor(() => { expect(shown).toBe(true); }, 20_000);
+        } finally { vi.useRealTimers(); setPhpCatalog(before); }
+    }, 40_000);
+
+    it('Playwright is asked beside the rows, not before them', async () => {
+        const order: string[] = [];
+        let answer: (v: unknown) => void = () => {};
+        const next = { knowledgeQuery: '', toolStatuses: null } as unknown as FeatureState;
+        const looked = rescanToolchain(next, {
+            now: () => 1, probe: async () => { order.push('rows'); answer({ sets: [] }); return []; },
+            playwright: { list: () => { order.push('playwright'); return new Promise((resolve) => { answer = resolve; }); } },
+        } as never);
+        await vi.waitFor(() => { expect(order).toEqual(['playwright', 'rows']); });
+        await looked;
+        expect(next.toolchainPlaywright).toEqual({ sets: [] });
+    });
+
     it('Arch’s package lists are waited for 20 seconds, then the row asks elsewhere', async () => {
         vi.useFakeTimers();
         try {
@@ -345,6 +391,24 @@ describe('what the card and the panel show (Tynn #984)', () => {
         expect(card.primary).toBeUndefined();
     });
 
+    it('Go is Genie’s own to install where the system has a package too, which is offered beside it', async () => {
+        const row = { tool: 'go', installed: null, latest: null, tone: 'not-installed', source: null };
+        const sent: FeatureAction[] = [];
+        const box = document.createElement('div'); document.body.append(box);
+        const root = createRoot(box);
+        const tc = section({ go: view({ available: [{ version: '1.27.5', installed: false }] }) }, { tools: [row], installs: { go: { label: 'pacman -S go (as administrator)', elevated: true } } });
+        await act(async () => { root.render(<ToolchainSurface data={{ ...EMPTY_FEATURES, toolchain: tc }} onAction={(a) => { sent.push(a); return Promise.resolve(); }} onNavigate={() => {}} />); });
+        const go = box.querySelector('[data-tool-card="go"]')!;
+        const own = go.querySelector<HTMLElement>('[data-card-primary="install"]')!;
+        expect(own.textContent).toBe("Install Genie's 1.27.5");
+        expect(go.querySelector('[data-install-system="go"]')!.textContent).toBe('Install system Go');
+        expect(go.querySelectorAll('[data-install-note="go"]')).toHaveLength(1);
+        sent.length = 0;
+        await act(async () => { own.click(); });
+        expect(sent).toEqual([{ kind: 'toolchain.installGo', version: '1.27.5', consent: true }]);
+        await act(async () => { root.unmount(); }); box.remove();
+    });
+
     it('the words of each state', () => {
         const at = READ_AT;
         expect(listWords({ from: 'go.dev', at }, at + 9 * DAY)).toBeNull();
@@ -369,6 +433,16 @@ describe('what the card and the panel show (Tynn #984)', () => {
         expect(sent).toEqual([{ kind: 'toolchain.readVersions', lang: 'dotnet' }]);
         expect(box.querySelector('[data-read-versions="dotnet"]')!.getAttribute('aria-busy')).toBe('true');
         await act(async () => { root.unmount(); }); box.remove();
+    });
+
+    it.each(['constructor', '__proto__', 'nothing'])('a language nobody knows (%s) reads nothing and leaves nothing behind', async (lang) => {
+        const state = { knowledgeQuery: '', toolStatuses: [{ tool: 'go', installed: '1.26.10', latest: null, tone: 'unknown', source: null }] } as FeatureState, next = { ...state };
+        const probed: string[] = [];
+        await applyToolchainCoreFeatureAction({ sites: { list: () => [] } } as never, { kind: 'toolchain.readVersions', lang } as never, state, next, { toolchain: {
+            now: () => 1, languages: { read: async () => {} }, probeTool: async (tool: string) => { probed.push(tool); return state.toolStatuses![0]; },
+        } } as never);
+        expect(probed).toEqual([]);
+        expect(Object.keys(next).filter((k) => next[k as keyof FeatureState] !== undefined)).toEqual(Object.keys(state));
     });
 
     it('Check for updates reads the lists again before it compares, those of a language with no row too', async () => {

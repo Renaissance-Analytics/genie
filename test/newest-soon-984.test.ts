@@ -1,0 +1,66 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { NewestSoon } from '../src/main/newest-soon.js';
+import type { Latest } from '../src/core/toolchain-indexes.js';
+
+/** Tynn #984: a look at the tools waits a few seconds for what is newest; an answer that comes later is not lost. */
+beforeEach(() => { vi.useFakeTimers(); });
+afterEach(() => { vi.useRealTimers(); });
+
+const NEW: Latest = { version: '11.9.0', source: 'npm' };
+function asked() {
+    const answers: Array<(v: Latest | null) => void> = [];
+    const came: string[] = [];
+    const newest = new NewestSoon(() => new Promise((resolve) => { answers.push(resolve); }), (tool) => { came.push(tool); });
+    return { newest, answers, came };
+}
+
+describe('what is newest, while a page waits (Tynn #984)', () => {
+    it('an answer in time is the answer, and nothing is told twice', async () => {
+        const { newest, answers, came } = asked();
+        const row = newest.soon('npm', '11.1.0');
+        answers[0]!(NEW);
+        expect(await row).toEqual(NEW);
+        expect(came).toEqual([]);
+    });
+
+    it('a late one: the row goes on without it after 3 seconds, and is told when it comes; the question is not asked again', async () => {
+        const { newest, answers, came } = asked();
+        let row: unknown = 'held';
+        void newest.soon('npm', '11.1.0').then((r) => { row = r; });
+        await vi.advanceTimersByTimeAsync(2_900);
+        expect(row).toBe('held');
+        await vi.advanceTimersByTimeAsync(101);
+        expect(row).toBeNull();
+        // A second look in the meantime waits for nothing.
+        expect(await newest.soon('npm', '11.1.0')).toBeNull();
+        answers[0]!(NEW);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(came).toEqual(['npm']);
+        expect(await newest.fully('npm', '11.1.0')).toEqual(NEW);
+        expect(answers).toHaveLength(1);
+        // It was for that one reading: the next question is a new one.
+        void newest.fully('npm', '11.1.0');
+        expect(answers).toHaveLength(2);
+    });
+
+    it('nobody answers: nothing is told, and Check again asks anew', async () => {
+        const { newest, answers, came } = asked();
+        void newest.soon('npm', '11.1.0');
+        await vi.advanceTimersByTimeAsync(3_001);
+        answers[0]!(null);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(came).toEqual([]);
+        void newest.fully('npm', '11.1.0');
+        expect(answers).toHaveLength(2);
+    });
+
+    it('an answer for one version is not another’s', async () => {
+        const { newest, answers } = asked();
+        void newest.soon('php', '8.4.1');
+        await vi.advanceTimersByTimeAsync(3_001);
+        answers[0]!({ version: '8.4.30', source: 'php.net' });
+        await vi.advanceTimersByTimeAsync(0);
+        void newest.fully('php', '8.5.1');
+        expect(answers).toHaveLength(2);
+    });
+});
