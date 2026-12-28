@@ -73,6 +73,13 @@ windows-sys = { version = "0.59", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+# Windows' own code for shortcuts (IShellLinkW; src/entries.rs), which windows-sys has no calls for. The version wry already
+# brings: no crate more.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_UI_Shell"] }
+
+# The tests write shortcuts as Windows does, with what it groups windows by.
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.62", features = ["Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell_PropertiesSystem"] }
 
 # The tests' builds carry no debug info: with WebKitGTK and GTK under the setup window, a debug build filled the Linux test
 # VM's disk (item 1126-092435-16a913, "Disk quota exceeded"). A panic still names its file and line.

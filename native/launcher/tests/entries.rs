@@ -1,0 +1,203 @@
+//! WHAT STILL NAMES ONE BUILD OF GENIE'S CLIENT (Tynn #1456): the genie:// entry, the Start menu's Genie, a pin, a shortcut on
+//! the desktop. The launcher makes them name the program above the builds as it starts, before it opens anything; what is
+//! not ours, and everything else an entry says, stays.
+mod common;
+
+use common::*;
+use genie_launcher::entries;
+use genie_launcher::forward;
+use genie_launcher::layout::{client_executable_name, Roots};
+use std::path::PathBuf;
+
+const BUILD: &str = "2026.12.23-5";
+
+fn in_build(r: &Roots, build: &str) -> PathBuf {
+    r.code.join("client").join(build).join(client_executable_name())
+}
+
+#[test]
+fn only_the_clients_program_in_a_build_of_our_own_counts() {
+    let base = temp_dir("entries-names");
+    let r = roots(&base);
+    assert!(entries::names_a_build(&r, &in_build(&r, BUILD)), "whether that build is still there does not matter");
+    let shouted = PathBuf::from(in_build(&r, BUILD).display().to_string().to_uppercase());
+    assert!(entries::names_a_build(&r, &shouted), "{}", shouted.display());
+    for other in [
+        forward::path(&r),
+        r.code.join("client").join(BUILD).join("Genie.exe"),
+        r.code.join("client").join(BUILD).join("resources").join(client_executable_name()),
+        in_build(&r, "mine"),
+        in_build(&r, "2026.12.23-5+x"),
+        r.code.join("host").join(BUILD).join(client_executable_name()),
+        base.join("elsewhere").join("client").join(BUILD).join(client_executable_name()),
+        PathBuf::from(client_executable_name()),
+        PathBuf::new(),
+    ] {
+        assert!(!entries::names_a_build(&r, &other), "{}", other.display());
+    }
+}
+
+#[test]
+fn a_command_keeps_everything_but_its_program() {
+    let r = roots(&temp_dir("entries command"));
+    let (old, new) = (in_build(&r, BUILD).display().to_string(), forward::path(&r).display().to_string());
+    let turned = |c: String| entries::turned(&r, &c);
+    assert_eq!(turned(format!("\"{old}\" \"%1\"")), Some(format!("\"{new}\" \"%1\"")));
+    assert_eq!(turned(format!("\"{old}\" --a -- \"%1\" b")), Some(format!("\"{new}\" --a -- \"%1\" b")));
+    assert_eq!(turned(format!("\"{old}\"")), Some(format!("\"{new}\"")));
+    // Without quotes, spaces in its folders and all.
+    assert_eq!(turned(old.clone()), Some(format!("\"{new}\"")));
+    assert_eq!(turned(format!("{old} \"%1\"")), Some(format!("\"{new}\" \"%1\"")));
+    for left in [
+        format!("\"{new}\" \"%1\""),
+        format!("\"{old}.bak\" \"%1\""),
+        format!("{old}.bak \"%1\""),
+        format!("\"{old}"),
+        format!("\"{old}\"x"),
+        format!("\"/Other/{}\" \"%1\"", client_executable_name()),
+        String::new(),
+    ] {
+        assert_eq!(turned(left.clone()), None, "{left}");
+    }
+}
+
+#[cfg(windows)]
+mod on_windows {
+    use super::common::live::*;
+    use super::common::shortcuts::{key_says, places, plain, read, remove_key, write, write_key, LinkEntry, Mine, Said};
+    use super::*;
+    use std::path::Path;
+    use std::process::Stdio;
+
+    /// A shortcut as Electron, or a person, may have made it: everything it can say is said.
+    fn full(r: &Roots) -> Said {
+        Said {
+            program: in_build(r, BUILD).display().to_string(),
+            arguments: "--open-window \"a b\"".into(),
+            description: "Genie, as it was".into(),
+            folder: r.code.join("client").join(BUILD).display().to_string(),
+            picture: (in_build(r, BUILD).display().to_string(), 0),
+            hotkey: 0x0647,
+            app: "ai.genie.test".into(),
+        }
+    }
+
+    #[test]
+    fn a_shortcut_keeps_everything_but_the_build_it_names() {
+        let base = temp_dir("entries-link");
+        let r = roots(&base);
+        let link = base.join("Genie.lnk");
+        write(&link, &full(&r));
+        assert_eq!(read(&link), full(&r), "the test's own shortcut says what it was given");
+        assert_eq!(entries::shortcut(&r, &link), Ok(true));
+        let above = forward::path(&r).display().to_string();
+        let folder = r.code.join("client").display().to_string();
+        assert_eq!(read(&link), Said { program: above.clone(), folder, picture: (above, 0), ..full(&r) });
+        assert_eq!(entries::shortcut(&r, &link), Ok(false), "the second time there is nothing to do");
+    }
+
+    #[test]
+    fn a_picture_and_a_start_folder_of_the_persons_own_stay() {
+        let base = temp_dir("entries-own");
+        let r = roots(&base);
+        let link = base.join("Mine.lnk");
+        let own = Said { folder: base.display().to_string(), picture: (base.join("mine.ico").display().to_string(), 3), ..full(&r) };
+        write(&link, &own);
+        assert_eq!(entries::shortcut(&r, &link), Ok(true));
+        assert_eq!(read(&link), Said { program: forward::path(&r).display().to_string(), ..own });
+    }
+
+    #[test]
+    fn a_shortcut_to_something_else_is_not_written() {
+        let base = temp_dir("entries-other");
+        let r = roots(&base);
+        let elsewhere = Roots { code: base.join("other"), data: r.data.clone() };
+        for (name, program) in [
+            ("above", forward::path(&r)),
+            ("other-genie", in_build(&elsewhere, BUILD)),
+            ("not-ours", PathBuf::from(r"C:\Windows\System32\notepad.exe")),
+        ] {
+            let link = base.join(format!("{name}.lnk"));
+            // The build's path among its arguments makes it no shortcut to that build.
+            write(&link, &Said { arguments: in_build(&r, BUILD).display().to_string(), ..plain(&program) });
+            let was = std::fs::read(&link).unwrap();
+            assert_eq!(entries::shortcut(&r, &link), Ok(false), "{name}");
+            assert_eq!(std::fs::read(&link).unwrap(), was, "{name}");
+        }
+        let nothing = base.join("words.lnk");
+        std::fs::write(&nothing, "no shortcut at all").unwrap();
+        assert_eq!(entries::shortcut(&r, &nothing), Ok(false));
+    }
+
+    #[test]
+    fn a_shortcut_that_cannot_be_written_stays_as_it_was_and_says_why() {
+        let base = temp_dir("entries-locked");
+        let r = roots(&base);
+        let link = base.join("Genie.lnk");
+        write(&link, &full(&r));
+        let was = std::fs::read(&link).unwrap();
+        let locked = |on: bool| {
+            let mut p = std::fs::metadata(&link).unwrap().permissions();
+            p.set_readonly(on);
+            std::fs::set_permissions(&link, p).unwrap();
+        };
+        locked(true);
+        let said = entries::shortcut(&r, &link);
+        locked(false);
+        assert!(said.is_err(), "{said:?}");
+        assert_eq!(std::fs::read(&link).unwrap(), was);
+    }
+
+    #[test]
+    fn the_links_entry_names_the_program_above_the_builds() {
+        let base = temp_dir("entries-key");
+        let r = roots(&base);
+        let key = format!(r"{}\command", test_run_key(&r));
+        assert_eq!(entries::command(&r, &key), Ok(false), "no entry, nothing made");
+        assert_eq!(key_says(&key), None);
+        write_key(&key, &format!("\"{}\" \"%1\"", in_build(&r, BUILD).display()));
+        assert_eq!(entries::command(&r, &key), Ok(true));
+        assert_eq!(key_says(&key), Some(format!("\"{}\" \"%1\"", forward::path(&r).display())));
+        assert_eq!(entries::command(&r, &key), Ok(false));
+        remove_key(&test_run_key(&r));
+    }
+
+    /// The case after an update from a Genie that wrote its own program everywhere: nothing opened yet, and each of the
+    /// old entries is there. By the time the first window starts, none of them names a build.
+    #[test]
+    fn a_starting_launcher_corrects_them_before_it_opens_a_window() {
+        let _one = one_at_a_time();
+        let (base, r, key) = setup("entries-start");
+        install_fakes(&r, &key, &base);
+        let id = base.file_name().unwrap().to_string_lossy().to_string();
+        let [programs, desktop, pins] = places();
+        let links = vec![
+            programs.join(format!("{id}.lnk")),
+            programs.join(&id).join("below.lnk"),
+            desktop.join(format!("{id}.lnk")),
+            pins.join(format!("{id}.lnk")),
+        ];
+        let other = desktop.join(format!("{id}-other.lnk"));
+        let _mine = Mine(links.iter().cloned().chain([other.clone(), programs.join(&id)]).collect());
+        for l in &links {
+            write(l, &full(&r));
+        }
+        write(&other, &plain(Path::new(r"C:\Windows\System32\notepad.exe")));
+        let was = std::fs::read(&other).unwrap();
+        let _entry = LinkEntry::set(&format!("\"{}\" \"%1\"", in_build(&r, BUILD).display()));
+
+        let err = std::fs::File::create(r.data.join("open-stderr.log")).unwrap();
+        let child = genie_in(&r, &key).arg("open").stdin(Stdio::null()).stdout(Stdio::null()).stderr(err).spawn().expect("the launcher starts");
+        let _l = Launcher { child, roots: r.clone() };
+        let opened = r.data.join("client-args.txt");
+        wait_for("the first window", 30, || opened.exists());
+        let at = std::fs::metadata(&opened).unwrap().created().unwrap();
+        let log = || std::fs::read_to_string(r.data.join("open-stderr.log")).unwrap_or_default();
+        for l in &links {
+            assert_eq!(read(l).program, forward::path(&r).display().to_string(), "{}: {}", l.display(), log());
+            assert!(std::fs::metadata(l).unwrap().modified().unwrap() <= at, "{} was corrected after the window opened", l.display());
+        }
+        assert_eq!(key_says(entries::LINK_KEY), Some(format!("\"{}\" \"%1\"", forward::path(&r).display())), "{}", log());
+        assert_eq!(std::fs::read(&other).unwrap(), was, "a shortcut to something else is not written");
+    }
+}

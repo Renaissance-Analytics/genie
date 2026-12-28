@@ -181,6 +181,29 @@ fn a_client_update_leaves_open_windows_alone_and_the_next_window_runs_the_new_bu
     assert!(last.contains(&new_dir), "the next window is the new build ({new_dir}): {last}");
 }
 
+/// A client from before Tynn #1456 names its own build for the genie:// links each time it starts. Its last window may be
+/// closed after the update and no other opened: the link then has to open Genie through the launcher all the same.
+#[cfg(windows)]
+#[test]
+fn after_a_client_update_the_links_name_no_build() {
+    use common::shortcuts::{key_says, LinkEntry};
+    let _one = one_at_a_time();
+    let (base, r, key) = setup("u-links");
+    install_fakes(&r, &key, &base);
+    let feed = Feed::start(&base.join("feed"));
+    write_package(&feed.dir, &key, &fake_client_package(NEW));
+    feed.publish("client", NEW, false);
+    let _l = start_with(&r, &key, launcher_reading(&r, &key, &feed, None, &[]));
+    let mut w = Wire::hello(&r);
+    ok(&w.call("launcher.check", json!([])));
+    // Only now, as the old window would: what the launcher corrected at its own start is over.
+    let old = r.code.join("client").join(OLD).join(genie_launcher::layout::client_executable_name());
+    let _entry = LinkEntry::set(&format!("\"{}\" \"%1\"", old.display()));
+    ok(&w.call("launcher.apply", json!([{"track": "client"}])));
+    let above = format!("\"{}\" \"%1\"", genie_launcher::forward::path(&r).display());
+    wait_for("the links name no build", 15, || key_says(genie_launcher::entries::LINK_KEY).as_deref() == Some(above.as_str()));
+}
+
 #[test]
 fn a_client_or_browser_update_never_touches_the_hosts_pid() {
     let _one = one_at_a_time();
