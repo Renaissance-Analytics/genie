@@ -4,6 +4,7 @@ import { HOST_ACTIONS, type HostActionName } from '../../core/host-actions.js';
 import { pressOver, type HostSays } from '../../core/press-over.js';
 import type { LiveSession } from '../../core/roster.js';
 import { Working, type Theirs } from '../working.js';
+import { SaidAtButton } from './SaidAt.js';
 
 export { NO_ANSWER_MS } from '../working.js';
 
@@ -100,7 +101,7 @@ export function HostSaid({ action, me, refused, onDismiss }: { action: HostActio
  * and ends in its result or in why not, said at the button until the next press or until it is put away. No answer for 30 s is
  * said as well; then only what is safe to repeat can be pressed again.
  */
-export function HostButton({ action, of, during, run, underWay: said = false, busyWords, disabled, children, className, ...button }: HostButtonProps) {
+export function HostButton({ action, of, during, run, underWay: said = false, busyWords, disabled, children, className, ref, ...button }: HostButtonProps) {
     const { again } = HOST_ACTIONS[action];
     const asked = useHostWork(action, of, during), { me, refused } = asked;
     const underWay = said || asked.theirs;
@@ -115,12 +116,12 @@ export function HostButton({ action, of, during, run, underWay: said = false, bu
     return (
         // Only its own button closes it: a refusal is not lost to a press somewhere else.
         <Popover open={refused !== null || waits} onOpenChange={() => {}} placement="bottom">
-            <Popover.Trigger className="inline-flex min-w-0 shrink-0">
-                <Button {...button} {...(late && bare ? { icon: 'clock', ...(label ? { 'aria-label': `${label}. No answer yet` } : {}) } : {})} className={`${busy ? '[&>.animate-spin]:shrink-0 ' : ''}${className ?? ''}`} data-host-action={action} loading={busy} {...(refused === null ? {} : { 'aria-describedby': `${me}why` })} disabled={disabled === true || busy || (late && !again)} aria-busy={busy ? true : undefined}
+            <SaidAtButton own={ref}>{(place) => (
+                <Button {...button} ref={place} {...(late && bare ? { icon: 'clock', ...(label ? { 'aria-label': `${label}. No answer yet` } : {}) } : {})} className={`inline-flex min-w-0 shrink-0 ${busy ? '[&>.animate-spin]:shrink-0 ' : ''}${className ?? ''}`} data-host-action={action} loading={busy} {...(refused === null ? {} : { 'aria-describedby': `${me}why` })} disabled={disabled === true || busy || (late && !again)} aria-busy={busy ? true : undefined}
                     onClick={(event) => { event.stopPropagation(); if (!underWay) asked.start(run); }}>
                     {bare && (busy || late) ? null : late ? 'No answer yet' : busy && busyWords !== undefined ? busyWords : children}
                 </Button>
-            </Popover.Trigger>
+            )}</SaidAtButton>
             <HostSaid action={action} me={me} refused={refused} onDismiss={() => { if (refused === null) putAway(true); else asked.clear(); }} />
         </Popover>
     );
