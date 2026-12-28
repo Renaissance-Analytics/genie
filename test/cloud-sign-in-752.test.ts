@@ -10,7 +10,8 @@ import { AgentSession, type DriverEvents, type SessionDriverFactory } from '../s
 import { MODEL_META } from '../src/core/stream-event.js';
 import { openAgentThread, openDurableStore } from '../src/core/thread-store.js';
 import { ClaudeSignIns, type ClaudeSignInPorts } from '../src/main/claude-sign-ins.js';
-import { cloudSignedIn, signInToCloud, type CloudRun } from '../src/main/cloud-sign-in.js';
+import { accountsActionOf } from '../src/core/account-settings.js';
+import { cloudSignedIn, signInPageOf, signInToCloud, startCloudProgram, type CloudPage, type CloudProgram } from '../src/main/cloud-sign-in.js';
 
 /**
  * Tynn #752: whether an account on somebody's cloud is signed in is asked of the provider's own program, by how it ends; what it prints is
@@ -25,15 +26,22 @@ const dirs: string[] = [];
 afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 
 /** A provider's program that ends as told, and what it was asked. */
-function program(end: { exitCode: number; stderr?: string } | 'missing' | 'silent') {
-    const calls: Array<{ binary: string; args: readonly string[]; env: Readonly<Record<string, string>> }> = [];
-    const run: CloudRun = async (binary, args, options) => {
-        calls.push({ binary, args, env: options.env });
-        if (end === 'missing') throw Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' });
-        if (end === 'silent') throw Object.assign(new Error('did not answer'), { code: 'ETIMEDOUT' });
-        return { exitCode: end.exitCode, stderr: end.stderr ?? '' };
+function program(end: { exitCode: number; stderr?: string } | 'missing' | 'hangs', says = '') {
+    const calls: Array<{ binary: string; args: readonly string[]; env: Readonly<Record<string, string>> }> = [], typed: string[] = [];
+    let stopped = 0;
+    const run: CloudProgram = (binary, args, { env, onText }) => {
+        calls.push({ binary, args, env });
+        // Only the sign-in itself prints and waits; what it is asked afterwards ends at once.
+        const first = calls.length === 1;
+        let finish: (r: { exitCode: number; stderr: string }) => void = () => {};
+        const ended = end === 'missing' ? Promise.reject(Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' })) : new Promise<{ exitCode: number; stderr: string }>((done) => { finish = done; });
+        ended.catch(() => {});
+        if (first && says !== '') onText?.(says);
+        const over = () => { if (typeof end === 'object') finish({ exitCode: end.exitCode, stderr: end.stderr ?? '' }); };
+        if (!(first && says.includes('Enter authorization code'))) over();
+        return { ended, write: (text) => { typed.push(text); over(); }, stop: async () => { stopped += 1; finish({ exitCode: 1, stderr: '' }); } };
     };
-    return { run, calls };
+    return { run, calls, typed, stopped: () => stopped };
 }
 const label = 'Work account';
 
@@ -50,15 +58,18 @@ describe('is it signed in (Tynn #752)', () => {
 
     it('it is asked as the agents will be: a key in Genie’s own environment does not answer for the account', async () => {
         const { run, calls } = program({ exitCode: 0 });
-        await cloudSignedIn(AWS, label, run, { AWS_ACCESS_KEY_ID: 'made-up', aws_session_token: 'made-up', PATH: '/bin' });
-        expect(calls[0]!.env).toMatchObject({ AWS_ACCESS_KEY_ID: '', aws_session_token: '', AWS_PROFILE: 'example-work' });
-        expect(calls[0]!.env).not.toHaveProperty('PATH');
+        await cloudSignedIn(AWS, label, run, { AWS_ACCESS_KEY_ID: 'made-up', aws_session_token: 'made-up', AWS_CONFIG_FILE: '/made/up', PATH: '/bin' });
+        expect(calls[0]!.env).toMatchObject({ PATH: '/bin', AWS_PROFILE: 'example-work' });
+        // Gone, not empty: an empty AWS_CONFIG_FILE is a file that is not there.
+        for (const name of ['AWS_ACCESS_KEY_ID', 'aws_session_token', 'AWS_CONFIG_FILE']) expect(calls[0]!.env).not.toHaveProperty(name);
     });
 
     it.each(PLACES)('%s: signed out, program missing and no answer are three things, each with what to do and none a file to edit', async (_name, place) => {
         const out = await cloudSignedIn(place, label, program({ exitCode: 1, stderr: 'made-up words' }).run, {});
         const missing = await cloudSignedIn(place, label, program('missing').run, {});
-        const silent = await cloudSignedIn(place, label, program('silent').run, {});
+        const hangs = program('hangs');
+        const silent = await cloudSignedIn(place, label, hangs.run, {}, 5);
+        expect(hangs.stopped()).toBe(1);
         expect([out.state, missing.state, silent.state]).toEqual(['signed-out', 'missing', 'unknown']);
         const said = [out, missing, silent].map((r) => (r.state === 'ready' ? '' : r.reason));
         expect(said[0]).toContain(label);
@@ -82,17 +93,69 @@ describe('is it signed in (Tynn #752)', () => {
 });
 
 describe('Sign in (Tynn #752)', () => {
-    it.each([['Bedrock', AWS, 'sso login --profile example-work'], ['Vertex', GOOGLE, 'auth application-default login'], ['Foundry', AZURE, 'login --output none']] as const)('%s: the provider’s own sign-in runs, then it is asked whether it worked', async (_name, place, line) => {
-        const { run, calls } = program({ exitCode: 0 });
-        expect(await signInToCloud(place, label, run, {})).toEqual({ signedIn: true });
-        expect(calls).toHaveLength(2);
-        expect(calls[0]!.args.join(' ')).toContain(line);
+    const AWS_SAYS = 'Browser will not be automatically opened.\nPlease visit the following URL:\n\nhttps://device.sso.us-west-2.amazonaws.com/\n\nThen enter the code:\n\nABCD-EFGH\n\nAlternatively, you may visit the following URL which will autofill the code upon loading:\nhttps://device.sso.us-west-2.amazonaws.com/?user_code=ABCD-EFGH\n';
+    const AZURE_SAYS = 'To sign in, use a web browser to open the page https://microsoft.com/devicelogin and enter the code ABCD12345 to authenticate.\n';
+    const GOOGLE_SAYS = 'Go to the following link in your browser, and complete the sign-in prompts:\n\n    https://accounts.google.com/o/oauth2/auth?response_type=code&client_id=example\n\nOnce finished, enter the verification code provided in your browser: Enter authorization code: ';
+    const how = (over: Partial<Parameters<typeof signInToCloud>[2]> = {}) => { const pages: CloudPage[] = []; return { pages, onPage: (p: CloudPage) => { pages.push(p); }, onCodeRequested: async () => 'made-up-code', signal: new AbortController().signal, ...over }; };
+
+    it.each([
+        ['Bedrock', AWS, AWS_SAYS, 'sso login --profile example-work --no-browser --use-device-code', { url: 'https://device.sso.us-west-2.amazonaws.com/?user_code=ABCD-EFGH', code: 'ABCD-EFGH' }, []],
+        ['Vertex', GOOGLE, GOOGLE_SAYS, 'auth application-default login --no-launch-browser', { url: 'https://accounts.google.com/o/oauth2/auth?response_type=code&client_id=example' }, ['made-up-code\n']],
+        ['Foundry', AZURE, AZURE_SAYS, 'login --use-device-code', { url: 'https://microsoft.com/devicelogin', code: 'ABCD12345' }, []],
+    ] as const)('%s: its program opens no browser; its page and code are handed on once, and then it is asked whether it worked', async (_name, place, says, line, page, typed) => {
+        const p = program({ exitCode: 0 }, says), h = how();
+        expect(await signInToCloud(place, label, h, p.run, {})).toEqual({ signedIn: true });
+        expect(p.calls[0]!.args.join(' ')).toContain(line);
+        expect(h.pages).toEqual([page]);
+        expect(p.typed).toEqual(typed);
+        expect(p.calls).toHaveLength(2);
+    });
+
+    it('a page is handed on only whole, and only on the provider’s own address', () => {
+        expect(signInPageOf('bedrock', AWS_SAYS.slice(0, AWS_SAYS.indexOf('ABCD-EFGH') + 4))).toBeNull();
+        expect(signInPageOf('bedrock', AWS_SAYS.slice(0, -3))).toBeNull();
+        expect(signInPageOf('foundry', AZURE_SAYS.replace('microsoft.com', 'microsoft.com.example.invalid'))).toBeNull();
+        expect(signInPageOf('foundry', AZURE_SAYS.replace('https://', 'http://'))).toBeNull();
+        expect(signInPageOf('vertex', GOOGLE_SAYS.replace('accounts.google.com', 'somebody@example.invalid'))).toBeNull();
+        expect(signInPageOf('bedrock', AWS_SAYS.replaceAll('device.sso.us-west-2.amazonaws.com', 'amazonaws.com.example.invalid'))).toBeNull();
     });
 
     it('one that fails is not signed in, in Genie’s words', async () => {
-        await expect(signInToCloud(AWS, label, program({ exitCode: 1, stderr: 'made-up words' }).run, {})).rejects.toThrow(/Work account/);
-        await expect(signInToCloud(AWS, label, program('missing').run, {})).rejects.toThrow(/Install/);
+        await expect(signInToCloud(AWS, label, how(), program({ exitCode: 1, stderr: 'made-up words' }).run, {})).rejects.toThrow(/Work account/);
+        await expect(signInToCloud(AWS, label, how(), program('missing').run, {})).rejects.toThrow(/Install/);
     });
+
+    it('Cancel ends the program at once, and the sign-in is over only when it is gone', async () => {
+        const stop = new AbortController(), p = program('hangs', AWS_SAYS);
+        const signing = signInToCloud(AWS, label, how({ signal: stop.signal }), p.run, {});
+        stop.abort();
+        await expect(signing).rejects.toMatchObject({ code: 'cancelled' });
+        expect(p.stopped()).toBe(1);
+        expect(p.calls).toHaveLength(1);
+    });
+
+    it('the real thing: the program goes with what it started, and nothing else does', async () => {
+        const waits = 'setInterval(() => {}, 1000)';
+        const starts = `const c = require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(waits)}], { stdio: 'ignore' }); console.log('child ' + c.pid + ' .'); ${waits}`;
+        const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+        const run = () => { let said = ''; const it = startCloudProgram(process.execPath, ['-e', starts], { env: process.env as Record<string, string>, onText: (t) => { said += t; } }); it.ended.catch(() => {}); return { it, child: () => Number(/child (\d+) \./.exec(said)?.[1] ?? 0) }; };
+        const ours = run(), other = run();
+        await vi.waitFor(() => { expect(ours.child()).toBeGreaterThan(0); expect(other.child()).toBeGreaterThan(0); }, { timeout: 20_000 });
+        // CONTROL: both are there before.
+        expect([alive(ours.child()), alive(other.child())]).toEqual([true, true]);
+        await ours.it.stop();
+        await ours.it.ended;
+        await vi.waitFor(() => { expect(alive(ours.child())).toBe(false); }, { timeout: 10_000 });
+        expect(alive(other.child())).toBe(true);
+        await other.it.stop();
+    }, 60_000);
+
+    it('what is typed reaches the program, and one that is not there is ENOENT', async () => {
+        const echo = startCloudProgram(process.execPath, ['-e', "process.stdin.once('data', (d) => process.exit(String(d).trim() === 'made-up-code' ? 7 : 1))"], { env: process.env as Record<string, string> });
+        echo.write('made-up-code\n');
+        expect((await echo.ended).exitCode).toBe(7);
+        await expect(startCloudProgram('genie-made-up-program', [], { env: process.env as Record<string, string> }).ended).rejects.toMatchObject({ code: 'ENOENT' });
+    }, 30_000);
 
     const id = `account_${'a'.repeat(32)}`;
     const account = { id, provider: 'claude', label, configDir: '/made/up', method: 'cloud', cloud: AWS, identity: { name: null, email: null, plan: null } } as unknown as AccountRecord;
@@ -114,6 +177,28 @@ describe('Sign in (Tynn #752)', () => {
         expect(s.ports.cloudLogin).toHaveBeenCalledTimes(1);
         expect(s.ports.login).not.toHaveBeenCalled();
         expect(s.active).toEqual([]);
+    });
+
+    it('the page and code stand with the sign-in, the code field when one is asked for, and the window that presses opens the page', async () => {
+        const opened: Array<[string, unknown]> = [];
+        let answer = '';
+        const s = signIns({
+            open: async (url, context) => { opened.push([url, context]); },
+            cloudLogin: async (_place, _label, h) => { h.onPage({ url: 'https://accounts.google.com/made-up' }); answer = await h.onCodeRequested(h.signal); return { signedIn: true }; },
+        });
+        await s.it.signIn(id, { window: 'first' } as never);
+        const [shown] = s.it.view();
+        expect(shown).toMatchObject({ accountId: id, state: 'code', page: { url: 'https://accounts.google.com/made-up' }, by: 'Amazon Bedrock' });
+        expect(opened).toEqual([]);
+        expect(await s.it.openPage(id, { window: 'second' } as never)).toEqual({ ok: true });
+        expect(opened).toEqual([['https://accounts.google.com/made-up', { window: 'second' }]]);
+        s.it.submitCode(shown!.requestId!, 'made-up-code');
+        await vi.waitFor(() => expect(s.it.view()).toEqual([]));
+        expect(answer).toBe('made-up-code');
+        expect(await s.it.openPage(id)).toMatchObject({ ok: false });
+        expect(accountsActionOf({ kind: 'open-sign-in', id })).toEqual({ kind: 'open-sign-in', id });
+        // The code never stands in what Genie says.
+        expect(s.said.join()).not.toContain('made-up-code');
     });
 
     it('a switch asks who is billed; with the person’s yes it signs in and then switches', async () => {
