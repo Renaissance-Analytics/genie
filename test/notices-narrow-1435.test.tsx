@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TIGHT_HEIGHT, TIGHT_WIDTH, toastsTight } from '../src/core/approval-toasts.js';
@@ -13,6 +14,7 @@ import type { AlertToast } from '../src/renderer/components/AlertToasts.js';
 import { ApprovalHold, ApprovalHoldContext, REST_AT_MOST_MS } from '../src/renderer/approval-hold.js';
 import { EMPTY_FEATURES } from '../src/renderer/features.js';
 import { Shell } from '../src/renderer/Shell.js';
+import { QuestionForm } from '../src/renderer/components/QuestionForm.js';
 import { drawNoticeToasts } from './helpers/deck-on-dashboard.js';
 
 /**
@@ -52,13 +54,14 @@ afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks()
 let answered: [string, string][] = [];
 /** The window's own: which cards are on the screen, and how long a new one rests. */
 let hold = new ApprovalHold();
-const window_ = (items: readonly DeckItem[], over: { route?: string; alerts?: readonly AlertToast[]; refused?: RefusedAnswer | null } = {}) => {
+const window_ = (items: readonly DeckItem[], over: { route?: string; alerts?: readonly AlertToast[]; refused?: RefusedAnswer | null; formRefused?: string } = {}) => {
     const snapshot: GenieSnapshot = { ...EMPTY_SNAPSHOT, workspaces: [{ id: 'ws_shop', path: '/w/shop.example', name: 'shop.example' }] as never, deckItems: [...items] };
     return (
         <Shell
             route={over.route ?? 'genie://dashboard'} snapshot={snapshot} features={EMPTY_FEATURES} servable={['dashboard', 'agent', 'settings']} agentDetail={null} agentResolved selectedRowId={null}
             chatThread={null} pinned={null} onNavigate={() => {}} onOpenAgent={() => {}} onAddAgent={() => {}} onAddWorkspace={() => {}} onOpenPalette={() => {}}
             onSelectRow={() => {}} onSend={() => {}} onCloseChat={() => {}} answeringApproval={null} onAnswerApproval={() => {}} onAnswerDeckItem={(item, option) => { answered.push([item.id, option]); }}
+            onAnswerDeckForm={() => {}} deckFormRefusal={over.formRefused ? { itemId: items[0]!.id, reason: over.formRefused } : null}
             refusedAnswer={over.refused ?? null} alertToasts={over.alerts ?? []} onDismissAlert={() => {}}
         />
     );
@@ -255,6 +258,33 @@ describe('an opened card has its buttons in view', () => {
             expect(at.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING, part).toBeTruthy();
         }
         expect(scrolls(button, card)).toBe(false);
+    });
+});
+
+describe('a question with a form, in a card', () => {
+    const ask = (header: string) => ({ header, question: `Which ${header}?`, options: [{ label: 'The first' }, { label: 'The second' }] });
+    /** Its agent is on no board, so it is a card. */
+    const form: DeckItem = { ...approval(1, { id: 'q_form', agentId: 'a_gone', agentName: 'wren', title: 'Region + 1 more' }), answer: { kind: 'form', fields: 2, questions: [ask('Region'), ask('Size')] } };
+    const foot = () => q('[data-notice-toast="q_form"] [data-question-foot]');
+
+    it('Answer, what is still missing and why it was refused stay at the card’s lower edge while the questions scroll', () => {
+        show([form], { formRefused: 'The disk is full.' });
+        expect(foot()).not.toBeNull();
+        expect(foot()!.className).toMatch(/(^| )sticky( |$)/);
+        expect(foot()!.className).toMatch(/(^| )bottom-0( |$)/);
+        // What scrolls under it is not seen through it.
+        expect(foot()!.className).toContain('bg-[var(--bg-1)]');
+        for (const part of ['[data-action="deck-submit"]', '[data-question-remaining="2"]', '[data-question-refusal]']) expect(foot()!.querySelector(part), part).not.toBeNull();
+        expect(foot()!.querySelector('[data-deck-question]')).toBeNull();
+        // A field reached with the keyboard is not left under it.
+        expect(q('[data-notice-toast="q_form"]')!.className).toContain('scroll-pb-');
+    });
+
+    it('CONTROL: where a form has the page to itself its buttons follow the questions', () => {
+        const box = document.createElement('div');
+        box.innerHTML = renderToStaticMarkup(<QuestionForm item={form} answering={null} onSubmit={() => {}} />);
+        expect(box.querySelector('[data-action="deck-submit"]')).not.toBeNull();
+        expect(box.querySelector('[data-action="deck-submit"]')!.closest('.sticky')).toBeNull();
     });
 });
 
