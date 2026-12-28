@@ -89,6 +89,9 @@ export class HostRegistry {
         return this.#agents.filter((record) => this.workspace(record.workspaceId)?.asleep !== true);
     }
 
+    /** Every agent there is, those in a hibernated workspace too (Tynn #1286). */
+    everyAgent(): readonly AgentRecord[] { return this.listAgents(); }
+
     /** An agent by its id, in a hibernated workspace too: `find` knows only the awake ones. */
     anyAgent(id: string): AgentRecord | null { return this.#agents.find((a) => a.id === id) ?? null; }
 
