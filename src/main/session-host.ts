@@ -2634,6 +2634,7 @@ export class SessionHost {
                     rows: () => entry.rows,
                     turnsEnded: () => session.turnsEndedThisRun,
                     lastEnd: () => session.lastTurnEnd,
+                    lastBegun: () => session.lastTurnBegun,
                     inTurn: () => session.inTurn,
                     later: this.#readLater,
                 });

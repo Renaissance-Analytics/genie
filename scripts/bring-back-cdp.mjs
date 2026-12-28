@@ -76,6 +76,10 @@ try {
     const chat = () => inPage(() => document.querySelector('[data-chat="pinned"]')?.innerText ?? '');
     const lines = async () => (await chat()).split('\n').filter((l) => LINE.test(l));
 
+    /** Whether the line says what the machine shows. The helper itself decides whether its own command is still needed. */
+    const says = (line, word) => typeof line === 'string' && (waits('wait-for.sh', word).length > 0 ? line.includes('1 helper, 2 background commands')
+        : line.includes('1 helper, 1 of 2 background commands') && /Not started again: .+ [(].+[)][.]/.test(line));
+
     step('1', 'an agent with work in the background');
     await open('first');
     const workspace = (await cdp.evaluate('window.genieTest.snapshot()')).workspaces[0].id;
@@ -118,7 +122,7 @@ try {
     const again = [await until(() => waits('wait-for.sh', MAIN)[0], 150_000), await until(() => waits('wait-for.sh', HELPER)[0], 150_000)];
     check(again.every(Boolean), '3a. both waits run again', again.join(' '));
     const line = await until(async () => (await lines())[0] ?? null, 150_000);
-    check(typeof line === 'string' && line.includes('1 helper, 2 background commands'), '3b. the chat says so in one line', String(line));
+    check(says(line, HELPER), '3b. the chat says so in one line', String(line));
     check(await until(async () => ((await said()).some((t) => /(^|[^0-9])391([^0-9]|$)/.test(t)) ? true : null), 120_000) === true, '3c. then the message is answered', JSON.stringify(await said()).slice(-400));
     check(waits('wait-for.sh', MAIN).length === 1 && waits('wait-for.sh', HELPER).length === 1, '3d. each once');
     const doubted = async () => (await chat()).split('Genie sees no sign').length - 1;
@@ -150,10 +154,10 @@ try {
     check(waits('wait-for.sh', MAIN).length === 0 && waits('wait-for.sh', HELPER).length === 0, '5a. CONTROL: nothing of it runs while Genie is not there', `${mainSecond} ${helperSecond}`);
     await open('second');
     await inPage((id) => { window.location.hash = `#genie://agent/${id}?tab=stream`; return true; }, added.id);
-    const third = [await until(() => waits('wait-for.sh', MAIN)[0], 180_000), await until(() => waits('wait-for.sh', HELPER)[0], 180_000)];
-    check(third.every(Boolean), '5b. both waits run again, with nobody typing anything', third.join(' '));
+    const third = [await until(() => waits('wait-for.sh', MAIN)[0], 180_000), await until(() => waits('wait-for.sh', HELPER)[0], 90_000)];
+    check(Boolean(third[0]) && (Boolean(third[1]) || waits('steps.sh', 'helper.steps').length > 0), '5b. the wait and the helper run again, with nobody typing anything', `${third.join(' ')}, the helper's own steps ${waits('steps.sh', 'helper.steps')}`);
     const second = await until(async () => { const all = await lines(); return all.length > saidBefore ? all.at(-1) : null; }, 150_000);
-    check(typeof second === 'string' && second.includes('1 helper, 2 background commands'), '5c. and the chat says so', String(second));
+    check(says(second, HELPER), '5c. and the chat says so', String(second));
     check(await doubted() === 0, '5d. and it was asked once');
     await sleep(500);
     await shot('04-after-genie-was-started-again');

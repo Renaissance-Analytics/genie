@@ -159,6 +159,8 @@ export interface BringBackPorts {
     rows(): readonly TimedEvent[];
     turnsEnded(): number;
     lastEnd(): 'replied' | 'stopped' | 'failed' | 'held' | 'signed-out' | null;
+    /** Something of the agent's was in the turn that ended last. */
+    lastBegun(): boolean;
     inTurn(): boolean;
     later(ms: number, fire: () => void): () => void;
 }
@@ -252,6 +254,8 @@ export class BringBack {
 
     #turnOver(): void {
         this.#lastEnd = this.#ports.lastEnd();
+        // Nothing in it: one the process took by itself as it came up (AgentSession.startReported), not the answer, which is still to come.
+        if (this.#lastEnd === 'replied' && !this.#ports.lastBegun()) { this.#endedAtAsk = this.#ports.turnsEnded(); return; }
         // The limit: nothing reaches the agent until it resets, and then it is asked again. That time is not counted.
         if (this.#lastEnd === 'held') { this.#stopTimer(); this.#asks -= 1; this.#phase = 'waiting'; return; }
         // Signed out: the sign-in starts a new process, which is asked for all that is still open.

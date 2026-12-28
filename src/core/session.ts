@@ -192,10 +192,16 @@ export interface TurnOutcomeLike {
     readonly unsolicitedTurnId?: string;
 }
 
-/** How long the provider has to answer as it starts, how long it is quiet once it has said all it had to, and how often that is looked at. */
+/**
+ * How long the provider has to answer as it starts, how long it is quiet once it has said all it had to, and how often that is looked at; and how
+ * often while a turn of its own is still to come.
+ */
 const START_ANSWER_MS = 30_000;
 export const QUIET_MS = 1_000;
 const QUIET_LOOKS = 5;
+const OWN_TURN_LOOKS = 30;
+/** On the first frame of each of Claude's turns (prism-acp META_CLI_SESSION_ID). */
+const CLI_SESSION_META = 'particle.academy/cli_session_id';
 
 /** How a turn can end that is the provider's stop without being an error (ACP `stopReason`; Tynn #859). */
 const PROVIDER_STOP_REASONS: ReadonlySet<string> = new Set(['refusal', 'max_tokens', 'max_turn_requests']);
@@ -608,6 +614,9 @@ export class AgentSession {
      * owner, 2026-10-14).
      */
     #inTurn = false;
+    #lastTurnBegun = false;
+    /** The turn a resumed process takes by itself for what its last one left unfinished (`startReported`). */
+    #ownTurn: 'none' | 'to come' | 'begun' = 'none';
     /** The calls of the turn in flight that have not finished, by id (Tynn #855): what `runningCall` reads. */
     readonly #calls = new Map<string, { label: string | null; command: string | null; since: number; open: boolean; edit: boolean; sub: boolean }>();
     /** The provider has begun the turn in flight (its first word, thought or call): its prompt is in the conversation (Tynn #1248). */
@@ -2060,17 +2069,20 @@ export class AgentSession {
      * THE PROVIDER HAS SAID WHAT ITS LAST PROCESS LEFT UNFINISHED (Tynn #1119). Measured with Claude Code 2.1.358: a resumed process that had
      * background work reports it as stopped, and ends one or more turns of its own with nothing in them, whether or not it was handed
      * anything. The driver gives the first of those ends to a prompt handed over before it: that turn reads as over while the agent has yet to
-     * begin, and a Stop then reaches nobody. So a prompt for such a process waits until it answers and has been quiet for a moment.
+     * begin, and a Stop then reaches nobody. So a prompt for such a process waits until it answers and has been quiet for a moment; and once
+     * it has reported something as stopped, until its own turn has begun, which was 3.3 s later in an agent of Genie's.
      */
     async startReported(later: (ms: number, fire: () => void) => unknown): Promise<void> {
         const driver = this.#driver;
         // One that is still being prepared cannot be asked: its `ping` comes with the provider (deferred-driver.ts). A start that failed is said elsewhere.
         try { await driver?.ready; } catch { return; }
         if (!driver?.ping || !(await driver.ping({ timeoutMs: START_ANSWER_MS }))) return;
-        for (let looks = 0; looks < QUIET_LOOKS && this.running && !this.#ended; looks += 1) {
+        let looks = 0, forTurn = 0;
+        while (this.running && !this.#ended) {
             const last = driver.lastFrameAt;
             await new Promise<void>((resolve) => { later(QUIET_MS, resolve); });
-            if (driver.lastFrameAt === last) return;
+            if (this.#ownTurn === 'to come') { if ((forTurn += 1) >= OWN_TURN_LOOKS) return; }
+            else if (driver.lastFrameAt === last || (looks += 1) >= QUIET_LOOKS) return;
         }
     }
 
@@ -2455,6 +2467,11 @@ export class AgentSession {
     get editing(): boolean {
         for (const c of this.#calls.values()) if (c.open && c.edit) return true;
         return false;
+    }
+
+    /** Something of the agent's was in the turn that ended last: a reply, a thought or a call. */
+    get lastTurnBegun(): boolean {
+        return this.#lastTurnBegun;
     }
 
     /** The provider has begun the turn in flight, so the prompt that opened it is in the conversation. */
@@ -2981,6 +2998,7 @@ export class AgentSession {
 
         this.#turns += 1;
         this.#endedThisRun += 1;
+        this.#lastTurnBegun = this.#inTurn && this.#begun;
         this.#inTurn = false;
         // Arm before queued mail is flushed. This never sends input or starts a turn by itself.
         this.#rateWarningPending = rateLimitWarning(this.#latestHeadroom, this.#now()) !== null;
@@ -3217,6 +3235,8 @@ export class AgentSession {
 
         const read = toStreamEvent(update);
         if (!read) return; // Deliberately not a ledger row (e.g. the slash-command menu).
+        if (this.#ownTurn === 'none' && read.kind === 'notice' && read.task?.event === 'ended' && read.task.status === 'stopped') this.#ownTurn = 'to come';
+        else if (this.#ownTurn === 'to come' && typeof meta === 'object' && meta !== null && CLI_SESSION_META in meta) this.#ownTurn = 'begun';
         let event = this.#markSubagentCall(read);
         // WHOSE LIMIT (Tynn #1084): a rate-limit row keeps the account the run was on when it came.
         if (event.kind === 'notice' && event.headroom) {
