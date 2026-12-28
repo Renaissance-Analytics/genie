@@ -314,8 +314,9 @@ describe('a dead line (Tynn #984)', () => {
         try {
             setPhpCatalog(bakedPhpCatalog());
             const changed: unknown[] = [];
+            let asked = 0;
             const tc = nativeFeatureToolchain({
-                home, busy: () => {}, activity: async () => ({ sessions: [], processes: [], engines: [] }), download: async () => { throw new Error('no network'); },
+                home, busy: () => {}, activity: async () => ({ sessions: [], processes: [], engines: [] }), download: async () => { asked += 1; throw new Error('no network'); },
                 providerHealth: new ProviderHealthBook(async () => { throw new Error('nothing is probed here'); }),
                 phpPatch: { sites: () => [], changed: (v: unknown) => { changed.push(v); } } as never,
             });
@@ -323,7 +324,9 @@ describe('a dead line (Tynn #984)', () => {
             expect(never).toEqual({ from: 'php.net', at: null, baked: true, problem: { why: 'unread', host: 'php.net' } });
             expect(listWords(never, READ_AT)).toBe('php.net could not be read. This list came with this Genie.');
             setPhpCatalog({ ...bakedPhpCatalog(), source: 'live', at: READ_AT });
+            const until = asked;
             await tc.languages!.read(['php']);
+            expect(asked).toBeGreaterThan(until);
             expect((await tc.php!.list([])).list).toEqual({ from: 'php.net', at: READ_AT, problem: { why: 'unread', host: 'php.net' } });
             // It was known to be unread before, and still is: nothing changed on the page.
             expect(changed).toEqual([]);

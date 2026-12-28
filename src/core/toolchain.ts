@@ -190,6 +190,10 @@ export interface ToolStatus {
      * why. Sent beside `unanswered`, so that a window of an older Genie offers Check again and never an install.
      */
     readonly unchecked?: true;
+    /** It has not answered yet and is still being asked; whatever else is here is what was known before (Tynn #984). Never found by `probeTool`. */
+    readonly checking?: true;
+    /** `unknown` only: its vendor's list could not be read. `at`: when it last could, `null`: never (Tynn #984). */
+    readonly notLooked?: { readonly at: number | null };
     /** `broken` only: the health check found no such program. Absent = it is there and does not run. The one source for which of the two is said. */
     readonly missing?: true;
     /** `missing` only: the apps here that keep a copy of their own (Tynn #1229). */
@@ -205,6 +209,15 @@ export interface ToolStatus {
      * `no-access` offer Start; `needs-login` is a group just added that this session does not have yet.
      */
     readonly daemon?: Exclude<DockerDaemon, 'running'>;
+}
+
+/** A row that is not there yet. `unanswered` beside it: a window of an older Genie offers Check again and never an install. */
+export const stillChecking = (tool: string): ToolStatus => ({ tool, installed: null, latest: null, tone: 'unknown', source: null, unanswered: true, checking: true });
+
+/** "Up to date" by a list that could not be read again is not known (Tynn #984). An update an older list names is still one. */
+export function byItsList(status: ToolStatus, list: { readonly at: number | null; readonly problem?: unknown } | null): ToolStatus {
+    if (list === null || list.problem === undefined || status.installed === null || (status.tone !== 'up-to-date' && status.tone !== 'unknown') || status.unanswered) return status;
+    return { ...status, tone: 'unknown', notLooked: { at: list.at } };
 }
 
 /** Whether the tool is on this machine, its version known or not: an agent CLI can be there and not run, or not answer (Tynn #1229). */

@@ -65,8 +65,15 @@ const proxy = createServer((socket) => {
 await new Promise((done) => { proxy.listen(0, '127.0.0.1', done); });
 const network = (on) => { carries = on; for (const s of open_) s.destroy(); };
 
+/** A stand-in for an agent CLI that asks its server before it answers (Linux): slow while the flag is there. */
+const slow = join(root, 'slow'), bin = join(root, 'bin');
+if (!WIN) {
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'codex'), `#!/bin/sh\nif [ "$1" = "--version" ]; then [ -e '${slow}' ] && sleep 40; echo 'codex-cli 0.44.0'; exit 0; fi\necho 'Not logged in'; exit 1\n`, { mode: 0o755 });
+}
+
 const env = {
-    ...process.env, HOME: home, USERPROFILE: home, APPDATA: join(home, 'AppData', 'Roaming'), LOCALAPPDATA: join(home, 'AppData', 'Local'),
+    ...process.env, ...(WIN ? {} : { PATH: `${bin}:${process.env.PATH}` }), HOME: home, USERPROFILE: home, APPDATA: join(home, 'AppData', 'Roaming'), LOCALAPPDATA: join(home, 'AppData', 'Local'),
     XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local', 'share'), GENIE_PAGE_PROBE: '1',
     HTTPS_PROXY: `http://127.0.0.1:${proxy.address().port}`, NO_PROXY: '127.0.0.1,localhost',
 };
@@ -103,6 +110,21 @@ async function click(selector) {
     return false;
 }
 async function key(name, code) { for (const type of ['rawKeyDown', 'keyUp']) await p.send('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode: code }); }
+/** What the page still waits for: the programs under it. */
+function stillRunning() {
+    const said = WIN
+        ? spawnSync('powershell.exe', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ParentProcessId) $($_.ProcessId) $($_.CommandLine)" }'], { encoding: 'utf8', timeout: 30_000 })
+        : spawnSync('ps', ['-eo', 'ppid,pid,etimes,args'], { encoding: 'utf8', timeout: 30_000 });
+    for (const line of (said.stdout ?? '').split('\n')) if (/npm|node|pacman|checkupdates|winget|claude|codex|php|docker|mise|python|ruby|java|rustc|cargo/i.test(line)) console.log(`STILL RUNNING ${line.trim().slice(0, 220)}`);
+}
+/** Every card whose buttons or words beside them lie over its name, at the size the page has now. */
+const over = () => p.evaluate(() => {
+    const rects = (e) => { const range = document.createRange(); range.selectNodeContents(e); return [...range.getClientRects()].filter((r) => r.width > 1 && r.height > 1); };
+    return [...document.querySelectorAll('[data-tool-card]')].filter((card) => {
+        const name = card.querySelector('[data-select-tool]'), actions = card.querySelector('[data-card-actions]');
+        return name && actions && rects(name).some((a) => rects(actions).some((b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1));
+    }).map((card) => card.getAttribute('data-tool-card'));
+});
 /** The page of the app started now, at the Toolchain; how long until `selector` was there. */
 async function open(selector) {
     app = launch();
@@ -114,12 +136,8 @@ async function open(selector) {
     await closeWhatsNew((e) => p.evaluate(e));
     await p.evaluate(`window.location.hash = '#genie://settings/toolchain'; true`);
     const asked = Date.now();
-    if (!(await has(p, selector, 180_000))) {
-        // What it still waits for: the programs under it.
-        const said = WIN
-            ? spawnSync('powershell.exe', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ParentProcessId) $($_.ProcessId) $($_.CommandLine)" }'], { encoding: 'utf8', timeout: 30_000 })
-            : spawnSync('ps', ['-eo', 'ppid,pid,etimes,args'], { encoding: 'utf8', timeout: 30_000 });
-        for (const line of (said.stdout ?? '').split('\n')) if (/npm|node|pacman|checkupdates|winget|claude|codex|php|docker/i.test(line)) console.log(`STILL RUNNING ${line.trim().slice(0, 220)}`);
+    if (!(await has(p, selector, 10_000)) && (stillRunning(), !(await has(p, selector, 170_000)))) {
+        stillRunning();
         throw new Error(`the Toolchain never drew ${selector}`);
     }
     const took = ((Date.now() - asked) / 1000).toFixed(1);
@@ -157,6 +175,8 @@ async function pictures(name, lang, where, { before, still, looks = LOOKS } = {}
             const right = box?.getBoundingClientRect().right ?? 0;
             return [...(box?.querySelectorAll('*') ?? [])].filter((e) => e.getBoundingClientRect().right > right + 1).map((e) => e.outerHTML.slice(0, 80));
         }, selector);
+        const lies = where === 'card' ? await over() : [];
+        if (lies.length > 0) { good = false; console.log(`OVER ITS NAME at ${width}: ${lies.join(' ')}`); }
         if (wide.length > 0) { good = false; console.log(`TOO WIDE at ${width}: ${wide.join(' ').slice(0, 300)}`); }
         await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 896, button: 'none' });
         await p.shot(join(OUT, `${WIN ? 'windows' : 'linux'}-${name}-${width}-${look}.png`));
@@ -193,9 +213,19 @@ try {
         await p.size(width, 900);
         await showCard('dotnet');
         const box = await p.evaluate(() => { const e = document.querySelector('[data-machine-path]'); e?.scrollIntoView({ block: 'center' }); return e?.querySelector('span.flex-1')?.getBoundingClientRect().width ?? 0; });
-        check(box >= 180, `1b-the-sentence-has-room-at-${width}`, box);
+        // Beside its icon it needs a line's room; on a line of its own it has all there is.
+        const { own, room } = await p.evaluate(() => {
+            const e = document.querySelector('[data-machine-path]'), words = e.querySelector('span.flex-1').getBoundingClientRect(), icon = e.firstElementChild.getBoundingClientRect(), look = getComputedStyle(e);
+            return { own: words.top >= icon.bottom - 1, room: e.clientWidth - parseFloat(look.paddingLeft) - parseFloat(look.paddingRight) };
+        });
+        check(own ? box >= room - 1 : box >= 180, `1b-the-sentence-has-room-at-${width}`, `${box} of ${room}${own ? ', on its own line' : ''}`);
         for (const look of ['light', 'dark']) { await theme(look); await sleep(400); await p.shot(join(OUT, `${WIN ? 'windows' : 'linux'}-1b-who-uses-them-${width}-${look}.png`)); }
     }
+    // CONTROL: the check of what lies over a name finds it where a name's own width counts as nothing.
+    const crowded = await p.evaluate(() => { const e = document.querySelector('[data-tool-card="node"] [data-select-tool]'); e.style.flex = '1 1 0%'; e.closest('li').style.flexWrap = 'nowrap'; return true; }) && await over();
+    check(crowded.includes('node'), '1c-CONTROL-a-button-over-a-name-is-found', crowded.join(' '));
+    await p.evaluate(() => { const e = document.querySelector('[data-tool-card="node"] [data-select-tool]'); e.style.flex = ''; e.closest('li').style.flexWrap = ''; });
+    check((await over()).length === 0, '1c-and-nothing-lies-over-a-name-at-390', (await over()).join(' '));
     await p.size(1440, 900);
     await click(first);
     check(await until(() => installed() === OLD, 600_000, 1_000) && await gone(p, first, 120_000), '1b-and-is-installed', installed());
@@ -232,10 +262,27 @@ try {
     // 4. NO NETWORK, LISTS OF THREE DAYS AGO.
     await startAgain(() => {
         network(false);
+        if (!WIN) writeFileSync(slow, '');
         const kept = JSON.parse(readFileSync(lists, 'utf8'));
         for (const list of Object.values(kept)) list.at = Date.now() - 3 * DAY - 60_000;
         writeFileSync(lists, JSON.stringify(kept));
     }, card('dotnet'));
+    const newestOf = (lang) => text(p, `${card(lang)} [data-newest-unknown]`);
+    if (!WIN) {
+        const waits = '[data-still-checking="codex"]';
+        check(await has(p, waits, 5_000), '4f-an-agent-cli-that-does-not-answer-is-still-checked', await text(p, card('codex')));
+        await pictures('4f-still-checking', 'codex', 'card', { looks: [LOOKS[0], LOOKS[3], LOOKS[5]] });
+        check(await gone(p, waits, 120_000) && /0[.]44[.]0/.test((await text(p, card('codex'))) ?? ''), '4g-and-its-row-comes-by-itself', await text(p, card('codex')));
+        rmSync(slow, { force: true });
+    }
+    for (const lang of ['node', 'python']) {
+        if (!(await p.evaluate((s) => document.querySelector(s) !== null, `${card(lang)} [data-in-use-kind="system"]`))) { console.log(`no ${lang} on this machine: its card is not looked at`); continue; }
+        // A newer one that the old list names is still offered.
+        const offered = await p.evaluate((s) => document.querySelector(s) !== null, `${card(lang)} [data-card-primary="install"]`);
+        const told = offered ? null : await until(async () => /Last looked 3 days ago[.]/.test((await newestOf(lang)) ?? ''), 60_000);
+        check(offered || told, `4h-${lang}-says-when-genie-last-could-look`, await text(p, card(lang)));
+        await pictures(`4h-${lang}-by-an-old-list`, lang, 'card');
+    }
     check(await showPanel('dotnet') && await has(p, '[data-install-another="dotnet"]', 5_000), '4-the-versions-are-there-while-nobody-answers');
     const stands = '[data-list-stands="dotnet"]', again = '[data-read-versions="dotnet"]';
     check(await reads(stands, /could not be read[.] This list is 3 days old[.]/, 150_000) !== null, '4b-and-it-says-how-old-they-are', await text(p, stands));
@@ -248,11 +295,15 @@ try {
         still: () => busy(again),
     });
     check(await until(async () => !(await busy(again)), 40_000) && await reads(stands, /3 days old/) !== null, '4d-and-ends-with-the-list-kept', await text(p, stands));
-    if (await showPanel('python')) await pictures('4e-a-second-language', 'python', 'panel', { looks: LOOKS.slice(0, 1) });
+    if (await showCard('python') && await showPanel('python')) await pictures('4e-a-second-language', 'python', 'panel', { looks: LOOKS.slice(0, 1) });
 
     // 5. NEVER READ.
     await startAgain(() => { rmSync(lists, { force: true }); }, card('dotnet'));
     const lang = await until(() => p.evaluate(() => ['java', 'ruby', 'go', 'python', 'node'].find((l) => document.querySelector(`[data-tool-card="${l}"] [data-card-primary="read-versions"]`)) ?? null), 120_000);
+    const claims = await until(async () => { const said = await p.evaluate(() => ['node', 'python', 'ruby', 'go', 'java', 'dotnet'].filter((l) => document.querySelector(`[data-tool-card="${l}"] [data-in-use-kind="system"], [data-tool-card="${l}"] [data-in-use-kind="default"]`)).map((l) => [l, document.querySelector(`[data-tool-card="${l}"] [data-newest-unknown]`)?.textContent ?? 'nothing'])); return said.length > 0 && said.every(([, w]) => /^Could not look for newer versions[.]/.test(w)) ? said : null; }, 60_000);
+    check(claims !== null, '5d-without-a-list-no-version-is-called-the-newest', claims === null ? await text(p, card('node')) : claims.map(([l]) => l).join(' '));
+    check(/^Could not look for newer versions of /.test((await text(p, '[data-not-looked]')) ?? ''), '5e-and-the-top-of-the-page-says-it', await text(p, '[data-not-looked]'));
+    for (const key of ['node', 'composer', 'playwright']) if (await p.evaluate((s) => document.querySelector(s) !== null, card(key))) await pictures(`5d-${key}-not-looked`, key, 'card');
     check(lang !== null, '5-a-card-without-a-list-has-a-button-that-asks-again', lang);
     if (lang) {
         const ask = `${card(lang)} [data-card-primary="read-versions"]`;

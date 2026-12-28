@@ -398,11 +398,18 @@ export interface ListState {
     readonly at: number | null;
     /** The last try came to nothing: no answer, one that is not that list, or one with older versions than before. */
     readonly problem?: { readonly why: 'unread' | 'odd' | 'older'; readonly host: string };
+    /** Never read, and Genie has one of its own (PHP): the one it came with. */
+    readonly baked?: true;
 }
 
 function ageWords(ms: number): string {
     const hours = Math.floor(Math.max(0, ms) / 3_600_000), days = Math.floor(hours / 24);
     return days >= 1 ? `${days} day${days === 1 ? '' : 's'} old` : hours >= 1 ? `${hours} hour${hours === 1 ? '' : 's'} old` : 'less than an hour old';
+}
+
+/** Said wherever "up to date" would claim more than Genie knows; `at`: when it last could look, `null` where that is not known. */
+export function notLookedWords(at: number | null, now: number): string {
+    return `Could not look for newer versions.${at === null ? '' : ` Last looked ${ageWords(now - at).replace(/old$/, 'ago')}.`}`;
 }
 
 /** What the page says of the list; `null`: nothing is wrong with it. */
@@ -411,5 +418,6 @@ export function listWords(state: ListState | undefined, now: number): string | n
     if (state.problem === undefined) return `The versions have not been read from ${state.from} yet.`;
     const { why, host } = state.problem;
     const what = why === 'unread' ? `${host} could not be read.` : why === 'odd' ? `${host} answered with something Genie cannot use.` : `${host} names older versions than before. Genie keeps its list until that is certain.`;
+    if (state.at === null && state.baked) return `${what} This list came with this Genie.`;
     return state.at === null ? `${what} Genie does not know which versions there are.` : `${what} This list is ${ageWords(now - state.at)}.`;
 }

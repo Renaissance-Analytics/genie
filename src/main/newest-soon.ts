@@ -1,41 +1,45 @@
-import type { Latest } from '../core/toolchain-indexes.js';
-import type { LatestIndex } from './toolchain-prober.js';
-
 /**
- * WHAT IS NEWEST, WHILE A PAGE WAITS (Tynn #984). The Toolchain is drawn when its rows are read, and each row asks somebody else
- * for its newest version: on a dead line that held the page until the last question was given up on. A look waits a few seconds;
- * an answer that comes later is kept for its row, which is read again then.
+ * WHAT A PAGE WAITS FOR, AND FOR HOW LONG (Tynn #984). The Toolchain is drawn when its rows are read; each row asks its program, and
+ * somebody else for its newest version. On a dead line that held the page until the last question was given up on. A look waits a few
+ * seconds; an answer that comes later is kept for its row, which is read again then.
  */
 const SOON_MS = 3_000;
 /** A late answer nobody came for is not served as news. */
 const KEPT_MS = 5 * 60_000;
 
-interface Question { late: boolean; readonly answer: Promise<Latest | null> }
+interface Question<T> { late: boolean; readonly answer: Promise<T | null> }
 
-export class NewestSoon {
-    readonly #asked = new Map<string, Question>();
-    readonly #kept = new Map<string, { readonly value: Latest; readonly at: number }>();
+export class Soon<T> {
+    readonly #asked = new Map<string, Question<T>>();
+    readonly #kept = new Map<string, { readonly value: T; readonly at: number }>();
 
-    constructor(private readonly ask: LatestIndex, private readonly came: (tool: string) => void) {}
+    constructor(private readonly ask: (tool: string, installed?: string | null) => Promise<T | null>, private readonly came: (tool: string) => void, private readonly ms = SOON_MS) {}
 
     /** For a look at every tool. `null` after a few seconds; `came` says when the answer is there after all. */
-    readonly soon: LatestIndex = async (tool, installed) => {
-        const key = keyOf(tool, installed), kept = this.#take(key);
+    readonly soon = async (tool: string, installed?: string | null): Promise<T | null> => {
+        const kept = this.late(tool, installed);
         if (kept !== null) return kept;
         const question = this.#question(tool, installed);
         if (question.late) return null;
         let timer: ReturnType<typeof setTimeout> | undefined;
-        const end = new Promise<null>((resolve) => { timer = setTimeout(() => { question.late = true; resolve(null); }, SOON_MS); });
+        const end = new Promise<null>((resolve) => { timer = setTimeout(() => { question.late = true; resolve(null); }, this.ms); });
         return Promise.race([question.answer, end]).finally(() => clearTimeout(timer));
     };
 
     /** For one tool, asked by a person or by its late answer: waits as long as the question itself does. */
-    readonly fully: LatestIndex = async (tool, installed) => this.#take(keyOf(tool, installed)) ?? this.#question(tool, installed).answer;
+    readonly fully = async (tool: string, installed?: string | null): Promise<T | null> => this.late(tool, installed) ?? this.#question(tool, installed).answer;
 
-    #question(tool: string, installed: string | null | undefined): Question {
+    /** The answer that came after its look had gone on, once. */
+    late(tool: string, installed?: string | null): T | null {
+        const key = keyOf(tool, installed), kept = this.#kept.get(key);
+        this.#kept.delete(key);
+        return kept !== undefined && Date.now() - kept.at < KEPT_MS ? kept.value : null;
+    }
+
+    #question(tool: string, installed: string | null | undefined): Question<T> {
         const key = keyOf(tool, installed), open = this.#asked.get(key);
         if (open) return open;
-        const question: Question = { late: false, answer: this.ask(tool, installed).catch(() => null).then((value) => {
+        const question: Question<T> = { late: false, answer: this.ask(tool, installed).catch(() => null).then((value) => {
             this.#asked.delete(key);
             if (question.late && value !== null) {
                 this.#kept.set(key, { value, at: Date.now() });
@@ -45,12 +49,6 @@ export class NewestSoon {
         }) };
         this.#asked.set(key, question);
         return question;
-    }
-
-    #take(key: string): Latest | null {
-        const kept = this.#kept.get(key);
-        this.#kept.delete(key);
-        return kept !== undefined && Date.now() - kept.at < KEPT_MS ? kept.value : null;
     }
 }
 
