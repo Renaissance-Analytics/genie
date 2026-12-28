@@ -162,6 +162,21 @@ mod on_windows {
         remove_key(&test_run_key(&r));
     }
 
+    #[test]
+    fn nothing_is_pointed_at_a_program_that_is_not_there() {
+        let _one = one_at_a_time();
+        let base = temp_dir("entries-no-forwarder");
+        let r = roots(&base);
+        let now = format!("\"{}\" \"%1\"", in_build(&r, BUILD).display());
+        let _entry = LinkEntry::set(&now);
+        entries::correct(&r);
+        assert_eq!(key_says(entries::LINK_KEY), Some(now));
+        std::fs::create_dir_all(r.code.join("client")).unwrap();
+        std::fs::write(forward::path(&r), "the program above the builds").unwrap();
+        entries::correct(&r);
+        assert_eq!(key_says(entries::LINK_KEY), Some(format!("\"{}\" \"%1\"", forward::path(&r).display())));
+    }
+
     /// Windows starts what this entry names when a notice is pressed and Genie is not running. It stands under a number of
     /// its own, written without quotes, and only Genie's own is touched.
     #[test]
