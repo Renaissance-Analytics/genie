@@ -35,6 +35,9 @@ import { join, resolve } from 'node:path';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import type { PhpCacheKeeper } from './php-cache.js';
 import { PhpReleaseFeed } from './php-release-feed.js';
+import { LanguageReleaseFeed } from './language-release-feed.js';
+import type { DownloadLimits } from './feature-download.js';
+import { FEED_LANGS, VENDOR, isFeedLang, VENDOR_HOSTS, newestOfLines, offerLine, type FeedLang, type FeedMachine, type ListState } from '../core/language-releases.js';
 import { catalogLine, currentPhpCatalog } from '../core/php-releases.js';
 import { VC_RUNTIME_FOR_TOOLSET } from '../core/php-versions.js';
 import { dllVersion, ensureVcRuntimeAtLeast } from './vc-runtime.js';
@@ -47,7 +50,11 @@ import type { ToolchainActivity } from '../core/toolchain-risk.js';
 export function nativeFeatureToolchain(deps: { home: string; providerHealth: ProviderHealthBook;
     /** Tynn #1245: a removed PHP version's cache files go with it. Absent = genie-host's next look finds them. */
     phpCache?: Pick<PhpCacheKeeper, 'drop'>;
-    activity(): Promise<ToolchainActivity>; busy(step: string | null): void; download(url: string): Promise<Response>;
+    activity(): Promise<ToolchainActivity>; busy(step: string | null): void; download(url: string, limits?: DownloadLimits): Promise<Response>;
+    /** A vendor's list of versions, read behind the page, came to something else than it showed (Tynn #984). */
+    languagesChanged?(langs: readonly FeedLang[]): void;
+    /** Said once per change of how a list stands. */
+    log?(line: string): void;
     /** Tynn #1067: genie-host's drain of a provider's running agents around its CLI's update. Absent = such an update is refused. */
     cliDrain?: NonNullable<FeaturePorts['toolchain']>['cliDrain'];
     /** Genie's Composer came or moved by itself after a PHP became the default (Tynn #1396). Absent = it only comes at the next pass. */
@@ -77,10 +84,38 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         : statuses;
     const toolchainDataDir = () => join(deps.home, 'genie2-toolchain');
     const httpFetch = httpFetchOver(url => deps.download(url));
+    // WHICH VERSIONS OF A LANGUAGE THERE ARE IS ITS VENDOR'S TO SAY (Tynn #984): its lists and its files, from its own hosts alone.
+    const vendorFetch = Object.fromEntries(FEED_LANGS.map((lang) => [lang, httpFetchOver(url => deps.download(url, { hosts: VENDOR_HOSTS[lang] }))])) as Record<FeedLang, ReturnType<typeof httpFetchOver>>;
+    const languageListsFile = join(toolchainDataDir(), 'language-releases.json');
+    const languageFeed = new LanguageReleaseFeed({
+        platform: process.platform as FeedMachine['platform'], arch: process.arch === 'arm64' ? 'arm64' : 'x64', now: Date.now,
+        fetch: (lang, url) => deps.download(url, { hosts: VENDOR_HOSTS[lang] }),
+        changed: (lang) => deps.languagesChanged?.([lang]),
+        ...(deps.log ? { log: deps.log } : {}),
+        store: {
+            read: () => (existsSync(languageListsFile) ? readFileSync(languageListsFile, 'utf8') : null),
+            write: (text) => { mkdirSync(toolchainDataDir(), { recursive: true }); writeFileSync(languageListsFile, text, 'utf8'); },
+        },
+    });
+    const listed = async <T extends object>(lang: FeedLang, view: () => Promise<T>): Promise<T & { readonly list?: ListState }> => {
+        await languageFeed.ready(lang);
+        const shown = await view(), list = languageFeed.state(lang);
+        return list === null ? shown : { ...shown, list };
+    };
+    /** An install; when it came to nothing because its vendor has taken that version back since, it says so. */
+    const fromVendor = async <T extends { readonly kind: string }>(lang: FeedLang, version: string, install: () => Promise<T>): Promise<T> => {
+        await languageFeed.ready(lang);
+        const outcome = await install();
+        if (outcome.kind !== 'not-installed') return outcome;
+        await languageFeed.read([lang]);
+        const line = offerLine(lang, version), now = newestOfLines(lang).find((o) => o.line === line)?.version;
+        if (languageFeed.state(lang)?.problem !== undefined || now === undefined || now === version) return outcome;
+        return { ...outcome, reason: `${LANG_LABEL[lang]} ${version} is no longer offered by ${VENDOR[lang]}, which has ${now} now; ${(outcome as unknown as { reason: string }).reason}` };
+    };
     const packageManager = rememberedPackageManager(() => detectPackageManager(process.platform as Platform, execFileRunner));
     // Arch's sync databases, Genie's own copy (Tynn #968): one for the cards' "latest" and the installs' check.
     const pacman = pacmanSync({ run: (binary, args, options) => execFileRunner(binary, args, { timeoutMs: 120_000, ...(options?.env ? { env: options.env } : {}) }), dbPath: pacmanDbPath(toolchainDataDir()) });
-    const latestOf = withPacmanLatest(latestIndex({ run: execFileRunner, fetchJson: async url => (await deps.download(url)).json(), fetchText: async url => (await deps.download(url)).text(), platform: process.platform as Platform, packageManager }), { packageManager, sync: pacman });
+    const latestOf = withPacmanLatest(latestIndex({ run: execFileRunner, fetchJson: async url => (await deps.download(url)).json(), fetchText: async url => (await deps.download(url)).text(), platform: process.platform as Platform, packageManager, languages: (lang, installed) => languageFeed.latest(lang, installed) }), { packageManager, sync: pacman });
     // Composer's newest is the newest the PHP here can run (Tynn #1396).
     const latestFor: typeof latestOf = async (tool, installed) => {
         if (!composerIsGenies(tool)) return latestOf(tool, installed);
@@ -170,8 +205,8 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         root: nodeVersionsRoot(toolchainDataDir()),
         fs: nodePhpVersionsFs(),
         run: longRunner,
-        fetchBytes: httpFetch.bytes,
-        fetchText: httpFetch.text,
+        fetchBytes: vendorFetch.node.bytes,
+        fetchText: vendorFetch.node.text,
         progress: (step) => deps.busy(step),
     });
     const goVersionsPorts = (): GoVersionsPorts => ({
@@ -180,8 +215,8 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         root: goVersionsRoot(toolchainDataDir()),
         fs: nodePhpVersionsFs(),
         run: longRunner,
-        fetchBytes: httpFetch.bytes,
-        fetchText: httpFetch.text,
+        fetchBytes: vendorFetch.go.bytes,
+        fetchText: vendorFetch.go.text,
         progress: (step) => deps.busy(step),
     });
     const pythonVersionsPorts = (): PythonVersionsPorts => ({
@@ -191,8 +226,8 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         fs: nodePhpVersionsFs(),
         run: longRunner,
         cpus: availableParallelism(),
-        fetchBytes: httpFetch.bytes,
-        fetchText: httpFetch.text,
+        fetchBytes: vendorFetch.python.bytes,
+        fetchText: vendorFetch.python.text,
         progress: (step) => deps.busy(step),
     });
     const dotnetVersionsPorts = (): DotnetVersionsPorts => ({
@@ -201,8 +236,8 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         root: dotnetVersionsRoot(toolchainDataDir()),
         fs: nodePhpVersionsFs(),
         run: longRunner,
-        fetchBytes: httpFetch.bytes,
-        fetchText: httpFetch.text,
+        fetchBytes: vendorFetch.dotnet.bytes,
+        fetchText: vendorFetch.dotnet.text,
         progress: (step) => deps.busy(step),
     });
     const rustVersionsPorts = (): RustVersionsPorts => ({
@@ -211,8 +246,8 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         root: rustVersionsRoot(toolchainDataDir()),
         fs: nodePhpVersionsFs(),
         run: longRunner,
-        fetchBytes: httpFetch.bytes,
-        fetchText: httpFetch.text,
+        fetchBytes: vendorFetch.rust.bytes,
+        fetchText: vendorFetch.rust.text,
         progress: (step) => deps.busy(step),
     });
     const rubyVersionsPorts = (): RubyVersionsPorts => ({
@@ -224,8 +259,8 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         // Windows' own tar.exe, by full path: it reads RubyInstaller's .7z; Git's tar on PATH does not.
         windowsTar: join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'tar.exe'),
         cpus: availableParallelism(),
-        fetchBytes: httpFetch.bytes,
-        fetchText: httpFetch.text,
+        fetchBytes: vendorFetch.ruby.bytes,
+        fetchText: vendorFetch.ruby.text,
         progress: (step) => deps.busy(step),
     });
     const playwrightPorts = (): PlaywrightBrowsersPorts => ({ platform: process.platform as Platform, toolchainDir: toolchainDataDir(), fs: nodePlaywrightFs(), run: longRunner, progress: (step) => { deps.busy(step); } });
@@ -235,8 +270,8 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         root: javaVersionsRoot(toolchainDataDir()),
         fs: nodePhpVersionsFs(),
         run: longRunner,
-        fetchBytes: httpFetch.bytes,
-        fetchText: httpFetch.text,
+        fetchBytes: vendorFetch.java.bytes,
+        fetchText: vendorFetch.java.text,
         progress: (step) => deps.busy(step),
     });
     /** Genie's own installed versions of a language. */
@@ -298,9 +333,9 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         return {
             install: async (tool, version) => {
                 if (tool === 'php') { await phpFeed.refresh(); return installPhpVersion(version, true, { ...phpVersionsPorts(), progress }); }
-                if (tool === 'go') return installGoVersion(version, true, { ...goVersionsPorts(), progress });
-                if (tool === 'python') return installPythonVersion(version, true, { ...pythonVersionsPorts(), progress });
-                const outcome = await installNodeVersion(version, true, { ...nodeVersionsPorts(), progress });
+                if (tool === 'go') return fromVendor('go', version, () => installGoVersion(version, true, { ...goVersionsPorts(), progress }));
+                if (tool === 'python') return fromVendor('python', version, () => installPythonVersion(version, true, { ...pythonVersionsPorts(), progress }));
+                const outcome = await fromVendor('node', version, () => installNodeVersion(version, true, { ...nodeVersionsPorts(), progress }));
                 if (outcome.kind === 'installed' && process.platform === 'win32') preferGenieNode(toolchainOps(), outcome.dir);
                 return outcome;
             },
@@ -329,6 +364,21 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         if (outcome.kind === 'not-installed') return { kind: 'unchanged' as const, installed: before, reason: outcome.reason };
         return repairOutcome({ tool: 'composer', wanted: null, before, after: await probeInstalled(def, execFileRunner), exitCode: 0 });
     };
+    /** The default Rust is Genie's: no rustup has it, so its newest is installed as every other version is (Tynn #984). */
+    const rustIsGenies = (tool: string): boolean => (tool === 'rustc' || tool === 'cargo') && listDefaults(linkOf()).rust !== null;
+    const rustUpdate = async (tool: string, row?: (step: string | null) => void) => {
+        const def = HOST_TOOLS.find((t) => t.name === tool)!;
+        const before = await probeInstalled(def, execFileRunner);
+        await languageFeed.ready('rust');
+        const to = newestOfLines('rust')[0]?.version;
+        if (to === undefined) return { kind: 'refused' as const, reason: `${VENDOR.rust} could not be read, so Genie does not know the newest Rust` };
+        const outcome = await fromVendor('rust', to, () => installRustVersion(to, true, { ...rustVersionsPorts(), progress: (step) => { busyLine(step); if (step) row?.(step); } }));
+        if (outcome.kind === 'refused') return outcome;
+        if (outcome.kind === 'not-installed') return { kind: 'unchanged' as const, installed: before, reason: outcome.reason };
+        const set = setLanguageDefault('rust', to);
+        if (set.kind === 'refused') return { kind: 'unchanged' as const, installed: before, reason: set.reason };
+        return repairOutcome({ tool, wanted: to, before, after: await probeInstalled(def, execFileRunner), exitCode: 0 });
+    };
     // An agent CLI's row Update (Tynn #734) updates the program the agents run, read again from the same resolution.
     const AGENT_CLI_PROVIDER: Readonly<Record<string, string>> = { 'claude-code': 'claude', codex: 'codex' };
     const probeRunner: typeof execFileRunner = (binary, args, options) => {
@@ -356,12 +406,18 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
                 if (status === null) throw new Error('Genie does not manage this tool');
                 return (await agentRows([status]))[0]!;
             },
-            update: async (tool, version, progress, elevate, options) => composerIsGenies(tool)
-                ? composerUpdate(progress)
-                : AGENT_CLI_PROVIDER[tool] !== undefined
-                ? recordedCliUpdate(cliFailures, AGENT_CLI_PROVIDER[tool]!, cliVersion(providerHealth.latest(AGENT_CLI_PROVIDER[tool]!)?.version ?? null), version ?? null,
-                    () => runCliUpdate(AGENT_CLI_PROVIDER[tool]!, cliPorts((step) => { busyLine(step); if (step) progress?.(step); }), version ?? null))
-                : runUpdate(tool, { platform: process.platform as Platform, packageManager: await packageManager(), pacman }, longRunner, version ?? null, languageUpdates(progress), elevate, { ...(options?.systemUpdate === true ? { systemUpdate: true } : {}), progress }),
+            update: async (tool, version, progress, elevate, options) => {
+                // Which versions it can go to, before one is chosen (Tynn #984).
+                if (isFeedLang(tool)) await languageFeed.ready(tool);
+                return composerIsGenies(tool)
+                    ? composerUpdate(progress)
+                    : rustIsGenies(tool)
+                    ? rustUpdate(tool, progress)
+                    : AGENT_CLI_PROVIDER[tool] !== undefined
+                    ? recordedCliUpdate(cliFailures, AGENT_CLI_PROVIDER[tool]!, cliVersion(providerHealth.latest(AGENT_CLI_PROVIDER[tool]!)?.version ?? null), version ?? null,
+                        () => runCliUpdate(AGENT_CLI_PROVIDER[tool]!, cliPorts((step) => { busyLine(step); if (step) progress?.(step); }), version ?? null))
+                    : runUpdate(tool, { platform: process.platform as Platform, packageManager: await packageManager(), pacman }, longRunner, version ?? null, languageUpdates(progress), elevate, { ...(options?.systemUpdate === true ? { systemUpdate: true } : {}), progress });
+            },
             updateHeld: (tool, from, to) => (AGENT_CLI_PROVIDER[tool] !== undefined ? cliFailures.held(AGENT_CLI_PROVIDER[tool]!, from, to) : null),
             // The row's in-progress state, pushed: which update, and its step (genie#1306).
             now: Date.now,
@@ -434,13 +490,15 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
                     return result;
                 },
             },
+            // The person's Check for updates and Try again (Tynn #984).
+            languages: { read: (langs) => languageFeed.read(langs) },
             // Genie's own Node (main/node-versions.ts) — same busy line.
             node: {
-                list: () => listNodeVersions(nodeVersionsPorts()),
+                list: () => listed('node', () => listNodeVersions(nodeVersionsPorts())),
                 // An installed Node becomes the one Genie runs at once (and at every launch after): the owner's "genie
                 // has its own install path".
                 install: async (version, consent) => {
-                    const outcome = await installNodeVersion(version, consent, nodeVersionsPorts());
+                    const outcome = await fromVendor('node', version, () => installNodeVersion(version, consent, nodeVersionsPorts()));
                     // Windows' build keeps node at the top of its folder. Elsewhere it is bin/, and which Node is the default
                     // there is the shims row (TC3, plan .ai/plans/genie-2-toolchain-rest.md), not a PATH-first here.
                     if (outcome.kind === 'installed' && process.platform === 'win32') preferGenieNode(toolchainOps(), outcome.dir);
@@ -486,32 +544,32 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
             },
             // Genie's own Go (main/go-versions.ts) — same busy line. Its default is `defaults` above.
             go: {
-                list: () => listGoVersions(goVersionsPorts()),
-                install: (version, consent) => installGoVersion(version, consent, goVersionsPorts()),
+                list: () => listed('go', () => listGoVersions(goVersionsPorts())),
+                install: (version, consent) => fromVendor('go', version, () => installGoVersion(version, consent, goVersionsPorts())),
                 remove: (version) => { removing('Go', version); return removeGoVersion(version, goVersionsPorts()); },
             },
             // Genie's own Python (main/python-versions.ts) — same busy line. Windows now; macOS/Linux are TC4b.
             python: {
-                list: () => listPythonVersions(pythonVersionsPorts()),
-                install: (version, consent) => installPythonVersion(version, consent, pythonVersionsPorts()),
+                list: () => listed('python', () => listPythonVersions(pythonVersionsPorts())),
+                install: (version, consent) => fromVendor('python', version, () => installPythonVersion(version, consent, pythonVersionsPorts())),
                 remove: (version) => { removing('Python', version); return removePythonVersion(version, pythonVersionsPorts()); },
             },
             // Genie's own .NET SDKs (main/dotnet-versions.ts) — same busy line.
             dotnet: {
-                list: () => listDotnetVersions(dotnetVersionsPorts()),
-                install: (version, consent) => installDotnetVersion(version, consent, dotnetVersionsPorts()),
+                list: () => listed('dotnet', () => listDotnetVersions(dotnetVersionsPorts())),
+                install: (version, consent) => fromVendor('dotnet', version, () => installDotnetVersion(version, consent, dotnetVersionsPorts())),
                 remove: (version) => { removing('.NET SDK', version); return removeDotnetVersion(version, dotnetVersionsPorts()); },
             },
             // Genie's own Rust (main/rust-versions.ts) — same busy line.
             rust: {
-                list: () => listRustVersions(rustVersionsPorts()),
-                install: (version, consent) => installRustVersion(version, consent, rustVersionsPorts()),
+                list: () => listed('rust', () => listRustVersions(rustVersionsPorts())),
+                install: (version, consent) => fromVendor('rust', version, () => installRustVersion(version, consent, rustVersionsPorts())),
                 remove: (version) => { removing('Rust', version); return removeRustVersion(version, rustVersionsPorts()); },
             },
             // Genie's own Ruby (main/ruby-versions.ts) — same busy line. Linux; Windows and macOS wait on the owner.
             ruby: {
-                list: () => listRubyVersions(rubyVersionsPorts()),
-                install: (version, consent) => installRubyVersion(version, consent, rubyVersionsPorts()),
+                list: () => listed('ruby', () => listRubyVersions(rubyVersionsPorts())),
+                install: (version, consent) => fromVendor('ruby', version, () => installRubyVersion(version, consent, rubyVersionsPorts())),
                 remove: (version) => { removing('Ruby', version); return removeRubyVersion(version, rubyVersionsPorts()); },
             },
             // Genie's one Playwright browser install (main/playwright-browsers.ts, Tynn #604) — same busy line.
@@ -526,8 +584,8 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
             },
             // Genie's own Java (main/java-versions.ts; Temurin) — same busy line. Windows and Linux.
             java: {
-                list: () => listJavaVersions(javaVersionsPorts()),
-                install: (version, consent) => installJavaVersion(version, consent, javaVersionsPorts()),
+                list: () => listed('java', () => listJavaVersions(javaVersionsPorts())),
+                install: (version, consent) => fromVendor('java', version, () => installJavaVersion(version, consent, javaVersionsPorts())),
                 remove: (version) => { removing('Java', version); return removeJavaVersion(version, javaVersionsPorts()); },
             },
         };

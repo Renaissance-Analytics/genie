@@ -2,7 +2,9 @@ import { pacmanCheck, type PacmanPending, type PacmanSync } from './pacman.js';
 import { kernelRestartNote, systemUpdateItem, type SystemUpdateOffer } from '../core/pacman.js';
 import { HOST_TOOLS, pacmanInstalls, pacmanSystemUpdateSteps, parseVersionOutput, planUpdate, platformArgv, repairOutcome, toolStatus, type PackageManager, type Platform, type RepairOutcome, type ToolStatus } from '../core/toolchain.js';
 import { LANGUAGE_LABEL, genieUpdates, installableVersions, isLineBound, languageLine, updateChoices, type LanguageTool } from '../core/toolchain-update.js';
-import { aptRow, brewRow, COMPOSER_VERSIONS, composerLatest, dnfRow, GO_CURRENT, goLatest, latestFromNodeIndex, npmLatest, npmLatestUrl, phpLatestFromLine, phpLatestFromReleases, PYTHON_RELEASES, pythonLatest, RUST_STABLE_CHANNEL, rustLatest, wingetRow, type Latest, type PackageRow } from '../core/toolchain-indexes.js';
+import { aptRow, brewRow, COMPOSER_VERSIONS, composerLatest, dnfRow, npmLatest, npmLatestUrl, phpLatestFromLine, phpLatestFromReleases, rustLatest, wingetRow, type Latest, type PackageRow } from '../core/toolchain-indexes.js';
+import { isFeedLang, type FeedLang } from '../core/language-releases.js';
+import { RUST_STABLE_CHANNEL } from '../core/rust-versions.js';
 import { phpNetLineJson } from '../core/php-releases.js';
 import type { Elevate } from '../core/elevation.js';
 
@@ -69,7 +71,7 @@ async function probeOneTool(tool: (typeof HOST_TOOLS)[number], run: CommandRunne
         idx = null;
     }
     // A language Genie installs itself here (genie#1306): which versions it can move to — the patch first.
-    const choices = installed !== null && genieUpdates(tool.name, platform) ? updateChoices(tool.name, installed) : undefined;
+    const choices = installed !== null && genieUpdates(tool.name, platform) ? updateChoices(tool.name, installed, installableVersions(tool.name), installableVersions(tool.name, true)) : undefined;
     return toolStatus({ tool: tool.name, installed, ...(silent !== undefined ? { silent } : {}), latest: idx?.version ?? null, source: idx?.source ?? null, ...(choices ? { choices } : {}), ...(idx?.installed ? { measured: { installed: idx.installed, ...(idx.product ? { product: idx.product } : {}) } } : {}) });
 }
 
@@ -80,6 +82,8 @@ export interface LatestIndexPorts {
     readonly fetchText: (url: string) => Promise<string>;
     readonly platform: Platform;
     readonly packageManager: () => Promise<PackageManager | null>;
+    /** The newest Genie can install of a language: the list its page and its installer use (Tynn #984). `undefined`: it installs none here. */
+    readonly languages: (lang: FeedLang, installed: string | null) => Promise<Latest | null | undefined>;
 }
 
 /**
@@ -121,14 +125,15 @@ export function latestIndex(ports: LatestIndexPorts): LatestIndex {
     const rustNow = () => (rust ??= ports.fetchText(RUST_STABLE_CHANNEL).then(rustLatest).finally(() => { rust = null; }));
     return async (tool, installed) => {
         try {
-            // Tynn #1130: an installed Node is read for its LTS major, an installed PHP for its line (php.net's per-line list).
-            if (tool === 'node') return latestFromNodeIndex(await ports.fetchJson('https://nodejs.org/dist/index.json'), installed ? { major: Number(languageLine('node', installed)) } : {});
+            // Tynn #1130: an installed PHP is read for its line (php.net's per-line list), as each language's list is.
             if (tool === 'php' && installed) return phpLatestFromLine(await ports.fetchJson(phpNetLineJson(languageLine('php', installed))), languageLine('php', installed));
             if (tool === 'php') return phpLatestFromReleases(await ports.fetchJson('https://www.php.net/releases/index.php?json'));
-            if (tool === 'go' && genieUpdates('go', ports.platform)) return goLatest(await ports.fetchJson(GO_CURRENT));
-            if (tool === 'python' && genieUpdates('python', ports.platform)) return pythonLatest(await ports.fetchJson(PYTHON_RELEASES), installed ? languageLine('python', installed) : null);
+            if (isFeedLang(tool) && genieUpdates(tool, ports.platform)) return await ports.languages(tool, installed ?? null) ?? null;
             if (tool === 'composer') return composerLatest(await ports.fetchJson(COMPOSER_VERSIONS));
-            if (tool === 'rustc' || tool === 'cargo') return await rustNow();
+            if (tool === 'rustc' || tool === 'cargo') {
+                const known = await ports.languages('rust', installed ?? null);
+                return known === undefined ? await rustNow() : known;
+            }
             const def = HOST_TOOLS.find((t) => t.name === tool);
             if (!def) return null;
             const npmUrl = tool === 'npm' ? npmLatestUrl('npm') : def.npmPackage ? npmLatestUrl(def.npmPackage) : null;
@@ -245,7 +250,7 @@ async function updateLanguage(tool: LanguageTool, platform: Platform, run: Comma
     const label = LANGUAGE_LABEL[tool];
     const def = HOST_TOOLS.find((t) => t.name === tool)!;
     const offered = installableVersions(tool);
-    if (wanted !== null && !offered.includes(wanted)) return { kind: 'refused', reason: `Genie has no installer for ${label} ${wanted}; this release installs ${offered.join(', ')}` };
+    if (wanted !== null && !offered.includes(wanted)) return { kind: 'refused', reason: `Genie has no installer for ${label} ${wanted}; it can install ${offered.join(', ')}` };
     const before = await probeInstalled(def, run, platform);
     const choices = before === null ? null : updateChoices(tool, before);
     // Tynn #1130: a line-bound language's update is the patch in its line, never another line: installing 8.6 and making

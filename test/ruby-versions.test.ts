@@ -1,7 +1,8 @@
+import { RUBY_RECIPES } from './helpers/language-lists.js';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { RUBY_INDEX, RUBY_RECIPES, rubyShaFromIndex, rubySourceName, rubySourceUrl } from '../src/core/ruby-versions.js';
+import { RUBY_INDEX, rubyShaFromIndex, rubySourceName, rubySourceUrl } from '../src/core/ruby-versions.js';
 import { installRubyVersion, listRubyVersions, managedRuby, removeRubyVersion, type RubyVersionsPorts } from '../src/main/ruby-versions.js';
 import type { Fetched, PhpVersionsFs } from '../src/main/php-versions.js';
 
@@ -74,7 +75,6 @@ function ports(opts: { platform?: 'linux' | 'darwin' | 'win32'; missingPkgs?: st
 
 describe('what Genie builds', () => {
     it("ruby-lang.org's gzipped source, with the sha256 its index.txt lists for EXACTLY that url", () => {
-        expect(RUBY_RECIPES.map((r) => r.version)).toEqual(['4.0.9', '3.4.12', '3.3.13']);
         expect(rubySourceName('4.0.9')).toBe('ruby-4.0.9.tar.gz');
         expect(rubySourceUrl('3.4.12')).toBe('https://cache.ruby-lang.org/pub/ruby/3.4/ruby-3.4.12.tar.gz');
         expect(RUBY_INDEX).toBe('https://cache.ruby-lang.org/pub/ruby/index.txt');

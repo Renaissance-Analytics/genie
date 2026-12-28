@@ -1,5 +1,6 @@
 import { hasFullControl } from '../../core/full-control.js';
 import { SETTING_CONTROL, SETTING_ROW, SETTING_WORDS } from './setting-row.js';
+import { listWords, mainOffer } from '../../core/language-releases.js';
 import { HostButton } from './HostButton.js';
 import { WhoHasAccess } from './WhoHasAccess.js';
 import type { WhoHasAccessApi } from '../../core/who-has-access.js';
@@ -1739,7 +1740,7 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
                 {offered ? null : versionsButton}
             </>
         );
-    } else if (t && t.installed === null) {
+    } else if (t && t.installed === null && !(card.primary?.kind === 'install' && !(install && 'label' in install)) && !(card.unread && !(install && 'label' in install))) {
         actions = install && 'label' in install ? (
             <>
                 <Button type="button" size="sm" color={card.key === 'docker' ? 'red' : 'blue'} data-card-primary="install" data-action="toolchain-install" disabled={busy} title={install.label} onClick={() => onAction({ kind: 'toolchain.install', tool: t.tool, consent: true })}>Install</Button>
@@ -1764,6 +1765,14 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
         actions = (
             <>
                 <Button type="button" size="sm" color="blue" data-card-primary="install" data-version={version} disabled={busy} onClick={() => onAction({ kind: INSTALL_KIND[lang], version, consent: true } as FeatureAction)}>{genies(card.primary.label)}</Button>
+                {systemInstall}
+            </>
+        );
+    } else if (card.unread) {
+        const lang = card.lang!;
+        actions = (
+            <>
+                <HostButton type="button" size="sm" color="blue" action="toolchain.read-versions" of={lang} data-card-primary="read-versions" disabled={busy} run={() => onAction({ kind: 'toolchain.readVersions', lang })}>Try again</HostButton>
                 {systemInstall}
             </>
         );
@@ -1913,6 +1922,7 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
     // Genie's own copy for whoever wants it, and never one below the version in use (Tynn #1239).
     const addable = view.available.filter((a) => !a.installed && notBelow(lang, current ?? view.system?.version ?? null, a.version));
     const attr = (suffix: string, value: string | number) => ({ [`data-${lang}-${suffix}`]: String(value) });
+    const stands = listWords(view.list, Date.now());
     return (
         <section {...attr('versions', view.managed.length)} className="flex flex-col gap-1.5 px-5 py-3.5">
             <h4 className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-3)]">
@@ -1977,6 +1987,12 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
             )}
             {/* THE FLOOR (PHP2Shell, core/php-advisories.ts): a version under it says so in red, beside the number — never a quiet "update available". */}
             {lang === 'php' && view.system?.advisory ? <p data-php-system-advisory="" className="text-xs text-[var(--danger)]">{view.system.advisory}</p> : null}
+            {stands !== null ? (
+                <div data-list-stands={lang} role="status" className="flex flex-wrap items-center gap-2 text-xs text-[var(--warning)]">
+                    <span className="min-w-0 flex-1 basis-48">{stands}</span>
+                    <HostButton type="button" size="sm" action="toolchain.read-versions" of={lang} data-read-versions={lang} disabled={busy} run={() => onAction({ kind: 'toolchain.readVersions', lang })}>Try again</HostButton>
+                </div>
+            ) : null}
             {view.installRefused ? (
                 <p {...attr('install-refused', '')} className="text-xs text-[var(--fg-3)]">{view.installRefused}{copy.refusedDot ? '.' : ''}</p>
             ) : addable.length > 0 ? (
@@ -2006,12 +2022,13 @@ function RemoveVersion({ name, version, what, working, held, busy, onRemove }: {
     );
 }
 
-/** INSTALL ANOTHER VERSION: the versions this release offers in a select, and one Install — the click is the consent. */
-function InstallAnother({ lang, addable, busy, onAction }: { lang: LangKey; addable: ReadonlyArray<{ readonly version: string; readonly line?: number }>; busy: boolean; onAction: SurfaceProps['onAction'] }) {
+/** INSTALL ANOTHER VERSION: the versions there are in a select, and one Install — the click is the consent. One whose line ended says so. */
+function InstallAnother({ lang, addable, busy, onAction }: { lang: LangKey; addable: ReadonlyArray<{ readonly version: string; readonly line?: number; readonly note?: string }>; busy: boolean; onAction: SurfaceProps['onAction'] }) {
     const copy = LANG_COPY[lang];
-    const newest = lang === 'java' ? [...addable].sort((a, b) => (b.line ?? 0) - (a.line ?? 0))[0]!.version : addable[0]!.version;
+    const newest = mainOffer(lang, addable)!.version;
     const [picked, setPicked] = useState(newest);
     const version = addable.some((a) => a.version === picked) ? picked : newest;
+    const note = addable.find((a) => a.version === version)?.note;
     return (
         <div data-install-another={lang} className="mt-1 flex flex-wrap items-center gap-2">
             <Select
@@ -2022,6 +2039,7 @@ function InstallAnother({ lang, addable, busy, onAction }: { lang: LangKey; adda
                 className="w-40"
             />
             <Button size="sm" type="button" color="blue" {...{ [`data-${lang}-install`]: version }} disabled={busy} title={`From ${copy.source}`} onClick={() => onAction({ kind: INSTALL_KIND[lang], version, consent: true } as FeatureAction)}>Install</Button>
+            {note !== undefined ? <p data-version-note={version} className="basis-full text-xs text-[var(--fg-3)]">{note}</p> : null}
         </div>
     );
 }

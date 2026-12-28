@@ -18,6 +18,7 @@ import type { ToolStatus } from '../core/toolchain.js';
 import { PREREQUISITES, updateTarget } from '../core/toolchain.js';
 import { DOCKER_DAEMON_WORDS } from '../core/docker-engine.js';
 import { shouldCheckUpdates } from '../core/toolchain-indexes.js';
+import { mainOffer, type ListState } from '../core/language-releases.js';
 import { newerOnLine, patchWithinLine } from '../core/toolchain-update.js';
 import type { FeatureAction, InstallPreview, ToolchainSection } from './features.js';
 
@@ -70,6 +71,8 @@ export interface ToolCard {
     readonly state: CardState;
     /** A side-by-side language card's primary: the default's patch (installed beside it), or its first install. */
     readonly primary?: { readonly kind: 'patch'; readonly from: string; readonly version: string } | { readonly kind: 'install'; readonly version: string; readonly label: string } | undefined;
+    /** Its vendor's list was never read, so there is nothing to install yet: the card's button asks again (Tynn #984). */
+    readonly unread?: true;
     /** Why a language cannot be installed here (macOS/Linux for some), said on its card instead of a button. */
     readonly refused?: string | undefined;
     /**
@@ -79,15 +82,15 @@ export interface ToolCard {
     readonly systemTool?: string | undefined;
 }
 
-type View = { readonly managed: ReadonlyArray<{ readonly version: string; readonly advisory?: string; readonly noFixes?: true; readonly usedBy?: readonly string[] }>; readonly system: { readonly version: string; readonly advisory?: string; readonly noFixes?: true } | null; readonly available: ReadonlyArray<{ readonly version: string; readonly installed: boolean; readonly line?: number }>; readonly installRefused?: string };
+type View = { readonly managed: ReadonlyArray<{ readonly version: string; readonly advisory?: string; readonly noFixes?: true; readonly usedBy?: readonly string[] }>; readonly system: { readonly version: string; readonly advisory?: string; readonly noFixes?: true } | null; readonly available: ReadonlyArray<{ readonly version: string; readonly installed: boolean; readonly line?: number; readonly note?: string }>; readonly list?: ListState; readonly installRefused?: string };
 
 export function langView(tc: ToolchainSection, lang: LangKey): View | undefined {
     return tc[lang] as View | undefined;
 }
 
-/** A side-by-side language's patch for one installed version: the newest build on its own line, never another line. */
+/** The patch for one installed version: the newest build on its own line, never another line. */
 export function patchFor(lang: LangKey, version: string, view: View): string | null {
-    return (SIDE_BY_SIDE_LANGS as readonly string[]).includes(lang) ? patchWithinLine(lang as 'php' | 'node' | 'python' | 'java', version, view.available) : null;
+    return patchWithinLine(lang, version, view.available);
 }
 
 const stateOfTool = (t: ToolStatus): CardState =>
@@ -111,20 +114,22 @@ function langCard(tc: ToolchainSection, lang: LangKey, view: View, tool: ToolSta
     const order = [...view.managed].sort((a, b) => (a.version === current ? -1 : b.version === current ? 1 : 0));
     const patched = sideBySide ? order.map((m) => ({ from: m.version, version: patchFor(lang, m.version, view) })).find((p) => p.version !== null) : undefined;
     const addable = view.available.filter((a) => !a.installed);
-    // Java: the newest LTS line; the others: what main lists first (its newest).
-    const first = lang === 'java' ? [...addable].sort((a, b) => (b.line ?? 0) - (a.line ?? 0))[0] : addable[0];
+    const first = mainOffer(lang, addable);
     const missing = view.managed.length === 0 && view.system === null && (tool === null || tool.installed === null);
-    // Beside the system's copy only what is newer on its line is a button (Tynn #1239); anything else of Genie's is in the panel.
-    const overSystem = sideBySide && view.managed.length === 0 && view.system !== null && !view.installRefused ? newerOnLine(lang, view.system.version, view.available) : null;
-    const primary = !sideBySide ? undefined
+    // Beside the copy in use only what is newer on its line is a button (Tynn #1239); anything else of Genie's is in the panel. A .NET
+    // SDK of another band is one: it stands beside the one in use, and takes no other's place.
+    const inUse = current ?? view.managed[0]?.version ?? view.system?.version;
+    const beside = sideBySide && !patched?.version && inUse !== undefined && !view.installRefused ? newerOnLine(lang, inUse, view.available) : null;
+    // A language Genie installs itself and its scan row does not find: Genie's own, where the row knows no way.
+    const primary = !sideBySide ? (missing && !view.installRefused && first ? { kind: 'install' as const, version: first.version, label: installLabel(lang, first) } : undefined)
         : patched?.version ? { kind: 'patch' as const, from: patched.from, version: patched.version }
-        : overSystem !== null ? { kind: 'install' as const, version: overSystem, label: `Install ${overSystem}` }
+        : beside !== null ? { kind: 'install' as const, version: beside, label: `Install ${beside}` }
         : view.managed.length === 0 && view.system === null && !view.installRefused && first ? { kind: 'install' as const, version: first.version, label: installLabel(lang, first) }
         : undefined;
     const state: CardState = tool !== null && stateOfTool(tool) === 'problem' ? 'problem'
         : advisory ? 'problem'
         : missing ? 'missing'
-        : patched?.version || overSystem !== null ? 'update'
+        : patched?.version || beside !== null ? 'update'
         : tool !== null ? stateOfTool(tool)
         : 'ok';
     return {
@@ -136,7 +141,7 @@ function langCard(tc: ToolchainSection, lang: LangKey, view: View, tool: ToolSta
         inUse: current !== null && view.managed.some((m) => m.version === current) ? 'default' : current === null && view.system !== null ? 'system' : null,
         chips,
         state,
-        ...(primary ? { primary } : {}),
+        ...(primary ? { primary } : missing && view.list?.at === null ? { unread: true as const } : {}),
         ...(sideBySide && view.managed.length === 0 && view.installRefused ? { refused: view.installRefused } : {}),
         ...(sideBySide && view.managed.length === 0 && row !== null ? { systemTool: row.tool } : {}),
     };

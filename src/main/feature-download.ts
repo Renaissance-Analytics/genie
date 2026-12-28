@@ -3,22 +3,27 @@ import { Readable } from 'node:stream';
 import type { ProxyRoute } from '../core/proxy-answer.js';
 import { rootsOfThisMachine } from './host-https-fetch.js';
 
+export interface DownloadLimits {
+    /** The only hosts this may be asked of or sent on to (Tynn #984). Absent = any public one. */
+    readonly hosts?: readonly string[];
+}
+
 /** Public, checksum-verified installer downloads. Carries no cookies or account credentials across redirects. */
 export function featureDownload(options: { proxyRoutes(url: string): readonly ProxyRoute[]; env?: NodeJS.ProcessEnv }) {
     const env = options.env ?? process.env;
     const agents = new Map<string, Agent>();
-    const send = (url: string, agent: Agent, hops = 0): Promise<Response> => new Promise((resolve, reject) => {
+    const send = (url: string, agent: Agent, limits: DownloadLimits, hops = 0): Promise<Response> => new Promise((resolve, reject) => {
         let target: URL;
-        try { target = publicDownloadTarget(url); } catch (error) { reject(error); return; }
+        try { target = publicDownloadTarget(url, limits); } catch (error) { reject(error); return; }
         const ask = request(target, { method: 'GET', headers: { 'User-Agent': 'Genie installer', 'Accept-Encoding': 'identity' }, agent, rejectUnauthorized: true, signal: AbortSignal.timeout(30 * 60_000) }, res => {
             const status = res.statusCode ?? 0;
             if (status >= 300 && status < 400) {
                 const location = res.headers.location; res.destroy();
                 try {
                     if (!location || hops >= 5) throw new Error('The installer download sent an unusable redirect.');
-                    const next = publicDownloadTarget(new URL(location, target).href);
+                    const next = publicDownloadTarget(new URL(location, target).href, limits);
                     // Resolve the OS proxy for the new target, too. No Authorization/cookie is ever supplied here.
-                    resolve(download(next.href, hops + 1));
+                    resolve(download(next.href, limits, hops + 1));
                 } catch (error) { reject(error); }
                 return;
             }
@@ -31,8 +36,8 @@ export function featureDownload(options: { proxyRoutes(url: string): readonly Pr
         });
         ask.on('error', reject); ask.end();
     });
-    const download = async (url: string, hops = 0): Promise<Response> => {
-        publicDownloadTarget(url);
+    const download = async (url: string, limits: DownloadLimits, hops = 0): Promise<Response> => {
+        publicDownloadTarget(url, limits);
         const explicit = Object.entries(env).some(([key, value]) => key.toUpperCase() === 'HTTPS_PROXY' && !!value);
         const routes = explicit ? [{ kind: 'direct' as const }] : options.proxyRoutes(url);
         let failure: unknown = new Error('The OS supplied no route for this download.');
@@ -46,7 +51,7 @@ export function featureDownload(options: { proxyRoutes(url: string): readonly Pr
                 agent = new Agent({ ca: [...rootsOfThisMachine()], rejectUnauthorized: true, proxyEnv } as ConstructorParameters<typeof Agent>[0]);
                 agents.set(key, agent);
             }
-            try { return await send(url, agent, hops); } catch (error) {
+            try { return await send(url, agent, limits, hops); } catch (error) {
                 failure = error;
                 // A certificate failure never grants a different route, as in the host's authenticated HTTPS port.
                 const code = String((error as { code?: unknown } | null)?.code ?? '');
@@ -56,11 +61,12 @@ export function featureDownload(options: { proxyRoutes(url: string): readonly Pr
         }
         throw failure;
     };
-    return (url: string): Promise<Response> => download(url);
+    return (url: string, limits: DownloadLimits = {}): Promise<Response> => download(url, limits);
 }
 
-export function publicDownloadTarget(url: string): URL {
+export function publicDownloadTarget(url: string, { hosts }: DownloadLimits = {}): URL {
     const target = new URL(url);
     if (target.protocol !== 'https:' || target.username || target.password) throw new Error('Installer downloads require HTTPS without URL credentials.');
+    if (hosts !== undefined && !hosts.includes(target.hostname)) throw new Error(`${target.hostname} is not one of the hosts this comes from.`);
     return target;
 }

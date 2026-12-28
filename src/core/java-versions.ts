@@ -1,37 +1,24 @@
+import { newestFirst } from './patch-line.js';
+
 /**
  * GENIE'S OWN JAVA — the pure half (plan `.ai/plans/genie-2-toolchain-rest.md`, row TC6d; the owner's pick,
  * 2026-10-25: Eclipse Temurin).
  *
  * Adoptium publishes each Temurin JDK as an archive per OS and architecture (a .zip on Windows, a .tar.gz on Linux) and
- * its sha256 in its per-release API — the same publication the archive comes from. The LTS lines 25, 21 and 17. On
- * 2026-10-25 Windows and Linux sat on DIFFERENT patch releases (Windows had a .1 respin), so each line pins its
- * release per OS; a version Genie manages is named by its release id (`25.0.5+8`). macOS is not supported (the owner,
+ * its sha256 in its per-release API — the same publication the archive comes from. The newest of each LTS line is
+ * asked for this OS and processor (core/language-releases.ts, Tynn #984): on 2026-10-25 Windows and Linux sat on DIFFERENT
+ * patch releases (Windows had a .1 respin). So a version Genie manages is named by its release id (`25.0.5+8`). macOS is not supported (the owner,
  * 2026-10-25).
  */
 
 export type JavaOs = 'win32' | 'linux';
 export type JavaArch = 'x64' | 'arm64';
 
-export interface JavaRecipe {
-    /** The feature line: 25, 21, 17. */
-    readonly line: number;
-    /** Adoptium's release name per OS: `jdk-25.0.5+8`. */
-    readonly releases: Readonly<Record<JavaOs, string>>;
-}
-
-/** The LTS lines, newest first, as Adoptium's `assets/latest` listed them on 2026-10-25. */
-export const JAVA_RECIPES: readonly JavaRecipe[] = [
-    { line: 25, releases: { win32: 'jdk-25.0.4.1+1', linux: 'jdk-25.0.5+8' } },
-    { line: 21, releases: { win32: 'jdk-21.0.12.1+1', linux: 'jdk-21.0.13+9' } },
-    { line: 17, releases: { win32: 'jdk-17.0.20.1+1', linux: 'jdk-17.0.21+9' } },
-];
+/** Adoptium's lines, the long-term ones apart. */
+export const JAVA_LINES = 'https://api.adoptium.net/v3/info/available_releases';
 
 /** A managed version's name: the release id, `25.0.5+8`, `25.0.4.1+1`. */
 export const JAVA_ID = /^\d+(?:\.\d+){1,3}\+\d+$/;
-
-export function javaRelease(recipe: JavaRecipe, os: JavaOs): string | null {
-    return recipe.releases[os] ?? null;
-}
 
 /** `jdk-25.0.5+8` → `25.0.5+8`. */
 export function javaIdOf(release: string): string {
@@ -48,6 +35,11 @@ export function javaArchiveName(line: number, release: string, os: JavaOs, arch:
 
 export function javaDownloadUrl(line: number, release: string, os: JavaOs, arch: JavaArch): string {
     return `https://github.com/adoptium/temurin${line}-binaries/releases/download/${encodeURIComponent(release)}/${javaArchiveName(line, release, os, arch)}`;
+}
+
+/** The newest release of a line for that OS and architecture. */
+export function javaLatestUrl(line: number, os: JavaOs, arch: JavaArch): string {
+    return `https://api.adoptium.net/v3/assets/latest/${line}/hotspot?architecture=${ARCH[arch]}&image_type=jdk&os=${OS[os]}&vendor=eclipse`;
 }
 
 /** Adoptium's per-release API for that OS and architecture's JDK. */
@@ -83,12 +75,4 @@ export function parseJavaVersion(output: string): { version: string; build: stri
 }
 
 /** Release ids, newest first: by each number in `25.0.5+8`. */
-export function compareJavaIdsDesc(a: string, b: string): number {
-    const pa = a.split(/[.+]/).map((n) => Number.parseInt(n, 10) || 0);
-    const pb = b.split(/[.+]/).map((n) => Number.parseInt(n, 10) || 0);
-    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-        const d = (pb[i] ?? 0) - (pa[i] ?? 0);
-        if (d !== 0) return d;
-    }
-    return 0;
-}
+export const compareJavaIdsDesc = newestFirst;

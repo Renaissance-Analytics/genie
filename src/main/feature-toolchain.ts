@@ -176,6 +176,7 @@ function rowsChangedBy(action: FeatureAction): readonly string[] {
         case 'toolchain.installPython': case 'toolchain.removePython': return ROWS_OF_LANG['python']!;
         case 'toolchain.installGo': case 'toolchain.removeGo': return ROWS_OF_LANG['go']!;
         case 'toolchain.installRust': case 'toolchain.removeRust': return ROWS_OF_LANG['rust']!;
+        case 'toolchain.readVersions': return rowsOfLang(action.lang);
         default: return [];
     }
 }
@@ -364,6 +365,13 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
             if (checkControl.running) checkControl.stop = true;
             break;
         }
+        case 'toolchain.readVersions': {
+            const tc = ports.toolchain;
+            if (!tc?.languages) throw new Error('no list of versions is wired into this Genie; nothing was read');
+            await tc.languages.read([action.lang]);
+            await readLanguages(next, tc, [action.lang], sitePins(services));
+            break;
+        }
         case 'toolchain.checkUpdates': {
             const tc = ports.toolchain;
             if (!tc?.probeTool) throw new Error('no per-tool check is wired into this Genie; the check cannot run');
@@ -379,8 +387,14 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                 tc.checking?.(running ? next.toolchainCheckRun : null);
             };
             let stopped = false;
+            // The vendors' lists first (Tynn #984): each row below is compared with them.
+            const lists = DEFAULT_LANGS.filter((lang) => tc.languages !== undefined && lang !== 'php' && (action.tool === undefined || rowsOfLang(lang).includes(action.tool)));
             try {
                 publish(true);
+                if (lists.length > 0) {
+                    await tc.languages!.read(lists);
+                    await readLanguages(next, tc, lists, sitePins(services));
+                }
                 for (const tool of targets) {
                     if (checkControl.stop) {
                         stopped = true;

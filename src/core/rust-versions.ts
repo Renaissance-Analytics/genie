@@ -4,18 +4,22 @@
  * rustup is Rust's official installer; it verifies every component it downloads against the channel's manifest, and
  * rustup-init's own sha256 is published beside it. Genie uses rustup ONLY as the downloader, in a staging home, and
  * keeps the toolchain directory itself — relocatable, measured: its own bin/ builds and runs a program through a
- * symlink with no rustup proxies and no RUSTUP_HOME. A STATIC list of the supported stable lines (the other managers'
- * rule), from channel-rust-stable.toml on 2026-10-25.
+ * symlink with no rustup proxies and no RUSTUP_HOME. The stable
+ * release there is comes from its channel (core/language-releases.ts, Tynn #984).
  */
 
 export type RustPlatform = 'win32' | 'linux' | 'darwin';
 export type RustArch = 'x64' | 'arm64';
 
-export interface RustRecipe {
-    readonly version: string;
-}
+/** Rust's stable channel, the list rustup itself updates from. */
+export const RUST_STABLE_CHANNEL = 'https://static.rust-lang.org/dist/channel-rust-stable.toml';
 
-export const RUST_RECIPES: readonly RustRecipe[] = [{ version: '1.99.1' }, { version: '1.98.1' }];
+/** The stable Rust the channel has for this machine, or `null`. */
+export function rustStable(channel: string, triple: string): string | null {
+    const version = /^\[pkg\.rustc\]\s*version = "(\d+\.\d+\.\d+)[ "]/m.exec(channel)?.[1];
+    const at = channel.indexOf(`[pkg.rustc.target.${triple}]`);
+    return version !== undefined && at >= 0 && /^\[[^\]]+\]\s*available = true\b/.test(channel.slice(at, at + 200)) ? version : null;
+}
 
 /** The host triple rustup installs for: `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`. */
 export function rustTriple(platform: RustPlatform, arch: RustArch): string {
