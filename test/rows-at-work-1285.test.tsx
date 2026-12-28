@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { pressOfFeature } from '../src/core/feature-press.js';
 import { FlowConfirm, SettingsSurface, SiteList } from '../src/renderer/components/FeatureSurfaces.js';
-import { HostButton, hostSays, placed } from '../src/renderer/components/HostButton.js';
+import { HostButton, hostSays } from '../src/renderer/components/HostButton.js';
 import { sendAll, type RowAction } from '../src/renderer/components/hosting-rows.js';
 import { RowIconButton, RowMenu } from '../src/renderer/components/RowMenu.js';
 import { EMPTY_FEATURES, type ActOutcome, type FeatureAction, type HostedSite } from '../src/renderer/features.js';
@@ -101,14 +101,8 @@ it('one list saved whole takes one change at a time: only what was pressed works
     expect(remove().map(state)).toEqual([[false, false], [false, false]]);
 });
 
-describe('where a button sits in its row', () => {
-    it.each([
-        ['ml-auto shrink-0', 'ml-auto', 'shrink-0'], ['self-start mt-2 gap-1', 'self-start mt-2', 'gap-1'], ['@min-[440px]:ml-0 px-2', '@min-[440px]:ml-0', 'px-2'],
-        ['flex-1 text-left', 'flex-1', 'flex-1 text-left'], ['max-w-40 min-w-0', '', 'max-w-40 min-w-0'], ['', '', ''],
-    ])('%s: the box around it has "%s", the button "%s"', (className, outside, button) => { expect(placed(className)).toEqual({ box: outside, button }); });
-    it('is on the box that the row holds', async () => {
-        await draw(<div><HostButton action="mcp.retry" className="ml-auto px-3" run={() => undefined}>Go</HostButton></div>);
-        const button = box.querySelector('button')!, around = box.firstElementChild!.firstElementChild!;
-        expect([around.classList.contains('ml-auto'), button.classList.contains('ml-auto'), button.classList.contains('px-3')]).toEqual([true, false, true]);
-    });
+it('a button stands in its row itself: nothing is around it, and where it sits is said on it', async () => {
+    await draw(<div><HostButton action="mcp.retry" className="ml-auto px-3" run={() => undefined}>Go</HostButton></div>);
+    const button = box.querySelector('button')!;
+    expect([button.parentElement === box.firstElementChild, button.classList.contains('ml-auto'), button.classList.contains('px-3')]).toEqual([true, true, true]);
 });
