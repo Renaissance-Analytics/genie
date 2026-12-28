@@ -6,7 +6,7 @@ mod common;
 use common::live::*;
 use common::*;
 use genie_launcher::forward;
-use genie_launcher::layout::Roots;
+use genie_launcher::layout::{Roots, Track};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -60,6 +60,78 @@ fn it_hands_on_what_it_was_started_with() {
     assert!(said(&["--host"]).is_empty());
     assert!(said(&["uninstall", "--yes"]).is_empty(), "it is never the launcher's command line");
     assert!(said(&[]).is_empty());
+}
+
+#[test]
+fn with_a_link_nothing_else_is_handed_on() {
+    let said = |a: &[&str]| forward::handed(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    let link = "genie://workstation/open?id=1";
+    for beside in [["--host", "relay:abc"], ["--show", "genie://settings"], ["--doctor", "x"]] {
+        assert_eq!(said(&[link, beside[0], beside[1]]), ["open", "--url", link], "{beside:?}");
+        assert_eq!(said(&[beside[0], beside[1], link]), ["open", "--url", link], "{beside:?} before it");
+        // Written in capitals or without its slashes it is no link Genie takes: Genie opens, and nothing else.
+        assert!(said(&["GENIE://x", beside[0], beside[1]]).is_empty(), "{beside:?}");
+        assert!(said(&["genie:x", beside[0], beside[1]]).is_empty(), "{beside:?}");
+    }
+}
+
+#[test]
+fn what_the_launcher_would_refuse_only_opens_genie() {
+    let said = |a: &[&str]| forward::handed(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    assert!(said(&["--host", "--doctor-not"]).is_empty());
+    assert!(said(&["--show", "genie://elsewhere"]).is_empty());
+    assert!(said(&["--show", "settings"]).is_empty());
+}
+
+/// What cleans and lists the client's builds leaves the program above them, and one that is being written.
+#[test]
+fn nothing_that_cleans_the_builds_takes_it_or_reads_it_as_one() {
+    let _one = one_at_a_time();
+    let (base, r, key) = setup("forward-kept");
+    install_fakes(&r, &key, &base);
+    let at = placed(&r);
+    std::fs::write(forward::partial(&r), b"x").unwrap();
+    // CONTROL: a build nobody names, and one that was never finished, do go.
+    let old = r.code.join("client").join("2026.11.20-1");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(old.join(".complete"), b"").unwrap();
+    let half = r.code.join("client").join("2026.11.21-1");
+    std::fs::create_dir_all(&half).unwrap();
+    genie_launcher::folder::sweep(&r);
+    assert!(!half.exists() && old.exists());
+    let shared = genie_launcher::updates::Shared::default();
+    assert_eq!(genie_launcher::updates::retain(&shared, &r, Track::Client), ["2026.11.20-1"]);
+    assert!(at.is_file() && forward::partial(&r).is_file());
+    assert!(genie_launcher::updates::ready_build(&r, &[verifying(&key)], Track::Client, None).is_some_and(|(b, _)| b == "2026.11.25-1"));
+}
+
+/// The program is running while the launcher would replace it. Windows refuses: it stays whole, nothing is left beside it,
+/// and the next start writes it. Elsewhere a running file may be replaced.
+#[test]
+fn one_that_runs_is_replaced_at_the_next_start() {
+    let base = temp_dir("forward-busy");
+    let r = roots(&base);
+    std::fs::create_dir_all(r.code.join("client")).unwrap();
+    std::fs::create_dir_all(&r.data).unwrap();
+    let fake = Path::new(env!("CARGO_BIN_EXE_genie-fake-host"));
+    assert_eq!(forward::place(&r, fake), Ok(true));
+    let mut child = Command::new(forward::path(&r)).args(["--handover", "1"]).env("GENIE_HOME", &r.data).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    wait_for("it runs", 20, || r.data.join("handover-pid.txt").exists());
+    let launcher = Path::new(env!("CARGO_BIN_EXE_genie"));
+    let busy = forward::place(&r, launcher);
+    let there = std::fs::read(forward::path(&r)).unwrap();
+    let left = forward::partial(&r).exists();
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(!left, "a part is left beside it");
+    if cfg!(windows) {
+        assert!(busy.as_ref().is_err_and(|why| why.contains("could not be written")), "{busy:?}");
+        assert!(there == std::fs::read(fake).unwrap(), "the running one is whole");
+        assert_eq!(forward::place(&r, launcher), Ok(true), "the next start");
+    } else {
+        assert_eq!(busy, Ok(true));
+    }
+    assert!(std::fs::read(forward::path(&r)).unwrap() == std::fs::read(launcher).unwrap());
 }
 
 #[test]

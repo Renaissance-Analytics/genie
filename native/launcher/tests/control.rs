@@ -315,6 +315,16 @@ fn genie_with_no_arguments_opens_genie_and_a_second_asks_the_first() {
     assert_eq!(args.lines().nth(2), Some("--doctor"), "{args}");
 }
 
+/// A launcher that cannot read its own path still starts: its record then says nothing of it.
+#[test]
+fn a_record_without_the_launchers_own_path_is_still_a_record() {
+    let rec = genie_launcher::control::record_of("p", Err("not readable".to_string()));
+    assert_eq!(rec["pid"], std::process::id());
+    assert_eq!(rec["endpoint"], "p");
+    assert!(rec.get("exe").is_none(), "{rec}");
+    assert_eq!(genie_launcher::control::record_of("p", Ok("/x/genie".to_string()))["exe"], "/x/genie");
+}
+
 /// GENIE OPENED PAST THE LAUNCHER (Tynn #1456): what that window was asked for comes to the launcher and on to the client.
 #[test]
 fn genie_open_hands_on_a_link_a_host_and_a_page_and_nothing_else() {

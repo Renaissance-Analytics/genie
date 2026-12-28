@@ -96,6 +96,17 @@ describe('what is handed to it', () => {
         expect(handedArgs([CLIENT, '--remote-debugging-port=1', '-Embedding', 'C:\\x.js'])).toEqual([]);
         expect(handedArgs([CLIENT, '--host', 'file:///x'])).toEqual([]);
     });
+
+    it('with a link nothing else is handed on: a link comes from outside, and what stands beside it may be its own', () => {
+        const link = 'genie://workstation/open?id=1';
+        expect(handedArgs([CLIENT, link, '--host', 'relay:abc'])).toEqual(['open', '--url', link]);
+        expect(handedArgs([CLIENT, '--show', 'genie://settings', link, '--host', 'relay:abc'])).toEqual(['open', '--url', link]);
+        // Written in capitals or without its slashes it is no link Genie takes: Genie opens, and nothing else.
+        expect(handedArgs([CLIENT, 'GENIE://x', '--host', 'relay:abc'])).toEqual([]);
+        expect(handedArgs([CLIENT, 'genie:x', '--host', 'relay:abc'])).toEqual([]);
+        // CONTROL: the same host with no link beside it.
+        expect(handedArgs([CLIENT, '--host', 'relay:abc'])).toEqual(['open', '--host', 'relay:abc']);
+    });
 });
 
 describe('opening through it', () => {

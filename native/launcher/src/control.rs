@@ -1022,6 +1022,10 @@ pub fn serve_then(roots: Roots, handover: Option<u32>, ready: impl FnOnce(&Roots
     }
 }
 
+pub fn record_of(_endpoint: &str, _exe: Result<String, String>) -> Value {
+    Value::Null
+}
+
 /// The token and `launcher.json` written for this launcher.
 fn publish(ctx: &Context) -> Result<(), String> {
     let runtime = ctx.roots.runtime_dir();
