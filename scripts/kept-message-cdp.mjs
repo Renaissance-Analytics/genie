@@ -8,7 +8,8 @@
  *
  *   1  a message is sent while the agent is in a long command. CONTROL: Claude Code's own file has it as waiting, not as read
  *   2  Restart: the new run answers it; it was read once, and stands in the chat once
- *   3  one it had read before the Restart is not sent again
+ *   3  two it had read before the Restart are not sent again: the one the turn began with (a line of the person's in that file) and one
+ *      read inside the running turn (a queued_command there)
  *   4  one that cannot be told is in the chat with those words; Send again sends it
  * Exit 0 all proven, 1 not, 2 not a machine for it.
  */
@@ -37,7 +38,10 @@ const letGo = (word) => writeFileSync(join(h.ws, word), '');
 /** Every line of every conversation file Claude Code wrote in this run's home. */
 const files = (dir) => (existsSync(dir) ? readdirSync(dir, { recursive: true }).map(String).filter((f) => f.endsWith('.jsonl') && !f.includes('subagents')).map((f) => join(dir, f)) : []);
 const written = () => [...new Set([h.env.HOME, h.root])].flatMap((d) => files(join(d, '.claude', 'projects'))).flatMap((f) => readOr(f).split('\n')).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
-const read = (word) => written().filter((l) => (l.type === 'user' && !JSON.stringify(l.message ?? '').includes('tool_result') && JSON.stringify(l.message ?? '').includes(word)) || (l.type === 'attachment' && l.attachment?.type === 'queued_command' && JSON.stringify(l.attachment).includes(word))).length;
+/** The two ways a message gets into that file: a line of the person's, and, read inside a running turn, a `queued_command`. */
+const asLine = (word) => written().filter((l) => l.type === 'user' && !JSON.stringify(l.message ?? '').includes('tool_result') && JSON.stringify(l.message ?? '').includes(word)).length;
+const inTurn = (word) => written().filter((l) => l.type === 'attachment' && l.attachment?.type === 'queued_command' && JSON.stringify(l.attachment).includes(word)).length;
+const read = (word) => asLine(word) + inTurn(word);
 const waiting = (word) => written().filter((l) => l.type === 'queue-operation' && l.operation === 'enqueue' && JSON.stringify(l).includes(word)).length;
 
 let app = null, cdp = null, inspector = null, code = 1;
@@ -97,27 +101,32 @@ try {
     check(await answered('391', 150_000) === true, '2a. the new run answers it', JSON.stringify(await messages('agent')).slice(-300));
     await idle(added.id);
     await sleep(2_000);
-    check(read('bluebird') === 1, '2b. it was read once', `read ${read('bluebird')}`);
+    check(read('bluebird') === 1, '2b. it was read once', `as a line ${asLine('bluebird')}, inside a turn ${inTurn('bluebird')}`);
     const mine = (await messages('you')).filter((t) => t.includes('bluebird'));
     check(mine.length === 1 && !/Not delivered|cannot tell/.test(mine[0]), '2c. and stands in the chat once, as sent', JSON.stringify(mine));
     await shot('02-answered-after-the-restart');
 
-    step('3', 'one it had read');
-    await say('Make two Bash calls, one after the other, each in the foreground with timeout 600000: bash hold.sh second-flag , then bash hold.sh third-flag . When both have ended, reply THIRD DONE.');
+    step('3', 'two it had read');
+    await say('Make two Bash calls, one after the other, each in the foreground with timeout 600000: bash hold.sh second-flag , then bash hold.sh third-flag . When both have ended, reply THIRD DONE. The garden tree is a hornbeam.');
     check(await until(() => (holds('second-flag') ? true : null), 120_000) === true, '3a. the agent is in the first of two commands');
     await say('For later: the garden bird is a greenfinch. Do not stop what you are doing for it.');
     await until(() => (waiting('greenfinch') > 0 ? true : null), 20_000);
     letGo('second-flag');
     check(await until(() => (read('greenfinch') === 1 && holds('third-flag') ? true : null), 120_000) === true, '3b. CONTROL: it has read the message, and is in the second', `read ${read('greenfinch')}`);
+    check(inTurn('greenfinch') === 1 && asLine('greenfinch') === 0, '3b. CONTROL: that one is in the file as read inside the turn', `as a line ${asLine('greenfinch')}, inside a turn ${inTurn('greenfinch')}`);
+    check(asLine('hornbeam') === 1 && inTurn('hornbeam') === 0, "3b. CONTROL: the one the turn began with is there as the person's line", `as a line ${asLine('hornbeam')}, inside a turn ${inTurn('hornbeam')}`);
     await press('[data-action="restart"]');
     await until(() => (holds('third-flag') ? null : true), 30_000, 100);
     letGo('third-flag');
     await until(() => (read('that turn was cut') + read('from where you left off') > 0 ? true : null), 120_000);
     await idle(added.id);
     await sleep(3_000);
-    check(read('greenfinch') === 1, '3c. it was not sent again', `read ${read('greenfinch')}`);
+    check(read('greenfinch') === 1, '3c. the one read inside the turn was not sent again', `as a line ${asLine('greenfinch')}, inside a turn ${inTurn('greenfinch')}`);
+    check(read('hornbeam') === 1, '3c. the one the turn began with was not sent again', `as a line ${asLine('hornbeam')}, inside a turn ${inTurn('hornbeam')}`);
     const green = (await messages('you')).filter((t) => t.includes('greenfinch'));
     check(green.length === 1 && !/Not delivered|cannot tell/.test(green[0]), '3d. and stands in the chat once, as sent', JSON.stringify(green));
+    const tree = (await messages('you')).filter((t) => t.includes('hornbeam'));
+    check(tree.length === 1 && !/Not delivered|cannot tell/.test(tree[0]), '3d. so does the other', JSON.stringify(tree));
 
     step('4', 'one that cannot be told');
     const host = hostPid(h);
