@@ -196,6 +196,8 @@ import { promptDeliveries, type PromptAction, type PromptDelivery } from '../cor
 import { isProviderCommand, slashCommandOf, unsupportedSlashCommand } from '../core/provider-commands.js';
 import { lastNumberedTurn, numberRow, numberTurns } from '../core/turn-numbers.js';
 import { codexThreadIn } from './codex-threads.js';
+import { choosesProvider, modelOn } from '../core/cloud-accounts.js';
+import { cloudLaunchOptions, whoPaysProblem } from './cloud-launch.js';
 import { genieRoot, legacyProviderHomes, sessionsDir, userHome } from './paths.js';
 import type { StartWhy } from '../core/start-why.js';
 
@@ -232,8 +234,8 @@ export type DriverFor = (record: AgentRecord, cwd: string, resumeSessionId: stri
  * reach the agent, and nothing else Genie's environment holds does. None = no options, the provider's default.
  */
 export function serviceEnvDriverOptions(serviceEnv: Readonly<Record<string, string>>): { parentEnv?: Readonly<Record<string, string | undefined>>; allowEnv?: readonly string[] } {
-    // Account selection belongs to the host, never a workspace's .env or managed-service override.
-    const services = Object.fromEntries(Object.entries(serviceEnv).filter(([key]) => !/^(CLAUDE_CONFIG_DIR|CODEX_HOME)$/i.test(key)));
+    // Account selection belongs to the host, never a workspace's .env or managed-service override: which folder, and which provider (Tynn #752).
+    const services = Object.fromEntries(Object.entries(serviceEnv).filter(([key]) => !choosesProvider(key)));
     const names = Object.keys(services);
     if (names.length === 0) return {};
     return { parentEnv: { ...process.env, ...services }, allowEnv: names };
@@ -645,9 +647,16 @@ export function realThreadInAccount(threadId: string, configDir: string | null, 
     try { return readdirSync(join(home, 'projects')).length === 0 ? 'absent' : existence; } catch { return existence; }
 }
 
+/** The agent, with the model it had chosen as the account it runs on names it (Tynn #752). */
+export function onCloud<T extends { readonly model?: string | undefined }>(record: T, account: Pick<AccountRecord, 'cloud'> | undefined): T {
+    const { model, changed } = modelOn(record.model, account?.cloud);
+    return changed ? { ...record, model } : record;
+}
+
 export const realDriverFor: DriverFor = (record, cwd, resumeSessionId, extras) => {
     // Said in Genie's words, naming the file, before the driver refuses in its own.
-    const problem = providerStartProblem(record.provider);
+    const account = extras?.account;
+    const problem = providerStartProblem(record.provider) ?? (account?.cloud ? whoPaysProblem({ label: account.label, cwd, configDir: account.configDir ?? null }) : null);
     if (problem !== null) return () => { throw new Error(problem); };
     const resume = resumeSessionId ? { resumeSessionId } : {};
     const mcp = extras?.mcpServers && extras.mcpServers.length > 0 ? { mcpServers: extras.mcpServers } : {};
@@ -658,7 +667,7 @@ export const realDriverFor: DriverFor = (record, cwd, resumeSessionId, extras) =
 
     switch (record.provider) {
         case 'claude':
-            return (options) => new ClaudeDriver({ ...claudeOptionsFor(record, cwd, resumeSessionId), ...launch, ...claudeDriverAccountOptions(extras?.account),...claudeTrustOptions(extras?.untrusted ?? null), ...mcp, ...mcpPolicyOptions(record, extras?.mcpServers ?? [], extras?.workspaceMcpOff ?? []), ...skillPolicyOptions('claude', record) }, driverEvents(withToolSetting(options.events, {
+            return (options) => new ClaudeDriver({ ...claudeOptionsFor(onCloud(record, extras?.account), cwd, resumeSessionId), ...cloudLaunchOptions(extras?.account?.cloud, launch), ...claudeDriverAccountOptions(extras?.account),...claudeTrustOptions(extras?.untrusted ?? null), ...mcp, ...mcpPolicyOptions(record, extras?.mcpServers ?? [], extras?.workspaceMcpOff ?? []), ...skillPolicyOptions('claude', record) }, driverEvents(withToolSetting(options.events, {
                 cwd,
                 home: userHome(),
                 root: genieRoot(),

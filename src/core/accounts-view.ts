@@ -35,7 +35,7 @@ export interface AccountView {
     /** Tynn #1011: a Claude account with a configuration directory of its own (switched with one click, no terminal). */
     readonly ownDirectory?: boolean;
     /** Tynn #1011: what the person chose to sign in with there. */
-    readonly method?: 'subscription' | 'console';
+    readonly method?: 'subscription' | 'console' | 'cloud';
     /** Tynn #1011: what Claude Code reports for it now (prism-acp `describe` + `compare`); absent = not known now. */
     readonly live?: ClaudeAccountLive;
     /** Tynn #1205: it is paid per use, or (`unknown`) Genie does not know how it is paid and treats it so. Absent: a subscription. */
@@ -90,7 +90,7 @@ export interface KnownAccountRecord {
     readonly label: string;
     readonly identity: { readonly email: string | null; readonly plan: string | null };
     readonly configDir?: string;
-    readonly method?: 'subscription' | 'console';
+    readonly method?: 'subscription' | 'console' | 'cloud';
 }
 
 export function accountsView(known: readonly KnownAccountRecord[], readings: readonly AccountHeadroom[], active: Readonly<Record<string, string>>, live: Readonly<Record<string, ClaudeAccountLive>> = {}, extras: AccountsViewExtras = {}): ProviderAccountsView[] {

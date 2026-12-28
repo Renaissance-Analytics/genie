@@ -1,3 +1,4 @@
+import type { CloudPlace } from './cloud-accounts.js';
 import type { AcpProvider } from './engine.js';
 
 /** Provider-owned login material is deliberately not part of Genie's account book. */
@@ -25,7 +26,9 @@ export interface AccountRecord {
      */
     readonly configDir?: string;
     /** What the person chose to sign in with there: a claude.ai subscription, or a Console login billed per token. */
-    readonly method?: 'subscription' | 'console';
+    readonly method?: 'subscription' | 'console' | 'cloud';
+    /** Where its models come from, with `method: 'cloud'` (Tynn #752): names of a place, never a key. */
+    readonly cloud?: CloudPlace;
 }
 
 /**
