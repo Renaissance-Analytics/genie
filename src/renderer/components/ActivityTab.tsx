@@ -74,7 +74,7 @@ const ACTION_LABEL: Readonly<Record<ActivityNeeds['action'], string>> = { answer
 const ACTION_ICON: Readonly<Record<ActivityNeeds['action'], string>> = { answer: 'message-circle-question', review: 'shield-alert', retry: 'rotate-ccw' };
 const COLUMN_LABEL: Readonly<Record<ActivityColumn, string>> = { dot: '', when: 'When', agent: 'Agent', workspace: 'Workspace', what: 'What happened', context: 'Context', actions: 'Actions' };
 
-const FOOT = 'Clear takes a row off this list. What needs you keeps its notice and count until it is handled.';
+const KEEPS = 'What needs you keeps its notice and count until it is handled.';
 
 export function ActivityTab({ rows = [], workspaces = [], waiting, now: pinned, initialFilter, width: pinnedWidth }: ActivityTabProps) {
     const { cues, names, onOpen, onClear, onOpenLink, handledOf } = useSoundCues();
@@ -128,13 +128,14 @@ export function ActivityTab({ rows = [], workspaces = [], waiting, now: pinned, 
     return (
         <div data-activity="" className="flex min-h-0 flex-col">
             <div data-activity-filters="" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--border-1)] px-5 py-2.5">
-                <div role="group" aria-label="Kind" className="flex items-center overflow-hidden rounded-lg border border-[var(--border-1)] bg-[var(--bg-1)]">
+                {/* Too narrow for one line, the kinds go on to a second, each whole; the lines between them are the ground showing through (Tynn #1481). */}
+                <div role="group" aria-label="Kind" className="flex flex-wrap gap-px overflow-hidden rounded-lg border border-[var(--border-1)] bg-[var(--border-1)]">
                     {ACTIVITY_KINDS.map((k) => {
                         const on = filter.kind === k.kind;
                         return (
                             <Button key={k.kind} type="button" size="xs" variant="ghost" data-activity-kind={k.kind} aria-pressed={on}
                                 onClick={() => setFilter((f) => ({ ...f, kind: k.kind as ActivityKind }))}
-                                className={`h-[26px] gap-1 rounded-none border-r border-[var(--border-1)] px-2.5 text-xs last:border-r-0 ${on ? 'bg-[var(--bg-2)] text-[var(--fg-1)]' : 'text-[var(--fg-3)]'}`}>
+                                className={`h-[26px] shrink-0 grow gap-1 whitespace-nowrap rounded-none px-2.5 text-xs ${on ? 'bg-[var(--bg-2)] text-[var(--fg-1)]' : 'bg-[var(--bg-1)] text-[var(--fg-3)]'}`}>
                                 {k.icon ? <Icon name={k.icon} size="xs" className={`mr-1 ${k.kind === 'questions' ? 'text-[var(--warning)]' : k.kind === 'alerts' ? 'text-[var(--danger)]' : 'text-[var(--fg-3)]'}`} /> : null}
                                 {k.label}{' '}<span className="font-mono text-[10.5px] text-[var(--fg-4)]">{view.counts[k.kind]}</span>
                             </Button>
@@ -153,7 +154,7 @@ export function ActivityTab({ rows = [], workspaces = [], waiting, now: pinned, 
                 <span className="flex-1" />
                 {shownIds.length > 0 && onClear ? (
                     <HostButton type="button" size="xs" variant="ghost" icon="trash-2" action="activity.clear" of="all" data-activity-clear-all=""
-                        title={filtered ? 'Take the rows shown off this list' : 'Take every row off this list'}
+                        title={`${filtered ? 'Take the rows shown off this list.' : 'Take every row off this list.'} ${KEEPS}`}
                         run={() => onClear(shownIds)} className="text-xs text-[var(--fg-3)] hover:text-[var(--fg-1)]">
                         Clear all <span className="ml-1 font-mono text-[11px] text-[var(--fg-4)]">{shownIds.length}</span>
                     </HostButton>
@@ -254,12 +255,10 @@ export function ActivityTab({ rows = [], workspaces = [], waiting, now: pinned, 
                     {cues.length === 0 ? 'Nothing has happened yet.' : view.workspaces.some((w) => w.count > 0) ? 'Nothing here with this filter.' : 'Everything is cleared. What happens next shows here.'}
                 </p>
             ) : null}
-            <div data-activity-footer="" className="flex h-[30px] shrink-0 items-center gap-3 border-t border-[var(--border-1)] px-5 text-[11.5px] text-[var(--fg-4)]">
-                <span>{`${view.total} event${view.total === 1 ? '' : 's'} · newest first`}</span>
-                <span>·</span>
-                <span>{`${view.fresh} new · ${view.needs} need you`}</span>
-                <span className="flex-1" />
-                <span className="truncate" title={FOOT}>{FOOT}</span>
+            <div data-activity-footer="" className="flex h-[30px] shrink-0 items-center gap-2 overflow-hidden whitespace-nowrap border-t border-[var(--border-1)] px-5 text-[11.5px] text-[var(--fg-4)]">
+                <span className="truncate">{`${view.total} event${view.total === 1 ? '' : 's'}, newest first`}</span>
+                {view.fresh > 0 ? <><span>·</span><span className="shrink-0">{`${view.fresh} new`}</span></> : null}
+                {view.needs > 0 ? <><span>·</span><span className="shrink-0">{`${view.needs} need${view.needs === 1 ? 's' : ''} you`}</span></> : null}
             </div>
         </div>
     );
