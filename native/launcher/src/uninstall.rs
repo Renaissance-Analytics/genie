@@ -125,8 +125,10 @@ pub fn remove_owned(roots: &Roots) -> Result<Vec<PathBuf>, String> {
             }
         }
         if track == Track::Client {
-            remove_file(&crate::forward::path(roots), &mut removed)?;
-            remove_file(&crate::forward::partial(roots), &mut removed)?;
+            // One that is showing its message cannot go on Windows: it stays, and the rest of the uninstall goes on.
+            for file in [crate::forward::path(roots), crate::forward::partial(roots)] {
+                let _ = remove_file(&file, &mut removed);
+            }
         }
         remove_if_empty(&dir, &mut removed);
     }

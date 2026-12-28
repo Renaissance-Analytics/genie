@@ -8,14 +8,21 @@ import { genieUrlIn } from '../core/tynn-sign-in.js';
  * over what it was asked, and ends (through-launcher-process.ts).
  */
 
-/** What the launcher is told: another computer's host, a page of the tray's or a genie:// link; nothing for a plain open. */
+/**
+ * What the launcher is told: a genie:// link, another computer's host or a page of the tray's; nothing for a plain open.
+ * A link comes from outside, and what stands beside it may have been written into it: with one, nothing else is read.
+ * (The word after `--show` is the tray's page, not a link.)
+ */
 export function handedArgs(argv: readonly string[]): string[] {
+    const links = argv.filter((a, i) => /^genie:/i.test(a) && argv[i - 1] !== '--show');
+    if (links.length > 0) {
+        const url = genieUrlIn(links);
+        return url !== null ? ['open', '--url', url] : [];
+    }
     const host = hostAsked(argv);
     if (host !== null) return ['open', '--host', host];
     const show = launcherShowRoute(argv);
-    if (show !== null) return ['open', '--show', show];
-    const url = genieUrlIn(argv);
-    return url !== null ? ['open', '--url', url] : [];
+    return show !== null ? ['open', '--show', show] : [];
 }
 
 export interface ThroughLauncherPorts {

@@ -45,24 +45,30 @@ pub fn place(roots: &Roots, launcher: &Path) -> Result<bool, String> {
     Ok(true)
 }
 
-/// The launcher's command line for what this program was started with: a genie:// link, another computer's host, a page
-/// of the tray's, or the doctor. Anything else only opens Genie (Windows' own `-Embedding` too).
+/// The launcher's command line for what this program was started with: a genie:// link, the doctor, another computer's host
+/// or a page of the tray's. Anything else only opens Genie (Windows' own `-Embedding` too), and so does what the launcher
+/// would refuse: nobody waits here to read why.
+///
+/// A link comes from outside, and what stands beside it may have been written into it: with one, nothing else is read.
+/// (The word after `--show` is the tray's page, not a link.)
 pub fn handed(args: &[String]) -> Vec<String> {
-    let after = |option: &str| args.iter().position(|a| a == option).and_then(|i| args.get(i + 1)).cloned();
-    let told = |option: &str, value: String| vec!["open".to_string(), option.to_string(), value];
+    let told = |option: &str, value: &str| match crate::control::window_args(&serde_json::json!({ (option): value })) {
+        Ok(_) => vec!["open".to_string(), format!("--{option}"), value.to_string()],
+        Err(_) => Vec::new(),
+    };
+    let is_link = |i: usize| args[i].to_ascii_lowercase().starts_with("genie:") && (i == 0 || args[i - 1] != "--show");
+    let links: Vec<&String> = (0..args.len()).filter(|i| is_link(*i)).map(|i| &args[i]).collect();
+    if !links.is_empty() {
+        return links.iter().find(|l| l.starts_with(crate::control::GENIE_LINK)).map_or(Vec::new(), |l| told("url", l));
+    }
     if args.iter().any(|a| a == "--doctor") {
         return vec!["--doctor".to_string()];
     }
+    let after = |option: &str| args.iter().position(|a| a == option).and_then(|i| args.get(i + 1));
     if let Some(host) = after("--host") {
-        return told("--host", host);
+        return told("host", host);
     }
-    if let Some(page) = after("--show") {
-        return told("--show", page);
-    }
-    match args.iter().find(|a| a.starts_with(crate::control::GENIE_LINK)) {
-        Some(link) => told("--url", link.clone()),
-        None => Vec::new(),
-    }
+    after("--show").map_or(Vec::new(), |page| told("show", page))
 }
 
 /// Where the installer puts the launcher.

@@ -1022,15 +1022,21 @@ pub fn serve_then(roots: Roots, handover: Option<u32>, ready: impl FnOnce(&Roots
     }
 }
 
-pub fn record_of(_endpoint: &str, _exe: Result<String, String>) -> Value {
-    Value::Null
+/// What `launcher.json` says of this launcher. Its own path is left out when it cannot be read: the launcher runs all the
+/// same, and a window opened past it looks where the installer puts it (Tynn #1456).
+pub fn record_of(endpoint: &str, exe: Result<String, String>) -> Value {
+    let mut record = json!({"pid": std::process::id(), "endpoint": endpoint, "build": LAUNCHER_BUILD, "schema": LAUNCHER_SCHEMA});
+    if let Ok(exe) = exe {
+        record["exe"] = json!(exe);
+    }
+    record
 }
 
 /// The token and `launcher.json` written for this launcher.
 fn publish(ctx: &Context) -> Result<(), String> {
     let runtime = ctx.roots.runtime_dir();
     write_private(&runtime.join("launcher.token"), ctx.token.as_bytes())?;
-    let record = json!({"pid": std::process::id(), "endpoint": ctx.endpoint, "build": LAUNCHER_BUILD, "schema": LAUNCHER_SCHEMA, "exe": launcher_exe()?});
+    let record = record_of(&ctx.endpoint, launcher_exe());
     write_private(&runtime.join("launcher.json"), record.to_string().as_bytes())
 }
 
