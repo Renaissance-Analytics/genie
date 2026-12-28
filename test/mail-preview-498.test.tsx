@@ -265,6 +265,25 @@ describe('the open mail in the list', () => {
     });
 });
 
+describe('its age', () => {
+    const DAY = 86_400_000;
+    const age = () => $('[data-mail-subject] + span')?.textContent ?? null;
+    it('over the mail is when it came, as in the list; the date the app wrote into it is under Details', async () => {
+        const wrote = item.at - DAY;
+        await open(mail({ at: wrote }), { now: item.at + 24_000 });
+        expect($('[data-mail-item="m1"]')!.textContent).toContain('24s');
+        expect(age()).toBe('24s');
+        await click('[data-action="mail-details"]');
+        expect($('[data-mail-detail="Date"]')!.textContent).toBe(`Date${new Date(wrote).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' })}`);
+    });
+
+    it('is not shown while the list has no row for it: when it came is not known', async () => {
+        await open(mail({ id: 'm9', at: item.at - DAY }), { openId: 'm9', now: item.at + 24_000 });
+        expect($('[data-mail-open="m9"]')).not.toBeNull();
+        expect(age()).toBeNull();
+    });
+});
+
 describe('a link’s address', () => {
     const page = (html: string) => { const { doc } = mailDocument(html); return { doc, page: new DOMParser().parseFromString(doc, 'text/html') }; };
 
