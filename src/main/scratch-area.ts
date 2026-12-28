@@ -1,8 +1,8 @@
 import { chmodSync, lstatSync, mkdirSync, rmSync } from 'node:fs';
-import { lstat, readdir, rm, unlink } from 'node:fs/promises';
-import { join } from 'node:path';
+import { lstat, readdir, realpath, rename, rm, unlink } from 'node:fs/promises';
+import { join, sep } from 'node:path';
 import { RENAME_RETRY_DELAYS_MS } from '../core/atomic-rename.js';
-import { systemProcessTree, type ProcessInfo } from '../core/process-tree.js';
+import { systemProcessTree, workingFolders, type ProcessInfo } from '../core/process-tree.js';
 import { scratchDir } from './paths.js';
 
 /**
@@ -23,7 +23,9 @@ import { scratchDir } from './paths.js';
 
 type ProcessReader = () => Promise<readonly ProcessInfo[] | null>;
 const readProcesses: ProcessReader = async () => (await systemProcessTree.read?.()) ?? null;
-const OWNER = /^([1-9][0-9]*)-([1-9][0-9]*)$/;
+/** One being removed is set aside first, by this ending. */
+const ASIDE = '.removing';
+const OWNER = /^([1-9][0-9]*)-([1-9][0-9]*)(?:[.]removing)?$/;
 
 export interface ScratchArea {
     /** `<root>/cache/tmp`. */
@@ -73,8 +75,14 @@ export function removeScratch(path: string, what: string, log: (line: string) =>
     attempt(0);
 }
 
-/** Removes the folders of processes that are gone; one still in use does not keep the others, and is the error at the end. Reads the process table once; with none, removes nothing. */
-export async function sweepOldScratch(root: string, deps: { readProcesses?: ProcessReader; signal?: AbortSignal; pid?: number; remove?: (path: string) => Promise<void> } = {}): Promise<void> {
+/**
+ * Removes the folders of processes that are gone; one still in use does not keep the others, and is the error at the end. Reads the
+ * process table once; with none, removes nothing.
+ *
+ * A folder somebody still stands in, as a terminal that lived on after its host, stays whole until they have gone (Tynn #1362): the
+ * system says where processes stand, and Windows, which does not, refuses the move aside that comes before anything is deleted.
+ */
+export async function sweepOldScratch(root: string, deps: { readProcesses?: ProcessReader; signal?: AbortSignal; pid?: number; rename?: (from: string, to: string) => Promise<void> } = {}): Promise<void> {
     if (deps.signal?.aborted) return;
     const base = scratchDir(root);
     const entries = await readdir(base, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error; });
@@ -88,17 +96,24 @@ export async function sweepOldScratch(root: string, deps: { readProcesses?: Proc
     const table = await (deps.readProcesses ?? readProcesses)();
     if (table === null || deps.signal?.aborted) return;
     const alive = new Set(table.map((p) => p.pid));
-    const remove = deps.remove ?? ((path: string) => rm(path, { recursive: true, force: true }));
+    const stoodIn = await workingFolders();
+    if (stoodIn === null || deps.signal?.aborted) return;
+    const real = await realpath(base);
+    const inUse = (name: string): boolean => stoodIn.some((at) => [base, real].some((b) => at === join(b, name) || at.startsWith(join(b, name) + sep)));
     let failed: { error: unknown } | null = null;
     for (const entry of candidates) {
         if (deps.signal?.aborted) return;
-        if (alive.has(Number(OWNER.exec(entry.name)![1]))) continue;
+        if (alive.has(Number(OWNER.exec(entry.name)![1])) || inUse(entry.name)) continue;
         const path = join(base, entry.name);
         try {
             const info = await lstat(path).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error; });
             if (deps.signal?.aborted) return;
             if (info?.isSymbolicLink()) await unlink(path);
-            else if (info?.isDirectory()) await remove(path);
+            else if (info?.isDirectory()) {
+                const aside = entry.name.endsWith(ASIDE) ? path : path + ASIDE;
+                if (aside !== path) await (deps.rename ?? rename)(path, aside);
+                await rm(aside, { recursive: true, force: true });
+            }
         } catch (error) { failed ??= { error }; }
     }
     if (failed) throw failed.error;

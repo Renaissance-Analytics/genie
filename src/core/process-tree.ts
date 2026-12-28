@@ -1,4 +1,5 @@
 import { ChildProcess, execFile, execFileSync } from 'node:child_process';
+import { readdir, readlink } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { resolveProgram } from './program-lookup.js';
 
@@ -95,6 +96,25 @@ export interface ProcessTree {
      * What `fn` made before a throw is kept; the throw is rethrown. Present with `read`; absent on a synchronous test tree.
      */
     capture?(fn: () => void, sink: number[]): void;
+}
+
+/**
+ * The folders this user's processes stand in now (Tynn #1362), so nobody's is removed from under them; `null` when that cannot be
+ * read. Empty on Windows, which itself refuses to move such a folder.
+ */
+export async function workingFolders(): Promise<readonly string[] | null> {
+    if (process.platform === 'win32') return [];
+    if (process.platform === 'linux') {
+        const pids = await readdir('/proc').catch(() => null);
+        if (pids === null) return null;
+        // One that has ended, or is another user's, cannot be read.
+        const at = await Promise.all(pids.filter((name) => /^[0-9]+$/.test(name)).map((pid) => readlink(`/proc/${pid}/cwd`).catch(() => '')));
+        return at.filter((path) => path !== '');
+    }
+    // It answers 1 when one process of many could not be read, with the others on stdout.
+    const text = await execFileAsync(resolveProgram('lsof'), ['-w', '-d', 'cwd', '-Fn'], { timeout: 20_000, maxBuffer: 1 << 26 }).then((r) => String(r.stdout), (error: { stdout?: unknown }) => String(error.stdout ?? ''));
+    const at = text.split('\n').filter((line) => line.startsWith('n/')).map((line) => line.slice(1));
+    return at.length > 0 ? at : null;
 }
 
 /** One process as the snapshot reads it. `started` is epoch ms (Windows: CreationDate; Linux/macOS: `ps lstart`). */
