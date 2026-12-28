@@ -173,6 +173,7 @@ export const FEATURE_PRESSES = {
     'remote.setMode': { ids: (a) => [a.label] },
     'remote.setAgentMail': { ids: (a) => [a.id] },
     'remote.unlock': {},
+    'remote.askLock': quiet,
     'remote.restart': once,
     'remote.allowFirewall': {},
     'remote.removeFirewall': {},
