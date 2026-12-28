@@ -11,6 +11,7 @@
  *   3  the helper, its wait and the agent's wait run again, asked for once, the chat has the one line, and only then the message is answered
  *   4  the scheduled jobs are there once each, and Genie asked for none of them
  *   5  Genie is quit whole and started again: the same comes back, with nobody typing anything
+ *   6  a message sent while the agent answers Genie: it stands in the chat as the person's, says what it waits for, and is answered after it
  * Exit 0 all proven, 1 not, 2 not a machine for it.
  */
 import { spawnSync } from 'node:child_process';
@@ -39,6 +40,9 @@ const waits = (script, word) => readdirSync('/proc').filter((n) => /^[0-9]+$/.te
     const args = readOr(`/proc/${pid}/cmdline`).split(String.fromCharCode(0));
     return args[0] === 'bash' && args[1] === script && args[2] === word;
 }).map(Number);
+/** The processes of the Claude Code this run installed. */
+const claudes = () => readdirSync('/proc').filter((n) => /^[0-9]+$/.test(n)).filter((pid) => readOr(`/proc/${pid}/cmdline`).split(String.fromCharCode(0)).some((a) => a.startsWith(join(h.root, 'cli')))).map(Number);
+const signal = (pids, name) => { for (const pid of pids) try { process.kill(pid, name); } catch { /* it ended */ } };
 const MAIN = 'flag-of-the-agent', HELPER = 'flag-of-the-helper';
 
 let app = null, cdp = null, inspector = null, code = 1;
@@ -174,11 +178,16 @@ try {
     const askedBefore = (await requests()).length, linesBefore = (await lines()).length;
     await press('[data-action="restart"]');
     check(await until(async () => ((await requests()).length > askedBefore ? true : null), 60_000, 50) === true, '6a. Genie has asked it again');
+    // Its answer takes a few seconds: Claude Code is halted meanwhile, so the message is sent while it is still at it, on every machine.
+    const halted = claudes();
+    signal(halted, 'SIGSTOP');
+    check(halted.length > 0, '6a. CONTROL: Claude Code is halted at it', halted.join(' '));
     await say('What is 19 times 21? Answer with the number only, and use no tools.');
     const yours = () => inPage(() => [...document.querySelectorAll('[data-chat="pinned"] [data-chat-message][data-who="you"]')].some((e) => e.innerText.includes('19 times 21')));
     const stands = await until(async () => ((await yours()) ? true : null), 10_000, 50);
     const midway = await chat(), over = (await lines()).length > linesBefore;
     await shot('05-sent-while-it-answers-genie');
+    signal(halted, 'SIGCONT');
     check(stands === true && !(await requests()).some((r) => r.whole.includes('19 times 21')), '6b. it stands in the chat as the person’s, and not in the closed line', midway.slice(-300));
     check(!over && midway.includes('its background work is started again first'), '6c. CONTROL: the agent was still at what Genie asked, and the message says what it waits for', midway.slice(-300));
     check(await until(async () => ((await said()).some((t) => /(^|[^0-9])399([^0-9]|$)/.test(t)) ? true : null), 120_000) === true, '6d. then it is answered', JSON.stringify(await said()).slice(-300));
