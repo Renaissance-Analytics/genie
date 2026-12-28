@@ -87,7 +87,7 @@ import { legacyHostFinder } from './legacy-host-start.js';
 import { HostDirectory, localHostState, readPairedHosts } from './host-directory-window.js';
 import { callLauncher, keepAttached, launcherReachable, launcherWire } from './launcher-control.js';
 import { materializeHostRuntime } from './host-runtime.js';
-import { CLIENT_BUILD_ARG, clientBuildOf, launcherLink, launcherShowRoute } from '../core/launcher-link.js';
+import { CLIENT_BUILD_ARG, clientBuildOf, launcherLink, launcherShowRoute, programForLinks } from '../core/launcher-link.js';
 import { HostRestart, HostWait } from './host-wait-window.js';
 import { readStartupProgress } from './startup-updates-file.js';
 import { scheduleScratchSweep } from './scratch-area.js';
@@ -1031,7 +1031,9 @@ function registerGenieProtocol(): void {
     if (process.defaultApp) {
         if (process.argv.length >= 2 && process.argv[1]) app.setAsDefaultProtocolClient('genie', process.execPath, [resolvePath(process.argv[1])]);
     } else {
-        app.setAsDefaultProtocolClient('genie');
+        const above = programForLinks(process.execPath, process.platform, existsSync);
+        if (above !== null) app.setAsDefaultProtocolClient('genie', above);
+        else app.setAsDefaultProtocolClient('genie');
     }
 }
 

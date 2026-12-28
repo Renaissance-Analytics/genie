@@ -4,7 +4,7 @@
 //! - `refusal`: the code root may not be a filesystem root, nor be or hold the home folder or the data root. Checked
 //!   before anything is stopped or removed.
 //! - `remove_owned`: the track builds state.json names (current and previous) and every `<build>.partial` (names that are
-//!   track builds: only the launcher makes them), the trusted keys and state.json; then a track folder, and the code root
+//!   track builds: only the launcher makes them), the program above the client's builds (forward.rs), the trusted keys and state.json; then a track folder, and the code root
 //!   itself, only when nothing else is left in it. Anything else in the code root is kept.
 
 use crate::keys::TRUSTED_KEYS_FILE;
@@ -123,6 +123,10 @@ pub fn remove_owned(roots: &Roots) -> Result<Vec<PathBuf>, String> {
                     remove_dir(&entry.path(), &mut removed)?;
                 }
             }
+        }
+        if track == Track::Client {
+            remove_file(&crate::forward::path(roots), &mut removed)?;
+            remove_file(&crate::forward::partial(roots), &mut removed)?;
         }
         remove_if_empty(&dir, &mut removed);
     }

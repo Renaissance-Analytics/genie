@@ -45,6 +45,17 @@ fn main() -> ExitCode {
         windows_sys::Win32::System::LibraryLoader::SetDefaultDllDirectories(windows_sys::Win32::System::LibraryLoader::LOAD_LIBRARY_SEARCH_SYSTEM32);
     }
     let args: Vec<OsString> = std::env::args_os().collect();
+    // Under the client's name, above its builds, this program only starts the launcher (forward.rs), before anything else.
+    if std::env::current_exe().map_or(false, |me| genie_launcher::forward::is_forwarder(&me)) {
+        let given: Vec<String> = args.iter().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+        return match genie_launcher::forward::run(&given) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(why) => {
+                genie_launcher::forward::say(&why);
+                ExitCode::from(LAUNCH_FAILED as u8)
+            }
+        };
+    }
     let first = args.get(1).and_then(|a| a.to_str()).unwrap_or("");
     // The command line (and genie-launch.exe's modes) answer in the terminal that started them; what a person opens stays
     // windowless.
