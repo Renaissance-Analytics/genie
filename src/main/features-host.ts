@@ -157,6 +157,9 @@ export class HostFeatures {
     readonly #toolListeners = new Set<(tools: NonNullable<FeatureState['toolStatuses']>) => void>();
     /** The newest list of each language, its default and why an older patch is kept, shared by every caller (Tynn #1066, #1237): an update in the background, or in another window, changes them for all. */
     #shared: SharedToolchain = {};
+    /** What changed in the background, and when: an action that began before it read the lists too early (Tynn #1396). */
+    readonly #cameByItself = new Map<DefaultLang | 'composer', number>();
+    #cameCount = 0;
     #progressProbe: Promise<void> | null = null;
     #seq = 0;
     #closed = false;
@@ -250,6 +253,7 @@ export class HostFeatures {
     async #actInContext(action: FeatureAction, context: CallContext, caller: FeatureCaller, token: symbol): Promise<FeatureData> {
         const state = this.#toolFacts.toolStatuses === null ? caller.state : { ...caller.state, ...this.#toolFacts };
         const next = { ...state };
+        const cameBefore = this.#cameCount;
         const ui = this.#presentation(context, needsPresentation(action));
         if (action.kind.startsWith('browser.') && !ui?.browser) throw new Error(OWN_WINDOW);
         if (action.kind === 'remote.answerPair' && context.origin !== 'local-window') {
@@ -333,6 +337,7 @@ export class HostFeatures {
         }
         // A caller's own lists, just read, are the newest ones: every caller sees them from here (Tynn #1066, #1237).
         if (action.kind.startsWith('toolchain.')) this.#shared = { ...this.#shared, ...Object.fromEntries(SHARED_TOOLCHAIN.filter((k) => next[k] && next[k] !== state[k]).map((k) => [k, next[k]])) };
+        if (action.kind.startsWith('toolchain.')) await this.#readWhatCameSince(cameBefore);
         const answer = await this.#snapshot(next, context);
         this.#check(context);
         // These are replies to the action that requested them, never the next read or a broadcast.
@@ -453,6 +458,7 @@ export class HostFeatures {
 
     setToolchainPhp(view: NonNullable<FeatureState['toolchainPhp']>): void {
         this.#shared = { ...this.#shared, toolchainPhp: view };
+        this.#came(['php']);
         this.#changed();
         void this.#reprobe(['php']);
     }
@@ -465,6 +471,7 @@ export class HostFeatures {
         await readLanguages(read, tc, langs, this.#hosting ? sitePins(this.#hosting) : []);
         if (this.#closed) return;
         this.#shared = { ...this.#shared, ...Object.fromEntries(SHARED_TOOLCHAIN.filter((k) => read[k]).map((k) => [k, read[k]])) };
+        this.#came(langs);
         this.#changed();
         await this.#reprobe(langs.flatMap(rowsOfLang));
     }
@@ -474,8 +481,26 @@ export class HostFeatures {
         const view = await this.ports.machine?.effects.toolchain?.composer?.view();
         if (!view || this.#closed) return;
         this.#shared = { ...this.#shared, toolchainComposer: view };
+        this.#came(['composer']);
         this.#changed();
         await this.#reprobe(['composer']);
+    }
+
+    #came(what: ReadonlyArray<DefaultLang | 'composer'>): void {
+        this.#cameCount += 1;
+        for (const one of what) this.#cameByItself.set(one, this.#cameCount);
+    }
+
+    /**
+     * Tynn #1396: a look at the tools takes seconds and reads its lists first. What Genie changed by itself in between is not in
+     * them, and they have just taken the place of what the background read: read those again. One that fails keeps what the look read.
+     */
+    async #readWhatCameSince(before: number): Promise<void> {
+        const since = [...this.#cameByItself].filter(([, at]) => at > before).map(([what]) => what);
+        await Promise.allSettled([
+            since.includes('composer') ? this.refreshComposer() : undefined,
+            this.refreshToolchain(since.filter((what): what is DefaultLang => what !== 'composer')),
+        ]);
     }
 
     /** A tool came on this machine outside the Toolchain (an agent's start found its CLI): its row is read again. */
