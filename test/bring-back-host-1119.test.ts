@@ -435,6 +435,21 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         expect(w.last().prompts[0]).toContain('now go on');
     });
 
+    it('an agent the person had stopped, and then Genie was quit: told with its next message too, and not set to work', async () => {
+        const before = busy();
+        before.host.prompt(record.id, 'go on', 'you');
+        before.host.cancel(record.id);
+        before.endTurn(CANCELLED);
+        await end();
+        const w = world();
+        expect(w.host.start(record, dir, { why: 'boot-restore' })).toEqual({ ok: true });
+        w.host.prompt(record.id, 'now go on', 'you');
+        const words = await asked(w);
+        expect(words).toContain(H1);
+        expect(words).toContain('now go on');
+        expect(w.last().prompts).toHaveLength(1);
+    });
+
     it.each([['stopped by the person', false], ['gone by itself', true]] as const)('a plain start, its process %s: told with the next message, which does not wait', async (_what, crashed) => {
         const w = busy();
         if (crashed) w.crash();
