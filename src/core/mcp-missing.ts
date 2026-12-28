@@ -86,6 +86,10 @@ export class McpRecovery {
         return { action: 'restart', attempt: s.attempts };
     }
 
+    gaveUp(agentId: string): boolean {
+        return this.#state.get(agentId)?.gaveUp ?? false;
+    }
+
     healthy(agentId: string): void {
         this.#state.delete(agentId);
     }

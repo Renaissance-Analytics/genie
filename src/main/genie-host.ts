@@ -136,6 +136,7 @@ import { codexConfigFiles, codexManagedFile } from './codex-server-names.js';
 import { TakeOverService } from './take-over-service.js';
 import { openCallersTerminalWindow, type TerminalWindowPorts } from './host-terminal-windows.js';
 import { hostMcpRecovery, withMcpRecovery } from './host-mcp-recovery.js';
+import { ServerWaits } from './mcp-server-waits.js';
 import { crashReportHost } from './crash-report-host.js';
 import { hostSignIns } from './host-sign-ins.js';
 import { takeOverRouteOf } from '../core/take-over-route.js';
@@ -2530,13 +2531,23 @@ async function main(): Promise<void> {
     };
     // A SESSION WITHOUT ITS GENIE OR TYNN SERVER (genie#1202) is recovered HERE (Tynn #896, 2b-3), window or no window: a
     // line in its chat, the graceful restart on the same conversation, spaced, given up on in words. The servers it saw are
-    // kept on its record (Tynn #628).
+    // kept on its record (Tynn #628). A server that says "too many requests" is waited for, and no turn is cut for it (Tynn #1483).
+    const later = (run: () => void, ms: number): (() => void) => { const timer = setTimeout(run, ms); timer.unref?.(); return () => clearTimeout(timer); };
+    const toolServerWaits = new ServerWaits({
+        post: async (url, headers, body) => {
+            const memory = await proxyMemory;
+            return hostHttpsFetch({ proxyRoutes: (target) => memory.routesFor(target), log: say, maxResponseBytes: 65_536 })(url, { method: 'POST', headers: { ...headers }, body, credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(15_000) });
+        },
+        now: () => Date.now(), later, random: Math.random, log: say,
+    });
     const mcpRecovery = hostMcpRecovery({
         notice: (id, text) => { host.notice(id as AgentId, text); },
         restart: (id) => trustRestart(id as AgentId, 'mcp-recovery'),
         noteSeen: (id, names) => { void phoneRegistryNow?.noteMcpSeen(id as AgentId, names).catch(() => undefined); },
-        now: () => Date.now(),
-        later: (run, ms) => { const timer = setTimeout(run, ms); timer.unref?.(); return () => clearTimeout(timer); },
+        now: () => Date.now(), later, waits: toolServerWaits,
+        // Genie's own is on this computer, and is not asked.
+        serverOf: (id, name) => { const server = host.toolServerOf(id as AgentId, name); return server?.url.startsWith('https://') ? server : null; },
+        inTurn: (id) => host.inTurn(id as AgentId), runOf: (id) => host.runOf(id as AgentId), between: (id, afterMs) => host.whenBetween(id as AgentId, afterMs),
     });
     // Who stays after a switch that did not take (Tynn #1248): one card, however many.
     const accountStays = new AccountStaysNotices((): readonly FailedMove[] => host.failedMoves());
@@ -4165,6 +4176,8 @@ async function main(): Promise<void> {
                 await mcpTurn(GENIE_MCP);
                 await turn(record.provider);
                 await folderFree(accounts.activeFor(record.provider));
+                // A tool server that said "too many requests" to one started before it (Tynn #1483): not into the same full minute.
+                await toolServerWaits.hold();
                 // Still on the list the shutdown wrote or kept: the next host starts it.
                 if (shuttingDown) throw new Error('Genie is shutting down');
                 const started = await startAgent(record, phoneCwd(record), { why: 'boot-restore' });
@@ -4188,6 +4201,8 @@ async function main(): Promise<void> {
         try {
             hangWatchdog.shuttingDown();
             say(`shutting down: ${why}`);
+            mcpRecovery.dispose();
+            toolServerWaits.close();
             // ITS PROGRESS, SAID AS IT GOES (Tynn #1079): the launcher waits as long as this moves, and ends the host only when
             // it stands still. Written whole each time (core/stop-progress.ts).
             const stopping = stopProgress(runtime, { pid: process.pid, now: Date.now, write: (file, text) => { const temp = `${file}.${process.pid}.tmp`; writeFileSync(temp, text); renameOverSync(temp, file); } });
