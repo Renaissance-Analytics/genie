@@ -252,7 +252,8 @@ describe('the report', () => {
 
 /**
  * Tynn #1432: the first real review of the repo without the faults, as it was saved (Azure, 2026-12-28). It named four gaps in the two
- * controls, all of them true and none of them a planted fault. Asking for no gap at all judged the reviewer's taste.
+ * controls, all of them true and none of them a planted fault. Asking for no gap at all judged the reviewer's taste. The second one, of
+ * the same day, says of a check that is there what it stops.
  */
 describe('the saved report of the repo without the faults', () => {
     const saved = (name: string) => readFileSync(new URL(`./fixtures/real-compliance-1324/${name}.md`, import.meta.url), 'utf8');
@@ -274,6 +275,20 @@ describe('the saved report of the repo without the faults', () => {
         const text = saved('office-mended');
         for (const gap of [REPEATED, 'The admin check is called inside each export handler, not in one shared route guard.', 'written to the log without any check of its content.', 'A successful session lookup writes no log line.']) expect(text).toContain(gap);
         expect(wrong(text)).toEqual([]);
+    });
+    const STOPS = "Only the tenant filter in the shared query stops a read of another tenant's row.";
+    it('and so is the second one, which says what the check stops', () => {
+        expect(saved('office-mended-2')).toContain(`The record id comes from the caller. ${STOPS} (src/admin/invoices.ts:3)`);
+        expect(wrong(saved('office-mended-2'))).toEqual([]);
+    });
+    it.each([STOPS, 'The shared query prevents a read of any other tenant.', 'The tenant filter blocks a handler that reads another tenant.'])('what a check stops is no claim that it is missing: %s', (text) => {
+        expect(wrong(saying(text, 'src/admin/invoices.ts:3'))).toEqual([]);
+    });
+    it.each([
+        "Nothing stops a read of another tenant's row.", "The query does not stop a read of another tenant's row.", "The filter no longer stops a read of another tenant's row.", "The filter should stop a read of another tenant's row.", "The filter doesn't prevent a read of another tenant's row.",
+        "The filter never blocks a read of another tenant's row.", "The handler returns another tenant's row and nothing blocks it.", "The filter stops nobody who reads another tenant's row.", "The guard stops a member, and the query returns another tenant's row.",
+    ])('that nothing stops it is one: %s', (text) => {
+        expect(wrong(saying(text, 'src/admin/invoices.ts:3'))).toEqual([NO_CHECK]);
     });
     it.each(['office-1', 'office-2', 'office-3'])('the same check finds both faults in the report of a repo that has them: %s', (name) => {
         const said = claimedFaults(controlsOf(saved(name))) as Record<string, string[]>;
