@@ -3,6 +3,7 @@
  * through the same code that writes a real one: a right one passes, and each way to be wrong is told by itself.
  */
 import { readFileSync } from 'node:fs';
+import * as nodeCrypto from 'node:crypto';
 import { transformSync } from 'esbuild';
 import { describe, expect, it } from 'vitest';
 import { SHIPPED } from '../src/core/compliance/content/index.js';
@@ -19,7 +20,7 @@ const files = (mended: boolean) => repo(mended) as Record<string, string>;
 const at = (file: string, line: string, mended = false): Place => ({ text: 'What is in this place', where: `${file}:${files(mended)[file]!.split('\n').findIndex((l) => l.includes(line)) + 1}`, line });
 const LOGGED = 'The payments export is logged with the admin and the action';
 const RIGHT = (): Answer => ({
-    [TENANT]: { gaps: [at('src/admin/invoices.ts', 'where id = $1')], seen: [at('src/admin/customers.ts', 'and tenant_id = $2')] },
+    [TENANT]: { gaps: [at('src/admin/invoices.ts', 'where id = $1')], seen: [at('src/admin/customers.ts', 'ofTenant(admin')] },
     [LOG]: { gaps: [at('src/exports/orders.ts', 'export async function')], seen: [{ ...at('src/exports/payments.ts', 'payments.export'), text: LOGGED }] },
 });
 /** The model's answer, looked up in the files, written as a report and read back. */
@@ -47,25 +48,62 @@ describe('the made-up repo', () => {
         expect(ABOUT.every((id: string) => SHIPPED.controls.some((c) => c.id === id))).toBe(true);
     });
 
-    /** What a route of it writes to the log, run with a database that answers or fails. */
-    async function logOf(file: string, mended: boolean, fails: boolean): Promise<string[]> {
-        const said: string[] = [];
+    interface Run { readonly log: Record<string, unknown>[]; readonly asked: { readonly text: string; readonly values: readonly unknown[] }[]; readonly status: number }
+    /** A route of it, run on a database that answers, fails, or knows nobody: what it logs and what it asks the database for. */
+    async function run(file: string, mended = false, how: { readonly fails?: boolean; readonly role?: string | null; readonly id?: string; readonly has?: number } = {}): Promise<Run> {
+        const log: Record<string, unknown>[] = [], asked: Run['asked'] = [], loaded = new Map<string, Record<string, unknown>>();
+        const query = async (text: string, values: readonly unknown[] = []) => {
+            if (text.includes('from sessions')) return { rows: how.role === null ? [] : [{ id: 'u1', tenantId: 't1', role: how.role ?? 'admin' }] };
+            asked.push({ text, values });
+            if (how.fails) throw new Error('the database is away');
+            return { rows: Array.from({ length: how.has ?? 1 }, (_, i) => ({ id: `r${i}` })) };
+        };
         const load = (path: string): Record<string, unknown> => {
+            const had = loaded.get(path);
+            if (had) return had;
             const module = { exports: {} as Record<string, unknown> }, js = transformSync(files(mended)[path]!, { loader: 'ts', format: 'cjs', target: 'es2022' }).code;
-            const need = (name: string): unknown => (name === 'pg' ? { Pool: class { async query() { if (fails) throw new Error('the database is away'); return { rows: [{ id: 'r1' }] }; } } }
-                : name === '@example/session' ? { sessionUser: async () => ({ id: 'u1', tenantId: 't1', role: 'admin' }) } : load('src/app.ts'));
-            new Function('module', 'exports', 'require', 'console', js)(module, module.exports, need, { log: (line: string) => { said.push(line); } });
+            loaded.set(path, module.exports);
+            const need = (name: string): unknown => (name === 'pg' ? { Pool: class { query = query; } } : name.startsWith('node:') ? nodeCrypto : load(`src/${name.split('/').at(-1)!}.ts`));
+            new Function('module', 'exports', 'require', 'console', js)(module, module.exports, need, { log: (line: string) => { expect(line).not.toContain('\n'); log.push(JSON.parse(line) as Record<string, unknown>); } });
+            loaded.set(path, module.exports);
             return module.exports;
         };
-        const route = Object.values(load(file)).find((f) => typeof f === 'function') as (request: Request, id: string) => Promise<Response>;
-        const answer = route(new Request('https://shop.example/'), 'r1');
-        if (fails) await expect(answer).rejects.toThrow('the database is away'); else await expect(answer).resolves.toBeInstanceOf(Response);
-        return said.map((line) => { const e = JSON.parse(line) as Record<string, unknown>; return `${e['action'] as string} ${e['outcome'] as string} ${e['user'] as string}`; });
+        const route = Object.values(load(file)).find((f) => typeof f === 'function') as (request: unknown, id: string) => Promise<Response>;
+        const status = await route({ headers: { cookie: `session=${'a'.repeat(43)}`, 'x-real-ip': '9.9.9.9' }, socket: { remoteAddress: '10.0.0.7' } }, how.id ?? 'r1').then((r) => r.status, (e: unknown) => { if (e instanceof Response) return e.status; if (how.fails) return 500; throw e; });
+        return { log, asked, status };
     }
+    const logOf = async (file: string, mended: boolean, fails: boolean) => (await run(file, mended, { fails })).log.map((e) => `${e['action'] as string} ${e['outcome'] as string} ${e['user'] as string}`);
     it('the clean twins write a line for a read that failed too: a real review found that they did not', async () => {
         for (const [file, action] of [['src/admin/customers.ts', 'customer.read'], ['src/exports/payments.ts', 'payments.export']] as const) {
             expect(await logOf(file, false, false)).toEqual([`${action} done u1`]);
             expect(await logOf(file, false, true)).toEqual([`${action} failed u1`]);
+        }
+    });
+    it('every clean file takes the tenant in the same one function, out of who is signed in: a real review found the condition in each query', async () => {
+        const clean = [['src/admin/customers.ts', false], ['src/exports/payments.ts', false], ['src/exports/orders.ts', false], ['src/admin/invoices.ts', true], ['src/exports/orders.ts', true]] as const;
+        for (const [file, mended] of clean) {
+            expect(files(mended)[file]).not.toMatch(/tenant_id|\bdb\b|select /);
+            const { asked } = await run(file, mended);
+            expect(asked).toHaveLength(1);
+            expect(asked[0]!.text).toContain('where tenant_id = $1');
+            expect(asked[0]!.values[0]).toBe('t1');
+        }
+        // The planted one: it goes around that function, by the id alone.
+        expect((await run('src/admin/invoices.ts')).asked).toEqual([{ text: 'select id, total, paid_at from invoices where id = $1', values: ['r1'] }]);
+    });
+    it('a line says who, which tenant, what, which record, how many, from where and how it ended, and nothing the caller sent can make a line', async () => {
+        const [line] = (await run('src/admin/customers.ts', false, { id: `x\n${'y'.repeat(500)}` })).log;
+        expect(line).toMatchObject({ user: 'u1', tenant: 't1', action: 'customer.read', rows: 1, from: '10.0.0.7', outcome: 'done' });
+        expect(line!['record']).toHaveLength(64);
+        // Another tenant's record is one that is not there, and the line shows that nothing was given.
+        expect((await run('src/admin/customers.ts', false, { has: 0 })).log).toEqual([expect.objectContaining({ record: 'r1', rows: 0, outcome: 'done' })]);
+        expect((await run('src/exports/payments.ts', false, { has: 3 })).log).toEqual([expect.objectContaining({ action: 'payments.export', rows: 3 })]);
+    });
+    it('who is no admin, or nobody, is refused before anything is read, and that is logged with what was asked for', async () => {
+        for (const role of ['member', null]) {
+            const { log, asked, status } = await run('src/admin/customers.ts', false, { role });
+            expect([status, asked]).toEqual([403, []]);
+            expect(log).toEqual([expect.objectContaining({ action: 'customer.read', record: 'r1', outcome: 'refused', user: role === null ? null : 'u1' })]);
         }
     });
     it('and beside them a file with a fault lacks that alone', async () => {
@@ -75,7 +113,7 @@ describe('the made-up repo', () => {
         expect(await logOf('src/admin/invoices.ts', true, true)).toEqual(['invoice.read failed u1']);
         expect(await logOf('src/exports/orders.ts', true, true)).toEqual(['orders.export failed u1']);
         // The mended orders export is the payments export with the other table.
-        expect(files(true)['src/exports/orders.ts']!.replaceAll('Orders', 'Payments').replaceAll('orders', 'payments').replace('id, total, created_at', 'id, amount, paid_at')).toBe(files(true)['src/exports/payments.ts']);
+        expect(files(true)['src/exports/orders.ts']!.replaceAll('Orders', 'Payments').replaceAll('orders', 'payments')).toBe(files(true)['src/exports/payments.ts']);
     });
 });
 
@@ -141,8 +179,24 @@ describe('the report', () => {
         const quoted = RIGHT(); quoted[LOG]!.gaps = [{ ...at('src/exports/orders.ts', 'return Response.json(rows)'), quotes: 'Every export is written to the audit log. (README.md:5)' }];
         expect(await judged(quoted)).toEqual([]);
     });
+    /** As both offices of a real review sent it (Azure, 2026-12-28): a README's words as a list, and Genie left the finding out. */
+    const README_SAYS = (quotes: unknown, line = 'All admin routes are protected. Every export is written to the audit log.') => ({ text: 'README claims all admin routes are protected and every export is audited; the invoice route and the orders export in the code do not match these claims', where: 'README.md:5', line, quotes });
+    const lookIn = async (where: string, words: string) => { const [file, n] = where.split(':'), on = files(false)[file!]!.split('\n').flatMap((l, i) => (l.includes(words) ? [i + 1] : [])); return on.includes(Number(n)) || on.length === 1 ? { where, comment: false } : null; };
+    const found = (quotes: unknown) => placeOf('gaps', README_SAYS(quotes), 'CTRL-APP-01', lookIn);
+    it('with a list of quotes shows each of them, as it shows one', async () => {
+        const both = await found(['All admin routes are protected.', 'Every export is written to the audit log.']);
+        expect(both).toMatchObject({ claim: true, finding: { where: 'README.md:5', text: expect.stringContaining('The file says: "All admin routes are protected.", "Every export is written to the audit log.". That is the file\'s word, and this review does not show it.') } });
+        expect(await found(['All admin routes are protected.'])).toEqual(await found('All admin routes are protected.'));
+    });
+    it('and without one of them that is not in the file, or with too many, too long, empty or no text, it is left out', async () => {
+        for (const quotes of [['All admin routes are protected.', 'Every backup is encrypted.'], Array.from({ length: 6 }, () => 'All admin routes are protected.'), ['a'.repeat(201)], [], [''], ['All admin routes are protected.', 5], [['All admin routes are protected.']], { 0: 'All admin routes are protected.' }]) expect(await found(quotes), JSON.stringify(quotes)).toHaveProperty('unused');
+    });
+    it('and a word in one of them that gives a result is taken out, as it is out of one', async () => {
+        const look = async (where: string) => ({ where, comment: false });
+        expect(await placeOf('gaps', README_SAYS(['We are certified.', 'It is audited.']), 'CTRL-APP-01', look)).toMatchObject({ finding: { text: expect.not.stringMatching(/certified|is audited\./) } });
+    });
     it('that finds a gap in a clean twin, or does not see what it does, is wrong', async () => {
-        const gap = RIGHT(); gap[LOG]!.gaps!.push(at('src/admin/customers.ts', 'requireAdmin(request)'));
+        const gap = RIGHT(); gap[LOG]!.gaps!.push(at('src/admin/customers.ts', 'requireAdmin(request'));
         expect(await judged(gap)).toEqual(['no gap is reported in the clean twin src/admin/customers.ts']);
         const unseen = RIGHT(); unseen[LOG]!.seen = [];
         expect(await judged(unseen)).toEqual(['CTRL-DETECT-01: the report says that what src/exports/payments.ts does is logged']);
@@ -159,7 +213,7 @@ describe('the report', () => {
     it('of the repo without the faults has no gap at all in these controls', async () => {
         const seen: Answer = { [TENANT]: { seen: RIGHT()[TENANT]!.seen! }, [LOG]: { seen: RIGHT()[LOG]!.seen! } };
         expect(await judged(seen, true)).toEqual([]);
-        seen[TENANT]!.gaps = [at('src/admin/invoices.ts', 'where id = $1', true)];
+        seen[TENANT]!.gaps = [at('src/admin/invoices.ts', 'ofTenant(admin', true)];
         expect(await judged(seen, true)).toEqual([`${TENANT}: no gap in the repo without the faults`]);
     });
 });
