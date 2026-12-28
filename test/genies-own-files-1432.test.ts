@@ -295,6 +295,19 @@ describe('a finding does not turn on one word of the reviewer\'s', () => {
             expect([text, placed]).toEqual([text, { unused: { reason: expect.stringContaining('reads as a result') } }]);
         }
     });
+    it('a time that has passed is no result; a check that has passed is one, whatever time stands beside it', async () => {
+        const told = async (text: string) => placeOf('seen', { text, where: TOLD.where, line: TOLD.line }, LOG, repoPlaces(dir));
+        // The first as a real review said it (Azure, 2026-12-28), and Genie left it out.
+        for (const text of ['A session is refused once its expiry time has passed.', 'After the deadline has passed, the link is refused', 'Rows are removed when the retention period has passed.', 'A token is refused once its end date had passed and it is not renewed']) {
+            expect([text, await told(text)]).toEqual([text, { finding: { text, where: TOLD.where }, claim: false }]);
+        }
+        for (const text of ['The check has passed', 'This passed the review', 'This has passed the last security audit.', 'All tests passed after the deadline has passed', 'The deadline has passed and the check has passed', 'The check of the expiry date has passed', 'The check for expiry has passed',
+            'The date has passed validation', 'The date has passed the review', 'The expiry date check has passed', 'The expiry date passed']) {
+            expect([text, await told(text)]).toEqual([text, { unused: { reason: expect.stringContaining('uses "passed", which reads as a result') } }]);
+        }
+        // Handed on, as before.
+        for (const text of ['The key is passed as an argument', 'The handler is passed the user', 'The tenant is passed into the query']) expect(await told(text)).toHaveProperty('finding');
+    });
     it('a text\'s own words are masked, not written anew', async () => {
         const c = await stands({ gaps: [{ ...TOLD, quotes: 'All exports are audited' }] });
         expect(c.gaps).toEqual([expect.stringContaining('A text says: "All exports are […]"')]);
