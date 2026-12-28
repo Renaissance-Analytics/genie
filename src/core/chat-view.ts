@@ -311,7 +311,7 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
             out.push({ id: row.id, who: 'system', from: '', text: e.foldedAs, delivered: true, at: row.at, carried: e.text });
             continue;
         }
-        if (asked !== null && (e.kind === 'think' || e.kind === 'message')) {
+        if (asked !== null && (e.kind === 'think' || (e.kind === 'message' && e.speaker === 'agent'))) {
             if (e.text.trim() === '') continue;
             if (e.kind === 'message' && asked.reply !== null && continuesReply(e, asked.reply)) asked.parts.pop();
             asked.parts.push(`${detail.agent.name}${e.kind === 'think' ? ', thinking' : ''}:\n${e.text.trim()}`);
