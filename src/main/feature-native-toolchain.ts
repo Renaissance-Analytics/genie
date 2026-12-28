@@ -535,7 +535,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
                 },
             },
             // The person's Check for updates and Try again (Tynn #984).
-            languages: { read: async (langs) => { await Promise.all([languageFeed.read(langs), langs.includes('php') ? inTime(phpFeed.refresh({ force: true }), 20_000) : undefined]); } },
+            languages: { read: async (langs) => { await Promise.all([languageFeed.read(langs), langs?.includes('php') ? inTime(phpFeed.refresh({ force: true }), 20_000) : undefined]); } },
             // Genie's own Node (main/node-versions.ts) — same busy line.
             node: {
                 list: () => listed('node', () => listNodeVersions(nodeVersionsPorts())),

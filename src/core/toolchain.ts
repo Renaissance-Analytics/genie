@@ -218,6 +218,9 @@ export interface ToolStatus {
 /** A row that is not there yet. `unanswered` beside it: a window of an older Genie offers Check again and never an install. */
 export const stillChecking = (tool: string): ToolStatus => ({ tool, installed: null, latest: null, tone: 'unknown', source: null, unanswered: true, checking: true });
 
+/** Why a check of a tool failed whose source did not answer. Its card says that by itself, so the page does not say it twice. */
+export const COULD_NOT_LOOK = 'it could not look for newer versions';
+
 /** "Up to date" by a list that could not be read again is not known (Tynn #984). An update an older list names is still one. */
 export function byItsList(status: ToolStatus, list: { readonly at: number | null; readonly problem?: unknown } | null): ToolStatus {
     if (list === null || list.problem === undefined || status.installed === null || (status.tone !== 'up-to-date' && status.tone !== 'unknown') || status.unanswered || status.noSource) return status;

@@ -1,6 +1,6 @@
 import { DEFAULT_LANGS, LANG_LABEL, type DefaultLang } from '../core/toolchain-defaults.js';
 import { patchWords, type PatchOutcome } from '../core/patch-line.js';
-import { updateTarget, type RepairOutcome, type ToolStatus } from '../core/toolchain.js';
+import { COULD_NOT_LOOK, updateTarget, type RepairOutcome, type ToolStatus } from '../core/toolchain.js';
 import { updateRisk } from '../core/toolchain-risk.js';
 import { DOCKER_DAEMON_WORDS } from '../core/docker-engine.js';
 import type { FeatureAction, ToolchainRefusal, ToolchainSection } from '../renderer/features.js';
@@ -288,7 +288,7 @@ function checkStateOf(status: ToolStatus): CheckRows[string] {
     if (status.unanswered) return { state: 'failed', reason: status.unchecked ? 'it could not be checked' : 'it did not answer in time' };
     if (status.tone === 'broken') return { state: 'failed', reason: status.problem ?? 'it could not run' };
     if (status.tone === 'not-installed') return { state: 'failed', reason: 'it did not answer' };
-    return { state: 'failed', reason: 'it could not look for newer versions' };
+    return { state: 'failed', reason: COULD_NOT_LOOK };
 }
 
 /**
