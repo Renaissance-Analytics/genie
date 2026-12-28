@@ -104,7 +104,7 @@ const stateOfTool = (t: ToolStatus): CardState =>
     : 'quiet';
 
 /** What a row says of its newest: `undefined` where it knows it. */
-const lookedBy = (t: ToolStatus): ToolCard['looked'] => (t.tone === 'unknown' && t.installed !== null && !t.unanswered && !t.checking ? { at: t.notLooked?.at ?? null, failed: true } : undefined);
+const lookedBy = (t: ToolStatus): ToolCard['looked'] => (t.tone === 'unknown' && t.installed !== null && !t.unanswered && !t.checking && !t.noSource ? { at: t.notLooked?.at ?? null, failed: true } : undefined);
 
 /** Java's lines are named by number ("25 LTS"); every other language by its version. */
 const installLabel = (lang: LangKey, a: { readonly version: string; readonly line?: number }): string => (lang === 'java' && a.line !== undefined ? `Install ${a.line} LTS` : `Install ${a.version}`);

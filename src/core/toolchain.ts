@@ -156,6 +156,8 @@ export interface ToolProbe {
      * it counts when that is not the tool's own number: Docker Desktop 4.x, whose engine answers 29.x (Tynn #1241).
      */
     readonly measured?: { readonly installed: string; readonly product?: string };
+    /** Nobody is asked for a newer version of this copy ({@link ToolStatus.noSource}). */
+    readonly noSource?: true;
 }
 
 export type Tone = 'security-update' | 'update-available' | 'up-to-date' | 'unknown' | 'not-installed' | 'broken';
@@ -194,6 +196,8 @@ export interface ToolStatus {
     readonly checking?: true;
     /** `unknown` only: its vendor's list could not be read. `at`: when it last could, `null`: never (Tynn #984). */
     readonly notLooked?: { readonly at: number | null };
+    /** `unknown` only: this copy has no source of newer versions, so none is ever looked for: a Git its package manager did not install (Tynn #984). */
+    readonly noSource?: true;
     /** `broken` only: the health check found no such program. Absent = it is there and does not run. The one source for which of the two is said. */
     readonly missing?: true;
     /** `missing` only: the apps here that keep a copy of their own (Tynn #1229). */
@@ -216,7 +220,7 @@ export const stillChecking = (tool: string): ToolStatus => ({ tool, installed: n
 
 /** "Up to date" by a list that could not be read again is not known (Tynn #984). An update an older list names is still one. */
 export function byItsList(status: ToolStatus, list: { readonly at: number | null; readonly problem?: unknown } | null): ToolStatus {
-    if (list === null || list.problem === undefined || status.installed === null || (status.tone !== 'up-to-date' && status.tone !== 'unknown') || status.unanswered) return status;
+    if (list === null || list.problem === undefined || status.installed === null || (status.tone !== 'up-to-date' && status.tone !== 'unknown') || status.unanswered || status.noSource) return status;
     return { ...status, tone: 'unknown', notLooked: { at: list.at } };
 }
 
@@ -289,7 +293,7 @@ export function toolStatus(p: ToolProbe): ToolStatus {
     else if (latest === null) tone = 'unknown';
     else tone = compareVersions(latest, measured?.installed ?? p.installed) > 0 ? 'update-available' : 'up-to-date';
     if (p.installed === null && p.silent !== undefined) return { tool: p.tool, installed: null, latest, tone: 'unknown', source, unanswered: true, problem: p.silent };
-    return { tool: p.tool, installed: p.installed, latest, tone, source, ...choices };
+    return { tool: p.tool, installed: p.installed, latest, tone, source, ...choices, ...(tone === 'unknown' && p.noSource ? { noSource: true as const } : {}) };
 }
 
 /**

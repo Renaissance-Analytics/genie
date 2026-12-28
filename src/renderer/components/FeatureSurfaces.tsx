@@ -1239,6 +1239,8 @@ export function ToolUpdateActions({ t, looked: unsaid, busy, updating, updated, 
                 </Button>
             ) : t.tone === 'up-to-date' && !unsure ? <UpToDate tool={t.tool} /> : ahead !== null ? (
                 <span data-newest-ahead={t.tool} className="ml-auto text-xs text-[var(--fg-3)]">{`${ahead} is out; Genie cannot install it yet`}</span>
+            ) : t.noSource ? (
+                <span data-no-source={t.tool} className="min-w-0 text-xs text-[var(--fg-3)]">Genie does not look for newer versions of this copy.</span>
             ) : unsure ? (
                 <NotLooked tool={t.tool} looked={looked} className="ml-auto">
                     <Button type="button" size="xs" disabled={off} data-action="toolchain-check-tool" onClick={() => onAction({ kind: 'toolchain.checkUpdates', tool: t.tool })}>Check now</Button>

@@ -11,9 +11,10 @@ interface Question<T> { late: boolean; readonly answer: Promise<T | null> }
 
 export class Soon<T> {
     readonly #asked = new Map<string, Question<T>>();
-    readonly #kept = new Map<string, { readonly value: T; readonly at: number }>();
+    readonly #kept = new Map<string, { readonly value: T; readonly at: number; readonly after: number }>();
 
-    constructor(private readonly ask: (tool: string, installed?: string | null) => Promise<T | null>, private readonly came: (tool: string) => void, private readonly ms = SOON_MS) {}
+    /** `changes`: how often something was installed or taken away. An answer kept from before the last time is not served. */
+    constructor(private readonly ask: (tool: string, installed?: string | null) => Promise<T | null>, private readonly came: (tool: string) => void, private readonly ms = SOON_MS, private readonly changes: () => number = () => 0) {}
 
     /** For a look at every tool. `null` after a few seconds; `came` says when the answer is there after all. */
     readonly soon = async (tool: string, installed?: string | null): Promise<T | null> => {
@@ -33,7 +34,7 @@ export class Soon<T> {
     late(tool: string, installed?: string | null): T | null {
         const key = keyOf(tool, installed), kept = this.#kept.get(key);
         this.#kept.delete(key);
-        return kept !== undefined && Date.now() - kept.at < KEPT_MS ? kept.value : null;
+        return kept !== undefined && Date.now() - kept.at < KEPT_MS && kept.after === this.changes() ? kept.value : null;
     }
 
     #question(tool: string, installed: string | null | undefined): Question<T> {
@@ -42,7 +43,7 @@ export class Soon<T> {
         const question: Question<T> = { late: false, answer: this.ask(tool, installed).catch(() => null).then((value) => {
             this.#asked.delete(key);
             if (question.late && value !== null) {
-                this.#kept.set(key, { value, at: Date.now() });
+                this.#kept.set(key, { value, at: Date.now(), after: this.changes() });
                 this.came(tool);
             }
             return value;

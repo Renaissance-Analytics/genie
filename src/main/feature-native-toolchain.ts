@@ -29,7 +29,7 @@ import { httpFetchOver, installPhpVersion, listPhpVersions, managedPhp, nodePhpV
 import { availableParallelism, userInfo } from 'node:os';
 import { dockerAccount, probeDockerHealth, startDocker, withDockerHealth } from './docker-engine.js';
 import type { ToolStatus } from '../core/toolchain.js';
-import type { Latest } from '../core/toolchain-indexes.js';
+import type { Newest } from '../core/toolchain-indexes.js';
 import type { PatchOutcome } from '../core/patch-line.js';
 import { runtimeDir, userHome } from './paths.js';
 import { join, resolve } from 'node:path';
@@ -126,6 +126,12 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         if (languageFeed.state(lang)?.problem !== undefined || now === undefined || now === version) return outcome;
         return { ...outcome, reason: `${LANG_LABEL[lang]} ${version} is no longer offered by ${VENDOR[lang]}, which has ${now} now; ${(outcome as unknown as { reason: string }).reason}` };
     };
+    /**
+     * HOW OFTEN SOMETHING WAS INSTALLED, UPDATED, TAKEN AWAY OR MADE THE DEFAULT (Tynn #984). What a program answered before the last time
+     * says what was here then: such a row is read again, and never takes the place of the newer one.
+     */
+    let changes = 0;
+    const afterwards = async <T>(work: () => Promise<T>): Promise<T> => { try { return await work(); } finally { changes += 1; } };
     const packageManager = rememberedPackageManager(() => detectPackageManager(process.platform as Platform, execFileRunner));
     // Arch's sync databases, Genie's own copy (Tynn #968): one for the cards' "latest" and the installs' check.
     const pacman = pacmanSync({ run: (binary, args, options) => execFileRunner(binary, args, { timeoutMs: 120_000, ...(options?.env ? { env: options.env } : {}) }), dbPath: pacmanDbPath(toolchainDataDir()) });
@@ -137,8 +143,8 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         return version === null ? null : { version, source: 'getcomposer.org' };
     };
     // A look at every tool waits seconds for what is newest, not for the last dead line (Tynn #984).
-    const newest = new Soon<Latest>(latestFor, (tool) => deps.newestCame?.(tool));
-    const newestPlaywright = new Soon<Latest>(async () => { const version = await latestPlaywright(playwrightPorts()); return version === null ? null : { version, source: 'npm' }; }, () => deps.newestCame?.('playwright'));
+    const newest = new Soon<Newest>(latestFor, (tool) => deps.newestCame?.(tool));
+    const newestPlaywright = new Soon<{ readonly version: string }>(async () => { const version = await latestPlaywright(playwrightPorts()); return version === null ? null : { version }; }, () => deps.newestCame?.('playwright'));
     // GENIE'S OWN COMPOSER (Tynn #1396): installed, kept new, and first on Genie's PATH. macOS keeps the package manager's.
     const composer = new GenieComposer({
         platform: process.platform as Platform, toolchainDir: toolchainDataDir(), home: userHome(), ...nodeComposerPorts(userHome()),
@@ -302,16 +308,17 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
     const setLanguageDefault = (lang: Parameters<typeof setDefault>[0], version: string | null) => {
         const platform = process.platform as Platform;
         const linkPorts = { platform, toolchainDir: toolchainDataDir(), fs: nodeLinkFs(platform) };
+        changes += 1;
         const outcome = setDefault(lang, version, { ...linkPorts, managed: (l) => managedOf(l).map((m) => m.version) });
         if (outcome.kind !== 'refused') restoreDefaultsEnv({ ...linkPorts, env: processEnv });
         // A machine's first PHP brings its Composer, and one that moved to another line the one that line can run (Tynn #1396).
-        if (outcome.kind !== 'refused' && lang === 'php' && deps.composerChanged) void composer.pass().then((r) => { if (r.changed) deps.composerChanged?.(); });
+        if (outcome.kind !== 'refused' && lang === 'php' && deps.composerChanged) void afterwards(() => composer.pass()).then((r) => { if (r.changed) deps.composerChanged?.(); });
         return outcome;
     };
     const busyLine = (step: string | null) => deps.busy(step);
     // Tynn #1238: said before anything is taken away. It stands until the action has answered, the list read again included
     // (features-host.ts ends an action's busy line with the action).
-    const removing = (name: string, version: string): void => { deps.busy(`Removing ${name} ${version}`); };
+    const removing = (name: string, version: string): void => { changes += 1; deps.busy(`Removing ${name} ${version}`); };
     const linkOf = () => ({ platform: process.platform as Platform, toolchainDir: toolchainDataDir(), fs: nodeLinkFs(process.platform as Platform) });
     const removeOf = (lang: DefaultLang, version: string): PatchRemoval | Promise<PatchRemoval> => {
         switch (lang) {
@@ -418,22 +425,26 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
     // ONE ROW, whole: its program's answer, an agent CLI's health, and how the list stands that says what is newest.
     const listOf = (tool: string): ListState | null => (tool === 'php' ? (process.platform === 'darwin' ? null : phpFeed.state()) : tool === 'rustc' || tool === 'cargo' ? languageFeed.state('rust') : isFeedLang(tool) ? languageFeed.state(tool) : null);
     const rowOf = async (name: string, latest: LatestIndex): Promise<ToolStatus> => {
-        const status = await onSavedPath(() => probeToolLive(name, latest, probeRunner), (found) => found?.installed === null);
-        if (status === null) throw new Error('Genie does not manage this tool');
-        return byItsList((await agentRows([status]))[0]!, listOf(name));
+        for (;;) {
+            const before = changes;
+            const status = await onSavedPath(() => probeToolLive(name, latest, probeRunner), (found) => found?.installed === null);
+            if (status === null) throw new Error('Genie does not manage this tool');
+            const row = byItsList((await agentRows([status]))[0]!, listOf(name));
+            if (before === changes) return row;
+        }
     };
     // A LOOK AT ALL OF THEM WAITS A FEW SECONDS FOR EACH (Tynn #984). At its start Genie looks for updates of the agent CLIs, up to 30
     // seconds on a dead line, and nothing else runs them meanwhile: that held the whole page. Such a row comes by itself later.
-    const looks = new Soon<ToolStatus>((name) => rowOf(name, newest.soon).catch((error: unknown): ToolStatus => ({ tool: name, installed: null, latest: null, tone: 'unknown', source: null, unanswered: true, unchecked: true, problem: error instanceof Error ? error.message : String(error) })), (tool) => deps.newestCame?.(tool), LOOK_MS);
+    const looks = new Soon<ToolStatus>((name) => rowOf(name, newest.soon).catch((error: unknown): ToolStatus => ({ tool: name, installed: null, latest: null, tone: 'unknown', source: null, unanswered: true, unchecked: true, problem: error instanceof Error ? error.message : String(error) })), (tool) => deps.newestCame?.(tool), LOOK_MS, () => changes);
     return {
             // A Broken agent CLI's Repair (Tynn #698): the vendor's installer, step by step, judged by checking it again.
-            repairCli: (provider, progress) => runCliRepair(provider, cliPorts(progress)),
+            repairCli: (provider, progress) => afterwards(() => runCliRepair(provider, cliPorts(progress))),
             // Not signed in on the Toolchain: the provider's own login, as the Agent view's Log in opens it (Tynn #698).
             // An agent CLI the health check finds cannot run reads Broken, with why (Tynn #698).
             probe: () => Promise.all(HOST_TOOLS.map(async ({ name }) => await looks.soon(name) ?? stillChecking(name))),
             // Tynn #714: one tool, for the one-at-a-time "Check for updates".
             probeTool: async (name) => looks.late(name) ?? rowOf(name, newest.fully),
-            update: async (tool, version, progress, elevate, options) => {
+            update: (tool, version, progress, elevate, options) => afterwards(async () => {
                 // Which versions it can go to, before one is chosen (Tynn #984).
                 if (isFeedLang(tool)) await languageFeed.ready(tool);
                 return composerIsGenies(tool)
@@ -444,7 +455,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
                     ? recordedCliUpdate(cliFailures, AGENT_CLI_PROVIDER[tool]!, cliVersion(providerHealth.latest(AGENT_CLI_PROVIDER[tool]!)?.version ?? null), version ?? null,
                         () => runCliUpdate(AGENT_CLI_PROVIDER[tool]!, cliPorts((step) => { busyLine(step); if (step) progress?.(step); }), version ?? null))
                     : runUpdate(tool, { platform: process.platform as Platform, packageManager: await packageManager(), pacman }, longRunner, version ?? null, languageUpdates(progress), elevate, { ...(options?.systemUpdate === true ? { systemUpdate: true } : {}), progress });
-            },
+            }),
             updateHeld: (tool, from, to) => (AGENT_CLI_PROVIDER[tool] !== undefined ? cliFailures.held(AGENT_CLI_PROVIDER[tool]!, from, to) : null),
             // The row's in-progress state, pushed: which update, and its step (genie#1306).
             now: Date.now,
@@ -453,13 +464,13 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
             activity: () => deps.activity(),
             ...(deps.cliDrain ? { cliDrain: deps.cliDrain } : {}),
             // Tynn #973: `elevate` is the host's, bound to the client that clicked (genie-host's effectsFor).
-            install: async (tool, consent, elevate, options) => {
+            install: (tool, consent, elevate, options) => afterwards(async () => {
                 if (composerIsGenies(tool)) return composer.install(consent, busyLine);
                 const outcome = await installTool(tool, consent, { ...toolchainOps(), ...(elevate ? { elevate } : {}) }, options);
                 const provider = AGENT_CLI_PROVIDER[tool];
                 if (provider !== undefined && outcome.kind !== 'refused') providerHealth.outdated(provider);
                 return outcome;
-            },
+            }),
             // Tynn #970: Docker's Start, one elevated batch for the client that clicked, judged by `docker info` after.
             startDocker: (elevate) => startDocker({ platform: process.platform as Platform, run: execFileRunner, user: linuxUser(), elevate }),
             preview: async (tool) => {
@@ -539,7 +550,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
                 },
                 remove: (version) => { removing('Node', version); return removeNodeVersion(version, nodeVersionsPorts()); },
             },
-            ...(process.platform === 'darwin' ? {} : { composer: { view: () => composer.view(), removeAlias: (file: string, text: string, consent: boolean) => composer.removeAlias(file, text, consent), pass: () => composer.pass() } }),
+            ...(process.platform === 'darwin' ? {} : { composer: { view: () => composer.view(), removeAlias: (file: string, text: string, consent: boolean) => composer.removeAlias(file, text, consent), pass: () => afterwards(() => composer.pass()) } }),
             // The machine's own PATH (the owner's decision 3): the fixed `current` entries, once, with consent.
             machinePath: (() => {
                 const composerBin = (): string[] => (process.platform === 'darwin' ? [] : [composerDirs(toolchainDataDir(), process.platform).bin]);

@@ -276,6 +276,11 @@ const legacyCheckControl: ToolchainCheckControl = { running: false, stop: false 
 
 type CheckRows = Record<string, NonNullable<ToolchainSection['checkRun']>['rows'][string]>;
 
+/** A tool's row of the check. One whose copy has no source of newer versions has none: nothing was looked for, and nothing failed (Tynn #984). */
+function noteCheck(rows: CheckRows, status: ToolStatus): void {
+    if (status.noSource) delete rows[status.tool]; else rows[status.tool] = checkStateOf(status);
+}
+
 /** What one tool's fresh status says for its row: the five states of the check. */
 function checkStateOf(status: ToolStatus): CheckRows[string] {
     if (status.tone === 'up-to-date') return { state: 'up-to-date' };
@@ -403,7 +408,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                     try {
                         const fresh = await tc.probeTool(tool);
                         statuses = statuses.map((t) => (t.tool === tool ? fresh : t));
-                        rows[tool] = checkStateOf(fresh);
+                        noteCheck(rows, fresh);
                     } catch (error) {
                         rows[tool] = { state: 'failed', reason: error instanceof Error ? error.message : String(error) };
                     }
@@ -412,7 +417,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                 if (!stopped) {
                     statuses = await lookForMissing(statuses, tc, {
                         only: action.tool, stopped: () => checkControl.stop,
-                        found: (status) => { rows[status.tool] = checkStateOf(status); publish(true); },
+                        found: (status) => { noteCheck(rows, status); publish(true); },
                     });
                     stopped = checkControl.stop;
                 }

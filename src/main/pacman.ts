@@ -1,5 +1,7 @@
 import { HOST_TOOLS, type PackageManager } from '../core/toolchain.js';
 import { OFFICIAL_REPOSITORIES, pacmanVersion, parsePacmanQ, parsePacmanQu, parsePacmanSi, parsePacmanTargets, behindWords, systemUpdateOffer, upgradedByInstall, type SystemUpdateOffer } from '../core/pacman.js';
+import { isFeedLang } from '../core/language-releases.js';
+import { NO_SOURCE } from '../core/toolchain-indexes.js';
 import type { CommandRunner, LatestIndex } from './toolchain-prober.js';
 
 /**
@@ -72,12 +74,20 @@ export const pacmanDbPath = (dataDir: string): string => `${dataDir.replace(/[\\
  * "LATEST" FOR A PACMAN TOOL: the version the official repositories have, as the tool itself says it (no epoch, no
  * pkgrel), so a card reads up-to-date or offers Update from what this machine could actually install. Every other tool,
  * and every other platform, asks `base` as before.
+ *
+ * Git and Docker have no other source: a copy of them that pacman did not install has none (Tynn #984). What is installed is read here,
+ * so that is known on a dead line too.
  */
 export function withPacmanLatest(base: LatestIndex, ports: { packageManager: () => Promise<PackageManager | null>; sync: PacmanSync }): LatestIndex {
     return async (tool, installed) => {
-        const pkg = HOST_TOOLS.find((t) => t.name === tool)?.packages.pacman;
+        const def = HOST_TOOLS.find((t) => t.name === tool), pkg = def?.packages.pacman;
         if (!pkg || (await ports.packageManager()) !== 'pacman') return base(tool, installed);
+        const alone = def!.ownUpdater === undefined && tool !== 'php' && !isFeedLang(tool);
         try {
+            if (alone && installed) {
+                const has = await ports.sync.installed();
+                if (has.size > 0 && !has.has(pkg)) return NO_SOURCE;
+            }
             // The Toolchain waits for this: a copy that takes longer goes on, and is there for the next look (Tynn #984).
             let timer: ReturnType<typeof setTimeout> | undefined;
             const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), 20_000); });

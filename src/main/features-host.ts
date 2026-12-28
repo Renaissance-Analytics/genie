@@ -330,14 +330,19 @@ export class HostFeatures {
             if (this.#busy.delete(token) || changed) this.#changed();
         }
         this.#check(context);
+        // A look that began before another window's update ended has read what was here before it: the newer row stays (Tynn #984).
+        const own = changedRow(action), came = this.#cameSince(cameBefore).filter((what) => what !== own);
         if (action.kind.startsWith('toolchain.') && next.toolStatuses !== null) {
+            const shown = this.#toolFacts.toolStatuses;
+            next.toolStatuses = next.toolStatuses.map((t) => (came.includes(`${TOOL}${t.tool}`) ? shown?.find((s) => s.tool === t.tool) ?? t : t));
             this.#toolFacts = { toolStatuses: next.toolStatuses, toolchainCheckedAt: next.toolchainCheckedAt ?? null };
             this.#toolsRead(next.toolStatuses);
             this.#changed();
         }
         // A caller's own lists, just read, are the newest ones: every caller sees them from here (Tynn #1066, #1237).
         if (action.kind.startsWith('toolchain.')) this.#shared = { ...this.#shared, ...Object.fromEntries(SHARED_TOOLCHAIN.filter((k) => next[k] && next[k] !== state[k]).map((k) => [k, next[k]])) };
-        if (action.kind.startsWith('toolchain.')) await this.#readWhatCameSince(cameBefore);
+        if (own !== null) this.#came([own]);
+        if (action.kind.startsWith('toolchain.')) await this.#readAgain(came);
         const answer = await this.#snapshot(next, context);
         this.#check(context);
         // These are replies to the action that requested them, never the next read or a broadcast.
@@ -499,12 +504,13 @@ export class HostFeatures {
         for (const one of what) this.#cameByItself.set(one, this.#cameCount);
     }
 
+    #cameSince(before: number): Came[] { return [...this.#cameByItself].filter(([, at]) => at > before).map(([what]) => what); }
+
     /**
      * Tynn #1396: a look at the tools takes seconds and reads its lists first. What Genie changed by itself in between is not in
      * them, and they have just taken the place of what the background read: read those again. One that fails keeps what the look read.
      */
-    async #readWhatCameSince(before: number): Promise<void> {
-        const since = [...this.#cameByItself].filter(([, at]) => at > before).map(([what]) => what);
+    async #readAgain(since: readonly Came[]): Promise<void> {
         await Promise.allSettled([
             since.includes('composer') ? this.refreshComposer() : undefined,
             this.refreshToolchain(since.filter((what): what is DefaultLang => what !== 'composer' && !what.startsWith(TOOL))),
@@ -574,6 +580,8 @@ export class HostFeatures {
 /** What Genie changes by itself: a language's versions, its Composer, or one program's row. */
 const TOOL = 'tool:';
 type Came = DefaultLang | 'composer' | `${typeof TOOL}${string}`;
+/** The program an action put in place: a look that is under way in another window has its row from before. */
+const changedRow = (action: FeatureAction): Came | null => (action.kind === 'toolchain.update' || action.kind === 'toolchain.install' || action.kind === 'toolchain.repairCli' ? `${TOOL}${action.tool}` : null);
 
 const OWN_WINDOW = 'this feature action needs its caller’s own admitted local window; open Genie there and try again';
 function needsPresentation(action: FeatureAction): boolean {

@@ -7,6 +7,7 @@
  *   2. Check for updates: the patch that came out since is offered, and the card's button installs it in its place.
  *   3. A version of a line that ended is in the list, says so, and is not what is picked first.
  *   4. No network, with lists of three days ago: the page is there at once, and says how old its list is. Try again works from the press.
+ *      A program that does not answer is still checked while the page is there; a copy no package manager installed is not counted as a look that failed.
  *   5. No network and no list: the card says it with a button that asks again; with the network back, that button brings the versions.
  *
  *   node scripts/toolchain-versions-cdp.mjs [out-dir]
@@ -67,9 +68,12 @@ const network = (on) => { carries = on; for (const s of open_) s.destroy(); };
 
 /** A stand-in for an agent CLI that asks its server before it answers (Linux): slow while the flag is there. */
 const slow = join(root, 'slow'), bin = join(root, 'bin');
+/** While it is there, this machine's own pacman says that it did not install Git: a Git from somewhere else (Linux). */
+const ownGit = join(root, 'own-git'), PACMAN = '/usr/bin/pacman';
 if (!WIN) {
     mkdirSync(bin);
     writeFileSync(join(bin, 'codex'), `#!/bin/sh\nif [ "$1" = "--version" ]; then [ -e '${slow}' ] && sleep 40; echo 'codex-cli 0.44.0'; exit 0; fi\necho 'Not logged in'; exit 1\n`, { mode: 0o755 });
+    if (existsSync(PACMAN)) writeFileSync(join(bin, 'pacman'), `#!/bin/sh\nif [ "$*" = '-Q' ] && [ -e '${ownGit}' ]; then ${PACMAN} -Q | grep -v '^git '; exit 0; fi\nexec ${PACMAN} "$@"\n`, { mode: 0o755 });
 }
 
 const env = {
@@ -262,7 +266,7 @@ try {
     // 4. NO NETWORK, LISTS OF THREE DAYS AGO.
     await startAgain(() => {
         network(false);
-        if (!WIN) writeFileSync(slow, '');
+        if (!WIN) { writeFileSync(slow, ''); writeFileSync(ownGit, ''); }
         const kept = JSON.parse(readFileSync(lists, 'utf8'));
         for (const list of Object.values(kept)) list.at = Date.now() - 3 * DAY - 60_000;
         writeFileSync(lists, JSON.stringify(kept));
@@ -275,6 +279,30 @@ try {
         check(await gone(p, waits, 120_000) && /0[.]44[.]0/.test((await text(p, card('codex'))) ?? ''), '4g-and-its-row-comes-by-itself', await text(p, card('codex')));
         rmSync(slow, { force: true });
     }
+    // A Git that its package manager did not install: nobody is asked for a newer one, so no look of it failed.
+    const gits = await until(async () => { const said = await text(p, `${card('git')} [data-card-actions]`); return said && !/Still checking/.test(said) ? said : null; }, 60_000);
+    const none = await p.evaluate((s) => document.querySelector(s) !== null, `${card('git')} [data-no-source]`);
+    if (!WIN && existsSync(PACMAN)) check(none, '4i-a-git-from-somewhere-else-has-no-source', gits); else console.log(`Git here: ${gits}`);
+    if (none) {
+        check(gits === 'Genie does not look for newer versions of this copy.' && (await p.evaluate((s) => document.querySelector(s)?.getAttribute('data-card-state'), card('git'))) === 'quiet', '4i-and-its-card-says-so-with-no-button', gits);
+        await pictures('4i-a-copy-without-a-source', 'git', 'card');
+    }
+    // The line at the top counts each card that could not look, and no other.
+    const counted = async () => {
+        const could = await p.evaluate(() => [...document.querySelectorAll('[data-newest-unknown]')].filter((e) => e.textContent.startsWith('Could not look')).map((e) => e.getAttribute('data-newest-unknown')));
+        const top = await p.evaluate(() => Number(document.querySelector('[data-not-looked]')?.getAttribute('data-not-looked') ?? 0));
+        return could.length > 0 && could.length === top && !(none && could.includes('git')) ? could : null;
+    };
+    const could = await until(counted, 60_000);
+    check(could !== null, '4j-the-top-counts-the-sources-that-did-not-answer-alone', could === null ? await text(p, '[data-not-looked]') : could.join(' '));
+    // The whole page as it is without a network.
+    for (const width of [1280, 390]) {
+        await p.size(width, width === 390 ? 3_400 : 1_700);
+        await showCard('git');
+        for (const look of ['light', 'dark']) { await theme(look); await sleep(700); await p.shot(join(OUT, `${WIN ? 'windows' : 'linux'}-4k-the-page-without-a-network-${width}-${look}.png`)); }
+        check((await over()).length === 0, `4k-nothing-lies-over-a-name-at-${width}`, (await over()).join(' '));
+    }
+    await p.size(1440, 900);
     for (const lang of ['node', 'python']) {
         if (!(await p.evaluate((s) => document.querySelector(s) !== null, `${card(lang)} [data-in-use-kind="system"]`))) { console.log(`no ${lang} on this machine: its card is not looked at`); continue; }
         // A newer one that the old list names is still offered.
@@ -298,11 +326,12 @@ try {
     if (await showCard('python') && await showPanel('python')) await pictures('4e-a-second-language', 'python', 'panel', { looks: LOOKS.slice(0, 1) });
 
     // 5. NEVER READ.
-    await startAgain(() => { rmSync(lists, { force: true }); }, card('dotnet'));
+    await startAgain(() => { rmSync(lists, { force: true }); rmSync(ownGit, { force: true }); }, card('dotnet'));
     const lang = await until(() => p.evaluate(() => ['java', 'ruby', 'go', 'python', 'node'].find((l) => document.querySelector(`[data-tool-card="${l}"] [data-card-primary="read-versions"]`)) ?? null), 120_000);
     const claims = await until(async () => { const said = await p.evaluate(() => ['node', 'python', 'ruby', 'go', 'java', 'dotnet'].filter((l) => document.querySelector(`[data-tool-card="${l}"] [data-in-use-kind="system"], [data-tool-card="${l}"] [data-in-use-kind="default"]`)).map((l) => [l, document.querySelector(`[data-tool-card="${l}"] [data-newest-unknown]`)?.textContent ?? 'nothing'])); return said.length > 0 && said.every(([, w]) => /^Could not look for newer versions[.]/.test(w)) ? said : null; }, 60_000);
     check(claims !== null, '5d-without-a-list-no-version-is-called-the-newest', claims === null ? await text(p, card('node')) : claims.map(([l]) => l).join(' '));
     check(/^Could not look for newer versions of /.test((await text(p, '[data-not-looked]')) ?? ''), '5e-and-the-top-of-the-page-says-it', await text(p, '[data-not-looked]'));
+    if (!WIN && existsSync(PACMAN)) check(await until(async () => /^Could not look for newer versions[.]/.test((await newestOf('git')) ?? ''), 60_000), '5h-CONTROL-pacmans-own-git-has-a-source-that-did-not-answer', await text(p, card('git')));
     for (const key of ['node', 'composer', 'playwright']) if (await p.evaluate((s) => document.querySelector(s) !== null, card(key))) await pictures(`5d-${key}-not-looked`, key, 'card');
     const bare = () => p.evaluate(() => [...document.querySelectorAll('[data-tool-card][data-card-state="missing"]')].filter((c) => !c.querySelector('[data-card-actions]')?.textContent.trim()).map((c) => c.getAttribute('data-tool-card')));
     check(await until(async () => (await bare()).length === 0, 20_000), '5g-every-tool-that-is-not-here-has-a-way-to-get-it-or-says-why-not', (await bare()).join(' '));
