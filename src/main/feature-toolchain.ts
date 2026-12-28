@@ -446,6 +446,19 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
             if (!tc) throw new Error('no toolchain runner is wired into this Genie; the update cannot run');
             clearRefusal(next, action.tool);
             if (next.toolchainUpdated?.tool === action.tool) next.toolchainUpdated = null;
+            // Tynn #1437: before the question about what runs on it, so its answer is a plain update.
+            if (action.runtime === true && action.tool === 'php' && action.version && tc.php?.installVcRuntime) {
+                tc.updating?.({ tool: 'php', version: action.version, step: 'Installing the Microsoft Visual C++ runtime' });
+                try {
+                    const vc = await tc.php.installVcRuntime(action.version);
+                    if (!vc.ok) {
+                        refuse(next, 'php', vcRuntimeOutcomeText(action.version, { ok: false, outcome: vc.outcome ?? 'failed', reason: vc.reason }), undefined, action.version);
+                        break;
+                    }
+                } finally {
+                    tc.updating?.(null);
+                }
+            }
             // THE UPDATE-RISK GUARD (core/toolchain-risk.ts), read here in main from what is running NOW — never from the
             // renderer, and never optional: a guard that can be left unwired is not one.
             if (!tc.activity) {

@@ -9,7 +9,7 @@ import { LIMIT_NOTICE_DECK_PREFIX } from './limit-alerts.js';
 import { ACCOUNT_STAYS_DECK_PREFIX } from './account-stays.js';
 import { AGENT_WIDER_DECK_PREFIX, widerIn } from './agent-arrivals.js';
 import { PLAYWRIGHT_NOTICE_DECK_PREFIX } from './playwright-managed.js';
-import { PHP_PATCH_DECK_PREFIX } from './php-releases.js';
+import { PHP_PATCH_DECK_PREFIX, PHP_PATCH_RUNTIME_OPTION } from './php-releases.js';
 import { COMPLIANCE_DECK_PREFIX } from './compliance/consent.js';
 import { TYNN_APPROVAL_DECK_PREFIX } from './tynn-approvals.js';
 import { COUNCIL_DECK_PREFIX, COUNCILS_STOPPED_ID, isCouncilChange } from './council-deck.js';
@@ -63,6 +63,8 @@ export type DeckCommand =
     | { kind: 'playwright-install'; id: string; retry: boolean }
     /** A PHP security patch Genie installed by itself, or could not (main/php-patch-keeper.ts, Tynn #1066): the person has read it. */
     | { kind: 'dismiss-php-patch'; id: string }
+    /** One that waits for a newer Visual C++ runtime (Tynn #1437): install it, then the release. */
+    | { kind: 'php-patch-runtime'; id: string }
     /** A security alert (core/security-notices.ts, Tynn #1118): Open on GitHub opens its page and keeps it; Dismiss puts it away. */
     | { kind: 'open-security-alert'; id: string; url: string }
     | { kind: 'dismiss-security-alert'; id: string }
@@ -249,7 +251,7 @@ export function resolveDeckAnswer(item: DeckItem, optionId: string, note = ''): 
             if (item.id === MAIL_CLOSED_DECK_ID) return { kind: 'open-mail', empty: optionId === MAIL_EMPTY_OPTION };
             if (item.id.startsWith(PLAYWRIGHT_NOTICE_DECK_PREFIX)) return { kind: 'playwright-install', id: item.id, retry: optionId === 'retry' };
             if (item.id === COUNCILS_STOPPED_ID) return { kind: 'answer-council', id: item.id, optionId, note: '' };
-            if (item.id.startsWith(PHP_PATCH_DECK_PREFIX)) return { kind: 'dismiss-php-patch', id: item.id };
+            if (item.id.startsWith(PHP_PATCH_DECK_PREFIX)) return { kind: optionId === PHP_PATCH_RUNTIME_OPTION ? 'php-patch-runtime' : 'dismiss-php-patch', id: item.id };
             if (item.id.startsWith(SECURITY_DECK_PREFIX)) {
                 if (optionId === SECURITY_OPEN_OPTION) return isAlertUrl(item.link) ? { kind: 'open-security-alert', id: item.id, url: item.link } : refuse('this alert carries no GitHub page to open');
                 if (optionId === SECURITY_DISMISS_OPTION) return { kind: 'dismiss-security-alert', id: item.id };
