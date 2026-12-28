@@ -171,17 +171,17 @@ try {
 
     // 5. THE PERSON'S OWN PATH.
     if (!WIN) {
-        const profile = join(home, '.profile');
+        const profile = join(home, '.profile'), profileText = () => (existsSync(profile) ? readFileSync(profile, 'utf8') : 'no .profile');
         await click(p, '[data-machine-path-apply]');
-        check(await has(p, '[data-machine-path-undo]', 30_000) && readFileSync(profile, 'utf8').includes(`${composerDir}/bin`), '5-turned-on-now-it-has-composer', readFileSync(profile, 'utf8'));
+        check(await has(p, '[data-machine-path-undo]', 30_000) && profileText().includes(`${composerDir}/bin`), '5-turned-on-now-it-has-composer', profileText());
         // As a Genie before this one wrote it.
         for (const f of ['.profile', '.bashrc']) if (existsSync(join(home, f))) writeFileSync(join(home, f), readFileSync(join(home, f), 'utf8').replaceAll(`:${composerDir}/bin`, ''));
-        const earlier = readFileSync(profile, 'utf8');
+        const earlier = profileText();
         await again();
-        check(await has(p, '[data-machine-path-add]', 30_000) && readFileSync(profile, 'utf8') === earlier, '5b-an-earlier-genies-is-offered-composer-and-not-changed', await text(p, '[data-machine-path]'));
+        check(await has(p, '[data-machine-path-add]', 30_000) && profileText() === earlier, '5b-an-earlier-genies-is-offered-composer-and-not-changed', await text(p, '[data-machine-path]'));
         await shot('7-own-path', '[data-machine-path]');
         await click(p, '[data-machine-path-add]');
-        check(await gone(p, '[data-machine-path-add]', 30_000) && readFileSync(profile, 'utf8').includes(`${composerDir}/bin`), '5c-added-on-the-press');
+        check(await gone(p, '[data-machine-path-add]', 30_000) && profileText().includes(`${composerDir}/bin`), '5c-added-on-the-press');
     }
 
     // 6. ITS FILE GONE, NO NETWORK: seen at a start, when Genie looks (a minute after it; here at once).

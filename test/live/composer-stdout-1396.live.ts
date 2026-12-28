@@ -80,7 +80,7 @@ const composer = new GenieComposer({
     fetchText: net.text, fetchBytes: net.bytes, phpByGenie: () => true, log: (line) => console.log(`    log: ${line}`),
 });
 const made = await composer.install(true);
-if (made.kind !== 'installed') { console.log(`no Composer to test with: ${JSON.stringify(made)}`); process.exit(1); }
+if (made.kind !== 'installed' || made.version === null) { console.log(`no Composer to test with: ${JSON.stringify(made)}`); process.exit(1); }
 const dirs = composerDirs(toolchain, platform);
 const phar = join(dirs.versions, made.version, 'composer.phar');
 writeFileSync(join(project, 'composer.json'), JSON.stringify({

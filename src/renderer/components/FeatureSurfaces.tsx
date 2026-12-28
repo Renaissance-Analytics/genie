@@ -2159,9 +2159,9 @@ function MachinePathCard({ mp, busy, onAction, refusal }: { mp: NonNullable<NonN
             </span>
             {/* Tynn #1396: turned on before Genie had a Composer of its own. Never added without this press. */}
             {mp.applied && mp.missing ? (
-                <Button size="sm" type="button" color="blue" data-machine-path-add="" disabled={busy} title={`Adds ${mp.missing.join(', ')} to the front of ${mp.where.join(', ')}; nothing else changes`} onClick={() => onAction({ kind: 'toolchain.machinePath', apply: true, consent: true })}>
+                <HostButton size="sm" type="button" color="blue" action="toolchain.machine-path" of="add" data-machine-path-add="" disabled={busy} title={`Adds ${mp.missing.join(', ')} to the front of ${mp.where.join(', ')}; nothing else changes`} run={() => onAction({ kind: 'toolchain.machinePath', apply: true, consent: true })}>
                     Add Composer
-                </Button>
+                </HostButton>
             ) : null}
             {mp.applied ? (
                 <Button size="sm" type="button" data-machine-path-undo="" disabled={busy} title={`Takes Genie's versions back out of ${mp.where.join(', ')}; nothing else changes`} onClick={() => onAction({ kind: 'toolchain.machinePath', apply: false })}>

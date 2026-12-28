@@ -301,7 +301,7 @@ describe('every package carries Genie\'s licence and the notices (Tynn #1202)', 
         const missing = trackTreeProblems({ track, platform: 'win32', arch: 'x64', files: [] }).filter((p) => p.why === 'missing').map((p) => p.file);
         const own = ['LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES'];
         const electron = ['LICENSE.electron.txt', 'LICENSES.chromium.html'];
-        const need = { client: [...own.map((f) => `resources/${f}`), ...electron], browser: own, launcher: own, host: [...own, ...electron, 'resources/runtime/LICENSE.caddy.txt'] }[track];
+        const need = { client: [...own.map((f) => `resources/${f}`), ...electron], browser: own, launcher: own, host: [...own, ...electron, 'resources/runtime/LICENSE.caddy.txt', 'resources/bin/THIRD-PARTY-NOTICES'] }[track];
         expect(missing.filter((f) => /LICENSE|NOTICE/.test(f)).sort()).toEqual([...need].sort());
     });
 
