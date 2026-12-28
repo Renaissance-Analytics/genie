@@ -339,6 +339,19 @@ describe('a terminal opened without some of Genie\u2019s own variables (Tynn #75
         expect(Object.hasOwn(control!, 'MADE_UP_KEY')).toBe(false);
         host.closeAll();
     });
+    it('on Windows under the name this process has it by, however that is written', () => {
+        process.env['Made_Up_Key'] = 'made-up';
+        try {
+            const f = fakeBackend(), file = 'c:\\sys\\tool.exe';
+            const port = fancyTermPort(f.backend, { defaultShell: () => ({ command: file, args: [] }), platform: 'win32', lookup: { platform: 'win32', env: { PATH: 'C:\\sys', SystemRoot: 'C:\\Windows' }, isFile: (p) => p.toLowerCase() === file } });
+            port.open({ cwd: '/synthetic', command: 'tool', without: ['MADE_UP_KEY'] });
+            port.open({ cwd: '/synthetic', command: 'tool' });
+            const [taken, control] = f.created.map((c) => c['env'] as Record<string, string | undefined>);
+            expect(Object.hasOwn(taken!, 'Made_Up_Key')).toBe(true);
+            expect(taken!['Made_Up_Key']).toBeUndefined();
+            expect(Object.hasOwn(control!, 'Made_Up_Key')).toBe(false);
+        } finally { delete process.env['Made_Up_Key']; }
+    });
 });
 
 describe('the engine\u2019s OSC-7 cwd reaches the host (Tynn #1140)', () => {

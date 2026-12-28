@@ -24,15 +24,17 @@ const dirs: string[] = [];
 const folder = () => { const d = mkdtempSync(join(tmpdir(), 'cloud-use-')); dirs.push(d); return d; };
 afterAll(() => { for (const d of dirs) { try { rmSync(d, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); } catch { /* the runner cleans up */ } } });
 
-/** A stand-in Claude Code: it writes down what it was started with, and answers one turn, or fails it in the provider's words. */
-function standIn(fails?: { error: string; text: string }) {
+/** A stand-in Claude Code: it writes down what it was started with, and answers one turn, or fails it in the provider's words. `works`: its turn goes on and on, its input closed or not. */
+function standIn(fails?: { error: string; text: string }, works = false) {
     const dir = folder(), script = join(dir, 'claude.mjs'), told = join(dir, 'told.jsonl');
     writeFileSync(script, `
 import { appendFileSync } from 'node:fs';
 const fails = ${JSON.stringify(fails ?? null)};
 const send = (f) => process.stdout.write(JSON.stringify(f) + String.fromCharCode(10));
 const session_id = '5b0c6a1e-84d2-4c3f-9e7a-0752aaaa0001';
-appendFileSync(${JSON.stringify(told)}, JSON.stringify({ args: process.argv.slice(2), env: process.env }) + String.fromCharCode(10));
+appendFileSync(${JSON.stringify(told)}, JSON.stringify({ args: process.argv.slice(2), env: process.env, pid: process.pid }) + String.fromCharCode(10));
+const works = ${JSON.stringify(works)};
+if (works) setInterval(() => {}, 1000);
 let buffer = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (chunk) => {
@@ -42,16 +44,16 @@ process.stdin.on('data', (chunk) => {
     for (const line of lines.filter((l) => l.trim() !== '')) {
         const frame = JSON.parse(line);
         if (frame.type === 'control_request') send({ type: 'control_response', response: { subtype: 'success', request_id: frame.request_id, response: {} } });
-        if (frame.type !== 'user') continue;
+        if (frame.type !== 'user' || works) continue;
         send({ type: 'system', subtype: 'init', session_id, claude_code_version: '2.1.330', model: 'example.haiku-1', tools: [], mcp_servers: [], cwd: process.cwd() });
         const text = fails ? fails.text : 'OK';
         send({ type: 'assistant', session_id, parent_tool_use_id: null, ...(fails ? { error: fails.error } : {}), message: { id: 'm', model: fails ? '<synthetic>' : 'example.haiku-1', content: [{ type: 'text', text }], usage: { input_tokens: 1, output_tokens: 1 } } });
         send({ type: 'result', subtype: 'success', is_error: fails !== null, stop_reason: fails ? 'stop_sequence' : 'end_turn', session_id, num_turns: 1, result: text, usage: { input_tokens: 1, output_tokens: 1 } });
     }
 });
-process.stdin.on('end', () => process.exit(0));
+process.stdin.on('end', () => { if (!works) process.exit(0); });
 `);
-    return { script, starts: (): Array<{ args: string[]; env: Record<string, string> }> => (existsSync(told) ? readFileSync(told, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as never) : []) };
+    return { script, starts: (): Array<{ args: string[]; env: Record<string, string>; pid: number }> => (existsSync(told) ? readFileSync(told, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as never) : []) };
 }
 const tryIt = (script: string, place: CloudPlace, env: Record<string, string> = {}) => testCloudAccount({ label: 'Work account', place, configDir: folder(), cwd: join(folder(), 'empty'), launch: { binary: process.execPath, binaryArgs: [script], parentEnv: { ...process.env, ...env } }, timeoutMs: 20_000 });
 
@@ -91,6 +93,50 @@ describe('one small paid turn (Tynn #752)', () => {
         await vi.waitFor(() => expect(t.states()).toEqual({ account_1: { state: 'failed', reason: 'Claude Code is not installed.', at: 5 } }));
         t.forget('account_1');
         expect(t.states()).toEqual({});
+    });
+    const runs = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    /** A turn that goes on, on a real process, and the tests that asked for it. */
+    const going = async () => {
+        const s = standIn(undefined, true);
+        const t = new CloudTests({ turn: (run) => run({ signal: new AbortController().signal, gone: () => {} }), changed: () => {}, now: () => 5,
+            test: (account, reading) => testCloudAccount({ label: account.label, place: AWS, configDir: folder(), cwd: join(folder(), 'empty'), launch: { binary: process.execPath, binaryArgs: [s.script] }, reading }) });
+        t.run(cloudAccount());
+        await vi.waitFor(() => expect(s.starts()).toHaveLength(1), 15_000);
+        const { pid } = s.starts()[0]!;
+        return { t, pid, away: () => { try { process.kill(pid, 'SIGKILL'); } catch { /* it ended */ } } };
+    };
+    it('an account that is forgotten while its test runs: the turn is ended with its process, and costs nothing more', async () => {
+        const { t, pid, away } = await going();
+        try {
+            expect(runs(pid)).toBe(true);
+            void t.forget('account_1');
+            await vi.waitFor(() => expect(runs(pid)).toBe(false), 15_000);
+            expect(t.states()).toEqual({});
+        } finally { away(); }
+    }, 40_000);
+    it.each(['end', 'quit'] as const)('%s: over only when its process is, so its folder is free', async (how) => {
+        const { t, pid, away } = await going();
+        try {
+            expect(await (how === 'end' ? t.end('account_1') : t.quit())).toBe(true);
+            expect(runs(pid)).toBe(false);
+            expect(t.states()).toEqual({});
+        } finally { away(); }
+    }, 40_000);
+    it('one that still waits for its turn never starts; one whose process stays is said to be there', async () => {
+        const turns: Array<() => void> = [];
+        const test = vi.fn(async (_account: AccountRecord, reading: { gone: (left: Promise<unknown>) => void }) => { reading.gone(new Promise(() => {})); return { ok: true as const, model: null }; });
+        const t = new CloudTests({ turn: (run) => new Promise((ok) => { turns.push(() => ok(run({ signal: new AbortController().signal, gone: () => {} }))); }), test, changed: () => {}, now: () => 5 });
+        t.run(cloudAccount());
+        expect(await t.end('account_1')).toBe(true);
+        turns.shift()!();
+        await new Promise((r) => setTimeout(r, 20));
+        expect([test.mock.calls.length, t.states()]).toEqual([0, {}]);
+        t.run(cloudAccount());
+        turns.shift()!();
+        await vi.waitFor(() => expect(t.states()).toMatchObject({ account_1: { state: 'works' } }));
+        expect(await t.end('account_1', 50)).toBe(false);
+        // How that one went is still so.
+        expect(t.states()).toMatchObject({ account_1: { state: 'works' } });
     });
     it('is only for a cloud account', () => {
         const test = vi.fn(), { t } = tests(test);
@@ -134,6 +180,20 @@ describe('before the switch (Tynn #752)', () => {
         const s = signIns({ cloudNotes: (place, label) => [`${label} in ${place.kind}`] });
         expect(await s.switchTo('account_1')).toMatchObject({ ok: false, confirm: { notes: ['Work account in bedrock'] } });
         expect(await s.addCloud('Second account', AWS)).toMatchObject({ ok: false, confirm: { notes: ['Second account in bedrock'] } });
+    });
+    it('signing out ends the test turn there first, and once more before the folder goes; one that will not end keeps both', async () => {
+        const events: string[] = [];
+        const out = async (...ends: boolean[]) => {
+            events.length = 0;
+            return signIns({ endTest: async () => { events.push('test ended'); return ends.shift()!; }, logout: async () => { events.push('signed out'); }, removeDir: () => { events.push('folder gone'); return { ok: true }; }, forget: async () => { events.push('forgotten'); } }).signOut('account_1');
+        };
+        expect(await out(true, true)).toEqual({ ok: true });
+        expect(events).toEqual(['test ended', 'signed out', 'test ended', 'folder gone', 'forgotten']);
+        const refused = { ok: false, reason: 'The test turn on Work account is still ending. Try again in a moment.' };
+        expect(await out(false)).toEqual(refused);
+        expect(events).toEqual(['test ended']);
+        expect(await out(true, false)).toEqual(refused);
+        expect(events).toEqual(['test ended', 'signed out', 'test ended']);
     });
     it('Genie quits: the provider’s program is ended, and quitting waits for that', async () => {
         const events: string[] = [];
@@ -187,6 +247,15 @@ describe('in genie-host (Tynn #752)', () => {
         const shutdown = source.slice(source.indexOf('async function shutdown(why: string)'));
         expect(shutdown.indexOf('claudeSignIns.quit(')).toBeGreaterThan(-1);
         expect(shutdown.indexOf('claudeSignIns.quit(')).toBeLessThan(shutdown.indexOf('terminalHost.closeAll()'));
+    });
+    it('a test turn, which costs money, is ended when Genie quits, when its account is forgotten and before a sign-out', () => {
+        const shutdown = source.slice(source.indexOf('async function shutdown(why: string)'));
+        expect(shutdown.indexOf('cloudTests.quit()')).toBeGreaterThan(-1);
+        expect(shutdown.indexOf('cloudTests.quit()')).toBeLessThan(shutdown.indexOf('terminalHost.closeAll()'));
+        expect(source.match(/await cloudTests\.forget\(/g)).toHaveLength(2);
+        expect(source).toContain('endTest: (id) => cloudTests.end(id),');
+        // None begins in a folder that is being signed in to, or taken away.
+        expect(source.slice(source.indexOf("action.kind === 'test-account'"), source.indexOf("action.kind === 'read-usage'"))).toContain('claudeSignIns.busy(');
     });
 });
 
