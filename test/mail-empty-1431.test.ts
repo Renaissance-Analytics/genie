@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { keptDays, olderMail, whoseMail } from '../src/core/genie-mail-keep.js';
+import { idsShown, keptDays, olderMail, whoseMail } from '../src/core/genie-mail-keep.js';
 import type { CallContext } from '../src/core/remote-protocol.js';
 import { sectionOf } from '../src/core/settings-nav.js';
 import { SETTINGS } from '../src/core/settings.js';
@@ -124,6 +124,51 @@ describe('2. whose mail: every mail counted, by workspace', () => {
 
     it('with no Mailpit to read it is refused in words, never answered with none', async () => {
         await expect(new PersonMail({ reader: () => null, inboxes: () => INBOXES, workspaceName: () => null }, () => {}).whose()).rejects.toThrow(/Genie Mail is not running/);
+    });
+});
+
+describe('2. one workspace’s mail at a time', () => {
+    const stray = (id: string, over: Partial<MailpitSummary> = {}) => summary(id, { To: [who('stranger@example.test')], From: who('b@example.test'), ...over });
+    const listed = async (messages: MailpitSummary[], show?: string | null, port: Partial<ReturnType<typeof fakeMailpit>['port']> = {}) => {
+        const f = fakeMailpit({ messages });
+        return await new PersonMail({ ...f.port, ...port }, () => {}).list(undefined, { show });
+    };
+
+    it('every workspace that has mail, by name so none moves as mail comes; then what is no workspace’s; counted past the 100 of the page', async () => {
+        const got = await listed([...many(16, orbit, 'o'), ...many(240, (id) => cedar(id, { Read: id !== 'c0' }), 'c'), stray('x1'), stray('x2', { Read: true })]);
+        expect(got.groups).toEqual([{ id: 'ws-cedar', name: 'cedar-shop', count: 240, unread: 1 }, { id: 'ws-orbit', name: 'orbit-api', count: 16, unread: 16 }, { id: '', name: 'No workspace', count: 2, unread: 1 }]);
+        expect([got.show, got.total, got.unread, got.items.length]).toEqual([null, 258, 18, 100]);
+    });
+
+    it('with all of it some workspace’s there is no such button', async () => {
+        expect((await listed([orbit('o1')])).groups!.map((g) => g.id)).toEqual(['ws-orbit']);
+    });
+
+    it('a workspace’s newest 100 are of ITS mail, however much of another’s is newer', async () => {
+        const got = await listed([...many(240, cedar, 'c'), ...many(120, orbit, 'o')], 'ws-orbit');
+        expect(got.items.map((i) => i.id)).toEqual(many(100, orbit, 'o').map((m) => m.ID));
+        expect([got.show, got.total]).toEqual(['ws-orbit', 360]);
+        expect(got.groups!.find((g) => g.id === 'ws-orbit')!.count).toBe(120);
+    });
+
+    it('what is no workspace’s can be shown by itself', async () => {
+        expect((await listed([orbit('o1'), stray('x1'), cedar('c1')], '')).items.map((i) => i.id)).toEqual(['x1']);
+    });
+
+    it('a workspace with no mail (any more): none, and never all of it', async () => {
+        const got = await listed([orbit('o1')], 'ws-gone');
+        expect([got.items, got.show, got.total]).toEqual([[], 'ws-gone', 1]);
+    });
+
+    it('two workspaces of one name are told apart by their mail address', async () => {
+        expect((await listed([orbit('o1'), cedar('c1')], null, { workspaceName: () => 'shop' })).groups!.map((g) => [g.id, g.name])).toEqual([['ws-cedar', 'shop (cedar)'], ['ws-orbit', 'shop (orbit)']]);
+    });
+
+    it('the question names what is no workspace’s too', async () => {
+        const f = fakeMailpit({ messages: [orbit('o1'), stray('x1')] });
+        const whose = await new PersonMail(f.port, () => {}).whose();
+        expect(whose.none).toEqual(['x1']);
+        expect([idsShown(whose, null), idsShown(whose, ''), idsShown(whose, 'ws-orbit'), idsShown(whose, 'ws-gone')]).toEqual([['o1', 'x1'], ['x1'], ['o1'], []]);
     });
 });
 
@@ -251,6 +296,15 @@ describe('mark all read', () => {
         await mail.readAll();
         expect(f.pool.filter((m) => !m.Read).map((m) => m.ID)).toEqual(['late']);
         expect(mail.section().unread).toBe(1);
+    });
+
+    it('of the workspace that is shown, and of no other; what is no workspace’s by itself; a workspace that is gone: nothing', async () => {
+        const messages = () => [...many(3, orbit, 'o'), ...many(2, cedar, 'c'), summary('x1', { To: [who('stranger@example.test')], From: who('b@example.test') })];
+        for (const [show, marked] of [['ws-orbit', ['o0', 'o1', 'o2']], ['', ['x1']], ['ws-gone', []]] as const) {
+            const f = fakeMailpit({ messages: messages() });
+            expect(await new PersonMail(f.port, () => {}).readAll(show)).toEqual({ did: 'read', asked: marked.length, left: 0 });
+            expect(f.pool.filter((m) => m.Read).map((m) => m.ID), show).toEqual(marked);
+        }
     });
 
     it('stopping half way says how many are left', async () => {
@@ -513,6 +567,24 @@ describe('5. who may, through the window’s own actions', () => {
         expect(read.unread).toBe(0);
         const later = (await host.snapshot(context)).mail!;
         expect([later.whose ?? null, later.done ?? null, later.list ?? null]).toEqual([null, null, null]);
+    });
+
+    it('the list that comes with it is of the workspace that is shown; marking read keeps to it', async () => {
+        const f = fakeMailpit();
+        const host = await make(f.port);
+        const gone = (await host.act({ kind: 'mail.delete', ids: ['m4'], show: 'ws-orbit' }, owner)).mail!;
+        expect([gone.list!.show, gone.list!.items.map((i) => i.id)]).toEqual(['ws-orbit', ['m2']]);
+        const read = (await host.act({ kind: 'mail.readAll', show: 'ws-cedar' }, owner)).mail!;
+        expect([read.done, read.list!.items.map((i) => i.id)]).toEqual([{ did: 'read', asked: 0, left: 0 }, ['m3']]);
+        expect(f.pool.find((m) => m.ID === 'm2')!.Read).toBe(false);
+        expect((await host.act({ kind: 'mail.list', show: 'ws-cedar' }, owner)).mail!.list!.items.map((i) => i.id)).toEqual(['m3']);
+    });
+
+    it('something that names no workspace is refused, never taken as all of them', async () => {
+        const f = fakeMailpit();
+        const host = await make(f.port);
+        for (const show of [1, {}, ['ws-orbit'], true, 'x'.repeat(300)]) for (const kind of ['mail.readAll', 'mail.list'] as const) await expect(host.act({ kind, show } as never, owner), JSON.stringify(show)).rejects.toThrow(/which workspace/);
+        expect(f.asked.filter((a) => a.startsWith('markRead:'))).toEqual([]);
     });
 
     it('Mailpit gone after a delete that stopped: the answer still comes, with what is known', async () => {
