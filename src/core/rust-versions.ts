@@ -3,9 +3,9 @@
  *
  * rustup is Rust's official installer; it verifies every component it downloads against the channel's manifest, and
  * rustup-init's own sha256 is published beside it. Genie uses rustup ONLY as the downloader, in a staging home, and
- * keeps the toolchain directory itself — relocatable, measured: its own bin/ builds and runs a program through a
- * symlink with no rustup proxies and no RUSTUP_HOME. The stable
- * release there is comes from its channel (core/language-releases.ts, Tynn #984).
+ * keeps the toolchain directory itself — relocatable, measured: its own bin/ builds and runs a program through a symlink
+ * with no rustup proxies and no RUSTUP_HOME. The stable release there is comes from its channel
+ * (core/language-releases.ts, Tynn #984).
  */
 
 export type RustPlatform = 'win32' | 'linux' | 'darwin';

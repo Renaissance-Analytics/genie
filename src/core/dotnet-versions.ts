@@ -4,8 +4,7 @@
  * Microsoft publishes every .NET SDK as an archive per OS and architecture (`dotnet-sdk-10.0.402-win-x64.zip`,
  * `…-linux-x64.tar.gz`), and each archive's sha512 in its channel's `releases.json` — the same publication the archive
  * comes from. Measured on the Windows test VM (2026-10-25): the archive is flat (dotnet at its top) and relocatable, and
- * nothing is registered. Which SDKs there are is Microsoft's own index to say
- * (core/language-releases.ts, Tynn #984).
+ * nothing is registered. Which SDKs there are is Microsoft's own index to say (core/language-releases.ts, Tynn #984).
  */
 
 export type DotnetPlatform = 'win32' | 'linux' | 'darwin';

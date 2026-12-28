@@ -5,8 +5,8 @@
  * each zip's sha256, in `index-windows.json`. Measured on the Windows test VM (2026-10-24, 3.15.1): the zip is flat
  * (python.exe at its top), relocatable, carries venv, ensurepip and pip, and writes nothing to the registry — unlike the
  * .exe installer, which registers per user and repairs an existing install of the same version, and the embeddable zip,
- * which has no venv or pip. Genie offers what python.org names (core/language-releases.ts, Tynn #984)
- * and reads each zip's checksum from that index at install time.
+ * which has no venv or pip. Genie offers what python.org names (core/language-releases.ts, Tynn #984) and reads each
+ * zip's checksum from that index at install time.
  *
  * LINUX (TC4b): python.org publishes source only, so Genie builds its gzipped tarball (the owner's decision 2: no
  * third-party builds), the sha256 read from python.org's release-files API for that version's release. macOS is refused

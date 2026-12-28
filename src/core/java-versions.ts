@@ -5,10 +5,10 @@ import { newestFirst } from './patch-line.js';
  * 2026-10-25: Eclipse Temurin).
  *
  * Adoptium publishes each Temurin JDK as an archive per OS and architecture (a .zip on Windows, a .tar.gz on Linux) and
- * its sha256 in its per-release API — the same publication the archive comes from. The newest of each LTS line is
- * asked for this OS and processor (core/language-releases.ts, Tynn #984): on 2026-10-25 Windows and Linux sat on DIFFERENT
- * patch releases (Windows had a .1 respin). So a version Genie manages is named by its release id (`25.0.5+8`). macOS is not supported (the owner,
- * 2026-10-25).
+ * its sha256 in its per-release API — the same publication the archive comes from. The newest of each LTS line is asked
+ * for this OS and processor (core/language-releases.ts, Tynn #984): on 2026-10-25 Windows and Linux sat on DIFFERENT
+ * patch releases (Windows had a .1 respin). So a version Genie manages is named by its release id (`25.0.5+8`). macOS is
+ * not supported (the owner, 2026-10-25).
  */
 
 export type JavaOs = 'win32' | 'linux';

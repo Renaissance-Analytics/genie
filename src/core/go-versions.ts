@@ -3,8 +3,8 @@
  * 2026-10-25: "rest of the toolchain"; plan `.ai/plans/genie-2-toolchain-rest.md`, row TC2a).
  *
  * go.dev publishes relocatable builds for every OS, and the sha256 of every archive in its own JSON index. Genie offers
- * what go.dev names there (core/language-releases.ts, Tynn #984) and reads each archive's checksum from that index at install time — the same publication
- * the archive comes from.
+ * what go.dev names there (core/language-releases.ts, Tynn #984) and reads each archive's checksum from that index at
+ * install time — the same publication the archive comes from.
  */
 
 export type GoPlatform = 'win32' | 'linux' | 'darwin';
