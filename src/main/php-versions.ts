@@ -9,6 +9,7 @@ import {
     vcRuntimeAsked,
     vcRuntimeForBuild,
     vcRuntimeForVersion,
+    vcRuntimeOutcomeText,
     type VcRuntimeNeeds,
     vcRuntimeAtLeast,
     managedCgiCommand,
@@ -100,7 +101,7 @@ export interface PhpVersionsPorts {
      * `enginePrerequisites`, genie#209). Absent = nothing to ensure. `min` (Tynn #1066): the build's toolset needs at
      * least this runtime version (`14.50` for vs18) — an older one is updated, or the answer says why it could not be.
      */
-    readonly ensureVcRuntime?: (min?: string) => Promise<{ ok: true } | { ok: false; reason: string }>;
+    readonly ensureVcRuntime?: (min?: string) => Promise<{ ok: true } | { ok: false; reason: string; outcome?: string }>;
     readonly progress?: (step: string | null) => void;
     /** How many compile jobs a source build runs at once (Linux). */
     readonly cpus?: number;
@@ -139,7 +140,7 @@ export type PhpInstallOutcome =
     | { readonly kind: 'already-installed'; readonly version: string }
     | { readonly kind: 'installed'; readonly version: string; readonly dir: string }
     /** `needsRuntime` (Tynn #1437): only because this machine's Visual C++ runtime is older than this version. */
-    | { readonly kind: 'not-installed'; readonly reason: string; readonly needsRuntime?: string };
+    | { readonly kind: 'not-installed'; readonly reason: string; readonly needsRuntime?: string; /** Microsoft has none new enough. */ readonly noneNewer?: true };
 
 export type PhpRemoveOutcome = { readonly kind: 'refused'; readonly reason: string } | { readonly kind: 'removed'; readonly version: string };
 
@@ -390,6 +391,7 @@ export async function installPhpVersion(asked: string, consent: boolean, ports: 
         if (vcMin !== null && ports.ensureVcRuntime) {
             say(`PHP ${version}: making sure the Microsoft Visual C++ runtime is ${vcMin} or newer`);
             const vc = await ports.ensureVcRuntime(vcMin);
+            if (!vc.ok && vc.outcome === 'none-newer') return { kind: 'not-installed', needsRuntime: vcMin, noneNewer: true, reason: vcRuntimeOutcomeText(version, { ok: false, outcome: vc.outcome, reason: vc.reason }) };
             if (!vc.ok) return runtimeRefusal(version, vcMin, file, vc.reason, 'Nothing was downloaded');
         }
 

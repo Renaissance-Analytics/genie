@@ -213,6 +213,8 @@ export function plainRefusal(reason: string): { text: string; install?: string; 
     if (reason.startsWith('The Microsoft Visual C++ runtime was not installed:')) {
         return reason.length <= 120 ? { text: reason, vcRuntime: true } : { text: `${reason.split(/;\s|\s\(/)[0]!.replace(/[.\s]+$/, '')}.`, vcRuntime: true, details: reason };
     }
+    // Nothing to press and nothing more to say (Tynn #1437).
+    if (/^PHP [\d.]+ cannot run here yet: /.test(reason)) return { text: reason };
     const stale = /current (\w[\w.]*) [\d.]+ build is ([\d.]+), not ([\d.]+)/i.exec(reason);
     if (stale) return { text: `${stale[1]} ${stale[3]} isn't available any more.`, install: stale[2]!, details: reason };
     const missing = /^(\w[\w.]*) ([\d.]+) is not a version Genie manages here/i.exec(reason);

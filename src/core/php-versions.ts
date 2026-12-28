@@ -132,6 +132,8 @@ export function vcRuntimeOutcomeText(version: string, result: { readonly ok: fal
         case 'declined': return `${lead}: administrator approval was declined.`;
         case 'no-answer': return `${lead}: no administrator approval came.`;
         case 'restart': return `The Microsoft Visual C++ runtime is installed. Restart Windows, then install PHP ${version}.`;
+        // Nothing to install helps (Tynn #1437), so no button: the words are the card's.
+        case 'none-newer': return `PHP ${version} cannot run here yet: ${result.reason}.`;
         default: return `${lead}: ${result.reason.replace(/[.\s]+$/, '')}.`;
     }
 }

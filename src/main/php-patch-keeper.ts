@@ -116,7 +116,7 @@ async function securityPatch(ports: PhpPatchPorts, catalog: PhpCatalog, line: st
     const outcome = await ports.install(target, progress);
     if (outcome.kind === 'refused' || outcome.kind === 'not-installed') {
         result.failed.push({ version: target, reason: outcome.reason });
-        ports.notices.put({ version: target, line, replaced: have, why, failed: outcome.reason, ...(outcome.kind === 'not-installed' && outcome.needsRuntime !== undefined ? { runtime: 'needed' as const } : {}), sitesOnLine: [] });
+        ports.notices.put({ version: target, line, replaced: have, why, failed: outcome.reason, ...(outcome.kind === 'not-installed' && outcome.needsRuntime !== undefined ? (outcome.noneNewer ? { runtime: 'none' as const, runtimeSaid: outcome.reason } : { runtime: 'needed' as const }) : {}), sitesOnLine: [] });
         ports.log?.(`php updates: PHP ${target} was not installed: ${outcome.reason}`);
         return;
     }
@@ -165,8 +165,8 @@ export interface PhpPatchNotice {
     readonly why: string;
     /** Set when the install failed: why. */
     readonly failed?: string;
-    /** It failed for want of a newer Visual C++ runtime (Tynn #1437): `restart` = that is in, and Windows must restart to load it. */
-    readonly runtime?: 'needed' | 'restart';
+    /** It failed for want of a newer Visual C++ runtime (Tynn #1437): `restart` = that is in, and Windows must restart to load it; `none` = Microsoft has none new enough. */
+    readonly runtime?: 'needed' | 'restart' | 'none';
     /** What the person's press of the runtime's button came to. */
     readonly runtimeSaid?: string;
     /** Set when it was installed and did not serve, so Genie took it away again: why. */
@@ -242,7 +242,7 @@ export class PhpPatchNotices {
         if (came.ok) { await ports.pass(); return; }
         // Dismissed, or another release's by now: nothing is put back.
         if (this.#items.get(asked.line)?.version !== asked.version) return;
-        this.put({ ...asked, ...(came.outcome === 'restart' ? { runtime: 'restart' as const } : {}), runtimeSaid: vcRuntimeOutcomeText(asked.version, { ...came, outcome: came.outcome ?? 'failed' }) });
+        this.put({ ...asked, ...(came.outcome === 'restart' ? { runtime: 'restart' as const } : came.outcome === 'none-newer' ? { runtime: 'none' as const } : {}), runtimeSaid: vcRuntimeOutcomeText(asked.version, { ...came, outcome: came.outcome ?? 'failed' }) });
     }
 
     dismiss(id: string): boolean {
@@ -272,6 +272,7 @@ const bad = (n: PhpPatchNotice): boolean => n.failed !== undefined || n.didNotSe
 
 function noticeDetail(n: PhpPatchNotice): string {
     if (n.runtime === 'restart') return `${sentence(n.why)}. The Microsoft Visual C++ runtime PHP ${n.version} needs is installed. Restart Windows, and Genie installs PHP ${n.version} by itself. PHP ${n.replaced} stays in use until then.`;
+    if (n.runtime === 'none') return `${sentence(n.why)}. ${sentence(n.runtimeSaid ?? '')}. PHP ${n.replaced} stays in use. Genie looks again at its next check.`;
     if (n.runtime === 'needed') return `${sentence(n.why)}. PHP ${n.version} needs a newer Microsoft Visual C++ runtime. PHP ${n.replaced} stays in use until it is installed.${n.runtimeSaid ? ` ${n.runtimeSaid}` : ''}`;
     if (n.failed !== undefined) return `${sentence(n.why)}. Installing PHP ${n.version} failed: ${sentence(n.failed)}. Genie tries again on its next check; Toolchain → PHP installs it by hand.`;
     if (n.didNotServe !== undefined) return `${sentence(n.why)}. Genie installed PHP ${n.version} and took it away again: ${sentence(n.didNotServe)}. PHP ${n.replaced} is still in use. Toolchain → PHP tries it again.`;
