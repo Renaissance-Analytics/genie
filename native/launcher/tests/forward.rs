@@ -193,7 +193,7 @@ fn a_record_that_names_the_forwarder_itself_or_something_else_is_not_followed() 
     assert_eq!(found(&genie), Some(genie.clone()), "CONTROL: the launcher the record names");
     assert_eq!(found(&at), None);
     assert_eq!(found(&other), None);
-    assert_eq!(found(&base.join("gone").join("Genie.exe")), None);
+    assert_eq!(found(&base.join("gone").join(genie.file_name().unwrap())), None);
     std::fs::remove_file(r.runtime_dir().join("launcher.json")).unwrap();
     assert_eq!(forward::launcher(&r, Some(genie.clone())), Some(genie), "with no record, where it is installed");
 }
