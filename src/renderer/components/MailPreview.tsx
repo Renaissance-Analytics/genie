@@ -344,7 +344,7 @@ function Opened({ message, view, onView, asks }: { message: GenieMailMessage; vi
 
 export interface MailPreviewProps {
     id: string;
-    /** Its row in the list, until it is read. */
+    /** Its row in the list: what is known until it is read, and when it came. */
     item: GenieMailItem | null;
     message: GenieMailMessage | null;
     problem?: string | null | undefined;
@@ -364,7 +364,8 @@ export function MailPreview({ id, item, message, problem, now, view, onView, ask
             <div className="flex shrink-0 items-start gap-2 px-5 pt-4">
                 <Button type="button" size="xs" variant="ghost" icon="arrow-left" data-mail-back="" aria-label="Back to the list" title="Back to the list" onClick={onBack} className="@[1020px]:hidden" />
                 <h2 data-mail-subject="" className="max-h-[6.5rem] min-w-0 flex-1 overflow-y-auto text-[15px] font-semibold text-[var(--fg-1)] [overflow-wrap:anywhere]">{known ? known.subject || '(no subject)' : null}</h2>
-                {known && Number.isFinite(known.at) ? <span className="shrink-0 pt-0.5 font-mono text-[11px] text-[var(--fg-4)]">{ago(known.at, now)}</span> : null}
+                {/* When it came, which only its row knows; the mail itself has the date the app wrote (Details). */}
+                {item && Number.isFinite(item.at) ? <span className="shrink-0 pt-0.5 font-mono text-[11px] text-[var(--fg-4)]">{ago(item.at, now)}</span> : null}
                 {onDelete ? <HostButton action="mail.delete" of={id} type="button" size="sm" variant="ghost" icon="trash-2" data-action="mail-delete-open" className="border border-[var(--border-2)]" run={() => onDelete([id])}>Delete</HostButton> : null}
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-2 pb-[calc(1.25rem+var(--toast-clear,0px))]">
