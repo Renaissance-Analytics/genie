@@ -192,6 +192,11 @@ export interface TurnOutcomeLike {
     readonly unsolicitedTurnId?: string;
 }
 
+/** How long the provider has to answer as it starts, how long it is quiet once it has said all it had to, and how often that is looked at. */
+const START_ANSWER_MS = 30_000;
+export const QUIET_MS = 1_000;
+const QUIET_LOOKS = 5;
+
 /** How a turn can end that is the provider's stop without being an error (ACP `stopReason`; Tynn #859). */
 const PROVIDER_STOP_REASONS: ReadonlySet<string> = new Set(['refusal', 'max_tokens', 'max_turn_requests']);
 
@@ -2049,6 +2054,22 @@ export class AgentSession {
     releaseIntoTurn(): void {
         this.#flushAfterTurn(true);
         this.#changed();
+    }
+
+    /**
+     * THE PROVIDER HAS SAID WHAT ITS LAST PROCESS LEFT UNFINISHED (Tynn #1119). Measured with Claude Code 2.1.358: a resumed process that had
+     * background work reports it as stopped, and ends one or more turns of its own with nothing in them, whether or not it was handed
+     * anything. The driver gives the first of those ends to a prompt handed over before it: that turn reads as over while the agent has yet to
+     * begin, and a Stop then reaches nobody. So a prompt for such a process waits until it answers and has been quiet for a moment.
+     */
+    async startReported(later: (ms: number, fire: () => void) => unknown): Promise<void> {
+        const driver = this.#driver;
+        if (!driver?.ping || !(await driver.ping({ timeoutMs: START_ANSWER_MS }))) return;
+        for (let looks = 0; looks < QUIET_LOOKS && this.running && !this.#ended; looks += 1) {
+            const last = driver.lastFrameAt;
+            await new Promise<void>((resolve) => { later(QUIET_MS, resolve); });
+            if (driver.lastFrameAt === last) return;
+        }
     }
 
     /** True = it was still held, and now it is not. */

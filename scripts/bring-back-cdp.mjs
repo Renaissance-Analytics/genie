@@ -8,7 +8,7 @@
  *
  *   1  CONTROL: a helper with a wait of its own, a wait of the agent and two scheduled jobs (one of them for once) run: seen as processes
  *   2  Restart is pressed and a message typed at once: it waits, with the reason, and the waits are dead
- *   3  the helper, its wait and the agent's wait run again, the chat has the one line, and only then the message is answered
+ *   3  the helper, its wait and the agent's wait run again, asked for once, the chat has the one line, and only then the message is answered
  *   4  the scheduled jobs are there once each, and Genie asked for none of them
  *   5  Genie is quit whole and started again: the same comes back, with nobody typing anything
  * Exit 0 all proven, 1 not, 2 not a machine for it.
@@ -82,7 +82,6 @@ try {
     const added = await inPage((ws) => window.genieTest.addAgent(ws, { name: 'atlas', purpose: 'Watches builds.', provider: 'claude' }), workspace);
     if (!check(added?.ok === true, '1a. an agent on Claude Code is added', added?.reason)) throw new Error('no agent');
     await inPage((id) => { window.location.hash = `#genie://agent/${id}?tab=stream`; return true; }, added.id);
-    const idle = () => until(() => inPage((id) => window.genieTest.agentDetail(id).then((d) => d?.session?.running === true && !d.session.inTurn), added.id), 120_000);
     const soon = new Date(Date.now() + 90 * 60_000);
     await say([
         'Do exactly these steps, each with the tool it names, and then stop. This is a test of background work.',
@@ -94,13 +93,17 @@ try {
     ].join('\n'));
     const [mainFirst, helperFirst] = [await until(() => waits('wait-for.sh', MAIN)[0], 120_000), await until(() => waits('wait-for.sh', HELPER)[0], 120_000)];
     if (!check(Boolean(mainFirst && helperFirst), '1b. CONTROL: the agent’s wait and the helper’s own wait are processes of this machine', `${mainFirst} ${helperFirst}`)) console.log(`  why: ${await whyOf(cdp, added.id)}`);
-    await idle();
+    check(await until(async () => ((await said()).some((t) => t.includes('READY')) ? true : null), 120_000) === true, '1c. and its turn is over');
     await sleep(3_000);
     await shot('01-work-in-the-background');
 
     step('2', 'Restart, and a message at once');
     await press('[data-action="restart"]');
     await say('What is 17 times 23? Answer with the number only, and use no tools.');
+    // While its old process ends the message is refused and stays in the box, as at any Restart: pressed again until it is taken.
+    let refused = 0;
+    while ((await chat()).includes('is still stopping') && refused < 200) { refused += 1; await sleep(100); await press(`${BOX} [data-react-fancy-prompt-input-send]`); await sleep(100); }
+    console.log(`  refused while the old process ended: ${refused} times`);
     const waiting = await until(async () => ((await chat()).includes('its background work is started again first') ? true : null), 60_000, 100);
     await shot('02-the-message-waits');
     check(waiting === true, '2a. the message waits, and says for what', waiting ? '' : (await chat()).slice(-400));
@@ -113,14 +116,14 @@ try {
     check(typeof line === 'string' && line.includes('1 helper, 2 background commands'), '3b. the chat says so in one line', String(line));
     check(await until(async () => ((await said()).some((t) => /(^|[^0-9])391([^0-9]|$)/.test(t)) ? true : null), 120_000) === true, '3c. then the message is answered', JSON.stringify(await said()).slice(-400));
     check(waits('wait-for.sh', MAIN).length === 1 && waits('wait-for.sh', HELPER).length === 1, '3d. each once');
-    await idle();
+    const doubted = async () => (await chat()).split('Genie sees no sign').length - 1;
+    check(await doubted() === 0, '3e. and it was asked once');
     await sleep(1_000);
     await shot('03-it-came-back');
 
     step('4', 'the scheduled jobs');
     await say('Call CronList now. Then reply with one line for each job it lists: the word JOB, then its cron expression.');
-    await idle();
-    const jobs = await until(async () => { const all = (await said()).at(-1) ?? ''; return /JOB/.test(all) ? all : null; }, 60_000) ?? '';
+    const jobs = await until(async () => { const all = (await said()).at(-1) ?? ''; return /JOB/.test(all) ? all : null; }, 180_000) ?? '';
     const count = (cron) => jobs.split('\n').filter((l) => l.includes('JOB') && l.includes(cron)).length;
     check(count('7 3 * * *') === 1, '4a. the recurring one is there once', JSON.stringify(jobs).slice(0, 300));
     check(count(`${soon.getMinutes()} ${soon.getHours()} ${soon.getDate()}`) === 1, '4b. so is the one that fires once', JSON.stringify(jobs).slice(0, 300));
@@ -137,6 +140,7 @@ try {
     check(third.every(Boolean), '5b. both waits run again, with nobody typing anything', third.join(' '));
     const second = await until(async () => { const all = await lines(); return all.length > saidBefore ? all.at(-1) : null; }, 150_000);
     check(typeof second === 'string' && second.includes('1 helper, 2 background commands'), '5c. and the chat says so', String(second));
+    check(await doubted() === 0, '5d. and it was asked once');
     await sleep(500);
     await shot('04-after-genie-was-started-again');
     code = failures.length ? 1 : 0;

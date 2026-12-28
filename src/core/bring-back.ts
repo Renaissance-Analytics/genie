@@ -60,7 +60,7 @@ export function askWords(cut: CutWork, how: { readonly why: string; readonly aga
         out.push('', 'Helpers (background agents). Resume each one now with SendMessage to its id, also one that another helper had started. It keeps its own transcript. Tell it that it was stopped part-way by a restart, to check what is there before it goes on, and to start its own commands below again if they are still needed:');
         for (const h of helpers) {
             out.push(`- ${h.id}: ${short(oneLine(h.description ?? '(no description)'))}${cut.subagents.includes(h) ? '' : ' (it had finished, but its command below had not)'}`);
-            for (const t of cut.tasks) if (t.owner === h.id) out.push(`  its command: ${taskWords(t)}`);
+            for (const t of cut.tasks) if (t.owner === h.id) out.push(`  - its command: ${taskWords(t)}`);
         }
     }
     const watches = own.filter((t) => t.watch === true), commands = own.filter((t) => t.watch !== true);
@@ -74,7 +74,7 @@ export function askWords(cut: CutWork, how: { readonly why: string; readonly aga
     }
     if (out.some((l) => l.includes(CUT))) out.push('', `Text that ends in "${CUT}" was too long to repeat here. The whole of it is in the call that started it, earlier in the conversation: use that, never the shortened text.`);
     if (cut.jobs.length > 0 && again === undefined) out.push('', 'Your scheduled jobs come back by themselves. Do not create them again.');
-    out.push('', 'For each one you do not start again, end with a line of its own: "- <id>: <why>".');
+    out.push('', 'For each one you do not start again, end with a line of its own, its id and the reason: `- id: why`.');
     return out.join('\n');
 }
 
@@ -107,13 +107,13 @@ export function backIn(cut: CutWork, rows: readonly TimedEvent[]): Set<string> {
     return back;
 }
 
-/** Why the agent did not start one again, in its own words: its lines "- <id>: <why>". */
+/** Why the agent did not start one again, in its own words: its lines `- id: why`. */
 export function reasonsIn(ids: readonly string[], rows: readonly TimedEvent[]): Map<string, string> {
     const out = new Map<string, string>();
     for (const { event: e } of rows) {
         if (e.kind !== 'message' || e.speaker !== 'agent') continue;
         for (const line of e.text.split('\n')) {
-            const m = /^\s*[-*]\s+[`*"]*([0-9A-Za-z_-]+)[`*"]*\s*:\s*(\S.*)$/.exec(line);
+            const m = /^[\s`]*[-*]\s+[`*"]*([0-9A-Za-z_-]+)[`*"]*\s*:\s*(\S.*?)[\s`]*$/.exec(line);
             if (m && ids.includes(m[1]!)) out.set(m[1]!, oneLine(m[2]!).replace(/[.]$/, '').slice(0, 200));
         }
     }

@@ -2614,18 +2614,18 @@ export class SessionHost {
         if (found !== null) await Promise.resolve();
         else try { found = await this.#inTime(() => againWhenHeld(() => this.#savedCut(record.id, entry.runId))); } catch (error) { unread = error; }
         if (this.#running.get(record.id) !== entry) return;
-        entry.readingCut = undefined;
         if (unread === null) this.#cutUnread.delete(record.id);
         else session.notice(`Genie could not read this chat (${unread instanceof Error ? unread.message : String(unread)}), so it does not know whether something ran in the background before. Ask the agent.`, { chat: true });
         if (found !== null && !nothingToAsk(found.cut)) {
             const why = endedWords(how);
-            if (found.paused || (how.why ?? 'start') === 'start') {
-                entry.heldCut = found.cut;
-                session.noteCut(found.cut, true);
-                this.#holdForNext(entry, askWords(found.cut, { why, withNext: true }), 'Genie told it what had stopped in the background.');
-            } else {
+            // Whichever way it is told, the process first says for itself what it lost.
+            let reported = false;
+            entry.readingCut = { known: found };
+            const plain = found.paused || (how.why ?? 'start') === 'start';
+            if (!plain) {
+                entry.readingCut = undefined;
                 entry.bring = new BringBack(found.cut, why, {
-                    ready: () => session.promptable && !session.held && takesWork(),
+                    ready: () => reported && session.promptable && !session.held && takesWork(),
                     ask: (words) => { const queued = session.prompt(words, 'genie'); if (queued !== null) { session.discardPrompt(queued); throw new Error('it was not taken'); } },
                     release: (failed) => { session.releaseWork(); if (failed) void this.deliverOwed(record.id).catch(() => undefined); },
                     releaseIntoTurn: () => { session.releaseIntoTurn(); },
@@ -2637,8 +2637,19 @@ export class SessionHost {
                     inTurn: () => session.inTurn,
                     later: this.#readLater,
                 });
+                // What waits says so from now on.
+                this.#emit(record.id);
+            }
+            await session.startReported(this.#readLater);
+            if (this.#running.get(record.id) !== entry) return;
+            reported = true;
+            if (plain) {
+                entry.heldCut = found.cut;
+                session.noteCut(found.cut, true);
+                this.#holdForNext(entry, askWords(found.cut, { why, withNext: true }), 'Genie told it what had stopped in the background.');
             }
         }
+        entry.readingCut = undefined;
         this.#releaseWork(entry);
         this.#emit(record.id);
     }
