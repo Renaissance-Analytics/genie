@@ -11,6 +11,8 @@ import { remoteOffer } from '../src/core/protocol-version.js';
 import { Baton, PairingPins } from '../src/core/remote.js';
 import { inMemoryPair, LOCAL_EVENTS, parseMessage, type CallContext, type PreAuth, type ServerConnection, type WireMessage } from '../src/core/remote-protocol.js';
 import { HostErrors, LINES_A_MINUTE, QUIET_MS, TOLD_AGAIN_MAX_MS } from '../src/main/host-errors.js';
+import { Registry } from '../src/main/registry.js';
+import { Store } from '../src/main/store.js';
 import { DeviceStore } from '../src/main/remote-devices.js';
 import { RemoteHost } from '../src/main/remote-host.js';
 import { openedHere } from '../src/renderer/opened-here.js';
@@ -194,6 +196,79 @@ describe('what its buttons do', () => {
             expect(await press('open-log', elsewhere)).toMatchObject({ ok: false });
             expect(f.calls).toEqual([]);
         } finally { await f.close(); }
+    });
+});
+
+/** An error of the file system as Node raises it, with the frame it came from. */
+const fsError = (code: string, words: string, call: string, path: string, frame = 'at rmSync (node:fs:1230:18)') => {
+    const message = `${code}: ${words}, ${call} '${path}'`;
+    return Object.assign(new Error(message), { code, stack: `Error: ${message}\n    ${frame}\n    at release (/app/dist/genie-host.js:10:5)` });
+};
+const said = (message: string) => Object.assign(new Error(message), { stack: `Error: ${message}\n    at read (/app/dist/genie-host.js:1:1)` });
+const TMP = '/home/someone/.genie/cache/tmp/4242-1700000000000', WIN = 'C:\\Users\\some one\\.genie\\cache\\tmp\\';
+
+describe('the same fault with another path', () => {
+    it.each<[string, Error, Error]>([
+        ['two throwaway folders', fsError('EPERM', 'operation not permitted', 'rmdir', `${TMP}/genie-login-claude-zKn3jY`), fsError('EPERM', 'operation not permitted', 'rmdir', `${TMP}/genie-login-claude-w8Val4`)],
+        ['two folders on Windows, with a space', fsError('EPERM', 'operation not permitted', 'rmdir', `${WIN}genie-login-claude-zKn3jY`), fsError('EPERM', 'operation not permitted', 'rmdir', `${WIN}genie-login-claude-w8Val4`)],
+        ['a file moved, both its names', said("EPERM: operation not permitted, rename '/a/b.111.tmp' -> '/a/b'"), said("EPERM: operation not permitted, rename '/c/d.222.tmp' -> '/c/d'")],
+        ['a path with no quotes', said('cannot read /srv/one/notes.txt: it is gone'), said('cannot read /srv/two/list.txt: it is gone')],
+        ['a random name with no path', said('take-over-zKn3jY could not be read'), said('take-over-w8Val4 could not be read')],
+        ['an id', said('no session 0f8fad5b-d9cb-469f-a165-70867728950e'), said('no session 7c9e6679-7425-40de-944b-e07fc1f90ae7')],
+    ])('%s: one, two times', (_name, a, b) => {
+        const r = running();
+        r.raise(a); r.raise(b);
+        expect(r.errors.items(true).map((i) => i.detail)).toEqual([expect.stringContaining('This happened 2 times.')]);
+        // CONTROL: the log has both, whole.
+        for (const e of [a, b]) expect(r.lines.join('\n')).toContain(e.message);
+    });
+
+    it.each<[string, unknown, unknown]>([
+        ['another reason for the same path', fsError('EPERM', 'operation not permitted', 'rmdir', TMP), fsError('EBUSY', 'resource busy or locked', 'rmdir', TMP)],
+        ['another thing done to it', fsError('EPERM', 'operation not permitted', 'rmdir', TMP), fsError('EPERM', 'operation not permitted', 'unlink', TMP)],
+        ['raised in another place', fsError('EPERM', 'operation not permitted', 'rmdir', TMP), fsError('EPERM', 'operation not permitted', 'rmdir', TMP, 'at rm (node:internal/fs/promises:1:1)')],
+        ['a short number', 'the site on 8080 did not answer', 'the site on 8081 did not answer'],
+        ['another address', 'no answer from https://one.test/a', 'no answer from https://two.test/a'],
+        ['ordinary words with a dash', 'the read-Folder step failed', 'the read-Ticket step failed'],
+    ])('%s: two', (_name, a, b) => {
+        const r = running();
+        r.raise(a); r.raise(b);
+        expect(r.errors.items(true)).toHaveLength(2);
+    });
+
+    it('a message made to be slow to compare is not', () => {
+        const r = running(), began = performance.now();
+        for (const part of ["'", "'/", '/', '-a', 'C:/', "' ", 'a1', '0f']) r.raise(part.repeat(2_000));
+        expect(performance.now() - began).toBeLessThan(1_000);
+        expect(r.errors.items(true)).toHaveLength(8);
+    });
+});
+
+describe('a full disk', () => {
+    const full = () => Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+    let dir: string;
+    beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-1362-full-')); });
+    afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+
+    it('is said like any other, though the log cannot be written and what else listens writes to the disk too', async () => {
+        const registry = new Registry(new Store(dir));
+        await registry.load({ name: 'studio', healthy: true });
+        const target = new EventEmitter(), time = clock(), errors = new HostErrors({ host: 'studio', version: '1' }, time);
+        errors.install(target, () => { throw full(); });
+        // As genie-host composes them: what keeps the activity list listens before the windows do.
+        let wrote = 0;
+        const windows: string[][] = [];
+        registry.subscribe(() => { wrote++; throw full(); });
+        registry.subscribe(() => { windows.push(errors.items(true).map((i) => i.title)); });
+        wrote = 0; windows.length = 0;
+        errors.onChange(() => { registry.touch(); });
+        target.emit('uncaughtException', full());
+        time.pass(0);
+        expect(wrote).toBe(1);
+        expect(windows).toEqual([['Genie’s background host recovered from an internal error.']]);
+        // Whoever changed something still hears that a listener failed.
+        expect(() => { registry.touch(); }).toThrow(/ENOSPC/);
+        expect(windows).toHaveLength(2);
     });
 });
 
