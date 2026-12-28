@@ -1,12 +1,12 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { chatMessages } from '../src/core/chat-view.js';
-import { agentRecord } from '../src/core/identity.js';
+import { agentRecord, mintAgentId } from '../src/core/identity.js';
 import type { StreamEvent } from '../src/core/stream-event.js';
 import { ChatCarriedRow } from '../src/renderer/components/ChatFlyout.js';
 
 /** Genie's request to start background work again is written for the agent: the chat has one line of it (Tynn #1119). */
-const agent = { ...agentRecord({ id: 'agent-atlas', workspaceId: 'ws', provider: 'claude', name: 'atlas' }), fidelity: 'declared' as const };
+const agent = { ...agentRecord({ id: mintAgentId(), workspaceId: 'ws', provider: 'claude', name: 'atlas' }), fidelity: 'declared' as const };
 const LINE = 'Genie asked atlas to start its background work again';
 const REQUEST = 'You were restarted.\n- a1: the helper';
 const read = (...events: StreamEvent[]) => chatMessages({ agent, session: null, rows: events.map((event, i) => ({ id: `r${i}`, event, at: i })) });
@@ -28,6 +28,13 @@ describe('what Genie asked of the agent, in the chat', () => {
         expect(all).toHaveLength(1);
         expect(all[0]!.carried!.split('I resumed')).toHaveLength(2);
         expect(all[0]!.carried).toContain('I resumed both.');
+    });
+    it('what the person sends meanwhile stands in the chat as theirs, and the answer after it still belongs to Genie', () => {
+        const yours: StreamEvent = { kind: 'message', speaker: 'you', peerName: null, text: 'what is new?', pending: { id: 'p1', content: null } };
+        const all = read(turn('genie'), request, yours, says('I resumed both.'));
+        expect(all.map((m) => [m.who, m.text])).toEqual([['system', LINE], ['you', 'what is new?']]);
+        expect(all[0]!.carried).toContain('I resumed both.');
+        expect(all[0]!.carried).not.toContain('what is new?');
     });
     it('ends with its turn, and with a stop', () => {
         expect(read(turn('genie'), request, turn(null), says('The helper is done.')).map((m) => m.text)).toEqual([LINE, 'The helper is done.']);
