@@ -12,7 +12,7 @@ import { isOwnerOnlyFile } from '../src/main/private-credentials.js';
  * is theirs only and moved to its place, and one an earlier Genie left is made theirs at start, with the same certificate. Local
  * sites work also where that cannot be done.
  */
-const seen = vi.hoisted(() => ({ keys: [] as string[], noPermissions: false, held: null as Promise<void> | null }));
+const seen = vi.hoisted(() => ({ keys: [] as string[], noPermissions: false, held: null as Promise<void> | null, restricted: 0 }));
 vi.mock('node:fs', async (original) => {
     const real = await original<typeof import('node:fs')>();
     return { ...real, writeFileSync: (...args: Parameters<typeof real.writeFileSync>) => { if (String(args[1]).includes('PRIVATE KEY')) seen.keys.push(String(args[0])); real.writeFileSync(...args); } };
@@ -24,7 +24,7 @@ vi.mock('../src/main/private-credentials.js', async (original) => {
 });
 vi.mock('../src/main/store.js', async (original) => {
     const real = await original<typeof import('../src/main/store.js')>();
-    return { ...real, makePrivate: async (...args: Parameters<typeof real.makePrivate>) => { await seen.held; await real.makePrivate(...args); } };
+    return { ...real, makePrivate: async (...args: Parameters<typeof real.makePrivate>) => { await seen.held; await real.makePrivate(...args); seen.restricted += 1; } };
 });
 
 let root: string, opened: GenCa[] = [], own: string, clock: number, said: string[];
@@ -90,13 +90,20 @@ describe('a key whose own permissions are still on their way', () => {
     };
     it('is waited for: the last one written too', async () => {
         const { ca, go } = await held();
+        const before = seen.restricted;
         ca.leafFor(['docs.gen']);
         let settled = false;
         const all = ca.settled(60_000).then(() => { settled = true; });
+        // The second one has a wait of its own, which outlasts the first's.
+        let last = (): void => {};
+        seen.held = new Promise<void>((r) => { last = r; });
         ca.leafFor(['docs.gen', 'tynn.gen']);
+        go();
+        await vi.waitFor(() => { expect(seen.restricted).toBe(before + 1); }, { timeout: 30_000, interval: 20 });
         await new Promise((r) => { setTimeout(r, 50); });
         expect(settled).toBe(false);
-        go(); await all;
+        last(); await all;
+        expect(seen.restricted).toBe(before + 2);
         expect(await both()).toEqual([true, true]);
     }, 60_000);
 
