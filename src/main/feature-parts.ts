@@ -35,7 +35,7 @@ export const FEATURE_PARTS: { readonly [K in keyof Required<FeatureState>]: Part
     toolchainKept: { ...record, again: (rows) => ({ langs: langsIn(rows.map((row) => row.split(':')[0]!)) }) },
     toolchainPhp: ofLang('php'), toolchainNode: ofLang('node'), toolchainGo: ofLang('go'), toolchainPython: ofLang('python'),
     toolchainDotnet: ofLang('dotnet'), toolchainRust: ofLang('rust'), toolchainRuby: ofLang('ruby'), toolchainJava: ofLang('java'),
-    toolchainPlaywright: whole,
+    toolchainPlaywright: whole, toolchainComposer: { again: () => ({ tools: ['composer'] }) },
     toolchainDefaults: { ...record, again: (rows) => ({ langs: langsIn(rows) }) },
     toolchainMachinePath: whole,
     siteAdding: later, siteEditing: later, flowAdding: later, serviceAdding: later, serviceLogs: later, processLogOpen: later, serviceUpdating: later,

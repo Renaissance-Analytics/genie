@@ -55,6 +55,13 @@ export function hasShellBlock(text: string | null): boolean {
     return text !== null && blockSpan(text) !== null;
 }
 
+/** The entries Genie's block does not hold: one an earlier Genie wrote, before there was that folder (Tynn #1396). */
+export function shellBlockLacks(text: string, entries: readonly string[]): string[] {
+    const span = blockSpan(text);
+    const has = new Set((span ? text.slice(span.start, span.end) : '').replace(/^export PATH="|"$/gm, '').split(/[:\n]/));
+    return entries.filter((e) => !has.has(e));
+}
+
 const normWin = (p: string) => p.trim().replace(/[\\/]+$/, '').toLowerCase();
 
 /** The RAW Windows user PATH with each missing entry first (in order); everything else kept byte-for-byte. Idempotent. */

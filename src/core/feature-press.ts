@@ -138,6 +138,8 @@ export const FEATURE_PRESSES = {
     'toolchain.stopCheck': { now: true, lanes: NONE },
     'toolchain.update': { ...once, ids: (a) => [a.tool, a.version], long: true, lanes: TOOLS },
     'toolchain.install': { ...once, ...tool, long: true, lanes: TOOLS },
+    // The line itself says which one it is: a file can hold two. It writes a shell's startup file, as machinePath does.
+    'toolchain.composerAlias': { ids: (a) => [a.file, a.text], lanes: TOOLS },
     'toolchain.login': { ...tool, lanes: NONE },
     'toolchain.startDocker': { long: true, lanes: TOOLS },
     'toolchain.repairCli': { ...once, ...tool, long: true, lanes: TOOLS },
