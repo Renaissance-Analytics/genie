@@ -348,6 +348,8 @@ import { setOfferedFlowKinds } from '../core/flow-canvas.js';
 import { catalogFlowKinds } from '../core/catalog-projections.js';
 import { hostCatalog } from './genie-catalog.js';
 import { catalogCapabilities, remoteOffer } from '../core/protocol-version.js';
+import { CAP_HOST_ERRORS } from '../core/host-errors.js';
+import { HostErrors } from './host-errors.js';
 import { PUBLISHER_KEYS } from '../core/plugin-keys.js';
 import type { ForwardedToolCall } from './mcp-host-tools.js';
 import type { McpToolResult } from '@particle-academy/prism-mcp';
@@ -447,9 +449,10 @@ const say = (line: string): void => {
     console.log(`[genie-host] ${new Date().toISOString()} ${line}`);
 };
 
-// A fault in one agent's handling never takes every agent down with the process (main.ts's policy, the same here).
-process.on('uncaughtException', (error) => say(`uncaught: ${error instanceof Error ? error.stack ?? error.message : String(error)}`));
-process.on('unhandledRejection', (error) => say(`unhandled rejection: ${error instanceof Error ? error.stack ?? error.message : String(error)}`));
+// A fault in one agent's handling never takes every agent down with the process (main.ts's policy, the same here), and whoever has
+// full control of this machine is told of it (Tynn #1362).
+const hostErrors = new HostErrors({ host: hostname(), version: hostAppVersion });
+hostErrors.install(process, say);
 
 /** The Genie tool calls running for each agent, ended by its Interrupt (Tynn #702; mcp-interrupt.ts). */
 const toolCalls = new AgentToolCalls();
@@ -1739,10 +1742,11 @@ async function main(): Promise<void> {
         createLocalUploads: async () => (await LocalStagingArea.open(home)).createConnection(Date.now),
         // Each window's own snapshot additions, on its connection only (its renderer notice).
         localSnapshot: (connectionId) => protocolTunnels.windowSnapshotOf(connectionId),
+        hostErrors: (here) => hostErrors.items(here),
         // THE HOST'S OFFER (Tynn #894), read at each hello: its track and build, the wire's schema and the fixed window's
         // floor, and the catalog's elements as capabilities, so a client sees which elements this host has. `host.update`
         // is the launcher's on a host it started (L6); without one (genie-cloud, a dev run) RemoteHost's own answer stands.
-        protocol: () => remoteOffer('host', build, [...catalogCapabilities(catalogService.snapshot().definitions), `${CAP_CROSS_STATION}@1`, `${CAP_ELEVATION_PROMPT}@1`, `${CAP_GUEST_MAIL}@1`]),
+        protocol: () => remoteOffer('host', build, [...catalogCapabilities(catalogService.snapshot().definitions), `${CAP_CROSS_STATION}@1`, `${CAP_ELEVATION_PROMPT}@1`, `${CAP_GUEST_MAIL}@1`, `${CAP_HOST_ERRORS}@1`]),
         ...(updatesFromLauncher ? { requestUpdate: launcherHostUpdate(updatesService, hostname()) } : {}),
         api: hostRemoteApi({
             hostName: hostname(),
@@ -2867,6 +2871,7 @@ async function main(): Promise<void> {
         asker: askerLiveFrom({ known: () => true, engine: () => host, takeOvers: () => takeOverHost }),
     });
     phoneRegistry.setDeckSource(featureDeckItems);
+    hostErrors.onChange(() => phoneRegistry.touch());
     // From here what is not on the Deck has left it (Tynn #1188), except a request to Tynn whose list is not read yet, and what a council asks before the councils are.
     activityRecorder.deckReadable((id) => (id.startsWith(TYNN_APPROVAL_DECK_PREFIX) ? tynnApprovals.isRead(id) : id.startsWith(COUNCIL_DECK_PREFIX) ? councilNotices.isRead() : true));
     // A PHP security patch Genie installed by itself (Tynn #1066) is on the Deck at once, not at the next estate change.
@@ -3199,6 +3204,7 @@ async function main(): Promise<void> {
             playwrightNotices: { retry: (id) => playwrightInstaller.retry(id), dismiss: (id) => playwrightInstaller.dismiss(id) },
             phpPatchNotices: { dismiss: (id) => phpPatchNotices.dismiss(id) },
             securityNotices: { dismiss: (id) => securityNotices.dismiss(id) },
+            hostErrors,
             saveChat: (agentId) => host.saveChat(agentId as AgentId),
             openMail: (empty) => (empty ? own.inbox.startEmpty() : own.inbox.openNow()),
             // A stalled turn's Stop / Restart / Dismiss (Tynn #855): on this host's session host; Restart is the one Restart.

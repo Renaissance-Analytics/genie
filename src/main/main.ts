@@ -3,6 +3,7 @@ import { ConnectWatch, connectNotice } from '../core/connected-here.js';
 import { guestAskNotice, newGuestAsks } from '../core/pair-confirm.js';
 import { HeadroomFeed, headroomBufferMs } from '../core/headroom-board.js';
 import type { Headroom, ReadingStamp } from '../core/headroom.js';
+import { HOST_ERROR_DECK_PREFIX } from '../core/host-errors.js';
 import { MainErrorBook, dismissMainError, installMainErrorPolicy, retryHostCopy } from '../core/main-errors.js';
 import { updateIsIn } from '../core/update-failed.js';
 import { forwardRendererConsole } from '../core/render-error.js';
@@ -1961,6 +1962,8 @@ async function boot(): Promise<void> {
             openLog: (id) => {
                 const update = id ? mainErrors.list().find((error) => error.id === id)?.update : undefined;
                 const logs = join(genieRoot(), 'logs');
+                // An error genie-host survived (Tynn #1362): its log, not this window's.
+                if (id?.startsWith(HOST_ERROR_DECK_PREFIX)) return shell.openPath(join(logs, 'genie-host.log')).then((failed) => failed || null, () => 'The log could not be opened. Try again from Genie’s logs folder.');
                 if (update) return shell.openPath(updateLogToOpen(update.log, logs, join(logs, 'genie-browser.log'))).then((failed) => failed || null, () => 'The log could not be opened. Try again from Genie’s logs folder.');
                 if (id && !mainErrors.list().some((error) => error.id === id && (error.kind === 'uncaught-exception' || error.kind === 'unhandled-rejection'))) return Promise.resolve('This error is no longer available.');
                 const path = id ? join(genieRoot(), 'logs', 'genie-browser.log') : join(runtimeDir(genieRoot()), 'lifecycle.log');

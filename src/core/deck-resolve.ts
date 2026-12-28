@@ -3,6 +3,7 @@ import { TRUST_DECK_ID } from './gen-ca.js';
 import { ELEVATION_WAITING_DECK_ID } from './elevation-waiting.js';
 import { HOSTS_APPROVAL_DECK_ID, HOSTS_APPROVE_OPTION, HOSTS_LATER_OPTION } from './hosts-approval.js';
 import { MAIN_ERROR_DECK_PREFIX, OPEN_UPDATE_LOG_OPTION, OPEN_UPDATES_OPTION } from './main-errors.js';
+import { HOST_ERROR_DECK_PREFIX } from './host-errors.js';
 import { SITE_REACH_DECK_PREFIX, SITE_REACH_LATER_OPTION, SITE_REACH_OPEN_OPTION, siteReachUrl } from './site-reach.js';
 import { ATTACH_DECK_PREFIX } from './attach-report.js';
 import { LIMIT_NOTICE_DECK_PREFIX } from './limit-alerts.js';
@@ -80,6 +81,10 @@ export type DeckCommand =
     | { kind: 'stalled-turn'; agentId: string; action: 'stop' | 'restart' | 'dismiss' }
     /** Open an editable issue draft for an internal error; the diagnostic log stays local (#636). */
     | { kind: 'report-main-error'; id: string }
+    /** An error genie-host survived (core/host-errors.ts, Tynn #1362): its log, an issue draft at `url`, or put away for everyone. */
+    | { kind: 'open-host-log'; id: string }
+    | { kind: 'report-host-error'; url: string }
+    | { kind: 'dismiss-host-error'; id: string }
     /** Try again on the item for a host copy that could not be made (Tynn #693): the copy is made now. */
     | { kind: 'retry-host-copy'; id: string }
     /** Open the item's log: an internal error ID selects the window log; other items use lifecycle.log. */
@@ -253,6 +258,12 @@ export function resolveDeckAnswer(item: DeckItem, optionId: string, note = ''): 
             if (item.id.startsWith(SECURITY_DECK_PREFIX)) {
                 if (optionId === SECURITY_OPEN_OPTION) return isAlertUrl(item.link) ? { kind: 'open-security-alert', id: item.id, url: item.link } : refuse('this alert carries no GitHub page to open');
                 if (optionId === SECURITY_DISMISS_OPTION) return { kind: 'dismiss-security-alert', id: item.id };
+            }
+            if (item.id.startsWith(HOST_ERROR_DECK_PREFIX)) {
+                if (optionId === 'open-log') return { kind: 'open-host-log', id: item.id };
+                if (optionId !== 'report') return { kind: 'dismiss-host-error', id: item.id };
+                const link = item.answer.kind === 'inline' ? item.answer.options.find((o) => o.id === optionId)?.link : undefined;
+                return isAlertUrl(link) ? { kind: 'report-host-error', url: link } : refuse('this item carries no issue draft to open');
             }
             if (item.id.startsWith(MAIN_ERROR_DECK_PREFIX)) {
                 // An action that does something (Tynn #693), beside Dismiss.
