@@ -2135,7 +2135,12 @@ export class SessionHost {
      * an account, or it was refused; from then on a switch moves every agent within moments, as always (Tynn #1248).
      */
     goesBack(provider: string, to: { readonly id: string; readonly words: string } | null): void {
-        if (to === null) { if (!this.#goneBack.delete(provider)) return; } else this.#goneBack.set(provider, to);
+        if (to === null) { if (!this.#goneBack.delete(provider)) return; } else {
+            this.#goneBack.set(provider, to);
+            // It was read with room after its reset: who comes to it is not held for the old limit.
+            this.#gate.readAfterReset(this.#loginOf(provider, to.id), this.#clock());
+            this.#wake();
+        }
         for (const [id, entry] of this.#running) if (entry.provider === provider) { if (this.#elsewhere(entry) !== null) this.#scheduleMove(id); this.#emit(id); }
     }
 
