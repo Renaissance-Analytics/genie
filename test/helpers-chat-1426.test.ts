@@ -89,8 +89,9 @@ describe('the host', () => {
         begin();
         end();
         const seen: string[] = [];
-        host.subscribe(() => { seen.push(`${host.probe(r.id)!.helpers?.length ?? 0} listed, ${rowsAbout(r).length} said`); });
+        const unsubscribe = host.subscribe(() => { seen.push(`${host.probe(r.id)!.helpers?.length ?? 0} listed, ${rowsAbout(r).length} said`); });
         pass(FINISHED_AFTER_MS);
+        unsubscribe();
         expect(seen.length).toBeGreaterThan(0);
         expect(new Set(seen)).toEqual(new Set(['0 listed, 1 said']));
     });

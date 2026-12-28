@@ -149,10 +149,22 @@ const lastSeen = () => ev(() => {
 });
 
 // ── what an agent's CLI says ──
-const write = (name, ...frames) => appendFileSync(join(root, `frames-${name}`), frames.map((f) => `${JSON.stringify(f)}\n`).join(''));
+const write = (name, ...frames) => appendFileSync(join(root, `frames-${name}`), frames.flat().map((f) => `${JSON.stringify(f)}\n`).join(''));
 const usage = { input_tokens: 10, output_tokens: 20 };
 let n = 0;
-const message = (content, parent = null) => ({ type: 'assistant', parent_tool_use_id: parent, message: { id: `msg_${++n}`, model: 'claude-opus-5-5', content, usage } });
+const event = (e) => ({ type: 'stream_event', parent_tool_use_id: null, event: e });
+/** One message. The agent's own arrives in parts before it stands whole, as the CLI sends it (without them it is not shown); a helper's comes whole. */
+function message(content, parent = null) {
+    const id = `msg_${++n}`, whole = { type: 'assistant', parent_tool_use_id: parent, message: { id, model: 'claude-opus-5-5', content, usage } };
+    if (parent !== null) return [whole];
+    const parts = content.flatMap((b, index) => [
+        event({ type: 'content_block_start', index, content_block: b.type === 'text' ? { type: 'text', text: '' } : { ...b, input: {} } }),
+        event({ type: 'content_block_delta', index, delta: b.type === 'text' ? { type: 'text_delta', text: b.text } : { type: 'input_json_delta', partial_json: JSON.stringify(b.input) } }),
+        event({ type: 'content_block_stop', index }),
+    ]);
+    const stop_reason = content.some((b) => b.type === 'tool_use') ? 'tool_use' : 'end_turn';
+    return [event({ type: 'message_start', message: { id, usage } }), ...parts, event({ type: 'message_delta', delta: { stop_reason }, usage }), event({ type: 'message_stop' }), whole];
+}
 const words = (text) => message([{ type: 'text', text }]);
 const call = (id, tool, input, parent = null) => message([{ type: 'tool_use', id, name: tool, input }], parent);
 const result = (id, content, parent = null) => ({ type: 'user', parent_tool_use_id: parent, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content }] } });
