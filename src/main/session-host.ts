@@ -3805,8 +3805,6 @@ export class SessionHost {
 
     /** Its helpers may have changed (Tynn #1426): what is kept of them is kept, and one timer stands for the next end to tell. */
     #helpersMoved(agentId: AgentId, entry: Running): void {
-        // A last row of a run that is over: what is kept is the next run's now, or went with the agent.
-        if (this.#running.get(agentId) !== entry) return;
         const memos = entry.helpers.takeMemo();
         if (memos !== null) void this.#helperLinks?.save(agentId, memos);
         const at = entry.helpers.nextDue();

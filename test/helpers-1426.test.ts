@@ -137,6 +137,9 @@ describe('the provider’s progress messages', () => {
         expect(feed(new Helpers(), 1, progress('Read')).view()).toEqual([]);
         const rows = [...starts('h1', 'agent-1'), progress('Read')].map((event, i) => ({ id: `r${i}`, event, at: i }));
         expect(agentShells(rows)).toEqual(agentShells(rows.slice(0, 2)));
+        // One that says how far it is, and one of a task nobody saw start: neither is a line of the list.
+        const said = ['h1', 'h9'].map((taskId, i) => ({ id: `s${i}`, event: task({ event: 'progress', taskId, summary: 'Halfway through' }), at: 5 }));
+        expect(agentShells([...rows, ...said])).toEqual(agentShells(rows.slice(0, 2)));
         const count = new BackgroundCount();
         expect(count.count(rows)).toBe(1);
         const scans = count.scans;
