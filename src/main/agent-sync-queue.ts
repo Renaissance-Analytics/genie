@@ -91,7 +91,7 @@ type Remote = NonNullable<ReturnType<typeof remoteAgentsOf>>[number] & { readonl
 interface Sending { readonly body: Record<string, unknown>; readonly values: Values }
 interface Entry extends Standing { readonly userId: string; readonly projectId: string; readonly agentId: string; readonly remoteId: string; /** Sent, and its answer not here yet. */ readonly sending?: Sending | undefined; /** Who changed what in Tynn, as read at `rev`, and what the person said of it (Tynn #1277). */ readonly more?: (Arriving & { readonly rev: number }) | undefined }
 /** What was learned since Genie started. */
-interface Note { outcome?: Extract<AgentSyncState, 'waiting' | 'not-allowed' | 'archived' | 'gone'> | undefined; numbered?: boolean; readonly refused: Map<SyncKey, { readonly value: unknown; readonly why: string }>; /** What came and could not be put here, by its sign. */ readonly stays: Map<SyncKey, { readonly sign: string; readonly why: string }> }
+interface Note { outcome?: Extract<AgentSyncState, 'waiting' | 'not-allowed' | 'archived' | 'gone'> | undefined; numbered?: boolean; readonly refused: Map<SyncKey, { readonly value: unknown; readonly why: string }>; /** What came and could not be put here, by its sign. */ readonly stays: Map<SyncKey, { readonly sign: string; readonly why: string }>; /** The name Tynn has, as a refusal here said it to the person. */ said?: unknown }
 type Reply = { readonly status: number; readonly body: unknown };
 /** Tynn gave no answer, or none that says yes or no: later. */
 class Later extends Error {}
@@ -173,10 +173,19 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
     };
 
     const arrivals = (e: Entry, agent: AgentRecord): { readonly [K in SyncKey]?: Arrival } => (ports.arrive ? arrivalsOf(e, e.more ?? NOTHING_ARRIVES, agent, (p) => ports.arrive!.providerHere(p), (name) => ports.arrive!.nameHere?.(agent.id, name) ?? null) : {});
+    /**
+     * The person knows the name Tynn has, and that this computer does not use it: the page says so, or a refusal did. The name they
+     * give now is the newer choice, and without this they could give none (Tynn #1277).
+     */
+    const nameKnown = (key: string, e: Entry, agent: AgentRecord): boolean => {
+        if (e.tynn === null || sameValue(e.tynn.name, e.seen.name)) return false;
+        const n = note(key), how = arrivals(e, asSeen(agent, e.seen)).name?.how;
+        return n.said === e.tynn.name || (n.numbered !== false && (how === 'stays' || (how === 'apply' && n.stays.get('name')?.sign === signNow(e, 'name'))));
+    };
     /** One the person was told of, or kept their own of, and sets here now: Tynn's value was known, so this is the newer choice. */
-    const answered = (e: Entry, now: Values, agent: AgentRecord): Entry => {
+    const answered = (key: string, e: Entry, now: Values, agent: AgentRecord): Entry => {
         const how = arrivals(e, asSeen(agent, e.seen)), here: Record<string, unknown> = { ...e.here };
-        for (const k of SYNC_KEYS) if (k !== 'provider' && k !== 'model' && (how[k]?.how === 'ask' || how[k]?.how === 'kept') && !sameValue(now[k], e.seen[k])) here[k] = e.tynn?.[k] ?? null;
+        for (const k of SYNC_KEYS) if (k !== 'provider' && k !== 'model' && (how[k]?.how === 'ask' || how[k]?.how === 'kept' || (k === 'name' && nameKnown(key, e, agent))) && !sameValue(now[k], e.seen[k])) here[k] = e.tynn?.[k] ?? null;
         return { ...e, here };
     };
 
@@ -198,7 +207,7 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
                 const was = held && !Object.hasOwn(held.seen, 'name') ? { ...held, here: { ...held.here, name: now.name }, seen: { ...held.seen, name: now.name }, tynn: held.tynn && { ...held.tynn, name: now.name } } : held;
                 if (was?.remoteId !== b.remoteId) { list[key] = { ...b, agentId: agent.id, here: now, seen: now, tynn: null, clash: {}, kept }; notes.delete(key); changed.add(key); continue; }
                 const own = who === null || who === b.userId;
-                const next = { ...was, ...observed(own ? answered(was, now, agent) : was, now, kept, own) };
+                const next = { ...was, ...observed(own ? answered(key, was, now, agent) : was, now, kept, own) };
                 if (JSON.stringify(next.seen) !== JSON.stringify(was.seen) || JSON.stringify(next.kept) !== JSON.stringify(was.kept)) changed.add(key);
                 list[key] = next;
             }
@@ -632,10 +641,12 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
                 const holder = agents.find((a) => a.id !== remoteId && a.name.trim().toLowerCase() === to.toLowerCase());
                 if (holder) return await refused(`Tynn already has an agent called ${holder.name} in this project${holder.status === 'archived' ? '. It is archived, and keeps its name' : ''}.`);
                 before = { here: now().here, seen: now().seen, refused: n.refused.get('name') };
+                if (nameKnown(key, now(), agent)) entries![key] = { ...now(), here: { ...now().here, name: now().tynn!.name ?? null } };
                 wanted.set(id, to);
                 await settle(key, there, user, { made: 0 });
                 const e = now();
                 if (n.outcome === 'not-allowed') return await refused(MAY_NOT);
+                if (e.clash.name !== undefined) n.said = e.tynn?.name;
                 if (e.clash.name !== undefined) return await refused(`Somebody called it ${String(e.tynn?.name)} in Tynn meanwhile. Look at it first.`);
                 if (n.refused.has('name')) return await refused(`Tynn already has an agent called ${to} in this project.`);
                 await save();
