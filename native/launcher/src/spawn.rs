@@ -6,7 +6,37 @@
 
 use crate::layout::Program;
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+/// How the last programs this process started ended: `(pid, exit code)`, `None` for one that left no code (a signal).
+static ENDED: Mutex<Vec<(u32, Option<i32>)>> = Mutex::new(Vec::new());
+const ENDED_KEPT: usize = 32;
+
+fn has_ended(pid: u32, code: Option<i32>) {
+    let mut ended = ENDED.lock().unwrap_or_else(|p| p.into_inner());
+    // A pid is used again: the last word on it is the one that holds.
+    ended.retain(|(p, _)| *p != pid);
+    if ended.len() >= ENDED_KEPT {
+        ended.remove(0);
+    }
+    ended.push((pid, code));
+}
+
+/// The exit code of a program this process started, once it has gone; `None` when it cannot be known.
+pub fn exit_code(pid: u32) -> Option<i32> {
+    let t = Instant::now();
+    loop {
+        if let Some((_, code)) = ENDED.lock().unwrap_or_else(|p| p.into_inner()).iter().find(|(p, _)| *p == pid) {
+            return *code;
+        }
+        // It reads as gone a moment before the thread that waits for it has its code.
+        if t.elapsed() >= Duration::from_secs(2) {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
 
 /// Detached and hidden (the host).
 pub fn start_detached(program: &Program, args: &[String], env: &[(String, String)], log: &Path) -> Result<u32, String> {
@@ -57,7 +87,8 @@ fn start(program: &Program, args: &[String], env: &[(String, String)], log: &Pat
     let pid = child.id();
     // Reaped when it ends, so a pid that has gone reads as gone while this process lives on.
     std::thread::spawn(move || {
-        let _ = child.wait();
+        let code = child.wait().ok().and_then(|s| s.code());
+        has_ended(pid, code);
     });
     Ok(pid)
 }
@@ -84,8 +115,16 @@ fn start(program: &Program, args: &[String], env: &[(String, String)], log: &Pat
     match r {
         Ok(pi) => {
             win::close(pi.hThread);
-            win::close(pi.hProcess);
-            Ok(pi.dwProcessId)
+            let pid = pi.dwProcessId;
+            // Its handle is held until it ends: its exit code is read from it.
+            let process = pi.hProcess as usize;
+            std::thread::spawn(move || {
+                let h = process as windows_sys::Win32::Foundation::HANDLE;
+                let code = win::wait_for_code(h);
+                has_ended(pid, code);
+                win::close(h);
+            });
+            Ok(pid)
         }
         Err(e) => Err(format!("{} could not be started (error {e})", program.path().display())),
     }

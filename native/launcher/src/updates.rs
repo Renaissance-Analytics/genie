@@ -901,8 +901,10 @@ pub fn apply_window(shared: &Shared, roots: &Roots, track: Track) -> Result<(Str
 }
 
 /// A client this launcher started, watched for its first 20 s while its build is on trial (just applied): one that exits
-/// first without ever attaching did not come up; three in a row send the client back to `previous`.
-pub fn watch_client(shared: std::sync::Arc<Shared>, roots: Roots, pid: u32, build: String) {
+/// first without ever attaching did not come up; three in a row send the client back to `previous`. Genie runs once: a start
+/// that ends with 0 while another window is open (`window_open`, asked as it ends) handed over to that one, and says nothing
+/// of its build, for it or against it (Tynn #1364). An error counts, and so does an end whose code cannot be read.
+pub fn watch_client(shared: std::sync::Arc<Shared>, roots: Roots, pid: u32, build: String, window_open: impl Fn() -> bool) {
     let attaches = shared.attaches.load(Ordering::SeqCst);
     let t = Instant::now();
     while t.elapsed() < CLIENT_UP && pid_alive(pid) {
@@ -910,6 +912,20 @@ pub fn watch_client(shared: std::sync::Arc<Shared>, roots: Roots, pid: u32, buil
     }
     let mut went_back = None;
     let came_up = pid_alive(pid) || shared.attaches.load(Ordering::SeqCst) != attaches;
+    if !came_up {
+        let beside = window_open();
+        let took = t.elapsed().as_millis();
+        let code = crate::spawn::exit_code(pid);
+        let handed_over = beside && code == Some(0);
+        eprintln!(
+            "genie: Genie {build} (pid {pid}) ended {took} ms after it was started, exit code {}, another window open: {beside}, counted: {}",
+            code.map_or("unknown".to_string(), |c| c.to_string()),
+            !handed_over
+        );
+        if handed_over {
+            return;
+        }
+    }
     let Ok(mut st) = state::read(&roots.state_file()) else { return };
     let Some(t) = st.tracks.get_mut(Track::Client.as_str()) else { return };
     if !t.trial || t.current.as_deref() != Some(build.as_str()) {

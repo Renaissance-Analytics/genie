@@ -33,7 +33,8 @@
  *   Then a client that closes as it starts (BAD, the build after NEW; its program is Node's, which knows none of Genie's
  *   arguments) is applied and opened three times: the launcher goes back to NEW, and Genie's window says so (Tynn #1364,
  *   clientTakenBack), also once the launcher and the host were started again, until Dismiss, or until a good client (GOOD, the
- *   one after) runs. GOOD opened and closed by hand three times, each time once it had come up, stays, as before.
+ *   one after) runs. GOOD opened three times beside the open window hands over to it (exit code 0, read from the launcher's
+ *   log) and is not counted; with that window closed, opened and closed by hand three times once it had come up, it stays.
  *
  * host-update  The feed offers host and client NEW. The tray's offer "Update host" (NEW in its tooltip) (launcher.trayAct
  *   installHostUpdate) asks the running host to install through its own drain; while the launcher's hostUpdate phase is
@@ -682,13 +683,20 @@ async function applyClient(id, build, dir) {
     const applied = await wireCall(RUNTIME, 'launcher.apply', [{ track: 'client' }], 60_000);
     check(applied.ok && applied.value?.build === build && state().client?.current === build, `${id}. and applied`, applied.reason ?? JSON.stringify(applied.value));
 }
-/** A window asked of the launcher `times` times, each gone by itself. */
+/** How the launcher saw the start `pid` end, from its log (≤ 10 s). */
+const endOf = (pid) => until(() => {
+    const m = new RegExp(`[(]pid ${pid}[)] ended ([0-9]+) ms after it was started, exit code ([^ ,]+), another window open: (true|false), counted: (true|false)`).exec(readOr(LAUNCHER_LOG));
+    return m ? { ms: Number(m[1]), code: m[2], beside: m[3] === 'true', counted: m[4] === 'true' } : null;
+}, 10_000);
+/** A window asked of the launcher `times` times, each gone by itself with an error, which counts. */
 async function openedAndGone(times) {
     for (let n = 1; n <= times; n++) {
         const opened = await wireCall(RUNTIME, 'launcher.openWindow', [], 90_000), pid = opened.value?.pid;
         if (Number.isInteger(pid)) installedClientPids.add(pid);
         const gone = opened.ok && await until(() => (!alive(pid) ? true : null), 20_000);
         check(opened.value?.build === BAD && gone === true, `the client ${BAD} was started and closed at once`, opened.reason ?? JSON.stringify(opened.value));
+        const end = await endOf(pid);
+        check(end !== null && end.code !== '0' && end.code !== 'unknown' && end.counted, `it ended with an error, and is counted (another window open: ${end?.beside})`, JSON.stringify(end));
         await sleep(1_500);
     }
 }
@@ -731,6 +739,9 @@ async function clientTakenBack() {
     const whole = await failedNotice(session);
     check(whole?.text.includes(WHY) === true && whole.text.includes(`Genie still runs ${NEW}`), '18c. opened, it says the version that runs, and why in plain words', whole?.text);
     await pageShot(session, `client-taken-back-why-${OS}.png`);
+    // It is open since step 12: closed first, so that what opens is what the press opened.
+    await wireCall(RUNTIME, 'launcher.uiProbe', [{ surface: 'updates', click: 'later' }], 15_000);
+    await sleep(1_500);
     const shownAt = readOr(LAUNCHER_LOG).length;
     const pressed = await pressIn(session, `[data-notice-toast="${said?.id}"] [data-approval-option="open-updates"]`);
     const updates = await until(() => (/the Updates window is shown/.test(readOr(LAUNCHER_LOG).slice(shownAt)) ? true : null), 30_000);
@@ -770,22 +781,33 @@ async function clientTakenBack() {
     const twice = await notice();
     check(state().client?.current === NEW && shows(twice), '20d. it failed again: the open window says it', JSON.stringify(twice));
 
-    step('21', `a good client ${GOOD}: nothing is left to say; closed by hand three times it stays`);
+    step('21', `a good client ${GOOD}: nothing is left to say; opened beside the open window, then closed by hand, three times each, it stays`);
     await applyClient('21a', GOOD, await newPackage('client', { dir: join(HOME, 'good-client-package'), build: GOOD }));
     const over = await until(async () => ((await failedNotice(session)) === null ? true : null), 15_000);
     check(over === true && !existsSync(FILE), '21b. the open window lets go of the notice by itself');
     for (let n = 1; n <= 3; n++) {
         const opened = await wireCall(RUNTIME, 'launcher.openWindow', [], 90_000), pid = opened.value?.pid;
         if (Number.isInteger(pid)) installedClientPids.add(pid);
+        const end = await endOf(pid);
+        check(opened.value?.build === GOOD && end?.code === '0' && end.beside && !end.counted, `21c.${n} opened beside the open window, it hands over to it with 0 and is not counted`, opened.reason ?? JSON.stringify(end));
+        await sleep(1_500);
+    }
+    check(alive(session.app.pid) && state().client?.current === GOOD && state().client?.trial === true && (state().client?.quick_exits ?? 0) === 0 && !existsSync(FILE), `21d. Genie stays on ${GOOD}, still on trial, and the window is open`, JSON.stringify(state().client));
+    await pageShot(session, `client-good-beside-${OS}.png`);
+    await endClient(session);
+    session = null;
+    for (let n = 1; n <= 3; n++) {
+        const opened = await wireCall(RUNTIME, 'launcher.openWindow', [], 90_000), pid = opened.value?.pid;
+        if (Number.isInteger(pid)) installedClientPids.add(pid);
         const up = await until(async () => (((await wireCall(RUNTIME, 'launcher.status', [], 15_000)).value?.clients ?? []).includes(pid) ? true : null), 60_000);
         endPid(pid, true);
         const closed = await until(() => (!alive(pid) ? true : null), 15_000);
-        check(opened.value?.build === GOOD && up === true && closed === true, `21c.${n} opened, come up, and closed at once`, opened.reason ?? JSON.stringify(opened.value));
+        check(opened.value?.build === GOOD && up === true && closed === true, `21e.${n} with no window open: opened, come up, and closed at once`, opened.reason ?? JSON.stringify(opened.value));
         await sleep(1_500);
     }
-    check(state().client?.current === GOOD && !existsSync(FILE), `21d. Genie stays on ${GOOD}: a window that had come up counts as before`, JSON.stringify(state().client));
-    await open('good', '21e', GOOD);
-    check(await none(), '21e. and a window of it says nothing');
+    check(state().client?.current === GOOD && !existsSync(FILE), `21f. Genie stays on ${GOOD}: a window that had come up counts as before`, JSON.stringify(state().client));
+    await open('good', '21g', GOOD);
+    check(await none(), '21g. and a window of it says nothing');
     await pageShot(session, `client-good-${OS}.png`);
 }
 

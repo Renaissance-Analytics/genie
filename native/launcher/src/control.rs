@@ -57,7 +57,7 @@ pub struct Context {
     /// One host or client operation at a time: two ensureHost calls never start two hosts.
     pub busy: Mutex<()>,
     /// The clients holding their link open (`launcher.attach`): told when their UI is to close.
-    pub clients: Mutex<Vec<Attached>>,
+    pub clients: Arc<Mutex<Vec<Attached>>>,
     /// L6: what the launcher knows of its updates.
     pub updates: Arc<crate::updates::Shared>,
     /// This user's endpoint, as bound.
@@ -81,7 +81,7 @@ impl Context {
             roots,
             token,
             busy: Mutex::new(()),
-            clients: Mutex::new(Vec::new()),
+            clients: Arc::new(Mutex::new(Vec::new())),
             updates,
             endpoint: String::new(),
             lock: Mutex::new(None),
@@ -131,7 +131,11 @@ pub const WINDOWS_LEAVE: std::time::Duration = std::time::Duration::from_secs(20
 
 /// The attached clients still running.
 pub fn attached_pids(ctx: &Context) -> Vec<u32> {
-    let mut clients = ctx.clients.lock().unwrap_or_else(|p| p.into_inner());
+    attached_in(&ctx.clients)
+}
+
+fn attached_in(clients: &Mutex<Vec<Attached>>) -> Vec<u32> {
+    let mut clients = clients.lock().unwrap_or_else(|p| p.into_inner());
     clients.retain(|c| pid_alive(c.pid));
     clients.iter().map(|c| c.pid).collect()
 }
@@ -481,7 +485,8 @@ fn started_window(ctx: &Context, v: &Value) {
         let shared = Arc::clone(&ctx.updates);
         let roots = ctx.roots.clone();
         let build = build.to_string();
-        std::thread::spawn(move || crate::updates::watch_client(shared, roots, pid, build));
+        let clients = Arc::clone(&ctx.clients);
+        std::thread::spawn(move || crate::updates::watch_client(shared, roots, pid, build, || attached_in(&clients).iter().any(|p| *p != pid)));
     }
 }
 
