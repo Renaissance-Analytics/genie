@@ -154,7 +154,7 @@ export function mailMessageOf(m: MailpitMessage, inboxes: readonly Inbox[], sour
         attachmentFiles: [...(m.Attachments ?? []).map((a) => fileOf(a)), ...(m.Inline ?? []).map((a) => ({ ...fileOf(a), inline: true }))],
         text: text.slice(0, MAIL_TEXT_MAX),
         ...(text.length > MAIL_TEXT_MAX ? { textCut: true } : {}),
-        details: { bcc: addresses(m.Bcc), replyTo: addresses(m.ReplyTo), returnPath: m.ReturnPath ?? '', messageId: m.MessageID ?? '', size: m.Size, bodies },
+        details: { bcc: addresses(m.Bcc), replyTo: addresses(m.ReplyTo), returnPath: m.ReturnPath ?? '', messageId: m.MessageID ?? '', size: m.Size, bodies, sent: null },
         htmlOnly: text.trim() === '' && html.trim() !== '',
         ...routed(summaryLike, inboxes, source, name),
     };

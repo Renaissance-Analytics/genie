@@ -1,5 +1,5 @@
 import type { GenieMailDone, GenieMailGroup, GenieMailWhose, MailShow } from './genie-mail-keep.js';
-import type { MailBodies, MailHeader } from './mail-source.js';
+import type { MailBodies, MailHeader, MailSent } from './mail-source.js';
 
 /**
  * THE SIDEBAR INBOX IS GENIE MAIL (Tynn #1135; the owner, 2026-12-18: "The fucking Inbox is for the genie hosted
@@ -75,6 +75,8 @@ export interface GenieMailDetails {
     readonly size: number;
     /** Which bodies the app wrote. */
     readonly bodies: MailBodies;
+    /** Which of three headers the app sent; `null` = not known. */
+    readonly sent: MailSent | null;
 }
 
 /** A mail's source: the first MAIL_RAW_SHOWN of it (`cut`: there is more), and its headers in the order they came. */

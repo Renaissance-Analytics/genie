@@ -16,7 +16,7 @@ vi.mock('../src/renderer/clipboard.js', async (real) => ({ ...(await real<object
  */
 const item: GenieMailItem = { id: 'm1', from: 'no-reply@example.test', fromName: 'Storefront', to: ['new.member@example.test'], subject: 'You are invited', snippet: '', at: Date.parse('2026-12-27T14:02:11Z'), unread: false, attachments: 0, inboxes: [], workspaces: ['storefront'] };
 const LIST: GenieMailList = { total: 2, items: [item, { ...item, id: 'm2', subject: 'Another' }] };
-const details = (over: Partial<GenieMailDetails> = {}): GenieMailDetails => ({ bcc: [], replyTo: [], returnPath: '', messageId: '', size: 18_842, bodies: { text: 'there', html: 'there' }, ...over });
+const details = (over: Partial<GenieMailDetails> = {}): GenieMailDetails => ({ bcc: [], replyTo: [], returnPath: '', messageId: '', size: 18_842, bodies: { text: 'there', html: 'there' }, sent: { messageId: true, date: true, bcc: false }, ...over });
 const mail = (over: Partial<GenieMailMessage> = {}): GenieMailMessage => ({ ...item, cc: [], text: 'its text', html: '<p>its look</p>', htmlOnly: false, attachmentFiles: [], details: details(), ...over });
 const source: GenieMailSource = { id: 'm1', raw: 'Subject: x\r\nX-Twice: 1\r\n\r\n<b>raw</b>', cut: false, headers: [{ name: 'Subject', value: 'x' }, { name: 'X-Twice', value: '1' }, { name: 'X-Twice', value: '2' }] };
 
@@ -176,8 +176,30 @@ describe('Details', () => {
         expect([...host.querySelectorAll('[data-mail-detail]')].map((d) => d.getAttribute('data-mail-detail'))).toEqual(['From', 'To', 'Bcc', 'Date', 'Size', 'Message-ID', 'Workspace']);
         expect(words('[data-mail-detail="From"]')).toContain('Storefront <no-reply@example.test>');
         expect(words('[data-mail-detail="Bcc"]')).toContain('archive@example.test');
-        expect(words('[data-mail-bcc-from]')).toMatch(/envelope/);
         expect(words('[data-mail-detail="Size"]')).toBe('Size18 KB');
+    });
+
+    it('what the app did not send itself is said, and a Bcc header that it did', async () => {
+        const has = { bcc: ['archive@example.test'], messageId: 'a1@mailpit' };
+        const notes = async (sent: GenieMailDetails['sent']) => {
+            await act(async () => { root.render(null); });
+            await open(mail({ details: details({ ...has, sent }) }));
+            await click('[data-action="mail-details"]');
+            return ['Bcc', 'Date', 'Message-ID'].map((name) => words(`[data-mail-note="${name}"]`));
+        };
+        expect(await notes({ messageId: true, date: true, bcc: false })).toEqual(['From the envelope: whom the app sent it to, named in neither To nor Cc.', null, null]);
+        expect(await notes({ messageId: false, date: false, bcc: true })).toEqual(['The app sent this as a header: everybody who gets the mail may see it.', 'The app sent no date: this is when the mail came.', 'The app sent none: Genie Mail made this one.']);
+        expect(await notes(null)).toEqual(['Named in neither To nor Cc.', null, null]);
+    });
+
+    it('headers that Genie Mail added are marked, and counted in Raw too', async () => {
+        const added: GenieMailSource = { ...source, headers: [{ name: 'Message-ID', value: '<x@mailpit>', added: true }, { name: 'Received', value: 'by x (Mailpit)', added: true }, ...source.headers] };
+        await open(mail(), { source: async () => added });
+        await tab('headers');
+        expect([...host.querySelectorAll('[data-mail-header]')].map((h) => h.querySelector('[data-mail-added]') !== null)).toEqual([true, true, false, false, false]);
+        expect(words('[data-mail-headers-count]')).toBe('5 headers, in the order they came. Genie Mail added the first 2.');
+        await tab('raw');
+        expect(words('[data-mail-added-raw]')).toBe('Genie Mail added the first 2 headers.');
     });
 
     it('a long list of addresses is counted over the mail, and whole in Details', async () => {

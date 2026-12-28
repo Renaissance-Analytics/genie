@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { isMailRead } from '../src/core/mail-reads.js';
-import { bodiesOf, headersOf, MAIL_FILE_MAX, MAIL_FILE_PIECE, MAIL_RAW_SHOWN, MAIL_TEXT_MAX } from '../src/core/mail-source.js';
+import { bodiesOf, headersOf, sentHeaders, MAIL_FILE_MAX, MAIL_FILE_PIECE, MAIL_RAW_SHOWN, MAIL_TEXT_MAX } from '../src/core/mail-source.js';
 import { PersonMail, type PersonMailPort } from '../src/main/feature-mail.js';
 import { mailpitReader, type MailpitMessage } from '../src/main/mailpit-reader.js';
 import { fakeMailpit, who } from './inbox-genie-mail-1135.fixtures.js';
@@ -23,6 +23,27 @@ describe('its headers', () => {
     it('with bare line ends too; and none when there is none', () => {
         expect(headersOf('A: 1\nB: 2\n\nC: 3')).toEqual([{ name: 'A', value: '1' }, { name: 'B', value: '2' }]);
         expect(headersOf('\r\nbody: x')).toEqual([]);
+    });
+});
+
+/** What the real Mailpit 1.30 puts over a mail that has no Message-ID and one more address in its envelope (measured). */
+const OVER = ['Bcc: archive@example.test', 'Message-ID: <7DDb@mailpit>', 'Return-Path: <bounce@example.test>', 'Received: from app.example.test (app. [172.17.0.1])', '        by a23c8fb40738 (Mailpit) with SMTP', '        for <new.member@example.test>; Mon, 28 Dec 2026 08:17:58 +0000 (UTC)'];
+
+describe('what Mailpit added on the way in', () => {
+    it('is marked, up to its own Received; what the app sent under it is not, a Received of another server neither', () => {
+        const added = (...lines: string[]) => headersOf(mail(...lines, '', 'x')).map((h) => [h.name, h.added === true]);
+        expect(added(...OVER, 'Received: from a by relay.example.test', ...HEAD)).toEqual([['Bcc', true], ['Message-ID', true], ['Return-Path', true], ['Received', true], ['Received', false], ['From', false], ['To', false], ['Subject', false]]);
+        expect(added('Received: from a by relay.example.test', ...HEAD)).toEqual([['Received', false], ['From', false], ['To', false], ['Subject', false]]);
+    });
+
+    it('so it is known which of them the app sent; and not known when nothing says where it ends', () => {
+        expect(sentHeaders(mail(...OVER, ...HEAD, '', 'x'))).toEqual({ messageId: false, date: false, bcc: false });
+        expect(sentHeaders(mail(...OVER.slice(2), ...HEAD, 'BCC: archive@example.test', 'Message-Id: <own@example.test>', 'Date: Sun, 27 Dec 2026 14:02:11 +0000', '', 'x'))).toEqual({ messageId: true, date: true, bcc: true });
+        expect(sentHeaders(mail(...HEAD, '', 'x'))).toBeNull();
+    });
+
+    it('an opened mail says it', async () => {
+        expect((await holding(mail(...OVER, ...HEAD, '', 'x')).mail.read('m2')).details?.sent).toEqual({ messageId: false, date: false, bcc: false });
     });
 });
 
@@ -80,7 +101,7 @@ describe('an opened mail', () => {
             Inline: [{ PartID: '2', FileName: 'logo.png', ContentType: 'image/png', ContentID: 'logo@x', Size: 70 }],
         });
         const m = await t.mail.read('m2');
-        expect(m.details).toEqual({ bcc: ['archive@example.test'], replyTo: ['help@example.test'], returnPath: 'bounce@example.test', messageId: 'a1@example.test', size: 18_842, bodies: { text: 'there', html: 'there' } });
+        expect(m.details).toEqual({ bcc: ['archive@example.test'], replyTo: ['help@example.test'], returnPath: 'bounce@example.test', messageId: 'a1@example.test', size: 18_842, bodies: { text: 'there', html: 'there' }, sent: null });
         expect(m.attachmentFiles).toEqual([{ name: 'invoice.pdf', size: 2048, type: 'application/pdf', part: '3' }, { name: 'logo.png', size: 70, type: 'image/png', part: '2', inline: true }]);
         // How many the list says it has is Mailpit's own count, without what its HTML draws.
         expect(m.attachments).toBe(1);

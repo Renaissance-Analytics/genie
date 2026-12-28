@@ -14,7 +14,10 @@ export const MAIL_TEXT_MAX = 1024 * 1024;
 export const MAIL_FILE_PIECE = 4 * 1024 * 1024;
 export const MAIL_FILE_MAX = 32 * 1024 * 1024;
 
-export interface MailHeader { readonly name: string; readonly value: string }
+/** `added`: by Mailpit when the mail came in, not by the app. */
+export interface MailHeader { readonly name: string; readonly value: string; readonly added?: true }
+/** Which of these headers the app sent itself: Mailpit makes a Message-ID, a date and a Bcc of its own and does not say so. */
+export interface MailSent { readonly messageId: boolean; readonly date: boolean; readonly bcc: boolean }
 /** `empty`: the part is there, with nothing in it. */
 export type MailBody = 'there' | 'empty' | 'missing';
 /** `null` = not known: the source goes on past what was looked at. */
@@ -46,6 +49,9 @@ function headersIn(head: string): MailHeader[] {
 
 /** The headers, in the order they came, each on one line, as it was sent: nothing is decoded. */
 export function headersOf(raw: string): MailHeader[] { return headersIn(split(raw, 0, raw.length).head); }
+
+/** `null` = not known: nothing in the source says where what Mailpit added ends. */
+export function sentHeaders(raw: string): MailSent | null { void raw; return null; }
 
 /** Which bodies the app wrote. A file that came with it is none, whatever its type. */
 export function bodiesOf(raw: string, whole: boolean): MailBodies {
