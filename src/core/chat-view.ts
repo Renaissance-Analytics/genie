@@ -114,6 +114,8 @@ export interface ChatMessage {
     attachmentRefs?: readonly AttachmentRef[];
     /** Why an undelivered draft was not sent, when the host said; absent = the agent is not running. */
     reason?: string;
+    /** Your message, given to a run that ended, and nothing says whether it was read (Tynn #1214): yours to send again or to remove. */
+    unsure?: boolean;
     /** An undelivered draft only: how it is sent now — `send` while its agent runs again, else `restart` (start it, then send). */
     resend?: 'send' | 'restart';
     /** A `mail` row: the inbox message it is, which a press opens in the AgentInbox. */
@@ -359,12 +361,14 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
             continue;
         }
         if (e.speaker === 'agent') reply = out.length;
-        const delivery = e.pending ? deliveries.get(e.pending.id) : undefined;
+        // One handed over at once has an id too, and a word on it only when its run ended before it was read (Tynn #1214).
+        const promptId = e.pending?.id ?? e.promptId;
+        const delivery = promptId === undefined ? undefined : deliveries.get(promptId);
         if (delivery === 'discarded') continue;
         if (inboxNotice(e)) continue;
         const who: ChatWho = e.speaker;
         const from = who === 'you' ? 'you' : who === 'peer' ? `${e.peerName ?? 'peer'} → ${detail.agent.name}` : detail.agent.name;
-        const delivered = delivery === undefined || delivery === 'sent';
+        const delivered = delivery === undefined || delivery === 'sent' || delivery === 'unsettled';
         // `carried` (Tynn #702): kept across the restart an unconfirmed interrupt made, waiting for the new run like a queued one.
         // WITH NO RUN UP (the moment of a move, a restart starting; Tynn #1089) a carried or queued message still waits: the next
         // start delivers both (`deliverOwed`). Queued without its delivery row is the window's view before the stopped run's
@@ -376,7 +380,8 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
         const waits = who === 'you' && delivered ? waiting.get(row.id) : undefined;
         out.push({ id: row.id, who, from, text: e.text, delivered, at: row.at,
             ...(withdrawn ? { withdrawn: true } : {}),
-            ...(e.pending ? { promptId: e.pending.id, queued, resend: detail.session?.running && detail.session.turnState !== 'failed' ? 'send' as const : 'restart' as const } : {}),
+            ...(delivery === 'unconfirmed' && who === 'you' ? { unsure: true } : {}),
+            ...(promptId !== undefined && delivery !== undefined ? { promptId, queued, resend: detail.session?.running && detail.session.turnState !== 'failed' ? 'send' as const : 'restart' as const } : {}),
             ...(awaitsReturn ? { queuedForReturn: true }
                 : queued && detail.session?.starting === true ? { queuedForStart: true }
                 : queued && detail.session?.waitsForReading === true ? { queuedForReading: true }

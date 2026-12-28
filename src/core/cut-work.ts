@@ -125,22 +125,23 @@ export interface MoveCut {
     readonly turnCut: boolean;
     /** The calls that were still running when the process ended (Tynn #1248). */
     readonly calls?: readonly { readonly label: string; readonly command: string | null }[];
-    /** Messages given to it mid-turn that it may not have read (`AgentSession.takenMidTurn`). */
-    readonly unread?: readonly { readonly by: string | null; readonly text: string }[];
     /** On a new conversation: the person's choice, or its chat is gone from the machine (Tynn #1244). */
     readonly fresh?: boolean;
     /** The new account did not take it: it runs on `from` again. */
     readonly back?: boolean;
 }
 
+/** The words of {@link cutWorkWords} are about the cut turn and nothing else: void when that turn turns out never to have begun (Tynn #1214). */
+export const onlyTheTurn = (cut: CutWork, input: MoveCut): boolean => input.turnCut && (input.calls ?? []).length === 0 && !(input.fresh === true && !cutNothing(cut));
+
 /**
  * WHAT THE NEW RUN IS TOLD OF THE TURN A MOVE CUT (Tynn #1248). Its background work is asked for before this, in a turn of its own
- * (core/bring-back.ts); on a new conversation it is lost, and named here. One line per item, each starting "- ". `null`: nothing to tell.
+ * (core/bring-back.ts); on a new conversation it is lost, and named here. A message it had not read comes by itself (core/unread-prompts.ts). One line per item, each starting "- ". `null`: nothing to tell.
  */
 export function cutWorkWords(cut: CutWork, input: MoveCut): string | null {
-    const calls = input.calls ?? [], unread = input.unread ?? [];
+    const calls = input.calls ?? [];
     const gone = input.fresh === true && !cutNothing(cut);
-    if (!gone && !input.turnCut && calls.length === 0 && unread.length === 0) return null;
+    if (!gone && !input.turnCut && calls.length === 0) return null;
     const name = input.provider === 'codex' ? 'Codex' : 'Claude';
     const out: string[] = [
         `${input.back ? `Genie could not move you from ${input.from} to ${input.to}, so you are on ${input.from} again.` : `Genie moved you from ${input.from} to ${input.to} (the active ${name} account changed).`} That started a new ${name} process on ${input.fresh ? 'a new conversation' : 'this same conversation'}, and the old process ended${gone ? ', taking with it the background work below, which had not finished.' : '.'}`,
@@ -150,10 +151,6 @@ export function cutWorkWords(cut: CutWork, input: MoveCut): string | null {
         for (const c of calls) out.push(`- ${c.command === null ? c.label : `${c.label}: ${c.command}`}`);
     }
     if (input.turnCut) out.push('', 'Your turn was cut mid-way. Check the state of anything you were changing, then carry on from where you left off.');
-    if (unread.length > 0) {
-        out.push('', 'You were given these messages during that turn and may not have read them. If they are not in the conversation above, act on them now:');
-        for (const m of unread) out.push(`- ${m.by === null || m.by === 'you' ? 'from the person' : `from ${m.by}`}: ${m.text}`);
-    }
     if (gone) {
         out.push('', 'None of it can be resumed from this conversation. Start again what is still needed:');
         for (const a of cut.subagents) out.push(`- a background agent: ${a.description ?? '(no description)'}`);

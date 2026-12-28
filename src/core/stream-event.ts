@@ -5,6 +5,7 @@ import type { ToolStatus } from '@particle-academy/prism-acp';
 import type { PromptBlock } from './prompt-content.js';
 import { editsFromUpdate } from './file-edits.js';
 import type { CommandRunRef } from './command-run.js';
+import type { GivenTo } from './unread-prompts.js';
 
 /**
  * THE STREAM LEDGER — one line per event.
@@ -67,12 +68,14 @@ export type StreamEvent =
      * message). Its text is the WHOLE reply so far, and it takes the place of the agent's message before it in the turn:
      * `core/whole-replies.ts`. Set only by the session that joined them.
      */
-    | { kind: 'message'; speaker: 'agent' | 'you' | 'peer'; peerName: string | null; text: string; attachments?: readonly string[]; attachmentRefs?: readonly AttachmentRef[]; mail?: readonly NoticeMail[]; pending?: { id: string; content: readonly PromptBlock[] | null }; continues?: true; /** Put back from that provider's own file of the conversation (core/put-back.ts, Tynn #1251). */ recoveredFrom?: 'claude' | 'codex'; /** Genie's words for the agent alone: the chat shows this line, and the text in it (Tynn #1119). */ foldedAs?: string }
+    | { kind: 'message'; speaker: 'agent' | 'you' | 'peer'; peerName: string | null; text: string; attachments?: readonly string[]; attachmentRefs?: readonly AttachmentRef[]; mail?: readonly NoticeMail[]; pending?: { id: string; content: readonly PromptBlock[] | null }; /** One handed over at once: what a `prompt_delivery` after it is about (Tynn #1214). */ promptId?: string; continues?: true; /** Put back from that provider's own file of the conversation (core/put-back.ts, Tynn #1251). */ recoveredFrom?: 'claude' | 'codex'; /** Genie's words for the agent alone: the chat shows this line, and the text in it (Tynn #1119). */ foldedAs?: string }
     /**
      * A queued message's receipt. Separate rows preserve the original message, time and append-only wire. `unconfirmed`:
-     * steered into a running turn with an uncertain outcome (Codex, Tynn #440) — maybe delivered, so never sent again.
+     * steered into a running turn with an uncertain outcome (Codex, Tynn #440), or in a run that ended and nothing says whether it was
+     * read (Tynn #1214) — maybe delivered, so never sent again by itself. `unsettled`: its run ended, and the provider's own file is still
+     * to be looked at (`given`). `prompt`: the message, for one whose own row holds nothing to send again.
      */
-    | { kind: 'prompt_delivery'; id: string; status: 'sent' | 'undelivered' | 'discarded' | 'unconfirmed' | 'carried' | 'withdrawn' }
+    | { kind: 'prompt_delivery'; id: string; status: 'sent' | 'undelivered' | 'discarded' | 'unconfirmed' | 'carried' | 'withdrawn' | 'unsettled'; given?: GivenTo; prompt?: { by: string | null; text: string; content: readonly PromptBlock[] | null; attachments?: readonly string[]; mail?: readonly NoticeMail[] } }
     | {
           kind: 'think';
           text: string;

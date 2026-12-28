@@ -595,7 +595,7 @@ export class SessionEngineServer {
                 await host.recordOwed(id(), str(1), by(2));
                 return true;
             case 'engine.deliverOwed':
-                return host.deliverOwed(id(), (args[1] as { text: string; by: string } | undefined) ?? undefined);
+                return host.deliverOwed(id(), (args[1] as { text: string; by: string; turn?: true } | undefined) ?? undefined);
             case 'engine.forgetShown':
                 host.forgetShown(id());
                 return true;
