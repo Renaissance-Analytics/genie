@@ -66,6 +66,8 @@ export function mailCame(d: FeatureData): MailCame {
 }
 
 export interface MailTools {
+    /** The computer this is on: what came of a press is said there. */
+    readonly at: string;
     readonly show: MailShow;
     readonly onShow: (show: MailShow) => void;
     /** The mails with a tick; `null` = the rows have no box. */
@@ -310,8 +312,8 @@ export function GenieMailPageView(p: GenieMailPageViewProps) {
                     // They act on the list, so they go with it where the open mail is in its place.
                     <div data-mail-acts="" className={`${p.openId === null ? 'flex' : 'hidden @[1020px]:flex'} ml-auto flex-wrap items-center gap-2`}>
                         <Button type="button" size="sm" variant="ghost" icon="square-check" className={line} data-action="mail-pick" aria-pressed={tools.ticks !== null} onClick={() => tools.onPick(tools.ticks === null)}>Pick</Button>
-                        <HostButton action="mail.read-all" of={tools.show ?? 'all'} type="button" size="sm" variant="ghost" icon="check-check" className={line} data-action="mail-read-all" disabled={unread === 0} title={`Mark the ${unread} unread${group ? ` of ${ofWords(group)}` : ''} read`} run={tools.onReadAll}>{group ? 'Mark these read' : 'Mark all read'}</HostButton>
-                        <HostButton action="mail.whose" of={tools.show ?? 'all'} type="button" size="sm" variant="ghost" icon="trash-2" className={line} data-action="mail-empty" title={group ? `Delete the mail of ${ofWords(group)}` : 'Delete all mail'} run={tools.onEmpty}>Empty</HostButton>
+                        <HostButton action="mail.read-all" of={tools.show ?? 'all'} during={tools.at} type="button" size="sm" variant="ghost" icon="check-check" className={line} data-action="mail-read-all" disabled={unread === 0} title={`Mark the ${unread} unread${group ? ` of ${ofWords(group)}` : ''} read`} run={tools.onReadAll}>{group ? 'Mark these read' : 'Mark all read'}</HostButton>
+                        <HostButton action="mail.whose" of={tools.show ?? 'all'} during={tools.at} type="button" size="sm" variant="ghost" icon="trash-2" className={line} data-action="mail-empty" title={group ? `Delete the mail of ${ofWords(group)}` : 'Delete all mail'} run={tools.onEmpty}>Empty</HostButton>
                     </div>
                 ) : null}
             </div>
@@ -320,8 +322,8 @@ export function GenieMailPageView(p: GenieMailPageViewProps) {
                     <Icon name="clock" size="sm" className="shrink-0" />
                     <span className="min-w-0 flex-1 basis-60">Genie can delete mail after {list.askKeep.days} days.{list.askKeep.older > 0 ? ` ${list.askKeep.older} of these ${list.askKeep.older === 1 ? 'is' : 'are'} older.` : ''}</span>
                     <span className="flex flex-wrap gap-2">
-                        <HostButton action="mail.keep" of="days" type="button" size="sm" color="blue" data-action="mail-keep-days" run={() => tools.onKeep(String(list.askKeep!.days))}>Delete after {list.askKeep.days} days</HostButton>
-                        <HostButton action="mail.keep" of="all" type="button" size="sm" variant="ghost" className={line} data-action="mail-keep-all" run={() => tools.onKeep('none')}>Keep them</HostButton>
+                        <HostButton action="mail.keep" of="days" during={tools.at} type="button" size="sm" color="blue" data-action="mail-keep-days" run={() => tools.onKeep(String(list.askKeep!.days))}>Delete after {list.askKeep.days} days</HostButton>
+                        <HostButton action="mail.keep" of="all" during={tools.at} type="button" size="sm" variant="ghost" className={line} data-action="mail-keep-all" run={() => tools.onKeep('none')}>Keep them</HostButton>
                     </span>
                 </div>
             ) : null}
@@ -340,7 +342,7 @@ export function GenieMailPageView(p: GenieMailPageViewProps) {
                             <div data-mail-picked="" className="flex min-h-11 shrink-0 items-center gap-2 border-b border-[var(--border-1)] bg-[var(--bg-1)] py-1.5 pl-3 pr-2 text-[13px]">
                                 <span className="font-semibold text-[var(--fg-1)]">{ticked.length} picked</span>
                                 <span className="ml-auto flex items-center gap-1">
-                                    <HostButton action="mail.delete" of={`picked ${tools.show ?? 'all'}`} type="button" size="sm" color="red" icon="trash-2" data-action="mail-delete-picked" disabled={ticked.length === 0} run={() => tools.onDelete(ticked)}>Delete</HostButton>
+                                    <HostButton action="mail.delete" of={`picked ${tools.show ?? 'all'}`} during={tools.at} type="button" size="sm" color="red" icon="trash-2" data-action="mail-delete-picked" disabled={ticked.length === 0} run={() => tools.onDelete(ticked)}>Delete</HostButton>
                                     <Button type="button" size="sm" variant="ghost" icon="x" data-action="mail-pick-end" aria-label="Stop picking" title="Stop picking" onClick={() => tools.onPick(false)} />
                                 </span>
                             </div>
@@ -366,7 +368,7 @@ export function GenieMailPageView(p: GenieMailPageViewProps) {
 const ofWords = (g: GenieMailGroup): string => (g.id === NO_WORKSPACE ? 'no workspace' : g.name);
 
 /** One emptying under way, or stopped (`why`). */
-interface Away { readonly run: number; readonly what: string; readonly why: string | null }
+interface Away { readonly run: number; /** The computer it is on. */ readonly at: string; readonly what: string; readonly why: string | null }
 /** Kept by the window: closing the question, or leaving the page, does not stop it, and why it stopped is still to be said. */
 class Aways {
     #all: readonly Away[] = [];
@@ -420,6 +422,8 @@ function stopped(done: GenieMailDone): { ok: false; reason: string } {
 }
 
 export interface GenieMailPageProps {
+    /** The computer whose mail this is: a window can show another one in its place. Absent = there is one only. */
+    at?: string | undefined;
     /** The host's count of arrivals (`features.mail.changed`): when it moves, the page lists again. */
     changed: number;
     /** The open mail, from the address; `null` = the list alone. */
@@ -446,7 +450,10 @@ export interface GenieMailPageProps {
 const why = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** The page over a host. It lists when opened and when mail arrives, and reads the mail its address names once there is a list. */
-export function GenieMailPage(p: GenieMailPageProps) {
+/** Another computer's mail is another page: no question, tick, row or workspace of the one shown before. */
+export function GenieMailPage(p: GenieMailPageProps) { return <MailOfOne key={p.at ?? ''} {...p} />; }
+function MailOfOne(p: GenieMailPageProps) {
+    const at = p.at ?? '';
     const [list, setList] = useState<GenieMailList | null>(null);
     const [message, setMessage] = useState<GenieMailMessage | null>(null);
     const [messageProblem, setMessageProblem] = useState<string | null>(null);
@@ -491,7 +498,7 @@ export function GenieMailPage(p: GenieMailPageProps) {
         return c.done;
     };
     const tools: MailTools | undefined = p.whose && p.remove && p.readAll ? {
-        show, onShow: (next) => { if (next !== show) showOf(next); },
+        at, show, onShow: (next) => { if (next !== show) showOf(next); },
         ticks, onPick: (on) => setTicks(on ? new Set() : null),
         onTick: (id) => setTicks((t) => { const next = new Set(t); if (!next.delete(id)) next.add(id); return next; }),
         onEmpty: async () => {
@@ -507,8 +514,8 @@ export function GenieMailPage(p: GenieMailPageProps) {
     const empty = async (): Promise<unknown> => {
         const { run, ids, of } = emptying!, what = `${mails(emptying!.left)}${of === null ? '' : ` of ${of}`}`;
         // Its question says why while it is open; else the page does.
-        const end = (reason: string | null): void => { if (reason === null || asking.current === run) away.end(run); else away.put({ run, what, why: reason }); };
-        away.put({ run, what, why: null });
+        const end = (reason: string | null): void => { if (reason === null || asking.current === run) away.end(run); else away.put({ run, at, what, why: reason }); };
+        away.put({ run, at, what, why: null });
         try {
             const done = await remove(ids);
             if (done.problem === undefined) { end(null); setEmptying((e) => (e?.run === run ? null : e)); return true; }
@@ -547,7 +554,7 @@ export function GenieMailPage(p: GenieMailPageProps) {
             list={list} openId={openId} message={message} messageProblem={messageProblem} now={p.now ?? Date.now()} onOpen={p.onOpen}
             onAgain={() => { setAgainBusy(true); setAgain((n) => n + 1); }} againBusy={againBusy}
             pictures={p.pictures} setup={setup} onSetup={pressSetup} setupBusy={setupBusy} setupProblem={setupProblem}
-            tools={tools} away={under.filter((a) => a.run !== emptying?.run)}
+            tools={tools} away={under.filter((a) => a.at === at && a.run !== emptying?.run)}
         />
         {emptying ? <EmptyQuestion what={emptying} onDelete={empty} onClose={() => setEmptying(null)} /> : null}
     </>);

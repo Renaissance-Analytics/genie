@@ -234,6 +234,8 @@ export interface ShellProps {
      * send's refusal). Absent = no AgentInbox in this window.
      */
     featureAsk?: ((action: FeatureAction) => Promise<FeatureData>) | undefined;
+    /** The computer this window shows, for its Genie Mail (Tynn #1431): a window that opens no others shows another one in its place. */
+    mailAt?: string | undefined;
     /** The host's file picker for attachments (§6.4); absent = no Attach button. */
     pickFiles?: (() => Promise<string[]>) | undefined;
     /** The browser surface's box, for main to place the view over. */
@@ -549,6 +551,7 @@ function ShellBody({
     pickGappFolder,
     onFeature = () => {},
     featureAsk,
+    mailAt,
     pickFiles,
     onBrowserBounds,
     agentDetail: suppliedAgentDetail,
@@ -1273,6 +1276,7 @@ function ShellBody({
                     {canServe && parsed.surface === 'mail' && featureAsk ? (
                         <ErrorBoundary surface="Inbox" resetKeys={[parsed.message]}>
                             <GenieMailPage
+                                at={mailAt}
                                 changed={features.mail?.changed ?? 0}
                                 openId={parsed.message}
                                 onOpen={(id) => onNavigate(mailRoute(id))}
