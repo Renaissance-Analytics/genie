@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -14,6 +14,7 @@ import { runtimeDir } from '../src/main/paths.js';
 import { REMOTE_METHODS } from '../src/core/remote-protocol.js';
 import { PHONE_METHODS } from '../src/main/host-alone-api.js';
 import { WINDOW_CALLS } from '../src/main/agent-stores-host.js';
+import { rmHome } from './helpers/mail.js';
 
 /*
  * HANDOFFS ARE FOR AGENTS, NOT THE PERSON (Tynn #658). The owner on the phone, 2026-11-12: "there are hundreds of
@@ -32,7 +33,7 @@ let clock = T0;
 const now = () => new Date(clock).toISOString();
 
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'handoffs-658-')); clock = T0; });
-afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => { await rmHome(dir, { recursive: true, force: true }); });
 
 const agentA = 'agent_a' as AgentId;
 const question: PendingQuestion = {

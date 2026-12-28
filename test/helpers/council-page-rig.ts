@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { NewCouncil, ProposalView } from '../../src/core/council-page.js';
@@ -23,9 +24,10 @@ export const charter = (over: Partial<NewCharter> = {}): NewCharter => ({
 
 const running: HostCouncils[] = [];
 const dirs: string[] = [];
-export function endCouncilRigs(): void {
+/** Not the sync `rm`: an answer's mail goes out after the answer, and is saved after it. Its write can only end while this waits. */
+export async function endCouncilRigs(): Promise<void> {
     for (const c of running.splice(0)) c.close();
-    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 }
 
 export async function councilPageRig(over: { charter?: Partial<NewCharter>; workflow?: Partial<NewWorkflow>; empty?: true; check?: OwnerCheck } = {}) {

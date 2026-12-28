@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -9,6 +9,7 @@ import type { GateView } from '../src/core/rate-limit-gate.js';
 import { AttentionStore } from '../src/main/attention-store.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import { genieTools } from '../src/main/mcp-tools.js';
+import { rmHome } from './helpers/mail.js';
 
 const sender = agentRecord({ id: mintAgentId(), workspaceId: 'work', provider: 'codex', name: 'worker', accessScope: 'self' });
 const recipient = agentRecord({ id: mintAgentId(), workspaceId: 'work', provider: 'claude', name: 'coordinator', accessScope: 'self' });
@@ -25,7 +26,7 @@ beforeEach(async () => {
     // Read the current snapshot on every arrival, including after the agent resumes.
     inbox = await InboxStore.open(dir, now, (id: AgentId) => sessions.get(id) ?? null);
 });
-afterEach(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
+afterEach(async () => { await rmHome(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
 
 async function sendThroughTool(caller = sender) {
     const attention = await AttentionStore.open(dir, inbox);
