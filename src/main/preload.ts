@@ -1,4 +1,4 @@
-import type { FilesWaiting } from '../core/unsaved-files.js';
+import type { AskedOfWindow, FilesWaiting } from '../core/unsaved-files.js';
 import type { ShelfAnswer, ShelfTaken, UnsavedPlace } from '../core/unsaved-shelf.js';
 import type { SecurityAbout } from '../core/security-notices.js';
 import { contextBridge, ipcRenderer } from 'electron';
@@ -98,6 +98,17 @@ const bridge: PreloadBridge = {
             ipcRenderer.on('genie:unsaved-files-free', handler);
             return () => { ipcRenderer.removeListener('genie:unsaved-files-free', handler); };
         },
+        notHanded: (at, panel, files) => { ipcRenderer.send('genie:unsaved-files-not-handed', at, panel, files); },
+        onAsked: (answer) => {
+            const handler = (_e: unknown, id: number, what: AskedOfWindow) => {
+                void answer(what).catch((error: unknown) => ({ why: error instanceof Error ? error.message : String(error) }))
+                    .then((value) => { ipcRenderer.send('genie:unsaved-files-answer', id, value); });
+            };
+            ipcRenderer.on('genie:unsaved-files-asked', handler);
+            ipcRenderer.send('genie:unsaved-files-here');
+            return () => { ipcRenderer.removeListener('genie:unsaved-files-asked', handler); };
+        },
+        mayInstall: () => ipcRenderer.invoke('genie:unsaved-files-may-install') as Promise<boolean>,
     },
     // The connected machine's questions in THIS machine's question window (Tynn #726): reported while driving it; an
     // answer main sends back is put to the host here, and how it went is said to main.

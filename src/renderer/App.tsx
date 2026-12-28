@@ -1324,7 +1324,8 @@ function DesktopApp({ bridge }: AppProps) {
     // Which computer it shows, by its address: two can have one name (Tynn #1438). '' is this one.
     const shownAt = resolvedBridge === ownBridge ? '' : remote.shownAt ?? 'another host';
     // What is typed in its files belongs to that computer.
-    useLayoutEffect(() => { filesOf(shownAt); }, [shownAt]);
+    const filesThere = resolvedBridge?.files;
+    useLayoutEffect(() => { filesOf(shownAt, filesThere); }, [shownAt, filesThere]);
     const local = resolvedBridge?.localProtocol;
     const localState = useSyncExternalStore(local?.onState ?? noLocalSubscription, local?.state ?? noLocalState, local?.state ?? noLocalState);
     const localRevision = localState?.revision ?? 0;

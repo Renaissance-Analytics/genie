@@ -98,6 +98,9 @@ import { QuestionWindow } from './question-window.js';
 import { QuestionDraftStore } from './question-draft-store.js';
 import { openUnsavedFiles } from './unsaved-file-store.js';
 import { registerUnsavedFiles } from './unsaved-files-ipc.js';
+import { AskWindows, closePorts, windowOf } from './close-windows.js';
+import { CloseQuestion, WHEN_AN_UPDATE_CLOSES, WHEN_THE_LAUNCHER_CLOSES, WHEN_THE_PERSON_CLOSES } from '../core/close-question.js';
+import type { LostEdit } from '../core/unsaved-shelf.js';
 import { readQuestionDraft } from '../core/kept-question-draft.js';
 import { FormDraftStore } from './form-draft-store.js';
 import { readFormWords } from '../core/form-drafts.js';
@@ -344,6 +347,34 @@ function onTheClockNow(): { armedFlows: number; scheduledTasks: number } {
 /** The person closed the main window (its `close`, which a `destroy()` never emits): what may end the client. */
 let mainClosedByPerson = false;
 
+/** The question about what is typed in files and goes with Genie (Tynn #1360, core/close-question.ts); `null` until boot has the shelf. */
+let closing: CloseQuestion | null = null;
+/** It was answered, and this is the quit that follows. */
+let unsavedAnswered = false;
+
+/**
+ * A WINDOW THE PERSON CLOSES asks about what goes with it: with the last one Genie's client ends, so that is everything; before that
+ * only what the shelf does not have. Called after the window's own listeners, so one that keeps itself open is not asked about.
+ */
+function askBeforeClosing(win: BrowserWindow): void {
+    const id = win.webContents.id;
+    let answered = false;
+    win.on('close', (leaving) => {
+        if (leaving.defaultPrevented || quit.quitting || closing === null) return;
+        if (answered) { answered = false; return; }
+        const last = (win === window || mainClosedByPerson) && !BrowserWindow.getAllWindows().some((w) => w !== win && !w.isDestroyed() && w.isVisible());
+        const goes = (edit: LostEdit): boolean => last || (windowOf(edit) === id && edit.edit === null);
+        if (!closing.needed(goes)) return;
+        leaving.preventDefault();
+        if (win === window) mainClosedByPerson = false;
+        void closing.mayClose(WHEN_THE_PERSON_CLOSES, goes).then((may) => {
+            if (!may || win.isDestroyed()) return;
+            answered = true;
+            win.close();
+        });
+    });
+}
+
 /** The launcher's control wire, as this client calls it (Tynn #1058 L4/L5). */
 const launcherCall = (method: string, args: readonly unknown[] = []) => callLauncher(launcherWire(runtimeDir(genieRoot()), 'client'), method, args);
 
@@ -357,6 +388,12 @@ function endClient(reason: string): void {
     rendererErrorLog?.(`the client ends (${reason}): the host keeps running`);
     quit.choose('exit-window');
     app.quit();
+}
+
+/** The launcher closes the windows, and ends one that is still there after a while: the question has a limit. */
+function closeForLauncher(): void {
+    if (quit.quitting) return;
+    void (closing?.mayClose(WHEN_THE_LAUNCHER_CLOSES) ?? Promise.resolve(true)).finally(() => { endClient('the launcher closed the UI'); });
 }
 
 /**
@@ -625,6 +662,7 @@ function takeOverWindow(route: string, request: ActivationRequest, remote: { sea
     localDoor.admit(win.webContents);
     guardWindowLinks(win.webContents, (url) => { void shell.openExternal(url).catch(() => {}); });
     onceShowable(win, process.platform, () => showWhenReady(win, request));
+    askBeforeClosing(win);
     void loadWindowPage(win.webContents, 'index', remote ? { search: remote.search, hash: route } : { hash: route }).catch((error: unknown) => console.error(`[window-pages] ${String(error)}`));
     return win;
 }
@@ -671,6 +709,7 @@ function openRouteWindow(route: string, activation: Activation, label: string, s
         event.preventDefault();
         bringUp(win, { ...request, activation: 'user-gesture' });
     });
+    askBeforeClosing(win);
     void loadWindowPage(win.webContents, 'index', { hash: route }).catch((error: unknown) => console.error(`[window-pages] ${String(error)}`));
 }
 
@@ -719,6 +758,7 @@ function openFlowEditorWindow(route: string, activation: Activation): void {
         webPreferences: { preload: join(here, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
     });
     separateWindows.opened(route, win);
+    askBeforeClosing(win);
     // Links open in the browser (http(s) only), never in a Genie window (Tynn #763, main/external-links.ts).
     localDoor.admit(win.webContents);
     guardWindowLinks(win.webContents, (url) => { void shell.openExternal(url).catch(() => {}); });
@@ -921,6 +961,7 @@ function openRemoteWindow(url: string, name?: string | null): boolean {
     const win = createWindow(true, search);
     remoteWindows.set(url, win);
     remoteWindowAccount.set(win, account);
+    askBeforeClosing(win);
     win.on('closed', () => { if (remoteWindows.get(url) === win) remoteWindows.delete(url); remoteWindowAccount.delete(win); });
     return remoteWindowThere();
 }
@@ -1508,8 +1549,11 @@ async function boot(): Promise<void> {
             lifecycleLog(how === 'exit-window' ? 'update: only the window is updated; this window exits, genie-host keeps running' : 'update: the host is installing; this window quits');
             updateQuitReady = true;
             quit.markRecorded();
-            quit.choose(how);
-            setTimeout(() => { app.quit(); }, QUIT_DELAY_MS);
+            // Asked before it began, where it was pressed here. Now the installer waits, so this one has a limit.
+            void (closing?.mayClose(WHEN_AN_UPDATE_CLOSES) ?? Promise.resolve(true)).finally(() => {
+                quit.choose(how);
+                setTimeout(() => { app.quit(); }, QUIT_DELAY_MS);
+            });
         });
         // An update that was not installed (the host keeps its record): said until the person puts it away (Tynn #1361). A window that
         // is that update, or a later one, says nothing and has the record cleared: genie-host can be older than its window.
@@ -1638,10 +1682,23 @@ async function boot(): Promise<void> {
     const unsavedFiles = openUnsavedFiles(app.getPath('userData'));
     process.on('exit', () => unsavedFiles.flush());
     app.on('will-quit', () => unsavedFiles.flush());
-    registerUnsavedFiles(ipcMain, unsavedFiles, (at, from) => {
+    const unsavedWindows: AskWindows = new AskWindows(() => windowsWithFiles());
+    const windowsWithFiles = registerUnsavedFiles(ipcMain, unsavedFiles, (at, from) => {
         // Its own window may be there already; only this machine's files have one.
         const there = at.machine === '' ? separateWindows.find(FilesWindows.route(at.workspaceId)) : undefined;
         if (there && there.webContents.id !== from) there.webContents.send('genie:unsaved-files-free', at);
+    }, (from, id, value) => { unsavedWindows.answered(from, id, value); });
+    const overWindow = (): BrowserWindow | null => BrowserWindow.getFocusedWindow() ?? (window && !window.isDestroyed() && window.isVisible() && !window.isMinimized() ? window : null);
+    const message = (options: Electron.MessageBoxOptions) => { const over = overWindow(); return over ? dialog.showMessageBox(over, options) : dialog.showMessageBox(options); };
+    closing = new CloseQuestion(closePorts({
+        windows: unsavedWindows, shelf: unsavedFiles, show: message,
+        notSaved: (words) => { void message({ type: 'warning', title: 'Not saved', message: words, buttons: ['OK'], noLink: true }); },
+        log: (line) => { rendererErrorLog?.(line); },
+    }));
+    // An update that closes Genie, asked about before it starts: its agents are stopped by the time Genie closes. One that lets the window stay asks nothing.
+    ipcMain.handle('genie:unsaved-files-may-install', () => {
+        const update = updates?.state();
+        return update?.phase !== 'downloaded' || installQuit(update.scope, launcherLink(process.env) !== null) === 'stay' ? true : closing?.mayClose(WHEN_THE_PERSON_CLOSES) ?? true;
     });
     // A window that closes asks this and waits: it must set its `returnValue`, or that window stands still.
     ipcMain.on('genie:files-unsaved-hold', (event, workspaceId: string, paths: readonly string[]) => { filesWindows?.hold(workspaceId, paths); event.returnValue = null; });
@@ -2142,7 +2199,7 @@ async function boot(): Promise<void> {
     settingsNow.onView?.(() => { sayLogon('the settings genie-host said'); });
     // ATTACHED TO THE LAUNCHER (L5): the tray's "Close Genie" and "Shut down everything" close this client through it.
     // And stays attached: the launcher replaces itself while Genie is open (Tynn #1129).
-    keepAttached(launcherWire(runtimeDir(genieRoot()), 'client'), { pid: process.pid, onCloseUi: () => { endClient('the launcher closed the UI'); }, log: (line) => { console.log(`[genie] launcher: ${line}`); } });
+    keepAttached(launcherWire(runtimeDir(genieRoot()), 'client'), { pid: process.pid, onCloseUi: () => { closeForLauncher(); }, log: (line) => { console.log(`[genie] launcher: ${line}`); } });
     // GENIE'S APPLICATION MENU (Tynn #759, main/app-menu.ts): without one Electron's default is in force, and its Ctrl+W
     // closes — on this window, hides — Genie from any field. Settings… on Ctrl+, (⌘, on macOS).
     Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate(process.platform, app.getVersion(), {
@@ -2197,6 +2254,9 @@ function mountMainWindow(show: boolean, reason = 'launch'): void {
     // Windows ends a session (shutdown, restart, sign-out) WITHOUT a before-quit (Electron documents it): quit on the
     // way out so the shutdown runs, without a question nothing could answer.
     window.on('session-end', () => { quit.force(); app.quit(); });
+    // A question that is open goes with it: nothing holds up a shutdown.
+    window.on('session-end', () => { closing?.force(); });
+    askBeforeClosing(window);
     browserPane = new BrowserPane(electronBrowserView(window, { frontDoorPort: deps.frontDoorPort, caPem: deps.caPem }), deps.routes);
     // What the page did (a link, a redirect, back/forward) is the address bar and the history buttons — pushed, not polled.
     // A hidden pane reports no url; the surface keeps the last page it showed.
@@ -2299,6 +2359,18 @@ app.on('before-quit', (event) => {
     // window is in use through that wait, and closing it (an answer already chosen) ends this client alone (Tynn #1129).
     const installing = updates?.state();
     if (installing?.phase === 'installing' && installing.installing?.reason !== 'quit' && !updateQuitReady && !(launcherLink(process.env) !== null && quit.quitting)) { event.preventDefault(); return; }
+    // WHAT IS TYPED IN FILES AND CANNOT BE KEPT comes first (Tynn #1360): nothing of the quit is chosen while the person answers.
+    if (!quit.quitting && !unsavedAnswered && closing?.needed() === true) {
+        event.preventDefault();
+        void closing.mayClose(WHEN_THE_PERSON_CLOSES).then((may) => {
+            if (!may) return;
+            // `before-quit` comes inside this call: only that one is answered.
+            unsavedAnswered = true;
+            app.quit();
+            unsavedAnswered = false;
+        });
+        return;
+    }
     // QUIT CONFIRMATION (§6.5): defaults to the safe thing. Asked once; a confirmed quit proceeds. The steps and their
     // once-only guarantees are core/quit.ts `quitSequence`; a cancelled quit changes nothing — the window keeps hiding.
     const step = quit.beforeQuit({
@@ -2312,6 +2384,7 @@ app.on('before-quit', (event) => {
         },
         ask: (plan) => quitAnswer(plan, dialog.showMessageBoxSync({ type: 'question', title: plan.title, message: plan.message, buttons: [...plan.buttons], defaultId: 0, cancelId: 0 })),
     });
+    if (step === 'cancel') closing?.stays();
     if (step === 'cancel') { event.preventDefault(); return; }
     // JUST CLOSE THE UI (L5): the launcher's — every client window closes (this one too) and the host is marked left
     // running; with no launcher (a development run) this window just ends. The host is never touched.
@@ -2440,3 +2513,4 @@ powerMonitor.on('shutdown', (event?: { preventDefault(): void }) => {
     quit.force();
     app.quit();
 });
+powerMonitor.on('shutdown', () => { closing?.force(); });

@@ -1,19 +1,138 @@
-import type { LostEdit } from './unsaved-shelf.js';
+import { namesOf, type LostEdit } from './unsaved-shelf.js';
 
-/** THE QUESTION BEFORE GENIE CLOSES (Tynn #1360): nothing is asked yet. */
+/**
+ * THE QUESTION BEFORE GENIE CLOSES (Tynn #1360). What is typed in files and not saved is on disk and comes back, so most of the time
+ * nothing is asked. This is for what goes when Genie goes: a file that may hold secrets, one the disk refused, a document whose
+ * editor cannot give it, and what a window that does not answer still had.
+ *
+ * WHEN NOBODY ANSWERS. A close the person asked for in Genie waits as long as it takes: Genie stays open, and nothing else waits for it.
+ * Where something does wait (an update that is ready, the launcher's tray), there is a limit, and Genie then closes without
+ * those edits, which the log names. When the computer shuts down or the person signs out nothing is asked, and an open question goes.
+ */
 export type CloseAnswer = 'save' | 'close' | 'cancel';
-export interface CloseTimes { readonly handOverMs: number; readonly answerMs: number | null; readonly saveMs: number }
+
+export interface CloseTimes {
+    /** For a window to hand over what is typed in it. One that takes longer has not answered. */
+    readonly handOverMs: number;
+    /** For the person, or `null` for as long as it takes. With a limit there is no Cancel: what waits goes on by itself. */
+    readonly answerMs: number | null;
+    readonly saveMs: number;
+}
 export const WHEN_THE_PERSON_CLOSES: CloseTimes = { handOverMs: 3_000, answerMs: null, saveMs: 20_000 };
+/** The launcher ends a window that is still there after 15 seconds (native/launcher/src/control.rs CLIENTS_CLOSE). */
 export const WHEN_THE_LAUNCHER_CLOSES: CloseTimes = { handOverMs: 1_500, answerMs: 8_000, saveMs: 3_500 };
+/** The launcher takes a window as staying after 20 seconds (WINDOWS_LEAVE), and the updater gives the install up after 30. */
 export const WHEN_AN_UPDATE_CLOSES: CloseTimes = { handOverMs: 1_500, answerMs: 12_000, saveMs: 4_000 };
+
 export interface CloseQuestionWords { readonly title: string; readonly message: string; readonly detail: string; readonly buttons: readonly string[] }
-export const answerOf = (_button: number): CloseAnswer => 'close';
-export const closeQuestion = (_lost: readonly LostEdit[], _answerMs: number | null): CloseQuestionWords => ({ title: '', message: '', detail: '', buttons: [] });
-export type ClosePorts = object;
+
+const ANSWERS: readonly CloseAnswer[] = ['save', 'close', 'cancel'];
+/** The button that was pressed; anything else keeps Genie open. */
+export const answerOf = (button: number): CloseAnswer => ANSWERS[button] ?? 'cancel';
+
+export function closeQuestion(lost: readonly LostEdit[], answerMs: number | null): CloseQuestionWords {
+    const silent = lost.filter((l) => l.why === 'late').map((l) => l.path);
+    const detail: string[] = [];
+    if (silent.length > 0) detail.push(`No answer from the window with ${namesOf(silent)}. Saving may not work.`);
+    if (answerMs !== null) detail.push(`Without an answer Genie closes in ${Math.round(answerMs / 1000)} seconds.`);
+    return {
+        title: 'Unsaved changes',
+        message: `${namesOf(lost.map((l) => l.path))} ${lost.length === 1 ? 'is' : 'are'} not saved. If you close without saving, your edits are lost.`,
+        detail: detail.join(' '),
+        buttons: ['Save', 'Close without saving', ...(answerMs === null ? ['Cancel'] : [])],
+    };
+}
+
+export interface NotSaved { readonly path: string; readonly why: string }
+export function notSavedWords(failed: readonly NotSaved[]): string {
+    return `${failed.map((f) => `${f.path} was not saved: ${f.why}`).join('\n')}\nGenie stays open.`;
+}
+
+export interface ClosePorts {
+    /** The windows that can have edits. None: nothing is asked. */
+    windows(): readonly number[];
+    /** Asks a window for what is typed in it. Settles by itself when the window does not answer. */
+    handOver(window: number, ms: number): Promise<unknown>;
+    /** Whatever can be written is written, and this is the rest. */
+    lost(): readonly LostEdit[];
+    /** `gone`: the question is not wanted any more. */
+    ask(words: CloseQuestionWords, gone: AbortSignal): Promise<CloseAnswer>;
+    /** `null` once it is in its file, or why not. Settles within `ms`. */
+    save(edit: LostEdit, ms: number): Promise<string | null>;
+    notSaved(words: string): void;
+    log(line: string): void;
+}
+
+const keyOf = (l: LostEdit): string => JSON.stringify([l.machine, l.workspaceId, l.path, l.at]);
+type Which = (edit: LostEdit) => boolean;
+const ALL: Which = () => true;
+
 export class CloseQuestion {
-    constructor(_ports: ClosePorts) {}
-    needed(_which?: (edit: LostEdit) => boolean): boolean { return false; }
-    mayClose(_times: CloseTimes, _which?: (edit: LostEdit) => boolean): Promise<boolean> { return Promise.resolve(true); }
-    stays(): void {}
-    force(): void {}
+    readonly #ports: ClosePorts;
+    /** The question that is out. */
+    #out: AbortController | null = null;
+    /** Given up by the person on the way to this end of Genie: a later step of the same end does not ask again. */
+    #givenUp: ReadonlySet<string> = new Set();
+
+    constructor(ports: ClosePorts) { this.#ports = ports; }
+
+    /** Whether there may be something to ask about: known at once, for a close that cannot wait to find out. */
+    needed(which: Which = ALL): boolean { return this.#lost(which).length > 0; }
+
+    /** True once Genie, or that window, may go. */
+    async mayClose(times: CloseTimes, which: Which = ALL): Promise<boolean> {
+        const hurried = times.answerMs !== null;
+        if (this.#out !== null) {
+            // The person has that question in front of them.
+            if (!hurried) return false;
+            this.#out.abort();
+        }
+        const out = new AbortController();
+        this.#out = out;
+        const given = new Set(hurried ? this.#givenUp : []);
+        try {
+            for (;;) {
+                await Promise.all(this.#ports.windows().map((window) => this.#ports.handOver(window, times.handOverMs)));
+                if (out.signal.aborted) return false;
+                const lost = this.#lost(which).filter((l) => !given.has(keyOf(l)));
+                if (lost.length === 0) { this.#givenUp = given; return true; }
+                const answer = await this.#answer(lost, times.answerMs, out.signal);
+                if (out.signal.aborted || answer === 'cancel') return false;
+                if (answer === null) { this.#ports.log(`closing without an answer: ${namesOf(lost.map((l) => l.path))} not saved`); return true; }
+                if (answer === 'close') { for (const l of lost) given.add(keyOf(l)); continue; }
+                const failed = (await Promise.all(lost.map((l) => this.#save(l, times.saveMs)))).filter((f) => f !== null);
+                if (out.signal.aborted) return false;
+                if (hurried) { for (const f of failed) this.#ports.log(`closing: ${f.path} was not saved: ${f.why}`); return true; }
+                if (failed.length > 0) { this.#ports.notSaved(notSavedWords(failed)); return false; }
+            }
+        } finally { if (this.#out === out) this.#out = null; }
+    }
+
+    /** Genie did not go after all: what was given up counts again. */
+    stays(): void { this.#givenUp = new Set(); }
+
+    /** The computer shuts down: nothing waits for an answer. */
+    force(): void { this.#out?.abort(); }
+
+    #lost(which: Which): readonly LostEdit[] { return this.#ports.windows().length === 0 ? [] : this.#ports.lost().filter(which); }
+
+    async #save(edit: LostEdit, ms: number): Promise<NotSaved | null> {
+        let why: string | null;
+        try { why = await this.#ports.save(edit, ms); } catch (error) { why = error instanceof Error ? error.message : String(error); }
+        return why === null ? null : { path: edit.path, why };
+    }
+
+    /** `null`: nobody answered in time. */
+    async #answer(lost: readonly LostEdit[], answerMs: number | null, gone: AbortSignal): Promise<CloseAnswer | null> {
+        const shown = new AbortController();
+        let limit: ReturnType<typeof setTimeout> | undefined;
+        const over = new Promise<null>((resolve) => {
+            // Said before the question is taken away, which answers it too.
+            const end = () => { resolve(null); shown.abort(); };
+            gone.addEventListener('abort', end, { once: true });
+            if (answerMs !== null) limit = setTimeout(end, answerMs);
+        });
+        try { return await Promise.race([over, this.#ports.ask(closeQuestion(lost, answerMs), shown.signal)]); }
+        finally { clearTimeout(limit); }
+    }
 }

@@ -1,13 +1,100 @@
-import type { CloseAnswer, ClosePorts, CloseQuestionWords } from '../core/close-question.js';
-import type { AskedOfWindow } from '../core/unsaved-files.js';
-import type { UnsavedShelf } from '../core/unsaved-shelf.js';
+import { answerOf, type CloseAnswer, type ClosePorts, type CloseQuestionWords } from '../core/close-question.js';
+import type { AskedOfWindow, SavedInWindow } from '../core/unsaved-files.js';
+import type { LostEdit, UnsavedShelf } from '../core/unsaved-shelf.js';
 
-export interface AskedWindow { readonly id: number; send(channel: string, ...args: unknown[]): void }
-export class AskWindows {
-    constructor(_windows: () => readonly AskedWindow[]) {}
-    ask(_window: number, _what: AskedOfWindow, _ms: number): Promise<unknown> { return Promise.resolve('saved'); }
-    answered(_window: number, _id: unknown, _value: unknown): void {}
+/**
+ * WHAT THE QUESTION BEFORE GENIE CLOSES ASKS OF THE WINDOWS (Tynn #1360): to hand over what is typed in them, and to save a file. Each
+ * has its time: a window that hangs has given no answer, which is never taken for "nothing unsaved".
+ */
+export interface AskedWindow {
+    readonly id: number;
+    send(channel: string, ...args: unknown[]): void;
 }
-export interface MessageBox { (options: { cancelId: number; signal: AbortSignal; title: string; message: string; detail: string; buttons: string[] }): Promise<{ readonly response: number }> }
-export const askInDialog = (_show: MessageBox, _words: CloseQuestionWords, _signal: AbortSignal): Promise<CloseAnswer> => Promise.resolve('close');
-export const closePorts = (_input: { windows: AskWindows; shelf: UnsavedShelf; show: MessageBox; notSaved: (words: string) => void; log: (line: string) => void }): ClosePorts => ({});
+
+export class AskWindows {
+    readonly #windows: () => readonly AskedWindow[];
+    readonly #out = new Map<number, { readonly window: number; readonly answer: (value: unknown) => void }>();
+    #asked = 0;
+
+    constructor(windows: () => readonly AskedWindow[]) { this.#windows = windows; }
+
+    ids(): readonly number[] { return this.#windows().map((w) => w.id); }
+
+    /** What the window answers, or `undefined` when it does not in time, or is gone. */
+    ask(window: number, what: AskedOfWindow, ms: number): Promise<unknown> {
+        const to = this.#windows().find((w) => w.id === window);
+        if (!to) return Promise.resolve(undefined);
+        const id = (this.#asked += 1);
+        return new Promise((resolve) => {
+            const answer = (value: unknown) => { clearTimeout(limit); this.#out.delete(id); resolve(value); };
+            const limit = setTimeout(() => { answer(undefined); }, ms);
+            this.#out.set(id, { window, answer });
+            try { to.send('genie:unsaved-files-asked', id, what); } catch { answer(undefined); }
+        });
+    }
+
+    /** Only the window that was asked answers. */
+    answered(window: number, id: unknown, value: unknown): void {
+        const out = typeof id === 'number' ? this.#out.get(id) : undefined;
+        if (out?.window === window) out.answer(value);
+    }
+}
+
+const NO_ANSWER = 'its window did not answer.';
+
+function savedIn(value: unknown): SavedInWindow | null {
+    if (value === 'saved' || value === 'not-here') return value;
+    const why = (typeof value === 'object' && value !== null ? value : {}) as { why?: unknown };
+    return typeof why.why === 'string' ? { why: why.why } : null;
+}
+
+/** `panel` is named by its window (unsaved-files-ipc.ts). */
+export const windowOf = (edit: LostEdit): number | null => (edit.panel === null ? null : Number(edit.panel.split(':')[0]));
+
+/**
+ * One edit into its file: by the panel it is in, else by any window that shows its machine. `null` once it is saved, or why not.
+ */
+export async function saveThrough(windows: AskWindows, shelf: Pick<UnsavedShelf, 'saved'>, edit: LostEdit, ms: number): Promise<string | null> {
+    const until = Date.now() + ms, own = windowOf(edit);
+    const file = edit.edit === null ? null : { path: edit.edit.path, text: edit.edit.text, read: edit.edit.read, ...(edit.edit.editor === undefined ? {} : { editor: edit.edit.editor }) };
+    let silent = false;
+    for (const window of own === null ? windows.ids() : [own]) {
+        const saved = savedIn(await windows.ask(window, { what: 'save', at: { machine: edit.machine, workspaceId: edit.workspaceId }, path: edit.path, file }, Math.max(0, until - Date.now())));
+        if (saved === null) { silent = true; continue; }
+        if (saved === 'not-here') continue;
+        if (saved !== 'saved') return saved.why;
+        if (edit.edit !== null && own === null) shelf.saved(edit.edit);
+        return null;
+    }
+    return silent ? NO_ANSWER : edit.machine === '' ? 'no window has it open any more.' : 'its computer is not connected.';
+}
+
+/** Electron's own dialog, so that it is there also when a window hangs. */
+export interface MessageBox {
+    (options: { type: 'question'; title: string; message: string; detail: string; buttons: string[]; defaultId: number; cancelId: number; noLink: boolean; signal: AbortSignal }): Promise<{ readonly response: number }>;
+}
+
+/** Enter and Esc keep Genie open where that is a choice; where it is not, Esc is Close without saving. */
+export async function askInDialog(show: MessageBox, words: CloseQuestionWords, signal: AbortSignal): Promise<CloseAnswer> {
+    const last = words.buttons.length - 1;
+    return answerOf((await show({ type: 'question', title: words.title, message: words.message, detail: words.detail, buttons: [...words.buttons], defaultId: last === 2 ? 2 : 0, cancelId: last, noLink: true, signal })).response);
+}
+
+export function closePorts(input: {
+    readonly windows: AskWindows;
+    readonly shelf: Pick<UnsavedShelf, 'flush' | 'lost' | 'saved'>;
+    readonly show: MessageBox;
+    readonly notSaved: (words: string) => void;
+    readonly log: (line: string) => void;
+}): ClosePorts {
+    const { windows, shelf } = input;
+    return {
+        windows: () => windows.ids(),
+        handOver: (window, ms) => windows.ask(window, { what: 'hand-over' }, ms),
+        lost: () => { shelf.flush(); return shelf.lost(); },
+        ask: (words, gone) => askInDialog(input.show, words, gone),
+        save: (edit, ms) => saveThrough(windows, shelf, edit, ms),
+        notSaved: input.notSaved,
+        log: input.log,
+    };
+}

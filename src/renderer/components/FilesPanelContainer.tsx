@@ -3,9 +3,9 @@ import { createIn, fileOpDialog, tabsAfterDelete, tabsAfterRename, targetOf, typ
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { EMPTY_WORKBENCH, activeText, dirtyPaths, workbench, type Workbench, type WorkbenchAction } from '../../core/editor-workbench.js';
 import { editorFor } from '../../core/plugin-editors.js';
-import { unsavedDocuments, unsavedText, type UnsavedFile } from '../../core/unsaved-files.js';
-import { notKeptWords, pauseAfter, sizeOf, type ShelfAnswer } from '../../core/unsaved-shelf.js';
-import { keptFiles, newPanelId, panelOnScreen, useFilesMachine } from '../kept-files.js';
+import { unsavedDocuments, unsavedText, type DocumentNow, type SavedInWindow, type UnsavedFile } from '../../core/unsaved-files.js';
+import { notKeptWords, pauseAfter, sizeOf, type NotHanded, type ShelfAnswer, type UnsavedPlace } from '../../core/unsaved-shelf.js';
+import { CHANGED, keptFiles, newPanelId, panelOnScreen, useFilesMachine } from '../kept-files.js';
 import { usePluginEditors } from '../plugin-editors-context.js';
 import { OnlyLookLine, useOnlyLook } from '../only-look.js';
 import { PluginEditorBody } from './PluginEditorBody.js';
@@ -28,6 +28,8 @@ import { FilesPanel, type FileConflict, type FilesEdit, type FilesPanelState, ty
 const ALL_KEPT: ShelfAnswer = { notKept: {}, others: [] };
 /** Not handed over yet as it is now. */
 const newer = (f: UnsavedFile, before: ReadonlyMap<string, UnsavedFile>): boolean => { const was = before.get(f.path); return was?.text !== f.text || was.read.sha !== f.read.sha; };
+/** Reading a document out of its editor stops the window for as long as it takes: no more than about a tenth of the time. */
+const DOCUMENT_SHARE = 10;
 
 /**
  * The file panel's WIRING (§4.3): loads the tree and the attribution state from the bridge, re-reads
@@ -150,12 +152,19 @@ function PanelOfWorkspace({ machine, workspace, files, visible = true, pinned, o
     /*
      * WHAT IS TYPED HERE AND NOT SAVED IS KEPT (Tynn #1360): handed to this device as it is typed, and taken by the panel that shows
      * the file next, in this window or another (Tynn #1312), or when Genie opens again. A pane of one file has that file's.
-     * The plugins' documents are not text and stay with their editor.
+     * A plugin's document goes as the bytes its editor would save. One whose editor cannot give them stays in it, and is asked about.
      */
     const windows = single ? undefined : files.windows?.unsaved;
     const [me] = useState(newPanelId);
     const at = useMemo(() => ({ machine, workspaceId: workspace.id }), [machine, workspace.id]);
     const handed = useRef<ReadonlyMap<string, UnsavedFile>>(new Map());
+    /** Each plugin tab's document, read out of its editor; what was edited in them since; and how long the last reading took. */
+    const contents = useRef(new Map<string, () => DocumentNow>());
+    const edited = useRef(new Set<string>());
+    const readingTook = useRef(0);
+    /** The documents whose editor cannot give them, as last tried. */
+    const [stuck, setStuck] = useState<readonly string[]>([]);
+    const stuckNow = useRef(stuck);
     const handing = useRef<ReturnType<typeof setTimeout> | null>(null);
     const here = useRef(true);
     const [standing, setStanding] = useState<ShelfAnswer>(ALL_KEPT);
@@ -181,59 +190,112 @@ function PanelOfWorkspace({ machine, workspace, files, visible = true, pinned, o
     const takeOver = useCallback((only?: string) => {
         const kept = keptFiles();
         if (!kept) return;
-        const { files: brought, ...how } = kept.take(at, me, { only: only ?? single, without: dirtyPaths(benchRef.current) });
+        const known = editorsRef.current;
+        const { files: brought, ...how } = kept.take(at, me, { only: only ?? single, without: dirtyPaths(benchRef.current), documents: known.flatMap((e) => [...e.extensions]) });
         setStanding(how);
         if (brought.length === 0) return;
         handed.current = new Map([...handed.current, ...brought.map((f) => [f.path, f] as const)]);
-        act({ kind: 'brought', files: brought });
-        for (const f of brought) { uncompared.current.add(f.path); void compare(f.path); }
+        act({ kind: 'brought', files: brought, editors: known });
+        // A document's editor holds it against the disk itself.
+        for (const f of brought) if (f.editor === undefined) { uncompared.current.add(f.path); void compare(f.path); }
     }, [at, me, single, act, compare]);
+    /** All that is unsaved here and can be kept, as it is now. */
+    const unsavedNow = useCallback((): UnsavedFile[] => {
+        const w = benchRef.current, started = performance.now(), cannot: string[] = [];
+        const documents = unsavedDocuments(w).flatMap((path): UnsavedFile[] => {
+            const tab = w.plugins[path]!, now: DocumentNow = contents.current.get(path)?.() ?? { ok: false, opening: true };
+            if (now.ok) return [{ path, text: now.base64, read: { text: '', sha: now.sha }, editor: tab.editor.pluginId }];
+            // What was handed over of it before, or what it opens with, is better than nothing; while it opens it is all there is.
+            const before = handed.current.get(path) ?? tab.kept;
+            if (before === undefined || !now.opening) cannot.push(path);
+            return before === undefined ? [] : [before];
+        });
+        if (edited.current.size > 0) readingTook.current = performance.now() - started;
+        edited.current.clear();
+        if (cannot.join('\n') !== stuckNow.current.join('\n')) { stuckNow.current = cannot; setStuck(cannot); }
+        return [...unsavedText(w), ...documents];
+    }, []);
+    /** What is here only, and why: said to main, which asks before Genie closes, and names it when this window does not answer. */
+    const said = useRef('{}');
+    const sayWhatIsHere = useCallback(() => {
+        const w = benchRef.current, names: Record<string, NotHanded> = {};
+        for (const f of unsavedText(w)) if (newer(f, handed.current)) names[f.path] = 'late';
+        for (const path of unsavedDocuments(w)) if (stuckNow.current.includes(path)) names[path] = 'document'; else if (edited.current.has(path)) names[path] = 'late';
+        const now = JSON.stringify(names);
+        if (now === said.current) return;
+        said.current = now;
+        keptFiles()?.notHanded?.(at, me, names);
+    }, [at, me]);
     const handOver = useCallback(async () => {
         if (handing.current !== null) { clearTimeout(handing.current); handing.current = null; }
         const kept = keptFiles();
         if (!kept) return;
-        const mine = unsavedText(benchRef.current), before = handed.current;
+        const mine = unsavedNow(), before = handed.current, still = dirtyPaths(benchRef.current);
         const typed = mine.filter((f) => newer(f, before));
-        const gone = [...before.keys()].filter((path) => !mine.some((f) => f.path === path));
-        if (typed.length === 0 && gone.length === 0) return;
+        const gone = [...before.keys()].filter((path) => !still.includes(path));
+        if (typed.length === 0 && gone.length === 0) { sayWhatIsHere(); return; }
         handed.current = new Map(mine.map((f) => [f.path, f]));
         for (const path of gone) setConflict(path, null);
         let how: ShelfAnswer;
-        try { how = await kept.put(at, me, typed, gone); }
-        catch (error) {
+        try {
+            const answer = kept.put(at, me, typed, gone);
+            // After it, on the same way.
+            sayWhatIsHere();
+            how = await answer;
+        } catch (error) {
             // Not handed over: the next key says it again.
             console.error('[genie] what is typed in a file could not be kept:', error);
             handed.current = new Map([...handed.current].filter(([path]) => !typed.some((f) => f.path === path)));
+            for (const f of typed) if (f.editor !== undefined) edited.current.add(f.path);
+            if (here.current) sayWhatIsHere();
             return;
         }
         if (!here.current) return;
         setStanding(how);
         // Saved or discarded: another unsaved version of it comes now.
         for (const path of gone) takeOver(path);
-    }, [at, me, takeOver, setConflict]);
+    }, [at, me, takeOver, setConflict, unsavedNow, sayWhatIsHere]);
     const leave = useCallback(() => {
         if (handing.current !== null) { clearTimeout(handing.current); handing.current = null; }
-        keptFiles()?.leave(at, me, unsavedText(benchRef.current));
-    }, [at, me]);
+        keptFiles()?.leave(at, me, unsavedNow());
+    }, [at, me, unsavedNow]);
+    const handOverSoon = useCallback((ms: number) => { handing.current ??= setTimeout(() => { void handOver(); }, ms); }, [handOver]);
+    /** Something was edited in a document, or its editor says that it is saved. */
+    const documentChanged = useCallback((path: string, dirty: boolean) => {
+        if (dirty) edited.current.add(path); else edited.current.delete(path);
+        act({ kind: 'plugin-dirty', path, dirty });
+        if (!dirty) return;
+        sayWhatIsHere();
+        handOverSoon(Math.max(pauseAfter(handed.current.get(path)?.text.length ?? 0), readingTook.current * DOCUMENT_SHARE));
+    }, [act, sayWhatIsHere, handOverSoon]);
+    const saveForClosing = useRef((_path: string): Promise<SavedInWindow> => Promise.resolve('not-here'));
     // Before the one that takes: what that brings is compared there.
     useEffect(() => { if (visible) for (const path of uncompared.current) void compare(path); }, [read, visible, compare]);
     useEffect(() => {
         here.current = true;
         takeOver();
         const off = single ? undefined : keptFiles()?.onFree((p) => { if (p.machine === at.machine && p.workspaceId === at.workspaceId) takeOver(); });
-        const offScreen = panelOnScreen(handOver);
+        const offScreen = panelOnScreen({
+            handOver,
+            save: (p: UnsavedPlace, path) => (p.machine === at.machine && p.workspaceId === at.workspaceId && dirtyPaths(benchRef.current).includes(path) ? saveForClosing.current(path) : null),
+        });
         // A window that somebody closes does not take its page apart, so nothing else would say it.
         window.addEventListener('pagehide', leave);
         return () => { here.current = false; off?.(); offScreen(); window.removeEventListener('pagehide', leave); leave(); };
     }, [at, single, takeOver, handOver, leave]);
     useEffect(() => {
-        const mine = unsavedText(bench), before = handed.current;
-        if ([...before.keys()].some((path) => !mine.some((f) => f.path === path))) { void handOver(); return; }
-        const typed = mine.filter((f) => newer(f, before));
-        if (typed.length > 0) handing.current ??= setTimeout(() => { void handOver(); }, pauseAfter(typed.reduce((n, f) => n + sizeOf(f), 0)));
-    }, [bench, handOver]);
-    const documentsKey = JSON.stringify(unsavedDocuments(bench));
-    useEffect(() => { if (popped) windows?.hold(workspace.id, unsavedDocuments(benchRef.current)); }, [popped, windows, workspace.id, documentsKey]);
+        const before = handed.current, still = dirtyPaths(bench);
+        sayWhatIsHere();
+        if ([...before.keys()].some((path) => !still.includes(path))) { void handOver(); return; }
+        const typed = unsavedText(bench).filter((f) => newer(f, before));
+        if (typed.length > 0) handOverSoon(pauseAfter(typed.reduce((n, f) => n + sizeOf(f), 0)));
+    }, [bench, handOver, handOverSoon, sayWhatIsHere]);
+    // A document kept from before opens once its editor is known.
+    useEffect(() => { if (editors.length > 0) takeOver(); }, [editors, takeOver]);
+    // Only these keep the panel's own window open: the others are kept. One that nobody could read out yet counts too.
+    const heldHere = unsavedDocuments(bench).filter((path) => stuck.includes(path) || !handed.current.has(path));
+    const documentsKey = JSON.stringify(heldHere);
+    useEffect(() => { if (popped) windows?.hold(workspace.id, JSON.parse(documentsKey) as string[]); }, [popped, windows, workspace.id, documentsKey]);
     const tabs = bench.tabs;
     const open: OpenFile | null = activeText(bench);
     // A FILE THAT WAS OPEN WHEN THE WINDOW CRASHED waits to be opened again (Tynn #1488). What is shown is written down here, while
@@ -411,6 +473,7 @@ function PanelOfWorkspace({ machine, workspace, files, visible = true, pinned, o
         setBench(after);
         pluginSaves.current.delete(path);
         front.release(workspace.id, path);
+        contents.current.delete(path);
         if (before.active === path) {
             setRequested(after.active);
             onRouteChange?.(after.active, filter === 'changed' ? 'changed' : null);
@@ -440,8 +503,12 @@ function PanelOfWorkspace({ machine, workspace, files, visible = true, pinned, o
     const move = (then: () => void) => {
         if (!windows) { askClose(benchRef.current.tabs, then); return; }
         if (discard?.saving) return;
-        const documents = unsavedDocuments(benchRef.current);
-        if (documents.length === 0) goes(then); else setDiscard({ paths: documents, then, leaving: true });
+        // As they are now: a document that is read out goes along.
+        void handOver();
+        const alone = keptFiles() === null, documents = unsavedDocuments(benchRef.current).filter((path) => alone || stuckNow.current.includes(path));
+        if (documents.length > 0) { setDiscard({ paths: documents, then, leaving: true }); return; }
+        if (popped) windows.hold(workspace.id, []);
+        goes(then);
     };
     const moveRef = useRef(() => {});
     moveRef.current = () => move(onClose);
@@ -467,29 +534,47 @@ function PanelOfWorkspace({ machine, workspace, files, visible = true, pinned, o
     const [saveError, setSaveError] = useState<string | null>(null);
     // Copy path / Copy relative path (the right-click menu): what the last one did, for the panel to say.
     const pathCopy = useCopyText();
-    const save = (expected: string | null) => {
-        const buffer = open?.ok ? bench.buffers[open.path] : undefined;
-        if (!open?.ok || buffer === undefined) return;
-        const path = open.path;
+    const save = (expected: string | null) => { if (open?.ok) void saveText(open.path, expected); };
+    /** Why it was not saved, or `null`. A conflict is said in place, and is no reason of its own. */
+    const saveText = async (path: string, expected: string | null): Promise<string | null> => {
+        const buffer = benchRef.current.buffers[path];
+        if (benchRef.current.texts[path]?.ok !== true || buffer === undefined) return null;
+        // Said over the file in front, by name where that is another one.
+        const failed = (reason: string) => { setSaveError(benchRef.current.active === path ? reason : `${path}: ${reason}`); return reason; };
         setSaveError(null);
-        void files.write(workspace.id, path, buffer, expected).then((r) => {
+        try {
+            const r = await files.write(workspace.id, path, buffer, expected);
             // What was typed while it was written stays unsaved, over what is on disk now.
-            if (r.ok) { act({ kind: 'written', path, text: buffer, sha: r.sha }); setConflict(path, null); }
-            else if (!r.conflict) setSaveError(r.reason);
-            else {
-                const now = benchRef.current, based = now.texts[path];
-                // Given up meanwhile: there is nothing to choose.
-                if (now.buffers[path] === undefined) return;
-                // The known writer is TOLD, once, and held paused until your buffer is clean (then `resumeMessage`).
-                // Without a known writer nobody is told, and the banner does not say anyone was.
-                const writer = state?.activity.find((a) => a.verb === 'writing' && a.path === path)?.agent ?? null;
-                setConflict(path, { ...r.conflict, path, baseline: based?.ok ? based.text : undefined, told: onPause ? writer : null });
-                if (writer !== null && onPause) {
-                    onPause(writer, path, 'conflict');
-                    setPaused((p) => (p.some((x) => x.agent === writer && x.path === path) ? p : [...p, { agent: writer, path }]));
-                }
+            if (r.ok) { act({ kind: 'written', path, text: buffer, sha: r.sha }); setConflict(path, null); return null; }
+            if (!r.conflict) return failed(r.reason);
+            const now = benchRef.current, based = now.texts[path];
+            // Given up meanwhile: there is nothing to choose.
+            if (now.buffers[path] === undefined) return null;
+            // The known writer is TOLD, once, and held paused until your buffer is clean (then `resumeMessage`).
+            // Without a known writer nobody is told, and the banner does not say anyone was.
+            const writer = state?.activity.find((a) => a.verb === 'writing' && a.path === path)?.agent ?? null;
+            setConflict(path, { ...r.conflict, path, baseline: based?.ok ? based.text : undefined, told: onPause ? writer : null });
+            if (writer !== null && onPause) {
+                onPause(writer, path, 'conflict');
+                setPaused((p) => (p.some((x) => x.agent === writer && x.path === path) ? p : [...p, { agent: writer, path }]));
             }
-        }, (error: unknown) => setSaveError(error instanceof Error ? error.message : String(error)));
+            return null;
+        } catch (error) {
+            return failed(error instanceof Error ? error.message : String(error));
+        }
+    };
+    // Asked for before Genie closes: the answer goes to that question, and why not is said here too, as for any other save.
+    saveForClosing.current = async (path) => {
+        const w = benchRef.current, read = w.texts[path];
+        let why = 'something was typed in it meanwhile.';
+        if (w.plugins[path]) { if (!await pluginSaves.current.get(path)?.()) why = 'its tab says why.'; }
+        else if (read?.ok) {
+            const reason = await saveText(path, read.sha), now = benchRef.current.texts[path];
+            if (reason !== null) why = reason; else if (now?.ok && now.sha === read.sha) why = CHANGED;
+        }
+        const saved = !dirtyPaths(benchRef.current).includes(path);
+        await handOver();
+        return saved ? 'saved' : { why };
     };
     const edit: FilesEdit | undefined = open?.ok && !looking
         ? {
@@ -541,7 +626,9 @@ function PanelOfWorkspace({ machine, workspace, files, visible = true, pinned, o
             if (dialog.action === 'rename') {
                 const from = dialog.node.path;
                 const active = benchRef.current.active;
-                act({ kind: 'renamed', from, to: r.path });
+                // A document's editor opens again under the new name, with what was edited in it.
+                act({ kind: 'renamed', from, to: r.path, documents: unsavedNow().filter((f) => f.editor !== undefined) });
+                void handOver();
                 const moved = active === null ? null : tabsAfterRename([active], from, r.path)[0] ?? null;
                 if (moved !== null && moved !== active) setRequested(moved);
             } else if (dialog.action === 'delete') {
@@ -597,12 +684,12 @@ function PanelOfWorkspace({ machine, workspace, files, visible = true, pinned, o
             pluginName: p.editor.pluginName,
             dirty: p.dirty && !looking,
             onSave: () => { void pluginSaves.current.get(t)?.(); },
-            node: <PluginEditorBody key={`${t}:${p.rev}`} pluginId={p.editor.pluginId} fancyExport={p.editor.fancyEditor.export} workspaceId={workspace.id} path={t} files={files} onDirtyChange={(d) => act({ kind: 'plugin-dirty', path: t, dirty: d })} registerSave={(fn) => { pluginSaves.current.set(t, fn); }} />,
+            node: <PluginEditorBody key={`${t}:${p.rev}`} pluginId={p.editor.pluginId} fancyExport={p.editor.fancyEditor.export} workspaceId={workspace.id} path={t} files={files} kept={p.kept} onDirtyChange={(d) => documentChanged(t, d)} registerSave={(fn) => { pluginSaves.current.set(t, fn); }} registerContent={(fn) => { contents.current.set(t, fn); }} />,
         }];
     });
     const gitProblemRow = gitProblem ? <GitReadProblem reason={gitProblem} onRetry={readGit} /> : null;
     // Said once, in the tab it is about.
-    const inFront = open?.ok && bench.buffers[open.path] !== undefined ? open.path : null, notKept = inFront === null ? undefined : standing.notKept[inFront];
+    const inFront = bench.active !== null && dirty.includes(bench.active) ? bench.active : null, notKept = inFront === null ? undefined : stuck.includes(inFront) ? 'document' as const : standing.notKept[inFront];
     const keptNote = notKept !== undefined ? notKeptWords(notKept) : inFront !== null && standing.others.includes(inFront) ? 'Another unsaved version of this file is kept. It comes when you save or discard this one.' : null;
     const panel = <FilesPanel keptNote={keptNote} {...(held === null ? {} : { held: { path: held, onOpen: () => { front.release(workspace.id, held); setReleased((n) => n + 1); } } })} active={bench.active} pluginTabs={pluginTabs} workspace={workspace} tree={tree} state={state} tabs={tabs} open={shown} pinned={pinned} onSelect={select} onCloseTab={(t) => closeTabs([t])} onPin={onPin} onClose={() => (popped ? move(onClose) : askClose(tabs, onClose))} prefs={prefs} onPrefs={changePrefs} theme={theme} unsaved={dirty} git={git} {...(open?.ok && bench.texts[open.path]?.ok ? { baseline: (bench.texts[open.path] as { text: string }).text } : {})} edit={edit} onShowDiff={onShowDiff} blindDiff={blindDiff} onPopOut={onPopOut ? () => move(() => onPopOut()) : undefined} popped={popped} paused={paused} single={single} onOpenInPane={onOpenInPane} fileActions={fileActions} copied={pathCopy.state} filter={filter} onFilter={pickFilter} treeError={treeError} {...(lazy ? { expanded, onExpandedChange: (ids: readonly string[]) => setExpanded(ids) } : {})} line={shown?.ok && shown.path === routeFile ? routeLine : null} />;
     return (
