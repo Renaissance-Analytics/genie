@@ -275,7 +275,7 @@ function Shows({ all, groups, tools }: { all: number; groups: readonly GenieMail
         const on = tools.show === show;
         return (
             <Button key={show ?? 'all'} type="button" size="xs" variant="ghost" data-mail-show={show ?? 'all'} aria-pressed={on} title={name} onClick={() => tools.onShow(show)}
-                className={`max-w-full rounded-full border font-normal ${on ? 'border-transparent bg-[var(--fg-1)] text-[var(--bg-0)] hover:bg-[var(--fg-1)]' : 'border-[var(--border-2)] text-[var(--fg-2)]'}`} labelClassName="flex min-w-0 items-center gap-1">
+                className={`max-w-full rounded-full border font-normal ${on ? 'border-transparent bg-[var(--fg-1)] text-[var(--bg-0)] hover:bg-[var(--fg-1)] dark:text-[var(--bg-0)] dark:hover:bg-[var(--fg-1)]' : 'border-[var(--border-2)] text-[var(--fg-2)]'}`} labelClassName="flex min-w-0 items-center gap-1">
                 <span className="max-w-[10rem] truncate">{name}</span>{' '}<span className={`shrink-0 tabular-nums ${on ? 'opacity-75' : 'text-[var(--fg-3)]'}`}>{count.toLocaleString('en-US')}</span>
             </Button>
         );
