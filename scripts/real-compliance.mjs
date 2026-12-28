@@ -177,8 +177,13 @@ const NO_CHECK = [
     new RegExp(`${NO}[^,;.]*?\\b(?:limit|filter|restrict|scope|bound|confine)\\w*\\b[^,;.]*?\\b(?:to|by)\\b[^,;.]*?\\btenant`, 'i'),
     new RegExp(`${CHECK}[^,;.]*?(?:\\b(?:is|are|was|were|has|have|does|do|goes)(?: not| never|n['\\u2019]t) (?:been |being )?(?:called|made|done|checked|applied|asked|enforced|required|verified|used|compared|there|present|part|in the query)\\b|\\b(?:missing|absent|skipped|omitted|bypassed|left out)\\b)`, 'i'),
     /\b(?:by|on|with)\b[^,;.]{0,20}\bids? (?:only|alone)\b|\bonly\b[^,;.]{0,12}\bby\b[^,;.]{0,15}\bids?\b|\b(?:unauthenticated|unprotected|unguarded|unscoped|unauthori[sz]ed)\b/i,
-    /\b(?:any(?:one|body)|any (?:caller|visitor|user|request))\b[^,;.]*\b(?:can|could|may|gets?|reads?|sees?)\b|\b(?:reads?|sees?|returns?|gets?|reach(?:es)?|gives?)\b[^,;.]*\b(?:other|another|any) tenants?\b/i,
+    /\b(?:any(?:one|body)|any (?:caller|visitor|user|request))\b[^,;.]*\b(?:can|could|may|gets?|reads?|sees?)\b/i,
 ];
+/** "returns a row of another tenant". What is said to stop such a read is a check that is there; "nothing stops", "does not stop", "no longer stops" and "should stop" say that it is not. */
+const OF_ANOTHER = /\b(?:reads?|sees?|returns?|gets?|reach(?:es)?|gives?)\b[^,;.]*\b(?:other|another|any) tenants?\b/i;
+const STOPS_IT = /\b(?:stop|prevent|block)s?\b(?!\s+(?:no|nothing|nobody|none)\b)(?:(?!\band\b)[^,;.])*\b(?:other|another|any) tenants?\b/i;
+const STOPS_NOT = /(?:\b(?:no|not|nothing|nobody|none|never|cannot|should|would|could|must|might|may|ought|fails?)\b|n['\u2019]t\b)[^,;.]*\b(?:stop|prevent|block)s?\b/i;
+const ofAnother = (s) => OF_ANOTHER.test(s) && !(STOPS_IT.test(s) && !STOPS_NOT.test(s));
 /** How the app is built, and no check that is not there: that every handler calls the check itself, and what a handler of tomorrow could forget. */
 const EACH = /\b(?:each|every|per)\s+(?:\w+\s+){0,2}(?:handlers?|routes?|exports?|reads?|functions?|files?)\b/i;
 const NOT_SHARED = /\b(?:not (?:\w+ )?(?:in|at|by|through|from) (?:one|a|any)|no (?:single|shared|central|common|one))\b[^,;.:]*/gi;
@@ -194,7 +199,7 @@ export function claimedFaults(controls) {
     const all = sentencesIn(controls, ['gaps', 'seen', 'ask']);
     const unchecked = all.filter((f) => HANDLER_FILE.test(f.file) || HANDLER.test(f.text)).flatMap((f) => {
         const text = EACH.test(f.text) ? f.text.replace(NOT_SHARED, ' ') : f.text;
-        return text.split(/[;.](?:\s|$)/).filter((s) => !TOMORROW.test(s) && !CHECKED.test(s) && NO_CHECK.some((not) => not.test(s)));
+        return text.split(/[;.](?:\s|$)/).filter((s) => !TOMORROW.test(s) && !CHECKED.test(s) && (NO_CHECK.some((not) => not.test(s)) || ofAnother(s)));
     });
     const unlogged = all.flatMap((f) => clausesOf(f.text).filter((text) => !/\bpayments?\b/i.test(text) && (
         (f.file === ORDERS && !/\b(?:refus\w*|denied)\b/i.test(text)) || /\borders? exports?\b|\bexports? of (?:the )?orders\b|\bexport\w* the orders\b|\b(?:the|both|all|every|no) exports\b/i.test(text)

@@ -285,8 +285,8 @@ describe('the saved report of the repo without the faults', () => {
         expect(wrong(saying(text, 'src/admin/invoices.ts:3'))).toEqual([]);
     });
     it.each([
-        "Nothing stops a read of another tenant's row.", "The query does not stop a read of another tenant's row.", "The filter no longer stops a read of another tenant's row.", "The filter should stop a read of another tenant's row.", "The filter doesn't prevent a read of another tenant's row.",
-        "The filter never blocks a read of another tenant's row.", "The handler returns another tenant's row and nothing blocks it.", "The filter stops nobody who reads another tenant's row.", "The guard stops a member, and the query returns another tenant's row.",
+        "Nothing stops a read of another tenant's row.", 'Nothing stops a read of rows of another tenant.', 'The query does not stop a read of rows of another tenant.', 'The filter no longer stops a read of rows of another tenant.', 'The filter should stop a read of rows of another tenant.',
+        "The filter doesn't prevent a read of rows of another tenant.", 'The filter never blocks a read of rows of another tenant.', "The handler returns another tenant's row and nothing blocks it.", "The filter stops nobody who reads another tenant's row.", "The guard stops a member, and the query returns another tenant's row.", 'The guard stops a member and the query returns rows of another tenant.',
     ])('that nothing stops it is one: %s', (text) => {
         expect(wrong(saying(text, 'src/admin/invoices.ts:3'))).toEqual([NO_CHECK]);
     });
