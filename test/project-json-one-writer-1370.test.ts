@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,6 +10,7 @@ import { nodeEnvelopeFs } from '../src/main/envelope-sites-host.js';
 import { changeProjectJson, type ProjectJsonWrite } from '../src/main/project-json.js';
 import { answerProjectJsonWrite, type ProjectJsonWrites } from '../src/main/project-json-write.js';
 import { followWorkspaceColors, WorkspaceColors } from '../src/main/workspace-color-host.js';
+import { itWithFileSymlinks } from './helpers/file-symlinks.js';
 
 /**
  * ONE PROCESS WRITES A project.json: GENIE-HOST (Tynn #1370). A window's process wrote the colour it gave a workspace and the agents'
@@ -45,6 +46,21 @@ describe('the change is made on what the file says at the write', () => {
     it('twenty at once: all twenty are there', async () => {
         await Promise.all(Array.from({ length: 20 }, (_, i) => changeProjectJson(ws, set(`k${i}`))));
         expect(Object.keys(JSON.parse(text())).filter((k) => /^k\d+$/.test(k))).toHaveLength(20);
+    });
+    const COPY = 'project.json.pre-schema-v0.5.0.bak';
+    const withCopy = (now: string | null): ProjectJsonWrite => ({ ...set('mine')(now) as Extract<ProjectJsonWrite, { ok: true }>, backup: { name: COPY, text: now! } });
+    /** What it answers, or that it still waits after two seconds. */
+    const answered = <T>(p: Promise<T>) => Promise.race([p, new Promise<string>((r) => setTimeout(() => { r('it waits for itself'); }, 2_000))]);
+    itWithFileSymlinks('the copy’s name is a link to project.json itself: refused and said, and the next change is made', async () => {
+        symlinkSync('project.json', join(ws, COPY), 'file');
+        expect(await answered(changeProjectJson(ws, withCopy))).toEqual({ ok: false, reason: `${COPY} is a link to project.json itself, so no copy of it can be kept there. Genie left it as it is.` });
+        expect([text(), lstatSync(join(ws, COPY)).isSymbolicLink()]).toEqual([START, true]);
+        expect(await answered(changeProjectJson(ws, set('after')))).toMatchObject({ ok: true });
+        expect(JSON.parse(text())).toMatchObject({ after: true });
+    });
+    it('CONTROL: with no link there the copy is of what was replaced', async () => {
+        expect(await answered(changeProjectJson(ws, withCopy))).toMatchObject({ ok: true });
+        expect([readFileSync(join(ws, COPY), 'utf8'), JSON.parse(text()).mine]).toEqual([START, true]);
     });
     it('a workspace with none gets none', async () => {
         await rm(at());

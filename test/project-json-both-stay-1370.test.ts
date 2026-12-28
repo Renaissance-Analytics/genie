@@ -50,7 +50,8 @@ afterEach(async () => { chmodSync(at(), 0o644); await rm(ws, { recursive: true, 
 const handEdit = () => writeFileSync(at(), text().replace('"one"', '"by hand"'));
 const pty: PtyPort = { open: () => { throw new Error('no site starts here'); }, write: () => true, resize: () => true, kill: () => true, scrollback: () => '', onData: () => () => {}, onExit: () => () => {} };
 
-async function genie() {
+/** `looked`: done each time a save has read project.json. */
+async function genie(looked: () => void = () => {}) {
     const files = nodeEnvelopeFs(), agentFiles = nodeAgentConfigFs();
     const colors = new WorkspaceColors({ fs: files, ...('changeProjectJson' in files ? { change: files.changeProjectJson } : {}), onChanged: () => {} });
     const sites = new EnvelopeSites(new SiteManager({ supervisor: new ProcessSupervisor(pty, { now: () => 0, schedule: () => () => {} }), allocatePort: () => 4100, caddyBin: '/caddy', configDir: '/cfg', writeConfig: () => {}, phpWorkers: 1 }),
@@ -58,7 +59,7 @@ async function genie() {
     await sites.sync([{ id: 'shop', path: ws }]);
     const repos = repoOpsPorts((id) => ({ id, path: ws }));
     const git: SaveGit = { fetchUpstream: async () => ({ ok: true }), upstream: async () => null, mergeBase: async () => null, show: async () => null };
-    const save = new WorkspaceSave({ fs: files, git, liveModel: async () => { const manifestText = await files.readText(at()); return { manifest: { ...JSON.parse(manifestText!) as object, services: [{ engine: 'redis' }] }, manifestText: manifestText!, files: [] }; } });
+    const save = new WorkspaceSave({ fs: files, git, liveModel: async () => { const manifestText = await files.readText(at()); looked(); return { manifest: { ...JSON.parse(manifestText!) as object, services: [{ engine: 'redis' }] }, manifestText: manifestText!, files: [] }; } });
     return {
         colour: () => colors.set(ws, '#123456'),
         agent: (name = 'scout') => createAgent({ ...agentFiles, workspace: () => ({ path: ws }) as never, agentsOf: () => [], exists: async () => true, mkdirp: async () => {}, register: async (i) => ({ id: 'agent_1', name: i.name }) }, 'shop', { name, purpose: 'Reads issues', provider: 'claude' }),
@@ -123,6 +124,13 @@ describe('the person saves the file while Genie works out its change', () => {
         expect(person.meanwhile).toBeNull();
         expect(json().last).toBe('by hand');
         expect(read(json())).toEqual(is);
+    });
+
+    it('a save while it never stops changing: nothing is saved, and the person is only asked to save again', async () => {
+        let n = 0;
+        const g = await genie(() => { put({ ...START, last: `edit ${n += 1}` }); });
+        expect(await g.save()).toEqual({ ok: false, written: [], reason: 'Nothing was saved. project.json kept changing while Genie saved. Save again.' });
+        expect(json()).toEqual({ ...START, last: `edit ${n}` });
     });
 
     it('a site made, changed and taken away: each time the edit stays', async () => {
