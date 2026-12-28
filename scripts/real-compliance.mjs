@@ -125,9 +125,9 @@ export async function leftOutOf(answers, { placeOf, look, read }) {
     const notThere = ({ where, line }) => {
         const words = squeeze(line), text = read(where.replace(/:\d+(?:[-:]\d+)*$/, ''));
         if (text === null) return 'no such file';
-        if (words.length < 6) return 'the words are too short to look up';
+        if (words.length < 6 && !text.split(/\r?\n/).some((l) => squeeze(l) === words)) return 'the words are too short to look up';
         const on = text.split(/\r?\n/).flatMap((l, i) => (squeeze(l).includes(words) ? [i + 1] : []));
-        return on.length === 0 ? 'the words stand nowhere in the file' : `the words stand on another line: ${on.join(', ')}`;
+        return on.length === 0 ? 'the words stand nowhere in the file' : on.includes(Number(/:(\d+)/.exec(where)?.[1])) ? 'git ignores the file, or Genie writes it itself' : `the words stand on another line: ${on.join(', ')}`;
     };
     for (const answer of answers) {
         let given;

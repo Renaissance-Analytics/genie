@@ -266,5 +266,5 @@ it('a run with a real model says why such a place was left out (scripts/real-com
         return (await leftOutOf([JSON.stringify({ controls: [{ id: LOG, gaps: [{ text: 'A level is set', ...item }] }] })], { placeOf, look: repoPlaces(dir), read: () => text }) as { why: string }[]).map((x) => x.why);
     };
     expect(await read({ where: '.env:1', line: 'SHOP_LOG_LEVEL' })).toEqual(['git ignores the file, or Genie writes it itself']);
-    expect(await read({ where: '.env:1', line: 'debug' })).toEqual(['the words are too short to look up, and not the whole line']);
+    expect(await read({ where: '.env:1', line: 'debug' })).toEqual(['the words are too short to look up']);
 });

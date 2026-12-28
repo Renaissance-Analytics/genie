@@ -17,6 +17,14 @@ const MARK = /^<!-- genie compliance report, version (\d{1,6}) -->$/;
 export const REPORT_END = '<!-- end of the report -->';
 export const REPORT_MARK = `<!-- genie compliance report, version ${VERSION} -->`;
 
+/** Whether a file is a report Genie wrote, of any version. */
+export const isGenieReport = (text: string): boolean => MARK.test(text.slice(0, 100).split(/\r?\n/)[0]!);
+
+/** In a report whose places Genie looked up itself (main/repo-places.ts), and there only (Tynn #1432). */
+export const NOT_LOOKED_AT = 'Not looked at: files that git ignores, and what Genie writes for itself.';
+/** The review of the controls' gaps; the others that look places up are tables (tables.ts). */
+const LOOKS_UP = 'repo-gap-review';
+
 export const FINDING_STATES = {
     gap: 'Gap seen in the repo',
     seen: 'Seen in the repo',
@@ -83,6 +91,12 @@ const RESULT = /(?<![a-z])(?:scor(?:e|es|ed|ing)|grade[sd]?|pass(?:ed)?(?!\s+(?:
 
 /** The word in a finding that gives a result, however it is written, or null. */
 export const resultWord = (text: string): string | null => { const read = oneLine(text.normalize('NFKC')); return claimsIn(read)[0]?.word ?? RESULT.exec(read)?.[0] ?? null; };
+
+/**
+ * A reviewer's own sentence, before it is checked (Tynn #1432): "audited" said of code means that a line is written to a log, and a
+ * finding does not turn on that one word. A name in the code ("audited_at") is left as it is, and so is a text's own word.
+ */
+export const inOwnWords = (text: string): string => text.replace(/(?<![\p{L}\p{N}_.])audited(?![\p{L}\p{N}_(])/giu, (word) => (word === 'AUDITED' ? 'LOGGED' : word.startsWith('A') ? 'Logged' : 'logged'));
 
 /** One finding, checked: the same for every review. */
 export function findingOf(given: unknown, id: string, beside = false): { readonly ok: true; readonly finding: Finding } | Refused {
@@ -234,6 +248,7 @@ export function reportText(input: ReportInput, on: IsoDate, earlier: EarlierRepo
         `# Compliance report: ${input.flow}, ${on}`,
         '',
         'What was found in this repo on that day. What was not found can be there under another name, or be done elsewhere. It does not say whether a law, a contract or a scheme is met; a person decides that.',
+        ...(input.flow === LOOKS_UP ? ['', NOT_LOOKED_AT] : []),
         '',
         '## Since the last report',
         '',

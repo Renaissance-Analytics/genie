@@ -1,6 +1,6 @@
 import { CONTROLS } from './content/controls.js';
-import { findingOf, type ControlFindings, type Finding, type FindingState, type ReportInput } from './report.js';
-import { asProposal, isProse, readReply, type LookUp, type ReviewStep } from './review-steps.js';
+import { findingOf, inOwnWords, type ControlFindings, type Finding, type FindingState, type ReportInput } from './report.js';
+import { asProposal, isProse, NOT_LOOKED_UP, readReply, type LookUp, type ReviewStep } from './review-steps.js';
 import type { Control } from './types.js';
 
 /**
@@ -34,6 +34,8 @@ Each of "gaps" and "seen" is one place:
 - "quotes": only for what a comment or a text claims, in its own words.
 
 A README, a policy or a comment that says something is a claim, and not a place where it is done: give it with "quotes". At most ${MOST} places of a kind for one control, those that matter most. Do not guess, and do not leave out a gap because something else is done well.
+
+${NOT_LOOKED_UP}
 
 Answer with JSON and nothing else:
 {"controls": [{"id": "CTRL-ID", "gaps": [{"text": "What is there", "where": "src/file.ts:12", "line": "words of line 12"}], "seen": [], "not_found": [2]}]}
@@ -80,7 +82,7 @@ export async function placeOf(kind: 'gaps' | 'seen', item: unknown, id: string, 
     // from it (Tynn #1324: a README that says the opposite made a gap a claim); beside what is "seen" it is all there is.
     const { where } = place, quotes = item.quotes !== undefined;
     const claim = isProse(where) || (kind === 'seen' ? quotes || place.comment : quotes && place.comment);
-    const text = claim && !quotes ? `${item.text.trim().replace(/\.$/, '')}. A text says so; nothing was seen to do it.` : item.text;
+    const own = inOwnWords(item.text), text = claim && !quotes ? `${own.trim().replace(/\.$/, '')}. A text says so; nothing was seen to do it.` : own;
     const found = findingOf({ text, where, ...(quotes ? { quotes: item.quotes } : {}) }, id, !claim);
     return found.ok ? { finding: found.finding, claim } : { unused: { reason: found.reason } };
 }

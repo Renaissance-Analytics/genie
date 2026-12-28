@@ -1,5 +1,5 @@
 import { FORMS } from './content/forms.js';
-import { itemOf, oneLine, plain, REPORT_END, REPORT_MARK, resultWord, sinceThen, type EarlierReport, type Finding, type ReportId } from './report.js';
+import { itemOf, NOT_LOOKED_AT, oneLine, plain, REPORT_END, REPORT_MARK, resultWord, sinceThen, type EarlierReport, type Finding, type ReportId } from './report.js';
 import type { ComplianceContent, IsoDate } from './types.js';
 
 /**
@@ -103,6 +103,8 @@ export function tableText({ flow, rows }: TableInput, on: IsoDate, earlier: Earl
         `# Compliance report: ${flow}, ${on}`,
         '',
         shape.says,
+        '',
+        NOT_LOOKED_AT,
         // Each customer asks something else, so two drafts are not compared.
         ...(ofCustomer(flow) ? [] : ['', '## Since the last report', '', ...sinceThen(new Map(rows.map((r) => [r.key, partOf(r.lists)])), earlier, content, () => 'in what stands in its row')]),
         '',
