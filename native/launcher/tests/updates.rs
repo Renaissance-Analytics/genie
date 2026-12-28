@@ -509,7 +509,7 @@ fn a_client_that_went_back_is_not_said_once_that_build_or_a_later_one_is_in_nor_
     for bad in ["{".to_string(), "7".to_string(), json!({"from": OLD, "to": "words", "at": 7, "why": "closed-as-it-started"}).to_string(), json!({"from": OLD, "to": NEW, "at": 7, "why": "words"}).to_string(), format!("{}{}", back, " ".repeat(5000))] {
         keep(bad.clone());
         start();
-        assert_eq!(std::fs::read_to_string(client_file(&r)).unwrap(), bad);
+        assert_eq!(std::fs::read_to_string(client_file(&r)).ok(), Some(bad), "what the launcher did not write so is left alone");
     }
 }
 
