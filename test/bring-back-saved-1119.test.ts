@@ -12,7 +12,7 @@ describe('the saved chat', () => {
     beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-1119s-')); });
     afterEach(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
 
-    const task = (id: string, event: 'started' | 'ended', tool: string | null = null) => ({ kind: 'notice', level: 'debug', message: 'task', task: { event, taskId: id, toolUseId: tool, taskType: 'local_bash', description: `the task ${id}`, ambient: false, status: null, summary: null, outputFile: null, endTime: null } });
+    const task = (id: string, event: 'started' | 'ended', tool: string | null = null) => ({ kind: 'notice', level: 'debug', message: 'task', task: { event, taskId: id, toolUseId: tool, taskType: 'local_bash', description: `the task ${id}`, ambient: false, status: event === 'ended' ? 'completed' : null, summary: null, outputFile: null, endTime: null } });
     const call = (id: string, command: string) => ({ kind: 'tool', toolCallId: id, name: 'Bash', title: 'Bash', rawInput: { command, run_in_background: true } });
     const note = (open: CutWork | null) => ({ kind: 'notice', level: 'debug', message: 'background work', cutWork: { open } });
     const OPEN: CutWork = { subagents: [{ id: 'a1', description: 'a helper' }], tasks: [], jobs: [] };

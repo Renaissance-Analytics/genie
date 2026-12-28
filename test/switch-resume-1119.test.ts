@@ -220,7 +220,7 @@ describe('an account move with background agents and a scheduled job (Tynn #1119
         expect(listed(textOf(w.drivers[1]!.prompts[1]))).toEqual([EXPECTED_LIST[0]]);
         ev.onTurnEnd?.(REPLIED);
         await vi.waitFor(() => {
-            const notes = w.host.rowsFor(w.record.id).flatMap((r) => (r.event.kind === 'notice' && /started again/i.test(r.event.message) ? [r.event.message] : []));
+            const notes = w.host.rowsFor(w.record.id).flatMap((r) => (r.event.kind === 'notice' && r.event.chat === true && /started again/i.test(r.event.message) ? [r.event.message] : []));
             expect(notes).toEqual([`Started again after the restart: 1 of 2 helpers. Not started again: ${SUB1.description} (the agent did not say why).`]);
         });
     });

@@ -342,8 +342,13 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
         w.switchTo(w.B);
         await step(1_000, () => w.runs.length === 2);
         expect(w.runs[1]?.account).toBe('Account 2');
+        // What ran in the background is asked for first, in a turn of its own, and once more when nothing of it came (Tynn #1119).
+        await arrives(() => w.said(w.runs[1]), 'npm run watch');
+        expect(w.said(w.runs[1])).not.toContain('carry on from where you left off');
+        w.runs[1]!.events.onTurnEnd?.(REPLIED);
+        await arrives(() => w.said(w.runs[1]), 'Genie sees no sign that these were started again');
+        w.runs[1]!.events.onTurnEnd?.(REPLIED);
         await arrives(() => w.said(w.runs[1]), 'carry on from where you left off');
-        expect(w.said(w.runs[1])).toContain('npm run watch');
     });
 
     it('stopped by the person: it moves, and is not set to work; it is told what was stopped with its next message', async () => {

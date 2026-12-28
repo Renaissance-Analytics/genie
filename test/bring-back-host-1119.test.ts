@@ -3,10 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BRING_BACK_MS } from '../src/core/bring-back.js';
-import { chatThreadFrom } from '../src/core/chat-view.js';
+import { chatMessages } from '../src/core/chat-view.js';
 import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
 import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
-import type { DriverEvents, SessionDriver, TurnOutcomeLike } from '../src/core/session.js';
+import { QUIET_MS, type DriverEvents, type SessionDriver, type TurnOutcomeLike } from '../src/core/session.js';
 import type { StartWhy } from '../src/core/start-why.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
 
@@ -36,7 +36,7 @@ const says = (text: string) => ({ sessionUpdate: 'agent_message_chunk', content:
 const H1 = 'a336841d170a4a15b', H2 = 'a1da01a0c0b835d6a';
 const WAIT = 'bash wait-for-build.sh';
 
-interface Driver { prompts: string[]; events: DriverEvents; dead: boolean; gone: () => void }
+interface Driver { prompts: string[]; events: DriverEvents; dead: boolean; gone: () => void; frame: number; answer: (yes: boolean) => void }
 const textOf = (content: unknown): string => (Array.isArray(content) ? content.map((b: { text?: string }) => b.text ?? '').join('') : String(content));
 
 describe('a new process and the background work of the one before (Tynn #1119)', { timeout: 30_000 }, () => {
@@ -47,7 +47,8 @@ describe('a new process and the background work of the one before (Tynn #1119)',
     afterEach(async () => { await end(); await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
 
     const record: AgentRecord = { ...agentRecord({ id: mintAgentId(), workspaceId: 'workspace', provider: 'claude', name: 'atlas' }), threadId: THREAD };
-    function world() {
+    /** `answers`: the provider can be asked whether it is there, and the test says when it answers; otherwise it cannot be asked. */
+    function world(answers = false) {
         const drivers: Driver[] = [];
         const timers: { ms: number; fire: () => void }[] = [];
         let processes: ProcessInfo[] = [{ pid: process.pid, ppid: 1, started: 1, name: 'genie-test' }];
@@ -58,7 +59,9 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         const driverFor: DriverFor = () => ({ events }) => {
             const pid = process.pid + 5_000_000 + drivers.length + 1;
             let running = false;
-            const d: Driver = { prompts: [], events, dead: false, gone: () => { running = false; processes = processes.filter((p) => p.pid !== pid); events.onExit?.(1, null); } };
+            let answer!: (yes: boolean) => void;
+            const answered = new Promise<boolean>((r) => { answer = r; });
+            const d: Driver = { prompts: [], events, dead: false, frame: 1, answer, gone: () => { running = false; processes = processes.filter((p) => p.pid !== pid); events.onExit?.(1, null); } };
             drivers.push(d);
             const driver: SessionDriver = {
                 start: () => { running = true; processes.push({ pid, ppid: process.pid, started: 3, name: 'claude-fixture' }); },
@@ -71,6 +74,7 @@ describe('a new process and the background work of the one before (Tynn #1119)',
                 },
                 get running() { return running; },
                 get cliSessionId() { return THREAD; },
+                ...(answers ? { ping: () => answered, get lastFrameAt() { return d.frame; } } : {}),
             };
             return driver;
         };
@@ -84,14 +88,16 @@ describe('a new process and the background work of the one before (Tynn #1119)',
             endTurn: (how: TurnOutcomeLike = REPLIED) => { last().events.onTurnEnd?.(how); },
             crash: () => { last().dead = true; last().gone(); },
             minute: () => { for (const t of timers.filter((x) => x.ms === BRING_BACK_MS)) { timers.splice(timers.indexOf(t), 1); t.fire(); } },
+            quiet: () => { for (const t of timers.filter((x) => x.ms === QUIET_MS)) { timers.splice(timers.indexOf(t), 1); t.fire(); } },
+            waitsForQuiet: () => timers.some((t) => t.ms === QUIET_MS),
             chat: () => host.rowsFor(record.id).flatMap((r) => (r.event.kind === 'notice' && r.event.chat === true ? [r.event.message] : [])),
             restart: async (why: StartWhy = 'restart') => { host.stop(record.id, { graceful: false }); await host.ended(record.id); expect(host.start(record, dir, { why })).toEqual({ ok: true }); },
         };
     }
     type World = ReturnType<typeof world>;
     /** Idle after its own turn, with two helpers (one of them with a wait of its own) and a command of its own running. */
-    function busy(): World {
-        const w = world();
+    function busy(answers = false): World {
+        const w = world(answers);
         expect(w.host.start(record, dir)).toEqual({ ok: true });
         w.host.prompt(record.id, 'work', 'you');
         w.say(helper(H1, 'Fix the links'), nested('bnest', H1, 'wait for the build of the links'), helper(H2, 'Read the log'), ...command('bwait', WAIT, 'Wait for the build'));
@@ -101,11 +107,77 @@ describe('a new process and the background work of the one before (Tynn #1119)',
     const asked = async (w: World, n = 1): Promise<string> => { await vi.waitFor(() => expect(w.last().prompts).toHaveLength(n), { timeout: 10_000 }); return w.last().prompts[n - 1]!; };
     const all = (w: World) => w.say(helper(H1, 'Fix the links'), helper(H2, 'Read the log'), ...command('bwait2', WAIT, 'Wait for the build'));
 
+    const waiting = (w: World, text: string) => chatMessages({ agent: { ...record, fidelity: 'declared' }, session: w.host.probe(record.id), rows: w.host.rowsFor(record.id) }).find((m) => m.text === text);
+
     it.each(['restart', 'settings', 'cli-update', 'workspace-move', 'provider-reload', 'keepalive', 'signed-in'] as const)('%s: an idle agent is asked for all of it, with nobody sending anything', async (why) => {
         const w = busy();
         await w.restart(why);
         const words = await asked(w);
         for (const s of [H1, H2, 'wait for the build of the links', WAIT]) expect(words).toContain(s);
+    });
+
+    /**
+     * Measured with Claude Code 2.1.358: a resumed process first reports what the one before left unfinished, in turns of its own with nothing
+     * in them, and a prompt it was handed before that is taken to have ended with the first of them. The agent was asked twice, and the chat
+     * said that nothing had come back while all of it had.
+     */
+    it('it is asked only once the new process answers and has said what the old one left', async () => {
+        const w = busy(true);
+        await w.restart();
+        w.host.prompt(record.id, 'what is new?', 'you');
+        await w.host.settled();
+        expect(w.last().prompts).toEqual([]);
+        expect(waiting(w, 'what is new?')).toMatchObject({ queued: true, queuedForBackground: true });
+        w.last().answer(true);
+        await vi.waitFor(() => expect(w.waitsForQuiet()).toBe(true));
+        // Still at it: it is given its time again.
+        w.last().frame += 1;
+        w.quiet();
+        await vi.waitFor(() => expect(w.waitsForQuiet()).toBe(true));
+        expect(w.last().prompts).toEqual([]);
+        w.quiet();
+        expect(await asked(w)).toContain(H1);
+        all(w); w.say(nested('bnest2', H1, 'again')); w.endTurn();
+        expect(await asked(w, 2)).toBe('what is new?');
+        expect(w.chat()).toEqual(['Started again after the restart: 2 helpers, 2 background commands.']);
+    });
+
+    it('a process that does not answer is asked anyway, and so is one that never goes quiet', async () => {
+        const silent = busy(true);
+        await silent.restart();
+        silent.last().answer(false);
+        expect(await asked(silent)).toContain(H1);
+        const loud = busy(true);
+        await loud.restart();
+        loud.last().answer(true);
+        await vi.waitFor(() => { loud.last().frame += 1; loud.quiet(); expect(loud.last().prompts).toHaveLength(1); }, { timeout: 10_000, interval: 5 });
+        expect(loud.last().prompts[0]).toContain(H1);
+    });
+
+    it('a plain start: the message waits for the same, and has the words above it', async () => {
+        const w = busy(true);
+        await w.restart('start');
+        w.host.prompt(record.id, 'what is new?', 'you');
+        await w.host.settled();
+        expect(w.last().prompts).toEqual([]);
+        w.last().answer(true);
+        await vi.waitFor(() => expect(w.waitsForQuiet()).toBe(true));
+        w.quiet();
+        const words = await asked(w);
+        expect(words).toContain(H1);
+        expect(words).toContain('what is new?');
+    });
+
+    it('restarted again while it waits for that: the one after is asked for all of it, once', async () => {
+        const w = busy(true);
+        await w.restart();
+        const first = w.last();
+        await w.restart('cli-update');
+        first.answer(true);
+        w.last().answer(true);
+        await vi.waitFor(() => { w.quiet(); expect(w.last().prompts).toHaveLength(1); }, { timeout: 10_000 });
+        for (const s of [H1, H2, WAIT, 'wait for the build of the links']) expect(w.last().prompts[0]).toContain(s);
+        expect(first.prompts).toEqual([]);
     });
 
     it('CONTROL: a restart that cut nothing asks nothing and holds nothing', async () => {
@@ -123,8 +195,7 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         await asked(w);
         expect(w.last().prompts.join()).not.toContain('what is new?');
         expect(w.host.probe(record.id)?.bringsBack).toBe(true);
-        const detail = { agent: record, session: w.host.probe(record.id), ledger: [...w.host.ledgerFor(record.id)] };
-        expect(chatThreadFrom(detail as unknown as Parameters<typeof chatThreadFrom>[0]).find((m) => m.text === 'what is new?')).toMatchObject({ queued: true, queuedForBackground: true });
+        expect(waiting(w, 'what is new?')).toMatchObject({ queued: true, queuedForBackground: true });
         all(w); w.say(nested('bnest2', H1, 'Restart the wait'));
         w.endTurn();
         expect(await asked(w, 2)).toBe('what is new?');
@@ -189,7 +260,8 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         await asked(w);
         w.host.prompt(record.id, 'what is new?', 'you');
         w.endTurn(FAILED);
-        expect(await asked(w, 2)).toBe('what is new?');
+        // Above it the line that the turn after a failed one opens with (Tynn #859).
+        expect(await asked(w, 2)).toMatch(/^\[Genie\] Your previous turn was stopped by the provider[^]*\n---\n\nwhat is new[?]$/);
         expect(w.chat().join()).toContain('the turn failed');
         await w.host.settled();
         expect(w.last().prompts).toHaveLength(2);
@@ -214,8 +286,8 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         w.host.handOff(record.id, 'you have mail', 'genie');
         const first = await asked(w);
         expect(first).toContain(H1);
+        expect(w.last().prompts).toHaveLength(1);
         all(w); w.endTurn();
-        await asked(w, 2);
         await vi.waitFor(() => expect(w.last().prompts.slice(1).join('|')).toMatch(/Your turn was cut[^]*you have mail/));
     });
 

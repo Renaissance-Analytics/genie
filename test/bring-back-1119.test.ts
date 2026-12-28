@@ -84,7 +84,10 @@ describe('what the agent is asked', () => {
     });
     it('only that, in this turn, and a line for each one it does not start', () => {
         expect(asked).toMatch(/only this/i);
-        expect(asked).toContain('"- <id>: <why>"');
+        expect(asked).toContain('`- id: why`');
+        // It is shown in the chat as Markdown, which drops what looks like a tag and joins an indented line to the one above.
+        expect(asked).not.toMatch(/<[a-z]+>/);
+        expect(lines.filter((l) => l.includes('its command: ')).every((l) => l.startsWith('  - its command: '))).toBe(true);
     });
     it('scheduled jobs are never asked for: Claude Code brings them back itself', () => {
         const job = { id: '7c1d2e3f', cron: '*/10 * * * *', recurring: true, prompt: 'look at the queue' };
@@ -154,8 +157,8 @@ describe('what came back', () => {
         expect(backIn(twice, rows(...ran('b3', 'Bash', { command: 'sleep 9', run_in_background: true }), shell('b3', 'sleep'))).size).toBe(1);
     });
     it('the agent\'s reasons are read by id, from its own words', () => {
-        const said = rows(says('Done.\n- bmyymkv3t: the run it waited for is over\n- `bqpjec5fk`: not needed any more\n- something: else\n'));
-        expect([...reasonsIn(['bmyymkv3t', 'bqpjec5fk', ONE], said)]).toEqual([['bmyymkv3t', 'the run it waited for is over'], ['bqpjec5fk', 'not needed any more']]);
+        const said = rows(says('Done.\n- bmyymkv3t: the run it waited for is over\n- `bqpjec5fk`: not needed any more\n- something: else\n`- ' + ONE + ': it is done`\n'));
+        expect([...reasonsIn(['bmyymkv3t', 'bqpjec5fk', ONE], said)]).toEqual([['bmyymkv3t', 'the run it waited for is over'], ['bqpjec5fk', 'not needed any more'], [ONE, 'it is done']]);
     });
 });
 
