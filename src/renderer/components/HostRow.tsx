@@ -2,6 +2,7 @@ import { Popover } from '@particle-academy/react-fancy';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { Theirs } from '../working.js';
 import { HostSaid, useHostWork, type HostAsk } from './HostButton.js';
+import { SaidAt } from './SaidAt.js';
 
 /**
  * A ROW OF THE SIDEBAR THAT ASKS THE HOST (Tynn #1285). It is an item, not a button, so it draws the work itself while `busy`; why
@@ -12,7 +13,7 @@ export function HostRow({ action, of, run, className = 'block w-full', children 
     useEffect(() => { if (!late) putAway(false); }, [late]);
     return (
         <Popover open={work.refused !== null || (late && !away) || work.held !== null} onOpenChange={() => {}} placement="bottom">
-            <Popover.Trigger className={className}>{children({ busy: work.theirs || (work.on && !late), press: () => { if (!work.theirs) work.start(run); } })}</Popover.Trigger>
+            <SaidAt className={className}>{children({ busy: work.theirs || (work.on && !late), press: () => { if (!work.theirs) work.start(run); } })}</SaidAt>
             <HostSaid action={action} me={work.me} refused={work.refused} held={work.held} onDismiss={() => { if (work.refused === null) putAway(true); else work.clear(); }} />
         </Popover>
     );
