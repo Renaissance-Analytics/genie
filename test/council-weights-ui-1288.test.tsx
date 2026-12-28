@@ -122,6 +122,8 @@ describe('another number', () => {
         await type('birch', '4');
         expect(approve().disabled).toBe(true);
         expect(host.querySelector<HTMLButtonElement>('[data-approval-option="decline"]')!.disabled).toBe(false);
+        // The next key a moment later: only the whole number is sent.
+        await later(300);
         await type('birch', '42');
         await later();
         expect(weigh.mock.calls).toEqual([['council_ask:r1:one', 'agent_birch', 1, 42]]);
@@ -188,7 +190,7 @@ describe('another number', () => {
 });
 
 it('THE NOTICE STAYS THE SAME ONE when the card says something else: what is typed in is not taken away', async () => {
-    const stack = (i: DeckItem) => within(yes(), <ApprovalToastStack view={{ shown: [i], more: 0, total: 1, expanded: false }} onAnswer={() => {}} onExpand={() => {}} workspaces={null} agents={[]} />);
+    const stack = (i: DeckItem) => within(yes(), <ApprovalToastStack view={{ shown: [i], ids: [i.id], more: 0, total: 1, expanded: false }} onAnswer={() => {}} onExpand={() => {}} workspaces={null} agents={[]} />);
     await draw(stack(item(weights(2))));
     const before = box('birch');
     await draw(stack(item(weights(2, { atlas: 5 }), 'two')));

@@ -15,7 +15,7 @@ export function RequestWeights({ fields, may, rows }: { fields: WeightFields; ma
                             <span className="ml-2 text-[var(--fg-3)]">
                                 {state === 'saving' || state === 'typing' ? <span role="status" className="inline-flex items-center gap-1"><Icon name="loader" size="xs" className="animate-spin" />Saving</span>
                                     : state === 'saved' ? <span role="status" className="inline-flex items-center gap-1 text-[var(--success)]"><Icon name="check" size="xs" />Saved</span> : null}
-                                {m.weight !== m.asked ? <span className="ml-1">{`asked for ${m.asked}`}</span> : null}
+                                {m.weight !== m.asked ? <span className="ml-1 inline-block">{`asked for ${m.asked}`}</span> : null}
                             </span>
                         </span>
                         {may ? (

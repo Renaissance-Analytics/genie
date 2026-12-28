@@ -369,7 +369,8 @@ exit 1
     await council('planner', { action: 'request_change', council: kit.id, add: more, change: [{ member: 'planner', weight: 9 }, { member: 'builder', weight: 2 }], why: 'Everyone who draws something should be heard.' });
     check('4a. its card comes', await onDashboard());
     const hidden = Number(await ev((sel) => document.querySelector(`${sel} [data-approval-unseen]`)?.getAttribute('data-approval-unseen') ?? 0, CARD)), off = () => ev((sel) => document.querySelector(`${sel} [data-approval-option="approve"]`)?.disabled ?? null, CARD);
-    check('4b. it says how many are not shown, and Approve waits', hidden >= 1 && hidden <= 3 && await off() === true, { hidden, words: await textOf(`${CARD} [data-approval-unseen]`) });
+    // Eight changes and the weights of ten members: five of each are shown.
+    check('4b. it says how many are not shown, and Approve waits', hidden === 8 && (await textOf(`${CARD} [data-approval-unseen]`))?.includes('3 changes and 5 vote weights are not shown yet') && await off() === true, { hidden, words: await textOf(`${CARD} [data-approval-unseen]`) });
     await bothThemes('7-more-than-five-folded', CARD);
     check('4c. all of them at one press, and Approve can be pressed', await press(`${CARD} [data-approval-show-all]`) && await until(10_000, async () => await off() === false) && (await textOf(CARD))?.includes('tables ('));
     await shots('8-more-than-five-shown', CARD);
@@ -382,8 +383,9 @@ exit 1
     await council('planner', { action: 'request_change', council: kit.id, add: more.slice(0, 5), why: 'They draw the most.' });
     check('5a. its card comes', await onDashboard());
     const five = await textOf(CARD);
-    check('5b. all five are on it, and Approve can be pressed without opening it', NAMES.slice(4, 9).every((name) => five?.includes(`${name} (`)) && !five.includes('not shown') && await until(5_000, async () => await off() === false), five?.slice(0, 900));
+    check('5b. all five are on it; only vote weights are not shown yet, and Approve waits for those', NAMES.slice(4, 9).every((name) => five?.includes(`${name} (`)) && five.includes('4 vote weights are not shown yet') && await off() === true, five?.slice(0, 900));
     await bothThemes('9-five-changes', CARD);
+    check('5b2. one press shows them, and Approve can be pressed', await press(`${CARD} [data-approval-show-all]`) && await until(10_000, async () => await off() === false));
     check('5c. put away', await press(`${CARD} [data-approval-option="decline"]`) && await until(20_000, () => ev((sel) => document.querySelector(sel) === null, CARD)));
 
     say('6. an ordinary command');

@@ -98,6 +98,8 @@ describe('another weight', () => {
         expect(await r.weigh('b', 1, 9)).toEqual({ ok: true });
         expect(r.item().id).not.toBe(first.id);
         await expect(r.press(first, 'approve')).rejects.toThrow('has changed since you read');
+        // Also where the answer is taken, for one that was still there when it was pressed.
+        await expect(r.notices().answer(first.id, 'approve', '')).rejects.toThrow('has changed since you read');
         expect(r.councils.existing()).toBeNull();
         // Back to what was asked: that is the first card again.
         await r.weigh('a', 1, 3);
