@@ -39,10 +39,10 @@ export interface CloudProgramPorts {
     /** Windows' own answer about a file's signature. */
     readonly signature: (file: string) => Promise<AuthenticodeAnswer>;
     readonly progress?: (step: string | null) => void;
-    readonly awsKey?: PgpKey;
+    /** Amazon's key, read when an archive of its is checked and never before: one that cannot be read refuses that archive, and no more. */
+    readonly awsKey?: (() => PgpKey) | undefined;
 }
 
-export const AWS_SIGNER: PgpKey = pgpKey(AWS_KEY, AWS_KEY_FINGERPRINT);
 /** The names Amazon's own guide says its installers are signed under. */
 const AMAZON = ['Amazon Web Services, Inc.', 'Amazon.com Services LLC', 'Amazon.com, Inc.'] as const;
 const AWS_AT = 'https://awscli.amazonaws.com';
@@ -168,13 +168,17 @@ export class CloudPrograms {
         this.#p.fs.rename(from, dir);
     }
 
+    #amazon(): PgpKey {
+        try { return (this.#p.awsKey ?? (() => pgpKey(AWS_KEY, AWS_KEY_FINGERPRINT)))(); } catch (error) { throw new NotInstalled(`Amazon’s key could not be read, so what it signed cannot be checked: ${words(error)}`); }
+    }
+
     async #awsLinux(staging: string, say: (step: string) => void): Promise<string> {
         const { fs, arch } = this.#p, version = await this.#newestAws();
         const file = `awscli-exe-linux-${arch === 'arm64' ? 'aarch64' : 'x86_64'}-${version}.zip`;
         say(`AWS CLI ${version}: downloading from Amazon`);
         const [bytes, signature] = [await this.#bytes(`${AWS_AT}/${file}`, 'Amazon'), await this.#bytes(`${AWS_AT}/${file}.sig`, 'Amazon')];
         say(`AWS CLI ${version}: checking Amazon's signature`);
-        const problem = signatureProblem(bytes, signature, this.#p.awsKey ?? AWS_SIGNER);
+        const problem = signatureProblem(bytes, signature, this.#amazon());
         if (problem !== null) throw new NotInstalled(`${file} was not opened: ${problem}`);
         say(`AWS CLI ${version}: unpacking`);
         fs.mkdirp(join(staging, 'new'));

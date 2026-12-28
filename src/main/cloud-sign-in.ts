@@ -83,7 +83,7 @@ function asTheAgents(place: CloudPlace, parent: Readonly<Record<string, string |
 const missing = (place: CloudPlace): string => `${CLOUD_PROGRAMS[place.kind].name} is not on this machine, and signing in needs it. Install it, then sign in.`;
 const isMissing = (error: unknown): boolean => (error as NodeJS.ErrnoException | null)?.code === 'ENOENT';
 const noProfile = (place: CloudPlace, stderr: string): string | null => place.kind === 'bedrock' && /config profile .* could not be found/i.test(stderr)
-    ? `This machine has no AWS profile named ${place.profile}. Add the account again with one it has, or ask an agent on another account to set that profile up.` : null;
+    ? `This machine has no AWS profile named ${place.profile}. Ask an agent that is signed in to set up the AWS profile ${place.profile} with you, then try again. If this machine has it by another name, add the account again with that name.` : null;
 
 /** How it ended, or `cut`: the time was up or the person cancelled, and it has been ended with all it started. */
 async function endOf(running: CloudRunning, ms: number, signal?: AbortSignal): Promise<{ readonly exitCode: number; readonly stderr: string } | 'cut'> {

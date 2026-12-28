@@ -193,6 +193,8 @@ export class ClaudeSignIns {
     readonly #intents = new Map<string, Promise<Result>>();
     /** The sign-ins that did not finish, by intent (Tynn #1160): until tried again, or put away. */
     readonly #failures = new Map<string, ClaudeSignInFailure>();
+    /** Each program being installed for a sign-in (Tynn #752): two that wait for the same one share it. */
+    readonly #installs = new Map<CloudTool, Promise<Result>>();
     /** The account each intent under way is for, as a person knows it. */
     readonly #labels = new Map<string, string>();
     /** The folders being removed (Tynn #1240: that takes a while, and the host goes on meanwhile). */
@@ -283,21 +285,46 @@ export class ClaudeSignIns {
         const failed = this.#failures.get(key), { installProgram } = this.#p;
         if (failed?.install === undefined || !('tool' in failed.install) || !installProgram) return { ok: false, reason: 'There is nothing to install for that any more.' };
         if (failed.installing) return { ok: true };
-        const { tool } = failed.install, waits: ClaudeSignInFailure = { ...failed, installing: true };
-        const say = (reason: string) => { this.#failures.set(key, { ...failed, reason }); this.#quietly(() => this.#p.changed()); };
-        this.#failures.set(key, waits);
-        this.#p.changed();
+        const { install, ...signIn } = failed, { tool, name } = install as Extract<CloudInstall, { tool: CloudTool }>;
+        const waits: ClaudeSignInFailure = { ...failed, installing: true };
+        const show = (card: ClaudeSignInFailure) => { this.#failures.set(card.key, card); this.#quietly(() => this.#p.changed()); };
+        show(waits);
         void (async () => {
-            const done = await installProgram(tool).catch((error: unknown): Result => ({ ok: false, reason: words(error) }));
+            const done = await this.#installed(tool, installProgram);
+            if (done.ok) this.#nowThere(tool, name);
             if (this.#failures.get(key) !== waits) return;
-            if (!done.ok) { say(done.reason); return; }
+            if (!done.ok) { show({ ...failed, reason: done.reason }); return; }
             this.#failures.delete(key);
-            const { retry } = failed;
-            const goesOn = await (retry.kind === 'add-cloud' ? this.addCloud(retry.label, retry.place, context, retry) : retry.kind === 'switch' ? this.switchTo(retry.id, context, { perUse: retry.perUse === true })
-                : retry.kind === 'sign-in' ? this.signIn(retry.id, context) : Promise.resolve<Result>({ ok: true }));
-            if (goesOn.ok) this.#quietly(() => this.#p.changed()); else say(goesOn.reason);
+            // The program is there: whatever stops the sign-in now, by a refusal or by breaking, is a card with Retry again.
+            let goesOn: Result;
+            try { goesOn = await this.#again(signIn.retry, context); } catch (error) { goesOn = { ok: false, reason: words(error) }; }
+            if (goesOn.ok) this.#quietly(() => this.#p.changed()); else show({ ...signIn, reason: goesOn.reason });
         })();
         return { ok: true };
+    }
+
+    #installed(tool: CloudTool, install: (tool: CloudTool) => Promise<Result>): Promise<Result> {
+        const flying = this.#installs.get(tool);
+        if (flying) return flying;
+        const run = (async (): Promise<Result> => { try { return await install(tool); } catch (error) { return { ok: false, reason: words(error) }; } finally { this.#installs.delete(tool); } })();
+        this.#installs.set(tool, run);
+        return run;
+    }
+
+    /** The others that missed it and were not pressed: no page opens that nobody asked for, and what is left for them is Retry. */
+    #nowThere(tool: CloudTool, name: string): void {
+        for (const [key, failure] of this.#failures) {
+            const { install, ...rest } = failure;
+            if (install === undefined || !('tool' in install) || install.tool !== tool || failure.installing) continue;
+            this.#failures.set(key, { ...rest, reason: `The ${name} is on this machine now. Press Retry to sign ${failure.label} in.` });
+        }
+        this.#quietly(() => this.#p.changed());
+    }
+
+    #again(retry: AccountsAction, context: CallContext | undefined): Promise<Result> {
+        if (retry.kind === 'add-cloud') return this.addCloud(retry.label, retry.place, context, retry);
+        if (retry.kind === 'switch') return this.switchTo(retry.id, context, { perUse: retry.perUse === true });
+        return retry.kind === 'sign-in' ? this.signIn(retry.id, context) : Promise.resolve({ ok: true });
     }
 
     /**
