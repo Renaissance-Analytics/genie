@@ -32,7 +32,7 @@ import { DEFAULT_ROUTE, canonicalAgentRoute, carryChat, formatRoute, parseRoute,
 import { takeOverTerminalOf } from '../core/take-over-route.js';
 import { chatPickAfter, chatSubjectFor, resolveChatAgent } from '../core/chat-scope.js';
 import { parseTabs } from '../core/workspace-tabs.js';
-import { addressOf, type AddressContext } from '../core/address.js';
+import { addressOf, addressed, type AddressContext } from '../core/address.js';
 import { currentAddress, replaceAddress, routeFor, useAddressBack, useAddressInScope, useAddressQualifier, windowBridge, windowChromeOf } from './window-address.js';
 import { answerOutcome, deckVisualsAnswer, remoteQuestionFeed } from './remote-questions-feed.js';
 import { Button, browserPlatformHints, detectPlatform, setThemePreference } from '@particle-academy/react-fancy';
@@ -1356,7 +1356,7 @@ function DesktopApp({ bridge }: AppProps) {
     // A workspace's designed tabs, once its settings are read (its tab addresses resolve from them).
     const [tabsByWorkspace, setTabsByWorkspace] = useState<ReadonlyMap<string, ReadonlyArray<{ id: string; name: string }>>>(() => new Map());
     const addressContext: AddressContext | null = snapshot.workstation && snapshot.workspaces
-        ? { workstation: snapshot.workstation.name, workspaces: snapshot.workspaces, agents: snapshot.osAgent ? [...snapshot.agents, snapshot.osAgent] : snapshot.agents, tabsOf: (id) => tabsByWorkspace.get(id) }
+        ? { workstation: snapshot.workstation.name, workspaces: addressed({ workspaces: snapshot.workspaces, hibernatedWorkspaces: snapshot.hibernatedWorkspaces }), asleep: new Set((snapshot.hibernatedWorkspaces ?? []).map((w) => w.id)), agents: snapshot.osAgent ? [...snapshot.agents, snapshot.osAgent] : snapshot.agents, tabsOf: (id) => tabsByWorkspace.get(id) }
         : null;
     // WHAT THIS WINDOW MAY SHOW (Tynn #690): the host's welcome, never a flag of this client's — a guest the host admitted to
     // one workspace gets a window of that workspace, and every route outside it (a deep link included) lands on its page.
@@ -1403,7 +1403,14 @@ function DesktopApp({ bridge }: AppProps) {
     };
     // An OLD address (genie://workspace/<id>?chat=…, a link, a host navigation) is rewritten in place to the new form.
     const shownAddress = addressContext ? addressOf(route, addressContext) : address;
-    useAddressQualifier(address, shownAddress, addressContext);
+    // The workspace whose page this window was on was removed (Tynn #1371), said until the person closes it. Not where they removed it.
+    const [workspaceGone, setWorkspaceGone] = useState<string | null>(null);
+    const removedHere = useRef<ReadonlySet<string>>(new Set());
+    useAddressQualifier(address, shownAddress, addressContext, (place) => { if (!removedHere.current.has(place.workspaceId) && windowScope.kind !== 'workspace') setWorkspaceGone(place.name); });
+    const removeHere = (id: string) => {
+        removedHere.current = new Set([...removedHere.current, id]);
+        return resolvedBridge!.workspaces.remove(id);
+    };
     // Leaving a remote host: the same page, on this machine.
     useAddressBack(address, { connected: remote.state?.connected === true, host: remote.state?.host ?? null, bound: Boolean(remote.bound) }, snapshot.workstation?.name ?? null);
     const [features, setFeatures] = useFeatures(resolvedBridge);
@@ -2012,7 +2019,7 @@ function DesktopApp({ bridge }: AppProps) {
               ...(shares ? { onShare: () => { setShare({ workspaceId, name: workspaceLabel(snapshot.workspaces, workspaceId), links: null, minted: null, problem: null, busy: false }); readShares(workspaceId); } } : {}),
               onCancelRemove: () => setWsView((v) => ({ ...v, removePreview: false })),
               onConfirmRemove: () => {
-                  void resolvedBridge.workspaces.remove(workspaceId).then((r) => {
+                  void removeHere(workspaceId).then((r) => {
                       if (r.ok) navigate(DEFAULT_ROUTE);
                       else setWsView((v) => ({ ...v, removePreview: false, lastOutcome: r.reason }));
                   });
@@ -2498,12 +2505,12 @@ function DesktopApp({ bridge }: AppProps) {
                 <div className="flex h-full flex-col">
                     <RemoteRefusalBar refusal={remote.state.lastRefusal} needsBaton={false} driver={remote.state.driver} onTakeControl={() => {}} onDismiss={remote.clearRefusal} />
                     <div className="min-h-0 flex-1">
-                        <TakeOverWindow terminalId={parsed.terminalId} terminals={resolvedBridge?.terminals ?? NO_TERMINALS} login={parsed.login} switching={parsed.switching} choose={parsed.choose} account={parsed.account} noTynn={parsed.noTynn} />
+                        <TakeOverWindow terminalId={parsed.terminalId} terminals={resolvedBridge?.terminals ?? NO_TERMINALS} login={parsed.login} switching={parsed.switching} choose={parsed.choose} noTynn={parsed.noTynn} />
                     </div>
                 </div>
             );
         }
-        return <TakeOverWindow terminalId={parsed.terminalId} terminals={resolvedBridge?.terminals ?? NO_TERMINALS} login={parsed.login} switching={parsed.switching} choose={parsed.choose} account={parsed.account} noTynn={parsed.noTynn} updates={resolvedBridge?.updates} />;
+        return <TakeOverWindow terminalId={parsed.terminalId} terminals={resolvedBridge?.terminals ?? NO_TERMINALS} login={parsed.login} switching={parsed.switching} choose={parsed.choose} noTynn={parsed.noTynn} updates={resolvedBridge?.updates} />;
     }
     // THE FLOW EDITOR IN ITS OWN WINDOW (genie#1204, Genie 1's genie#505): fancy-flow's canvas and nothing else.
     if (parsed.surface === 'flow') {
@@ -2770,7 +2777,8 @@ function DesktopApp({ bridge }: AppProps) {
             onRestartAndSend={restartAndSend}
             onSendAllKept={sendAllKept}
             sendAll={chatThread && sendAllState?.agentId === chatThread.agentId ? sendAllState.state : null}
-            onSwitchToAccount={(accountId) => actOnAccounts({ kind: 'switch', id: accountId }, 'Switch account')}
+            onSwitchToAccount={(accountId, way) => actOnAccounts({ kind: 'switch', id: accountId, ...(way ? { way } : {}) }, 'Switch account')}
+            onSwitchNow={(agentId) => accountsAct({ kind: 'move-now', provider: chatAgents.find((a) => a.id === agentId)?.provider ?? 'claude', agentId })}
             onDiscardDraft={discardDraft}
             // Withdraw / Edit a queued message (Tynn #843): the host takes it back, here and from a client window alike.
             onResolveQueued={chatThread && resolvedBridge ? (promptId, action) => resolvedBridge.resolvePrompt(chatThread.agentId, promptId, action) : undefined}
@@ -2899,6 +2907,8 @@ function DesktopApp({ bridge }: AppProps) {
             onToggleFilesPin={toggleFilesPin}
             filesPopped={filesPopped}
             filesWaiting={filesWaiting}
+            workspaceGone={workspaceGone}
+            onDismissWorkspaceGone={() => setWorkspaceGone(null)}
             dockNotice={dockNotice?.kind === 'held' ? { ...dockNotice, reason: heldForSeveral(dockNotice.reason, waitingWith(dockNotice, snapshot.agents)) } : dockNotice}
             onDismissDockNotice={() => setDockNotice(null)}
             onFilesDirtyChange={setFilesDirty}
@@ -2948,7 +2958,6 @@ function DesktopApp({ bridge }: AppProps) {
                 return { ok: true };
             }}
             onAccountRetry={(agentId) => resolvedBridge?.accountRetry?.(agentId)}
-            onDesignLogin={(agentId) => { void resolvedBridge?.designLogin?.(agentId).then((r) => { if (r.ok) openCompanion(r, 'Design sign-in'); else showAlert({ title: 'Design sign-in', body: r.reason }); }, () => {}); }}
             onMoveNow={(agentId, options) => { void accountsAct({ kind: 'move-now', provider: chatAgents.find((a) => a.id === agentId)?.provider ?? 'claude', agentId, ...(options?.fresh ? { fresh: true as const } : {}) }).then((r) => { if (!r.ok) showAlert({ title: 'Restart on the active account', body: r.reason }); }, () => {}); }}
             onChooseProviderProgram={chooseProviderProgram ?? undefined}
             onStartAgent={(agentId) => { void restartOne(agentId).then((r) => { if (!r.ok) setDockNotice(r.held ? { kind: 'held', reason: r.reason, agentId } : { kind: 'refused', reason: r.reason, workspaceId: null }); }, (error: unknown) => setDockNotice({ kind: 'refused', reason: error instanceof Error ? error.message : String(error), workspaceId: null })); }}

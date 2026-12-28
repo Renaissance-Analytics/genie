@@ -207,7 +207,7 @@ export interface ChatThreadView {
     /** The message still arriving ({@link arrivingMessageId}), drawn progressively; `null` = every message is finished. */
     arriving: string | null;
     /** Tynn #1084: the account the agent is really on, and the active one it moves to (core/account-move.ts). Absent = not known. */
-    account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly restarting?: true; readonly stays?: string };
+    account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly whenQuiet?: true; readonly restarting?: true; readonly stays?: string };
     /** Tynn #1089: the active account ran out — its line, and the account `Switch to` names (Ask me). */
     activeOut?: import('./active-out.js').ActiveOutView;
 }
@@ -260,8 +260,6 @@ export function chatContext(detail: ChatDetail, coming?: ComingAgent | null): Ch
         const planView = chatPlanView(s.planSteps && s.planSteps.length > 0 ? s.planSteps : planSteps(detail.rows));
         return { text: `Working · Plan ${s.plan.step}/${s.plan.of} · ${s.plan.doing}`, tone: 'ok', ...(planView ? { planView } : {}) };
     }
-    // Waiting on the Claude Design login (#1081): the line's `Log in to Claude Design` fixes it.
-    if (s.designLogin) return { text: 'Claude Design login needed', tone: 'warn' };
     // ITS TURN ENDED, ITS WORK DID NOT (the owner, 2026-10-21).
     // ...AND ITS PLAN STAYS IN VIEW (Tynn #918): the background count joins the plan's step, never replaces it.
     if (s.running && (s.background ?? 0) > 0) {
@@ -365,7 +363,7 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
                 : queued && detail.session?.turnState === 'idle' && detail.session.inTurn !== true ? { queuedForProvider: true } : {}),
             ...(queued ? { silentSince: lastOutputAt } : {}),
             // Waiting for its move (Tynn #1089): the run it waits in is on another account than the active one.
-            ...(queued && detail.session?.account?.movesTo && detail.session.account.stays === undefined ? { movingTo: detail.session.account.movesTo.label } : {}),
+            ...(queued && detail.session?.account?.movesTo && !detail.session.account.movesTo.whenQuiet && detail.session.account.stays === undefined ? { movingTo: detail.session.account.movesTo.label } : {}),
             ...(e.recoveredFrom ? { putBackFrom: e.recoveredFrom === 'codex' ? 'Codex' : 'Claude Code' } : {}),
             ...(e.attachments && e.attachments.length > 0 ? { attachments: e.attachments } : {}),
             ...(e.attachmentRefs && e.attachmentRefs.length > 0 ? { attachmentRefs: e.attachmentRefs } : {}), ...(waits ? { waiting: waits } : {}) });
@@ -513,7 +511,7 @@ export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, row
         ...(pages?.paged && !more && start === 0 ? { beginning: true } : {}),
         arriving: conversation ? arrivingMessageId(conversation, messages) : null,
         ...(detail?.session?.activeOut ? { activeOut: detail.session.activeOut } : {}),
-        ...(detail?.session?.account ? { account: { label: detail.session.account.label, ...(detail.session.account.movesTo ? { movesTo: detail.session.account.movesTo.label, ...(detail.session.account.movesTo.after ? { after: detail.session.account.movesTo.after } : {}) } : {}), ...(detail.session.account.restarting ? { restarting: true as const } : {}), ...(detail.session.account.stays ? { stays: detail.session.account.stays.why } : {}) } } : {}),
+        ...(detail?.session?.account ? { account: { label: detail.session.account.label, ...(detail.session.account.movesTo ? { movesTo: detail.session.account.movesTo.label, ...(detail.session.account.movesTo.after ? { after: detail.session.account.movesTo.after } : {}), ...(detail.session.account.movesTo.whenQuiet ? { whenQuiet: true as const } : {}) } : {}), ...(detail.session.account.restarting ? { restarting: true as const } : {}), ...(detail.session.account.stays ? { stays: detail.session.account.stays.why } : {}) } } : {}),
     };
 }
 

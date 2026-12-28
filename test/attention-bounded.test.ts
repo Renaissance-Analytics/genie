@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { link, mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { link, mkdtemp, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -9,6 +9,7 @@ import { AttentionStore } from '../src/main/attention-store.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import { runtimeDir } from '../src/main/paths.js';
 import { writeJsonAtomic } from '../src/main/store.js';
+import { rmHome } from './helpers/mail.js';
 
 /*
  * genie-host REWROTE THE WHOLE attention.json ON EVERY QUESTION CHANGE (Tynn #549). Measured on the owner's machine on
@@ -38,7 +39,7 @@ beforeAll(async () => {
     sourceHash = createHash('sha256').update(text).digest('hex');
     await writeFile(sourceFile, text);
 });
-afterAll(async () => { if (sourceDirectory !== undefined) await rm(sourceDirectory, { recursive: true, force: true }); });
+afterAll(async () => { if (sourceDirectory !== undefined) await rmHome(sourceDirectory, { recursive: true, force: true }); });
 
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'attention-bounded-')); clock = T0; });
 afterEach(async () => {
@@ -46,7 +47,7 @@ afterEach(async () => {
         // A future in-place write through a case's link must fail here, before another case can silently use it.
         expect(createHash('sha256').update(await readFile(sourceFile)).digest('hex')).toBe(sourceHash);
     } finally {
-        await rm(dir, { recursive: true, force: true });
+        await rmHome(dir, { recursive: true, force: true });
     }
 });
 

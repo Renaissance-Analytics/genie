@@ -16,8 +16,9 @@ import { shouldSignFile } from '../scripts/win-sign-plan.mjs';
 const require = createRequire(import.meta.url);
 const read = (p: string) => readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
 const beta60 = (JSON.parse(read('test/fixtures/win-unpacked-beta60-files.json')) as { files: string[] }).files;
-/** What beta.60 was built without (Tynn #1202). */
+/** What beta.60 was built without (Tynn #1202, #1396). */
 const LICENCES = ['resources/LICENSE', 'resources/NOTICE', 'resources/THIRD-PARTY-NOTICES', 'resources/bin/THIRD-PARTY-NOTICES', 'resources/runtime/LICENSE.caddy.txt'];
+const COMPOSER = 'resources/bin/composer.exe';
 const yaml = (file: string) => require('js-yaml').load(read(file)) ?? {};
 
 describe('what the Windows install directory holds', () => {
@@ -37,19 +38,19 @@ describe('what the Windows install directory holds', () => {
         const kept = beta60.filter((f) => !extra.has(f));
         expect(leftovers(kept)).toEqual([]);
         // beta.60's tree predates the prebuilt supervisors (Tynn #575) and the licence files (Tynn #1202); nothing else may be missing from it.
-        const have = new Set([...kept, ...LICENCES, 'resources/app.asar.unpacked/node_modules/@particle-academy/prism-acp/native/win32-x64/prism-acp-supervisor.exe', 'resources/app.asar.unpacked/node_modules/@particle-academy/prism-acp/native/win32-arm64/prism-acp-supervisor.exe']);
+        const have = new Set([...kept, ...LICENCES, COMPOSER, 'resources/app.asar.unpacked/node_modules/@particle-academy/prism-acp/native/win32-x64/prism-acp-supervisor.exe', 'resources/app.asar.unpacked/node_modules/@particle-academy/prism-acp/native/win32-arm64/prism-acp-supervisor.exe']);
         expect(required().filter((f) => !have.has(f))).toEqual([]);
     });
 
     it('a tree missing a file the app loads is caught', () => {
         // beta.60's tree predates the prebuilt supervisors (Tynn #575), so they are added: this names the one file removed.
-        const without = new Set([...beta60.filter((f) => !f.endsWith('bin/win32-x64/fancy-pty-helper.exe')), ...LICENCES, 'resources/app.asar.unpacked/node_modules/@particle-academy/prism-acp/native/win32-x64/prism-acp-supervisor.exe', 'resources/app.asar.unpacked/node_modules/@particle-academy/prism-acp/native/win32-arm64/prism-acp-supervisor.exe']);
+        const without = new Set([...beta60.filter((f) => !f.endsWith('bin/win32-x64/fancy-pty-helper.exe')), ...LICENCES, COMPOSER, 'resources/app.asar.unpacked/node_modules/@particle-academy/prism-acp/native/win32-x64/prism-acp-supervisor.exe', 'resources/app.asar.unpacked/node_modules/@particle-academy/prism-acp/native/win32-arm64/prism-acp-supervisor.exe']);
         expect(required().filter((f) => !without.has(f))).toEqual(['resources/app.asar.unpacked/node_modules/@particle-academy/fancy-pty/bin/win32-x64/fancy-pty-helper.exe']);
     });
 
     it('a tree without Genie\'s licence and notices is caught (Tynn #1202)', () => {
         const have = new Set(beta60);
-        expect(required().filter((f) => !have.has(f) && !f.includes('prism-acp-supervisor'))).toEqual(LICENCES);
+        expect(required().filter((f) => !have.has(f) && !f.includes('prism-acp-supervisor') && f !== COMPOSER)).toEqual(LICENCES);
         // Electron's own two, which electron-builder unpacks beside the program: beta.60 had them.
         for (const f of ['LICENSE.electron.txt', 'LICENSES.chromium.html']) expect(required(), f).toContain(f);
     });

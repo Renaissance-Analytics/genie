@@ -140,8 +140,9 @@ export function workspaceLifecyclePorts(w: WorkspaceLifecycleWiring): WorkspaceL
         agentsOf: (id) => w.registry()?.agentsOf(id) ?? [],
         listDirs: async (dir) => (await readdir(dir, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name),
         readText: async (path) => { try { return await readFile(path, 'utf8'); } catch { return null; } },
-        // The one write: the move of old AGENT.md front matter into project.json (Tynn #694), temp + rename.
+        // The one write: the move of old AGENT.md front matter into project.json (Tynn #694).
         writeTextAtomic: nodeAgentConfigFs().writeTextAtomic,
+        changeProjectJson: nodeAgentConfigFs().changeProjectJson,
         register: async (input) => { const record = await registry().register(input); return { id: record.id, name: record.name }; },
         // What project.json says of an adopted agent (Tynn #756, PR8): its IssueWatch, and whether it is the workspace's default.
         setIssueWatch: async (id, setting) => { await registry().setIssueWatch(id as AgentId, setting); },

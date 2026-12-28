@@ -14,6 +14,7 @@ import { NO_TERMINALS } from '../src/renderer/bridge.js';
 import { AgentRosterView } from '../src/renderer/components/ImportedAgents.js';
 import { Workspace, type WorkspaceOpsProps } from '../src/renderer/components/Workspace.js';
 import { control } from './helpers/control-markup.js';
+import { withProjectJson } from './helpers/project-json.js';
 
 /**
  * REATTACH (agent management parity item 2; the owner, 2026-10-21: "...or detach it (so its files remain but it's not loaded
@@ -41,8 +42,7 @@ function hostPorts(registry: Registry): { adoption: AgentAdoptionPorts; ops: Age
         workspace: (id) => registry.workspace(id),
         agentsOf: (id) => registry.agentsOf(id),
         listDirs: async (d) => (await readdir(d, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name),
-        readText: async (p) => { try { return await readFile(p, 'utf8'); } catch { return null; } },
-        writeTextAtomic: async (p, text) => { await writeFile(p, text, 'utf8'); },
+        ...withProjectJson({ readText: async (p) => { try { return await readFile(p, 'utf8'); } catch { return null; } }, writeTextAtomic: async (p, text) => { await writeFile(p, text, 'utf8'); } }),
         register: async (input) => { const r = await registry.register(input); return { id: r.id, name: r.name }; },
     };
     const removed: string[] = [];

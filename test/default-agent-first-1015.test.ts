@@ -11,6 +11,7 @@ import { restoreWorkspaceSettings } from '../src/main/workspace-restore-host.js'
 import { elementSourcesFor } from '../src/main/workspace-save-sources.js';
 import { Registry } from '../src/main/registry.js';
 import { Store } from '../src/main/store.js';
+import { withProjectJson } from './helpers/project-json.js';
 
 /**
  * THE FIRST OR ONLY AGENT IS THE DEFAULT (the owner, verbatim, 2026-11-21: "the first or only agent in a workspace is
@@ -139,8 +140,7 @@ describe('a default someone CHOSE replaces an automatic one (adopt, restore)', (
             workspace: (id: string) => registry.workspace(id),
             agentsOf: (id: string) => registry.agentsOf(id),
             listDirs: async () => ['lift', 'scout'],
-            readText: async (p: string) => files[posix(p)] ?? null,
-            writeTextAtomic: async () => {},
+            ...withProjectJson({ readText: async (p: string) => files[posix(p)] ?? null, writeTextAtomic: async () => {} }),
             register: async (input: { workspaceId: string; provider: 'claude' | 'codex'; name: string; instructions: string }) => { const r = await registry.register(input); return { id: r.id, name: r.name }; },
             chosenDefaultAgentOf: (id: string) => registry.chosenDefaultAgentOf(id),
             setDefaultAgent: async (id: string, agentId: string) => { await registry.setDefaultAgent(id, agentId); },

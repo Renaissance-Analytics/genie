@@ -1,4 +1,4 @@
-import { leftAsItIs } from './persons-file.js';
+import { CHANGE_TRIES, ChangedMeanwhile, leftAsItIs } from './persons-file.js';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { addRepo, listRepos, relocateRepo, removeRepo, type RepoEntry } from '../core/repo-registry.js';
 import { branchFromHead, lockState, type LockState } from '../core/repo-status.js';
@@ -90,10 +90,22 @@ async function manifestOf(ports: RepoOpsPorts, workspaceId: string): Promise<Man
     return { ok: true, path, manifest: raw as Record<string, unknown> };
 }
 
-/** The manifest changed from what was read, or why it was left as it is. */
-async function save(ports: RepoOpsPorts, m: Manifest & { ok: true }, next: Record<string, unknown>): Promise<{ ok: true } | { ok: false; reason: string }> {
-    try { await ports.fs.writeJson(m.path, next, m.manifest); return { ok: true }; } catch (error) { return leftAsItIs(error); }
+/**
+ * The manifest changed as `make` does it, or why it was left as it is. Somebody else wrote it meanwhile: `make` is asked again with what
+ * it says then, so both changes stay (Tynn #1370).
+ */
+async function changed<R extends { ok: true; manifest: Record<string, unknown> }>(ports: RepoOpsPorts, workspaceId: string, make: (manifest: Record<string, unknown>) => Promise<R | Refused> | R | Refused): Promise<R | Refused> {
+    for (let attempt = 1; ; attempt += 1) {
+        const m = await manifestOf(ports, workspaceId);
+        if (!m.ok) return m;
+        const next = await make(m.manifest);
+        if (!next.ok) return next;
+        try { await ports.fs.writeJson(m.path, next.manifest, m.manifest); return next; } catch (error) {
+            if (!(error instanceof ChangedMeanwhile) || attempt >= CHANGE_TRIES) return leftAsItIs(error);
+        }
+    }
 }
+type Refused = { ok: false; reason: string };
 
 export async function listReposOf(ports: RepoOpsPorts, workspaceId: string): Promise<{ ok: true; repos: RepoEntry[] } | { ok: false; reason: string }> {
     const m = await manifestOf(ports, workspaceId);
@@ -109,15 +121,12 @@ export async function listReposOf(ports: RepoOpsPorts, workspaceId: string): Pro
  * the manifest's path for that repo moves to it. Nothing is written when any of that fails.
  */
 export async function relocateRepoIn(ports: RepoOpsPorts, workspaceId: string, slug: string, picked: string): Promise<{ ok: true; path: string } | { ok: false; reason: string }> {
-    const m = await manifestOf(ports, workspaceId);
-    if (!m.ok) return m;
-    const ws = ports.registry.workspace(workspaceId)!;
+    const ws = ports.registry.workspace(workspaceId);
+    if (!ws) return { ok: false, reason: `no workspace "${workspaceId}"` };
     const rel = relative(ws.path, picked).replace(/\\/g, '/');
     if (rel === '' || rel === '.' || rel.startsWith('..') || isAbsolute(rel)) return { ok: false, reason: `a repo must live inside the envelope; ${picked} is outside it` };
     if (!(await ports.fs.exists(picked))) return { ok: false, reason: `${picked} does not exist` };
-    const result = relocateRepo(m.manifest, slug, rel);
-    if (!result.ok) return result;
-    const saved = await save(ports, m, result.manifest);
+    const saved = await changed(ports, workspaceId, (manifest) => relocateRepo(manifest, slug, rel));
     if (!saved.ok) return saved;
     return { ok: true, path: rel };
 }
@@ -144,24 +153,20 @@ export async function commitsSinceIn(ports: RepoOpsPorts, workspaceId: string, s
 }
 
 export async function addRepoTo(ports: RepoOpsPorts, workspaceId: string, input: { name: string; path: string; url?: string }): Promise<{ ok: true; slug: string } | { ok: false; reason: string }> {
-    const m = await manifestOf(ports, workspaceId);
-    if (!m.ok) return m;
-    const result = addRepo(m.manifest, input);
-    if (!result.ok) return result;
-    const ws = ports.registry.workspace(workspaceId)!;
-    const added = listRepos(result.manifest).find((r) => r.slug === result.slug)!;
-    if (!(await ports.fs.exists(join(ws.path, ...added.path.split('/'))))) return { ok: false, reason: `${added.path} does not exist inside the envelope; clone or create it first` };
-    const saved = await save(ports, m, result.manifest);
+    const saved = await changed(ports, workspaceId, async (manifest) => {
+        const result = addRepo(manifest, input);
+        if (!result.ok) return result;
+        const ws = ports.registry.workspace(workspaceId)!;
+        const added = listRepos(result.manifest).find((r) => r.slug === result.slug)!;
+        if (!(await ports.fs.exists(join(ws.path, ...added.path.split('/'))))) return { ok: false, reason: `${added.path} does not exist inside the envelope; clone or create it first` };
+        return result;
+    });
     if (!saved.ok) return saved;
-    return { ok: true, slug: result.slug };
+    return { ok: true, slug: saved.slug };
 }
 
 export async function removeRepoFrom(ports: RepoOpsPorts, workspaceId: string, slug: string): Promise<{ ok: true } | { ok: false; reason: string }> {
-    const m = await manifestOf(ports, workspaceId);
-    if (!m.ok) return m;
-    const result = removeRepo(m.manifest, slug);
-    if (!result.ok) return result;
-    const saved = await save(ports, m, result.manifest);
+    const saved = await changed(ports, workspaceId, (manifest) => removeRepo(manifest, slug));
     if (!saved.ok) return saved;
     return { ok: true };
 }

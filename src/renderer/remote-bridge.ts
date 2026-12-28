@@ -23,6 +23,7 @@ import { bytesToBase64 } from '../core/mobile.js';
 import { BATON_REFUSAL } from '../core/remote.js';
 import { refusalSkew, shownBuild, welcomeSkew, type HostSkew } from '../core/host-version.js';
 import { CAP_AGENT_WINDOW, CAP_ANSWER_PARTS, capability, hostUpdate, negotiate, offerOf, remoteOffer, supports, type HostUpdateAnswer, type HostUpdateView, type Negotiated, type ProtocolOffer } from '../core/protocol-version.js';
+import { CAP_HOST_ERRORS } from '../core/host-errors.js';
 import { CAP_ELEVATION_PROMPT, ELEVATION_ANSWER_METHOD, ELEVATION_EVENT, elevationPromptEvent } from '../core/elevation.js';
 import { UPLOAD_CHUNK_BYTES, WindowReceiver, type WindowCursor, type WindowRows } from '../core/mobile-wire.js';
 import type { TimedEvent } from '../core/stream-view.js';
@@ -179,7 +180,8 @@ export interface RemoteOptions {
     /**
      * THIS CLIENT SHOWS GENIE'S PASSWORD PROMPT (Tynn #973): it says so in its hello (CAP_ELEVATION_PROMPT), and the host
      * asks it, and only it, for the administrator password of an elevated step it clicked. The main window and a window
-     * driving another machine; never a phone or the question window.
+     * driving another machine; never a phone or the question window. The same windows are shown the errors the host survived
+     * (CAP_HOST_ERRORS, Tynn #1362).
      */
     readonly elevationPrompt?: true;
 }
@@ -232,7 +234,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
     /** Which method each pending call asked: an older host's bare refusal names the method, never the id (Tynn #894). */
     const pendingMethods = new Map<number, string>();
     let nextId = 0;
-    const offer = options.protocol ?? remoteOffer('client', null, options.elevationPrompt ? [capability(CAP_ELEVATION_PROMPT, 1)] : []);
+    const offer = options.protocol ?? remoteOffer('client', null, options.elevationPrompt ? [capability(CAP_ELEVATION_PROMPT, 1), capability(CAP_HOST_ERRORS, 1)] : []);
     let closed = false;
     const events = new Map<string, Set<(payload: unknown) => void>>();
     const on = (channel: string, listener: (payload: unknown) => void): (() => void) => {
@@ -733,8 +735,6 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         resumeLimit: (agentId) => answer<{ ok: true } | { ok: false; reason: string }>('resumeLimit', agentId),
         // SIGN-INS (Tynn #896): the provider's own login, started on the host; the host's owner only.
         providerLogin: (agentId) => answer<SignInResult>('providerLogin', agentId),
-        // The design sign-in is the machine's one (Tynn #480): the agent that offered it names nothing more.
-        designLogin: () => answer<SignInResult>('logins.design'),
         switchAccount: (provider, choose) => answer<SignInResult>('accounts.switch', provider, choose ?? null),
         // The banner's crash report (Tynn #897, 2c-2): genie-host's, for its owner, from any machine.
         crashReport: {

@@ -96,20 +96,39 @@ const KIND_LABEL: Record<MainErrorKind, string> = {
     'host-copy': 'host copy not made',
 };
 
-/** Whatever was thrown — an Error, a string, an object, `undefined` — as a message, its stack and the stack's top frame. */
+/** The most of a message and of a stack that is kept: they are compared, logged and held for as long as Genie runs. */
+export const MAX_MESSAGE = 4_000;
+export const MAX_STACK = 16_000;
+const UNREADABLE = 'a value that cannot be read';
+/** The most of an object's fields that are read for its message. */
+const MAX_FIELDS = 200;
+
+/** Both ends: a stack begins with its message and ends with its frames. */
+const cut = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max / 2)}…${text.slice(-max / 2)}`);
+
+/**
+ * Whatever was thrown — an Error, a string, an object, `undefined` — as a message, its stack and the stack's top frame. It never
+ * throws, whatever reading the value does, and keeps no more than the caps above (Tynn #1362): it runs inside the handler of an
+ * uncaught exception.
+ */
 export function describeThrown(thrown: unknown): { message: string; stack: string | null; topFrame: string } {
+    try { return described(thrown); } catch { return { message: UNREADABLE, stack: null, topFrame: '' }; }
+}
+
+function described(thrown: unknown): { message: string; stack: string | null; topFrame: string } {
     if (thrown instanceof Error) {
         const code = (thrown as { code?: unknown }).code;
-        const head = thrown.message || thrown.name || 'Error';
+        const head = cut(String(thrown.message || thrown.name || 'Error'), MAX_MESSAGE);
         const message = typeof code === 'string' && !head.includes(code) ? `${head} (${code})` : head;
-        const stack = typeof thrown.stack === 'string' ? thrown.stack : null;
+        const whole: unknown = thrown.stack;
+        const stack = typeof whole === 'string' ? cut(whole, MAX_STACK) : null;
         const topFrame = stack?.split(/\r?\n/).map((l) => l.trim()).find((l) => l.startsWith('at ')) ?? '';
         return { message, stack, topFrame };
     }
-    if (typeof thrown === 'string') return { message: thrown, stack: null, topFrame: '' };
-    let text: string;
-    try { text = JSON.stringify(thrown) ?? String(thrown); } catch { text = String(thrown); }
-    return { message: text, stack: null, topFrame: '' };
+    if (typeof thrown === 'string') return { message: cut(thrown, MAX_MESSAGE), stack: null, topFrame: '' };
+    let text: string, fields = 0;
+    try { text = JSON.stringify(thrown, (_key, value: unknown) => { if (++fields > MAX_FIELDS) throw new Error('too large to read'); return typeof value === 'string' ? cut(value, MAX_MESSAGE) : value; }) ?? String(thrown); } catch { text = String(thrown); }
+    return { message: cut(text, MAX_MESSAGE), stack: null, topFrame: '' };
 }
 
 /**
@@ -135,9 +154,9 @@ export function mainErrorId(kind: MainErrorKind, message: string, topFrame: stri
 const isPowerOfTwo = (n: number): boolean => n > 0 && (n & (n - 1)) === 0;
 
 /** The log line for one recorded occurrence: the full stack the first time, the count after. */
-export function mainErrorLogLine(recorded: Recorded): string {
+export function mainErrorLogLine(recorded: Recorded, where = 'the main process'): string {
     const e = recorded.error;
-    const head = `[genie] ${KIND_LABEL[e.kind]} in the main process, recorded on the Deck; Genie keeps running`;
+    const head = `[genie] ${KIND_LABEL[e.kind]} in ${where}, recorded on the Deck; Genie keeps running`;
     if (recorded.first) return `${head}: ${e.stack ?? e.message}`;
     return `${head}: ${e.message}${e.topFrame ? ` ${e.topFrame}` : ''} — seen ${e.count} times`;
 }
@@ -197,9 +216,13 @@ export class MainErrorBook {
     #replacedAt = 0;
     readonly #listeners = new Set<() => void>();
 
-    constructor(options: { now?: () => number; max?: number } = {}) {
+    readonly #same: (message: string) => string;
+
+    /** `same`: the part of a message two errors share when they are the same fault. Absent = all of it. */
+    constructor(options: { now?: () => number; max?: number; same?: (message: string) => string } = {}) {
         this.#now = options.now ?? Date.now;
         this.#max = options.max ?? MAX_MAIN_ERRORS;
+        this.#same = options.same ?? ((message) => message);
     }
 
     record(kind: MainErrorKind, thrown: unknown): Recorded {
@@ -211,7 +234,7 @@ export class MainErrorBook {
     #keep(kind: MainErrorKind, thrown: unknown): Recorded {
         const { message, stack, topFrame } = describeThrown(thrown);
         // The host's copy is ONE item however it fails (Tynn #693): its error is its detail, so the latest replaces the last. So is a failed update.
-        const id = kind === 'host-copy' || kind === 'update-failed' ? mainErrorId(kind, '', '') : mainErrorId(kind, message, topFrame);
+        const id = kind === 'host-copy' || kind === 'update-failed' ? mainErrorId(kind, '', '') : mainErrorId(kind, this.#same(message), topFrame);
         const at = this.#now();
         const known = this.#errors.find((e) => e.id === id);
         let recorded: Recorded;
@@ -375,7 +398,7 @@ const installed = new WeakSet<object>();
  * a second call is a no-op rather than a second log line per error. The handler never throws: a throw from inside an
  * `uncaughtException` listener ends the process, which is the one outcome this policy exists to prevent.
  */
-export function installMainErrorPolicy(target: ErrorEventSource, book: MainErrorBook, log: (line: string) => void = (line) => console.error(line)): void {
+export function installMainErrorPolicy(target: ErrorEventSource, book: MainErrorBook, log: (line: string) => void = (line) => console.error(line), where = 'the main process'): void {
     if (installed.has(target)) return;
     installed.add(target);
     const handle = (kind: MainErrorKind, thrown: unknown) => {
@@ -383,12 +406,12 @@ export function installMainErrorPolicy(target: ErrorEventSource, book: MainError
         try {
             const recorded = book.record(kind, thrown);
             if (!recorded.log) return;
-            line = mainErrorLogLine(recorded);
+            line = mainErrorLogLine(recorded, where);
         } catch {
             // Recording failed (it should not): the log is the last place left to say it.
             let text: string;
             try { text = String(thrown); } catch { text = 'a value that cannot be printed'; }
-            line = `[genie] ${KIND_LABEL[kind]} in the main process (not recorded on the Deck): ${text}`;
+            line = `[genie] ${KIND_LABEL[kind]} in ${where} (not recorded on the Deck): ${text}`;
         }
         // The log may itself be the dead pipe (a synchronous EPIPE on stderr): the error is on the Deck either way.
         try { log(line); } catch { /* nothing left to write to */ }

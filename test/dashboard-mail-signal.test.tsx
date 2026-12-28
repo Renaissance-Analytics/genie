@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -8,6 +8,7 @@ import { mintAgentId } from '../src/core/identity.js';
 import { MAIL_SIGNAL_MS, mailSignals, type MailSignal } from '../src/core/mail-signals.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import { Dashboard } from '../src/renderer/components/Dashboard.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * MAIL BETWEEN AGENTS IS SEEN ON THE DASHBOARD (genie#1209; the owner, 2026-10-26: "I also want to see a signal
@@ -19,7 +20,7 @@ import { Dashboard } from '../src/renderer/components/Dashboard.js';
 
 let dir: string;
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie2-mail-signal-')); });
-afterEach(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
+afterEach(async () => { await rmHome(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
 
 describe('the mailbox says WHICH messages were read', () => {
     it('a receive that reads two messages reports both ids; reading again reports none (CONTROL: the reader is still named)', async () => {
