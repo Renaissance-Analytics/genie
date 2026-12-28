@@ -7,7 +7,7 @@
  *   A. (Linux) The form of each cloud; what a switch changes, said before it; Amazon's page and code, opened from this window, and Cancel, which
  *      ends the program with what it started; signed in, the agent goes on there with its chat; the test turn; the menu; the agent's model.
  *   B. (Linux) Settings of a workspace that say another profile stop the switch. Google's code, brought back. Microsoft's code.
- *   C. (also Windows) The programs are not there: Microsoft's page; Amazon's own installed FOR REAL, after one try with no network; the real AWS
+ *   C. (also Windows) The programs are not there: Amazon's own installed FOR REAL, after one try with no network; the real AWS
  *      CLI then says there is no such profile. Google's own installed for real, its real sign-in asks for a code, and Cancel ends it.
  *      Both have their row in the Toolchain.
  *
@@ -17,7 +17,10 @@
  *   With `run-out` (Linux; Tynn #1462), a run of its own instead of all that: a sign-in that has run out. The account says so with the first turn
  *      that hears of it, and the agent goes on after one sign-in.
  *
- *   GENIE_TEST_MACHINE=1 node scripts/cloud-accounts-cdp.mjs [out-dir] [run-out]
+ *   With `azure` (also Windows; Tynn #1460), a run of its own too: Microsoft's program installed FOR REAL, after one try with no network; its real
+ *      sign-in names a code, and Cancel ends it. On Linux first what an older system is told: `getconf` is a stand-in until then.
+ *
+ *   GENIE_TEST_MACHINE=1 node scripts/cloud-accounts-cdp.mjs [out-dir] [run-out|azure]
  *
  * One picture of each state in each look. `### cloud-accounts <check>=PASS|FAIL`, then `### cloud-accounts=`.
  */
@@ -39,7 +42,7 @@ if (process.env.GENIE_TEST_MACHINE !== '1') {
     process.exit(2);
 }
 const PORT = Number(process.env.CLOUD_ACCOUNTS_CDP_PORT ?? 9577), WIN = process.platform === 'win32', BEGAN = Date.now();
-const OUT = resolve(process.argv[2] ?? 'ci-out/cloud-accounts'), RUN_OUT = process.argv[3] === 'run-out', CAP = RUN_OUT ? 14 : 32;
+const OUT = resolve(process.argv[2] ?? 'ci-out/cloud-accounts'), RUN_OUT = process.argv[3] === 'run-out', AZURE = process.argv[3] === 'azure', CAP = RUN_OUT ? 14 : AZURE ? 24 : 32;
 if (RUN_OUT && WIN) { console.error('run-out is a Linux run'); process.exit(2); }
 const failures = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -61,7 +64,11 @@ const starts = () => lines(join(bin, 'claude-calls.jsonl')), asks = () => lines(
 claudeSays({});
 const PROGRAMS = ['aws', 'gcloud', 'az'];
 if (!WIN) {
-    for (const name of PROGRAMS) writeFileSync(join(bin, name), `#!/bin/sh\nexec '${process.execPath}' '${cli}' ${name} "$@"\n`, { mode: 0o755 });
+    // An older system than Microsoft's program runs on.
+    if (AZURE) writeFileSync(join(bin, 'getconf'), `#!/bin/sh
+echo 'glibc 2.31'
+`, { mode: 0o755 });
+    else for (const name of PROGRAMS) writeFileSync(join(bin, name), `#!/bin/sh\nexec '${process.execPath}' '${cli}' ${name} "$@"\n`, { mode: 0o755 });
     // What the window opens in the person's browser is written down, and no browser starts.
     writeFileSync(join(bin, 'xdg-open'), `#!/bin/sh\nprintf '%s\\n' "$1" >> '${opened}'\n`, { mode: 0o755 });
 }
@@ -293,7 +300,7 @@ try {
         check(await gone(p, `${row(work)} [data-account-signed-out]`, 30_000), '17-and-the-account-says-it-no-more', await text(p, row(work)));
         await go(`#genie://agent/${atlas.id}?tab=stream`);
         check(await gone(p, '[data-action="provider-login"]', 60_000) && /third is the green one/.test(await text(p, CHAT) ?? ''), '17-nothing-typed-is-lost', await text(p, CHAT));
-    } else if (!WIN) {
+    } else if (!WIN && !AZURE) {
         // A. ATLAS WORKS ON MAIN, with Opus chosen.
         await atlasBegins();
         check(await form('foundry', 'Third cloud'), '1-foundry-form');
@@ -455,13 +462,44 @@ try {
         if (!(await has(p, `${ADD} [data-action="account-add"]`, 120_000))) throw new Error('the accounts never showed');
     }
 
-    if (!RUN_OUT) {
-        // C. THE PROGRAMS ARE NOT THERE.
-        check(await form('foundry', 'No Azure', { resource: 'example-resource' }) && await signIn(), '11-azure-asked');
-        check(await until(() => p.evaluate((s) => document.querySelector(s)?.getAttribute('href') === 'https://learn.microsoft.com/cli/azure/install-azure-cli', `${FAILED} [data-action="account-get-program"]`), 60_000), '11-azure-is-got-from-microsoft', await text(p, FAILED));
-        await pictures('11-azure-from-microsoft', FAILED);
-        await dismiss();
+    if (AZURE) {
+        // 11. MICROSOFT'S PROGRAM IS NOT THERE.
+        const INSTALL = `${FAILED} [data-action="account-install-program"]`, asked = () => form('foundry', 'New cloud', { resource: 'example-resource' });
+        const az = () => running(['azure-cli-', 'login']);
+        if (!WIN) {
+            check(await asked() && await signIn(), '11-azure-asked-on-an-older-system');
+            const said = await reads(FAILED, /needs glibc 2[.]34 or newer, and this machine has 2[.]31/, 60_000);
+            check(said !== null && !(await has(p, INSTALL, 500)), '11-an-older-system-is-told-why', said ?? await text(p, FAILED));
+            check(await until(() => p.evaluate((s) => document.querySelector(s)?.getAttribute('href') === 'https://learn.microsoft.com/cli/azure/install-azure-cli', `${FAILED} [data-action="account-get-program"]`), 5_000), '11-and-gets-microsofts-page');
+            await pictures('11a-older-system', FAILED);
+            await dismiss();
+            rmSync(join(bin, 'getconf'));
+        }
+        check(await asked() && await signIn(), '11-azure-asked');
+        check(/It comes from Microsoft and is installed only for you[.] No administrator is needed[.]/.test(await reads(FAILED, /Install the Azure CLI/, 60_000) ?? ''), '11-the-install-is-offered-with-whose-it-is-and-that-no-administrator-is-needed', await text(p, FAILED));
+        await pictures('11b-azure-missing', FAILED);
+        network('cut');
+        await click(INSTALL);
+        check(await reads(FAILED, /could not be (asked|downloaded)/, 120_000), '11-no-network-is-said', await text(p, FAILED));
+        check(await has(p, INSTALL), '11-it-can-be-pressed-again');
+        await pictures('11c-azure-install-failed', FAILED);
+        network('held');
+        await click(INSTALL);
+        check(await reads(FAILED, /Installing the Azure CLI/, 5_000), '11-the-press-shows-at-once', await text(p, FAILED));
+        await pictures('11d-azure-installing', FAILED);
+        network('carries');
+        const code = await reads(`${PENDING} [data-sign-in-page-code]`, /[A-Z0-9]{8,12}/, 12 * 60_000);
+        check(code !== null, '11-really-installed-the-sign-in-goes-on-by-itself-and-microsoft-names-a-code', code === null ? await text(p, FAILED) ?? await text(p, PENDING) : 'a code stands there');
+        check(az().length > 0, '11-control-microsofts-program-runs');
+        await pictures('11e-azure-names-a-code', PENDING);
+        await click(`${PENDING} [data-action="sign-in-cancel"]`);
+        check(await until(async () => az().length === 0, 20_000), '11-cancel-ends-microsofts-program', az().join(' | '));
 
+        await go('#genie://settings/toolchain');
+        check(await reads('[data-tool-card="azure-cli"]', /Azure CLI.*[0-9]+[.][0-9]+[.][0-9]+/, 180_000), '14-the-toolchain-has-a-row-for-the-azure-cli', await text(p, '[data-tool-card="azure-cli"]'));
+        await pictures('14-toolchain-azure-cli', '[data-tool-card="azure-cli"]');
+    } else if (!RUN_OUT) {
+        // C. THE PROGRAMS ARE NOT THERE.
         check(await form('bedrock', 'New cloud', { profile: 'example-new', region: 'us-west-2' }) && await signIn(), '12-aws-asked');
         const INSTALL = `${FAILED} [data-action="account-install-program"]`;
         check(/It comes from Amazon and is installed only for you\. No administrator is needed\./.test(await reads(FAILED, /Install the AWS CLI/, 60_000) ?? ''), '12-the-install-is-offered-with-whose-it-is', await text(p, FAILED));
