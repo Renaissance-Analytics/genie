@@ -102,7 +102,7 @@ describe('the date of an agent\'s chat is kept fresh', () => {
 
     it('a chat that was deleted stays deleted, and an id that is no chat\'s is not looked for', async () => {
         chat(PERSONS, 20 * DAY);
-        const before = everything(store), d = dates(() => [agent(), agent({ threadId: join('..', 'projects', '-orbit', PERSONS) })]);
+        const before = everything(store), d = dates(() => [agent(), agent({ threadId: join('..', '-orbit', PERSONS) })]);
         await d.it.look();
         await d.it.before(CHAT);
         expect(everything(store)).toEqual(before);
