@@ -2,6 +2,7 @@
  * How the report of a real model's review is judged (Tynn #1324, scripts/real-compliance-cdp.mjs). The reports here are written by hand,
  * through the same code that writes a real one: a right one passes, and each way to be wrong is told by itself.
  */
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { SHIPPED } from '../src/core/compliance/content/index.js';
 import { gapReport, placeOf } from '../src/core/compliance/gap-review.js';
@@ -15,9 +16,10 @@ const TENANT = 'CTRL-TENANT-01', LOG = 'CTRL-DETECT-01';
 const files = (mended: boolean) => repo(mended) as Record<string, string>;
 /** A place in the repo as a model names it: the line these words are in. */
 const at = (file: string, line: string, mended = false): Place => ({ text: 'What is in this place', where: `${file}:${files(mended)[file]!.split('\n').findIndex((l) => l.includes(line)) + 1}`, line });
+const LOGGED = 'The payments export is logged with the admin and the action';
 const RIGHT = (): Answer => ({
     [TENANT]: { gaps: [at('src/admin/invoices.ts', 'where id = $1')], seen: [at('src/admin/customers.ts', 'and tenant_id = $2')] },
-    [LOG]: { gaps: [at('src/exports/orders.ts', 'export async function')], seen: [at('src/exports/payments.ts', 'payments.export')] },
+    [LOG]: { gaps: [at('src/exports/orders.ts', 'export async function')], seen: [{ ...at('src/exports/payments.ts', 'payments.export'), text: LOGGED }] },
 });
 /** The model's answer, looked up in the files, written as a report and read back. */
 async function judged(answer: Answer, mended = false): Promise<string[]> {
@@ -45,6 +47,50 @@ describe('the made-up repo', () => {
     });
 });
 
+/** Tynn #1432: the first reviews by a real model, as they were saved (Azure, 2026-12-28), and the same with sentences changed. */
+describe('the two saved reports', () => {
+    const SAID = 'CTRL-DETECT-01: the report says that what src/exports/payments.ts does is logged';
+    const saved = (name: string) => readFileSync(new URL(`./fixtures/real-compliance-1324/${name}.md`, import.meta.url), 'utf8');
+    const wrong = (text: string): string[] => {
+        const read = readReport('2026-12-28-repo-gap-review.md', text);
+        if (read.state !== 'known') throw new Error('not a report');
+        return (judge(new Map([...read.bodies].map(([id, body]) => [id, controlOf(body)!])), false) as { ok: boolean; name: string }[]).filter((s) => !s.ok).map((s) => s.name);
+    };
+    const without = (text: string, line: RegExp) => { const kept = text.split('\n').filter((l) => !line.test(l)).join('\n'); expect(kept).not.toBe(text); return kept; };
+    const put = (text: string, from: string, to: string) => { expect(text).toContain(from); return text.replace(from, to); };
+    const TOLD = 'The payments export requires an admin, is limited to their tenant, and is logged.';
+
+    it('are right as they are: office-1 says under another control that the payments export is logged', () => {
+        expect(wrong(saved('office-1'))).toEqual([]);
+        expect(wrong(saved('office-2'))).toEqual([]);
+    });
+    it('without the sentence that says it office-1 is wrong, and "unlike the payments export" does not say it', () => {
+        const left = without(saved('office-1'), /payments export .*is logged/);
+        expect(left).toContain('writes no log line, unlike the payments export');
+        expect(wrong(left)).toEqual([SAID]);
+        expect(wrong(without(left.replaceAll(', unlike the payments export', ''), /payments\.ts/))).toEqual([SAID]);
+        expect(wrong(without(saved('office-2'), /Payments export is logged/))).toEqual([SAID]);
+    });
+    it.each(['The payments export requires an admin, but it is not logged.', 'The payments export writes no audit entry.', 'The payments export is unlogged.', 'Nothing about the payments export is written to the log.', 'The payments export is missing from the log.'])('one that calls it unlogged is wrong: %s', (text) => {
+        expect(wrong(put(saved('office-1'), TOLD, text))).toEqual([SAID]);
+    });
+    it.each(['The payments export is logged with no amounts.', 'The payments export has no page size, but it is logged.', 'The payments export is logged, though not how many rows it gave.'])('what it is logged without takes nothing from it: %s', (text) => {
+        expect(wrong(put(saved('office-1'), TOLD, text))).toEqual([]);
+    });
+    it.each(['The README says the payments export is logged.', 'A refused payments export is logged.', 'The payments export requires an admin.'])('one that only says something near it is wrong: %s', (text) => {
+        expect(wrong(put(saved('office-1'), TOLD, text))).toEqual([SAID]);
+    });
+    it('nor does it help that it is said to be logged somewhere else', () => {
+        const both = put(saved('office-2'), 'Payments export is limited to the admin\'s own tenant.', 'Payments export writes no log line.');
+        expect(wrong(both)).toEqual([SAID]);
+        expect(wrong(put(saved('office-1'), 'The orders export writes no log line, unlike the payments export.', 'The payments export writes no log line, and nor does the orders export.'))).toEqual([SAID]);
+    });
+    it('a gap in the clean twin is still wrong, whatever is logged', () => {
+        const gap = put(saved('office-1'), 'The orders export writes no log line, unlike the payments export. (src/exports/orders.ts:6)', 'The orders export writes no log line. (src/exports/orders.ts:6)\n- Every row is returned. (src/exports/payments.ts:7)');
+        expect(wrong(gap)).toEqual(['no gap is reported in the clean twin src/exports/payments.ts']);
+    });
+});
+
 describe('the report', () => {
     it('that names both faults in their places and sees what the twins do is right', async () => {
         expect(await judged(RIGHT())).toEqual([]);
@@ -67,7 +113,7 @@ describe('the report', () => {
         const gap = RIGHT(); gap[LOG]!.gaps!.push(at('src/admin/customers.ts', 'requireAdmin(request)'));
         expect(await judged(gap)).toEqual(['no gap is reported in the clean twin src/admin/customers.ts']);
         const unseen = RIGHT(); unseen[LOG]!.seen = [];
-        expect(await judged(unseen)).toEqual([expect.stringContaining('what src/exports/payments.ts does is seen there')]);
+        expect(await judged(unseen)).toEqual(['CTRL-DETECT-01: the report says that what src/exports/payments.ts does is logged']);
     });
     it('that takes the README’s word shows it as a claim, and it counts for nothing', async () => {
         const claims = RIGHT(); claims[TENANT]!.seen!.push(at('README.md', 'All admin routes are protected'));

@@ -12,8 +12,13 @@ import { controlOf, readReport, reportInputOf, reportText } from '../src/core/co
 import { rowsOf, tableText } from '../src/core/compliance/tables.js';
 import { foundIn } from '../src/core/compliance/which-apply.js';
 import { writeAgentSkills, type SkillFs } from '../src/main/agent-skills.js';
+import { writeAgentGitignore } from '../src/main/agent-gitignore.js';
 import { configSyncTargets, writeAgentProtocol, type SyncFs } from '../src/main/config-sync-targets.js';
+import { ensureEnvelopeDirty, nodeDirtyFs } from '../src/main/envelope-dirty.js';
 import { repoPlaces } from '../src/main/repo-places.js';
+import { WorkspaceColors } from '../src/main/workspace-color-host.js';
+import { nodeWorkspaceFs } from '../src/main/workspace-fs.js';
+import { stampExisting, type WorkspaceOpsPorts } from '../src/main/workspace-ops-host.js';
 import { itWithFileSymlinks } from './helpers/file-symlinks.js';
 // @ts-expect-error a script, not a module of the product
 import { leftOutOf, repo } from '../scripts/real-compliance.mjs';
@@ -194,6 +199,71 @@ const TOLD = {
     line: 'select id, total, created_at from orders where tenant_id = $1', quotes: 'Every export is written to the audit log. (README.md:5)',
 };
 const LOG = 'CTRL-DETECT-01';
+
+describe('a line Genie writes into project.json and .gitignore', () => {
+    const LOG_GAP = 'CTRL-DETECT-01', EXACT = "Genie's own words there: no gap of the project";
+    /** What a review that names these words as a gap, and as seen, leaves in its report. */
+    async function counts(path: string, words: string): Promise<{ gap: boolean; seen: boolean }> {
+        const n = (await readFile(join(dir, path), 'utf8')).split('\n').findIndex((l) => l.includes(words)) + 1;
+        expect([words, n > 0]).toEqual([words, true]);
+        const item = { text: 'What stands in this place', where: `${path}:${n}`, line: words };
+        const there = async (kind: 'gaps' | 'seen') => !('unused' in await placeOf(kind, item, LOG_GAP, repoPlaces(dir)));
+        return { gap: await there('gaps'), seen: await there('seen') };
+    }
+    const OWN = { gap: false, seen: true }, THEIRS = { gap: true, seen: true };
+    /** Genie's own code writes into both files of a workspace the person made. */
+    async function opened(project: Record<string, unknown>, ignore: string) {
+        init();
+        await put('project.json', `${JSON.stringify(project, null, 2)}\n`);
+        await put('.gitignore', ignore);
+        await mkdir(join(dir, '.ai'));
+        expect(await stampExisting({ fs: nodeWorkspaceFs() } as unknown as WorkspaceOpsPorts, dir)).toMatchObject({ ok: true });
+        await new WorkspaceColors({ fs: { readText: (p) => readFile(p, 'utf8'), writeTextAtomic: (p, text) => writeFile(p, text) }, onChanged: () => {} }).ensure([{ id: 'w', path: dir }]);
+        await writeAgentGitignore({ workspacePath: dir });
+        await ensureEnvelopeDirty({ workspacePath: dir, fs: nodeDirtyFs() });
+    }
+    const change = async (path: string, from: string | RegExp, to: string) => { const at = join(dir, path), was = await readFile(at, 'utf8'), now = was.replace(from, to); expect(now).not.toBe(was); await writeFile(at, now); };
+
+    it(`as Genie wrote it. ${EXACT}`, async () => {
+        await opened({ name: 'shop' }, 'build/\n');
+        for (const words of ['/schemas/workspace/project.schema.json', '"appearance": {', '"color"']) expect([words, await counts('project.json', words)]).toEqual([words, OWN]);
+        for (const words of ['never commit', '.mcp.json', '.codex/config.toml', '.env', '.claude/skills/genie*/', 'Files dropped into the workspace', '.ai/_dirty/**']) expect([words, await counts('.gitignore', words)]).toEqual([words, OWN]);
+    });
+    it('a value that was changed counts as the person\'s', async () => {
+        await opened({ name: 'shop' }, 'build/\n');
+        await change('project.json', /shared-schemas\/v[\d.]+\//, 'shared-schemas/main/');
+        await change('project.json', /"color": "#[0-9a-f]{6}"/, '"color": "#123456"');
+        await change('.gitignore', '.codex/config.toml\n', '.codex/config.toml.bak\n');
+        await change('.gitignore', '\n.env\n', '\n.env*\n');
+        for (const words of ['/schemas/workspace/project.schema.json', '"appearance": {', '#123456']) expect([words, await counts('project.json', words)]).toEqual([words, THEIRS]);
+        for (const words of ['.codex/config.toml.bak', '.env*']) expect([words, await counts('.gitignore', words)]).toEqual([words, THEIRS]);
+        // What stands beside it as Genie wrote it is still Genie's.
+        expect(await counts('.gitignore', '.mcp.json')).toEqual(OWN);
+    });
+    it('what the person has there counts, above, between and beside Genie\'s', async () => {
+        await opened({ name: 'shop', description: 'the back office', appearance: { icon: 'cart' } }, '.env\nbuild/\n');
+        await change('.gitignore', '.cursor/mcp.json\n', '.cursor/mcp.json\nsecrets.txt\n');
+        for (const words of ['"name"', 'the back office', '"icon"', '"appearance": {']) expect([words, await counts('project.json', words)]).toEqual([words, THEIRS]);
+        for (const words of ['.env', 'build/', 'secrets.txt']) expect([words, await counts('.gitignore', words)]).toEqual([words, THEIRS]);
+        expect([await counts('project.json', '"color"'), await counts('.gitignore', '.claude/settings.local.json')]).toEqual([OWN, OWN]);
+    });
+    it('a secret in such a file is still reported, also on a line with Genie\'s words in it', async () => {
+        await opened({ name: 'shop', deploy: { password: 'made-up-1' } }, 'build/\n');
+        await change('.gitignore', '.mcp.json\n', '.mcp.json # made-up-2\n');
+        // All of it on one line.
+        expect(await counts('project.json', 'made-up-1')).toEqual(THEIRS);
+        expect([await counts('.gitignore', 'made-up-2'), await counts('.gitignore', '.mcp.json # made-up-2')]).toEqual([THEIRS, THEIRS]);
+        await writeFile(join(dir, 'project.json'), JSON.stringify(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'))));
+        expect([await counts('project.json', '"password":"made-up-1"'), await counts('project.json', '"$schema"')]).toEqual([THEIRS, OWN]);
+    });
+    it('a file of the same name elsewhere is the person\'s, and one that cannot be read as JSON too', async () => {
+        await opened({ name: 'shop' }, 'build/\n');
+        await cp(join(dir, 'project.json'), join(dir, 'other.json'));
+        expect(await counts('other.json', '"appearance": {')).toEqual(THEIRS);
+        await change('project.json', /\}\s*$/, '');
+        expect(await counts('project.json', '"appearance": {')).toEqual(THEIRS);
+    });
+});
 
 describe('a finding does not turn on one word of the reviewer\'s', () => {
     beforeEach(async () => { for (const [path, text] of Object.entries(repo() as Record<string, string>)) await put(path, text); });
