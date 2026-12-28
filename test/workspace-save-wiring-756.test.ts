@@ -4,6 +4,7 @@ import { capabilityOf, WORKSPACE_SCOPED_METHODS } from '../src/core/remote-proto
 import { HOST_WORKSPACE_LIFECYCLE_METHODS } from '../src/main/host-alone-api.js';
 import { buildHostApi, type HostApiDeps } from '../src/main/host-api.js';
 import { parseSaveChoices, workspaceSaveOps, type SaveFs, type SaveGit } from '../src/main/workspace-save-host.js';
+import { withProjectJson } from './helpers/project-json.js';
 
 /**
  * SAVE TO REPO, WIRED (Tynn #756 UI): the two bridge methods `workspaces.savePreview` (a read) and `workspaces.save` (a
@@ -22,11 +23,11 @@ const C5 = {
 
 function rig(projectJson: string | null, options: { mayRead?: boolean } = {}) {
     const calls: string[] = [];
-    const fs: SaveFs = {
+    const fs: SaveFs = withProjectJson({
         async folderProblem() { return null; }, async makeFolder() {},
-        async readText(path) { calls.push(`read ${path}`); return path === '/w/acme/project.json' ? projectJson : null; },
-        async writeTextAtomic(path) { calls.push(`write ${path}`); },
-    };
+        async readText(path: string) { calls.push(`read ${path}`); return path === '/w/acme/project.json' ? projectJson : null; },
+        async writeTextAtomic(path: string) { calls.push(`write ${path}`); },
+    });
     const git: SaveGit = {
         async fetchUpstream() { calls.push('fetch'); return { ok: true }; },
         async upstream() { return null; },

@@ -91,6 +91,7 @@ import { mailClosedDeckItem } from '../core/mail-closed.js';
 import { notSavedDeckItem } from '../core/not-saved.js';
 import { AccountStaysNotices, type FailedMove } from '../core/account-stays.js';
 import { SWITCH_OFFER_WINDOWS_SETTING, SwitchOfferService } from '../core/switch-offer.js';
+import { saveNote, saveNoteChoice, SAVE_NOTE_SETTING } from '../core/save-note.js';
 import { accountRoom, activeOutView, ActiveOutService, ACTIVE_OUT_SETTING, type AccountRoom, type ActiveOutView } from '../core/active-out.js';
 import { SwitchBackService } from '../core/switch-back.js';
 import { accountsView, type AccountsSnapshot } from '../core/accounts-view.js';
@@ -121,6 +122,8 @@ import { TerminalsService } from './terminals-host.js';
 import { terminalWorkspaceOf, workspaceFolders } from './host-share-scope.js';
 import { TakeOverHost, takeOverSignInWords } from './take-over-host.js';
 import { followWorkspaceColors, WorkspaceColors } from './workspace-color-host.js';
+import { AgentSettingsMoves } from './agent-config-host.js';
+import { changeProjectJson } from './project-json.js';
 import { nodeEnvelopeFs } from './envelope-sites-host.js';
 import { CloneOffersService } from './clone-offers-service.js';
 import { nodeSaveGit, workspaceSaveOps } from './workspace-save-host.js';
@@ -129,7 +132,7 @@ import { cloneRestorePorts, nodeCloneFiles } from './workspace-clone-ports.js';
 import { restoreClone, watchNewWorkspaces, type CloneRestorePorts } from './workspace-clone-restore-host.js';
 import { CloneWatch } from './clone-watch-host.js';
 import { withElements } from '../core/workspace-elements.js';
-import { scratchArea } from './scratch-area.js';
+import { scheduleScratchSweep, scratchArea } from './scratch-area.js';
 import { clearTakeOverLeftovers, takeOverFilesGone, takeOverLaunch } from './take-over-launch.js';
 import { codexConfigFiles, codexManagedFile } from './codex-server-names.js';
 import { TakeOverService } from './take-over-service.js';
@@ -349,6 +352,8 @@ import { setOfferedFlowKinds } from '../core/flow-canvas.js';
 import { catalogFlowKinds } from '../core/catalog-projections.js';
 import { hostCatalog } from './genie-catalog.js';
 import { catalogCapabilities, remoteOffer } from '../core/protocol-version.js';
+import { CAP_HOST_ERRORS } from '../core/host-errors.js';
+import { HostErrors } from './host-errors.js';
 import { PUBLISHER_KEYS } from '../core/plugin-keys.js';
 import type { ForwardedToolCall } from './mcp-host-tools.js';
 import type { McpToolResult } from '@particle-academy/prism-mcp';
@@ -449,9 +454,10 @@ const say = (line: string): void => {
     console.log(`[genie-host] ${new Date().toISOString()} ${line}`);
 };
 
-// A fault in one agent's handling never takes every agent down with the process (main.ts's policy, the same here).
-process.on('uncaughtException', (error) => say(`uncaught: ${error instanceof Error ? error.stack ?? error.message : String(error)}`));
-process.on('unhandledRejection', (error) => say(`unhandled rejection: ${error instanceof Error ? error.stack ?? error.message : String(error)}`));
+// A fault in one agent's handling never takes every agent down with the process (main.ts's policy, the same here), and whoever has
+// full control of this machine is told of it (Tynn #1362).
+const hostErrors = new HostErrors({ host: hostname(), version: hostAppVersion });
+hostErrors.install(process, say);
 
 /** The Genie tool calls running for each agent, ended by its Interrupt (Tynn #702; mcp-interrupt.ts). */
 const toolCalls = new AgentToolCalls();
@@ -795,6 +801,7 @@ async function main(): Promise<void> {
     let v1Done = false;
     /** Stops the old-staging sweep (Tynn #955); a no-op until it is scheduled after boot, so a shutdown before then has nothing to stop. */
     let stopStagingSweep = (): void => {};
+    let stopScratchSweep = (): void => {};
     /** Genie 1's database, as the window located it (Electron's userData; v1Import below): its record of this machine. */
     let v1DatabasePath: string | null = null;
     /*
@@ -899,7 +906,7 @@ async function main(): Promise<void> {
             settings,
             // Genie Mail G5: the workspaces' default inbox passwords live in the host keychain, for env injection only.
             mailSecrets: {
-                get: async (name) => { const read = await keychain.get(name); return read.kind === 'value' ? read.value : null; },
+                get: async (name) => { const read = await keychain.get(name); if (read.kind === 'unavailable') throw new Error(read.reason); return read.kind === 'value' ? read.value : null; },
                 set: async (name, value) => (await keychain.set(name, value)).ok,
             },
             // Before Mailpit reads the book, every running process of a workspace getting credentials restarts with them.
@@ -1744,10 +1751,11 @@ async function main(): Promise<void> {
         createLocalUploads: async () => (await LocalStagingArea.open(home)).createConnection(Date.now),
         // Each window's own snapshot additions, on its connection only (its renderer notice).
         localSnapshot: (connectionId) => protocolTunnels.windowSnapshotOf(connectionId),
+        hostErrors: (here) => hostErrors.items(here),
         // THE HOST'S OFFER (Tynn #894), read at each hello: its track and build, the wire's schema and the fixed window's
         // floor, and the catalog's elements as capabilities, so a client sees which elements this host has. `host.update`
         // is the launcher's on a host it started (L6); without one (genie-cloud, a dev run) RemoteHost's own answer stands.
-        protocol: () => remoteOffer('host', build, [...catalogCapabilities(catalogService.snapshot().definitions), `${CAP_CROSS_STATION}@1`, `${CAP_ELEVATION_PROMPT}@1`, `${CAP_GUEST_MAIL}@1`]),
+        protocol: () => remoteOffer('host', build, [...catalogCapabilities(catalogService.snapshot().definitions), `${CAP_CROSS_STATION}@1`, `${CAP_ELEVATION_PROMPT}@1`, `${CAP_GUEST_MAIL}@1`, `${CAP_HOST_ERRORS}@1`]),
         ...(updatesFromLauncher ? { requestUpdate: launcherHostUpdate(updatesService, hostname()) } : {}),
         api: hostRemoteApi({
             hostName: hostname(),
@@ -2445,8 +2453,10 @@ async function main(): Promise<void> {
      */
     const roomOf = (accountId: string): AccountRoom => accountRoom(headroomFeed.accounts().find((r) => r.accountId === accountId)?.room ?? null, Date.now(), activeOutHost?.refusedUntil('claude', accountId) ?? null);
     let switchedFor: readonly AgentId[] = [];
+    /** Whose accounts Genie switches by itself. */
+    const SWITCHED_BY_GENIE: readonly string[] = ['claude'];
     const activeOut = new ActiveOutService({
-        providers: () => ['claude'],
+        providers: () => SWITCHED_BY_GENIE,
         known: accountsToSwitchTo,
         activeId: (provider) => accounts.activeFor(provider as (typeof ACP_PROVIDERS)[number]).id,
         room: roomOf,
@@ -2563,6 +2573,14 @@ async function main(): Promise<void> {
         onMovesChanged: () => { accountsChangedNow?.(); accountStays.changed(); },
         // An agent held on the limit, or let go (Tynn #1089): the active-out rule looks again.
         onHeldChanged: () => { checkActiveOut(); },
+        // Whether an agent is told to save its limit (Tynn #1441): asked as each prompt goes, so the setting and the readings are today's.
+        saveNote: (provider, accountId, room) => saveNote({
+            choice: saveNoteChoice(settings.snapshot()[SAVE_NOTE_SETTING]),
+            switches: SWITCHED_BY_GENIE.includes(provider) && settings.snapshot()[ACTIVE_OUT_SETTING] === 'switch',
+            provider, accountId, room, known: accountsToSwitchTo(), now: Date.now(),
+            reading: (id) => headroomFeed.accounts().find((r) => r.accountId === id)?.room ?? null,
+            refusedUntil: (id) => activeOutHost?.refusedUntil(provider, id) ?? null,
+        }),
         userData: home,
         ...engineHostOptions,
         // The servers Genie provides to every agent (Tynn #1017; the Fancy Dev Kit's fancy-ui), each switchable off per workspace.
@@ -2660,10 +2678,16 @@ async function main(): Promise<void> {
      * A WORKSPACE'S VERDICT CHANGES WHILE ITS AGENT RUNS (genie#1519, trust-verdict.ts), compared here, on the host's own
      * sessions. A restart is the graceful one: stop, the old run ended, the same conversation started, what it was owed.
      */
+    // The settings an older Genie kept in an AGENT.md are in project.json before the first agent of that workspace starts (Tynn #1370).
+    const settingsMoves = new AgentSettingsMoves({ log: say });
     // EVERY SESSION STARTS ON WHAT TYNN HAS FOR ITS AGENT (Tynn #1277).
     const sessionStarts = agentStart({
         start: (record, cwd, how) => host.start(record, cwd, how), running: (id) => host.probe(id)?.running === true,
-        find: (id) => hostRegistry.find(id), beforeStart: async (id) => { await agentSettingsNow?.beforeStart(id); }, stopping: () => shuttingDown,
+        find: (id) => hostRegistry.find(id), beforeStart: async (id) => {
+            const record = hostRegistry.find(id);
+            if (record) await settingsMoves.beforeStart(hostRegistry.workspace(record.workspaceId), hostUntrustedNow(record));
+            await agentSettingsNow?.beforeStart(id);
+        }, stopping: () => shuttingDown,
         refusal: (record) => startRefusal({ registry: hostRegistry, missing: missingWorkspaces }, record),
         changed: (id) => phoneRegistryNow?.touchAgent(id),
     });
@@ -2718,6 +2742,7 @@ async function main(): Promise<void> {
             return accountId === undefined ? accounts.activeFor(provider) : accounts.get(accountId);
         },
         scratch: () => hostScratch.directory(),
+        log: say,
         terminals: terminalHost,
         // Where the window shows it is the window's: a person's click opens the route this returns the terminal for.
         openWindow: () => {},
@@ -2832,13 +2857,13 @@ async function main(): Promise<void> {
     safeMode.onChange(() => { phoneRegistry.touch(); });
     phoneRegistry.setHangNotice(() => crashState.view().notice);
     phoneRegistry.setObservedProbe((id) => takeOverHost.probe(id));
-    const workspaceColors = new WorkspaceColors({ fs: nodeEnvelopeFs(), writesAssigned: false, mayReadFolder: (path) => hostRegistry.workspaceStates().find((w) => w.path === path)?.asleep !== true, onChanged: () => phoneRegistry.touch() });
+    const workspaceColors = new WorkspaceColors({ fs: nodeEnvelopeFs(), change: changeProjectJson, mayReadFolder: (path) => hostRegistry.workspaceStates().find((w) => w.path === path)?.asleep !== true, onChanged: () => phoneRegistry.touch() });
     phoneRegistry.setWorkspaceColorer((path) => workspaceColors.colorOf(path));
     phoneRegistry.setMissingWorkspaces((id) => missingWorkspaces.isMissing(id));
     // THE DASHBOARD'S WORKSPACE COLOURS (Tynn #956): this machine's Dashboard is this registry's since Tynn #898 2d-4b, and no
-    // pass ever ran here: every swatch blank, every comms arc the fallback violet. The window's pass, without writing the
-    // colours it assigns (writesAssigned: false): the window writes those, and the same rail order assigns the same ones.
-    // A person's choice (workspaces.setColor, `set`) is still written here.
+    // pass ever ran here: every swatch blank, every comms arc the fallback violet. This pass writes no colour it assigns: a
+    // window's pass, in the same rail order, asks for the same ones to be written (projectJson.write, below, Tynn #1370), so with
+    // no window open no project.json gets one. A person's choice (workspaces.setColor, `set`) is written here too.
     followWorkspaceColors(phoneRegistry, workspaceColors);
     const phoneAgents = () => Object.fromEntries(hostRegistry.listAgents().map((a) => [a.id as string, { name: a.name, workspaceId: a.workspaceId }]));
     /*
@@ -2928,6 +2953,7 @@ async function main(): Promise<void> {
         asker: askerLiveFrom({ known: () => true, engine: () => host, takeOvers: () => takeOverHost }),
     });
     phoneRegistry.setDeckSource(featureDeckItems);
+    hostErrors.onChange(() => phoneRegistry.touch());
     // From here what is not on the Deck has left it (Tynn #1188), except a request to Tynn whose list is not read yet, and what a council asks before the councils are.
     activityRecorder.deckReadable((id) => (id.startsWith(TYNN_APPROVAL_DECK_PREFIX) ? tynnApprovals.isRead(id) : id.startsWith(COUNCIL_DECK_PREFIX) ? councilNotices.isRead() : true));
     // A PHP security patch Genie installed by itself (Tynn #1066) is on the Deck at once, not at the next estate change.
@@ -3086,6 +3112,7 @@ async function main(): Promise<void> {
     const phpCache = process.platform === 'win32' ? new PhpCacheKeeper({ ...phpCacheInputs(home), log: (line) => { say(line); lifecycleLog(line); } }) : undefined;
     if (phpCache) keepPhpCache(phpCache);
     const nativeToolchain = nativeFeatureToolchain({ home, cliDrain: hostCliDrain, cliReading: (provider, read) => cliReadings.run(provider, read), providerHealth, savedPath, ...(phpCache ? { phpCache } : {}), download: downloadFeature, busy: step => hostFeatures?.busy(step),
+        composerChanged: () => { void hostFeatures?.refreshComposer(); },
         // PHP security patches within a line (Tynn #1066): the php sites, a restart onto the new patch, the person's Deck
         // and the agents of each workspace with a site on it, told by Genie (an app's message, read as data).
         phpPatch: {
@@ -3150,6 +3177,8 @@ async function main(): Promise<void> {
         void (async () => {
             await featureNative.php?.applyDue?.(() => {});
             await hostFeatures?.refreshToolchain(langsOf(await featureNative.older?.tidy() ?? []));
+            // Composer after the PHP it runs on: the first one, or a newer one (Tynn #1396).
+            if ((await featureNative.composer?.pass?.())?.changed) await hostFeatures?.refreshComposer();
         })().catch((error: unknown) => { say(`toolchain pass: ${error instanceof Error ? error.message : String(error)}`); });
     };
     // GENIE_PHP_PATCH_FIRST_MS: a test row photographs the panel BEFORE the pass (php-live-shots); default a minute.
@@ -3260,6 +3289,7 @@ async function main(): Promise<void> {
             playwrightNotices: { retry: (id) => playwrightInstaller.retry(id), dismiss: (id) => playwrightInstaller.dismiss(id) },
             phpPatchNotices: { dismiss: (id) => phpPatchNotices.dismiss(id) },
             securityNotices: { dismiss: (id) => securityNotices.dismiss(id) },
+            hostErrors,
             saveChat: (agentId) => host.saveChat(agentId as AgentId),
             openMail: (empty) => (empty ? own.inbox.startEmpty() : own.inbox.openNow()),
             // A stalled turn's Stop / Restart / Dismiss (Tynn #855): on this host's session host; Restart is the one Restart.
@@ -3492,6 +3522,14 @@ async function main(): Promise<void> {
         // This host's registry, read and written by this machine's window registry over the protocol (Tynn #1007, 2g-4e):
         // the same store calls the engine link carried, which keep the host's model following and its writes in order.
         registryFiles: registryAnswers.files,
+        // WHAT A WINDOW'S PASSES PUT INTO A project.json (Tynn #1370): this process is the only one that writes it.
+        projectJson: {
+            color: async (id, color) => { const w = hostRegistry.workspace(id); return w ? workspaceColors.keep(w.path, color) : { ok: false, reason: 'name a workspace' }; },
+            agentSettings: async (id) => {
+                const w = hostRegistry.workspaceStates().find((x) => x.id === id);
+                return w && w.asleep !== true ? settingsMoves.move(w) : { ok: false, reason: 'name a workspace' };
+            },
+        },
         // WHAT AN OLDER GENIE SEALED (Tynn #959, 2g-3b): the window unseals it, this host keeps it in its own keychain and book.
         legacySecrets: legacyAdopt,
         // A window-run tool's approval, from this queue, tied to the agent's real call (Tynn #1006, 2g-4b2).
@@ -4059,6 +4097,8 @@ async function main(): Promise<void> {
     hostView.refresh();
     // OLD LOCAL STAGING, swept once after boot (Tynn #955): the window's composition swept it before, so with no window it never was.
     stopStagingSweep = scheduleStagingSweep(home, { sweep: (h, d) => LocalStagingArea.sweepOld(h, d), warn: say });
+    // The scratch of hosts before this one: a window clears it when it starts, and this host may run with none (Tynn #1362).
+    stopScratchSweep = scheduleScratchSweep(home, { log: say });
     // After both are defined (openFlows, openProcessBook): the kept processes, the flows and Genie 1's data, at boot.
     void importFromV1(v1DatabaseFrom(process.env));
     // THE WORKSPACE AGENT FILES, kept here with or without a window (Tynn #898 step 2e-2, host-workspace-files.ts): every
@@ -4208,6 +4248,7 @@ async function main(): Promise<void> {
             lifecycleLog(`host shutdown pid=${process.pid} reason=${why}`);
             browserService.quit();
             stopStagingSweep();
+            stopScratchSweep();
             logins?.dispose();
             const bound = new Promise<void>((r) => setTimeout(r, 10_000).unref());
             // Every session stopped and its stop verified, every write drained — bounded, so a stuck stop never keeps a
