@@ -472,6 +472,10 @@ export type FeatureAction =
     | { kind: 'mail.read'; id: string }
     /** The person asked for this mail's remote pictures (Tynn #1247): the addresses it names; answered in `mail.pictures`. */
     | { kind: 'mail.pictures'; id: string; urls: readonly string[] }
+    /** Emptying it (Tynn #1431): every mail by workspace; delete exactly these, for good; mark read what is unread now. Answered in `mail.whose` / `mail.done`. */
+    | { kind: 'mail.whose' }
+    | { kind: 'mail.delete'; ids: readonly string[] }
+    | { kind: 'mail.readAll' }
     /** The Inbox's own button (Tynn #1242): start a Genie Mail the person stopped, or try its set-up again. */
     | { kind: 'mail.setUp' }
     /** The GitHub panel's Refresh: Tynn reads this workspace's repos now. */

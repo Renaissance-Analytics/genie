@@ -1,11 +1,13 @@
 import { GENIE_MAIL_LIST_MAX, MAIL_HTML_MAX, setupWords, type GenieMailItem, type GenieMailList, type GenieMailMessage, type GenieMailPictures, type GenieMailSection, type GenieMailSetup } from '../core/genie-mail-inbox.js';
+import { keptDays, MAIL_KEPT_FIRST, MAIL_KEPT_KEY, olderMail, whoseMail, type GenieMailDone, type GenieMailWhose } from '../core/genie-mail-keep.js';
 import type { Inbox } from '../core/mail.js';
 import { routeMessage, type MailSource, type MailSummary } from '../core/mail-routing.js';
 import type { MailEventsSource, MailEventsSubscription } from './mailpit-events.js';
 import { inlinePictures, remotePictures, type PictureFetch } from './mail-pictures.js';
 import type { MailSetup } from './mail-setup.js';
 import type { MailPort } from './mcp-tools-mail.js';
-import type { MailpitMessage, MailpitReader, MailpitSummary } from './mailpit-reader.js';
+import { summaries, type MailpitMessage, type MailpitReader, type MailpitSummary } from './mailpit-reader.js';
+import type { SettingsStore } from './settings-store.js';
 
 /**
  * THE PERSON'S GENIE MAIL, IN THE HOST (Tynn #1135): the sidebar Inbox. The owner, 2026-12-18: "The fucking Inbox is for
@@ -35,10 +37,31 @@ export interface PersonMailPort {
     readonly fetchPicture?: PictureFetch | undefined;
     /** Makes and starts Genie's own Mailpit when there is none to read (Tynn #1242). Absent = nobody here can. */
     readonly setup?: Pick<MailSetup, 'view' | 'open' | 'onChange'> | undefined;
+    /** How long mail is kept (Tynn #1431). Absent = nothing goes by age here, and nobody is asked. */
+    readonly keep?: MailKeepPort | undefined;
+}
+
+export interface MailKeepPort {
+    /** `null` = nothing goes by age. */
+    days(): number | null;
+    /** Somebody chose, "No time limit" included. */
+    chosen(): boolean;
+    choose(value: string): Promise<void>;
+    onChange(listener: () => void): () => void;
+}
+
+/** The setting as Genie Mail reads it. A value in the file is a choice; the default alone is none. */
+export function settingsMailKeep(settings: Pick<SettingsStore, 'get' | 'set' | 'data' | 'onChange'>): MailKeepPort {
+    return {
+        days: () => keptDays(settings.get(MAIL_KEPT_KEY)),
+        chosen: () => MAIL_KEPT_KEY in settings.data().values,
+        choose: (value) => settings.set(MAIL_KEPT_KEY, value),
+        onChange: (listener) => settings.onChange((key) => { if (key === MAIL_KEPT_KEY) listener(); }),
+    };
 }
 
 /** The port as the host composes it: the `mail` tool's own port (its reader, its book, its websocket), for every workspace. */
-export function personMailPort(mail: Pick<MailPort, 'inboxes' | 'reader' | 'events' | 'webInbox'>, workspaces: () => ReadonlyArray<{ readonly id: string; readonly name?: string | undefined }>, setup?: MailSetup | null, fetchPicture?: PictureFetch): PersonMailPort {
+export function personMailPort(mail: Pick<MailPort, 'inboxes' | 'reader' | 'events' | 'webInbox'>, workspaces: () => ReadonlyArray<{ readonly id: string; readonly name?: string | undefined }>, setup?: MailSetup | null, fetchPicture?: PictureFetch, keep?: MailKeepPort): PersonMailPort {
     return {
         reader: () => mail.reader(),
         inboxes: () => workspaces().flatMap((w) => mail.inboxes(w.id).filter((i) => i.workspaceId === w.id)),
@@ -47,11 +70,26 @@ export function personMailPort(mail: Pick<MailPort, 'inboxes' | 'reader' | 'even
         webInbox: () => mail.webInbox?.() === true,
         ...(setup ? { setup } : {}),
         ...(fetchPicture ? { fetchPicture } : {}),
+        ...(keep ? { keep } : {}),
     };
 }
 
 const NOT_RUNNING = 'Genie Mail is not running here.';
 const ID_MAX = 200;
+/** How many mails a request may name, and how many are asked of Mailpit at once: what stops half way has done whole parts. */
+const NAMED_MAX = 20_000;
+const PART = 100;
+/** What is older goes every hour; a Mailpit that did not answer is tried again sooner. */
+const SWEEP_MS = 3_600_000;
+const SWEEP_AGAIN_MS = 5 * 60_000;
+const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** Everything Mailpit holds, each once: one that arrives while the pages are read moves the rest along. */
+async function everyMail(reader: MailpitReader): Promise<MailpitSummary[]> {
+    const all = new Map<string, MailpitSummary>();
+    for await (const m of summaries(reader)) if (!all.has(m.ID)) all.set(m.ID, m);
+    return [...all.values()];
+}
 const addresses = (list: ReadonlyArray<{ readonly Address: string }> | null | undefined): string[] => (list ?? []).map((a) => a.Address);
 const unique = <T>(values: readonly T[]): T[] => [...new Set(values)];
 
@@ -143,12 +181,18 @@ export class PersonMail {
     /** Genie Mail was being set up when last looked: ready now, an open drawer lists. */
     #settingUp = false;
     readonly #offSetup: (() => void) | undefined;
+    readonly #offKeep: (() => void) | undefined;
+    /** Deleting and marking go one after the other: Mailpit refuses a list that names a mail another one just took. */
+    #turn: Promise<unknown> = Promise.resolve();
+    #sweep: ReturnType<typeof setTimeout> | null = null;
 
     constructor(port: PersonMailPort | null, onChange: () => void) {
         this.#port = port;
         this.#onChange = onChange;
         this.#told = this.#says();
         this.#offSetup = port?.setup?.onChange(() => this.#setupMoved());
+        this.#offKeep = port?.keep?.onChange(() => this.#sweepIn(0));
+        if (port?.keep) this.#sweepIn(0);
     }
 
     /** What the snapshot carries. The first call with a Mailpit configured reads the count, and the window is told once it is known. */
@@ -205,7 +249,117 @@ export class PersonMail {
         if (this.#says() !== this.#told) this.#told = null; // only the drawer that asked has this answer: the next read tells the window
         const inboxes = this.#port!.inboxes();
         const name = (id: string) => this.#port!.workspaceName(id);
-        return { items: page.messages.map((s) => mailItemOf(s, inboxes, reader.source, name)), total: page.total };
+        const askKeep = page.total > 0 ? await this.#askKeep(reader, page) : null;
+        return { items: page.messages.map((s) => mailItemOf(s, inboxes, reader.source, name)), total: page.total, ...(askKeep ? { askKeep } : {}) };
+    }
+
+    /** Nobody chose how long mail is kept: what the choice would mean for what is here. */
+    async #askKeep(reader: MailpitReader, page: { messages: readonly MailpitSummary[]; total: number }): Promise<GenieMailList['askKeep'] | null> {
+        if (!this.#port?.keep || this.#port.keep.chosen()) return null;
+        const all = page.total > page.messages.length ? await everyMail(reader) : page.messages;
+        return { days: MAIL_KEPT_FIRST, older: olderMail(all, MAIL_KEPT_FIRST, Date.now()).length };
+    }
+
+    #reader(): MailpitReader {
+        const reader = this.#port?.reader() ?? null;
+        if (!reader) throw new Error(NOT_RUNNING);
+        return reader;
+    }
+
+    /** Every mail, by workspace: what the question before emptying counts, and the ids its answer names. */
+    async whose(): Promise<GenieMailWhose> {
+        const reader = this.#reader();
+        return whoseMail(await everyMail(reader), this.#port!.inboxes(), reader.source, (id) => this.#port!.workspaceName(id));
+    }
+
+    /** Deletes exactly these, for good. */
+    async remove(ids: readonly string[]): Promise<GenieMailDone> {
+        if (!Array.isArray(ids) || ids.length === 0 || ids.length > NAMED_MAX || ids.some((id) => typeof id !== 'string' || id.trim() === '' || id.length > ID_MAX)) throw new Error('No mail was deleted: a delete names the mails, by their ids from the Inbox’s list');
+        const reader = this.#reader();
+        return await this.#next(() => this.#remove(reader, [...new Set(ids)]));
+    }
+
+    /** Marks read what is unread now, and nothing that comes after. */
+    async readAll(): Promise<GenieMailDone> {
+        const reader = this.#reader();
+        return await this.#next(async () => {
+            const unread = async () => (await everyMail(reader)).filter((m) => m.Read !== true).map((m) => m.ID);
+            const ids = new Set(await unread());
+            if (ids.size === 0) return { did: 'read', asked: 0, left: 0 };
+            const came = await this.#inParts(async () => (await unread()).filter((id) => ids.has(id)), (part) => reader.markRead(part));
+            await this.#moved();
+            return { did: 'read', asked: ids.size, ...came };
+        });
+    }
+
+    #next<T>(work: () => Promise<T>): Promise<T> {
+        const mine = this.#turn.then(work);
+        this.#turn = mine.catch(() => {});
+        return mine;
+    }
+
+    async #remove(reader: MailpitReader, ids: readonly string[]): Promise<GenieMailDone> {
+        const asked = new Set(ids);
+        const came = await this.#inParts(async () => (await everyMail(reader)).filter((m) => asked.has(m.ID)).map((m) => m.ID), (part) => reader.remove(part));
+        await this.#moved();
+        return { did: 'delete', asked: asked.size, ...came };
+    }
+
+    /**
+     * A part at a time, each named from what Mailpit lists right before it: it refuses a whole list over one mail that is gone.
+     * What is left is read from it as well, never counted here.
+     */
+    async #inParts(still: () => Promise<string[]>, act: (part: readonly string[]) => Promise<void>): Promise<Pick<GenieMailDone, 'left' | 'problem'>> {
+        try {
+            let rest = await still();
+            while (rest.length > 0) {
+                await act(rest.slice(0, PART));
+                const next = await still();
+                if (next.length >= rest.length) return { left: next.length, problem: 'Mailpit answered, and they are still there' };
+                rest = next;
+            }
+            return { left: 0 };
+        } catch (error) {
+            const left = await still().then((rest) => rest.length, () => null);
+            return left === 0 ? { left } : { left, problem: words(error) };
+        }
+    }
+
+    /** What Mailpit holds changed by our hand: counted again, and every window told, an open Inbox to list again. */
+    async #moved(): Promise<void> {
+        this.#changed += 1;
+        await this.#refreshing; // one that began before is not the answer
+        await this.refresh();
+        this.#tell(true);
+    }
+
+    #sweepIn(ms: number): void {
+        if (this.#closed) return;
+        if (this.#sweep) clearTimeout(this.#sweep);
+        this.#sweep = setTimeout(() => {
+            this.#sweep = null;
+            void this.#sweepNow().catch(() => false).then((went) => { if (this.#sweep === null) this.#sweepIn(went ? SWEEP_MS : SWEEP_AGAIN_MS); });
+        }, ms);
+        this.#sweep.unref?.();
+    }
+
+    /** What is older than the person keeps it goes. True when there is nothing to try again soon. */
+    async #sweepNow(): Promise<boolean> {
+        const keep = this.#port?.keep, reader = this.#port?.reader() ?? null;
+        if (!keep || !reader) return false;
+        if (!keep.chosen()) {
+            // Before the choice nothing goes. An empty Genie Mail has nothing to ask about: it starts with the usual days.
+            const page = await reader.page({ start: 0, limit: 1 });
+            if (page.total === 0 && page.messages.length === 0 && !keep.chosen()) await keep.choose(String(MAIL_KEPT_FIRST));
+            return true;
+        }
+        return await this.#next(async () => {
+            // Read here, not before the wait: the person may have chosen otherwise meanwhile.
+            const days = this.#closed ? null : keep.days();
+            if (days === null) return true;
+            const old = olderMail(await everyMail(reader), days, Date.now());
+            return old.length === 0 || (await this.#remove(reader, old)).problem === undefined;
+        });
     }
 
     /** The person's press on what the drawer offers (Start, Try again): how it stands then. */
@@ -260,6 +414,8 @@ export class PersonMail {
     close(): void {
         this.#closed = true;
         if (this.#retry) { clearTimeout(this.#retry); this.#retry = null; }
+        if (this.#sweep) { clearTimeout(this.#sweep); this.#sweep = null; }
+        this.#offKeep?.();
         this.#offSetup?.();
         this.#stopWatching();
     }
@@ -279,10 +435,11 @@ export class PersonMail {
         const events = this.#port?.events?.() ?? null;
         this.#socketDown = events === null;
         if (!events) return null;
-        const subscription = events.subscribe(() => {
+        const moved = (): void => {
             this.#changed += 1;
             this.#refreshAndTell();
-        });
+        };
+        const subscription = events.subscribe(moved, moved);
         this.#subscription = subscription;
         // A socket that never opened is not opened again by MailpitEvents: subscribed again once a read succeeds.
         subscription.ready.catch(() => { if (this.#subscription === subscription) this.#socketDown = true; });

@@ -1,5 +1,6 @@
 import { applyMachineFeatureAction, machineFeatureSnapshot } from './feature-machine.js';
 import type { GenieMailList, GenieMailMessage, GenieMailPictures } from '../core/genie-mail-inbox.js';
+import type { GenieMailDone, GenieMailWhose } from '../core/genie-mail-keep.js';
 import { applyToolchainCoreFeatureAction, toolchainSection } from './feature-toolchain.js';
 export { toolchainSection, toolchainStateFrom } from './feature-toolchain.js';
 import { applyHostingFeatureAction, hostingFeatureSnapshot } from './feature-hosting.js';
@@ -348,6 +349,9 @@ export interface FeatureState {
     mailMessage?: GenieMailMessage | null;
     /** Transient (Tynn #1247): the remote pictures a `mail.pictures` action asked for, served in its answer only. */
     mailPictures?: GenieMailPictures | null;
+    /** Transient (Tynn #1431): every mail by workspace, and what came of deleting or marking read, served in the answer only. */
+    mailWhose?: GenieMailWhose | null;
+    mailDone?: GenieMailDone | null;
 }
 
 /** What the machine-PATH card shows: whether it is applied, where, and exactly what would change. */

@@ -337,7 +337,7 @@ export class HostFeatures {
         this.#check(context);
         // These are replies to the action that requested them, never the next read or a broadcast.
         const { inboxThread: _thread, inboxSearch: _search, servedAttachment: _attachment,
-            servedQuestion: _question, flowSaved: _saved, mailList: _mailList, mailMessage: _mailMessage, mailPictures: _mailPictures, ...retained } = next;
+            servedQuestion: _question, flowSaved: _saved, mailList: _mailList, mailMessage: _mailMessage, mailPictures: _mailPictures, mailWhose: _mailWhose, mailDone: _mailDone, ...retained } = next;
         // A completed business operation may answer, but can never recreate a view released while it waited.
         if (caller.live) caller.state = retained;
         // Knowledge and the file-health report have no store change signal. Other owned stores invalidate themselves.
@@ -347,10 +347,20 @@ export class HostFeatures {
 
     /** THE SIDEBAR INBOX (Tynn #1135): Genie Mail's list and one message, answered to the action that asked. */
     async #applyMail(action: FeatureAction, next: FeatureState, context: CallContext): Promise<boolean> {
-        if (action.kind !== 'mail.list' && action.kind !== 'mail.read' && action.kind !== 'mail.pictures' && action.kind !== 'mail.setUp') return false;
+        if (action.kind !== 'mail.list' && action.kind !== 'mail.read' && action.kind !== 'mail.pictures' && action.kind !== 'mail.setUp'
+            && action.kind !== 'mail.whose' && action.kind !== 'mail.delete' && action.kind !== 'mail.readAll') return false;
         if (!this.#mail) throw new Error('this Genie has no Genie Mail (doctor mode runs none); nothing was read');
         // Making and starting an engine on this machine takes full control of it; anyone else is answered with how it stands (Tynn #1242).
         const setUp = hasFullControl(context);
+        // Every workspace's mail is one Mailpit's, so what empties it is as much this machine's (Tynn #1431).
+        if (action.kind === 'mail.whose' || action.kind === 'mail.delete' || action.kind === 'mail.readAll') {
+            if (!setUp) throw new Error('only someone with full control of this machine deletes Genie Mail or marks it all read');
+            if (action.kind === 'mail.whose') { next.mailWhose = await this.#mail.whose(); return true; }
+            next.mailDone = action.kind === 'mail.delete' ? await this.#mail.remove(action.ids) : await this.#mail.readAll();
+            // The list as it is now, so the rows change as the answer comes. Not read: what came of it is still the answer.
+            next.mailList = await this.#mail.list(undefined, { setUp: false }).catch(() => null);
+            return true;
+        }
         if (action.kind === 'mail.setUp') {
             if (!setUp) throw new Error('only someone with full control of this machine sets Genie Mail up');
             await this.#mail.setUp();
@@ -522,7 +532,7 @@ export class HostFeatures {
             toolchainUpdating: [...this.#work.values()].at(-1) ?? null,
             toolchainCheckRun: [...this.#checkRuns.values()].at(-1) ?? state.toolchainCheckRun ?? null });
         const browser = context ? this.#presentation(context)?.browser?.snapshot() : undefined;
-        const mail = this.#mail ? { ...this.#mail.section(), ...(state.mailList ? { list: state.mailList } : {}), ...(state.mailMessage ? { message: state.mailMessage } : {}), ...(state.mailPictures ? { pictures: state.mailPictures } : {}) } : null;
+        const mail = this.#mail ? { ...this.#mail.section(), ...(state.mailList ? { list: state.mailList } : {}), ...(state.mailMessage ? { message: state.mailMessage } : {}), ...(state.mailPictures ? { pictures: state.mailPictures } : {}), ...(state.mailWhose ? { whose: state.mailWhose } : {}), ...(state.mailDone ? { done: state.mailDone } : {}) } : null;
         return { seq, ...personal, ...hosting, ...machine, ...(browser ? { browser: { ...hosting.browser, ...browser } } : {}), toolchain, mail };
     }
 }
