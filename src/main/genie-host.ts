@@ -144,7 +144,7 @@ import { BrowserService } from './browser-service.js';
 import { spawnBrowserProcess, spawnGenieWindow, spawnUpdaterProcess, windowExitOf } from './engine-launch.js';
 import { helperLaunch, hostDrainAgents, hostInstallDir, hostRunsFromCopy, relaunchSpec, remoteUpdatesPort, updaterDefaultLaunch, updaterHelperEnv, UpdatesService, writeUpdateFailed } from './updates-host.js';
 import { updateFailedFile } from './update-failed-file.js';
-import { launcherFailedFile } from './launcher-failed-file.js';
+import { launcherClientFailedFile, launcherFailedFile } from './launcher-failed-file.js';
 import { latestFailed } from '../core/update-failed.js';
 import { shareLinksOver } from './tynn-share-links.js';
 import { AgentShutdownDrain } from '../core/agent-shutdown-drain.js';
@@ -1372,8 +1372,8 @@ async function main(): Promise<void> {
         exit: () => shutdown('an update is installing'),
         log: (line) => { say(line); lifecycleLog(line); },
         // An update that was not installed, until the person puts it away or it is in (Tynn #1361): the updater's record, and under the
-        // launcher its record of the host's update (Tynn #1363).
-        failed: latestFailed([updateFailedFile(home, runningVersion, say), ...(updatesFromLauncher ? [launcherFailedFile(home, build, say)] : [])]),
+        // launcher its records of the host's update (Tynn #1363) and of the window's (Tynn #1364).
+        failed: latestFailed([updateFailedFile(home, runningVersion, say), ...(updatesFromLauncher ? [launcherFailedFile(home, build, say), launcherClientFailedFile(home, say)] : [])]),
         // The helper went after the drain: why recorded, and Genie started again from the window's launch.
         handOverFailed: (reason, launch) => {
             writeUpdateFailed(home, { at: Date.now(), reason, log: join(home, 'logs', 'genie-host.log'), to: updatesService.dump().version, from: runningVersion });

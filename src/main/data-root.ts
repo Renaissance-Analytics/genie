@@ -155,6 +155,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     machine('runtime/launcher.json', 'the launcher’s pid, endpoint, build and schema'),
     machine('runtime/launcher.token', 'the token a client or the host says to the launcher'),
     machine('runtime/host-update.json', 'the host’s update as the launcher last saw it, while it is under way or has failed (Tynn #1129)'),
+    machine('runtime/client-update.json', 'the window’s update the launcher took back, and why, until it is asked again or is in (Tynn #1364)'),
     machine('runtime/update-put-away.json', 'which failed update of the launcher’s the person put away, so it is not said again (Tynn #1363)'),
     machine('runtime/update-asked.json', 'what a person asked to update, for the launcher that takes over from the one they asked; removed before it is done (Tynn #1234)'),
     machine('runtime/logon.json', 'the person’s two logon settings as the client last said them to the launcher (Tynn #1058 L5)'),
