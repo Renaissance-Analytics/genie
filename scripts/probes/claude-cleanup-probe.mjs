@@ -237,6 +237,60 @@ async function order(template, fresh) {
     list(h);
 }
 
+/** CLAUDE CODE IN A TERMINAL, as a person starts it: no -p. It ends when the chat holds the answer to `words`, or after a minute. */
+async function terminal(h, words, args = []) {
+    const p = spawn('script', ['-qec', `stty cols 160 rows 50; exec '${claude}' --model ${MODEL} ${args.join(' ')} '${words}'`, '/dev/null'], { cwd: work, env: { ...h.env, TERM: 'xterm-256color' }, stdio: ['pipe', 'pipe', 'ignore'] });
+    children.add(p);
+    let text = '', ended = false;
+    p.stdout.on('data', (d) => { text += d; });
+    p.stdin.on('error', () => { /* it ended first */ });
+    p.on('error', () => { ended = true; });
+    p.on('close', () => { ended = true; });
+    const answered = () => { const file = holding(h, words); if (file === null) return false; const text = readFileSync(file, 'utf8'); return text.slice(text.indexOf(words)).includes('probe reply'); };
+    const good = await until(() => answered() || ended, 60_000) && answered();
+    await sleep(1500);
+    for (let i = 0; i < 3 && !ended; i++) { p.stdin.write('\u0003'); await sleep(400); }
+    if (!await until(() => ended, 8000)) p.kill('SIGKILL');
+    await sleep(500);
+    appendFileSync(join(out, `${h.name}.terminal.txt`), `\n=== ${args.join(' ')} ${words}\n${text}`);
+    return good;
+}
+
+/** The chat these words are in. */
+const holding = (h, words) => readdirSync(h.projects, { withFileTypes: true }).filter((e) => e.isDirectory())
+    .flatMap((e) => readdirSync(join(h.projects, e.name)).filter((n) => n.endsWith('.jsonl')).map((n) => join(h.projects, e.name, n)))
+    .find((file) => readFileSync(file, 'utf8').includes(words)) ?? null;
+
+/**
+ * SIDE EFFECT, AS A PERSON MEETS IT: whose chat `claude --continue` takes in a terminal. The person's chat is made in a terminal, the agent's
+ * with the arguments Genie gives (prism-acp's claudeArgs). `agent`: 'renewed' = left alone for 20 days, then given a fresh date; 'worked' =
+ * it worked last, no date touched, as today; 'old' = left alone and not renewed (the control); 'alone' = there is no other chat. `taken`:
+ * the person had it open once with Take Over, which goes on with it in a terminal. `print`: the question is asked with -p.
+ */
+async function plain(name, { agent, taken = false, print = false }) {
+    const h = await home(name);
+    const theirs = async () => {
+        const s = held(h, ['--include-partial-messages', '--settings', '{"disableRemoteControl":true}']);
+        await s.say([{ type: 'text', text: 'Remember this word: WORD_AGENTS' }]);
+        await s.end();
+        if (taken) await terminal(h, 'WORD_TAKEN', ['--resume', s.session()]);
+    };
+    const mine = async () => { await terminal(h, 'Remember this word: WORD_PERSONS'); };
+    if (agent === 'worked') { await mine(); await theirs(); } else { await theirs(); if (agent !== 'alone') await mine(); }
+    const files = { agent: holding(h, 'WORD_AGENTS'), person: holding(h, 'WORD_PERSONS') };
+    if (files.agent === null || (agent !== 'alone' && (files.person === null || files.person === files.agent))) { say(`FAIL ${name}: the chats were not made (see ${name}.terminal.txt)`); list(h); return; }
+    const dated = (file, words, at) => { writeFileSync(file, readFileSync(file, 'utf8').replace(/"timestamp":"[^"]+"/g, `"timestamp":"${new Date(Date.now() - words).toISOString()}"`)); date(file, Date.now() - at); };
+    if (files.person !== null) dated(files.person, DAY, DAY);
+    if (agent === 'renewed') dated(files.agent, 20 * DAY, 0);
+    if (agent === 'old') dated(files.agent, 20 * DAY, 20 * DAY);
+    const kinds = Object.entries(files).filter(([, file]) => file !== null).map(([who, file]) => `${who} ${[...new Set(readFileSync(file, 'utf8').match(/"entrypoint":"[^"]+"/g) ?? ['no entrypoint'])].join('+')}`);
+    fact(`${name}: how the chats say they were made`, kinds.join(', '));
+    list(h);
+    if (print) await once(h, ['-p', '--continue', 'GO_ON_NOW', '--output-format', 'json', '--model', MODEL]); else await terminal(h, 'GO_ON_NOW', ['--continue']);
+    const sent = h.sent().filter((body) => body.includes('GO_ON_NOW')).join('\n');
+    fact(`${name}: ${print ? '-p ' : 'plain '}--continue took`, sent === '' ? `nothing: no request was sent (see ${name}.terminal.txt)` : sent.includes('WORD_AGENTS') ? 'the AGENT\'s' : sent.includes('WORD_PERSONS') ? 'the PERSON\'s' : 'neither: a new chat');
+}
+
 /** A FILE ANOTHER PROCESS HAS OPEN: its date can be set, and what that process writes afterwards is all there. */
 async function open() {
     const file = join(root, 'open.jsonl');
@@ -274,6 +328,9 @@ try {
             thirty: () => dates(template, { name: 'thirty' }), two: () => dates(template, { name: 'two', days: 2 }), one: () => dates(template, { name: 'one', days: 1 }),
             account: () => dates(template, { name: 'account', config: true }), live: () => live(template),
             old: () => resumed(template, false), fresh: () => resumed(template, true), before: () => order(template, false), after: () => order(template, true),
+            plainrenewed: () => plain('plain-renewed', { agent: 'renewed' }), plainworked: () => plain('plain-worked', { agent: 'worked' }),
+            plainold: () => plain('plain-old', { agent: 'old' }), plainalone: () => plain('plain-alone', { agent: 'alone' }),
+            plaintaken: () => plain('plain-taken', { agent: 'renewed', taken: true }), plainprint: () => plain('plain-print', { agent: 'renewed', print: true }),
         };
         // All at once, each in a home of its own; one that breaks is said and stops no other.
         await Promise.all(Object.entries(cases).filter(([name]) => !only || only.split(',').includes(name)).map(([name, run]) => run().catch((error) => { say(`FAIL ${name}: ${error instanceof Error ? error.message : String(error)}`); })));
