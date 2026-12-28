@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { act } from 'react';
@@ -60,8 +60,15 @@ describe('the repo gap review on the page', () => {
         expect(finding('CTRL-IAM-02').textContent).toMatch(/Not assessed: needs a person$/);
         const page = at('[data-compliance-panel="findings"]')!;
         expect(page.textContent).toMatch(/not found can be there under another name, or be done elsewhere/);
+        // What Genie did not look at is said where the report says it (Tynn #1432): one written before that does not say it, and nor does the page.
+        expect(at('[data-report-not-looked]')?.textContent).toBe('Not looked at: files that git ignores, and what Genie writes for itself.');
         expect(page.textContent).not.toMatch(/\bMissing\b|\bpass(?:es|ed)?\b|\bscore\b/i);
         expect(claimsIn(page.textContent!)).toEqual([]);
         expect(page.innerHTML).not.toMatch(/--success|bg-green|lucide-(?:circle-|square-|badge-|shield-)?check/);
+        const file = join(dir, 'shop', '.ai', 'compliance', 'reports', `${TODAY}-repo-gap-review.md`);
+        await writeFile(file, (await readFile(file, 'utf8')).replace('Not looked at: files that git ignores, and what Genie writes for itself.', ''));
+        await click('[data-compliance-tab="runs"]');
+        await click(`${card} [data-action="open-report"]`);
+        await until('it is read again', () => at(`[data-report="${TODAY}-repo-gap-review"]`) !== null && at('[data-report-not-looked]') === null);
     });
 });
