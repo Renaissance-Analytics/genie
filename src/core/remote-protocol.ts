@@ -282,6 +282,8 @@ export const REMOTE_METHODS = [
     'window.view',
     // A write to genie-host's registry, by main's window registry (Tynn #1007, 2g-4e): main's own client only.
     'registry.write',
+    // What a window's own passes put into a project.json, written by genie-host (Tynn #1370): main's own client only.
+    'projectJson.write',
     // genie-host asks Tynn again whether it is signed in: the machine woke, or an agent found IssueWatch signed out (Tynn #959).
     'tynn.recheck',
     ...LOCAL_FILES_METHODS,
@@ -566,6 +568,7 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'approvals.gate': 'local',
     'window.view': 'local',
     'registry.write': 'local',
+    'projectJson.write': 'local',
     'tynn.recheck': 'local',
     ...Object.fromEntries(LOCAL_FILES_METHODS.map(method => [method, 'local'])) as Record<LocalFilesMethod, 'local'>,
     ...Object.fromEntries(LOCAL_DRAFT_METHODS.map(method => [method, 'local'])) as Record<LocalDraftMethod, 'local'>,
