@@ -332,7 +332,8 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
 
     const shown: OpenFile | null = open;
     // CLOSING WHAT YOU HAVE NOT SAVED ASKS FIRST (Genie 1 showPrompt): a dirty tab, "Close others / all", the panel itself.
-    const [discard, setDiscard] = useState<{ paths: readonly string[]; then: () => void; leaving?: boolean; saving?: boolean } | null>(null);
+    const [discard, setDiscard] = useState<{ paths: readonly string[]; then: () => void; leaving?: boolean; saving?: boolean; question?: number } | null>(null);
+    const questions = useRef(0);
     const askClose = (paths: readonly string[], then: () => void) => {
         const unsaved = dirtyPaths(benchRef.current).filter((p) => paths.includes(p));
         if (unsaved.length === 0) then(); else setDiscard({ paths: unsaved, then });
@@ -356,24 +357,50 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
         if (discard?.saving) return undefined;
         const documents = unsavedDocuments(benchRef.current);
         if (documents.length === 0) return goes(then);
-        setDiscard({ paths: documents, then, leaving: true });
+        setDiscard({ paths: documents, then, leaving: true, question: (questions.current += 1) });
         return undefined;
     };
     const moveRef = useRef(() => {});
     moveRef.current = () => move(onClose);
     useEffect(() => (popped ? unsaved?.onAsked((id) => { if (id === workspace.id) moveRef.current(); }) : undefined), [popped, unsaved, workspace.id]);
+    const discardNow = useRef(discard); discardNow.current = discard;
+    /** The last save asked for of each plugin's document: whether it is on disk now. */
+    const documentSaves = useRef(new Map<string, Promise<boolean>>());
+    const saveDocument = (path: string): Promise<boolean> => {
+        const key = `save:${path}`, name = nameOf(path), out = documentSaves.current.get(path);
+        // It is being saved: that answer is this one's too.
+        if (out !== undefined && working.on(key) && !working.late(key)) return out;
+        let answered = (_saved: boolean): void => {};
+        const mine = new Promise<boolean>((resolve) => { answered = resolve; });
+        documentSaves.current.set(path, mine);
+        forget(key);
+        // One that was asked again meanwhile says nothing: the later one does.
+        const say = (words: string) => { if (documentSaves.current.get(path) === mine) problem(key, words); };
+        working.start(key, async () => {
+            let saved: Awaited<ReturnType<PluginSave>> | undefined;
+            try { saved = await pluginSaves.current.get(path)?.(); }
+            catch (error) { say(lineLost(error) ? `No answer about ${name}.` : `${name} was not saved: ${refusalReason(error)}`); }
+            // A conflict is said in its editor.
+            if (typeof saved === 'object') say(`${name} was not saved: ${saved.reason}`);
+            answered(saved === true);
+        }, { again: true });
+        goesOn(key, name, `Saving ${name}…`);
+        return mine;
+    };
+    const savingNow = (paths: readonly string[]) => paths.some((p) => working.on(`save:${p}`) && !working.late(`save:${p}`));
+    /** Saves what the question is about, and then goes. Only while that question is open: closed, nothing goes, whatever the answer. */
     const saveThenMove = (asked: NonNullable<typeof discard>) => {
+        const question = asked.question;
         setDiscard({ ...asked, saving: true });
         void (async () => {
             for (const path of asked.paths) {
-                const of = `save:${path}`, name = nameOf(path);
-                forget(of);
-                let saved: Awaited<ReturnType<PluginSave>> | undefined;
-                try { saved = await pluginSaves.current.get(path)?.(); }
-                catch (error) { problem(of, lineLost(error) ? `No answer about ${name}.` : `${name} was not saved: ${refusalReason(error)}`); }
-                if (saved === true) continue;
-                // That tab in front, with why it was not saved (a conflict is said in its editor), and nothing goes.
-                if (typeof saved === 'object') problem(of, `${name} was not saved: ${saved.reason}`);
+                if (!unsavedDocuments(benchRef.current).includes(path)) continue;
+                const save = saveDocument(path), saved = await save;
+                if (discardNow.current?.question !== question) return;
+                if (saved) continue;
+                // Asked again since: that one is waited for.
+                if (documentSaves.current.get(path) !== save) return;
+                // That tab in front, with why it was not saved, and nothing goes.
                 setDiscard(null);
                 setRequested(path);
                 act({ kind: 'open', path, editor: null });
@@ -583,14 +610,16 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
     });
     const gitProblemRow = gitProblem ? <GitReadProblem reason={gitProblem} of={workspace.id} onRetry={readGit} /> : null;
     const opening = bench.active !== null && open === null && !bench.plugins[bench.active] ? bench.active : null;
-    const now = [...asked].reverse().find((a) => working.on(a.key) && a.key !== `op:${fileOp?.id ?? ''}`), late = now !== undefined && working.late(now.key);
+    // What a dialog says itself, and a document that is saved by now.
+    const saidElsewhere = (key: string) => key === `op:${fileOp?.id ?? ''}` || (key.startsWith('save:') && (discard?.saving === true || !unsavedDocuments(bench).includes(key.slice(5))));
+    const now = [...asked].reverse().find((a) => working.on(a.key) && !saidElsewhere(a.key)), late = now !== undefined && working.late(now.key);
     const panel = <FilesPanel waiting={opening === null ? null : { late: working.late(`read:${opening}`), onAgain: () => load(opening) }} doing={now === undefined ? null : { words: late ? `No answer yet: ${now.name}` : now.words, late }} problems={problems} onProblemRead={forget} active={bench.active} pluginTabs={pluginTabs} workspace={workspace} tree={tree} state={state} tabs={tabs} open={shown} pinned={pinned} onSelect={select} onCloseTab={(t) => closeTabs([t])} onPin={onPin} onClose={() => (popped ? move(onClose) : askClose(tabs, onClose))} prefs={prefs} onPrefs={changePrefs} theme={theme} unsaved={dirty} git={git} {...(open?.ok && bench.texts[open.path]?.ok ? { baseline: (bench.texts[open.path] as { text: string }).text } : {})} edit={edit} onShowDiff={onShowDiff} blindDiff={blindDiff} onPopOut={onPopOut ? () => move(() => onPopOut()) : undefined} popped={popped} paused={paused} single={single} onOpenInPane={onOpenInPane} fileActions={fileActions} copied={pathCopy.state} filter={filter} onFilter={pickFilter} treeError={treeError} {...(lazy ? { expanded, onExpandedChange: (ids: readonly string[]) => setExpanded(ids) } : {})} line={shown?.ok && shown.path === routeFile ? routeLine : null} />;
     return (
         <>
             {gitProblemRow}
             {looking ? <OnlyLookLine className="shrink-0 px-3 py-1.5" /> : null}
             {panel}
-            {discard ? <DiscardModal paths={discard.paths} saving={discard.saving} onSave={discard.leaving ? () => saveThenMove(discard) : undefined} onCancel={() => { if (!discard.saving) setDiscard(null); }} onDiscard={() => { act({ kind: 'discarded', paths: discard.paths }); setDiscard(null); setAnswered(discard); }} /> : null}
+            {discard ? <DiscardModal paths={discard.paths} saving={savingNow(discard.paths)} saved={discard.saving} late={discard.paths.some((p) => working.late(`save:${p}`))} onSave={discard.leaving ? () => saveThenMove(discard) : undefined} onCancel={() => setDiscard(null)} onDiscard={() => { act({ kind: 'discarded', paths: discard.paths }); setDiscard(null); setAnswered(discard); }} /> : null}
             {fileOp && !looking ? <FileOpModal key={fileOp.id} dialog={fileOp.dialog} error={working.failed(`op:${fileOp.id}`)} busy={working.on(`op:${fileOp.id}`) && !working.late(`op:${fileOp.id}`)} late={working.late(`op:${fileOp.id}`)} onConfirm={(name) => runFileOp(fileOp, name)} onCancel={() => setFileOp(null)} /> : null}
         </>
     );
