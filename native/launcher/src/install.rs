@@ -281,13 +281,16 @@ pub fn install_from_with(roots: &Roots, options: &InstallOptions, keys: &[Verify
         done.push(Installed { track: s.track, build: s.manifest.build.clone() });
     }
     // Only what was installed here is changed, in the state as it is by now: another `genie` may have applied an update while
-    // this one unpacked (Tynn #1445). A track that is on a newer build by then stays there.
+    // this one unpacked (Tynn #1445). A track that somebody moved since this one read the state, to a newer build, stays there.
+    let at_start = st;
     let _pointed = state::change(roots, "installed", |st| {
         st.profile = Some(options.profile.as_str().to_string());
         let mut pointed = Vec::new();
         for d in &done {
-            let newer = st.installed(d.track.as_str()).map_or(false, |c| compare_track_builds(&c, &d.build) == std::cmp::Ordering::Greater);
-            if !newer {
+            let now = st.installed(d.track.as_str());
+            let moved = now != at_start.installed(d.track.as_str());
+            let newer = now.map_or(false, |c| compare_track_builds(&c, &d.build) == std::cmp::Ordering::Greater);
+            if !(moved && newer) {
                 st.point(d.track.as_str(), &d.build, &options.channel);
                 pointed.push(d.track);
             }

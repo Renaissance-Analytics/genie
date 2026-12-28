@@ -1672,6 +1672,39 @@ fn an_install_never_takes_back_a_newer_build_applied_while_it_unpacked() {
 }
 
 #[test]
+fn a_host_installed_beside_a_client_updated_meanwhile_runs_with_it() {
+    // The pair another `genie` installs is BETWEEN; the client went to NEW while it unpacked. The client stays, the host is
+    // pointed at: a client newer than its host, as after any update of the window alone. Never the other way round: a newer
+    // host comes with its own client, and a client is not taken back.
+    let _one = one_at_a_time();
+    let (base, r, key) = setup("u-install-pair");
+    install_fakes(&r, &key, &base);
+    let feed = Feed::start(&base.join("feed"));
+    write_package(&feed.dir, &key, &fake_client_package(NEW));
+    feed.publish("client", NEW, false);
+    let _l = start_with(&r, &key, launcher_reading(&r, &key, &feed, None, &[]));
+    let mut w = Wire::hello(&r);
+    ok(&w.call("launcher.check", json!([])));
+    hold(&r, "install");
+    let from = base.join("pair");
+    write_package(&from, &key, &fake_host_package(BETWEEN));
+    write_package(&from, &key, &fake_client_package(BETWEEN));
+    write_package(&from, &key, &browser_package(BETWEEN));
+    let child = genie_in(&r, &key).args(["install", "--profile", "both", "--yes", "--from"]).arg(&from).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().expect("genie install starts");
+    stands_still(&r, "install");
+    ok(&w.call("launcher.apply", json!([{"track": "client"}])));
+    let_go(&r, "install");
+    installed(child);
+    assert_eq!((current(&r, "host"), current(&r, "client"), current(&r, "browser")), (json!(BETWEEN), json!(NEW), json!(BETWEEN)), "{}", state(&r));
+    let (_host, client) = host_and_staying_client(&r, &mut w);
+    assert_eq!(host_build(&r).as_deref(), Some(BETWEEN), "the host runs");
+    assert!(attached(&mut w).contains(&client), "and the window beside it");
+    let exe = std::fs::read_to_string(r.data.join("client-env.txt")).unwrap();
+    assert!(exe.contains(NEW) && exe.contains(&format!("hostBuild={BETWEEN}")), "of its own build, told of that host: {exe}");
+    ok(&w.call("launcher.stopHost", json!([])));
+}
+
+#[test]
 fn an_update_another_genie_has_just_installed_is_not_applied_a_second_time() {
     // Applying has found it ready before the other one has written it down; what is installed is looked at again under the lock.
     let _one = one_at_a_time();

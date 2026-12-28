@@ -241,6 +241,27 @@ fn a_second_install_keeps_the_first_as_previous_and_the_same_build_refuses() {
     assert!(older.contains("not newer"), "{older}");
 }
 
+#[test]
+fn a_build_older_than_the_one_waiting_under_an_adopted_host_is_installed_when_nobody_moved_it_meanwhile() {
+    // An older package is refused against `current` (above). Under an adoption `current` is no build, so this one is checked
+    // and installed; and what was installed is what state.json names, not the newer build that was there all along.
+    let base = temp_dir("older-adopted");
+    let r = roots(&base);
+    let key = throwaway_key();
+    let one = base.join("one");
+    both(&one, &key, "2026.11.25-1");
+    install_from(&r, &options(&one, Profile::Both, "stable"), &[verifying(&key)]).unwrap();
+    state::change(&r, "test", |st| Ok(st.adopt("host"))).unwrap();
+    let two = base.join("two");
+    write_package(&two, &key, &Package::new("client", "2026.11.26-1", client_files()));
+    with_browser(&two, &key, "2026.11.26-1");
+    let mut host = Package::new("host", "2026.11.18-1", host_files());
+    host.with_client = Some("2026.11.26-1");
+    write_package(&two, &key, &host);
+    install_from(&r, &options(&two, Profile::Both, "stable"), &[verifying(&key)]).expect("installs");
+    assert_eq!(state::read(&r.state_file()).unwrap().installed("host").as_deref(), Some("2026.11.18-1"));
+}
+
 fn assert_nothing_landed(r: &Roots, track: Track) {
     let dir = r.track_dir(track);
     let left: Vec<_> = std::fs::read_dir(&dir).map(|d| d.map(|e| e.unwrap().file_name()).collect()).unwrap_or_default();
