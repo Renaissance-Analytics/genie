@@ -322,6 +322,11 @@ export function toolchainProblems(tc: ToolchainSection, servicesWaiting = 0): To
         const label = PREREQUISITES.find((p) => p.name === tool)?.label ?? toolTitle(tool);
         out.push({ key: tool, card: cardKeyOfTool(tool), title: `${label} isn't installed`, why: f.result.reason, label: 'Install', action: { kind: 'toolchain.install', tool, consent: true } });
     }
+    // An old alias goes past every Composer on the PATH, Genie's too (Tynn #1396). Taking it out is a yes for each: in the panel.
+    const aliases = tc.composer?.aliases ?? [];
+    if (aliases.length > 0) {
+        out.push({ key: 'composer-alias', card: 'composer', title: 'An old alias runs another Composer', why: `${aliases.length === 1 ? 'A line' : 'Lines'} in ${[...new Set(aliases.map((a) => a.file.replace(/^.*[\\/]/, '')))].join(' and ')} ${aliases.length === 1 ? 'sends' : 'send'} \`composer\` past Genie's. Through a .bat it also loses characters such as ^.`, label: 'Show', action: null });
+    }
     const docker = cards.get('docker');
     const plan = tc.installs?.['docker'];
     if (docker?.tool?.tone === 'not-installed' && plan && 'label' in plan) {

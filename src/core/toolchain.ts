@@ -10,7 +10,7 @@
  * file turns those answers into a status, a plan, and an outcome.
  */
 
-import { findBatchFile, type LookupPorts } from './program-lookup.js';
+import { findBatchFile, findStartable, type LookupPorts } from './program-lookup.js';
 import { phpAdvisoryText, phpGetsNoFixes } from './php-advisories.js';
 import type { ElevatedStep } from './elevation.js';
 import { dockerServiceSteps, type DockerAccount, type DockerDaemon } from './docker-engine.js';
@@ -36,7 +36,7 @@ export interface HostTool {
 
 export const HOST_TOOLS: readonly HostTool[] = [
     { name: 'php', probe: { binary: 'php', args: ['--version'] }, packages: { winget: 'PHP.PHP.8.4', brew: 'php', apt: 'php', dnf: 'php', pacman: 'php' } },
-    { name: 'composer', probe: { binary: 'composer', args: ['--version'] }, packages: { winget: 'Composer.Composer', brew: 'composer', apt: 'composer', dnf: 'composer', pacman: 'composer' }, ownUpdater: { manager: 'composer', command: 'composer self-update' } },
+    { name: 'composer', probe: { binary: 'composer', args: ['--version'] }, packages: { winget: 'Composer.Composer', brew: 'composer', apt: 'composer', dnf: 'composer', pacman: 'composer' }, /* macOS alone: elsewhere Genie installs and updates its own (main/composer-tool.ts, Tynn #1396) */ ownUpdater: { manager: 'composer', command: 'composer self-update' } },
     { name: 'node', probe: { binary: 'node', args: ['--version'] }, packages: { winget: 'OpenJS.NodeJS.LTS', brew: 'node', apt: 'nodejs', dnf: 'nodejs', pacman: 'nodejs' } },
     { name: 'npm', probe: { binary: 'npm', args: ['--version'] }, packages: {}, ownUpdater: { manager: 'npm', command: 'npm install -g npm@latest' } },
     { name: 'python', probe: { binary: 'python', args: ['--version'] }, packages: { winget: 'Python.Python.3.13', brew: 'python', apt: 'python3', dnf: 'python3', pacman: 'python' } },
@@ -94,6 +94,9 @@ const WINDOWS_SHIMS: ReadonlySet<string> = new Set(['npm', 'npx', 'composer', 'c
 
 export function platformArgv(binary: string, args: readonly string[], platform: Platform, lookup: LookupPorts = { platform, env: process.env }): [string, string[]] {
     if (platform === 'win32' && WINDOWS_SHIMS.has(binary)) {
+        // Genie's own Composer is a program (Tynn #1396), and a batch file further on is another copy.
+        const program = binary === 'composer' ? findStartable(binary, lookup) : null;
+        if (program !== null && /[.](?:exe|com)$/i.test(program)) return [program, [...args]];
         // cmd's own search would look in its working folder first. `call` first, because /s strips a line's outer quotes when it starts with one.
         const whole = findBatchFile(binary, lookup);
         return ['cmd.exe', ['/d', '/s', '/c', ...(whole ? ['call', whole] : [binary]), ...args]];

@@ -68,6 +68,7 @@ export function required({ platform = 'win32', arch = 'x64' } = {}) {
         'Genie.exe',
         'resources/app.asar',
         'resources/bin/genie-launch.exe',
+        'resources/bin/composer.exe',
         // Genie's licence and what others' parts ask to be kept (Tynn #1202).
         'resources/LICENSE',
         'resources/NOTICE',
