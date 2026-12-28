@@ -92,7 +92,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 export const oneLine = (text: string): string => text.replace(/\p{Cf}/gu, '').replace(/[\s\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').trim();
 
 /** What is passed when something is reviewed, at the end of what is said or before a word that goes on about it. */
-const REVIEWED = String.raw`(?:the|a|an|its|this|that|all|every)\s+(?:[a-z'’-]+\s+){0,2}(?:reviews?|audits?|checks?|tests?|scans?|inspections?|assessments?|validations?)(?=\s*(?:$|[^a-z\s])|\s+(?:and|or|but|in|on|of|for|by|with)(?![a-z]))`;
+const REVIEWED = String.raw`(?:the|a|an|its|this|that|all|every)\s+(?:[a-z'’-]+\s+){0,2}(?:reviews?|audits?|checks?|tests?|scans?|inspections?|assessments?|validations?)(?=\s*(?:$|[^a-z\s])|\s+(?:and|or|but|in|on|of|for|by|with|is|are|was|were|has|have|can|cannot|must|may|will|gets|stays)(?![a-z]))`;
 /** Words that give a result. "passed as an argument" and "is passed the user" give none; "passed the review" does. */
 const RESULT = new RegExp(String.raw`(?<![a-z])(?:scor(?:e|es|ed|ing)|grade[sd]?|pass(?:ed)?(?!\s+(?!${REVIEWED})(?:to|as|in|on|through|into|via|from|over|by|along|around|the|a|an|it)(?![a-z])))(?![a-z])`, 'i');
 
@@ -101,7 +101,9 @@ const RESULT = new RegExp(String.raw`(?<![a-z])(?:scor(?:e|es|ed|ing)|grade[sd]?
  * is what has passed: it is named first ("the check of the expiry date" is a check), it "has" passed, or has not, and nothing follows
  * that it passed.
  */
-const TIME_IS_OVER = new RegExp(String.raw`(?<!(?<![a-z])(?:of|at|for|in|on|by|with|against|to)\s+)(?<![a-z])(?:its|the|this|that|their|whose|an?|each)\s+(?:(?!(?:of|at|for|in|on|by|with|against|to|and|or)\s)[a-z'’-]+\s+){0,2}(?:expiry|expiration|deadline|date|day|time|period)\s+(?:has|have|had)\s+(?:not\s+(?:yet\s+)?)?passed(?=\s*(?:$|[.,;:!?)])|\s+(?:and|or|but|when|while|so)(?![a-z]))`, 'gi');
+const timeIsOver = (of: string, then = '') => String.raw`(?<!(?<![a-z])(?:of|at|for|in|on|by|with|against|to)\s+)(?<![a-z])(?:${of})\s+(?:(?!(?:of|at|for|in|on|by|with|against|to|and|or)\s)[a-z'’-]+\s+){0,2}(?:expiry|expiration|deadline|date|day|time|period)\s+(?:has|have|had)\s+(?:not\s+(?:yet\s+)?)?passed(?=\s*(?:$|[.,;:!?)])|\s+(?:and|or|but|when|while|so${then})(?![a-z]))`;
+/** Of a thing "whose" time it is, the sentence goes on: "a session whose expiry time has passed is refused". */
+const TIME_IS_OVER = new RegExp(`${timeIsOver('its|the|this|that|their|an?|each')}|${timeIsOver('whose', '|is|are|was|were|can|cannot|must|may|will|gets|stays')}`, 'gi');
 
 /** The word in a finding that gives a result, however it is written, or null. */
 export const resultWord = (text: string): string | null => { const read = oneLine(text.normalize('NFKC')); return claimsIn(read)[0]?.word ?? RESULT.exec(read.replace(TIME_IS_OVER, (over) => '·'.repeat(over.length)))?.[0] ?? null; };
