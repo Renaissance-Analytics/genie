@@ -7,24 +7,24 @@
 // No real credential exists here: each home carries an apiKeyHelper that prints a made-up key, and the CLI talks to a local stand-in for
 // the Messages API (anthropic-mock.mjs), which also records what history each request carried.
 //
-//   node scripts/probes/claude-cleanup-probe.mjs <out-dir> <claude-program>
+//   node scripts/probes/claude-cleanup-probe.mjs <out-dir> <claude-program> [case,case]
 //
 // `FACT <what>: <seen>` for everything looked at; `PASS`/`FAIL` for the ones the design hangs on. Every "stays" is said only of a
 // run in which the control, an old chat beside it, was deleted.
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, cpSync, existsSync, lutimesSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, lutimesSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const [outArg, claude] = process.argv.slice(2);
+const [outArg, claude, only] = process.argv.slice(2);
 if (process.env.GENIE_TEST_MACHINE !== '1') { console.log('REFUSED: only on a test machine'); process.exit(2); }
 if (!outArg || !claude) { console.error('usage: claude-cleanup-probe.mjs <out-dir> <claude-program>'); process.exit(2); }
 const out = resolve(outArg);
 mkdirSync(out, { recursive: true });
 const here = dirname(fileURLToPath(import.meta.url));
-const root = mkdtempSync(join(tmpdir(), 'cleanup-probe-'));
+const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'cleanup-probe-')));
 const work = join(root, 'work');
 mkdirSync(work);
 const HOUR = 3_600_000, DAY = 24 * HOUR;
@@ -54,7 +54,7 @@ async function home(name, { days, from } = {}) {
     if (!await until(() => existsSync(port) && readFileSync(port, 'utf8') !== '', 10_000, 50)) throw new Error('the stand-in API did not start');
     const env = { ...process.env };
     for (const key of Object.keys(env)) if (/^(ANTHROPIC|CLAUDE)/.test(key)) delete env[key];
-    Object.assign(env, { HOME: dir, ANTHROPIC_BASE_URL: `http://127.0.0.1:${readFileSync(port, 'utf8')}`, DISABLE_TELEMETRY: '1', DISABLE_AUTOUPDATER: '1', DISABLE_ERROR_REPORTING: '1' });
+    Object.assign(env, { HOME: dir, USERPROFILE: dir, ANTHROPIC_BASE_URL: `http://127.0.0.1:${readFileSync(port, 'utf8')}`, DISABLE_TELEMETRY: '1', DISABLE_AUTOUPDATER: '1', DISABLE_ERROR_REPORTING: '1' });
     const sent = () => readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l).body);
     return { name, dir, env, sent, projects: join(dir, '.claude', 'projects') };
 }
@@ -137,7 +137,7 @@ async function dates(template, { name, days, config }) {
         mkdirSync(own);
         writeFileSync(join(own, 'settings.json'), readFileSync(join(h.dir, '.claude', 'settings.json')));
         writeFileSync(join(own, '.claude.json'), readFileSync(join(h.dir, '.claude.json')));
-        symlinkSync(h.projects, join(own, 'projects'), 'dir');
+        symlinkSync(h.projects, join(own, 'projects'), process.platform === 'win32' ? 'junction' : 'dir');
         extra.CLAUDE_CONFIG_DIR = own;
     }
     const make = (o) => chat(h, template, o);
@@ -237,6 +237,28 @@ async function order(template, fresh) {
     list(h);
 }
 
+/** A FILE ANOTHER PROCESS HAS OPEN: its date can be set, and what that process writes afterwards is all there. */
+async function open() {
+    const file = join(root, 'open.jsonl');
+    const old = new Date(Date.now() - 40 * DAY), now = new Date();
+    const dated = (when) => { try { lutimesSync(file, when, when); return Math.abs(statSync(file).mtimeMs - when.getTime()) < 2000 ? 'set' : 'NOT set'; } catch (error) { return error.code ?? 'an error'; } };
+    writeFileSync(file, 'one ');
+    const writer = spawn(process.execPath, ['-e', "const fs=require('fs');const h=fs.openSync(process.argv[1],'a');console.log('open');process.stdin.on('data',()=>{fs.writeSync(h,'two');fs.closeSync(h);process.exit(0)})", file], { stdio: ['pipe', 'pipe', 'inherit'] });
+    children.add(writer);
+    await new Promise((done) => { writer.stdout.once('data', done); writer.once('close', done); });
+    const seen = [dated(old), dated(now)];
+    const closed = new Promise((done) => { writer.once('close', done); });
+    writer.stdin.write('go');
+    await closed;
+    check('a file another process has open for writing gets its date, and is whole afterwards', seen.every((s) => s === 'set') && readFileSync(file, 'utf8') === 'one two');
+    if (process.platform !== 'win32') return;
+    const alone = spawn('powershell.exe', ['-NoProfile', '-Command', '$f=[IO.File]::Open($env:PROBE_FILE,"Open","ReadWrite","None");"open";Start-Sleep 60'], { env: { ...process.env, PROBE_FILE: file }, stdio: ['ignore', 'pipe', 'inherit'] });
+    children.add(alone);
+    await new Promise((done) => { alone.stdout.once('data', done); alone.once('close', done); });
+    fact('a file another process has open for itself alone', dated(old));
+    alone.kill();
+}
+
 try {
     const maker = await home('maker');
     const canary = 'WORD_TEMPLATE';
@@ -247,13 +269,14 @@ try {
     check('CONTROL: a real chat was made', project !== undefined);
     if (project !== undefined) {
         const template = { id, canary, project, text: readFileSync(join(maker.projects, project, `${id}.jsonl`), 'utf8') };
-        const all = {
-            thirty: dates(template, { name: 'thirty' }), two: dates(template, { name: 'two', days: 2 }), one: dates(template, { name: 'one', days: 1 }),
-            account: dates(template, { name: 'account', config: true }), live: live(template),
-            old: resumed(template, false), fresh: resumed(template, true), before: order(template, false), after: order(template, true),
+        const cases = {
+            open: () => open(),
+            thirty: () => dates(template, { name: 'thirty' }), two: () => dates(template, { name: 'two', days: 2 }), one: () => dates(template, { name: 'one', days: 1 }),
+            account: () => dates(template, { name: 'account', config: true }), live: () => live(template),
+            old: () => resumed(template, false), fresh: () => resumed(template, true), before: () => order(template, false), after: () => order(template, true),
         };
         // All at once, each in a home of its own; one that breaks is said and stops no other.
-        await Promise.all(Object.entries(all).map(([name, run]) => run.catch((error) => { say(`FAIL ${name}: ${error instanceof Error ? error.message : String(error)}`); })));
+        await Promise.all(Object.entries(cases).filter(([name]) => !only || only.split(',').includes(name)).map(([name, run]) => run().catch((error) => { say(`FAIL ${name}: ${error instanceof Error ? error.message : String(error)}`); })));
     }
 } finally {
     for (const c of children) try { c.kill('SIGKILL'); } catch { /* ended */ }
