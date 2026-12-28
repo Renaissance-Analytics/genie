@@ -1698,11 +1698,14 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
         : null;
     const note = installNote(install);
     // The system's package (pacman, Tynn #968), beside Genie's own build, for a language Genie manages no version of yet.
-    const sys = !t && card.systemTool && missing && install && 'label' in install ? card.systemTool : null;
+    // Go and Rust have one card for both copies: Genie's own comes first there too, and asks for no password (Tynn #984).
+    const ownFirst = card.primary?.kind === 'install' ? t?.tool : undefined;
+    const system = t ? ownFirst : card.systemTool;
+    const sys = system && missing && install && 'label' in install ? system : null;
     const systemInstall = sys ? (
         <>
             <Button type="button" size="sm" data-action="toolchain-install" data-install-system={sys} title={install && 'label' in install ? install.label : undefined} disabled={busy} onClick={() => onAction({ kind: 'toolchain.install', tool: sys, consent: true })}>{`Install system ${card.title}`}</Button>
-            <AsksPassword data-install-note={sys} />
+            {note ? <AsksPassword data-install-note={sys} /> : null}
         </>
     ) : null;
     // The versions beside the one in use, said once each ("Also 8.3.26"); the one in use is on the line under the name.
@@ -1740,7 +1743,7 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
                 {offered ? null : versionsButton}
             </>
         );
-    } else if (t && t.installed === null && !(card.primary?.kind === 'install' && !(install && 'label' in install)) && !(card.unread && !(install && 'label' in install))) {
+    } else if (t && t.installed === null && card.primary?.kind !== 'install' && !(card.unread && !(install && 'label' in install))) {
         actions = install && 'label' in install ? (
             <>
                 <Button type="button" size="sm" color={card.key === 'docker' ? 'red' : 'blue'} data-card-primary="install" data-action="toolchain-install" disabled={busy} title={install.label} onClick={() => onAction({ kind: 'toolchain.install', tool: t.tool, consent: true })}>Install</Button>
@@ -2192,7 +2195,7 @@ function MachinePathCard({ mp, busy, onAction, refusal }: { mp: NonNullable<NonN
         // button that names what it does. Where it is set, and what it adds, are the button's tooltip, never text.
         <section data-machine-path={mp.applied ? 'on' : 'off'} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3.5 py-2.5 text-sm">
             <Icon name="square-terminal" size="sm" className="shrink-0 text-[var(--fg-3)]" />
-            <span className="min-w-0 flex-1">
+            <span className="min-w-0 flex-1 basis-48">
                 {mp.applied ? 'Terminals outside Genie use these versions too.' : "Only Genie's own terminals and agents use these versions."}
                 {mp.applied && mp.missing ? ' Not Composer yet.' : null}
             </span>
