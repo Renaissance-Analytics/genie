@@ -30,7 +30,7 @@ import { barredProgram, opensDesktopApp, providerOnPath, providerProgramProblem,
 import { barredFile } from './barred-file.js';
 import { providerChoiceFile, readProviderChoice } from './provider-choice.js';
 import { deferredDriverFactory } from './deferred-driver.js';
-import { McpPreparationError } from './mcp-preparation-error.js';
+import { McpPreparationError, StartRefusal } from './mcp-preparation-error.js';
 import { mcpOffFor, sameMcpServer } from '../core/agent-mcp.js';
 import { skillPolicyOptions } from '../core/agent-skill-switches.js';
 import { CLAUDE_COMMAND_TOOLS } from '../core/claude-tools.js';
@@ -658,7 +658,7 @@ export const realDriverFor: DriverFor = (record, cwd, resumeSessionId, extras) =
     // Said in Genie's words, naming the file, before the driver refuses in its own.
     const account = extras?.account;
     const problem = providerStartProblem(record.provider) ?? (account?.cloud ? whoPaysProblem({ label: account.label, place: account.cloud, cwd, configDir: account.configDir ?? null }) : null);
-    if (problem !== null) return () => { throw new Error(problem); };
+    if (problem !== null) return () => { throw new StartRefusal(problem); };
     const resume = resumeSessionId ? { resumeSessionId } : {};
     const mcp = extras?.mcpServers && extras.mcpServers.length > 0 ? { mcpServers: extras.mcpServers } : {};
     // The workspace's managed-service variables, by allow-list (serviceEnvDriverOptions) — nothing else Genie holds.
