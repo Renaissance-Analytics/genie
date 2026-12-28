@@ -1,10 +1,10 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { appendFile, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cutWork, type CutWork } from '../src/core/cut-work.js';
-import { mintAgentId } from '../src/core/identity.js';
-import { hasThreadLog, openAgentThread, openDurableStore, readCutRows, RUN_FIELD } from '../src/core/thread-store.js';
+import { mintAgentId, threadKeyFor } from '../src/core/identity.js';
+import { hasThreadLog, openAgentThread, openDurableStore, readCutRows, RUN_FIELD, type ThreadStore } from '../src/core/thread-store.js';
 
 /** WHAT RAN IN THE BACKGROUND WHEN GENIE WAS LAST THERE, read from the end of the saved chat (Tynn #1119). */
 describe('the saved chat', () => {
@@ -45,6 +45,9 @@ describe('the saved chat', () => {
     it('Genie\'s own note ends the reading, whatever Claude said after it; one that is done with does not count', async () => {
         const first = await saved(['before', [task('b0', 'started'), note(OPEN), task('b1', 'started')]]);
         expect(await first.read('this')).toEqual({ open: OPEN, tasks: [['b1', null]] });
+        const back = await saved(['before', [note(OPEN), call('t1', 'npm test'), task('b1', 'started', 't1'), task('b1', 'ended')]]);
+        const rows = (await readCutRows(back.store, back.id, ['this']))!.rows;
+        expect(rows.some((r) => r.event.kind === 'tool')).toBe(true);
         const done = await saved(['before', [note(OPEN), task('b0', 'started'), note(null), task('b1', 'started')]]);
         expect(await done.read('this')).toEqual({ open: null, tasks: [['b0', null], ['b1', null]] });
     });
@@ -52,6 +55,34 @@ describe('the saved chat', () => {
     it('text that looks like a note is text', async () => {
         const { read } = await saved(['before', [{ kind: 'message', speaker: 'agent', peerName: null, text: JSON.stringify({ cutWork: { open: OPEN }, writtenByRun: 'x' }) }, task('b1', 'started')]]);
         expect(await read('this')).toEqual({ open: null, tasks: [['b1', null]] });
+    });
+
+    it('a run of 60,000 rows is read well within its time, and the host goes on meanwhile', { timeout: 120_000 }, async () => {
+        const store = openDurableStore(dir), id = mintAgentId();
+        await openAgentThread(store, id).record([{ kind: 'message', speaker: 'agent', peerName: null, text: 'before', [RUN_FIELD]: 'older' }]);
+        const live = (n: number) => ({ kind: 'notice', level: 'debug', message: 'tasks', tasks: Array.from({ length: 5 }, (_, i) => ({ taskId: `b${n - i}`, taskType: 'local_bash', description: `the task ${n - i}`, ambient: false })) });
+        const lines: string[] = [];
+        // Every sixth row a command that starts, with the whole live set, as Claude sends it; the rest is the run's own talk, 1 KB a row.
+        for (let n = 0; lines.length < 60_000; n += 1) for (const row of [call(`t${n}`, `run ${n}`), live(n), task(`b${n}`, 'started', `t${n}`), task(`b${n - 5}`, 'ended'), ...Array.from({ length: 20 }, () => ({ kind: 'message', speaker: 'agent', peerName: null, text: 'word '.repeat(200) }))]) {
+            lines.push(JSON.stringify({ position: lines.length + 2, message: { ...row, [RUN_FIELD]: 'before' }, recorded_at: '2026-12-28T00:00:00.000Z' }));
+        }
+        await appendFile((store as ThreadStore).logFile(threadKeyFor(id)), `${lines.join('\n')}\n`);
+        const mb = Math.round(lines.reduce((n, l) => n + l.length + 1, 0) / 1e6);
+        let longest = 0, last = performance.now();
+        const beat = setInterval(() => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; }, 1);
+        const from = performance.now();
+        const got = (await readCutRows(store, id, ['this']))!;
+        const read = performance.now() - from;
+        const running = cutWork(got.rows.map((r) => ({ id: String(r.position), event: r.event, at: r.at })), Date.now()).tasks;
+        const took = performance.now() - from;
+        await new Promise((r) => { setTimeout(r, 5); });
+        clearInterval(beat);
+        console.log(`MEASURED ${lines.length} rows, ${mb} MB: read in ${Math.round(read)} ms, with the count ${Math.round(took)} ms, ${got.rows.length} rows kept, the longest the process stood still ${Math.round(longest)} ms`);
+        expect(running.length).toBe(5);
+        expect(running.every((t) => t.command !== null)).toBe(true);
+        // The limit is 30 s (OWED_READ_MS); a second is far from it on any machine that runs this.
+        expect(took).toBeLessThan(10_000);
+        expect(longest).toBeLessThan(500);
     });
 
     it('an agent with no chat has nothing to look for', async () => {

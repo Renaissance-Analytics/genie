@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { askWords, backIn, lostWords, mergeCut, reasonsIn, reportWords } from '../src/core/bring-back.js';
-import { cutWork, type CutWork } from '../src/core/cut-work.js';
+import { cutWork, keptCut, type CutWork } from '../src/core/cut-work.js';
 import { toStreamEvent } from '../src/core/stream-event.js';
 import type { TimedEvent } from '../src/core/stream-view.js';
 
@@ -97,6 +97,35 @@ describe('what the agent is asked', () => {
     it('the second time names only what is missing', () => {
         const words = askWords(cut, { why: '', again: new Set([TWO, 'bmyymkv3t']) });
         expect(words.split('\n').filter((l) => l.startsWith('- ')).map((l) => l.slice(2).split(':')[0])).toEqual([TWO, 'bmyymkv3t']);
+    });
+});
+
+describe('a very long list', () => {
+    const heredoc = `cat > notes.txt <<'END'\n${'a line of the notes\n'.repeat(2_600)}END\nbash after.sh`;
+    const forty = cutWork(rows(...Array.from({ length: 40 }, (_, i) => [
+        ...ran(`b${i}`, 'Bash', { command: i === 7 ? heredoc : `bash chain.sh ${i}`, run_in_background: true, description: `chain ${i}` }), shell(`b${i}`, `chain ${i}`)]).flat()), 5_000);
+
+    it('forty commands, one with 50 KB of text: each is named, the long one is cut, and it says so and where the whole is', () => {
+        expect(heredoc.length).toBeGreaterThan(50_000);
+        const words = askWords(forty, { why: 'You were restarted.' });
+        expect(words.split('\n').filter((l) => /^- b[0-9]+: /.test(l))).toHaveLength(40);
+        expect(words.length).toBeLessThan(6_000);
+        expect(words).toContain("chain 7, command: cat > notes.txt <<'END'");
+        expect(words).toContain('[cut]');
+        expect(words).toMatch(/whole of it is in the call that started it, earlier in the conversation/i);
+        expect(askWords(cut, { why: '' })).not.toContain('[cut]');
+    });
+    it('a long description is cut the same way', () => {
+        const words = askWords({ subagents: [], tasks: [{ id: 'b1', kind: 'shell', description: 'x'.repeat(50_000), command: null }], jobs: [] }, { why: '' });
+        expect(words.length).toBeLessThan(2_000);
+        expect(words).toContain('[cut]');
+    });
+    it('what is kept with the chat is bounded too, and the long one is still known when it runs again', () => {
+        const kept = keptCut(forty);
+        expect(JSON.stringify(kept).length).toBeLessThan(10_000);
+        const again = rows(...ran('n7', 'Bash', { command: heredoc, run_in_background: true, description: 'again' }), shell('n7', 'again'));
+        expect([...backIn(kept, again)]).toEqual(['b7']);
+        expect([...backIn(forty, again)]).toEqual(['b7']);
     });
 });
 

@@ -36,7 +36,7 @@ const says = (text: string) => ({ sessionUpdate: 'agent_message_chunk', content:
 const H1 = 'a336841d170a4a15b', H2 = 'a1da01a0c0b835d6a';
 const WAIT = 'bash wait-for-build.sh';
 
-interface Driver { prompts: string[]; events: DriverEvents; dead: boolean }
+interface Driver { prompts: string[]; events: DriverEvents; dead: boolean; gone: () => void }
 const textOf = (content: unknown): string => (Array.isArray(content) ? content.map((b: { text?: string }) => b.text ?? '').join('') : String(content));
 
 describe('a new process and the background work of the one before (Tynn #1119)', { timeout: 30_000 }, () => {
@@ -58,7 +58,7 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         const driverFor: DriverFor = () => ({ events }) => {
             const pid = process.pid + 5_000_000 + drivers.length + 1;
             let running = false;
-            const d: Driver = { prompts: [], events, dead: false };
+            const d: Driver = { prompts: [], events, dead: false, gone: () => { running = false; processes = processes.filter((p) => p.pid !== pid); events.onExit?.(1, null); } };
             drivers.push(d);
             const driver: SessionDriver = {
                 start: () => { running = true; processes.push({ pid, ppid: process.pid, started: 3, name: 'claude-fixture' }); },
@@ -82,6 +82,7 @@ describe('a new process and the background work of the one before (Tynn #1119)',
             host, drivers, last,
             say: (...updates: Record<string, unknown>[]) => { for (const u of updates) last().events.onUpdate?.(u); },
             endTurn: (how: TurnOutcomeLike = REPLIED) => { last().events.onTurnEnd?.(how); },
+            crash: () => { last().dead = true; last().gone(); },
             minute: () => { for (const t of timers.filter((x) => x.ms === BRING_BACK_MS)) { timers.splice(timers.indexOf(t), 1); t.fire(); } },
             chat: () => host.rowsFor(record.id).flatMap((r) => (r.event.kind === 'notice' && r.event.chat === true ? [r.event.message] : [])),
             restart: async (why: StartWhy = 'restart') => { host.stop(record.id, { graceful: false }); await host.ended(record.id); expect(host.start(record, dir, { why })).toEqual({ ok: true }); },
@@ -255,6 +256,20 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         expect(w.last().prompts[0]).toContain('now go on');
     });
 
+    it.each([['stopped by the person', false], ['gone by itself', true]] as const)('a plain start, its process %s: told with the next message, which does not wait', async (_what, crashed) => {
+        const w = busy();
+        if (crashed) w.crash();
+        await w.restart('start');
+        await vi.waitFor(() => expect(w.host.probe(record.id)?.running).toBe(true));
+        await new Promise((r) => { setTimeout(r, 50); });
+        expect(w.last().prompts).toEqual([]);
+        w.host.prompt(record.id, 'what is new?', 'you');
+        expect(w.last().prompts).toHaveLength(1);
+        expect(w.last().prompts[0]).toContain(H1);
+        expect(w.last().prompts[0]).toContain('what is new?');
+        expect(w.host.probe(record.id)?.bringsBack).toBeUndefined();
+    });
+
     it('a new conversation is not asked for helpers it never had: the chat names what is lost', async () => {
         const w = busy();
         w.host.stop(record.id, { graceful: false }); await w.host.ended(record.id);
@@ -293,23 +308,46 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         for (const s of [H1, H2, 'wait for the build of the links', WAIT]) expect(words).toContain(s);
     });
 
-    it('three helpers and ten commands, as one switch cut them on 2026-12-28: each runs again or is named with its reason', async () => {
+    const HELPERS = ['a1', 'a2', 'a3'].map((x) => `${x}0000000000000ff`);
+    /** Three helpers and ten commands, as one switch cut them on 2026-12-28. */
+    function thirteen(): World {
         const w = world();
         w.host.start(record, dir);
         w.host.prompt(record.id, 'work', 'you');
-        const helpers = ['a1', 'a2', 'a3'].map((x) => `${x}0000000000000ff`);
-        w.say(...helpers.map((h, i) => helper(h, `helper ${i + 1}`)));
+        w.say(...HELPERS.map((h, i) => helper(h, `helper ${i + 1}`)));
         for (let i = 0; i < 10; i += 1) w.say(...command(`b${i}`, `bash chain.sh ${i}`, `chain ${i}`));
         w.endTurn();
+        return w;
+    }
+    /** Which of the thirteen the words ask for, each as often as they do. */
+    const asksFor = (words: string): string[] => words.split('\n').flatMap((l) => { const m = /^- (a[123])0+ff: |^- \S+: .*command: bash chain[.]sh ([0-9])$/.exec(l); return m ? [m[1] ?? m[2]!] : []; }).sort();
+    const ALL = [...'0123456789', 'a1', 'a2', 'a3'];
+
+    it('three helpers and ten commands: each runs again or is named with its reason', async () => {
+        const w = thirteen();
         await w.restart('account-back');
-        const words = await asked(w);
-        for (const h of helpers) expect(words).toContain(`- ${h}: `);
-        for (let i = 0; i < 10; i += 1) expect(words).toContain(`bash chain.sh ${i}`);
-        w.say(...helpers.map((h, i) => helper(h, `helper ${i + 1}`)));
+        expect(asksFor(await asked(w))).toEqual(ALL);
+        w.say(...HELPERS.map((h, i) => helper(h, `helper ${i + 1}`)));
         for (let i = 0; i < 8; i += 1) w.say(...command(`c${i}`, `bash chain.sh ${i}`, `again ${i}`));
         w.say(says('- b8: its run is over\n- b9: the same as b7'));
         w.endTurn();
         await vi.waitFor(() => expect(w.chat()).toEqual(['Started again after the restart: 3 helpers, 8 of 10 background commands. Not started again: chain 8 (its run is over); chain 9 (the same as b7).']));
         expect(w.last().prompts).toHaveLength(1);
+    });
+
+    it.each([['here', false], ['with Genie itself', true]] as const)('the same, restarted again (%s) half-way through the first turn: every one is asked for once more, none twice, none lost', async (_what, whole) => {
+        let w = thirteen();
+        await w.restart('account-back');
+        await asked(w);
+        // Two helpers and four commands run again, and one of those is over already, when the next process comes.
+        w.say(helper(HELPERS[0]!, 'helper 1'), helper(HELPERS[1]!, 'helper 2'));
+        for (let i = 0; i < 4; i += 1) w.say(...command(`c${i}`, `bash chain.sh ${i}`, `again ${i}`));
+        w.say(over('c3'));
+        if (whole) { await end(); w = world(); expect(w.host.start(record, dir, { why: 'boot-restore' })).toEqual({ ok: true }); }
+        else await w.restart('cli-update');
+        expect(asksFor(await asked(w))).toEqual(ALL.filter((x) => x !== '3'));
+        // And a third time, before anything of it was done.
+        await w.restart();
+        expect(asksFor(await asked(w))).toEqual(ALL.filter((x) => x !== '3'));
     });
 });
