@@ -61,21 +61,36 @@ pub fn command(roots: &Roots, key: &str) -> Result<bool, String> {
 }
 
 /// What Windows starts for a pressed notice when Genie is not running, corrected below `all`: how many were. Electron
-/// writes it at a client's first notice, with that build's own program, under a number it has made up.
+/// writes it at a client's first notice, with that build's own program, under a number it has made up. One that cannot be
+/// written keeps none of the others from it, and is named in the failure.
 #[cfg(windows)]
 pub fn notices(roots: &Roots, all: &str) -> Result<usize, String> {
     let mut corrected = 0;
+    let mut refused = Vec::new();
     for id in crate::logon::reg::below(all) {
-        if command(roots, &format!(r"{all}\{id}\LocalServer32"))? {
-            corrected += 1;
+        match command(roots, &format!(r"{all}\{id}\LocalServer32")) {
+            Ok(true) => corrected += 1,
+            Ok(false) => {}
+            Err(why) => refused.push(why),
         }
     }
-    Ok(corrected)
+    if refused.is_empty() { Ok(corrected) } else { Err(refused.join("; ")) }
 }
 
 /// How long a start of the launcher waits for this: Windows' own shortcut code reads folders that may be slow or away.
 #[cfg(windows)]
 const WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The two entries of the registry, corrected: the ones a client writes by itself as it starts and at its first notice.
+#[cfg(windows)]
+pub fn registered(roots: &Roots) {
+    // Never to a program that is not there.
+    if !forward::path(roots).is_file() {
+        return;
+    }
+    said("the genie:// links", command(roots, LINK_KEY));
+    said("a pressed notice", notices(roots, NOTICES_KEY).map(|n| n > 0));
+}
 
 /// Every entry there is, corrected. It comes back after `WAIT` at the latest; what is left then goes on beside it.
 #[cfg(windows)]
@@ -87,8 +102,7 @@ pub fn correct(roots: &Roots) {
     let (done, wait) = std::sync::mpsc::channel();
     let roots = roots.clone();
     std::thread::spawn(move || {
-        said("the genie:// links", command(&roots, LINK_KEY));
-        said("a pressed notice", notices(&roots, NOTICES_KEY).map(|n| n > 0));
+        registered(&roots);
         for link in links::all() {
             said(&link.display().to_string(), shortcut(&roots, &link));
         }

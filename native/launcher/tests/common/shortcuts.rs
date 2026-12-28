@@ -133,6 +133,24 @@ pub fn remove_key(key: &str) {
     unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(key).as_ptr()) };
 }
 
+/// What everybody may do with `key`: "KR" reads it and no more, "KA" everything (the owner may always change this).
+pub fn allow(key: &str, rights: &str) {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
+    use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
+    use windows_sys::Win32::System::Registry::{RegCloseKey, RegOpenKeyExW, RegSetKeySecurity, HKEY};
+    const WRITE_DAC: u32 = 0x0004_0000;
+    let mut said: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    let mut open: HKEY = std::ptr::null_mut();
+    unsafe {
+        assert_ne!(ConvertStringSecurityDescriptorToSecurityDescriptorW(wide(&format!("D:P(A;;{rights};;;WD)")).as_ptr(), 1, &mut said, std::ptr::null_mut()), 0);
+        assert_eq!(RegOpenKeyExW(HKEY_CURRENT_USER, wide(key).as_ptr(), 0, WRITE_DAC, &mut open), 0);
+        assert_eq!(RegSetKeySecurity(open, DACL_SECURITY_INFORMATION, said), 0);
+        RegCloseKey(open);
+        LocalFree(said);
+    }
+}
+
 /// A key of a test's own: gone with it.
 pub struct Key(pub String);
 impl Drop for Key {

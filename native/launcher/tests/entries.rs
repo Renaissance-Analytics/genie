@@ -64,7 +64,7 @@ fn a_command_keeps_everything_but_its_program() {
 #[cfg(windows)]
 mod on_windows {
     use super::common::live::*;
-    use super::common::shortcuts::{key_says, places, plain, read, remove_key, write, write_key, Key, LinkEntry, Mine, Said};
+    use super::common::shortcuts::{allow, key_says, places, plain, read, remove_key, write, write_key, Key, LinkEntry, Mine, Said};
     use super::*;
     use std::path::Path;
     use std::process::Stdio;
@@ -169,12 +169,18 @@ mod on_windows {
         let r = roots(&base);
         let now = format!("\"{}\" \"%1\"", in_build(&r, BUILD).display());
         let _entry = LinkEntry::set(&now);
+        let link = places()[1].join(format!("{}.lnk", base.file_name().unwrap().to_string_lossy()));
+        let _mine = Mine(vec![link.clone()]);
+        write(&link, &full(&r));
+        entries::registered(&r);
         entries::correct(&r);
         assert_eq!(key_says(entries::LINK_KEY), Some(now));
+        assert_eq!(read(&link), full(&r));
         std::fs::create_dir_all(r.code.join("client")).unwrap();
         std::fs::write(forward::path(&r), "the program above the builds").unwrap();
         entries::correct(&r);
         assert_eq!(key_says(entries::LINK_KEY), Some(format!("\"{}\" \"%1\"", forward::path(&r).display())));
+        assert_eq!(read(&link).program, forward::path(&r).display().to_string());
     }
 
     /// Windows starts what this entry names when a notice is pressed and Genie is not running. It stands under a number of
@@ -195,6 +201,49 @@ mod on_windows {
         assert_eq!(key_says(&of("0c")), None, "nothing is made");
         assert_eq!(entries::notices(&r, &all), Ok(0));
         remove_key(&test_run_key(&r));
+    }
+
+    #[test]
+    fn an_entry_that_cannot_be_written_keeps_none_after_it_from_being_corrected() {
+        let base = temp_dir("entries-refused");
+        let r = roots(&base);
+        let all = format!(r"{}\CLSID", test_run_key(&r));
+        let of = |id: &str| format!(r"{all}\{id}\LocalServer32");
+        let old = in_build(&r, BUILD).display().to_string();
+        for id in ["0a", "0b", "0c"] {
+            write_key(&of(id), &old);
+        }
+        allow(&of("0a"), "KR");
+        allow(&of("0b"), "KR");
+        let said = entries::notices(&r, &all);
+        allow(&of("0a"), "KA");
+        allow(&of("0b"), "KA");
+        let new = format!("\"{}\"", forward::path(&r).display());
+        assert_eq!([key_says(&of("0a")), key_says(&of("0b")), key_says(&of("0c"))], [Some(old.clone()), Some(old), Some(new)]);
+        let why = said.expect_err("the failure is reported");
+        assert!(why.contains(&of("0a")) && why.contains(&of("0b")), "each that was refused is named: {why}");
+        remove_key(&test_run_key(&r));
+    }
+
+    /// A client from before Tynn #1456 names its own build again each time it starts, also under a launcher that corrected it
+    /// at its own start. Once that window is attached, both entries name the program above the builds again.
+    #[test]
+    fn a_window_that_attached_leaves_no_entry_naming_its_build() {
+        let _one = one_at_a_time();
+        let (base, r, key) = setup("entries-attach");
+        install_fakes(&r, &key, &base);
+        let _l = start(&r, &key);
+        let mut w = Wire::hello(&r);
+        // Only now, as that window would: what the launcher corrected at its start is over.
+        let old = in_build(&r, BUILD).display().to_string();
+        let notice = format!(r"{}\{}", entries::NOTICES_KEY, base.file_name().unwrap().to_string_lossy());
+        let _notice = Key(notice.clone());
+        write_key(&format!(r"{notice}\LocalServer32"), &old);
+        let _entry = LinkEntry::set(&format!("\"{old}\" \"%1\""));
+        host_and_staying_client(&r, &mut w);
+        let above = format!("\"{}\"", forward::path(&r).display());
+        wait_for("the links name no build", 15, || key_says(entries::LINK_KEY) == Some(format!("{above} \"%1\"")));
+        wait_for("a pressed notice starts no build", 15, || key_says(&format!(r"{notice}\LocalServer32")).as_deref() == Some(above.as_str()));
     }
 
     /// The case after an update from a Genie that wrote its own program everywhere: nothing opened yet, and each of the
