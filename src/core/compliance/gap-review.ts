@@ -33,7 +33,7 @@ Each of "gaps" and "seen" is one place:
 - "line": some words copied exactly from that line. Genie looks them up, and leaves out a place where they are not. Never take a key, a password or a person's data: take other words of the line.
 - "quotes": only for what a comment or a text claims, in its own words.
 
-A README, a policy or a comment that says something is a claim, and not a place where it is done: give it with "quotes". At most ${MOST} places of a kind for one control, those that matter most. Do not guess, and do not leave out a gap because something else is done well.
+A README, a policy or a comment that says something is a claim, and not a place where it is done: give it with "quotes". At most ${MOST} places of a kind for one control, those that matter most. Do not guess, and do not leave out a gap because something else is done well. When the same kind of thing is done in one place and missing in another, name both places: the one under "seen", the other under "gaps".
 
 ${NOT_LOOKED_UP}
 

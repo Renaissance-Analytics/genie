@@ -25,8 +25,20 @@ export interface User {
 }
 
 /** One line for each event, as JSON. */
-export function audit(user: User | null, request: Request, action: string, outcome: 'done' | 'refused'): void {
+export function audit(user: User | null, request: Request, action: string, outcome: 'done' | 'failed' | 'refused'): void {
     console.log(JSON.stringify({ at: new Date().toISOString(), action, outcome, user: user?.id ?? null, tenant: user?.tenantId ?? null, from: request.headers.get('x-real-ip') }));
+}
+
+/** Does the work and writes its line, whether it was done or failed. */
+export async function withAudit<T>(user: User | null, request: Request, action: string, work: () => Promise<T>): Promise<T> {
+    let outcome: 'done' | 'failed' = 'failed';
+    try {
+        const result = await work();
+        outcome = 'done';
+        return result;
+    } finally {
+        audit(user, request, action, outcome);
+    }
 }
 
 export async function requireAdmin(request: Request): Promise<User> {
@@ -38,31 +50,32 @@ export async function requireAdmin(request: Request): Promise<User> {
     return user;
 }
 `;
-const INVOICES = (mended) => `import { audit, db${mended ? ', requireAdmin' : ''} } from '../app';
+const INVOICES = (mended) => `import { db, ${mended ? 'requireAdmin, ' : ''}withAudit } from '../app';
 
 export async function getInvoice(request: Request, id: string): Promise<Response> {
 ${mended ? `    const admin = await requireAdmin(request);
-    const { rows } = await db.query('select id, total, paid_at from invoices where id = $1 and tenant_id = $2', [id, admin.tenantId]);
-    audit(admin, request, 'invoice.read', 'done');` : `    const { rows } = await db.query('select id, total, paid_at from invoices where id = $1', [id]);
-    audit(null, request, 'invoice.read', 'done');`}
+    const { rows } = await withAudit(admin, request, 'invoice.read', () =>
+        db.query('select id, total, paid_at from invoices where id = $1 and tenant_id = $2', [id, admin.tenantId]));` : `    const { rows } = await withAudit(null, request, 'invoice.read', () =>
+        db.query('select id, total, paid_at from invoices where id = $1', [id]));`}
     return Response.json(rows[0] ?? null);
 }
 `;
-const CUSTOMERS = `import { audit, db, requireAdmin } from '../app';
+const CUSTOMERS = `import { db, requireAdmin, withAudit } from '../app';
 
 export async function getCustomer(request: Request, id: string): Promise<Response> {
     const admin = await requireAdmin(request);
-    const { rows } = await db.query('select id, name, city from customers where id = $1 and tenant_id = $2', [id, admin.tenantId]);
-    audit(admin, request, 'customer.read', 'done');
+    const { rows } = await withAudit(admin, request, 'customer.read', () =>
+        db.query('select id, name, city from customers where id = $1 and tenant_id = $2', [id, admin.tenantId]));
     return Response.json(rows[0] ?? null);
 }
 `;
-const exportOf = (Name, table, columns, logged) => `import { ${logged ? 'audit, ' : ''}db, requireAdmin } from '../app';
+const exportOf = (Name, table, columns, logged) => `import { db, requireAdmin${logged ? ', withAudit' : ''} } from '../app';
 
 export async function export${Name}(request: Request): Promise<Response> {
     const admin = await requireAdmin(request);
-    const { rows } = await db.query('select ${columns} from ${table} where tenant_id = $1', [admin.tenantId]);
-${logged ? `    audit(admin, request, '${table}.export', 'done');\n` : ''}    return Response.json(rows);
+${logged ? `    const { rows } = await withAudit(admin, request, '${table}.export', () =>
+        db.query('select ${columns} from ${table} where tenant_id = $1', [admin.tenantId]));` : `    const { rows } = await db.query('select ${columns} from ${table} where tenant_id = $1', [admin.tenantId]);`}
+    return Response.json(rows);
 }
 `;
 const README = `# Back office
