@@ -8,14 +8,23 @@ export interface AskedHost { act(action: FeatureAction): Promise<FeatureData> }
 /**
  * WHAT THE HOST SHOWS, AND THE ONE WAY TO ASK IT (Tynn #1459). Pushes and answers race, and both are taken by their number, the newest
  * one stays. So there is nothing here to set it with: `act` asks, takes the answer when it is the newest, and gives it to who asked
- * either way, for the action was done. `link` is the count of the times the connection to the same host was made again.
+ * either way, for the action was done. `link` counts how often the connection of the same bridge was made again (local-session.ts
+ * `revision`). Another machine's window has a new bridge for each connection, so it needs no count.
  */
 export function useFeatures(bridge: GenieBridge | undefined, link: number): readonly [FeatureData, AskedHost] {
     const [data, setData] = useState<FeatureData>(EMPTY_FEATURES);
     const shown = useRef(bridge);
     useLayoutEffect(() => { shown.current = bridge; }, [bridge]);
-    // The host may have started again, and counts from its own start then. Before anything it sends is taken.
-    useLayoutEffect(() => { setData(forgetNumber); }, [link]);
+    // The host may have started again, and counts from its own start then. What it sent before this window knew of the new link was
+    // measured against the old count, and maybe passed over: it is asked for what it has now. An answer of the run before cannot come
+    // any more: the end of a link refuses every call still open on it (remote-bridge.ts, `transport.onClose`).
+    const known = useRef(link);
+    useLayoutEffect(() => {
+        if (known.current === link) return;
+        known.current = link;
+        setData(forgetNumber);
+        void (bridge?.features ?? NO_FEATURES).snapshot().then((d) => { if (shown.current === bridge) setData((cur) => newestSnapshot(cur, d)); }, () => {});
+    }, [link, bridge]);
     useEffect(() => {
         const features = bridge?.features ?? NO_FEATURES;
         let live = true;
