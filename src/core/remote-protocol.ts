@@ -1,5 +1,7 @@
 import { CROSS_STATION_METHODS } from './cross-station.js';
+import { GUEST_MAIL_METHODS } from './guest-mail.js';
 import { BLOB_METHODS } from './local-blobs.js';
+import { webPage } from './machine-lock.js';
 import { LOCAL_TERMINAL_METHODS, type LocalTerminalMethod } from './local-terminals.js';
 import { LOCAL_CONTENT_METHODS } from './local-content.js';
 import { FILES_WATCH_METHODS } from './local-files-watch.js';
@@ -60,11 +62,22 @@ export const COUNCILS_METHODS = ['councils.overview', 'councils.proposal', 'coun
 export type CouncilsMethod = (typeof COUNCILS_METHODS)[number];
 
 /**
- * COMPLIANCE (Tynn #510): what concerns one workspace, one record of it, and answering its questions. The host reads and
+ * COMPLIANCE (Tynn #510): what concerns one workspace, one record of it, and answering its questions; its reviews, a report
+ * and the guides, and running and stopping a review (Tynn #520). The host reads and
  * writes the workspace's own profile (main/compliance-protocol.ts).
  */
-export const COMPLIANCE_METHODS = ['compliance.scope', 'compliance.record', 'compliance.answer'] as const;
+export const COMPLIANCE_METHODS = ['compliance.scope', 'compliance.record', 'compliance.answer', 'compliance.reviews', 'compliance.report', 'compliance.guides', 'compliance.run', 'compliance.stop'] as const;
 export type ComplianceMethod = (typeof COMPLIANCE_METHODS)[number];
+
+/**
+ * WHO HAS ACCESS TO THIS MACHINE (Tynn #1292): Settings > Network > Who has access, and nothing else, asks these. Every one is
+ * `local`: this machine's own window. No other machine's window, phone or guest has them, whatever control it has, and no agent
+ * tool does; Tynn takes the machine from this Genie's pairing, so none of them names one (main/who-has-access.ts).
+ */
+export const ACCESS_METHODS = ['access.read', 'access.newLink', 'access.endLink', 'access.takeAway',
+    // Lock it, narrow whom it lets in, take it off Tynn and put it back (Tynn #1293). There is no unlock and no way to widen: those are Tynn's.
+    'access.lockMachine', 'access.letIn', 'access.remove', 'access.addAgain'] as const;
+export type AccessMethod = (typeof ACCESS_METHODS)[number];
 
 export const REMOTE_METHODS = [
     'snapshot',
@@ -76,8 +89,9 @@ export const REMOTE_METHODS = [
     'stopToolCall',
     'resumeLimit',
     'providerLogin',
-    // The machine's design sign-in and a switch of account (Tynn #896): the provider's own login, like providerLogin.
+    // Only an older Genie asks for it, for a window this one no longer opens (Tynn #1381): answered in words.
     'logins.design',
+    // A switch of account (Tynn #896): the provider's own login, like providerLogin.
     'accounts.switch',
     // The tray's Log in, by provider (Tynn #896, 2b-2b): the provider's own login, like the others.
     'logins.provider',
@@ -86,6 +100,9 @@ export const REMOTE_METHODS = [
     'addAgent',
     'answerApproval',
     'agents.restart',
+    'agents.repairClaudeConfig',
+    'agents.switchOffCodexEntry',
+    'agents.putBackCodexEntry',
     'agents.previewDelete',
     'agents.delete',
     'agents.switchDriver',
@@ -106,10 +123,16 @@ export const REMOTE_METHODS = [
     'agents.setPermissions',
     'agents.setModel',
     'agents.models',
+    // A new Tynn key for an agent whose key on this host no longer works (Tynn #1289): a write, for whoever has full control of the host.
+    'agents.renewTynnKey',
+    // Whose value of a shared agent's setting it is, this host's or Tynn's (Tynn #1005): a write, for the same.
+    'agents.settleTynnSync',
     'agents.diagnose',
     // A tool row's whole output, read when a person opens the row (Tynn story #386).
     'agents.toolOutput',
     'agents.attachment',
+    // A page of an agent's messages from before its ledger, when the chat scrolls back (Tynn #1252).
+    'agents.olderMessages',
     // What a composer holds now, relayed to the other windows on the agent (Tynn #730): a write, on the baton like a send.
     'agents.typing',
     'workspaces.previewAdd',
@@ -128,6 +151,9 @@ export const REMOTE_METHODS = [
     'workspaces.createTynnProject',
     'workspaces.importedAgents',
     'workspaces.adoptAgent',
+    // An agent archived in Tynn brought back, and one deleted here that is not archived yet (Tynn #1275).
+    'workspaces.restoreAgent',
+    'workspaces.settleLeaving',
     'workspaces.previewAddFromTynn',
     'workspaces.confirmAddFromTynn',
     'workspaces.hibernate',
@@ -240,7 +266,13 @@ export const REMOTE_METHODS = [
     'deviceLink.openRelay',
     'deviceLink.send',
     'deviceLink.close',
+    // The person disconnected from the machine at that address: its sites' logins here end (Tynn #1078).
+    'deviceLink.leave',
     'deviceLink.openBrowser',
+    // The sites of the machine that channel reaches, for the browser's workstation picker (Tynn #1078).
+    'deviceLink.browserSites',
+    // Which of this computer's agents may write to those of the machine that channel visits (Tynn #1268).
+    'deviceLink.agentMail',
     // WHAT AN OLDER GENIE SEALED (Tynn #959, 2g-3b): main's one-time unsealer hands each old copy to genie-host, which keeps
     // it in its own keychain (`phase: 'adopt'`), and is told which old copies main then deleted (`phase: 'removed'`).
     'keychain.adoptLegacy',
@@ -262,6 +294,7 @@ export const REMOTE_METHODS = [
     ...ACTIVITY_LOG_METHODS,
     ...COUNCILS_METHODS,
     ...COMPLIANCE_METHODS,
+    ...ACCESS_METHODS,
 ] as const;
 export type RemoteMethod = (typeof REMOTE_METHODS)[number];
 
@@ -277,11 +310,14 @@ export type RemoteMethod = (typeof REMOTE_METHODS)[number];
  * workstations, said by one host to another. Taken only from the owner's own workstation (the grant's `src_ws`), never
  * on the baton.
  */
+/** `guestmail.*` (Tynn #1268, core/guest-mail.ts): mail from the agents of a share link's guest, said by their Genie. */
+/** `sites.shared` (Tynn #1261): the sites of what a share link shares, for its guest's window (core/shared-sites.ts). A read. */
 /**
  * `host.version` and `host.update` (Tynn #894): the host's version and window, read at any time, and the client's request
  * that the host update. The two calls a connection outside the support window may still make; neither takes the baton.
  */
-export const CONTROL_METHODS = ['baton.take', 'baton.release', 'baton.status', 'baton.watch', 'deck.watch', 'summary.watch', 'remote.watch', 'settings.watch', 'registry.watch', 'registry.read', 'frontdoor.watch', 'host.lock', 'host.unlock', 'host.version', 'host.update', 'agent.watch', 'agent.unwatch', 'activity.watch', 'activity.unwatch', 'upload.begin', 'upload.chunk', 'upload.abort', ...BLOB_METHODS, ...LOCAL_CONTENT_METHODS, ...FILES_WATCH_METHODS, ...TYNN_WATCH_METHODS, ...CROSS_STATION_METHODS] as const;
+/** `answer.part` (Tynn #1260): one part of an answer to THIS connection that was larger than a frame (core/answer-parts.ts). */
+export const CONTROL_METHODS = ['baton.take', 'baton.release', 'baton.status', 'baton.watch', 'deck.watch', 'summary.watch', 'remote.watch', 'settings.watch', 'registry.watch', 'registry.read', 'frontdoor.watch', 'host.lock', 'host.unlock', 'host.version', 'host.update', 'sites.shared', ...GUEST_MAIL_METHODS, 'agent.watch', 'agent.unwatch', 'answer.part', 'activity.watch', 'activity.unwatch', 'upload.begin', 'upload.chunk', 'upload.abort', ...BLOB_METHODS, ...LOCAL_CONTENT_METHODS, ...FILES_WATCH_METHODS, ...TYNN_WATCH_METHODS, ...CROSS_STATION_METHODS] as const;
 export type ControlMethod = (typeof CONTROL_METHODS)[number];
 
 /** Moved native pushes have separate local channels; existing remote subscriptions keep their channels. */
@@ -319,13 +355,19 @@ export const LOCAL_EVENTS = { updates: 'local-updates', activity: 'local-activit
     // That genie-host's activity log changed (Tynn #1139): every window of this machine reads it again.
     activityLog: 'local-activity-log',
     // That something of the councils changed (Tynn #867): every window of this machine reads them again.
-    councils: 'local-councils' } as const;
+    councils: 'local-councils',
+    // That a review of a workspace started, went on or ended (Tynn #520): the window that shows it reads it again.
+    compliance: 'local-compliance' } as const;
 
 /** That genie-host's activity log changed (Tynn #1139), to another machine's window: it reads it again. A signal, no rows. */
 export const ACTIVITY_LOG_EVENT = 'activity-log';
 
 /** That something of the councils changed (Tynn #867), to another machine's window or a phone: it reads them again. A signal, no rows. */
 export const COUNCILS_EVENT = 'councils';
+
+/** That a review of `workspaceId` started, went on or ended (Tynn #520), to another machine's window or a phone. A signal: what is so now is read. */
+export const COMPLIANCE_EVENT = 'compliance';
+export interface ComplianceEvent { readonly workspaceId: string }
 
 /** What another window on an agent is typing (Tynn #730), to a remote connection; this machine's windows hear LOCAL_EVENTS.typing. */
 export const TYPING_EVENT = 'agent-typing';
@@ -354,6 +396,11 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     addAgent: 'write',
     answerApproval: 'write',
     'agents.restart': 'write',
+    // Claude Code's damaged .claude.json put right, after a yes (Tynn #1226): a write, agent-scoped, with full control of the host (remote-host.ts FULL_CONTROL_ONLY).
+    'agents.repairClaudeConfig': 'write',
+    // An entry of the workspace's .codex/config.toml (Tynn #1246), off after a yes and put back: the same.
+    'agents.switchOffCodexEntry': 'write',
+    'agents.putBackCodexEntry': 'write',
     'agents.previewDelete': 'read',
     'agents.delete': 'write',
     'agents.switchDriver': 'write',
@@ -377,12 +424,15 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'agents.setIssueWatch': 'write',
     'agents.setPermissions': 'write',
     'agents.setModel': 'write',
+    'agents.renewTynnKey': 'write',
+    'agents.settleTynnSync': 'write',
     // The provider's own model list for an agent's picker (the owner, 2026-10-21): a read, agent-scoped.
     'agents.models': 'read',
     'agents.diagnose': 'read',
     'agents.toolOutput': 'read',
     // One image a thread kept, for a sent message's pill (Tynn #642): a read, agent-scoped.
     'agents.attachment': 'read',
+    'agents.olderMessages': 'read',
     'agents.typing': 'write',
     // Tynn #835: the folder is picked IN THE WINDOW (a FileBrowser over the host's own disk); the preview reads a path.
     'workspaces.previewAdd': 'read',
@@ -414,6 +464,8 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     // "It came with agents" (Add workspace parity item 6): the unregistered `.agents/*` is a read; adopting one registers it.
     'workspaces.importedAgents': 'read',
     'workspaces.adoptAgent': 'write',
+    'workspaces.restoreAgent': 'write',
+    'workspaces.settleLeaving': 'write',
     'workspaces.previewAddFromTynn': 'read',
     'workspaces.confirmAddFromTynn': 'write',
     'workspaces.hibernate': 'write',
@@ -506,7 +558,10 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'deviceLink.openRelay': 'local',
     'deviceLink.send': 'local',
     'deviceLink.close': 'local',
+    'deviceLink.leave': 'local',
     'deviceLink.openBrowser': 'local',
+    'deviceLink.browserSites': 'local',
+    'deviceLink.agentMail': 'local',
     'keychain.adoptLegacy': 'local',
     'approvals.gate': 'local',
     'window.view': 'local',
@@ -543,11 +598,25 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'compliance.scope': 'read',
     'compliance.record': 'read',
     'compliance.answer': 'write',
+    // Its reviews (Tynn #520): what ran and what it found is a read, starting and stopping one a write.
+    'compliance.reviews': 'read',
+    'compliance.report': 'read',
+    'compliance.guides': 'read',
+    'compliance.run': 'write',
+    'compliance.stop': 'write',
+    'access.read': 'local',
+    'access.newLink': 'local',
+    'access.endLink': 'local',
+    'access.takeAway': 'local',
+    'access.lockMachine': 'local',
+    'access.letIn': 'local',
+    'access.remove': 'local',
+    'access.addAgain': 'local',
 };
 
 /**
- * THE SIGN-INS, NAMED ONCE (Tynn #896): an agent's provider login, the machine's design sign-in, a switch of account and
- * a login by provider (the tray's Log in, 2b-2b).
+ * THE SIGN-INS, NAMED ONCE (Tynn #896): an agent's provider login, a switch of account and a login by provider (the
+ * tray's Log in, 2b-2b); and the design sign-in, which only an older Genie asks for (Tynn #1381).
  * Each starts the PROVIDER'S OWN login on the host; Genie never reads, writes or relays a credential. They are the host
  * owner's, and RemoteHost checks them in one place (#signInRefusal), where step 3 adds a step-up check (2FA from a
  * paired device) without re-plumbing.
@@ -559,7 +628,7 @@ export function capabilityOf(method: RemoteMethod): RemoteCapability {
 }
 
 /** Methods whose FIRST argument is an agent id — what a guest's workspace scope is checked against. */
-export const AGENT_SCOPED_METHODS: readonly RemoteMethod[] = ['agentDetail', 'openAgent', 'stopAgent', 'cancelTurn', 'stopToolCall', 'resumeLimit', 'providerLogin', 'prompt', 'resolvePrompt', 'answerApproval', 'takeOver', 'agents.toolOutput', 'agents.attachment', 'agents.typing', 'agents.restart', 'agents.previewDelete', 'agents.delete', 'agents.switchDriver', 'agents.setBudget', 'agents.setAppWakeCap', 'agents.setMode', 'agents.setAccessScope', 'agents.setAccessAgents', 'agents.setAutoApprove', 'agents.setManageTabs', 'agents.setDrivePages', 'agents.setMcpServer', 'agents.setSkill', 'agents.setIssueWatch', 'agents.setPermissions', 'agents.setModel', 'agents.models', 'agents.diagnose'];
+export const AGENT_SCOPED_METHODS: readonly RemoteMethod[] = ['agentDetail', 'openAgent', 'stopAgent', 'cancelTurn', 'stopToolCall', 'resumeLimit', 'providerLogin', 'prompt', 'resolvePrompt', 'answerApproval', 'takeOver', 'agents.toolOutput', 'agents.attachment', 'agents.olderMessages', 'agents.typing', 'agents.restart', 'agents.repairClaudeConfig', 'agents.switchOffCodexEntry', 'agents.putBackCodexEntry', 'agents.previewDelete', 'agents.delete', 'agents.switchDriver', 'agents.setBudget', 'agents.setAppWakeCap', 'agents.setMode', 'agents.setAccessScope', 'agents.setAccessAgents', 'agents.setAutoApprove', 'agents.setManageTabs', 'agents.setDrivePages', 'agents.setMcpServer', 'agents.setSkill', 'agents.setIssueWatch', 'agents.setPermissions', 'agents.setModel', 'agents.models', 'agents.renewTynnKey', 'agents.settleTynnSync', 'agents.diagnose'];
 /** Methods whose FIRST argument is a workspace id. */
 export const WORKSPACE_SCOPED_METHODS: readonly RemoteMethod[] = [...COMPLIANCE_METHODS, 'workspaces.savePreview', 'workspaces.save', 'workspaces.cloneOffers', 'workspaces.applyOffer', 'workspaces.setMcpServer', 'addAgent', 'activity', 'terminals.open', 'terminals.scratch', 'terminals.attach', 'terminals.list', 'workspaces.hibernate', 'workspaces.wake', 'workspaces.remove', 'workspaces.listRepos', 'workspaces.addRepo', 'workspaces.removeRepo', 'workspaces.removeRepoLock', 'workspaces.settings', 'workspaces.setSetting', 'workspaces.resetSetting', 'workspaces.setGoverns', 'workspaces.setDefaultAgent', 'workspaces.setColor', 'workspaces.commitsSince', 'workspaces.locateRepo', 'workspaces.relocate', 'workspaces.movePreview', 'workspaces.move', 'workspaces.moveStatus', 'workspaces.moveCancel', 'workspaces.tynnBoard', 'workspaces.tynnBoardAction', 'workspaces.tynnIssues', 'workspaces.tynnIssueAction', 'workspaces.tynnPage', 'workspaces.tynnPageAction', 'files.children', 'files.open', 'files.readMedia', 'files.upload', 'files.openExternal', 'files.reveal'];
 
@@ -595,6 +664,8 @@ export interface PreAuth {
      * the owner's own grant. What a host takes agent mail by (core/cross-station.ts `deliveryAdmission`). Absent otherwise.
      */
     readonly station?: string;
+    /** WHICH PERSON a guest is (Tynn #1268): `guest-<hash>` of the account their grant names. Absent for the owner. */
+    readonly guest?: string;
     /** Only with `kind: 'local'`: which window the door admitted. Absent = not known to be this machine's own (Tynn #578). */
     readonly window?: 'main' | 'remote';
 }
@@ -615,6 +686,8 @@ export interface CallContext {
     readonly label: string;
     /** This machine's own Genie client itself (PreAuth `own`), never a page in its window; absent for everyone else. */
     readonly own?: true;
+    /** The person at the host has set them to watch only (Tynn #732); absent = they have what the link gives. */
+    readonly viewOnly?: true;
 }
 
 /** A call nobody vouched for: no owner, reads only, and a workspace id no workspace has (`null` would be the whole host). */
@@ -628,12 +701,14 @@ export function forwardedCallContext(value: unknown): CallContext {
     if (value === null || typeof value !== 'object') return RESTRICTED_CALL_CONTEXT;
     const v = value as Record<string, unknown>;
     const keys = ['connectionId', 'origin', 'profile', 'isOwner', 'workspaceId', 'readonly', 'label'];
-    if (Object.keys(v).length !== keys.length || !keys.every((k) => k in v)) return RESTRICTED_CALL_CONTEXT;
+    const viewOnly = 'viewOnly' in v;
+    if (Object.keys(v).length !== keys.length + (viewOnly ? 1 : 0) || !keys.every((k) => k in v)) return RESTRICTED_CALL_CONTEXT;
+    if (viewOnly && v.viewOnly !== true) return RESTRICTED_CALL_CONTEXT;
     if (v.origin !== 'remote-window' && v.origin !== 'device' && v.origin !== 'relay') return RESTRICTED_CALL_CONTEXT;
     if (v.profile !== 'mobile' && v.profile !== 'desktop') return RESTRICTED_CALL_CONTEXT;
     if (typeof v.connectionId !== 'string' || typeof v.label !== 'string' || typeof v.isOwner !== 'boolean' || typeof v.readonly !== 'boolean') return RESTRICTED_CALL_CONTEXT;
     if (v.workspaceId !== null && typeof v.workspaceId !== 'string') return RESTRICTED_CALL_CONTEXT;
-    return { connectionId: v.connectionId, origin: v.origin, profile: v.profile, isOwner: v.isOwner, workspaceId: v.workspaceId as string | null, readonly: v.readonly, label: v.label };
+    return { connectionId: v.connectionId, origin: v.origin, profile: v.profile, isOwner: v.isOwner, workspaceId: v.workspaceId as string | null, readonly: v.readonly, label: v.label, ...(viewOnly ? { viewOnly: true as const } : {}) };
 }
 
 /**
@@ -658,7 +733,8 @@ export type WireMessage =
      */
     | { kind: 'welcome'; connectionId: string; host: string; isOwner: boolean; workspaceId: string | null; readonly?: boolean; viewOnly?: true; token?: string; protocol?: number; build?: string; track?: string; schema?: string; minSchema?: string; capabilities?: readonly string[]; compatible?: false; code?: RefusalCode; reason?: string }
     /** `code: 'version'` (Tynn #894): refused for the protocol floor, either side's. */
-    | { kind: 'refused'; reason: string; code?: RefusalCode }
+    /** `locked` (Tynn #1351): the machine lets no paired device in until it is unlocked at `unlockAt`; the pairing stays. */
+    | { kind: 'refused'; reason: string; code?: RefusalCode; unlockAt?: string }
     /**
      * The PIN was right; the host's own screen is asking "Pair this device?" until `expiresAt` (q_8c07b142). `guest`: a
      * share-link guest waits for the person there to let it in instead (Tynn #731).
@@ -675,7 +751,7 @@ export type WireMessage =
     | { kind: 'result'; id: number; ok: false; reason: string; code?: ResultCode }
     | { kind: 'event'; channel: string; payload: unknown };
 
-export type RefusalCode = 'version';
+export type RefusalCode = 'version' | 'locked';
 export type ResultCode = 'unsupported' | 'version' | 'no-address' | 'scope';
 const RESULT_CODES: readonly ResultCode[] = ['unsupported', 'version', 'no-address', 'scope'];
 
@@ -743,7 +819,7 @@ export function parseFrame<M extends string>(text: string, isMethodOf: (m: unkno
             if (typeof raw.connectionId !== 'string' || typeof raw.host !== 'string' || typeof raw.isOwner !== 'boolean') return { ok: false, reason: 'a welcome needs connectionId, host and isOwner' };
             return { ok: true, message: raw as unknown as Frame<M> };
         case 'refused':
-            return { ok: true, message: { kind: 'refused', reason: typeof raw.reason === 'string' ? raw.reason : 'refused', ...(raw.code === 'version' ? { code: 'version' as const } : {}) } };
+            return { ok: true, message: { kind: 'refused', reason: typeof raw.reason === 'string' ? raw.reason : 'refused', ...(raw.code === 'version' ? { code: 'version' as const } : raw.code === 'locked' ? { code: 'locked' as const, ...(webPage(raw.unlockAt) === null ? {} : { unlockAt: webPage(raw.unlockAt)! }) } : {}) } };
         case 'pairing':
             if (typeof raw.host !== 'string' || typeof raw.expiresAt !== 'number') return { ok: false, reason: 'a pairing frame needs host and expiresAt' };
             return { ok: true, message: { kind: 'pairing', host: raw.host, expiresAt: raw.expiresAt, ...(raw.guest === true ? { guest: true as const } : {}) } };
@@ -790,6 +866,13 @@ export interface ServerConnection extends ClientTransport {
     readonly remoteAddress: string;
     /** Set by the admitting transport. A local proof accepts only `local`; a relay proof accepts only `relay`. */
     readonly preAuth?: PreAuth;
+    /**
+     * ASK AGAIN whether what admitted this connection still holds (Tynn #1268): null = it does, else why not, and the
+     * connection has ended. Absent = this transport cannot ask, so what needs it is refused.
+     */
+    readonly recheck?: () => Promise<string | null>;
+    /** The most one frame's text may be, when this transport takes less than REMOTE_FRAME_MAX_BYTES (the Tynn relay, sealed). */
+    readonly maxFrameBytes?: number;
 }
 
 /** Where connections come from — fancy-ws on a real socket, or the in-memory pair in tests. */

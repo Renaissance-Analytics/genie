@@ -1,9 +1,11 @@
 import { headroomLine } from './headroom.js';
 import { computeDiff } from '@particle-academy/fancy-file-commons';
 import { DIFF_TOO_LARGE, editLabel } from './file-edits.js';
+import { nameAt, pathFrom } from './files-panel.js';
 import type { StreamEvent, ToolKind } from './stream-event.js';
 import type { CommandRunRef } from './command-run.js';
 import { costWords } from './cost-words.js';
+import type { OpenCallState } from './call-state.js';
 
 /**
  * HOW THE STREAM IS READ — the ledger's presentation decisions, with no React in sight.
@@ -106,6 +108,8 @@ export interface LedgerRow {
     meta: string | null;
     /** Hover words for the row (a cost figure's meaning, Tynn #747); absent = none. */
     title?: string | undefined;
+    /** An edit's `main` names a file: its name begins here, and only what stands before it may be cut (Tynn #1306). */
+    fileAt?: number | undefined;
     /** `warn` = a tool still running (the board's amber `running`). */
     metaTone: 'default' | 'bad' | 'warn';
     /**
@@ -128,7 +132,7 @@ export interface LedgerRow {
     /**
      * A short inline statement about what is MISSING from this row's data.
      *
-     * `(kind not reported)` and `(arguments not reported)`. Said once, inline, rather than
+     * `(arguments not reported)`. Said once, inline, rather than
      * drawn as a dash or quietly defaulted — which is the difference between a row that is
      * honest about a gap and a row that invents a category the provider never claimed.
      */
@@ -142,6 +146,8 @@ export interface RowContext {
     diff?: { plus: number; minus: number; newFile: boolean } | undefined;
     /** The agent's name, so its message rows are labelled with it rather than "agent". */
     agentName?: string | undefined;
+    /** The workspace's folder: an edited file in it is said by its path from there (Tynn #1306). */
+    root?: string | undefined;
     /**
      * For a compaction divider: the highest turn that had STARTED before it (the board's `turns 1–11 summarised`).
      * Derived from the ledger's turn markers by the caller, not reported — a compaction summarises the whole context
@@ -153,6 +159,8 @@ export interface RowContext {
      * plan, so a cost figure is what the tokens would cost at API prices, not a charge (Tynn #747).
      */
     onPlan?: boolean | undefined;
+    /** For a call without an end: where it stands (core/call-state.ts). Absent = as the ledger says, running. */
+    open?: OpenCallState | undefined;
 }
 
 /**
@@ -246,7 +254,7 @@ function toolRow(
     // Keep that missing provider category untouched, and do not relabel another server's services tool.
     const input = typeof event.rawInput === 'object' && event.rawInput !== null && !Array.isArray(event.rawInput)
         ? event.rawInput as Record<string, unknown> : null;
-    const serviceCommand = ['services', 'mcp__genie__services', 'genie.services'].includes(event.name ?? '')
+    const serviceCommand = ['services', 'mcp__genie__services', 'genie.services', 'genie-own.services'].includes(event.name ?? '')
         && input?.action === 'exec' && typeof input.command === 'string' && input.command.trim() !== ''
         ? oneLine(input.command) : null;
 
@@ -262,9 +270,12 @@ function toolRow(
     // A native edit (Codex) names its files in its edit list, not in its input (Tynn #440 part C).
     const nativeLabel = isEdit && event.edits !== undefined ? editLabel(event.edits) : null;
     const label = nativeLabel ?? (isEdit ? argument : null) ?? event.title ?? event.name ?? '(tool call)';
+    // The file it edited, by its path from the workspace (Tynn #1306); the whole path is said on hover.
+    const from = (path: string) => pathFrom(context.root, path);
+    const file = nativeLabel !== null ? editLabel(event.edits!, from) : isEdit && argument !== null && typeof input?.file_path === 'string' && argument === oneLine(input.file_path) ? from(argument) : null;
     const main = serviceCommand !== null
-        ? `${event.status === 'completed' ? 'Ran' : event.status === 'failed' ? 'Failed' : event.status === null ? 'Command' : 'Running'} ${serviceCommand} via services`
-        : isEdit ? label : [event.name, titleIsName ? argument : event.title].filter(Boolean).join('  ') || label;
+        ? `${event.status === 'completed' ? 'Ran' : event.status === 'failed' ? 'Failed' : event.status === null || (context.open !== undefined && context.open !== 'running') ? 'Command' : 'Running'} ${serviceCommand} via services`
+        : isEdit ? file ?? label : [event.name, titleIsName ? argument : event.title].filter(Boolean).join('  ') || label;
 
     // `rawInput === null` means the agent did not send this call's arguments — never `{}`. An
     // inspector opened on nothing is a panel that appears and says nothing, which reads as a
@@ -276,8 +287,7 @@ function toolRow(
         : undefined;
 
     const note =
-        event.toolKind === null && serviceCommand === null ? '(kind not reported)'
-        : isEdit && (event.editsOmitted === true || (event.edits?.some((e) => e.diff === undefined) ?? false)) ? DIFF_TOO_LARGE
+        isEdit && (event.editsOmitted === true || (event.edits?.some((e) => e.diff === undefined) ?? false)) ? DIFF_TOO_LARGE
         : isEdit && !hasArguments && event.edits === undefined ? '(arguments not reported)'
         : null;
 
@@ -287,6 +297,7 @@ function toolRow(
         icon,
         tone: isEdit ? 'emerald' : 'muted',
         main,
+        ...(file !== null ? { title: label, fileAt: nameAt(file) } : {}),
         mono: true,
         italic: false,
         clamp: true,
@@ -294,8 +305,8 @@ function toolRow(
         expandable: answer !== undefined,
         ...(answer !== undefined ? { toolOutput: answer } : {}),
         meta: metaFor(event, context, isEdit),
-        metaTone: event.status === 'failed' ? 'bad' : event.status === 'in_progress' || event.status === 'pending' ? 'warn' : 'default',
-        // The board's kind column: the tool's name. A nameless tool gets no kind — its note already says so.
+        metaTone: event.status === 'failed' ? 'bad' : (event.status === 'in_progress' || event.status === 'pending') && context.open !== 'no-answer' ? 'warn' : 'default',
+        // The board's kind column: the tool's name. A nameless tool gets no kind.
         kind: event.name,
         who: null,
         // Two cells, from a REAL diff only; a zero side is absent rather than `+0`.
@@ -313,6 +324,12 @@ function metaFor(
     context: RowContext,
     isEdit: boolean,
 ): string | null {
+    if (event.status === 'pending' || event.status === 'in_progress') {
+        // The same two words for every call; an edit is `applied` only once the provider said so (Tynn #1296).
+        if (context.open === 'no-answer') return 'no answer';
+        if (context.open === 'approval') return 'needs approval';
+        if (isEdit) return 'applying';
+    }
     if (isEdit) {
         if (event.status === null) return null;
         if (event.status === 'failed') return 'failed';
@@ -379,6 +396,9 @@ function argumentSummary(rawInput: unknown): string | null {
     }
     return null;
 }
+
+/** A notice of more letters than this may be cut in a narrow column. */
+const NOTICE_LINE = 60;
 
 export function ledgerRow(row: TimedEvent, context: RowContext = {}): LedgerRow {
     const base = {
@@ -459,7 +479,7 @@ export function ledgerRow(row: TimedEvent, context: RowContext = {}): LedgerRow 
             return { ...base, icon: 'history', tone: 'muted', kind: 'run', main: row.event.resumed ? 'Run started · the agent resumed its conversation (it remembers all of it, including anything from before Genie recorded it)' : 'Run started · a new conversation', lane: null };
 
         case 'earlier':
-            return { ...base, icon: 'history', tone: 'muted', kind: 'earlier', main: `${row.event.count.toLocaleString('en-US')} earlier recorded rows are not shown`, lane: null };
+            return { ...base, icon: 'history', tone: 'muted', kind: 'earlier', main: row.event.count === 0 ? 'The earlier recorded rows could not be read' : `${row.event.count.toLocaleString('en-US')} earlier recorded rows are not shown`, lane: null };
 
         case 'turn': {
             // The board's divider: `Turn 14 · started by you · 14:07:12` (the time is the row's own).
@@ -480,7 +500,8 @@ export function ledgerRow(row: TimedEvent, context: RowContext = {}): LedgerRow 
 
         case 'notice':
             // A rate-limit notice reads as its headroom line, never the provider's raw sentence with an ISO date.
-            return { ...base, icon: 'info', tone: 'amber', main: row.event.headroom ? headroomLine(row.event.headroom, row.event.account ?? null) : row.event.message, lane: null, ...(row.event.commandRun ? { commandRun: row.event.commandRun } : {}) };
+            // One too long for its line opens on a click: what the person can do stands at its end (Tynn #1315).
+            return { ...base, icon: 'info', tone: 'amber', main: row.event.headroom ? headroomLine(row.event.headroom, row.event.account ?? null) : row.event.message, lane: null, ...(!row.event.headroom && !row.event.commandRun && row.event.message.length > NOTICE_LINE ? { expandable: true, full: row.event.message } : {}), ...(row.event.commandRun ? { commandRun: row.event.commandRun } : {}) };
 
         case 'approval': {
             // The decision, in one line: `allowed · php artisan migrate --force`. The tool, when the request named one.
@@ -629,6 +650,20 @@ function outputOf(e: Extract<StreamEvent, { kind: 'tool' }>): Pick<typeof e, 'ou
     };
 }
 
+type ToolEvent = Extract<StreamEvent, { kind: 'tool' }>;
+
+/** A call's later frame `e` put into the call as known so far. The one rule: joinToolCalls and StreamPrep both use it (Tynn #1296). */
+export function joinToolFrame(call: ToolEvent, e: ToolEvent): ToolEvent {
+    const { output: _o, outputBytes: _b, outputFile: _f, edits: _e, editsOmitted: _m, ...p } = call;
+    const output = e.output !== undefined ? outputOf(e) : outputOf(call);
+    // A native edit's list: the latest that carried one (the completed call describes what was applied).
+    const edits = e.edits !== undefined || e.editsOmitted === true ? e : call;
+    return {
+        ...p, name: p.name ?? e.name, title: p.title ?? e.title, toolKind: p.toolKind ?? e.toolKind, rawInput: p.rawInput ?? e.rawInput, status: e.status, ...output,
+        ...(edits.edits !== undefined ? { edits: edits.edits } : {}), ...(edits.editsOmitted === true ? { editsOmitted: true as const } : {}),
+    };
+}
+
 export function joinToolCalls(rows: readonly TimedEvent[]): TimedEvent[] {
     const out: TimedEvent[] = [];
     const at = new Map<string, number>();
@@ -638,12 +673,7 @@ export function joinToolCalls(rows: readonly TimedEvent[]): TimedEvent[] {
         const i = at.get(e.toolCallId);
         if (i === undefined) { at.set(e.toolCallId, out.length); out.push(r); continue; }
         const prev = out[i]!;
-        const { output: _o, outputBytes: _b, outputFile: _f, ...p } = prev.event as typeof e;
-        const output = e.output !== undefined ? outputOf(e) : outputOf(prev.event as typeof e);
-        // A native edit's list: the latest that carried one (the completed call describes what was applied).
-        const edits = e.edits !== undefined || e.editsOmitted === true ? { edits: e.edits, editsOmitted: e.editsOmitted } : { edits: p.edits, editsOmitted: p.editsOmitted };
-        const { edits: _e, editsOmitted: _m, ...q } = p;
-        out[i] = { ...prev, event: { ...q, name: p.name ?? e.name, title: p.title ?? e.title, toolKind: p.toolKind ?? e.toolKind, rawInput: p.rawInput ?? e.rawInput, status: e.status, ...output, ...(edits.edits !== undefined ? { edits: edits.edits } : {}), ...(edits.editsOmitted === true ? { editsOmitted: true as const } : {}) } };
+        out[i] = { ...prev, event: joinToolFrame(prev.event as typeof e, e) };
     }
     return out;
 }
@@ -757,19 +787,19 @@ function editCountsOf(rawInput: unknown): ReturnType<typeof editLineCounts> {
  * THE STREAM'S ROWS ACROSS PUSHES (genie#1340): a row the push did not change is the SAME object it was, so a memoised
  * row does not draw again. The host keeps a ledger row's object while it is unchanged and replaces it when it changes
  * (core/agent-push-wire.ts), and StreamPrep keeps its rows the same way; so a row is mapped again only when its object or
- * what its context says (duration, diff, agent name, summarised turns, whether the account is on a plan) changed. An edit's diff, when not given, is
+ * what its context says (duration, diff, agent name, workspace, summarised turns, whether the account is on a plan, where an open call stands) changed. An edit's diff, when not given, is
  * counted from its own input once per edit.
  */
 export class LedgerRowCache {
-    readonly #kept = new WeakMap<TimedEvent, { durationMs: number | undefined; diff: RowContext['diff']; agentName: string | undefined; summarisedTurns: number | undefined; onPlan: boolean | undefined; out: LedgerRow }>();
+    readonly #kept = new WeakMap<TimedEvent, { durationMs: number | undefined; diff: RowContext['diff']; agentName: string | undefined; root: string | undefined; summarisedTurns: number | undefined; onPlan: boolean | undefined; open: OpenCallState | undefined; out: LedgerRow }>();
 
     row(row: TimedEvent, context: RowContext = {}): LedgerRow {
         const e = row.event;
         const diff = context.diff ?? (e.kind === 'tool' && e.toolKind === 'edit' ? editCountsFor(e) ?? undefined : undefined);
         const kept = this.#kept.get(row);
-        if (kept && kept.durationMs === context.durationMs && kept.agentName === context.agentName && kept.summarisedTurns === context.summarisedTurns && kept.onPlan === context.onPlan && sameDiff(kept.diff, diff)) return kept.out;
+        if (kept && kept.durationMs === context.durationMs && kept.agentName === context.agentName && kept.root === context.root && kept.summarisedTurns === context.summarisedTurns && kept.onPlan === context.onPlan && kept.open === context.open && sameDiff(kept.diff, diff)) return kept.out;
         const out = ledgerRow(row, diff === undefined ? context : { ...context, diff });
-        this.#kept.set(row, { durationMs: context.durationMs, diff, agentName: context.agentName, summarisedTurns: context.summarisedTurns, onPlan: context.onPlan, out });
+        this.#kept.set(row, { durationMs: context.durationMs, diff, agentName: context.agentName, root: context.root, summarisedTurns: context.summarisedTurns, onPlan: context.onPlan, open: context.open, out });
         return out;
     }
 }

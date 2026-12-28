@@ -68,6 +68,14 @@ export function unusedAdopted(i: ServiceInstance): boolean {
     return i.adopted === 'v1' && Object.keys(i.slices ?? {}).length === 0;
 }
 
+/**
+ * Genie's own shared Mailpit with no workspace on it (Tynn #1242): made for the Inbox. Started with the rest when Docker is
+ * up, but not a reason to start Docker: with Docker down, opening the Inbox says so.
+ */
+export function mailForInboxOnly(i: ServiceInstance): boolean {
+    return i.engine === 'mailpit' && i.scope.kind === 'shared' && i.adopted === undefined && i.slices !== undefined && Object.keys(i.slices).length === 0;
+}
+
 export type EngineOutcome =
     | { readonly id: string; readonly outcome: 'running' }
     | { readonly id: string; readonly outcome: 'started' }

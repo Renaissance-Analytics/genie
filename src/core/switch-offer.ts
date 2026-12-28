@@ -1,5 +1,6 @@
+import type { AccountPayment } from './account-payment.js';
 import type { AccountHeadroom } from './headroom-board.js';
-import { usedPct, windowWords, type WindowReading } from './headroom.js';
+import { LIMIT_DANGER_LEFT_PCT, usedPct, windowWords, type WindowReading } from './headroom.js';
 
 /**
  * SWITCH OFFERS (Tynn #481, Accounts S8). The owner: when a limit is near, "a one-click switch offer, never automatic", and
@@ -13,7 +14,7 @@ import { usedPct, windowWords, type WindowReading } from './headroom.js';
 export type SwitchOfferWindows = '5h' | 'weekly' | 'both';
 export const SWITCH_OFFER_WINDOWS_SETTING = 'switch_offer_windows' as const;
 /** "Near": this share of a window left, or less (decision 2, approved 2026-11-07). */
-export const SWITCH_OFFER_LEFT_PCT = 10;
+export const SWITCH_OFFER_LEFT_PCT = LIMIT_DANGER_LEFT_PCT;
 
 const CHOICES: ReadonlySet<string> = new Set(['5h', 'weekly', 'both']);
 
@@ -41,8 +42,10 @@ export function nearLimit(r: WindowReading): boolean {
 /**
  * `signedIn` (Tynn #1160, Codex too since issue #860): whether the provider's CLI says somebody is signed in to it, `null` when that is
  * not known. Absent: nobody was asked, and it is offered.
+ * `payment` (Tynn #1205): how it is paid. Absent is not known, which is treated as paid per use.
+ * `nobody`: nobody has ever signed in to it (the provider's own folder before its first sign-in).
  */
-export interface KnownAccount { readonly id: string; readonly provider: string; readonly label: string; readonly signedIn?: boolean | null }
+export interface KnownAccount { readonly id: string; readonly provider: string; readonly label: string; readonly signedIn?: boolean | null; readonly payment?: AccountPayment; readonly nobody?: true }
 
 /**
  * An account the offer suggests, and what is known of its room in the window: `reported` (its last reading, with the figure),
@@ -81,7 +84,7 @@ export interface SwitchOffer {
  * with more room than the near window and not near themselves, best first; one whose every window has reset since its last
  * reading counts as full. Then (the coordinator, 2026-11-16) the accounts never read, marked room unknown, in the book's
  * order: a second account that has never been active is exactly the one the person would switch to. ONLY SIGNED-IN ACCOUNTS
- * (Tynn #1160): one that is signed out, or not known to be signed in, is not a switch but a sign-in, and is not suggested.
+ * (Tynn #1160): one that is signed out, or not known to be signed in, is not a switch but a sign-in, and is not suggested. ONLY SUBSCRIPTIONS (Tynn #1205).
  */
 export function switchTargets(
     from: { provider: string; accountId: string; window: string; leftPct: number },
@@ -93,6 +96,8 @@ export function switchTargets(
     for (const account of known) {
         if (account.provider !== from.provider || account.id === from.accountId) continue;
         if (account.signedIn !== undefined && account.signedIn !== true) continue;
+        // Nor one paid per use, or that may be (Tynn #1205): spending is only ever the person's own choice.
+        if (account.payment !== 'subscription') continue;
         const windows = readings.find((x) => x.provider === from.provider && x.accountId === account.id)?.windows ?? [];
         if (windows.length === 0) { unknown.push({ accountId: account.id, label: account.label, room: 'unknown', leftPct: null, resetsAtMs: null, window: null }); continue; }
         const live = windows.filter((w): w is Extract<WindowReading, { refreshed: false }> => !w.refreshed);

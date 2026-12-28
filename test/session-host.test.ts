@@ -347,12 +347,15 @@ describe('probing — what the Dashboard reads', () => {
          * `{"running":false,"turnState":"stopped","failure":null}` on screen, while prism-acp
          * had said `failed to spawn Codex (Error)`.
          */
+        // Its CLI is here: one that is not is said as that instead (start-not-installed.test.tsx).
+        vi.stubEnv(`GENIE2_${record().provider.toUpperCase()}_BINARY`, process.execPath);
         const r = record();
         host.start(r, dir);
 
         events.onProtocolError?.('failed to spawn Codex (Error)');
         events.onExit?.(1, null);
 
+        vi.unstubAllEnvs();
         const live = host.probe(r.id);
         // And HOW it died, as node reported it — the Process ended block reads `exit 1` from this.
         expect(live?.failure).toEqual({ reason: 'failed to spawn Codex (Error)', fixes: ['Restart'], exit: { code: 1, signal: null }, at: now });

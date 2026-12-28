@@ -118,6 +118,10 @@
       "licence": "Unicode-3.0",
       "reason": "Its text is below."
     },
+    "go:github.com/zeebo/blake3@v0.2.4": {
+      "licence": "CC0-1.0",
+      "reason": "Its text is below."
+    },
     "npm:@particle-academy/fancy-auto-common@0.2.0": {
       "licence": "MIT",
       "reason": "This version came without its licence text; it is below as its publisher put it in its repository, added after version 0.2.0.",

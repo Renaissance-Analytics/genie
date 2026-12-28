@@ -9,6 +9,7 @@ import { Dashboard, type DashboardWaiting } from '../src/renderer/components/Das
 import { EMPTY_NOTICES, isNoticeToast, noticeReducer, noticeView } from '../src/core/genie-notices.js';
 import { NoticeToastStack } from '../src/renderer/components/NoticeToasts.js';
 import { needsYouRows } from '../src/core/waiting.js';
+import { sentKey } from '../src/core/sent-answers.js';
 
 /**
  * THE DECK, MERGED INTO THE DASHBOARD (Tynn #730, the owner's option B): no separate Waiting section — each agent's row
@@ -58,6 +59,15 @@ const ssr = (w: DashboardWaiting | null = waiting()): string => renderToStaticMa
     <Dashboard rows={ROWS} workspaces={WORKSPACES} onOpenAgent={noop} onAddAgent={noop} {...(w !== null ? { waiting: w } : {})} />,
 );
 const count = (s: string, re: RegExp): number => s.match(re)?.length ?? 0;
+
+it('AN APPROVAL THE HOST WOULD NOT TAKE says why on its agent’s row too, and on no other (Tynn #1255)', () => {
+    const own = item('appr_2', { agentId: 'a_vesper', agentName: 'vesper' });
+    const open = { items: [APPROVAL, own], initiallyOpen: ['a_meridian', 'a_vesper'] };
+    expect(count(ssr(waiting(open)), /data-approval-refusal/g)).toBe(0); // CONTROL
+    const html = ssr(waiting({ ...open, refusedAnswer: { key: sentKey(own), reason: 'The disk is full.', note: '' } }));
+    expect(count(html, /data-approval-refusal/g)).toBe(1);
+    expect(html.indexOf('The disk is full.')).toBeGreaterThan(html.indexOf('data-waiting-items="a_vesper"'));
+});
 /** One agent row's markup, so an assertion cannot read a sibling's. */
 function rowHtml(html: string, id: string): string {
     const start = html.indexOf(`data-agent="${id}"`);

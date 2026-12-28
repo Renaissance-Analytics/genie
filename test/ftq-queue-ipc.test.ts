@@ -42,12 +42,12 @@ describe('the queue’s calls, page → preload → main → controller', () => 
         const api = ipc.exposed.get('genieQuestion')!;
 
         await api.remote?.({ kind: 'answer', id: 'remote:7:q_wren', selections: [['A']], notes: ['ship it'] });
-        await api.remote?.({ kind: 'dismiss', id: 'remote:7:q_kai', notes: ['not now'] });
+        await api.remote?.({ kind: 'dismiss', id: 'remote:7:q_kai', notes: ['not now'], revision: 3 });
         await api.select?.('q_wren');
         await api.draft?.('q_kai', { selections: [['B']], notes: ['use the staging one'], revision: 0 });
         expect(ipc.invoked).toEqual([
             ['question:remote', { kind: 'answer', id: 'remote:7:q_wren', selections: [['A']], notes: ['ship it'] }],
-            ['question:remote', { kind: 'dismiss', id: 'remote:7:q_kai', notes: ['not now'] }],
+            ['question:remote', { kind: 'dismiss', id: 'remote:7:q_kai', notes: ['not now'], revision: 3 }],
             ['question:select', 'q_wren'],
             ['question:draft', 'q_kai', { selections: [['B']], notes: ['use the staging one'], revision: 0 }],
         ]);
@@ -56,8 +56,8 @@ describe('the queue’s calls, page → preload → main → controller', () => 
         // Main's handlers, given what the preload sent: the id reaches the controller with the answer, exactly once each.
         for (const [channel, ...args] of ipc.invoked) await ipc.handlers.get(channel as string)!({}, ...args);
         expect(calls).toEqual([
-            ['answer', [['A']], ['ship it'], 'remote:7:q_wren', []], // [] = no images in its notes (Tynn #1105)
-            ['dismiss', ['not now'], 'remote:7:q_kai'],
+            ['answer', [['A']], ['ship it'], 'remote:7:q_wren', [], undefined], // [] = no images in its notes (Tynn #1105); then the version, when one was named (Tynn #1250)
+            ['dismiss', ['not now'], 'remote:7:q_kai', 3],
             ['select', 'q_wren'],
             ['draft', 'q_kai', { selections: [['B']], notes: ['use the staging one'], revision: 0 }],
         ]);

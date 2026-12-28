@@ -12,10 +12,10 @@ import { control } from './helpers/control-markup.js';
  */
 
 const presets = [{ id: 'fit', label: 'Fit' }, { id: 'desktop', label: 'Desktop 1280' }, { id: 'laptop', label: 'Laptop 1024' }, { id: 'tablet', label: 'Tablet 768' }, { id: 'mobile', label: 'Mobile 390' }];
-const tab = (id: string, over: Partial<BrowserSnapshot['tabs'][number]> = {}) => ({ id, url: `https://${id}.gen/`, title: null, loading: false, canGoBack: false, canGoForward: false, error: null, ...over });
+const tab = (id: string, over: Partial<BrowserSnapshot['tabs'][number]> = {}) => ({ id, machine: 'local', url: `https://${id}.gen/`, title: null, loading: false, canGoBack: false, canGoForward: false, error: null, ...over });
 const snap = (over: Partial<BrowserSnapshot> = {}): BrowserSnapshot => ({ notice: null, tabs: [], active: null, presetId: 'fit', presets, sites: ['tynn.gen', 'moic.gen'], ...over });
 const noop = () => {};
-const handlers = { onNavigate: noop, onOpen: noop, onActivate: noop, onClose: noop, onNewTab: noop, onBack: noop, onForward: noop, onReload: noop, onPreset: noop };
+const handlers = { onNavigate: noop, onOpen: noop, onActivate: noop, onClose: noop, onNewTab: noop, onBack: noop, onForward: noop, onReload: noop, onPreset: noop, onMachine: noop };
 const render = (s: BrowserSnapshot, extra: { refusal?: string | null } = {}) => renderToStaticMarkup(<GenieBrowserChrome onSitesMenu={async () => null} snapshot={s} refusal={extra.refusal ?? null} {...handlers} />);
 
 describe('a notice', () => {

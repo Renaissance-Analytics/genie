@@ -54,7 +54,7 @@ describe('#962 — the problems strip: one row and ONE button per problem', () =
     it('names each problem with the action that fixes it — the security fix, Docker missing, the signed-out CLI (COUNTED: three)', () => {
         const problems = toolchainProblems(SCENE);
         expect(problems.map((p) => p.key)).toEqual(['php:8.4.11', 'docker', 'codex']);
-        expect(problems[0]).toMatchObject({ card: 'php', label: 'Install 8.4.27', action: { kind: 'toolchain.installPhp', version: '8.4.27', consent: true } });
+        expect(problems[0]).toMatchObject({ card: 'php', label: 'Update to 8.4.27', action: { kind: 'toolchain.installPhp', version: '8.4.27', consent: true } });
         expect(problems[0]!.why).toMatch(/CVE-2026-4417/);
         expect(problems[0]!.why).toMatch(/3 sites run on it/);
         expect(problems[1]).toMatchObject({ card: 'docker', label: 'Install Docker', note: 'asks once', action: { kind: 'toolchain.install', tool: 'docker', consent: true } });
@@ -129,12 +129,12 @@ describe('#962 — logo cards grouped by type, ONE primary action each', () => {
         }
     });
 
-    it('a language card shows its versions as chips, the default starred; its primary installs the default’s patch', () => {
+    it('a language card shows its versions as chips, the default starred; its primary updates to the default’s patch', () => {
         const php = card(render(SCENE), 'php');
         expect(php).toMatch(/data-version-chip="php:8\.4\.11"[^>]*data-default="true"/);
         expect(php).toMatch(/data-version-chip="php:8\.3\.26"[^>]*data-default="false"/);
         expect(php).toMatch(/data-card-primary="patch"[^>]*data-version="8\.4\.27"/);
-        expect(php).toContain('Install 8.4.27');
+        expect(php).toContain('Update to 8.4.27');
         // a language Genie installs side by side is never replaced by one "Update to 8.5.2" button
         expect(php).not.toMatch(/8\.5\.2/);
     });

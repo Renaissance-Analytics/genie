@@ -289,7 +289,10 @@ const valueOf = (cdp, selector) => cdp.evaluate(`Number(document.querySelector($
 async function volumeProof(cdp) {
     const MASTER = '[data-sound-master] input[type="range"]';
     const MUTE = '[data-action="sound-mute"]';
-    const column = await cdp.evaluate(`Math.round(document.querySelector('[data-settings-page="notifications"]')?.parentElement?.clientWidth ?? 0)`);
+    // The page's OWN width, as it fills the column: its parent is a wrapper with no box (display: contents, Tynn #1265),
+    // whose width reads 0 however long it is waited for (1224-060023-924e49, 1224-080704-954cf4).
+    await waitFor(cdp, `Boolean(document.querySelector('[data-settings-page="notifications"]')?.clientWidth)`, 10_000);
+    const column = await cdp.evaluate(`Math.round(document.querySelector('[data-settings-page="notifications"]')?.clientWidth ?? 0)`);
     check(column >= 400, 'V0. the Notifications column is wide enough to use (>= 400 px as drawn)', `${column} px`);
     check(await waitFor(cdp, `Boolean(document.querySelector(${JSON.stringify(MASTER)}))`, 10_000), 'V1. Notifications has a master volume slider');
     check((await valueOf(cdp, MASTER)) === 100, 'V2. a fresh home is at 100%', String(await valueOf(cdp, MASTER)));

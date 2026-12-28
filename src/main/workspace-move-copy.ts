@@ -313,8 +313,10 @@ async function unlinkLink(path: string): Promise<void> {
  * REMOVE A TREE WITHOUT EVER FOLLOWING A LINK (Tynn #1133): what a rollback removes a partial copy with. Each entry is read
  * with lstat; a link is unlinked (the link, not its target) and never descended into; a folder is emptied and removed; a
  * file is unlinked. Nothing outside `path` can be reached. A path that is not there is already removed.
+ * `atOnce`: how many entries of one folder go together; 1 is one operation at a time (Tynn #1240: a delete in the background).
  */
-export async function removeTreeNoFollow(path: string): Promise<void> {
+export async function removeTreeNoFollow(path: string, atOnce = 16): Promise<void> {
+    if (!(atOnce >= 1)) throw new Error('a tree is removed at least one entry at a time');
     let s;
     try { s = await lstat(path); } catch (error) { if (code(error) === 'ENOENT') return; throw error; }
     if (s.isSymbolicLink()) { await unlinkLink(path); return; }
@@ -322,7 +324,7 @@ export async function removeTreeNoFollow(path: string): Promise<void> {
     // A folder its owner cannot read, enter or write (a copied 0500 folder, Tynn #1143) is opened first, or nothing in it could go.
     if (!WIN && (s.mode & 0o700) !== 0o700) await chmod(path, (s.mode & 0o7777) | 0o700).catch(() => {});
     const names = await readdir(path);
-    for (let i = 0; i < names.length; i += 16) await Promise.all(names.slice(i, i + 16).map((name) => removeTreeNoFollow(join(path, name))));
+    for (let i = 0; i < names.length; i += atOnce) await Promise.all(names.slice(i, i + atOnce).map((name) => removeTreeNoFollow(join(path, name), atOnce)));
     try {
         await rmdir(path);
     } catch (error) {

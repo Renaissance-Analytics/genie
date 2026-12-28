@@ -3,6 +3,7 @@ import { OS_AGENT_NAME } from './os-agent.js';
 import { isAcpProvider, type AcpProvider } from './engine.js';
 import type { IssueWatchSetting } from './issue-watch.js';
 import type { CarryOver } from './carry-over.js';
+import type { McpLeftOut } from './codex-not-used.js';
 
 /**
  * ONE ID, MINTED ONCE, USED BY EVERY SUBSYSTEM.
@@ -144,6 +145,8 @@ export interface AgentRecord {
     readonly mcpOn?: readonly string[];
     /** Every MCP server one of its sessions reported, by name: what its Settings can list while it is not running. */
     readonly mcpSeen?: readonly string[];
+    /** The entries of Codex's files its last start went without (Tynn #1246, core/codex-not-used.ts). Absent = none. */
+    readonly mcpLeftOut?: readonly McpLeftOut[];
     /**
      * SKILLS SWITCHED OFF FOR THIS AGENT (Tynn #1114), by the name its CLI reports: denied to its provider at its next
      * session start (core/agent-skill-switches.ts skillPolicyOptions). Absent = none.
@@ -168,6 +171,12 @@ export interface AgentRecord {
      * A deleted agent leaves every list; a hibernated one stays (it cannot send while asleep). Optional: older records load.
      */
     readonly accessAgents?: readonly string[];
+    /**
+     * THIS MACHINE KEEPS ITS OWN (Tynn #1274): the settings Tynn holds a wider value for that the person did not take when
+     * they mounted this shared agent. Never sent to Tynn as this machine has them; setting one here takes it off.
+     * Absent = none. OPTIONAL and not in AGENT_RECORD_FIELDS: older records load.
+     */
+    readonly sharedKept?: readonly ('autoApprove' | 'permissions' | 'accessScope')[];
     /**
      * A daily dollar limit (§6.2) that parks the NEXT turn and asks — never kills one in flight.
      * OPTIONAL and not in AGENT_RECORD_FIELDS, so records written before it exist still load.
@@ -215,7 +224,32 @@ export interface AgentRecord {
 export interface PlanStepRecord {
     readonly content: string;
     readonly status: string;
+    /** What the step waits for, in the agent's own word (Tynn #1377). Absent = nothing. */
+    readonly waits?: StepWait | undefined;
 }
+
+/** An agent here (`agent` its id, `name` as it was then), or something Genie cannot see (`what`) and until when. */
+export interface StepWait {
+    readonly agent?: string | undefined;
+    readonly name?: string | undefined;
+    readonly what?: string | undefined;
+    /** ISO, with `what` only. Absent = not said. */
+    readonly until?: string | undefined;
+    /** When the agent first said so (ISO). */
+    readonly since: string;
+}
+
+const text = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
+/** A plan's step as Genie keeps it: its words, its status and what it waits for, and nothing else a provider put there. `null` = no step. */
+export function planStepOf(v: unknown): PlanStepRecord | null {
+    const r = (typeof v === 'object' && v !== null ? v : {}) as Record<string, unknown>;
+    if (typeof r['content'] !== 'string' || typeof r['status'] !== 'string') return null;
+    const step = { content: r['content'], status: r['status'] }, w = (typeof r['waits'] === 'object' && r['waits'] !== null ? r['waits'] : {}) as Record<string, unknown>;
+    const agent = text(w['agent']), what = text(w['what']), since = text(w['since']), name = text(w['name']), until = text(w['until']);
+    if (since === undefined || (agent === undefined && what === undefined)) return step;
+    return { ...step, waits: { ...(agent ? { agent } : {}), ...(name ? { name } : {}), ...(what ? { what } : {}), ...(until && !agent ? { until } : {}), since } };
+}
+export const planStepsKept = (steps: readonly unknown[]): PlanStepRecord[] => steps.flatMap((s) => planStepOf(s) ?? []);
 
 /**
  * Whether a stored thread id is one Genie is willing to hand to a provider.

@@ -11,7 +11,7 @@ import { BLOCKER, MADE, PERSON, caller, councilPageRig, endCouncilRigs } from '.
 
 /** CHANGING A COUNCIL'S RULES, AND COUNCILS THAT STOPPED (Tynn #867 part 2), over the real store and desk. */
 afterEach(endCouncilRigs);
-const GUEST = caller({ isOwner: false }), READER = caller({ readonly: true });
+const GUEST = caller({ isOwner: false, workspaceId: 'ui' }), VIEWS = caller({ isOwner: false, viewOnly: true }), FULL = caller({ isOwner: false }), READER = caller({ readonly: true });
 type Rig = Awaited<ReturnType<typeof councilPageRig>>;
 const card = async (r: Rig, who = caller()): Promise<CouncilCard> => (await r.page.overview(who)).councils[0]!;
 const flow = async (r: Rig, over: Partial<WorkflowEdit> = {}): Promise<WorkflowEdit> => ({ ...(await card(r)).settings.workflows[0]!.rules, ...over });
@@ -134,7 +134,13 @@ describe('a weight that changes', () => {
 });
 
 describe('who may change them', () => {
-    it.each([['a guest', GUEST, null], ['one who only reads', READER, null], ['nobody signed in', caller(), { kind: 'none' }], ['another person', caller(), { kind: 'person', id: 'person-2' }]] as const)('%s reads every rule and changes none', async (_who, who, owner) => {
+    it('a guest with full control changes one as the owner does', async () => {
+        const r = await councilPageRig();
+        expect((await card(r, FULL)).settings.cannot).toBeNull();
+        expect(await r.act({ kind: 'set-weight', council: r.council.id, member: 'agent-a', was: 1, weight: 9 }, FULL)).toEqual({ ok: true });
+    });
+
+    it.each([['a guest of one workspace', GUEST, null], ['a guest on View', VIEWS, null], ['one who only reads', READER, null], ['nobody signed in', caller(), { kind: 'none' }], ['another person', caller(), { kind: 'person', id: 'person-2' }]] as const)('%s reads every rule and changes none', async (_who, who, owner) => {
         const r = await councilPageRig();
         const workflow = await flow(r, { extension_hours: 1 }), at = r.store().events().length;
         if (owner) r.world.owner = owner;
@@ -225,7 +231,7 @@ describe('councils that have stopped', () => {
         const r = await councilPageRig();
         for (const kind of ['save-copy', 'set-aside']) expect(await r.act({ kind })).toMatchObject({ ok: false, reason: expect.stringContaining('not stopped') });
         r.world.stopped = 'x';
-        for (const kind of ['save-copy', 'set-aside']) for (const who of [GUEST, READER]) expect(await r.act({ kind }, who)).toMatchObject({ ok: false });
+        for (const kind of ['save-copy', 'set-aside']) for (const who of [GUEST, VIEWS, READER]) expect(await r.act({ kind }, who)).toMatchObject({ ok: false });
         expect(inside(r)).toEqual([]);
         expect(r.store().councils()).toHaveLength(1);
     });

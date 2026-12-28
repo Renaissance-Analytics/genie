@@ -10,6 +10,7 @@ import type { AgentRecord } from '../core/identity.js';
 import type { ProcessTree } from '../core/process-tree.js';
 import { workspaceDisplayName } from '../core/workspace-name.js';
 import { AccountsHost } from './accounts-host.js';
+import { AgentChats } from './agent-chats.js';
 import { AttentionStore } from './attention-store.js';
 import { askAndWait } from './doctor-mcp.js';
 import { genieToolDeps } from './genie-tool-deps.js';
@@ -56,8 +57,6 @@ export interface DoctorRunOptions {
     /** Tests only: the drivers the agent's session starts with. Absent = the real providers. */
     readonly driverFor?: DriverFor;
     readonly processTree?: ProcessTree;
-    /** Tests: whether an account's history holds a conversation (SessionHost's own probe when absent). */
-    readonly threadInAccount?: (threadId: string, configDir: string | null) => 'present' | 'absent' | 'indeterminate';
 }
 
 interface Opened {
@@ -67,6 +66,7 @@ interface Opened {
     readonly host: SessionHost;
     readonly server: GenieMcpServer;
     readonly knowledge: KnowledgeStore;
+    readonly inbox: InboxStore;
 }
 
 /** A workspace's name as every surface shows it: project.json's, else the folder (core/workspace-name.ts). */
@@ -98,8 +98,8 @@ export class DoctorRun {
     }
 
     /**
-     * Fresh copies of Genie's stores in `besideHome`: every runtime JSON file, the inbox's mail, and the knowledge
-     * database by `VACUUM INTO` (a consistent copy of a live WAL database, taken through a read-only connection).
+     * Fresh copies of Genie's stores in `besideHome`: every runtime JSON file, and the mail and the
+     * knowledge databases by `VACUUM INTO` (a consistent copy of a live WAL database, taken through a read-only connection).
      * Attachment bytes are not copied; the agent sees the mail, not old attachments.
      */
     #copyStores(): void {
@@ -110,9 +110,10 @@ export class DoctorRun {
         if (!existsSync(from)) return;
         for (const name of readdirSync(from)) if (name.endsWith('.json')) copyFileSync(join(from, name), join(to, name));
         if (existsSync(join(from, 'inbox', 'mail.json'))) copyFileSync(join(from, 'inbox', 'mail.json'), join(to, 'inbox', 'mail.json'));
-        if (existsSync(join(from, 'knowledge.db'))) {
-            const target = join(to, 'knowledge.db').split("'").join("''");
-            const db = new DatabaseSync(join(from, 'knowledge.db'), { readOnly: true });
+        for (const name of ['knowledge.db', join('inbox', 'mail.db')]) {
+            if (!existsSync(join(from, name))) continue;
+            const target = join(to, name).split("'").join("''");
+            const db = new DatabaseSync(join(from, name), { readOnly: true });
             try { db.exec(`VACUUM INTO '${target}'`); } finally { db.close(); }
         }
     }
@@ -121,12 +122,23 @@ export class DoctorRun {
      * Genie's account book, read (Tynn #1142): never made (no book, no lookup: the provider's default home, as before), and a
      * book that cannot be read never stops doctor, which is there to repair a broken install.
      */
-    async #accounts(home: string): Promise<(SessionAccounts & { readonly accountReady: (account: AccountRecord) => string | null }) | null> {
+    async #accounts(home: string): Promise<(SessionAccounts & { readonly accountReady: (account: AccountRecord) => string | null; readonly chatReady: (record: AgentRecord, account: AccountRecord, free: boolean) => void }) | null> {
         if (!existsSync(join(runtimeDir(home), 'accounts.json'))) return null;
         try {
             const book = await AccountsHost.open({ root: home, legacyHomes: legacyProviderHomes() });
+            // The agent's chat is where its CLI looks for it here too (Tynn #1244). Beside a running Genie no folder is set aside: this
+            // cannot see what runs in it.
+            const chats = new AgentChats({
+                places: (provider) => book.chatPlaces(provider),
+                join: (account, free) => { if (account.configDir !== undefined) (account.provider === 'codex' ? book.prepareCodexDir(account.configDir, free) : book.prepareClaudeDir(account.configDir, free)); },
+                log: () => {},
+            });
             // A Codex account's links are looked at before its start here too (Tynn #1190).
-            return { ...sessionAccountsOf(book), accountReady: (account) => accountStartRefusal(account, (dir) => book.prepareCodexDir(dir)) };
+            return {
+                ...sessionAccountsOf(book),
+                accountReady: (account) => accountStartRefusal(account, (dir) => book.prepareCodexDir(dir)),
+                chatReady: (record, account, free) => { chats.ready(record, account, free && home === this.#o.genieHome); },
+            };
         } catch {
             return null;
         }
@@ -181,9 +193,7 @@ export class DoctorRun {
                 userData: this.#o.genieHome,
                 ...(this.#o.driverFor ? { driverFor: this.#o.driverFor } : {}),
                 ...(this.#o.processTree ? { processTree: this.#o.processTree } : {}),
-                ...(this.#o.threadInAccount ? { threadInAccount: this.#o.threadInAccount } : {}),
-                // The accounts normal Genie starts on (Tynn #1142): the active one, and the one whose history holds the
-                // conversation when the active one's does not (#1131), read from Genie's account book (or doctor's copy of it).
+                // The account normal Genie starts on (Tynn #1142): the active one, read from Genie's account book (or doctor's copy of it).
                 ...(accounts ?? {}),
                 mcpServersFor: (record) => genieMcpServers(endpoint, book.keyFor(record.id)),
                 // A TRIAL OF THE TRUST GATE: this one agent starts as an untrusted workspace's does, when the trial asks for it. Doctor's alone.
@@ -195,7 +205,7 @@ export class DoctorRun {
                 onPlan: (agentId, steps) => { void registry.setPlan(agentId, steps); },
             });
             sessions = host;
-            return { beside, registry, host, server, knowledge };
+            return { beside, registry, host, server, knowledge, inbox };
         })();
         return this.#opened;
     }
@@ -280,11 +290,12 @@ export class DoctorRun {
             tool('agentWaiting', 'What the agent waits on', 'The approval the started agent is parked on, or none.', {}, [], async () => {
                 if (!this.#current) return err('no agent is started');
                 const parked = (await this.#opened!).host.probe(this.#current.id)?.pendingApproval ?? null;
-                return ok({ waiting: parked ? { what: parked.question, options: parked.options.map((o) => o.id) } : null });
+                return ok({ waiting: parked ? { request: parked.request ?? null, what: parked.question, options: parked.options.map((o) => o.id) } : null });
             }),
-            tool('answerApproval', 'Answer the agent', 'Answer the approval the started agent is parked on, by the option’s id.', { option: { type: 'string' } }, ['option'], async (args) => {
+            tool('answerApproval', 'Answer the agent', 'Answer the approval the started agent is parked on: its request and the option’s id, as agentWaiting gives them.', { request: { type: 'string' }, option: { type: 'string' } }, ['request', 'option'], async (args) => {
                 if (!this.#current) return err('no agent is started');
-                const r = (await this.#opened!).host.answerApproval(this.#current.id, String(args.option));
+                if (typeof args.request !== 'string' || args.request === '') return err('which request? agentWaiting gives it');
+                const r = (await this.#opened!).host.answerApproval(this.#current.id, String(args.option), '', args.request);
                 return r.ok ? ok({ answered: args.option }) : err(r.reason);
             }),
             tool('stopAgent', 'Stop the agent', 'Stop the started agent. Its thread and records are kept.', {}, [], async () => {
@@ -307,5 +318,6 @@ export class DoctorRun {
         clearDoctorHold(this.#o.genieHome);
         await opened.server.stop();
         opened.knowledge.close?.();
+        await opened.inbox.close();
     }
 }

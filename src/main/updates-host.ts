@@ -1,7 +1,8 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, isAbsolute } from 'node:path';
 import { channelFrom, type UpdateChannel } from '../core/update-channel.js';
 import type { AgentId } from '../core/identity.js';
+import type { UpdateFailedRecord, UpdateFailedSource } from '../core/update-failed.js';
 import { recordShutdown, recordThenStopAll } from './shutdown-record.js';
 import { AUTO_CHECK, UpdateHost, type DrainAgentsPort, type UpdateHostOptions, type UpdateState, type UpdaterPort } from './updater.js';
 import type { HostApiDeps } from './host-api.js';
@@ -71,6 +72,8 @@ export interface UpdatesCaller {
      * passed on): it may install with no window open, as the person's own action there.
      */
     readonly launcher?: boolean;
+    /** With `launcher`: a person asked through this host (`host.update`), so the launcher has not updated itself for it yet (Tynn #1234). */
+    readonly launcherFirst?: boolean;
     /**
      * A remote client asked through genie-host's own answers (Tynn #898 step 2d-2b). It may install, or proceed with a drain,
      * on the terms it always had when a window answered for it: while a Genie window is open on this host.
@@ -92,10 +95,8 @@ export interface UpdatesServiceOptions {
     readonly installWaitMs?: number;
     readonly defer?: (fn: () => void, ms: number) => void;
     readonly log?: (line: string) => void;
-    /** A failed install's record, read at this host's start (`readUpdateFailed`): told to the first local window, once. */
-    readonly failed?: UpdateFailedRecord | null;
-    /** Clear the record once a window has been told. */
-    readonly clearFailed?: () => void;
+    /** The update that was not installed, if one was not: said to every local window as it connects, until its Dismiss (Tynn #1361). */
+    readonly failed?: UpdateFailedSource;
     /** The helper could not be handed the install (it went): record why and start Genie again. */
     readonly handOverFailed?: (reason: string, launch: HelperLaunch) => void;
     /** Why this host has no updater (P10.1d: plain Node, its image updated by its deployment). Absent = it has one. */
@@ -109,33 +110,16 @@ export interface UpdatesServiceOptions {
     readonly openLauncher?: () => Promise<boolean>;
 }
 
-/** Why the last install did not happen, for the next window (`<home>/runtime/update-failed.json`). */
-export interface UpdateFailedRecord {
-    readonly at: number;
-    readonly reason: string;
-    /** Where the updater's own log is. */
-    readonly log: string;
-}
-
-const failedFile = (home: string): string => join(home, 'runtime', 'update-failed.json');
-
-export function readUpdateFailed(home: string): UpdateFailedRecord | null {
-    try {
-        const raw = JSON.parse(readFileSync(failedFile(home), 'utf8')) as Partial<UpdateFailedRecord>;
-        if (typeof raw.at !== 'number' || typeof raw.reason !== 'string' || typeof raw.log !== 'string') return null;
-        return { at: raw.at, reason: raw.reason, log: raw.log };
-    } catch {
-        return null;
-    }
-}
+/** Why the last install did not happen (core/update-failed.ts), as the updater leaves it (update-failed-file.ts reads it). */
+export const updateFailedPath = (home: string): string => join(home, 'runtime', 'update-failed.json');
 
 export function writeUpdateFailed(home: string, record: UpdateFailedRecord): void {
     mkdirSync(join(home, 'runtime'), { recursive: true });
-    writeFileSync(failedFile(home), JSON.stringify(record));
+    writeFileSync(updateFailedPath(home), JSON.stringify(record));
 }
 
 export function clearUpdateFailed(home: string): void {
-    rmSync(failedFile(home), { force: true });
+    rmSync(updateFailedPath(home), { force: true });
 }
 
 /**
@@ -209,6 +193,7 @@ export class UpdatesService {
     readonly #options: UpdatesServiceOptions;
     readonly #host: UpdateHost;
     readonly #listeners = new Set<(state: UpdateState) => void>();
+    readonly #failedListeners = new Set<() => void>();
     readonly #pending = new Map<number, Pending>();
     #helper: LinkedHelper | null = null;
     #waiting: Array<{ resolve: (helper: LinkedHelper) => void; reject: (error: Error) => void }> = [];
@@ -218,11 +203,11 @@ export class UpdatesService {
     #windowPids: number[] = [];
     /** Every local window linked now, by its link, with its pid (Tynn #898): each is spared by the teardown and waited for. */
     readonly #windows = new Map<string, number>();
-    #failed: UpdateFailedRecord | null;
+    /** The launcher's own update, being waited for before an install. */
+    #first: Promise<void> | null = null;
 
     constructor(options: UpdatesServiceOptions) {
         this.#options = options;
-        this.#failed = options.failed ?? null;
         this.#launch = options.defaultLaunch;
         const port: UpdaterPort = {
             configure: (config) => {
@@ -288,13 +273,16 @@ export class UpdatesService {
         this.#host.setChannel(channel);
     }
 
-    /** Why the last install did not happen, for the first local window after it: taken once, and the record cleared. */
-    takeFailed(): UpdateFailedRecord | null {
-        const failed = this.#failed;
-        if (failed === null) return null;
-        this.#failed = null;
-        try { this.#options.clearFailed?.(); } catch (error) { this.#log(`updater: the failed-install record could not be cleared: ${error instanceof Error ? error.message : String(error)}`); }
-        return failed;
+    /** The update that was not installed, for a window that connects: until the person puts it away, or it is in. */
+    failed(): UpdateFailedRecord | null {
+        try { return this.#options.failed?.read() ?? null; } catch (error) { this.#log(`updater: the record of a failed update could not be read: ${error instanceof Error ? error.message : String(error)}`); return null; }
+    }
+
+    /** That may have changed while this host runs: the launcher's record of its update did, or one was put away and another is next. */
+    onFailedChange(listener: () => void): () => void {
+        this.#failedListeners.add(listener);
+        const off = this.#options.failed?.onChange?.(listener);
+        return () => { this.#failedListeners.delete(listener); off?.(); };
     }
 
     /** A window's (or, through it, an owner's remote) call. */
@@ -322,6 +310,17 @@ export class UpdatesService {
                 return this.#host.refreshNotes();
             case 'lastInstall':
                 return this.#host.lastInstall();
+            case 'clearFailed': {
+                if (!caller.window) throw new Error('Only a local window puts a failed update away.');
+                const kept = this.failed();
+                if (kept === null) return null;
+                if (kept.at !== args[0]) throw new Error('A newer update was not installed either, so nothing was put away. Open Genie again to see it.');
+                try { await this.#options.failed?.clear(); } catch (error) {
+                    throw new Error(`Genie could not put this away: ${error instanceof Error ? error.message : String(error)}. It stays until it can.`, { cause: error });
+                }
+                for (const listener of [...this.#failedListeners]) listener();
+                return null;
+            }
             case 'setChannel':
                 this.setChannel(channelFrom(args[0]));
                 return null;
@@ -344,6 +343,8 @@ export class UpdatesService {
                 // answered once the install has STARTED: the drain can take minutes, and ends in the launcher's own swap
                 // (`launcher.apply {track: host, afterPid}`), which is how the launcher hears how it went.
                 if (caller.launcher === true) {
+                    const own = caller.launcherFirst === true ? this.#launcherFirst() : null;
+                    if (own) await own;
                     if (this.#host.state().phase !== 'downloaded') {
                         const checked = await this.#host.check();
                         if (checked.phase !== 'available' && checked.phase !== 'downloaded') throw new Error('There is no update to install.');
@@ -354,6 +355,8 @@ export class UpdatesService {
                     void started;
                     return { installing: true, version: this.#host.state().version };
                 }
+                const own = this.#launcherFirst();
+                if (own) await own;
                 const pid = args[0];
                 this.#windowPids = caller.window && typeof pid === 'number' && Number.isInteger(pid) && pid > 0 ? [pid] : [];
                 return this.#host.install();
@@ -361,6 +364,19 @@ export class UpdatesService {
             default:
                 throw new Error(`Genie’s updater has no ${method}`);
         }
+    }
+
+    /**
+     * THE LAUNCHER FIRST (Tynn #1234), before this host says `installing`: from then on the launcher puts its own update off. Not
+     * for an update of the window alone, which the launcher has nothing to swap for. Two asks at once wait for the same one. `null`: nothing to wait for.
+     */
+    #launcherFirst(): Promise<void> | null {
+        const first = this.#options.port?.launcherFirst;
+        if (first === undefined || this.#host.clientOnly() || this.#host.state().phase === 'installing') return null;
+        this.#first ??= first()
+            .catch((error: unknown) => { this.#log(`updater: the launcher's own update: ${error instanceof Error ? error.message : String(error)}`); })
+            .finally(() => { this.#first = null; });
+        return this.#first;
     }
 
     /** A window's link closed: it is no longer spared, waited for, or counted as a window open here. */

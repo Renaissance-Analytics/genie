@@ -45,7 +45,7 @@ const item = (over: Partial<DeckItem> = {}): DeckItem => ({
 
 const detail: AgentDetail = {
     agent: { id: 'agent_w', name: 'wren', provider: 'claude', fidelity: 'declared', cwd: '/w/tynn' },
-    session: { status: 'waiting' } as never,
+    session: { running: true, status: 'waiting' } as never,
     rows: [
         { id: 'r1', at: 1, event: { kind: 'message', speaker: 'you', peerName: null, text: 'migrate the db' } },
         { id: 'r2', at: 2, event: { kind: 'message', speaker: 'agent', peerName: null, text: 'Running **migrations** now.' } },

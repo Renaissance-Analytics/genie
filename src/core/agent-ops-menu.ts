@@ -26,6 +26,6 @@ export function agentOpsMenu(agent: { provider: string; fidelity: string }, prov
         ...providers.filter((p) => p !== agent.provider).map((p) => ({ id: `switch:${p}`, label: `Switch provider to ${p}`, hint: 'its conversation comes with it; switching back resumes the old one' })),
         { id: 'diagnose', label: 'Diagnose', hint: 'names a cause and the repair that fits' },
         { id: 'delete-unmount', label: 'Unmount from Genie…', hint: 'keeps every .agents/* file' },
-        { id: 'delete-delete', label: 'Delete…', hint: 'removes the persona folder too', danger: true },
+        { id: 'delete-delete', label: 'Delete…', hint: 'its files go to .trash; asks first, and says what happens in Tynn', danger: true },
     ];
 }

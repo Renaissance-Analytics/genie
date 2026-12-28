@@ -1,7 +1,9 @@
 import type { DeckItem } from '../core/deck.js';
 import type { QuestionImage } from '../core/question-images.js';
-import { dropDraft, pruneDrafts, putDraft, type QuestionDraft, type QuestionDrafts } from '../core/question-drafts.js';
+import { draftHeld, draftWritten, dropDraft, noLongerAsked, pruneDrafts, putDraft, type QuestionDraft, type QuestionDrafts } from '../core/question-drafts.js';
+import { draftAs } from '../core/kept-question-draft.js';
 import { isWindowQuestion, isWindowStale, nextQuestion, waitingBehind, windowQueue } from '../core/question-queue.js';
+import { isRemoteQuestionId } from '../core/remote-question-id.js';
 
 /**
  * THE FORCETHEQUESTION WINDOW — the logic (the Electron window is `question-window-electron.ts`, behind a port so this is
@@ -42,7 +44,13 @@ import { isWindowQuestion, isWindowStale, nextQuestion, waitingBehind, windowQue
  *   leaves the window too — the two are one workflow.
  * - Dismiss (beside Later) puts the question aside for good, WITHOUT an answer: it leaves Pending Questions too, its
  *   agent is told, and the next is shown. A question its agent withdrew leaves the same way; one its agent updated stays
- *   on screen with the new content (the view carries its revision, so the form starts a clean draft).
+ *   on screen, with the version the person began on while they have written anything (core/question-drafts.ts).
+ * - WHAT THE PERSON WROTE IS NEVER DROPPED BY SOMEBODY ELSE (Tynn #1250). A question that leaves the Deck (withdrawn, or
+ *   answered or dismissed elsewhere) while it holds something they wrote stays in the queue, marked `no-longer-asked`, until
+ *   they close it (`done`). One they had put off comes back up for it, so their words are never out of reach; another
+ *   machine's does not, because its questions also leave when that machine is only disconnected.
+ * - AND IT OUTLIVES GENIE (`kept`, main/question-draft-store.ts): every draft is kept on this device, and is taken up again
+ *   when its question is seen again, or, once the host has said what it asks, shown as one no longer asked.
  */
 export interface QuestionView {
     /** The question selected: the one the window shows the form of. */
@@ -73,9 +81,21 @@ export interface QuestionWindowDeps {
     readonly dismiss: (item: DeckItem, notes: string[]) => Promise<void>;
     /** Do Not Disturb (Settings → General, `do_not_disturb`), read at every change. Absent = off. */
     readonly dnd?: () => boolean;
+    /** The drafts on this device (main/question-draft-store.ts). Absent = they live as long as Genie does. */
+    readonly kept?: {
+        /** What was kept, by name. */
+        readonly all: () => QuestionDrafts;
+        readonly save: (name: string, draft: QuestionDraft | null) => void;
+        /** The name a shown question's draft is kept under; `null` = its own id. */
+        readonly nameOf: (id: string) => string | null;
+        /** Has this machine's host said what it asks? Until it has, a question that is not there is not gone. */
+        readonly known: () => boolean;
+    };
 }
 
 type Outcome = { ok: true } | { ok: false; reason: string };
+
+const LEFT_REMEMBERED = 20;
 
 export class QuestionWindow {
     readonly #deps: QuestionWindowDeps;
@@ -92,17 +112,34 @@ export class QuestionWindow {
     #window: QuestionWindowPort | null = null;
     #current: string | null = null;
     #drafts: QuestionDrafts = {};
+    /** What the window's queue held at the last check, to see what left it. */
+    #queued: readonly DeckItem[] = [];
+    /** Questions that left the Deck, as last seen, by id: shown while they hold something the person wrote. */
+    readonly #left = new Map<string, DeckItem>();
+    /** Answered, dismissed or closed by the person here: their going is no loss. */
+    readonly #settled = new Set<string>();
+
+    /** Drafts from the last run whose question has not been seen in this one, by the name they are kept under. */
+    readonly #waiting: Map<string, QuestionDraft>;
+    /** The name each question seen is kept under. */
+    readonly #names = new Map<string, string>();
 
     constructor(deps: QuestionWindowDeps) {
         this.#deps = deps;
+        this.#waiting = new Map(Object.entries(deps.kept?.all() ?? {}));
     }
 
     /** Call on every change to the questions, and once at boot. */
     changed(): void {
         const items = this.#deps.items();
-        const held = this.#held(items);
-        const queue = held ? [held, ...windowQueue(items)].sort((a, b) => a.at - b.at) : windowQueue(items);
-        this.#drafts = pruneDrafts(this.#drafts, queue.map((i) => i.id));
+        this.#takeUp(items);
+        this.#noteLeft(items);
+        const kept = [...this.#left.values()].filter((i) => draftHeld(this.#drafts[i.id])).map(noLongerAsked);
+        // A stale one (its agent removed) that is on screen, or that holds something the person wrote.
+        const stale = items.filter((i) => isWindowStale(i) && ((this.#window !== null && i.id === this.#current) || draftWritten(this.#drafts[i.id])));
+        const queue = [...stale, ...windowQueue(items), ...kept].sort((a, b) => a.at - b.at);
+        this.#queued = queue.filter((i) => i.stale !== 'no-longer-asked');
+        this.#drafts = pruneDrafts(this.#drafts, [...items.map((i) => i.id), ...this.#left.keys()]);
         // A park made on an earlier ask is lifted: its agent asked again (or the question is gone).
         for (const [id, asks] of this.#parkedAt) {
             const item = queue.find((i) => i.id === id);
@@ -127,7 +164,8 @@ export class QuestionWindow {
             return;
         }
         const parked = new Set(this.#parkedAt.keys());
-        const next = held ?? nextQuestion(items, parked, this.#current);
+        // What the person has in front of them stays; then the live ones by priority; then one that only holds their words.
+        const next = queue.find((i) => i.id === this.#current) ?? nextQuestion(items, parked, null) ?? kept.find((i) => !parked.has(i.id) && !this.#waiting.has(i.id)) ?? null;
         if (next === null) {
             this.#current = null;
             const closing = this.#window;
@@ -155,7 +193,7 @@ export class QuestionWindow {
 
     /** The person picked a question from the window's queue — any of them, parked ones included. */
     select(id: string): void {
-        if (!this.#deps.items().some((i) => i.id === id && this.#answerable(i))) { this.changed(); return; }
+        if (!this.#left.has(id) && !this.#deps.items().some((i) => i.id === id && this.#answerable(i))) { this.changed(); return; }
         this.#current = id;
         this.changed();
     }
@@ -165,21 +203,42 @@ export class QuestionWindow {
      * loses nothing; never pushed back while they type — the window's own copy is what they are typing into.
      */
     draft(id: string, draft: QuestionDraft): void {
-        if (!this.#deps.items().some((i) => i.id === id && this.#answerable(i))) return;
-        this.#drafts = putDraft(this.#drafts, id, draft);
+        const left = this.#left.has(id);
+        if (!left && !this.#deps.items().some((i) => i.id === id && this.#answerable(i))) return;
+        const before = this.#drafts[id];
+        const had = draftWritten(before);
+        // Its images come only when they change (question-main.tsx): a draft without them leaves the ones kept.
+        this.#drafts = putDraft(this.#drafts, id, draft.images === undefined && before?.images ? { ...draft, images: before.images } : draft);
+        this.#keep(id, this.#drafts[id]!);
+        // The first of it was on its way when the question left: it is shown after all.
+        if (left && !had && draftWritten(this.#drafts[id])) this.changed();
+    }
+
+    /**
+     * The person is done with a question: their answer or Dismiss went through (the page sends those to genie-host itself),
+     * their words went to its agent as a message, or they closed one no longer asked. Its draft goes, by their own hand.
+     */
+    done(id: string): void {
+        this.#drafts = dropDraft(this.#drafts, id);
+        this.#keep(id, null);
+        // Still in the Deck until the host says otherwise: its leaving is expected then.
+        if (!this.#left.delete(id)) { this.#settled.add(id); return; }
+        if (this.#current === id) this.#current = null;
+        this.changed();
     }
 
     /** The person answered a question — the one named, or the one shown. A refusal comes back as the reason; it stays. */
-    async answer(selections: string[][], notes: string[], id?: string, images: readonly QuestionImage[] = []): Promise<Outcome> {
-        return this.#settle(id, (item) => this.#deps.answer(item, selections, notes, images));
+    /** `revision`: the older version they answered (Tynn #1250); absent = the question as it is now. */
+    async answer(selections: string[][], notes: string[], id?: string, images: readonly QuestionImage[] = [], revision?: number): Promise<Outcome> {
+        return this.#settle(id, (item) => this.#deps.answer(revision === undefined ? item : { ...item, revision }, selections, notes, images));
     }
 
     /**
      * Dismiss: the question (named, or shown) is removed WITHOUT an answer (its agent is told, with the person's notes —
      * one per question) and the next is shown, or the window closes.
      */
-    async dismiss(notes: string[] = [], id?: string): Promise<Outcome> {
-        return this.#settle(id, (item) => this.#deps.dismiss(item, notes));
+    async dismiss(notes: string[] = [], id?: string, revision?: number): Promise<Outcome> {
+        return this.#settle(id, (item) => this.#deps.dismiss(revision === undefined ? item : { ...item, revision }, notes));
     }
 
     /** Later: park the shown question (it stays in Pending Questions and in the queue) and show the next, or close. */
@@ -204,6 +263,8 @@ export class QuestionWindow {
             return { ok: false, reason: error instanceof Error ? error.message : String(error) };
         }
         this.#drafts = dropDraft(this.#drafts, item.id);
+        this.#keep(item.id, null);
+        if (!this.#left.delete(item.id)) this.#settled.add(item.id);
         // Answering ANOTHER question in the queue leaves the one the person is on where it is.
         if (this.#current === item.id) this.#current = null;
         this.changed();
@@ -221,19 +282,61 @@ export class QuestionWindow {
         this.changed();
     }
 
-    /** The question on screen, gone stale while the person had it open: kept until they move on (Tynn #1085). */
-    #held(items: readonly DeckItem[]): DeckItem | null {
-        if (this.#window === null || this.#current === null) return null;
-        return items.find((i) => i.id === this.#current && isWindowStale(i)) ?? null;
+    /** One draft, to this device. */
+    #keep(id: string, draft: QuestionDraft | null): void {
+        const name = this.#names.get(id) ?? id;
+        const named = draft && draftAs(name, draft);
+        // Another machine's, written in while that machine is away, is still waiting for it.
+        if (this.#waiting.has(name)) { if (named) this.#waiting.set(name, named); else this.#waiting.delete(name); }
+        this.#deps.kept?.save(name, named);
     }
 
-    /** A question the window can act on now: a live one, or the stale one it holds. */
+    /** What was kept from the last run finds its question again; one whose question is not asked any more is one that left. */
+    #takeUp(items: readonly DeckItem[]): void {
+        const kept = this.#deps.kept;
+        if (!kept) return;
+        for (const item of items) {
+            const name = kept.nameOf(item.id) ?? item.id;
+            this.#names.set(item.id, name);
+            const draft = this.#waiting.get(name);
+            if (!draft) continue;
+            this.#waiting.delete(name);
+            if (name !== item.id) { this.#left.delete(name); this.#drafts = dropDraft(this.#drafts, name); }
+            if (!draftWritten(this.#drafts[item.id])) this.#drafts = putDraft(this.#drafts, item.id, draftAs(item.id, draft));
+        }
+        for (const [name, draft] of this.#waiting) {
+            // Another machine's stays in `waiting`: listed with its words, never brought up by itself, and taken up when that
+            // machine is connected again.
+            const remote = isRemoteQuestionId(name);
+            if (!draft.item || this.#left.has(name) || (!remote && !kept.known())) continue;
+            if (!remote) this.#waiting.delete(name);
+            this.#left.set(name, draft.item);
+            this.#drafts = putDraft(this.#drafts, name, draft);
+        }
+    }
+
+    /** What was in the queue and is not in the Deck any more, unless the person themselves is done with it. */
+    #noteLeft(items: readonly DeckItem[]): void {
+        const now = new Set(items.map((i) => i.id));
+        for (const id of this.#left.keys()) if (now.has(id)) this.#left.delete(id);
+        for (const was of this.#queued) {
+            if (now.has(was.id) || this.#left.has(was.id)) continue;
+            if (this.#settled.delete(was.id)) continue;
+            this.#left.set(was.id, was);
+            if (!isRemoteQuestionId(was.id) && draftWritten(this.#drafts[was.id])) { this.#parkedAt.delete(was.id); this.#byDnd.delete(was.id); }
+        }
+        // One without a word in it is only remembered in case the first of them is on its way: the last few are enough.
+        const empty = [...this.#left.keys()].filter((id) => !draftHeld(this.#drafts[id]));
+        for (const id of empty.slice(0, Math.max(0, empty.length - LEFT_REMEMBERED))) this.#left.delete(id);
+    }
+
+    /** A question the window can act on now: a live one, or a stale one it holds (on screen, or with something written in it). */
     #answerable(item: DeckItem): boolean {
-        return isWindowQuestion(item) || (this.#window !== null && item.id === this.#current && isWindowStale(item));
+        return isWindowQuestion(item) || (isWindowStale(item) && ((this.#window !== null && item.id === this.#current) || draftWritten(this.#drafts[item.id])));
     }
 
     #parkCurrent(): void {
-        const item = this.#current === null ? undefined : this.#deps.items().find((i) => i.id === this.#current);
+        const item = this.#current === null ? undefined : this.#deps.items().find((i) => i.id === this.#current) ?? this.#left.get(this.#current);
         if (item) { this.#park(item); this.#byDnd.delete(item.id); }
     }
 

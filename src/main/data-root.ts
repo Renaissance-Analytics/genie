@@ -64,8 +64,8 @@ export interface DataRootRule {
     readonly agentsWork?: readonly string[];
 }
 
-/** The thread store's lock on a thread (prism-harness: `<log>.json.lock`), and the file it takes one through (`.lock.candidate-<hex>`). */
-const LOCKS = '\\.lock(?:\\.candidate-[0-9a-f]+)?$';
+/** The thread store's lock on a thread (prism-harness: `<log>.json.lock`), the folder it takes one through (`.lock.candidate-<hex>`), and one Genie moved aside, its owner gone (`.lock.gone-<hex>`). */
+const LOCKS = '\\.lock(?:\\.(?:candidate|gone)-[0-9a-f]+)?$';
 /** A write on its way to its name: `x.tmp`, `x.<pid>.tmp`, `x.<pid>.<n>.tmp`, `x.<uuid>.tmp`. */
 const TEMPS = '\\.tmp$';
 
@@ -77,7 +77,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     state('runtime/workspaces.json', true, 'the registry: the workspaces'),
     state('runtime/agents.json', true, 'the registry: the agents'),
     state('runtime/sessions/', true, 'the agents’ threads, their segments and what was attached to them', { names: ['.index.json', 'attachments.json'], transient: [LOCKS, TEMPS] }),
-    state('runtime/inbox/', true, 'the agents’ mail and its attachments', { names: ['mail.json'], transient: [TEMPS] }),
+    state('runtime/inbox/', true, 'the agents’ mail and its attachments', { names: ['mail.json', 'mail.db'], transient: [TEMPS] }),
     state('runtime/attention.json', true, 'the questions, lists and handoffs that wait for the person'),
     state('runtime/attention-history.json', true, 'the finished ones'),
     state('runtime/attention-archive.jsonl', true, 'the finished ones, archived'),
@@ -105,17 +105,28 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     state('runtime/councils.db', false, 'the councils, their votes and the log this machine’s council key signed; the key is in the keychain'),
     state('runtime/councils-kept/', false, 'councils that stopped, copied or set aside by the person: the same file, under when that was', { names: ['councils.db'] }),
     state('runtime/council-requests.json', false, 'the councils agents asked for, until the person has answered'),
+    state('runtime/council-changes.json', false, 'the changes of a council’s members that agents asked for, until the person has answered'),
     state('github.json', false, 'who is signed in to GitHub; the tokens are in the keychain'),
     state('agent-credentials/', false, 'the agents’ Tynn identities; their keys are in the keychain', { transient: [TEMPS] }),
+    state('agent-sync/', false, 'the changes of agents’ settings still owed to Tynn, by the account they were made under', { names: ['changes.json'], transient: [TEMPS] }),
+    state('codex-switched-off/', false, 'the lines of the workspaces’ Codex settings that Genie switched off, as they were: a line can hold a key', { names: ['entries.json'], transient: [TEMPS] }),
+    state('agent-mounts/', false, 'the agents whose mounting has no Tynn key yet, so it is finished later: ids only (Tynn #1275)', { names: ['unfinished.json'], transient: [TEMPS] }),
+    state('agent-archive/', false, 'the agents deleted here that Tynn has not archived yet, by the account they were deleted under (Tynn #1275)', { names: ['waiting.json'], transient: [TEMPS] }),
     state('runtime/device-hosts.json', false, 'the machines this one is paired with; the tokens are in the keychain'),
     state('keychain-migration.json', false, 'which secrets an older Genie’s files were moved from'),
     state('runtime/remote-devices.json', false, 'the devices paired with this machine, by the hash of their token'),
+    state('runtime/machine-lock.json', false, 'whether Tynn last said that this machine is locked'),
+    state('runtime/machine-lock.damaged.json', false, 'a record of the lock that could not be read, kept aside'),
+    state('runtime/guest-mail-off.json', false, 'the people whose agents\u2019 mail is turned off here, by a hash of who their share link says they are'),
     state('runtime/app-inbox.json', false, 'the app inbox’s script keys, by their hash'),
     state('runtime/mail-inboxes.json', false, 'the mail inboxes, with the hash of each password'),
     state('runtime/services.json', false, 'the service engines and each workspace’s databases, with their passwords'),
     state('runtime/gen-ca/', false, 'the .gen certificate authority, with its private key', { names: ['ca.crt', 'ca.key', 'leaf.crt', 'leaf.key', 'adopted.json', 'trust-prompt.json'] }),
     state('runtime/workspace-trust.json', false, 'which workspaces the person trusted, on this machine'),
+    state('review-sessions.json', false, 'the ids of the review sessions under way, for the next start to end what a killed Genie left'),
+    state('compliance-questions.json', false, 'which questions about what applies wait for the person, and what is asked after them'),
     state('compliance-waiting.json', false, 'which agents Genie owes a mail about a compliance file that waits for the person'),
+    state('compliance-runs.json', false, 'the reviews this Genie ran, and how each ended, also those that left no report'),
     state('compliance-choices.json', false, 'where the person let Genie save compliance files that git commits, on this machine'),
     state('runtime/accounts.json', false, 'the provider accounts and which is active', { atStart: true }),
     // `.genie-follow.json` is what Genie last put in that folder from the main one (Tynn #1182): kept WITH the settings beside
@@ -144,6 +155,9 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     machine('runtime/launcher.json', 'the launcher’s pid, endpoint, build and schema'),
     machine('runtime/launcher.token', 'the token a client or the host says to the launcher'),
     machine('runtime/host-update.json', 'the host’s update as the launcher last saw it, while it is under way or has failed (Tynn #1129)'),
+    machine('runtime/client-update.json', 'the window’s update the launcher took back, and why, until it is asked again or is in (Tynn #1364)'),
+    machine('runtime/update-put-away.json', 'which failed update of the launcher’s the person put away, so it is not said again (Tynn #1363)'),
+    machine('runtime/update-asked.json', 'what a person asked to update, for the launcher that takes over from the one they asked; removed before it is done (Tynn #1234)'),
     machine('runtime/logon.json', 'the person’s two logon settings as the client last said them to the launcher (Tynn #1058 L5)'),
     machine('runtime/host-stopping.json', 'the host’s stop, said as it goes, for the launcher waiting on it (Tynn #1079); removed once the host has gone'),
     machine('runtime/startup-updates.json', 'what the host is updating as it starts, for a window waiting for it (Tynn #1067); removed once it is done'),
@@ -164,14 +178,14 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     machine('runtime/crash/', 'the crash records'),
     machine('runtime/lifecycle.log', 'the host’s own log', { atStart: true, live: true }),
     machine('runtime/lifecycle.log.1', 'the host’s own log, before the last turn-over'),
-    machine('runtime/update-failed.json', 'the last update that failed'),
+    machine('runtime/update-failed.json', 'the last update that failed, until the person puts it away or it is in'),
     machine('runtime/attach-report.json', 'how this machine found the root, what it made again and what the person put away'),
     machine('runtime/process-logs/', 'what the kept processes printed'),
     machine('logs/', 'what the host, the browser process and the updater printed', { names: ['genie-host.log', 'genie-browser.log', 'genie-updater.log'], live: true }),
 
     // --- MACHINE: installed, downloaded or generated; made again when it is missing -----------------------------------
     machine('host/', 'the host’s own copy of its runtime and its code, made from the install', { live: true }),
-    machine('genie2-toolchain/', 'the runtimes and browsers Genie installed', { names: ['sets.json', 'toolchain-env.json', 'cacert.pem', 'zz-genie-ca.ini', 'php-releases.json', 'cli-update-failures.json'] }),
+    machine('genie2-toolchain/', 'the runtimes and browsers Genie installed', { names: ['sets.json', 'toolchain-env.json', 'cacert.pem', 'zz-genie-ca.ini', 'php-releases.json', 'cli-update-failures.json', 'patch-failures.json', 'patch-marks.json'] }),
     machine('runtime/caddy-bin/', 'the front door’s program, copied from the install'),
     machine('runtime/caddy/', 'the front door’s configuration and its own storage'),
     machine('runtime/prism-supervisor/', 'an older supervisor build'),
@@ -180,6 +194,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     machine('runtime/php-trust/', 'the CA bundle PHP is given', { names: ['genie-ca-bundle.pem', 'zzz-genie-trust.ini'] }),
     machine('runtime/hosts.next', 'the hosts file about to be installed'),
     machine('runtime/mailpit-auth/', 'the mail engine’s password file, written from the inboxes'),
+    machine('runtime/claude-launch/', 'what Genie starts Claude Code with in a Take Over terminal: its settings and the agent’s Tynn key, removed when it ends'),
     machine('runtime/untrusted-agent/', 'the instructions generated for an agent in a workspace not yet trusted'),
     machine('runtime/local-staging/', 'uploads on their way to a workspace'),
     machine('runtime/.updater/', 'the updater’s own Chromium folder'),
@@ -199,7 +214,12 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     machine('security-notices.json', 'the GitHub security alerts kept: which agents have each, an agent’s word and GitHub’s state on it, and those dismissed (Tynn #1118, #1195)'),
     machine('tynn-approves.json', 'the agents the person approved in Genie whose start is not finished: the request, never a key (Tynn #1196)'),
     machine('switch-offers.json', 'the account switches offered'),
-    machine('claude-design-state.json', 'what was last seen of each account’s Claude Design authorization'),
+    machine('switch-back.json', 'the account each provider’s agents go back to once its limit has reset (Tynn #1428)'),
+    machine('agent-sync.json', 'only as .corrupt-<when>: an agent-sync/ list that could not be read, set aside beside its folder (Tynn #1005)'),
+    machine('agent-mounts.json', 'only as .corrupt-<when>: an agent-mounts/ list that could not be read, set aside beside its folder (Tynn #1275)'),
+    machine('agent-archive.json', 'only as .corrupt-<when>: an agent-archive/ list that could not be read, set aside beside its folder (Tynn #1275)'),
+    machine('refused-sign-ins.json', 'the accounts whose sign-in their provider refused, until a sign-in or a reading that works: ids only (Tynn #1325)'),
+    machine('claude-design-state.json', 'left by a Genie before beta.70, which showed Claude Design in Accounts; no longer read or written (Tynn #1333)'),
 ];
 
 /** What a write left half-done beside a file: `x.json.<pid>.<n>.tmp`, `x.json.<uuid>.tmp`, `x.json.tmp`, and a file set aside as unreadable. */

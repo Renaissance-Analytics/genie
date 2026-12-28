@@ -42,8 +42,9 @@ function outcomeWords(o: Outcome): string {
 
 /** What a share-link guest could reach once let in (Tynn #731). */
 function guestReachWords(guest: NonNullable<PairRequest['guest']>): string {
+    if (guest.workspace === null && !guest.readonly) return 'They would have full control of this computer: every workspace, its settings, files, terminals and accounts. Their agents could message yours.';
     const what = guest.workspace === null ? 'this whole machine' : `the ${guest.workspace} workspace`;
-    return `They could ${guest.readonly ? 'see' : 'see and use'} ${what}.`;
+    return `They could ${guest.readonly ? 'see' : 'see and use'} ${what}.${guest.readonly ? '' : ' Their agents could message yours.'}`;
 }
 
 /** Electron wraps a handler's throw as "Error invoking remote method '<channel>': Error: <reason>". */
@@ -155,7 +156,7 @@ export function PairPrompt({ requests, onAnswer, now: fixedNow }: PairPromptProp
                     <Button size="xs" type="button" data-action="deny-pair" disabled={mine !== null} onClick={() => answer(request.id, false)} className={`${btn} border border-[var(--border-1)] hover:bg-[var(--bg-2)]`}>
                         {mine && !mine.allow ? 'Denying…' : 'Deny'}
                     </Button>
-                    <Button size="xs" type="button" data-action="allow-pair" disabled={mine !== null} onClick={() => answer(request.id, true)} className={`${btn} bg-[var(--primary)] text-white`}>
+                    <Button size="xs" color="blue" type="button" data-action="allow-pair" disabled={mine !== null} onClick={() => answer(request.id, true)} className={btn}>
                         {mine?.allow ? 'Allowing…' : 'Allow'}
                     </Button>
                 </div>

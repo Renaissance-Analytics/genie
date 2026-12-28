@@ -1,4 +1,7 @@
+import { HostButton } from './HostButton.js';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { accountLine, type MoveAfter } from '../../core/account-move.js';
+import type { SwitchWay } from '../../core/account-settings.js';
 import { countRender } from '../render-count.js';
 import { stableView } from '../stable-view.js';
 import { providerOfProgramProblem } from '../../core/provider-program-words.js';
@@ -17,16 +20,20 @@ import { toPromptCmds, type ProviderCommand } from '../../core/provider-commands
 import { chatLinkTarget, type ChatRefs } from '../../core/chat-markup.js';
 import { ChatProse } from './ChatProse.js';
 import { PERSON_MESSAGE, PERSON_TEXT } from '../prose-contain.js';
+import { isTypingTarget } from '../../core/keys.js';
 import { atThreadEnd, chatDockDrawnWidth, clampChatDockWidth, readChatDockWidth, writeChatDockWidth } from '../../core/chat-width.js';
 import { useViewportWidth } from '../use-viewport-width.js';
+import { useAnswerKeys } from '../approval-hold.js';
 import { ApprovalCard, ApprovalMarker } from './ApprovalCard.js';
 import type { Fidelity } from '../../core/dashboard-view.js';
 import { CHAT_LIVE_LINES, chatWindowStart } from '../../core/chat-window.js';
 import { personLine } from '../../core/person-text.js';
 import { chatFollowKey, mailSubject, overloadRetryWords, waitingStepLabel, type ChatContext, type ChatMessage, type ChatWaitingOn } from '../../core/chat-view.js';
 import { toolIcon } from '../../core/stream-view.js';
+import { AgentReadLine, AgentReadState, type AgentReadProblem } from './AgentReadState.js';
 import { ago } from '../../core/inbox-threads.js';
 import { useNow } from '../use-now.js';
+import { messagesInView, movedBy, type Place } from '../reader-place.js';
 import type { Attachment } from '../../core/prompt-content.js';
 import type { ChatScope } from '../../core/chat-scope.js';
 import { errorWords, submitFromComposer, type ChatSendOutcome } from '../../core/chat-send.js';
@@ -40,9 +47,16 @@ import { draftChange, typingTail } from '../../core/typing-mirror.js';
 import { applyChatInsert, type ChatInsert, type DraftHandle } from '../../core/plan-pill.js';
 import { TurnStop } from './TurnStop.js';
 import { ProviderLogo, providerName } from './ProviderLogo.js';
-import { ProviderQuote } from './ProviderQuote.js';
+import { FailureLine } from './FailureLine.js';
+import { ChatNotSaved } from './ChatNotSaved.js';
+import { StartFailureCard, type StartFixAnswer } from './StartFailureCard.js';
+import { PutBackEntry } from './AgentSkills.js';
+import type { CodexPutBack } from '../../core/codex-not-used.js';
+import type { NotSaved, SaveAnswer } from '../../core/not-saved.js';
+import type { StartFix } from '../../core/claude-start-failure.js';
 import { StartHeld } from './StartHeld.js';
 import { WorkspaceSwatch, useAgentColor, wsStyle } from '../workspace-colors.js';
+import { DANGER_IN_DARK, WARNING_IN_DARK } from './button-tints.js';
 
 /**
  * THE CHAT FLYOUT — the only place a human types to an agent.
@@ -69,13 +83,13 @@ import { WorkspaceSwatch, useAgentColor, wsStyle } from '../workspace-colors.js'
  */
 
 /** One message as the chat draws it (`core/chat-view.ts`'s `ChatMessage`, its optional parts optional). */
-export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'delivered'> & Partial<Pick<ChatMessage, 'who' | 'at' | 'read' | 'attachments' | 'reason' | 'resend' | 'mailId' | 'mail' | 'waiting' | 'queued' | 'queuedForProvider' | 'queuedForStart' | 'silentSince' | 'attachmentRefs' | 'promptId' | 'draftProblem' | 'draftHeld' | 'carried' | 'withdrawn' | 'movingTo' | 'queuedForReturn'>>;
+export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'delivered'> & Partial<Pick<ChatMessage, 'who' | 'at' | 'read' | 'attachments' | 'reason' | 'resend' | 'mailId' | 'mail' | 'waiting' | 'queued' | 'queuedForProvider' | 'queuedForStart' | 'queuedForReading' | 'silentSince' | 'attachmentRefs' | 'promptId' | 'draftProblem' | 'draftHeld' | 'carried' | 'withdrawn' | 'movingTo' | 'queuedForReturn' | 'putBackFrom' | 'switchedOff'>>;
 
 export interface ChatThread {
-    /** Tynn #1084: the account the agent is really on, and the one it moves to at its next idle. */
-    account?: { readonly label: string; readonly movesTo?: string; readonly stays?: string } | undefined;
+    /** Tynn #1084: the account the agent is really on, and the one it moves to (core/account-move.ts). */
+    account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly whenQuiet?: true; readonly restarting?: true; readonly stays?: string } | undefined;
     /** Tynn #1089: the active account ran out — the line, and under Ask me the account `Switch to` names. */
-    activeOut?: { readonly words: string; readonly switchTo?: { readonly id: string; readonly label: string } } | undefined;
+    activeOut?: { readonly words: string; readonly switchTo?: { readonly id: string; readonly label: string }; readonly back?: true; readonly failed?: true; readonly moveNow?: true } | undefined;
     agentId: string;
     name: string;
     fidelity: Fidelity;
@@ -89,6 +103,12 @@ export interface ChatThread {
     loaded?: boolean | undefined;
     /** Ledger rows lie before these messages (`core/chat-view.ts` chatTailStart): more history pages in on request. */
     earlier?: boolean | undefined;
+    /** Older messages (Tynn #1252): a page on its way, why the last one did not come, and that the first message is here. */
+    earlierLoading?: boolean | undefined;
+    earlierProblem?: string | undefined;
+    /** It did not because that machine's Genie is too old (Tynn #1254): no Try again. */
+    earlierTooOld?: boolean | undefined;
+    beginning?: boolean | undefined;
     /** The message still arriving (`core/chat-view.ts` arrivingMessageId): drawn progressively. Absent = all finished. */
     arriving?: string | null | undefined;
 }
@@ -180,7 +200,8 @@ export function ChatQueuedNote({ id, agentName, silentSince, now, onSendNow, act
  * its words back in the composer. A withdrawn message keeps only Edit. Disabled while the host answers.
  */
 export function ChatQueuedActions({ id, busy, withdrawn = false, onAction }: { id: string; busy: boolean; withdrawn?: boolean; onAction: (id: string, pressed: QueuedAction) => void }) {
-    const button = 'h-auto px-1 py-0 font-mono text-[11px]';
+    // The messages break long words anywhere, and a button would take that over ("Withdra/w", Tynn #1306).
+    const button = 'h-auto shrink-0 whitespace-nowrap px-1 py-0 font-mono text-[11px]';
     return (
         <>
             {withdrawn ? null : <Button size="xs" variant="ghost" type="button" data-action="withdraw-queued" data-message={id} disabled={busy} title="Take it back: the agent never gets it" onClick={() => onAction(id, 'withdraw')} className={`${button} text-[var(--fg-1)]`}>Withdraw</Button>}
@@ -260,6 +281,10 @@ export interface ChatFlyoutProps {
     thread: ChatThread | null;
     /** How many lines the chat shows now (core/chat-window.ts): the caller derives only those from the ledger. */
     onWindowLines?: ((lines: number) => void) | undefined;
+    /** Ask again for the older messages that could not be read (Tynn #1252). */
+    onRetryEarlier?: (() => void) | undefined;
+    /** Why the conversation could not be read, or is not kept up any more, with its Retry (Tynn #1260). */
+    readProblem?: AgentReadProblem | undefined;
     /**
      * The chat agent's REAL context usage and window (`core/composer.ts` `composerMeter`), for the composer's meter.
      * `null` or absent = not reported, and then there is no meter — never a made-up window.
@@ -274,6 +299,8 @@ export interface ChatFlyoutProps {
     approval?: Approval | null | undefined;
     /** A toast carries this approval (Tynn #730): it is answered THERE, and the chat shows a marker, not a second set of buttons. */
     approvalInToast?: boolean | undefined;
+    /** Whether A and D answer the request here (the window listens for them); its letters are drawn only then. */
+    approvalKeys?: boolean | undefined;
     /**
      * Open a file the chat names, in the agent's workspace (core/chat-file-links.ts). Absent = nowhere to open it (genie's
      * own chat), and file references stay plain text.
@@ -322,7 +349,11 @@ export interface ChatFlyoutProps {
      * Present = a turn is running AND it can be stopped with the agent kept (`turnStopOffered`): `Stop this turn` sits on
      * the context line, with the turn's status. Absent = no turn Stop in the chat — never a Stop that ends the agent.
      */
-    onStopTurn?: (() => void) | undefined;
+    onStopTurn?: (() => unknown) | undefined;
+    /** The host took that stop and the turn has not ended yet (`LiveSession.stopAsked`). */
+    turnStopping?: boolean | undefined;
+    /** Which turn runs (`turnNamed`): a stop is about that one. */
+    turnName?: string | undefined;
     /**
      * `Interrupt and send` on a message waiting behind a step (beta.33 item 21): end the current turn so what waits runs
      * next. Absent = this turn cannot be stopped from here; the waiting message still says why.
@@ -331,17 +362,25 @@ export interface ChatFlyoutProps {
     /** Read one image a sent message kept, from the host (Tynn #642): its pill's thumbnail on first hover. Absent: images are named only. */
     loadAttachment?: ((agentId: string, attachmentId: string) => Promise<AttachmentReply>) | undefined;
     /** Present = the agent's provider login is held for its rate limit: `Resume now` on the context line (Tynn #794). */
-    onResumeLimit?: (() => void) | undefined;
+    onResumeLimit?: (() => unknown) | undefined;
     /** Signed out: `Log in` on the context line, with the provider's name. */
     onProviderLogin?: { provider: string; run: () => void } | undefined;
+    /** Claude Code did not start (Tynn #1218): the one button of its card. Absent = this window may not. */
+    onFixStart?: ((agentId: string, fix: StartFix) => Promise<StartFixAnswer>) | undefined;
+    /** The entries of the workspace's .codex/config.toml that are switched off now (Tynn #1246), their ids with a space between; the chat's line of one has Put it back. */
+    entriesOff?: string | undefined;
+    onPutBackEntry?: ((agentId: string, id: string) => Promise<CodexPutBack>) | undefined;
+    /** Who can press it, said instead of a button the host would refuse (Tynn #1226; start-fix.ts). Words, not a function: this view redraws only for what it shows. */
+    startInstead?: string | undefined;
     /** Its account paused by the provider: `Try again` on the context line, for every agent on that login. */
-    onAccountRetry?: (() => void) | undefined;
-    /** A tool was refused for want of Claude Design's login (#1081): `Log in to Claude Design` on the context line. */
-    onDesignLogin?: (() => void) | undefined;
-    /** Tynn #1084: `Restart on <active> now` on the context line, while the agent is still on another account. */
-    onMoveNow?: (() => void) | undefined;
+    onAccountRetry?: (() => unknown) | undefined;
+    /** Its chat is not being saved (Tynn #1251): said above the composer, with the button when this window may save it. */
+    notSaved?: NotSaved | null | undefined;
+    onSaveChat?: ((agentId: string) => Promise<SaveAnswer>) | undefined;
     /** Tynn #1089: `Switch to <account>` on the active-out line — the normal switch (`accounts.act` switch). */
-    onSwitchAccount?: ((accountId: string) => void) | undefined;
+    onSwitchAccount?: ((accountId: string, way?: SwitchWay) => void) | undefined;
+    /** This agent follows to the account Genie went back to, now (Tynn #1428). */
+    onSwitchNow?: (() => Promise<{ readonly ok: boolean; readonly reason?: string }>) | undefined;
     /** Tynn #1089: Send all, one message at a time with a result each (core/send-all.ts); `sending` is how far it is. */
     onSendAllKept?: ((items: readonly import('../../core/send-all.js').SendAllItem[]) => void) | undefined;
     sending?: import('../../core/send-all.js').SendAllState | null | undefined;
@@ -349,6 +388,15 @@ export interface ChatFlyoutProps {
     widthStorage?: Pick<Storage, 'getItem' | 'setItem'> | null | undefined;
     /** The width the dock gives the chat (the content row reserves the same; Tynn #798). Absent = the remembered width. */
     dockWidth?: number | undefined;
+    /** What the view beside it keeps when its edge is dragged (core/narrow-window.ts `chatKeep`). */
+    dockKeep?: number | undefined;
+    /**
+     * WHERE IT IS (Tynn #1306): beside the page; `folded` in a narrow window, still mounted and not seen; or `over` the page. The
+     * chat is the same one in all three, so its words, its caret and where it is scrolled to are too.
+     */
+    place?: 'docked' | 'folded' | 'over' | undefined;
+    /** Takes the way to ask whether the person is in this chat: typing in it, or with something in it not sent yet. */
+    onInUse?: ((read: () => boolean) => void) | undefined;
     /** The edge was dragged — the new width, live, so the reserve follows; the panel remembers it at the drag's end. */
     onDockWidth?: ((width: number) => void) | undefined;
     /**
@@ -446,8 +494,9 @@ export const ChatFlyout = stableView(ChatFlyoutBody, 'ChatFlyout');
 
 function ChatFlyoutBody({
     busy = false, agentRunning = false, startRefusal = null, onChooseProviderProgram,
-    thread, onWindowLines, contextUsage = null, approval, approvalInToast = false, commands, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace,
-    onSend, onClose, onOpenFile, onOpenAgent, onOpenWorkspace, refs: refsIn, onOpenMail, onRestartAndSend, onDiscardDraft, onResolveQueued, onStopTurn, onInterruptAndSend, loadAttachment, onResumeLimit, onProviderLogin, onAccountRetry, onDesignLogin, onMoveNow, onSwitchAccount, onSendAllKept, sending, widthStorage, scope, dockWidth, onDockWidth, drafts, onTyping, peerTyping, insert, onInserted,
+    thread, onWindowLines, onRetryEarlier, readProblem, contextUsage = null, approval, approvalInToast = false, approvalKeys = true, commands, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace,
+    onSend, onClose, onOpenFile, onOpenAgent, onOpenWorkspace, refs: refsIn, onOpenMail, onRestartAndSend, onDiscardDraft, onResolveQueued, onStopTurn, turnStopping, turnName, onInterruptAndSend, loadAttachment, onResumeLimit, onProviderLogin, onFixStart, startInstead, entriesOff, onPutBackEntry, onAccountRetry, notSaved, onSaveChat, onSwitchAccount, onSwitchNow, onSendAllKept, sending, widthStorage, scope, dockWidth, onDockWidth, drafts, onTyping, peerTyping, insert, onInserted,
+    dockKeep, place = 'docked', onInUse,
 }: ChatFlyoutProps) {
     countRender('ChatFlyout');
     const keeper = drafts === 'loading' ? undefined : drafts;
@@ -470,6 +519,7 @@ function ChatFlyoutBody({
     attachmentRef.current = loadAttachment;
     const canLoadAttachment = loadAttachment !== undefined;
     const threadAgentId = thread?.agentId ?? null;
+    const lettersAnswer = useAnswerKeys(approval ?? null);
     const threadAttachment = useMemo(
         () => (canLoadAttachment && threadAgentId !== null ? (attachmentId: string) => attachmentRef.current!(threadAgentId, attachmentId) : undefined),
         [canLoadAttachment, threadAgentId],
@@ -486,7 +536,7 @@ function ChatFlyoutBody({
         const startX = e.clientX;
         const from = width;
         let last = from;
-        const onMove = (ev: PointerEvent) => { const next = clampChatDockWidth(from + (startX - ev.clientX), window.innerWidth); if (next === last) return; last = next; setWidth(last); };
+        const onMove = (ev: PointerEvent) => { const next = clampChatDockWidth(from + (startX - ev.clientX), window.innerWidth, dockKeep); if (next === last) return; last = next; setWidth(last); };
         const onUp = () => {
             window.removeEventListener('pointermove', onMove);
             window.removeEventListener('pointerup', onUp);
@@ -501,7 +551,7 @@ function ChatFlyoutBody({
         const step = e.key === 'ArrowLeft' ? 16 : e.key === 'ArrowRight' ? -16 : 0;
         if (step === 0) return;
         e.preventDefault();
-        const next = clampChatDockWidth(width + step, window.innerWidth);
+        const next = clampChatDockWidth(width + step, window.innerWidth, dockKeep);
         // A press that cannot move the clamped edge is not a new width: the saved one stays (Tynn #787).
         if (next === width) return;
         setWidth(next);
@@ -593,12 +643,19 @@ function ChatFlyoutBody({
         return { id: r.id, text: r.text, outcome: m.delivered ? 'sent' as const : m.queued ? 'waiting' as const : r.outcome };
     }) } : sending;
     const restartOn = [...messages].reverse().find((m) => (m.who ?? (m.from === 'you' ? 'you' : 'agent')) === 'you' && !m.delivered && !m.queued && !m.withdrawn && !m.reason && m.resend !== 'send')?.id ?? null;
-    /** The scroll height before a page of history was added: the reader stays on the message they were reading. */
-    const anchorRef = useRef<number | null>(null);
+    /**
+     * THE READER'S PLACE (Tynn #1252): the first messages in view and how far below the scroller's top each is, kept from the
+     * last scroll and the last draw. Older messages arrive when they arrive, above what is being read, so the place is a
+     * message and not a height: new rows at the end at the same moment do not move it either. Two spares, for a message that
+     * an older page changes (a thought joined to the one before it).
+     */
+    const placeRef = useRef<Place>([]);
+    const keepPlace = (el: HTMLElement): void => { placeRef.current = followRef.current ? [] : messagesInView(el); };
     const showEarlier = () => {
-        const el = scrollRef.current;
-        anchorRef.current = el ? el.scrollHeight - el.scrollTop : null;
+        // The page asked for is still coming, or failed and waits for Try again: nothing wider to draw yet.
+        if (windowStart === 0 && (thread?.earlierLoading === true || thread?.earlierProblem !== undefined)) return;
         followRef.current = false;
+        if (scrollRef.current) keepPlace(scrollRef.current);
         setLines((n) => n + CHAT_LIVE_LINES);
     };
     /**
@@ -608,7 +665,7 @@ function ChatFlyoutBody({
      */
     const [atEnd, setAtEnd] = useState(true);
     const jumpToLatest = () => {
-        anchorRef.current = null;
+        placeRef.current = [];
         followRef.current = true;
         setAtEnd(true);
         // Paged into history: back to the live window; the layout effect puts the end in view once it is drawn.
@@ -623,11 +680,12 @@ function ChatFlyoutBody({
     useLayoutEffect(() => {
         const el = scrollRef.current;
         if (!el) return;
-        if (anchorRef.current !== null) {
-            el.scrollTop = el.scrollHeight - anchorRef.current;
-            anchorRef.current = null;
-        } else if (followRef.current) el.scrollTop = el.scrollHeight;
-    }, [followKey, lines]);
+        if (followRef.current) { el.scrollTop = el.scrollHeight; return; }
+        const moved = movedBy(el, placeRef.current);
+        // Written only when it moved: Chromium's own scroll anchoring may have done it, and a write would end that.
+        if (Math.abs(moved) >= 1) el.scrollTop += moved;
+        keepPlace(el);
+    }, [followKey, lines, shown[0]?.id, thread?.earlierLoading, thread?.earlierProblem, thread?.beginning]);
     /**
      * An OBSERVED agent gets a different SHAPE of chat, not a disabled one.
      *
@@ -643,6 +701,7 @@ function ChatFlyoutBody({
      */
     const elsewhere = scope?.kind === 'elsewhere' ? scope.workspace : null;
     const elsewhereId = scope?.kind === 'elsewhere' ? scope.workspaceId : null;
+    const contextWords = thread?.context?.retryAt !== undefined ? <RetryCountdown at={thread.context.retryAt} /> : <ChatPlanLine text={thread?.context?.text ?? 'Working'} plan={thread?.context?.planView} />;
     const blocked = scope?.kind === 'blocked' ? scope.reason : null;
     const sendKey = useSendKey();
     // Resolved after mount, as the title bar's hint is: reading `navigator` while rendering is a hydration mismatch.
@@ -702,6 +761,15 @@ function ChatFlyoutBody({
         const next = heldSend === 'held' && !agentRunning ? 'down' : heldSend === 'down' && agentRunning ? 'started' : null;
         if (activeChat !== null && next !== null) setHeldSends((h) => ({ ...h, [activeChat]: next }));
     }, [activeChat, heldSend, agentRunning]);
+    const aside = useRef<HTMLElement | null>(null);
+    const inUse = useRef<() => boolean>(() => false);
+    inUse.current = () => {
+        const at = document.activeElement;
+        if (at !== null && aside.current?.contains(at) === true && isTypingTarget(at as never)) return true;
+        const draft = activeChat === null ? undefined : composerRefs.current.get(activeChat)?.getDraft();
+        return draft !== undefined && (draft.text.trim() !== '' || draft.pills.length > 0 || draft.attachments.length > 0);
+    };
+    useEffect(() => { onInUse?.(() => inUse.current()); }, [onInUse]);
     const applied = useRef<number | null>(null);
     useEffect(() => {
         if (!insert || drafts === 'loading' || applied.current === insert.seq) return;
@@ -713,7 +781,9 @@ function ChatFlyoutBody({
 
     return (
         <aside
+            ref={aside}
             data-chat="pinned"
+            data-chat-place={place}
             // Whether the subject's own conversation is loaded — the smoke reads it on a page reached without `chat=`.
             data-chat-loaded={thread?.loaded ? 'true' : 'false'}
             // Whose chat this is — the smoke reads it after a Dashboard row click (genie#1209).
@@ -725,7 +795,8 @@ function ChatFlyoutBody({
             // is left alone, and Esc keeps its meaning (the Agent view's blur / Inspector / Dashboard).
             onKeyDown={(e) => { unsendOnEscape(e, grace, activeChat, (h) => putBack(h, true)); }}
             style={{ width }}
-            className="relative flex min-h-0 min-w-0 shrink-0 flex-col border-l border-[var(--border-1)] bg-[var(--surface)]"
+            // Folded it is not seen but keeps its size, so nothing in it is laid out or scrolled anew when it opens.
+            className={`${place === 'docked' ? 'relative' : place === 'over' ? 'absolute inset-y-0 right-0 z-40 shadow-2xl' : 'invisible absolute inset-y-0 right-0'} flex min-h-0 min-w-0 shrink-0 flex-col border-l border-[var(--border-1)] bg-[var(--surface)]`}
         >
             {/* The left edge (Tynn #798): drag it, or arrow it, to size the dock — remembered. */}
             <div
@@ -751,9 +822,9 @@ function ChatFlyoutBody({
                   */}
                 {elsewhere ? (
                     onOpenWorkspace && elsewhereId ? (
-                        <Button size="xs" labelClassName="contents" type="button" data-chat-scope="elsewhere" data-chat-scope-workspace={elsewhereId} onClick={() => onOpenWorkspace(elsewhereId)} className="shrink-0 rounded-sm bg-[var(--warning)]/15 px-1.5 py-px text-[11px] text-[var(--warning)] hover:bg-[var(--warning)]/25">Agent from {elsewhere}</Button>
+                        <Button size="xs" labelClassName="contents" type="button" data-chat-scope="elsewhere" data-chat-scope-workspace={elsewhereId} onClick={() => onOpenWorkspace(elsewhereId)} className="shrink-0 rounded-sm bg-[var(--warning)]/15 px-1.5 py-px text-[11px] text-[var(--warning-text)] hover:bg-[var(--warning)]/25 dark:bg-[var(--warning)]/15 dark:text-[var(--warning-text)] dark:hover:bg-[var(--warning)]/25">Agent from {elsewhere}</Button>
                     ) : (
-                        <span data-chat-scope="elsewhere" className="shrink-0 rounded-sm bg-[var(--warning)]/15 px-1.5 py-px text-[11px] text-[var(--warning)]">Agent from {elsewhere}</span>
+                        <span data-chat-scope="elsewhere" className="shrink-0 rounded-sm bg-[var(--warning)]/15 px-1.5 py-px text-[11px] text-[var(--warning-text)]">Agent from {elsewhere}</span>
                     )
                 ) : null}
 
@@ -775,6 +846,7 @@ function ChatFlyoutBody({
                     <Button size="xs" labelClassName="contents"
                         type="button"
                         aria-label="Close chat"
+                        title="Close chat"
                         onClick={onClose}
                         className="flex size-5 shrink-0 items-center justify-center rounded text-[var(--fg-4)] hover:bg-[var(--bg-2)]"
                     >
@@ -785,90 +857,82 @@ function ChatFlyoutBody({
 
             {/* THE CONTEXT LINE: what the agent is doing, in the board's words. Absent until read — never "Idle" as a guess.
                 While a turn runs that can be stopped, `Stop this turn` sits at its end: with the turn, not under Send. */}
-            {thread?.context || thread?.account || onStopTurn || onResumeLimit || onProviderLogin || onAccountRetry || onDesignLogin ? (
+            {thread?.context || thread?.account || onStopTurn || onResumeLimit || onProviderLogin || onAccountRetry ? (
                 <div data-chat-context={thread?.context?.tone ?? 'ok'} {...(thread?.context?.title ? { title: thread.context.title } : {})} className={`flex shrink-0 items-center gap-2 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-4 py-1.5 text-[12px] ${CONTEXT_TONE[thread?.context?.tone ?? 'ok']}`}>
-                    {thread?.context?.retryAt !== undefined ? <RetryCountdown at={thread.context.retryAt} /> : <ChatPlanLine text={thread?.context?.text ?? 'Working'} plan={thread?.context?.planView} />}
                     {thread?.account ? (
-                        // THE ACCOUNT IT IS REALLY ON (Tynn #1084), and where it moves at its next idle.
-                        <span data-chat-account="" className={`shrink-0 truncate ${thread.account.movesTo || thread.account.stays ? 'text-[var(--warning)]' : 'text-[var(--fg-3)]'}`}
-                            title={thread.account.stays ? `It stays on ${thread.account.label}: ${thread.account.stays}` : thread.account.movesTo ? `Still running on ${thread.account.label} until its current work is idle; then it continues on ${thread.account.movesTo}` : `Running on ${thread.account.label}`}>
-                            {thread.account.stays ? `· stays on ${thread.account.label}: ${thread.account.stays}` : thread.account.movesTo ? `· on ${thread.account.label} until idle, then ${thread.account.movesTo}` : `· on ${thread.account.label}`}
+                        // Both on one line of text (Tynn #1379): the account stands on the first line of a long one, not halfway down it.
+                        <span className="flex min-w-0 items-baseline gap-2">
+                            {contextWords}
+                            {/* THE ACCOUNT IT IS REALLY ON (Tynn #1084), and each step of a move to another (Tynn #1248). */}
+                            <span data-chat-account="" className={`shrink-0 truncate ${thread.account.movesTo || thread.account.restarting || thread.account.stays ? 'text-[var(--warning-text)]' : 'text-[var(--fg-3)]'}`}
+                                title={thread.account.stays ? `It stays on ${thread.account.label}: ${thread.account.stays}` : accountLine(thread.account).title}>
+                                {thread.account.stays ? `· stays on ${thread.account.label}: ${thread.account.stays}` : `· ${accountLine(thread.account).words.replace(/^./, (c) => c.toLowerCase())}`}
+                            </span>
                         </span>
-                    ) : null}
-                    {thread?.account?.movesTo && onMoveNow ? (
-                        <Button size="xs"
-                            type="button"
-                            data-action="move-now"
-                            title={`Stop what it is doing and continue on ${thread.account.movesTo} now, on this same conversation`}
-                            onClick={() => onMoveNow()}
-                            className="ml-auto flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20"
-                        >
-                            {`Restart on ${thread.account.movesTo} now`}
-                        </Button>
-                    ) : null}
-                    {onStopTurn ? <TurnStop onStop={onStopTurn} agentName={thread?.name} className="ml-auto" /> : null}
+                    ) : contextWords}
+                    {onStopTurn ? <TurnStop of={thread?.agentId ?? ''} turn={turnName} onStop={onStopTurn} stopping={turnStopping} agentName={thread?.name} className="ml-auto" /> : null}
                     {onProviderLogin ? (
                         <Button size="xs" labelClassName="contents"
                             type="button"
                             data-action="provider-login"
                             title={`Open the ${providerName(onProviderLogin.provider)} login in a window of its own`}
                             onClick={() => onProviderLogin.run()}
-                            className="ml-auto flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20"
+                            className={`ml-auto flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20 ${WARNING_IN_DARK}`}
                         >
                             <ProviderLogo provider={onProviderLogin.provider} size="xs" className="text-[var(--fg-1)]" />
                             Log in
                         </Button>
                     ) : null}
                     {onAccountRetry ? (
-                        <Button size="xs"
+                        <HostButton action="agent.account-retry" of={thread?.agentId ?? ''} size="xs"
                             type="button"
                             data-action="account-retry"
                             title="Once the account is put right with the provider: every agent it stopped comes back"
-                            onClick={() => onAccountRetry()}
-                            className="ml-auto flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--danger)] bg-[var(--danger)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--danger)]/20"
+                            run={onAccountRetry}
+                            className={`ml-auto flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--danger)] bg-[var(--danger)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--danger)]/20 ${DANGER_IN_DARK}`}
                         >
                             Try again
-                        </Button>
-                    ) : null}
-                    {onDesignLogin ? (
-                        <Button size="xs"
-                            type="button"
-                            data-action="design-login"
-                            title="Open Claude Code in a window of its own to run /design-login; this agent is told to retry once it has run"
-                            onClick={() => onDesignLogin()}
-                            className="ml-auto flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20"
-                        >
-                            Log in to Claude Design
-                        </Button>
+                        </HostButton>
                     ) : null}
                     {onResumeLimit ? (
-                        <Button size="xs"
+                        <HostButton action="agent.resume-limit" of={thread?.agentId ?? ''} size="xs"
                             type="button"
                             data-action="resume-limit"
                             title="Resume now — every agent waiting for this provider's rate limit goes on"
-                            onClick={() => onResumeLimit()}
+                            run={onResumeLimit}
                             className="ml-auto flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--bg-2)]"
                         >
                             Resume now
-                        </Button>
+                        </HostButton>
                     ) : null}
                 </div>
             ) : null}
             {thread?.activeOut ? (
                 // THE ACTIVE ACCOUNT RAN OUT (Tynn #1089): a row of its own under the context line, the words whole (squeezed into
                 // that line it read "Spent is out…"), and under Ask me the one click to switch.
-                <div data-chat-active-out="row" role="status" className="flex shrink-0 items-center gap-2 border-b border-[var(--border-1)] bg-[var(--warning)]/10 px-4 py-1.5 text-[12px] text-[var(--warning)]">
+                <div data-chat-active-out="row" role="status" className={`flex shrink-0 items-center gap-2 border-b border-[var(--border-1)] px-4 py-1.5 text-[12px] ${(thread.activeOut.back && !thread.activeOut.failed) || thread.activeOut.moveNow ? 'bg-[var(--bg-2)] text-[var(--fg-2)]' : 'bg-[var(--warning)]/10 text-[var(--warning)]'}`}>
                     <span className="min-w-0 flex-1">{thread.activeOut.words}</span>
                     {thread.activeOut.switchTo && onSwitchAccount ? (
                         <Button size="xs"
                             type="button"
                             data-action="switch-account"
                             title={`Make ${thread.activeOut.switchTo.label} the active account: every agent continues on it, on its own conversation`}
-                            onClick={() => onSwitchAccount(thread.activeOut!.switchTo!.id)}
-                            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20"
+                            onClick={() => onSwitchAccount(thread.activeOut!.switchTo!.id, ...(thread.activeOut!.back ? ['back' as const] : []))}
+                            className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-0.5 text-xs text-[var(--fg-1)] ${thread.activeOut.back && !thread.activeOut.failed ? 'border-[var(--border-1)] hover:bg-[var(--bg-2)]' : `border-[var(--warning)] bg-[var(--warning)]/10 hover:bg-[var(--warning)]/20 ${WARNING_IN_DARK}`}`}
                         >
-                            {`Switch to ${thread.activeOut.switchTo.label}`}
+                            {thread.activeOut.back ? 'Switch back' : `Switch to ${thread.activeOut.switchTo.label}`}
                         </Button>
+                    ) : null}
+                    {thread.activeOut.moveNow && onSwitchNow ? (
+                        <HostButton action="accounts.move-now" of={thread.agentId} size="xs"
+                            type="button"
+                            data-action="switch-now"
+                            title="Restart it on the active account now: what it runs is stopped, and it is told what was cut"
+                            run={onSwitchNow}
+                            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--bg-2)]"
+                        >
+                            Switch now
+                        </HostButton>
                     ) : null}
                 </div>
             ) : null}
@@ -891,6 +955,7 @@ function ChatFlyoutBody({
                     const el = e.currentTarget;
                     followRef.current = atThreadEnd(el.scrollTop, el.scrollHeight, el.clientHeight);
                     setAtEnd(followRef.current);
+                    keepPlace(el);
                     // Back at the end: Following Live again, so only the live 500 lines stay in the DOM.
                     if (followRef.current && lines > CHAT_LIVE_LINES) setLines(CHAT_LIVE_LINES);
                     // At the top with history behind: the next page comes in.
@@ -944,11 +1009,7 @@ function ChatFlyoutBody({
                     </div>
                 ) : null}
                 {/* EARLIER HISTORY (core/chat-window.ts): how many messages are behind the window, and the page that brings them in. */}
-                {behind ? (
-                    <Button size="xs" type="button" data-chat-earlier={windowStart > 0 ? windowStart : 'more'} onClick={showEarlier} className="self-center rounded-full border border-[var(--border-1)] px-3 py-0.5 font-mono text-[11px] text-[var(--fg-3)] hover:bg-[var(--bg-1)]">
-                        {windowStart > 0 ? `${windowStart.toLocaleString('en-US')} earlier ${windowStart === 1 ? 'message' : 'messages'} · show more` : 'Earlier messages · show more'}
-                    </Button>
-                ) : null}
+                <ChatEarlier thread={thread} undrawn={windowStart} behind={behind} onShow={showEarlier} onRetry={onRetryEarlier} />
                 <ChatMessages
                     messages={shown}
                     thread={thread}
@@ -959,7 +1020,10 @@ function ChatFlyoutBody({
                     onQueuedAction={onQueuedAction}
                     queuedBusy={queuedBusy}
                     queuedProblems={queuedProblems}
+                    entriesOff={entriesOff}
+                    onPutBackEntry={onPutBackEntry}
                     loadAttachment={threadAttachment}
+                    readProblem={readProblem}
                 />
                 {/* Held for the undo window (Tynn #745): where the message will be, so nothing moves when it goes. */}
                 <ChatHeldSendsLive held={grace.held(activeChat ?? '')} onUndo={undoSend} onSendNow={(id) => grace.sendNow(id)} />
@@ -980,20 +1044,13 @@ function ChatFlyoutBody({
                     onDiscardAll={queue.undelivered.length > 0 && onDiscardDraft ? () => { for (const m of queue.undelivered) onDiscardDraft(m.id); } : undefined}
                 />
                 {/* The board's error rule: a broken session ends the transcript with the failure, in red. */}
-                {thread?.context?.tone === 'bad' ? (
-                    <div data-chat-error="" className="flex items-center gap-2 border-y border-[var(--danger)] py-1.5 font-mono text-[11px] text-[var(--danger)]">
-                        <Icon name="circle-alert" size="xs" />
-                        {thread.context.stop ? (
-                            // A PROVIDER STOP, in words (Tynn #859): what it means and what to do, and how often it has happened.
-                            <div data-chat-stop={thread.context.stop.code} className="min-w-0 whitespace-normal font-sans">
-                                {thread.context.stop.words}
-                                {thread.context.stop.count > 1 ? <span data-chat-stop-count="" className="ml-2 rounded-full border border-[var(--danger)] px-1.5 font-mono">{thread.context.stop.count} times</span> : null}
-                                {/* The provider's own words (Tynn #921): a quote marked as the provider's, never Genie's sentence. */}
-                                <ProviderQuote message={thread.context.stop.providerMessage} details={thread.context.stop.providerDetails} />
-                            </div>
-                        ) : (
-                            <span>{thread.context.text.replace(/^Broken · /, '')}</span>
-                        )}
+                {thread?.context?.start ? (
+                    <div data-chat-error="" className="border-y border-[var(--danger)] py-2">
+                        <StartFailureCard key={thread.agentId} failure={thread.context.start} onFix={onFixStart ? (fix) => onFixStart(thread.agentId, fix) : undefined} instead={startInstead} />
+                    </div>
+                ) : thread?.context?.tone === 'bad' ? (
+                    <div data-chat-error="" className="flex items-start gap-2 border-y border-[var(--danger)] py-1.5 font-mono text-[11px] text-[var(--danger)]">
+                        <FailureLine context={thread.context} />
                     </div>
                 ) : null}
             </div>
@@ -1023,22 +1080,31 @@ function ChatFlyoutBody({
             )}
             </div>
 
+            {thread && notSaved ? (
+                <div className="shrink-0 border-t border-[var(--danger)] px-3 py-2">
+                    <ChatNotSaved key={thread.agentId} state={notSaved} onSave={onSaveChat ? () => onSaveChat(thread.agentId) : undefined} />
+                </div>
+            ) : null}
+
             {/*
              * Directly above the composer, because that is where the person already is. The
              * approval renders wherever the composer is — one actionable rendering, and a
              * marker everywhere else.
              */}
             {approval && approvalInToast ? (
-                <div className="shrink-0 border-t border-[var(--border-1)]">
-                    <ApprovalMarker where="the toast at the bottom left" />
+                <div data-chat-approval="" tabIndex={-1} className="shrink-0 border-t border-[var(--border-1)] focus:outline-none">
+                    <ApprovalMarker where="the toast at the bottom left" item={`approval:${thread?.agentId ?? ''}`} />
                 </div>
             ) : approval ? (
-                <div className="shrink-0 border-t border-[var(--border-1)]">
+                <div data-chat-approval="" tabIndex={-1} className="shrink-0 border-t border-[var(--border-1)] focus:outline-none">
                     <ApprovalCard
+                        key={approval.request}
                         approval={approval}
                         answering={answeringApproval ?? null}
                         refusal={approvalRefusal ?? null}
                         onAnswer={(id, note) => onAnswerApproval?.(id, note)}
+                        growsUp
+                        keys={approvalKeys}
                         agentName={thread?.name}
                         onTrustWorkspace={onTrustWorkspace}
                     />
@@ -1120,7 +1186,7 @@ function ChatFlyoutBody({
                         pasteImages
                         previewChars={30}
                         commands={toPromptCmds(commands)}
-                        placeholder={!thread ? 'Message this agent' : mailOnly ? `send to ${thread.name}'s inbox${elsewhere ? ` — in ${elsewhere}` : ''}` : approval ? `Reply to ${addressee}, or answer with A / D` : `Message ${addressee}`}
+                        placeholder={!thread ? 'Message this agent' : mailOnly ? `send to ${thread.name}'s inbox${elsewhere ? ` — in ${elsewhere}` : ''}` : approval && approvalKeys && lettersAnswer ? `Reply to ${addressee}, or answer with A / D` : `Message ${addressee}`}
                         /*
                          * Its kept draft (genie#1261, core/chat-draft-keeper.ts): it starts from it — `defaultDraft`, read at
                          * mount, which never moves focus or a caret (genie#1235) — reports each change under its own chat, and
@@ -1183,7 +1249,15 @@ function ChatFlyoutBody({
     );
 }
 
+/** Beside a message that was missing here and was put back from the provider's own copy of the chat (Tynn #1251). */
+function PutBack({ from }: { from: string | undefined }) {
+    if (from === undefined) return null;
+    return <> · <span data-chat-put-back="" title={`This chat was not being saved when this was said. Genie put it back from ${from}’s own copy.`}>put back from {from}</span></>;
+}
+
 export interface ChatMessagesProps {
+    /** Tynn #1260: in place of the loading bars, why there is no conversation to show; under one that is, why it stands still. */
+    readonly readProblem?: AgentReadProblem | undefined;
     readonly messages: readonly ChatThreadMessage[];
     readonly thread: ChatThread | null;
     readonly refs: ChatRefs;
@@ -1197,8 +1271,55 @@ export interface ChatMessagesProps {
     readonly queuedBusy?: ReadonlySet<string> | undefined;
     /** What the host said when a Withdraw / Edit lost (it was delivered first), by message id. */
     readonly queuedProblems?: Readonly<Record<string, string>> | undefined;
+    /** As the chat's own (ChatFlyoutProps). */
+    readonly entriesOff?: string | undefined;
+    readonly onPutBackEntry?: ((agentId: string, id: string) => Promise<CodexPutBack>) | undefined;
     /** Read one image a sent message kept, for THIS thread's agent (Tynn #642): the pill's thumbnail. Absent: images are named only. */
     readonly loadAttachment?: ((attachmentId: string) => Promise<AttachmentReply>) | undefined;
+}
+
+export interface ChatEarlierProps {
+    readonly thread: Pick<ChatThread, 'loaded' | 'earlierProblem' | 'earlierTooOld' | 'earlierLoading' | 'beginning'> | null;
+    /** Messages held but not drawn (the desktop's window); 0 = everything held is drawn. */
+    readonly undrawn: number;
+    /** More messages come before those drawn. */
+    readonly behind: boolean;
+    readonly onShow: () => void;
+    readonly onRetry?: (() => void) | undefined;
+    /** Its buttons are for a thumb. */
+    readonly touch?: boolean | undefined;
+}
+
+/** ABOVE THE FIRST MESSAGE, on the desktop and the phone: show more, loading, why it did not come, or the beginning. */
+export function ChatEarlier({ thread, undrawn, behind, onShow, onRetry, touch = false }: ChatEarlierProps) {
+    const size = touch ? 'min-h-11 text-[13px]' : 'text-[11px]';
+    if (undrawn === 0 && thread?.earlierProblem !== undefined) return thread.earlierTooOld ? (
+        <div data-chat-earlier="too-old" role="status" className={`flex items-center gap-2 self-center font-mono text-[var(--fg-3)] ${size}`}>
+            <Icon name="circle-alert" size="xs" />
+            <span>{thread.earlierProblem}</span>
+        </div>
+    ) : (
+        <div data-chat-earlier="problem" role="alert" className={`flex items-center gap-2 self-center font-mono text-[var(--danger)] ${size}`}>
+            <Icon name="circle-alert" size="xs" />
+            <span data-chat-earlier-reason="" className="min-w-0">Earlier messages could not be loaded: {thread.earlierProblem}</span>
+            {/* One line, always: the chat breaks long words anywhere and its rows inherit that, so a button that may shrink breaks inside a word. The reason wraps. */}
+            {onRetry ? <Button size="xs" type="button" data-chat-earlier-retry="" onClick={onRetry} className={`shrink-0 whitespace-nowrap ${touch ? 'min-h-11 min-w-11' : ''}`}>Try again</Button> : null}
+        </div>
+    );
+    if (thread?.loaded === false) return null;
+    if (undrawn === 0 && thread?.earlierLoading === true) return (
+        <div data-chat-earlier="loading" role="status" className={`flex items-center gap-1.5 self-center rounded-full border border-[var(--border-1)] px-3 py-0.5 font-mono text-[var(--fg-3)] ${size}`}>
+            <Icon name="loader" size="xs" className="animate-spin" />
+            Loading earlier messages
+        </div>
+    );
+    if (undrawn === 0 && thread?.beginning === true) return <div data-chat-beginning="" className="self-center px-3 py-0.5 font-mono text-[11px] text-[var(--fg-4)]">Start of the conversation</div>;
+    if (!behind) return null;
+    return (
+        <Button size="xs" type="button" data-chat-earlier={undrawn > 0 ? undrawn : 'more'} onClick={onShow} className={`self-center rounded-full border border-[var(--border-1)] px-3 py-0.5 font-mono text-[var(--fg-3)] hover:bg-[var(--bg-1)] ${size}`}>
+            {undrawn > 0 ? `${undrawn.toLocaleString('en-US')} earlier ${undrawn === 1 ? 'message' : 'messages'} · show more` : 'Earlier messages · show more'}
+        </Button>
+    );
 }
 
 /**
@@ -1206,14 +1327,15 @@ export interface ChatMessagesProps {
  * same rows as here, never a phone summary). The scroller, the history window, the queue bar and the composer are the
  * surface's own.
  */
-export function ChatMessages({ messages, thread, refs: replyRefs, mailOnly, onOpenMail, onDiscardDraft, onQueuedAction, queuedBusy, queuedProblems, loadAttachment }: ChatMessagesProps) {
+export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, mailOnly, onOpenMail, onDiscardDraft, onQueuedAction, queuedBusy, queuedProblems, loadAttachment, entriesOff, onPutBackEntry }: ChatMessagesProps) {
     return (
         <>
             {/*
              * THE CONVERSATION IS STILL COMING (Tynn #659): an agent never viewed, while its host reads or sends the ledger.
              * A loading state, never its mail cards alone. An observed (mail-only) chat has no ledger to wait for.
              */}
-            {thread?.loaded === false && !mailOnly ? (
+            {thread && thread.loaded === false && !mailOnly && readProblem ? <AgentReadState name={thread.name} problem={readProblem} what="chat" />
+            : thread?.loaded === false && !mailOnly ? (
                 <div data-chat-loading="" role="status" aria-busy="true" aria-label={`Loading ${thread.name}’s conversation`} className="flex flex-col gap-2 py-1">
                     <div className="h-4 w-3/5 animate-pulse rounded-md bg-[var(--bg-2)]" />
                     <div className="ml-auto h-4 w-2/5 animate-pulse rounded-md bg-[var(--bg-2)]" />
@@ -1253,6 +1375,14 @@ export function ChatMessages({ messages, thread, refs: replyRefs, mailOnly, onOp
                 if (who === 'mail') return <ChatMailRow key={m.id} m={m} onOpenMail={onOpenMail} />;
                 if (who === 'delivery') return <ChatDeliveryRow key={m.id} m={m} onOpenMail={onOpenMail} />;
                 if (who === 'system' && m.carried !== undefined) return <ChatCarriedRow key={m.id} m={m} />;
+                if (who === 'system' && m.switchedOff !== undefined && onPutBackEntry && thread && entriesOff?.split(' ').includes(m.switchedOff)) {
+                    return (
+                        <div key={m.id} data-chat-message={m.id} data-who="system" data-chat-switched-off="" className="flex max-w-[94%] flex-col items-start gap-1.5 font-mono text-[11px] text-[var(--fg-3)]">
+                            <span className="[overflow-wrap:anywhere]">{personLine(m.text)}</span>
+                            <PutBackEntry id={m.switchedOff} onPutBack={(id) => onPutBackEntry(thread.agentId, id)} />
+                        </div>
+                    );
+                }
                 if (who === 'system') {
                     return (
                         <div key={m.id} data-chat-message={m.id} data-who="system" className="flex items-center gap-2 font-mono text-[11px] text-[var(--fg-3)]">
@@ -1263,7 +1393,7 @@ export function ChatMessages({ messages, thread, refs: replyRefs, mailOnly, onOp
                 }
                 return who === 'you' ? (
                     <div key={m.id} data-chat-message={m.id} data-who="you" className={PERSON_MESSAGE}>
-                        <div className="font-mono text-[11px] text-[var(--fg-3)]">you{stamp ? <> · {stamp}</> : null}</div>
+                        <div className="font-mono text-[11px] text-[var(--fg-3)]">you{stamp ? <> · {stamp}</> : null}<PutBack from={m.putBackFrom} /></div>
                         {/* As you typed it (the owner, 2026-10-21): your newlines kept, a long word, URL or token broken ANYWHERE so the bubble
                             stays in its column (Tynn #784, renderer/prose-contain.ts PERSON_TEXT). */}
                         <div data-chat-user-text="" className={`${PERSON_TEXT} rounded-[10px] border px-2.5 py-2 text-[13px] leading-normal ${m.delivered || m.queued ? 'border-[var(--border-1)] bg-[var(--bg-2)]' : m.withdrawn ? 'border-dashed border-[var(--border-2)] bg-[var(--bg-2)] text-[var(--fg-3)]' : 'border-dashed border-[var(--danger)] bg-[var(--bg-2)]'}`}>{m.text}</div>
@@ -1280,8 +1410,8 @@ export function ChatMessages({ messages, thread, refs: replyRefs, mailOnly, onOp
                         {mailOnly && m.read !== undefined ? (
                             <span data-chat-read={m.id} className="font-mono text-[11px] text-[var(--fg-4)]">{m.read === null ? 'not read yet' : `read ${clock(m.read)}`}</span>
                         ) : null}
-                        {m.queued ? (m.movingTo || m.queuedForReturn || m.queuedForStart || m.queuedForProvider
-                            ? <span data-chat-queued={m.id} className="flex items-center justify-end gap-1.5 font-mono text-[11px] text-[var(--fg-3)]"><span>{m.movingTo ? `Waiting · moving to ${m.movingTo}` : m.queuedForReturn ? `Waiting · sent when ${thread?.name ?? 'the agent'} is back` : m.queuedForStart ? `Starting ${thread?.name ?? 'the agent'} · sent when it is up` : 'Queued · waiting for the provider to resume'}</span>{onQueuedAction && m.promptId ? <ChatQueuedActions id={m.id} busy={queuedBusy?.has(m.id) === true} onAction={onQueuedAction} /> : null}</span>
+                        {m.queued ? (m.movingTo || m.queuedForReturn || m.queuedForStart || m.queuedForReading || m.queuedForProvider
+                            ? <span data-chat-queued={m.id} className="flex items-center justify-end gap-1.5 font-mono text-[11px] text-[var(--fg-3)]"><span>{m.movingTo ? `Waiting · moving to ${m.movingTo}` : m.queuedForReturn ? `Waiting · sent when ${thread?.name ?? 'the agent'} is back` : m.queuedForStart ? `Starting ${thread?.name ?? 'the agent'} · sent when it is up` : m.queuedForReading ? 'Sent · waits a moment for Genie to finish reading the account’s usage' : 'Queued · waiting for the provider to resume'}</span>{onQueuedAction && m.promptId ? <ChatQueuedActions id={m.id} busy={queuedBusy?.has(m.id) === true} onAction={onQueuedAction} /> : null}</span>
                             : <ChatQueuedNoteLive id={m.id} agentName={thread?.name ?? 'the agent'} silentSince={m.silentSince ?? null} actions={onQueuedAction && m.promptId ? <ChatQueuedActions id={m.id} busy={queuedBusy?.has(m.id) === true} onAction={onQueuedAction} /> : null} />) : null}
                         {/* A Withdraw / Edit that lost to the turn's end (Tynn #843): the host's words, on the message. */}
                         {queuedProblems?.[m.id] ? <span role="alert" className="text-[12px] text-[var(--warning)]">{queuedProblems[m.id]}</span> : null}
@@ -1305,12 +1435,13 @@ export function ChatMessages({ messages, thread, refs: replyRefs, mailOnly, onOp
                     </div>
                 ) : (
                     <div key={m.id} data-chat-message={m.id} data-who={who} className="flex min-w-0 max-w-[94%] flex-col gap-1">
-                        <div className="font-mono text-[11px] text-[var(--fg-3)]"><span className="text-[var(--violet-400)]">{m.from}</span>{stamp ? <> · {stamp}</> : null}</div>
+                        <div className="font-mono text-[11px] text-[var(--fg-3)]"><span className="text-[var(--violet-400)]">{m.from}</span>{stamp ? <> · {stamp}</> : null}<PutBack from={m.putBackFrom} /></div>
                         {/* An agent's or a peer's reply, RENDERED (the owner): Markdown through Fancy's ContentRenderer, sanitised by default. */}
                         <ChatReply text={m.text} refs={replyRefs} streaming={m.id === thread?.arriving} />
                     </div>
                 );
             })}
+            {thread && thread.loaded !== false && readProblem ? <AgentReadLine name={thread.name} problem={readProblem} /> : null}
         </>
     );
 }

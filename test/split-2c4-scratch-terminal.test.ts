@@ -110,8 +110,8 @@ describe('genie-host’s scratch terminal: the workspace’s shell or the home o
     });
 });
 
-describe('who may open one: the workspace’s guest its own; the home one only the owner; another machine gets a ticket', () => {
-    async function connect(preAuth: { isOwner: boolean; workspaceId: string | null }) {
+describe('who may open one: the workspace’s guest its own; the home one with full control; another machine gets a ticket', () => {
+    async function connect(preAuth: { isOwner: boolean; workspaceId: string | null; readonly?: boolean }) {
         const home = await mkdtemp(join(tmpdir(), 'genie-2c4-'));
         const devices = await DeviceStore.open(home, { now: Date.now, random: () => 'tok' });
         const s = fakeScratch();
@@ -143,12 +143,17 @@ describe('who may open one: the workspace’s guest its own; the home one only t
         } finally { await c.done(); }
     });
 
-    it('a guest of the whole host is refused the home one: it is the owner’s', async () => {
+    it('a guest of the whole host with Control opens the home one, with a ticket; one who only reads does not', async () => {
         const c = await connect({ isOwner: false, workspaceId: null });
         try {
-            expect(await c.call([null])).toMatchObject({ ok: false, reason: expect.stringMatching(/owner/) });
-            expect(c.s.asked).toEqual([]);
+            expect(await c.call([null])).toMatchObject({ ok: true, value: { ok: true, ticket: expect.any(String) } });
+            expect(c.s.asked.map(([w]) => w)).toEqual([null]);
         } finally { await c.done(); }
+        const r = await connect({ isOwner: false, workspaceId: null, readonly: true });
+        try {
+            expect(await r.call([null])).toMatchObject({ ok: false, reason: 'wren has read-only access to alphar' });
+            expect(r.s.asked).toEqual([]);
+        } finally { await r.done(); }
     });
 
     it('CONTROL: the owner from another machine opens the home one, with a ticket', async () => {

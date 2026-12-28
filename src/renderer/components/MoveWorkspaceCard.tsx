@@ -2,6 +2,7 @@ import { Button, Modal } from '@particle-academy/react-fancy';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { parentOf } from '../../core/host-path.js';
 import { bytesWords, movePhaseWords, moveStepWords, moveSteps, type MovePreview, type MoveStatus } from '../../core/workspace-move.js';
+import { LookOff, useOnlyLook } from '../only-look.js';
 import { useHostPathPicker } from './HostPathPicker.js';
 
 /**
@@ -118,6 +119,7 @@ function MoveDialog({ workspaceName, path, ops, pollMs, following: followAtOpen,
     const [status, setStatus] = useState<MoveStatus | null>(null);
     const [following, setFollowing] = useState(followAtOpen);
     const [cancelling, setCancelling] = useState(false);
+    const looking = useOnlyLook() !== null;
     const asked = useRef(0);
     // The ops of the latest render: the window redraws with a new object, and a poll must not restart for it.
     const opsNow = useRef(ops);
@@ -250,10 +252,10 @@ function MoveDialog({ workspaceName, path, ops, pollMs, following: followAtOpen,
                 ) : (
                     <>
                         {moving && ops.cancel && (status?.cancellable === true || cancelling) ? (
-                            <Button size="sm" color="red" type="button" data-action="move-abort" disabled={cancelling} onClick={abort}>{cancelling ? 'Cancelling…' : 'Cancel move'}</Button>
+                            <Button size="sm" color="red" type="button" data-action="move-abort" disabled={cancelling || looking} onClick={abort}>{cancelling ? 'Cancelling…' : 'Cancel move'}</Button>
                         ) : null}
                         <Button size="sm" type="button" data-action="move-cancel" onClick={onClose}>{moving ? 'Hide' : 'Cancel'}</Button>
-                        {moving ? null : <Button size="sm" color="blue" type="button" data-action="move-confirm" disabled={!canMove} onClick={confirm}>Move</Button>}
+                        {moving ? null : <LookOff><Button size="sm" color="blue" type="button" data-action="move-confirm" disabled={!canMove} onClick={confirm}>Move</Button></LookOff>}
                     </>
                 )}
             </Modal.Footer>

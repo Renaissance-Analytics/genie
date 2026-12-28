@@ -1,4 +1,4 @@
-import { Button, Icon, MultiSwitch } from '@particle-academy/react-fancy';
+import { Button, Icon, MultiSwitch, Switch } from '@particle-academy/react-fancy';
 import { connectedHere, connectedWords, type DriveMode } from '../../core/connected-here.js';
 import type { FeatureAction, RemoteSection } from '../features.js';
 
@@ -6,10 +6,11 @@ const MODES: Array<{ value: DriveMode; label: string }> = [{ value: 'view', labe
 
 /**
  * WHO IS CONNECTED TO THIS MACHINE (Tynn #726): on every window of the machine being reached, for as long as anyone is
- * connected — never hidden, never dismissed. Lock stops every write at once; Manage is Settings → Remote access.
+ * connected — never hidden, never dismissed. Block changes refuses every write at once, and people can still look; Manage is Settings → Remote access.
  *
  * DRIVE MODES (Tynn #732): each person connected is on View (watch only) or Control (full control), switched here at any
- * time by the person at this machine. A switch per person, named when there is more than one; the bar keeps its height.
+ * time by the person at this machine. Beside it, whether their agents may message the ones here (Tynn #1268), for someone
+ * whose link carries that: on once they are let in. A switch per person, named when there is more than one; the bar keeps its height.
  */
 export function ConnectedHereBanner({ remote, onAction, onNavigate }: {
     remote: RemoteSection | null | undefined;
@@ -30,14 +31,27 @@ export function ConnectedHereBanner({ remote, onAction, onNavigate }: {
                     <MultiSwitch<DriveMode> size="xs" data-connected-mode={label} aria-label={`What ${label} may do`} list={MODES}
                         value={here.viewOnly.includes(label) ? 'view' : 'control'}
                         onValueChange={(mode) => { void onAction({ kind: 'remote.setMode', label, mode }); }} />
+                    <AgentMail label={label} connections={remote.connections.filter((c) => c.label === label && c.agentMail !== undefined)} onAction={onAction} />
                 </span>
             ))}
             {remote.locked ? (
-                <Button size="xs" type="button" data-action="connected-here-unlock" onClick={() => onAction({ kind: 'remote.unlock' })}>Unlock</Button>
-            ) : (
-                <Button size="xs" type="button" data-action="connected-here-lock" onClick={() => onAction({ kind: 'remote.lock' })}>Lock</Button>
+                <Button size="xs" type="button" data-action="connected-here-unlock" onClick={() => onAction({ kind: 'remote.unlock' })}>Allow changes</Button>
+            ) : remote.neverLocks ? null : (
+                <Button size="xs" type="button" data-action="connected-here-lock" onClick={() => onAction({ kind: 'remote.lock' })}>Block changes</Button>
             )}
             <Button size="xs" variant="ghost" type="button" data-action="connected-here-manage" onClick={() => onNavigate('genie://settings/remote')}>Manage</Button>
         </div>
+    );
+}
+
+/** One switch for all of that person's windows. */
+function AgentMail({ label, connections, onAction }: { label: string; connections: RemoteSection['connections']; onAction: (action: FeatureAction) => unknown }) {
+    if (connections.length === 0) return null;
+    return (
+        <span data-connected-mail={label} className="flex items-center gap-1 text-[var(--fg-2)]">
+            Agent mail
+            <Switch size="xs" checked={connections.some((c) => c.agentMail === true)} aria-label={`Agent mail from ${label}`}
+                onCheckedChange={(on) => { for (const c of connections) void onAction({ kind: 'remote.setAgentMail', id: c.id, on }); }} />
+        </span>
     );
 }

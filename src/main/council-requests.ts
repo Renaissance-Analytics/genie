@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { COUNCIL_APPROVE } from '../core/council-deck.js';
 import type { CouncilMail } from '../core/council-mail.js';
@@ -8,12 +7,12 @@ import { CouncilError, generateKey, signRecord } from '../core/council/index.js'
 import { DECK_ITEM_GONE } from '../core/deck-answer-wire.js';
 import type { DeckItem } from '../core/deck.js';
 import { secretIn, type EnvValues } from '../core/secret-scan.js';
+import { AskedList } from './asked-list.js';
 import { flagsIn, heldBack, type Me } from './council-desk.js';
 import { councilSlug, type CouncilOwner } from './council-store.js';
 import type { CouncilPlan } from './council-maker.js';
 import { noteRefusal } from './council-notices.js';
 import { runtimeDir } from './paths.js';
-import { writeJsonAtomic } from './store.js';
 
 /**
  * THE COUNCILS AGENTS ASK FOR (Tynn #867 part 2). An agent asks with the `council` tool; the person approves it on the Deck,
@@ -34,6 +33,8 @@ export interface CouncilRequestPorts {
     env(workspaceId: string): Promise<EnvValues>;
     /** Why the councils stand still, or null. */
     stopped(): string | null;
+    /** What this agent asked for already in a council that is there, by its name (council-changes.ts). */
+    waiting?(agent: string): string | null;
     make(plan: CouncilPlan): Promise<{ readonly council: { readonly id: string; readonly name: string; readonly slug: string }; readonly failed: readonly string[] }>;
     send(mail: CouncilMail & { readonly to: string; readonly key: string }): Promise<void>;
     log(line: string): void;
@@ -55,8 +56,7 @@ const words = (error: unknown): string => (error instanceof Error ? error.messag
 
 export class CouncilRequests {
     readonly #p: CouncilRequestPorts;
-    readonly #file: string;
-    #kept: Kept[];
+    readonly #kept: AskedList<Kept>;
     readonly #held = new Map<string, string | null>();
     readonly #failed = new Map<string, { readonly n: number; readonly why: string }>();
     readonly #making = new Set<string>();
@@ -66,19 +66,10 @@ export class CouncilRequests {
 
     constructor(ports: CouncilRequestPorts) {
         this.#p = ports;
-        this.#file = join(runtimeDir(ports.home), 'council-requests.json');
-        this.#kept = this.#read();
+        this.#kept = new AskedList(join(runtimeDir(ports.home), 'council-requests.json'), 'the councils agents asked for',
+            (k) => typeof k?.id === 'string' && typeof k.asker?.id === 'string' && Array.isArray(k.ask?.members), (line) => ports.log(line));
     }
 
-    #read(): Kept[] {
-        let text: string;
-        try { text = readFileSync(this.#file, 'utf8'); } catch { return []; }
-        try {
-            const kept: unknown = JSON.parse(text);
-            return Array.isArray(kept) ? (kept as Kept[]).filter((k) => typeof k?.id === 'string' && typeof k.asker?.id === 'string' && Array.isArray(k.ask?.members)) : [];
-        } catch (error) { this.#p.log(`the councils agents asked for could not be read, so they are asked for again: ${words(error)}`); return []; }
-    }
-    async #save(): Promise<void> { await writeJsonAtomic(this.#file, this.#kept); }
 
     onChange(listener: () => void): () => void { this.#listeners.add(listener); return () => { this.#listeners.delete(listener); }; }
     #changed(): void {
@@ -89,6 +80,9 @@ export class CouncilRequests {
     }
 
     // --- The agent ---------------------------------------------------------------------------------------------------
+
+    /** What this agent waits for already, by its name. */
+    waiting(agent: string): string | null { return this.#kept.all.find((k) => k.state !== 'ended' && k.asker.id === agent)?.ask.name ?? null; }
 
     async ask(me: Me, input: CouncilAskInput): Promise<{ readonly name: string }> {
         const project = input.project ?? this.#p.slugs().get(me.workspaceId) ?? '';
@@ -101,13 +95,15 @@ export class CouncilRequests {
         councilSlug(ask.name);
         signRecord('charter', { ...charter, schema: 'council/charter.v1', protocol: 1, version: 1, council: { id: 'cnc_new', name: ask.name, domain: ask.domain, scope: 'local' } }, key);
         signRecord('workflow', { ...workflow, schema: 'council/workflow.v1', version: 1 }, key);
-        const waiting = this.#kept.filter((k) => k.state !== 'ended'), mine = waiting.find((k) => k.asker.id === me.agent);
+        if (!this.#kept.load()) throw new CouncilError('What was asked before cannot be read right now, so nothing more can be asked. Try again in a few minutes. Nothing was asked');
+        const waiting = this.#kept.all.filter((k) => k.state !== 'ended'), mine = waiting.find((k) => k.asker.id === me.agent);
         if (mine) throw new CouncilError(`You asked for ${mine.ask.name} already, and the person has not answered yet. You are told when they have. Nothing was asked`);
+        const other = this.#p.waiting?.(me.agent) ?? null;
+        if (other !== null) throw new CouncilError(`You asked for a change of ${other} already, and the person has not answered yet. You are told when they have. Nothing was asked`);
         if (waiting.length >= AT_MOST) throw new CouncilError('Too many councils wait for the person already. Nothing was asked');
         const kept: Kept = { id: randomUUID(), at: (this.#p.now ?? Date.now)(), asker: { id: me.agent, name: this.#p.agent(me.agent)?.name ?? me.agent }, ask, state: 'waiting' };
         this.#held.set(kept.id, null);
-        this.#kept.push(kept);
-        try { await this.#save(); } catch (error) { this.#kept = this.#kept.filter((k) => k !== kept); throw error; }
+        await this.#kept.add(kept);
         this.#changed();
         return { name: ask.name };
     }
@@ -139,7 +135,7 @@ export class CouncilRequests {
         });
     }
 
-    items(): DeckItem[] { return this.#kept.filter((k) => k.state !== 'ended').map((k) => this.#item(k)); }
+    items(): DeckItem[] { return this.#kept.all.filter((k) => k.state !== 'ended').map((k) => this.#item(k)); }
     /** Whether this item is one of these. */
     owns(itemId: string): boolean { return isCouncilAsk(itemId); }
 
@@ -147,7 +143,7 @@ export class CouncilRequests {
 
     /** THE PERSON'S ANSWER, from their Deck. A refusal is thrown in words, and the card stays. */
     async answer(itemId: string, optionId: string, note: string): Promise<void> {
-        const now = () => this.#kept.find((k) => k.state !== 'ended' && this.#item(k).id === itemId);
+        const now = () => this.#kept.all.find((k) => k.state !== 'ended' && this.#item(k).id === itemId);
         const k = now();
         if (!k) throw new Error(DECK_ITEM_GONE);
         const offered = (): boolean => { const { answer } = this.#item(k); return answer.kind === 'inline' && answer.options.some((o) => o.id === optionId); };
@@ -173,13 +169,13 @@ export class CouncilRequests {
         k.state = 'making';
         let made: Awaited<ReturnType<CouncilRequestPorts['make']>>;
         try {
-            await this.#save();
+            await this.#kept.save();
             made = await this.#p.make({ name: k.ask.name, domain: k.ask.domain, subjects: k.ask.subjects, members: k.ask.members, steward: k.ask.steward, ...rules });
         } catch (error) {
             this.#making.delete(k.id);
             k.state = 'waiting';
             this.#failed.set(k.id, { n: (this.#failed.get(k.id)?.n ?? 0) + 1, why: words(error) });
-            await this.#save().catch((e: unknown) => this.#p.log(`a council that was asked for could not be kept: ${words(e)}`));
+            await this.#kept.save().catch((e: unknown) => this.#p.log(`a council that was asked for could not be kept: ${words(e)}`));
             this.#changed();
             throw error;
         }
@@ -194,21 +190,25 @@ export class CouncilRequests {
         k.ended = ended;
         this.#failed.delete(k.id);
         this.#changed();
-        await this.#save();
-        await this.#tell();
+        await this.#kept.save();
+        // The person's answer is recorded and the card is gone; the mail goes out after (Tynn #1255).
+        void this.#tell();
     }
 
     // --- Telling the agent -------------------------------------------------------------------------------------------
 
-    /** Each agent whose request ended, once: the inbox drops a second mail with the same key. */
-    #tell(): Promise<void> { return (this.#telling = this.#telling.then(() => this.#tellAll())); }
+    /** Each agent whose request ended, once: the inbox drops a second mail with the same key. Never rejects: after an answer nobody waits for it, and the next one follows it. */
+    #tell(): Promise<void> {
+        return (this.#telling = this.#telling.then(() => this.#tellAll()).catch((error: unknown) => {
+            try { this.#p.log(`agents were not told how their requests for a council ended: ${words(error)}`); } catch { /* the next look tells them */ }
+        }));
+    }
     async #tellAll(): Promise<void> {
-        for (const k of this.#kept.filter((x) => x.state === 'ended')) {
+        for (const k of this.#kept.all.filter((x) => x.state === 'ended')) {
             try {
                 if (this.#p.agent(k.asker.id)) await this.#p.send({ ...this.#mail(k, k.ended!), to: k.asker.id, key: `council-request:${k.id}` });
-                this.#kept = this.#kept.filter((x) => x !== k);
                 this.#held.delete(k.id);
-                await this.#save();
+                await this.#kept.remove(k);
             } catch (error) { this.#p.log(`${k.asker.name} was not told how its request for a council ended: ${words(error)}`); }
         }
     }
@@ -223,7 +223,8 @@ export class CouncilRequests {
 
     /** Looks at what waits again, and tells who was not told yet. */
     async tick(): Promise<void> {
-        for (const k of this.#kept.filter((x) => x.state !== 'ended')) await this.#look(k);
+        this.#kept.load();
+        for (const k of this.#kept.all.filter((x) => x.state !== 'ended')) await this.#look(k);
         this.#changed();
         await this.#tell();
     }

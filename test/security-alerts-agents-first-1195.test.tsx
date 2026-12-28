@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { readFileSync } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -28,6 +28,7 @@ import { MobileShell } from '../src/renderer/components/MobileShell.js';
 import { openedHere } from '../src/renderer/opened-here.js';
 import { cueHandledOf, SoundCuesContext } from '../src/renderer/sound-cues-context.js';
 import { drawNoticeToasts } from './helpers/deck-on-dashboard.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * SECURITY ALERTS GO TO THE AGENTS; THE PERSON IS ASKED ONLY WHEN ONE NEEDS THEM (Tynn #1195). Until now every open alert was
@@ -364,11 +365,11 @@ describe('the notice on the phone', () => {
         for (const items of [several().items(), book.items()]) {
             const page = phone(items);
             expect(page.querySelectorAll('[data-approval-option="dismiss"]')).toHaveLength(1);
-            expect(page.querySelectorAll('[data-approval-note]')).toHaveLength(0);
+            expect(page.querySelectorAll('[data-approval-note], [data-approval-note-open]')).toHaveLength(0);
         }
         // CONTROL: an ask whose answer an agent reads still takes one.
         const asked: DeckItem = { ...toasts(book)[0]!, id: 'appr_1', source: 'agent-question', noNote: undefined };
-        expect(phone([asked]).querySelectorAll('[data-approval-note]')).toHaveLength(1);
+        expect(phone([asked]).querySelectorAll('[data-approval-note-open]')).toHaveLength(1);
     });
 });
 
@@ -377,7 +378,7 @@ const updateFailed = (): DeckItem => { const { book } = clocked(); book.add([ale
 
 describe('Activity: an alert is one row, and "need you" is how many alerts ask', () => {
     const made: string[] = [];
-    afterEach(async () => { for (const d of made.splice(0)) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
+    afterEach(async () => { for (const d of made.splice(0)) await rmHome(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
     const logFile = async (): Promise<string> => { const dir = await mkdtemp(join(tmpdir(), 'alerts-activity-')); made.push(dir); return join(dir, 'activity-log.json'); };
     const needsPerson = { by: 'atlas', verb: NEEDS_PERSON, note: 'a paid plan' };
 
@@ -857,7 +858,7 @@ describe('kept from before a start, with Tynn not heard from yet', () => {
 describe('an agent says an alert needs the person (checkIssues handled, outcome: needs-person)', () => {
     let dir: string;
     beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie2-sec-1195-')); });
-    afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+    afterEach(async () => { await rmHome(dir, { recursive: true, force: true }); });
 
     it('with why it asks the person; without why it is refused; the tool says when they are asked', async () => {
         const inbox = await InboxStore.open(dir);

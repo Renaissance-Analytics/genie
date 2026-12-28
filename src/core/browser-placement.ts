@@ -37,6 +37,22 @@ export function browserWindowBounds(input: PlacementInput): Rect {
     return { x, y, width, height };
 }
 
+/** How far a window stands from the one it was asked for in. */
+const STEP = 32;
+
+/**
+ * A new browser window's place (Tynn #1078): `at`, moved down and to the right until its corner is on no other browser
+ * window's; with no room left there, the same from the work area's top left. One as large as the work area stays.
+ */
+export function besideWindows(at: Rect, others: readonly Rect[], workArea: Rect): Rect {
+    const free = (r: Rect): boolean => !others.some((o) => Math.abs(o.x - r.x) < STEP && Math.abs(o.y - r.y) < STEP);
+    const fits = (r: Rect): boolean => r.x + r.width <= workArea.x + workArea.width && r.y + r.height <= workArea.y + workArea.height;
+    for (const from of [at, { ...at, x: workArea.x, y: workArea.y }]) {
+        for (let r = from; fits(r); r = { ...r, x: r.x + STEP, y: r.y + STEP }) if (free(r)) return r;
+    }
+    return at;
+}
+
 export interface MoveInput extends PlacementInput {
     readonly activation: 'user-gesture' | 'background';
     /** The open window is on the anchor's display already. */

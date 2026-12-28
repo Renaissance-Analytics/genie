@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-    APP_UNLISTED, bundled, BROWSER_NOTICES, crateParts, kindsIn, LAUNCHER_UNLISTED, noticesText, npmParts, packageOf, problemsOf, readRules, satisfied, unlisted, type LicenceRules, type ThirdParty,
+    APP_ALSO, bundled, BROWSER_NOTICES, crateParts, kindsIn, LAUNCHER_ALSO, noticesText, npmParts, packageOf, problemsOf, readRules, satisfied, unlisted, type LicenceRules, type ThirdParty,
 } from '../scripts/third-party-notices.mjs';
 
 /**
@@ -305,7 +305,7 @@ describe('the list is made by the build', () => {
         expect(problems).toEqual([]);
         expect(Object.keys(rules.accepted).length).toBeGreaterThan(20);
         for (const [key, a] of Object.entries(rules.accepted)) {
-            expect(key).toMatch(/^(?:npm|crate):(?:@[a-z0-9-]+[/])?[a-z0-9_-]+@[0-9]+[.][0-9]+[.][0-9]+$/);
+            expect(key).toMatch(/^(?:(?:npm|crate):(?:@[a-z0-9-]+[/])?[a-z0-9_-]+@|go:[a-z0-9.]+(?:[/][A-Za-z0-9._-]+)+@v)[0-9]+[.][0-9]+[.][0-9]+$/);
             expect(a.licence, key).toMatch(/^[A-Za-z0-9.-]+$/);
             if (a.declared) continue;
             expect(a.reason, key).toMatch(/[.]$/);
@@ -348,12 +348,13 @@ describe('the list is made by the build', () => {
         for (const f of ['native/launcher/Cargo.toml', 'native/launcher/.cargo/config.toml']) expect(readFileSync(f, 'utf8'), f).not.toMatch(/^ *[[](?:patch|replace|source|paths)/m);
     });
 
-    it('what is not listed one by one is said: Go in Caddy, and Rust itself', () => {
-        expect(APP_UNLISTED).toBe("Caddy's program contains Go modules that are not listed here one by one.");
-        expect(LAUNCHER_UNLISTED).toBe('The launcher contains the Rust standard library, whose parts are not listed here one by one.');
-        const script = readFileSync('scripts/third-party-notices.mjs', 'utf8');
-        for (const [fn, line] of [['writeAppNotices', 'APP_UNLISTED'], ['writeLauncherNotices', 'LAUNCHER_UNLISTED']] as const) expect(script.slice(script.indexOf(`export function ${fn}`)).split('\n}\n')[0], fn).toContain(`also: ${line}`);
+    it('where the parts that are not from the registry are from is said: Go in Caddy, and Rust itself', () => {
+        expect(APP_ALSO).toContain('"in Caddy" are the Go modules');
+        expect(LAUNCHER_ALSO).toContain('"in the Rust standard library"');
+        const script = readFileSync('scripts/third-party-notices.mjs', 'utf8').replaceAll('\r\n', '\n');
+        for (const [fn, line] of [['writeAppNotices', 'APP_ALSO'], ['writeLauncherNotices', 'LAUNCHER_ALSO']] as const) expect(script.slice(script.indexOf(`export function ${fn}`)).split('\n}\n')[0], fn).toContain(`also: ${line}`);
         expect(noticesText({ parts: [part()], rules: RULES, whose: 'x', source: 'y', also: 'Said plainly.' })).toContain('\nSaid plainly.\n');
+        expect(script).not.toContain('not listed here one by one');
     });
 
     it('the allowed kinds are the four families whose only ask is their notice', () => {

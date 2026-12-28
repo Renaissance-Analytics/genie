@@ -6,7 +6,8 @@ import type { AccountRecord } from '../core/accounts.js';
 import { renameOverSync } from '../core/atomic-rename.js';
 import { withOwnStores, withTrustedFolder } from '../core/codex-config.js';
 import type { RemovedDir } from './claude-sign-ins.js';
-import { ACCOUNT_DIR, readText, removeLink, removeTree, type PreparedAccountDir } from './claude-account-dirs.js';
+import { ACCOUNT_DIR, keepsOwnChats, readText, removeLink, type PreparedAccountDir } from './claude-account-dirs.js';
+import { removeTreeNoFollow } from './workspace-move-copy.js';
 
 /**
  * A CODEX ACCOUNT'S FOLDER, MADE READY (Tynn #1190). Each Codex account Genie adds runs in a CODEX_HOME of its own: its sign-in, its
@@ -21,12 +22,13 @@ import { ACCOUNT_DIR, readText, removeLink, removeTree, type PreparedAccountDir 
 export const CODEX_SHARED = ['sessions', 'archived_sessions'] as const;
 
 const WORDS: Readonly<Partial<Record<ClaudeSharedSessionsRefusal, string>>> = {
-    realFolder: 'This account already keeps its own conversations, so it cannot share the others\'. Genie leaves them exactly as they are.',
-    linkedElsewhere: 'This account\'s conversations already point somewhere else, so Genie leaves them as they are.',
-    occupied: 'Something that is not a folder is where this account\'s conversations go, so Genie leaves it as it is.',
+    realFolder: 'Chats are kept in one place on this computer, and this account\'s folder has some of its own. Genie leaves them as they are until nothing runs on this account.',
+    linkedElsewhere: 'Chats are kept in one place on this computer, and this account\'s folder leads somewhere else. Genie leaves it as it is until nothing runs on this account.',
+    occupied: 'Chats are kept in one place on this computer, and this account\'s folder cannot lead there: a file is in the way. Genie leaves it as it is.',
     configDirInvalid: 'The folder for this account could not be made ready (it is not a folder, or it is Codex\'s own main one).',
-    linkFailed: 'The system refused to link this account\'s conversations to the shared ones.',
+    linkFailed: 'The system refused to link this account\'s folder to the chats on this computer.',
 };
+const OWN_CHATS_LEFT = 'There are chats in this account\'s folder that are nowhere else, so it is left on disk for you to keep or delete.';
 /** Links one folder to another: a junction on Windows, which needs no rights of its own. */
 export type LinkFolder = (target: string, path: string) => void;
 const linkFolder: LinkFolder = (target, path) => { symlinkSync(target, path, process.platform === 'win32' ? 'junction' : 'dir'); };
@@ -76,7 +78,7 @@ export function prepareCodexAccountDir(configDir: string, mainHome: string, link
  * the folder deleted. A folder with conversations of its own is the person's and stays whole. Measured on Linux and Windows with a real
  * Codex's files (0.180.0). `partial`: not finished, and the same call finishes it later. The one way a Codex account's folder is deleted.
  */
-export function removeCodexAccountDir(configDir: string, accountsRoot: string, unlink: (path: string) => void = removeLink): RemovedDir {
+export async function removeCodexAccountDir(configDir: string, accountsRoot: string, unlink: (path: string) => void = removeLink): Promise<RemovedDir> {
     const dir = resolve(configDir);
     if (dirname(dir) !== resolve(accountsRoot) || !ACCOUNT_DIR.test(basename(dir))) return { ok: false, reason: 'That is not a folder Genie made for an account, so Genie leaves it as it is.' };
     try {
@@ -87,13 +89,14 @@ export function removeCodexAccountDir(configDir: string, accountsRoot: string, u
         for (const name of CODEX_SHARED) {
             const st = lstatSync(join(dir, name), { throwIfNoEntry: false });
             if (st !== undefined && !st.isSymbolicLink() && !(st.isDirectory() && readdirSync(join(dir, name)).length === 0)) {
-                return { ok: false, reason: 'This account kept its own conversations, so its folder is left on disk for you to keep or delete.' };
+                return { ok: false, reason: OWN_CHATS_LEFT };
             }
         }
+        if (keepsOwnChats(dir)) return { ok: false, reason: OWN_CHATS_LEFT };
         const links = CODEX_SHARED.filter(isLink);
         for (const name of links) unlink(join(dir, name));
-        if (links.some(isLink)) return { ok: false, partial: true, reason: 'The shared conversations could not be taken off the account\'s folder, so nothing was deleted.' };
-        removeTree(dir);
+        if (links.some(isLink)) return { ok: false, partial: true, reason: 'The links to the chats on this computer could not be taken off the account\'s folder, so nothing was deleted.' };
+        await removeTreeNoFollow(dir);
         return { ok: true };
     } catch (error) {
         return { ok: false, partial: true, reason: `The account's folder could not be removed completely: ${error instanceof Error ? error.message : String(error)}` };

@@ -40,6 +40,8 @@ export const ICON_NAMES: readonly string[] = [
     'star', 'arrow-up',
     // Compliance (Tynn #518): its row and its doors.
     'scale',
+    // A mail's pictures from the internet, off until asked for, and its text (Tynn #1247).
+    'image-off',
     // chrome
     'search', 'inbox', 'layout-list', 'sparkles',
     // The Tynn tab's board (genie#1295): each card's next step, delete, its claimant.
@@ -69,6 +71,8 @@ export const ICON_NAMES: readonly string[] = [
     'cpu',
     // Connect to another machine (the title bar's button, Genie 1's Hosts), and a Tynn workstation's desktop / cloud.
     'monitor', 'cloud',
+    // An agent's settings and Tynn (Tynn #1005): a change waits, something needs a look, something comes.
+    'cloud-upload', 'cloud-alert', 'cloud-download',
     // The Dashboard's windows column (Tynn #706): open a workspace's Terminal or Files in a new window.
     'app-window',
     // Do not disturb in the title bar (Tynn #655): off, on.

@@ -121,6 +121,15 @@ export class RemoteQuestions {
         return [...this.#byWindow.values()].flatMap((r) => r.shown);
     }
 
+    /**
+     * The name a question's draft is kept under on this device (Tynn #1250): its machine and its own id there, because the shown id
+     * is made anew for each window that connects. `null` = no window shows it now.
+     */
+    keyOf(id: string): string | null {
+        for (const r of this.#byWindow.values()) { const own = r.originals.get(id); if (own) return `${PREFIX}@${r.host}:${own.id}`; }
+        return null;
+    }
+
     /** Is this (shown) id another machine's question? */
     owns(id: string): boolean {
         return [...this.#byWindow.values()].some((r) => r.originals.has(id));
@@ -130,8 +139,9 @@ export class RemoteQuestions {
     act(item: DeckItem, action: RemoteQuestionAction): Promise<void> {
         return this.#request(item, (original) => (action.kind === 'deck.answerForm'
             // Its images (Tynn #1105) go to that window as bytes; its bridge stages them on that host.
-            ? { kind: 'deck.answerForm', item: original, selections: action.selections, notes: action.notes, note: '', ...(action.images && action.images.length > 0 ? { images: action.images } : {}) }
-            : { kind: 'deck.dismiss', item: original, notes: action.notes })).then(() => undefined);
+            // `item.revision`: the version the person answered (Tynn #1250), which that host checks.
+            ? { kind: 'deck.answerForm', item: item.revision === original.revision ? original : { ...original, revision: item.revision }, selections: action.selections, notes: action.notes, note: '', ...(action.images && action.images.length > 0 ? { images: action.images } : {}) }
+            : { kind: 'deck.dismiss', item: item.revision === original.revision ? original : { ...original, revision: item.revision }, notes: action.notes })).then(() => undefined);
     }
 
     /**
@@ -187,8 +197,8 @@ type RemoteAnswer = { ok: true } | { ok: false; reason: string };
 export interface RemoteQuestionPorts {
     /** Is this (shown) id another machine's question? */
     owns(id: string): boolean;
-    answer(selections: string[][], notes: string[], id: string, images: QuestionImage[]): Promise<RemoteAnswer>;
-    dismiss(notes: string[], id: string): Promise<RemoteAnswer>;
+    answer(selections: string[][], notes: string[], id: string, images: QuestionImage[], revision?: number): Promise<RemoteAnswer>;
+    dismiss(notes: string[], id: string, revision?: number): Promise<RemoteAnswer>;
     visuals(id: string): Promise<{ posts: readonly unknown[] }>;
 }
 
@@ -203,7 +213,9 @@ const selectionsOf = (raw: unknown): string[][] => (Array.isArray(raw) ? raw.map
  * Anything else is refused in words, never answered here.
  */
 export async function actOnRemoteQuestion(raw: unknown, ports: RemoteQuestionPorts): Promise<RemoteAnswer | { ok: true; posts: readonly unknown[] }> {
-    const r = (typeof raw === 'object' && raw !== null ? raw : {}) as { kind?: unknown; id?: unknown; selections?: unknown; notes?: unknown; images?: unknown };
+    const r = (typeof raw === 'object' && raw !== null ? raw : {}) as { kind?: unknown; id?: unknown; selections?: unknown; notes?: unknown; images?: unknown; revision?: unknown };
+    // The older version they answered, when it is not the one asked now (Tynn #1250).
+    const older: [number] | [] = typeof r.revision === 'number' && Number.isInteger(r.revision) ? [r.revision] : [];
     const id = typeof r.id === 'string' ? r.id : '';
     if (r.kind !== 'answer' && r.kind !== 'dismiss' && r.kind !== 'visuals') return { ok: false, reason: 'not a question action' };
     if (id === '' || !ports.owns(id)) return { ok: false, reason: 'this question is answered over Genie’s protocol, not through another machine’s window' };
@@ -213,9 +225,9 @@ export async function actOnRemoteQuestion(raw: unknown, ports: RemoteQuestionPor
         let images: QuestionImage[];
         try { images = questionImagesOf(r.images, Number.MAX_SAFE_INTEGER); }
         catch (error) { return { ok: false, reason: error instanceof Error ? error.message : String(error) }; }
-        return ports.answer(selectionsOf(r.selections), notesOf(r.notes), id, images);
+        return ports.answer(selectionsOf(r.selections), notesOf(r.notes), id, images, ...older);
     }
-    if (r.kind === 'dismiss') return ports.dismiss(notesOf(r.notes), id);
+    if (r.kind === 'dismiss') return ports.dismiss(notesOf(r.notes), id, ...older);
     try {
         return { ok: true, posts: (await ports.visuals(id)).posts };
     } catch (error) {

@@ -1,10 +1,13 @@
 import { renameOver } from './atomic-rename.js';
+import { breather } from './breath.js';
 import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { lstat, mkdir, open, readFile, rename, stat, truncate, unlink, writeFile, type FileHandle } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { FileSessionStore, Thread, type JsonObject, type SessionStore } from '@particle-academy/prism-harness';
 import { threadKeyFor, type AgentId } from './identity.js';
 import type { StreamEvent } from './stream-event.js';
+import { judgeLock, lockHere, locksIn, setLockAside, type LockHeldWhy, type LockHere } from './thread-lock-guard.js';
 import { boundToolEvent, toolOutputFileName, utf8Bytes } from './tool-row-bound.js';
 
 /**
@@ -84,10 +87,12 @@ export class ThreadStore extends FileSessionStore {
         this.#rotateBytes = options.rotateBytes ?? THREAD_ROTATE_BYTES;
         this.#slowMs = options.slowMs ?? STORE_SLOW_MS;
         this.#onSlow = options.onSlow ?? null;
+        this.#lockHere = options.lockHere ?? lockHere;
         this.#attachmentMaxCount = options.attachmentMaxCount ?? ATTACHMENT_MAX_COUNT;
         this.#attachmentMaxBytes = options.attachmentMaxBytes ?? ATTACHMENT_MAX_BYTES;
     }
 
+    readonly #lockHere: (dir: string) => Promise<LockHere>;
     readonly #attachmentMaxCount: number;
     readonly #attachmentMaxBytes: number;
 
@@ -265,9 +270,12 @@ export class ThreadStore extends FileSessionStore {
      * A LEGACY LOCK FILE is cleared first (prism-harness 0.10): 0.8.0 locked a thread with a FILE holding its expiry stamp;
      * 0.10 locks with a DIRECTORY and refuses a legacy file outright, forever (`legacy_lock_requires_maintenance`). One
      * left by an older Genie is waited out while its stamp is live — as 0.8.0 itself did — then removed.
+     *
+     * So is a lock whose OWNER IS GONE (Tynn #1251): one the harness would hold for ever. A look that fails costs the write nothing.
      */
     override async withLock<T>(key: string, callback: () => T | Promise<T>, ttlSeconds?: number, waitSeconds?: number): Promise<T> {
         await this.#clearLegacyLock(key);
+        await this.#clearGoneLock(this.#lockFile(key)).catch((error: unknown) => { this.#log(`thread-store lock not looked at log=${ledgerName(key)} reason=${(error as NodeJS.ErrnoException).code ?? 'an error'}`); });
         /*
          * A RELEASE THAT FAILS AFTER THE WORK is not a failed write (prism-harness 0.10): the callback ran, its rows are in
          * the log, and the SDK keeps the release for the next lock. Rejecting here would send the session's retry to append
@@ -285,8 +293,68 @@ export class ThreadStore extends FileSessionStore {
         }
     }
 
+    #lockFile(key: string): string { return join(this.#directory, `${ledgerName(key)}.json.lock`); }
+
+    #log(line: string): void {
+        const log = this.#onSlow ?? slowLog;
+        if (log !== null) { try { log(line); } catch { /* a log that throws costs nothing */ } }
+    }
+
+    /** Move one lock aside when its owner is provably gone (core/thread-lock-guard.ts). Anything else is left exactly as it is. */
+    async #clearGoneLock(path: string): Promise<boolean> {
+        // No lock, the ordinary case: nothing about this computer is asked.
+        try { await lstat(path); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
+        const here = await this.#lockHere(this.#directory);
+        const seen = await judgeLock(path, here);
+        if (seen.state !== 'gone' || !(await setLockAside(path, seen.entry, here))) return false;
+        this.#log(`thread-store lock moved aside log=${basename(path).slice(0, 32)} why=${seen.why}`);
+        return true;
+    }
+
+    /** At a host's start: every lock left by a process that is gone. Answers how many were moved aside. */
+    async clearGoneLocks(): Promise<number> {
+        let moved = 0;
+        for (const name of await locksIn(this.#directory)) if (await this.#clearGoneLock(join(this.#directory, name)).catch(() => false)) moved += 1;
+        return moved;
+    }
+
+    /** Why a chat's lock is held; `null` = it is not, or not any more. */
+    async lockHeldWhy(key: string): Promise<LockHeldWhy | null> {
+        const seen = await judgeLock(this.#lockFile(key), await this.#lockHere(this.#directory));
+        return seen.state === 'held' ? seen.why : null;
+    }
+
+    /** The person's "save it" (core/unsaved-chat.ts `saveChatNow`): free this chat's lock unless a running process may own it. */
+    async freeLock(key: string, startedAt: (pid: number) => Promise<number | null>): Promise<{ ok: true } | { ok: false; reason: string }> {
+        const path = this.#lockFile(key);
+        try {
+            const here = await this.#lockHere(this.#directory);
+            const seen = await judgeLock(path, here);
+            if (seen.state === 'free') return { ok: true };
+            let why: string = seen.why;
+            if (seen.state === 'held') {
+                if (seen.why === 'alive') {
+                    if (seen.pid === process.pid) return { ok: false, reason: 'Genie is still writing to this chat. Try again in a moment.' };
+                    const started = seen.pid === null ? null : await startedAt(seen.pid);
+                    if (started === null || seen.takenAt === null || started <= seen.takenAt + STARTED_AFTER_MS) {
+                        return { ok: false, reason: `Process ${seen.pid ?? ''} on this computer may still be writing to this chat. Close it, then try again.` };
+                    }
+                    why = 'its process is gone, another has its number';
+                } else {
+                    if (seen.entry === null) return { ok: false, reason: 'Genie could not free this chat’s file. Restart the computer, then try again.' };
+                    why = `the person said so (${seen.why})`;
+                }
+            }
+            if (await setLockAside(path, seen.entry, here)) this.#log(`thread-store lock moved aside log=${ledgerName(key)} why=${why}`);
+            return { ok: true };
+        } catch (error) {
+            this.#log(`thread-store lock not freed log=${ledgerName(key)} reason=${(error as NodeJS.ErrnoException).code ?? 'an error'}`);
+            return { ok: false, reason: 'Genie could not free this chat’s file. Try again.' };
+        }
+    }
+
     async #clearLegacyLock(key: string): Promise<void> {
-        const path = join(this.#directory, `${ledgerName(key)}.json.lock`);
+        const path = this.#lockFile(key);
         for (;;) {
             let info;
             try { info = await lstat(path); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error; }
@@ -390,11 +458,14 @@ export class ThreadStore extends FileSessionStore {
     }
 
     /**
+     * ALL OR NOTHING (Tynn #1251): one that fails after it wrote is cut back, so the rows that are tried again are never there twice.
+     *
      * The harness's append — one write of whole lines, then synced, a torn tail cut first — with each step timed, and the
      * log ROTATED first when it has reached the bound (Tynn #557). A log left by an older Genie rotates on its next append.
      */
     override async appendLog(key: string, entries: Parameters<FileSessionStore['appendLog']>[1]): Promise<void> {
         const path = this.logFile(key);
+        let wrote: number | null = null;
         try {
             await mkdir(this.#directory, { recursive: true });
             const current = await sizeOf(path);
@@ -405,6 +476,7 @@ export class ThreadStore extends FileSessionStore {
             const data = entries.map((entry) => `${JSON.stringify(entry)}\n`).join('');
             const handle = await this.#timed('open', key, () => open(path, 'a'));
             try {
+                if (data !== '') wrote = before;
                 if (data !== '') await this.#timed('write', key, () => handle.write(data));
                 await this.#timed('sync', key, () => handle.sync());
             } finally {
@@ -415,7 +487,133 @@ export class ThreadStore extends FileSessionStore {
             else this.#counts.delete(key);
         } catch (error) {
             this.#counts.delete(key);
+            if (wrote !== null) { const whole = wrote; await truncate(path, whole).catch(() => undefined); }
             throw error;
+        }
+    }
+
+    /** How far this agent's record has been compared with the provider's file of that conversation (core/put-back.ts); `null` = never. */
+    async comparedUpTo(key: string, threadId: string): Promise<number | null> {
+        try {
+            const kept = JSON.parse(await readFile(this.#comparedFile(key), 'utf8')) as { thread?: unknown; at?: unknown };
+            return kept.thread === threadId && typeof kept.at === 'number' ? kept.at : null;
+        } catch { return null; }
+    }
+
+    async setComparedUpTo(key: string, threadId: string, at: number): Promise<void> {
+        const file = this.#comparedFile(key), temp = `${file}.${process.pid}.tmp`;
+        await writeFile(temp, JSON.stringify({ v: 1, thread: threadId, at }), 'utf8');
+        await renameOver(temp, file);
+    }
+
+    #comparedFile(key: string): string { return join(this.#directory, `${ledgerName(key)}.compared.json`); }
+
+    /**
+     * ROWS PUT IN BETWEEN TWO THAT ARE THERE (Tynn #1251): `rows` by the position they follow. No stored row is changed, moved or
+     * numbered again: every line of the file is written again as it is, with the new ones between, beside it, and the whole takes its
+     * place at once. Their positions are fractions between their neighbours', so positions still only grow. After the last row they are
+     * ordinary rows.
+     *
+     * THE CHAT GOES ON MEANWHILE: a file is copied without the chat's lock, and only what was written since is added under it, before the
+     * copy takes the file's place. `false` = a place was not found, or the file was another one each time.
+     */
+    async putIn(key: string, rows: ReadonlyMap<number, readonly PutRow[]>): Promise<boolean> {
+        const want = new Map(rows);
+        await this.indexing(key);
+        const end = await this.#lastPosition(key), after = end === null ? undefined : want.get(end);
+        if (after !== undefined && await this.#putAtEnd(key, end!, after)) want.delete(end!);
+        for (let tries = 0; want.size > 0 && tries < PUT_IN_TRIES; tries += 1) {
+            let moved = false;
+            const files: Array<readonly [string, Segment | null]> = [[this.logFile(key), null], ...[...(await this.#index(key))].reverse().map((seg) => [join(this.#directory, seg.file), seg] as const)];
+            for (const [path, segment] of files) {
+                if (want.size === 0) break;
+                const here = await this.#placesIn(path, want);
+                if (here.size === 0) continue;
+                if (!(await this.#putInFile(key, path, segment, here))) { moved = true; break; }
+                for (const position of here.keys()) want.delete(position);
+            }
+            if (!moved) break;
+        }
+        if ((await this.#index(key)).some((seg) => seg.summary === null)) this.#summarise(key);
+        return want.size === 0;
+    }
+
+    /** The newest row's position, wherever it is; `null` = no row. */
+    async #lastPosition(key: string): Promise<number | null> {
+        for await (const lines of this.linesFromEnd(key)) for (const line of lines) { const at = recordedLine(line)?.position; if (at !== undefined) return at; }
+        return null;
+    }
+
+    /** Those of `want` whose row is in this file. */
+    async #placesIn(path: string, want: ReadonlyMap<number, readonly PutRow[]>): Promise<Map<number, readonly PutRow[]>> {
+        const here = new Map<number, readonly PutRow[]>(), breath = breather();
+        for await (const lines of linesFromEndOf(path)) {
+            for (const line of lines) {
+                const pause = breath();
+                if (pause !== null) await pause;
+                const at = recordedLine(line)?.position, mine = at === undefined ? undefined : want.get(at);
+                if (mine !== undefined) here.set(at!, mine);
+            }
+            if (here.size === want.size) break;
+        }
+        return here;
+    }
+
+    /** Ordinary rows after the newest one, a batch at a time; `false` = another row is the newest by now. */
+    #putAtEnd(key: string, end: number, rows: readonly PutRow[]): Promise<boolean> {
+        return this.withLock(key, async () => {
+            if ((await this.#lastPosition(key)) !== end) return false;
+            for (let from = 0; from < rows.length;) {
+                let to = from, bytes = 0;
+                while (to < rows.length && to - from < PUT_IN_ROWS && bytes < CHUNK_BYTES) { bytes += JSON.stringify(rows[to]!.message).length; to += 1; }
+                const length = (await this.logLength(key)) ?? 0;
+                await this.appendLog(key, rows.slice(from, to).map((row, n) => ({ position: length + n + 1, message: row.message, run_id: null, recorded_at: row.at })));
+                from = to;
+            }
+            return true;
+        });
+    }
+
+    async #putInFile(key: string, path: string, segment: Segment | null, rows: ReadonlyMap<number, readonly PutRow[]>): Promise<boolean> {
+        const was = await stat(path, { bigint: true }).catch(() => null);
+        if (was === null) return false;
+        // One name: what a Genie that was killed left half written goes first. Made new, so two Genies never write one copy.
+        const temp = `${path}.put-back.tmp`;
+        await unlink(temp).catch(() => undefined);
+        const out = await open(temp, 'wx', Number(was.mode) & 0o777);
+        let placed = false, closed = false;
+        const close = async (): Promise<void> => { if (!closed) { closed = true; await out.close(); } };
+        try {
+            const copy = await this.#timed('put-in-copy', key, async () => { const made = await copyWith(path, out, rows, segment !== null); await out.sync(); return made; });
+            if (copy === null) return false;
+            const own = (await out.stat({ bigint: true })).ino;
+            await this.withLock(key, async () => {
+                // The file that was copied, only longer; and the copy that was made.
+                const now = await stat(path, { bigint: true }).catch(() => null), made = await stat(temp, { bigint: true }).catch(() => null);
+                if (now === null || made === null || now.ino !== was.ino || made.ino !== own || Number(now.size) < copy.read || (segment !== null && Number(now.size) !== copy.read)) return;
+                if (Number(now.size) > copy.read) { await appendFrom(path, copy.read, Number(now.size), out); await out.sync(); }
+                await close();
+                const list = await this.#index(key), before = segment === null ? null : { ...segment };
+                if (segment !== null) {
+                    if (!list.includes(segment)) return;
+                    // Its count first: one that is too high only leaves positions out, one too low would give a position twice.
+                    Object.assign(segment, { lines: segment.lines + copy.added, bytes: copy.wrote, summary: null });
+                    await this.#timed('put-in-count', key, () => this.#saveIndex(key, list));
+                }
+                try {
+                    await this.#timed('put-in-swap', key, () => renameOver(temp, path));
+                } catch (error) {
+                    if (segment !== null && before !== null) { Object.assign(segment, before); await this.#saveIndex(key, list).catch(() => undefined); }
+                    throw error;
+                }
+                placed = true;
+                await unlink(`${path}${LOG_SIDECAR}`).catch(() => undefined);
+                if (segment === null) this.#counts.delete(key);
+            });
+            return placed;
+        } finally {
+            await close().catch(() => undefined);
+            if (!placed) await unlink(temp).catch(() => undefined);
         }
     }
 
@@ -437,6 +635,7 @@ export class ThreadStore extends FileSessionStore {
             await unlink(join(this.#directory, `${seg.file}${LOG_SIDECAR}`)).catch(() => undefined);
         }
         await unlink(this.#indexFile(key)).catch(() => undefined);
+        await unlink(this.#comparedFile(key)).catch(() => undefined);
         await unlink(`${this.logFile(key)}${LOG_SIDECAR}`).catch(() => undefined);
         await this.#clearAttachments(key);
         this.#segments.set(key, []);
@@ -459,8 +658,11 @@ export class ThreadStore extends FileSessionStore {
     }
 }
 
-/** A file's complete lines, NEWEST FIRST, a chunk at a time. A torn last line is not a line. Nothing when there is no file. */
-export async function* linesFromEndOf(path: string): AsyncGenerator<Buffer[]> {
+/**
+ * A file's complete lines, NEWEST FIRST, a chunk at a time. A torn last line is not a line. Nothing when there is no file.
+ * `upTo`: only the lines before this byte, where one begins (core/thread-pages.ts).
+ */
+export async function* linesFromEndOf(path: string, upTo = Number.POSITIVE_INFINITY): AsyncGenerator<Buffer[]> {
     {
         let handle: FileHandle;
         try {
@@ -471,7 +673,7 @@ export async function* linesFromEndOf(path: string): AsyncGenerator<Buffer[]> {
         }
         try {
             const { size } = await handle.stat();
-            let end = size;
+            let end = Math.min(size, upTo);
             let carry: Buffer | null = null;
             let tornCut = false;
             while (end > 0) {
@@ -512,6 +714,8 @@ const LOG_SIDECAR = '.index.json';
 const LEGACY_LOCK_TTL_MS = 10_000;
 /** The most a legacy stamp is believed, from the file's own time. */
 const LEGACY_LOCK_MAX_MS = 60_000;
+/** A process that began this much later than a lock was taken is not its owner: a process list says whole seconds. */
+const STARTED_AFTER_MS = 2_000;
 /** How big a thread log grows before it rotates (Tynn #557). */
 export const THREAD_ROTATE_BYTES = 64 * 1024 * 1024;
 /** A store step this slow is logged by name. */
@@ -522,6 +726,8 @@ export type ThreadStoreOptions = {
     attachmentMaxCount?: number;
     /** The most bytes of images one thread keeps (`ATTACHMENT_MAX_BYTES`). */
     attachmentMaxBytes?: number;
+    /** This computer, as a lock's owner is compared with it (core/thread-lock-guard.ts); a test may say another. */
+    lockHere?: (dir: string) => Promise<LockHere>;
 };
 
 /**
@@ -639,8 +845,96 @@ async function endsLine(handle: FileHandle, size: number): Promise<boolean> {
  * throws nothing, its Conversation tab was empty for four releases while every surface
  * downstream got blamed first.
  */
+/** What a stored line is, read with as little of it as says so: its place, its time and, when it holds something said, that. `null` = not a row. */
+export function recordedLine(line: Buffer): { readonly position: number; readonly at: number; readonly said: StreamEvent | null } | null {
+    const head = /^\{"position":(\d+(?:\.\d+)?),"message":\{"kind":"([a-z_]+)"/.exec(line.toString('latin1', 0, 96));
+    const tail = /"recorded_at":"([^"]+)"\}$/.exec(line.toString('latin1', Math.max(0, line.length - 64)));
+    const says = (kind: unknown): boolean => kind === 'message' || kind === 'divider';
+    const at = tail === null ? NaN : Date.parse(tail[1]!);
+    if (head !== null && Number.isFinite(at) && !says(head[2])) return { position: Number(head[1]), at, said: null };
+    let entry: { position?: unknown; message?: Record<string, unknown> | null; recorded_at?: unknown } | null;
+    try { entry = JSON.parse(line.toString('utf8')) as typeof entry; } catch { return null; }
+    const position = entry?.position, message = entry?.message, when = Date.parse(String(entry?.recorded_at));
+    if (typeof position !== 'number' || !Number.isFinite(when)) return null;
+    return { position, at: when, said: says(message?.['kind']) && message?.['unserialisable'] !== true ? (message as unknown as StreamEvent) : null };
+}
+
+/** How often a put-in that found another file in its place begins again, and the most rows one write of it adds. */
+const PUT_IN_TRIES = 3;
+const PUT_IN_ROWS = 500;
+
+/**
+ * A log's complete lines written again as they are, each of `rows` after the row it follows. `read`: up to where; what a write in flight
+ * left without its newline is not copied. `null` = a place is the file's last row and more is to come (`whole` = nothing is).
+ */
+async function copyWith(path: string, out: FileHandle, rows: ReadonlyMap<number, readonly PutRow[]>, whole: boolean): Promise<{ readonly read: number; readonly wrote: number; readonly added: number } | null> {
+    const breath = breather();
+    let held: Buffer[] = [], size = 0, read = 0, wrote = 0, added = 0;
+    const flush = async (): Promise<void> => { if (size > 0) await out.writeFile(Buffer.concat(held)); held = []; size = 0; };
+    const write = async (data: Buffer): Promise<void> => { held.push(data); size += data.length; wrote += data.length; if (size >= CHUNK_BYTES) await flush(); };
+    const between = async (from: number, to: number, fresh: readonly PutRow[]): Promise<void> => {
+        for (const [n, row] of fresh.entries()) {
+            const pause = breath();
+            if (pause !== null) await pause;
+            await write(Buffer.from(`${JSON.stringify({ position: from + ((to - from) * (n + 1)) / (fresh.length + 1), message: row.message, run_id: null, recorded_at: row.at })}\n`, 'utf8'));
+        }
+        added += fresh.length;
+    };
+    let waits: { readonly after: number; readonly rows: readonly PutRow[] } | null = null;
+    for await (const line of wholeLines(path)) {
+        if (line.at(-1) !== 0x0a) break;
+        const pause = breath();
+        if (pause !== null) await pause;
+        const at = recordedLine(line.subarray(0, -1))?.position;
+        if (waits !== null && at !== undefined) { await between(waits.after, at > waits.after ? at : Math.floor(waits.after) + 1, waits.rows); waits = null; }
+        await write(line);
+        read += line.length;
+        const mine = at === undefined ? undefined : rows.get(at);
+        if (mine !== undefined) waits = { after: at!, rows: mine };
+    }
+    if (waits !== null) {
+        if (!whole) return null;
+        // The last row of an older segment: the next one's first follows it.
+        await between(waits.after, Math.floor(waits.after) + 1, waits.rows);
+    }
+    await flush();
+    return { read, wrote, added };
+}
+
+/** The bytes of `path` from `from` up to `to`, added to `out` as they are. */
+async function appendFrom(path: string, from: number, to: number, out: FileHandle): Promise<void> {
+    for await (const chunk of createReadStream(path, { start: from, end: to - 1, highWaterMark: CHUNK_BYTES }) as AsyncIterable<Buffer>) await out.writeFile(chunk);
+}
+
+/** A file's lines, oldest first, each with its newline: what is written again is byte for byte what was read. */
+async function* wholeLines(path: string): AsyncGenerator<Buffer> {
+    let carry: Buffer[] = [];
+    for await (const chunk of createReadStream(path, { highWaterMark: CHUNK_BYTES }) as AsyncIterable<Buffer>) {
+        let from = 0;
+        for (let nl = chunk.indexOf(0x0a); nl !== -1; nl = chunk.indexOf(0x0a, from)) {
+            yield Buffer.concat([...carry, chunk.subarray(from, nl + 1)]);
+            carry = [];
+            from = nl + 1;
+        }
+        if (from < chunk.length) carry.push(chunk.subarray(from));
+    }
+    if (carry.length > 0) yield Buffer.concat(carry);
+}
+
+/** A row to put in: what it says, and when that was said. */
+type PutRow = { readonly message: JsonObject; readonly at: string };
+
+/** The field a row put back from the provider's own file names that provider in (core/put-back.ts, Tynn #1251). */
+export const RECOVERED_FIELD = 'recoveredFrom';
+
 /** The field a recorded row names the run that wrote it in (stripped when the row is read back). */
 export const RUN_FIELD = 'writtenByRun';
+/**
+ * When a message was said, or a reply or a thought BEGAN, in epoch ms, on its recorded row (Tynn #1235; stripped when the row is read
+ * back). The row is written later: a reply once it is whole or interrupted, any other once the disk takes it. The chat places mail
+ * among the messages by time.
+ */
+export const BEGAN_FIELD = 'beganAt';
 
 export function openAgentThread(store: SessionStore, agentId: AgentId): Thread {
     return new Thread(store, threadKeyFor(agentId));
@@ -685,16 +979,16 @@ function rowBytes(row: HistoryRow): number {
 }
 
 /** One stored message as a history row, or `null` when the read leaves it out (see {@link readHistory}). */
-function historyRow(m: { position: number; message: unknown; recordedAt: string }, options: HistoryOptions): HistoryRow | null {
+export function historyRow(m: { position: number; message: unknown; recordedAt: string }, options: HistoryOptions): HistoryRow | null {
     const at = Date.parse(m.recordedAt);
-    const { [RUN_FIELD]: writtenBy, ...message } = m.message as Record<string, unknown>;
+    const { [RUN_FIELD]: writtenBy, [BEGAN_FIELD]: began, ...message } = m.message as Record<string, unknown>;
     if (typeof writtenBy === 'string') {
         if (options.run !== undefined && writtenBy === options.run) return null;
     } else if (options.before !== undefined && Number.isFinite(at) && at >= options.before) return null;
     if (typeof message.kind !== 'string' || message.unserialisable === true) return null;
     // An OLD ledger is read bounded, never rewritten: an oversized tool row is cut to its preview here (Tynn story #386).
     const { event } = boundToolEvent(message as unknown as StreamEvent, { sidecar: false });
-    return { event, at: Number.isFinite(at) ? at : null, position: m.position };
+    return { event, at: !Number.isFinite(at) ? null : typeof began === 'number' && began <= at ? began : at, position: m.position };
 }
 
 /**

@@ -4,11 +4,13 @@ import { join } from 'node:path';
 import type { Platform } from '../core/toolchain.js';
 import { caddyBinPath, userCaddyCopy } from './caddy-runtime.js';
 import type { HostingOptions } from './hosting-compose.js';
+import type { PhpCachePorts } from './php-cache.js';
 import { systemRootsPem } from './php-trust-host.js';
-import { nodePhpVersionsFs, phpVersionsRoot, refreshManagedIni, resolvePhpCgi, type PhpCaPort, type PhpCgiPorts } from './php-versions.js';
-import { siteAnswers } from './port-probe.js';
+import { managedPhp, nodePhpVersionsFs, phpVersionsRoot, refreshAllManagedInis, refreshManagedIni, resolvePhpCgi, type PhpCaPort, type PhpCgiPorts } from './php-versions.js';
+import { phpWorkerAnswers, siteAnswers } from './port-probe.js';
 import { runtimeDir } from './paths.js';
 import { ensurePhpCaBundle, nodeToolchainFs, phpCaBundleNow, phpWorkerEnv, processEnv, toolchainPaths } from './toolchain-ops.js';
+import { toolchainTrash } from './tree-trash.js';
 import type { CommandRunner } from './toolchain-prober.js';
 import { execFileRunner } from './toolchain-runner.js';
 
@@ -64,11 +66,23 @@ function realIsDir(path: string): boolean {
     try { return statSync(path).isDirectory(); } catch { return false; }
 }
 
+/** The CA bundle Genie's managed PHP is given (genie#1334). */
+function phpCaOf(toolchainDataDir: string): PhpCaPort {
+    const ports = () => ({ platform: process.platform as Platform, fs: nodeToolchainFs(), dataDir: toolchainDataDir, run: ((binary, args) => execFileRunner(binary, args, { timeoutMs: 120_000 })) as CommandRunner });
+    return { current: () => phpCaBundleNow(ports()), ensure: () => ensurePhpCaBundle(ports()) };
+}
+
+/** What genie-host's look at PHP's cache files reads and writes (main/php-cache.ts, Tynn #1245). */
+export function phpCacheInputs(home: string): Pick<PhpCachePorts, 'toolchainDir' | 'versions' | 'prepare' | 'remove'> {
+    const toolchainDir = join(home, 'genie2-toolchain');
+    const php = { platform: process.platform as PhpCgiPorts['platform'], root: phpVersionsRoot(toolchainDir), fs: nodePhpVersionsFs(), ca: phpCaOf(toolchainDir) };
+    return { toolchainDir, versions: () => managedPhp(php).map((m) => m.version), prepare: () => { refreshAllManagedInis(php); }, remove: (path) => toolchainTrash.finish(path) };
+}
+
 export async function hostHostingOptions(paths: HostMachinePaths, log: (line: string) => void): Promise<HostingOptions> {
     const platform = process.platform;
     const toolchainDataDir = join(paths.home, 'genie2-toolchain');
-    const phpCaPorts = () => ({ platform: platform as Platform, fs: nodeToolchainFs(), dataDir: toolchainDataDir, run: ((binary, args) => execFileRunner(binary, args, { timeoutMs: 120_000 })) as CommandRunner });
-    const phpCa: PhpCaPort = { current: () => phpCaBundleNow(phpCaPorts()), ensure: () => ensurePhpCaBundle(phpCaPorts()) };
+    const phpCa = phpCaOf(toolchainDataDir);
     const phpCgiBase = (): PhpCgiPorts => ({
         platform: platform as PhpCgiPorts['platform'],
         root: phpVersionsRoot(toolchainDataDir),
@@ -97,6 +111,7 @@ export async function hostHostingOptions(paths: HostMachinePaths, log: (line: st
         // Only genie-host's own hosting can start Docker (Tynn #1156): a test's composition is never given this.
         dockerApp: dockerApp(),
         siteProbe: (port, options) => siteAnswers(port, options),
+        phpWorkerAnswers: (port) => phpWorkerAnswers(port),
         phpWorkerEnv: () => phpWorkerEnv(processEnv),
         phpSystemRoots: () => systemRootsPem(platform, (p) => { try { return readFileSync(p, 'utf8'); } catch { return null; } }, toolchainPaths(toolchainDataDir).bundle),
         resolvePhpCgi: (pin) => resolvePhpCgi(pin, phpCgiBase()),

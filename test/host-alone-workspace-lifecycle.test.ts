@@ -90,6 +90,8 @@ const CALLS: Array<[RemoteMethod, () => unknown[]]> = [
     ['workspaces.createTynnProject', () => [{}]],
     ['workspaces.importedAgents', () => ['tynn']],
     ['workspaces.adoptAgent', () => ['tynn', 'nobody']],
+    ['workspaces.restoreAgent', () => ['tynn', 'nobody']],
+    ['workspaces.settleLeaving', () => ['tynn', 'nobody', 'keep']],
     ['workspaces.previewAddFromTynn', () => ['', '']],
     ['workspaces.confirmAddFromTynn', () => [1, 2]],
     ['workspaces.hibernate', () => ['nowhere']],

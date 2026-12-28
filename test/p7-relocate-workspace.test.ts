@@ -419,10 +419,10 @@ describe('who may relocate: the host\'s owner only', () => {
         expect(calls.find((x) => x.method === RELOCATE)?.args).toEqual(['tynn', '/w/elsewhere']);
     });
 
-    it('a share link to the workspace is refused for its OWN workspace, in the owner-only words, and the host is never asked', async () => {
+    it('a share link to the workspace is refused for its OWN workspace, in words, and the host is never asked', async () => {
         const c = await admitted(WORKSPACE_GUEST);
         const result = await c.call(RELOCATE, 'tynn', '/w/elsewhere');
-        expect(result).toMatchObject({ kind: 'result', ok: false, reason: 'workspaces.relocate changes alphar itself; only its owner can' });
+        expect(result).toMatchObject({ kind: 'result', ok: false, reason: 'Only the owner of alphar, or someone with full control of the whole workstation, can do that' });
         expect(asked(RELOCATE)).toBe(0);
         // The same guest's Locate repo, inside its workspace, does reach the host: the refusal is this method's, not the guest's.
         expect(await c.call('workspaces.locateRepo', 'tynn', 'r', '/w/tynn/r')).toMatchObject({ kind: 'result', ok: true });
@@ -435,10 +435,13 @@ describe('who may relocate: the host\'s owner only', () => {
         expect(asked(RELOCATE)).toBe(0);
     });
 
-    it('a guest of the whole host, who is not its owner, is refused the same', async () => {
+    it('a guest of the whole host with Control has full control of it, so may; one who only reads it may not', async () => {
         const c = await admitted(HOST_GUEST);
-        expect(await c.call(RELOCATE, 'tynn', '/w/elsewhere')).toMatchObject({ kind: 'result', ok: false, reason: 'workspaces.relocate changes alphar itself; only its owner can' });
-        expect(asked(RELOCATE)).toBe(0);
+        expect(await c.call(RELOCATE, 'tynn', '/w/elsewhere')).toMatchObject({ kind: 'result', ok: true });
+        expect(asked(RELOCATE)).toBe(1);
+        const reads = await admitted({ ...HOST_GUEST, readonly: true });
+        expect(await reads.call(RELOCATE, 'tynn', '/w/elsewhere')).toMatchObject({ kind: 'result', ok: false });
+        expect(asked(RELOCATE)).toBe(1);
     });
 
     it('a read-only link is refused', async () => {

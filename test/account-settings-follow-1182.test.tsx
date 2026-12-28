@@ -182,13 +182,11 @@ describe('what follows, part by part', () => {
         apply();
         expect(mine()).toEqual({ theme: 'dark' });
     });
-    it('hooks and the status line stay unless ticked', () => {
+    it('hooks and the status line follow, and go again when unticked', () => {
         setMain({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'say done' }] }] }, statusLine: { type: 'command', command: 'line' }, theme: 'dark' });
         apply();
-        expect(Object.keys(mine())).toEqual(['theme']);
-        apply(ALL);
         expect(Object.keys(mine()).sort()).toEqual(['hooks', 'statusLine', 'theme']);
-        apply();
+        apply(ALL.filter((id) => id !== 'hooks'));
         expect(Object.keys(mine())).toEqual(['theme']);
     });
     it('a change in the main account reaches the other; what is taken away there goes here too', () => {
@@ -244,11 +242,11 @@ describe('what follows, part by part', () => {
         expect(apply().problems.join()).toMatch(/the account's is not a JSON object/);
         expect(readFileSync(join(dir, 'settings.json'), 'utf8')).toBe('nope');
     });
-    it('the account removed: its links go, what they point to stays', () => {
+    it('the account removed: its links go, what they point to stays', async () => {
         put(join(main, 'skills', 's', 'SKILL.md'), 'S'); put(join(main, 'rules', 'r.md'), 'R'); mkdirSync(join(main, 'projects'));
         apply();
         symlinkSync(join(main, 'projects'), join(dir, 'projects'), process.platform === 'win32' ? 'junction' : 'dir');
-        expect(removeAccountDir(dir, join(root, 'accounts'))).toEqual({ ok: true });
+        expect(await removeAccountDir(dir, join(root, 'accounts'))).toEqual({ ok: true });
         expect(existsSync(dir)).toBe(false);
         expect(existsSync(join(main, 'skills', 's', 'SKILL.md'))).toBe(true);
         expect(existsSync(join(main, 'rules', 'r.md'))).toBe(true);
@@ -256,27 +254,27 @@ describe('what follows, part by part', () => {
 });
 
 describe('the choice, per provider', () => {
-    it('Same is the default and leaves hooks out; Choose is what was ticked; Separate is none; a provider with no list has none', () => {
-        expect(SAME).toEqual(['instructions', 'skills', 'plugins', 'permissions', 'look']);
+    it('Same is the default and is every part; Choose is what was ticked; Separate is none; a provider with no list has none', () => {
+        expect(SAME).toEqual(['instructions', 'skills', 'plugins', 'permissions', 'look', 'hooks']);
         for (const raw of ['', 'nope', '[]', '{"claude":{"mode":"x"}}']) expect(followChoiceOf(raw, 'claude').mode).toBe('same');
         const chosen = withFollowChoice('{"other":{"mode":"separate"}}', 'claude', { mode: 'choose', parts: ['hooks', 'skills'] });
         expect(followChoiceOf(chosen, 'claude')).toEqual({ mode: 'choose', parts: ['skills', 'hooks'] });
         expect(JSON.parse(chosen).other).toEqual({ mode: 'separate' });
         expect(followChoiceOf(withFollowChoice('', 'claude', { mode: 'separate' }), 'claude').parts).toEqual([]);
-        expect(followProvider('codex')).toBeNull();
+        expect(followProvider('other')).toBeNull();
         expect(followProvider('constructor')).toBeNull();
-        expect(followChoiceOf('{"codex":{"mode":"same"}}', 'codex').parts).toEqual([]);
+        expect(followChoiceOf('{"other":{"mode":"same"}}', 'other').parts).toEqual([]);
     });
     it('the action is checked: known parts only, a known provider only', () => {
         expect(accountsActionOf({ kind: 'follow', provider: 'claude', mode: 'choose', parts: ['skills', 'env', 'mcpServers'], x: 1 })).toEqual({ kind: 'follow', provider: 'claude', mode: 'choose', parts: ['skills'] });
         expect(accountsActionOf({ kind: 'follow', provider: 'claude', mode: 'same', parts: ['skills'] })).toEqual({ kind: 'follow', provider: 'claude', mode: 'same' });
-        for (const bad of [{ kind: 'follow', provider: 'codex', mode: 'same' }, { kind: 'follow', provider: 'claude', mode: 'all' }, { kind: 'dismiss-left', provider: 'claude' }]) expect(accountsActionOf(bad)).toBeNull();
+        for (const bad of [{ kind: 'follow', provider: 'other', mode: 'same' }, { kind: 'follow', provider: 'claude', mode: 'all' }, { kind: 'dismiss-left', provider: 'claude' }]) expect(accountsActionOf(bad)).toBeNull();
     });
 
     const account = (id: string, over: Partial<AccountRecord> = {}): AccountRecord => ({ id, provider: 'claude', label: 'Main', labelEdited: true, home: main, legacy: false, identity: { name: null, email: 'main@example.invalid', plan: null }, createdAt: '2026-12-01T00:00:00Z', ...over });
     function host(active = ID) {
         const stored: Record<string, unknown> = {};
-        const accounts = [account('account_main'), account(ID, { label: 'Weekly', configDir: dir, method: 'subscription' }), account('account_x', { provider: 'codex', label: 'Other', configDir: join(root, 'codex') })];
+        const accounts = [account('account_main'), account(ID, { label: 'Weekly', configDir: dir, method: 'subscription' }), account('account_x', { provider: 'other' as AccountRecord['provider'], label: 'Other', configDir: join(root, 'codex') })];
         const s = new SettingsFollow({ main: () => main, accounts: () => accounts, activeId: () => active, setting: (k) => stored[k], save: async (k, v) => { stored[k] = v; }, log: () => {} });
         return { s, accounts };
     }
@@ -295,18 +293,18 @@ describe('the choice, per provider', () => {
         expect(mine()).toEqual({ language: 'German' });
         await s.choose('claude', 'separate');
         expect(mine()).toEqual({});
-        expect(s.view('codex')).toBeNull();
+        expect(s.view('other')).toBeNull();
     });
-    it('what stayed behind is said once another account is active, until it is put away or something else stays', async () => {
-        setMain({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'a' }, { type: 'command', command: 'b' }] }] } });
+    it('a missing deny rule is said once another account is active, until it is put away; what agents only run without is not', async () => {
+        setMain({ permissions: { deny: ['Bash(curl -u me:pw *)'] } });
         const { s } = host();
         const left = s.view('claude')!.left!;
-        expect(left.words).toBe('2 hooks stayed with Main, so agents on Weekly run without them.');
+        expect(left.words).toBe('1 deny rule that may hold a key stayed with Main: nothing on Weekly stops what it denies.');
         await s.dismiss('claude', left.key);
         expect(s.view('claude')!.left).toBeUndefined();
         expect(host('account_main').s.view('claude')!.left).toBeUndefined();
-        const found = { ...findClaudeSettings(main), keyedRules: 1 };
-        expect(leftBehind({ choice: { mode: 'choose', parts: ['permissions', 'hooks'] }, found, main: 'Main', on: 'Weekly' })!.words).toBe('1 permission rule that may hold a key stayed with Main, so agents on Weekly run without it.');
+        const found = { ...findClaudeSettings(main), keyedRules: 1, keyedHooks: 1 };
+        expect(leftBehind({ choice: { mode: 'choose', parts: ['permissions', 'hooks'] }, found: { ...found, keyedDeny: 0 }, main: 'Main', on: 'Weekly' })).toBeNull();
         expect(leftBehind({ choice: { mode: 'separate', parts: [] }, found, main: 'Main', on: 'Weekly' })).toBeNull();
     });
 });
@@ -330,7 +328,7 @@ describe('on screen', () => {
         const onAct = vi.fn<Act>(async () => ({ ok: true }));
         const block = settings(view('same', SAME), onAct);
         expect(block.textContent).toContain('your agents keep these settings from Main');
-        expect(block.textContent).toContain('Your own hooks, the status line, environment variables and your own MCP servers stay with Main.');
+        expect(block.textContent).toContain('Environment variables and your own MCP servers stay with Main.');
         // Hooks a plugin or skill brings come with it: never promised away, and not said when neither follows.
         expect(block.textContent).toContain('A plugin, skill or subagent that follows can still run hooks and MCP servers of its own.');
         expect(settings(view('choose', ['look']), onAct).textContent).not.toContain('MCP servers of its own.');
@@ -339,7 +337,7 @@ describe('on screen', () => {
         await click([...block.querySelectorAll('button, [role="radio"]')].find((b) => b.textContent?.trim() === 'Choose'));
         expect(asked(onAct)).toEqual([{ kind: 'follow', provider: 'claude', mode: 'choose', parts: SAME }]);
         const chosen = settings(view('choose', SAME), onAct);
-        expect([...chosen.querySelectorAll('[data-follow-part]')].map((p) => [p.getAttribute('data-follow-part'), p.getAttribute('data-on')])).toEqual(ALL.map((id) => [id, id === 'hooks' ? 'false' : 'true']));
+        expect([...chosen.querySelectorAll('[data-follow-part]')].map((p) => [p.getAttribute('data-follow-part'), p.getAttribute('data-on')])).toEqual(ALL.map((id) => [id, 'true']));
         expect(chosen.querySelector('[data-follow-part="plugins"] [data-follow-found]')!.textContent).toBe('3 found');
         expect(chosen.querySelector('[data-follow-never]')!.textContent).toContain('Never shared');
         await click(chosen.querySelector('[data-follow-part="plugins"] input, [data-follow-part="plugins"] [role="checkbox"]'));
@@ -351,11 +349,11 @@ describe('on screen', () => {
         show(view('same', SAME));
         await click(place.querySelector('[data-account-chip="claude"]'));
         expect(document.querySelector('[data-settings-left]')).toBeNull();
-        show(view('same', SAME, { key: '2 hooks', words: '2 hooks stayed with Main, so agents on Weekly run without them.' }));
+        show(view('same', SAME, { key: '1 deny', words: '1 deny rule that may hold a key stayed with Main: nothing on Weekly stops what it denies.' }));
         const line = document.querySelector('[data-settings-left="claude"]')!;
-        expect(line.textContent).toContain('2 hooks stayed with Main');
+        expect(line.textContent).toContain('1 deny rule that may hold a key stayed with Main');
         await click(line.querySelector('[data-action="settings-left-dismiss"]'));
-        expect(asked(onAct)).toEqual([{ kind: 'dismiss-left', provider: 'claude', key: '2 hooks' }]);
+        expect(asked(onAct)).toEqual([{ kind: 'dismiss-left', provider: 'claude', key: '1 deny' }]);
         await click(line.querySelector('[data-action="settings-left-choose"]'));
         expect(onOpenSettings).toHaveBeenCalledTimes(1);
     });

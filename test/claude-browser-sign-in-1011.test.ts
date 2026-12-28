@@ -58,7 +58,7 @@ function world(over: Partial<ClaudeSignInPorts> = {}) {
         login: (configDir, options) => new Promise((resolve, reject) => { logins.push({ configDir, options, resolve, reject }); }),
         logout: async (configDir) => { calls.push(`logout ${configDir}`); },
         describe: async () => ({ signedIn: false }),
-        inUse: () => 0,
+        inUse: () => 0, payment: async () => ({ payment: 'subscription', billedTo: null }), agents: () => 0,
         signedInNow: async () => false,
         prepare: (configDir) => { calls.push(`prepare ${configDir}`); },
         // What the launcher would see at that moment: a start the block refused is retried from here.
@@ -174,7 +174,7 @@ describe('Use another account, and a default-home account: a folder of their own
 
     it('a sign-in that ends signed out (the person gave up) takes the account it added away again, folder and all; nothing active changes', async () => {
         const w = world();
-        await w.s.useAnother('console', ctx);
+        await w.s.useAnother('console', ctx, { activate: false });
         expect(w.book.has(ADDED.id)).toBe(true);
         w.current().resolve({ signedIn: false });
         await vi.waitFor(() => expect(w.s.view()).toEqual([]));
@@ -191,6 +191,21 @@ describe('Sign out and remove: prism-acp logout(), then the folder (its shared-h
         expect(await w.s.signOut(OWN.id)).toEqual({ ok: true });
         expect(w.calls).toEqual([`logout ${OWN.configDir}`, `remove ${OWN.configDir}`, `forget ${OWN.id}`, 'changed']);
         expect(w.notices.at(-1)).toMatch(/signed out and removed/);
+    });
+    it('while its folder goes, nothing starts in it and it is not signed in, switched to or removed again (Tynn #1240)', async () => {
+        let gone: () => void = () => {};
+        const w = world({ describe: async () => ({ signedIn: false }), removeDir: () => new Promise((done) => { gone = () => { done({ ok: true }); }; }) });
+        const removal = w.s.signOut(OWN.id);
+        await vi.waitFor(() => expect(w.s.busy(OWN.configDir!)).toBe(true));
+        const refused = { ok: false, reason: expect.stringMatching(/is being removed/) };
+        expect(await w.s.signIn(OWN.id, ctx)).toEqual(refused);
+        expect(await w.s.switchTo(OWN.id, ctx)).toEqual(refused);
+        expect(await w.s.signOut(OWN.id)).toEqual(refused);
+        expect(w.calls.filter((call) => call.startsWith('forget'))).toEqual([]);
+        gone();
+        expect(await removal).toEqual({ ok: true });
+        expect(w.calls.filter((call) => call.startsWith('forget'))).toEqual([`forget ${OWN.id}`]);
+        expect(w.s.busy(OWN.configDir!)).toBe(false);
     });
     it('still signed in after logout: kept, and said', async () => {
         const w = world({ describe: async () => ({ signedIn: true }) });
@@ -213,7 +228,7 @@ describe('Sign out and remove: prism-acp logout(), then the folder (its shared-h
 });
 
 describe('no terminal for Claude anywhere', () => {
-    it('the login host refuses a Claude terminal login (the default account\'s too); Claude Design keeps its own', () => {
+    it('the login host refuses a Claude terminal login (the default account\'s too)', () => {
         const opened: unknown[] = [];
         const login = new LoginHost({ terminals: { open: (o: unknown) => { opened.push(o); return { id: 't' } as never; }, onExit: () => () => {}, close: () => {} } as never,
             openWindow: () => {}, runStatus: async () => 0, onSignedIn: () => {}, scratch: () => '/tmp' });
@@ -271,7 +286,7 @@ describe('Sign out and remove never pulls a folder from under a running agent (r
     });
 
     it('a Take Over window open on it keeps it too, in its own words (Tynn #1183)', async () => {
-        const w = world({ inUse: () => 0, takeOversIn: (dir) => (dir === OWN.configDir ? 1 : 0) });
+        const w = world({ inUse: () => 0, payment: async () => ({ payment: 'subscription', billedTo: null }), agents: () => 0, takeOversIn: (dir) => (dir === OWN.configDir ? 1 : 0) });
         expect(await w.s.signOut(OWN.id)).toEqual({ ok: false, reason: 'A Take Over window is open on this account. Close it first.' });
         expect(w.calls).toEqual([]);
         expect(w.book.has(OWN.id)).toBe(true);

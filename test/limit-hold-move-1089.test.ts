@@ -39,7 +39,6 @@ const weekSpent = (now: number) => ({
 });
 const task = (payload: Record<string, unknown>) => ({ sessionUpdate: 'notice', notice: { level: 'debug', message: 'task' }, _meta: { 'particle.academy/task': payload } });
 const shellStarted = task({ event: 'started', taskId: 'b1', toolUseId: 'tu1', taskType: 'local_bash', description: 'Wait for the two shot runs', ambient: false });
-const shellEnded = task({ event: 'ended', taskId: 'b1', toolUseId: 'tu1', taskType: null, description: null, ambient: false, status: 'completed', summary: 'done' });
 /** The turn the weekly limit ended: Claude's assistant `error: "rate_limit"`, as prism-acp reports it. */
 const endOnLimit = { stopReason: null, isError: true, raw: 'error_during_execution', failure: { kind: 'rate_limit', reason: 'rate_limit' } };
 
@@ -104,15 +103,14 @@ describe('an agent held on a spent week while another account is active', () => 
 
     const flush = async () => { for (let i = 0; i < 8; i += 1) await new Promise((r) => setTimeout(r, 0)); };
 
-    /** On A, working, a background shell of Claude's running; the person switches to B; the week runs out mid-turn. */
-    async function heldWithShell() {
+    /** On A, working, a background shell of Claude's running; the week runs out mid-turn. `switched`: the person switched to B before that. */
+    async function heldWithShell(switched = false) {
         const w = world();
         expect(w.host.start(w.record, dir)).toEqual({ ok: true });
         await vi.waitFor(() => expect(w.drivers).toHaveLength(1));
         w.host.prompt(w.record.id, 'work', 'you');
         w.drivers[0]!.events.onUpdate?.(shellStarted);
-        w.switchTo(B);
-        await flush();
+        if (switched) { w.switchTo(B); await flush(); }
         w.drivers[0]!.events.onUpdate?.(weekSpent(Date.now()));
         w.drivers[0]!.events.onTurnEnd?.(endOnLimit);
         await flush();
@@ -124,18 +122,13 @@ describe('an agent held on a spent week while another account is active', () => 
         expect(w.host.probe(w.record.id)?.limit).toMatchObject({ state: 'paused' });
     });
 
-    it('CONTROL: while Claude\'s background shell still runs, it waits (moving would kill the shell)', async () => {
-        const w = await heldWithShell();
-        expect(w.drivers).toHaveLength(1);
-        expect(w.drivers[0]!.killed).toBe(false);
-    });
-
-    it('moves to the active account as soon as that shell ends, with nobody sending anything', async () => {
-        const w = await heldWithShell();
-        w.drivers[0]!.events.onUpdate?.(shellEnded);
+    it.each([['held first, then switched', false], ['switched first, then held', true]] as const)('%s: it moves at once, with nobody sending anything, and is told of the shell that ended with the old process (Tynn #1248)', async (_order, switched) => {
+        const w = await heldWithShell(switched);
+        if (!switched) w.switchTo(B);
         await vi.waitFor(() => expect(w.drivers).toHaveLength(2), { timeout: 2_000 });
         expect(w.drivers[0]!.killed).toBe(true);
         expect(w.drivers[1]!.account?.id).toBe(B.id);
+        await vi.waitFor(() => expect(w.drivers[1]!.prompts.map((p) => JSON.stringify(p)).join(' ')).toContain('Wait for the two shot runs'));
     });
 
     it('a message sent while it is held is never recorded "undelivered" across the move, and is sent by the new run', async () => {

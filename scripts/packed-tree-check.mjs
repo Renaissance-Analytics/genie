@@ -12,9 +12,10 @@
  * .py, .sh), node-pty's TypeScript sources and its tests. Antivirus reads every one of them in the install directory,
  * the scripts and other platforms' binaries are what it looks at hardest, and none of them is ever loaded.
  */
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, relative } from 'node:path';
+import { leftOut } from './program-parts.mjs';
 
 const UNPACKED = 'resources/app.asar.unpacked/node_modules/';
 const NODE_PTY = `${UNPACKED}node-pty/`;
@@ -30,11 +31,9 @@ export function leftovers(files, { platform = 'win32', arch = 'x64' } = {}) {
     const out = [];
     for (const file of files) {
         let why = null;
-        const prebuild = file.startsWith(`${NODE_PTY}prebuilds/`) && file.slice(`${NODE_PTY}prebuilds/`.length).split('/')[0];
         const helper = file.startsWith(`${FANCY_PTY}bin/`) && file.slice(`${FANCY_PTY}bin/`.length).split('/')[0];
-        if (prebuild && prebuild !== own) why = `node-pty prebuild for ${prebuild}`;
+        if (file.startsWith(NODE_PTY)) why = 'node-pty, which nothing loads since fancy-term-host 0.13 (Tynn #1303)';
         else if (helper && helper !== own) why = `fancy-pty helper for ${helper}`;
-        else if (/^(deps|src|scripts|third_party)\//.test(file.startsWith(NODE_PTY) ? file.slice(NODE_PTY.length) : '')) why = 'node-pty build input';
         else if (file.startsWith(`${FANCY_PTY}native/`)) why = 'fancy-pty source';
         else if (/\.test\.js(\.map)?$/.test(file)) why = 'a test';
         else if (file.startsWith(UNPACKED) && /(^|\/)(Makefile|configure)$/.test(file)) why = 'a build script';
@@ -78,19 +77,17 @@ export function required({ platform = 'win32', arch = 'x64' } = {}) {
         'resources/runtime/LICENSE.caddy.txt',
         'LICENSE.electron.txt',
         'LICENSES.chromium.html',
-        ...['pty.node', 'conpty.node', 'conpty_console_list.node', 'winpty.dll', 'winpty-agent.exe', 'conpty/conpty.dll', 'conpty/OpenConsole.exe']
-            .map((f) => `${NODE_PTY}prebuilds/${own}/${f}`),
-        `${NODE_PTY}build/Release/conpty/conpty.dll`,
-        `${NODE_PTY}build/Release/conpty/OpenConsole.exe`,
-        `${NODE_PTY}lib/index.js`,
-        `${NODE_PTY}lib/worker/conoutSocketWorker.js`,
-        `${NODE_PTY}lib/conpty_console_list_agent.js`,
         `${FANCY_PTY}bin/${own}/fancy-pty-helper.exe`,
         `${UNPACKED}@napi-rs/keyring-${own}-msvc/keyring.${own}-msvc.node`,
         // Both architectures whatever this build's (Tynn #575): prism-acp picks by the machine, so x64 Genie on ARM64 Windows runs the ARM64 one.
         `${PRISM_ACP}native/win32-x64/prism-acp-supervisor.exe`,
         `${PRISM_ACP}native/win32-arm64/prism-acp-supervisor.exe`,
     ];
+}
+
+/** The package.json of each production module in the archive's listing. */
+export function moduleManifests(listing) {
+    return listing.map((f) => String(f).replaceAll(String.fromCharCode(92), '/').replace(/^[/]/, '')).filter((f) => /^node_modules[/](?:.*[/]node_modules[/])?(?:@[^/]+[/])?[^/]+[/]package[.]json$/.test(f));
 }
 
 function walk(dir) {
@@ -116,7 +113,16 @@ if (isMain) {
     const asarPath = join(root, 'resources', 'app.asar');
     if (existsSync(asarPath)) {
         const asar = createRequire(import.meta.url)('@electron/asar');
-        extra.push(...asarTopProblems(asar.listPackage(asarPath, { isPack: false })));
+        const listing = asar.listPackage(asarPath, { isPack: false });
+        extra.push(...asarTopProblems(listing));
+        // The licences of what is in it (Tynn #1224): the modules, Caddy's Go modules and the launcher's Rust, each in the notices.
+        const at = (f) => (have.has(f) ? readFileSync(join(root, f)) : undefined);
+        const modules = moduleManifests(listing).map((f) => JSON.parse(asar.extractFile(asarPath, join(...f.split('/'))).toString('utf8'))).filter((p) => p.name && p.version).map((p) => `${p.name} ${p.version}`);
+        const checks = [
+            ['resources/THIRD-PARTY-NOTICES', { modules, caddy: at('resources/runtime/caddy.exe') }],
+            ['resources/bin/THIRD-PARTY-NOTICES', { launcher: at('resources/bin/genie-launch.exe') }],
+        ];
+        for (const [file, held] of checks) if (have.has(file)) missing.push(...leftOut({ notices: at(file).toString('utf8'), ...held }).map((p) => `${p} in ${file}`));
     }
     console.log(`### packed-tree-check: ${files.length} files; ${extra.length} the app never uses; ${missing.length} it needs and lacks`);
     for (const { file, why } of extra) console.log(`### NOT USED  ${file}  (${why})`);

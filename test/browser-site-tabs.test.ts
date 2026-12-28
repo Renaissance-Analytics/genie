@@ -29,7 +29,7 @@ function harness(hosts: string[] = ['tynn.gen', 'moic.gen', 'kai.gen']) {
             const v: FakeView = {
                 id, loads: [], calls: [], visible: null, events,
                 load(url) { this.loads.push(url); }, back() { this.calls.push('back'); }, forward() { this.calls.push('forward'); }, reload() { this.calls.push('reload'); },
-                setBounds() {}, setVisible(on) { this.visible = on; }, destroy() {},
+                setBounds() {}, setVisible(on) { this.visible = on; }, typedText: async () => false, destroy() {},
             };
             views.push(v);
             return v;

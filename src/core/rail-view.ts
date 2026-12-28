@@ -47,6 +47,8 @@ export interface RailWorkspace {
     mcpSeen?: readonly string[];
     /** Its colour (genie#1300): project.json `appearance.color`, `#rrggbb`. Absent = none known yet. */
     color?: string;
+    /** Its agents deleted here and not archived in Tynn yet (Tynn #1275), in the list of its agents. */
+    leaving?: readonly import('./agent-archive.js').LeavingAgent[];
     /** Its recorded folder is not there now (host split P7): still listed, its agents not started, "Locate folder" offered. Absent = there. */
     missing?: true;
 }
@@ -187,10 +189,10 @@ export const FEATURE_ICONS: readonly FeatureIcon[] = [
 ];
 
 /** Every surface a route can name. */
-export type Surface = 'dashboard' | 'agent' | 'workspace' | 'takeover' | 'files' | 'flow' | 'knowledge' | 'flows' | 'hosting' | 'councils' | 'compliance' | 'settings' | 'browser';
+export type Surface = 'dashboard' | 'mail' | 'agent' | 'workspace' | 'takeover' | 'files' | 'flow' | 'knowledge' | 'flows' | 'hosting' | 'councils' | 'compliance' | 'settings' | 'browser';
 
 /** The rail's fixed rows. */
-export type RailSurface = 'dashboard' | 'genie' | 'councils' | 'hosting' | 'compliance' | 'browser' | 'workspace' | 'settings';
+export type RailSurface = 'dashboard' | 'mail' | 'genie' | 'councils' | 'hosting' | 'browser' | 'workspace' | 'settings';
 
 /**
  * Which rail rows a build can offer, DERIVED from which surfaces it can serve.
@@ -205,12 +207,12 @@ export type RailSurface = 'dashboard' | 'genie' | 'councils' | 'hosting' | 'comp
 export function railSurfacesFor(servable: readonly Surface[]): readonly RailSurface[] {
     const rows: RailSurface[] = [];
     if (servable.includes('dashboard')) rows.push('dashboard');
+    if (servable.includes('mail')) rows.push('mail');
     if (servable.includes('agent')) rows.push('genie');
     if (servable.includes('councils')) rows.push('councils');
     // Labelled rows, not palette-only (the owner, 2026-10-14: "WTF happened to all of our genie sites and bg processes
     // features?" — Hosting, Toolchain and AgentInbox were built, served, and reachable from nowhere).
     if (servable.includes('hosting')) rows.push('hosting');
-    if (servable.includes('compliance')) rows.push('compliance');
     // The Genie Browser (the owner: "we are missing the Genie Browser for testing and access to sites").
     if (servable.includes('browser')) rows.push('browser');
     // No Toolchain row (beta.33 item 20): it is Settings → Toolchain, reached through the Settings row.

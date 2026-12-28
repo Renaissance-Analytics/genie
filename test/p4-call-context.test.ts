@@ -187,6 +187,9 @@ describe('a call genie-host answers', () => {
 
     it('cannot arrive as this machine\'s window: a forwarded local origin is the restricted default, as is anything malformed', () => {
         expect(forwarded(device())).toEqual(device());
+        // On View (Tynn #732) goes with it; any other value there is not a context.
+        expect(forwarded({ ...device(), viewOnly: true })).toEqual({ ...device(), viewOnly: true });
+        for (const viewOnly of [false, 'no', undefined]) expect(forwarded({ ...device(), viewOnly })).toEqual(restricted());
         expect(forwarded({ ...device(), origin: 'local-window' })).toEqual(restricted());
         for (const bad of [undefined, null, 'device', {}, { ...device(), origin: 'moon' }, { ...device(), isOwner: 'yes' }, { ...device(), workspaceId: 7 }, { ...device(), extra: true }]) expect(forwarded(bad)).toEqual(restricted());
     });

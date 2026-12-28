@@ -45,6 +45,8 @@ export class SiteActions {
     click(action: FeatureAction): boolean {
         const kind = PENDING_OF[action.kind];
         const siteId = 'siteId' in action ? action.siteId : undefined;
+        // Open waits for nothing, but one that is refused is said on its row too (Tynn #1261).
+        if (action.kind === 'hosting.openSite') { this.#opening(action); return true; }
         if (kind === undefined || siteId === undefined) {
             void this.#send(action);
             return true;
@@ -73,6 +75,14 @@ export class SiteActions {
                 this.#emit();
             });
         return true;
+    }
+
+    #opening(action: Extract<FeatureAction, { kind: 'hosting.openSite' }>): void {
+        if (this.#refusals.delete(action.siteId)) this.#emit();
+        void Promise.resolve(this.#send(action)).then(
+            (outcome) => (outcome && typeof outcome === 'object' && 'ok' in outcome && (outcome as ActOutcome).ok === false ? (outcome as unknown as { reason: string }).reason : null),
+            (error: unknown) => refusalReason(error),
+        ).then((reason) => { if (reason !== null) { this.#refusals.set(action.siteId, { action, reason }); this.#emit(); } });
     }
 
     pending(siteId: string): SitePending | null {

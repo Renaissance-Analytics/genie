@@ -94,7 +94,7 @@ describe('the agent NAME gets the width first (Tynn #769)', () => {
         const moving = element(html, 'data-column="agent"', html.indexOf('data-agent="agent_0"'));
         // The logo's own opening tag, whatever order React writes its attributes in.
         const logo = /<span[^>]*data-provider-logo="claude"[^>]*>/.exec(moving)![0];
-        expect(logo).toMatch(/title="[^"]*On work-account@example\.test until idle, then other@example\.test"/);
+        expect(logo).toMatch(/title="[^"]*Switching to other@example\.test"/);
         expect(logo).toMatch(/class="[^"]*text-\[var\(--warning\)\]/);
         // CONTROL: the agent that stays put is not in the warning colour.
         expect(element(html, 'data-column="agent"', html.indexOf('data-agent="agent_1"'))).not.toContain('--warning');

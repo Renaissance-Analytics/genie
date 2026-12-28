@@ -9,13 +9,15 @@
 //! - **Client, browser** (`launcher.apply {track}`): `current` is pointed at the ready build. Windows already open stay on
 //!   their build and are told (`launcher.updateReady`); the next window runs the new one. The host is never touched. A new
 //!   client build that exits within 20 s of its start three times running (never coming up) sends the track back to
-//!   `previous`, said to the next window.
+//!   `previous`, and is said on its row and, through `client-update.json`, in Genie's window (Tynn #1364).
 //! - **Host**: applied only by a person (the Updates list, the tray, `host.update`). The launcher asks the running host to
 //!   install (`engine.updates install`): its own UpdateHost drains (the notice, the roster, Force), writes who comes back,
 //!   stops what it hosts and calls `launcher.apply {track: host, afterPid}` before it exits. The launcher then waits for
 //!   that pid, points the host and its client, starts the new host, and the new host restores each agent once. A new host
 //!   that has not answered within a minute, or that exits first, is ended; both tracks go back, the old host starts and
 //!   restores the agents from the same record (spent only by a restore that happened), and the person is told why.
+//! - **The launcher first** (Tynn #1234): whatever a person asks to update, an update of the launcher that is ready is done
+//!   before it, and the new launcher does the rest (`control::update`; what is left is kept by `asked`).
 //! - **The launcher itself**: see `control::self_update` (the pipe handed over, or the old launcher kept).
 //! - **Retention**: per track `current` and `previous` are kept, and whatever a running program runs from; anything older
 //!   is deleted once nothing runs from it.
@@ -24,13 +26,14 @@
 //!   host's own installer (`update`). With no host they say "Start the host to check its tools." The launcher installs no
 //!   tool itself.
 
+use crate::asked::{self, Asked, REST};
 use crate::components::of_track;
 use crate::feed::{self, Offer};
 use crate::folder::{verify_build, HashScope};
 use crate::layout::{Roots, Track};
 use crate::manifest::{check, this_arch, this_platform, Manifest, Wanted};
 use crate::spawn::{end, pid_alive, wait_gone};
-use crate::version::compare_track_builds;
+use crate::version::{compare_track_builds, parse_track_build};
 use crate::{host, install, keys, state, LAUNCHER_BUILD};
 use ed25519_dalek::VerifyingKey;
 use serde_json::{json, Value};
@@ -39,8 +42,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// The tracks an Updates pass lists, in the list's order (the mockup's: host, client, browser, then the launcher).
-pub const ORDER: [Track; 4] = [Track::Host, Track::Client, Track::Browser, Track::Launcher];
+/// The tracks an Updates pass lists, in the list's order: the launcher at the top, since it updates first (Tynn #1234).
+pub const ORDER: [Track; 4] = [Track::Launcher, Track::Host, Track::Client, Track::Browser];
 
 /// How often the launcher checks by itself (the spec: every 4 hours, and when asked).
 pub const AUTO_CHECK_EVERY: Duration = Duration::from_secs(4 * 60 * 60);
@@ -94,13 +97,39 @@ pub struct Shared {
     agent_states: Mutex<Option<(Instant, Vec<Value>)>>,
     /// The host update shown is one an earlier launcher began (`restore`).
     taken_up: AtomicBool,
+    /// What a person asked to update and is not done yet (Tynn #1234).
+    asking: Mutex<Asking>,
+    /// This launcher is handing over to its own update now.
+    pub own_update: AtomicBool,
+}
+
+/// WHAT A PERSON ASKED TO UPDATE, IN THIS LAUNCHER (Tynn #1234; `control::update`). One lock for all of it, so an ask that
+/// comes while another runs, or while the launcher hands over, is never lost and never done twice.
+#[derive(Default)]
+struct Asking {
+    /// Somebody is doing it: another ask joins.
+    running: bool,
+    left: Vec<Track>,
+    doing: Option<Track>,
+    window: bool,
+    /// It is on the disk for the next launcher, by this pid: an ask that joins is written there too.
+    kept: Option<u32>,
 }
 
 fn write_kept(file: &std::path::Path, v: &Value) {
     let tmp = file.with_extension("json.tmp");
     if let Err(e) = std::fs::write(&tmp, v.to_string()).and_then(|_| std::fs::rename(&tmp, file)) {
-        eprintln!("genie: the host update's state could not be kept in {}: {e}", file.display());
+        eprintln!("genie: what is known of an update could not be kept in {}: {e}", file.display());
     }
+}
+
+/// Why a client went back, as `client-update.json` says it: Genie has the sentence for each (src/main/launcher-failed-file.ts).
+pub const CLIENT_CLOSED: &str = "closed-as-it-started";
+/// A longer `client-update.json` is none this launcher wrote.
+const CLIENT_KEPT_MAX: u64 = 4096;
+
+fn client_closed_words(to: &str, from: &str) -> String {
+    format!("Genie client {to} closed right after it started, {CLIENT_TRIES} times in a row, so Genie went back to {from}.")
 }
 
 /// The steps of a host update that is not over.
@@ -116,8 +145,14 @@ impl Shared {
     }
     /// Why `what` was not updated, said on its row until it is asked again.
     pub fn apply_failed(&self, what: &str, why: &str) {
+        let build = if what == "host" { self.ready_host() } else { None };
+        self.build_failed(what, build, why);
+    }
+    /// The same, with the build it was for (Tynn #1232): once a newer one is on offer, it is that old update's failure, not
+    /// the newer one's (`view_tracks`).
+    fn build_failed(&self, what: &str, build: Option<String>, why: &str) {
         let at = self.failures.fetch_add(1, Ordering::SeqCst) + 1;
-        self.apply_failed.lock().unwrap_or_else(|p| p.into_inner()).insert(what.to_string(), json!({"why": why, "at": at}));
+        self.apply_failed.lock().unwrap_or_else(|p| p.into_inner()).insert(what.to_string(), json!({"why": why, "at": at, "build": build}));
         if what == "host" {
             self.keep();
         }
@@ -127,6 +162,50 @@ impl Shared {
         self.apply_failed.lock().unwrap_or_else(|p| p.into_inner()).remove(what);
         if what == "host" {
             self.keep();
+        }
+        if what == "client" {
+            self.forget_client_back();
+        }
+    }
+    /// `<runtime>/client-update.json` (Tynn #1364), beside the host's.
+    fn client_file(&self) -> Option<std::path::PathBuf> {
+        self.kept.lock().unwrap_or_else(|p| p.into_inner()).as_ref().map(|f| f.with_file_name("client-update.json"))
+    }
+    /// THE CLIENT WENT BACK, AND WHY (Tynn #1364): on its row, and on the disk for genie-host, whose window says it, and for the
+    /// next launcher. It has gone back by now: a file that cannot be written is one line in the log.
+    fn client_went_back(&self, to: &str, from: &str) {
+        self.say(client_closed_words(to, from));
+        self.build_failed("client", Some(to.to_string()), &client_closed_words(to, from));
+        if let Some(file) = self.client_file() {
+            write_kept(&file, &json!({"format": 1, "from": from, "to": to, "at": now(), "why": CLIENT_CLOSED}));
+        }
+    }
+    fn forget_client_back(&self) {
+        let Some(file) = self.client_file() else { return };
+        match std::fs::remove_file(&file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => eprintln!("genie: {} could not be removed: {e}", file.display()),
+            _ => {}
+        }
+    }
+    /// What `client-update.json` says, `(to, from)`; `None` for anything this launcher does not write.
+    fn client_back(&self) -> Option<(String, String)> {
+        let file = self.client_file()?;
+        if std::fs::metadata(&file).ok()?.len() > CLIENT_KEPT_MAX {
+            return None;
+        }
+        let v = serde_json::from_str::<Value>(&std::fs::read_to_string(&file).ok()?).ok()?;
+        let build = |k: &str| v[k].as_str().filter(|b| !b.contains('+') && b.trim() == *b && parse_track_build(b).is_some()).map(str::to_string);
+        if v["why"] != CLIENT_CLOSED {
+            return None;
+        }
+        Some((build("to")?, build("from")?))
+    }
+    /// The client is on the build that went back, or a later one: nothing is left to say of it.
+    fn client_is_in(&self, roots: &Roots) {
+        let Some((to, _)) = self.client_back() else { return };
+        let Ok(st) = state::read(&roots.state_file()) else { return };
+        if current_of(&st, Track::Client).map_or(false, |b| compare_track_builds(&b, &to) != std::cmp::Ordering::Less) {
+            self.apply_asked("client");
         }
     }
     pub fn keep_in(&self, roots: &Roots) {
@@ -164,7 +243,10 @@ impl Shared {
     fn host_phase(&self, phase: &str, from: Option<&str>, to: &str, said: Option<String>) {
         if phase == "failed" {
             let why = said.clone().unwrap_or_else(|| "The host's update did not happen.".to_string());
-            self.apply_failed("host", &why);
+            self.build_failed("host", Some(to.to_string()).filter(|t| !t.is_empty()), &why);
+        }
+        if phase == "rolled-back" {
+            self.build_failed("host", Some(to.to_string()), said.as_deref().unwrap_or("Genie went back to the host it had."));
         }
         if phase == "done" {
             self.apply_asked("host");
@@ -182,8 +264,85 @@ impl Shared {
         self.taken_up.store(false, Ordering::SeqCst);
         self.keep();
     }
-    pub fn set_launcher_why(&self, why: Option<String>) {
-        *self.launcher_why.lock().unwrap_or_else(|p| p.into_inner()) = why;
+    /// THE PERSON HAS SEEN "BACK ON THE VERSION THAT WORKED" (Tynn #1232): a button of it, or the Updates window closed with it.
+    /// Kept with the host's update, so neither the next window nor the next launcher shows it again; the host's row says it.
+    pub fn dismiss_back(&self) {
+        {
+            let mut h = self.host_update.lock().unwrap_or_else(|p| p.into_inner());
+            if h["phase"] != "rolled-back" || h["dismissed"] == true {
+                return;
+            }
+            h["dismissed"] = json!(true);
+        }
+        self.keep();
+    }
+    /// Why the launcher's own update to `build` did not happen, on its row with Retry.
+    pub fn own_update_failed(&self, build: &str, why: &str) {
+        *self.launcher_why.lock().unwrap_or_else(|p| p.into_inner()) = Some(why.to_string());
+        self.build_failed(Track::Launcher.as_str(), Some(build.to_string()), why);
+    }
+    fn asking(&self) -> std::sync::MutexGuard<'_, Asking> {
+        self.asking.lock().unwrap_or_else(|p| p.into_inner())
+    }
+    /// `tracks` asked for. `true` when nobody is at it: the caller does it, taking each from `next_asked`.
+    pub fn ask(&self, roots: &Roots, tracks: &[Track], window: bool) -> bool {
+        let mut a = self.asking();
+        for t in REST {
+            if tracks.contains(&t) && !a.left.contains(&t) && a.doing != Some(t) {
+                a.left.push(t);
+            }
+        }
+        a.window |= window;
+        if let Some(from) = a.kept {
+            if let Err(why) = asked::write(roots, from, &Asked { tracks: a.left.clone(), window: a.window }) {
+                eprintln!("genie: {why}");
+            }
+        }
+        !std::mem::replace(&mut a.running, true)
+    }
+    /// The next of what was asked, in REST's order; `None` when all of it is done.
+    pub fn next_asked(&self) -> Option<Track> {
+        let mut a = self.asking();
+        let next = REST.into_iter().find(|t| a.left.contains(t));
+        a.left.retain(|t| Some(*t) != next);
+        a.doing = next;
+        if next.is_none() {
+            a.running = false;
+            a.window = false;
+        }
+        next
+    }
+    /// What is left, kept for the launcher that takes over from this one (`asked`). With nothing left and no window to bring
+    /// back, nothing is kept.
+    pub fn keep_asked(&self, roots: &Roots, window: bool) -> Result<(), String> {
+        let mut a = self.asking();
+        a.kept = Some(std::process::id());
+        let asked = Asked { tracks: a.left.clone(), window: a.window || window };
+        if asked == Asked::default() {
+            asked::clear(roots);
+            return Ok(());
+        }
+        asked::write(roots, std::process::id(), &asked)
+    }
+    /// This launcher was kept: what is left is its own to do again.
+    pub fn unkeep_asked(&self, roots: &Roots) {
+        self.asking().kept = None;
+        asked::clear(roots);
+    }
+    /// Where `track` is in what was asked: "updating", "waiting", or not in it.
+    fn step_of(&self, track: Track) -> Option<&'static str> {
+        if track == Track::Launcher {
+            return if self.own_update.load(Ordering::SeqCst) {
+                Some("updating")
+            } else {
+                self.deferred_launcher.lock().unwrap_or_else(|p| p.into_inner()).is_some().then_some("waiting")
+            };
+        }
+        let a = self.asking();
+        if a.doing == Some(track) { Some("updating") } else { a.left.contains(&track).then_some("waiting") }
+    }
+    fn at_work(&self) -> bool {
+        self.asking().running || self.own_update.load(Ordering::SeqCst)
     }
     pub fn say(&self, words: String) {
         *self.said.lock().unwrap_or_else(|p| p.into_inner()) = Some(words);
@@ -242,6 +401,21 @@ pub fn ready_build(roots: &Roots, keys: &[VerifyingKey], track: Track, current: 
         .collect();
     builds.sort_by(|a, b| compare_track_builds(b, a));
     builds.into_iter().find_map(|b| verify_build(roots, track, &b, keys, HashScope::Executables).ok().map(|m| (b, m)))
+}
+
+/// Whether `track` has an update ready: its build here, newer, its signature checked now.
+pub fn is_ready(roots: &Roots, track: Track) -> bool {
+    let st = state::read(&roots.state_file()).unwrap_or_default();
+    ready_build(roots, &keys::trusted_keys(roots), track, current_of(&st, track).as_deref()).is_some()
+}
+
+/// THE LAUNCHER'S OWN UPDATE THAT IS DUE (Tynn #1234): ready, and newer than the launcher that is running (state.json may
+/// not name it: on Windows its installer put it here).
+pub fn launcher_due(roots: &Roots) -> Option<String> {
+    let st = state::read(&roots.state_file()).ok()?;
+    let (build, _) = ready_build(roots, &keys::trusted_keys(roots), Track::Launcher, current_of(&st, Track::Launcher).as_deref())?;
+    let newer = crate::version::parse_track_build(LAUNCHER_BUILD).is_none() || compare_track_builds(&build, LAUNCHER_BUILD) == std::cmp::Ordering::Greater;
+    newer.then_some(build)
 }
 
 /// An offer downloaded and verified into its build folder (or found there already). Its manifest, or the words.
@@ -474,6 +648,10 @@ fn stopped_in_the_middle(shared: &Shared, roots: &Roots, h: &Value) {
 /// host's row until the update is asked again; one under way goes on (the host asks THIS launcher for the swap after its
 /// drain), or is said to have stopped. Over once the host is on the build it was for.
 pub fn restore(shared: &Shared, roots: &Roots) {
+    shared.client_is_in(roots);
+    if let Some((to, from)) = shared.client_back() {
+        shared.build_failed("client", Some(to.clone()), &client_closed_words(&to, &from));
+    }
     let Some(file) = shared.kept.lock().unwrap_or_else(|p| p.into_inner()).clone() else { return };
     let Some(v) = std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return };
     let h = v["hostUpdate"].clone();
@@ -494,9 +672,20 @@ pub fn restore(shared: &Shared, roots: &Roots) {
         }
         return;
     }
-    // Over, and not done: its words. A host that went back is said on its row too; the "back on" screen was shown already.
+    // Over, and not done: its words on the host's row. A host that went back has its screen once too, unless it was dismissed.
+    // A launcher from before Tynn #1232 kept no `failed` of it and showed the screen at every opening: there it was seen.
+    if phase == "rolled-back" {
+        let mut back = h.clone();
+        if v["failed"].is_null() {
+            back["dismissed"] = json!(true);
+        }
+        shared.set_host_update(back);
+    }
     if let Some(why) = v["failed"].as_str().or_else(|| h["said"].as_str()) {
-        shared.apply_failed("host", why);
+        shared.build_failed("host", Some(to).filter(|t| !t.is_empty()), why);
+        if phase == "rolled-back" {
+            return;
+        }
         // As it was read: the build it was for says when it is over, to the launcher after this one too.
         write_kept(&file, &v);
     }
@@ -588,8 +777,10 @@ pub fn view_tracks(shared: &Shared, roots: &Roots) -> Value {
                 }
             }
         }
-        // What was applied since the check is no longer on offer.
-        if row["state"] == "ready" && ready_build(roots, &keys, track, current.as_deref()).is_none() {
+        // What was applied since the check is no longer on offer. The launcher's own is pointed at before the new one has
+        // taken over, so it stays on offer until then.
+        let handing_over = track == Track::Launcher && shared.own_update.load(Ordering::SeqCst);
+        if row["state"] == "ready" && !handing_over && ready_build(roots, &keys, track, current.as_deref()).is_none() {
             row["state"] = json!("up-to-date");
             row["offer"] = Value::Null;
         }
@@ -600,15 +791,28 @@ pub fn view_tracks(shared: &Shared, roots: &Roots) -> Value {
         }
         if row["state"] == "ready" {
             if let Some(f) = shared.failure_of(track.as_str()) {
-                row["applyFailed"] = f;
+                // The failure of an older update than the one on offer (Tynn #1232) is a line about the past, no reason to Retry.
+                let older = matches!((f["build"].as_str(), row["offer"]["build"].as_str()), (Some(was), Some(now)) if compare_track_builds(now, was) == std::cmp::Ordering::Greater);
+                row[if older { "earlier" } else { "applyFailed" }] = f;
+            }
+            if let Some(step) = shared.step_of(track) {
+                row["step"] = json!(step);
             }
         }
         rows.push(row);
     }
+    let mut update = with_agent_states(shared, roots, shared.host_update());
+    // The host went back, and a newer update than the one that failed is ready: the list is what the person needs (Tynn #1232).
+    if update["phase"] == "rolled-back" {
+        let failed = update["to"].as_str().unwrap_or("").to_string();
+        let newer = rows.iter().any(|r| r["track"] == "host" && r["state"] == "ready" && r["offer"]["build"].as_str().map_or(false, |b| compare_track_builds(b, &failed) == std::cmp::Ordering::Greater));
+        update["newer"] = json!(newer);
+    }
     json!({
         "tracks": rows,
         "checkedAt": *shared.checked_at.lock().unwrap_or_else(|p| p.into_inner()),
-        "hostUpdate": with_agent_states(shared, roots, shared.host_update()),
+        "hostUpdate": update,
+        "atWork": shared.at_work(),
         "said": shared.said.lock().unwrap_or_else(|p| p.into_inner()).clone(),
         "ready": shared.ready_count(),
     })
@@ -697,14 +901,33 @@ pub fn apply_window(shared: &Shared, roots: &Roots, track: Track) -> Result<(Str
 }
 
 /// A client this launcher started, watched for its first 20 s while its build is on trial (just applied): one that exits
-/// first without ever attaching did not come up; three in a row send the client back to `previous`.
-pub fn watch_client(shared: std::sync::Arc<Shared>, roots: Roots, pid: u32, build: String) {
+/// first without ever attaching did not come up; three in a row send the client back to `previous`. Genie runs once: a start
+/// that ends with 0 while another window is open (`window_open`, asked as it ends) handed over to that one, and says nothing
+/// of its build, for it or against it (Tynn #1364). So does the Genie Browser (`browser`) that ends with 0: it never attaches,
+/// and a person closing its last window ends it so. An error counts, and so does an end whose code cannot be read.
+pub fn watch_client(shared: std::sync::Arc<Shared>, roots: Roots, pid: u32, build: String, browser: bool, window_open: impl Fn() -> bool) {
     let attaches = shared.attaches.load(Ordering::SeqCst);
     let t = Instant::now();
     while t.elapsed() < CLIENT_UP && pid_alive(pid) {
         std::thread::sleep(Duration::from_millis(200));
     }
+    let mut went_back = None;
     let came_up = pid_alive(pid) || shared.attaches.load(Ordering::SeqCst) != attaches;
+    if !came_up {
+        let beside = window_open();
+        let took = t.elapsed().as_millis();
+        let code = crate::spawn::exit_code(pid);
+        let says_nothing = code == Some(0) && (browser || beside);
+        eprintln!(
+            "genie: {} {build} (pid {pid}) ended {took} ms after it was started, exit code {}, another window open: {beside}, counted: {}",
+            if browser { "the Genie Browser on client" } else { "Genie" },
+            code.map_or("unknown".to_string(), |c| c.to_string()),
+            !says_nothing
+        );
+        if says_nothing {
+            return;
+        }
+    }
     let Ok(mut st) = state::read(&roots.state_file()) else { return };
     let Some(t) = st.tracks.get_mut(Track::Client.as_str()) else { return };
     if !t.trial || t.current.as_deref() != Some(build.as_str()) {
@@ -721,11 +944,14 @@ pub fn watch_client(shared: std::sync::Arc<Shared>, roots: Roots, pid: u32, buil
                 t.current = Some(prev.clone());
                 t.trial = false;
                 t.quick_exits = 0;
-                shared.say(format!("Genie client {build} closed as it started {CLIENT_TRIES} times running, so Genie went back to {prev}."));
+                went_back = Some(prev);
             }
         }
     }
-    let _ = state::write_atomic(&roots.state_file(), &st);
+    let wrote = state::write_atomic(&roots.state_file(), &st);
+    if let (Some(prev), Ok(_)) = (went_back, wrote) {
+        shared.client_went_back(&build, &prev);
+    }
 }
 
 /// A host update asked for by a person (no host pid yet): a running host is asked to install, through its own drain; with
@@ -758,6 +984,7 @@ pub fn ask_host(shared: &Shared, roots: &Roots, windows_open: usize) -> Result<V
             host::ensure_host(roots, &keys).map_err(|why| format!("The new host {to} did not start: {why}"))?;
         }
         shared.host_phase("done", from.as_deref(), &to, None);
+        shared.client_is_in(roots);
         retain(shared, roots, Track::Host);
         retain(shared, roots, Track::Client);
         return Ok(json!({"applied": true, "build": to, "hostRunning": false}));
@@ -814,6 +1041,7 @@ pub fn swap_host(shared: &Shared, roots: &Roots, after_pid: u32) -> Option<Value
     match host::ensure_host_within(roots, &keys, host::StartBounds::from_env()) {
         Ok(_) => {
             shared.host_phase("done", from.as_deref(), &to, None);
+            shared.client_is_in(roots);
             retain(shared, roots, Track::Host);
             retain(shared, roots, Track::Client);
             m.with_client.filter(|c| prev_client.as_deref() != Some(c.as_str())).map(|c| json!({"kind": "event", "name": "launcher.updateReady", "track": "client", "build": c}))

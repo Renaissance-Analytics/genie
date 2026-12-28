@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { NewCouncil, ProposalView } from '../../src/core/council-page.js';
@@ -22,7 +23,7 @@ export const charter = (over: Partial<NewCharter> = {}): NewCharter => ({
 });
 
 /** This machine's own window. */
-export const HERE: AskedFrom = { connectionId: 'conn_1', origin: 'local-window', isOwner: true, readonly: false };
+export const HERE: AskedFrom = { connectionId: 'conn_1', origin: 'local-window', isOwner: true, workspaceId: null, readonly: false };
 export const NEVER = { override: 'not_required', revoke: 'not_required', rules_change: 'not_required', member_change: 'not_required' } as const;
 /** What a person would read before they confirm, where the test is not about it. */
 export const READS = [{ label: 'It', text: 'something' }];
@@ -37,9 +38,10 @@ export async function switchOn(councils: { store(): CouncilStore; readonly proof
 
 const running: HostCouncils[] = [];
 const dirs: string[] = [];
-export function endCouncilRigs(): void {
+/** Not the sync `rm`: an answer's mail goes out after the answer, and is saved after it. Its write can only end while this waits. */
+export async function endCouncilRigs(): Promise<void> {
     for (const c of running.splice(0)) c.close();
-    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 }
 
 export async function councilPageRig(over: { charter?: Partial<NewCharter>; workflow?: Partial<NewWorkflow>; empty?: true; check?: OwnerCheck } = {}) {

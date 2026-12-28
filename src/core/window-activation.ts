@@ -57,6 +57,11 @@ export function bringUp(win: ActivatableWindow, request: ActivationRequest): voi
     if (!win.isFocused()) win.flashFrame(true);
 }
 
+/** The keyboard, inside a window, goes to the window's own page and not to a site shown in it. The window is not raised. */
+export function keyboardToPage(win: { isDestroyed(): boolean; readonly webContents: { focus(): void } }): void {
+    if (!win.isDestroyed()) win.webContents.focus();
+}
+
 /** The slice of a NEW Electron BrowserWindow that `onceShowable` listens on. */
 export interface FirstShowWindow {
     once(event: 'ready-to-show', listener: () => void): unknown;

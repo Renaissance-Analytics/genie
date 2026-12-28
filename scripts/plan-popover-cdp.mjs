@@ -16,7 +16,8 @@
  * the header staying put and the popover staying open.
  *
  * Out: 01-opened.png (as it opens, on the step in progress), 02-top.png (wheeled to the top), 03-scrolled.png (wheeled to
- * the end), proof.json (what the DOM held). Exit 0 all proven; 1 a check failed; 2 cannot run here.
+ * the end), 04-agent-page-{1280,1440,1920}.png (Tynn #1223: the agent's own page beside the chat and the plan, its work
+ * column measured at each width), proof.json (what the DOM held). Exit 0 all proven; 1 a check failed; 2 cannot run here.
  */
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
@@ -222,6 +223,18 @@ const MEASURE = `(() => {
 })()`;
 const measure = async () => JSON.parse(await ev(MEASURE));
 
+/** THE AGENT PAGE'S COLUMNS, measured (Tynn #1223); `cut` = buttons past the work column's right edge, a lane that scrolls sideways aside. */
+const ROOM = `(() => {
+  const wide = (el) => (el ? Math.round(el.getBoundingClientRect().width) : 0);
+  const turns = document.querySelector('[data-surface="agent"] [data-index-column]'), work = turns?.nextElementSibling ?? null;
+  const edge = work ? work.getBoundingClientRect().right : 0;
+  const buttons = work ? [...work.querySelectorAll('button, input')].filter((b) => wide(b) > 0 && !b.closest('[data-chip-lane]')) : [];
+  return JSON.stringify({
+    chat: wide(document.querySelector('[data-chat="pinned"]')), plan: wide(document.querySelector('[data-plan-column]')), turns: turns?.getAttribute('data-index-column') ?? null, work: wide(work),
+    buttons: buttons.length, cut: buttons.filter((b) => b.getBoundingClientRect().right > edge + 1).map((b) => b.getAttribute('data-action') ?? b.textContent.trim().slice(0, 40)),
+  });
+})()`;
+
 let failed = false;
 try {
     const page = await (async () => { const until = Date.now() + 90_000; while (Date.now() < until) { try { const p = mainWindow(await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()); if (p) return p; } catch { /* not up */ } await sleep(500); } return null; })();
@@ -308,6 +321,20 @@ try {
     check(`9. scrolled down by ${by}: the list is at its end, the last step in view, the popover still open`, end.open && Math.abs(end.scrollTop - (end.scrollHeight - end.clientHeight)) <= 2 && end.lastInView && end.scrollTop > opened.scrollTop, { scrollTop: end.scrollTop, last: LAST });
     check('10. and the header is still in place, the popover still whole on the screen', end.open && end.head.top === opened.head.top && end.pop.bottom <= end.viewport, { head: end.head, pop: end.pop });
     await shot('03-scrolled');
+
+    // THE AGENT'S OWN PAGE BESIDE THE CHAT AND THE PLAN (Tynn #1223): at 1280 px the work's column had 44 px here. Measured
+    // from the turns column's right neighbour, at three widths, one picture each.
+    await mouse('mouseMoved', { x: 5, y: HEIGHT - 5 });
+    await ev(`(() => { const id = document.querySelector('[data-surface="dashboard"] [data-agent]:has([data-plan-hover])').getAttribute('data-agent'); window.location.hash = '#genie://agent/' + id + '?tab=stream'; return true; })()`);
+    await waitFor('the agent page', `Boolean(document.querySelector('[data-surface="agent"] [data-index-column]') && document.querySelector('[data-surface="agent"] [data-plan-column]'))`, 30_000);
+    for (const [width, least, turns] of [[1280, 260, 'collapsed'], [1440, 395, 'collapsed'], [1920, 600, '']]) {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+        await sleep(800);
+        const room = JSON.parse(await ev(ROOM));
+        proof.seen[`agentPage${width}`] = room;
+        check(`11. ${width}px, chat and plan open: the agent's work has at least ${least} px and nothing pressed there is cut`, room.chat > 0 && room.plan >= 200 && room.turns === turns && room.work >= least && room.buttons > 0 && room.cut.length === 0, room);
+        await shot(`04-agent-page-${width}`);
+    }
 } catch (error) {
     failed = true;
     say(`FAIL ${error?.stack ?? error}`);

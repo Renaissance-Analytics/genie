@@ -3,6 +3,7 @@ import { Button } from '@particle-academy/react-fancy';
 import { clockAmPm, fullDateTime } from '../../core/clock-words.js';
 import { hangNoticeWords, type HangNotice } from '../../core/crash-record.js';
 import { CrashReport, type CrashReportPort, type SafeModeAnswer } from './SafeModeBanner.js';
+import { Acts, KeptAway } from '../only-look.js';
 
 export interface HangNoticeBarProps {
     notice: HangNotice | null | undefined;
@@ -41,12 +42,12 @@ export function HangNoticeBar({ notice, clock = clockAmPm, onStopAll, onDismiss,
         <div role="status" data-hang-notice={notice.hangs} className="flex shrink-0 flex-col gap-1.5 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-4 py-2 text-[12px] text-[var(--fg-2)]">
             <div className="flex items-center gap-3">
                 <span className="text-[var(--warning)]" title={fullDateTime(notice.at)}>{hangNoticeWords(notice, clock)}</span>
-                <Button type="button" size="xs" variant="ghost" data-action="hang-notice-dismiss" disabled={dismiss?.phase === 'busy'} onClick={() => run('dismiss', onDismiss)}>
+                <Acts><Button type="button" size="xs" variant="ghost" data-action="hang-notice-dismiss" disabled={dismiss?.phase === 'busy'} onClick={() => run('dismiss', onDismiss)}>
                     {dismiss?.phase === 'busy' ? 'Dismissing…' : dismiss?.phase === 'failed' ? 'Retry' : 'Dismiss'}
-                </Button>
+                </Button></Acts>
                 {dismiss?.phase === 'failed' ? <span data-hang-outcome="dismiss" className="text-[var(--danger,#d33)]">Not dismissed: {dismiss.reason}</span> : null}
             </div>
-            {crashReport ? <CrashReport port={crashReport} /> : null}
+            {crashReport ? <KeptAway><CrashReport port={crashReport} /></KeptAway> : null}
             {notice.hangs >= 2 ? (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <span>It has stopped responding {notice.hangs} times in 10 minutes. Running:</span>
@@ -57,9 +58,9 @@ export function HangNoticeBar({ notice, clock = clockAmPm, onStopAll, onDismiss,
                         <span data-hang-outcome="stop-all" className="text-[var(--fg-3)]">Stopped</span>
                     ) : (
                         <>
-                            <Button type="button" size="xs" data-action="hang-stop-all" disabled={stop?.phase === 'busy'} onClick={() => run('stop-all', onStopAll)}>
+                            <Acts><Button type="button" size="xs" data-action="hang-stop-all" disabled={stop?.phase === 'busy'} onClick={() => run('stop-all', onStopAll)}>
                                 {stop?.phase === 'busy' ? 'Stopping…' : stop?.phase === 'failed' ? 'Retry' : 'Stop all agents'}
-                            </Button>
+                            </Button></Acts>
                             {stop?.phase === 'failed' ? <span data-hang-outcome="stop-all" className="text-[var(--danger,#d33)]">Not stopped: {stop.reason}</span> : null}
                         </>
                     )}

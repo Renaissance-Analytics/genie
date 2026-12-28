@@ -139,7 +139,7 @@ describe('an agent held on a spent account, switched to another', () => {
         const w = world();
         w.host.start(w.record, dir);
         await vi.waitFor(() => expect(w.drivers).toHaveLength(1));
-        // A turn in hand keeps it on A's process after the switch (the move waits for a clean idle).
+        // A turn in hand keeps it on A's process after the switch (it has not begun it, so the move waits, Tynn #1248).
         w.host.prompt(w.record.id, 'work', 'you');
         w.switchTo(B);
         w.stamps.length = 0;

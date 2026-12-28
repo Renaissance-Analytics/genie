@@ -55,6 +55,8 @@ export interface MailpitReader {
     /** A page of summaries, newest first; with `search`, Mailpit's own search. */
     page(options: { start: number; limit: number; search?: string }): Promise<{ messages: MailpitSummary[]; total: number; /** Mailpit's unread count, when it reports one. */ unread?: number }>;
     message(id: string): Promise<MailpitMessage>;
+    /** One part of a message (GET /api/v1/message/{ID}/part/{PartID}): its bytes. */
+    part?(id: string, partId: string): Promise<Uint8Array>;
     headers(id: string): Promise<Record<string, string[]>>;
     remove(ids: readonly string[]): Promise<void>;
 }
@@ -79,6 +81,11 @@ export function mailpitReader(baseUrl: string, fetchImpl: typeof fetch = fetch):
             return { messages: r.messages ?? [], total: r.messages_count ?? r.total ?? 0, ...(typeof r.unread === 'number' ? { unread: r.unread } : {}) };
         },
         message: (messageId) => json<MailpitMessage>(`/api/v1/message/${id(messageId)}`),
+        part: async (messageId, partId) => {
+            const res = await fetchImpl(`${base}/api/v1/message/${id(messageId)}/part/${id(partId)}`);
+            if (!res.ok) throw new Error(`Genie's Mailpit answered ${res.status} for a part of a message`);
+            return new Uint8Array(await res.arrayBuffer());
+        },
         headers: (messageId) => json<Record<string, string[]>>(`/api/v1/message/${id(messageId)}/headers`),
         remove: async (ids) => {
             const res = await fetchImpl(`${base}/api/v1/messages`, { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ IDs: ids }) });

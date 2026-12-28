@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { npmLatestUrl } from '../src/main/startup-updates-host.js';
+import { npmLatestUrl } from '../src/core/toolchain-indexes.js';
 import { HOST_TOOLS } from '../src/core/toolchain.js';
 
 /**

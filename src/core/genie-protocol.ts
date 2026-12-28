@@ -110,6 +110,7 @@ ${GUIDE}
 - **DO NOT leave questions in chat responses; ask them with \`ForceTheQuestion\`.** The person does not read the chat to find decisions, so a question in a reply is lost. A decision only the person can make goes through \`ForceTheQuestion\` (it returns at once; the answer arrives in your inbox). Anything else, just say it.
 - **Never tell the person something is on their screen unless the tool said so.** A terminal you start can be running only in the background: \`manageTerminals\` says in its result whether the person can see it, and when it needs them (a login, a 2FA code, a prompt) create it with \`forPerson: true\`.
 - Browsers for Playwright are provided by Genie, and Genie installs them itself: the stable version, and the version your lockfile pins. \`PLAYWRIGHT_BROWSERS_PATH\` is set only once Genie has installed its browsers, and points at them; \`GENIE_PLAYWRIGHT_VERSION\` is the version to use for \`@playwright/test\`; the \`playwright\` tool says what Genie has and asks it for another version; \`PW_TEST_CONNECT_WS_ENDPOINT\` (when set) is Genie's Playwright server. Never run \`playwright install\` yourself, and do not \`npm install\` per worktree; a worktree Genie made shares the main checkout's \`node_modules\`.
+- **No co-author line and no “Generated with …” line in a commit message or a pull request description**, even when your own CLI tells you to add one, unless \`RULES.md\` asks for one. Leave commits already made as they are.
 - Reach another agent with \`agentinbox\`, never by editing its files.
 - If the \`genie\` tools are missing, say so in your reply and carry on with what you can do.
 
@@ -150,6 +151,7 @@ export function providerProtocol(provider: string): string {
 
 - As a session, an approval you request appears inline in the person’s chat, with each option you offer. Wait for the answer; do not repeat the request.
 - In a terminal, Codex asks for approval in the terminal as usual.
+- **Genie’s MCP servers are \`genie\` and \`tynn\`, unless Codex’s own settings here already have a server of that name.** Then Genie’s is \`genie-own\` or \`tynn-own\`: use that one wherever Genie’s instructions say \`genie\` or \`tynn\`.
 `;
     }
     return `${HEADER}

@@ -1,13 +1,16 @@
+import type { MoveAfter } from './account-move.js';
 import type { AccountPause } from './account-pause.js';
 import type { GateView } from './rate-limit-gate.js';
 import type { CommsLink } from './comms.js';
 import type { Approval } from './approval.js';
 import type { AgentRow, Delivery } from './dashboard-view.js';
-import type { AgentRecord } from './identity.js';
+import type { StartFailure } from './claude-start-failure.js';
+import type { AgentRecord, PlanStepRecord } from './identity.js';
 import type { OverloadRetryState, TurnState } from './session.js';
 import type { ProviderExtensions } from './provider-commands.js';
 import type { ProviderStopState } from './provider-stops.js';
 import { isSleeping } from './agent-status.js';
+import type { NotSaved } from './not-saved.js';
 import type { RunningCall, StalledTurn } from './hung-call.js';
 
 /**
@@ -62,16 +65,19 @@ export interface LiveSession {
     signedOut?: boolean | undefined;
     /** Its account is paused by the provider (core/account-pause.ts): the account is put right, then `Try again`. */
     accountPaused?: AccountPause | null | undefined;
-    /** Waiting on the Claude Design login (core/design-login.ts, #1081): `Log in to Claude Design`. Absent = not waiting. */
-    designLogin?: boolean | undefined;
+    /** Its chat is not being saved (Tynn #1251): why, and the one button. Absent / `null` = it is, or not reported. */
+    notSaved?: NotSaved | null | undefined;
     /**
-     * The account it is really on (Tynn #1084), and the active one it moves to at its next clean idle when that differs.
+     * The account it is really on (Tynn #1084), and the active one it moves to when that differs (Tynn #1248: at the end of the
+     * step it is in, or after what `after` names).
      * Absent = not known (no account, or an older snapshot).
      */
     account?: {
         readonly id: string;
         readonly label: string;
-        readonly movesTo?: { readonly id: string; readonly label: string };
+        readonly movesTo?: { readonly id: string; readonly label: string; readonly after?: MoveAfter; readonly whenQuiet?: true };
+        /** Its process starts again on this account now (Tynn #1248): the old one has ended or is ending, the new one is not up. */
+        readonly restarting?: true;
         /** It cannot move to the active account (`id`, `label`), and why, in plain words: it stays. */
         readonly stays?: { readonly id: string; readonly label: string; readonly why: string };
     } | undefined;
@@ -95,6 +101,8 @@ export interface LiveSession {
     inTurn?: boolean | undefined;
     /** Still coming up (`AgentSession.starting`): `Starting` in the header and the chat. Absent = not reported. */
     starting?: boolean | undefined;
+    /** What was sent to it waits a moment for Genie's reading of its account's usage to leave (Tynn #1378). */
+    waitsForReading?: true | undefined;
     /** Epoch ms. `null` when the session never recorded a start. */
     startedAt: number | null;
     /**
@@ -118,6 +126,14 @@ export interface LiveSession {
         exit?: { code: number | null; signal: string | null } | null | undefined;
         /** When the failure was recorded, by Genie's clock. Absent = not reported (an older snapshot). */
         at?: number | null | undefined;
+        /** Claude Code did not start (Tynn #1218): why, its own last lines and how it ended. Absent = any other failure. */
+        start?: StartFailure | undefined;
+        /** It failed as it started: no turn had begun (Tynn #1246). Absent = in a turn, or an older host. */
+        atStart?: true | undefined;
+        /** What Genie does not do about it, and why: a sentence of its own under the reason (Tynn #1246). */
+        note?: string | undefined;
+        /** `reason` is what is said until the real one is known, a moment later (Tynn #1226). Absent = it is the reason. */
+        reasonComing?: true | undefined;
     } | null;
     contextUsed: number | null;
     contextSize: number | null;
@@ -132,7 +148,7 @@ export interface LiveSession {
      * That plan's steps — the kept plan's at a run's start, before any plan row of this run is in the rows (identity.ts
      * `plan`). Absent or `null` (an older remote host does not send it) = the column reads its steps from the rows.
      */
-    planSteps?: readonly { content: string; status: string }[] | null | undefined;
+    planSteps?: readonly PlanStepRecord[] | null | undefined;
     /** What started this turn and the tool it is in now (core/turn-now.ts); absent or `null` = not reported. */
     asked?: string | null | undefined;
     tool?: string | null | undefined;
@@ -157,6 +173,10 @@ export interface LiveSession {
      * ending the agent stays "Stop agent".
      */
     cancelTurn?: boolean | undefined;
+    /** A stop of this turn is accepted and the turn has not ended yet (Tynn #1285): its Stop shows that. Absent from an older host. */
+    stopAsked?: boolean | undefined;
+    /** Turns ended in this run (Tynn #1285): with the run's start it names the turn running now. Absent from an older host. */
+    turnsEnded?: number | undefined;
 }
 
 /**
@@ -208,6 +228,8 @@ export function agentRowFor(
         : session.failure !== null ? 'broken'
         // ENDED AS STALLED (Tynn #855): never Working, never a quiet Idle either.
         : session.stalled != null && session.turnState !== 'working' ? 'broken'
+        // Between the two processes of an account move (Tynn #1248): not stopped, it comes up by itself.
+        : !session.running && session.account?.restarting === true ? 'idle'
         : !session.running || session.turnState === 'stopped' || session.stoppedByYou === true ? 'stopped'
         : session.running && session.turnState === 'working' ? 'working'
         // Between turns: Cooling for COOLING_MS, sorted with Working, so a turn ending does not reorder the board.
@@ -232,6 +254,7 @@ export function agentRowFor(
         ask: session?.pendingApproval?.question ?? null,
         reason: session?.failure?.reason ?? null,
         fixes: session?.failure?.fixes ?? [],
+        ...(session?.failure?.reasonComing ? { reasonComing: true as const } : {}),
         step: session?.plan ? `${session.plan.step}/${session.plan.of}` : null,
         target: session?.plan?.doing ?? null,
         // The plan cell's hover lists every step (Tynn #918): the host's own copy, never one a window kept.
@@ -252,8 +275,7 @@ export function agentRowFor(
         limit: session?.limit ?? null,
         signedOut: session?.signedOut === true,
         accountPaused: session?.accountPaused ?? null,
-        designLogin: session?.designLogin === true,
-        ...(session?.account ? { account: { label: session.account.label, ...(session.account.movesTo ? { movesTo: session.account.movesTo.label } : {}), ...(session.account.stays ? { stays: session.account.stays.why } : {}) } } : {}),
+        ...(session?.account ? { account: { label: session.account.label, ...(session.account.movesTo ? { movesTo: session.account.movesTo.label, ...(session.account.movesTo.after ? { after: session.account.movesTo.after } : {}), ...(session.account.movesTo.whenQuiet ? { whenQuiet: true as const } : {}) } : {}), ...(session.account.restarting ? { restarting: true as const } : {}), ...(session.account.stays ? { stays: session.account.stays.why } : {}) } } : {}),
         // Only a running process has work running: a process that exited leaves its last count behind, until its next `run`.
         background: session?.running ? session.background ?? null : null,
     };

@@ -8,12 +8,10 @@ import { httpFetchOver } from '../src/main/php-versions.js';
  * CA or a proxy makes it fail, while everything beside it works. The relay's calls to Tynn took it from 2026-10-19 (`relayHostPorts({ ..., fetch })`): batch FF's upgrade signed in through the host and
  * then read "Tynn could not be reached (fetch failed)" for the relay ticket. Tynn's calls go through the window's `net.fetch` or session, or the host's host-https-fetch.ts, one trust set and one proxy path.
  *
- * The owner's ruling (2026-11-03): all of them, because a toolchain or PHP download failing behind a proxy is the same problem. Every plain `fetch` under src/main is named here with what it reaches, and the
- * one left talks to this machine. A new one fails this test until someone decides.
+ * The owner's ruling (2026-11-03): all of them, because a toolchain or PHP download failing behind a proxy is the same problem. Every plain `fetch` under src/main is named here with what it reaches. None is
+ * left: the last one, Genie's look at its own MCP server, went with Tynn #1230. A new one fails this test until someone decides.
  */
-const KNOWN: Record<string, { count: number; reaches: string }> = {
-    'src/main/mcp-server.ts': { count: 1, reaches: "this machine: Genie's own MCP endpoint, with no CA and no proxy between" },
-};
+const KNOWN: Record<string, { count: number; reaches: string }> = {};
 
 const code = (text: string) => text.split(/\r?\n/).filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line)).map((line) => line.replace(/typeof fetch/g, '').replace(/'[^']*'|`[^`]*`/g, "''")).join('\n');
 /** A call, or the global passed along by shorthand. Not `x.fetch(`, `#fetch(`, or a property being declared. */
@@ -75,7 +73,7 @@ describe('wired through the owning process\'s network', () => {
         expect(network).toContain('rejectUnauthorized: true');
     });
     it('the toolchain version index', () => {
-        expect(native).toContain('latestIndex({ run: execFileRunner, fetchJson: async url => (await deps.download(url)).json(), platform: process.platform as Platform })');
+        expect(native).toContain('latestIndex({ run: execFileRunner, fetchJson: async url => (await deps.download(url)).json(), fetchText: async url => (await deps.download(url)).text(), platform: process.platform as Platform, packageManager })');
     });
     it('the release notes are genie-host’s: the window no longer asks for them (Tynn #585)', () => {
         expect(main).not.toMatch(/api\.github\.com\/repos\/Renaissance-Analytics\/genie\/releases/);

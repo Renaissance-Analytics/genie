@@ -92,20 +92,35 @@ choose either provider home. The driver and model-probe allow-lists explicitly
 admit the managed or inherited home; all existing trust, MCP and interpreter
 options remain.
 
-Provider-only login, Design login and provider-wide health/model probes still
+Provider-only login and provider-wide health/model probes still
 select the legacy account. The existing window gets that persisted legacy home
 and its inheritance flag from genie-host, reloads them on reconnect, and never
 opens the account book.
 Login captures its environment before opening the terminal and uses the same
 home for the completion status command. Missing metadata is unknown and a login
-refuses visibly. Closing a Design terminal still does not prove authorization.
-What Genie shows of it is kept per account and is the active account's; an open
-Design sign-in window keeps its account's folder from Sign out and remove.
+refuses visibly. Genie shows, keeps and starts nothing of Claude Design's login
+(Tynn #1333, #1381): a tool refused for want of it fails with Claude's own words.
 Per-account login orchestration and person-confirmed switching remain S6/S9.
 
 These tests prove environment selection and host wiring with inert process
 ports. They do not prove real subscription isolation or Design authorization;
 the owner-arranged VM measurements retain those claims.
+
+## How a switch moves the running agents (Tynn #1084, #1248)
+
+A CLI has its account fixed when it starts, so an agent moves by ending its process and starting it again on the new account, on the
+same conversation. `src/core/account-move.ts` says when, `SessionHost` (`#considerMove`, `#moveIfItCan`) does it:
+
+- it goes at the end of the tool call it is in, and 30 seconds after the switch at the latest: a call that is still running then (a
+  build, a test) is ended, and the new run is told which one and to check what it left. A file edit gets a minute more;
+- a call that waits for the person's approval is waited for however long. The answer goes to the process that asked, and the agent
+  moves after that call, which has 30 seconds of its own;
+- background agents, shells, session-only scheduled jobs and messages it may not have read end with the process. The new run is told of
+  each and how to start it again (`src/core/cut-work.ts`), and carries on with no message from the person. One the person had stopped
+  moves too, and is told with their next message;
+- agents start moving 1.5 seconds apart on a machine. What the person sends meanwhile goes to the new run;
+- the header and the chat say each step: Switching to, Restarting on, Running on. When it does not come up there it is back on the old
+  account, and both say why.
 
 ## Settings that follow a switch (Tynn #1182)
 
@@ -117,14 +132,18 @@ main folder. `src/main/claude-settings-follow.ts` passes on an allow-list, befor
 - plugins as records of the account's own (`plugins/installed_plugins.json` and `known_marketplaces.json`) that point at the files
   installed in the main folder, and `enabledPlugins` in the account's own settings. A marketplace's address is passed on without a
   sign-in in it. An update made in the main account is in use at the next start; one made in the account stays the account's;
-- permission rules, model and look (and, only when chosen, hooks and the status line) as keys in the account's own `settings.json`.
+- permission rules, model and look, hooks and the status line as keys in the account's own `settings.json`. A hook follows with every
+  setting Claude Code has for one (`if`, `args`, `shell` and so on), or not at all: without its condition it would run more often.
+  One with a setting Genie does not know stays, and so does an HTTP hook; the status line the same. Settings gives the reason.
+  With `disableAllHooks` in the main settings, no hook and no status line is passed on. An account with hooks or a status line of its
+  own keeps those, and Settings names it.
 
 `settings.json` is never linked or copied. `env`, `apiKeyHelper` and the other key commands, MCP servers, sign-ins and any key not
-on the list never follow, and a rule or hook that looks as if it holds a key stays behind and is said. `src/core/key-in-text.ts`
-decides that: what keys look like, and the options programs take a password in (`curl -u me:pw`, `mysql -pSECRET`). A deny or ask
-rule that stays behind takes with it the allow rules, and a permission mode, that would run what it names unasked; the notice and
-Settings say that a deny rule is missing on the other accounts. `keybindings.json` is written from its contexts, keystrokes and
-actions, never copied. What the account changed is
+on the list never follow, and a rule or hook that looks as if it holds a key stays behind; Settings says how many.
+`src/core/key-in-text.ts` decides that: what keys look like, and the options programs take a password in (`curl -u me:pw`, `mysql -pSECRET`). A deny or ask
+rule that stays behind takes with it the allow rules, and a permission mode, that would run what it names unasked. That makes the
+other accounts freer, so it is the one thing the notice after a switch says, and Settings says it too (Tynn #1243).
+`keybindings.json` is written from its contexts, keystrokes and actions, never copied. What the account changed is
 kept: `.genie-follow.json` in its folder notes what Genie wrote and which allow rules and folders the account took out again, so they
 stay out when they stop following for a while. It also notes which rules are the account's own and the main one's too: Genie never
 deletes such a rule, and one the person takes out is not written back. The permission mode the same: once the account takes out a mode of its own, the main

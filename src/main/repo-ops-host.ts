@@ -1,3 +1,4 @@
+import { leftAsItIs } from './persons-file.js';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { addRepo, listRepos, relocateRepo, removeRepo, type RepoEntry } from '../core/repo-registry.js';
 import { branchFromHead, lockState, type LockState } from '../core/repo-status.js';
@@ -15,7 +16,7 @@ export interface RepoOpsPorts {
     readonly fs: {
         exists(path: string): Promise<boolean>;
         readJson(path: string): Promise<unknown>;
-        writeJson(path: string, value: unknown): Promise<void>;
+        writeJson(path: string, value: unknown, was?: object | null): Promise<void>;
         /** The repo chips (`core/repo-status.ts`) read `.git/HEAD` and stat `.git/index.lock`; absent = no status, never a guess. */
         readText?(path: string): Promise<string | null>;
         mtime?(path: string): Promise<number | null>;
@@ -83,9 +84,15 @@ async function manifestOf(ports: RepoOpsPorts, workspaceId: string): Promise<Man
     const ws = ports.registry.workspace(workspaceId);
     if (!ws) return { ok: false, reason: `no workspace "${workspaceId}"` };
     const path = join(ws.path, 'project.json');
-    const raw = await ports.fs.readJson(path);
+    let raw: unknown;
+    try { raw = await ports.fs.readJson(path); } catch (error) { return leftAsItIs(error); }
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { ok: false, reason: 'this workspace has no project.json; convert it to an envelope first' };
     return { ok: true, path, manifest: raw as Record<string, unknown> };
+}
+
+/** The manifest changed from what was read, or why it was left as it is. */
+async function save(ports: RepoOpsPorts, m: Manifest & { ok: true }, next: Record<string, unknown>): Promise<{ ok: true } | { ok: false; reason: string }> {
+    try { await ports.fs.writeJson(m.path, next, m.manifest); return { ok: true }; } catch (error) { return leftAsItIs(error); }
 }
 
 export async function listReposOf(ports: RepoOpsPorts, workspaceId: string): Promise<{ ok: true; repos: RepoEntry[] } | { ok: false; reason: string }> {
@@ -110,7 +117,8 @@ export async function relocateRepoIn(ports: RepoOpsPorts, workspaceId: string, s
     if (!(await ports.fs.exists(picked))) return { ok: false, reason: `${picked} does not exist` };
     const result = relocateRepo(m.manifest, slug, rel);
     if (!result.ok) return result;
-    await ports.fs.writeJson(m.path, result.manifest);
+    const saved = await save(ports, m, result.manifest);
+    if (!saved.ok) return saved;
     return { ok: true, path: rel };
 }
 
@@ -143,7 +151,8 @@ export async function addRepoTo(ports: RepoOpsPorts, workspaceId: string, input:
     const ws = ports.registry.workspace(workspaceId)!;
     const added = listRepos(result.manifest).find((r) => r.slug === result.slug)!;
     if (!(await ports.fs.exists(join(ws.path, ...added.path.split('/'))))) return { ok: false, reason: `${added.path} does not exist inside the envelope; clone or create it first` };
-    await ports.fs.writeJson(m.path, result.manifest);
+    const saved = await save(ports, m, result.manifest);
+    if (!saved.ok) return saved;
     return { ok: true, slug: result.slug };
 }
 
@@ -152,6 +161,7 @@ export async function removeRepoFrom(ports: RepoOpsPorts, workspaceId: string, s
     if (!m.ok) return m;
     const result = removeRepo(m.manifest, slug);
     if (!result.ok) return result;
-    await ports.fs.writeJson(m.path, result.manifest);
+    const saved = await save(ports, m, result.manifest);
+    if (!saved.ok) return saved;
     return { ok: true };
 }

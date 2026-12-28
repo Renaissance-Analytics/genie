@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -9,6 +9,7 @@ import { mintAgentId } from '../src/core/identity.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import type { AgentDetail } from '../src/renderer/bridge.js';
 import { ChatFlyout } from '../src/renderer/components/ChatFlyout.js';
+import { rmHome } from './helpers/mail.js';
 
 const T = 1_700_000_000_000;
 const sender = mintAgentId(), recipient = mintAgentId();
@@ -20,7 +21,7 @@ beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'genie-mail-card-672-'));
     inbox = await InboxStore.open(dir, () => new Date(T).toISOString());
 });
-afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => { await rmHome(dir, { recursive: true, force: true }); });
 
 function view(rows: AgentDetail['rows'] = [], subject = recipient, lines?: number) {
     const detail: AgentDetail = { agent: { id: subject, name: subject === recipient ? 'atlas' : 'wren', provider: 'claude', fidelity: 'declared', cwd: '/workspace' }, session: null, turns: 0, cost: null, refusal: null, rows, comms: chatCommsOf(inbox.involving(subject)) };

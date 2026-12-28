@@ -165,7 +165,7 @@ describe('Fork: a third source in the Repos step, into the owner chosen with the
         const ui = ReposStepView({ draft, onPatch: noop, onMode: noop, onPrimary: noop, github: signedIn([install('Example-Org', true, 2)]), onForkInto: noop, onGithub: (a) => asked.push(a) });
         const installs = findAll(ui, (p) => p['data-action'] === 'github-install');
         expect(installs.length).toBeGreaterThan(0);
-        (installs[0]!.onClick as () => void)();
+        (installs[0]!.run as () => unknown)();
         expect(asked).toEqual(['install']);
     });
 });

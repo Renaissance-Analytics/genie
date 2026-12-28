@@ -53,6 +53,6 @@ describe('the phone’s agent page, held by the rate limit', () => {
 describe('the phone wires Resume now to the host', () => {
     const src = readFileSync('src/renderer/App.tsx', 'utf8').split(/\r?\n/).map((l) => l.replace(/^\s*(\/\/|\*|\/\*).*$/, '')).join('\n');
     it('MobileAgent’s Resume now asks the host to resume THIS agent’s login', () => {
-        expect(src).toMatch(/onResumeLimit=\{\(\) => \{ void bridge!\.resumeLimit\(agentId\); \}\}/);
+        expect(src).toMatch(/onResumeLimit=\{\(\) => bridge!\.resumeLimit\(agentId\)\}/);
     });
 });

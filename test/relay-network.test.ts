@@ -212,12 +212,13 @@ describe('a member over the relay', () => {
         expect(await c.call('openAgent', 'agent_a')).toMatchObject({ ok: false, reason: 'Pat has read-only access to alphar' });
     });
 
-    it('a guest of the WHOLE host cannot change the host itself (CONTROL: the owner can)', async () => {
+    it('a guest of the WHOLE host with Control changes the host itself, and does not lock it (CONTROL: the owner does)', async () => {
         const guest = wireClient(((await member({ src: 'grant', cap: 'control', scope: ['host:all'] })) as { transport: ClientTransport }).transport);
         expect(await guest.hello({ kind: 'relay' })).toMatchObject({ kind: 'welcome', isOwner: false, workspaceId: null });
         expect(await guest.call('baton.take')).toMatchObject({ ok: true });
         expect(await guest.call('openAgent', 'agent_b')).toMatchObject({ ok: true });
-        expect(await guest.call('features.act', { kind: 'remote.lock' })).toMatchObject({ ok: false, reason: 'features.act changes alphar itself; only its owner can' });
+        expect(await guest.call('features.act', { kind: 'settings.set', key: 'theme', value: 'light' })).toMatchObject({ ok: true });
+        expect(await guest.call('features.act', { kind: 'remote.lock' })).toMatchObject({ ok: false, reason: 'Only the owner of alphar can do that' });
         expect(await guest.call('baton.release')).toMatchObject({ ok: true });
         const owner = wireClient(((await member({ src: 'owner', cap: 'control', scope: ['host:all'] })) as { transport: ClientTransport }).transport);
         await owner.hello({ kind: 'relay' });

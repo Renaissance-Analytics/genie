@@ -1,5 +1,5 @@
 import { waitsOnPerson, type DeckItem } from './deck.js';
-import { cueEvent, cueSubject, cueVerb, cueWorkspaceName, type CueKind, type CueNames, type SoundCue, type SoundCues } from './sound-cues.js';
+import { cueSubject, cueVerb, cueWorkspaceName, eventOf, type CueKind, type CueNames, type SoundCue, type SoundCues } from './sound-cues.js';
 
 /**
  * THE DASHBOARD'S ACTIVITY TAB, ITS RULES (Tynn #1134; the owner, 2026-12-18: "why am I still seeing all these notices piling
@@ -128,7 +128,7 @@ export function activityContext(cue: SoundCue): { step: string | null; text: str
     if (cue.context !== undefined) return { step, text: cue.context };
     const verb = cueVerb(cue.kind);
     const detail = cue.detail.trim();
-    if (detail === verb || detail === cueEvent(cue.kind)) return { step, text: '' };
+    if (detail === verb || detail === eventOf(cue)) return { step, text: '' };
     return { step, text: detail.startsWith(`${verb}: `) ? detail.slice(verb.length + 2) : detail };
 }
 
@@ -194,7 +194,7 @@ export function activityView(cues: SoundCues, filter: ActivityFilter, ctx: { now
         if (!run) return;
         const newest = run.cues[0]!;
         const needs = run.cues.map((c) => activityNeeds(c, waiting)).find((n) => n !== null) ?? null;
-        items.push({ type: 'event', key: `${newest.id}`, kind: newest.kind, newest, ids: run.cues.map((c) => c.id), count: run.cues.length, unseen: run.cues.some((c) => !c.seen), subject: run.subject, event: cueEvent(newest.kind), workspaceId: newest.workspaceId, workspace: newest.workspaceId === null ? MACHINE_NAME : cueWorkspaceName(newest.workspaceId, names), needs });
+        items.push({ type: 'event', key: `${newest.id}`, kind: newest.kind, newest, ids: run.cues.map((c) => c.id), count: run.cues.length, unseen: run.cues.some((c) => !c.seen), subject: run.subject, event: eventOf(newest), workspaceId: newest.workspaceId, workspace: newest.workspaceId === null ? MACHINE_NAME : cueWorkspaceName(newest.workspaceId, names), needs });
         run = null;
     };
     for (const cue of shown) {
@@ -208,7 +208,7 @@ export function activityView(cues: SoundCues, filter: ActivityFilter, ctx: { now
         // A question is its own row, each waiting on its own answer: two from one agent back to back are two rows.
         const own = GROUP[cue.kind] === 'questions' ? `|${cue.deckId ?? cue.detail}` : '';
         // Mail from another workstation is one row per sender (Tynn #1111): its context is who wrote.
-        const from = cue.kind === 'outsidemail' ? `|${cue.context ?? ''}` : '';
+        const from = cue.kind === 'outsidemail' ? `|${cue.person ? 'person' : ''}|${cue.context ?? ''}` : '';
         const key = `${cue.kind}|${subjectKey(cue, subject)}|${cue.what ?? ''}${own}${from}`;
         if (run && run.key === key) { run.cues.push(cue); continue; }
         close();

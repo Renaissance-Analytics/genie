@@ -1,3 +1,4 @@
+import { hasFullControl } from './full-control.js';
 import { compareVersions, shownBuild } from './host-version.js';
 import { parseTrackBuild, type HostUpdateAnswer, type HostUpdateView } from './protocol-version.js';
 
@@ -55,16 +56,16 @@ export function hostBehind(host: { readonly hostUpdate?: HostUpdateView | null |
 }
 
 /**
- * THE PROMPT ON CONNECTION: to the host's OWNER only (the host refuses `host.update` to anyone else), when the host is
+ * THE PROMPT ON CONNECTION: to whoever has full control of the host (it refuses `host.update` to anyone else), when the host is
  * behind, once per host until the person dismisses it. A link outside the support window is not `connected`, and is still
  * open for this one thing (remote-bridge.ts: UPDATE-ONLY), so it is offered there too.
  */
 export function hostUpdateOffered(
-    state: { readonly connected: boolean; readonly host: string | null; readonly isOwner: boolean; readonly hostUpdate?: HostUpdateView | null | undefined; readonly hostBuild?: string | null | undefined },
+    state: { readonly connected: boolean; readonly host: string | null; readonly isOwner: boolean; readonly workspaceId: string | null; readonly readonly?: boolean | undefined; readonly viewOnly?: boolean | undefined; readonly hostUpdate?: HostUpdateView | null | undefined; readonly hostBuild?: string | null | undefined },
     clientBuild: string | null,
     dismissed: readonly string[],
 ): boolean {
-    if (!state.host || !state.isOwner) return false;
+    if (!state.host || !hasFullControl(state)) return false;
     if (dismissed.includes(state.host)) return false;
     const updateOnly = !state.connected && state.hostUpdate?.compatible === false;
     if (!state.connected && !updateOnly) return false;

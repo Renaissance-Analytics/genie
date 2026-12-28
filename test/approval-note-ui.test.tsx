@@ -51,14 +51,14 @@ describe('the approval toast', () => {
         id: 'appr_1_1', source: 'agent-question', agentId: 'agent_compass', agentName: 'compass', workspaceId: 'tynn', title: 'compass wants to open a terminal: npm test',
         blocking: true, priority: 'high', at: 1, answer: { kind: 'inline', options: [{ id: 'allow', label: 'Allow', tone: 'ok' }, { id: 'deny', label: 'Deny', tone: 'bad' }] }, forwardedFrom: null,
     } as DeckItem;
-    const view = { shown: [item], ids: [item.id], more: 0, total: 1, expanded: false, answering: [] };
+    const view = { shown: [item], ids: [item.id], more: 0, total: 1, expanded: false };
 
     it('has a note field per request, and an option sends the note typed on THAT request', () => {
         expect(renderToStaticMarkup(<ApprovalToastStack view={view} onAnswer={() => {}} onExpand={() => {}} />)).toContain('data-approval-note');
         const answered: unknown[][] = [];
         const tree = ApprovalToastStack({ view, onAnswer: (i, o, n) => answered.push([i.id, o, n]), onExpand: () => {} });
         // The toast's card is a component holding no hooks: render it to reach the ApprovalCard it draws, then press as it does.
-        const [card] = findElements(tree, (p) => typeof p['item'] === 'object' && 'busy' in p);
+        const [card] = findElements(tree, (p) => typeof p['item'] === 'object' && 'onAnswer' in p);
         const drawn = (card!.type as (p: unknown) => ReactNode)(card!.props);
         const [approvalCard] = findAll(drawn, (p) => typeof p['onAnswer'] === 'function' && 'approval' in p);
         (approvalCard!['onAnswer'] as (o: string, n: string) => void)('allow', 'run it in the background');

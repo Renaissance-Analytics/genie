@@ -9,6 +9,7 @@ import { questionFileInside } from './question-files.js';
 import { actOnRemoteQuestion } from './remote-questions.js';
 import { onceShowable } from '../core/window-activation.js';
 import type { DeckItem } from '../core/deck.js';
+import { readQuestionDraft } from '../core/kept-question-draft.js';
 
 /**
  * THE FORCETHEQUESTION WINDOW — the Electron half of `question-window.ts`. Genie 1's window, carried over (genie
@@ -51,8 +52,8 @@ export function electronQuestionWindow(input: {
         if (!ctl) return { ok: false, reason: 'Genie is not ready' };
         return actOnRemoteQuestion(raw, {
             owns: (id) => input.owns?.(id) === true,
-            answer: (selections, notes, id, images) => ctl.answer(selections, notes, id, images),
-            dismiss: (notes, id) => ctl.dismiss(notes, id),
+            answer: (selections, notes, id, images, revision) => ctl.answer(selections, notes, id, images, revision),
+            dismiss: (notes, id, revision) => ctl.dismiss(notes, id, revision),
             visuals: async (id) => {
                 const item = held(id);
                 if (!item || !input.visuals) throw new Error('Genie does not know this question');
@@ -63,12 +64,11 @@ export function electronQuestionWindow(input: {
     ipcMain.handle('question:select', (_e, rawId: unknown) => { const id = idOf(rawId); if (id !== undefined) input.controller()?.select(id); });
     ipcMain.handle('question:draft', (_e, rawId: unknown, raw: unknown) => {
         const id = idOf(rawId);
-        const d = raw as { selections?: unknown; notes?: unknown; revision?: unknown } | null;
-        if (id === undefined || !d || !Array.isArray(d.selections)) return;
-        const selections = d.selections.map((s) => (Array.isArray(s) ? s.map(String) : []));
-        const revision = typeof d.revision === 'number' && Number.isFinite(d.revision) ? d.revision : 0;
-        input.controller()?.draft(id, { selections, notes: notesOf(d.notes), revision });
+        // Field by field: a question as they read it, its images, what an update no longer offers and what it left over.
+        const draft = id === undefined ? null : readQuestionDraft(id, raw);
+        if (id !== undefined && draft) input.controller()?.draft(id, draft);
     });
+    ipcMain.handle('question:done', (_e, rawId: unknown) => { const id = idOf(rawId); if (id !== undefined) input.controller()?.done(id); });
     // A file the drawer cannot draw (a PDF, a binary) opens in Genie's Files panel, in THIS machine's main window: the
     // question is looked up in what this window holds and the path confined to its workspace, so the page cannot name a file
     // the drawer would have refused.

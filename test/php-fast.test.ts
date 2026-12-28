@@ -21,8 +21,8 @@ describe('the managed php.ini', () => {
         expect(ini).toMatch(/^zend_extension=opcache$/m);
         expect(ini).toMatch(/^opcache\.enable=1$/m);
     });
-    it('caches compiled files in the version’s own opcache directory, falling back to it when shared memory cannot attach', () => {
-        expect(ini).toContain('opcache.file_cache="C:\\genie\\php\\8.4.26\\opcache"');
+    it('caches compiled files in a folder of the version’s own beside the versions (Tynn #1245), falling back to it when shared memory cannot attach', () => {
+        expect(ini).toContain('opcache.file_cache="C:\\genie\\php-cache\\8.4.26"');
         expect(ini).toMatch(/^opcache\.file_cache_fallback=1$/m);
     });
     it('an edited file shows on the next request: timestamps checked every time', () => {
@@ -120,6 +120,6 @@ describe('a version installed before opcache', () => {
         expect(written).toHaveLength(1);
         expect(written[0]).toMatch(/php\.ini::true$/);
         expect(made).toHaveLength(1);
-        expect(made[0]).toMatch(/opcache$/);
+        expect(made[0]).toMatch(/php-cache\\8\.4\.26$/);
     });
 });

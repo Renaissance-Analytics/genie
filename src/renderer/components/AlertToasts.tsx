@@ -24,6 +24,8 @@ export interface AlertToast {
     readonly about?: string | undefined;
     /** The Deck item it is about: it goes when that no longer waits (use-alerts.ts). */
     readonly deckId?: string | undefined;
+    /** The agent it calls broken: it goes when that agent no longer is (use-alerts.ts). */
+    readonly brokenAgent?: string | undefined;
 }
 
 export function AlertToasts({ toasts, onDismiss }: { toasts: readonly AlertToast[]; onDismiss: (id: string) => void }) {

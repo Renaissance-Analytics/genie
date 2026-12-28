@@ -23,8 +23,8 @@ export type EnvelopeServe =
     /** `version`: Genie 1's `hostServe.version` — the PHP the site is PINNED to (core/php-versions.ts); absent = the PATH PHP. */
     | { readonly mode: 'php'; readonly root: string; readonly version?: string };
 
-/** A pin as Genie 1 wrote it (`cleanEngineVersion`, sites-config.ts): `8`, `8.3` or `8.3.35`. */
-const PIN = /^\d+(?:\.\d+){0,2}$/;
+/** A pin as Genie 1 wrote it (`cleanEngineVersion`, sites-config.ts): `8`, `8.3` or `8.3.35`; or `=8.3.35`, that patch alone (Tynn #1237). */
+const PIN = /^(?:\d+(?:\.\d+){0,2}|=\d+\.\d+\.\d+)$/;
 
 export type EnvelopeStack = 'laravel' | 'node' | 'django' | 'go';
 

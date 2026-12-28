@@ -33,9 +33,9 @@ export function providerName(provider: string): string {
 
 /**
  * `title`: what it says on hover instead of the bare name (the Dashboard's agent cell puts the ACCOUNT there, Tynn #769), read
- * after the name by a screen reader too.
+ * after the name by a screen reader too. `quiet`: nothing on hover, where something open lies under the mouse; its name stays.
  */
-export function ProviderLogo({ provider, size = 'sm', className = '', title }: { provider: string; size?: ProviderLogoSize; className?: string; title?: string | undefined }) {
+export function ProviderLogo({ provider, size = 'sm', className = '', title, quiet = false }: { provider: string; size?: ProviderLogoSize; className?: string; title?: string | undefined; quiet?: boolean }) {
     const name = providerName(provider);
     const said = title ? `${name} · ${title}` : name;
     const px = PROVIDER_LOGO_PX[size];
@@ -44,7 +44,7 @@ export function ProviderLogo({ provider, size = 'sm', className = '', title }: {
         <span
             role="img"
             aria-label={said}
-            title={said}
+            title={quiet ? undefined : said}
             data-provider-logo={provider}
             // The caller's colour token wins; with none, the secondary text token. Never both: two `text-` colours resolve by
             // stylesheet order, not by which was meant.

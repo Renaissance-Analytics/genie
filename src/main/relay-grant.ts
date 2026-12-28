@@ -1,4 +1,4 @@
-import { createPublicKey, verify } from 'node:crypto';
+import { createHash, createPublicKey, verify } from 'node:crypto';
 import type { PreAuth } from '../core/remote-protocol.js';
 import { TYNN_ROLE_PRIMARY, primaryOrRestricted, type TynnRole } from '../core/tynn-role.js';
 
@@ -100,6 +100,11 @@ export function verifyMemberGrant(token: string, opts: { keys: readonly TynnJwk[
             ...(cnf ? { confirmationKeyThumbprint: cnf } : {}),
         },
     };
+}
+
+/** A guest's account as this host names them (Tynn #1268): the same person each time, and Tynn's id is not kept or shown. */
+export function guestOf(sub: string): string {
+    return `guest-${createHash('sha256').update(sub).digest('hex').slice(0, 32)}`;
 }
 
 /**

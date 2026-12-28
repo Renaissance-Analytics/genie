@@ -197,7 +197,7 @@ describe('runElevatedWithPassword', () => {
 });
 
 describe('ElevationBroker: the client that clicked, and only it', () => {
-    const owner = { connectionId: 'conn_1', isOwner: true, readonly: false };
+    const owner = { connectionId: 'conn_1', isOwner: true, workspaceId: null, readonly: false };
     const q: PasswordQuestion = { title: 'Install git', items: ['git'], commands: ['apt-get install -y git'], attempt: 1, retry: null };
     const make = (opts: { capable?: boolean; connected?: boolean } = {}) => {
         const sent: Array<[string, ElevationPromptEvent]> = [];
@@ -225,12 +225,22 @@ describe('ElevationBroker: the client that clicked, and only it', () => {
         expect(broker.open).toBe(0);
     });
 
-    it('NO CLIENT, or one that cannot show the prompt, or a guest: refused at once with a reason — never a hang', async () => {
+    it('NO CLIENT, or one that cannot show the prompt, or anyone without full control: refused at once with a reason — never a hang', async () => {
         expect(await make().broker.ask(null, q)).toEqual({ refused: NO_CLIENT });
         expect(await make({ connected: false }).broker.ask(owner, q)).toEqual({ refused: NO_CLIENT });
         expect(await make({ capable: false }).broker.ask(owner, q)).toEqual({ refused: NOT_CAPABLE });
-        expect(await make().broker.ask({ ...owner, isOwner: false }, q)).toMatchObject({ refused: expect.stringContaining('only this machine’s owner') });
-        expect(await make().broker.ask({ ...owner, readonly: true }, q)).toMatchObject({ refused: expect.stringContaining('only this machine’s owner') });
+        for (const who of [{ isOwner: false, workspaceId: 'shop' }, { isOwner: false, viewOnly: true }, { isOwner: false, readonly: true }, { readonly: true }]) {
+            expect(await make().broker.ask({ ...owner, ...who }, q)).toMatchObject({ refused: expect.stringContaining('only someone with full control of this machine') });
+        }
+    });
+
+    it('a guest with full control is asked in its own window, and only there', async () => {
+        const { broker, sent } = make();
+        const answer = broker.ask({ ...owner, connectionId: 'conn_g', isOwner: false }, q);
+        expect(sent.map(([to]) => to)).toEqual(['conn_g']);
+        expect(broker.answer('conn_1', 'p1', 'from-elsewhere')).toBe(false);
+        expect(broker.answer('conn_g', 'p1', PW)).toBe(true);
+        expect(await answer).toEqual({ password: PW });
     });
 
     it('Cancel, the connection leaving, or no answer in time: refused, and the prompt closed', async () => {

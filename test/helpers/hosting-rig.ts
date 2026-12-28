@@ -12,7 +12,7 @@ import { AttentionStore } from '../../src/main/attention-store.js';
 import type { WorkspaceRef } from '../../src/main/envelope-sites-host.js';
 import { HostFeatures } from '../../src/main/features-host.js';
 import { FlowStore } from '../../src/main/flow-store.js';
-import { composeHosting, type HostingOptions, type HostingStack } from '../../src/main/hosting-compose.js';
+import { composeHosting, type HostingComposeInput, type HostingStack } from '../../src/main/hosting-compose.js';
 import { WindowElevation } from '../../src/main/hosting-host.js';
 import { InboxStore } from '../../src/main/inbox-store.js';
 import { KnowledgeStore } from '../../src/main/knowledge-store.js';
@@ -26,6 +26,7 @@ import { SessionHost } from '../../src/main/session-host.js';
 import type { ClientTransport } from '../../src/core/remote-protocol.js';
 import type { PtyOpened, PtyPort, PtySpawnOptions } from '../../src/main/terminal-host.js';
 import type { FeatureAction, FeatureData } from '../../src/renderer/features.js';
+import { rmHome } from './mail.js';
 
 /**
  * genie-host's hosting, for a test: a real composeHosting stack under a supervisor on a fake pty, whose elevations are asked
@@ -75,7 +76,7 @@ export interface HostingRig {
     close(): Promise<void>;
 }
 
-export async function hostingRig(options: { /** Tynn #1103: this window's normal browser, as genie-host's features open it (HostFeaturePresentation.openExternal). */ externalOpened?: string[]; appEnv?: (source: { readonly kind: 'site' | 'process'; readonly id: string; readonly name: string; readonly workspaceId: string }) => Readonly<Record<string, string>>; home?: string; docker?: DockerRunner; workspaces?: (ws: string) => WorkspaceRef[]; hosting?: Partial<HostingOptions>; server?: Partial<ConstructorParameters<typeof SessionEngineServer>[0]> } = {}): Promise<HostingRig> {
+export async function hostingRig(options: { /** Tynn #1103: this window's normal browser, as genie-host's features open it (HostFeaturePresentation.openExternal). */ externalOpened?: string[]; appEnv?: (source: { readonly kind: 'site' | 'process'; readonly id: string; readonly name: string; readonly workspaceId: string }) => Readonly<Record<string, string>>; home?: string; docker?: DockerRunner; workspaces?: (ws: string) => WorkspaceRef[]; hosting?: Partial<HostingComposeInput>; server?: Partial<ConstructorParameters<typeof SessionEngineServer>[0]> } = {}): Promise<HostingRig> {
     const home = options.home ?? mkdtempSync(join(tmpdir(), 'hosting-rig-'));
     const ws = mkdtempSync(join(tmpdir(), 'hosting-rig-ws-'));
     writeFileSync(join(ws, 'project.json'), `${JSON.stringify({ name: 'shop' }, null, 2)}\n`);
@@ -140,8 +141,8 @@ export async function hostingRig(options: { /** Tynn #1103: this window's normal
         close: async () => {
             if (made) await (await made).close();
             await stack.shutdown();
-            await rm(home, { recursive: true, force: true });
-            await rm(ws, { recursive: true, force: true });
+            await rmHome(home, { recursive: true, force: true });
+            await rmHome(ws, { recursive: true, force: true });
         },
     };
 }

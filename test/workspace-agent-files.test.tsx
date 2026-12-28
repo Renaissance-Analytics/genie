@@ -76,10 +76,10 @@ describe('Sync now syncs THAT workspace — and only it', () => {
     });
 });
 
-const ops = (agentFiles: WorkspaceOpsProps['agentFiles']): WorkspaceOpsProps => ({
+const ops = (agentFiles: Omit<NonNullable<WorkspaceOpsProps['agentFiles']>, 'syncing' | 'problem'>): WorkspaceOpsProps => ({
     asleep: false, agentCount: 1, removePreview: false, lastOutcome: null,
     onHibernate: () => {}, onWake: () => {}, onPreviewRemove: () => {}, onConfirmRemove: () => {}, onCancelRemove: () => {},
-    agentFiles,
+    agentFiles: { syncing: false, problem: null, ...agentFiles },
 });
 const renderWs = (o: WorkspaceOpsProps) =>
     renderToStaticMarkup(<Workspace view="settings" workspace={{ id: 'moic', name: 'Moic Suite', path: '/w/moic' }} terminals={NO_TERMINALS} ops={o} />);

@@ -5,6 +5,7 @@ import type { AgentRow } from '../src/core/dashboard-view.js';
 import { LedgerRowCache, type TimedEvent } from '../src/core/stream-view.js';
 import { Stream } from '../src/renderer/components/Stream.js';
 import { StreamRow } from '../src/renderer/components/StreamRow.js';
+import { markupRoot } from './helpers/markup-text.js';
 
 /**
  * A PUSH COSTS WHAT IT CHANGED (genie#1340; the owner, 2026-10-29: "I still get the ui lag when typing … it took 4
@@ -33,8 +34,9 @@ describe('a Stream row’s time', () => {
         const html = renderToStaticMarkup(<Stream rows={Array.from({ length: 300 }, (_, i) => tool(i))} lanes={null} at={null} selectedId={null} onSelect={() => {}} />);
         expect(perRow).not.toHaveBeenCalled();
         perRow.mockRestore();
-        // The same words as before: the viewer's own locale, 24-hour, with seconds.
-        expect(html).toContain(`>${new Date(at0).toLocaleTimeString(undefined, { hour12: false })}<`);
+        // The same words as before: the viewer's own locale, 24-hour, with seconds (in a part of their own, #1297).
+        const time = new Date(at0).toLocaleTimeString(undefined, { hour12: false });
+        expect(markupRoot(html).querySelector('[data-time]')?.textContent).toBe(time);
     });
 });
 

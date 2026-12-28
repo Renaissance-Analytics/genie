@@ -61,16 +61,16 @@ export function editsFromUpdate(update: Record<string, unknown>): { edits?: read
 }
 
 /** One file's name on a row: its path, or `from → to` for a move. */
-function fileLabel(edit: FileEditFact): string {
-    return edit.movePath !== undefined ? `${edit.path} → ${edit.movePath}` : edit.path;
+function fileLabel(edit: FileEditFact, say: (path: string) => string): string {
+    return edit.movePath !== undefined ? `${say(edit.path)} → ${say(edit.movePath)}` : say(edit.path);
 }
 
 /** The row's label: the file (a move as `from → to`), or the first and how many more. */
-export function editLabel(edits: readonly FileEditFact[]): string | null {
+export function editLabel(edits: readonly FileEditFact[], say: (path: string) => string = (path) => path): string | null {
     const first = edits[0];
     if (first === undefined) return null;
     const more = edits.length - 1;
-    return more === 0 ? fileLabel(first) : `${fileLabel(first)} and ${more} more file${more === 1 ? '' : 's'}`;
+    return more === 0 ? fileLabel(first, say) : `${fileLabel(first, say)} and ${more} more file${more === 1 ? '' : 's'}`;
 }
 
 /** The files as they are now: a move's destination, every other edit's path. */

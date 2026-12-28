@@ -5,6 +5,7 @@ import { ToolDefinition, type McpToolResult } from '@particle-academy/prism-mcp'
 import type { AgentRecord } from '../core/identity.js';
 import { openDurableStore, readHistory } from '../core/thread-store.js';
 import { workspaceDisplayName } from '../core/workspace-name.js';
+import { wholeReplies } from '../core/whole-replies.js';
 import type { Registration } from './mcp-tools.js';
 import { sessionsDir } from './paths.js';
 import { OS_WORKSPACE } from './registry.js';
@@ -141,7 +142,7 @@ export function doctorDataTools(deps: { genieHome: string }): Registration[] {
                 persona,
                 history: {
                     earlier: history.earlier,
-                    rows: history.rows.map((r) => {
+                    rows: wholeReplies(history.rows).map((r) => {
                         const event = r.event as unknown as Record<string, unknown>;
                         return { at: r.at === null ? null : new Date(r.at).toISOString(), kind: event.kind, ...(typeof event.speaker === 'string' ? { speaker: event.speaker } : {}), text: rowText(event) };
                     }),

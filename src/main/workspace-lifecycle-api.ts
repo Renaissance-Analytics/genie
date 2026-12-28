@@ -6,6 +6,7 @@ import { parseEnvelopePlan } from '../core/envelope-plan.js';
 import { tynnProjectIdOf } from '../core/issue-watch.js';
 import { parseTynnProjectInput } from '../core/tynn.js';
 import { adoptAgent, readImportedAgents, type AgentAdoptionPorts } from './agent-adoption-host.js';
+import type { AgentArchive } from './agent-archive.js';
 import { nodeAgentConfigFs } from './agent-config-host.js';
 import type { AgentEngine } from './agent-engine.js';
 import { nodeEnvelopePorts } from './envelope-fs.js';
@@ -16,6 +17,8 @@ import type { HostApiDeps } from './host-api.js';
 import type { Registry } from './registry.js';
 import { addRepoTo, commitsSinceIn, listReposOf, relocateRepoIn, removeRepoFrom, removeRepoLockOf, type RepoOpsPorts } from './repo-ops-host.js';
 import type { TynnAccount } from './tynn-account.js';
+import { sharedAgentsOf } from './tynn-shared-settings.js';
+import { workspaceLabel } from '../core/workspace-label.js';
 import { nodeWorkspaceFs } from './workspace-fs.js';
 import { addWorkspace, addWorkspaceFromGit, addWorkspaceFromTynn, createTynnProject, createWorkspace, hibernateWorkspace, listTynnOwners, listTynnProjects, previewAddFromGit, previewAddFromTynn, previewAddWorkspace, removeWorkspace, wakeWorkspace, type WorkspaceOpsPorts } from './workspace-ops-host.js';
 import { repoOpsPorts } from './workspace-reads-api.js';
@@ -30,7 +33,7 @@ import type { WorkspaceSaveOps } from './workspace-save-host.js';
  */
 export interface WorkspaceLifecycleWiring {
     readonly registry: () => Registry | null;
-    readonly engine: () => Pick<AgentEngine, 'probe' | 'prompt' | 'stop'> | null;
+    readonly engine: () => Pick<AgentEngine, 'probe' | 'prompt' | 'stop' | 'ended'> | null;
     readonly finished: () => readonly { agentId: string; handoff: string | null; at: string }[];
     readonly terminals: () => WorkspaceOpsPorts['terminals'] | null;
     readonly supervisor: () => WorkspaceOpsPorts['supervisor'] | null;
@@ -39,6 +42,13 @@ export interface WorkspaceLifecycleWiring {
     readonly reverifyTrust: (workspaceId: string) => Promise<void>;
     readonly github: () => GithubAccount | null;
     readonly tynn: () => TynnAccount | null;
+    /** An agent's place in Tynn, from this computer (host-agent-keys.ts, Tynn #1016). Absent = this process holds no keys. */
+    readonly mountInTynn?: AgentAdoptionPorts['mountInTynn'];
+    readonly leaveTynn?: WorkspaceOpsPorts['leaveTynn'];
+    /** The Tynn agents an agent here is bound to, by their ids there. */
+    readonly boundInTynn?: (agentId: string) => Promise<readonly string[]>;
+    /** Agents deleted for everyone and restored (agent-archive.ts, Tynn #1275). */
+    readonly archive?: Pick<AgentArchive, 'of' | 'isLeaving' | 'usedAgain' | 'choose' | 'restore'>;
     readonly defaultEnvFile: () => string;
     readonly stagingDirectory: () => string;
     /** Look at the workspaces' folders again (missing-workspaces.ts), after "Locate folder". Absent: this process keeps no missing flag. */
@@ -74,6 +84,7 @@ export function workspaceLifecyclePorts(w: WorkspaceLifecycleWiring): WorkspaceL
             list: () => w.registry()?.listWorkspaces() ?? [],
             addWorkspace: (record) => registry().addWorkspace(record),
             agentsOf: (id) => w.registry()?.agentsOf(id) ?? [],
+            nameOf: (id) => workspaceLabel(w.registry()?.snapshot().workspaces, id),
             setAsleep: (id, asleep) => registry().setAsleep(id, asleep),
             forgetWorkspace: (id) => registry().forgetWorkspace(id),
         },
@@ -81,7 +92,9 @@ export function workspaceLifecyclePorts(w: WorkspaceLifecycleWiring): WorkspaceL
             probe: (id) => w.engine()?.probe(id) ?? null,
             prompt: (id, text) => w.engine()?.prompt(id, text) ?? false,
             stop: (id) => w.engine()?.stop(id) ?? false,
+            ended: async (id) => (await w.engine()?.ended(id)) ?? null,
         },
+        ...(w.leaveTynn ? { leaveTynn: w.leaveTynn } : {}),
         attention: { finished: w.finished },
         terminals: { list: () => w.terminals()?.list() ?? [], close: (id) => w.terminals()?.close(id) ?? false },
         supervisor: { list: () => w.supervisor()?.list() ?? [], stop: (id) => w.supervisor()?.stop(id) ?? false },
@@ -118,6 +131,10 @@ export function workspaceLifecyclePorts(w: WorkspaceLifecycleWiring): WorkspaceL
     const envelopePorts: EnvelopePorts = { ...nodeEnvelopePorts({ stagingBase: w.stagingDirectory }), github: signedInGithub };
     // The `.agents/*` a workspace brought and has not registered, and adopting one. The sacred grant is the linked Tynn
     // project's `sacred_agent_name`; signed out or unlinked grants nothing.
+    const tynnProjectOf = async (workspaceId: string): Promise<string | null> => {
+        const folder = w.registry()?.workspace(workspaceId)?.path;
+        return tynnProjectIdOf(folder ? await readFile(join(folder, 'project.json'), 'utf8').catch(() => null) : null);
+    };
     const adoptionPorts: AgentAdoptionPorts = {
         workspace: (id) => w.registry()?.workspace(id) ?? null,
         agentsOf: (id) => w.registry()?.agentsOf(id) ?? [],
@@ -131,17 +148,24 @@ export function workspaceLifecyclePorts(w: WorkspaceLifecycleWiring): WorkspaceL
         chosenDefaultAgentOf: (workspaceId) => w.registry()?.chosenDefaultAgentOf(workspaceId) ?? null,
         setDefaultAgent: async (workspaceId, agentId) => { await registry().setDefaultAgent(workspaceId, agentId); },
         sacredName: async (workspaceId) => {
-            const folder = w.registry()?.workspace(workspaceId)?.path;
-            const manifest = folder ? await readFile(join(folder, 'project.json'), 'utf8').catch(() => null) : null;
-            const projectId = tynnProjectIdOf(manifest);
+            const projectId = await tynnProjectOf(workspaceId);
             const tynn = w.tynn();
             return projectId === null || !tynn ? null : sacredNameOf(await tynn.projects(), projectId);
         },
+        // The mount step's shared settings (Tynn #1274): what Tynn holds, and what the person took of it.
+        sharedSettings: async (workspaceId) => {
+            const agents = w.registry()?.agentsOf(workspaceId) ?? [];
+            const bound = new Set((await Promise.all(agents.map(async (a) => (await w.boundInTynn?.(a.id).catch(() => [])) ?? []))).flat());
+            return sharedAgentsOf({ projectId: await tynnProjectOf(workspaceId), tynn: w.tynn(), hasIt: (remoteId, externalId) => bound.has(remoteId) || agents.some((a) => a.id === externalId), ...(w.archive ? { isLeaving: w.archive.isLeaving } : {}) });
+        },
+        ...(w.mountInTynn ? { mountInTynn: w.mountInTynn } : {}),
+        ...(w.archive ? { usedAgain: w.archive.usedAgain, isLeaving: (id: string, name: string) => w.archive!.of(id).some((a) => a.name.toLowerCase() === name.toLowerCase()) } : {}),
+        applyShared: async (id, wider) => { await registry().applyMountedSettings(id as AgentId, wider); },
     };
     return { workspaceOps, envelopePorts, adoptionPorts, repoOps: repoOpsPorts((id) => w.registry()?.workspace(id) ?? null) };
 }
 
-type LifecycleKeys = 'previewAdd' | 'previewAddFromGit' | 'tynnProjects' | 'tynnOwnerOptions' | 'createTynnProject' | 'importedAgents' | 'adoptAgent' | 'previewAddFromTynn' | 'locateRepo' | 'relocate' | 'confirmAdd' | 'create'
+type LifecycleKeys = 'previewAdd' | 'previewAddFromGit' | 'tynnProjects' | 'tynnOwnerOptions' | 'createTynnProject' | 'importedAgents' | 'adoptAgent' | 'restoreAgent' | 'settleLeaving' | 'previewAddFromTynn' | 'locateRepo' | 'relocate' | 'confirmAdd' | 'create'
     | 'confirmAddFromGit' | 'readSource' | 'stageFromGit' | 'registerExisting' | 'buildEnvelope' | 'discardStaged' | 'githubRepos' | 'confirmAddFromTynn' | 'hibernate' | 'wake' | 'remove' | 'listRepos' | 'addRepo'
     | 'removeRepo' | 'removeRepoLock' | 'commitsSince' | 'setGoverns' | 'setDefaultAgent' | 'setColor' | 'setMcpServer' | 'savePreview' | 'save' | 'cloneOffers' | 'applyOffer';
 
@@ -162,7 +186,7 @@ const NO_OFFER_OPS: CloneOfferOps = {
 
 export function workspaceLifecycleApi(
     parts: WorkspaceLifecycle,
-    wiring: Pick<WorkspaceLifecycleWiring, 'registry' | 'github' | 'recheckMissing'>,
+    wiring: Pick<WorkspaceLifecycleWiring, 'registry' | 'github' | 'recheckMissing' | 'archive'>,
     touch: () => void,
     setColor: (id: string, color: string) => Promise<unknown>,
     /** Save to repo (Tynn #756). Absent: the host refuses it in words. */
@@ -178,7 +202,8 @@ export function workspaceLifecycleApi(
         tynnOwnerOptions: () => listTynnOwners(workspaceOps),
         createTynnProject: (raw) => { const input = parseTynnProjectInput(raw); return input ? createTynnProject(workspaceOps, input) : Promise.resolve({ ok: false, reason: 'give the project a name' }); },
         importedAgents: (id) => readImportedAgents(adoptionPorts, id),
-        adoptAgent: (id, name) => adoptAgent(adoptionPorts, id, name),
+        adoptAgent: (id, name, accepted) => adoptAgent(adoptionPorts, id, name, accepted),
+        ...(wiring.archive ? { restoreAgent: wiring.archive.restore, settleLeaving: wiring.archive.choose } : {}),
         previewAddFromTynn: (projectId, parent) => previewAddFromTynn(workspaceOps, parent, projectId),
         locateRepo: (id, slug, path) => relocateRepoIn(repoOps, id, slug, path),
         // "Locate folder" (host split P7): only the record's path changes; the missing look runs again at once.

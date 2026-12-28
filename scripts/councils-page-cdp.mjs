@@ -13,6 +13,9 @@
  *   - the tailnet is this machine's loopback, by a `tailscale` that says so; the phone is a second browser with a phone's
  *     size and touch, which opens the page the host serves, pairs with the PIN and is allowed in Genie's window.
  *
+ * With `--weights` it does another thing alone: a council of eleven, whose vote weights are read and changed on its own page, by
+ * its owner and by somebody who is not.
+ *
  * One picture of each state. Prints a PASS/FAIL line per check, then `### councils-page=PASS|FAIL`; exits non-zero on FAIL.
  */
 import { callFunction } from './cdp-call.mjs';
@@ -34,7 +37,8 @@ if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { conso
 if (process.platform === 'win32') { console.error('refused: Linux test VMs only (the keychain is a throwaway Secret Service)'); process.exit(2); }
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const OUT = resolve(process.argv[2] ?? join(ROOT, 'ci-out', 'councils-page'));
+const WEIGHTS = process.argv.includes('--weights');
+const OUT = resolve(process.argv.slice(2).find((a) => !a.startsWith('--')) ?? join(ROOT, 'ci-out', 'councils-page'));
 const PORT = Number(process.env.COUNCILS_PAGE_CDP_PORT ?? 9474);
 const PHONE_PORT = 9478;
 const WIDTH = 1440;
@@ -64,7 +68,8 @@ writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify([{ id: WORKSPACE,
 const stub = join(ROOT, 'scripts', 'stub-codex.mjs');
 chmodSync(stub, 0o755);
 /** planner proposes; all three vote; none of them runs yet. */
-const AGENTS = Object.fromEntries(['planner', 'builder', 'checker'].map((name, i) => [name, `agent_${String(i + 1).repeat(32)}`]));
+const ELEVEN = ['Release planner', 'Interface builder', 'Accessibility checker', 'Database migration writer', 'Documentation editor', 'Payments integration', 'Search and indexing', 'Performance measurements', 'Security reviewer', 'Translations and wording', 'Support answers'];
+const AGENTS = Object.fromEntries((WEIGHTS ? ELEVEN : ['planner', 'builder', 'checker']).map((name, i) => [name, `agent_${(i + 1).toString(16).repeat(32)}`]));
 writeFileSync(join(runtime, 'agents.json'), JSON.stringify(Object.entries(AGENTS).map(([name, id]) => ({ id, workspaceId: WORKSPACE, provider: 'codex', name, instructions: null, threadId: null, createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'none' })), null, 2));
 writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark', default_agent: 'codex' }, null, 2));
 seedWhatsNewSeen(genieHome);
@@ -296,6 +301,68 @@ async function tool(name, which, args) {
 }
 const council = async (name, args) => { const r = await tool(name, 'council', args); if (!r.ok) throw new Error(`${name} ${args.action}: ${r.error}`); return r; };
 
+/** The eleven's vote weights, at 1280x800: read, changed, refused, and seen by one who does not own the council. */
+async function voteWeights() {
+    await size(1280, 800);
+    const project = (await ev(`window.genieTest.councils.overview()`)).projects[0], ids = Object.values(AGENTS);
+    const made = await ev((council) => window.genieTest.councils.act({ kind: 'create', council }), { name: 'UI kit', domain: 'How the UI kit is written', subjects: ['style'], project, kind: 'convention', members: ids, preset: 'majority', start: 'owner_gate' });
+    check(made?.ok === true, 'w0-a-council-of-eleven', JSON.stringify(made));
+    const mine = async () => (await ev(`window.genieTest.councils.overview()`)).councils[0];
+    const { slug, id: council } = await mine();
+    const weightOf = async (id) => (await mine()).members.find((m) => m.id === id)?.weight;
+    const row = (id) => `[data-council-member="${id}"]`, box = (id) => `${row(id)} input`, save = (id) => `[data-council-weigh="${id}"]`;
+    const theme = async (name) => { await ev((to) => { document.documentElement.classList.toggle('dark', to === 'dark'); document.documentElement.setAttribute('data-theme', to); return true; }, name); await sleep(400); };
+    /** Each row: its text, its number, and whether all of it is inside the row and the name is not cut off. */
+    const rows = () => ev(() => [...document.querySelectorAll('[data-council-member]')].map((r) => {
+        const b = r.getBoundingClientRect(), name = r.querySelector('.truncate'), input = r.querySelector('input');
+        return { text: r.textContent, number: input ? input.value : (/Vote weight (\d+)/.exec(r.textContent) ?? [])[1], tall: Math.round(b.height), whole: name.scrollWidth <= name.clientWidth, inside: [...r.querySelectorAll('*')].every((e) => { const x = e.getBoundingClientRect(); return x.width === 0 || (x.left >= b.left - 1 && x.right <= b.right + 1); }) };
+    }));
+    /** Into its box, as a person types: pressed there, what is in it marked, and the keys. */
+    const typeIn = async (id, text) => {
+        if (!(await press(box(id)))) return false;
+        await ev((sel) => { document.querySelector(sel).select(); return true; }, box(id));
+        await cdp.send('Input.insertText', { text });
+        return Boolean(await until(`${text} in its box`, () => ev((sel, want) => document.querySelector(sel)?.value === want, box(id), text), 10_000));
+    };
+    await goTo('genie://councils');
+    await press(`[data-council-card="${slug}"]`);
+    await seen(box(ids[10]));
+    const all = await rows();
+    check(all.length === 11 && all.every((r) => r.text.includes('Vote weight') && r.number === '1'), 'w1-each-of-the-eleven-says-vote-weight-1', JSON.stringify(all.map((r) => r.number)));
+    check(all.every((r) => r.inside && r.whole && r.tall <= 48) && (await fits()) === 'true', 'w1a-one-line-each-names-whole-nothing-over-the-edge', JSON.stringify(all.map((r) => [r.tall, r.whole, r.inside])));
+    check(/as many times as its weight/.test(await textOf('[data-council-weights-help]')) && (await textOf('[data-council-settings]')) === 'Settings', 'w1b-what-it-does-is-said-and-settings-has-its-word', await textOf('[data-council-weights-help]'));
+    await top();
+    await shot('w1-members-dark');
+    await theme('light');
+    await shot('w2-members-light');
+    await theme('dark');
+    const planner = ids[0], builder = ids[1], checker = ids[2];
+    check(await typeIn(planner, '10') && Boolean(await seen(save(planner))) && (await ev(`document.querySelectorAll('[data-council-weigh]').length`)) === 1, 'w3-a-new-number-brings-save-on-that-row-alone');
+    await shot('w3-a-new-number');
+    check(await press(save(planner)) && Boolean(await says(`${row(planner)} [data-council-weighed]`, 'Saved')) && (await weightOf(planner)) === 10, 'w4-saved-and-the-row-says-so', `${await weightOf(planner)}`);
+    await shot('w4-saved');
+    check(await typeIn(builder, '2.5') && await off(save(builder)) && Boolean(await says(row(builder), 'A whole number from 0')), 'w5-what-is-no-whole-number-cannot-be-saved', await textOf(row(builder)));
+    await shot('w5-not-a-number');
+    check(await typeIn(builder, '0') && await press(save(builder)) && Boolean(await until('0', async () => (await weightOf(builder)) === 0)), 'w5a-nothing-is-a-weight');
+    // REFUSED: another window's change is on its way when Save is pressed. That one moment is the script's, in one go.
+    await typeIn(checker, '5');
+    await ev((council, member, sel) => { void window.genieTest.councils.act({ kind: 'set-weight', council, member, was: 1, weight: 3 }); document.querySelector(sel).click(); return true; }, council, checker, save(checker));
+    check(Boolean(await says(`${row(checker)} [data-council-weight-refused]`, 'Not saved')) && (await weightOf(checker)) === 3 && (await ev((sel) => document.querySelector(sel).value, box(checker))) === '3' && !(await has('[data-council-says="refused"]')), 'w6-a-refusal-is-on-its-row-with-the-number-there-is-now', await textOf(`${row(checker)} [data-council-weight-refused]`));
+    await shot('w6-refused');
+    // SOMEBODY ELSE signs in on this Genie: the council is not theirs.
+    await endApp();
+    USER.id = 'vm-user-2';
+    USER.name = 'Another Person';
+    writeFileSync(join(genieHome, 'credentials', 'tynn.json'), JSON.stringify({ version: 1, state: 'signed-in', host: 'https://tynn.ai', userId: USER.id, scopes: SCOPES }), { mode: 0o600 });
+    await launch('b');
+    await size(1280, 800);
+    await goTo(`genie://councils/${slug}`);
+    await seen(row(ids[10]), 60_000);
+    const theirs = await rows();
+    check(theirs.length === 11 && theirs[0].number === '10' && theirs[1].number === '0' && !(await has('[data-council-member] input, [data-council-member] button')), 'w7-who-does-not-own-it-sees-the-numbers-and-no-controls', JSON.stringify(theirs.map((r) => r.number)));
+    await shot('w7-not-the-owner');
+}
+
 try {
     // A CA and a leaf for tynn.ai, by Genie's own builder.
     const out = join(root, 'x509.mjs');
@@ -334,6 +401,7 @@ try {
     say('launching');
     const signedIn = await launch('a');
     check(signedIn === USER.name, '0a-the-host-signed-in-to-tynn', String(signedIn));
+    if (WEIGHTS) { await voteWeights(); await finish(); }
     await ev(`window.location.hash = '#genie://dashboard'; true`);
     // 1. NO COUNCIL.
     check(await press('[data-nav="genie://councils"]') && Boolean(await says('[data-council-none]', 'agents who vote on a change')), '1-with-none-it-says-what-one-is-for');
@@ -419,6 +487,11 @@ try {
     await goTo('genie://dashboard');
     const card = '[data-approval-toast^="council_ask:"]';
     if (!(await seen(card, 30_000))) await press('[data-toast-more]');
+    const short = await textOf(card);
+    check(['own vote weighs 3', 'alone could approve', 'Show all'].every((w) => short?.includes(w)), '5f-folded-it-still-says-what-is-unusual', short?.slice(0, 500));
+    await shot('9-an-agent-asks-for-a-council-folded');
+    await press(`${card} [data-approval-show-all]`);
+    await sleep(300);
     const cardSays = await textOf(card);
     check(['Error codes', 'own vote weighs 3', 'alone could approve', 'Time to vote', 'Second check of you'].every((w) => cardSays?.includes(w)), '5f-the-card-says-all-of-it-and-what-is-unusual', cardSays?.slice(0, 500));
     await shot('9-an-agent-asks-for-a-council');
@@ -441,9 +514,10 @@ try {
     await sleep(600);
     if (!(await has(toast))) await press('[data-toast-more]');
     check(await press(`${toast} [data-toast-open]`) && Boolean(await says('[data-council-says="suspended"]', 'builder')), '7-open-on-its-card-leads-to-the-council', await ev(`window.location.hash`));
+    if (await has('[data-toast-fewer]')) { await press('[data-toast-fewer]'); await sleep(300); }
     check((await ev(`document.querySelectorAll('[data-council-says="suspended"] button').length`)) === 1, '7a-one-action-ends-it', await textOf('[data-council-says="suspended"]'));
     await top();
-    check((await cardsOf('member/')) === 0 && (await cardsOf('/start')) === 3 && await clearOfCards('[data-council-says="suspended"]') && await onTop('[data-council-remove]'), '7b-three-other-cards-leave-the-notice-free');
+    check((await cardsOf('member/')) === 0 && (await cardsOf('/start')) === 1 && (await waitingHere()).length === 4 && await clearOfCards('[data-council-says="suspended"]') && await onTop('[data-council-remove]'), '7b-three-other-cards-leave-the-notice-free');
     await shot('10-suspended-member');
     const LAST = '[data-council-proposals] li:last-child';
     await top(true);
@@ -460,7 +534,7 @@ try {
     await goTo(`genie://councils/${slug}/${other}`);
     await seen(START);
     await top(true);
-    check((await cardsOf('member/')) === 1 && (await cardsOf(other)) === 0 && await clearOfCards('[data-council-decide]'), '7f-other-cards-leave-a-proposals-buttons-free');
+    check((await ev(`document.querySelectorAll('[data-approval-toast]').length`)) >= 1 && (await cardsOf(other)) === 0 && await clearOfCards('[data-council-decide]'), '7f-other-cards-leave-a-proposals-buttons-free');
     await shot('10-proposal-end-clear-of-cards');
     await narrow(async () => { await top(true); check(await clearOfCards('[data-council-decide]') && await onTop(START, REJECT), '7g-at-a-narrow-window-too'); await top(true); await shot('10-proposal-end-clear-of-cards-narrow'); });
     for (const one of more) await ev(async (council, ref) => { const { id } = (await window.genieTest.councils.overview()).councils.find((c) => c.slug === council); return window.genieTest.councils.act({ kind: 'reject', council: id, ref, shown: { round: null, digest: null }, acknowledged: [], reason: '' }); }, slug, one);

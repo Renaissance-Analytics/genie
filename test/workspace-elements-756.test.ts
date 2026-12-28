@@ -285,7 +285,7 @@ describe('through Save to repo', () => {
         agents: [{ name: 'lift', issueWatch: { delivery: 'push', kinds: ['issue.new'] } }],
     });
     const saver = (files: Record<string, string>, writes: [string, string][]) => {
-        const fs: SaveFs = { async readText(p) { return files[p] ?? null; }, async writeTextAtomic(p, t) { writes.push([p, t]); files[p] = t; } };
+        const fs: SaveFs = { async folderProblem() { return null; }, async makeFolder() {}, async readText(p) { return files[p] ?? null; }, async writeTextAtomic(p, t) { writes.push([p, t]); files[p] = t; } };
         const git: SaveGit = { async fetchUpstream() { return { ok: true }; }, async upstream() { return null; }, async mergeBase() { return null; }, async show() { return null; } };
         return new WorkspaceSave({ fs, git, liveModel: liveModelWithElements(read(files), sources, WS) });
     };

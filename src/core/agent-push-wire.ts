@@ -49,9 +49,14 @@ export function rowsPatch<R>(prev: HeldRows<R> | null, next: readonly R[]): Rows
         const keep = prev.length > 0 && next[prev.length - 1] !== prev.last ? prev.length - 1 : prev.length;
         return { base: prev.seq, keep, append: next.slice(keep) };
     }
-    const max = Math.min(prev.rows.length, next.length);
+    /*
+     * ANOTHER ARRAY (the history was read, a turn renumbered), compared with WHAT WAS SENT (Tynn #1235). The array sent may
+     * have grown since, and its newest row then been replaced: read as it is now, a row added after the push counted as
+     * sent. The window never got it, was one place off from there on, and a growing reply was put after itself.
+     */
+    const max = Math.min(prev.length, next.length);
     let keep = 0;
-    while (keep < max && prev.rows[keep] === next[keep]) keep += 1;
+    while (keep < max && (keep === prev.length - 1 ? prev.last : prev.rows[keep]) === next[keep]) keep += 1;
     return { base: prev.seq, keep, append: next.slice(keep) };
 }
 
@@ -66,6 +71,14 @@ export interface HeldRows<R> {
 export function heldRows<R>(seq: number, rows: readonly R[]): HeldRows<R> {
     return { seq, rows, length: rows.length, last: rows[rows.length - 1] };
 }
+
+/**
+ * WHICH LISTS ONLY GREW FROM ONE ANOTHER (Tynn #1404): the page's lists of one agent share a mark for as long as each push added rows or
+ * replaced the newest one. A push that changed an earlier row begins a new mark. The patch says it, so nobody has to compare the rows, and
+ * it holds as well for a reader that skipped some of the lists between.
+ */
+const marks = new WeakMap<readonly unknown[], object>();
+export const grewTogether = (rows: readonly unknown[]): object | undefined => marks.get(rows);
 
 /**
  * The receiving end: one per agent the window watches. `apply` answers the whole detail, rows rebuilt, or `undefined`
@@ -83,6 +96,8 @@ export class AgentDetailReceiver<D extends object, R> {
             if (this.#held === null || this.#held.seq !== rows.base) return undefined;
             next = rows.keep === this.#held.rows.length && rows.append.length === 0 ? this.#held.rows : [...this.#held.rows.slice(0, rows.keep), ...rows.append];
         }
+        const was = rows.base === null ? null : this.#held;
+        if (next !== was?.rows) marks.set(next, (was !== null && rows.keep >= was.rows.length - 1 && next.length >= was.rows.length ? marks.get(was.rows) : undefined) ?? {});
         this.#held = { seq: payload.seq, rows: next };
         return payload.detail === null ? null : { ...payload.detail, rows: next };
     }

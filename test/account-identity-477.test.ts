@@ -27,7 +27,7 @@ const answer = (stdout: string, exitCode = 0) => ({ exitCode, stdout, streams: {
 
 describe('Claude identity comes only from the fields `claude auth status` reports', () => {
     it('reads email, name and plan when they are present', () => {
-        expect(parseClaudeAuthStatus(claudeStatus({ email: EMAIL, name: 'Fixture Person', plan: 'max' }))).toEqual({ name: 'Fixture Person', email: EMAIL, plan: 'max' });
+        expect(parseClaudeAuthStatus(claudeStatus({ email: EMAIL, name: 'Fixture Person', plan: 'max' }))).toEqual({ name: 'Fixture Person', email: EMAIL, plan: 'Max or Ultra' });
     });
 
     it('a status with no plan field yields plan unknown, never a guess', () => {
@@ -44,7 +44,7 @@ describe('Claude identity comes only from the fields `claude auth status` report
 
     it('never reads a key of another name in place of a missing one (the plan is the CLI\'s own subscriptionType, Tynn #988)', () => {
         expect(parseClaudeAuthStatus(claudeStatus({ subscriptionType: 'pro', organization: 'Fixture Org', userEmail: EMAIL, accessToken: 'fixture-token' })))
-            .toEqual({ name: null, email: null, plan: 'pro' });
+            .toEqual({ name: null, email: null, plan: 'Pro' });
     });
 
     it('text that is not JSON is unknown', () => {
@@ -79,7 +79,7 @@ describe('the reads run the provider in its one normal home (Tynn #753)', () => 
     it('Claude: `claude auth status`, and the parsed identity', async () => {
         const run = vi.fn(async () => answer(claudeStatus({ email: EMAIL, plan: 'pro' })));
         const identity = await readAccountIdentity(record('claude', false), portsFor(run, { PATH: '/bin', CLAUDE_CONFIG_DIR: '/elsewhere' }));
-        expect(identity).toEqual({ name: null, email: EMAIL, plan: 'pro' });
+        expect(identity).toEqual({ name: null, email: EMAIL, plan: 'Pro' });
         expect(run).toHaveBeenCalledTimes(1);
         const [binary, args, options] = run.mock.calls[0] as unknown as [string, string[], { env?: Record<string, string> }];
         expect(binary).toBe('/bin/claude');

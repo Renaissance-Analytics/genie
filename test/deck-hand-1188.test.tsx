@@ -115,9 +115,12 @@ describe('an item that leaves the Deck takes its hand with it', () => {
     it('an event that is no Deck item is seen by going to it, as before', async () => {
         const h = await host();
         h.deck();
-        h.recorder.snapshot({ deckItems: [], agents: [{ ...agents[0]!, state: 'broken', reason: 'the provider exited' }] });
-        h.deck();
-        h.deck();
+        // It is still broken while the Deck changes: an item coming or leaving says nothing of it (that it goes once the agent is
+        // no longer broken: limit-mark-goes-1089.test.tsx).
+        const broken = (...deckItems: DeckItem[]) => h.recorder.snapshot({ deckItems, agents: [{ ...agents[0]!, state: 'broken', reason: 'the provider exited' }] });
+        broken();
+        broken(item('q_1'));
+        broken();
         expect(h.hand()).toEqual(both('broken'));
         h.store.see('owner', { route: 'genie://workspace/shop' });
         expect(h.hand()).toEqual(both(null));

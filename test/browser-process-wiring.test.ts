@@ -81,8 +81,8 @@ describe('the window', () => {
     it('opens this machine’s sites through the host, and publishes what a browser needs', () => {
         const src = main();
         expect(src).toMatch(/browserCall\('open', args\)/);
-        // With the asking window's bounds when there is one (Tynn #739): the browser opens over it.
-        expect(src).toMatch(/askBrowser\(anchor \? \[url \?\? null, activation, null, anchor\] : \[url \?\? null, activation\]\)/);
+        // With the asking window's bounds when there is one (Tynn #739): the browser opens over it. A new window when asked for one (Tynn #1078).
+        expect(src).toMatch(/askBrowser\(newWindow \? \[url \?\? null, activation, null, anchor, true\] : anchor \? \[url \?\? null, activation, null, anchor\] : \[url \?\? null, activation\]\)/);
         expect(src).toMatch(/browserCall\('publish', \[/);
         expect(src).toMatch(/args: \[\.\.\.\(app\.isPackaged \? \[\] : \[app\.getAppPath\(\)\]\), '--genie-browser'/);
     });

@@ -1,6 +1,9 @@
+import { HostButton } from './HostButton.js';
 import { Button, Icon, Select } from '@particle-academy/react-fancy';
 import { defaultRemoteChoice, githubOwnerOptions, remotePlanText, type Published, type PublishStep, type RemoteChoice } from '../../core/agi-remote.js';
 import type { GithubView } from '../../core/github.js';
+import { LookOff } from '../only-look.js';
+import { CHOSEN_IN_DARK } from './button-tints.js';
 
 /**
  * WHERE THE NEW WORKSPACE IS KEPT (Add workspace parity items 10 + 11) — on New and on the wizard's Workspace step.
@@ -24,7 +27,7 @@ import type { GithubView } from '../../core/github.js';
  */
 export type GithubAsk = 'sign-in' | 'install' | 'refresh' | { readonly approve: number };
 
-const chip = (on: boolean) => `rounded-md border px-2.5 py-1 text-xs disabled:opacity-50 ${on ? 'border-[var(--violet-400)] bg-[var(--violet-500)]/15 text-[var(--fg-1)]' : 'border-[var(--border-1)] text-[var(--fg-3)] hover:bg-[var(--bg-2)]'}`;
+const chip = (on: boolean) => `rounded-md border px-2.5 py-1 text-xs disabled:opacity-50 ${on ? `border-[var(--violet-400)] bg-[var(--violet-500)]/15 text-[var(--fg-1)] dark:border-[var(--violet-400)] ${CHOSEN_IN_DARK}` : 'border-[var(--border-1)] text-[var(--fg-3)] hover:bg-[var(--bg-2)]'}`;
 const muted = 'text-xs text-[var(--fg-3)]';
 const link = 'text-xs text-[var(--violet-400)] underline-offset-2 hover:underline';
 const button = 'rounded-md border border-[var(--border-1)] px-2.5 py-1 text-xs hover:bg-[var(--bg-2)]';
@@ -38,7 +41,7 @@ export interface RemoteChoiceProps {
     /** The envelope's folder, `<slug>.agi` — the repository's name. */
     readonly folder: string;
     readonly onChoice: (choice: RemoteChoice) => void;
-    readonly onGithub: (ask: GithubAsk) => void;
+    readonly onGithub: (ask: GithubAsk) => unknown;
 }
 
 export function RemoteChoiceView({ choice, github, folder, onChoice, onGithub }: RemoteChoiceProps) {
@@ -83,7 +86,7 @@ export function RemoteChoiceView({ choice, github, folder, onChoice, onGithub }:
 }
 
 /** Genie 1's OwnerSelect and the private toggle — a call, not a component, so the tree stays one a test can walk. */
-function GithubOwner({ choice, github, onChoice, onGithub }: { choice: Extract<RemoteChoice, { kind: 'github' }>; github: GithubView; onChoice: (c: RemoteChoice) => void; onGithub: (a: GithubAsk) => void }) {
+function GithubOwner({ choice, github, onChoice, onGithub }: { choice: Extract<RemoteChoice, { kind: 'github' }>; github: GithubView; onChoice: (c: RemoteChoice) => void; onGithub: (a: GithubAsk) => unknown }) {
     return (
         <div className="flex flex-col gap-1.5">
             {OwnerPicker({ label: 'Create under', field: 'remote-owner', value: choice.owner, github, why: 'to create the repository under this account', onOwner: (v) => onChoice({ ...choice, owner: v }), onGithub })}
@@ -93,8 +96,8 @@ function GithubOwner({ choice, github, onChoice, onGithub }: { choice: Extract<R
             </label>
             <span className={muted}>
                 Don&apos;t see an account?{' '}
-                <Button size="xs" type="button" data-action="github-install-other" onClick={() => onGithub('install')} className={link}>Install Genie on another account/org…</Button>{' '}
-                <Button size="xs" type="button" data-action="github-refresh" onClick={() => onGithub('refresh')} className={link}>Check again</Button>
+                <HostButton action="github.open" of="github-install-other" size="xs" type="button" data-action="github-install-other" run={() => onGithub('install')} className={link}>Install Genie on another account/org…</HostButton>{' '}
+                <HostButton action="github.refresh" of="github-refresh" size="xs" type="button" data-action="github-refresh" run={() => onGithub('refresh')} className={link}>Check again</HostButton>
             </span>
         </div>
     );
@@ -105,7 +108,7 @@ function GithubOwner({ choice, github, onChoice, onGithub }: { choice: Extract<R
  * and every org the App is installed on, and — when the chosen account has no installation — the install, right there.
  * A call, not a component, so the tree stays one a test can walk.
  */
-export function OwnerPicker({ label, field, value, github, why, onOwner, onGithub }: { label: string; field: string; value: string; github: GithubView; why: string; onOwner: (login: string) => void; onGithub: (a: GithubAsk) => void }) {
+export function OwnerPicker({ label, field, value, github, why, onOwner, onGithub }: { label: string; field: string; value: string; github: GithubView; why: string; onOwner: (login: string) => void; onGithub: (a: GithubAsk) => unknown }) {
     const options = githubOwnerOptions(github);
     const chosen = options.find((o) => o.login.toLowerCase() === value.toLowerCase());
     return (
@@ -121,13 +124,13 @@ export function OwnerPicker({ label, field, value, github, why, onOwner, onGithu
             {chosen && chosen.installed === false ? (
                 <span className="flex items-center gap-2 text-xs text-[var(--amber-400)]">
                     <span className="flex-1">Genie isn&apos;t installed on <strong>{chosen.login}</strong> — install it there {why}.</span>
-                    <Button size="xs" type="button" data-action="github-install" onClick={() => onGithub('install')} className={button}>Install here…</Button>
+                    <HostButton action="github.open" of="github-install" size="xs" type="button" data-action="github-install" run={() => onGithub('install')} className={button}>Install here…</HostButton>
                 </span>
             ) : null}
             {chosen?.approve ? (
                 <span className="flex items-center gap-2 text-xs text-[var(--amber-400)]">
                     <span className="flex-1">{chosen.approve.reason}</span>
-                    <Button size="xs" type="button" data-action="github-approve" onClick={() => onGithub({ approve: chosen.approve!.installationId })} className={button}>Approve on GitHub…</Button>
+                    <HostButton action="github.open" of="github-approve" size="xs" type="button" data-action="github-approve" run={() => onGithub({ approve: chosen.approve!.installationId })} className={button}>Approve on GitHub…</HostButton>
                 </span>
             ) : null}
         </>
@@ -141,7 +144,7 @@ export interface PublishedViewProps {
     readonly path: string;
     readonly published: Published;
     readonly onOpen: () => void;
-    readonly onGithub: (ask: GithubAsk) => void;
+    readonly onGithub: (ask: GithubAsk) => unknown;
 }
 
 /** Genie 1's partial success: the workspace is made; what did not go to plan, by step, in the service's words. */
@@ -162,9 +165,9 @@ export function PublishedView({ name, path, published, onOpen, onGithub }: Publi
                 ))}
             </ul>
             <div className="flex items-center justify-end gap-2">
-                {notInstalled ? <Button size="xs" type="button" data-action="github-install" onClick={() => onGithub('install')} className={button}>Install Genie on {notInstalled.account}…</Button> : null}
-                {needsApproval ? <Button size="xs" type="button" data-action="github-approve" onClick={() => onGithub({ approve: needsApproval.installationId })} className={button}>Approve on GitHub…</Button> : null}
-                <Button size="xs" labelClassName="contents" type="button" data-action="open-workspace" onClick={onOpen} className="flex items-center gap-1.5 rounded-md bg-[var(--violet-500)] px-3 py-1 text-xs font-medium text-white hover:bg-[var(--violet-400)]"><Icon name="check" size="xs" />Open workspace</Button>
+                {notInstalled ? <LookOff><HostButton action="github.open" of="github-install" size="xs" type="button" data-action="github-install" run={() => onGithub('install')} className={button}>Install Genie on {notInstalled.account}…</HostButton></LookOff> : null}
+                {needsApproval ? <LookOff><HostButton action="github.open" of="github-approve" size="xs" type="button" data-action="github-approve" run={() => onGithub({ approve: needsApproval.installationId })} className={button}>Approve on GitHub…</HostButton></LookOff> : null}
+                <Button size="xs" color="violet" labelClassName="contents" type="button" data-action="open-workspace" onClick={onOpen} className="flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium"><Icon name="check" size="xs" />Open workspace</Button>
             </div>
         </div>
     );

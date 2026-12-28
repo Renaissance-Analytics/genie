@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseClaudeAuthStatus } from '../src/core/account-identity.js';
-import { accountsView, type AccountsSnapshot, type AccountWindowRow } from '../src/core/accounts-view.js';
+import { accountsView, type AccountWindowRow } from '../src/core/accounts-view.js';
 import type { AccountHeadroom } from '../src/core/headroom-board.js';
 import type { WindowReading } from '../src/core/headroom.js';
 import { CLOSE_CALL_PCT, rankSwitchNext } from '../src/core/switch-next.js';
@@ -77,11 +77,11 @@ describe('rankSwitchNext: which account to switch to next (pure)', () => {
 describe('the Claude plan, as `claude auth status` reports it', () => {
     const status = (extra: Record<string, unknown>) => JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', email: 'work@example.invalid', ...extra });
     it('subscriptionType is the plan; planTier names a Max tier', () => {
-        expect(parseClaudeAuthStatus(status({ subscriptionType: 'pro', planTier: 'pro' })).plan).toBe('pro');
-        expect(parseClaudeAuthStatus(status({ subscriptionType: 'max', planTier: 'max_20x' })).plan).toBe('max 20x');
-        expect(parseClaudeAuthStatus(status({ subscriptionType: 'max', planTier: 'max_5x' })).plan).toBe('max 5x');
-        expect(parseClaudeAuthStatus(status({ subscriptionType: 'max', planTier: 'max_other' })).plan).toBe('max');
-        expect(parseClaudeAuthStatus(status({ subscriptionType: 'team', planTier: 'other' })).plan).toBe('team');
+        expect(parseClaudeAuthStatus(status({ subscriptionType: 'pro', planTier: 'pro' })).plan).toBe('Pro');
+        expect(parseClaudeAuthStatus(status({ subscriptionType: 'max', planTier: 'max_20x' })).plan).toBe('Ultra');
+        expect(parseClaudeAuthStatus(status({ subscriptionType: 'max', planTier: 'max_5x' })).plan).toBe('Max');
+        expect(parseClaudeAuthStatus(status({ subscriptionType: 'max', planTier: 'max_other' })).plan).toBe('Max or Ultra');
+        expect(parseClaudeAuthStatus(status({ subscriptionType: 'team', planTier: 'other' })).plan).toBe('Team');
     });
     it('CONTROL: no subscription reported (an API key sign-in) stays unknown', () => {
         expect(parseClaudeAuthStatus(status({ subscriptionType: null })).plan).toBeNull();
@@ -98,7 +98,7 @@ const reading = (accountId: string, windows: WindowReading[]): AccountHeadroom =
 });
 const KNOWN = [
     { id: A, provider: 'claude', label: 'Work Max', identity: { email: 'work@example.invalid', plan: 'max 20x' } },
-    { id: B, provider: 'claude', label: 'Spare', identity: { email: 'spare@example.invalid', plan: null } },
+    { id: B, provider: 'claude', label: 'Spare', identity: { email: 'spare@example.invalid', plan: null }, method: 'subscription' as const },
     { id: C, provider: 'claude', label: 'Lab', identity: { email: 'lab@example.invalid', plan: 'pro' } },
     { id: D, provider: 'claude', label: 'Old', identity: { email: 'old@example.invalid', plan: 'pro' } },
 ];
@@ -116,8 +116,8 @@ describe('the popover: the active account large on the left, the others in a ran
     let root: Root;
     beforeEach(() => { g.IS_REACT_ACT_ENVIRONMENT = true; host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
     afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; });
-    const open = (onSwitch = vi.fn(), design?: AccountsSnapshot['design']) => {
-        act(() => root.render(<AccountsChip view={VIEW} offer={null} now={NOW} onSwitch={onSwitch} design={design} onDesignSignIn={() => {}} />));
+    const open = (onSwitch = vi.fn()) => {
+        act(() => root.render(<AccountsChip view={VIEW} offer={null} now={NOW} onSwitch={onSwitch} />));
         act(() => { host.querySelector('[data-account-chip="claude"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
         return document.querySelector('[data-account-popover="claude"]') as HTMLElement;
     };
@@ -130,12 +130,13 @@ describe('the popover: the active account large on the left, the others in a ran
         expect(panes).toEqual(['active', 'others']);
     });
 
-    it('the left pane is the active account: its email, plan, signed-in state and every window with its bar and reset', () => {
+    it('the left pane is the active account: its email, plan and every window, with its bar and reset, and nothing of its sign-in, which nobody has said (Tynn #1325)', () => {
         const left = open().querySelector('[data-accounts-pane="active"]')!;
         expect([...left.querySelectorAll('[data-account]')].map((s) => s.getAttribute('data-account'))).toEqual([A]);
         expect(left.textContent).toContain('work@example.invalid');
-        expect(left.querySelector('[data-account-plan]')!.textContent).toBe('max 20x');
-        expect(left.querySelector('[data-account-active]')).not.toBeNull();
+        expect(left.querySelector('[data-account-plan]')!.textContent).toBe('Ultra');
+        expect(left.textContent).not.toMatch(/signed in/i);
+        expect(left.querySelector('[data-account-live], [data-account-active]')).toBeNull();
         expect(left.querySelectorAll('[data-account-window] [role="progressbar"]')).toHaveLength(2);
         expect(left.querySelector('[data-action="account-switch"]')).toBeNull();
     });
@@ -153,15 +154,14 @@ describe('the popover: the active account large on the left, the others in a ran
     it('an unknown plan draws no chip; a known one does', () => {
         const pop = open();
         expect(pop.querySelector(`[data-account="${B}"] [data-account-plan]`)).toBeNull();
-        expect(pop.querySelector(`[data-account="${C}"] [data-account-plan]`)!.textContent).toBe('pro');
+        expect(pop.querySelector(`[data-account="${C}"] [data-account-plan]`)!.textContent).toBe('Pro');
     });
 
-    it('Use another account and the Claude Design section stay reachable', () => {
-        const pop = open(vi.fn(), { state: 'needed', authorized: false, words: 'Needs sign-in' });
+    it('Use another account stays reachable', () => {
+        const pop = open();
         expect(pop.querySelector('[data-accounts-pane="others"] [data-action="account-use-another"]')).not.toBeNull();
         // Outside the column's scrolling list, so it never scrolls out of view (the real-app proof caught it at 640 px).
         expect(pop.querySelector('[data-accounts-others-list] [data-action="account-use-another"]')).toBeNull();
         expect(pop.querySelector('[data-accounts-others-list] [data-account]')).not.toBeNull();
-        expect(pop.querySelector('[data-design-auth]')).not.toBeNull();
     });
 });

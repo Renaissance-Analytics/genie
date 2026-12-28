@@ -1,6 +1,9 @@
+import { updateAction } from '../../core/host-actions.js';
+import { editFrom } from '../../core/files-panel.js';
+import { HostButton } from './HostButton.js';
 import { trayOf } from '../../core/row-tray.js';
 import type { QuestionImageDraft } from '../../core/question-images.js';
-import { ageLabel, revealOf, type Reveal } from '../../core/reveal.js';
+import { revealOf, type Reveal } from '../../core/reveal.js';
 import { ARC_WINDOW_SECONDS, arcsFor, type Point, type Rect } from '../../core/flight-arcs.js';
 import { FlightPaths } from './FlightPaths.js';
 import { ActivityLight, Button, Dropdown, Icon, Popover, Tabs } from '@particle-academy/react-fancy';
@@ -17,15 +20,18 @@ import { useSoundCues } from '../sound-cues-context.js';
 import { AccountsChip } from './AccountsChip.js';
 import type { AccountsSnapshot } from '../../core/accounts-view.js';
 import type { AccountsAction, AccountsActResult } from '../../core/account-settings.js';
+import type { Theirs } from '../working.js';
 import { offerWords, type SwitchOffer } from '../../core/switch-offer.js';
 import { WORKSPACE_PULSE } from './Sidebar.js';
 import { WorkspaceSwatch } from '../workspace-colors.js';
+import { Acts, OnlyLookLine, useOnlyLook } from '../only-look.js';
 import { agentStatusStyle } from '../agent-status-color.js';
 import { useDashboardFilter, useNeedsYouFilter } from '../dashboard-filter.js';
-import { DAY_MS, deckBand, dismissableOlderThan, dismissableStale, signalStrip, type DeckItem, type SignalAction, type SignalState } from '../../core/deck.js';
+import { DAY_MS, deckBand, dismissableOlderThan, dismissableStale, signalStrip, type DeckItem, type SignalAction, type SignalKind, type SignalState } from '../../core/deck.js';
 import type { ApprovalAnswering } from '../../core/approval-answering.js';
 import { groupWaiting, needsYouChipCount, needsYouRows, waitingBadges, withoutGone, type WaitingBadge, type WaitingKind } from '../../core/waiting.js';
 import { DeckRow, type RowProps } from './DeckRow.js';
+import type { RefusedAnswer } from '../../core/sent-answers.js';
 import { activityTabCounts, type ActivityFilter } from '../../core/activity.js';
 import { dashboardAction, isTypingTarget, stepFocus } from '../../core/keys.js';
 import {
@@ -35,7 +41,7 @@ import {
     contextOf,
     dashboardColumns,
     dashboardGridTemplate,
-    fitColumns,
+    fitBoard,
     type DashboardColumn,
     fixRoute,
     dashboardRows,
@@ -108,6 +114,8 @@ const NO_ITEMS: readonly DeckItem[] = [];
  * columns this board has), not a styling choice a class could name.
  */
 const SUBGRID = 'col-span-full grid grid-cols-subgrid';
+/** What opens under a row is as wide as the board and says nothing of how wide the columns are: a long command made the page scroll sideways (Tynn #1337). */
+const OPENED = 'col-span-full contain-inline-size';
 const ROW_EDGE = 'border-l-2 pl-7 pr-5';
 
 /** Dot colour carries STATE. Shape (below) carries what Genie can see. */
@@ -160,7 +168,7 @@ const DELIVERY_ICON: Record<Delivery['kind'], string> = {
  * counts appear only when they came from a real diff, which is why they are nullable rather
  * than defaulted to zero.
  */
-function DeliveryCell({ delivery }: { delivery: Delivery | null }) {
+function DeliveryCell({ delivery, root }: { delivery: Delivery | null; root?: string | undefined }) {
     // No delivery renders an EMPTY cell — not a dash, not "none", not a synthesised
     // timestamp. The agent has produced nothing yet, and every one of those alternatives
     // would be an invention the reader would believe.
@@ -170,7 +178,7 @@ function DeliveryCell({ delivery }: { delivery: Delivery | null }) {
     return (
         <div data-delivery={delivery.kind} title={delivery.sub ? `${delivery.main} · ${delivery.sub}` : delivery.main} className="flex min-w-0 items-center gap-2">
             <Icon name={DELIVERY_ICON[delivery.kind]} size="sm" className="shrink-0 text-[var(--fg-3)]" />
-            <span className={`truncate text-xs ${mono ? 'font-mono' : ''}`}>{delivery.main}</span>
+            <span className={`truncate text-xs ${mono ? 'font-mono' : ''}`}>{delivery.kind === 'file' ? editFrom(root, delivery.main) : delivery.main}</span>
             {delivery.sub ? (
                 <span className="min-w-0 flex-1 truncate text-xs text-[var(--fg-3)]">{delivery.sub}</span>
             ) : null}
@@ -188,9 +196,9 @@ function DeliveryCell({ delivery }: { delivery: Delivery | null }) {
 /** The 32px agent row. */
 /** The badges' colours: an approval blocks an agent (amber), a question is the person's to answer (violet), the rest are quiet. */
 const BADGE_TONE: Record<WaitingKind, string> = {
-    approval: 'border-[var(--warning)]/50 bg-[var(--warning)]/10 text-[var(--warning)]',
-    question: 'border-[var(--accent)]/50 bg-[var(--accent)]/10 text-[var(--accent)]',
-    mail: 'border-[var(--success)]/40 bg-[var(--success)]/10 text-[var(--success)]',
+    approval: 'border-[var(--warning)]/50 bg-[var(--warning)]/10 text-[var(--warning-text)] dark:border-[var(--warning)]/50 dark:bg-[var(--warning)]/10 dark:text-[var(--warning-text)] dark:hover:bg-[var(--warning)]/15',
+    question: 'border-[var(--accent)]/50 bg-[var(--accent)]/10 text-[var(--accent-text)] dark:border-[var(--accent)]/50 dark:bg-[var(--accent)]/10 dark:text-[var(--accent-text)] dark:hover:bg-[var(--accent)]/15',
+    mail: 'border-[var(--success)]/40 bg-[var(--success)]/10 text-[var(--success-text)] dark:border-[var(--success)]/40 dark:bg-[var(--success)]/10 dark:text-[var(--success-text)] dark:hover:bg-[var(--success)]/15',
     todo: 'border-[var(--border-2)] text-[var(--fg-2)]',
     genie: 'border-[var(--border-2)] text-[var(--fg-2)]',
     stale: 'border-[var(--border-2)] text-[var(--fg-3)]',
@@ -201,7 +209,7 @@ const BADGE_TONE: Record<WaitingKind, string> = {
  * the items under the row - one click to see them, one to answer, no page change. The row's own click opens the chat, so
  * these stop it.
  */
-function WaitingBadges({ owner, badges, open, onToggle }: { owner: string; badges: readonly WaitingBadge[]; open: boolean; onToggle: () => void }) {
+function WaitingBadges({ owner, badges, open, short, onToggle }: { owner: string; badges: readonly WaitingBadge[]; open: boolean; short: boolean; onToggle: () => void }) {
     return (
         <span data-waiting-badges={owner} className="flex shrink-0 items-center gap-1">
             {badges.map((badge) => (
@@ -211,11 +219,13 @@ function WaitingBadges({ owner, badges, open, onToggle }: { owner: string; badge
                     size="xs"
                     data-waiting-badge={badge.kind}
                     aria-expanded={open}
-                    title={open ? 'Hide what is waiting' : 'Show what is waiting'}
+                    title={`${short ? `${badge.label}. ` : ''}${open ? 'Hide what is waiting' : 'Show what is waiting'}`}
+                    // Its count alone where the board has no room for the words (Tynn #1337): the name stays whole.
+                    {...(short ? { 'aria-label': badge.label } : {})}
                     onClick={(event) => { event.stopPropagation(); onToggle(); }}
                     className={`rounded-full border px-2 py-0 text-[11px] ${BADGE_TONE[badge.kind]}`}
                 >
-                    {badge.label}
+                    {short ? badge.count : badge.label}
                 </Button>
             ))}
         </span>
@@ -225,7 +235,7 @@ function WaitingBadges({ owner, badges, open, onToggle }: { owner: string; badge
 /** An agent's items (or the Genie row's), opened under its row: the Deck's own rows, with their own actions. */
 function WaitingItems({ owner, items, row }: { owner: string; items: readonly DeckItem[]; row: RowProps }) {
     return (
-        <div data-waiting-items={owner} className="col-span-full border-b border-[var(--border-1)] bg-[var(--bg-1)]">
+        <div data-waiting-items={owner} className={`${OPENED} border-b border-[var(--border-1)] bg-[var(--bg-1)]`}>
             <div className="ml-5 border-l-2 border-[var(--accent)]/50">
                 {items.map((item) => <DeckRow key={item.id} item={item} {...row} />)}
             </div>
@@ -237,13 +247,13 @@ function WaitingItems({ owner, items, row }: { owner: string; items: readonly De
  * THE ROW TRAY (§4.1 `Space`): under its row, read-only plus three doors. Sections the row did not measure are not
  * drawn. Nothing here approves, denies or composes — the Deck resolves; the Dashboard shows.
  */
-function RowTrayView({ row, onNavigate, onTerminal }: { row: AgentRow; onNavigate: (route: string) => void; onTerminal?: (() => void | Promise<WindowOpened>) | undefined }) {
+function RowTrayView({ row, root, onNavigate, onTerminal }: { row: AgentRow; root?: string | undefined; onNavigate: (route: string) => void; onTerminal?: (() => void | Promise<WindowOpened>) | undefined }) {
     const tray = trayOf(row);
     // `Terminal →` (Tynn #857) opens a shell in the workspace through the row's terminal opener; absent = disabled, never a page.
     const terminal = useTerminalOpener(onTerminal);
     const k = (n: number) => `${Math.round(n / 1000)}k`;
     return (
-        <div data-row-tray={row.id} className="col-span-full flex flex-col gap-3 border-b border-[var(--border-1)] bg-[var(--bg-1)] py-3 pl-7 pr-5 text-[12px]">
+        <div data-row-tray={row.id} className={`${OPENED} flex flex-col gap-3 border-b border-[var(--border-1)] bg-[var(--bg-1)] py-3 pl-7 pr-5 text-[12px]`}>
             {tray.target ? (
                 <div data-tray-section="target" className="flex flex-col gap-0.5">
                     <span className="text-[11px] font-semibold uppercase tracking-[.04em] text-[var(--fg-4)]">Target</span>
@@ -253,7 +263,7 @@ function RowTrayView({ row, onNavigate, onTerminal }: { row: AgentRow; onNavigat
             {tray.delivered ? (
                 <div data-tray-section="delivered" className="flex flex-col gap-0.5">
                     <span className="text-[11px] font-semibold uppercase tracking-[.04em] text-[var(--fg-4)]">Delivered</span>
-                    <DeliveryCell delivery={row.delivery} />
+                    <DeliveryCell delivery={row.delivery} root={root} />
                 </div>
             ) : null}
             {tray.context ? (
@@ -295,7 +305,7 @@ function useTerminalOpener(onTerminal: (() => void | Promise<WindowOpened>) | un
     return { failed, open };
 }
 
-function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFault, workspacePulsed = false, onLocateRepo, onLocateFolder, onOpenWorkspace, onOpen, onFix, focused = false, reveal = null, onReveal, onArc, emoji, windows, waiting, switchOffer }: {
+function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFault, workspacePulsed = false, onLocateRepo, onLocateFolder, onOpenWorkspace, onOpen, onFix, focused = false, reveal = null, onReveal, onArc, emoji, windows, waiting, root, switchOffer }: {
     row: AgentRow;
     /** The columns this board draws (core/dashboard-view.ts `dashboardColumns`): a cell is drawn for each, and only those. */
     columns: readonly DashboardColumn[];
@@ -303,7 +313,7 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
     workspaceColor?: string | undefined;
     workspaceFault?: WorkspaceFault | null | undefined;
     workspacePulsed?: boolean | undefined;
-    onLocateRepo?: ((workspaceId: string, repo: string) => void) | undefined;
+    onLocateRepo?: ((workspaceId: string, repo: string, theirs: Theirs) => unknown) | undefined;
     onLocateFolder?: ((workspaceId: string) => void) | undefined;
     onOpenWorkspace?: ((workspaceId: string) => void) | undefined;    /** What the agent just did with Genie (genie#1209), shown beside its name for a moment. */
     emoji?: string | undefined;
@@ -317,20 +327,23 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
     /** The same hover draws the flight paths (Tynn #750): enter and move carry the pointer. */
     onArc?: { enter: (id: string, event: ReactMouseEvent) => void; move: (event: ReactMouseEvent) => void; leave: () => void } | undefined;
     /** What waits on this agent: its badges, and whether its items are open under the row. Absent = nothing waits (or no Deck). */
-    waiting?: { badges: readonly WaitingBadge[]; open: boolean; onToggle: () => void } | undefined;
+    waiting?: { badges: readonly WaitingBadge[]; open: boolean; short: boolean; onToggle: () => void } | undefined;
     /** The windows column (Tynn #706): absent = this row has none (Genie's own, or a workspace this window may not open). */
     windows?: { onTerminal?: (() => void | Promise<WindowOpened>) | undefined; onFiles?: (() => void) | undefined } | undefined;
+    /** Its workspace's folder: an edited file in it is said by its path from there (Tynn #1306). */
+    root?: string | undefined;
     /** Its provider's standing switch offer (Tynn #483): one click starts the switch. Absent = none. */
     switchOffer?: { offer: SwitchOffer; onSwitch: (provider: string, choose?: string) => void } | undefined;
 }) {
     const role = reveal ? (reveal.focus === row.id ? 'focus' : reveal.peers[row.id] ? 'peer' : 'dim') : null;
-    const peerLink = role === 'peer' ? reveal!.peers[row.id]! : null;
     const status = statusOf(row);
     const target = targetOf(row);
     const comms = commsOf(row);
     const context = contextOf(row);
     const account = accountWords(row.account);
     const has = (column: DashboardColumn) => columns.includes(column);
+    // One that may only look (Tynn #1265): what is wrong is said, without the button that mends it.
+    const looking = useOnlyLook() !== null;
     // A Terminal that did not open is said on the row's windows button (Tynn #851), never a dead click; the next try clears it.
     const { failed: terminalFailed, open: openTerminal } = useTerminalOpener(windows?.onTerminal);
 
@@ -358,7 +371,7 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
                  * address beside every name cut every name to a letter). Moving off it, or staying on it, is the warning colour.
                  */}
                 <ProviderLogo provider={row.provider} title={account?.words} className={account?.warn ? 'text-[var(--warning)]' : ''} />
-                {switchOffer ? (
+                {switchOffer && !looking ? (
                     <Button type="button" size="xs" variant="ghost" icon="arrow-right-left" data-switch-offer-row={switchOffer.offer.id}
                         aria-label={`${offerWords(switchOffer.offer)} Switch account`}
                         title={`${offerWords(switchOffer.offer)} Switch account`}
@@ -372,14 +385,16 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
                 {onOpenWorkspace ? (
                     <Button type="button" variant="ghost" size="xs" data-open-workspace={row.workspaceId} className="min-w-0 max-w-[16rem] px-0 text-xs font-normal text-[var(--fg-2)]" labelClassName="truncate" onClick={(event) => { event.stopPropagation(); onOpenWorkspace(row.workspaceId); }} title={workspaceName}>{workspaceName}</Button>
                 ) : <span className="max-w-[16rem] truncate text-xs text-[var(--fg-3)]" title={workspaceName}>{workspaceName}</span>}
-                {workspaceFault?.kind === 'folder'
+                {workspaceFault && looking ? <span data-workspace-fault-seen="" role="img" aria-label={workspaceFault.text} title={workspaceFault.text} className="shrink-0 text-[var(--warning)]"><Icon name="triangle-alert" size="xs" /></span>
+                    : workspaceFault?.kind === 'folder'
                     ? <Button type="button" variant="ghost" size="xs" icon="triangle-alert" data-workspace-missing={row.workspaceId} data-action="locate-folder" aria-label="Locate folder" title={`Locate folder (${workspaceFault.text})`} className="shrink-0 px-1 text-[var(--warning)]" onClick={(event) => { event.stopPropagation(); onLocateFolder?.(row.workspaceId); }} />
-                    : workspaceFault ? <Button type="button" variant="ghost" size="xs" icon="triangle-alert" data-workspace-fault={workspaceFault.repo} data-action="locate-repo" aria-label="Locate repo" title={workspaceFault.text} className="shrink-0 px-1 text-[var(--warning)]" onClick={(event) => { event.stopPropagation(); onLocateRepo?.(row.workspaceId, workspaceFault.repo); }} /> : null}
+                    : workspaceFault ? <HostButton action="repo.locate" of={`${row.workspaceId}/${workspaceFault.repo}`} type="button" variant="ghost" size="xs" icon="triangle-alert" data-workspace-fault={workspaceFault.repo} data-action="locate-repo" aria-label="Locate repo" title={workspaceFault.text} className="shrink-0 px-1 text-[var(--warning)]" run={(theirs) => onLocateRepo?.(row.workspaceId, workspaceFault.repo, theirs)} /> : null}
             </div> : null}
             <div data-column="status" className="flex min-w-0 items-center gap-1.5">
                 <span className={`shrink-0 font-medium ${STATUS_TONE[status.tone]}`}>{status.word}</span>
-                {waiting ? <WaitingBadges owner={row.id} badges={waiting.badges} open={waiting.open} onToggle={waiting.onToggle} /> : null}
-                {status.detail ? <span className="truncate text-xs text-[var(--fg-3)]" title={status.title ?? status.detail}>{status.detail}</span> : null}
+                {waiting ? <WaitingBadges owner={row.id} badges={waiting.badges} open={waiting.open} short={waiting.short} onToggle={waiting.onToggle} /> : null}
+                {/* It takes what is left and asks for none: the column is as wide as the word and the badges (Tynn #1337). */}
+                {status.detail ? <span className="w-0 grow truncate text-xs text-[var(--fg-3)]" title={status.title ?? status.detail}>{status.detail}</span> : null}
             </div>
 
             {has('target') ? <div data-column="target" className="flex min-w-0 items-center gap-2">
@@ -408,7 +423,7 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
                 ) : null}
 
                 {/* Broken: the target is replaced by the ROUTE TO FIX IT. */}
-                {target?.kind === 'fixes' ? (
+                {target?.kind === 'fixes' && !looking ? (
                     <div className="flex min-w-0 gap-1.5">
                         {target.fixes.map((f) => (
                             <Button
@@ -427,7 +442,7 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
                 ) : null}
             </div> : null}
 
-            {has('delivery') ? <div data-column="delivery" className="min-w-0"><DeliveryCell delivery={row.delivery} /></div> : null}
+            {has('delivery') ? <div data-column="delivery" className="min-w-0"><DeliveryCell delivery={row.delivery} root={root} /></div> : null}
 
             {/*
              * Comms. Absent for observed and remote agents, and absent when the count could
@@ -444,10 +459,7 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
                 className="flex items-center gap-1.5 text-xs text-[var(--fg-2)]"
                 {...(comms && comms.count > 0 && onReveal ? { onMouseEnter: (event: ReactMouseEvent) => { onReveal(row.id); onArc?.enter(row.id, event); }, onMouseMove: (event: ReactMouseEvent) => onArc?.move(event), onMouseLeave: () => { onReveal(null); onArc?.leave(); } } : {})}
             >
-                {peerLink ? (
-                    // A peer in the reveal: its link to the focused row — messages · age of the newest.
-                    <span data-peer-link={row.id} className="font-mono text-[11px] text-[var(--violet-400)]">{`↔ ${peerLink.count} · ${ageLabel(peerLink.ageSeconds)}`}</span>
-                ) : comms ? (
+                {comms ? (
                     <>
                         <Icon name="users" size="sm" className="shrink-0 text-[var(--fg-4)]" />
                         <span className="font-mono tabular-nums">{comms.count}</span>
@@ -519,7 +531,8 @@ export interface DashboardProps {
     /** Sidebar-only metadata exists even when there are no active workspaces. */
     hasHibernatedWorkspaces?: boolean | undefined;
     onOpenAgent: (agentId: string) => void;
-    onAddAgent: (workspaceId: string) => void;
+    /** Absent in a window that may only look (Tynn #1265). */
+    onAddAgent: ((workspaceId: string) => void) | undefined;
     onAddWorkspace?: (() => void) | undefined;
     onAddWorkspaceFromGit?: (() => void) | undefined;
     /** The third source (§6.1): the envelope from the Tynn project the token belongs to. */
@@ -529,7 +542,7 @@ export interface DashboardProps {
     /** Workspace-level faults by workspace id (a missing repo), from the registry each workspace lists; absent = none seen. */
     faults?: Readonly<Record<string, WorkspaceFault | null | undefined>> | undefined;
     /** The fault's fix: the workspace's registry, where the path is edited. */
-    onLocateRepo?: ((workspaceId: string, repo: string) => void) | undefined;
+    onLocateRepo?: ((workspaceId: string, repo: string, theirs: Theirs) => unknown) | undefined;
     /** The fix for a workspace whose own folder is not there (host split P7): the host's picker, then its registry is told. */
     onLocateFolder?: ((workspaceId: string) => void) | undefined;
     /** A broken row's fix button (`core/dashboard-view.ts` `fixRoute`); absent = the button opens the agent. */
@@ -589,14 +602,18 @@ export interface DashboardWaiting {
     items: readonly DeckItem[];
     signals: SignalState;
     /** The answer in flight, if any - which agent's (core/approval-answering.ts): only THAT agent's row refuses a second press. */
-    answering: ApprovalAnswering | null;
+    answering: readonly ApprovalAnswering[] | null;
     /** `note`: the person's words with an approval's answer; absent = none. */
     onAnswer: (item: DeckItem, optionId: string, note?: string) => void;
     /** Open the item's agent (its chat). */
     onOpenItem: (item: DeckItem) => void;
     onAnswerForm?: ((item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]) => void) | undefined;
+    /** What was written in a question no longer asked goes to its agent as a message (Tynn #1250). */
+    onTell?: ((item: DeckItem, text: string) => void) | undefined;
     /** The last refused action, said beside THAT item (or under the header for the two bulk dismissals). */
     formRefusal?: { itemId: string; reason: string } | null | undefined;
+    /** The last approval the host would not take (Tynn #1255): its card says why. */
+    refusedAnswer?: RefusedAnswer | null | undefined;
     /** Items the host answered as no longer waiting (core/waiting.ts `rememberGone`, Tynn issue #770): not drawn. */
     gone?: ReadonlySet<string> | undefined;
     /** Dismiss an agent's question without an answer, with the notes written in its form. Absent = not offered. */
@@ -607,7 +624,7 @@ export interface DashboardWaiting {
     onDismissStale?: ((ids: string[]) => void) | undefined;
     onTrustWorkspace?: ((workspaceId: string) => Promise<unknown>) | undefined;
     /** The signal strip's update door (download, then install). */
-    onSignalAction?: ((action: SignalAction) => void) | undefined;
+    onSignalAction?: ((action: SignalAction) => unknown) | undefined;
     /** The action in flight on one of Genie's own items: that button shows progress, its row takes no second press. */
     busy?: { itemId: string; optionId: string } | null | undefined;
     /** The approvals a toast carries (core/approval-toasts.ts): the toast answers them, their rows show a marker. */
@@ -711,11 +728,13 @@ function useFlightPaths(shown: readonly AgentRow[], colorOf: (row: AgentRow) => 
 
 
 const HEADER_BUTTON = 'rounded-md border border-[var(--border-1)] px-2 py-1 text-xs text-[var(--fg-2)] hover:bg-[var(--bg-2)]';
-/** A tab: 38 px, a 2 px underline when it is the one shown (mockup A). */
-const TAB_BUTTON = (on: boolean) => `-mb-px flex h-[38px] items-center gap-[7px] rounded-none border-b-2 px-3 text-[13px] shadow-none ${on ? 'border-[var(--accent)] font-medium text-[var(--fg-1)] dark:text-[var(--fg-1)]' : 'border-transparent font-normal text-[var(--fg-3)] dark:text-[var(--fg-3)]'}`;
+/** A tab: 38 px, a 2 px underline when it is the one shown (mockup A). Beside genie's chat the row is ~400 px: no icon then, so a signal fits. */
+const TAB_BUTTON = (on: boolean) => `-mb-px flex h-[38px] items-center gap-[7px] rounded-none border-b-2 px-2 text-[13px] shadow-none @lg:px-3 ${on ? 'border-[var(--accent)] font-medium text-[var(--fg-1)] dark:text-[var(--fg-1)]' : 'border-transparent font-normal text-[var(--fg-3)] dark:text-[var(--fg-3)]'}`;
+const SIGNAL_ICON: Readonly<Record<SignalKind, string>> = { flows: 'workflow', mail: 'mail', github: 'triangle-alert', 'os-agent': 'bot', update: 'download' };
 const TAB_PILL = 'rounded-full bg-[var(--bg-2)] px-1.5 font-mono text-[11px] leading-[17px] text-[var(--fg-2)]';
 
 export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownWorkspaces, hasHibernatedWorkspaces = false, onOpenAgent, onAddAgent, onAddWorkspace, onAddWorkspaceFromGit, onAddWorkspaceFromTynn, onOpenWorkspace, faults, onLocateRepo, onLocateFolder, onFix, onChat, focusedId, revealId, trayId, onNavigate, rowEmoji, accounts, onSwitchAccount, mailSignals, pulsing, onOpenTerminalWindow, onOpenFilesWindow, scopeWorkspaceId, waiting, boardWidth, initialTab = 'agents', activityNow, activityFilter }: DashboardProps) {
+    const looking = useOnlyLook() !== null;
     const workspaces = knownWorkspaces?.filter((workspace) => workspace.asleep !== true) ?? null;
     const hibernatedIds = new Set((knownWorkspaces ?? []).filter((workspace) => workspace.asleep === true).map((workspace) => workspace.id));
     const rows = reportedRows.filter((row) => !hibernatedIds.has(row.workspaceId));
@@ -747,8 +766,8 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
     const focusRef = useRef<HTMLDivElement | null>(null);
     useEffect(() => { focusRef.current?.scrollIntoView?.({ block: 'center' }); }, [focusItem]);
     const rowProps: RowProps | null = waiting ? {
-        answering: waiting.answering, onAnswer: waiting.onAnswer, onOpenItem: waiting.onOpenItem, onAnswerForm: waiting.onAnswerForm,
-        formRefusal: waiting.formRefusal ?? null, focusId: focusItem, focusRef: focusRef as RefObject<HTMLDivElement | null>,
+        answering: waiting.answering, onAnswer: waiting.onAnswer, onOpenItem: waiting.onOpenItem, onAnswerForm: waiting.onAnswerForm, onTell: waiting.onTell,
+        formRefusal: waiting.formRefusal ?? null, refusedAnswer: waiting.refusedAnswer, focusId: focusItem, focusRef: focusRef as RefObject<HTMLDivElement | null>,
         onDismiss: waiting.onDismiss, now: waiting.now ?? Date.now(), busy: waiting.busy, onTrustWorkspace: waiting.onTrustWorkspace, toastIds: waiting.toastIds, initiallyExpanded: waiting.initiallyExpanded,
     } : null;
     const [ownFocus, setOwnFocus] = useState<string | null>(null);
@@ -798,7 +817,8 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
     const band = deckBand(items);
     const staleItems = dismissableStale(band);
     const olderItems = dismissableOlderThan(band, waiting?.now ?? Date.now(), DAY_MS);
-    const strip = waiting ? signalStrip(waiting.signals) : [];
+    // One that may only look (Tynn #1265) has no AgentInbox to open.
+    const strip = waiting ? signalStrip(waiting.signals).filter((s) => !looking || (s.kind !== 'mail' && s.action === undefined)) : [];
     const chips = summaryChips(all);
     const workspaceOf = (row: AgentRow) => workspaces?.find((workspace) => workspace.id === row.workspaceId);
     const nameOf = (row: AgentRow) => {
@@ -808,7 +828,8 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
     const legend = rows.some((row) => row.fidelity !== 'declared');
     // The columns this board draws (Tynn #769): only those some shown row fills; the windows column when any row opens windows.
     // And of those, the ones that FIT the table as measured (beside genie's chat the board is ~400 px): least needed dropped first.
-    const columns = fitColumns(dashboardColumns(shown, { windows: shown.some(opensWindows) }), { width: boardWidth ?? tableWidth, names: shown.map((row) => row.name) });
+    const badgesOf = (row: AgentRow) => waitingBadges(groups.byAgent.get(row.id) ?? []);
+    const { columns, short } = fitBoard(dashboardColumns(shown, { windows: shown.some(opensWindows) }), { width: boardWidth ?? tableWidth, names: shown.map((row) => row.name), status: shown.map((row) => ({ word: statusOf(row).word, badges: badgesOf(row) })) });
 
     if (workspaces === null) {
         return (
@@ -843,6 +864,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                     A workspace is a folder Genie works in. Add one and its agents appear here, with
                     what each is doing and what it has produced.
                 </p>
+                <Acts instead={<OnlyLookLine />}>
                 <Button type="button" size="md" icon="plus" data-add-workspace onClick={onAddWorkspace}>
                     Add a workspace
                 </Button>
@@ -856,12 +878,13 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                         From Tynn
                     </Button>
                 ) : null}
+                </Acts>
             </div>
         );
     }
 
     return (
-        <div ref={arcs.surface} data-surface="dashboard" className="relative flex min-h-0 flex-col">
+        <div ref={arcs.surface} data-surface="dashboard" className="relative flex min-h-0 flex-col pb-[var(--toast-clear,0px)]">
             <div data-view-header="" className="flex min-h-14 shrink-0 flex-wrap items-center gap-3 border-b border-[var(--border-1)] px-5 py-2">
                 <h1 className="text-lg font-semibold tracking-tight">Dashboard</h1>
                 <div className="flex items-center gap-3 text-xs text-[var(--fg-2)]">
@@ -875,13 +898,13 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                 {/* The table's own controls are the Agents tab's (Tynn #1134): the Activity tab has its own filters. */}
                 {tab === 'agents' ? <>
                 {/* The questions nobody waits for any more: exactly the ones on screen, put aside in one go (the Deck's, kept). */}
-                {waiting?.onDismissStale && staleItems.length > 0 ? (
+                {!looking && waiting?.onDismissStale && staleItems.length > 0 ? (
                     <Button size="xs" type="button" data-action="deck-dismiss-stale" data-deck-stale={staleItems.length} onClick={() => waiting.onDismissStale?.(staleItems.map((i) => i.id))} title="Every question whose agent no longer waits; each agent is told" className={HEADER_BUTTON}>
                         {`Dismiss all stale (${staleItems.length})`}
                     </Button>
                 ) : null}
                 {/* The questions nobody is going to answer: put aside in one go, each agent told. Only when there are such. */}
-                {waiting?.onDismissOlder && olderItems.length > 0 ? (
+                {!looking && waiting?.onDismissOlder && olderItems.length > 0 ? (
                     <Button size="xs" type="button" data-action="deck-dismiss-older" data-deck-older={olderItems.length} onClick={() => waiting.onDismissOlder?.(DAY_MS)} title="Each agent is told its question was dismissed without an answer" className={HEADER_BUTTON}>
                         {`Dismiss all older than 1 day (${olderItems.length})`}
                     </Button>
@@ -910,33 +933,45 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
              * better context and in rows, not a little box at the top of the main dashboard view"). What sounded is no longer a
              * strip over the table: it is the Activity tab's rows, and the tab says how many are new and how many need him. What
              * needs him keeps its toast and its attention count (Tynn #1068): Activity is the history, never the only place.
+             *
+             * THE SIGNALS STAND IN THIS ROW TOO (Tynn #1266). They were a bar of their own over the table, and came and went by
+             * themselves: every row went 43 px down and up again, under a press on its way. This row is always there and has one
+             * height, so nothing that comes or goes in it moves a row.
              */}
-            <Tabs activeTab={tab} onTabChange={(next) => setTab(next === 'activity' ? 'activity' : 'agents')}>
-                <Tabs.List data-dashboard-tabs="" className="flex h-[38px] shrink-0 items-end gap-0.5 border-b border-[var(--border-1)] bg-transparent px-5 dark:bg-transparent">
+            <div data-dashboard-top="" className="@container flex h-[38px] shrink-0 items-end gap-3 border-b border-[var(--border-1)] px-5">
+            <Tabs className="shrink-0 whitespace-nowrap" activeTab={tab} onTabChange={(next) => setTab(next === 'activity' ? 'activity' : 'agents')}>
+                <Tabs.List data-dashboard-tabs="" className="flex shrink-0 items-end gap-0.5 border-b-0 bg-transparent dark:bg-transparent">
                     <Tabs.Tab value="agents" data-dashboard-tab="agents" data-selected={String(tab === 'agents')} className={TAB_BUTTON(tab === 'agents')}>
-                        <Icon name="users" size="sm" />Agents<span data-agents-count={all.length} className={TAB_PILL}>{all.length}</span>
+                        <Icon name="users" size="sm" className="hidden @lg:inline-flex" />Agents<span data-agents-count={all.length} className={TAB_PILL}>{all.length}</span>
                     </Tabs.Tab>
                     <Tabs.Tab value="activity" data-dashboard-tab="activity" data-selected={String(tab === 'activity')} className={TAB_BUTTON(tab === 'activity')}>
-                        <Icon name="activity" size="sm" />Activity
+                        <Icon name="activity" size="sm" className="hidden @lg:inline-flex" />Activity
                         {tabCounts.fresh > 0 ? <span data-activity-new={tabCounts.fresh} className={TAB_PILL}>{`${tabCounts.fresh} new`}</span> : null}
                         {tabCounts.needs > 0 ? <span data-activity-needs={tabCounts.needs} className={`${TAB_PILL} bg-[color-mix(in_srgb,var(--warning)_18%,transparent)] text-[var(--warning)]`}>{`${tabCounts.needs} need you`}</span> : null}
                     </Tabs.Tab>
                 </Tabs.List>
             </Tabs>
+            {/* Silent unless something is true, and every signal a door (the Deck's, kept). Where the words do not fit, the icon and the count. */}
+            {tab === 'agents' && strip.length > 0 ? (
+                <div data-signal-strip="" className="ml-auto flex min-w-0 items-center gap-2 self-center overflow-x-auto p-0.5 [scrollbar-width:none]">
+                    {strip.map((signal) => signal.action ? (
+                        <HostButton action={updateAction(signal.action)} size="xs" key={signal.kind} type="button" icon={SIGNAL_ICON[signal.kind]} data-signal={signal.kind} data-nav={signal.route} data-action={signal.action} title={signal.label} aria-label={signal.label} run={() => waiting?.onSignalAction?.(signal.action!)} className={`${HEADER_BUTTON} shrink-0 whitespace-nowrap`}>
+                            <span data-signal-words="" className="hidden @3xl:inline">{signal.label}</span>
+                            {signal.count !== undefined ? <span data-signal-count="" className="tabular-nums @3xl:hidden">{signal.count}</span> : null}
+                        </HostButton>
+                    ) : (
+                        <Button size="xs" key={signal.kind} type="button" icon={SIGNAL_ICON[signal.kind]} data-signal={signal.kind} data-nav={signal.route} data-action={signal.action} title={signal.label} aria-label={signal.label} onClick={() => go(signal.route)} className={`${HEADER_BUTTON} shrink-0 whitespace-nowrap`}>
+                            <span data-signal-words="" className="hidden @3xl:inline">{signal.label}</span>
+                            {signal.count !== undefined ? <span data-signal-count="" className="tabular-nums @3xl:hidden">{signal.count}</span> : null}
+                        </Button>
+                    ))}
+                </div>
+            ) : null}
+            </div>
             {tab === 'activity' ? <ActivityTab rows={all} workspaces={workspaces} waiting={waiting} now={activityNow} initialFilter={activityFilter} width={boardWidth} /> : <>
             {/* "Dismiss all stale" or "Dismiss all older" refused: said under the header (Tynn #600). */}
             {waiting?.formRefusal && (waiting.formRefusal.itemId === 'deck:stale' || waiting.formRefusal.itemId === 'deck:older') ? (
                 <p data-deck-refusal={waiting.formRefusal.itemId} role="alert" className="px-7 pb-2 text-xs text-[var(--danger)]">{waiting.formRefusal.reason}</p>
-            ) : null}
-            {/* The signal strip - silent unless something is true, and every signal a door (the Deck's, kept). */}
-            {strip.length > 0 ? (
-                <div data-signal-strip="" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--border-1)] px-7 py-2">
-                    {strip.map((signal) => (
-                        <Button size="xs" key={signal.kind} type="button" data-signal={signal.kind} data-nav={signal.route} data-action={signal.action} onClick={() => (signal.action ? waiting?.onSignalAction?.(signal.action) : go(signal.route))} className={HEADER_BUTTON}>
-                            {signal.label}
-                        </Button>
-                    ))}
-                </div>
             ) : null}
             {legend ? <div data-legend="" className="flex shrink-0 flex-wrap gap-5 border-b border-[var(--border-1)] px-7 py-2 text-xs text-[var(--fg-3)]">
                 <span className="flex items-center gap-1.5"><span className="size-[7px] rounded-full bg-[var(--fg-3)]" />Declared — reports plan, deliveries, comms, usage</span>
@@ -957,8 +992,8 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
             </div>
             <div data-dashboard-list="" className={SUBGRID}>
                 {shown.map((row) => <Fragment key={row.id}>
-                    <AgentRowView columns={columns} waiting={groups.byAgent.has(row.id) ? { badges: waitingBadges(groups.byAgent.get(row.id)!), open: isOpen(row.id), onToggle: () => toggleOpen(row.id) } : undefined} row={row} workspaceName={nameOf(row)} workspaceColor={workspaceOf(row)?.color} workspaceFault={faults?.[row.workspaceId]} workspacePulsed={pulsing?.has(row.workspaceId)} onLocateRepo={onLocateRepo} onLocateFolder={onLocateFolder} onOpenWorkspace={row.id === genie?.id ? undefined : onOpenWorkspace} emoji={rowEmoji?.[row.id]} switchOffer={(() => { const offer = onSwitchAccount ? accounts?.offers.find((o) => o.provider === row.provider) : undefined; return offer && offer.targets.length > 0 && onSwitchAccount ? { offer, onSwitch: onSwitchAccount } : undefined; })()} onOpen={onOpenAgent} onFix={onFix} focused={row.id === focused} reveal={reveal} onReveal={setOwnReveal} onArc={arcHandlers} windows={opensWindows(row) ? { onTerminal: terminalOpenerFor(row), onFiles: !isGenieRow(row) && onOpenFilesWindow ? () => onOpenFilesWindow(row.workspaceId) : undefined } : undefined} />
-                    {openTray === row.id ? <RowTrayView row={row} onNavigate={go} onTerminal={terminalOpenerFor(row)} /> : null}
+                    <AgentRowView columns={columns} waiting={groups.byAgent.has(row.id) ? { badges: badgesOf(row), short, open: isOpen(row.id), onToggle: () => toggleOpen(row.id) } : undefined} row={row} workspaceName={nameOf(row)} root={workspaceOf(row)?.path} workspaceColor={workspaceOf(row)?.color} workspaceFault={faults?.[row.workspaceId]} workspacePulsed={pulsing?.has(row.workspaceId)} onLocateRepo={onLocateRepo} onLocateFolder={onLocateFolder} onOpenWorkspace={row.id === genie?.id ? undefined : onOpenWorkspace} emoji={rowEmoji?.[row.id]} switchOffer={(() => { const offer = onSwitchAccount ? accounts?.offers.find((o) => o.provider === row.provider) : undefined; return offer && offer.targets.length > 0 && onSwitchAccount ? { offer, onSwitch: onSwitchAccount } : undefined; })()} onOpen={onOpenAgent} onFix={onFix} focused={row.id === focused} reveal={reveal} onReveal={setOwnReveal} onArc={arcHandlers} windows={opensWindows(row) ? { onTerminal: terminalOpenerFor(row), onFiles: !isGenieRow(row) && onOpenFilesWindow ? () => onOpenFilesWindow(row.workspaceId) : undefined } : undefined} />
+                    {openTray === row.id ? <RowTrayView row={row} root={workspaceOf(row)?.path} onNavigate={go} onTerminal={terminalOpenerFor(row)} /> : null}
                     {rowProps && groups.byAgent.has(row.id) && isOpen(row.id) ? <WaitingItems owner={row.id} items={groups.byAgent.get(row.id)!} row={rowProps} /> : null}
                 </Fragment>)}
             </div>
@@ -974,12 +1009,12 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                 {faults?.[workspace.id]?.kind === 'folder' ? (() => { const text = faults[workspace.id]!.text; const parts = faultTextParts(text); return (
                     <span data-workspace-missing={workspace.id} title={text} className="order-last flex min-w-0 flex-1 basis-full text-[var(--warning)] @2xl:order-none @2xl:basis-0"><span className="truncate">{parts.head}</span><span className="shrink-0 whitespace-nowrap">{parts.tail}</span></span>
                 ); })() : null}
-                <span data-workspace-actions={workspace.id} className={`flex shrink-0 items-center gap-2${faults?.[workspace.id]?.kind === 'folder' ? ' ml-auto' : ''}`}>
-                    <Button type="button" size="xs" icon="plus" data-add-agent={workspace.id} className="shrink-0 whitespace-nowrap" onClick={() => onAddAgent(workspace.id)}>Add an agent</Button>
+                {looking ? null : <span data-workspace-actions={workspace.id} className={`flex shrink-0 items-center gap-2${faults?.[workspace.id]?.kind === 'folder' ? ' ml-auto' : ''}`}>
+                    <Button type="button" size="xs" icon="plus" data-add-agent={workspace.id} className="shrink-0 whitespace-nowrap" onClick={() => onAddAgent?.(workspace.id)}>Add an agent</Button>
                     {faults?.[workspace.id]?.kind === 'folder' ? <Button type="button" size="xs" variant="ghost" icon="triangle-alert" data-action="locate-folder" title="Locate folder" className="shrink-0 whitespace-nowrap" onClick={() => onLocateFolder?.(workspace.id)}>Locate folder</Button> : null}
-                </span>
+                </span>}
                 {faults?.[workspace.id]?.kind === 'folder' ? null
-                    : faults?.[workspace.id] ? <><span data-workspace-fault={faults[workspace.id]!.repo} className="text-[var(--warning)]">{faults[workspace.id]!.text}</span><Button type="button" size="xs" variant="ghost" icon="triangle-alert" data-action="locate-repo" onClick={() => onLocateRepo?.(workspace.id, faults[workspace.id]!.repo)}>Locate repo</Button></> : null}
+                    : faults?.[workspace.id] ? <><span data-workspace-fault={faults[workspace.id]!.repo} className="text-[var(--warning)]">{faults[workspace.id]!.text}</span><Acts><HostButton action="repo.locate" of={`${workspace.id}/${faults[workspace.id]!.repo}`} type="button" size="xs" variant="ghost" icon="triangle-alert" data-action="locate-repo" run={(theirs) => onLocateRepo?.(workspace.id, faults[workspace.id]!.repo, theirs)}>Locate repo</HostButton></Acts></> : null}
             </div>)}
             <MailSignalLayer signals={mailSignals ?? []} />
             {arcs.paths ? <FlightPaths arcs={arcs.paths.arcs} size={arcs.paths.size} pointer={arcs.paths.pointer} reducedMotion={arcs.paths.reducedMotion} /> : null}
@@ -999,15 +1034,14 @@ export interface RateLimitPillsProps {
     /** Every known account and the standing offers (Tynn #483): a provider with accounts draws its account chip instead. */
     accounts?: AccountsSnapshot | undefined;
     onSwitchAccount?: ((provider: string, choose?: string) => void) | undefined;
-    onDismissSwitchOffer?: ((id: string) => void) | undefined;
-    onDesignSignIn?: (() => void) | undefined;
+    onDismissSwitchOffer?: ((id: string) => unknown) | undefined;
     /** Tynn #1182: open Settings → Providers. */
     onOpenSettings?: (() => void) | undefined;
     /** Tynn #1011: add a Claude account of its own, or make one active. */
     onAccountsAct?: ((action: AccountsAction) => Promise<AccountsActResult>) | undefined;
 }
 
-export function RateLimitPills({ limits, now: pinned, accounts, onSwitchAccount, onDismissSwitchOffer, onDesignSignIn, onAccountsAct, onOpenSettings }: RateLimitPillsProps) {
+export function RateLimitPills({ limits, now: pinned, accounts, onSwitchAccount, onDismissSwitchOffer, onAccountsAct, onOpenSettings }: RateLimitPillsProps) {
     // Re-read twice a minute: a window that resets while the header is open turns Refreshed without a new reading.
     const now = useNow(true, pinned, 30_000);
     const viewOf = (p: string) => accounts?.providers.find((v) => v.provider === p) ?? null;
@@ -1017,7 +1051,7 @@ export function RateLimitPills({ limits, now: pinned, accounts, onSwitchAccount,
         <div data-rate-limits="" className="flex items-center gap-1.5">
             {providers.map((p) => {
                 const view = viewOf(p);
-                if (view) return <AccountsChip key={p} view={view} offer={accounts?.offers.find((o) => o.provider === p) ?? null} now={now} onSwitch={onSwitchAccount} onDismissOffer={onDismissSwitchOffer} design={accounts?.design} onDesignSignIn={onDesignSignIn} onAccountsAct={onAccountsAct} signIns={accounts?.signIns} signInFailures={accounts?.signInFailures} onOpenSettings={onOpenSettings} />;
+                if (view) return <AccountsChip key={p} view={view} offer={accounts?.offers.find((o) => o.provider === p) ?? null} now={now} onSwitch={onSwitchAccount} onDismissOffer={onDismissSwitchOffer} onAccountsAct={onAccountsAct} signIns={accounts?.signIns} signInFailures={accounts?.signInFailures} onOpenSettings={onOpenSettings} />;
                 return limits[p] ? <RateLimitPill key={p} provider={p} limit={limits[p]!} now={now} /> : null;
             })}
         </div>

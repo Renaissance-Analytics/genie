@@ -1,13 +1,13 @@
-import { sameFlowWindow } from '../core/route.js';
 import { terminalsWindowRoute } from '../core/workspace-window.js';
 import { ConnectWatch, connectNotice } from '../core/connected-here.js';
 import { guestAskNotice, newGuestAsks } from '../core/pair-confirm.js';
 import { HeadroomFeed, headroomBufferMs } from '../core/headroom-board.js';
 import type { Headroom, ReadingStamp } from '../core/headroom.js';
-import { MainErrorBook, installMainErrorPolicy, retryHostCopy } from '../core/main-errors.js';
+import { MainErrorBook, dismissMainError, installMainErrorPolicy, retryHostCopy } from '../core/main-errors.js';
+import { updateIsInWindow } from '../core/update-failed.js';
 import { forwardRendererConsole } from '../core/render-error.js';
 import { relayWorkstationOf, remoteFromSearch, remoteWindowSearch } from '../core/remote-window.js';
-import { takeOverRouteOf } from '../core/take-over-route.js';
+import { takeOverRouteOf, takeOverTerminalOf } from '../core/take-over-route.js';
 import { browserConnectionFor } from '../core/browser-connection.js';
 import { drivablePages } from './page-navigation-electron.js';
 import { livenessOf } from '../core/liveness.js';
@@ -22,6 +22,8 @@ import { guardWindowLinks } from './external-links.js';
 import { WHATS_NEW_ROUTE, genieDocsUrl } from '../core/whats-new.js';
 import { appMenuTemplate } from './app-menu.js';
 import { FilesWindows } from './files-windows.js';
+import type { UnsavedFile } from '../core/unsaved-files.js';
+import { SeparateWindows } from './separate-windows.js';
 import { homedir, hostname } from 'node:os';
 import { basename, dirname, join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -67,6 +69,8 @@ import { sweepLeftoverProvidersAsync } from './leftover-sweep.js';
 import { openLifecycleLog } from './lifecycle-log.js';
 import { StallWatchdog, timeIpcHandlers, watchOutboundCalls } from './stall-watchdog.js';
 import { WindowCrashRecorder, startHeartbeat } from './window-crash-recorder.js';
+import { sayErrors } from './window-errors.js';
+import { updateLogToOpen } from './update-log.js';
 import { RECOVER_REPORT, RECOVER_RESTART, pageMemorySampler, recoverRenderer, rendererErrorPage, type RendererNotice } from './renderer-recovery.js';
 import { crashHeader, removeCrashRecord, writeCrashRecord } from './crash-records.js';
 import { routeExecThroughSpawnHost, SpawnHostClient } from './spawn-host-client.js';
@@ -92,6 +96,8 @@ import { ActivityFeeds } from './activity-feeds.js';
 import { PauseAlerts } from '../core/account-pause.js';
 import { featureWindow } from './feature-window.js';
 import { QuestionWindow } from './question-window.js';
+import { QuestionDraftStore } from './question-draft-store.js';
+import { readQuestionDraft } from '../core/kept-question-draft.js';
 import { RemoteQuestions } from './remote-questions.js';
 import { electronQuestionWindow } from './question-window-electron.js';
 import { readV1Settings } from './v1-settings.js';
@@ -183,13 +189,17 @@ import { installContextMenu, type MenuWebContents } from './context-menu.js';
  *
  * Without an `uncaughtException` listener Electron answers a stray throw with its "A JavaScript error occurred in the
  * main process" dialog, which on Linux is a modal GTK loop on this thread: on 2026-10-15 an uncaught EPIPE from the
- * pty froze all of Genie behind it. With these listeners the error is logged with its stack, recorded on the Deck as
- * Genie's own item (counted when it repeats, Dismiss to put it aside), and Genie keeps running — no dialog, no exit.
- * One raised before the window exists is on the Deck when the window first reads it. A `boot()` that rejects is not
+ * pty froze all of Genie behind it. With these listeners the error is logged with its stack, kept in this book as Genie's
+ * own item (counted when it repeats, Dismiss to put it aside), and Genie keeps running — no dialog, no exit. The book is
+ * said to genie-host on the main window's own connection (window-errors.ts), which gives it back in that window's Deck.
+ * One raised before the window exists is said when its page connects. A `boot()` that rejects is not
  * this: Genie did not start, and `boot().catch` at the bottom says so and quits.
  */
 const mainErrors = new MainErrorBook();
 installMainErrorPolicy(process, mainErrors);
+const NO_UPDATES_WINDOW = 'Genie’s launcher did not answer, so its Updates window could not be opened. Try again in a moment.';
+/** Clear the record of the update that failed, on genie-host, for its Dismiss (Tynn #1361). Set at boot, before one can be shown. */
+let clearFailedUpdate: (at: number) => Promise<void> = async () => { throw new Error('Genie has not finished starting; try again in a moment'); };
 /** Make genie-host's copy again, for the Deck item's Try again (Tynn #693): its error, or `null` when it is made. Set at boot. */
 let remakeHostCopy: () => Promise<string | null> = async () => 'Genie has not finished starting; try again in a moment';
 
@@ -463,8 +473,8 @@ async function moveAgentConfigs(workspaces: readonly { id: string; path: string 
  */
 let hostSummaryNow: HostSummary = EMPTY_HOST_SUMMARY;
 /**
- * MAIN'S OWN PROTOCOL CLIENT (Tynn #896, 2b-2b): what main itself asks of the host (the tray's Log in and Claude Design
- * login) is a protocol call answered by genie-host, one connection per call, tunnelled over the engine link like the
+ * MAIN'S OWN PROTOCOL CLIENT (Tynn #896, 2b-2b): what main itself asks of the host (the tray's Log
+ * in) is a protocol call answered by genie-host, one connection per call, tunnelled over the engine link like the
  * window's door once the link is composed. Before that a call is refused as still starting.
  */
 const ownProtocol = ownProtocolClient();
@@ -578,6 +588,9 @@ function requestQuit(answer?: 'shut-down'): void {
     app.quit();
 }
 
+/** The windows of their own, found again when they are asked for (Tynn #1312). */
+const separateWindows = new SeparateWindows<BrowserWindow>();
+
 /**
  * A Take Over window: the OS frame (there is no Genie chrome to replace it), one terminal.
  * Loads the same renderer with the take-over route in its hash; `App` renders only the pane
@@ -585,10 +598,10 @@ function requestQuit(answer?: 'shut-down'): void {
  */
 function openTakeOverWindow(route: string, activation: Activation): Promise<'closed' | 'raised'> {
     const request = { activation, reason: `take-over window ${route}`, ledger: activationLedger, label: 'takeover' };
-    for (const w of BrowserWindow.getAllWindows()) {
-        if (!w.isDestroyed() && !remoteTakeOverWindows.has(w) && w.webContents.getURL().endsWith(`#${route}`)) { bringUp(w, request); return Promise.resolve('raised'); }
-    }
+    const there = separateWindows.find(route);
+    if (there) { bringUp(there, request); return Promise.resolve('raised'); }
     const win = takeOverWindow(route, request, null);
+    separateWindows.opened(route, win);
     // Settled when it closes: a Take Over TUI's or a sign-in's window is asked by genie-host (windowOps), which ends the TUI
     // or cancels the sign-in then (Tynn #896, #479), or ends a scratch terminal (#897, 2c-4): the person left the step.
     return new Promise((resolve) => win.on('closed', () => resolve('closed')));
@@ -639,13 +652,12 @@ function openRemoteTakeOverWindow(url: string, terminalId: string, ticket: strin
 
 /**
  * A workspace's page in a window of its own, opened on `route` and told apart by it: asking again brings the open one up.
- * `onClosed` runs when it closes. The window loads the same renderer, which draws what the route names.
+ * `onClosed` runs when it closes; one that `mayClose` refuses comes up and stays, unless Genie quits. The window loads the same renderer, which draws what the route names.
  */
-function openRouteWindow(route: string, activation: Activation, label: string, size: { width: number; height: number }, onClosed?: () => void): void {
+function openRouteWindow(route: string, activation: Activation, label: string, size: { width: number; height: number }, onClosed?: () => void, mayClose?: (win: BrowserWindow) => boolean): void {
     const request = { activation, reason: `${label} window ${route}`, ledger: activationLedger, label };
-    for (const w of BrowserWindow.getAllWindows()) {
-        if (!w.isDestroyed() && w.webContents.getURL().endsWith(`#${route}`)) { bringUp(w, request); return; }
-    }
+    const there = separateWindows.find(route);
+    if (there) { bringUp(there, request); return; }
     const win = new BrowserWindow({
         ...size,
         ...genieWindowIcon(here),
@@ -657,18 +669,33 @@ function openRouteWindow(route: string, activation: Activation, label: string, s
     localDoor.admit(win.webContents);
     guardWindowLinks(win.webContents, (url) => { void shell.openExternal(url).catch(() => {}); });
     onceShowable(win, process.platform, () => showWhenReady(win, request));
+    separateWindows.opened(route, win);
     if (onClosed) win.on('closed', onClosed);
+    if (mayClose) win.on('close', (event) => {
+        if (quit.quitting || mayClose(win)) return;
+        event.preventDefault();
+        bringUp(win, { ...request, activation: 'user-gesture' });
+    });
     void loadWindowPage(win.webContents, 'index', { hash: route }).catch((error: unknown) => console.error(`[window-pages] ${String(error)}`));
 }
 
 /** THE FILE PANEL IN ITS OWN WINDOW (§4.3): one per workspace; the route names it. Closing it docks the panel back. */
 function openFilesWindow(route: string, activation: Activation): void {
     const workspaceId = route.split('/').pop() ?? '';
-    openRouteWindow(route, activation, 'files', { width: 960, height: 720 }, () => filesWindows?.windowClosed(workspaceId));
+    openRouteWindow(route, activation, 'files', { width: 960, height: 720 }, () => filesWindows?.windowClosed(workspaceId), (win) => {
+        // A document with unsaved edits that cannot go along (Tynn #1312): its window asks. One whose page is gone has none left.
+        if (win.webContents.isCrashed() || !filesWindows || filesWindows.mayClose(workspaceId)) return true;
+        win.webContents.send('genie:files-unsaved-asked', workspaceId);
+        return false;
+    });
 }
 
-/** A WORKSPACE'S TERMINALS IN A WINDOW OF ITS OWN (Tynn #706): the Dashboard's windows column. Nothing is tracked; closing it closes it. */
+/** A WORKSPACE'S TERMINALS IN A WINDOW OF ITS OWN (Tynn #706): the Dashboard's windows column. One per workspace. */
 function openTerminalsWindow(route: string, activation: Activation): void {
+    // It has the workspace's whole page, so the person may have gone elsewhere in it: it goes back to the terminals, unless
+    // something typed there would be lost (renderer/work-in-hand.ts).
+    const there = separateWindows.find(route);
+    if (there) there.webContents.send('genie:show-page', route);
     openRouteWindow(route, activation, 'terminals', { width: 1100, height: 720 });
 }
 
@@ -679,13 +706,11 @@ function openTerminalsWindow(route: string, activation: Activation): void {
  */
 function openFlowEditorWindow(route: string, activation: Activation): void {
     const request = { activation, reason: `flow editor ${route}`, ledger: activationLedger, label: 'flow' };
-    for (const w of BrowserWindow.getAllWindows()) {
-        if (w.isDestroyed()) continue;
-        const url = w.webContents.getURL();
-        if (!url.endsWith(`#${route}`) && !sameFlowWindow(url, route)) continue;
+    const there = separateWindows.find(route);
+    if (there) {
         // The flow is open already (Tynn #860): a link to one of its runs moves THAT window to the run, never a second window.
-        if (!url.endsWith(`#${route}`) && route.includes('?run=')) void w.webContents.executeJavaScript(`window.location.replace(${JSON.stringify(`#${route}`)})`).catch(() => {});
-        bringUp(w, request);
+        if (route.includes('?run=')) void there.webContents.executeJavaScript(`window.location.replace(${JSON.stringify(`#${route}`)})`).catch(() => {});
+        bringUp(there, request);
         return;
     }
     const win = new BrowserWindow({
@@ -698,17 +723,12 @@ function openFlowEditorWindow(route: string, activation: Activation): void {
         show: false,
         webPreferences: { preload: join(here, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
     });
+    separateWindows.opened(route, win);
     // Links open in the browser (http(s) only), never in a Genie window (Tynn #763, main/external-links.ts).
     localDoor.admit(win.webContents);
     guardWindowLinks(win.webContents, (url) => { void shell.openExternal(url).catch(() => {}); });
     onceShowable(win, process.platform, () => showWhenReady(win, request));
     void loadWindowPage(win.webContents, 'index', { hash: route }).catch((error: unknown) => console.error(`[window-pages] ${String(error)}`));
-}
-
-function closeWindowAt(route: string): void {
-    for (const w of BrowserWindow.getAllWindows()) {
-        if (!w.isDestroyed() && w.webContents.getURL().endsWith(`#${route}`)) w.close();
-    }
 }
 
 /**
@@ -879,14 +899,17 @@ const isRemoteWindow = (sender: Electron.WebContents): boolean => [...remoteWind
 const remoteWindowAccount = new Map<BrowserWindow, string | null>();
 /** The Tynn account genie-host is signed in to, as its summary says (Tynn #954, 2g-3a); `null` = signed out. */
 const tynnAccountKeyNow = (): string | null => hostSummaryNow.tynnAccountKey;
-function openRemoteWindow(url: string, name?: string | null): void {
+/** Another machine's window is there: every window hears it, so the share link dialog that waited for it closes (Tynn #1305). */
+function remoteWindowThere(): true { broadcast('genie:remote-window-opened'); return true; }
+/** Whether that machine's window is there after it. */
+function openRemoteWindow(url: string, name?: string | null): boolean {
     // Another host's window is dialled through this computer's host today (its deviceLink and Tynn grants); with no host
     // linked yet the directory is what there is to show (a client's own way to other hosts is step 4 of the split).
-    if (agentEngineLink === null) { revealMainWindow(`open ${url} with no host linked`); return; }
+    if (agentEngineLink === null) { revealMainWindow(`open ${url} with no host linked`); return false; }
     // The machine's NAME rides with the window (Genie 1's openWorkstationById: "The display name drives the host window
     // title"): its connecting screen says it, never the raw `relay:<id>`.
     const search = remoteWindowSearch(url, name);
-    if (remoteFromSearch(search) === null) return;
+    if (remoteFromSearch(search) === null) return false;
     const open = remoteWindows.get(url);
     const exists = open !== undefined && !open.isDestroyed();
     const account = tynnAccountKeyNow();
@@ -905,12 +928,13 @@ function openRemoteWindow(url: string, name?: string | null): void {
         // Asked for by the person: the rail's Open, or a Tynn share link they clicked.
         bringUp(open, { activation: 'user-gesture', reason: 'remote window', ledger: activationLedger, label: 'remote' });
         if (action === 'reconnect') open.webContents.send('genie:remote-reconnect');
-        return;
+        return remoteWindowThere();
     }
     const win = createWindow(true, search);
     remoteWindows.set(url, win);
     remoteWindowAccount.set(win, account);
     win.on('closed', () => { if (remoteWindows.get(url) === win) remoteWindows.delete(url); remoteWindowAccount.delete(win); });
+    return remoteWindowThere();
 }
 /** The Tynn account changed: a relay window opened under another account holds that account's grant, and goes. */
 function closeRelayWindowsOfOtherAccounts(): void {
@@ -969,6 +993,7 @@ const NO_KEYCHAIN_HERE: AgentSecrets = {
     probe: async () => ({ ok: false, reason: 'this window keeps no keychain' }),
     get: async () => ({ kind: 'unavailable', reason: 'this window keeps no keychain' }),
     set: async () => ({ ok: false, reason: 'this window keeps no keychain' }),
+    delete: async () => ({ ok: false, reason: 'this window keeps no keychain' }),
 };
 /**
  * WHAT AN OLDER GENIE SEALED (Tynn #959, 2g-3b; legacy-unsealer.ts): the agents' keys in agents.json, the Tynn pairing,
@@ -1064,8 +1089,8 @@ function askBrowser(args: readonly unknown[]): Promise<{ ok: true } | { ok: fals
     if (agentEngineLink?.live !== true) return Promise.resolve({ ok: false as const, error: 'Genie’s host is not connected' });
     return agentEngineLink.client.browserCall('open', args).then(() => ({ ok: true as const }), (error: unknown) => ({ ok: false as const, error: error instanceof Error ? error.message : String(error) }));
 }
-/** `anchor`: the Genie window that asked, which the browser window opens over (Tynn #739). */
-const openLocalBrowser = (url: string | undefined, activation: Activation, anchor: { x: number; y: number; width: number; height: number } | null = null) => askBrowser(anchor ? [url ?? null, activation, null, anchor] : [url ?? null, activation]);
+/** `anchor`: the Genie window that asked, which the browser window opens over (Tynn #739); `newWindow`: a new one (Tynn #1078). */
+const openLocalBrowser = (url: string | undefined, activation: Activation, anchor: { x: number; y: number; width: number; height: number } | null = null, newWindow = false) => askBrowser(newWindow ? [url ?? null, activation, null, anchor, true] : anchor ? [url ?? null, activation, null, anchor] : [url ?? null, activation]);
 /** The Genie browser process's pages, for the `pages` tool. */
 const browserPages = new BrowserPagesReplica((pageId, method, args) => agentEngineLink?.client.browserCall('pageCall', [pageId, method, args]) ?? Promise.reject(new Error('no host')));
 /** This window's side of each workspace's cookie sync. Set once the services are composed. */
@@ -1077,10 +1102,6 @@ let browserLinked = false;
 /** What a browser needs, said whenever it changes and whenever the link comes back. Set once the services are composed. */
 let publishBrowserFacts: () => void = () => {};
 
-/**
- * Where "latest" comes from, per tool (toolchain-prober.ts `latestIndex`): every command it runs goes through the same
- * platform routing as the probe and the update, so on Windows `npm outdated -g` reaches npm.cmd through cmd.exe.
- */
 /** Genie 2's own toolchain data: the CA bundle and its ini, the remembered PATH order (toolchain-ops.ts). */
 const toolchainDataDir = (): string => join(genieRoot(), 'genie2-toolchain');
 /** T4: where Genie's managed PHP versions live, and how a site's pin finds one (read at each start — no cache). */
@@ -1233,7 +1254,7 @@ async function boot(): Promise<void> {
             } else if (signal.kind === 'limit-alert' && typeof signal.title === 'string' && typeof signal.body === 'string') broadcast('genie:action', { agentId: null, kind: 'limit-alert', sound: typeof signal.sound === 'string' ? signal.sound : 'synth', title: signal.title, body: signal.body });
             // How an account switch came out (Tynn #482): every window shows it, with Retry when nothing changed.
             else if (signal.kind === 'account-switch') broadcast('genie:action', { agentId: null, kind: 'account-switch', outcome: (raw as { outcome?: unknown }).outcome });
-            // Something about the accounts changed in the host (Claude Design's authorization, Tynn #480): windows read them again.
+            // Something about the accounts changed in the host: windows read them again.
             else if (signal.kind === 'accounts-changed') broadcast('genie:action', { agentId: null, kind: 'accounts-changed' });
             // How a Claude sign-in or sign-out came out (Tynn #1011): every window says it, and reads the accounts again.
             else if (signal.kind === 'account-notice' && typeof signal.title === 'string' && typeof signal.body === 'string') broadcast('genie:action', { agentId: null, kind: 'account-notice', title: signal.title, body: signal.body, retry: (raw as { retry?: unknown }).retry, about: (raw as { about?: unknown }).about });
@@ -1466,8 +1487,9 @@ async function boot(): Promise<void> {
     // over the one protocol, and this window keeps no watch of its own (Tynn #1043).
     // The popped-out panels (§4.3): tracked here, pushed as the whole list.
     // The Files panel's pop-out button: the person's click (genie#1235).
-    filesWindows = new FilesWindows({ openWindow: (route) => openFilesWindow(route, 'user-gesture'), closeWindow: closeWindowAt });
+    filesWindows = new FilesWindows({ openWindow: (route) => openFilesWindow(route, 'user-gesture'), closeWindow: (route) => separateWindows.close(route) });
     filesWindows.onChange((list) => broadcast('genie:files-windows-changed', list));
+    filesWindows.onWaiting((list) => broadcast('genie:files-unsaved-waiting-changed', list));
     /*
      * TAKE OVER (§1) is genie-host's: it opens the TUI and asks this window for a window on it (Tynn #896). Whether a
      * question's agent is still waiting, its session or its Take Over terminal, is judged by genie-host's own Deck, which
@@ -1495,10 +1517,14 @@ async function boot(): Promise<void> {
             quit.choose(how);
             setTimeout(() => { app.quit(); }, QUIT_DELAY_MS);
         });
-        // Why the last install did not happen (the host read its record): said on the Deck, in words, with the log's path.
+        // An update that was not installed (the host keeps its record): said until the person puts it away (Tynn #1361). A window that
+        // is that update, or a later one, says nothing and has the record cleared: genie-host can be older than its window.
         replica.onFailedInstall((notice) => {
-            mainErrors.record('update-failed', new Error(`Genie’s update was not installed: ${notice.reason} The details are in ${notice.log}.`));
+            const isIn = notice !== null && updateIsInWindow(notice, app.getVersion(), ownClientBuild);
+            if (isIn) void replica.clearFailed(notice.at).catch((error: unknown) => { lifecycleLog(`update: the record of a failed update that is in by now was not cleared: ${error instanceof Error ? error.message : String(error)}`); });
+            mainErrors.updateFailed(isIn ? null : notice);
         });
+        clearFailedUpdate = (at) => replica.clearFailed(at);
         updates = replica;
     }
     updates.onChange(() => { refreshAlerts(); });
@@ -1562,14 +1588,14 @@ async function boot(): Promise<void> {
     // driving a Tynn workstation — that workstation's, over that window's own relay channel. Never by what it says.
     // A window driving a Tynn workstation opens THAT workstation's browser over its own session (deviceLink.openBrowser,
     // genie-host's, on the channel it owns; Tynn #941 2f-2). Here only this machine's own windows open this machine's.
-    ipcMain.handle('genie:browser-window-open', async (event, address: unknown) => {
+    ipcMain.handle('genie:browser-window-open', async (event, address: unknown, _hosts: unknown, newWindow: unknown) => {
         const at = typeof address === 'string' ? address : undefined;
         const remoteUrl = [...remoteWindows].find(([, w]) => !w.isDestroyed() && w.webContents === event.sender)?.[0] ?? null;
         const conn = browserConnectionFor({ remoteUrl, relays: [] });
         if (conn.kind !== 'local') return { ok: false, error: conn.kind === 'refused' ? conn.reason : 'This window opens its workstation’s browser over its own connection.' };
         // The window that asked: the browser opens over it, on its display, never on whichever is primary (Tynn #739).
         const anchor = BrowserWindow.fromWebContents(event.sender)?.getBounds() ?? null;
-        return openLocalBrowser(at, 'user-gesture', anchor);
+        return openLocalBrowser(at, 'user-gesture', anchor, newWindow === true);
     });
     // THE DASHBOARD'S WINDOWS COLUMN (Tynn #706): a workspace's terminals view in a window of its own; a second ask brings it up.
     ipcMain.handle('genie:terminals-popout', (_event, workspaceId: unknown) => { if (typeof workspaceId === 'string' && workspaceId !== '') openTerminalsWindow(terminalsWindowRoute(workspaceId), 'user-gesture'); });
@@ -1578,8 +1604,8 @@ async function boot(): Promise<void> {
     // connecting out (Tynn #423): Tynn decides who may reach a host, and the host whom it admits.
     ipcMain.handle('genie:remote-takeover-open', (_event, url: unknown, terminalId: unknown, ticket: unknown, name: unknown, route: unknown) => {
         if (typeof url !== 'string' || typeof terminalId !== 'string' || typeof ticket !== 'string' || ticket === '') return { ok: false, reason: 'not a Take Over window' };
-        // A sign-in's window shows its steps (Tynn #896): its login route, when it is that same terminal's.
-        openRemoteTakeOverWindow(url, terminalId, ticket, typeof name === 'string' ? name : null, typeof route === 'string' && loginTerminalOf(route) === terminalId ? route : null);
+        // A sign-in's window shows its steps (Tynn #896), a Take Over's why its agent has no Tynn (Tynn #1230): the host's route, when it is that same terminal's.
+        openRemoteTakeOverWindow(url, terminalId, ticket, typeof name === 'string' ? name : null, typeof route === 'string' && (loginTerminalOf(route) === terminalId || takeOverTerminalOf(route) === terminalId) ? route : null);
         return { ok: true };
     });
     // The Take Over window's ticket, read ONCE: the read deletes it.
@@ -1608,6 +1634,19 @@ async function boot(): Promise<void> {
     // grant; a window's channel is its own protocol session's since 2f-2 (Tynn #941, device-link-protocol.ts). main holds none.
     ipcMain.handle('genie:files-bringback', (_event, workspaceId: unknown) => { if (typeof workspaceId === 'string') filesWindows?.bringBack(workspaceId); });
     ipcMain.handle('genie:files-windows', () => filesWindows?.list() ?? []);
+    // Unsaved text of a panel that goes waits here for the one that comes (Tynn #1312). Asked and answered at once, since the
+    // asking window may be closing; each of these must set its `returnValue`, or that window stands still.
+    ipcMain.on('genie:files-unsaved-leave', (event, workspaceId: string, files: readonly UnsavedFile[]) => {
+        filesWindows?.leave(workspaceId, files);
+        event.returnValue = null;
+        // Its own window may be there already.
+        const there = separateWindows.find(FilesWindows.route(workspaceId));
+        if (there && there.webContents !== event.sender) there.webContents.send('genie:files-unsaved-left', workspaceId);
+    });
+    ipcMain.on('genie:files-unsaved-take', (event, workspaceId: string) => { event.returnValue = filesWindows?.take(workspaceId) ?? []; });
+    ipcMain.on('genie:files-unsaved-hold', (event, workspaceId: string, paths: readonly string[]) => { filesWindows?.hold(workspaceId, paths); event.returnValue = null; });
+    ipcMain.on('genie:files-unsaved-stay', (_event, workspaceId: string) => filesWindows?.stay(workspaceId));
+    ipcMain.handle('genie:files-unsaved-waiting', () => filesWindows?.waiting() ?? []);
 
     // A provider's program (Tynn #577) is genie-host's since 2c-3 (#897): providers.chooseProgram, picked on its disk.
 
@@ -1654,6 +1693,11 @@ async function boot(): Promise<void> {
         notice: (connectionId) => {
             const contents = localDoor.contentsFor(connectionId);
             return contents && contents.id === window?.webContents.id ? rendererNotice : null;
+        },
+        // What this process recorded of its own is the main window's to show, no other's (Tynn #1361).
+        errors: (connectionId) => {
+            const contents = localDoor.contentsFor(connectionId);
+            return contents && contents.id === window?.webContents.id ? mainErrors.deckItems() : [];
         },
     });
     // main's own client was tunnelled before the registry loaded, and its settings watch started there (Tynn #1007, 2g-4e).
@@ -1911,9 +1955,13 @@ async function boot(): Promise<void> {
         },
         mainErrors: {
             deckItems: () => mainErrors.deckItems(),
-            dismiss: (id) => mainErrors.dismiss(id),
+            dismiss: (id) => dismissMainError(mainErrors, id, (update) => clearFailedUpdate(update.at)),
             retryHostCopy: (id) => retryHostCopy(mainErrors, id, () => remakeHostCopy()),
+            openUpdates: () => ownProtocol.call('updates.openLauncher', []).then((answer) => (answer.ok && answer.value === true ? null : NO_UPDATES_WINDOW), () => NO_UPDATES_WINDOW),
             openLog: (id) => {
+                const update = id ? mainErrors.list().find((error) => error.id === id)?.update : undefined;
+                const logs = join(genieRoot(), 'logs');
+                if (update) return shell.openPath(updateLogToOpen(update.log, logs, join(logs, 'genie-browser.log'))).then((failed) => failed || null, () => 'The log could not be opened. Try again from Genie’s logs folder.');
                 if (id && !mainErrors.list().some((error) => error.id === id && (error.kind === 'uncaught-exception' || error.kind === 'unhandled-rejection'))) return Promise.resolve('This error is no longer available.');
                 const path = id ? join(genieRoot(), 'logs', 'genie-browser.log') : join(runtimeDir(genieRoot()), 'lifecycle.log');
                 return shell.openPath(path).then((failed) => failed || null, () => 'The log could not be opened. Try again from Genie’s logs folder.');
@@ -1955,7 +2003,25 @@ async function boot(): Promise<void> {
     ipcMain.on('genie:remote-question-acted', (event, id: unknown, outcome: unknown) => {
         if (typeof id === 'string') remoteQuestions.settle(event.sender.id, id, outcome);
     });
+    // WHAT IS WRITTEN IN A QUESTION AND NOT SENT, on this device (Tynn #1250): the question window's, and the Dashboard's by the
+    // host it drives. Written a moment after the typing pauses, and whatever is left when this process ends, however it ends.
+    const questionDrafts = QuestionDraftStore.open(app.getPath('userData'));
+    process.on('exit', () => questionDrafts.flush());
+    app.on('will-quit', () => questionDrafts.flush());
+    ipcMain.handle('genie:question-answers', () => questionDrafts.under('dashboard:'));
+    ipcMain.on('genie:question-answer', (_event, host: unknown, id: unknown, raw: unknown) => {
+        if (typeof host !== 'string' || typeof id !== 'string') return;
+        const draft = raw === null ? null : readQuestionDraft(id, raw);
+        if (raw === null || draft) questionDrafts.save(`dashboard:${host}`, id, draft);
+    });
+    let hostDeckKnown = false;
     questionWindow = new QuestionWindow({
+        kept: {
+            all: () => questionDrafts.of('window'),
+            save: (name, draft) => questionDrafts.save('window', name, draft),
+            nameOf: (id) => remoteQuestions.keyOf(id),
+            known: () => hostDeckKnown,
+        },
         // genie-host's Deck (deck.watch, Tynn #941 2f-2): the same questions every window's Pending Questions shows, judged
         // stale there; and the connected machine's (Tynn #726).
         items: () => [...hostDeckNow, ...remoteQuestions.items()],
@@ -1980,6 +2046,7 @@ async function boot(): Promise<void> {
     // The host's Deck as it changes: the question window, and the tray's count (Tynn #941, 2f-2).
     ownProtocol.watchDeck((items) => {
         hostDeckNow = items;
+        hostDeckKnown = true;
         questionWindow?.changed();
     });
     // Do Not Disturb turned OFF, by hand or on its schedule, opens what waited (Tynn #721).
@@ -1993,9 +2060,9 @@ async function boot(): Promise<void> {
         if (b.width === 0 || b.height === 0) browserPane.hide();
         else browserPane.setBounds({ x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) });
     });
-    // AN ERROR MAIN CAUGHT AND SURVIVED reaches the in-app Deck AT ONCE (Tynn #998, 2g-4b1): this window's features are said
-    // again down the tunnel (mainErrors.deckItems), never through the window registry's Deck, which nothing reads.
-    mainErrors.onChange(() => { requestFeaturePush(); });
+    // WHAT MAIN RECORDED OF ITS OWN reaches the in-app Deck at once (Tynn #1361): the book's items are said again down the main window's
+    // tunnel (`errors` above), and genie-host pushes that window its Deck with them. A fast repeat is said a few times a second.
+    sayErrors(mainErrors, () => { requestFeaturePush(); });
     let published = '';
     /*
      * A ledger row can change a Dashboard cell — a plan step, a context figure — so the estate-wide snapshot is refreshed

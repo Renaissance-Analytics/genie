@@ -22,6 +22,14 @@ function rng(seed: number) {
     return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 2 ** 32; };
 }
 
+/** What a frame may carry back (Tynn #1296): its output, whole or a preview of a kept whole, and a native edit's files. */
+function answered(i: number, r: () => number): object {
+    return {
+        ...(r() < 0.5 ? { output: `out ${i}`, ...(r() < 0.4 ? { outputBytes: 50_000 + i } : {}), ...(r() < 0.4 ? { outputFile: `out-${i}.txt` } : {}) } : {}),
+        ...(r() < 0.2 ? { edits: [{ path: `src/${i}.ts`, kind: 'update', diff: '@@ -1 +1 @@', plus: 1, minus: 1 }] } : r() < 0.1 ? { editsOmitted: true } : {}),
+    };
+}
+
 /** One generated row: every kind the preparation treats specially, including tool updates long after their call. */
 function makeRow(i: number, r: () => number, open: string[], state: { turn: number; used: number; cost: number; tin: number; tout: number }): TimedEvent {
     const p = r();
@@ -38,7 +46,7 @@ function makeRow(i: number, r: () => number, open: string[], state: { turn: numb
         const id = open[Math.floor(r() * open.length)]!;
         const terminal = r() < 0.5;
         if (terminal) open.splice(open.indexOf(id), 1);
-        event = { kind: 'tool', toolCallId: id, name: r() < 0.2 ? 'Read' : null, title: r() < 0.2 ? `late ${i}` : null, status: terminal ? (r() < 0.8 ? 'completed' : 'failed') : 'in_progress', toolKind: r() < 0.2 ? 'read' : null, rawInput: r() < 0.2 ? { late: i } : null };
+        event = { kind: 'tool', toolCallId: id, name: r() < 0.2 ? 'Read' : null, title: r() < 0.2 ? `late ${i}` : null, status: terminal ? (r() < 0.8 ? 'completed' : 'failed') : 'in_progress', toolKind: r() < 0.2 ? 'read' : null, rawInput: r() < 0.2 ? { late: i } : null, ...answered(i, r) };
     } else if (p < 0.48) event = { kind: 'think', text: `thinking ${i}`, tokens: null, ...(r() < 0.2 ? { estimate: Math.floor(r() * 500) } : {}) };
     else if (p < 0.54) event = { kind: 'notice', level: 'debug', message: 'thinking', ...(r() < 0.6 ? { estimate: Math.floor(r() * 900) } : {}) };
     else if (p < 0.58) event = { kind: 'notice', level: 'info', message: `note ${i}` };

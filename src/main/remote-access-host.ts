@@ -2,11 +2,13 @@ import type { HostUpdateAnswer } from '../core/protocol-version.js';
 import { randomBytes } from 'node:crypto';
 import { PairApprovals, type PairConfirm } from '../core/pair-confirm.js';
 import type { DriveMode } from '../core/connected-here.js';
+import type { MachineLockView } from '../core/machine-lock.js';
 import { Baton, PairingPins, type PinEnded } from '../core/remote.js';
-import { ACTIVITY_LOG_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, type CallContext, type RemoteMethod, type ServerTransport } from '../core/remote-protocol.js';
+import { ACTIVITY_LOG_EVENT, COMPLIANCE_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, type CallContext, type RemoteMethod, type ServerTransport } from '../core/remote-protocol.js';
 import type { LocalUploads } from './local-uploads.js';
 import { DeviceStore, type Device } from './remote-devices.js';
-import { RemoteHost, type CrossStationPort, type HostApi } from './remote-host.js';
+import { GuestMailOff } from './guest-mail-off.js';
+import { RemoteHost, type CrossStationPort, type GuestMailPort, type HostApi } from './remote-host.js';
 import type { ProtocolOffer } from '../core/protocol-version.js';
 import { HOST_WORKSPACE_READ_METHODS } from './host-alone-api.js';
 
@@ -78,6 +80,8 @@ export interface HostRemoteApiPorts {
     readonly activityLog?: { onChange(listener: () => void): () => void };
     /** That something of the councils changed (Tynn #867): each client reads them again. */
     readonly councils?: { onChange(listener: () => void): () => void };
+    /** The reviews of this host's workspaces (Tynn #520): that one started, went on or ended, by its workspace, from the start too. */
+    readonly complianceRuns?: { onChange(listener: (workspaceId: string) => void): () => void };
 }
 
 export function hostRemoteApi(ports: HostRemoteApiPorts): HostApi {
@@ -122,7 +126,9 @@ export function hostRemoteApi(ports: HostRemoteApiPorts): HostApi {
             let revision = 0;
             const offActivityLog = ports.activityLog?.onChange(() => { revision += 1; listener(ACTIVITY_LOG_EVENT, { revision }); listener(LOCAL_EVENTS.activityLog, { revision }); });
             const offCouncils = ports.councils?.onChange(() => { revision += 1; listener(COUNCILS_EVENT, { revision }); listener(LOCAL_EVENTS.councils, { revision }); });
-            return () => { offCouncils?.(); offReady?.(); offAlone?.(); offRegistry?.(); offFrontDoor?.(); offSettings?.(); offSummary?.(); offRemote?.(); offActivityLog?.(); };
+            // A review of a workspace (Tynn #520): which workspace, and nothing of what it found.
+            const offCompliance = ports.complianceRuns?.onChange((workspaceId) => { listener(COMPLIANCE_EVENT, { workspaceId }); listener(LOCAL_EVENTS.compliance, { workspaceId }); });
+            return () => { offCouncils?.(); offReady?.(); offCompliance?.(); offAlone?.(); offRegistry?.(); offFrontDoor?.(); offSettings?.(); offSummary?.(); offRemote?.(); offActivityLog?.(); };
         },
         workspaceOfAgent: (agentId) => ports.workspaceOfAgent?.(agentId) ?? null,
         ...(ports.registry ? { registryRead: (method: string) => ports.registry!.read(method as import('./registry-protocol.js').RegistryRead), registryWatch: () => ports.registry!.watch.now() } : {}),
@@ -147,6 +153,12 @@ export interface RemoteAccessStatus {
     readonly url: string | null;
     readonly unavailable: string | null;
     readonly locked: boolean;
+    /** A cloud machine, which is never locked (Tynn #1323); absent = it can be. */
+    readonly neverLocks?: boolean;
+    /** This machine is locked at Tynn (Tynn #1351): no paired device is let in. Absent = it is not. */
+    readonly machineLock?: MachineLockView;
+    /** Said with a lock: this genie-host can ask Tynn about it at once (Tynn #1355). */
+    readonly asksLock?: boolean;
     readonly pin: { code: string; expiresAt: number } | null;
     /** Why the last PIN went without pairing (Tynn #751); absent from an older host = not said. */
     readonly pinEnded?: PinEnded | null;
@@ -178,6 +190,8 @@ export interface RemoteAccessHostOptions {
     readonly localSnapshot?: (connectionId: string) => Readonly<Record<string, unknown>> | null;
     /** Mail between the owner's workstations (P9): given to the RemoteHost as it is made, so no call finds it missing. */
     readonly crossStation?: CrossStationPort;
+    /** Mail from a share link's guests' agents (Tynn #1268), given as `crossStation` is. */
+    readonly guestMail?: GuestMailPort;
 }
 
 export class RemoteAccessHost {
@@ -211,13 +225,14 @@ export class RemoteAccessHost {
             ...(options.createLocalUploads ? { createLocalUploads: options.createLocalUploads } : {}),
             ...(options.localSnapshot ? { localSnapshot: options.localSnapshot } : {}),
             ...(options.crossStation ? { crossStation: options.crossStation } : {}),
+            ...(options.guestMail ? { guestMail: options.guestMail, guestMailOff: await GuestMailOff.open(options.home) } : {}),
         });
         return new RemoteAccessHost(remote, pairing, devices);
     }
 
     status(): RemoteAccessStatus {
         const r = this.remote;
-        return { host: r.hostName, url: r.url(), unavailable: r.unavailable(), locked: r.locked(), pin: r.activePin(), pinEnded: r.pinEnded(), devices: r.devices(), connections: r.connections(), pairRequests: this.pairing.requests() };
+        return { host: r.hostName, url: r.url(), unavailable: r.unavailable(), locked: r.locked(), ...(r.neverLocks() ? { neverLocks: true } : {}), ...(r.machineLock() ? { machineLock: r.machineLock()! } : {}), ...(r.asksLock() ? { asksLock: true } : {}), pin: r.activePin(), pinEnded: r.pinEnded(), devices: r.devices(), connections: r.connections(), pairRequests: this.pairing.requests() };
     }
 
     issuePin(options: { replaces?: string } = {}): { code: string; expiresAt: number } {
@@ -241,6 +256,11 @@ export class RemoteAccessHost {
         this.remote.setMode(label, mode);
     }
 
+    /** Take or refuse mail from the agents of the person behind that connection (Tynn #1268). */
+    setAgentMail(connectionId: string, on: boolean): Promise<void> {
+        return this.remote.setAgentMail(connectionId, on);
+    }
+
     answerPair(id: string, allow: boolean): { ok: true } | { ok: false; reason: string } {
         return this.pairing.answer(id, allow);
     }
@@ -255,6 +275,12 @@ export class RemoteAccessHost {
     async close(): Promise<void> {
         await this.#devices.flushed();
     }
+}
+
+/** Tynn's word on whether this is a cloud machine, given to the lock (Tynn #1323). Not known (`null`) lifts nothing and refuses nothing. */
+export function cloudNeverLocks(access: RemoteAccessHost, cloud: boolean | null, log: (message: string) => void): void {
+    if (cloud === null) return;
+    if (access.remote.setNeverLocks(cloud)) log(`remote: changes are allowed on ${access.remote.hostName} again: Tynn says it is a cloud machine, where they are never blocked`);
 }
 
 /** What genie-host tells its local windows about remote access. */
@@ -272,7 +298,7 @@ export interface RemoteAccessServicePorts {
  * (session-engine-server.ts). Settings → Workstation's remote section reads the status and drives the PIN, the devices,
  * the lock and the pair answers.
  */
-const CHANGES_STATUS = new Set(['issuePin', 'revokeDevice', 'lock', 'unlock', 'setMode', 'answerPair', 'apply', 'restart', 'start', 'stop']);
+const CHANGES_STATUS = new Set(['issuePin', 'revokeDevice', 'lock', 'unlock', 'setMode', 'setAgentMail', 'answerPair', 'apply', 'restart', 'start', 'stop']);
 
 export class RemoteAccessService {
     readonly #access: RemoteAccessHost;
@@ -303,10 +329,17 @@ export class RemoteAccessService {
             case 'revokeDevice': return a.revokeDevice(String(args[0]));
             case 'lock': a.lock(); return true;
             case 'unlock': a.unlock(); return true;
+            case 'askLock': await a.remote.askLock(); return true;
             case 'setMode': {
                 const [label, mode] = args;
                 if (typeof label !== 'string' || (mode !== 'view' && mode !== 'control')) throw new Error('setMode names a person and view or control');
                 a.setMode(label, mode);
+                return true;
+            }
+            case 'setAgentMail': {
+                const [id, on] = args;
+                if (typeof id !== 'string' || typeof on !== 'boolean') throw new Error('setAgentMail names a connection and on or off');
+                await a.setAgentMail(id, on);
                 return true;
             }
             case 'answerPair': return a.answerPair(String(args[0]), args[1] === true);

@@ -9,6 +9,7 @@ import { withoutGone } from '../../core/waiting.js';
 import { agentStatusStyle } from '../agent-status-color.js';
 import { rowHandled, useSoundCues, type CueHandled } from '../sound-cues-context.js';
 import { useNow } from '../use-now.js';
+import { useOnlyLook } from '../only-look.js';
 import { WorkspaceSwatch } from '../workspace-colors.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { CueDetail, CueIcon, HandledChip, inPlace } from './SoundCues.js';
@@ -72,6 +73,7 @@ const COLUMN_LABEL: Readonly<Record<ActivityColumn, string>> = { dot: '', when: 
 export function ActivityTab({ rows = [], workspaces = [], waiting, now: pinned, initialFilter, width: pinnedWidth }: ActivityTabProps) {
     const { cues, names, onOpen, onSee, onSeeAll, onOpenLink, handledOf } = useSoundCues();
     const now = useNow(true, pinned, 60_000);
+    const looking = useOnlyLook() !== null;
     const [filter, setFilter] = useState<ActivityFilter>(() => ({ kind: initialFilter?.kind ?? 'all', workspace: initialFilter?.workspace ?? 'all' }));
     // The row whose detail is open in place (a security alert's, or one with nowhere to go).
     const [detailId, setDetailId] = useState<string | null>(null);
@@ -106,7 +108,8 @@ export function ActivityTab({ rows = [], workspaces = [], waiting, now: pinned, 
         else onOpen?.(row.newest, row.ids);
     };
     /** The action's button; `clicks` false when it sits in the detail's trigger, which opens the detail on its click. */
-    const cta = (row: ActivityEvent, needs: ActivityNeeds, clicks: boolean) => (
+    // One that may only look opens what there is to read (Tynn #1265): no Answer, no Retry.
+    const cta = (row: ActivityEvent, needs: ActivityNeeds, clicks: boolean) => looking && needs.action !== 'review' ? null : (
         // Answer is the primary action (mockup A's filled button): react-fancy's blue, its own colour, not a class over it.
         <Button type="button" size="xs" icon={ACTION_ICON[needs.action]} data-activity-act={needs.action}
             {...(needs.action === 'answer' ? { color: 'blue' as const } : {})}

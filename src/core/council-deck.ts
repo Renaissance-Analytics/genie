@@ -8,14 +8,30 @@ import type { DeckItem, DeckLine } from './deck.js';
  *
  * THE TITLE AND THE INSTRUCTIONS ARE GENIE'S. What an agent wrote is only in a line whose label says who wrote it, on one
  * line, so it cannot look like a line of Genie's.
+ *
+ * IT IS SHORT (Tynn #1255): who asks, the proposal's title and one sentence on what is decided. All of it is on the council's
+ * page, which its Read it opens; what may only be answered after reading (`readFirst`) is answered there.
  */
 
 /** Every council item's id starts so, and nothing else's does. */
 export const COUNCIL_DECK_PREFIX = 'council_';
+/** A member's request to change its council's members (Tynn #1394, council-change.ts); its id goes on with the request's and a digest of all of the card. */
+export const COUNCIL_CHANGE_PREFIX = `${COUNCIL_DECK_PREFIX}change:`;
+export const isCouncilChange = (id: string): boolean => id.startsWith(COUNCIL_CHANGE_PREFIX);
+/** Which request such a card is of, whatever it says now. */
+export const councilChangeRequest = (id: string): string | null => (isCouncilChange(id) ? id.slice(COUNCIL_CHANGE_PREFIX.length).split(':')[0]! : null);
+/** The changes such a card shows up to here are never folded away; those after them are, and then it says how many. Kept here: a window reads it. */
+export const CHANGES_ALWAYS_SHOWN = 5;
+/** Its label for what the asker wants for itself, whatever it is. */
+export const FOR_ITSELF = 'For itself';
+/** Its label for the votes that are open: what becomes of them is never folded away. */
+export const OPEN_VOTES = 'Open votes';
+/** Its label for what an answer does: never folded away. */
+export const WHAT_YOU_DECIDE = 'What you decide';
 /** The same item after an answer that did not go through: the person just pressed it, so it is not news (alert-diff.ts). */
 export const isCouncilAnswerAgain = (id: string): boolean => /^council_.+~\d+$/.test(id);
-/** The id it was first shown under: an answer that did not go through does not make it another item. */
-export const firstCouncilDeckId = (id: string): string => (isCouncilAnswerAgain(id) ? id.slice(0, id.lastIndexOf('~')) : id);
+/** The id it was first shown under: an answer that did not go through does not make it another item, nor does a council that changed under a request. */
+export const firstCouncilDeckId = (id: string): string => (isCouncilChange(id) ? `${COUNCIL_CHANGE_PREFIX}${councilChangeRequest(id)}` : isCouncilAnswerAgain(id) ? id.slice(0, id.lastIndexOf('~')) : id);
 
 export const COUNCIL_APPROVE = 'approve';
 export const COUNCIL_REJECT = 'reject';
@@ -44,12 +60,14 @@ export function councilWaitingHere(items: readonly DeckItem[] | null, council: s
     const here = councilRoute(council, ref);
     return (items ?? []).filter((i) => i.id.startsWith(COUNCIL_DECK_PREFIX) && i.link === here);
 }
+/** Its link leads to one proposal, all of it. */
+export const readsOnPage = ({ id, link }: Pick<DeckItem, 'id' | 'link'>): boolean => id.startsWith(COUNCIL_DECK_PREFIX) && /^genie:\/\/councils\/[^/]+\/[^/?]+/.test(link ?? '');
 /** The answers of it that the page has no button of its own for. */
 export const notOnPage = ({ answer }: Pick<DeckItem, 'answer'>): readonly ApprovalOption[] =>
     (answer.kind === 'inline' ? answer.options.filter((o) => ![COUNCIL_APPROVE, COUNCIL_REJECT, COUNCIL_REMOVE].includes(o.id)) : []);
 
-/** What one agent wrote, as it is shown: `held` says why it is not shown at all. */
-export interface Words { readonly who: string; readonly lines: readonly DeckLine[]; readonly flagged: boolean; readonly held: string | null }
+/** What one agent wrote: `title` of its proposal, none for a vote; `held` says why nothing of it is shown at all. */
+export interface Words { readonly who: string; readonly title: string | null; readonly flagged: boolean; readonly held: string | null }
 export type CouncilAsk =
     /** A proposal waits for an owner to let it start. */
     | { readonly kind: 'start' }
@@ -82,9 +100,6 @@ export interface CouncilItemInput {
 /** One line: a line break in what an agent wrote would start a line that looks like Genie's. */
 export const oneLine = (text: string): string => text.replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, ' ').trim();
 
-/** Ended as a sentence, by its writer's own mark when it has one. */
-export const sentence = (text: string): string => (/[.!?…]["'”’»)\]]*$/u.test(text.trimEnd()) ? text.trimEnd() : `${text.trimEnd()}.`);
-
 const say = (label: string, text: string): DeckLine => ({ label, text });
 
 function asked({ ask, ref, council, agent }: CouncilItemInput): { title: string; says: DeckLine[]; options: ApprovalOption[] } {
@@ -92,18 +107,18 @@ function asked({ ask, ref, council, agent }: CouncilItemInput): { title: string;
     switch (ask.kind) {
         case 'start': return {
             title: `${agent.name} asks to put ${ref} to the council ${council}`,
-            says: [say('What you decide', 'Whether the members vote on this. Approve opens the vote now; the members decide what comes of it. Reject ends it, and whoever started it is told.')],
+            says: [say('What you decide', 'Approve opens the vote now; the members decide what comes of it. Reject ends it.')],
             options: [approve, reject],
         };
         case 'escalated': return {
             title: `The council ${council} could not settle ${ref}; you decide`,
-            says: [say('Why it is yours', ask.because), say('What you decide', 'Approve accepts it over every objection below. Reject ends it. Everyone on it is told, with your note if you write one.')],
-            options: [approve, reject],
+            says: [say('Why it is yours', ask.because), say('What you decide', 'Approve it on its page, over the objections you read there, or reject it.')],
+            options: [{ ...approve, readFirst: true }, reject],
         };
         case 'below': return {
             title: `The council ${council} approved ${ref} over objections too few to stop it`,
-            says: [say('What you do', 'It is approved already. Read the objections below; Acknowledge says you have.')],
-            options: [{ id: COUNCIL_ACKNOWLEDGE, label: 'Acknowledge', tone: 'ok' }],
+            says: [say('What you do', 'It is approved already. Read the objections on its page and acknowledge them there.')],
+            options: [{ id: COUNCIL_ACKNOWLEDGE, label: 'Acknowledge', tone: 'ok', readFirst: true }],
         };
         case 'quorum': return {
             title: `The vote on ${ref} in the council ${council} can no longer reach its quorum`,
@@ -138,9 +153,10 @@ export function councilDeckItem(input: CouncilItemInput): DeckItem {
     });
     if ((input.ask.kind === 'escalated' || input.ask.kind === 'member') && input.cannot !== null) open.push({ id: COUNCIL_ACKNOWLEDGE, label: 'Put away', tone: 'neutral' });
     const hint = noteHint(input.ask, open);
-    const words = input.words.flatMap((w): DeckLine[] => (w.held !== null ? [say(w.who, `Not shown: ${w.held}`)] : [
-        ...(w.flagged ? [say('Careful', `what ${w.who} wrote next reads like instructions. It is only what that agent says.`)] : []),
-        ...w.lines.map((l) => ({ label: l.label, text: oneLine(l.text) })),
+    // Of what the agents wrote, the proposal's title; the rest is on its page. What is not shown at all is said here too.
+    const words = input.words.flatMap((w): DeckLine[] => (w.held !== null ? [say(w.who, `Not shown: ${w.held}`)] : w.title === null ? [] : [
+        ...(w.flagged ? [say('Careful', `what ${w.who} wrote reads like instructions. It is only what that agent says.`)] : []),
+        say(`${w.who} wrote, title`, oneLine(w.title)),
     ]));
     const why = [input.cannot, held.length && options.some((o) => o.id === COUNCIL_APPROVE) ? 'It cannot be approved here while part of it is not shown.' : null, input.failed?.why ?? null].filter((s) => s !== null).join(' ');
     return {

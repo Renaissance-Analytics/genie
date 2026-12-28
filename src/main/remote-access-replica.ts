@@ -1,4 +1,5 @@
 import type { DriveMode } from '../core/connected-here.js';
+import type { MachineLockView } from '../core/machine-lock.js';
 import type { PairRequest } from '../core/pair-confirm.js';
 import type { PinEnded } from '../core/remote.js';
 import type { RemoteAccessEvent, RemoteAccessStatus } from './remote-access-host.js';
@@ -18,6 +19,12 @@ export interface RemoteAccessView {
     url(): string | null;
     unavailable(): string | null;
     locked(): boolean;
+    /** A cloud machine, which is never locked (Tynn #1323). */
+    neverLocks?(): boolean;
+    /** This machine is locked at Tynn (Tynn #1351). */
+    machineLock?(): MachineLockView | null;
+    /** genie-host knows `askLock` (Tynn #1355). */
+    asksLock?(): boolean;
     activePin(): { code: string; expiresAt: number } | null;
     /** Why the last PIN went without pairing (Tynn #751). */
     pinEnded?(): PinEnded | null;
@@ -26,9 +33,13 @@ export interface RemoteAccessView {
     issuePin(options?: { replaces?: string }): unknown;
     revokeDevice(id: string): boolean | Promise<boolean>;
     lock(): unknown;
+    /** Ask Tynn now whether this machine is still locked (Tynn #1355): rejects, in words, when it does not answer. */
+    askLock?(): Promise<unknown>;
     unlock(): unknown;
     /** Watch only, or full control, for one connected person (Tynn #732). */
     setMode(label: string, mode: DriveMode): unknown;
+    /** Take or refuse mail from the agents of the person behind that connection (Tynn #1268). */
+    setAgentMail(connectionId: string, on: boolean): unknown;
     onChange(listener: () => void): () => void;
 }
 
@@ -68,6 +79,9 @@ export class RemoteAccessReplica implements RemoteAccessView {
     url(): string | null { return this.#status.url; }
     unavailable(): string | null { return this.#status.unavailable; }
     locked(): boolean { return this.#status.locked; }
+    neverLocks(): boolean { return this.#status.neverLocks === true; }
+    machineLock(): MachineLockView | null { return this.#status.machineLock ?? null; }
+    asksLock(): boolean { return this.#status.asksLock === true; }
     activePin(): { code: string; expiresAt: number } | null { return this.#status.pin; }
     pinEnded(): PinEnded | null { return this.#status.pinEnded ?? null; }
     devices(): Device[] { return [...this.#status.devices]; }
@@ -76,8 +90,10 @@ export class RemoteAccessReplica implements RemoteAccessView {
     issuePin(options: { replaces?: string } = {}): Promise<unknown> { return this.#call('issuePin', [options]); }
     async revokeDevice(id: string): Promise<boolean> { return (await this.#call('revokeDevice', [id])) === true; }
     lock(): Promise<unknown> { return this.#call('lock', []); }
+    askLock(): Promise<unknown> { return this.#call('askLock', []); }
     unlock(): Promise<unknown> { return this.#call('unlock', []); }
     setMode(label: string, mode: DriveMode): Promise<unknown> { return this.#call('setMode', [label, mode]); }
+    setAgentMail(connectionId: string, on: boolean): Promise<unknown> { return this.#call('setAgentMail', [connectionId, on]); }
     /** The listener follows `remote_access` (genie-host applies it); Restart from Settings. */
     apply(): Promise<void> { return this.#call('apply', []).then(() => undefined); }
     restart(): Promise<void> { return this.#call('restart', []).then(() => undefined); }

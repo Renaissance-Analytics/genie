@@ -83,8 +83,8 @@ describe('the service command ledger label (#633)', () => {
         expect(event.toolKind).toBeNull();
     });
 
-    it('CONTROL: an unrelated MCP tool still reports an unknown kind honestly', () => {
+    it('CONTROL: an unrelated MCP tool is not taken for the service command', () => {
         const event: StreamEvent = { kind: 'tool', toolCallId: 'call-2', name: 'mcp__other__services', title: null, status: 'in_progress', toolKind: null, rawInput: { action: 'exec', command: 'synthetic' } };
-        expect(ledgerRow({ id: 'row-2', at: 1, event }).note).toBe('(kind not reported)');
+        expect(ledgerRow({ id: 'row-2', at: 1, event }).main).not.toContain('via services');
     });
 });

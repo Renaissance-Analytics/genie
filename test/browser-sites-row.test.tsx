@@ -74,7 +74,7 @@ describe('the chrome uses it', () => {
     const presets = [{ id: 'fit', label: 'Fit' }];
     const snap: BrowserSnapshot = { notice: null, tabs: [], active: null, presetId: 'fit', presets, sites: ['tynn.gen', 'moic.gen'] };
     it('one sites row inside the chrome, the same data hook', () => {
-        const h = renderToStaticMarkup(<GenieBrowserChrome onSitesMenu={async () => null} snapshot={snap} refusal={null} onNavigate={() => {}} onOpen={() => {}} onActivate={() => {}} onClose={() => {}} onNewTab={() => {}} onBack={() => {}} onForward={() => {}} onReload={() => {}} onPreset={() => {}} />);
+        const h = renderToStaticMarkup(<GenieBrowserChrome onSitesMenu={async () => null} snapshot={snap} refusal={null} onNavigate={() => {}} onOpen={() => {}} onActivate={() => {}} onClose={() => {}} onNewTab={() => {}} onBack={() => {}} onForward={() => {}} onReload={() => {}} onPreset={() => {}} onMachine={() => {}} />);
         expect(h.match(/data-browser-sites=""/g)).toHaveLength(1);
     });
 });

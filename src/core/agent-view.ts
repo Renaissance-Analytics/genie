@@ -1,3 +1,4 @@
+import { lastTurnAt, openCallState, type CallsNow } from './call-state.js';
 import { isSleeping } from './agent-status.js';
 import { stalledWords } from './hung-call.js';
 import { limitTitle, limitWords } from './limit-words.js';
@@ -137,10 +138,8 @@ export function statePill(session: LiveSession | null, now: () => number, ctx: P
     }
 
     // COMING UP (q_04ce323c: start on first message, and the person sees it start): no turn, no timer, no Stop.
-    if (session.running && session.starting === true && session.turnState !== 'working') return { word: 'Starting', elapsed: null, tone: 'muted' };
+    if ((session.running || session.account?.restarting === true) && session.starting === true && session.turnState !== 'working') return { word: 'Starting', elapsed: null, tone: 'muted' };
     const running = session.running && session.turnState === 'working';
-    // WAITING ON THE CLAUDE DESIGN LOGIN (#1081): once its turn is over; a turn still running reads as running.
-    if (!running && session.designLogin) return { word: 'Claude Design login needed', elapsed: null, tone: 'warn' };
     // ITS TURN ENDED, ITS WORK DID NOT (the owner, 2026-10-21): what it started in the background still runs.
     if (!running && session.running && (session.background ?? 0) > 0) return { word: `Working · ${session.background} in the background`, elapsed: null, tone: 'ok' };
     // COOLING (core/session.ts COOLING_MS): the 15 s after a turn that replied.
@@ -180,6 +179,11 @@ export function turnStopOffered(session: LiveSession | null | undefined): boolea
     return session.failure === null && session.running && (session.turnState === 'working' || session.inTurn === true) && session.cancelTurn === true;
 }
 
+/** WHICH TURN A STOP IS ABOUT (Tynn #1285): its run and its place in it. A retry that waits after an overload is not the turn it starts. */
+export function turnNamed(session: LiveSession | null | undefined): string {
+    return session ? `${session.startedAt ?? ''}.${session.turnsEnded ?? ''}${session.overloadRetry ? ' waits' : ''}` : '';
+}
+
 export interface HeaderActions {
     /** `Stop this turn` (see `turnStopOffered`): the turn ends, the agent keeps running. Never ends the session. */
     stop: boolean;
@@ -196,9 +200,7 @@ export interface HeaderActions {
     login: boolean;
     /** Its account was paused by the provider: `Try again` brings every agent on that login back once it is put right. */
     retryAccount: boolean;
-    /** A tool was refused for want of `/design-login` (#1081): `Log in to Claude Design` opens it in a window of its own. */
-    designLogin: boolean;
-    /** Tynn #1084: still on another account than the active one, until idle: `Restart on <active> now`. */
+    /** Tynn #1084: it stays on another account than the active one: `Restart on <active> now`. One that moves does so by itself (Tynn #1248). */
     moveNow: boolean;
     /** A declared agent with no live session (stopped, its run ended, never started): `Start` — the same one restart. */
     start: boolean;
@@ -214,15 +216,15 @@ export interface HeaderActions {
 export function headerActions(session: LiveSession | null, fidelity: Fidelity, providerSignedOut = false): HeaderActions {
     const managed = fidelity === 'declared' && session !== null;
     const broken = managed && (session.failure !== null || session.turnState === 'failed');
-    const start = fidelity === 'declared' && !broken && (session === null || !session.running);
+    // Between the two processes of an account move it is not stopped (Tynn #1248): nothing for the person to start.
+    const start = fidelity === 'declared' && !broken && (session === null || (!session.running && session.account?.restarting !== true));
     // One of the two, never both: Restart while it has a session that is up or Broken, Start when it has none.
     const restart = fidelity === 'declared' && !start;
     const held = managed && session.limit !== undefined && session.limit.state !== 'open';
     const login = (managed && session.signedOut === true) || (start && providerSignedOut);
     const retryAccount = managed && session.accountPaused != null;
-    const designLogin = managed && session.designLogin === true;
-    const moveNow = managed && (session.account?.movesTo !== undefined || session.account?.stays !== undefined);
-    return { stop: managed && turnStopOffered(session), restart, openTerminal: broken, resumeLimit: held, login, retryAccount, designLogin, moveNow, start, takeOver: true, chat: true };
+    const moveNow = managed && session.account?.stays !== undefined;
+    return { stop: managed && turnStopOffered(session), restart, openTerminal: broken, resumeLimit: held, login, retryAccount, moveNow, start, takeOver: true, chat: true };
 }
 
 export interface PlanPanel {
@@ -365,7 +367,7 @@ export function tabNote(rows: readonly TimedEvent[], tab: string, agentName: str
 /**
  * THE DIFF HEADER (the board's Inspector): `+42 −8 · 14:08:31 · edit 3 of 3` — the counts from the edit's own
  * before-and-after (none for a Write), the row's time, its place among the session's edits. `null` unless the selected
- * row is an edit.
+ * row is an edit. `rows`: one per call. An edit that got no answer is none of the session's edits (Tynn #1298).
  */
 export interface DiffHeader {
     plus: number | null;
@@ -375,9 +377,10 @@ export interface DiffHeader {
     total: number;
 }
 
-export function diffHeader(rows: readonly TimedEvent[], selectedId: string | null): DiffHeader | null {
+export function diffHeader(rows: readonly TimedEvent[], selectedId: string | null, calls?: CallsNow): DiffHeader | null {
     if (selectedId === null) return null;
-    const edits = rows.filter((r) => r.event.kind === 'tool' && r.event.toolKind === 'edit');
+    const turnAt = calls ? lastTurnAt(rows) : null;
+    const edits = rows.filter((r) => r.event.kind === 'tool' && r.event.toolKind === 'edit' && !(calls && openCallState(r, calls, turnAt) === 'no-answer'));
     const index = edits.findIndex((r) => r.id === selectedId);
     if (index < 0) return null;
     const row = edits[index]!;
@@ -395,6 +398,7 @@ export interface ProcessEnded {
     exit: string | null;
 }
 
+/** `rows`: one per call, so the last call has its name. */
 export function processEnded(session: LiveSession | null, rows: readonly TimedEvent[], log: readonly string[]): ProcessEnded | null {
     if (!session || session.turnState !== 'failed') return null;
     const tool = [...rows].reverse().find((r) => r.event.kind === 'tool')?.event;

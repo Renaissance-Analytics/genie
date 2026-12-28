@@ -198,7 +198,7 @@ const t = (tool: string, installed: string | null, tone: 'up-to-date' | 'not-ins
 const defaults = { php: null, node: null, go: null, python: null, dotnet: null, rust: null, ruby: null, java: null };
 const refusedPhp = (kernel: string[]) => ({
     tools: [t('php', null, 'not-installed')],
-    checkedAt: 1,
+    checkedAt: Date.now(),
     php: { managed: [], system: null, available: [{ version: '8.5.13', installed: false }] },
     installs: { php: { label: 'pacman -S --needed --noconfirm php php-cgi (as administrator)', elevated: true } },
     defaults,
@@ -253,7 +253,8 @@ describe('the card: the button, the confirm, the go-ahead', () => {
         expect(button?.textContent).toBe('Update system, then install PHP');
         expect(q('[data-system-update-confirm]')).toBeNull();
         act(() => button!.click());
-        expect(sent).toEqual([]);
+        // Something is not installed here, so the open page has it looked for again: that one check, and nothing until the confirm.
+        expect(sent).toEqual([{ kind: 'toolchain.check' }]);
         const confirm = q('[data-system-update-confirm="php"]')!;
         expect(confirm.textContent).toContain('Genie updates 2 packages on this computer, then installs PHP. It asks for your password once.');
         // The list behind a disclosure.
@@ -274,16 +275,16 @@ describe('the card: the button, the confirm, the go-ahead', () => {
         act(() => q('[data-action="toolchain-system-update"]')!.click());
         act(() => q('[data-action="toolchain-system-update-cancel"]')!.click());
         expect(q('[data-system-update-confirm]')).toBeNull();
-        expect(sent).toEqual([]);
+        expect(sent).toEqual([{ kind: 'toolchain.check' }]);
         act(() => q('[data-action="toolchain-system-update"]')!.click());
         act(() => q('[data-action="toolchain-system-update-confirm"]')!.click());
-        expect(sent).toEqual([{ kind: 'toolchain.install', tool: 'php', consent: true, systemUpdate: true }]);
+        expect(sent).toEqual([{ kind: 'toolchain.check' }, { kind: 'toolchain.install', tool: 'php', consent: true, systemUpdate: true }]);
     });
 
     it('an Update refused the same way offers "Update system, then update Git"; confirming sends the update with the go-ahead', () => {
         const git = {
             tools: [{ tool: 'git', installed: '2.55.0', latest: '2.56.1', tone: 'update-available', source: 'pacman (extra)' }],
-            checkedAt: 1,
+            checkedAt: Date.now(),
             defaults,
             refusals: [{ tool: 'git', reason: 'Your system is 1 package behind Arch; updating git on its own could leave it unable to start', systemUpdate: { packages: ['openssl 3.6.5-1 → 4.1.1-1'], kernel: [], verb: 'update' } }],
         } as unknown as FeatureData['toolchain'];

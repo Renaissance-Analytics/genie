@@ -129,18 +129,22 @@ describe('host.listDir over the remote protocol', () => {
         expect(await c.call('host.listDir', '/w/TYNN')).toMatchObject({ ok: false });
     });
 
-    it('a guest of the whole host browses inside its workspaces, not the disk', async () => {
+    it('a guest of the whole host browses the disk with Control; read-only, inside its workspaces', async () => {
         const c = await as({ label: 'Pat', isOwner: false, workspaceId: null, readonly: false });
-        expect(await c.call('host.listDir', '/w/fancy/src')).toMatchObject({ ok: true });
-        expect(await c.call('host.listDir', '/home')).toMatchObject({ ok: false });
+        expect(await c.call('host.listDir', '/home')).toMatchObject({ ok: true });
+        const r = await as({ label: 'Lark', isOwner: false, workspaceId: null, readonly: true });
+        expect(await r.call('host.listDir', '/w/fancy/src')).toMatchObject({ ok: true });
+        expect(await r.call('host.listDir', '/home')).toMatchObject({ ok: false, reason: '/home is outside what this link shares' });
     });
 
-    it('adding a workspace is the owner’s: previewAdd takes the PICKED path; a guest is refused', async () => {
+    it('adding a workspace takes full control: previewAdd takes the PICKED path; a guest of one workspace is refused', async () => {
         const owner = await as({ label: 'me', isOwner: true, workspaceId: null, readonly: false });
         expect(await owner.call('workspaces.previewAdd', '/w/new')).toMatchObject({ ok: true });
         expect(api.calls).toContain('workspaces.previewAdd ["/w/new"]');
-        const guest = await as({ label: 'Pat', isOwner: false, workspaceId: null, readonly: false });
-        expect(await guest.call('workspaces.previewAdd', '/w/new')).toMatchObject({ ok: false, reason: 'workspaces.previewAdd changes alphar itself; only its owner can' });
+        const full = await as({ label: 'Wren', isOwner: false, workspaceId: null, readonly: false });
+        expect(await full.call('workspaces.previewAdd', '/w/new')).toMatchObject({ ok: true });
+        const guest = await as({ label: 'Pat', isOwner: false, workspaceId: 'tynn', readonly: false });
+        expect(await guest.call('workspaces.previewAdd', '/w/new')).toMatchObject({ ok: false, reason: 'Only the owner of alphar, or someone with full control of the whole workstation, can do that' });
     });
 });
 

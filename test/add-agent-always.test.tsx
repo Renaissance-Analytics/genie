@@ -17,7 +17,7 @@ import { control } from './helpers/control-markup.js';
  * agent there was no way to add a second. Now:
  *  - the dashboard has an "Add agent" react-fancy Button in a fixed header row ABOVE the lanes — there with no agents, one
  *    or many, in the same place, so it never moves as lanes come and go;
- *  - the workspace settings' Agents section has the same action under "Registered";
+ *  - the workspace settings' Agents section has the same action;
  *  - both open the existing New agent form for that workspace (onAddAgent), whose duplicate name is refused in words.
  *
  * Interaction is a claim about a live DOM, so this file renders in happy-dom (docs/decisions.md D4).
@@ -63,11 +63,10 @@ describe('the workspace dashboard always offers Add agent', () => {
 });
 
 describe('the settings’ Agents section offers it too', () => {
-    it('under "Registered", the same "Add agent" react-fancy Button', () => {
-        const props = { registered: [{ id: 'a1', name: 'kai', provider: 'claude' }], onDisk: [], busy: null, notice: null, error: null, onReattach: () => {}, onAddAgent: () => {} };
+    it('the same "Add agent" react-fancy Button', () => {
+        const props = { registered: [{ id: 'a1', name: 'kai', provider: 'claude' }], workspaceId: 'w', onDisk: [], error: null, onMount: () => {}, onAddAgent: () => {} };
         const h = renderToStaticMarkup(<AgentRosterView {...(props as unknown as Parameters<typeof AgentRosterView>[0])} />);
-        const registered = h.slice(h.indexOf('data-roster-registered'), h.indexOf('data-roster-on-disk'));
-        expect(control(registered, 'data-action="add-agent"')).toMatchObject({ tag: 'button', fancy: true, text: 'Add agent' });
+        expect(control(h, 'data-action="add-agent"')).toMatchObject({ tag: 'button', fancy: true, text: 'Add agent' });
     });
 });
 
@@ -87,11 +86,11 @@ describe('pressing it opens the New agent form for this workspace', () => {
         expect(asked).toBe(1);
     });
 
-    it('the settings’, under Registered: its onAddAgent once', () => {
+    it('the settings’: its onAddAgent once', () => {
         let asked = 0;
-        const props = { registered: [{ id: 'a1', name: 'kai', provider: 'claude' }], onDisk: [], busy: null, notice: null, error: null, onReattach: () => {}, onAddAgent: () => { asked += 1; } };
+        const props = { registered: [{ id: 'a1', name: 'kai', provider: 'claude' }], workspaceId: 'w', onDisk: [], error: null, onMount: () => {}, onAddAgent: () => { asked += 1; } };
         act(() => root.render(<AgentRosterView {...(props as unknown as Parameters<typeof AgentRosterView>[0])} />));
-        const button = host.querySelector('[data-roster-registered] [data-action="add-agent"]') as HTMLButtonElement | null;
+        const button = host.querySelector('[data-agent-roster] [data-action="add-agent"]') as HTMLButtonElement | null;
         expect(button).not.toBeNull();
         act(() => { button!.click(); });
         expect(asked).toBe(1);

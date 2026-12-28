@@ -148,7 +148,7 @@ describe('family 10 keeps its existing non-local capabilities', () => {
         expect(await client.bridge.host!.listDir(ROOT)).toEqual(value('host.listDir'));
         expect(await client.bridge.host!.listDir('/host/other')).toMatchObject({ ok: false, reason: expect.stringContaining('outside what this link shares') });
         for (const row of rows.filter(row => row.capability === 'write')) {
-            expect(await call(client.bridge, row)).toMatchObject({ ok: false, reason: expect.stringMatching(/shares|shared|only its owner/) });
+            expect(await call(client.bridge, row)).toMatchObject({ ok: false, reason: expect.stringMatching(/shares|shared|full control of the whole workstation/) });
         }
         expect(source.selected().map(([method, args]) => [method, args])).toEqual([['host.listDir', [ROOT]]]);
     });

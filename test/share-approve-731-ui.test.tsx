@@ -44,6 +44,11 @@ describe('PairPrompt for a share-link guest (Tynn #731)', () => {
         expect(el.querySelector('[data-pair-countdown]')?.textContent).toBe('2:00 left');
     });
 
+    it('a guest of the whole machine with Control: full control of this computer, said before Allow', () => {
+        act(() => root.render(<PairPrompt requests={[request({ guest: { workspace: null, readonly: false } })]} onAnswer={async () => {}} now={NOW} />));
+        expect(text()).toContain('They would have full control of this computer');
+    });
+
     it('a read-only guest of the whole machine: "see this whole machine"', () => {
         act(() => root.render(<PairPrompt requests={[request({ guest: { workspace: null, readonly: true } })]} onAnswer={async () => {}} now={NOW} />));
         expect(text()).toContain('They could see this whole machine.');

@@ -125,7 +125,8 @@ export class WorkspaceColors {
 
     async set(path: string, color: string): Promise<Result> {
         if (!this.#mayReadFolder(path)) return { ok: false, reason: 'workspace is hibernated; redock it first' };
-        const text = await this.#fs.readText(manifestPath(path)).catch(() => null);
+        let text: string | null;
+        try { text = await this.#fs.readText(manifestPath(path)); } catch (error) { return { ok: false, reason: error instanceof Error ? error.message : String(error) }; }
         if (!this.#mayReadFolder(path)) return { ok: false, reason: 'workspace is hibernated; redock it first' };
         const write = colorWrite(text, color);
         if (!write.ok) return write;

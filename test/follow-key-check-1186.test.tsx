@@ -16,7 +16,6 @@ import { AccountSettingsFollow } from '../src/renderer/components/AccountSetting
  * deny rule that stays behind takes the allow rules that would run it with it and is said; shortcuts follow by allow-list.
  */
 const SAME = followChoiceOf(undefined, 'claude').parts;
-const HOOKS: readonly FollowPartId[] = [...SAME, 'hooks'];
 const ID = `account_${'b'.repeat(32)}`;
 let root: string, main: string, dir: string;
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'follow-1186-')); main = join(root, '.claude'); dir = join(root, 'accounts', ID); mkdirSync(main, { recursive: true }); mkdirSync(dir, { recursive: true }); });
@@ -76,7 +75,7 @@ describe('what reaches the other account', () => {
         const allow = PLAIN.map((c) => `Bash(${c})`);
         const hook = (command: string) => ({ type: 'command', command });
         setMain({ permissions: { allow: [...allow, ...KEYED.map((c) => `Bash(${c})`)] }, hooks: { Stop: [{ hooks: [hook('say done'), ...KEYED.map(hook)] }] }, statusLine: hook("curl -u 'me:pw' https://host") });
-        apply(HOOKS);
+        apply();
         expect(mine().permissions).toEqual({ allow });
         expect(mine().hooks).toEqual({ Stop: [{ hooks: [hook('say done')] }] });
         expect(mine().statusLine).toBeUndefined();
@@ -134,9 +133,10 @@ describe('a deny rule that stays behind', () => {
         expect(said(permissions)!.words).toBe('1 deny rule that may hold a key stayed with Main: nothing on Weekly stops what it denies. 4 allow rules and the permission mode that would run it unasked stayed too.');
         expect(said({ deny: [DENY, 'Bash(mysql -pSECRET)'] })!.words).toBe('2 deny rules that may hold a key stayed with Main: nothing on Weekly stops what they deny.');
         expect(said({ allow: ['Bash(curl *)'], ask: [DENY] })!.words).toBe('1 ask rule that may hold a key stayed with Main: nothing on Weekly asks first about what it names. 1 allow rule that would run it unasked stayed too.');
-        expect(said({ allow: ['Bash(mysql -pSECRET)'], deny: [DENY] })!.words).toBe('1 permission rule that may hold a key stayed with Main, so agents on Weekly run without it. 1 deny rule that may hold a key stayed with Main: nothing on Weekly stops what it denies.');
-        // Put away for an allow rule, it comes back when a deny rule stays too.
-        expect(said({ allow: ['Bash(mysql -pSECRET)'], deny: [DENY] })!.key).not.toBe(said({ allow: ['Bash(mysql -pSECRET)'] })!.key);
+        expect(said({ allow: ['Bash(mysql -pSECRET)'], deny: [DENY] })!.words).toBe('1 deny rule that may hold a key stayed with Main: nothing on Weekly stops what it denies.');
+        // Put away for one deny rule, it comes back when another stays; an allow rule alone makes nothing freer and gives none (Tynn #1243).
+        expect(said({ deny: [DENY, 'Bash(mysql -pSECRET)'] })!.key).not.toBe(said({ deny: [DENY] })!.key);
+        expect(said({ allow: ['Bash(mysql -pSECRET)'] })).toBeNull();
         expect(said({ deny: ['Read(./.env)'] })).toBeNull();
     });
     const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };

@@ -48,6 +48,7 @@ function client(t: ClientTransport) {
 let f: WorkspaceCallerFixture;
 let dir: string;
 let devices: DeviceStore;
+let host: RemoteHost;
 let admit: (who: PreAuth, auth: 'local' | 'relay') => Promise<ReturnType<typeof client>>;
 
 /** What the trust said and when, from this case's fixture on: printed with a failed "unchanged" (the Windows red). */
@@ -62,7 +63,7 @@ beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'genie-e2b-trust-guard-'));
     devices = await DeviceStore.open(dir, { now: () => 1_000_000, random: () => 'tok' });
     const accept: Array<(c: ReturnType<typeof inMemoryPair>['server'] & { remoteAddress: string; preAuth: PreAuth }) => void> = [];
-    new RemoteHost({
+    host = new RemoteHost({
         now: () => 1_000_000, confirm: allowEveryPairing, api: f.api, hostName: 'alphar', baton: new Baton(),
         pins: new PairingPins({ now: () => 1_000_000 }), devices,
         transport: { onConnection: (cb) => { accept.push(cb as never); return () => {}; } },
@@ -77,6 +78,7 @@ beforeEach(async () => {
         expect(welcome).toMatchObject({ kind: 'welcome', isOwner: who.isOwner });
         // Another device drives with the baton (this machine's own window does not need one).
         if (auth === 'relay' && !who.readonly) expect(await c.call('baton.take')).toMatchObject({ ok: true });
+        if (who === VIEW_HOST) host.setMode(who.label, 'view');
         return c;
     };
 });
@@ -92,10 +94,14 @@ const OWN_DEVICE: PreAuth = { kind: 'relay', label: 'the owner’s phone', isOwn
 const SHARE_WORKSPACE: PreAuth = { kind: 'relay', label: 'wren', isOwner: false, workspaceId: 'work', readonly: false };
 const SHARE_HOST: PreAuth = { kind: 'relay', label: 'wren', isOwner: false, workspaceId: null, readonly: false };
 
+const READS_HOST: PreAuth = { ...SHARE_HOST, readonly: true };
+/** The person at the host has set them to watch only. */
+const VIEW_HOST: PreAuth = { ...SHARE_HOST, label: 'vera' };
+
 const trust = () => ({ kind: 'workspace.trust', workspaceId: 'work', workspacePath: f.workspace });
 const untrust = () => ({ kind: 'workspace.untrust', workspaceId: 'work' });
 
-describe('Trust and Untrust over the protocol: the owner’s own Genie and devices, never a share link', () => {
+describe('Trust and Untrust over the protocol: with full control of the host, never a link to one workspace or one that only reads', () => {
     it('the owner’s own Genie (this machine’s window): Trust is recorded, and Genie’s files go in', async () => {
         const c = await admit(OWN_WINDOW, 'local');
         expect(trustOf(f), said()).toBe(false);
@@ -112,14 +118,22 @@ describe('Trust and Untrust over the protocol: the owner’s own Genie and devic
         expect(trustOf(f), said()).toBe(false);
     });
 
-    for (const [name, who] of [['a share link to this workspace, with write access', SHARE_WORKSPACE], ['a share link to the whole host, with write access', SHARE_HOST]] as const) {
+    it('a share link to the whole host with Control: full control, so Trust is recorded, then Untrust withdraws it', async () => {
+        const c = await admit(SHARE_HOST, 'relay');
+        expect(await c.call('features.act', trust())).toMatchObject({ ok: true });
+        expect(trustOf(f), said()).toBe(true);
+        expect(await c.call('features.act', untrust())).toMatchObject({ ok: true });
+        expect(trustOf(f), said()).toBe(false);
+    });
+
+    for (const [name, who, words] of [['a share link to this workspace, with write access', SHARE_WORKSPACE, 'Only the owner of alphar, or someone with full control of the whole workstation, can do that'], ['a share link to the whole host that only reads', READS_HOST, 'wren has read-only access to alphar'], ['a share link to the whole host, on View', VIEW_HOST, 'alphar set vera to view only']] as const) {
         it(`${name}: Trust is refused in words, nothing is written, the verdict is unchanged`, async () => {
             const c = await admit(who, 'relay');
             // The trust record itself, at the store (envelope-sites' book), before the call: nothing of it may move.
             const recordBefore = JSON.stringify(f.hosting.envelopeSites.trustRecord());
             const answer = await c.call('features.act', trust());
             expect(answer).toMatchObject({ ok: false });
-            expect((answer as { reason: string }).reason).toMatch(/only its owner can|a shared workspace cannot/);
+            expect((answer as { reason: string }).reason).toBe(words);
             expect(JSON.stringify(f.hosting.envelopeSites.trustRecord())).toBe(recordBefore);
             expect(f.hosting.envelopeSites.trustRecord().workspaces.work).toBeUndefined();
             expect(trustOf(f), said()).toBe(false);
@@ -134,7 +148,7 @@ describe('Trust and Untrust over the protocol: the owner’s own Genie and devic
             const c = await admit(who, 'relay');
             const answer = await c.call('features.act', untrust());
             expect(answer).toMatchObject({ ok: false });
-            expect((answer as { reason: string }).reason).toMatch(/only its owner can|a shared workspace cannot/);
+            expect((answer as { reason: string }).reason).toBe(words);
             expect(trustOf(f), said()).toBe(true);
             expect(f.untrust).not.toHaveBeenCalled();
         });

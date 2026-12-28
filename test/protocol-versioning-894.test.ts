@@ -161,7 +161,7 @@ describe('an unknown method is answered with its id, so nothing hangs', () => {
         expect(await client.ready).toEqual({ ok: true });
         const r = await settles(client.bridge.host!.home!());
         expect(r.settled).toBe(true);
-        if (r.settled) expect(String(r.error)).toContain('host.home');
+        if (r.settled) { expect(String(r.error)).toContain('aion runs an older Genie that cannot do this yet; update it'); expect(String(r.error)).not.toContain('host.home'); }
         expect(client.state().connected).toBe(true);
         expect((client.state() as unknown as State).hostUpdate).toMatchObject({ needed: true, compatible: true, hostBuild: '2.0.0-beta.64+0123456789ab' });
     });

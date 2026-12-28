@@ -1,3 +1,6 @@
+import type { OlderReply } from '../core/older-chat.js';
+import type { RenewTynnKeyAnswer } from '../core/tynn-key-state.js';
+import type { SyncAnswer } from '../core/agent-sync-state.js';
 import type { LocalFramePort } from '../core/local-frame.js';
 import { bindTerminalViews, watchTerminal } from './local-terminal-client.js';
 import type { GenieBridge, LocalOwnerBridge } from './bridge.js';
@@ -9,7 +12,7 @@ export type WorkspaceProtocolKey = 'listRepos' | 'addRepo' | 'removeRepo' | 'rem
     | 'settings' | 'setSetting' | 'resetSetting' | 'setGoverns' | 'setDefaultAgent' | 'setColor' | 'savePreview' | 'save' | 'cloneOffers' | 'applyOffer' | 'setMcpServer' | 'onSettingsChanged'
     | 'previewAdd' | 'confirmAdd' | 'create' | 'previewAddFromGit' | 'confirmAddFromGit' | 'readSource'
     | 'stageFromGit' | 'registerExisting' | 'buildEnvelope' | 'discardStaged' | 'githubRepos' | 'tynnProjects'
-    | 'tynnOwnerOptions' | 'createTynnProject' | 'importedAgents' | 'adoptAgent' | 'previewAddFromTynn' | 'confirmAddFromTynn'
+    | 'tynnOwnerOptions' | 'createTynnProject' | 'importedAgents' | 'adoptAgent' | 'restoreAgent' | 'settleLeaving' | 'previewAddFromTynn' | 'confirmAddFromTynn'
     // P4 family 12 (Tynn #561): the Tynn tab.
     | 'tynnBoard' | 'tynnBoardAction' | 'tynnPage' | 'tynnPageAction' | 'tynnBoardChanges' | 'tynnBoardWatch'
     | 'tynnIssues' | 'tynnIssueAction' | 'tynnIssueChanges' | 'tynnIssuesWatch' | 'tynnFeaturesWatch'
@@ -17,7 +20,7 @@ export type WorkspaceProtocolKey = 'listRepos' | 'addRepo' | 'removeRepo' | 'rem
     | 'hibernate' | 'wake' | 'remove';
 type Workspaces = GenieBridge['workspaces'];
 type Agents = GenieBridge['agents'];
-type HostFamily = Required<Pick<GenieBridge, 'updates' | 'tynnRecheck' | 'activity' | 'activityLog' | 'councils' | 'compliance' | 'onHeadroom' | 'accountRetry' | 'accounts' | 'accountsAct' | 'dismissSwitchOffer' | 'marketplace' | 'gapps' | 'crashReport' | 'chooseProviderProgram' | 'scratchTerminal'>>;
+type HostFamily = Required<Pick<GenieBridge, 'updates' | 'tynnRecheck' | 'activity' | 'activityLog' | 'councils' | 'compliance' | 'access' | 'onHeadroom' | 'accountRetry' | 'accounts' | 'accountsAct' | 'dismissSwitchOffer' | 'marketplace' | 'gapps' | 'crashReport' | 'chooseProviderProgram' | 'scratchTerminal'>>;
 type Refusal = { ok: false; reason: string };
 type Connected = { ok: true } | Refusal;
 
@@ -45,7 +48,7 @@ const LINK_DOWN = 'Genie isn’t answering this window yet. Try that again in a 
 const REPLACED = 'this window opened a replacement protocol connection';
 
 /** One session per pageBridge. Only moved calls wait for it; unmoved preload methods remain available. */
-export function localSession(port: LocalFramePort | undefined): { control: LocalProtocolControl; features: Pick<GenieBridge['features'], 'snapshot' | 'subscribe' | 'soundData' | 'act' | 'picked'>; reads: Pick<GenieBridge, 'snapshot' | 'subscribe' | 'agentDetail'>; agentWire: NonNullable<RemoteClient['agentWire']>; agentCommands: Pick<GenieBridge, 'openAgent' | 'stopAgent' | 'resumeLimit' | 'cancelTurn' | 'stopToolCall' | 'prompt' | 'resolvePrompt' | 'answerApproval' | 'addAgent' | 'takeOver' | 'providerLogin' | 'switchAccount' | 'designLogin' | 'designSignIn'>; host: NonNullable<GenieBridge['host']>; terminals: GenieBridge['terminals']; workspaces: Pick<Workspaces, WorkspaceProtocolKey>; agents: Agents; owner: LocalOwnerBridge; files: LocalFilesBridge; repo: NonNullable<GenieBridge['repo']>; chatDrafts: NonNullable<GenieBridge['chatDrafts']>; artboard: NonNullable<GenieBridge['artboard']>; elevation: NonNullable<GenieBridge['elevation']> } & HostFamily {
+export function localSession(port: LocalFramePort | undefined): { control: LocalProtocolControl; features: Pick<GenieBridge['features'], 'snapshot' | 'subscribe' | 'soundData' | 'act' | 'picked'>; reads: Pick<GenieBridge, 'snapshot' | 'subscribe' | 'agentDetail'>; agentWire: NonNullable<RemoteClient['agentWire']>; agentCommands: Pick<GenieBridge, 'openAgent' | 'stopAgent' | 'resumeLimit' | 'cancelTurn' | 'stopToolCall' | 'prompt' | 'resolvePrompt' | 'answerApproval' | 'addAgent' | 'takeOver' | 'providerLogin' | 'switchAccount'>; host: NonNullable<GenieBridge['host']>; terminals: GenieBridge['terminals']; workspaces: Pick<Workspaces, WorkspaceProtocolKey>; agents: Agents; owner: LocalOwnerBridge; files: LocalFilesBridge; repo: NonNullable<GenieBridge['repo']>; chatDrafts: NonNullable<GenieBridge['chatDrafts']>; artboard: NonNullable<GenieBridge['artboard']>; elevation: NonNullable<GenieBridge['elevation']> } & HostFamily {
     let state: LocalProtocolState = { phase: 'starting', reason: null, revision: 0 };
     let wasReady = false;
     const everReady = () => wasReady;
@@ -201,22 +204,20 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
     const answered = async <T>(call: (bridge: GenieBridge) => Promise<T>): Promise<T | { ok: false; reason: string }> => {
         try { return await read(call); } catch (error) { return { ok: false, reason: error instanceof Error ? error.message : String(error) }; }
     };
-    const agentCommands: Pick<GenieBridge, 'openAgent' | 'stopAgent' | 'resumeLimit' | 'cancelTurn' | 'stopToolCall' | 'prompt' | 'resolvePrompt' | 'answerApproval' | 'addAgent' | 'takeOver' | 'providerLogin' | 'switchAccount' | 'designLogin' | 'designSignIn'> = {
+    const agentCommands: Pick<GenieBridge, 'openAgent' | 'stopAgent' | 'resumeLimit' | 'cancelTurn' | 'stopToolCall' | 'prompt' | 'resolvePrompt' | 'answerApproval' | 'addAgent' | 'takeOver' | 'providerLogin' | 'switchAccount'> = {
         openAgent: (id) => { void read(async (b) => { b.openAgent(id); }).catch(() => {}); },
-        stopAgent: (id) => { void read(async (b) => { b.stopAgent(id); }).catch(() => {}); },
+        stopAgent: (id) => answered(async (b) => (await b.stopAgent(id)) ?? { ok: true as const }),
         resumeLimit: (id) => answered((b) => b.resumeLimit(id)),
         cancelTurn: (id, intent) => answered((b) => b.cancelTurn(id, intent)),
         stopToolCall: (id, toolCallId) => answered((b) => b.stopToolCall ? b.stopToolCall(id, toolCallId) : Promise.resolve({ ok: false as const, reason: 'this Genie cannot stop one call; Stop the turn instead' })),
         prompt: (id, text, attachments) => answered((b) => b.prompt(id, text, attachments)),
         resolvePrompt: (id, promptId, action) => answered((b) => b.resolvePrompt(id, promptId, action)) as never,
-        answerApproval: (id, optionId, note) => answered((b) => b.answerApproval(id, optionId, note)),
+        answerApproval: (id, optionId, note, request) => answered((b) => b.answerApproval(id, optionId, note, request)),
         addAgent: (workspaceId, input) => answered((b) => b.addAgent(workspaceId, input)),
         // TAKE OVER (Tynn #896): genie-host starts the TUI and asks this window's process to open its window.
         takeOver: (id) => answered((b) => b.takeOver(id)),
         // SIGN-INS (Tynn #896): genie-host starts the provider's own login and asks this window's process to open it.
         providerLogin: (id) => answered((b) => b.providerLogin(id)),
-        designLogin: (id) => answered((b) => b.designLogin!(id)),
-        designSignIn: () => answered((b) => b.designSignIn!()),
         switchAccount: (provider, choose) => answered((b) => b.switchAccount!(provider, choose)),
     };
     return {
@@ -295,6 +296,7 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
                 hosts: () => ownerRead(b => b.deviceLink.hosts()),
                 forget: (url) => ownerRead(b => b.deviceLink.forget(url)),
                 adopt: (url, token) => ownerRead(b => b.deviceLink.adopt(url, token)),
+                leave: (url) => { void ownerRead(async b => { b.deviceLink.leave?.(url); }).catch(() => {}); },
             },
             tynnNetwork: {
                 // A channel to another machine (Tynn #941, 2f-2), on this session; its frames, closes and steps are heard here.
@@ -304,6 +306,8 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
                 onMessage: devices.onMessage, onClosed: devices.onClosed, onOpenStep: devices.onOpenStep,
                 openBrowser: (channel, address, hosts, view) => ownerRead(b => b.tynnNetwork.openBrowser!(channel, address, hosts, view))
                     .catch((error: unknown) => ({ ok: false as const, error: error instanceof Error ? error.message : String(error) })),
+                browserSites: (channel, hosts, notice) => { void ownerRead(async b => { b.tynnNetwork.browserSites!(channel, hosts, notice); }).catch(() => {}); },
+                agentMail: (channel, change) => ownerRead(b => b.tynnNetwork.agentMail!(channel, change)),
                 workstations: () => ownerRead(b => b.tynnNetwork.workstations()),
                 shares: {
                     list: (id) => ownerRead(b => b.tynnNetwork.shares!.list(id)),
@@ -332,6 +336,17 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
             feeds: (id) => read((bridge) => bridge.activity!.feeds(id)),
             subscribe: (listener) => subscribe((bridge) => bridge.activity!.subscribe(listener)),
         },
+        // Who has access to this machine (Tynn #1292): only here, never over a connection to another machine.
+        access: {
+            read: () => read((bridge) => bridge.access!.read()),
+            newLink: (input) => requestBridge((bridge) => bridge.access!.newLink(input)),
+            endLink: (id) => requestBridge((bridge) => bridge.access!.endLink(id)),
+            takeAway: (person) => requestBridge((bridge) => bridge.access!.takeAway(person)),
+            lock: () => requestBridge((bridge) => bridge.access!.lock()),
+            letFewerIn: (code) => requestBridge((bridge) => bridge.access!.letFewerIn(code)),
+            remove: () => requestBridge((bridge) => bridge.access!.remove()),
+            addAgain: () => requestBridge((bridge) => bridge.access!.addAgain()),
+        },
         // The councils (Tynn #867), over the same connection.
         councils: {
             overview: (more) => read((bridge) => bridge.councils!.overview(more)),
@@ -351,6 +366,12 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
             scope: (id) => requestBridge((bridge) => bridge.compliance!.scope(id)),
             record: (id, what) => requestBridge((bridge) => bridge.compliance!.record(id, what)),
             answer: (id, given) => requestBridge((bridge) => bridge.compliance!.answer(id, given)),
+            reviews: (id) => requestBridge((bridge) => bridge.compliance!.reviews(id)),
+            report: (id, report) => requestBridge((bridge) => bridge.compliance!.report(id, report)),
+            guides: (id) => requestBridge((bridge) => bridge.compliance!.guides(id)),
+            run: (id, flow, given) => requestBridge((bridge) => (given === undefined ? bridge.compliance!.run(id, flow) : bridge.compliance!.run(id, flow, given))),
+            stop: (id, run) => requestBridge((bridge) => bridge.compliance!.stop(id, run)),
+            onRuns: (listener) => subscribe((bridge) => bridge.compliance!.onRuns(listener)),
         },
         onHeadroom: (listener) => subscribe((bridge) => bridge.onHeadroom!(listener)),
         accountRetry: (id) => requestBridge((bridge) => bridge.accountRetry!(id)),
@@ -369,6 +390,9 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
         dismissSwitchOffer: async (id) => (await requestBridge((bridge) => bridge.dismissSwitchOffer!(id))) === true,
         agents: {
             restart: (id, kind) => requestAgent((agents) => agents.restart(id, kind)),
+            repairClaudeConfig: (id, agreed) => requestAgent((agents) => agents.repairClaudeConfig(id, agreed)),
+            switchOffCodexEntry: (id, agreed) => requestAgent((agents) => agents.switchOffCodexEntry(id, agreed)),
+            putBackCodexEntry: (id, entry) => requestAgent((agents) => agents.putBackCodexEntry(id, entry)),
             previewDelete: (id, outcome, also) => requestAgent((agents) => agents.previewDelete(id, outcome, also)),
             delete: (id, outcome, also, handoff) => requestAgent((agents) => agents.delete(id, outcome, also, handoff)),
             switchDriver: (id, to) => requestAgent((agents) => agents.switchDriver(id, to)),
@@ -385,10 +409,13 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
             setIssueWatch: (id, setting) => requestAgent((agents) => agents.setIssueWatch(id, setting)),
             setPermissions: (id, permissions) => requestAgent((agents) => agents.setPermissions(id, permissions)),
             setModel: (id, model) => requestAgent((agents) => agents.setModel(id, model)),
+            renewTynnKey: (id, revokeUnused) => requestAgent<RenewTynnKeyAnswer>((agents) => agents.renewTynnKey?.(id, revokeUnused) ?? Promise.resolve({ ok: false as const, reason: 'this host makes no Tynn keys' })),
+            settleTynnSync: (id, choice, key, seen) => requestAgent<SyncAnswer>((agents) => agents.settleTynnSync?.(id, choice, key, seen) ?? Promise.resolve({ ok: false as const, reason: 'this host sends no agent settings to Tynn' })),
             models: (id, refresh) => requestAgent((agents) => agents.models!(id, refresh)),
             diagnose: (id) => requestAgent((agents) => agents.diagnose(id)),
             toolOutput: (id, toolCallId) => requestAgent((agents) => agents.toolOutput(id, toolCallId)),
             attachment: (id, attachmentId) => requestAgent((agents) => agents.attachment(id, attachmentId)),
+            olderMessages: (id, ask) => requestAgent((agents) => agents.olderMessages?.(id, ask) ?? Promise.resolve<OlderReply>({ ok: false, reason: 'this host cannot read earlier messages' })),
             // Tynn #730: what this window types, and what another window on an agent types, across a reconnect.
             typing: (id, text, source) => requestAgent((agents) => agents.typing?.(id, text, source) ?? Promise.resolve({ ok: false, reason: 'this host relays no typing' })),
             onTyping: (listener) => subscribe((b) => b.agents.onTyping?.(listener) ?? (() => {})),
@@ -414,7 +441,9 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
             tynnOwnerOptions: () => request((ws) => ws.tynnOwnerOptions!()),
             createTynnProject: (input) => request((ws) => ws.createTynnProject!(input)),
             importedAgents: (id) => request((ws) => ws.importedAgents!(id)),
-            adoptAgent: (id, name) => request((ws) => ws.adoptAgent!(id, name)),
+            restoreAgent: (id, remoteId) => request((ws) => ws.restoreAgent!(id, remoteId)),
+            settleLeaving: (id, leavingId, choice) => request((ws) => ws.settleLeaving!(id, leavingId, choice)),
+            adoptAgent: (id, name, accepted) => request((ws) => (accepted ? ws.adoptAgent!(id, name, accepted) : ws.adoptAgent!(id, name))),
             previewAddFromTynn: (project, parent) => request((ws) => ws.previewAddFromTynn(project, parent)),
             confirmAddFromTynn: (parent, project) => request((ws) => ws.confirmAddFromTynn(parent, project)),
             listRepos: (id) => request((ws) => ws.listRepos(id)),

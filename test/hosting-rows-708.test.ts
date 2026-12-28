@@ -85,12 +85,21 @@ describe('service rows', () => {
     it('a stopped engine: Start is primary', () => {
         expect(ids(serviceActions(pg, 'exited', o).primary)).toEqual(['start']);
     });
-    it('a running Mailpit: Open inbox is a primary action beside Stop, and it opens Genie’s browser on the inbox', () => {
+    it('Genie’s own shared Mailpit: Open inbox is a primary action beside Stop, and it opens the Inbox page, never mail.gen (Tynn #1242, #1258)', () => {
         const a = serviceActions(mailpit, 'running', o);
         expect(ids(a.primary)).toEqual(['open-inbox', 'stop']);
-        expect(a.primary[0]!.navigate).toBe('genie://browser');
-        expect(a.primary[0]!.acts).toEqual([{ kind: 'browser.navigate', url: 'https://mail.gen/' }]);
+        expect(a.primary[0]!.navigate).toBe('genie://mail');
+        expect(a.primary[0]!.acts).toEqual([]);
         lawful(a);
+    });
+    it('Genie 1’s Mailpit and a workspace’s own: Open inbox opens Genie’s browser on their web inbox, as before', () => {
+        for (const [over, url] of [[{ adopted: 'v1' }, 'https://mail.gen/'], [{ scope: { kind: 'dedicated', workspaceId: 'tynn' } }, 'https://tynn.mail.gen/']] as const) {
+            const a = serviceActions({ ...mailpit, ...over } as ServiceInstance, 'running', o);
+            expect(ids(a.primary)).toEqual(['open-inbox', 'stop']);
+            expect(a.primary[0]!.navigate).toBe('genie://browser');
+            expect(a.primary[0]!.acts).toEqual([{ kind: 'browser.navigate', url }]);
+            lawful(a);
+        }
     });
     it('a version that is not active offers Make active first in the menu; an open log says Refresh logs', () => {
         const a = serviceActions({ ...pg, id: 'svc_pg17', version: '17', active: false }, 'running', { warning: true, logsOpen: true });

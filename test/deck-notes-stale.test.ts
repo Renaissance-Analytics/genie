@@ -209,6 +209,6 @@ describe('main wires it', () => {
         expect(main.match(/dismiss:\s*\(item,\s*notes\)\s*=>\s*remoteQuestions\.act\(item,\s*\{\s*kind:\s*'deck\.dismiss',\s*notes\s*\}\)/g) ?? []).toHaveLength(1);
         expect(main).not.toContain('engine.featureQuestion');
         const page = readFileSync(new URL('../src/renderer/question-bridge.ts', import.meta.url), 'utf8');
-        expect(page).toMatch(/kind: 'deck\.dismiss', item, notes/);
+        expect(page).toMatch(/kind: 'deck\.dismiss', item: revision === undefined \? item : \{ \.\.\.item, revision \}, notes/);
     });
 });

@@ -211,7 +211,8 @@ describe('genie-host as its own process', () => {
         expect(await ask(firstOwn.own, 'registry.write', ['changeAgents', [{ add: [agent] }]])).toMatchObject({ ok: true });
         // A Take Over terminal's agent: genie-host starts its TUI and mints the id it calls Genie's tools by over HTTP. No
         // window says whose terminal it is (Tynn #1044: the window view carries no callers).
-        expect(await first.client.takeOvers().start(agent.id)).toMatchObject({ ok: true });
+        const began = await first.client.takeOvers().start(agent.id);
+        expect(began, JSON.stringify(began)).toMatchObject({ ok: true });
         const terminalId = await until('the Take Over caller genie-host minted', async () => {
             await first.client.takeOvers().refresh();
             return Object.entries(first.client.takeOvers().callers()).find(([, c]) => c.agentId === agent.id)?.[0] ?? null;

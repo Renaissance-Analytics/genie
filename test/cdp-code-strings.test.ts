@@ -37,7 +37,7 @@ const LEGACY = new Map<string, number>([
     ['launcher-launch-check.mjs', 1],
     ['launcher-row-lib.mjs', 1],
     ['launcher-setup-cdp.mjs', 1],
-    ['launcher-updates-row.mjs', 10],
+    ['launcher-updates-row.mjs', 9],
     ['limit-hold-cdp.mjs', 15],
     ['local-door-cdp.mjs', 34],
     ['mcp-shots-cdp.mjs', 3],

@@ -16,7 +16,7 @@
  *     THE BRIDGE (L9), built the old way for the outgoing Genie's electron-updater, in release/tracks/bridge: on Windows
  *     the launcher's installer under today's name (Genie-<version>-setup.exe, its .blockmap and latest.yml), on Linux an
  *     AppImage of the launcher and this OS's four packages (Genie-<version>.AppImage and latest-linux.yml). The feed file
- *     then names the host the bridge brings (scripts/feed-host-identity.mjs: dist/main/host.js, or --host-script).
+ *     then names the host the bridge brings (scripts/feed-host-identity.mjs: the one beside dist/main/host.js, or --host-script).
  *
  *   node scripts/build-track-packages.mjs installer --build <track build> --launcher <Genie.exe> [--from <packages>]
  *     Windows: the NSIS installer from a folder of Genie.exe and packages\ (this OS's client, browser and host packages,
@@ -29,8 +29,10 @@ import { chmod, copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from '
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { engineProtocolIn, feedHostIdentity } from './feed-host-identity.mjs';
+import { readHostIdentity } from './host-identity.mjs';
 import { packTrack } from './pack-track.mjs';
-import { APP_NOTICES, refuse, unlisted, writeLauncherNotices } from './third-party-notices.mjs';
+import { leftOut } from './program-parts.mjs';
+import { APP_NOTICES, LAUNCHER_NOTICES, refuse, unlisted, writeLauncherNotices } from './third-party-notices.mjs';
 import { bridgeConfig, clientBuilderConfig, copyLicences, launcherInstallerConfig, launcherNotices, layoutBrowser, layoutHost, layoutLauncher, layoutWindowApp, programName, treeOf, trackTreeProblems } from './track-packages.mjs';
 
 const require = createRequire(import.meta.url);
@@ -153,8 +155,15 @@ async function packages(a) {
     made.host = join(trees, 'host');
     const h = await layoutHost({ unpackedApp, asarDir, dist: join(ROOT, 'dist'), runtimeDir: join(unpackedApp, 'resources', 'runtime'), root: ROOT, out: made.host, platform, arch });
     await biggest('host', made.host);
+    // The packed host is the one its build named, file by file (Tynn #1318).
+    const named = readHostIdentity(join(made.host, 'app', 'dist', 'main', 'host.js'));
+    console.log(`[tracks] host: ${named.hash}, ${Object.keys(named.files).length} built files, started on ${named.entries.join(', ')}`);
     // What electron-builder really packed, held to the list the build made (the client's modules are the same ones).
     refuse(unlisted(join(made.host, 'app', 'node_modules'), await readFile(join(ROOT, APP_NOTICES), 'utf8')).map((p) => `npm:${p}: packed, and not in ${APP_NOTICES}`));
+    // And the two programs that are not npm's, by what each says it was made from (Tynn #1224).
+    const caddy = await readFile(join(made.host, 'resources', 'runtime', platform === 'win32' ? 'caddy.exe' : 'caddy'));
+    refuse(leftOut({ notices: await readFile(join(ROOT, APP_NOTICES), 'utf8'), caddy }).map((p) => `${p}: packed, and not in ${APP_NOTICES}`));
+    refuse(leftOut({ notices: await readFile(join(ROOT, LAUNCHER_NOTICES), 'utf8'), launcher: await readFile(resolve(a.launcher)) }).map((p) => `${p}: packed, and not in ${LAUNCHER_NOTICES}`));
     console.log(`[tracks] host: ${h.files} files; ${h.leftOut.length} left out by Tynn #437's rule${h.leftOut.length ? ` (${h.leftOut.slice(0, 8).map((l) => l.file).join(', ')}${h.leftOut.length > 8 ? ', ...' : ''})` : ''}`);
     // electron-builder's record of the file patterns it applied (builder-debug.yml beside its output), said before that
     // output goes: what packed-tree-client reads when the client's asar holds more than the app and its modules.

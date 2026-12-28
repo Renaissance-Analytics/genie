@@ -1,8 +1,9 @@
-import { basename, join } from 'node:path';
+import { basename, join, normalize } from 'node:path';
 import { convertCommitMessage, envelopeRepos, isLocalPathLike, planProblem, type EntryKind, type EnvelopePlan, type SourceAnalysis } from '../core/envelope-plan.js';
 import { repoFolderName } from '../core/workspace-model.js';
 import { remoteChoiceProblem, type Published, type RemoteChoice } from '../core/agi-remote.js';
 import type { CreatedRepo } from '../core/github.js';
+import { leftAsItIs } from './persons-file.js';
 import { alreadyAtFolder, alreadyNamedReason, envelopeId, makeNewEnvelope, publishNew, registeredEnvFile, resolveTynnLink, stampExisting, workspaceAtFolder, type WorkspaceOpsPorts } from './workspace-ops-host.js';
 
 /**
@@ -48,8 +49,8 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 
 /** Open existing folder: is it an envelope (Genie 1: it has a project.json — register it), or what is in it. */
 export async function readSource(ops: WorkspaceOpsPorts, env: EnvelopePorts, path: string): Promise<SourceRead> {
-    if (isRoot(path)) return { ok: false, reason: `${path} is a whole drive; pick a folder on it` };
-    if (!(await ops.fs.exists(path))) return { ok: false, reason: `${path} does not exist; pick a folder that does` };
+    if (isRoot(path)) return { ok: false, reason: `${normalize(path)} is a whole drive; pick a folder on it` };
+    if (!(await ops.fs.exists(path))) return { ok: false, reason: `${normalize(path)} does not exist; pick a folder that does` };
     if ((await ops.fs.entries(path)).includes('project.json')) return { ok: true, existing: true, path };
     try {
         return { ok: true, existing: false, analysis: await env.analyse(path), staged: env.staging.owns(path) };
@@ -83,7 +84,7 @@ export async function stageFromGit(ops: WorkspaceOpsPorts, env: EnvelopePorts, u
 
 /** An existing envelope: registered, its manifest stamped only when it declares an older schema. Nothing else is written. */
 export async function registerExisting(ops: WorkspaceOpsPorts, path: string): Promise<{ ok: true; id: string } | Refusal> {
-    if (!(await ops.fs.exists(path)) || !(await ops.fs.entries(path)).includes('project.json')) return { ok: false, reason: `${path} has no project.json; it is not a workspace yet` };
+    if (!(await ops.fs.exists(path)) || !(await ops.fs.entries(path)).includes('project.json')) return { ok: false, reason: `${normalize(path)} has no project.json; it is not a workspace yet` };
     const id = envelopeId(path);
     if (ops.registry.workspace(id)) return { ok: false, reason: alreadyNamedReason(id) };
     // One folder is one workspace (genie#485), whichever id another door registered it under.
@@ -129,9 +130,10 @@ export async function buildEnvelope(ops: WorkspaceOpsPorts, env: EnvelopePorts, 
         members.push({ name: r.name, url: r.url, branch });
     }
     if (members.length > 0) {
-        const current = await ops.fs.readJson(join(ws, 'project.json'));
-        const manifest = typeof current === 'object' && current !== null ? (current as Record<string, unknown>) : {};
-        await ops.fs.writeJson(join(ws, 'project.json'), { ...manifest, ...envelopeRepos(members, plan.primary) });
+        try {
+            const manifest = (await ops.fs.readJson(join(ws, 'project.json'))) as Record<string, unknown> | null;
+            await ops.fs.writeJson(join(ws, 'project.json'), { ...manifest, ...envelopeRepos(members, plan.primary) }, manifest);
+        } catch (error) { return leftAsItIs(error, (why) => `Genie made ${normalize(ws)}, but did not record its repositories: ${why}`); }
     }
     for (const k of plan.knowledge) {
         const leaf = basename(k.from.replace(/[\\/]+$/, ''));

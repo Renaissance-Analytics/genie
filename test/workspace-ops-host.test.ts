@@ -1,3 +1,4 @@
+import { normalize } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { AgentRecord } from '../src/core/identity.js';
 import type { LiveSession } from '../src/core/roster.js';
@@ -53,6 +54,7 @@ function fakes(over: { entries?: Record<string, string[]>; files?: Record<string
             probe: (id) => ((over.running ?? []).includes(id) ? ({ running: true, turnState: 'idle', startedAt: 1, pendingApproval: null, failure: null } as unknown as LiveSession) : null),
             prompt: (id, text) => { calls.push(`prompt:${id}:${text.slice(0, 24)}`); return true; },
             stop: (id) => { calls.push(`stop:${id}`); return true; },
+            ended: async (id) => { calls.push(`ended:${id}`); return null; },
         },
         attention: { finished: () => finished },
         terminals: { list: () => [{ id: 'term_1', workspaceId: 'tynn' }, { id: 'term_2', workspaceId: 'fancy' }], close: (id) => { calls.push(`closeTerminal:${id}`); return true; } },
@@ -122,7 +124,7 @@ describe('adding a workspace', () => {
         expect(await previewAddWorkspace(f.ports, '/w/repo')).toMatchObject({ ok: true, kind: 'simple-repo' });
         expect(await previewAddWorkspace(f.ports, '/w/pre')).toMatchObject({ ok: true, kind: 'pre-init' });
         expect(await previewAddWorkspace(f.ports, '/w/env')).toMatchObject({ ok: true, kind: 'full-envelope' });
-        expect(await previewAddWorkspace(f.ports, '/w/none')).toEqual({ ok: false, reason: '/w/none does not exist; pick a folder that does' });
+        expect(await previewAddWorkspace(f.ports, '/w/none')).toEqual({ ok: false, reason: `${normalize('/w/none')} does not exist; pick a folder that does` });
         // Changed 2026-10-21 (the owner: "Look at Genie 1"): a PLAIN folder is a workspace too, as Genie 1's "Plain folder
         // … Genie can still make a workspace here" — wrapped, never git-inited, nothing of its own touched.
         expect(await previewAddWorkspace(f.ports, '/w/other')).toMatchObject({ ok: true, kind: 'other', steps: expect.not.arrayContaining([expect.objectContaining({ action: 'git init' })]) });
@@ -210,7 +212,7 @@ describe('creating a new workspace', () => {
         expect(await createWorkspace(f.ports, 'acme', ' ')).toEqual({ ok: false, reason: 'Choose where the workspace should live.' });
         expect(await createWorkspace(f.ports, '!!!', '/w')).toEqual({ ok: false, reason: 'Give the workspace a name it can be a folder for.' });
         expect(await createWorkspace(f.ports, 'acme', '/w')).toMatchObject({ ok: false, reason: expect.stringMatching(/acme\.agi is not empty/) });
-        expect(await createWorkspace(f.ports, 'acme', '/nowhere')).toMatchObject({ ok: false, reason: expect.stringMatching(/\/nowhere does not exist/) });
+        expect(await createWorkspace(f.ports, 'acme', '/nowhere')).toMatchObject({ ok: false, reason: expect.stringContaining(`${normalize('/nowhere')} does not exist`) });
         // `tynn` is registered already (the fakes'): a second one of that id is refused, not silently dropped after the writes.
         expect(await createWorkspace(f.ports, 'tynn', '/w')).toMatchObject({ ok: false, reason: expect.stringMatching(/already a workspace named tynn/) });
         expect(f.calls).toEqual([]);
@@ -315,8 +317,14 @@ describe('remove from Genie', () => {
     it('stops its agents, forgets the workspace and its agents, and says plainly that the folder was not touched', async () => {
         const f = fakes({ running: ['agent_a'] });
         expect(await removeWorkspace(f.ports, 'tynn')).toEqual({ ok: true, agentsForgotten: 2, path: '/w/tynn', folderUntouched: true });
-        expect(f.calls).toEqual(['stop:agent_a', 'forgetWorkspace:tynn']);
+        expect(f.calls).toEqual(['stop:agent_a', 'ended:agent_a', 'ended:agent_b', 'forgetWorkspace:tynn']);
         expect(f.agents().map((a) => a.id)).toEqual(['agent_c']);
         expect(await removeWorkspace(f.ports, 'tynn')).toEqual({ ok: false, reason: 'no workspace tynn' });
+    });
+    it('the keys of its agents could not be written down as owed: it stays, and is called by its name (Tynn #1016)', async () => {
+        const f = fakes();
+        const ports = { ...f.ports, registry: { ...f.ports.registry, nameOf: () => 'Field notes' }, leaveTynn: async () => { throw new Error('The disk is full.'); } };
+        expect(await removeWorkspace(ports, 'tynn')).toEqual({ ok: false, reason: 'Field notes stays here: Genie could not write down that the Tynn keys of its agents are to be taken back. The disk is full.' });
+        expect(f.agents()).toHaveLength(3);
     });
 });

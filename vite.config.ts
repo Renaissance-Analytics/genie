@@ -1,10 +1,15 @@
 import tailwindcss from '@tailwindcss/vite';
-import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 import { recordBundle } from './scripts/third-party-notices.mjs';
 
-/** Genie's version as built (src/main/genie-build-version.ts): the tests see the same value the main bundle is built with. */
-const { version: genieVersion } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
+/** In a test with a page only (test/helpers/node-sqlite.ts): what is built never has it, so a page that asks for a database still fails there. */
+const sqliteForPages = {
+    name: 'genie:sqlite-for-tests-with-a-page', enforce: 'pre' as const,
+    resolveId(this: { environment?: { name: string } }, id: string) {
+        return id === 'node:sqlite' && this.environment?.name === 'client' ? fileURLToPath(new URL('./test/helpers/node-sqlite.ts', import.meta.url)) : null;
+    },
+};
 
 /**
  * The renderer's build.
@@ -24,8 +29,7 @@ const { version: genieVersion } = JSON.parse(readFileSync(new URL('./package.jso
  */
 export default defineConfig({
     base: './',
-    plugins: [tailwindcss(), recordBundle('renderer')],
-    define: { __GENIE_VERSION__: JSON.stringify(genieVersion) },
+    plugins: [tailwindcss(), recordBundle('renderer'), ...(process.env['VITEST'] ? [sqliteForPages] : [])],
     build: {
         outDir: 'dist/renderer',
         emptyOutDir: true,

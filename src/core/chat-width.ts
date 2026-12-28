@@ -25,8 +25,8 @@ export const CHAT_DOCK_MIN = DOCK_WIDTH;
 /** What the view beside a pinned chat keeps, so pinning can never squeeze the work out of the window. */
 export const CHAT_DOCK_KEEP = 560;
 
-export function clampChatDockWidth(width: number, viewportWidth: number): number {
-    const max = Math.max(CHAT_DOCK_MIN, Math.floor(viewportWidth) - CHAT_DOCK_KEEP);
+export function clampChatDockWidth(width: number, viewportWidth: number, keep: number = CHAT_DOCK_KEEP): number {
+    const max = Math.max(CHAT_DOCK_MIN, Math.floor(viewportWidth) - keep);
     return Math.min(max, Math.max(CHAT_DOCK_MIN, Math.round(width)));
 }
 
@@ -41,9 +41,9 @@ export function clampChatDockWidth(width: number, viewportWidth: number): number
  * Before this, only a drag or an arrow key clamped: the dock opened at 520 in a 1024 px window, the view beside it got
  * 504 px, and the Dashboard dropped its Workspace column (Tynn #786).
  */
-export function chatDockDrawnWidth(preferred: number, viewportWidth: number | null): number {
+export function chatDockDrawnWidth(preferred: number, viewportWidth: number | null, keep: number = CHAT_DOCK_KEEP): number {
     if (viewportWidth === null) return Math.max(CHAT_DOCK_MIN, Math.round(preferred));
-    return clampChatDockWidth(preferred, viewportWidth);
+    return clampChatDockWidth(preferred, viewportWidth, keep);
 }
 
 export function readChatDockWidth(storage: WidthStorage | null | undefined): number {

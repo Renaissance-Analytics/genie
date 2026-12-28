@@ -1,12 +1,12 @@
 import { initTheme } from '@particle-academy/react-fancy';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { QuestionMedia } from '../core/question-media.js';
 import { extractFileRefs, type AskFileRef } from '../core/ask-file-refs.js';
 import type { DeckItem } from '../core/deck.js';
 import type { DisplayPost } from '../core/artboard.js';
 import { visualRefsOf } from '../core/question-visuals.js';
-import { activeQuestion, dropDraft, mergeDrafts, putDraft, type QuestionDrafts } from '../core/question-drafts.js';
+import { activeQuestion, dropDraft, mergeDrafts, putDraft, questionRead, queueWithLeft, type QuestionDraft, type QuestionDrafts } from '../core/question-drafts.js';
 import { QuestionApp } from './components/QuestionApp.js';
 import { questionBridge, type QuestionBridge, type QuestionView } from './question-bridge.js';
 import { localTransport } from './local-transport.js';
@@ -23,7 +23,8 @@ import './styles.css';
  * A push is frequent — every question asked or answered anywhere, by any agent — and it must never cost the person what
  * they are typing (the owner, 2026-10-15). So the drafts live HERE, keyed by question id (core/question-drafts.ts), not in
  * the form: a push merges into them (the window's own copy wins), the question the person picked stays picked while it
- * is asked, and every change is also handed to main, which keeps it if this window closes.
+ * is asked, and every change is also handed to main, which keeps it if this window closes. A question the person has begun
+ * to write in is their pick: whatever leaves or arrives, it stays in front of them (Tynn #1250).
  */
 type View = QuestionView;
 type Outcome = { ok: true } | { ok: false; reason: string };
@@ -33,7 +34,8 @@ type Drawer = { path: string; text?: string; media?: QuestionMedia; line?: numbe
 const namedPaths = (item: DeckItem): string[] =>
     extractFileRefs((item.answer.kind === 'form' ? item.answer.questions ?? [] : []).map((q) => q.question).join('\n\n')).map((ref) => ref.path);
 
-const idsOf = (v: View): string[] => (v.queue && v.queue.length > 0 ? v.queue : [v.item]).map((q) => q.id);
+const queueOf = (v: View): readonly DeckItem[] => (v.queue && v.queue.length > 0 ? v.queue : [v.item]);
+const idsOf = (v: View): string[] => queueOf(v).map((q) => q.id);
 
 function Question({ bridge }: { bridge: QuestionBridge }) {
     const [view, setView] = useState<View | null>(null);
@@ -60,6 +62,15 @@ function Question({ bridge }: { bridge: QuestionBridge }) {
             receive(v);
         });
     }, [bridge]);
+    // Each question's images as last handed to main: they go again only when they change (main/question-window.ts).
+    const imagesSent = useRef(new Map<string, QuestionDraft['images']>());
+    /** The person is done with it: nothing they wrote is waiting any more. */
+    const done = (id: string) => {
+        setDrafts((local) => dropDraft(local, id));
+        setPicked((p) => (p === id ? null : p));
+        imagesSent.current.delete(id);
+        void bridge.done?.(id);
+    };
     const settle = (call: Promise<Outcome>, id: string) => {
         setSending(true);
         setRefusal(null);
@@ -67,14 +78,16 @@ function Question({ bridge }: { bridge: QuestionBridge }) {
         void call
             .then((r) => {
                 if (!r.ok) { setRefusal({ id, reason: r.reason }); return; }
-                setDrafts((local) => dropDraft(local, id));
-                setPicked((p) => (p === id ? null : p));
+                done(id);
             })
             .catch((error: unknown) => { setRefusal({ id, reason: error instanceof Error ? error.message : String(error) }); })
             .finally(() => setSending(false));
     };
-    const shown = view ? activeQuestion({ picked, shown: view.item.id, queue: idsOf(view) }) : null;
-    const shownItem = view ? (view.queue ?? []).find((q) => q.id === shown) ?? view.item : null;
+    const queue = view ? queueWithLeft(queueOf(view), drafts) : [];
+    const shown = view ? activeQuestion({ picked, shown: view.item.id, queue: queue.map((q) => q.id) }) : null;
+    const latest = view ? queue.find((q) => q.id === shown) ?? view.item : null;
+    // The version in front of the person: its files are the ones it names.
+    const shownItem = latest ? questionRead(latest, drafts[latest.id]) : null;
     const named = shownItem ? namedPaths(shownItem).join('\n') : '';
     // Which named files are there — asked when the shown question changes. A failed check offers every one (fails open, as Genie 1).
     useEffect(() => {
@@ -86,14 +99,23 @@ function Question({ bridge }: { bridge: QuestionBridge }) {
         return () => { live = false; };
     }, [bridge, shown, named]);
     // THE SHOWN QUESTION'S VISUALS (Tynn #835): asked for when the question shown (or its revision) changes and it has any.
-    const [visuals, setVisuals] = useState<{ key: string; posts: DisplayPost[]; error?: string } | null>(null);
-    const visualKey = shownItem && shownItem.answer.kind === 'form' && visualRefsOf(shownItem.answer.questions ?? []).length > 0 ? `${shownItem.id}:${shownItem.revision ?? 0}` : '';
+    // The host answers for the question as it is now; those of the version in front of the person stay beside them.
+    const [visuals, setVisuals] = useState<{ id: string; posts: DisplayPost[]; error?: string } | null>(null);
+    const visualKey = latest && latest.answer.kind === 'form' && visualRefsOf(latest.answer.questions ?? []).length > 0 ? `${latest.id}:${latest.revision ?? 0}` : '';
     useEffect(() => {
         if (!shown || visualKey === '' || !bridge.visuals) return;
         let live = true;
         bridge.visuals(shown)
-            .then((r) => { if (live) setVisuals(r.ok ? { key: visualKey, posts: r.posts } : { key: visualKey, posts: [], error: r.reason }); })
-            .catch((error: unknown) => { if (live) setVisuals({ key: visualKey, posts: [], error: error instanceof Error ? error.message : String(error) }); });
+            .then((r) => {
+                if (!live) return;
+                setVisuals((had) => {
+                    const before = had?.id === shown ? had.posts : [];
+                    if (!r.ok) return { id: shown, posts: before, error: r.reason };
+                    const now = new Set(r.posts.map((p) => p.id));
+                    return { id: shown, posts: [...before.filter((p) => !now.has(p.id)), ...r.posts] };
+                });
+            })
+            .catch((error: unknown) => { if (live) setVisuals((had) => ({ id: shown, posts: had?.id === shown ? had.posts : [], error: error instanceof Error ? error.message : String(error) })); });
         return () => { live = false; };
     }, [bridge, shown, visualKey]);
     // The drawer belongs to the question it was opened from: another question shown closes it, and the window narrows back.
@@ -127,7 +149,7 @@ function Question({ bridge }: { bridge: QuestionBridge }) {
             drafts={drafts}
             existing={existing !== null && existing.id === shown ? existing.set : null}
             drawer={open}
-            visuals={visuals !== null && visuals.key === visualKey && visualKey !== '' ? { posts: visuals.posts, ...(visuals.error ? { error: visuals.error } : {}) } : null}
+            visuals={visuals !== null && visuals.id === shown ? { posts: visuals.posts, ...(visuals.error ? { error: visuals.error } : {}) } : null}
             drawerFull={open !== null && drawerFull !== null && drawerFull.id === open.id && drawerFull.path === open.path}
             onDrawerFull={(full) => setDrawerFull(full && open ? { id: open.id, path: open.path } : null)}
             maximized={maximized}
@@ -143,13 +165,19 @@ function Question({ bridge }: { bridge: QuestionBridge }) {
             }}
             onDraft={(id, draft) => {
                 setDrafts((local) => putDraft(local, id, draft));
-                void bridge.draft?.(id, draft);
+                setPicked(id);
+                const { images, ...words } = draft;
+                const changed = imagesSent.current.get(id) !== images;
+                imagesSent.current.set(id, images);
+                void bridge.draft?.(id, changed ? { ...words, images: images ?? [] } : words);
             }}
-            onAnswer={(selections, notes, id, images) => settle(bridge.answer(selections, notes, id, images), id)}
+            onAnswer={(selections, notes, id, images, revision) => settle(bridge.answer(selections, notes, id, images, revision), id)}
             onLater={() => { setPicked(null); void bridge.later(); }}
             // Said beside the buttons like a refused answer — a Dismiss that did nothing must not look like one that worked.
             // The notes the person wrote in the form go with it — the agent reads why, or what to do instead.
-            onDismiss={(notes, id) => settle(bridge.dismiss(notes, id), id)}
+            onDismiss={(notes, id, revision) => settle(bridge.dismiss(notes, id, revision), id)}
+            onTell={(text, id, agentId) => settle(bridge.tell(agentId, text), id)}
+            onLetGo={done}
         />
     );
 }

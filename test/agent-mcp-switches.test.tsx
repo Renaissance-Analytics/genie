@@ -82,7 +82,9 @@ describe('enforced where the session is launched', () => {
 
     it('both providers’ drivers are built with it, from the record being launched', () => {
         const host = src('src/main/session-host.ts');
-        expect(host.match(/\.\.\.mcpPolicyOptions\(record, extras\?\.mcpServers \?\? \[\], extras\?\.workspaceMcpOff \?\? \[\]\)/g) ?? []).toHaveLength(2);
+        expect(host.match(/\.\.\.mcpPolicyOptions\(record, extras\?\.mcpServers \?\? \[\], extras\?\.workspaceMcpOff \?\? \[\](?:\)|, extras\?\.mcpHeldOff \?\? \[\]\))/g) ?? []).toHaveLength(2);
+        // Codex merges two entries of one name, so for Codex the files' own go off as well (Tynn #1230).
+        expect(host).toMatch(/new CodexDriver\(\{.*mcpPolicyOptions\(record, extras\?\.mcpServers \?\? \[\], extras\?\.workspaceMcpOff \?\? \[\], extras\?\.mcpHeldOff \?\? \[\]\)/);
         expect(host).not.toMatch(/inheritedPolicy/);
     });
 });
@@ -170,6 +172,6 @@ describe('carried to every window', () => {
     });
 
     it('the agent’s Skills page draws the switches from its record', () => {
-        expect(src('src/renderer/components/AgentView.tsx')).toMatch(/<McpServerSwitches rows=\{ops\.mcp\} agentName=\{agent\.name\} onSet=\{ops\.onSetMcpServer\} \/>/);
+        expect(src('src/renderer/components/AgentView.tsx')).toMatch(/<McpServerSwitches rows=\{ops\.mcp\} notUsed=\{ops\.codexNotUsed\} onPutBack=\{ops\.onPutBackEntry\} agentName=\{agent\.name\} onSet=\{ops\.onSetMcpServer\} \/>/);
     });
 });

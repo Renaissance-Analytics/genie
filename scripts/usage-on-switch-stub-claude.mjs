@@ -5,17 +5,21 @@
  *
  * It answers what Genie asks of Claude Code, per CLAUDE_CONFIG_DIR, as the real CLI does:
  *  - `auth status --json`: who is signed in where, from `status.json` beside this file (the default home: no variable);
+ *  - `auth login`: it names a page, asks for the code and, once one came, is signed in as `login.json` beside this file says for
+ *    that folder (Tynn #1325);
  *  - `--print --input-format stream-json` with `--no-session-persistence`: Genie's usage probe. It waits PROBE_DELAY_MS (so the
  *    window's "Reading usage…" can be seen), reports that folder's limits as a `rate_limit_event`, and ends the turn;
  *    A folder whose entry names `fail` (a Claude Code assistant `error`, e.g. "oauth_org_not_allowed", Tynn #789) reports no
  *    limit: its probe turn ends with that error, as the real CLI's does when the account may not be used;
  *  - the same without it: an agent. Its first turn reports the folder's limit; a prompt that asks for "a long piece of work"
- *    then stays open for HOLD_MS (the agent is busy, so it cannot move at a clean idle); any other turn ends at once.
+ *    then runs one Bash call that takes HOLD_MS (the agent is busy: a switch ends the call after 30 seconds, Tynn #1248); one that asks
+ *    it to "ask Claude Design" gets a tool call refused for want of `/design-login`, in Claude Code's own words (Tynn #1381); any other
+ *    turn ends at once. What an agent is sent is a line in `said.jsonl` beside this file.
  * Every launch is written to `calls.jsonl` beside this file (its arguments and folder), which is how the row proves the probe
  * ran in the right folder with the right flags. prism-acp hands the child a filtered environment, so the place is beside the
  * file, never a variable.
  */
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -33,11 +37,24 @@ if (args[0] === 'auth' && args[1] === 'status') {
     console.log(JSON.stringify(s)); process.exit(0);
 }
 
+if (args[0] === 'auth' && args[1] === 'login') {
+    console.log("If the browser didn't open, visit: https://claude.ai/oauth/authorize?code=true&client_id=stand-in&state=proof");
+    process.stdout.write('Paste code here if prompted > ');
+    let got = '';
+    for await (const chunk of process.stdin.setEncoding('utf8')) { got += chunk; if (got.includes('\n')) break; }
+    if (!got.includes('\n')) process.exit(1);
+    writeFileSync(join(HERE, 'status.json'), JSON.stringify({ ...status(), [dir ?? '']: JSON.parse(readFileSync(join(HERE, 'login.json'), 'utf8'))[dir ?? ''] }));
+    console.log('Login successful.');
+    process.exit(0);
+}
+
 const PROBE_DELAY_MS = 4_000;
 const HOLD_MS = 240_000;
 const CLI_VERSION = '2.1.330';
 const SESSION = '5b0c6a1e-84d2-4c3f-9e7a-1084aaaa0001';
 const MODELS = [{ value: 'default', displayName: 'Default (recommended)', description: 'Use the default model', resolvedModel: 'claude-opus-5-5' }];
+/** What Claude Code answers a Design tool in a session with no terminal (test/no-design-login-1381.test.tsx has the measured one). */
+const DESIGN_REFUSED = 'DesignSync needs design-system authorization, and /design-login cannot run in this non-interactive session. Run claude in a terminal on this machine and use /design-login there, then retry.';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const send = (frame) => process.stdout.write(`${JSON.stringify(frame)}\n`);
 const event = (e) => send({ type: 'stream_event', session_id: SESSION, parent_tool_use_id: null, event: e });
@@ -55,7 +72,7 @@ function limit() {
 }
 
 let turn = 0;
-async function answer(n, long) {
+async function answer(n, long, design) {
     const id = `msg_1084_${n}`;
     send({ type: 'system', subtype: 'init', session_id: SESSION, claude_code_version: CLI_VERSION, model: 'claude-opus-5-5', tools: [], mcp_servers: [], cwd: process.cwd() });
     // `delayMs` in status.json, else: the default home's read is slower, so the row can see "Reading usage…" right after
@@ -73,12 +90,22 @@ async function answer(n, long) {
     if (reported) send({ type: 'rate_limit_event', rate_limit_info: reported, session_id: SESSION });
     event({ type: 'message_start', message: { id, usage: { input_tokens: 5, output_tokens: 1 } } });
     event({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
-    const words = !probe && long ? Math.ceil(HOLD_MS / 1000) : 1;
-    for (let i = 0; i < words; i++) {
-        event({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: `${i === 0 ? '' : ' '}${probe ? 'OK' : `working${i}`}` } });
-        if (words > 1) await sleep(1000);
-    }
+    const words = 1;
+    event({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: probe ? 'OK' : 'working' } });
     event({ type: 'content_block_stop', index: 0 });
+    if (!probe && long) {
+        event({ type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: `toolu_${n}`, name: 'Bash', input: {} } });
+        event({ type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ command: 'npm run build', description: 'Build it' }) } });
+        event({ type: 'content_block_stop', index: 1 });
+        await sleep(HOLD_MS);
+        send({ type: 'user', session_id: SESSION, parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `toolu_${n}`, content: 'built' }] } });
+    }
+    if (!probe && design) {
+        event({ type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: `toolu_${n}`, name: 'DesignSync', input: {} } });
+        event({ type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{}' } });
+        event({ type: 'content_block_stop', index: 1 });
+        send({ type: 'user', session_id: SESSION, parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `toolu_${n}`, is_error: true, content: DESIGN_REFUSED }] } });
+    }
     event({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: words } });
     event({ type: 'message_stop' });
     send({ type: 'assistant', session_id: SESSION, parent_tool_use_id: null, message: { id, model: 'claude-opus-5-5', content: [{ type: 'text', text: probe ? 'OK' : `turn ${n} done` }], usage: { input_tokens: 5, output_tokens: words } } });
@@ -96,8 +123,11 @@ function handle(frame) {
         const n = ++turn;
         const content = frame.message?.content;
         const said = typeof content === 'string' ? content : Array.isArray(content) ? content.map((b) => (b && b.type === 'text' ? b.text : '')).join(' ') : '';
-        const long = said.includes('long piece of work');
-        chain = chain.then(() => answer(n, long)).catch((e) => process.stderr.write(`[1084-stub] turn failed: ${e?.message ?? e}\n`));
+        // What is asked now, not what Genie carried above it: a new chat opens with the record, the long piece of work in it (Tynn #1244).
+        const asked = said.split('\n---\n').at(-1);
+        const long = asked.includes('long piece of work'), design = asked.includes('ask Claude Design');
+        if (!probe) appendFileSync(join(HERE, 'said.jsonl'), `${JSON.stringify({ at: Date.now(), dir, text: said })}\n`);
+        chain = chain.then(() => answer(n, long, design)).catch((e) => process.stderr.write(`[1084-stub] turn failed: ${e?.message ?? e}\n`));
     }
 }
 let buffer = '';

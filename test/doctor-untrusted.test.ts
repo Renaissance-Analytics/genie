@@ -92,8 +92,13 @@ describe('a shell call while untrusted', () => {
         void d.ask().then((a) => { answer = a; });
         await new Promise((r) => setTimeout(r, 25));
         expect(answer).toBeNull();
-        expect((await d.call('agentWaiting', {})).json).toMatchObject({ ok: true, waiting: { what: expect.stringContaining('git status'), options: ['allow_once', 'reject_once'] } });
-        expect((await d.call('answerApproval', { option: 'reject_once' })).isError).toBe(false);
+        const { json } = await d.call('agentWaiting', {});
+        expect(json).toMatchObject({ ok: true, waiting: { request: expect.any(String), what: expect.stringContaining('git status'), options: ['allow_once', 'reject_once'] } });
+        // It answers the request it names, and says which one (Tynn #1332).
+        expect((await d.call('answerApproval', { option: 'reject_once' })).isError).toBe(true);
+        expect((await d.call('answerApproval', { request: 'another', option: 'reject_once' })).json.error).toContain('git status');
+        expect(answer).toBeNull();
+        expect((await d.call('answerApproval', { request: json.waiting.request, option: 'reject_once' })).isError).toBe(false);
         await new Promise((r) => setTimeout(r, 25));
         expect(answer).toEqual({ outcome: 'selected', optionId: 'reject_once' });
         expect((await d.call('agentWaiting', {})).json).toMatchObject({ ok: true, waiting: null });

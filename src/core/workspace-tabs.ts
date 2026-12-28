@@ -67,6 +67,8 @@ export type StripItem =
     | { readonly kind: 'artboard' }
     /** The workspace's disk by category, and its .trash (Tynn #697): where this window's host can measure it. */
     | { readonly kind: 'storage' }
+    /** What applies in the workspace, and what is open (Tynn #1290). Always there. */
+    | { readonly kind: 'compliance' }
     | { readonly kind: 'add' }
     | { readonly kind: 'settings' };
 
@@ -88,6 +90,9 @@ export function tabStrip(state: TabsState, openAgents: ReadonlyArray<{ id: strin
         // IssueWatch's view (Tynn #806): only for a workspace linked to a Tynn project — the others have nothing to show.
         ...(extra.github ? [{ kind: 'github' as const }] : []),
         ...(extra.storage ? [{ kind: 'storage' as const }] : []),
+        // COMPLIANCE (Tynn #1290; the owner, 2026-12-23: "it's a tab in every workspace"): always there, and after the tabs a person made, so
+        // each of those stays where they put it. Like the other built-in tabs it is in no saved layout.
+        { kind: 'compliance' },
         { kind: 'add' },
         { kind: 'settings' },
     ];

@@ -7,6 +7,7 @@ import { agentRecord, mintAgentId } from '../core/identity.js';
 import { osaHomeFiles, writeOsaHome, type OsaFacts } from '../core/osa-home.js';
 import { omarchyFacts } from './omarchy-skills.js';
 import type { StreamEvent } from '../core/stream-event.js';
+import { wholeReplies } from '../core/whole-replies.js';
 import { doctorDataTools } from './doctor-data.js';
 import { DoctorRun } from './doctor-run.js';
 import { doctorPrompt } from './doctor-prompt.js';
@@ -97,7 +98,7 @@ export async function runDoctor(): Promise<void> {
     const osa: DoctorOsa = {
         tell: async (text) => (host.prompt(record.id, text, 'doctor') ? { ok: true } : { ok: false, reason: 'genie is not running' }),
         ask: (text, timeoutMs) => askAndWait(host, record.id, text, timeoutMs),
-        transcript: (limit) => host.rowsFor(record.id).slice(-limit).map((r) => ({ at: r.at, kind: r.event.kind, text: textOf(r.event) })),
+        transcript: (limit) => wholeReplies(host.rowsFor(record.id).slice(-limit)).map((r) => ({ at: r.at, kind: r.event.kind, text: textOf(r.event) })),
         status: () => ({ ...(host.probe(record.id) ?? { running: false }) }),
     };
     const server = genieMcpServer({ registrations: doctorTools(osa, facts), port: 0 });
@@ -125,7 +126,7 @@ export async function runDoctor(): Promise<void> {
     // Your message WITH its files (picked, dropped, pasted images): the same content-block path as Genie's composer.
     ipcMain.handle('doctor:prompt', (_e, text: unknown, files: unknown) => doctorPrompt(host, record.id, text, files));
     ipcMain.handle('doctor:start', () => host.start(record, osaDir));
-    ipcMain.handle('doctor:answer-approval', (_e, optionId: unknown, note: unknown) => (typeof optionId === 'string' ? host.answerApproval(record.id, optionId, typeof note === 'string' ? note : '').ok : false));
+    ipcMain.handle('doctor:answer-approval', (_e, optionId: unknown, note: unknown, request: unknown) => (typeof optionId === 'string' ? host.answerApproval(record.id, optionId, typeof note === 'string' ? note : '', typeof request === 'string' ? request : null) : { ok: false, reason: 'no option was chosen' }));
     const win = new BrowserWindow({
         width: 1280,
         height: 840,

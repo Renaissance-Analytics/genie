@@ -303,7 +303,7 @@ describe('its chat’s status line, and its dot in the activity list, say the sa
     it('every window’s chat is given it from the snapshot', () => {
         const app = readFileSync('src/renderer/App.tsx', 'utf8');
         expect(app).toMatch(/const chatComing = chatDetail === null \? null : comingOf\(snapshot, chatDetail\.agent\.id\)/);
-        expect(app).toMatch(/chatThreadFrom\(chatDetail, chatSubject, chatAgents, Date\.now, chatLines, chatComing\)/);
+        expect(app).toMatch(/chatThreadFrom\(chatDetail, chatSubject, chatAgents, Date\.now, chatLines, chatComing, olderChat\.pages\)/);
     });
     it('the activity list’s dot', () => {
         const dot = (r: AgentRow) => {

@@ -330,3 +330,36 @@ describe('bytes cross in chunks, staged per connection, taken only by a call tha
         expect(ro.connections()).toHaveLength(1);
     });
 });
+
+describe('a phone that only reads starts no agent, whatever its page would ask (Tynn #1220)', () => {
+    // The methods by name, not by how the protocol classes them: one classed as a read by mistake is a red here.
+    const STARTS = [
+        ['agents.restart', 'agent_a', 'graceful'], ['agents.restart', 'agent_a', 'fresh'], ['openAgent', 'agent_a'], ['prompt', 'agent_a', 'hello'],
+        ['resolvePrompt', 'agent_a', 'p1', 'restart'], ['resumeLimit', 'agent_a'], ['agents.switchDriver', 'agent_a', 'codex'], ['features.act', { kind: 'toolchain.update' }],
+    ] as const;
+    const phone = async (preAuth: { label: string; isOwner: boolean; workspaceId: string | null; readonly: boolean }) => {
+        const conns: Array<(c: ReturnType<typeof inMemoryPair>['server']) => void> = [];
+        new RemoteHost({ confirm: allowEveryPairing, api: api.api, hostName: 'alphar', baton: new Baton(), pins: new PairingPins({ now: () => now, random: () => 0.5 }), devices, transport: { onConnection: (cb) => { conns.push(cb); return () => {}; } } });
+        const pair = inMemoryPair();
+        for (const cb of conns) cb({ ...pair.server, preAuth });
+        const c = client(pair.client);
+        expect(await c.hello({ kind: 'relay' }, { profile: 'mobile' })).toMatchObject({ kind: 'welcome', readonly: preAuth.readonly });
+        return c;
+    };
+    const asked = () => api.calls.map((c) => c.method).filter((m) => STARTS.some(([s]) => s === m));
+
+    it.each([['a guest of one workspace', false, 'tynn'], ['the owner’s own read-only link', true, null]] as const)('%s: refused as read-only, control of the machine too, and the host is never asked', async (_who, isOwner, workspaceId) => {
+        const c = await phone({ label: 'viewer', isOwner, workspaceId, readonly: true });
+        const refused = { ok: false, reason: 'viewer has read-only access to alphar' };
+        expect(await c.call('baton.take', { force: true })).toMatchObject(refused);
+        for (const [method, ...args] of STARTS) expect(await c.call(method, ...args), method).toMatchObject(refused);
+        expect(asked()).toEqual([]);
+    });
+
+    it('CONTROL: the owner’s phone that may write starts one', async () => {
+        const c = await phone({ label: 'owner', isOwner: true, workspaceId: null, readonly: false });
+        expect(await c.call('baton.take')).toMatchObject({ ok: true });
+        expect(await c.call('agents.restart', 'agent_a', 'graceful')).toMatchObject({ ok: true });
+        expect(asked()).toEqual(['agents.restart']);
+    });
+});

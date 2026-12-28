@@ -41,6 +41,17 @@ function sourceFiles(dir: string): string[] {
         return /\.(ts|tsx)$/.test(name) && !name.endsWith('.d.ts') ? [relative(ROOT, p).split('\\').join('/')] : [];
     });
 }
+/** src/ once, for every test here: its files, and each one's code. Making the code of all of them is what takes the time. */
+let files: readonly string[] | null = null;
+const srcFiles = (): readonly string[] => (files ??= sourceFiles(join(ROOT, 'src')));
+const codes = new Map<string, string>();
+const srcCode = (file: string): string => {
+    let code = codes.get(file);
+    if (code === undefined) codes.set(file, code = codeOf(file, readFileSync(join(ROOT, file), 'utf8')));
+    return code;
+};
+/** Whichever test is the first to need all of src/ waits for it: room for a machine that is busy with the other test files. */
+const ALL_OF_SRC_MS = 30_000;
 /**
  * WHERE GENIE BUILDS A REQUEST TO TYNN, so where the removed paths are checked (coordinator ruling 2026-12-16): the Tynn
  * modules of src/core and src/main, and the other files that join Tynn's API base. A file that builds a Tynn API path
@@ -49,6 +60,8 @@ function sourceFiles(dir: string): string[] {
 const TYNN_MODULE = /^src\/(core|main)\/tynn(-[a-z0-9-]+)?\.ts$/;
 const TYNN_CALLERS: readonly string[] = [
     'src/core/release-tag.ts',
+    'src/main/agent-archive.ts',
+    'src/main/agent-sync-queue.ts',
     'src/main/agi-remote-host.ts',
     'src/main/proof-of-done.ts',
     'src/main/release-tag-gate.ts',
@@ -128,7 +141,7 @@ describe('the allowlist', () => {
                 expect(existsSync(join(ROOT, f)), f).toBe(true);
             }
             for (const t of a.tokens) {
-                const used = a.files.some((f) => codeOf(f, readFileSync(join(ROOT, f), 'utf8')).includes(t));
+                const used = a.files.some((f) => srcCode(f).includes(t));
                 expect(used, `"${t}" no longer occurs in ${a.files.join(', ')}: drop it`).toBe(true);
             }
         }
@@ -151,15 +164,15 @@ describe('the allowlist', () => {
 
 describe('the tree', () => {
     it('every file that builds a Tynn API path is in the path scope (and every named caller still does)', () => {
-        const callers = sourceFiles(join(ROOT, 'src')).filter((f) => BUILDS_TYNN_PATHS.test(codeOf(f, readFileSync(join(ROOT, f), 'utf8'))));
+        const callers = srcFiles().filter((f) => BUILDS_TYNN_PATHS.test(srcCode(f)));
         expect(callers.filter((f) => !inPathScope(f))).toEqual([]);
         for (const f of TYNN_CALLERS) expect(callers, `${f} no longer builds a Tynn path: drop it`).toContain(f);
-    });
+    }, ALL_OF_SRC_MS);
 
     it('src/ carries no removed Tynn path and no retired word outside the allowlist', () => {
-        const found = sourceFiles(join(ROOT, 'src')).flatMap((f) => hits(f, readFileSync(join(ROOT, f), 'utf8')));
+        const found = srcFiles().flatMap((f) => hitsIn(f, srcCode(f), CUTOVER_ALLOW, PATHS, inPathScope(f)));
         expect(found.map((h) => `${h.file}: ${h.what} … ${h.near}`)).toEqual([]);
-    });
+    }, ALL_OF_SRC_MS);
 });
 
 describe('"wish" is a value exchanged with Tynn, never shown (coordinator 2026-12-16)', () => {

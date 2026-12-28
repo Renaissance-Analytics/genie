@@ -22,4 +22,10 @@ describe('thin scrollbars', () => {
         expect(sheets.match(/scrollbar-width:\s*auto/g) ?? []).toHaveLength(0);
         expect(sheets.match(/::-webkit-scrollbar\s*\{[^}]*width/g) ?? []).toHaveLength(0);
     });
+
+    it("the launcher's windows too: one rule in the sheet every one of them carries (Tynn #1232)", () => {
+        const rules = css('../native/launcher/ui/base.css').match(/(^|\n)\*\{[^}]*scrollbar-width[^}]*\}/g) ?? [];
+        expect(rules).toHaveLength(1);
+        expect(rules[0]).toMatch(/scrollbar-width:thin;scrollbar-color:rgba\([^)]*\) transparent/);
+    });
 });

@@ -19,6 +19,7 @@
 
 pub mod archive;
 pub mod argquote;
+pub mod asked;
 pub mod components;
 pub mod control;
 #[cfg(unix)]

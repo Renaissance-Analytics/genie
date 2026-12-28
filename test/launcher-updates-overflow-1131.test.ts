@@ -91,6 +91,25 @@ describe('a tool used by many processes (#1131)', () => {
         expect(p.said.filter((m) => m.kind === 'applyTool')).toEqual([{ kind: 'applyTool', tool: 'php', version: '8.4.15', confirmed: true }]);
     });
 
+    it('A SECURITY NOTICE WITH NO VERSION TO GO TO: its words stay, with no “newer” and no button (Tynn #1241)', () => {
+        const p = load();
+        const words = 'PHP 8.1 is no longer supported and gets no security fixes; move to 8.4.27';
+        const notice = { tool: 'php', label: 'PHP', installed: '8.1.33', to: null, tone: 'security-update', advisory: words };
+        const said = () => { const r = p.row('php')!; return [r.querySelector('.ver')!.textContent, r.querySelector('.why')!.textContent, r.querySelector('button')]; };
+        for (const over of [{}, { refused: 'php has no newer version to install.' }]) {
+            const v = view({});
+            v.tools.rows = [{ ...notice, ...over } as never];
+            p.render(v);
+            expect(said()).toEqual(['8.1.33', words, null]);
+        }
+        // CONTROL: with a version it is offered, and named.
+        const v = view({});
+        v.tools.rows = [{ ...notice, to: '8.1.34' } as never];
+        p.render(v);
+        expect(p.row('php')!.querySelector('.ver')!.textContent).toBe('8.1.33 → 8.1.34');
+        expect(p.row('php')!.querySelector('button')!.textContent).toBe('Update');
+    });
+
     it('one process reads "Used by 1 process"; Docker counts the services it stops', () => {
         const p = load();
         p.render(view({ warning: 'orbit-api queue worker is running on PHP right now.', affected: ['orbit-api queue worker'] }));

@@ -1,12 +1,15 @@
-import { closeSync, openSync, readFileSync, readlinkSync, readSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, statSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
 import { ACP_PROVIDERS } from '../core/engine.js';
 import { type ProviderAccountHome } from '../core/accounts.js';
-import { judgeProviderHealth, type CommandAnswer, type ProgramFile, type ProviderHealth } from '../core/provider-health.js';
+import { cliAnswers, couldNotCheck, judgeProviderHealth, type CommandAnswer, type ProgramFile, type ProviderHealth, type UncheckedProvider } from '../core/provider-health.js';
+import { shownLine } from '../core/claude-start-failure.js';
+import { barredError, barredFile } from './barred-file.js';
 import { providerLogin } from '../core/provider-login.js';
 import type { CopyUsed } from '../core/provider-copies.js';
+import { ownCopies } from '../core/provider-own-copies.js';
 import { providerChoiceFile, readProviderChoice } from './provider-choice.js';
-import { occupiedBy, providerCopy, providerOnPath, resolveProviderProgram } from '../core/provider-program.js';
+import { barredProgram, npmShimTarget, occupiedBy, providerCopy, providerOnPath, resolveProviderProgram } from '../core/provider-program.js';
 import { platformArgv, type Platform } from '../core/toolchain.js';
 
 /**
@@ -32,30 +35,22 @@ export interface ProviderHealthPorts {
     readonly realpath: (path: string) => string;
     /** What a link names, there or not; `null` when it is no link. */
     readonly linkTarget?: (path: string) => string | null;
+    /** Why a path that is there could not be looked at (Tynn #1259); `null` when it is just not there. Absent = not asked. */
+    readonly barred?: (path: string) => string | null;
     /** The program the person chose for this provider (Tynn #577), or `null`. */
     readonly chosen: (provider: string) => string | null;
     readonly now: () => number;
+    /** The names in a folder, none when it is not there: the copies other apps keep (Tynn #1229). Absent = not looked for. */
+    readonly names?: (dir: string) => readonly string[];
     readonly run: (binary: string, args: readonly string[], options?: { readonly timeoutMs?: number; readonly env?: Readonly<Record<string, string>>; readonly input?: string; readonly endInputOnOutput?: string }) => Promise<{ readonly exitCode: number; readonly stdout: string; readonly streams?: { readonly stdout: string; readonly stderr: string } }>;
 }
 
-const VERSION_TIMEOUT_MS = 20_000;
-const STATUS_TIMEOUT_MS = 30_000;
-/** npm's batch shim names its target relative to itself, in both of its shapes (with a `%_prog%` interpreter, or none). */
-const SHIM_TARGET = /"%dp0%\\([^"%\r\n]+)"/;
 /**
- * The file an npm shim runs, read the way cmd runs it. The shim's `IF EXIST "%dp0%\node.exe" (SET "_prog=%dp0%\node.exe")
- * ELSE (SET "_prog=node")` is a PROBE for an optional interpreter, not the target: without that node.exe beside it cmd
- * runs `node` from PATH (Tynn #712). So conditionals and assignments are skipped, and the target is the first
- * `"%dp0%\..."` on a line that runs something.
+ * A CLI of 200 MB the machine has not read before (just installed or updated, or the first start after a restart) is read
+ * whole by its virus scanner first: 20 s was not enough on a slow one, and cutting it off made the next try begin again (#1229).
  */
-export function npmShimTarget(shimText: string): string | undefined {
-    for (const line of shimText.split(/\r?\n/)) {
-        if (/^\s*(?:IF\s|SET\s|\))/i.test(line)) continue;
-        const target = SHIM_TARGET.exec(line)?.[1];
-        if (target) return target;
-    }
-    return undefined;
-}
+const VERSION_TIMEOUT_MS = 60_000;
+const STATUS_TIMEOUT_MS = 30_000;
 const RUNS_DIRECTLY =/\.(exe|com)$/i;
 const CLAUDE_NPM_PROGRAM = /[\\/]node_modules[\\/]@anthropic-ai[\\/]claude-code[\\/]bin[\\/]claude(\.exe)?$/i;
 
@@ -89,7 +84,7 @@ export function locateProviderProgram(provider: string, ports: ProviderHealthPor
     // THE SAME RESOLUTION AN AGENT'S START USES (session-host.ts providerBinary), so what is measured is what runs.
     const program = resolveProviderProgram(provider, ports);
     const first = providerOnPath(provider, ports);
-    if (program.kind === 'found' && program.using !== 'path') {
+    if (program.kind === 'found' && (program.using !== 'path' || ports.platform !== 'win32')) {
         return { ...file(ports.platform === 'win32' ? program.path : ports.realpath(program.path), ports, program.path), using: program.using };
     }
     if (ports.platform === 'win32') {
@@ -135,12 +130,18 @@ export async function checkProviderHealth(provider: string, ports: ProviderHealt
 
 async function measure(provider: string, ports: ProviderHealthPorts, program: Located, account?: ProviderAccountHome): Promise<ProviderHealth> {
     if (account && account.provider !== provider) throw new Error('The status probe needs an account of its provider');
-    const base = { provider, arch: ports.arch, checkedAt: ports.now() };
+    // Not to be looked at is not "not there" (Tynn #1259): there is no answer, and the check ends as one that could not be made.
+    const barred = program === null ? barredProgram((seen) => { locateProviderProgram(provider, { ...ports, ...seen }); }, ports)
+        : program.exists ? null : ((why) => (why === null || why === undefined ? null : { path: program.path, why }))(ports.barred?.(program.path));
+    if (barred !== null) throw barredError(barred.path, barred.why);
+    const { names } = ports;
+    const kept = program === null && names ? ownCopies(provider, { platform: ports.platform, isFile: ports.isFile, names, variable: (name) => (ports.platform === 'win32' ? variable(ports.env, name) : ports.env[name]) }) : [];
+    const base = { provider, arch: ports.arch, checkedAt: ports.now(), ownCopies: kept.map((copy) => copy.app) };
     const before = judgeProviderHealth({ ...base, program, version: null, status: null });
     if (program === null || program.configured === true || (before.fault !== null && !before.installed)) return before;
     const version = await answer(ports, ...argvFor(provider, program, ['--version'], ports), VERSION_TIMEOUT_MS);
     const ran = judgeProviderHealth({ ...base, program, version, status: null });
-    if (!ran.installed) return ran;
+    if (!cliAnswers(ran)) return ran;
     const statusArgs = providerLogin(provider)?.status.split(/\s+/).slice(1) ?? null;
     const own = account?.configDir !== undefined ? { [provider === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR']: account.configDir } : undefined;
     const status = statusArgs === null ? null : await answer(ports, ...argvFor(provider, program, statusArgs, ports), STATUS_TIMEOUT_MS, own);
@@ -149,16 +150,21 @@ async function measure(provider: string, ports: ProviderHealthPorts, program: Lo
 
 /**
  * THE BOOK every "is this provider installed / signed in" question reads: the last measurement per provider. Before a
- * check has answered it claims nothing (installed, signed in), as before; a check that throws leaves it not measured.
+ * check has answered it claims nothing (installed, signed in), as before; a check that throws leaves it not measured, with why.
  */
 export class ProviderHealthBook {
     readonly #check: (provider: string, own: boolean) => Promise<ProviderHealth>;
     readonly #latest = new Map<string, ProviderHealth>();
-    readonly #inFlight = new Map<string, Promise<ProviderHealth | null>>();
+    readonly #inFlight = new Map<string, { answer: Promise<ProviderHealth | null> }>();
+    /** Why the last check of a provider came to no answer (Tynn #1259). */
+    readonly #unchecked = new Map<string, string>();
 
-    /** `own`: asked by the update or repair that holds the CLI, which must not wait for that hold (Tynn #1163). */
-    constructor(check: (provider: string, own: boolean) => Promise<ProviderHealth>) {
+    readonly #log: (line: string) => void;
+
+    /** `own`: asked by the update or repair that holds the CLI, which must not wait for that hold (Tynn #1163). `log`: told why a check came to no answer. */
+    constructor(check: (provider: string, own: boolean) => Promise<ProviderHealth>, log: (line: string) => void = () => {}) {
         this.#check = check;
+        this.#log = log;
     }
 
     latest(provider: string): ProviderHealth | null {
@@ -169,27 +175,71 @@ export class ProviderHealthBook {
         return this.#latest.get(provider)?.installed ?? true;
     }
 
+    /** Why a CLI that is there does not run, in words; `null` when it runs, is not there, or was not measured. */
+    problem(provider: string): string | null {
+        const health = this.#latest.get(provider);
+        return !health || health.installed || health.fault === 'missing' ? null : health.words;
+    }
+
     signedIn(provider: string): boolean {
         return this.#latest.get(provider)?.signedIn !== false;
+    }
+
+    /** Why it could not be checked, in words; `null` when it was, or was not asked yet. */
+    unchecked(provider: string): string | null {
+        return this.#unchecked.get(provider) ?? null;
+    }
+
+    /** Measured now, for what the person reads: a check that came to no answer is said as that, never left out (Tynn #1259). */
+    async told(provider: string): Promise<ProviderHealth | UncheckedProvider> {
+        // A second time when the first was overtaken by an install (`outdated`): it has no reason of its own to give.
+        const health = await this.refresh(provider) ?? (this.unchecked(provider) === null ? await this.refresh(provider) : null);
+        return health ?? couldNotCheck(provider, this.unchecked(provider) ?? 'The check came to no answer.');
+    }
+
+    /** Asked before somebody is told it cannot run (Diagnose, a switch): a reading that says so is taken again (Tynn #1229). */
+    async again(provider: string): Promise<void> {
+        if (!this.installed(provider)) await this.refresh(provider);
     }
 
     /** Measure one provider now (one check at a time per provider). */
     refresh(provider: string): Promise<ProviderHealth | null> {
         const running = this.#inFlight.get(provider);
-        if (running) return running;
-        const run = this.#check(provider, false).then(
-            (health) => { this.#latest.set(provider, health); return health; },
-            () => { this.#latest.delete(provider); return null; },
-        ).finally(() => this.#inFlight.delete(provider));
-        this.#inFlight.set(provider, run);
-        return run;
+        if (running) return running.answer;
+        const mine = { answer: Promise.resolve<ProviderHealth | null>(null) };
+        /** Its answer counts only while it is the check in flight (`outdated`). */
+        const settle = (health: ProviderHealth | null, error?: unknown): ProviderHealth | null => {
+            if (this.#inFlight.get(provider) !== mine) return this.latest(provider);
+            this.#inFlight.delete(provider);
+            this.#keep(provider, health, error);
+            return health;
+        };
+        this.#inFlight.set(provider, mine);
+        mine.answer = this.#check(provider, false).then((health) => settle(health), (error: unknown) => settle(null, error));
+        return mine.answer;
+    }
+
+    #keep(provider: string, health: ProviderHealth | null, error?: unknown): void {
+        if (health) { this.#latest.set(provider, health); this.#unchecked.delete(provider); return; }
+        this.#latest.delete(provider);
+        const said = shownLine((error instanceof Error ? error.message : String(error ?? '')).split(/\r?\n/)[0]!.trim());
+        if (error !== undefined) this.#log(`${provider} could not be checked: ${said}${error instanceof Error && typeof error.cause === 'string' ? ` [${error.cause}]` : ''}`);
+        this.#unchecked.set(provider, said === '' ? 'The check stopped and gave no reason.' : /[.!?]$/.test(said) ? said : `${said}.`);
+    }
+
+    /**
+     * The CLI has changed (an install, an update, a repair): a check still running began before that, so its answer no longer
+     * counts and the next `refresh` measures anew. It said "not installed" over an install that had just worked (Tynn #1229).
+     */
+    outdated(provider: string): void {
+        this.#inFlight.delete(provider);
     }
 
     /** Measure it now, for the update or repair of that CLI: beside a check that waits for the update to end. */
     measureNow(provider: string): Promise<ProviderHealth | null> {
         return this.#check(provider, true).then(
-            (health) => { this.#latest.set(provider, health); return health; },
-            () => { this.#latest.delete(provider); return null; },
+            (health) => { this.outdated(provider); this.#keep(provider, health); return health; },
+            (error: unknown) => { this.#keep(provider, null, error); return null; },
         );
     }
 
@@ -223,6 +273,8 @@ export function realProviderHealthPorts(run: ProviderHealthPorts['run'], env: Re
         realpath: (path) => { try { return realpathSync(path); } catch { return path; } },
         linkTarget: (path) => { try { return readlinkSync(path); } catch { return null; } },
         chosen: (provider) => readProviderChoice(providerChoiceFile(), provider),
+        barred: barredFile,
+        names: (dir) => { try { return readdirSync(dir); } catch { return []; } },
         now: Date.now, run,
     };
 }

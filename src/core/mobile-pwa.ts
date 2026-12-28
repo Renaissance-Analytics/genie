@@ -9,6 +9,8 @@
  * "Reconnecting", never a stale picture of the agents dressed as live.
  */
 
+import { createHash } from 'node:crypto';
+
 export const PWA_THEME = '#0b0b0f';
 
 export interface MobileManifest {
@@ -50,6 +52,38 @@ export function mobileManifest(hostName: string): MobileManifest {
 const escapeHtml = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 /**
+ * THE PAGE IS NEVER LEFT BLANK. The app is one script; a phone that changes networks while it loads has it dropped, and the
+ * page stayed empty for good. This hears that script fail and loads the page once more. Only a page that was not itself a
+ * reload does so, by the browser's own word (storage may be blocked), so it can never go round; after that it says what
+ * happened, with Try again. Nothing here waits on a clock: a slow load is left alone.
+ *
+ * Inside the HTML, not a file: a file of its own would be dropped with the other. The page's policy admits it by its hash.
+ */
+const PAGE_START = `(function () {
+    function say() {
+        if (!document.body) { document.addEventListener('DOMContentLoaded', say); return; }
+        var box = document.createElement('div'), words = document.createElement('p'), again = document.createElement('button');
+        box.setAttribute('data-mobile-start', 'failed');
+        box.setAttribute('role', 'alert');
+        box.style.cssText = 'position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;background:${PWA_THEME};color:#fafafa;font:15px/1.5 system-ui,sans-serif;text-align:center';
+        words.style.cssText = 'margin:0;max-width:22rem;overflow-wrap:anywhere';
+        words.textContent = 'A part of this page did not arrive from ' + location.hostname + '. Check that this phone is on your tailnet, then try again.';
+        again.type = 'button';
+        again.textContent = 'Try again';
+        again.style.cssText = 'min-height:44px;padding:0 20px;border:0;border-radius:8px;background:#3b82f6;color:#fff;font:inherit;font-weight:500;white-space:nowrap;cursor:pointer';
+        again.addEventListener('click', function () { location.reload(); });
+        box.appendChild(words);
+        box.appendChild(again);
+        document.body.appendChild(box);
+    }
+    window.addEventListener('error', function (event) {
+        if (!event.target || event.target.tagName !== 'SCRIPT') return;
+        var came = performance.getEntriesByType('navigation')[0];
+        if (came && came.type === 'navigate') location.reload(); else say();
+    }, true);
+})();`;
+
+/**
  * The shared renderer page, as the phone gets it at `/mobile`: the manifest, a PHONE viewport (index.html has none — a
  * phone drew it 980 px wide and zoomed out), the home-screen tags named after the host, the title, and a CSP that admits
  * the manifest (`default-src 'none'` otherwise blocks it). The desktop's page is never touched.
@@ -70,6 +104,9 @@ export function mobileHtml(html: string, hostName: string): string {
     ].join('\n        ');
     return html
         .replace("default-src 'none';", "default-src 'none'; manifest-src 'self';")
+        .replace("script-src 'self'", `script-src 'self' 'sha256-${createHash('sha256').update(PAGE_START).digest('base64')}'`)
+        // Before the app's own script: it hears that one fail.
+        .replace(/<script\b|<\/head>/i, (first) => `<script>${PAGE_START}</script>\n        ${first}`)
         .replace(/<title>[^<]*<\/title>/, `<title>Genie — ${host}</title>`)
         .replace('</head>', `        ${head}\n    </head>`);
 }

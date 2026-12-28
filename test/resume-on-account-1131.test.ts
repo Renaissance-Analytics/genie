@@ -11,17 +11,13 @@ import { buildHostApi, type HostApiDeps } from '../src/main/host-api.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
 
 /**
- * NEVER A RESUME ON AN ACCOUNT THAT LACKS THE CONVERSATION (Tynn #1131; the owner on beta.68, agent "booster"). After a switch
- * the agent stayed on its old account, because the new one's history does not hold its conversation (Tynn #1084). Then it was
- * started again (a restart, the host's relaunch, a message to it while stopped): every start that names no account took the
- * ACTIVE one and passed `--resume <thread>`, and Claude Code ended the run with "No conversation found with session ID …"
- * before Genie's permission hook was up. Only a move asked the store; a start did not.
+ * A CHAT IS THE MACHINE'S, NEVER AN ACCOUNT'S (Tynn #1244; the owner: "the chat history does not belong to any accounts. It belongs to
+ * the machine they run on."). A start used to look for the account whose history held the conversation and run there (Tynn #1131). Now
+ * it always runs on the active account: Genie first makes the chat reachable from that account's folder (`chatReady`), then looks. A
+ * chat that is nowhere on the machine starts a new one (Tynn #1230), never `--resume`, which ends Claude Code at once with "No
+ * conversation found". What such a new chat is given of the earlier one: test/chats-machine-1244.test.ts.
  *
- * Now a start that would resume a Claude conversation on an account asks that account's store first (prism-acp
- * `probeSessionStore`, by the account's own folder): absent there and present on another account, the agent runs on THAT
- * account and says it stays, with Restart on <new> now (a new conversation, asked first) beside it; absent everywhere, the
- * start is refused in words that say what to do, and nothing is spawned. And the header's Resume now opens the hold of the
- * account the agent is ON, not the active one's.
+ * And the header's Resume now opens the hold of the account the agent is ON, not the active one's (Tynn #1131).
  */
 
 const THREAD = '7d1c2b3a-4e5f-4a6b-8c7d-11310000aaaa';
@@ -31,11 +27,11 @@ const acct = (suffix: string, configDir: string): AccountRecord => ({
 });
 const A = acct('1', '/genie/accounts/claude/a');
 const B = acct('2', '/genie/accounts/claude/b');
-const WHY_B = "its conversation can't be opened on Account 2";
+const WHY_B = 'Genie could not look for its chat on this computer';
 
 interface Driver { events: DriverEvents; account: AccountRecord | undefined; resume: string | null; killed: boolean }
 
-describe('a start resumes a conversation only on an account that has it (#1131)', () => {
+describe('a start goes on with the chat on the active account, whichever it was made on', () => {
     let dir: string;
     const hosts: SessionHost[] = [];
     beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-1131-resume-')); });
@@ -44,10 +40,10 @@ describe('a start resumes a conversation only on an account that has it (#1131)'
         await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
     });
 
-    /** B is active; `has` names the folders whose history holds the conversation. */
+    /** B is active; `has` says what a look through each folder finds. `chatReady` does what the real one does: it makes the chat reachable from there. */
     function world(has: Record<string, 'present' | 'absent' | 'indeterminate'>, threadId: string | null = THREAD) {
         const drivers: Driver[] = [];
-        const probed: Array<string | null> = [];
+        const probed: Array<string | null> = [], order: string[] = [];
         let processes: ProcessInfo[] = [{ pid: process.pid, ppid: 1, started: 1, name: 'genie-test' }];
         const tree: ProcessTree = {
             snapshot: () => [...processes],
@@ -68,37 +64,38 @@ describe('a start resumes a conversation only on an account that has it (#1131)'
             };
             return driver;
         };
+        const hold: { words: string | null } = { words: null };
         const host = new SessionHost({
+            launchHeld: () => hold.words,
             userData: dir, driverFor, processTree: tree, stopGraceMs: 0,
             activeAccount: () => B,
-            accountsOf: () => [A, B],
-            threadInAccount: (_thread, configDir) => { probed.push(configDir); return has[configDir ?? ''] ?? 'absent'; },
+            chatReady: (r, account) => { order.push(`ready ${account.label} ${r.threadId}`); if (Object.values(has).includes('present') && has[account.configDir!] === 'absent') has[account.configDir!] = 'present'; },
+            threadInAccount: (_thread, configDir) => { order.push('looked'); probed.push(configDir); return has[configDir ?? ''] ?? 'absent'; },
         });
         hosts.push(host);
-        const record: AgentRecord = { ...agentRecord({ id: mintAgentId(), workspaceId: 'workspace', provider: 'claude', name: 'atlas' }), threadId };
-        return { host, record, drivers, probed };
+        const record: AgentRecord = { ...agentRecord({ id: mintAgentId(), workspaceId: 'workspace', provider: 'claude', name: 'atlas' }), threadId, lastTurn: 3 };
+        return { host, record, drivers, probed, hold, order };
     }
-    const resumedOn = (w: { drivers: Driver[] }, account: AccountRecord) => w.drivers.filter((d) => d.account?.id === account.id && d.resume === THREAD);
-
-    it('the active account lacks it, another has it: the agent runs on THAT account, on its conversation', async () => {
+    it('made on another account: the agent runs on the ACTIVE one, on its own chat, made reachable before it is looked for', async () => {
         const w = world({ [A.configDir!]: 'present', [B.configDir!]: 'absent' });
         expect(w.host.start(w.record, dir)).toEqual({ ok: true });
         await vi.waitFor(() => expect(w.drivers).toHaveLength(1));
-        expect(w.drivers[0]!.account?.id).toBe(A.id);
-        expect(w.drivers[0]!.resume).toBe(THREAD);
-        // Never `--resume` on the account whose history does not hold it.
-        expect(resumedOn(w, B)).toEqual([]);
+        expect([w.drivers[0]!.account?.id, w.drivers[0]!.resume]).toEqual([B.id, THREAD]);
+        expect(w.order).toEqual([`ready Account 2 ${THREAD}`, 'looked']);
+        expect(w.probed).toEqual([B.configDir]);
     });
 
-    it('and it says it stays there, and why: the header, the panel and Restart on <new> now read it', async () => {
+    it('and nothing says it stays anywhere: not its header, not the panel; there is nothing to restart elsewhere', async () => {
         const w = world({ [A.configDir!]: 'present', [B.configDir!]: 'absent' });
         w.host.start(w.record, dir);
         await vi.waitFor(() => expect(w.drivers).toHaveLength(1));
-        expect(w.host.probe(w.record.id)?.account).toEqual({ id: A.id, label: 'Account 1', stays: { id: B.id, label: 'Account 2', why: WHY_B } });
-        expect(w.host.stillOn('claude')).toEqual([{ accountId: A.id, label: 'Account 1', count: 1, stays: WHY_B }]);
+        expect(w.host.probe(w.record.id)?.account).toEqual({ id: B.id, label: 'Account 2' });
+        expect(w.host.stillOn('claude')).toEqual([]);
+        expect(w.host.moveNow('claude', w.record.id, { fresh: true })).toBe(0);
+        expect(said(w)).toEqual([]);
     });
 
-    it('a Restart while it stays starts it on the account that has its conversation again, never on the active one', async () => {
+    it('a Restart starts it on the active account again, on the same chat', async () => {
         const w = world({ [A.configDir!]: 'present', [B.configDir!]: 'absent' });
         w.host.start(w.record, dir);
         await vi.waitFor(() => expect(w.drivers).toHaveLength(1));
@@ -106,35 +103,47 @@ describe('a start resumes a conversation only on an account that has it (#1131)'
         await w.host.ended(w.record.id);
         expect(w.host.start(w.record, dir)).toEqual({ ok: true });
         await vi.waitFor(() => expect(w.drivers).toHaveLength(2));
-        expect(w.drivers[1]!.account?.id).toBe(A.id);
-        expect(w.drivers[1]!.resume).toBe(THREAD);
-        expect(resumedOn(w, B)).toEqual([]);
+        expect([w.drivers[1]!.account?.id, w.drivers[1]!.resume]).toEqual([B.id, THREAD]);
     });
 
-    it('Restart on <new> now, the person\'s choice, starts a NEW conversation on the active account', async () => {
-        const w = world({ [A.configDir!]: 'present', [B.configDir!]: 'absent' });
-        w.host.start(w.record, dir);
-        await vi.waitFor(() => expect(w.drivers).toHaveLength(1));
-        expect(w.host.moveNow('claude', w.record.id, { fresh: true })).toBe(1);
-        await vi.waitFor(() => expect(w.drivers).toHaveLength(2));
-        expect(w.drivers[1]!.account?.id).toBe(B.id);
-        expect(w.drivers[1]!.resume).toBeNull();
-        expect(resumedOn(w, B)).toEqual([]);
-    });
+    /** The warnings in the agent's chat. */
+    const said = (w: { host: SessionHost; record: AgentRecord }) => w.host.rowsFor(w.record.id).flatMap((r) => (r.event.kind === 'notice' && r.event.level === 'warning' ? [r.event.message] : []));
 
-    it('no account has it: the start is refused in words that say what to do, and nothing is spawned', async () => {
+    it('nowhere on the machine (Tynn #1230): the agent starts on the active account with a NEW chat, and its chat says so', async () => {
         const w = world({ [A.configDir!]: 'absent', [B.configDir!]: 'absent' });
-        const r = w.host.start(w.record, dir);
-        expect(r.ok).toBe(false);
-        const reason = r.ok ? '' : r.reason;
-        expect(reason).toMatch(/atlas/);
-        expect(reason).toMatch(/Account 2/);
-        expect(reason).toMatch(/Restart fresh/);
-        await new Promise((res) => setTimeout(res, 20));
-        expect(w.drivers).toEqual([]);
+        expect(w.host.start(w.record, dir)).toEqual({ ok: true });
+        await vi.waitFor(() => expect(w.drivers).toHaveLength(1));
+        expect(w.drivers[0]!.account?.id).toBe(B.id);
+        // Never `--resume` of a conversation that is nowhere: Claude Code ends that run at once (Tynn #1131).
+        expect(w.drivers[0]!.resume).toBeNull();
+        expect(w.host.refusals.get(w.record.id)).toBeUndefined();
+        await vi.waitFor(() => expect(said(w)).toEqual([
+            'The earlier chat is no longer on this computer, so atlas started a new one. It does not remember what was said before.',
+        ]));
     });
 
-    it('CONTROL: the active account has it: it resumes there, nothing said about staying', async () => {
+    it('and one held meanwhile (its CLI is being updated) says it when it does start, not before', async () => {
+        const w = world({ [A.configDir!]: 'absent', [B.configDir!]: 'absent' });
+        w.hold.words = 'Genie is updating Claude Code; this agent starts by itself when that is done.';
+        expect(w.host.start(w.record, dir)).toEqual({ ok: false, reason: w.hold.words, held: true });
+        expect(w.drivers).toEqual([]);
+        w.hold.words = null;
+        w.host.launchUnblocked();
+        await vi.waitFor(() => expect(w.drivers).toHaveLength(1));
+        expect(w.drivers[0]!.resume).toBeNull();
+        await vi.waitFor(() => expect(said(w)).toHaveLength(1));
+    });
+
+    it('CONTROL: a conversation that is there is resumed, and nothing is said about a new one', async () => {
+        const w = world({ [A.configDir!]: 'absent', [B.configDir!]: 'present' });
+        expect(w.host.start(w.record, dir)).toEqual({ ok: true });
+        await vi.waitFor(() => expect(w.drivers).toHaveLength(1));
+        expect(w.drivers[0]!.resume).toBe(THREAD);
+        await new Promise((res) => setTimeout(res, 20));
+        expect(said(w)).toEqual([]);
+    });
+
+    it('CONTROL: it is there already: it resumes there, nothing said about staying', async () => {
         const w = world({ [A.configDir!]: 'absent', [B.configDir!]: 'present' });
         expect(w.host.start(w.record, dir)).toEqual({ ok: true });
         await vi.waitFor(() => expect(w.drivers).toHaveLength(1));
@@ -151,7 +160,7 @@ describe('a start resumes a conversation only on an account that has it (#1131)'
         expect(w.drivers[0]!.resume).toBe(THREAD);
     });
 
-    it('CONTROL: an agent with no conversation yet starts on the active account; no store is asked', async () => {
+    it('CONTROL: an agent with no chat yet starts on the active account; no store is asked', async () => {
         const w = world({}, null);
         expect(w.host.start(w.record, dir)).toEqual({ ok: true });
         await vi.waitFor(() => expect(w.drivers).toHaveLength(1));

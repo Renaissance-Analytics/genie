@@ -258,6 +258,8 @@ export class TynnApprovals {
             const done = await this.#decide(approval, approve, note);
             this.#decided.add(approval.id);
             this.#drop(approval.id);
+            // Decided, so it leaves every Deck now, not when its agent has started (Tynn #1255).
+            this.#changed();
             if (approve) await this.#carryOut(workspaceId, approval, done);
             else if (done.status === 'executed') this.#say(workspaceId, `${approval.name} was not declined`, 'It was already approved on tynn.ai.');
         } finally {

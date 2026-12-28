@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import type { Question } from '../../core/attention.js';
 import type { QuestionImageDraft } from '../../core/question-images.js';
 import { Button, ContentRenderer, Dropdown, Tabs } from '@particle-academy/react-fancy';
 import { genieClipboardWriter } from '../clipboard.js';
@@ -9,7 +10,8 @@ import { sizeLabel, type QuestionMedia } from '../../core/question-media.js';
 import { extractFileRefs, splitByExistence, type AskFileRef } from '../../core/ask-file-refs.js';
 import { questionWindowAction } from '../../core/keys.js';
 import { ageLabel, type DeckItem } from '../../core/deck.js';
-import { activeQuestion, type QuestionDraft, type QuestionDrafts } from '../../core/question-drafts.js';
+import { activeQuestion, queueWithLeft, type QuestionDraft, type QuestionDrafts } from '../../core/question-drafts.js';
+import { isRemoteQuestionId } from '../../core/remote-question-id.js';
 import { resetScrollOnQuestionChange } from '../../core/question-scroll.js';
 import { QuestionForm } from './QuestionForm.js';
 import { QuestionVisualsContext } from './QuestionVisuals.js';
@@ -61,10 +63,15 @@ export interface QuestionAppProps {
     readonly sending: boolean;
     readonly refusal: string | null;
     /** The answer to the question shown, with its id — any question in the queue can be the one answered. */
-    readonly onAnswer: (selections: string[][], notes: string[], id: string, images?: readonly QuestionImageDraft[]) => void;
+    /** `revision` only when the version answered is older than the question is at now (Tynn #1250). */
+    readonly onAnswer: (selections: string[][], notes: string[], id: string, images?: readonly QuestionImageDraft[], revision?: number) => void;
     readonly onLater: () => void;
     /** Dismiss without an answer, with the notes written in the form (one per question) — they reach the agent. */
-    readonly onDismiss: (notes: string[], id: string) => void;
+    readonly onDismiss: (notes: string[], id: string, revision?: number) => void;
+    /** A question no longer asked (Tynn #1250): what was written goes to its agent as a message. Absent = only to copy. */
+    readonly onTell?: (text: string, id: string, agentId: string) => void;
+    /** A question no longer asked, closed by the person. */
+    readonly onLetGo?: (id: string) => void;
     /** The question the person picked from the queue (null = none picked: main's choice is shown). */
     readonly picked?: string | null;
     /** The person picks another question from the queue. */
@@ -152,7 +159,7 @@ function MediaBody({ path, media, onOpenInFiles }: { path: string; media: Questi
 const DRAG = { WebkitAppRegion: 'drag' } as CSSProperties;
 const NO_DRAG = { WebkitAppRegion: 'no-drag' } as CSSProperties;
 
-export function QuestionApp({ view, sending, refusal, onAnswer, onLater, onDismiss, picked = null, onPick, drafts, onDraft, now = Date.now(), existing = null, drawer = null, onOpenFile, onCloseFile, onOpenInFiles, drawerFull = false, onDrawerFull, visuals = null, maximized = false, onMaximize }: QuestionAppProps) {
+export function QuestionApp({ view, sending, refusal, onAnswer, onLater, onDismiss, onTell, onLetGo, picked = null, onPick, drafts, onDraft, now = Date.now(), existing = null, drawer = null, onOpenFile, onCloseFile, onOpenInFiles, drawerFull = false, onDrawerFull, visuals = null, maximized = false, onMaximize }: QuestionAppProps) {
     // ESC IS LATER (Tynn #759; Genie 1's "PARK, never kill"): the question stays in Pending Questions with its draft;
     // Dismiss, which tells the agent, is never a key. Re-bound every render so it acts on the question now shown.
     useEffect(() => {
@@ -178,7 +185,8 @@ export function QuestionApp({ view, sending, refusal, onAnswer, onLater, onDismi
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
     });
-    const queue = view ? (view.queue && view.queue.length > 0 ? view.queue : [view.item]) : [];
+    // With what left while the person was writing in it: their own copy says so before main does.
+    const queue = view ? queueWithLeft(view.queue && view.queue.length > 0 ? view.queue : [view.item], drafts ?? {}) : [];
     const activeId = view ? activeQuestion({ picked, shown: view.item.id, queue: queue.map((q) => q.id) }) : null;
     const item = view ? queue.find((q) => q.id === activeId) ?? view.item : null;
     const shownId = item?.id ?? null;
@@ -195,9 +203,9 @@ export function QuestionApp({ view, sending, refusal, onAnswer, onLater, onDismi
     // The shown question's visuals (Tynn #835), by post id, for the form's gallery and option cards.
     const visualPosts = visuals ? new Map(visuals.posts.map((p) => [p.id, p])) : null;
     const parked = new Set(view.parked ?? []);
-    // A draft written for an earlier revision of the question is not this form's: an updated question starts clean.
-    const kept = drafts?.[item.id] ?? view.drafts?.[item.id];
-    const draft = kept && (kept.revision ?? 0) === (item.revision ?? 0) ? kept : undefined;
+    // What the person has written in it, and with it the version they are reading (core/question-drafts.ts).
+    const draft = drafts?.[item.id] ?? view.drafts?.[item.id];
+    const agentId = item.agentId;
     return (
         <div data-question-window={item.id} data-question-maximized={maximized ? 'on' : 'off'} className="flex h-screen flex-col overflow-hidden bg-[var(--bg-0)] text-[var(--fg-1)]">
             {/* THE HANDLE: fixed above the scroller, never inside it (genie#1298). Its one control, Maximize, says no-drag itself. */}
@@ -213,30 +221,33 @@ export function QuestionApp({ view, sending, refusal, onAnswer, onLater, onDismi
             <QuestionTabs queue={queue} selected={item.id} parked={parked} now={now} {...(onPick ? { onPick } : {})} />
             <div className="flex min-h-0 flex-1">
             <main ref={scrollRef} data-question-scroll="" className="relative min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-3">
-                <QuestionFiles item={item} existing={existing} open={drawer?.path ?? null} {...(onOpenFile ? { onOpen: onOpenFile } : {})} />
                 {/* HELD, STALE (Tynn #1085): the question on screen whose agent was removed stays, and says so. The form is not
                     folded: what the person was typing stays in front of them, and the answer is still sent if they choose. */}
-                {item.stale ? (
+                {item.stale === 'agent-gone' ? (
                     <p role="status" data-question-stale={item.stale} className="mb-2 rounded-md border border-[var(--border-2)] bg-[var(--bg-2)] px-3 py-2 text-[12px] text-[var(--fg-2)]">
                         {staleNotice(item)}
                     </p>
                 ) : null}
-                {/* Keyed by the question AND its revision: another question, or this one updated by its agent, is another form.
-                    Its draft comes back from the window's drafts (by question id), so returning to it loses nothing. */}
+                {/* Keyed by the question, never by its revision: another question is another form, whose draft comes back from the
+                    window's drafts; this one updated by its agent is the same form, and says so (Tynn #1250). */}
                 {visuals?.error ? <p role="alert" data-question-visuals-error="" className="mb-2 text-[12px] text-[var(--warning)]">The visuals could not be loaded: {visuals.error}</p> : null}
                 <QuestionVisualsContext.Provider value={visualPosts}>
                 <QuestionForm
-                    key={`${item.id}:${item.revision ?? 0}`}
+                    key={item.id}
                     item={item}
+                    files={(q) => <QuestionFiles question={q} existing={existing} open={drawer?.path ?? null} {...(onOpenFile ? { onOpen: onOpenFile } : {})} />}
                     answering={sending ? item.id : null}
                     refusal={refusal}
                     cancelLabel="Later"
                     cancelKey="Esc"
                     onCancel={onLater}
-                    onDismiss={(notes) => onDismiss(notes, item.id)}
-                    onSubmit={(selections, notes, images) => onAnswer(selections, notes, item.id, images)}
+                    onDismiss={(notes, read) => (read ? onDismiss(notes, item.id, read.revision ?? 0) : onDismiss(notes, item.id))}
+                    onSubmit={(selections, notes, images, read) => (read ? onAnswer(selections, notes, item.id, images, read.revision ?? 0) : onAnswer(selections, notes, item.id, images))}
+                    // Another machine's agent is not on this one: what was written for it is copied (Tynn #726).
+                    {...(onTell && agentId !== null && !isRemoteQuestionId(item.id) ? { onTell: (text: string) => onTell(text, item.id, agentId) } : {})}
+                    {...(onLetGo ? { onLetGo: () => onLetGo(item.id) } : {})}
                     {...(draft ? { initial: draft } : {})}
-                    onDraft={(d) => onDraft?.(item.id, { ...d, revision: item.revision ?? 0 })}
+                    onDraft={(d) => onDraft?.(item.id, d)}
                     fill
                     {...(item.stale ? { submitLabel: 'Answer anyway' } : {})}
                 />
@@ -280,17 +291,16 @@ function staleNotice(item: DeckItem): string {
 }
 
 /**
- * The files the question names (core/ask-file-refs.ts, Genie 1's): a chip for each one that is in its workspace, with the
+ * The files a question names (core/ask-file-refs.ts, Genie 1's), under its words: a chip for each one that is in its workspace, with the
  * line or section it pointed at; a file it names that is NOT there is said, never offered (a chip that opens nothing is
  * worse than none).
  */
-function QuestionFiles({ item, existing, open, onOpen }: { item: DeckItem; existing: ReadonlySet<string> | null; open: string | null; onOpen?: (ref: AskFileRef) => void }) {
-    const questions = item.answer.kind === 'form' ? item.answer.questions ?? [] : [];
-    const refs = extractFileRefs(questions.map((q) => q.question).join('\n\n'));
+function QuestionFiles({ question, existing, open, onOpen }: { question: Question; existing: ReadonlySet<string> | null; open: string | null; onOpen?: (ref: AskFileRef) => void }) {
+    const refs = extractFileRefs(question.question);
     if (refs.length === 0) return null;
     const { present, missing } = splitByExistence(refs, existing);
     return (
-        <div data-question-files="" className="mb-3 flex flex-wrap items-center gap-1.5 text-[12px]">
+        <div data-question-files="" className="flex flex-wrap items-center gap-1.5 text-[12px]">
             {present.map((ref) => (
                 <Button size="xs" key={ref.path} type="button" data-question-file={ref.path} aria-pressed={open === ref.path} onClick={() => onOpen?.(ref)} title={ref.path}
                     className={`rounded-md border px-2 py-0.5 font-mono ${open === ref.path ? 'border-[var(--primary)] text-[var(--fg-1)]' : 'border-[var(--border-1)] text-[var(--fg-2)] hover:bg-[var(--bg-2)]'}`}>

@@ -77,7 +77,7 @@ export const REMOTE_ACCESS_ELEMENT: ElementDefinition = {
     version: BUILTIN_VERSION,
     packageId: BUILTIN_PACKAGE_ID,
     source: 'builtin',
-    docs: { name: 'Remote access', description: 'A paired phone (over the tailnet) or another of your machines (over the Tynn relay) reaches this machine, with every Genie window closed. One baton, one lock, one list of paired devices.' },
+    docs: { name: 'Remote access', description: 'A paired phone (over the tailnet) or another of your machines (over the Tynn relay) reaches this machine, with every Genie window closed. One baton, one switch that blocks changes, one list of paired devices.' },
     reach: { scopes: ['workstation'], side: 'both', requiresWindow: false, remote: 'local', link: { calls: ['engine.remoteAccess'], events: ['remoteAccess.event'] } },
     permissions: { capabilities: [], network: [] },
     payload: { start: 'remoteAccess.start', stop: 'remoteAccess.stop', health: 'remoteAccess.health', settingsSection: 'workstation' },
@@ -96,7 +96,7 @@ export const RELAY_MEMBER_ELEMENT: ElementDefinition = {
     packageId: BUILTIN_PACKAGE_ID,
     source: 'builtin',
     docs: { name: 'Connect to a workstation', description: 'This machine connects to another of the person\'s Tynn workstations over the Tynn relay, and its window drives that workstation; the Tynn grant and the proof key stay in Genie\'s host.' },
-    reach: { scopes: ['workstation'], side: 'both', requiresWindow: false, remote: 'local', link: { calls: ['deviceLink.open', 'deviceLink.openRelay', 'deviceLink.send', 'deviceLink.close', 'deviceLink.openBrowser'], events: ['local-device'] } },
+    reach: { scopes: ['workstation'], side: 'both', requiresWindow: false, remote: 'local', link: { calls: ['deviceLink.open', 'deviceLink.openRelay', 'deviceLink.send', 'deviceLink.close', 'deviceLink.leave', 'deviceLink.openBrowser', 'deviceLink.browserSites', 'deviceLink.agentMail'], events: ['local-device'] } },
     permissions: { capabilities: [], network: [] },
     payload: { start: 'deviceLink.openRelay', stop: 'deviceLink.close', health: 'deviceLink.relayHealth', settingsSection: 'workstation' },
 };

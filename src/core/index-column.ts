@@ -8,6 +8,9 @@ import type { IndexLive, IndexSection } from './agent-index.js';
  * choice is remembered in the renderer's localStorage beside the chat's width (`genie.chat.width`).
  */
 export const INDEX_COLLAPSED_KEY = 'genie.index.collapsed';
+/** The column whole, and as its numbers, in px (the classes in AgentView.tsx). */
+export const INDEX_FULL_WIDTH = 216;
+export const INDEX_NUMBERS_WIDTH = 52;
 
 type FlagStorage = Pick<Storage, 'getItem' | 'setItem'>;
 

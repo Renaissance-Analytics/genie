@@ -17,13 +17,16 @@ export async function applyDeckFeatureAction(services: DeckFeatureServices, acti
             await answerDeck(action, services);
             break;
         }
-        case 'deck.dismiss':
+        case 'deck.dismiss': {
             // An agent's question, put aside WITHOUT an answer: it leaves the Deck and the question window, and the asker is
             // mailed that it was dismissed (attention-store.ts). An approval or a forwarded question is not dismissable.
             if (!isDismissable(action.item)) throw new Error('only an agent’s question can be dismissed; an approval is answered with its own options');
             // The person's notes travel with it (one per question; anything that is not a string is no note).
-            await services.attention.dismiss(action.item.id, Array.isArray(action.notes) ? action.notes.map((n) => (typeof n === 'string' ? n : '')) : []);
+            // The version they read, so each note is told under the question it was written for (Tynn #1250).
+            const read: [number] | [] = typeof action.item.revision === 'number' ? [action.item.revision] : [];
+            await services.attention.dismiss(action.item.id, Array.isArray(action.notes) ? action.notes.map((n) => (typeof n === 'string' ? n : '')) : [], ...read);
             break;
+        }
         case 'deck.dismissStale': {
             // "Dismiss all stale": the ids the person SAW marked stale, re-checked against the Deck now — a question that is
             // no longer pending, or no longer stale, stays. Each asker is mailed once (attention-store.ts).

@@ -67,7 +67,7 @@ async function fixture() {
      * (2g-3c) the window's composition has none, and its agents are genie-host's. Same vault, same account, same keychain.
      */
     const prepPorts = { tynn: () => { if (state.accountLate) { state.accountLate = false; return null; } return account; },
-        secrets: { probe: async () => (state.encryption ? { ok: true as const } : { ok: false as const, reason: 'locked' }), get: async (name: string) => { const value = held.get(name); return !(state.encryption) ? { kind: 'unavailable' as const, reason: 'locked' } : value === undefined ? { kind: 'missing' as const } : { kind: 'value' as const, value }; }, set: async (name: string, value: string) => { if (!(state.encryption)) return { ok: false as const, reason: 'locked' }; held.set(name, value); return { ok: true as const }; } },
+        secrets: { probe: async () => (state.encryption ? { ok: true as const } : { ok: false as const, reason: 'locked' }), get: async (name: string) => { const value = held.get(name); return !(state.encryption) ? { kind: 'unavailable' as const, reason: 'locked' } : value === undefined ? { kind: 'missing' as const } : { kind: 'value' as const, value }; }, set: async (name: string, value: string) => { if (!(state.encryption)) return { ok: false as const, reason: 'locked' }; held.set(name, value); return { ok: true as const }; }, delete: async (name: string) => { held.delete(name); return { ok: true as const }; } },
     };
     const prepOf = () => agentTynnPrep({ vaultFile: join(input.userData, 'agent-credentials', 'agents.json'), secrets: prepPorts.secrets, tynn: prepPorts.tynn, workspaces: input.workspaces, withConfig: configWriter() });
     // The boot's first trust pass is not awaited by compose: the files are seeded only once it has read the workspace, so
@@ -100,21 +100,27 @@ it('config sync removes workspace token provisioning altogether', async () => {
     expect(t.state.requests).toBe(0);
 });
 
-it('config sync removes the legacy shared credential from all three files without requesting any credential', async () => {
+it('config sync takes out Genie’s own marked block, leaves every other tynn entry, and requests no credential (Tynn #1230)', async () => {
     const t = await fixture(); await t.seed(); await t.s.syncConfig(t.workspace);
     expect(t.state.minted, 'config sync must never mint a shared token').toBe(0);
-    for (const file of ['.mcp.json', '.cursor/mcp.json', '.codex/config.toml']) {
-        const text = await readFile(join(t.workspace, file), 'utf8');
-        expect(text.includes(legacy), `${file} must not contain the shared credential`).toBe(false);
-        expect(text.includes('user-server')).toBe(true);
+    const codex = await readFile(join(t.workspace, '.codex/config.toml'), 'utf8');
+    expect(codex.includes(legacy), 'the marked block is Genie’s and goes').toBe(false); expect(codex.includes('user-server')).toBe(true);
+    for (const file of ['.mcp.json', '.cursor/mcp.json']) {
+        const servers = JSON.parse(await readFile(join(t.workspace, file), 'utf8')).mcpServers;
+        expect(JSON.stringify(servers.tynn) === JSON.stringify(entry), `${file} keeps the entry as it was`).toBe(true);
+        expect(servers.keep.command).toBe('user-server');
     }
 });
 
-it('reconciles legacy entries even when each harness sync is disabled', async () => {
+it('takes the marked block out even when each harness sync is disabled, and then changes no JSON file at all', async () => {
     const t = await fixture(); await t.seed();
+    const jsonFiles = ['.mcp.json', '.cursor/mcp.json'];
+    const before = await Promise.all(jsonFiles.map((file) => readFile(join(t.workspace, file), 'utf8')));
     for (const key of ['mcp_sync_claude', 'mcp_sync_cursor', 'mcp_sync_codex']) await t.s.settings.set(key, false);
     await t.s.syncConfig(t.workspace);
-    for (const file of ['.mcp.json', '.cursor/mcp.json', '.codex/config.toml']) expect((await readFile(join(t.workspace, file), 'utf8')).includes(legacy), file).toBe(false);
+    expect((await readFile(join(t.workspace, '.codex/config.toml'), 'utf8')).includes(legacy)).toBe(false);
+    const after = await Promise.all(jsonFiles.map((file) => readFile(join(t.workspace, file), 'utf8')));
+    expect(after.every((text, i) => text === before[i])).toBe(true);
     expect(t.state.minted).toBe(0);
 });
 
@@ -264,13 +270,13 @@ it('an agent started on an unverified stored key is checked once Tynn answers, a
     expect(await t.s.tynnRecovery(), 'the verified one is settled; the refused one waits for its restart').toEqual([lose.id]);
 });
 
-it('refuses a malformed config or an unrecognized Tynn entry without overwriting it or minting', async () => {
+it('a malformed config or an unrecognized Tynn entry in one provider’s file stops no agent and is not overwritten (Tynn #1230)', async () => {
     const t = await fixture(); const file = join(t.workspace, '.mcp.json');
     for (const text of ['{bad-json', JSON.stringify({ mcpServers: { tynn: { command: 'user-server' } } })]) {
-        await writeFile(file, text); await expect(t.prepare(t.agent())).rejects.toThrow(/Tynn.*config/i);
+        await writeFile(file, text);
+        for (const provider of ['claude', 'codex'] as const) expect((await t.prepare(t.agent(provider))).map((s) => s.name), provider).toEqual(['tynn']);
         expect((await readFile(file, 'utf8')) === text).toBe(true);
     }
-    expect(t.state.minted).toBe(0);
 });
 
 it('does not provision an unlinked or OS agent, refuses unknown workspace binding, and respects cancellation', async () => {

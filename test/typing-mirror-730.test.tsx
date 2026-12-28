@@ -318,7 +318,7 @@ describe('the window shows it without moving anything', () => {
 
     it('wired end to end: both bridges carry it, the window feeds the chat, the composer reports through draftChange', async () => {
         const remoteBridge = await readFile('src/renderer/remote-bridge.ts', 'utf8');
-        expect(remoteBridge).toMatch(/typing: \(agentId, text, source\) => answer\('agents\.typing', agentId, text, source\)/);
+        expect(remoteBridge).toMatch(/typing: \(agentId, text, source\) => \(onlyLook\(state\) === null \? answer\('agents\.typing', agentId, text, source\)/);
         expect(remoteBridge).toMatch(/onTyping: [\s\S]{0,200}on\(local \? LOCAL_EVENTS\.typing : TYPING_EVENT/);
         const localSession = await readFile('src/renderer/local-session.ts', 'utf8');
         expect(localSession).toMatch(/typing: \(id, text, source\) => requestAgent\(/);

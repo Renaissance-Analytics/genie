@@ -18,7 +18,7 @@ describe('opcache in the managed php.ini, by version', () => {
     it('8.5 on Windows: no zend_extension=opcache (there is nothing to load), opcache still on with its file cache', () => {
         expect(win85).not.toMatch(/^zend_extension\s*=\s*opcache/m);
         expect(win85).toMatch(/^opcache\.enable=1$/m);
-        expect(win85).toContain('opcache.file_cache="C:\\genie\\toolchain\\php-versions\\8.5.12\\opcache"');
+        expect(win85).toContain('opcache.file_cache="C:\\genie\\toolchain\\php-cache\\8.5.12"');
         expect(win85).toMatch(/^opcache\.validate_timestamps=1$/m);
     });
 

@@ -1,6 +1,5 @@
 import type { CallContext } from '../core/remote-protocol.js';
-import { compareVersions, type ToolStatus } from '../core/toolchain.js';
-import { onInstalledLine } from '../core/toolchain-update.js';
+import { updateTarget, type ToolStatus } from '../core/toolchain.js';
 import type { FeatureAction, FeatureData, ToolchainSection } from '../renderer/features.js';
 
 /**
@@ -54,29 +53,18 @@ export interface LauncherToolsAnswer {
 /** The names the Toolchain page uses for the rows a launcher shows (an unknown tool reads as its id). */
 const LABELS: Readonly<Record<string, string>> = {
     php: 'PHP', node: 'Node', python: 'Python', go: 'Go', dotnet: '.NET', rust: 'Rust', ruby: 'Ruby', java: 'Java',
-    'claude-code': 'Claude Code', codex: 'Codex', git: 'Git', docker: 'Docker', composer: 'Composer', playwright: 'Playwright',
+    'claude-code': 'Claude Code', codex: 'Codex', git: 'Git', docker: 'Docker', composer: 'Composer', npm: 'npm', cargo: 'Cargo', rustc: 'Rust', playwright: 'Playwright',
 };
 
 const HAS_UPDATE = (t: ToolStatus): t is ToolStatus & { tone: LauncherToolRow['tone'] } => t.tone === 'update-available' || t.tone === 'security-update';
 
-/**
- * What a tool updates to: the patch in its line first (a security notice's fix), else the newest it knows — and for a tool
- * whose lines are separate products (PHP, Node, Python; Tynn #1130) only ever a newer version ON THE INSTALLED LINE. PHP
- * 8.4.28 → 8.6.0 is no update: 8.6 is another release, offered on the Toolchain page as an Install of its own.
- */
-function target(t: ToolStatus): string | null {
-    const to = t.patch ?? t.latest ?? null;
-    if (to === null || t.installed === null) return to;
-    return onInstalledLine(t.tool, t.installed, to) && compareVersions(to, t.installed) > 0 ? to : null;
-}
-
 export function launcherRows(section: ToolchainSection | null): LauncherToolsAnswer {
     if (!section) return { rows: [], checkedAt: null, checking: false };
-    // A row is an update with somewhere to go; a security notice stays even with none (its words say what to do).
-    const rows = section.tools.filter(HAS_UPDATE).filter((t) => t.tone === 'security-update' || target(t) !== null).map((t): LauncherToolRow => {
+    // A row is an update with somewhere to go (core/toolchain.ts updateTarget, the cards' own rule); a security notice stays even with none (its words say what to do).
+    const rows = section.tools.filter(HAS_UPDATE).filter((t) => t.tone === 'security-update' || updateTarget(t) !== null).map((t): LauncherToolRow => {
         const refusal = section.refusals?.find((r) => r.tool === t.tool && r.version === undefined);
         return {
-            tool: t.tool, label: LABELS[t.tool] ?? t.tool, installed: t.installed, to: target(t), tone: t.tone,
+            tool: t.tool, label: t.product?.name ?? LABELS[t.tool] ?? t.tool, installed: t.product?.installed ?? t.installed, to: updateTarget(t), tone: t.tone,
             ...(t.advisory ? { advisory: t.advisory } : {}),
             ...(section.updating?.tool === t.tool ? { updating: section.updating.step } : {}),
             // The names beside the sentence (Tynn #1131): the launcher's row counts them and lists them on asking.
@@ -114,6 +102,8 @@ export function launcherToolchain(features: () => LauncherToolchainFeatures | nu
                     const f = own();
                     const row = launcherRows((await f.snapshot(LAUNCHER_CONTEXT)).toolchain).rows.find((r) => r.tool === a.tool);
                     if (!row) throw new Error(`${a.tool} has no update to install.`);
+                    // A security notice with nowhere to go (its words say what to do) is never an update (Tynn #1241).
+                    if (row.to === null) throw new Error(`${a.tool} has no newer version to install.`);
                     const version = typeof a.version === 'string' && a.version !== '' ? a.version : row.to;
                     const action: FeatureAction = { kind: 'toolchain.update', tool: a.tool, ...(version ? { version } : {}), ...(a.confirmed === true ? { confirmed: true } : {}) };
                     // Answered once it has started: an install takes minutes, and its step is read back with `state`. What

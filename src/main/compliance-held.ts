@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises';
-import { choiceHolds, choiceOnceSeen, COMPLIANCE_DECK_PREFIX, consentItem, type Asked, type RepoSeen, type WriteChoice } from '../core/compliance/consent.js';
+import { choiceHolds, choiceOnceSeen, COMPLIANCE_DECK_PREFIX, consentItem, type Asked, type RepoSeen, type TakenOut, type WriteChoice } from '../core/compliance/consent.js';
 import { realDay } from '../core/compliance/validate.js';
 import type { DeckItem } from '../core/deck.js';
-import type { WriteOutcome } from './compliance-files.js';
+import type { Settled, WriteOutcome } from './compliance-files.js';
 import { writeJsonAtomic } from './store.js';
 
 /**
@@ -13,6 +13,14 @@ import { writeJsonAtomic } from './store.js';
  * This only remembers and shows. The person's answer goes to the door (compliance-files.ts `answer`).
  */
 
+/** Answers to questions, by one who gives them. */
+export interface Said {
+    readonly by: string;
+    readonly about: readonly string[];
+    /** The answers to these of them, in the words of the mail. */
+    readonly words: (about: readonly string[]) => string;
+}
+
 export interface HeldWrite {
     /** Writes to the same thing: a later one goes after these. */
     readonly key: string;
@@ -22,15 +30,20 @@ export interface HeldWrite {
     readonly name: string;
     /** What its agent hears by how it ended (compliance-mail.ts), or null when nobody is to hear. */
     readonly note: string | null;
-    readonly run: () => Promise<WriteOutcome>;
+    /** Whoever else is to know how it ended: the run it is the report of (compliance-runs.ts). */
+    readonly settled?: Settled | null;
+    /** Of one who answers, one answer to a question waits: the last, since any before it would only be written over. */
+    readonly said?: Said | null;
+    /** `said`: what of it is left to say. */
+    readonly run: (said: Said | null) => Promise<WriteOutcome>;
 }
 
 export interface Hold {
     readonly told: 'public' | 'not_known';
     readonly repo: string;
     readonly line: string | null;
-    /** Git already has the file, and it can be taken out. */
-    readonly tracked: boolean;
+    /** Git already has the file, and the folder can be taken out: what goes then. */
+    readonly tracked: TakenOut | false;
 }
 
 interface Asking extends Hold {
@@ -49,6 +62,7 @@ export interface ComplianceHeldPorts {
 
 /** What may wait in one workspace. An agent that keeps trying does not fill the host. */
 const MAX_WAITING = 50;
+const sameOut = (a: Hold['tracked'], b: Hold['tracked']): boolean => (a && b ? a.folder === b.folder && a.reports === b.reports : a === b);
 const day = (at: number): string => new Date(at).toISOString().slice(0, 10);
 
 function choicesOf(raw: unknown): Map<string, WriteChoice> {
@@ -114,17 +128,24 @@ export class ComplianceHeld {
         await this.#save(workspaceId, { told: hold.told, repo: hold.repo, on: day(this.#now()) });
     }
 
-    room(workspaceId: string): boolean { return (this.#waiting.get(workspaceId) ?? []).length < MAX_WAITING; }
+    room(workspaceId: string, write: Saying): boolean { return this.replacedBy(workspaceId, write).left.length < MAX_WAITING; }
 
-    /** The same question keeps its item; another question is another item. */
-    hold(workspaceId: string, write: HeldWrite, why: Hold): void {
+    /** What waits once this does too: `left`, of which `cut` lost the questions this answers; `gone` had no other. */
+    replacedBy(workspaceId: string, write: Saying): { readonly left: readonly HeldWrite[]; readonly cut: readonly HeldWrite[]; readonly gone: readonly HeldWrite[] } {
         const waiting = this.#waiting.get(workspaceId) ?? [];
+        const left = waiting.map((w) => without(w, write));
+        return { left: left.filter((w) => w !== null), cut: left.filter((w, i) => w !== null && w !== waiting[i]) as HeldWrite[], gone: waiting.filter((_, i) => left[i] === null) };
+    }
+
+    /** The same question keeps its item; another question is another item. What is said again waits once, after what came in between. */
+    hold(workspaceId: string, write: HeldWrite, why: Hold): void {
+        const waiting = this.replacedBy(workspaceId, write).left;
         const was = this.#asking.get(workspaceId);
         // A line that helps one of the writes is worth offering.
         const line = why.line ?? (waiting.length > 0 ? was?.line ?? null : null);
-        const tracked = why.tracked || (waiting.length > 0 && was?.tracked === true);
+        const tracked = why.tracked || (waiting.length > 0 && was ? was.tracked : false);
         this.#waiting.set(workspaceId, [...waiting, write]);
-        if (!was || was.told !== why.told || was.repo !== why.repo || was.line !== line || was.tracked !== tracked) this.#asking.set(workspaceId, { ...why, line, tracked, n: ++this.#n, at: this.#now(), failed: null });
+        if (!was || was.told !== why.told || was.repo !== why.repo || was.line !== line || !sameOut(was.tracked, tracked)) this.#asking.set(workspaceId, { ...why, line, tracked, n: ++this.#n, at: this.#now(), failed: null });
         this.#changed();
     }
 
@@ -189,4 +210,12 @@ export class ComplianceHeld {
     }
 }
 
+type Saying = Pick<HeldWrite, 'key' | 'said'>;
+/** One that waits, without what `newer` says again: itself where that is nothing of it, null where it is all. */
+function without(waits: HeldWrite, { key, said: newer }: Saying): HeldWrite | null {
+    const { said } = waits;
+    if (!said || !newer || waits.key !== key || said.by !== newer.by) return waits;
+    const about = said.about.filter((id) => !newer.about.includes(id));
+    return about.length === said.about.length ? waits : about.length === 0 ? null : { ...waits, said: { ...said, about } };
+}
 const idOf = (workspaceId: string, a: { readonly n: number }): string => `${COMPLIANCE_DECK_PREFIX}${workspaceId}:${a.n}`;

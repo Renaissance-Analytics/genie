@@ -46,7 +46,7 @@ function expectRetryWindow(host: UpdateHost, reason: string) {
     const retry = find(tree, (el) => el.props['data-action'] === 'update-check');
     expect(retry).toHaveLength(1);
     expect(retry[0]!.props.disabled).not.toBe(true);
-    (retry[0]!.props.onClick as () => void)();
+    (retry[0]!.props.run as () => void)();
     expect(onAction).toHaveBeenCalledExactlyOnceWith('update-check');
 }
 

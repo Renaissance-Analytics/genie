@@ -14,13 +14,14 @@ export type MailActionSignal =
     /**
      * OUTSIDE MAIL (Tynn #1111): an agent on another workstation wrote to `agentId` here — said on its RECIPIENT (the sender
      * has no row here), naming the sender as `name@workspace@station` and the station. Its own sound row, never agentmail.
+     * `person`: it is another PERSON's agent (Tynn #1268), not one on the owner's other workstation.
      */
-    | { readonly agentId: string; readonly kind: 'outsidemail'; readonly id: string; readonly from: string; readonly station: string };
+    | { readonly agentId: string; readonly kind: 'outsidemail'; readonly id: string; readonly from: string; readonly station: string; readonly person?: true };
 
-export function mailSignalsOfSend(to: string, message: { readonly id: string; readonly from: Participant; readonly to: Participant; readonly origin?: { readonly station: string; readonly stationName: string } | undefined }): MailActionSignal[] {
+export function mailSignalsOfSend(to: string, message: { readonly id: string; readonly from: Participant; readonly to: Participant; readonly origin?: { readonly station: string; readonly stationName: string; readonly person?: true } | undefined }): MailActionSignal[] {
     const sent: MailActionSignal = { agentId: message.from, kind: 'mail-sent', to, id: message.id };
     const from = outsideSender(message);
-    if (from !== null && message.origin) return [sent, { agentId: message.to, kind: 'outsidemail', id: message.id, from, station: stationLabel(message.origin) }];
+    if (from !== null && message.origin) return [sent, { agentId: message.to, kind: 'outsidemail', id: message.id, from, station: stationLabel(message.origin), ...(message.origin.person ? { person: true as const } : {}) }];
     const own = mailAction(message);
     return [sent, ...(own ? [own] : [])];
 }
@@ -35,8 +36,8 @@ export function readMailSignal(raw: unknown): MailActionSignal | null {
     if (r.kind === 'mail-read') return Array.isArray(r.ids) && r.ids.every((i) => typeof i === 'string') ? { agentId: r.agentId, kind: 'mail-read', ids: [...r.ids] as string[] } : null;
     if (r.kind === 'agentmail') return { agentId: r.agentId, kind: 'agentmail' };
     if (r.kind === 'outsidemail') {
-        const o = raw as { id?: unknown; from?: unknown; station?: unknown };
-        return typeof o.id === 'string' && typeof o.from === 'string' && typeof o.station === 'string' ? { agentId: r.agentId, kind: 'outsidemail', id: o.id, from: o.from, station: o.station } : null;
+        const o = raw as { id?: unknown; from?: unknown; station?: unknown; person?: unknown };
+        return typeof o.id === 'string' && typeof o.from === 'string' && typeof o.station === 'string' ? { agentId: r.agentId, kind: 'outsidemail', id: o.id, from: o.from, station: o.station, ...(o.person === true ? { person: true as const } : {}) } : null;
     }
     return null;
 }

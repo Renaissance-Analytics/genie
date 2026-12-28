@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -11,6 +11,7 @@ import { InboxStore } from '../src/main/inbox-store.js';
 import { KnowledgeStore } from '../src/main/knowledge-store.js';
 import { SettingsStore } from '../src/main/settings-store.js';
 import { groupTwoFixture, settleFeatures } from './helpers/features-host-group2.js';
+import { rmHome } from './helpers/mail.js';
 
 /*
  * A SETTINGS WRITE REACHES WHAT GENIE-HOST PUSHES (Tynn #955, 2g-4d E2a). The engine link's settings replica went in E2a,
@@ -23,7 +24,7 @@ const code = (path: string) => readFileSync(resolve(root, path), 'utf8').split(/
 const tick = async (n = 4) => { for (let i = 0; i < n; i += 1) await new Promise((r) => setTimeout(r, 0)); };
 
 const dirs: string[] = [];
-afterEach(async () => { for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
+afterEach(async () => { for (const d of dirs.splice(0)) await rmHome(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
 
 async function storesRig() {
     const dir = await mkdtemp(join(tmpdir(), 'settings-push-'));

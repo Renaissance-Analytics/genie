@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { commandWord } from '../core/php-versions.js';
+import { commandWord, exactPin } from '../core/php-versions.js';
 import { genHost, laravelServeCommand, serveCaddyfile, type DevServer, type ServeSpec } from '../core/serve-config.js';
 import type { SupervisorApi } from './process-supervisor.js';
 import { SITE_READY_CEILING_MS } from './port-probe.js';
@@ -131,6 +131,8 @@ export interface SiteManagerDeps {
     readonly resolvePhpCgi?: (pin: string | undefined) => PhpCgiResolution;
     /** Called right before a php site's workers start (never by a lookup): a pinned version's ini brought current. */
     readonly preparePhpCgi?: (pin: string | undefined) => void;
+    /** Whether the php-cgi on that port answers FastCGI (port-probe.ts). Absent = yes, at once (a test's manager). */
+    readonly phpWorkerAnswers?: (port: number) => Promise<boolean>;
     /**
      * The workspace's service env NOW (its engines' DB_*, REDIS_URL…), read at every start and by
      * {@link SiteManager.serviceEnvChanged}. Never captured at declare time: a site declared before its engine existed
@@ -218,6 +220,12 @@ export function phpWorkerIds(siteId: string, count: number): string[] {
 /** The first wait between readiness probes after a miss, doubling to READY_RETRY_MAX_MS (genie#1393). */
 const READY_RETRY_FIRST_MS = 1_000;
 const READY_RETRY_MAX_MS = 30_000;
+
+/** Moving a PHP worker to another patch (Tynn #1237): a busy one gets half a minute, the old one five seconds to go, the new one fifteen to answer. */
+const WORKER_LOOK_MS = 100;
+const WORKER_IDLE_MS = 30_000;
+const WORKER_GONE_MS = 5_000;
+const WORKER_START_MS = 15_000;
 
 /** A wait that never holds Genie open at quit. */
 function realSleep(ms: number): Promise<void> {
@@ -339,6 +347,63 @@ export class SiteManager {
     phpCgiFor(pin: string | undefined): PhpCgiResolution {
         if (this.#deps.resolvePhpCgi) return this.#deps.resolvePhpCgi(pin);
         return pin === undefined || pin === '' ? { ok: true, command: 'php-cgi' } : { ok: false, reason: `this site is pinned to PHP ${pin}, and this Genie has no managed PHP versions to run it on` };
+    }
+
+    /**
+     * MOVE A RUNNING SITE'S PHP to exactly version `to`, while it serves (Tynn #1237): one worker at a time, on its own port, so the
+     * site's Caddy, its port and its route stay and the other workers answer meanwhile (serve-config.ts retries the dial). Each
+     * new worker has to answer before the next one is touched. One that does not: all of them are put back on `back`, and
+     * the version is at fault. A worker still busy with a request after half a minute is left alone: the site's own reason.
+     * A site that is not running PHP, or is stopped or started again meanwhile, has nothing to move.
+     */
+    async movePhp(id: string, to: string, back: string): Promise<{ ok: true } | { ok: false; fault: 'version' | 'site'; reason: string }> {
+        const record = this.#sites.get(id);
+        if (!record?.input || !record.phpWorker || record.stopped) return { ok: true };
+        const cgi = this.phpCgiFor(exactPin(to));
+        if (!cgi.ok) return { ok: false, fault: 'version', reason: cgi.reason };
+        if (record.phpWorker.command === cgi.command) return { ok: true };
+        this.#deps.preparePhpCgi?.(exactPin(to));
+        const { fcgiPorts } = record.phpWorker;
+        const generation = record.generation;
+        const current = () => record.generation === generation && !record.stopped && this.#sites.get(id) === record;
+        for (let i = 0; i < fcgiPorts.length; i += 1) {
+            const free = await this.#workerSays(fcgiPorts[i]!, true, WORKER_IDLE_MS);
+            if (!current()) return { ok: true };
+            if (!free) return { ok: false, fault: 'site', reason: 'it is busy with a request' };
+            const answered = await this.#swapWorker(record, i, cgi.command, current);
+            if (!current()) return { ok: true };
+            if (answered) continue;
+            const old = this.phpCgiFor(exactPin(back));
+            for (let j = i; old.ok && j >= 0 && current(); j -= 1) await this.#swapWorker(record, j, old.command, current);
+            return { ok: false, fault: 'version', reason: `its PHP ${to} did not answer` };
+        }
+        record.phpWorker = { command: cgi.command, fcgiPorts };
+        return { ok: true };
+    }
+
+    /** One worker ended and started on `command`, on the same port; whether the new one answers. */
+    async #swapWorker(record: SiteRecord, i: number, command: string, current: () => boolean): Promise<boolean> {
+        const worker = record.phpWorker!;
+        const port = worker.fcgiPorts[i]!;
+        this.#deps.supervisor.stop(phpWorkerIds(record.id, worker.fcgiPorts.length)[i]!);
+        // The one that ends may answer for a moment longer: what answers next has to be the new one.
+        if (this.#deps.phpWorkerAnswers) await this.#workerSays(port, false, WORKER_GONE_MS);
+        if (!current()) return false;
+        const merged = this.#envOf(record.id, record.input!);
+        this.#startPhpWorkers(record, command, Object.keys(merged).length > 0 ? merged : undefined, i);
+        return this.#workerSays(port, true, WORKER_START_MS);
+    }
+
+    async #workerSays(port: number, answer: boolean, withinMs: number): Promise<boolean> {
+        const ask = this.#deps.phpWorkerAnswers;
+        if (!ask) return true;
+        const until = this.#now() + withinMs;
+        for (let look = 1; ; look += 1) {
+            if ((await ask(port).catch(() => false)) === answer) return true;
+            // Counted as well as timed: one look takes up to a second and a half where nothing listens.
+            if (look * WORKER_LOOK_MS >= withinMs || this.#now() >= until) return false;
+            await (this.#deps.sleep ?? realSleep)(WORKER_LOOK_MS);
+        }
     }
 
     /** What the site was declared with — the Edit form's starting values. `null` for an unknown or unservable site. */
@@ -629,6 +694,11 @@ export class SiteManager {
 
     /** The PHP workers of a site, with the service env given; each on its own fcgi port, all running the site's php-cgi. */
     #startPhpWorker(record: SiteRecord, baseEnv: Readonly<Record<string, string>> | undefined): void {
+        this.#startPhpWorkers(record, record.phpWorker!.command, baseEnv);
+    }
+
+    /** …or `only` one of them, and on another command (a move to another patch). */
+    #startPhpWorkers(record: SiteRecord, command: string, baseEnv: Readonly<Record<string, string>> | undefined, only?: number): void {
         const input = record.input!;
         const worker = record.phpWorker!;
         const phpEnv = this.#deps.phpWorkerEnv?.() ?? {};
@@ -638,11 +708,12 @@ export class SiteManager {
         // stopped (the supervisor checks that first).
         const ids = phpWorkerIds(record.id, worker.fcgiPorts.length);
         worker.fcgiPorts.forEach((port, i) => {
+            if (only !== undefined && i !== only) return;
             this.#deps.supervisor.start({
                 id: ids[i]!,
                 workspaceId: input.workspaceId,
                 name: worker.fcgiPorts.length > 1 ? `${record.host} php worker ${i + 1}` : `${record.host} php worker`,
-                command: `${worker.command} -b 127.0.0.1:${port}`,
+                command: `${command} -b 127.0.0.1:${port}`,
                 cwd: input.repoPath,
                 restart: 'always',
                 env,

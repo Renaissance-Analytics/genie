@@ -345,6 +345,7 @@ describe('the setting is the agent’s record’s, in genie-host', () => {
             toolOutput: async () => ({ ok: true, output: '' }),
             forgetShown: () => {},
             attachment: async () => ({ ok: false, reason: 'n/a' }),
+            olderMessages: async () => ({ ok: false, reason: 'n/a' }),
         } as unknown as HostAloneEngine;
     }
     function api(over: Record<string, unknown> = {}) {

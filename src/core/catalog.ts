@@ -278,12 +278,16 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 const isStringList = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
 const oneOf = <T extends string>(list: readonly T[], v: unknown): v is T => typeof v === 'string' && (list as readonly string[]).includes(v);
 
+/** No definition nests this deep; a manifest that does would run every reader of it out of stack (Tynn #1230). */
+const MAX_NESTING = 100;
+
 /** Plain JSON only: a function, a symbol, a class instance or a cycle is not metadata. */
 function jsonProblem(v: unknown, path: string, seen: Set<object> = new Set()): string | null {
     if (v === null || typeof v === 'string' || typeof v === 'boolean') return null;
     if (typeof v === 'number') return Number.isFinite(v) ? null : `${path} must be a finite number`;
     if (typeof v !== 'object') return `${path} must be plain JSON (found a ${typeof v})`;
     if (seen.has(v)) return `${path} refers to itself`;
+    if (seen.size >= MAX_NESTING) return `${path.slice(0, 80)}… is nested more than ${MAX_NESTING} deep`;
     seen.add(v);
     if (Array.isArray(v)) {
         for (let i = 0; i < v.length; i++) { const p = jsonProblem(v[i], `${path}[${i}]`, seen); if (p) return p; }

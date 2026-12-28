@@ -19,7 +19,8 @@ import { PHP_RECIPES, PHP_WINDOWS_RELEASES_JSON, pickPinned } from '../src/core/
 import { installableVersions, patchWithinLine } from '../src/core/toolchain-update.js';
 import { applyDuePhpUpdates, PhpPatchNotices, type PhpPatchPorts, type PhpPatchSite } from '../src/main/php-patch-keeper.js';
 import { plainRefusal, unpinnedSitesLine } from '../src/renderer/toolchain-view.js';
-import { withSharedToolchainPhp } from '../src/main/features-host.js';
+import { withSharedToolchain } from '../src/main/features-host.js';
+import { PatchReplacer, type PatchMarks } from '../src/main/patch-replace.js';
 import { PhpReleaseFeed } from '../src/main/php-release-feed.js';
 import { VC_REDIST_URL, ensureVcRuntimeAtLeast } from '../src/main/vc-runtime.js';
 import { installPhpVersion, listPhpVersions, resolvePhpCgi, type Fetched, type PhpVersionsFs, type PhpVersionsPorts } from '../src/main/php-versions.js';
@@ -336,16 +337,47 @@ describe('a pin keeps its LINE: a site pinned to 8.4.27 runs the newest 8.4 inst
 // ---------------------------------------------------------------------------------------------------------------------
 // The keeper: patch within the line; a security release installs by itself, and everyone affected is told.
 
-function keeper(opts: { managed: string[]; default?: string | null; sites?: PhpPatchSite[]; installFails?: string; restartFails?: string[] }) {
-    const managed = [...opts.managed];
+function keeper(opts: { managed: string[]; default?: string | null; sites?: PhpPatchSite[]; installFails?: string; busy?: string[]; doesNotServe?: string[]; host?: false; worker?: { runsFrom: string } }) {
+    let managed = [...opts.managed];
     let def = opts.default ?? null;
     const installed: string[] = [];
+    const moved: string[] = [];
     const restarted: string[] = [];
+    const failures: Record<string, string> = {};
+    // The person's own first install: a security release replaces it all the same.
+    let marks: PatchMarks = { own: opts.managed.map((v) => `php:${v}`), replaced: [] };
     const notices = new PhpPatchNotices(() => 5_000);
     const mail: Array<{ workspaceId: string; subject: string; text: string }> = [];
+    const list = () => [...managed].sort((a, b) => b.localeCompare(a, undefined, { numeric: true })).map((version) => ({ version, dir: join(ROOT, version) }));
+    // The real replacing (main/patch-replace.ts); `host: false` = host start, before the sites are known.
+    const older = new PatchReplacer({
+        managed: list,
+        remove: (_lang, version) => { managed = managed.filter((v) => v !== version); return { kind: 'removed', version }; },
+        defaultVersion: () => def,
+        setDefault: (_lang, version) => { def = version; return { kind: 'set' }; },
+        sites: () => (opts.host === false ? null : opts.sites ?? []),
+        moveSite: async (id, to) => {
+            if (opts.busy?.includes(id)) return { ok: false, fault: 'site', reason: 'it is busy with a request' };
+            if (opts.doesNotServe?.includes(id)) return { ok: false, fault: 'version', reason: `its PHP ${to} did not answer` };
+            moved.push(id);
+            return { ok: true };
+        },
+        // A queue worker of the person's, on the PHP it was started with until something restarts it.
+        inUse: async (dir) => (opts.worker && dir === join(ROOT, opts.worker.runsFrom) ? ['queue worker'] : []),
+        restartUsers: async (dirs) => {
+            if (!opts.worker || !dirs.includes(join(ROOT, opts.worker.runsFrom))) return [];
+            opts.worker.runsFrom = def ?? '';
+            restarted.push('queue worker');
+            return ['queue worker'];
+        },
+        added: () => [],
+        pause: async () => {},
+        failures: { read: () => ({ ...failures }), write: (all) => { for (const key of Object.keys(failures)) delete failures[key]; Object.assign(failures, all); } },
+        marks: { read: () => marks, write: (all) => { marks = all; } },
+    });
     const ports: PhpPatchPorts = {
         refresh: async () => currentPhpCatalog(),
-        managed: () => [...managed].sort((a, b) => b.localeCompare(a, undefined, { numeric: true })).map((version) => ({ version, dir: join(ROOT, version) })),
+        managed: list,
         install: async (version) => {
             if (opts.installFails) return { kind: 'not-installed', reason: opts.installFails };
             installed.push(version);
@@ -353,16 +385,13 @@ function keeper(opts: { managed: string[]; default?: string | null; sites?: PhpP
             return { kind: 'installed', version, dir: join(ROOT, version) };
         },
         defaultVersion: () => def,
-        setDefault: (version) => { def = version; return { kind: 'set' }; },
+        replaceOlder: (update) => older.replace('php', update),
+        failedBefore: (version) => older.failure('php', version),
         sites: () => opts.sites ?? [],
-        restartSite: async (id) => {
-            if (opts.restartFails?.includes(id)) throw new Error('port 8080 is in use');
-            restarted.push(id);
-        },
         notices,
         tellAgents: async (workspaceId, subject, text) => { mail.push({ workspaceId, subject, text }); },
     };
-    return { ports, installed, restarted, notices, mail, def: () => def };
+    return { ports, older, installed, moved, restarted, notices, mail, def: () => def, managed: () => list().map((m) => m.version) };
 }
 
 const site = (id: string, pin: string | null, running = true, workspaceId = 'ws-shop'): PhpPatchSite => ({ id, name: id, host: `${id}.gen`, workspaceId, pin, running });
@@ -376,8 +405,38 @@ describe('keeping every installed PHP on the newest patch of its line', () => {
         expect(r.failed).toEqual([]);
         expect(k.installed).toEqual(['8.4.28']);
         expect(k.def()).toBe('8.4.28');
-        // Pinned to the line (or a patch of it), and unpinned while the default moved: restarted. A stopped one is not started.
-        expect(k.restarted.sort()).toEqual(['blog', 'plain', 'shop']);
+        // Pinned to the line (or a patch of it), and unpinned while the default moved: moved. A stopped one is not started.
+        expect(k.moved.sort()).toEqual(['blog', 'plain', 'shop']);
+        // The older patch is gone (Tynn #1237).
+        expect(k.managed()).toEqual(['8.4.28']);
+    });
+
+    it('nobody clicked, so no process of the person’s is restarted: the worker keeps running, and the older PHP stays until it has ended', async () => {
+        await liveCatalog();
+        const worker = { runsFrom: '8.4.27' };
+        const k = keeper({ managed: ['8.4.27'], default: '8.4.27', sites: [site('shop', '8.4')], worker });
+        expect((await applyDuePhpUpdates(k.ports, () => {})).updated).toEqual(['8.4.28']);
+        expect(k.restarted).toEqual([]);
+        expect(worker.runsFrom).toBe('8.4.27');
+        // Installed, the default and an idle site moved all the same; and what still runs from the older one is said.
+        expect([k.def(), k.moved, k.managed()]).toEqual(['8.4.28', ['shop'], ['8.4.28', '8.4.27']]);
+        expect(k.older.why('php', '8.4.27')).toEqual({ why: 'queue worker still runs from it' });
+        expect(k.notices.items()[0]!.detail).toContain('PHP 8.4.27 is still here: queue worker still runs from it.');
+        // The next pass restarts nothing either.
+        await applyDuePhpUpdates(k.ports, () => {});
+        await k.older.replace('php');
+        expect([k.restarted, k.managed()]).toEqual([[], ['8.4.28', '8.4.27']]);
+        // Restarted by the person, it is on the new one, and the check takes the older one away.
+        worker.runsFrom = '8.4.28';
+        await k.older.replace('php');
+        expect(k.managed()).toEqual(['8.4.28']);
+    });
+
+    it('CONTROL: the same machine on the person’s click: the worker is restarted, and the older PHP goes', async () => {
+        const worker = { runsFrom: '8.4.27' };
+        const k = keeper({ managed: ['8.4.28', '8.4.27'], default: '8.4.27', worker });
+        await k.older.replace('php', { installed: '8.4.28', replaces: '8.4.27' });
+        expect([k.restarted, worker.runsFrom, k.managed()]).toEqual([['queue worker'], '8.4.28', ['8.4.28']]);
     });
 
     it('the person is told on the Deck, and the agents of every workspace with a site on that PHP are mailed', async () => {
@@ -396,21 +455,36 @@ describe('keeping every installed PHP on the newest patch of its line', () => {
         expect(k.notices.items()).toHaveLength(0);
     });
 
-    it('a site that cannot be restarted is named, with why, so the person can restart it', async () => {
+    it('a site that cannot be moved is named, with why, and keeps the older PHP it runs on', async () => {
         await liveCatalog();
-        const k = keeper({ managed: ['8.4.27'], sites: [site('shop', '8.4'), site('api', '8.4')], restartFails: ['api'] });
+        const k = keeper({ managed: ['8.4.27'], sites: [site('shop', '8.4'), site('api', '8.4')], busy: ['api'] });
         await applyDuePhpUpdates(k.ports, () => {});
-        expect(k.restarted).toEqual(['shop']);
-        expect(k.notices.items()[0]!.detail).toMatch(/api\.gen.*port 8080 is in use/);
+        expect(k.moved).toEqual(['shop']);
+        expect(k.managed()).toEqual(['8.4.28', '8.4.27']);
+        expect(k.notices.items()[0]!.detail).toMatch(/PHP 8\.4\.27 is still here: api\.gen: it is busy with a request/);
     });
 
-    it('a NON-security patch is only offered: nothing installed, nobody restarted', async () => {
+    it('a security release that does not serve is taken away, said on the Deck as his to see to, and not installed by itself again (Tynn #1237)', async () => {
+        await liveCatalog();
+        const k = keeper({ managed: ['8.4.27'], default: '8.4.27', sites: [site('shop', '8.4')], doesNotServe: ['shop'] });
+        const r = await applyDuePhpUpdates(k.ports, () => {});
+        expect(r).toMatchObject({ updated: [], failed: [{ version: '8.4.28', reason: 'shop.gen did not work on it (its PHP 8.4.28 did not answer)' }] });
+        expect([k.managed(), k.def()]).toEqual([['8.4.27'], '8.4.27']);
+        const [item] = k.notices.items();
+        expect(item).toMatchObject({ notice: 'action', title: 'PHP 8.4.28, a security release, did not work here' });
+        expect(item!.detail).toMatch(/did not answer.*PHP 8\.4\.27 is still in use/);
+        expect(k.mail).toEqual([]);
+        expect((await applyDuePhpUpdates(k.ports, () => {})).failed).toHaveLength(1);
+        expect(k.installed).toEqual(['8.4.28']);
+    });
+
+    it('a NON-security patch is only offered: nothing installed, nobody moved', async () => {
         await liveCatalog();
         const k = keeper({ managed: ['8.3.36'], sites: [site('old', '8.3')] });
         const r = await applyDuePhpUpdates(k.ports, () => {});
         expect(r).toMatchObject({ updated: [], failed: [], offered: ['8.3.37'] });
         expect(k.installed).toEqual([]);
-        expect(k.restarted).toEqual([]);
+        expect(k.moved).toEqual([]);
         expect(k.notices.items()).toEqual([]);
     });
 
@@ -442,13 +516,13 @@ describe('keeping every installed PHP on the newest patch of its line', () => {
         expect(k.mail).toEqual([]);
     });
 
-    it('at host start (no restart port): installs and moves the default, restarts nothing', async () => {
+    it('at host start (the sites not known yet): installs and moves the default, moves and removes nothing', async () => {
         await liveCatalog();
-        const k = keeper({ managed: ['8.4.27'], default: '8.4.27', sites: [site('shop', '8.4')] });
-        const { restartSite: _drop, ...noRestart } = k.ports;
-        const r = await applyDuePhpUpdates(noRestart, () => {});
+        const k = keeper({ managed: ['8.4.27'], default: '8.4.27', sites: [site('shop', '8.4')], host: false });
+        const r = await applyDuePhpUpdates(k.ports, () => {});
         expect(r.updated).toEqual(['8.4.28']);
-        expect(k.restarted).toEqual([]);
+        expect(k.moved).toEqual([]);
+        expect(k.managed()).toEqual(['8.4.28', '8.4.27']);
         expect(k.def()).toBe('8.4.28');
     });
 });
@@ -461,11 +535,11 @@ describe('a PHP list Genie changed by itself reaches every caller’s Toolchain'
     const fresh = { managed: [{ version: '8.4.28', dir: '/t/8.4.28', usedBy: [] }], system: null, available: [{ version: '8.4.28', installed: true }] };
     const stale = { managed: [{ version: '8.4.27', dir: '/t/8.4.27', usedBy: [] }], system: null, available: [{ version: '8.4.27', installed: true }] };
     it('the host’s newest PHP list replaces a caller’s older one', () => {
-        expect(withSharedToolchainPhp({ toolchainPhp: stale }, fresh).toolchainPhp).toBe(fresh);
-        expect(withSharedToolchainPhp({ toolchainPhp: null }, fresh).toolchainPhp).toBe(fresh);
+        expect(withSharedToolchain({ toolchainPhp: stale }, { toolchainPhp: fresh }).toolchainPhp).toBe(fresh);
+        expect(withSharedToolchain({ toolchainPhp: null }, { toolchainPhp: fresh }).toolchainPhp).toBe(fresh);
     });
     it('control: with none from the host, the caller’s own list stays', () => {
-        expect(withSharedToolchainPhp({ toolchainPhp: stale }, null).toolchainPhp).toBe(stale);
+        expect(withSharedToolchain({ toolchainPhp: stale }, {}).toolchainPhp).toBe(stale);
     });
 });
 

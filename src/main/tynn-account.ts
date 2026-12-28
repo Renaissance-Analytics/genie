@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { chmod, lstat, readFile, rm } from 'node:fs/promises';
-import { TYNN_META_PATH, tynnApiRefusal, tynnMetaVerdict, TynnVersionMismatch, withTynnVersion, type TynnMismatch, type TynnMismatchKind } from '../core/tynn-api-version.js';
+import { isUnchecked, TYNN_META_PATH, tynnApiRefusal, tynnMetaVerdict, TynnVersionMismatch, withTynnVersion, type TynnMismatch, type TynnMismatchKind } from '../core/tynn-api-version.js';
 import { signInCodeFrom, tynnSignInUrl } from '../core/tynn-sign-in.js';
 import { TynnTooOldError, tynnTooOld, type TynnTooOld, type TynnTooOldLatch } from '../core/tynn-too-old.js';
 import { HOST_TYNN_TOO_OLD } from './tynn-too-old-latch.js';
@@ -57,6 +57,8 @@ export interface TynnAccountPorts {
 
 /** How long a verdict of /api/meta stands before a refused call asks again (a Tynn may be upgraded under Genie). */
 const META_RECHECK_MS = 5 * 60 * 1000;
+/** ...and before one that was no verdict at all, a proxy's answer say, is asked for again (Tynn #1313). */
+const UNCHECKED_RECHECK_MS = 15_000;
 
 /**
  * A path that answered 404 while /me still answered 200 does not ask /me again for this long (Tynn #755). A 404 is Tynn's
@@ -90,6 +92,10 @@ export type TynnStatus = { readonly signedIn: false; readonly tooOld?: TynnTooOl
 export type SignInResult = { readonly ok: true; readonly user: TynnUser } | { readonly ok: false; readonly reason: string };
 export type SignOutResult = { readonly ok: true; readonly revoked: true } | { readonly ok: true; readonly revoked: false; readonly reason: string };
 export type TynnResponse = { ok: boolean; status: number; json(): Promise<unknown> };
+
+/** The record of who is signed in could not be read or saved (Tynn #1338): not the connection, and not the keychain. */
+class RecordRefused extends Error { constructor() { super('Genie could not read or save its record of this sign-in. Restart Genie, then try again.'); } }
+const whyNot = (error: unknown): string => error instanceof RecordRefused ? error.message : 'Tynn pairing could not be completed. Check your connection and OS keychain, then try again.';
 
 /** What the Settings surface and the IPC need — the account as a port, faked in tests. */
 export interface TynnAccountPort {
@@ -181,7 +187,8 @@ export function tynnPairingSource(options: { file: string; legacyFile?: string; 
             },
             remove: async () => {
                 const data = await record();
-                if (!data) return;
+                // As above: a window writes this file only to take a sealed key out of it (ended-writes.ts).
+                if (typeof data?.tokenEnc !== 'string') { if (options.legacyFile) await rm(options.legacyFile, { force: true }); return; }
                 const { tokenEnc: _gone, ...kept } = data;
                 await store.write(options.file, JSON.stringify(kept));
                 if (options.legacyFile) await rm(options.legacyFile, { force: true });
@@ -246,11 +253,13 @@ export class TynnAccount implements TynnAccountPort {
     /** Genie's private store, unless the ports name another. */
     get #store(): PrivateCredentialStore { return this.#ports.credentials ?? PRIVATE_CREDENTIAL_STORE; }
 
-    static async open(ports: TynnAccountPorts): Promise<TynnAccount> {
+    /** `restored`: what is saved here has been read, and Tynn is asked next, which may take as long as a request does (Tynn #1277). */
+    static async open(ports: TynnAccountPorts, restored?: (account: TynnAccount) => void): Promise<TynnAccount> {
         const account = new TynnAccount(ports);
         // A legacy browser session cannot recover a once-only pairing secret.
         await ports.cookies.clear(account.host());
         await account.#restore();
+        restored?.(account);
         if (account.#credential) {
             try { await account.#whoami(); } catch { account.#afterFailedCheck(); }
         }
@@ -259,7 +268,7 @@ export class TynnAccount implements TynnAccountPort {
 
     async #prepareStorage(): Promise<void> {
         if (this.#ports.legacyFile) await bringLegacyAcross(this.#store, this.#ports.legacyFile, this.#ports.file);
-        await this.#store.prepare(this.#ports.file);
+        await this.#store.prepare(this.#ports.file).catch(() => { throw new RecordRefused(); });
     }
 
     async #restore(): Promise<void> {
@@ -288,7 +297,7 @@ export class TynnAccount implements TynnAccountPort {
                 const held = await this.#ports.secrets.set(PAIRING, credential.token);
                 if (!held.ok) throw new Error(held.reason);
             }
-            await this.#store.write(this.#ports.file, JSON.stringify(data));
+            await this.#store.write(this.#ports.file, JSON.stringify(data)).catch(() => { throw new RecordRefused(); });
             // Signed out is on disk. An entry a locked keychain would not give up is revoked below and overwritten by the next sign-in.
             if (!credential) await this.#ports.secrets.delete(PAIRING).catch(() => {});
         };
@@ -399,7 +408,7 @@ export class TynnAccount implements TynnAccountPort {
         if (res.status >= 500) return;
         const body = await res.json().catch(() => null);
         this.#metaAt = (this.#ports.now ?? Date.now)();
-        this.#noteMismatch(tynnMetaVerdict(res.status, body, this.#metaAt, this.#ports.genieVersion ?? null));
+        this.#noteMismatch(tynnMetaVerdict(res.status, body, this.#metaAt, this.#ports.genieVersion ?? null, this.status().signedIn));
     }
 
     /**
@@ -453,7 +462,7 @@ export class TynnAccount implements TynnAccountPort {
         return { url };
     }
 
-    signIn(input: string): Promise<SignInResult> { return this.#serial(() => this.#signIn(input)).catch(() => ({ ok: false, reason: 'Tynn pairing could not be completed. Check your connection and OS keychain, then try again.' })); }
+    signIn(input: string): Promise<SignInResult> { return this.#serial(() => this.#signIn(input)).catch((error: unknown) => ({ ok: false, reason: whyNot(error) })); }
     async #signIn(input: string): Promise<SignInResult> {
         const code = signInCodeFrom(input);
         if (code === null) return { ok: false, reason: 'That is not a Tynn sign-in code. Paste the code Tynn shows after you sign in — 64 letters and digits.' };
@@ -485,7 +494,7 @@ export class TynnAccount implements TynnAccountPort {
             this.#credential = issued; this.#savedUser = issued.userId; this.#set(me, host); accepted = true;
             await this.#checkMeta();
             return { ok: true, user: me!.user };
-        } catch { return { ok: false, reason: 'Tynn pairing could not be completed. Check your connection and OS keychain, then try again.' }; }
+        } catch (error) { return { ok: false, reason: whyNot(error) }; }
         finally {
             if (!accepted) {
                 this.#credential = previous.credential;
@@ -518,8 +527,8 @@ export class TynnAccount implements TynnAccountPort {
         const latched = this.#tooOldLatch.current();
         if (latched) throw new TynnTooOldError(latched);
         if (this.#mismatch !== null) {
-            // Asked again at most every META_RECHECK_MS: Tynn may have been upgraded (or Genie updated) since.
-            if ((this.#ports.now ?? Date.now)() - this.#metaAt >= META_RECHECK_MS) await this.#checkMeta(init.signal);
+            // Asked again at most every META_RECHECK_MS (sooner when the version was not read): Tynn may have been upgraded (or Genie updated) since.
+            if ((this.#ports.now ?? Date.now)() - this.#metaAt >= (isUnchecked(this.#mismatch.kind) ? UNCHECKED_RECHECK_MS : META_RECHECK_MS)) await this.#checkMeta(init.signal);
             if (this.#mismatch !== null) throw new TynnVersionMismatch(this.#mismatch.kind, this.#mismatch.reason);
         }
         const res = await this.#fetch(path, init, credential);

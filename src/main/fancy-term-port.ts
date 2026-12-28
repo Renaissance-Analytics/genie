@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { win32 } from 'node:path';
-import { PROGRAM_LOOKUP_VARIABLE, findBatchFile, findProgram, notFoundWords, unsafeBatchArgument, type LookupPorts } from '../core/program-lookup.js';
+import { PROGRAM_LOOKUP_VARIABLE, batchPathRefusalWords, batchRefusalWords, findBatchFile, findProgram, notFoundWords, unsafeBatchArgument, variableInBatchPath, type LookupPorts } from '../core/program-lookup.js';
 import { ptyShellLaunch } from '../core/shell-launch.js';
 import { fanOut } from '../core/fan-out.js';
 import { TerminalOutputCounter, type TerminalDataPosition, type TerminalPosition } from '../core/terminal-stream.js';
@@ -13,11 +13,12 @@ import {
     resolveDefaultShell,
 } from '@particle-academy/fancy-term-host';
 import type { PtyOpened, PtyPort, PtySpawnOptions } from './terminal-host.js';
+import { terminalCloser, type ClosingPorts } from './terminal-closing.js';
 
 /**
  * `fancy-term-host` behind Genie's `PtyPort`.
  *
- * The engine is Fancy's and does the real work — node-pty, bounded scrollback, snapshot and
+ * The engine is Fancy's and does the real work — the pty, bounded scrollback, snapshot and
  * replay, retained ptys, the OSC-7 cwd hook. This file is the mapping onto the four verbs and
  * two subscriptions `TerminalHost` asks for, and nothing more: the port is deliberately smaller
  * than the engine's `PtyBackend`, so that Genie cannot drift into reimplementing what the
@@ -31,12 +32,11 @@ import type { PtyOpened, PtyPort, PtySpawnOptions } from './terminal-host.js';
  *
  * ## Dependency shape, decided by the owner 2026-10-10
  *
- * `node-pty` is `fancy-term-host`'s declared peer and `@xterm/*` are `fancy-term`'s. They are
- * NOT declared in genie2's `package.json` — npm installs peers on its own — and the manifest
- * stays Fancy and Prism only. Fancy bounded the xterm ranges (`<6`, `<0.11`) in `fancy-term@0.6.1`
- * so a new major can no longer resolve silently; `fancy-term-host`'s `node-pty: ^1.0.0` was
- * already bounded. The `/ipc` subpath exists for a process that must ship with no native
- * dependency, which genie2 — one npm tree — does not have.
+ * `@xterm/*` are `fancy-term`'s declared peers. They are NOT declared in genie2's `package.json` —
+ * npm installs peers on its own — and the manifest stays Fancy and Prism only. Fancy bounded the
+ * xterm ranges (`<6`, `<0.11`) in `fancy-term@0.6.1` so a new major can no longer resolve silently.
+ * The pty is `fancy-pty`'s, which `fancy-term-host` depends on by a range: the lockfile decides which
+ * one Genie has (test/terminal-packages-1303.test.ts). `node-pty` is gone since 0.13 (Tynn #1303).
  */
 
 /** The slice of `PtyBackend` this adapter uses. Injected so the mapping is testable without a pty. */
@@ -75,6 +75,8 @@ export interface FancyTermPortOptions {
      * override, and `bash` is looked up on PATH like any program. Elsewhere it is never asked.
      */
     gitBash?: () => string | null;
+    /** For a person's terminals: Codex in front is asked to quit before its terminal ends (terminal-closing.ts). Absent or `null` = every pty ends at once. */
+    closing?: ClosingPorts | null;
 }
 
 export interface GitBashPorts {
@@ -111,6 +113,23 @@ function bareBash(command: string, platform: NodeJS.Platform, gitBash: (() => st
     return gitBash();
 }
 
+/**
+ * CODEX STARTED IN A GENIE TERMINAL RUNS ON ITS OWN, not on a shared background server: with this variable there, and nothing
+ * in it, Codex keeps its server inside its own process and runs its commands here as before. In every terminal Genie opens,
+ * kept processes and sign-ins too, unless the name already has a value here or in the terminal's own settings (an empty one
+ * counts); one the person's shell profile sets comes later and wins. Nothing is written to Codex's folder or a profile.
+ *
+ * THE SHARED SERVER from a Genie terminal: Codex 0.180.0 takes any value for one, an empty one too, so the variable is taken away
+ * in that shell: `env -u CODEX_EXEC_SERVER_URL codex`, in PowerShell `Remove-Item Env:CODEX_EXEC_SERVER_URL` first.
+ */
+const CODEX_SERVER_VARIABLE = 'CODEX_EXEC_SERVER_URL';
+
+function codexOnItsOwn(platform: NodeJS.Platform, ...given: ReadonlyArray<Readonly<Record<string, string | undefined>>>): Record<string, string> {
+    // Windows reads a variable's name in any case.
+    const same = (name: string) => (platform === 'win32' ? name.toUpperCase() : name) === CODEX_SERVER_VARIABLE;
+    return given.some((env) => Object.entries(env).some(([name, value]) => value !== undefined && same(name))) ? {} : { [CODEX_SERVER_VARIABLE]: ' ' };
+}
+
 export function fancyTermPort(backend: HostBackend, options: FancyTermPortOptions): PtyPort {
     /*
      * One subscription on the engine, fanned out to however many listeners the host has.
@@ -123,6 +142,10 @@ export function fancyTermPort(backend: HostBackend, options: FancyTermPortOption
     const dataListeners = new Set<(id: string, data: string, position?: TerminalDataPosition) => void>();
     const exitListeners = new Set<(id: string, exitCode: number, position?: TerminalPosition) => void>();
     const cwdListeners = new Set<(id: string, cwd: string) => void>();
+    const closer = options.closing ? terminalCloser(backend, options.closing) : null;
+    /** Each live pty's process, for the closer. */
+    const pids = new Map<string, number>();
+    const closing = (id: string): boolean => closer?.closing(id) ?? false;
     // Each listener on its own (core/fan-out.ts): one that throws never reaches the engine, whose final flush during a
     // pty's exit is where a throw costs the exit.
     backend.on('data', (id, data) => {
@@ -132,7 +155,7 @@ export function fancyTermPort(backend: HostBackend, options: FancyTermPortOption
     backend.on('exit', (id, payload) => {
         // The engine reports `{ exitCode, signal? }`; the host wants the code. Flattening here
         // keeps `TerminalHost` ignorant of the engine's payload shape.
-        const position = counters.get(id)?.snapshot(); counters.delete(id);
+        const position = counters.get(id)?.snapshot(); counters.delete(id); pids.delete(id);
         fanOut(exitListeners, position ? [id, payload.exitCode, position] : [id, payload.exitCode], 'terminal exit');
     });
     // A shell's folder after `cd` (Tynn #1140): TerminalHost keeps it, so a moved workspace reopens the terminal there.
@@ -155,7 +178,9 @@ export function fancyTermPort(backend: HostBackend, options: FancyTermPortOption
             const program = bareBash(command, lookup.platform, options.gitBash) ?? findProgram(command, lookup) ?? findBatchFile(command, lookup);
             if (program === null) throw new Error(notFoundWords(command, lookup));
             const unsafe = unsafeBatchArgument(program, args);
-            if (unsafe !== null) throw new Error(`${command} is a batch file, and Windows would read part of its argument "${unsafe}" as a command. Nothing was started.`);
+            if (unsafe !== null) throw new Error(batchRefusalWords(command, unsafe));
+            const variable = lookup.platform === 'win32' ? variableInBatchPath(program, { ...process.env, ...(spawn.env ?? {}) }) : null;
+            if (variable !== null) throw new Error(batchPathRefusalWords(command, variable));
 
             // A quiet pty already has an epoch. Count at the one producer subscription, before fan-out or reentrant create output.
             counters.set(id, new TerminalOutputCounter(randomUUID()));
@@ -167,10 +192,10 @@ export function fancyTermPort(backend: HostBackend, options: FancyTermPortOption
                     args,
                     ...(spawn.cols === undefined ? {} : { cols: spawn.cols }),
                     ...(spawn.rows === undefined ? {} : { rows: spawn.rows }),
-                    // Only when given — a plain shell gets the user's environment untouched.
+                    // The caller's only when given: a plain shell gets the user's environment and the two names below, nothing else.
                     // GENIE_TERMINAL_ID in EVERY terminal (§6.9): the id is minted above, so the shell is born knowing which terminal it is.
                     // A caller's own GENIE_TERMINAL_ID wins (the Take Over host mints an attribution id of its own); the engine merges this over process.env.
-                    env: { GENIE_TERMINAL_ID: id, ...(spawn.env ?? {}), ...launchEnv, ...(spawn.personal ? { [PROGRAM_LOOKUP_VARIABLE]: undefined as unknown as string } : {}) },
+                    env: { GENIE_TERMINAL_ID: id, ...codexOnItsOwn(options.platform ?? process.platform, process.env, spawn.env ?? {}), ...(spawn.env ?? {}), ...launchEnv, ...(spawn.personal ? { [PROGRAM_LOOKUP_VARIABLE]: undefined as unknown as string } : {}) },
                 });
                 // An engine that could not start the process answers a non-positive pid rather than
                 // throwing (fancy-term-host 0.10.0-rc.1 on the installed app: the helper could not be
@@ -180,16 +205,22 @@ export function fancyTermPort(backend: HostBackend, options: FancyTermPortOption
                     backend.kill(created.id);
                     throw new Error(`the terminal engine could not spawn ${created.shell || command} (pid ${created.pid}) in ${spawn.cwd}`);
                 }
+                pids.set(created.id, created.pid);
                 return { id: created.id, pid: created.pid, shell: created.shell, scrollback: created.scrollback };
                 } catch (error) { counters.delete(id); throw error; }
         },
         position: id => counters.get(id)?.snapshot() ?? null,
-        write: (id, data) => backend.write(id, data),
-        resize: (id, cols, rows) => backend.resize(id, cols, rows),
-        kill: (id) => backend.kill(id),
+        // A terminal being ended is gone for whoever asks: nothing typed reaches it any more.
+        write: (id, data) => !closing(id) && backend.write(id, data),
+        resize: (id, cols, rows) => !closing(id) && backend.resize(id, cols, rows),
+        kill: (id) => {
+            const pid = pids.get(id);
+            return closer && pid !== undefined ? closer.close(id, pid) : backend.kill(id);
+        },
+        ...(closer ? { settled: (withinMs: number) => closer.settled(withinMs) } : {}),
         scrollback: (id) => backend.getScrollback(id),
         // Asked of the engine every time (the supervisor's liveness check): never a set this adapter remembers.
-        ...(backend.isLive ? { isLive: (id: string) => backend.isLive!(id) } : {}),
+        ...(backend.isLive ? { isLive: (id: string) => !closing(id) && backend.isLive!(id) } : {}),
         onData(listener) {
             dataListeners.add(listener);
             return () => dataListeners.delete(listener);

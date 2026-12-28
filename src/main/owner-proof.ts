@@ -32,7 +32,7 @@ export interface OwnerAct {
 }
 
 /** The connection the act came from, as the transport admitted it: the host's word for it, never the caller's. */
-export type AskedFrom = Pick<CallContext, 'connectionId' | 'origin' | 'isOwner' | 'readonly'>;
+export type AskedFrom = Pick<CallContext, 'connectionId' | 'origin' | 'isOwner' | 'workspaceId' | 'readonly'>;
 /** Why nobody can be checked here. `elsewhere`: they can be, in Genie's own window on the machine. */
 export interface CannotCheck { readonly why: string; readonly elsewhere: boolean }
 

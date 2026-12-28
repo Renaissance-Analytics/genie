@@ -1,3 +1,5 @@
+import type { WaitingBadge } from './waiting.js';
+import { accountLine, type MoveAfter } from './account-move.js';
 import type { AccountPause } from './account-pause.js';
 import { minutesWords, type StalledTurn } from './hung-call.js';
 import { fullPlanView, type ChatPlanView } from './chat-plan.js';
@@ -71,16 +73,18 @@ export interface Delivery {
 export interface AgentRow {
     /** What the host will do with it while it does not run (Tynn #1164). Absent = nothing: a stopped agent is stopped. */
     coming?: ComingAgent | null | undefined;
+    /** What it waits for, in words, while its turn is over (Tynn #1377): `Waiting for crank`. Absent = nothing. */
+    waiting?: string | undefined;
     /** Its provider login's rate-limit gate (Tynn #794); absent/`null` = not reported. */
     limit?: GateView | null | undefined;
     /** Signed out of its provider (the login refused, #967): `Log in` fixes it. Absent = not reported. */
     signedOut?: boolean | undefined;
+    /** What it is missing of Tynn on this computer, in words (Tynn #1016): its row in the workspace's list says so. Absent = nothing. */
+    tynnMissing?: string | undefined;
     /** Its account is paused by the provider: said, with why. Absent/`null` = not paused. */
     accountPaused?: AccountPause | null | undefined;
-    /** Waiting on the Claude Design login (#1081): said while it is idle. Absent = not waiting. */
-    designLogin?: boolean | undefined;
-    /** Tynn #1084: the account it is on, and the one it moves to at its next idle. Absent = not known. */
-    account?: { readonly label: string; readonly movesTo?: string; readonly stays?: string } | undefined;
+    /** Tynn #1084: the account it is on, and the one it moves to (core/account-move.ts). Absent = not known. */
+    account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly whenQuiet?: true; readonly restarting?: true; readonly stays?: string } | undefined;
     /** Background shells and tasks still running after its turn ended: it reads Working, not Idle. */
     background?: number | null | undefined;
     id: string;
@@ -95,6 +99,8 @@ export interface AgentRow {
     ask: string | null;
     /** Why it is broken, and what fixes it. */
     reason: string | null;
+    /** The real reason comes a moment later, and nobody is told of this one (Tynn #1226). Absent = `reason` is it. */
+    reasonComing?: true | undefined;
     fixes: readonly string[];
     /** `4/7` — a plan step, when the agent reports one. */
     step: string | null;
@@ -236,9 +242,6 @@ export function statusOf(row: AgentRow): StatusCell {
     // ACCOUNT PAUSED by the provider (the owner, 2026-10-21): the account, not the agent; a waiting question still first.
     if (row.accountPaused && row.state !== 'waiting') return { word: 'Account paused', detail: row.accountPaused.words, tone: 'bad' };
     if (row.signedOut && row.state !== 'waiting') return { word: 'Signed out', detail: 'log in to continue', tone: 'warn' };
-    // WAITING ON THE CLAUDE DESIGN LOGIN (#1081): only once its turn is over — a refused tool does not end the turn, and an
-    // agent still working reads Working. The Agent view, the chat and the tray offer `Log in to Claude Design`.
-    if (row.designLogin && (row.state === 'idle' || row.state === 'cooling')) return { word: 'Login needed', detail: 'Claude Design', tone: 'warn' };
     // ENDED AS STALLED (Tynn #855): the provider stopped answering mid-turn — never Working.
     if (row.stalled && row.state === 'broken') return { word: 'Stalled', detail: `no events for ${minutesWords(row.stalled.silentMs)}`, tone: 'bad' };
     // The stronger fact than Cooling or Idle: its work is still running.
@@ -355,7 +358,8 @@ export type DashboardColumn = 'agent' | 'workspace' | 'status' | 'target' | 'del
 export const COLUMN_TRACK: Readonly<Record<DashboardColumn, string>> = {
     agent: 'max-content',
     workspace: 'minmax(6rem,max-content)',
-    status: 'minmax(6rem,1fr)',
+    // Never narrower than its word and badges, which are read whole; only the detail after them is cut (Tynn #1337).
+    status: 'minmax(max-content,1fr)',
     target: 'minmax(6rem,2fr)',
     delivery: 'minmax(6rem,1.25fr)',
     comms: 'max-content',
@@ -407,8 +411,8 @@ export function agentColumnPx(names: readonly string[]): number {
 }
 
 /** The narrowest these columns can be laid out: the agent's estimate, each floor, the gaps between, the row's edge. */
-export function columnsMinPx(columns: readonly DashboardColumn[], names: readonly string[]): number {
-    const tracks = columns.reduce((sum, column) => sum + (column === 'agent' ? agentColumnPx(names) : COLUMN_MIN_PX[column]), 0);
+export function columnsMinPx(columns: readonly DashboardColumn[], names: readonly string[], status: number = COLUMN_MIN_PX.status): number {
+    const tracks = columns.reduce((sum, column) => sum + (column === 'agent' ? agentColumnPx(names) : column === 'status' ? status : COLUMN_MIN_PX[column]), 0);
     return tracks + COLUMN_GAP_PX * Math.max(0, columns.length - 1) + ROW_EDGE_PX;
 }
 
@@ -419,14 +423,37 @@ export function columnsMinPx(columns: readonly DashboardColumn[], names: readonl
  * dropped in `DROP_ORDER` until what is left fits `width` (the table's measured width); Agent and Status always stay.
  * `width: null` (not measured: a server render, a test with no layout) keeps every column given.
  */
-export function fitColumns(columns: readonly DashboardColumn[], { width, names }: { width: number | null; names: readonly string[] }): readonly DashboardColumn[] {
+export function fitColumns(columns: readonly DashboardColumn[], { width, names, status }: { width: number | null; names: readonly string[]; status?: number }): readonly DashboardColumn[] {
     if (width === null) return columns;
     let kept = [...columns];
     for (const drop of DROP_ORDER) {
-        if (columnsMinPx(kept, names) <= width) break;
+        if (columnsMinPx(kept, names, status) <= width) break;
         kept = kept.filter((column) => column !== drop);
     }
     return kept;
+}
+
+/** What a row's Status cell must show whole: its word, and a badge for each kind of thing that waits. */
+export interface StatusParts { readonly word: string; readonly badges: readonly WaitingBadge[] }
+
+/** The Status column's floor, estimated as the agent's is: the widest word with its badges, whole, or with their counts alone. */
+export function statusColumnPx(rows: readonly StatusParts[], short: boolean): number {
+    const px = ({ word, badges }: StatusParts): number => badges.length === 0 ? 0
+        : word.length * 7.3 + badges.reduce((sum, b) => sum + 6 + 18 + (short ? String(b.count) : b.label).length * 6, 0);
+    return Math.ceil(Math.max(COLUMN_MIN_PX.status, ...rows.map(px)));
+}
+
+/**
+ * THE COLUMNS THAT FIT, WITH WHAT WAITS (Tynn #1337). A badge is never cut and never lies over the next column, so the Status
+ * column's floor grows with it. Before that costs the board a column, or where there is no more to give, badges show their count
+ * alone (`short`), named in full for a screen reader and on hover.
+ */
+export function fitBoard(columns: readonly DashboardColumn[], { width, names, status }: { width: number | null; names: readonly string[]; status: readonly StatusParts[] }): { columns: readonly DashboardColumn[]; short: boolean } {
+    if (width === null || status.every((s) => s.badges.length === 0)) return { columns: fitColumns(columns, { width, names }), short: false };
+    const words = statusColumnPx(status, false), whole = fitColumns(columns, { width, names, status: words });
+    const counted = fitColumns(columns, { width, names, status: statusColumnPx(status, true) });
+    // In words wherever that costs nothing.
+    return whole.length === counted.length && columnsMinPx(whole, names, words) <= width ? { columns: whole, short: false } : { columns: counted, short: true };
 }
 
 /** The grid template for those columns: one value, set once on the table (the header and rows are its subgrids). */
@@ -438,8 +465,8 @@ export function dashboardGridTemplate(columns: readonly DashboardColumn[]): stri
 export function accountWords(account: AgentRow['account']): { words: string; warn: boolean } | null {
     if (!account) return null;
     if (account.stays) return { words: `Stays on ${account.label}: ${account.stays}`, warn: true };
-    if (account.movesTo) return { words: `On ${account.label} until idle, then ${account.movesTo}`, warn: true };
-    return { words: `On ${account.label}`, warn: false };
+    const { words, warn } = accountLine(account);
+    return { words, warn };
 }
 
 /** What occupies the "current target" column — they are mutually exclusive. */

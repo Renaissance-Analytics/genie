@@ -7,11 +7,12 @@ import { SecurityAlertsHost } from './security-alerts-host.js';
 import { featureDownload } from './feature-download.js';
 import { HostFeatures } from './features-host.js';
 import { personMailPort } from './feature-mail.js';
+import { pictureFetch } from './mail-pictures.js';
 import { launcherToolchain } from './launcher-toolchain.js';
 import { FeatureCallers } from './feature-callers.js';
 import { nativeFeatureToolchain, adoptFeatureEnvironment, restoreHostEnvironment } from './feature-native-toolchain.js';
 import { applyStartupUpdates, START_PROVIDERS } from './startup-updates-host.js';
-import { CliReadings } from '../core/cli-readings.js';
+import { CliReadings, FOLDER_WAIT_MS, MESSAGE_WAIT_MS, READING_END_MS } from '../core/cli-readings.js';
 import { ProviderHold, spacedAfterHold } from '../core/provider-hold.js';
 import { RestoreStates } from '../core/restore-states.js';
 import { startProgress } from '../core/start-progress.js';
@@ -19,6 +20,9 @@ import { PROVIDER_TOOL } from '../core/cli-repair.js';
 import { featureWorkspaceFiles } from './feature-workspace-files.js';
 import { syncWorkspaceFiles } from './host-workspace-files.js';
 import { AgentFilesHealth } from '../core/agent-files-health.js';
+import { alertAgents } from '../core/alert-diff.js';
+import { filesTrust, trustWithoutHosting } from './agent-files-trust.js';
+import { GENIE_MCP, heldForMcp, holdForMcp } from './mcp-listening.js';
 import { IssueWatchReplica } from './issue-watch-replica.js';
 import { hostIssueWatchTools, sayIssueWatchSounds } from './issue-watch-tools.js';
 import { whatsNewFor } from '../core/whats-new.js';
@@ -35,7 +39,7 @@ import { hostname, uptime } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ENGINE_PROTOCOL, hostEndpoint, parseHostRecord, type HostRecord } from '../core/engine-protocol.js';
-import { stopProgress } from '../core/stop-progress.js';
+import { stopProgress, stopProgressFile } from '../core/stop-progress.js';
 import { hostActivityOf } from '../core/host-activity.js';
 import { needsYouCount } from '../core/deck.js';
 import { renameOverSync } from '../core/atomic-rename.js';
@@ -43,8 +47,10 @@ import { lineTransport } from '../core/line-transport.js';
 import { describeProcesses, systemProcessTree } from '../core/process-tree.js';
 import { makeServiceExec } from './service-exec.js';
 import { doctorHoldNow } from './genie-running-file.js';
+import { genieRunningFile } from '../core/genie-running.js';
+import { noteEndedWrites, type WriterRecord } from './ended-writes.js';
 import { openLifecycleLog } from './lifecycle-log.js';
-import { sessionAccountsOf } from './session-accounts.js';
+import { chatHomesOf, sessionAccountsOf } from './session-accounts.js';
 import { genieRoot, legacyProviderHomes, osaHomeDir, runtimeDir, sessionsDir, userHome } from './paths.js';
 import { attachDataRoot, machineMarkOf } from './data-root.js';
 import { AttachHost } from './attach-host.js';
@@ -64,27 +70,32 @@ import { HangWatchdog } from './hang-watchdog.js';
 import { CrashStateHost } from './crash-state-host.js';
 import { crashHeader, exitRecordOf, previousRunCause, previousRunRecord, readLifecycleTail, writeCrashRecord } from './crash-records.js';
 import { runningAgentNote } from '../core/crash-record.js';
-import { claudeLaunchConfigDir, providerBinary, realClaudeCliOptions, realCodexCliOptions, realDescribeClaude, realListModels, SessionHost } from './session-host.js';
-import { accountsToOffer, ClaudeAccountsLive, claudeSignedInNow, CodexAccountsLive } from './claude-accounts-live.js';
-import { claudeAccountNamed, claudeSignedInActive, ClaudeSignIns, CODEX_SIGN_IN, realClaudeLogin, type ClaudeSignInPorts } from './claude-sign-ins.js';
+import { accountLaunchDir, claudeLaunchConfigDir, providerBinary, realProgramPorts, realClaudeCliOptions, realCodexCliOptions, realDescribeClaude, realListModels, SessionHost } from './session-host.js';
+import { accountsToOffer, ClaudeAccountsLive, claudeSignedInNow, CodexAccountsLive, usageReadRefusal, WhoSignedIn } from './claude-accounts-live.js';
+import { RefusedSignIns } from '../core/refused-sign-ins.js';
+import { claudeAccountNamed, claudeSignedInActive, ClaudeSignIns, CODEX_SIGN_IN, inItsFolder, realClaudeLogin, type ClaudeSignInPorts } from './claude-sign-ins.js';
 import { accountStartRefusal, removeCodexAccountDir } from './codex-account-dirs.js';
 import { describeCodexAccount, readCodexUsage, signInCodexAccount, signOutCodexAccount } from './codex-accounts.js';
 import { removeAccountDir, signInFolderRefusal } from './claude-account-dirs.js';
+import { AgentChats } from './agent-chats.js';
 import { HostRegistryStore } from './agent-stores-replica.js';
 import { ProviderModelCache } from '../core/provider-models.js';
 import { HeadroomFeed, headroomBufferMs } from '../core/headroom-board.js';
 import { UsageProbes } from '../core/usage-probe.js';
-import { USAGE_FAILURE } from '../core/usage-failure.js';
-import { readClaudeUsage } from './claude-usage-read.js';
+import { readClaudeUsageLogged } from './claude-usage-read.js';
 import type { Headroom, ReadingStamp } from '../core/headroom.js';
 import { ReadingAttribution } from '../core/reading-attribution.js';
 import { LIMIT_ALERTS_SETTING, LimitAlertService, LimitNoticeBook, parseLimitAlerts } from '../core/limit-alerts.js';
 import { StalledTurnBook } from '../core/hung-call.js';
+import { mailClosedDeckItem } from '../core/mail-closed.js';
+import { notSavedDeckItem } from '../core/not-saved.js';
+import { AccountStaysNotices, type FailedMove } from '../core/account-stays.js';
 import { SWITCH_OFFER_WINDOWS_SETTING, SwitchOfferService } from '../core/switch-offer.js';
 import { accountRoom, activeOutView, ActiveOutService, ACTIVE_OUT_SETTING, type AccountRoom, type ActiveOutView } from '../core/active-out.js';
+import { SwitchBackService } from '../core/switch-back.js';
 import { accountsView, type AccountsSnapshot } from '../core/accounts-view.js';
-import { DesignAuthBook } from '../core/design-auth.js';
 import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
+import { accountPayment, usageReadCosts } from '../core/account-payment.js';
 import { TrustVerdicts } from './trust-verdict.js';
 import { setGitReadPolicy, trustAwarePolicy } from './git-read-policy.js';
 import { writeGenieInstructions } from './genie-instructions.js';
@@ -104,7 +115,7 @@ import { AppInboxHost } from './app-inbox-host.js';
 import { shutDownHosted } from './host-shutdown.js';
 import { startBeat } from './safe-mode-beat.js';
 import { SafeMode } from './safe-mode-host.js';
-import { hostHostingOptions, hostMachinePaths } from './hosting-inputs.js';
+import { hostHostingOptions, hostMachinePaths, phpCacheInputs } from './hosting-inputs.js';
 import { TerminalHost } from './terminal-host.js';
 import { TerminalsService } from './terminals-host.js';
 import { terminalWorkspaceOf, workspaceFolders } from './host-share-scope.js';
@@ -119,6 +130,8 @@ import { restoreClone, watchNewWorkspaces, type CloneRestorePorts } from './work
 import { CloneWatch } from './clone-watch-host.js';
 import { withElements } from '../core/workspace-elements.js';
 import { scratchArea } from './scratch-area.js';
+import { clearTakeOverLeftovers, takeOverFilesGone, takeOverLaunch } from './take-over-launch.js';
+import { codexConfigFiles, codexManagedFile } from './codex-server-names.js';
 import { TakeOverService } from './take-over-service.js';
 import { openCallersTerminalWindow, type TerminalWindowPorts } from './host-terminal-windows.js';
 import { hostMcpRecovery, withMcpRecovery } from './host-mcp-recovery.js';
@@ -130,12 +143,17 @@ import { KeptProcessLogs } from './kept-process-logs.js';
 import { nudgeOnRoster } from './scheduled-nudge.js';
 import { BrowserService } from './browser-service.js';
 import { spawnBrowserProcess, spawnGenieWindow, spawnUpdaterProcess, windowExitOf } from './engine-launch.js';
-import { clearUpdateFailed, helperLaunch, hostDrainAgents, hostInstallDir, hostRunsFromCopy, readUpdateFailed, relaunchSpec, remoteUpdatesPort, updaterDefaultLaunch, updaterHelperEnv, UpdatesService, writeUpdateFailed } from './updates-host.js';
+import { helperLaunch, hostDrainAgents, hostInstallDir, hostRunsFromCopy, relaunchSpec, remoteUpdatesPort, updaterDefaultLaunch, updaterHelperEnv, UpdatesService, writeUpdateFailed } from './updates-host.js';
+import { updateFailedFile } from './update-failed-file.js';
+import { launcherClientFailedFile, launcherFailedFile } from './launcher-failed-file.js';
+import { latestFailed } from '../core/update-failed.js';
 import { shareLinksOver } from './tynn-share-links.js';
 import { AgentShutdownDrain } from '../core/agent-shutdown-drain.js';
 import { drainedCliUpdate, resumeAfterCliUpdate } from '../core/cli-update-drain.js';
 import { resumeAfterMove, resumeAfterMoveRolledBack } from '../core/workspace-move.js';
 import { WorkspaceMoves, nodeMoveDisk } from './workspace-move-host.js';
+import { claudeConfigPlace, repairClaudeConfig } from './claude-config-repair.js';
+import { CodexConfigOff, type CodexPlace } from './codex-config-off.js';
 import { carryClaudeSessions, carryClaudeTrust, claudeConfigFiles, claudeStores, fixGitPaths, relinkInside, type Undo } from './workspace-move-fixups.js';
 import { holdTerminals, reopenHeldTerminals, type MoveTerminalPorts } from './workspace-move-terminals.js';
 import type { FeaturePorts } from './feature-ipc.js';
@@ -158,6 +176,7 @@ import { startFlowsOnOutsideMail } from './outside-mail-flows.js';
 import { sayThings } from '../core/thing-sounds.js';
 import { hostDraftPrune } from './host-draft-prune.js';
 import { accountKeyOf } from '../core/remote-window-policy.js';
+import { MachineLock } from './machine-lock.js';
 import { ProcessScheduler } from './process-scheduler.js';
 import { ProcessBookReplica, ProcessesService } from './processes-host.js';
 import { FlowStore } from './flow-store.js';
@@ -201,7 +220,15 @@ import { GithubAccount } from './github-account.js';
 import { GithubAccountService } from './github-account-service.js';
 import { hostHttpsFetch } from './host-https-fetch.js';
 import { relayFetchOver } from './host-relay-fetch.js';
-import { agentTynnSync } from './agent-tynn-sync.js';
+import { agentSyncFile } from './agent-sync-file.js';
+import { agentArchive } from './agent-archive.js';
+import { widerDeckItem } from '../core/agent-arrivals.js';
+import { agentFiles } from './agent-files.js';
+import { agentStart, ASKING_FIRST, orAboutToStart, placesTaken, takenOverFirst, type AgentStart, type AgentStarts } from './agent-start.js';
+import { startWait } from './start-wait.js';
+import type { SyncAnswer, SyncedHere } from '../core/agent-sync-state.js';
+import { agentSyncQueue, type AgentSyncQueue } from './agent-sync-queue.js';
+import { putBackFromTrash } from './agent-trash.js';
 import { hostAgentKeys } from './host-agent-keys.js';
 import { chmod, mkdir, readFile as readFileText, stat as statFile } from 'node:fs/promises';
 import { attachWebSocketServer } from '@particle-academy/fancy-ws';
@@ -214,20 +241,25 @@ import { REMOTE_PORT } from '../core/tailscale.js';
 import { remoteListener } from './remote-listen.js';
 import { remoteAccess } from './remote-access.js';
 import { staticServer } from './static-page.js';
-import { hostRemoteApi, RemoteAccessHost, RemoteAccessService } from './remote-access-host.js';
+import { cloudNeverLocks, hostRemoteApi, RemoteAccessHost, RemoteAccessService } from './remote-access-host.js';
 import { accountsOwnAnswers, type AccountsPort } from './accounts-protocol.js';
 import { ActivityLogStore, ActivityRecorder, activityLogOwnAnswers, activityLogPortOf } from './activity-log-host.js';
+import { ComplianceAsking } from './compliance-asking.js';
 import { ComplianceFiles } from './compliance-files.js';
 import { ComplianceHeld } from './compliance-held.js';
 import { HeldMail } from './compliance-mail.js';
 import { ComplianceHost } from './compliance-host.js';
+import { ComplianceRuns } from './compliance-runs.js';
+import { repoPlaces } from './repo-places.js';
+import { codexServersOf, reviewDriverFor, ReviewSessions } from './review-session.js';
 import { complianceOwnAnswers } from './compliance-protocol.js';
 import { cueAgentOf, type CueAgent } from '../core/sound-cues.js';
 import { uploadSender } from './uploads.js';
 import { sacredNameOf } from '../core/agent-adoption.js';
 import { RelayHostService } from './relay-host-service.js';
 import { readWorkstationRoleOutcome } from './workstation-role-reader.js';
-import { dialFrontDoor } from './relay-site.js';
+import { dialFrontDoor, type HostSites } from './relay-site.js';
+import { withDirectSites } from './direct-sites.js';
 import type { HostApi } from './remote-host.js';
 import { hostAloneApi } from './host-alone-api.js';
 import { APP_WINDOW, hostLocalPorts } from './host-local-ports.js';
@@ -251,32 +283,41 @@ import { execFileRunner, execFileText } from './toolchain-runner.js';
 import { PlaywrightHost, osConnections } from './playwright-host.js';
 import { PlaywrightInstaller, playwrightToolPort } from './playwright-auto.js';
 import { PhpPatchNotices } from './php-patch-keeper.js';
+import { keptProcessesUnder, programsUnder } from './patch-replace.js';
+import { langsOf } from './feature-toolchain.js';
 import { appSenderId, appSenderLabel, type AppMessageMeta, type AppSource } from '../core/app-inbox.js';
 import { installPlaywrightBrowsers, nodePlaywrightFs, readyOnDisk } from './playwright-browsers.js';
 import { PLAYWRIGHT_AUTO_INSTALL_ENV, autoInstallEnabled } from '../core/playwright-managed.js';
 import { applyPlaywrightEnv, nodeToolchainFs, processEnv } from './toolchain-ops.js';
 import { playwrightServerPort } from './playwright-server.js';
 import { nodePhpVersionsFs } from './php-versions.js';
-import { checkProviderHealth, ProviderHealthBook, realProviderHealthPorts } from './provider-health.js';
+import { keepPhpCache, PhpCacheKeeper } from './php-cache.js';
+import { toolchainTrash } from './tree-trash.js';
+import { checkProviderHealth, locateProviderProgram, ProviderHealthBook, realProviderHealthPorts } from './provider-health.js';
+import { SavedPath } from './saved-path.js';
 import { AccountIdentityReader } from './account-identity.js';
+import { claudePlanDisplay, withPlanDisplay } from './claude-plan-display.js';
 import { headroomArrival, IdentityWatch, identityReadHooks } from './identity-watch.js';
 import type { AccountRecord } from '../core/accounts.js';
 import { afterSignedIn, LoginHost, statusCommandFor } from './login-host.js';
 import { accountIdentityFrom, SIGNED_IN_AGAIN } from '../core/provider-login.js';
-import { tellDesignLoginRan } from '../core/design-login.js';
 import { workstationKeyStore } from './workstation-identity.js';
 import { WorkstationService } from './workstation-service.js';
+import { TYNN_ROLE_RESTRICTED } from '../core/tynn-role.js';
 import { setWin32ProcessReader } from '../core/process-tree.js';
 import { restrictPrivateDirectories, sharedWindowsHelper } from './private-credentials.js';
 import { writeTextPrivate } from './store.js';
 import { openRelayMember, PopKeypair } from './relay-member.js';
-import { connectableWorkstations, mintConnectGrant, relayHostPorts, startRelayHost } from './tynn-network.js';
+import { connectableWorkstations, mintConnectGrant, relayHostPorts, startRelayHost, WorkstationRemovedError } from './tynn-network.js';
 import { AgentToolCalls } from './mcp-interrupt.js';
 import { testReadyDelayMs } from './host-wait-window.js';
 import { RemoteBrowsers } from './remote-browsers.js';
 import { siteDoor } from './relay-site.js';
 import { DeviceLinkService } from './device-link-service.js';
 import { CrossStationHost } from './cross-station-host.js';
+import { GuestMailHost } from './guest-mail-host.js';
+import { GuestMailVisitor } from './guest-mail-visitor.js';
+import { CAP_GUEST_MAIL } from '../core/guest-mail.js';
 import { stationLinkOver } from './cross-station-link.js';
 import { CAP_CROSS_STATION, CROSS_STATION_MAIL, sharedWorkspaceId } from '../core/cross-station.js';
 import { deviceSocket } from './device-socket.js';
@@ -285,6 +326,7 @@ import { deviceTokenStore } from './device-tokens.js';
 import { KeyringService, restartBrowserOnUnlock } from './keyring-service.js';
 import { hostTynnRecovery, wallClockJumps } from './host-tynn-recovery.js';
 import { hostTynnPorts } from './host-tynn-account.js';
+import { runningGenieVersion } from './genie-build-version.js';
 import { ProxyMemory } from './proxy-memory.js';
 import { TynnAccount } from './tynn-account.js';
 import { TynnAccountService } from './tynn-account-service.js';
@@ -320,8 +362,10 @@ import { HostRegistry } from './host-registry.js';
 import { HostCouncils, councilOwner } from './host-councils.js';
 import { ownerCheckHere } from './owner-check.js';
 import { CouncilPage, councilsOwnAnswers } from './council-page.js';
+import { accessOwnAnswers, whoHasAccess } from './who-has-access.js';
 import { makeCouncil } from './council-maker.js';
-import { CouncilRequests } from './council-requests.js';
+import { askedTogether, CouncilChanges } from './council-changes.js';
+import { CouncilRequests, type CouncilRequestPorts } from './council-requests.js';
 import { CouncilError } from '../core/council/types.js';
 import { workspaceEnv } from './workspace-env.js';
 import { dotEnvTargets } from '../core/dotenv.js';
@@ -335,6 +379,7 @@ import type { SocketLike } from './issue-watch-client.js';
 import { dialTynnSocket } from './tynn-socket.js';
 import { tynnProjectIdOf } from '../core/issue-watch.js';
 import { workspaceNameFor } from './workspace-names.js';
+import { workspaceVerdicts } from './workspace-verdict.js';
 import { gitTreeStatus } from './git-ports.js';
 import { setThreadStoreSlowLog } from '../core/thread-store.js';
 import { supervisorFailureWords } from '../core/supervisor-failure.js';
@@ -383,7 +428,11 @@ const build = process.env.GENIE_HOST_BUILD ?? 'dev';
  */
 declare const __GENIE_TEST_HOST_MARK__: string | undefined;
 const hostMark = typeof __GENIE_TEST_HOST_MARK__ === 'string' ? __GENIE_TEST_HOST_MARK__ : '';
+/** This host's own version, from the folder it runs from: what Tynn's min_genie is held to. */
+const hostGenieVersion = runningGenieVersion(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'package.json'), build);
 const hostAppVersion = build.includes('+') ? build.slice(0, build.lastIndexOf('+')) : build;
+/** How long a stop waits for a reading of an account to end by itself: as long as for the agents, beside them (Tynn #1378). */
+const QUIT_READING_MS = 10_000;
 const IDLE_MS = hostIdleMs(process.env.GENIE_HOST_IDLE_MS);
 /** What this host can have — a window, the Genie browser, an elevation — from ONE helper: all three in the app, none on plain Node (genie-cloud). */
 const capabilities = hostCapabilities();
@@ -446,6 +495,7 @@ async function main(): Promise<void> {
     if (process.platform !== 'win32') chmodSync(endpoint, 0o600);
 
     lifecycleLog(`host boot pid=${process.pid} build=${build} endpoint=${endpoint}`);
+    lifecycleLog(`host genie version: ${hostGenieVersion ?? 'unknown'}`);
     // Which host code this is, for the host-update row (Tynn #1036 P6-2): the update's build has a mark, the base's none.
     if (hostMark !== '') lifecycleLog(`host build mark: ${hostMark}`);
     // ITS START, SAID AS IT GOES (Tynn #1153): the launcher waits for as long as this moves (core/start-progress.ts).
@@ -455,11 +505,16 @@ async function main(): Promise<void> {
     const pipeAcl = await restrictHostPipe(server, endpoint);
     if (pipeAcl?.ok === true) lifecycleLog(`host pipe: its user and SYSTEM only (${pipeAcl.sddl})`);
     else if (pipeAcl) { say(`the host pipe keeps Windows' default access: ${pipeAcl.reason}`); lifecycleLog(`host pipe: NOT restricted: ${pipeAcl.reason}`); }
+    // Who may still be writing (Tynn #1338; below), read before the attach moves another machine's records away.
+    const writersBefore = { hosts: previousHosts(), window: windowRecord(home) };
     // THE DATA ROOT, ATTACHED TO THIS MACHINE (P7.2, P7.3; data-root.ts), by the host that holds the endpoint and before any machine file is read:
     // another machine's machine files are moved away, and the manifest (what is state, what is this machine's) is written.
     const attached = await attachDataRoot(home, { build, machine: machineMarkOf(await machineIdRead), log: (line) => { say(line); lifecycleLog(line); } })
         .catch((error: unknown) => { const line = `data root: not attached: ${error instanceof Error ? error.message : String(error)}`; say(line); lifecycleLog(line); return { kind: 'first' as const, moved: [], notRemoved: [], swept: Promise.resolve() }; });
     void attached.swept;
+    // WHAT A GENIE ENDED DURING A SAVE LEFT (Tynn #1338; ended-writes.ts): said to be over here, before any private file is opened, and cleared as each is first read or saved.
+    await noteEndedWrites({ home, attached: attached.kind, ...writersBefore, log: (line) => { say(line); lifecycleLog(line); } })
+        .catch((error: unknown) => { lifecycleLog(`unfinished saves: not looked at: ${error instanceof Error ? error.message : String(error)}`); });
     // THIS HOST'S TOOLCHAIN ENVIRONMENT, BEFORE ANYTHING IS SPAWNED (its spawn hosts, sessions, kept processes, sites): the
     // launcher starts the host now (Launcher L4), so nothing hands it a client's restored process.env any more. Without this,
     // a restarted host gave its agents and processes no PLAYWRIGHT_BROWSERS_PATH, PATH order or PHP ini (beta.67 regression).
@@ -523,6 +578,8 @@ async function main(): Promise<void> {
 
     const token = randomBytes(32).toString('hex');
     let shuttingDown = false;
+    /** What Tynn has for this machine's agents, once the registry is up. */
+    let agentSettingsNow: AgentSyncQueue | null = null;
     let lastBusy = Date.now();
     // The spawn-host children (the host split, P2.1), bound late: they and the engine server refer to each other.
     let relay: SpawnRelay | null = null;
@@ -563,6 +620,12 @@ async function main(): Promise<void> {
     accounts.syncClaudeDirs();
     // Every Codex one too: its conversations still the main account's (Tynn #1190).
     for (const line of accounts.syncCodexDirs()) say(`accounts: ${line}`);
+    // Chats are the machine's (Tynn #1244): what a start, a move and Take Over do before they look for one.
+    const agentChats = new AgentChats({
+        places: (provider) => accounts.chatPlaces(provider),
+        join: (account, free) => { if (account.configDir !== undefined) (account.provider === 'codex' ? accounts.prepareCodexDir(account.configDir, free) : accounts.prepareClaudeDir(account.configDir, free)); },
+        log: (line) => { say(line); },
+    });
     // The person's settings that follow a switch (Tynn #1182): each account's folder matched to the choice, now and before each launch.
     const settingsFollow = new SettingsFollow({
         main: (provider) => (isAcpProvider(provider) ? legacyProviderHomes()[provider] : null),
@@ -604,9 +667,25 @@ async function main(): Promise<void> {
         if (!shuttingDown) sessionsForInbox?.launchUnblocked();
         // The words beside the agents about to start (Tynn #1164).
     }, () => { phoneRegistryNow?.touch(); });
+    /*
+     * NOR WITHOUT GENIE'S OWN MCP (Tynn #1230): every agent is held until that server has answered (host-mcp.ts), and starts by
+     * itself then. A server that cannot listen keeps trying, and what the agents wait for says why.
+     */
+    const mcpHold = heldForMcp(new ProviderHold(() => {
+        lifecycleLog('genie mcp: serving; agents may start');
+        if (!shuttingDown) sessionsForInbox?.launchUnblocked();
+    }, () => { phoneRegistryNow?.touch(); }));
+    /** Told once Genie's MCP serves: the workspace sync writes what it could not. */
+    const onMcpServing = new Set<() => void>();
     // GENIE'S OWN RUNS OF THOSE CLIs (Tynn #1163): usage, who is signed in, identity, models, health. Each waits while its CLI may
     // be being replaced, and an update waits for, then ends, those running: one left running failed the update as in use.
-    const cliReadings = new CliReadings(providerHold, (line) => { say(line); lifecycleLog(line); });
+    const cliReadings = new CliReadings(providerHold, (line) => { say(line); lifecycleLog(line); }, () => { if (!shuttingDown) sessionsForInbox?.launchUnblocked(); });
+    /** The folder a run of Claude Code for that account is in (Tynn #1378): one reading at a time, and none beside its agents. Codex's are not kept apart. */
+    const readingFolder = (account: Pick<AccountRecord, 'provider' | 'configDir'>): string | null | undefined => (account.provider === 'claude' ? claudeLaunchConfigDir(account) : undefined);
+    const folderFree = async (account: Pick<AccountRecord, 'provider' | 'configDir'>): Promise<void> => { const dir = readingFolder(account); if (dir !== undefined) await cliReadings.clear('claude', dir); };
+    // One installed since this host began is found, and started, on the PATH Windows has saved.
+    const savedPath = new SavedPath({ platform: process.platform as 'win32' | 'darwin' | 'linux', env: processEnv, run: execFileRunner, now: Date.now });
+    const measureProvider = (provider: AcpProvider) => savedPath.check(() => checkProviderHealth(provider, realProviderHealthPorts(execFileRunner), accounts.activeFor(provider)), (health) => health.fault === 'missing');
     /** A toolchain whose update or repair of an agent CLI has it to itself. */
     const withCliReadings = (toolchain: ReturnType<typeof nativeFeatureToolchain>): ReturnType<typeof nativeFeatureToolchain> => ({
         ...toolchain,
@@ -633,8 +712,8 @@ async function main(): Promise<void> {
     {
         const startupHealth = new ProviderHealthBook(async (provider) => {
             if (!isAcpProvider(provider)) throw new Error('Unknown provider account');
-            return checkProviderHealth(provider, realProviderHealthPorts(execFileRunner), accounts.activeFor(provider));
-        });
+            return measureProvider(provider);
+        }, say);
         // The host's own HTTPS (host-https-fetch.ts: the OS's roots and proxy routes), never Node's plain fetch.
         const startupMemory = await proxyMemory;
         const startupRoutes = (url: string) => startupMemory?.routesFor(url) ?? [{ kind: 'direct' as const }];
@@ -676,7 +755,7 @@ async function main(): Promise<void> {
         },
         onUnbound: (connectionId) => { featureCallers.unbindConnection(connectionId); },
         onBrowser: (connectionId, browser) => { featureCallers.connectionBrowser(connectionId, browser); hostFeatures?.invalidate(); },
-        // The window's "the page came back" notice (gate renderer-crash B3/B4): its snapshot is pushed again, with it.
+        // The window's "the page came back" notice (gate renderer-crash B3/B4), or its own errors (Tynn #1361): its snapshot is pushed again, with it.
         onNotice: () => { phoneRegistryNow?.touch(); },
     });
     const featureChanges = new Set<() => void>();
@@ -760,7 +839,7 @@ async function main(): Promise<void> {
     /** Linux: the hosting's elevation asks this machine's own window, as it always did, now in Genie's prompt (Tynn #973). */
     const linuxHostingElevate = async (steps: readonly PrivilegedStep[]): Promise<ElevationOutcome> => {
         const connectionId = promptHost?.localPromptConnection() ?? null;
-        const result = await elevationRun({ batch: privilegedBatch(steps), ask: elevationBroker.askerFor(connectionId === null ? null : { connectionId, isOwner: true, readonly: false }) });
+        const result = await elevationRun({ batch: privilegedBatch(steps), ask: elevationBroker.askerFor(connectionId === null ? null : { connectionId, isOwner: true, workspaceId: null, readonly: false }) });
         return privilegedOutcome(result, steps);
     };
     const hostingElevation = new WindowElevation({
@@ -869,17 +948,10 @@ async function main(): Promise<void> {
      * A WORKSPACE'S VERDICT FOR ITS KEPT PROCESSES AND FLOWS (Tynn #364): `untrusted` once a read says so (the person's
      * Untrust, or what would run and was never trusted) — they are held; `unread` before the first read, unless the person's
      * own yes stands — the launch restore waits for it; `trusted` otherwise. With no hosting nothing is held, as before.
+     * `hostUnarmedTrust`: for the Flows Genie brings and their reviews, which no person armed. With no hosting, or in a
+     * workspace the registry does not have, none starts (workspace-verdict.ts).
      */
-    const hostTrustState = (workspaceId: string): 'trusted' | 'untrusted' | 'unread' => {
-        if (!hostingStack || !hostRegistry.workspace(workspaceId)) return 'trusted';
-        const view = hostingStack.trust.view(workspaceId);
-        if (view === null) return hostingStack.trust.durable(workspaceId) ? 'trusted' : 'unread';
-        return view.trusted ? 'trusted' : 'untrusted';
-    };
-    /** A registered workspace's folder takes Genie's files only once trusted; with no hosting, none is. */
-    const hostMayWriteInto = (folder: string): Promise<boolean> => (hostingStack
-        ? hostingStack.trust.mayWriteInto(folder)
-        : Promise.resolve(!hostRegistry.workspaceStates().some((w) => w.path === folder)));
+    const { armed: hostTrustState, unarmed: hostUnarmedTrust } = workspaceVerdicts({ trust: hostingStack?.trust ?? null, known: (id) => hostRegistry.workspace(id) !== null });
     /*
      * THE TERMINALS (P3.3e): the `terminals` spawn-host child is this host's own now — its shells (and their scrollback)
      * outlive the window, and an agent's `manageTerminals` works with none. Windows drive them through the service.
@@ -893,6 +965,8 @@ async function main(): Promise<void> {
         if (account.provider !== 'codex' || account.configDir === undefined) return;
         try { if (accounts.trustInCodexDir(account.configDir, cwd) === 'left') say(`accounts: ${account.label}: its config.toml was left as it is, so the workspace's trust was not added to it`); } catch (error) { say(`accounts: ${account.label}: the workspace's trust could not be added: ${error instanceof Error ? error.message : String(error)}`); }
     };
+    /** Nothing runs in that account's folder but, perhaps, agents (their session host knows): no Take Over, no sign-in. */
+    const chatFolderFree = (account: AccountRecord): boolean => account.configDir !== undefined && takeOverHost.openIn(account.configDir) === 0 && !claudeSignIns.busy(account.configDir) && !codexSignIns.busy(account.configDir);
     // TAKE OVER'S ONE OWNER (Tynn #553, P5d.5c): who has a TUI open. This host opens no window; whoever clicked opens its own.
     const takeOverHost = new TakeOverHost({
         accountFor: record => accounts.activeFor(record.provider),
@@ -905,6 +979,7 @@ async function main(): Promise<void> {
             trustForLaunch(account, cwd);
             return null;
         },
+        chatReady: (record) => { const account = accounts.activeFor(record.provider); agentChats.ready(record, account, chatFolderFree(account) && account.configDir !== undefined && host.runningIn(account.configDir) === 0); },
         terminals: terminalHost,
         openWindow: () => {},
         mcp: () => { const e = mcp?.endpoint() ?? null; return e ? { mcpUrl: e.url, token: e.token } : null; },
@@ -930,26 +1005,48 @@ async function main(): Promise<void> {
     });
     const ownTakeOver: Partial<Record<RemoteMethod, (args: unknown[], context?: CallContext) => Promise<unknown>>> = {
         takeOver: async (args, context) => {
-            const started = takeOverService.start(args[0]);
-            if (started.ok) {
-                openCallersTerminalWindow(terminalWindowPorts, context, takeOverRouteOf(started.terminalId), {
-                    startedHere: started.started === true,
-                    ended: () => takeOverService.ended(started.terminalId),
-                });
-            }
-            return started;
+            const started = await takeOverService.open(args[0]);
+            if (!started.ok) return started;
+            // Its window says when the agent has no Tynn in it; another machine opens its own window on the same route.
+            const route = takeOverRouteOf(started.terminalId, started.noTynn);
+            openCallersTerminalWindow(terminalWindowPorts, context, route, {
+                startedHere: started.started === true,
+                ended: () => takeOverService.ended(started.terminalId),
+            });
+            return { ...started, route };
         },
     };
+    /** Where a Take Over's private files go: Genie's own folder, and one outside the profile for a batch file that cannot be given a path with the person's name in it. */
+    const takeOverPlaces = [join(runtime, 'claude-launch'), process.platform === 'win32' ? process.env['ProgramData'] ?? 'C:/ProgramData' : process.env['XDG_RUNTIME_DIR'] ?? ''].filter((place) => place !== '');
+    void clearTakeOverLeftovers(takeOverPlaces);
+    /** The starts that ask Tynn first (Tynn #1277), once there are any. */
+    let waitingStarts: AgentStarts | null = null;
+    const aboutToStart = (id: string): boolean => waitingStarts?.starting(id) === true;
+    const placesTakenFor = (r: AgentRecord): number => placesTaken(hostRegistry.listAgents(), r, (id) => host.probe(id)?.running === true, aboutToStart);
     const takeOverService = new TakeOverService({
         host: takeOverHost,
         find: (id) => hostRegistry.find(id),
         workspacePath: (record) => hostRegistry.workspace(record.workspaceId)?.path ?? null,
-        tuiFor: (record) => providerBinary(record.provider) ?? record.provider,
+        launchFor: (record, caller) => takeOverLaunch(record, {
+            caller,
+            configured: providerBinary,
+            lookup: realProgramPorts(process.env),
+            folder: (agent) => hostRegistry.workspace(agent.workspaceId)?.path,
+            tynn: (agent) => agentKeys.takeOver(agent),
+            genie: () => mcp?.endpoint()?.url ?? null,
+            codexFiles: (agent) => codexConfigFiles(hostRegistry.workspace(agent.workspaceId)?.path ?? '', accounts.activeFor('codex').configDir ?? legacyProviderHomes().codex),
+            places: takeOverPlaces,
+            restrict: (folder) => restrictPrivateDirectories([folder]),
+            log: (line) => lifecycleLog(line),
+        }),
+        startRefusal: (id) => terminalHost.startRefusal(id),
         // The verdict its agents read, at each click (Tynn #364).
         untrustedNow: (record) => hostUntrustedNow(record),
         // ...and not in an account's folder that is being signed in, as no launch is (Tynn #1183).
-        heldNow: (record) => providerHold.words(record.provider) ?? takeOverSignInWords(accounts.activeFor(record.provider), (dir) => claudeSignIns.busy(dir) || codexSignIns.busy(dir)),
+        heldNow: (record) => providerHold.words(record.provider) ?? takeOverSignInWords(accounts.activeFor(record.provider), (dir) => claudeSignIns.busy(dir) || codexSignIns.busy(dir)) ?? mcpHold.words(GENIE_MCP),
+        folderFree: (record) => folderFree(accounts.activeFor(record.provider)),
         onChange: (view) => engineRef?.takeOverEvent(view),
+        opening: (record) => { waitingStarts?.stop(record.id, takenOverFirst); },
     });
     /** This host's own spawn-host children (no window reaches them): their frames, and their "ready". */
     const ownChildren: Record<'supervised' | 'terminals', SpawnHostClient> = { supervised: supervisedClient, terminals: terminalsClient };
@@ -978,14 +1075,19 @@ async function main(): Promise<void> {
     /** What tells the host summary (below) to read again: the relay host's role, and the Tynn account (Tynn #954, 2g-3a). */
     const summaryPokes = new Set<() => void>();
     const pokeSummary = (): void => { for (const l of [...summaryPokes]) l(); };
+    /** The same account a little earlier: read from this computer, and not yet confirmed by Tynn. An agent's own key is found by it. */
+    let tynnSaved: TynnAccount | null = null;
+    /** All sessions' starts, and Take Overs, wait for Tynn together, whatever they ask it (Tynn #1277, #1356). */
+    const startsWait = startWait();
     const tynnOpening = proxyMemory.then((memory) => TynnAccount.open(hostTynnPorts({
         file: join(home, 'credentials', 'tynn.json'),
         host: () => TYNN_HOST,
         secrets: keychain,
+        genieVersion: hostGenieVersion,
         proxyRoutes: (url) => memory.routesFor(url),
         log: say,
         schedule: (ms, fn) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); },
-    })));
+    }), (account) => { tynnSaved = account; }));
     /** This host's Tynn account once open (Tynn #552): a relay connection asks it synchronously whether it is signed in. */
     let tynnAccountNow: TynnAccount | null = null;
     void tynnOpening.then((account) => { tynnAccountNow = account; }, () => {});
@@ -1041,6 +1143,7 @@ async function main(): Promise<void> {
         read: async (path) => (await githubOpening).securityAlert(path),
     });
     const issueWatch = new IssueWatchService({
+        onBack: () => { void agentSettingsNow?.look('back'); },
         security: securityAlerts,
         tynn: () => hostTynn,
         socket: tynnSocket,
@@ -1100,22 +1203,32 @@ async function main(): Promise<void> {
         withConfig,
         vaultFile: join(home, 'agent-credentials', 'agents.json'),
         keychain,
-        tynn: () => hostTynn,
+        tynn: () => hostTynn ?? tynnSaved,
+        starts: startsWait,
         workspaces: () => hostRegistry.listWorkspaces(),
         ready: () => tynnOpening.catch(() => null),
         settled: () => stores.registrySettled(),
-        onPrepared: () => tynnRecovery?.kick(),
+        onPrepared: () => { tynnRecovery?.kick(); void agentSettingsNow?.look('bound'); },
+        onTakeOverAsked: () => { tynnRecovery?.kick(); void agentSettingsNow?.look('bound'); },
+        // Its page, and its row in the workspace's list of agents.
+        onKeyState: (id) => { phoneRegistryNow?.touchAgent(id as AgentId); phoneRegistryNow?.touch(); },
         // MOUNTING A SHARED AGENT (Tynn #1016): a Tynn agent another of THIS machine's agents registered is never mounted.
-        isLocalAgent: (id) => hostRegistry.listAgents().some((a) => a.id === id),
+        whereabouts: (agent) => hostRegistry.whereabouts(agent),
+        readAgainFor: (id) => hostRegistry.readAgainFor(id),
+        current: (id) => (phoneRegistryNow ?? hostRegistry).find(id as AgentId),
+        onSettled: () => { tynnRecovery?.kick(); },
+        // A mount that has no key yet is finished at the sign-in, also after Genie was started again (Tynn #1275).
+        unfinished: agentSyncFile(join(home, 'agent-mounts', 'unfinished.json')),
+        log: (line) => { say(line); },
         // ...and a mounted one takes the settings Tynn holds for it, written before its first session gets its servers.
-        onAdopted: async (agent, settings) => {
+        onAdopted: async (agent, settings, kept) => {
             const registry = phoneRegistryNow;
             if (!registry) return;
             // A tool setting is Claude's alone (agent-ops-host setPermissions); one write for all of it.
             const { permissions, ...rest } = settings;
-            await registry.applyMountedSettings(agent.id, { ...rest, ...(permissions && agent.provider === 'claude' ? { permissions } : {}) });
+            await registry.applyMountedSettings(agent.id, { ...rest, ...(permissions && agent.provider === 'claude' ? { permissions } : {}) }, kept);
             registry.touch();
-            lifecycleLog(`agent mounted from Tynn agent=${agent.id} settings=${Object.keys(settings).join(',') || 'none'}`);
+            lifecycleLog(`agent mounted from Tynn agent=${agent.id} settings=${Object.keys(settings).join(',') || 'none'} kept=${Object.keys(kept).join(',') || 'none'}`);
         },
     });
     // THE HOST BRINGS TYNN TOOLS BACK, with no window (host-tynn-recovery.ts). Built once the session host exists.
@@ -1148,7 +1261,7 @@ async function main(): Promise<void> {
     });
     // Tynn #1103: the Genie browser bar's "Open in your browser" — the same setup as a site row's and the Deck's.
     const openInYourBrowser = hostingStack ? { openInYourBrowser: (host: string) => readySiteForYourBrowser({ hosts: () => hostingStack.sites.list().map((s) => s.host), frontDoor: () => hostingStack.externalFrontDoor, trustCertificate: () => hostingStack.trustCertificate(), syncHosts: () => hostingStack.syncHosts() }, host) } : {};
-    const browserService = new BrowserService({ ...(capabilities.browser ? {} : { unavailable: NO_BROWSER_HERE }), ...openInYourBrowser, startBrowser: (launch) => { void startBrowserNow(launch); }, startsWithoutLaunch: () => launcherReachable(launcher) });
+    const browserService: BrowserService = new BrowserService({ ...(capabilities.browser ? {} : { unavailable: NO_BROWSER_HERE }), ...openInYourBrowser, startBrowser: (launch) => { void startBrowserNow(launch); }, startsWithoutLaunch: () => launcherReachable(launcher), remoteDoor: (key) => deviceLinkService.doorTo(key) });
     // WHAT THE GENIE BROWSER NEEDS OF THIS HOST'S FRONT DOOR (Tynn #1046 D2): its port, Genie's CA, the hosts and each site's
     // workspace and label, said by this host from its own hosting, with or without a window, again when the front door
     // changes (frontDoorWatch) or a workspace's name may have (a registry write). A window says only how to start it.
@@ -1234,7 +1347,7 @@ async function main(): Promise<void> {
             // §7.4: every session ends with the upgrade, who comes back recorded on disk first; the next launch restores them once.
             agents: hostDrainAgents({
                 agents: () => hostRegistry.listAgents(),
-                probe: (id) => host.probe(id as AgentId),
+                probe: orAboutToStart((id) => host.probe(id), aboutToStart),
                 waitForSafe: (reason, progress) => agentShutdown.begin(reason, progress).then((outcome) => {
                     if (outcome.interrupted.length) {
                         const line = `${reason}: stopping mid-turn: ${outcome.interrupted.map((a) => a.name).join(', ')}${outcome.timedOut ? ' (120-second wait expired)' : outcome.forced ? ' (proceed now chosen)' : ' (early acknowledgement)'}`;
@@ -1262,12 +1375,12 @@ async function main(): Promise<void> {
         windowConnected: () => engineRef?.windowConnected() ?? false,
         exit: () => shutdown('an update is installing'),
         log: (line) => { say(line); lifecycleLog(line); },
-        // A failed install's reason, for the first window after it, once.
-        failed: readUpdateFailed(home),
-        clearFailed: () => { clearUpdateFailed(home); },
+        // An update that was not installed, until the person puts it away or it is in (Tynn #1361): the updater's record, and under the
+        // launcher its records of the host's update (Tynn #1363) and of the window's (Tynn #1364).
+        failed: latestFailed([updateFailedFile(home, runningVersion, say), ...(updatesFromLauncher ? [launcherFailedFile(home, build, say), launcherClientFailedFile(home, say)] : [])]),
         // The helper went after the drain: why recorded, and Genie started again from the window's launch.
         handOverFailed: (reason, launch) => {
-            writeUpdateFailed(home, { at: Date.now(), reason, log: join(home, 'logs', 'genie-host.log') });
+            writeUpdateFailed(home, { at: Date.now(), reason, log: join(home, 'logs', 'genie-host.log'), to: updatesService.dump().version, from: runningVersion });
             spawnGenieWindow(relaunchSpec(launch, process.env), process.env);
         },
     });
@@ -1400,7 +1513,7 @@ async function main(): Promise<void> {
         port: REMOTE_PORT,
         attach: attachWebSocketServer,
         // The phone's page (§6.8): the built renderer, beside this host's own bundle, as the window serves it.
-        serve: staticServer(join(dirname(fileURLToPath(import.meta.url)), '../renderer'), { hostName: () => hostname() }),
+        serve: staticServer(join(dirname(fileURLToPath(import.meta.url)), '../renderer'), { hostName: () => hostname(), log: say }),
         // HTTPS on the MagicDNS name (a Tailscale cert, renewed each start), else http inside WireGuard: as the window did.
         cert: async (dnsName) => {
             const dir = join(runtime, 'mobile-tls');
@@ -1417,7 +1530,15 @@ async function main(): Promise<void> {
             }
         },
     });
-    const remoteHub = transportHub(remoteListen.transport);
+    // This host's sites, for the browser of a machine connected here: the same answer to a connection the Tynn relay admitted
+    // (Tynn #1261) and to one made by address and PIN (direct-sites.ts, Tynn #1078).
+    const hostSites: HostSites | null = hostingStack ? {
+        dial: (name) => dialFrontDoor(hostingStack.frontDoorPort, name),
+        ca: () => hostingStack.browserTrust().caPem,
+        refusal: (connection, name) => remoteAccessHost.remote.siteRefusal(connection, name),
+        onAccess: (listener) => remoteAccessHost.remote.onSiteAccess(listener),
+    } : null;
+    const remoteHub = transportHub(hostSites ? withDirectSites(remoteListen.transport, hostSites) : remoteListen.transport);
     remoteHub.add(protocolTunnels);
     // THIS MACHINE'S KEY IS HERE (P3.4), and the relay that signs with it (Tynn #410).
     const workstationService = new WorkstationService({
@@ -1431,6 +1552,9 @@ async function main(): Promise<void> {
             readFile: (path) => readFileText(path, 'utf8'),
             exec: (command, args) => execFileText(command, [...args], { timeoutMs: 10_000 }),
         }).then((id) => (id ? machineKeyOf(id) : null)),
+        // Asked with this machine's key before a new sign-in registers it (Tynn #1293): only Tynn's own "removed" is one.
+        removedAtTynn: (host, workstationId, authHeader) => relayHostPorts({ tynnHost: host, workstationId, authHeader: () => authHeader, fetch: relayFetch })
+            .ticket().then(() => false, (error: unknown) => error instanceof WorkstationRemovedError),
     });
     /*
      * THIS MACHINE ON THE TYNN RELAY, AS A HOST (Tynn #410, host split P5d.3): registered with Tynn, its role read, and the
@@ -1442,6 +1566,8 @@ async function main(): Promise<void> {
         const memory = await proxyMemory;
         return relayFetchOver(hostHttpsFetch({ proxyRoutes: (target) => memory.routesFor(target), log: say }))(url, init);
     };
+    /** Tynn's word on whether this is a cloud machine, given to the lock (Tynn #1323): set once the remote host is up, below. */
+    let applyCloud: () => void = () => {};
     const relayHostService: RelayHostService = new RelayHostService({
         account: () => tynnAccountNow,
         workstation: workstationService,
@@ -1450,7 +1576,7 @@ async function main(): Promise<void> {
         readRole: async (request) => {
             const outcome = await readWorkstationRoleOutcome(request);
             say(`tynn role read: ${outcome.words}`);
-            return { role: outcome.role, unbound: outcome.unbound === true };
+            return { role: outcome.role, unbound: outcome.unbound === true, removed: outcome.removed, cloud: outcome.cloud };
         },
         schedule: (ms, fn) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); },
         start: ({ host, workstationId, fingerprint, onStatus }) => startRelayHost({
@@ -1463,10 +1589,14 @@ async function main(): Promise<void> {
             signedInHere: () => tynnAccountNow?.userId() ?? tynnAccountNow?.savedUserId() ?? null,
             attach: (transport) => remoteHub.add(transport),
             onStatus,
+            onRemoved: () => { void relayHostService.removed(workstationId); },
+            // Only what Tynn said, so no answer from Tynn cuts nobody off (Tynn #1293).
+            restrictedNow: () => relayHostService.said() === TYNN_ROLE_RESTRICTED,
             log: (message) => say(`tynn relay: ${message}`),
-            ...(hostingStack ? { site: { dial: (name: string) => dialFrontDoor(hostingStack.frontDoorPort, name), ca: () => hostingStack.browserTrust().caPem } } : {}),
+            ...(hostSites ? { site: hostSites } : {}),
         }),
         onChange: () => { featureChanged(); pokeSummary(); },
+        onCloud: () => applyCloud(),
     });
     /*
      * WHAT THIS HOST RUNS, AS THIS MACHINE'S TRAY AND QUIT READ IT (Tynn #953, 2g-2): its live terminals, armed flows and
@@ -1549,6 +1679,18 @@ async function main(): Promise<void> {
         personConnected: (station) => crossStationPersons?.(station) ?? false,
         log: (line) => { say(line); lifecycleLog(line); },
     });
+    // MAIL FROM A SHARE LINK'S GUEST'S AGENTS (Tynn #1268), received here: made before the remote host, as the one above is.
+    // And the other way: agents here writing to a machine a window here visits (guest-mail-visitor.ts).
+    const guestMailPorts = {
+        inbox: own.inbox,
+        roster: () => hostRegistry.listAgents(),
+        slugs: () => hostRegistry.workspaceSlugs(),
+        asleep: () => new Set<string>(),
+        cannotReceive: (agentId: string) => (inboxAgentPaused(sessionsForInbox?.probe(agentId as AgentId) ?? null) ? 'its provider has it paused' : null),
+        log: (line: string) => { say(line); lifecycleLog(line); },
+    };
+    const guestMail = new GuestMailHost({ ...guestMailPorts, hostName: hostname() });
+    const visitMail = new GuestMailVisitor(guestMailPorts);
     bootStep('marketplace and gapps', stepAt);
     // THE SETTINGS, AS MAIN'S OWN CLIENT WATCHES THEM (Tynn #998, 2g-4b1): the whole data, then each change, on settings.watch.
     // Said from this host's start, as the registry and the front door are (P6-3, Tynn #1501): it rode on the host's own
@@ -1558,14 +1700,43 @@ async function main(): Promise<void> {
     // Its one door to a repo (Tynn #511) asks GitHub on the sign-in there is; what git would commit waits on the Deck, for a person.
     const complianceHeld = new ComplianceHeld({ file: join(home, 'compliance-choices.json'), workspaceName: (id) => { const w = hostRegistry.workspace(id); return w && w.asleep !== true ? workspaceNameFor(w.path) : null; } });
     // An agent whose write waited gets one mail by how it ended (Tynn #512), the way the person's answer to its question does.
-    const complianceMail = new HeldMail({ file: join(home, 'compliance-waiting.json'), send: async (agentId, text) => { if (hostRegistry.registered(agentId)) await own.inbox.send({ from: HUMAN, to: agentId as AgentId, text }); }, log: say });
+    const complianceTell = async (agentId: string, text: string): Promise<void> => { if (hostRegistry.registered(agentId)) await own.inbox.send({ from: HUMAN, to: agentId as AgentId, text }); };
+    const complianceMail = new HeldMail({ file: join(home, 'compliance-waiting.json'), send: complianceTell, log: say });
     const complianceDoor = new ComplianceFiles({ held: complianceHeld, mail: complianceMail, isPrivate: async (owner, repo) => githubAccountNow?.repoIsPrivate(owner, repo) ?? null });
-    const compliance = new ComplianceHost({ folderOf: (workspaceId) => hostRegistry.workspace(workspaceId)?.path ?? null, files: complianceDoor, flows: () => flowsService.builtins() });
+    const complianceRuns = new ComplianceRuns({ file: join(home, 'compliance-runs.json'), log: say });
+    const compliance = new ComplianceHost({ folderOf: (workspaceId) => hostRegistry.workspace(workspaceId)?.path ?? null, files: complianceDoor, flows: () => flowsService.builtins(), runs: complianceRuns,
+        // A review a person starts goes to the workspace's agent: its default, else its first.
+        agentFor: (workspaceId) => { const id = hostRegistry.defaultAgentOf(workspaceId); const agent = id === null ? undefined : hostRegistry.find(id); return agent ? { id: agent.id, name: agent.name } : null; } });
+    // What the repo does not answer about what applies is asked of the person, as the running agent's question (Tynn #515).
+    const complianceAsking = new ComplianceAsking({ compliance, folderOf: (workspaceId) => hostRegistry.workspace(workspaceId)?.path ?? null, attention: own.attention, tell: complianceTell, file: join(home, 'compliance-questions.json'), log: say });
+    // Whether this machine is locked (Tynn #1351): kept here, so a device paired by PIN, which Tynn knows nothing of, stays out too.
+    const machineLock = await MachineLock.open(home, {
+        account: () => { const a = tynnAccountNow; return a ? { host: () => a.host(), signedIn: () => a.status().signedIn === true, who: () => a.userId(), request: (path, init) => a.request(path, init) } : null; },
+        reachable: () => settings.snapshot().remote_access === true,
+        cloud: () => relayHostService.cloud(),
+        schedule: (ms, fn) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); },
+        log: say,
+    });
+    // Settings > Network > Who has access (Tynn #1292): this machine's people and share links, as Tynn has them.
+    const accessPort = whoHasAccess({
+        ready: () => tynnOpening,
+        account: () => { const a = tynnAccountNow; return a ? { host: () => a.host(), signedIn: () => a.status().signedIn === true, tooOld: () => { const now = a.status(); return now.signedIn ? null : now.tooOld?.reason ?? null; }, request: (path, init) => a.request(path, init) } : null; },
+        workstation: () => relayHostService.status().workstation,
+        register: () => relayHostService.register(),
+        endSessions: async () => { await relayHostService.call('revalidate', []); },
+        removed: (id) => relayHostService.removed(id),
+        // Added again it is another machine to Tynn: whether that one is locked is asked at once.
+        addAgain: async () => { const added = await relayHostService.addAgain(); if (added.ok) await machineLock.check(); return added; },
+        locked: (id) => machineLock.lockedHere(id),
+        nowRestricted: () => relayHostService.nowRestricted(),
+        log: say,
+    });
     const remoteAccessHost = await RemoteAccessHost.open({
         home,
         hostName: hostname(),
         // Mail between the owner's workstations: here from the first call (the review of #2180, finding 1).
         crossStation,
+        guestMail,
         transport: remoteHub,
         build,
         // What a local connection uploads (Tynn #898 step 2d-3b) is staged under this host's runtime, per process.
@@ -1575,7 +1746,7 @@ async function main(): Promise<void> {
         // THE HOST'S OFFER (Tynn #894), read at each hello: its track and build, the wire's schema and the fixed window's
         // floor, and the catalog's elements as capabilities, so a client sees which elements this host has. `host.update`
         // is the launcher's on a host it started (L6); without one (genie-cloud, a dev run) RemoteHost's own answer stands.
-        protocol: () => remoteOffer('host', build, [...catalogCapabilities(catalogService.snapshot().definitions), `${CAP_CROSS_STATION}@1`, `${CAP_ELEVATION_PROMPT}@1`, `${CAP_IDENTITY_PROMPT}@1`]),
+        protocol: () => remoteOffer('host', build, [...catalogCapabilities(catalogService.snapshot().definitions), `${CAP_CROSS_STATION}@1`, `${CAP_ELEVATION_PROMPT}@1`, `${CAP_IDENTITY_PROMPT}@1`, `${CAP_GUEST_MAIL}@1`]),
         ...(updatesFromLauncher ? { requestUpdate: launcherHostUpdate(updatesService, hostname()) } : {}),
         api: hostRemoteApi({
             hostName: hostname(),
@@ -1587,11 +1758,15 @@ async function main(): Promise<void> {
                 ...activityLogOwnAnswers(activityPort),
                 // The councils (Tynn #867), for every client that may see them.
                 ...councilsOwnAnswers(() => councilPageNow),
+                // Who has access to this machine (Tynn #1292), for its own window alone.
+                ...accessOwnAnswers(() => accessPort),
                 // What concerns each workspace (Tynn #510): this host reads its profile, for every client.
                 ...complianceOwnAnswers(compliance) },
             // ...and the word to every client that it changed (activity-log, signal only), so each reads it again.
             activityLog,
             councils: { onChange: (listener) => { councilChanges.add(listener); return () => { councilChanges.delete(listener); }; } },
+            // ...and that a review of a workspace started, went on or ended (Tynn #520), the same way.
+            complianceRuns,
             // Another machine's Take Over window closed: its TUI ends, or its sign-in is cancelled (Tynn #896).
             takeOverEnded: (terminalId) => { takeOverService.ended(terminalId); logins?.cancel(terminalId); hostScratchTerminals.windowClosed(terminalId); },
             // Every remote method and event, window or not (host-alone-api.ts; Tynn #898: none is sent to a window).
@@ -1618,6 +1793,18 @@ async function main(): Promise<void> {
     });
     // The password prompt's way to a window (Tynn #973), from the moment there can be one.
     promptHost = remoteAccessHost.remote;
+    applyCloud = () => { cloudNeverLocks(remoteAccessHost, relayHostService.cloud(), say); machineLock.look(); };
+    applyCloud();
+    // Before the tailnet listener starts: a machine locked when Genie closed lets no paired device in, whatever Tynn answers now.
+    remoteAccessHost.remote.setLockAsk(() => machineLock.askNow());
+    machineLock.onChange((lock) => remoteAccessHost.remote.setMachineLock(lock));
+    machineLock.start();
+    void tynnOpening.then((account) => {
+        account.onChange(() => { void relayHostService.register().then(() => machineLock.start(), () => machineLock.start()); machineLock.look(); });
+        machineLock.start();
+    }, () => {});
+    // What a share link's guest may open, and is shown (Tynn #1261): this host's own registry and front door, nothing else.
+    if (hostingStack) remoteAccessHost.remote.setSharedSites({ sites: () => hostingStack.sites.list(), routes: () => hostingStack.routes(), onChange: (listener) => hostingStack.sites.onChange(listener) });
     /*
      * WHO IS AT THIS MACHINE, AS MAIN'S OWN CLIENT WATCHES IT (Tynn #997, 2g-4a): who is connected and who asks to, for its
      * desktop notifications, said on remote.watch when it changes (its pin and devices are not in it). hostRemoteApi's
@@ -1626,7 +1813,7 @@ async function main(): Promise<void> {
     const remoteWatch = remoteWatchFeed({ read: () => remoteWatchOf(remoteAccessHost.status()), onChange: (listener) => remoteAccessHost.onChange(listener) });
     // OFF BY DEFAULT (Tynn #820): the listener runs only while `remote_access` is on, applied at boot and on every change.
     let remoteAccessService: RemoteAccessService | null = null;
-    const remoteSwitch = remoteAccess({ listener: remoteListen, enabled: () => settings.snapshot().remote_access === true, onChange: () => { remoteAccessService?.pushStatus(); void relayHostService.apply(); } });
+    const remoteSwitch = remoteAccess({ listener: remoteListen, enabled: () => settings.snapshot().remote_access === true, onChange: () => { remoteAccessService?.pushStatus(); void relayHostService.apply(); if (settings.snapshot().remote_access === true) machineLock.start(); } });
     remoteAccessService = new RemoteAccessService(remoteAccessHost, {
         switch: { ...remoteSwitch, stop: () => remoteListen.stop() },
         send: (owner, event) => engineRef?.remoteAccessEvent(owner, event),
@@ -1639,7 +1826,7 @@ async function main(): Promise<void> {
     };
     const readHostTynnPage = async (workspaceId: string, page: unknown, query: unknown) => readTynnPage(await hostTynnBoard(), workspaceId, page, query);
     // ONE cache of each provider's models (core/provider-models.ts): a window's ask and a phone's read the same answer.
-    const providerModels = new ProviderModelCache(provider => cliReadings.run(provider, () => realListModels(provider, accounts.activeFor(provider))));
+    const providerModels = new ProviderModelCache(provider => cliReadings.run(provider, () => realListModels(provider, accounts.activeFor(provider)), readingFolder(accounts.activeFor(provider))));
     // Tynn #698: each provider CLI MEASURED (the file the agent runs, its version, its own status call), when the host starts:
     // what "installed" and "signed in" read. A CLI that cannot run is said in the log by name.
     // Tynn #477: who each account is, as its provider reports it (never a credential file): at host start, after a login, and
@@ -1662,18 +1849,35 @@ async function main(): Promise<void> {
     // Switch offers (Tynn #481): made from the rate-limit board, composed with it below.
     let switchOffersNow: SwitchOfferService | null = null;
     let activeOutNow: ActiveOutService | null = null;
+    /** Back to an account once its limit has reset (Tynn #1428), made with it below; and the switch Genie itself makes for it now. */
+    let switchBackNow: SwitchBackService | null = null;
+    let goingBackTo: string | null = null;
     let checkActiveOutNow: (() => void) | null = null;
     /** The session host, once made (below): what ActiveOutService reads and tells (Tynn #1089). */
     let activeOutHost: SessionHost | null = null;
     let headroomFeedNow: HeadroomFeed | null = null;
     let saveBoardNow: (() => void) | null = null;
-    let designAuthNow: DesignAuthBook | null = null;
     // Settings → Providers → Accounts (Tynn #484): rename, or forget (the signed-in account refused, saying so); a forgotten
     // account's readings leave the board. Only the book changes; no credential is touched.
     // Each Claude account's live state, asked of Claude Code in its own directory (Tynn #1011, prism-acp `describe`/`compare`).
+    // One whose usage read ended in signed out is signed out on every card, in every offer and for every switch (Tynn #1325).
+    const refusedSignInsFile = join(home, 'refused-sign-ins.json');
+    const refusedSignIns = new RefusedSignIns({
+        load: () => { try { return JSON.parse(readFileSync(refusedSignInsFile, 'utf8')); } catch { return []; } },
+        save: (ids) => { try { writeFileSync(refusedSignInsFile, JSON.stringify(ids)); } catch (error) { say(`[accounts] which sign-ins were refused could not be saved: ${error instanceof Error ? error.message : String(error)}`); } },
+        again: (id) => { usageProbes.signedInAgain(id); },
+        changed: () => { accountsChangedNow?.(); checkActiveOutNow?.(); },
+    });
+    /** Claude Code asked who is signed in in a folder, in its turn there (Tynn #1378). */
+    const whoSignedIn = new WhoSignedIn({
+        ask: (dir) => realDescribeClaude(dir),
+        turn: (dir, ask, waitMs) => cliReadings.run('claude', ask, dir, false, waitMs),
+        log: (line) => { say(line); lifecycleLog(line); },
+    });
     const claudeLive = new ClaudeAccountsLive({
+        signedOut: refusedSignIns,
         accounts: () => accounts.list(),
-        describe: (dir) => cliReadings.run('claude', () => realDescribeClaude(dir)),
+        describe: async (dir) => withPlanDisplay(await whoSignedIn.inTurn(dir), dir, { home: userHome() }),
         defaultDir: () => claudeLaunchConfigDir({}),
         recordIdentity: (id, identity) => accounts.recordIdentity(id, identity),
         // Who is signed in decides which account the active-out rule may switch to (Tynn #1160): it looks again.
@@ -1682,6 +1886,7 @@ async function main(): Promise<void> {
     void claudeLive.refresh();
     // Each Codex account's too (Tynn #1190), asked of Codex in its own folder and once in the main home.
     const codexLive = new CodexAccountsLive({
+        signedOut: refusedSignIns,
         accounts: () => accounts.list(),
         describe: (dir) => describeCodex(dir ?? legacyProviderHomes().codex),
         recordIdentity: (id, identity) => accounts.recordIdentity(id, identity),
@@ -1690,6 +1895,13 @@ async function main(): Promise<void> {
     void codexLive.refresh();
     /** Who is signed in is read again, for the provider something changed in. */
     const readLive = (provider: string): void => { void (provider === 'codex' ? codexLive : claudeLive).refresh(); };
+    /** How an account is paid, and who by (Tynn #1205): asked of its provider again when `fresh`, else at most a minute old. */
+    const paymentOf = async (id: string, fresh: boolean) => {
+        const lives = accounts.get(id)?.provider === 'codex' ? codexLive : claudeLive;
+        const live = fresh ? await lives.nowOf(id) : (await lives.upToDate(60_000, Date.now(), MESSAGE_WAIT_MS))[id];
+        const account = accounts.get(id);
+        return { payment: accountPayment({ live, plan: account?.identity.plan, method: account?.method }), billedTo: live?.org ?? live?.email ?? account?.identity.email ?? null };
+    };
     /** Every known account, and whether somebody is signed in to it, by the last read (Tynn #1160; Codex, issue #860). */
     const accountsToSwitchTo = () => accountsToOffer(accounts.list(), { claude: claudeLive.view(), codex: codexLive.view() });
     /*
@@ -1700,46 +1912,57 @@ async function main(): Promise<void> {
      * a default-home account is read only while Claude Code says that home is signed in to IT.
      */
     const usageProbes = new UsageProbes({
-        turn: (account, read) => cliReadings.run(account.provider, read),
-        read: (account, reading) => account.provider === 'codex' ? readCodexUsage(account.configDir ?? legacyProviderHomes().codex, realCodexCliOptions(), reading?.signal) : readClaudeUsage({ configDir: claudeLaunchConfigDir(account), cwd: join(home, 'usage-probe'), ...realClaudeCliOptions(), ...(reading ? { signal: reading.signal, gone: (left) => { reading.gone(left); } } : {}) }),
+        turn: (account, read, givesWay) => cliReadings.run(account.provider, read, readingFolder(account), givesWay, givesWay ? Infinity : READING_END_MS),
+        inUse: (account) => { const dir = readingFolder(account); return dir !== undefined && (host.worksIn('claude', dir) || takeOverHost.runsIn(account) || cliReadings.works('claude', dir) || (dir !== null && claudeSignIns.busy(dir))); },
+        // Claude Code's, unless it is known to be refused already. Codex lets go of a refused one itself, and says so when asked next.
+        onceMore: (account) => account.provider === 'claude' && !refusedSignIns.has(account.id),
+        log: (line) => { say(line); lifecycleLog(line); },
+        read: (account, reading) => account.provider === 'codex' ? readCodexUsage(account.configDir ?? legacyProviderHomes().codex, realCodexCliOptions(), reading?.signal) : readClaudeUsageLogged(account.id, { configDir: claudeLaunchConfigDir(account), cwd: join(home, 'usage-probe'), ...realClaudeCliOptions(), ...(reading ? { signal: reading.signal, gone: (left) => { reading.gone(left); } } : {}) }, (line) => { say(line); lifecycleLog(line); }),
         // Asked of Claude Code afresh (`claude auth status`, credentials withheld), as a Switch asks: the default home holds ONE
         // sign-in, and is read for a default-home account only while it is that account's.
-        canRead: async (account) => {
-            // A Codex account of its own is asked there, and says itself when it is signed out (Tynn #1190); in the main home, only the one signed in.
-            if (account.provider === 'codex') {
-                const there = account.configDir !== undefined || await codexSignedInNow(account);
-                if (there === null) return { code: USAGE_FAILURE.whoUnknown, detail: 'Codex could not be asked who is signed in' };
-                return there ? null : { code: USAGE_FAILURE.signedOut, detail: 'Codex says this account is not signed in' };
-            }
-            const signedIn = await claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => realDescribeClaude(dir), defaultDir: () => claudeLaunchConfigDir({}) });
-            if (signedIn === true) return null;
-            if (signedIn === null) return { code: USAGE_FAILURE.whoUnknown, detail: 'Claude Code could not be asked who is signed in' };
-            return account.configDir === undefined
-                ? { code: USAGE_FAILURE.homeOtherAccount, detail: "Claude Code's default home is signed in to another account now" }
-                : { code: USAGE_FAILURE.signedOut, detail: 'Claude Code says this account is not signed in' };
-        },
+        canRead: (account) => usageReadRefusal(account, account.provider === 'codex'
+            ? { accounts: () => accounts.list(), describe: (dir) => describeCodexAccount(dir ?? legacyProviderHomes().codex, realCodexCliOptions()), defaultDir: () => legacyProviderHomes().codex }
+            : { accounts: () => accounts.list(), describe: (dir) => whoSignedIn.ask(dir), defaultDir: () => claudeLaunchConfigDir({}) }),
+        // A Claude read is a small turn: on an account paid per use, or not known not to be, only the person asks for it (Tynn #1205).
+        costs: async (account) => usageReadCosts(account.provider, (await paymentOf(account.id, true)).payment),
         lastReadingAt: (id) => headroomFeedNow?.readingAt(accounts.get(id)?.provider ?? 'claude', id) ?? null,
+        begins: () => refusedSignIns.mark(),
+        // Who is signed in is asked again at once too: Claude Code lets go of a sign-in it was refused.
+        signedOut: (account, by, since) => { refusedSignIns.ended(account.id, by, since); readLive(account.provider); },
         offer: (account, room) => { offerReadingNow?.(account.provider, room, { accountId: account.id, runId: 'usage-probe', fresh: true }); },
         changed: () => { accountsChangedNow?.(); },
         now: () => Date.now(),
     });
+    const readAtRest = (account: AccountRecord): void => { const dir = readingFolder(account); void (dir === undefined ? usageProbes.request(account) : usageProbes.soon(account, () => host.atRestIn('claude', dir))); };
     // EVERY SWITCH TELLS THE AGENTS THEIR NEW ROOM (Tynn #1011, the owner's requirement): the new account's last reading,
     // published at once and put ahead of each running agent's next turn; its limit holds lifted.
     const announceSwitch = (provider: string, accountId: string): void => {
         const account = accounts.get(accountId);
         if (!account) return;
+        // Its folder has the person's settings with the switch (Tynn #1187): what the Accounts panel says of it is so by then.
+        settingsFollow.prepare(account);
         const reading = headroomFeedNow?.accounts().find((r) => r.provider === provider && r.accountId === accountId);
         host.accountSwitched(provider, { account, headroom: reading?.room ?? null });
-        // Its own reading, at once when it has none of its own in 15 min (Tynn #1084).
-        void usageProbes.request(account);
+        // Its own reading, when it has none of its own in 15 min (Tynn #1084), once the agents have moved (Tynn #1378).
+        readAtRest(account);
     };
     // EVERY CLAUDE SIGN-IN IN THE BROWSER (Tynn #1011; the owner: "I should not see any terminals nor do we store login keys"):
     // prism-acp's hidden login(), Anthropic's page opened on the screen of the window that asked; sign out is its logout().
+    /**
+     * AN ACCOUNT BECOMES THE ACTIVE ONE, here and nowhere else (Tynn #1428): when the one it takes over from has a limit nearly used, Genie
+     * goes back to that one after its reset, wherever this was pressed. Only for Genie's own way back are the agents not moved within moments.
+     */
+    const makeActive = async (provider: AcpProvider, id: string): Promise<void> => {
+        const set = async (): Promise<AccountsActResult> => { await accounts.setActive(provider, id); return { ok: true }; };
+        if (goingBackTo === id) { await set(); return; }
+        activeOutHost?.goesBack(provider, null);
+        if (provider === 'claude' && switchBackNow) await switchBackNow.leave(provider, id, set); else await set();
+    };
     /** What a sign-in does around the provider's own CLI: the same for a Claude account and a Codex one (Tynn #1190). */
     const signInPorts = (own: AcpProvider) => ({
         get: (id) => accounts.get(id),
         activeId: () => accounts.activeFor(own).id,
-        setActive: (id) => accounts.setActive(own, id),
+        setActive: (id) => makeActive(own, id),
         activated: (provider, id) => {
             readingAttribution.signedIn(provider);
             announceSwitch(provider, id);
@@ -1748,7 +1971,7 @@ async function main(): Promise<void> {
             readLive(provider);
         },
         recordIdentity: (id, identity) => accounts.recordIdentity(id, identity),
-        forget: async (id) => { await accounts.forget(id); headroomFeedNow?.forget(id); designAuthNow?.forget(id); saveBoardNow?.(); },
+        forget: async (id) => { await accounts.forget(id); headroomFeedNow?.forget(id); refusedSignIns.forget(id); saveBoardNow?.(); },
         open: async (url, context) => {
             const ui = context ? featureCallers.presentation(context) : null;
             if (!ui?.openExternal) throw new Error('Open Genie on this machine to sign in: the sign-in page opens in this machine\'s browser.');
@@ -1757,14 +1980,15 @@ async function main(): Promise<void> {
         changed: () => { readLive(own); accountsChangedNow?.(); },
         tell: (words, retry, about) => { say(`[accounts] ${words}`); engine.callback({ name: 'toolSignal', signal: { kind: 'account-notice', title: 'Accounts', body: words, ...(retry ? { retry } : {}), ...(about !== undefined ? { about } : {}) } }); },
         platform: process.platform,
+        payment: paymentOf,
+        agents: () => host.runningOf(own),
         // "Sign out and remove" never takes a folder a run is still in (after a switch an agent stays there until its turn ends).
         inUse: (configDir) => host.runningIn(configDir),
         takeOversIn: (configDir) => takeOverHost.openIn(configDir),
-        designSignInsIn: (configDir) => logins?.openIn(configDir) ?? 0,
         // The folder is free: the launches the sign-in refused start, and a move that waited on it is asked again.
         ended: () => { host.launchUnblocked(); },
         // What its last usage read said ("This account isn't signed in…") is over: asked again at once (Tynn #1181).
-        signedIn: (id) => { const account = accounts.get(id); if (account) void usageProbes.request(account, { manual: true }); },
+        signedIn: (id) => { const account = accounts.get(id); refusedSignIns.signedIn(id); if (account) void usageProbes.request(account, { atOnce: true }); },
         // The account every agent runs on has just been signed in: read again, and its signed-out agents come back.
         signedInActive: claudeSignedInActive({
             attribution: (provider) => { readingAttribution.signedIn(provider); },
@@ -1779,20 +2003,22 @@ async function main(): Promise<void> {
         ...signInPorts('claude'),
         addClaude: (input) => accounts.addClaude(input),
         removeDir: (configDir) => removeAccountDir(configDir, join(home, 'accounts', 'claude')),
-        ...realClaudeLogin(() => realClaudeCliOptions()),
-        describe: (configDir) => cliReadings.run('claude', () => realDescribeClaude(configDir)),
-        // A Switch asks Claude Code about THAT account, fresh: active at once when signed in, a sign-in only when not.
-        signedInNow: (account) => claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => cliReadings.run('claude', () => realDescribeClaude(dir)), defaultDir: () => claudeLaunchConfigDir({}) }),
+        ...inItsFolder(realClaudeLogin(() => realClaudeCliOptions()), {
+            clear: (configDir) => cliReadings.clear('claude', configDir),
+            turn: (configDir, work) => cliReadings.run('claude', work, configDir, false, FOLDER_WAIT_MS),
+            changes: () => { whoSignedIn.forget(); },
+        }),
+        describe: (configDir) => whoSignedIn.inTurn(configDir, FOLDER_WAIT_MS),
+        // A Switch asks Claude Code about THAT account, fresh: active at once when signed in, a sign-in only when not. When a reading in
+        // that folder does not leave in 3 seconds, what it was told as it began counts (Tynn #1378).
+        signedInNow: (account) => refusedSignIns.signedInNow(account.id, () => claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => whoSignedIn.soon(dir, MESSAGE_WAIT_MS), defaultDir: () => claudeLaunchConfigDir({}) })),
         // Its history is the shared one again before the CLI runs in it (a removal that stopped half-way).
         prepare: (configDir) => { const refusal = signInFolderRefusal(accounts.prepareClaudeDir(configDir)); if (refusal !== null) throw new Error(refusal); },
     });
     // A CODEX ACCOUNT WITH A FOLDER OF ITS OWN (Tynn #1190): the same steps, Codex's own sign-in in that folder. The main
     // account is asked in the main home, so switching back to it needs no sign-in.
     // (`describeCodex` is a function declaration: the first read of the accounts above asks through it.)
-    function describeCodex(configDir: string) { return cliReadings.run('codex', (reading) => describeCodexAccount(configDir, realCodexCliOptions(), reading.signal)); }
-    function codexSignedInNow(account: AccountRecord): Promise<boolean | null> {
-        return claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => describeCodexAccount(dir ?? legacyProviderHomes().codex, realCodexCliOptions()), defaultDir: () => legacyProviderHomes().codex });
-    }
+    function describeCodex(configDir: string, waitMs = Infinity) { return cliReadings.run('codex', (reading) => describeCodexAccount(configDir, realCodexCliOptions(), reading.signal), undefined, false, waitMs); }
     const codexSignIns = new ClaudeSignIns({
         ...signInPorts('codex'),
         cli: CODEX_SIGN_IN,
@@ -1800,13 +2026,15 @@ async function main(): Promise<void> {
         removeDir: (configDir) => removeCodexAccountDir(configDir, join(home, 'accounts', 'codex')),
         login: (configDir, options) => signInCodexAccount(configDir, options, realCodexCliOptions()),
         logout: (configDir) => signOutCodexAccount(configDir, realCodexCliOptions()),
-        describe: describeCodex,
-        signedInNow: (account) => claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => describeCodex(dir ?? legacyProviderHomes().codex), defaultDir: () => legacyProviderHomes().codex }),
+        describe: (configDir) => describeCodex(configDir, FOLDER_WAIT_MS),
+        signedInNow: (account) => refusedSignIns.signedInNow(account.id, () => claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => describeCodex(dir ?? legacyProviderHomes().codex, MESSAGE_WAIT_MS), defaultDir: () => legacyProviderHomes().codex })),
         // Stricter than Claude's: with only one of its two links, archiving would take the main account's conversations away.
         prepare: (configDir) => { const prepared = accounts.prepareCodexDir(configDir); if (!prepared.ok) throw new Error(prepared.reason); },
     });
     /** The sign-ins an account's own actions go to. */
     const signInsOf = (id: string): ClaudeSignIns => (accounts.get(id)?.provider === 'codex' ? codexSignIns : claudeSignIns);
+    /** A switch by name has nowhere to say yes (Tynn #1205): it is made in the account menu, which asks. */
+    const askedInTheMenu = (r: AccountsActResult, account: AccountRecord): AccountsActResult => (!r.ok && r.confirm ? { ok: false, reason: `${account.label} is, or may be, paid per use. Switch to it in the account menu, where Genie says who is billed first.` } : r);
     // The sign-ins that used to open a terminal (Tynn #1011): `choose` undefined from an agent's Log in signs the ACTIVE account
     // in; from a switch it is Use another account. A named one (its email, else its label: a caller with no id; the windows
     // send the id, `accounts.act` switch) is switched to as by id, and words that name more than one account are said so,
@@ -1816,7 +2044,7 @@ async function main(): Promise<void> {
         const named = claudeAccountNamed(accounts.list(), choose);
         if (named === 'several') return { ok: false, reason: `More than one Claude account answers to "${choose}". Switch to the one you mean in the Claude account menu.` };
         if (named === null) return claudeSignIns.useAnother('subscription', context);
-        const switched = await claudeSignIns.switchTo(named.id, context);
+        const switched = askedInTheMenu(await claudeSignIns.switchTo(named.id, context), named);
         accountsChangedNow?.();
         return switched;
     };
@@ -1830,7 +2058,7 @@ async function main(): Promise<void> {
         const named = claudeAccountNamed(accounts.list(), choose, 'codex');
         if (named === 'several') return { ok: false, reason: `More than one Codex account answers to "${choose}". Switch to the one you mean in the Codex account menu.` };
         if (named === null) return codexSignIns.useAnother('subscription', context);
-        const switched = await codexSignIns.switchTo(named.id, context);
+        const switched = askedInTheMenu(await codexSignIns.switchTo(named.id, context), named);
         accountsChangedNow?.();
         return switched;
     };
@@ -1838,19 +2066,32 @@ async function main(): Promise<void> {
         try {
             if (action.kind === 'rename') await accounts.rename(action.id, action.label);
             else if (action.kind === 'sign-in') return await signInsOf(action.id).signIn(action.id, context);
-            else if (action.kind === 'switch') { const switched = await signInsOf(action.id).switchTo(action.id, context); accountsChangedNow?.(); return switched; }
-            else if (action.kind === 'use-another') return await (action.provider === 'codex' ? codexSignIns : claudeSignIns).useAnother(action.method, context, { label: action.label, activate: action.activate });
+            else if (action.kind === 'switch') {
+                const provider = accounts.get(action.id)?.provider ?? 'claude';
+                // Pressed on the line about the way back (Tynn #1428): no agent is cut for it, as when Genie goes by itself.
+                if (action.way === 'back' && switchBackNow) { const back = await switchBackNow.back(provider, action.id); accountsChangedNow?.(); return back.ok ? { ok: true } : { ok: false, reason: back.reason ?? 'It was refused.' }; }
+                const switched = await signInsOf(action.id).switchTo(action.id, context, { perUse: action.perUse === true });
+                accountsChangedNow?.();
+                return switched;
+            }
+            else if (action.kind === 'use-another') return await (action.provider === 'codex' ? codexSignIns : claudeSignIns).useAnother(action.method, context, { label: action.label, activate: action.activate, perUse: action.perUse });
             else if (action.kind === 'cancel-sign-in') { if (!claudeSignIns.cancel(action.id)) codexSignIns.cancel(action.id); }
             else if (action.kind === 'submit-code') { if (!claudeSignIns.submitCode(action.requestId, action.code)) return { ok: false, reason: 'That sign-in is no longer waiting for a code.' }; }
             else if (action.kind === 'sign-out') return await signInsOf(action.id).signOut(action.id);
             else if (action.kind === 'follow') { await settingsFollow.choose(action.provider, action.mode, action.parts); accountsChangedNow?.(); }
+            else if (action.kind === 'plugin-server') { await settingsFollow.pluginServer(action.provider, action.id, action.on); accountsChangedNow?.(); }
             else if (action.kind === 'dismiss-left') { await settingsFollow.dismiss(action.provider, action.key); accountsChangedNow?.(); }
             else if (action.kind === 'set-active') {
-                // SWITCH = CHOOSE (Tynn #1011): the account becomes the active one; every agent draws on it from its next clean idle,
+                // SWITCH = CHOOSE (Tynn #1011): the account becomes the active one; every agent moves to it within moments (Tynn #1248),
                 // on the same thread (SessionHost.accountChanged). Readings from then on are this account's.
                 const target = accounts.get(action.id);
                 if (!target) throw new Error('Genie does not know that account.');
-                await accounts.setActive(target.provider, target.id);
+                // A window that has not heard yet still says Switch for one that is signed out: signed in first (Tynn #1325).
+                if (refusedSignIns.has(target.id)) { const switched = await signInsOf(target.id).switchTo(target.id, context, { perUse: action.perUse === true }); accountsChangedNow?.(); return switched; }
+                // One paid per use only with the person's yes to who is billed (Tynn #1205).
+                const asked = await signInsOf(target.id).perUseAsked(target.id, action.perUse === true);
+                if (asked) return asked;
+                await makeActive(target.provider, target.id);
                 readingAttribution.signedIn(target.provider);
                 announceSwitch(target.provider, target.id);
                 host.accountChanged(target.provider);
@@ -1875,7 +2116,7 @@ async function main(): Promise<void> {
                 if (moved === 0) return { ok: false, reason: 'No agent is waiting to move to the active account.' };
                 accountsChangedNow?.();
             }
-            else { await accounts.forget(action.id); headroomFeedNow?.forget(action.id); usageProbes.forget(action.id); designAuthNow?.forget(action.id); saveBoardNow?.(); }
+            else { await accounts.forget(action.id); headroomFeedNow?.forget(action.id); usageProbes.forget(action.id); refusedSignIns.forget(action.id); saveBoardNow?.(); }
             return { ok: true };
         } catch (error) {
             return { ok: false, reason: error instanceof Error ? error.message : String(error) };
@@ -1884,7 +2125,7 @@ async function main(): Promise<void> {
     // The header's account chips (Tynn #483): the book, each account's readings from the board, and the standing offers.
     // Tynn #1089: the active-out line per provider, beside the Accounts chip (ActiveOutService below sets it).
     const activeOutViews = new Map<string, ActiveOutView>();
-    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), { ...claudeLive.current(20_000), ...codexLive.current(60_000) }, { usage: usageProbes.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], design: designAuthNow?.view(accounts.activeFor('claude').id), signIns: [...claudeSignIns.view(), ...codexSignIns.view()], signInFailures: [...claudeSignIns.failures(), ...codexSignIns.failures()] });
+    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), { ...claudeLive.current(20_000), ...codexLive.current(60_000) }, { usage: usageProbes.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider) ?? switchBackNow?.view(v.provider, activeOutHost?.following(v.provider)), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], signIns: [...claudeSignIns.view(), ...codexSignIns.view()], signInFailures: [...claudeSignIns.failures(), ...codexSignIns.failures()] });
     // ...the same book on the one protocol (Tynn #895), answered here for every client.
     accountsPortNow = { list: () => accountsSnapshot(), act: (action, context) => accountsAct(action, context), dismissOffer: (id) => switchOffersNow?.dismiss(id) ?? false };
     // WHOSE READING IT IS ACROSS A SIGN-IN (Tynn #753, core/reading-attribution.ts): while who is signed in is read, a provider's
@@ -1902,18 +2143,19 @@ async function main(): Promise<void> {
         offer: (provider, room, stamp) => { if (stamp) offerReadingNow?.(provider, room, stamp); },
         changed: () => { accountsChangedNow?.(); },
         read: (provider) => { identityWatch.read(provider); },
-    }));
-    const readIdentity = (provider: AcpProvider): Promise<void> => cliReadings.run(provider, () => accountIdentity.refreshProvider(provider));
+    }), (email) => claudePlanDisplay(claudeLaunchConfigDir({}), email, { home: userHome() }));
+    const readIdentity = (provider: AcpProvider): Promise<void> => cliReadings.run(provider, () => accountIdentity.refreshProvider(provider), readingFolder({ provider }));
     for (const provider of ACP_PROVIDERS) void readIdentity(provider);
     // The idle backstop (#854): a provider whose identity was not read for five minutes is read again; checked every minute.
     setInterval(() => { identityWatch.tick(); }, 60_000).unref();
     const providerHealth = new ProviderHealthBook(async (provider, own) => {
         if (!isAcpProvider(provider)) throw new Error('Unknown provider account');
-        const measure = () => checkProviderHealth(provider, realProviderHealthPorts(execFileRunner), accounts.activeFor(provider));
-        const health = own ? await measure() : await cliReadings.run(provider, measure);
+        const measure = () => measureProvider(provider);
+        const health = own ? await measure() : await cliReadings.run(provider, measure, readingFolder(accounts.activeFor(provider)));
+        hostForNotes?.cliMeasured(provider);
         void readIdentity(provider);
         return health;
-    });
+    }, say);
     void providerHealth.refreshAll().then((all) => {
         for (const health of all) if (health?.fault) console.warn(`[provider-health] ${health.provider}: ${health.fault}: ${health.words}`);
     });
@@ -1956,6 +2198,8 @@ async function main(): Promise<void> {
             },
         },
         browsers: new RemoteBrowsers(siteDoor),
+        mail: visitMail,
+        onMachines: () => { browserService.machines(deviceLinkService.machines()); },
     });
     crossStationPersons = (station) => deviceLinkService.connectedTo(station) || remoteAccessHost.remote.personFrom(station);
     /*
@@ -1967,6 +2211,8 @@ async function main(): Promise<void> {
     const deviceProtocol = deviceLinkProtocol({
         link: deviceLinkService,
         openBrowser: (args) => browserService.call('open', args, 'genie-host'),
+        remoteRefused: (key, host, reason) => { void browserService.call('remoteRefused', [key, host, reason], 'genie-host').catch((error: unknown) => { say(`browser: why ${key} did not open a site could not be passed on: ${error instanceof Error ? error.message : String(error)}`); }); },
+        remoteLeft: (key, removed) => { void browserService.call('remoteLeft', [key, removed], 'genie-host').catch((error: unknown) => { say(`browser: the logins of ${key} could not be ended: ${error instanceof Error ? error.message : String(error)}`); }); },
         remoteVia: (key, port, ca) => { void browserService.call('remoteVia', [key, port, ca], 'genie-host').catch((error: unknown) => { say(`browser: the door to ${key} could not be updated: ${error instanceof Error ? error.message : String(error)}`); }); },
     });
     // THIS HOST'S KEPT PROCESSES AND FLOWS, AND GENIE 1'S DATA WITH THEM, ONCE, AT ITS OWN BOOT (Tynn #1044). They opened
@@ -1987,6 +2233,7 @@ async function main(): Promise<void> {
         if (databasePath) await importV1Inbox(own.inbox, () => readV1Inbox(databasePath), hostRegistry.listAgents(), Date.now());
     };
     const engine = new SessionEngineServer({
+        startSession: (record, cwd, how) => startAgent(record, cwd, how),
         // AN AGENT'S SERVICE VARIABLES ARE THIS HOST'S (Tynn #1044): from its own engines, window or no window. They came from
         // the window before, so an agent started with no window connected got no DB_URL.
         serviceEnvFor: (workspaceId) => hostingStack?.engines.envFor(workspaceId) ?? {},
@@ -2054,6 +2301,13 @@ async function main(): Promise<void> {
             },
         },
         agentKeys,
+        providerReady: async (provider) => {
+            const before = processEnv.get('PATH');
+            await savedPath.check(() => locateProviderProgram(provider, realProviderHealthPorts(execFileRunner)), (program) => program === null);
+            if (processEnv.get('PATH') === before) return;
+            void providerHealth.refresh(provider);
+            hostFeatures?.toolFound(PROVIDER_TOOL[provider] ?? provider);
+        },
         mcp: {
             setView: (view) => mcp!.setView(view as never),
             sessionServers: (record) => mcp!.sessionServers(record),
@@ -2090,6 +2344,10 @@ async function main(): Promise<void> {
     // After the host is up, not during it: a download competes with nothing the person is waiting for.
     const playwrightAtLaunch = setTimeout(() => { void playwrightInstaller.ensureAtLaunch(); }, 20_000);
     playwrightAtLaunch.unref();
+    // What a removed version left on disk (a crash, a file held) goes now (Tynn #1240), in the background as every removal's files do.
+    toolchainTrash.log = (line) => { say(line); lifecycleLog(line); };
+    const trashAtLaunch = setTimeout(() => { void toolchainTrash.sweep(join(home, 'genie2-toolchain')).then((found) => { if (found > 0) say(`toolchain: ${found} removed folder${found === 1 ? '' : 's'} from an earlier run deleted in the background`); }); }, 30_000);
+    trashAtLaunch.unref();
     // GENIE'S PLAYWRIGHT (Tynn #604): the browsers path is Genie's own environment; the server and a workspace's endpoint are made here, on demand.
     const playwrightHost = new PlaywrightHost({
         toolchainDir: join(home, 'genie2-toolchain'),
@@ -2116,20 +2374,12 @@ async function main(): Promise<void> {
     const playwrightSweep = setInterval(() => { void playwrightHost.server.sweep().catch(() => {}); }, 60_000);
     playwrightSweep.unref();
     // Every provider's rate limits, kept here whether or not a window is open (core/headroom-board.ts).
-    const headroomFeed = new HeadroomFeed(() => headroomBufferMs(settings.snapshot()));
+    // A reading taken now is a sign-in that works (Tynn #1325), whosever turn or read it came from.
+    const headroomFeed = new HeadroomFeed(() => headroomBufferMs(settings.snapshot()), Date.now, (accountId) => { refusedSignIns.signedIn(accountId); });
     headroomFeedNow = headroomFeed;
     // A reading as shown: to this board and to the window's (main's), stamped with whose it is (readingAttribution above).
     const offerReading = (provider: string, room: Headroom, stamp?: ReadingStamp): void => { headroomFeed.offer(provider, room, stamp); engineHostOptions.onHeadroom(provider, room, stamp); };
     offerReadingNow = offerReading;
-    // CLAUDE DESIGN'S AUTHORIZATION, EACH ACCOUNT'S OWN (Tynn #480, #1161, core/design-auth.ts): Authorized only after the call
-    // that needed it succeeds on that account. Kept on disk; a change tells the windows to read the accounts again.
-    const designAuthFile = join(home, 'claude-design-state.json');
-    const designAuth = new DesignAuthBook(
-        () => { try { return JSON.parse(readFileSync(designAuthFile, 'utf8')); } catch { return undefined; } },
-        (saved) => { try { writeFileSync(designAuthFile, JSON.stringify(saved)); } catch (error) { say(`Claude Design: could not save its state: ${error instanceof Error ? error.message : String(error)}`); } },
-    );
-    designAuthNow = designAuth;
-    designAuth.onChange(() => { engine.callback({ name: 'toolSignal', signal: { kind: 'accounts-changed' } }); });
     // MAIL BETWEEN AGENTS ON THE BOARD (genie#1209, Tynn #766 C2a): this host keeps the inbox, so it says each send and read to
     // every window (Tynn #998, 2g-4b1); main only checks what it is sent.
     own.inbox.onSend((to, message) => { for (const mail of mailSignalsOfSend(to, message)) engine.callback({ name: 'toolSignal', signal: { kind: 'mail', mail } }); });
@@ -2200,6 +2450,7 @@ async function main(): Promise<void> {
         activeId: (provider) => accounts.activeFor(provider as (typeof ACP_PROVIDERS)[number]).id,
         room: roomOf,
         choice: () => (settings.snapshot()[ACTIVE_OUT_SETTING] === 'switch' ? 'switch' : 'ask'),
+        prefer: (provider) => switchBackNow?.ready(provider) ?? null,
         // The host is made further down: until then no agent runs, so none is held (and `host` is not read before it exists).
         heldOnActive: (provider) => activeOutHost?.heldOnActive(provider) ?? false,
         switchTo: async (id) => {
@@ -2226,7 +2477,40 @@ async function main(): Promise<void> {
         },
     });
     activeOutNow = activeOut;
-    const checkActiveOut = (): void => { void activeOut.check().catch((error: unknown) => say(`when the active account runs out: ${error instanceof Error ? error.message : String(error)}`)); };
+    /*
+     * BACK TO THE ACCOUNT THAT WAS LEFT, once its limit has reset (Tynn #1428, core/switch-back.ts): under Switch by itself, under Ask me
+     * with one click on the same lines. Its usage is read once after the reset, and no agent is cut for it. For the providers the way out
+     * runs for: Claude. Its own file is this machine's: another machine with the same accounts decides for itself.
+     */
+    const switchBackFile = join(home, 'switch-back.json');
+    const switchBack = new SwitchBackService({
+        load: () => { try { return JSON.parse(readFileSync(switchBackFile, 'utf8')); } catch { return []; } },
+        save: (entries) => { try { writeFileSync(switchBackFile, JSON.stringify(entries)); } catch (error) { say(`[accounts] the account to go back to could not be saved: ${error instanceof Error ? error.message : String(error)}`); } },
+        now: () => Date.now(),
+        later: (run, ms) => { const timer = setTimeout(run, ms); timer.unref(); return () => { clearTimeout(timer); }; },
+        known: accountsToSwitchTo,
+        activeId: (provider) => accounts.activeFor(provider as (typeof ACP_PROVIDERS)[number]).id,
+        reading: (id) => { const r = headroomFeed.accounts().find((a) => a.accountId === id); return r ? { room: r.room, at: headroomFeed.readingAt(r.provider, id) } : null; },
+        refusedUntil: (id) => activeOutHost?.refusedUntil('claude', id) ?? null,
+        choice: () => (settings.snapshot()[ACTIVE_OUT_SETTING] === 'switch' ? 'switch' : 'ask'),
+        // An earlier reading, however young, is from before the reset; every other rule of a read stands (one that costs is not made).
+        readUsage: (id) => { const account = accounts.get(id); if (account) void usageProbes.request(account, { atOnce: true }); },
+        switchBack: async (id, words) => {
+            const line = `[accounts] back to ${id}: its limit has reset`;
+            goingBackTo = id;
+            activeOutHost?.goesBack('claude', { id, words });
+            const switched = await claudeSignIns.switchTo(id, undefined, { signIn: false }).catch((error: unknown) => ({ ok: false as const, reason: error instanceof Error ? error.message : String(error) })).finally(() => { goingBackTo = null; });
+            if (switched.ok) activeOutHost?.saysWentBack('claude', words);
+            else { activeOutHost?.goesBack('claude', null); void claudeLive.refresh(); }
+            const said = switched.ok ? line : `${line}, but it was refused: ${switched.reason}`;
+            say(said); lifecycleLog(said);
+            return switched;
+        },
+        changed: (provider) => { activeOutHost?.setBackOffer(provider, switchBackNow?.chatView(provider) ?? null); accountsChangedNow?.(); },
+    });
+    switchBackNow = switchBack;
+    settings.onChange((key) => { if (key === ACTIVE_OUT_SETTING) { switchBack.check(); checkActiveOut(); } });
+    const checkActiveOut = (): void => { switchBack.check(); void activeOut.check().catch((error: unknown) => say(`when the active account runs out: ${error instanceof Error ? error.message : String(error)}`)); };
     checkActiveOutNow = checkActiveOut;
     headroomFeed.subscribe(() => { limitAlerts.check(); switchOffers.check(); checkActiveOut(); });
     bootStep('remote and genie 1 imports', stepAt);
@@ -2234,6 +2518,16 @@ async function main(): Promise<void> {
     bootStep('lock identity', stepAt);
     // THE PLAN KEEPALIVE (Tynn #754): built below, once the host exists; a turn that ends before then has nothing to nudge.
     let planKeepalive: HostPlanKeepalive | null = null;
+    // THE DAMAGED ENTRIES OF THE WORKSPACES' .codex/config.toml (Tynn #1246): what Genie switched off, and what Codex reads for an agent.
+    const codexOff = await CodexConfigOff.open(agentSyncFile(join(home, 'codex-switched-off', 'entries.json')), lifecycleLog);
+    /** Every Codex agent of the workspace reads that file: their pages are read again. */
+    const codexFileChanged = (record: AgentRecord): void => { for (const agent of hostRegistry.listAgents()) if (agent.provider === 'codex' && agent.workspaceId === record.workspaceId) phoneRegistryNow?.touchAgent(agent.id); };
+    const codexPlaceOf = (record: AgentRecord): CodexPlace | null => {
+        const workspace = hostRegistry.workspace(record.workspaceId)?.path;
+        if (workspace === undefined) return null;
+        const codexHome = accounts.activeFor('codex').configDir ?? legacyProviderHomes().codex;
+        return { workspaceId: record.workspaceId, workspace, files: codexConfigFiles(workspace, codexHome), home: codexHome, over: codexManagedFile(codexHome) };
+    };
     // A SESSION WITHOUT ITS GENIE OR TYNN SERVER (genie#1202) is recovered HERE (Tynn #896, 2b-3), window or no window: a
     // line in its chat, the graceful restart on the same conversation, spaced, given up on in words. The servers it saw are
     // kept on its record (Tynn #628).
@@ -2244,21 +2538,28 @@ async function main(): Promise<void> {
         now: () => Date.now(),
         later: (run, ms) => { const timer = setTimeout(run, ms); timer.unref?.(); return () => clearTimeout(timer); },
     });
+    // Who stays after a switch that did not take (Tynn #1248): one card, however many.
+    const accountStays = new AccountStaysNotices((): readonly FailedMove[] => host.failedMoves());
     const host = new SessionHost({
-        // The active account, and where a start looks for a conversation the active account's history lacks (Tynn #1131): the
-        // same lookup doctor mode's loaded agent gets (session-accounts.ts, Tynn #1142).
+        // The active account: the same lookup doctor mode's loaded agent gets (session-accounts.ts, Tynn #1142).
         ...sessionAccountsOf(accounts),
         // Nothing launches in a folder a sign-in is running in (prism-acp: one process per folder; Tynn #1011).
         launchBlocked: (account) => (account.configDir !== undefined && (claudeSignIns.busy(account.configDir) || codexSignIns.busy(account.configDir)) ? 'That account is signing in; it starts once the sign-in is over.' : null),
+        // Nor beside a reading of its account's usage (Tynn #1378), which is asked to leave.
+        launchWaits: (account, ms) => { const dir = readingFolder(account); return dir === undefined ? null : cliReadings.wait('claude', dir, ms); },
+        folderFree,
         // Nor on a CLI this start may be replacing (Tynn #1153): held, and shown as progress (Tynn #1159).
-        launchHeld: (provider) => providerHold.words(provider),
+        // Nor without Genie's own MCP (Tynn #1230).
+        launchHeld: (provider) => providerHold.words(provider) ?? mcpHold.words(GENIE_MCP),
+        chatReady: (record, account, free) => { agentChats.ready(record, account, free && chatFolderFree(account)); },
+        chatHomes: (provider) => chatHomesOf(provider, accounts.list(), legacyProviderHomes()),
         prepareAccount: (account) => { settingsFollow.prepare(account); },
         accountReady: (account) => accountStartRefusal(account, (dir) => accounts.prepareCodexDir(dir)),
         trustedLaunch: (account, cwd) => { trustForLaunch(account, cwd); },
         // An account's first use (Tynn #1084): its usage is read when it has none of its own, and the panel's "still on" count moves.
-        onAccountUsed: (account) => { void usageProbes.request(account); accountsChangedNow?.(); },
+        onAccountUsed: (account) => { readAtRest(account); accountsChangedNow?.(); },
         // An agent turned out to stay on its account (or stopped): the Accounts panel's count changes (Tynn #1084).
-        onMovesChanged: () => { accountsChangedNow?.(); },
+        onMovesChanged: () => { accountsChangedNow?.(); accountStays.changed(); },
         // An agent held on the limit, or let go (Tynn #1089): the active-out rule looks again.
         onHeldChanged: () => { checkActiveOut(); },
         userData: home,
@@ -2275,7 +2576,6 @@ async function main(): Promise<void> {
             if ((kind === 'limited' || kind === 'replied') && activeOutNow) void activeOutNow.check().catch((error: unknown) => say(`when the active account runs out: ${error instanceof Error ? error.message : String(error)}`));
         },
         onTurnEnd: (agentId, cause) => { planKeepalive?.turnEnded(agentId, cause); },
-        onDesignAuth: (_agentId, event, accountId) => designAuth.apply(event, accountId),
         onPersonTurn: (agentId) => { planKeepalive?.personTurn(agentId); },
         serviceEnvFor: (workspaceId) => ({ ...engineHostOptions.serviceEnvFor(workspaceId), ...playwrightHost.envFor(workspaceId) }),
         // Interrupt or Stop this turn ends the agent's own Genie tool calls at once (Tynn #702).
@@ -2312,6 +2612,9 @@ async function main(): Promise<void> {
         onThreadId: (agentId, threadId) => { threadsHeard.set(agentId, threadId); engineHostOptions.onThreadId(agentId, threadId); },
         // A linked window still hears the report; the recovery is the host's own (above).
         onMcpServers: withMcpRecovery(engineHostOptions.onMcpServers, mcpRecovery),
+        // What Codex would not start with (Tynn #1246): the entries left out, on the agent's record, and whether a damaged one can go off.
+        noteLeftOut: async (id, left) => (await phoneRegistryNow?.noteMcpLeftOut(id, left)) ?? left,
+        codexSwitchOffered: (record) => { const place = codexPlaceOf(record); return place === null ? { may: false, why: null } : { may: codexOff.offered(place), why: codexOff.whyNot(place) }; },
         // A reading is stamped with whose it is; one after a while with no read of who is signed in asks again first (#854).
         onHeadroom: headroomArrival({ watch: identityWatch, attribution: readingAttribution, offer: offerReading }),
         // Doctor mode beside Genie holds the workspace it runs an agent in (core/genie-running.ts): a file read, here.
@@ -2354,6 +2657,16 @@ async function main(): Promise<void> {
      * A WORKSPACE'S VERDICT CHANGES WHILE ITS AGENT RUNS (genie#1519, trust-verdict.ts), compared here, on the host's own
      * sessions. A restart is the graceful one: stop, the old run ended, the same conversation started, what it was owed.
      */
+    // EVERY SESSION STARTS ON WHAT TYNN HAS FOR ITS AGENT (Tynn #1277).
+    const sessionStarts = agentStart({
+        start: (record, cwd, how) => host.start(record, cwd, how), running: (id) => host.probe(id)?.running === true,
+        find: (id) => hostRegistry.find(id), beforeStart: async (id) => { await agentSettingsNow?.beforeStart(id); }, stopping: () => shuttingDown,
+        refusal: (record) => startRefusal({ registry: hostRegistry, missing: missingWorkspaces }, record),
+        changed: (id) => phoneRegistryNow?.touchAgent(id),
+    });
+    waitingStarts = sessionStarts;
+    host.setWaitingStarts(sessionStarts);
+    const startAgent: AgentStart = sessionStarts.start;
     const trustRestart = async (id: AgentId, why: 'signed-in' | 'mcp-recovery' | 'trust'): Promise<{ ok: true } | { ok: false; reason: string | null }> => {
         const record = hostRegistry.find(id);
         if (!record) return { ok: false, reason: null };
@@ -2363,7 +2676,7 @@ async function main(): Promise<void> {
         host.stop(id);
         const verdict = await host.ended(id);
         if (verdict && !verdict.verified && verdict.survivors.length > 0) return { ok: false, reason: `${record.name}'s previous run did not end, so it was not started again: ${verdict.reason}` };
-        const started = host.start(record, hostRegistry.workspace(record.workspaceId)?.path ?? osaHome, { why });
+        const started = await startAgent(record, hostRegistry.workspace(record.workspaceId)?.path ?? osaHome, { why });
         if (!started.ok) return started;
         await host.deliverOwed(id);
         return { ok: true };
@@ -2383,6 +2696,8 @@ async function main(): Promise<void> {
         restart: (id) => trustRestart(id, 'trust'),
     });
     host.subscribe((id) => hostVerdicts?.check(id));
+    // Locks on the agents' chats that a killed Genie or a restart of the computer left (Tynn #1251): moved aside, and logged by the store.
+    void host.clearGoneLocks();
     /*
      * THE PHONE, WITH EVERY WINDOW CLOSED (Tynn #551, host split P5d.2): the same host API a window runs (host-alone-api.ts),
      * over a registry on this host's own registry store, this session host, its attention, inbox and approval stores, and
@@ -2399,7 +2714,6 @@ async function main(): Promise<void> {
             if (!isAcpProvider(provider)) return null;
             return accountId === undefined ? accounts.activeFor(provider) : accounts.get(accountId);
         },
-        folderBusy: (configDir) => claudeSignIns.busy(configDir),
         scratch: () => hostScratch.directory(),
         terminals: terminalHost,
         // Where the window shows it is the window's: a person's click opens the route this returns the terminal for.
@@ -2411,6 +2725,7 @@ async function main(): Promise<void> {
             // one now signed in, usage counts against it, and a hold lifts if that account has headroom. No agent is stopped or
             // started again; only the agents the provider had signed out are brought back.
             readingAttribution.signedIn(provider);
+            if (isAcpProvider(provider)) refusedSignIns.signedIn(accounts.activeFor(provider).id);
             void providerHealth.refresh(provider);
             void (isAcpProvider(provider) ? readIdentity(provider) : Promise.resolve()).then(() => {
                 afterSignedIn(provider, {
@@ -2420,25 +2735,86 @@ async function main(): Promise<void> {
                 });
             });
         },
-        // CLAUDE DESIGN (#1081): no status to ask, so the agents that waited are told it was RUN and to retry.
-        onDesignLoginEnded: (accountId) => { designAuth.apply({ kind: 'login-ended' }, accountId ?? accounts.activeFor('claude').id); tellDesignLoginRan(host); },
     });
     const phoneRegistry = phoneRegistryNow = new Registry(new HostRegistryStore({ call: (store, method, args) => stores.call(store, method, args), registryDropped: () => registryStore.dropped }));
     await phoneRegistry.load({ name: hostname(), healthy: true });
     await phoneRegistry.assignMissingDefaults();
-    // AN AGENT'S SETTINGS FOLLOW IT TO TYNN (Tynn #1001): after each registry write, and when the account signs in again.
-    const agentSettingsSync = agentTynnSync({ agents: () => hostRegistry.listAgents(), push: (agent) => agentKeys.push(agent), log: lifecycleLog });
-    agentSettingsSync.prime();
-    stores.onEvent((event) => { if (event.store === 'registry') void agentSettingsSync.changed(); });
-    void tynnOpening.then((account) => { account.onChange(() => { if (account.status().signedIn) void agentSettingsSync.changed(); }); }, () => {});
+    // AN AGENT'S SETTINGS FOLLOW IT TO TYNN (Tynn #1005): after each registry write, at start, and when the account signs in again.
+    let putOnAgent: ((agentId: string, settings: SyncedHere) => Promise<SyncAnswer>) | null = null;
+    const settingsQueue = agentSettingsNow = agentSyncQueue({
+        file: agentSyncFile(join(home, 'agent-sync', 'changes.json')),
+        agents: () => hostRegistry.listAgents(),
+        registered: (id) => hostRegistry.registered(id),
+        bindings: (agent) => agentKeys.bindings(agent),
+        purposeOf: (agent) => agentKeys.purposeOf(agent),
+        tynn: () => hostTynn,
+        // One door for each: what this machine keeps its own of (Tynn #1274) stays as it is for the others.
+        applyNarrower: async (id, settings) => {
+            if (settings.permissions) await phoneRegistry.setPermissions(id as AgentId, settings.permissions);
+            if (settings.autoApprove !== undefined) await phoneRegistry.setAutoApprove(id as AgentId, settings.autoApprove);
+            if (settings.accessScope) await phoneRegistry.setAccessScope(id as AgentId, settings.accessScope);
+            phoneRegistry.touch();
+        },
+        // ...and what was changed elsewhere comes here (Tynn #1277), by the same doors as the agent's settings page.
+        arrive: {
+            providerHere: (provider) => providerHealth.installed(provider) && providerHealth.signedIn(provider),
+            activity: (id) => (host.probe(id as AgentId)?.running !== true ? 'stopped' : host.quiet(id as AgentId) ? 'idle' : 'busy'),
+            put: async (id, settings) => (putOnAgent ? putOnAgent(id, settings) : { ok: false, reason: 'Genie is still starting.' }),
+            ready: () => tynnOpening.catch(() => null),
+        },
+        schedule: (ms, run) => { const timer = setTimeout(run, ms); timer.unref(); return () => clearTimeout(timer); },
+        newId: () => randomUUID(),
+        starts: startsWait,
+        log: lifecycleLog,
+        onView: (id) => { phoneRegistry.touchAgent(id as AgentId); phoneRegistry.touch(); },
+    });
+    stores.onEvent((event) => { if (event.store === 'registry') void settingsQueue.look('write'); });
+    host.subscribe((id) => settingsQueue.free(id));
+    void tynnOpening.then((account) => {
+        let was = account.status().signedIn;
+        account.onChange(() => { const now = account.status().signedIn; if (now && !was) void settingsQueue.look('signed-in'); was = now; });
+    }, () => {}).finally(() => { void settingsQueue.look('start'); });
     phoneRegistry.setWorkspaceNamer(workspaceNameFor);
     // The Dashboard's comms (Tynn #956): this machine's window has been served from this registry since Tynn #898 2d-4b, and
     // the SessionHost's probe carries none, so the rows take them from the host's own inbox (main/dashboard-comms.ts).
     phoneRegistry.setProbe(withComms((id) => host.probe(id), (id) => own.inbox.involving(id, 2000)));
     phoneRegistry.setHandoffProbe((id) => own.attention.lastHandoff(id));
     phoneRegistry.setSafeMode(() => safeMode.view());
+    phoneRegistry.setTynnMissing((id) => agentKeys.missing(id));
+    // DELETED FOR EVERYONE, AND RESTORED (Tynn #1275): what is owed to Tynn is looked at at start, at each sign-in and by its own clock.
+    const archive = agentArchive({
+        file: agentSyncFile(join(home, 'agent-archive', 'waiting.json')),
+        tynn: () => hostTynn,
+        placeOf: async (id) => { const agent = phoneRegistry.find(id as AgentId); return agent ? agentKeys.placeOf(agent) : null; },
+        // A record of one that is no longer on this computer holds no place.
+        placeTaken: async ({ projectId, remoteId }) => (await agentKeys.whoIs(projectId, remoteId)).some((id) => hostRegistry.registered(id) !== false),
+        projectOf: async (id) => {
+            const path = phoneRegistry.workspace(id)?.path;
+            // Only a project.json that is not there says that there is no link: one that cannot be read is said.
+            return tynnProjectIdOf(path ? await readFileText(join(path, 'project.json'), 'utf8').catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error; }) : null);
+        },
+        registered: (workspaceId, name) => phoneRegistry.agentsOf(workspaceId).some((a) => a.name.toLowerCase() === name.toLowerCase()),
+        putBack: async (workspaceId, name) => { const path = phoneRegistry.workspace(workspaceId)?.path; return path ? putBackFromTrash(path, agentFiles(name)) : null; },
+        restored: async (workspaceId, name) => {
+            const agent = phoneRegistry.agentsOf(workspaceId).find((a) => a.name.toLowerCase() === name.toLowerCase());
+            if (!agent) return;
+            await agentKeys.restored(agent);
+            void tynnRecovery?.recover();
+        },
+        schedule: (ms, run) => { const timer = setTimeout(run, ms); timer.unref(); return () => clearTimeout(timer); },
+        now: Date.now,
+        newId: () => randomUUID(),
+        onChange: () => phoneRegistry.touch(),
+        log: lifecycleLog,
+    });
+    phoneRegistry.setLeaving((id) => archive.of(id));
+    void agentKeys.owedFromBefore().finally(() => phoneRegistry.touch());
+    void tynnOpening.then((account) => {
+        let was = account.status().signedIn;
+        account.onChange(() => { const now = account.status().signedIn; if (now !== was) void archive.settle(); was = now; });
+    }, () => {}).finally(() => { void archive.settle(); });
     // AN AGENT THIS HOST IS ABOUT TO START IS NOT STOPPED (Tynn #1164): said beside its row to every window, station and phone.
-    phoneRegistry.setComing((id) => restoreStates.coming(id, { held: providerHold.words(hostRegistry.find(id)?.provider ?? ''), refusal: host.refusals.get(id) ?? null, refusalHeld: host.startHeld(id) }));
+    phoneRegistry.setComing((id) => (sessionStarts.starting(id) ? { phase: 'starting' as const, words: ASKING_FIRST, now: true as const } : null) ?? restoreStates.coming(id, { held: providerHold.words(hostRegistry.find(id)?.provider ?? '') ?? mcpHold.words(GENIE_MCP), refusal: host.refusals.get(id) ?? null, refusalHeld: host.startHeld(id) }));
     // THE ACTIVITY RECORDER READS THE SAME ESTATE (Tynn #1139): an agent's row as it is when its event lands (a reply's first
     // line, a plan's step), and each snapshot against the last for the Deck's and the board's events, as a window's diff did.
     activityAgentNow = (agentId) => {
@@ -2446,7 +2822,8 @@ async function main(): Promise<void> {
         const row = (s.osAgent ? [...s.agents, s.osAgent] : s.agents).find((a) => a.id === agentId);
         return row ? cueAgentOf(row) : undefined;
     };
-    phoneRegistry.subscribe((s) => activityRecorder.snapshot({ deckItems: s.deckItems, agents: s.agents.map((a) => ({ id: a.id, name: a.name, workspaceId: a.workspaceId, state: a.state, reason: a.reason, handoff: a.handoff ?? null })) }));
+    phoneRegistry.subscribe((s) => activityRecorder.snapshot({ deckItems: s.deckItems, agents: alertAgents(s.agents) }));
+    phoneRegistry.subscribe((s) => activityRecorder.limits(s.osAgent ? [...s.agents, s.osAgent] : s.agents));
     // Leaving (or a held item) is pushed at once (Tynn #1076): this registry is read only when touched, so with nothing
     // running to push a snapshot, Leave safe mode cleared the host and the banner stayed up.
     safeMode.onChange(() => { phoneRegistry.touch(); });
@@ -2493,18 +2870,22 @@ async function main(): Promise<void> {
      * THE COUNCILS AGENTS ASK FOR (Tynn #867). Their cards and answers go through the councils' notices, which are the owner's
      * windows' alone.
      */
-    const councilRequests = new CouncilRequests({
+    const councilAsks: Pick<CouncilRequestPorts, 'home' | 'owner' | 'agent' | 'find' | 'slugs' | 'env' | 'stopped' | 'send' | 'log'> = {
         home, owner: () => councilOwner(tynnAccountNow), agent: (id) => { const a = hostRegistry.anyAgent(id); return a ? { name: a.name, workspaceId: a.workspaceId } : null; },
         find: (named) => {
             const found = resolveOnRoster(named, hostRegistry.listAgents(), hostRegistry.workspaceSlugs());
             if (found.kind === 'one') return { id: found.id, name: hostRegistry.anyAgent(found.id)!.name };
             throw new CouncilError(found.kind === 'ambiguous' ? `More than one agent is called ${named}: say which, as ${found.forms.join(' or ')}. Nothing was asked` : `There is no agent ${JSON.stringify(named.slice(0, 80))} here. Nothing was asked`);
         },
-        slugs: () => hostRegistry.workspaceSlugs(), env: (workspaceId) => councils.env(workspaceId), stopped: () => councilNotices.stoppedBy(),
-        make: (plan) => makeCouncil(councils.store(), councils.desk, plan, (id) => hostRegistry.anyAgent(id)?.name ?? id),
-        send: councilMail, log: say,
+        slugs: () => hostRegistry.workspaceSlugs(), env: (workspaceId) => councils.env(workspaceId), stopped: () => councilNotices.stoppedBy(), send: councilMail, log: say,
+    };
+    const councilRequests: CouncilRequests = new CouncilRequests({
+        ...councilAsks, waiting: (agent) => memberChanges.waiting(agent), make: (plan) => makeCouncil(councils.store(), councils.desk, plan, (id) => hostRegistry.anyAgent(id)?.name ?? id),
     });
     councils.asks = (me, input) => councilRequests.ask(me, input);
+    // Other members in a council that is there (Tynn #1394), on the same Deck and by the same owner.
+    const memberChanges = new CouncilChanges({ ...councilAsks, store: () => councils.existing(), desk: councils.desk, waiting: (agent) => councilRequests.waiting(agent) });
+    councils.asksChange = (me, input) => memberChanges.ask(me, input);
     /*
      * THE COUNCILS' MAIL AND THE PERSON'S DECISIONS (Tynn #866). Its `answer` is handed to the features' deck alone, as
      * tynnApprovals' is. The mail is Genie's own and wakes its agent as another agent's mail does.
@@ -2516,10 +2897,20 @@ async function main(): Promise<void> {
         agent: (id) => { const a = hostRegistry.anyAgent(id); return a ? { name: a.name, workspaceId: a.workspaceId } : null; },
         unread: (id) => hostRegistry.registered(id) === null,
         env: (workspaceId) => councils.env(workspaceId),
-        send: councilMail, requests: councilRequests,
+        send: councilMail, requests: askedTogether(councilRequests, memberChanges),
         remove: (council, member) => councils.desk.remove(council, member),
         log: say,
     });
+    // A chat that is not being saved (Tynn #1251), while its agent is here; its session's change touches the estate (`host.subscribe`).
+    const chatsNotSaved = () => host.chatsNotSaved().flatMap(({ agentId, state }) => {
+        const agent = hostRegistry.find(agentId);
+        return agent ? [notSavedDeckItem({ agentId, agentName: agent.name, workspaceId: agent.workspaceId, state })] : [];
+    });
+    // The agents' mail, while it cannot be opened (Tynn #1257).
+    const mailClosed = () => { const closed = own.inbox.closed(); return closed ? [mailClosedDeckItem(closed)] : []; };
+    // What somebody else let an agent do, while it waits for the person's word (Tynn #1277).
+    const waitsSeen = Date.now();
+    const agentsWider = () => settingsQueue.waiting().flatMap((w) => { const agent = hostRegistry.find(w.agentId); return agent ? [widerDeckItem(agent, w, waitsSeen)] : []; });
     const featureDeckItems = () => assembleDeckItems({
         workspaces: hostRegistry.listWorkspaces(),
         workspaceName: workspaceNameFor,
@@ -2527,7 +2918,7 @@ async function main(): Promise<void> {
         // What its hosting asks, and what waits for a window to ask it in (WindowElevation): before the split a window read the
         // latter from the hosting replica's dump; genie-host's own Deck says it now, to deck.watch and every client (2g-4d E2b).
         trust: [...(hostingStack?.trustDeckItems() ?? []), ...hostingElevation.deckItems()],
-        notices: [...attachHost.items(), ...limitNotices.items(Date.now()), ...playwrightInstaller.items(), ...phpPatchNotices.items(), ...stalledTurns.items(), ...securityNotices.items(), ...complianceHeld.items(), ...councilNotices.notices()],
+        notices: [...attachHost.items(), ...limitNotices.items(Date.now()), ...playwrightInstaller.items(), ...phpPatchNotices.items(), ...stalledTurns.items(), ...chatsNotSaved(), ...mailClosed(), ...accountStays.items(), ...agentsWider(), ...securityNotices.items(), ...complianceHeld.items(), ...councilNotices.notices()],
         attention: own.attention,
         inbox: own.inbox,
         agents: phoneAgents(), workspaceColor: path => workspaceColors.colorOf(path),
@@ -2538,6 +2929,8 @@ async function main(): Promise<void> {
     activityRecorder.deckReadable((id) => (id.startsWith(TYNN_APPROVAL_DECK_PREFIX) ? tynnApprovals.isRead(id) : id.startsWith(COUNCIL_DECK_PREFIX) ? councilNotices.isRead() : true));
     // A PHP security patch Genie installed by itself (Tynn #1066) is on the Deck at once, not at the next estate change.
     phpPatchNotices.onChange(() => phoneRegistry.touch());
+    // Open again: what an earlier run promised an agent is sent now, as at a start.
+    own.inbox.onOpen((open) => { phoneRegistry.touch(); if (open) void complianceMail.tellLost(); });
     // A security alert raised, handled by an agent or dismissed (Tynn #1118) is on the Deck at once.
     securityNotices.onChange(() => phoneRegistry.touch());
     tynnApprovals.onChange(() => phoneRegistry.touch());
@@ -2582,6 +2975,7 @@ async function main(): Promise<void> {
     // window's reset, a Playwright install that failed or was put away, a stalled turn: each is read with the estate, and
     // none touched it — so the owner's Dashboard kept a reset window's notice, and Dismiss left a dismissed one on screen.
     limitNotices.onChange(() => { phoneTouch(); });
+    accountStays.onChange(() => { phoneTouch(); });
     playwrightInstaller.onChange(() => { phoneTouch(); });
     stalledTurns.onChange(() => { phoneTouch(); });
     stores.onEvent((event) => { if (event.store === 'registry') void phoneRegistry.refresh(); else phoneTouch(); });
@@ -2605,14 +2999,20 @@ async function main(): Promise<void> {
         },
     });
     const phoneCwd = (record: AgentRecord): string => hostRegistry.workspace(record.workspaceId)?.path ?? osaHome;
-    const featureFilesHealth = new AgentFilesHealth();
-    const featureFiles = featureWorkspaceFiles({ mayWriteInto: hostMayWriteInto, settings, health: featureFilesHealth,
+    // Each record is told to every window: one of Genie's own at start, or of a sync that failed, has no answer to bring it (Tynn #1233).
+    const featureFilesHealth = new AgentFilesHealth(() => featureChanged());
+    // A registered workspace's folder takes Genie's files only once trusted; a no is said on its Settings, and is not the last
+    // word (Tynn #1231). With no hosting, the person's yeses are read from their record alone.
+    const withoutHosting = hostingStack ? null : trustWithoutHosting({ recordFile: join(home, 'runtime', 'workspace-trust.json'), workspaces: () => hostRegistry.workspaceStates() });
+    if (withoutHosting) workspacesListeners.add(() => withoutHosting.workspacesChanged());
+    const agentFilesTrust = filesTrust({ workspaces: () => hostRegistry.workspaceStates(), trust: hostingStack?.trust ?? withoutHosting!.trust, hosting: hostingStack !== null, health: featureFilesHealth });
+    const featureFiles = featureWorkspaceFiles({ mayWriteInto: (folder, source) => agentFilesTrust.may(folder, 'docs', source), settings, health: featureFilesHealth,
         tools: () => mcp?.status().tools ?? [], tracking: () => tynnAccountNow?.status().signedIn ? 'tynn' : 'files' });
     const featureConfig = async (workspacePath: string, source: import('../core/agent-files-health.js').SyncSource = 'start') => {
-        if (!await hostMayWriteInto(workspacePath)) return [];
+        if (!await agentFilesTrust.may(workspacePath, 'config', source)) return [];
         const endpoint = mcp?.endpoint();
         if (!endpoint) {
-            const reason = 'Genie has no MCP endpoint yet (the server is not listening); nothing to write into the workspace';
+            const reason = 'Genie’s own MCP server is still starting; Genie writes this by itself once it serves';
             featureFilesHealth.config(workspacePath, [{ label: 'Genie MCP', ok: false, error: reason }], Date.now(), source);
             throw new Error(reason);
         }
@@ -2671,7 +3071,7 @@ async function main(): Promise<void> {
         start: async (id, resume) => {
             const record = hostRegistry.find(id);
             if (!record) return { ok: false, reason: 'it is no longer registered here' };
-            const started = await host.start(record, phoneCwd(record));
+            const started = await startAgent(record, phoneCwd(record));
             if (!started.ok) return started;
             await host.deliverOwed(record.id, resume ? { text: resumeAfterCliUpdate(label), by: 'genie' } : undefined);
             return { ok: true };
@@ -2679,7 +3079,10 @@ async function main(): Promise<void> {
         progress,
         log: (line) => { say(line); lifecycleLog(line); },
     }, update, (outcome) => (outcome.kind === 'repaired' ? null : outcome.reason));
-    const nativeToolchain = nativeFeatureToolchain({ home, cliDrain: hostCliDrain, cliReading: (provider, read) => cliReadings.run(provider, read), providerHealth, download: downloadFeature, busy: step => hostFeatures?.busy(step),
+    // PHP'S CACHE FILES HAVE A LIMIT (Tynn #1245): looked at once the sites are up, then every hour. Only PHP on Windows keeps such files.
+    const phpCache = process.platform === 'win32' ? new PhpCacheKeeper({ ...phpCacheInputs(home), log: (line) => { say(line); lifecycleLog(line); } }) : undefined;
+    if (phpCache) keepPhpCache(phpCache);
+    const nativeToolchain = nativeFeatureToolchain({ home, cliDrain: hostCliDrain, cliReading: (provider, read) => cliReadings.run(provider, read), providerHealth, savedPath, ...(phpCache ? { phpCache } : {}), download: downloadFeature, busy: step => hostFeatures?.busy(step),
         // PHP security patches within a line (Tynn #1066): the php sites, a restart onto the new patch, the person's Deck
         // and the agents of each workspace with a site on it, told by Genie (an app's message, read as data).
         phpPatch: {
@@ -2688,7 +3091,6 @@ async function main(): Promise<void> {
                 pin: site.serve?.mode === 'php' && site.serve.version ? site.serve.version : null,
                 running: site.state === 'running' || site.state === 'starting' || site.state === 'restarting',
             })),
-            ...(hostingStack ? { restartSite: async (siteId: string) => { await hostingStack.envelopeSites.restart(siteId); } } : {}),
             notices: phpPatchNotices,
             tellAgents: async (workspaceId, subject, text) => {
                 const source: AppSource = { kind: 'genie', id: 'php-updates', name: 'PHP updates', workspaceId };
@@ -2700,6 +3102,27 @@ async function main(): Promise<void> {
             log: (line) => { say(line); lifecycleLog(line); },
             changed: (view) => { hostFeatures?.setToolchainPhp(view); },
         },
+        // A NEW PATCH TAKES THE OLDER ONE'S PLACE (Tynn #1237, main/patch-replace.ts). With no hosting here the sites are not
+        // known, and nothing is removed.
+        ...(hostingStack ? { patches: {
+            sites: () => hostingStack.sites.list().flatMap((site) => (site.serve?.mode === 'php' ? [{ id: site.id, host: site.host, pin: site.serve.version || null, running: site.state === 'running' || site.state === 'starting' || site.state === 'restarting' }] : [])),
+            moveSite: (id: string, to: string, back: string) => hostingStack.sites.movePhp(id, to, back),
+            inUse: async (dir: string) => programsUnder(dir, await listProcessesAsync()),
+            restartUsers: async (dirs: readonly string[]) => {
+                const kept = processSupervisor.list().filter((p) => p.commandRun !== true && p.state === 'running');
+                const names: string[] = [];
+                const sitesDone = new Set<string>();
+                for (const id of keptProcessesUnder(dirs, await listProcessesAsync(), kept)) {
+                    const site = hostingStack.sites.list().find((s) => s.processIds.includes(id));
+                    // A php site's workers were moved one by one (movePhp); one that could not be moved keeps running as it is.
+                    if (site?.serve?.mode === 'php' || (site && sitesDone.has(site.id))) continue;
+                    if (site) { sitesDone.add(site.id); hostingStack.sites.restart(site.id); names.push(site.host); }
+                    else if (processSupervisor.restart(id)) names.push(kept.find((p) => p.id === id)?.name ?? id);
+                }
+                return names;
+            },
+            log: (line: string) => { say(line); lifecycleLog(line); },
+        } } : {}),
         activity: async () => ({
             sessions: hostRegistry.listAgents().filter(a => host.probe(a.id)?.running === true).map(a => ({ label: a.name, provider: a.provider })),
             processes: processSupervisor.list().filter(p => p.state === 'running' || p.state === 'restarting').map(p => ({ id: p.id, label: p.name, command: processSupervisor.command(p.id) ?? '' })),
@@ -2719,7 +3142,13 @@ async function main(): Promise<void> {
     };
     // PHP STAYS ON THE NEWEST PATCH OF ITS LINE (Tynn #1066): php.net read and the security patches due applied a minute
     // after start (the sites are up by then, so they are restarted onto it), then every six hours. Never rejects.
-    const phpPatchPass = () => { void featureNative.php?.applyDue?.(() => {}); };
+    // Then every language's older patches that earlier updates left behind (Tynn #1237).
+    const phpPatchPass = () => {
+        void (async () => {
+            await featureNative.php?.applyDue?.(() => {});
+            await hostFeatures?.refreshToolchain(langsOf(await featureNative.older?.tidy() ?? []));
+        })().catch((error: unknown) => { say(`toolchain pass: ${error instanceof Error ? error.message : String(error)}`); });
+    };
     // GENIE_PHP_PATCH_FIRST_MS: a test row photographs the panel BEFORE the pass (php-live-shots); default a minute.
     const phpPatchFirst = setTimeout(phpPatchPass, Number(process.env.GENIE_PHP_PATCH_FIRST_MS) > 0 ? Number(process.env.GENIE_PHP_PATCH_FIRST_MS) : 60_000);
     phpPatchFirst.unref();
@@ -2776,6 +3205,7 @@ async function main(): Promise<void> {
         tailscale: { status: () => tailscaleNow.status(), up: () => tailscaleNow.up(), install: () => tailscaleNow.install(), refresh: () => tailscaleNow.look() },
         ...(process.platform === 'win32' ? { firewall: { rule: () => featureFirewallReader.rule(), refresh: () => featureFirewallReader.refresh(),
             reread: () => featureFirewallReader.reread(), allow: () => ensureFirewallRule(REMOTE_PORT), remove: () => removeFirewallRule() } } : {}),
+        genieMcp: { retry: () => { mcp?.retry(); } },
         remoteAccess: { apply: () => remoteSwitch.apply(), restart: () => remoteSwitch.restart() },
         tynnWorkstation: () => { const view = relayHostService.status(); return view.workstation?.registered ? { ...view.workstation, relay: view.relay } : view.workstation; },
         appVersion: () => hostAppVersion,
@@ -2785,7 +3215,7 @@ async function main(): Promise<void> {
         featureChanges.add(listener);
         const offs = [featureTynn.onEvent(listener), featureGithub.onEvent(listener), featureKeyring.onEvent(listener),
             pluginsService.onEvent(listener), catalogService.onEvent(listener), remoteAccessHost.onChange(listener),
-            own.attention.onChange(listener), limitNotices.onChange(listener), playwrightInstaller.onChange(listener), phpPatchNotices.onChange(listener), securityNotices.onChange(listener), tynnApprovals.onChange(listener), complianceHeld.onChange(listener), councilNotices.onChange(listener), stalledTurns.onChange(listener), attachHost.onChange(listener), approvals.onChange(listener), stores.onEvent(listener)];
+            own.attention.onChange(listener), limitNotices.onChange(listener), accountStays.onChange(listener), playwrightInstaller.onChange(listener), phpPatchNotices.onChange(listener), securityNotices.onChange(listener), tynnApprovals.onChange(listener), complianceHeld.onChange(listener), councilNotices.onChange(listener), stalledTurns.onChange(listener), attachHost.onChange(listener), approvals.onChange(listener), stores.onEvent(listener)];
         return () => { featureChanges.delete(listener); for (const off of offs) off(); };
     };
     hostFeatures = new HostFeatures({ lifecycleLog, signIn: (provider, context) => signIns.loginFor(provider, context), elevation: hostElevation, slowPart: { ms: 1_000, log: (part, ms) => lifecycleLog(`features slow part=${part} ms=${ms}`) }, settings, knowledge: own.knowledge, inbox: own.inbox, attention: own.attention, flows: hostFlows,
@@ -2793,7 +3223,8 @@ async function main(): Promise<void> {
         mailRefusal: address => hostRegistry.mailRefusal(address), workspaceIds: () => hostRegistry.listWorkspaces().map(w => w.id),
         runFlow: id => hostFlows.runNow(id), stopFlow: id => hostFlows.stopRun(id), resumeAgentLimit: id => { const record = hostRegistry.find(id); if (record) host.resumeLimit(record.provider, host.probe(id as AgentId)?.account?.id); }, refreshPlugins: async () => { await pluginsService.call('refresh', []); }, applyRemote: () => remoteSwitch.apply(),
         // THE SIDEBAR INBOX IS GENIE MAIL (Tynn #1135): the `mail` tool's own port — the shared Mailpit, every workspace's inboxes.
-        ...(hostingStack?.mail ? { mail: personMailPort(hostingStack.mail, () => hostRegistry.listWorkspaces().map((w) => ({ id: w.id, name: workspaceNameFor(w.path) }))) } : {}),
+        ...(hostingStack?.mail ? { mail: personMailPort(hostingStack.mail, () => hostRegistry.listWorkspaces().map((w) => ({ id: w.id, name: workspaceNameFor(w.path) })), hostingStack.mailSetup,
+            pictureFetch({ proxyRoutes: url => (proxyMemoryNow?.routesFor(url) ?? [{ kind: 'direct' }]) })) } : {}),
         ...(hostingStack ? { hosting: { api: hostingStack, supervisor: processSupervisor, processes: hostBook,
             processScheduler: { runNow: id => hostBook.runNow(id) }, workspaceVisible: id => !hiddenWorkspaces().includes(id) } } : {}),
         machine: {
@@ -2803,7 +3234,7 @@ async function main(): Promise<void> {
                     setNetworkAllowed: async (id, enabled) => await pluginsService.call('setNetworkAllowed', [id, enabled]) as boolean },
                 workspaceTrust: { trust: async id => { if (!hostingStack) throw new Error('workspace trust is not ready'); return hostingStack.trust.trust(id); },
                     untrust: async id => { if (!hostingStack) throw new Error('workspace trust is not ready'); return hostingStack.trust.untrust(id); } },
-                integrations: () => { const status = mcp?.status(); return { mcp: { url: status?.endpoint?.url ?? null, verified: status?.verified ?? null, tools: status?.tools ?? [] }, agentFiles: featureFilesHealth.list() }; },
+                integrations: () => { const status = mcp?.status(); return { mcp: { url: status?.endpoint?.url ?? null, verified: status?.verified ?? null, tools: status?.tools ?? [], problem: mcp?.wait()?.problem ?? null }, agentFiles: featureFilesHealth.list() }; },
                 syncAgentDocs: featureFiles.syncAgentDocs, syncConfig: featureConfig,
             }, effects: featureEffects, onChange: machineEvents,
             effectsFor: context => { const ui = featureCallers.presentation(context); return { ...featureEffects,
@@ -2820,10 +3251,14 @@ async function main(): Promise<void> {
             dismiss: async () => { crashState.dismiss(); return { ok: true }; }, stopAll: async () => { await host.stopAll(); return { ok: true }; } } },
         deck: { attention: own.attention, approvals, inbox: own.inbox, deckItems: featureDeckItems, tynnApprovals, complianceDoor, councilNotices,
             limitNotices,
+            accountStays,
+            agentWider: async (id, choice, token) => { const agent = hostRegistry.find(id); return agent ? settingsQueue.decide(agent, choice, token) : { ok: false, reason: 'That agent is no longer here.' }; },
             attach: attachHost,
             playwrightNotices: { retry: (id) => playwrightInstaller.retry(id), dismiss: (id) => playwrightInstaller.dismiss(id) },
             phpPatchNotices: { dismiss: (id) => phpPatchNotices.dismiss(id) },
             securityNotices: { dismiss: (id) => securityNotices.dismiss(id) },
+            saveChat: (agentId) => host.saveChat(agentId as AgentId),
+            openMail: (empty) => (empty ? own.inbox.startEmpty() : own.inbox.openNow()),
             // A stalled turn's Stop / Restart / Dismiss (Tynn #855): on this host's session host; Restart is the one Restart.
             stalledTurns: { act: async (agentId, action) => {
                 if (!stalledTurns.has(agentId)) return false;
@@ -2932,7 +3367,7 @@ async function main(): Promise<void> {
             start: async (id, resume) => {
                 const record = hostRegistry.find(id);
                 if (!record) return { ok: false, reason: 'it is no longer registered here, or its workspace is asleep' };
-                const started = await host.start(record, phoneCwd(record));
+                const started = await startAgent(record, phoneCwd(record));
                 if (!started.ok) return started;
                 const move = workspaceMoves.status(record.workspaceId);
                 const text = !resume ? undefined
@@ -3011,6 +3446,30 @@ async function main(): Promise<void> {
         cwdFor: phoneCwd,
         // A changed agent setting is one line of this host's lifecycle log (Tynn #1053).
         lifecycleLog,
+        // AN AGENT'S TYNN KEY THAT NO LONGER WORKS (Tynn #1289): said on its page, and made new by the click there alone.
+        tynnKeyState: (id) => agentKeys.keyState(id),
+        renewTynnKey: async (agent, revokeUnused) => {
+            const answer = await agentKeys.renew(agent, revokeUnused);
+            lifecycleLog(`agent tynn key asked for agent=${agent.id}${revokeUnused ? ' revoke-unused' : ''} ${answer.ok ? (answer.made ? 'made' : 'works') : 'refused'}`);
+            if (answer.ok) void tynnRecovery?.recover();
+            return answer;
+        },
+        // MOUNTED AND UNMOUNTED (Tynn #1016): one click gets the agent's key, one takes back exactly that key.
+        inTynn: {
+            mount: async (agent) => {
+                const missing = await agentKeys.mount(agent);
+                lifecycleLog(`agent mounted agent=${agent.id} tynn=${missing === null ? 'ready' : 'waits'}`);
+                return missing;
+            },
+            leave: (ids) => agentKeys.leave(ids),
+            hasKey: (id) => agentKeys.hasKey(id),
+            bound: async (id) => { const agent = phoneRegistry.find(id as AgentId); return agent ? ((await agentKeys.bindings(agent)) ?? []).map((b) => b.remoteId) : []; },
+        },
+        archive,
+        // WHERE AN AGENT'S SETTINGS STAND WITH TYNN (Tynn #1005), and the click that settles a difference.
+        startSession: startAgent,
+        tynnSync: { view: settingsQueue.view, resolve: settingsQueue.resolve, decide: settingsQueue.decide, startAnew: settingsQueue.startAnew, serve: (put) => { putOnAgent = put; } },
+        withConfig,
         // The sign-ins (Tynn #896): the provider's own login, started here for the caller, whose window shows it.
         signIns,
         // A PROVIDER'S PROGRAM (Tynn #577; #897 2c-3): the .exe the owner picked on this host's disk, from any of their
@@ -3055,13 +3514,21 @@ async function main(): Promise<void> {
             tynnHost: TYNN_HOST,
             identity: async () => workstationService.identity(TYNN_HOST),
             authHeader: () => workstationService.authHeader(TYNN_HOST),
+            onRemoved: (id) => { void relayHostService.removed(id); },
             // This machine's network (its roots and proxies), as the relay's calls to Tynn go.
             fetch: (url, init) => relayFetch(url, init),
         }),
         // ANY FILE IN A MESSAGE (Tynn #829), with no window connected: saved into the agent's workspace on this host.
         saveUploads: (record, files) => saveChatUploads({ workspace: uploadWorkspaceOf(hostRegistry.workspace(record.workspaceId), hostUntrustedNow(record)), files, now: new Date() }),
+        chatNotice: (id, words, switchedOff) => { host.chatNotice(id, words, switchedOff); },
+        codexEntries: {
+            switchOff: async (record, agreed) => { const place = codexPlaceOf(record); return place === null ? { ok: false, reason: 'This agent’s workspace is not on this computer.' } : codexOff.switchOff(place, agreed).finally(() => codexFileChanged(record)); },
+            putBack: async (record, id) => { const at = hostRegistry.workspace(record.workspaceId)?.path; return at === undefined ? { ok: false, reason: 'This agent’s workspace is not on this computer.' } : codexOff.putBack(record.workspaceId, at, id).finally(() => codexFileChanged(record)); },
+        },
+        codexSwitchedOff: (record) => { const at = hostRegistry.workspace(record.workspaceId)?.path; return at === undefined ? [] : codexOff.rows(record.workspaceId, at); },
+        repairClaudeConfig: (agreed) => repairClaudeConfig(claudeConfigPlace(accountLaunchDir(accounts.activeFor('claude')), userHome()), agreed),
         startRefusal: (r) => startRefusal({ registry: hostRegistry, missing: missingWorkspaces }, r, {
-            running: hostRegistry.listAgents().filter((a) => a.workspaceId === r.workspaceId && host.probe(a.id)?.running === true).length,
+            running: placesTakenFor(r),
             cap: agentCapFrom(settings.snapshotFor(r.workspaceId)),
         }),
         settings,
@@ -3095,6 +3562,8 @@ async function main(): Promise<void> {
         headroom: headroomFeed,
         models: providerModels,
         providerInstalled: (provider) => providerHealth.installed(provider),
+        providerProblem: (provider) => providerHealth.problem(provider),
+        providerAgain: (provider) => providerHealth.again(provider),
         signedIn: (provider) => providerHealth.signedIn(provider),
         attention: own.attention,
         approvals,
@@ -3176,7 +3645,10 @@ async function main(): Promise<void> {
         names: (asked) => agentKeys.recovery(asked),
         waiting: () => agentKeys.waiting(),
         recheck: async () => { await hostTynn?.recheck(); },
-        host,
+        host: {
+            probe: (id) => host.probe(id), subscribe: (listener) => host.subscribe(listener), notice: (id, text) => host.notice(id, text), stop: (id) => host.stop(id),
+            ended: (id) => host.ended(id), start: startAgent, deliverOwed: (id) => host.deliverOwed(id),
+        },
         record: (id) => hostRegistry.find(id),
         threadOf: (id) => threadsHeard.get(id) ?? null,
         cwdFor: (record) => hostRegistry.workspace(record.workspaceId)?.path ?? osaHome,
@@ -3217,6 +3689,8 @@ async function main(): Promise<void> {
     let processBookNow: ProcessBook | null = null;
     /** The host's clocks, once they exist: stopped first at "Shut down everything" (P5a.3, host-shutdown.ts). */
     const clocks: Array<{ stop(): void }> = [marketplacePlugins];
+    // This machine slept: Tynn may have changes from the time it was away (Tynn #1277).
+    clocks.push({ stop: wallClockJumps(() => { void settingsQueue.look('back'); }) });
     void tynnOpening.then((account) => { clocks.push(startTynnApprovals(tynnApprovals, (listener) => account.onChange(listener))); }, () => {});
     // PROOF-OF-DONE (Tynn #742): this host's key signs for the signed-in Tynn user; a HITL claim waits on the Deck as an approval.
     const podCaller: import('./mcp-tools.js').Caller = { agentId: 'genie-proof-of-done' as AgentId, agentName: 'Genie', workspaceId: '', workspacePath: '' };
@@ -3247,6 +3721,23 @@ async function main(): Promise<void> {
             // The scheduled tasks earlier betas imported as FLOWS move to the processes they were in Genie 1 — once, by a marker.
             if (processBookNow) await moveScheduledTasksOutOfFlows(store, processBookNow, (id) => hostRegistry.workspace(id)?.path ?? null).catch((error: unknown) => say(`scheduled tasks could not be moved out of Flows: ${error instanceof Error ? error.message : String(error)}`));
             const cwdOf = (r: AgentRecord): string => hostRegistry.workspace(r.workspaceId)?.path ?? osaHome;
+            // The session a review is done in (Tynn #514): one at a time in a workspace, gone with its run, and with this host.
+            const reviews = new ReviewSessions({
+                file: join(home, 'review-sessions.json'), log: say,
+                agent: (id) => hostRegistry.find(id as AgentId) ?? null,
+                agentsIn: (workspaceId) => hostRegistry.listAgents().filter((a) => a.workspaceId === workspaceId),
+                folder: (workspaceId) => hostRegistry.workspace(workspaceId)?.path ?? null,
+                trusted: (workspaceId) => hostUnarmedTrust(workspaceId) === 'trusted',
+                blocked: (provider) => {
+                    const dir = isAcpProvider(provider) ? accounts.activeFor(provider).configDir : undefined;
+                    return dir !== undefined && claudeSignIns.busy(dir) ? 'That account is signing in. Try again once the sign-in is over.' : null;
+                },
+                // In its account's folder as an agent is (Tynn #1378), and that account is read after it.
+                run: (provider, read) => cliReadings.run(provider, (reading) => cliReadings.working(provider, () => (isAcpProvider(provider) ? readingFolder(accounts.activeFor(provider)) : undefined), reading, read))
+                    .finally(() => { if (provider === 'claude') readAtRest(accounts.activeFor(provider)); }),
+                driver: async (record, cwd, id) => reviewDriverFor(record, cwd, id, { account: accounts.activeFor(record.provider), ...(record.provider === 'codex' ? { serversOff: await codexServersOf(cwd) } : {}) }),
+            });
+            void reviews.sweep();
             const engineFlows = startFlowsEngine({
                 store,
                 now: Date.now,
@@ -3260,10 +3751,10 @@ async function main(): Promise<void> {
                         const record = hostRegistry.find(id);
                         if (!record) return false;
                         const refusal = (r: AgentRecord) => startRefusal({ registry: hostRegistry, missing: missingWorkspaces }, r, {
-                            running: hostRegistry.listAgents().filter((a) => a.workspaceId === r.workspaceId && host.probe(a.id as AgentId)?.running === true).length,
+                            running: placesTakenFor(r),
                             cap: agentCapFrom(settings.snapshotFor(r.workspaceId)),
                         });
-                        return (await startForWork({ probe: (x) => host.probe(x), start: (r, cwd) => host.start(r, cwd), cwdFor: cwdOf, startRefusal: refusal }, record)).ok;
+                        return (await startForWork({ probe: (x) => host.probe(x), start: (r, cwd) => startAgent(r, cwd), cwdFor: cwdOf, startRefusal: refusal }, record)).ok;
                     },
                     prompt: (id, text, by) => host.prompt(id as AgentId, text, by),
                     // Tynn #826: handed over now (mid-turn where the provider reads it), kept for the next run when nothing can take it.
@@ -3291,7 +3782,7 @@ async function main(): Promise<void> {
                     return agent?.provider === 'codex' && hostUntrustedNow(agent);
                 },
                 // The Flows Genie brings (Tynn #513): their one write is a report through the compliance door, told by the same mail.
-                builtins: { report: (workspaceId, given, agentId) => compliance.writeReport(workspaceId, given, agentId), mail: complianceMail },
+                builtins: { report: (workspaceId, given, agentId, settled) => compliance.writeReport(workspaceId, given, agentId, settled), answers: complianceAsking, look: (workspaceId) => repoPlaces(hostRegistry.workspace(workspaceId)?.path ?? null), mail: complianceMail, runs: complianceRuns, review: reviews, trust: hostUnarmedTrust },
             });
             // Genie's tools as flow steps: the host's MCP server's own (its native ones in place, the window's forwarded).
             const regs = mcp?.registrations() ?? [];
@@ -3349,7 +3840,8 @@ async function main(): Promise<void> {
             // Written before the host goes ("Shut down everything" stops the clocks): the last output is not left pending.
             clocks.push({ stop: () => { void keptLogs.flush(); } });
             // A nudge wakes its agent through the host's one wake, as mail does (the owner's decision, Tynn #860).
-            const nudgeWake = hostAgentWake({ host, registry: hostRegistry, settings, osaDir: osaHome, safeMode: safeNow });
+            const sessions = { probe: (id: AgentId) => host.probe(id), start: startAgent };
+            const nudgeWake = hostAgentWake({ host: sessions, starting: aboutToStart, registry: hostRegistry, settings, osaDir: osaHome, safeMode: safeNow });
             const scheduler = new ProcessScheduler({
                 ...deps,
                 book: processBook,
@@ -3448,21 +3940,26 @@ async function main(): Promise<void> {
     cloneWatchTimer.unref();
     // THE MAIL WAKE (P3.2): mail reaches its agent with no window — told, or started for it under the person's refusals.
     // ISSUEWATCH's queue is the wake's second source (P5c): `push` starts a stopped agent through this same wake, `next-turn` waits.
-    planKeepalive = wireHostPlanKeepalive({ host, registry: hostRegistry, asked: (id) => own.attention.pending().some((q) => q.agentId === id), settings, log: (line) => { say(line); lifecycleLog(line); },
+    planKeepalive = wireHostPlanKeepalive({ host, registry: hostRegistry, inbox: own.inbox, waitingChanged: (id) => phoneRegistry.touchAgent(id), asked: (id) => own.attention.pending().some((q) => q.agentId === id), settings, log: (line) => { say(line); lifecycleLog(line); },
         stalledTurns, restart: (id) => (phoneApi ? phoneApi.invoke('agents.restart', [id, 'graceful', 'keepalive']) : Promise.reject(new Error('Genie’s agents are still starting'))) });
     clocks.push(planKeepalive);
-    wireHostMailWake({ inbox: own.inbox, host, registry: hostRegistry, settings, osaDir: osaHome, log: (line) => { say(line); lifecycleLog(line); }, issueWatch: issueWatch.delivery, safeMode: safeNow });
+    phoneRegistry.setWaiting((id) => planKeepalive?.waiting(id) ?? null);
+    wireHostMailWake({ inbox: own.inbox, host, startSession: startAgent, starting: aboutToStart, registry: hostRegistry, settings, osaDir: osaHome, log: (line) => { say(line); lifecycleLog(line); }, issueWatch: issueWatch.delivery, safeMode: safeNow });
     // After the wake is wired, so that an agent of an earlier run is told what went with it (Tynn #512).
     void complianceMail.tellLost();
+    void complianceAsking.resume();
     // After the wake, which hears only mail sent once it is wired. A member's proof and whose councils these are both follow the sign-in and the registry, so each is looked at again too.
     clocks.push(startCouncilNotices(councilNotices, (listener) => { workspacesListeners.add(listener); void tynnOpening.then((account) => { account.onChange(listener); listener(); }, () => {}); const off = councils.onChange(listener); return () => { workspacesListeners.delete(listener); off(); }; }));
     bootStep('sessions', stepAt);
     // Its queue is picked up once the sessions are up (the host itself was built before the remote host, below).
     crossStation.start();
+    guestMail.start();
+    visitMail.start();
     mcp = startHostMcp({
         crossStation: {
-            peers: (caller) => crossStation.peers(caller),
-            send: (caller, to, text) => crossStation.send(caller, to, text),
+            peers: async (caller) => (await Promise.all([crossStation.peers(caller), visitMail.peers(caller)])).flat(),
+            // Another person's agent first (Tynn #1268): null = that address is not one.
+            send: async (caller, to, text) => (await guestMail.send(caller, to, text)) ?? (await visitMail.send(caller, to, text)) ?? crossStation.send(caller, to, text),
         },
         toolCalls,
         stores: stores.stores,
@@ -3547,6 +4044,14 @@ async function main(): Promise<void> {
         endpointFile: join(home, 'mcp-endpoint.json'),
         osaDir: osaHome,
         log: (line) => { say(line); lifecycleLog(line); },
+        // The agents that wait for it are let go, or told why not yet (Tynn #1230); Settings and their pages show the same.
+        changed: () => {
+            if (!mcp) return;
+            const wait = mcp.wait();
+            holdForMcp(mcpHold, wait, () => { if (!shuttingDown) sessionsForInbox?.launchUnblocked(); });
+            if (wait === null) for (const serving of [...onMcpServing]) serving();
+            featureChanged();
+        },
     });
     hostView.refresh();
     // OLD LOCAL STAGING, swept once after boot (Tynn #955): the window's composition swept it before, so with no window it never was.
@@ -3558,7 +4063,7 @@ async function main(): Promise<void> {
     {
         let stopWorkspaceFiles: (() => void) | null = null;
         let stopped = false;
-        clocks.push({ stop: () => { stopped = true; stopWorkspaceFiles?.(); } });
+        clocks.push({ stop: () => { stopped = true; stopWorkspaceFiles?.(); agentFilesTrust.close(); void withoutHosting?.close(); } });
         void mcp.ready().then(() => {
             if (stopped) return;
             stopWorkspaceFiles = syncWorkspaceFiles({
@@ -3570,6 +4075,8 @@ async function main(): Promise<void> {
                     void tynnOpening.then((account) => { if (!done) off = account.onChange(listener); }, () => {});
                     return () => { done = true; off?.(); };
                 },
+                onMcpServing: (listener) => { onMcpServing.add(listener); return () => { onMcpServing.delete(listener); }; },
+                onMayWrite: (listener) => agentFilesTrust.onMayWrite(listener),
                 // The same registry the loop lists and follows (phoneRegistry), so a workspace it was told of is found here.
                 tynnProject: (workspaceId) => { const w = phoneRegistry.workspace(workspaceId); return w ? tynnProjectOf(w.path) : null; },
                 syncAgentDocs: (path) => featureFiles.syncAgentDocs(path),
@@ -3653,6 +4160,8 @@ async function main(): Promise<void> {
     if (restoresAtBoot('host', process.env)) {
         // An agent whose provider is held (its CLI is being replaced) waits for it, then takes its turn.
         const turn = spacedAfterHold(providerHold, RESTORE_GAP_MS);
+        // So does every agent while Genie's own MCP does not serve (Tynn #1230).
+        const mcpTurn = spacedAfterHold(mcpHold, RESTORE_GAP_MS);
         void restoreAfterRelaunch({
             safeMode: safeNow,
             pending: () => registryStore.beginRestore(),
@@ -3662,10 +4171,12 @@ async function main(): Promise<void> {
             start: async (agentId, resume) => {
                 const record = hostRegistry.find(agentId);
                 if (!record) return;
+                await mcpTurn(GENIE_MCP);
                 await turn(record.provider);
+                await folderFree(accounts.activeFor(record.provider));
                 // Still on the list the shutdown wrote or kept: the next host starts it.
                 if (shuttingDown) throw new Error('Genie is shutting down');
-                const started = host.start(record, phoneCwd(record));
+                const started = await startAgent(record, phoneCwd(record));
                 if (!started.ok) {
                     restoreStates.failed(record.id, started.reason);
                     phoneRegistryNow?.touch();
@@ -3699,12 +4210,16 @@ async function main(): Promise<void> {
             // Every session stopped and its stop verified, every write drained — bounded, so a stuck stop never keeps a
             // host nobody wants.
             const agentsLeft = setInterval(() => stopping.step('agents', host.count), 500);
-            await Promise.race([host.stopAll().then(() => host.drained(2_000)), bound]).catch(() => undefined);
+            // A review first: it ends because Genie stops, and is told as that.
+            flowsService.builtins()?.quit();
+            // A reading of an account beside them: it may be renewing that sign-in, so it ends by itself when it can (Tynn #1378).
+            await Promise.all([Promise.race([host.stopAll().then(() => host.drained(2_000)), bound]).catch(() => undefined), cliReadings.close(QUIT_READING_MS)]);
             clearInterval(agentsLeft);
             stopping.step('terminals', terminalHost.list().length);
             // ITS TERMINALS (§7.1: nothing Genie spawned outlives it; Tynn #953): this host holds them, so it ends them, never
             // a window asking for it first. An upgrade once jammed on 31 orphaned OpenConsole.exe processes.
             terminalHost.closeAll();
+            takeOverHost.shutDown();
             // A CLI being replaced is given its end (bounded, under the launcher's own stall bound); one that is still cut off is
             // checked and repaired at the next start (cli-update-marks.ts).
             if (START_PROVIDERS.some((p) => providerHold.words(p) !== null)) {
@@ -3731,12 +4246,21 @@ async function main(): Promise<void> {
             stopping.step('hosting');
             await appInboxDoor.close().catch(() => undefined);
             await gappServer?.close().catch(() => undefined);
+            await takeOverFilesGone();
+            // After every door mail comes in by, and before the next host may open it (Tynn #1257).
+            await own.inbox.close();
+            // From here nobody can reach this host and the next one may start, which takes this one's saves for over (Tynn #1338):
+            // so a record that cannot be removed does not stop it from ending.
             server.close();
-            // Only this host's record: a newer host may already have written its own.
-            const current = parseHostRecord(readOrNull(recordFile));
-            if (current?.pid === process.pid) {
-                rmSync(recordFile, { force: true });
-                rmSync(tokenFile, { force: true });
+            try {
+                // Only this host's record: a newer host may already have written its own.
+                const current = parseHostRecord(readOrNull(recordFile));
+                if (current?.pid === process.pid) {
+                    rmSync(recordFile, { force: true });
+                    rmSync(tokenFile, { force: true });
+                }
+            } catch (error) {
+                lifecycleLog(`host shutdown: its record could not be removed: ${error instanceof Error ? error.message : String(error)}`);
             }
             stopping.step('exit');
             // THE CLEAN-EXIT MARKER, LAST (Tynn #386): everything above ended; its absence at the next boot is safe mode.
@@ -3766,6 +4290,21 @@ async function main(): Promise<void> {
         say('idle exit off (GENIE_HOST_IDLE_MS=0)');
     }
     // Kept alive by the server; the interval above is unref'd so it never holds a host that is otherwise done.
+}
+
+/** The host before this one: by its record, and by the note of its stop when that is all it left. */
+function previousHosts(): (WriterRecord | null)[] {
+    const record = parseHostRecord(readOrNull(recordFile));
+    return [record && { pid: record.pid, at: record.startedAt }, writerOf(readOrNull(stopProgressFile(runtime)), (r) => r['at'])];
+}
+function windowRecord(root: string): WriterRecord | null {
+    return writerOf(readOrNull(genieRunningFile(root)), (r) => Date.parse(String(r['startedAt'])));
+}
+function writerOf(text: string | null, at: (record: Record<string, unknown>) => unknown): WriterRecord | null {
+    try {
+        const record = JSON.parse(text ?? 'null') as Record<string, unknown> | null, when = record && at(record);
+        return record && Number.isSafeInteger(record['pid']) && (record['pid'] as number) > 0 ? { pid: record['pid'] as number, at: typeof when === 'number' && Number.isFinite(when) ? when : null } : null;
+    } catch { return null; }
 }
 
 function readOrNull(file: string): string | null {

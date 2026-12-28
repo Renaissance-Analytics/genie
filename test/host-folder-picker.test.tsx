@@ -117,7 +117,7 @@ function wire(t: ClientTransport) {
     };
 }
 
-describe('host.mkdir over the remote protocol — the owner’s, like adding a workspace', () => {
+describe('host.mkdir over the remote protocol — with full control, like adding a workspace', () => {
     let calls: string[];
     let accept: (c: ReturnType<typeof inMemoryPair>['server']) => void;
     beforeEach(async () => {
@@ -147,10 +147,10 @@ describe('host.mkdir over the remote protocol — the owner’s, like adding a w
         expect(calls).toEqual(['host.mkdir ["/w","site"]']);
     });
 
-    it('a guest is refused — even inside its own workspace — and the host is never asked', async () => {
+    it('a guest of one workspace is refused — even inside it — and the host is never asked', async () => {
         const g = await as({ label: 'Pat', isOwner: false, workspaceId: 'tynn', readonly: false });
         await g.call('baton.take');
-        expect(await g.call('host.mkdir', '/w/tynn', 'site')).toMatchObject({ ok: false, reason: 'host.mkdir changes alphar itself; only its owner can' });
+        expect(await g.call('host.mkdir', '/w/tynn', 'site')).toMatchObject({ ok: false, reason: 'Only the owner of alphar, or someone with full control of the whole workstation, can do that' });
         expect(calls).toEqual([]);
     });
 });

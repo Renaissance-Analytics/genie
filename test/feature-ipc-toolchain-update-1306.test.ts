@@ -161,3 +161,15 @@ describe('#1306 — Node is a Genie-managed version now: a running agent is a wa
         expect(updates).toEqual([['node', '24.22.1']]);
     });
 });
+
+describe('an update with nowhere to go (Tynn #1241)', () => {
+    it('A SECURITY NOTICE WITH NO NEWER VERSION is not updated: nothing runs, and its row says why; a version that is named still is', async () => {
+        installed = '8.1.33';
+        const refused = await click({ kind: 'toolchain.update', tool: 'php' });
+        expect(updates).toEqual([]);
+        expect(refused.toolchain?.refusals).toMatchObject([{ tool: 'php', reason: 'Genie knows no newer version of PHP to install' }]);
+        // CONTROL
+        await click({ kind: 'toolchain.update', tool: 'php', version: '8.1.34' });
+        expect(updates).toEqual([['php', '8.1.34']]);
+    });
+});

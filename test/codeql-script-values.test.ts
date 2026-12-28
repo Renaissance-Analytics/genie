@@ -42,6 +42,16 @@ describe('the scripts CodeQL named use them', () => {
         expect(read('scripts/site-panel-cdp.mjs')).not.toMatch(/evaluate\(`[^`]*\$\{JSON\.stringify\(/);
     });
 
+    it('usage-on-switch-cdp quotes what it asks the page for with codeLiteral', () => {
+        expect(read('scripts/usage-on-switch-cdp.mjs')).toMatch(/^const q = codeLiteral;$/m);
+    });
+
+    it('the stand-in for Codex that a test writes has its paths in it by codeLiteral', () => {
+        const made = /put\(join\(dir, 'codex\.mjs'\), \[[^]*?\]\.join/.exec(read('test/codex-entry-left-out-1246.test.ts'))![0];
+        expect(made.match(/\$\{codeLiteral\(/g)).toHaveLength(3);
+        expect(made).not.toContain('${JSON.stringify(');
+    });
+
     it('github-live-cdp prints no part of a token', () => {
         expect(read('scripts/github-live-cdp.mjs')).not.toMatch(/(access|refresh)\.slice\(/);
     });

@@ -89,7 +89,7 @@ describe('a parked approval is a persistent toast in the main window', () => {
         const toast = html.slice(html.indexOf('data-approval-toasts'));
         expect(count(toast, /data-approval-option="allow"/g)).toBe(1);
         expect(count(toast, /data-approval-option="deny"/g)).toBe(1);
-        expect(toast).toContain('data-approval-note=""');
+        expect(toast).toContain('data-approval-note-open=""');
     });
 
     it('CONTROL: nothing parked, no toast', () => {
@@ -104,18 +104,18 @@ describe('a parked approval is a persistent toast in the main window', () => {
         expect(routes.map((r) => count(render(r, items), TOAST))).toEqual([1, 1, 1, 1]);
     });
 
-    it('five parked: three toasts and "+2 more"', () => {
+    it('five parked: one toast and "+4 more" (Tynn #1255)', () => {
         const html = render('genie://dashboard', parked(5));
         expect(count(html, TOASTS)).toBe(1);
-        expect(count(html, TOAST)).toBe(3);
-        expect(html).toMatch(/data-toast-more="2"[^>]*>(<[^>]*>)*\+2 more waiting for approval</);
+        expect(count(html, TOAST)).toBe(1);
+        expect(html).toMatch(/data-toast-more="4"[^>]*>(<[^>]*>)*\+4 more waiting for approval</);
     });
 
     it('on its agent’s row the item carries a marker where the buttons were — the toast holds the only Allow / Deny', () => {
         const items = parked(2);
         const route = `genie://dashboard?item=${encodeURIComponent(items.find((i) => i.agentId === kai.agentId)!.id)}`;
         const html = render(route, items);
-        expect(count(html, /data-approval-option="allow"/g)).toBe(2); // the two toasts' — none on the opened row
+        expect(count(html, /data-approval-option="allow"/g)).toBe(1); // the toast's — none on the opened row
         expect(count(html, /data-approval-marker/g)).toBe(1);
         // CONTROL: under Do Not Disturb no toast carries it, so the row's own card answers and there is no marker.
         const held = render(route, items, dnd(true));

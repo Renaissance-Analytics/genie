@@ -15,7 +15,7 @@ import { fakeRelay, settle } from './relay-fake.js';
  * door on the client, the door opens a `site` stream over the relay, and the host CONNECTs its OWN front door — so the
  * TLS runs browser ↔ host front door end to end, and the relay (and the client's main process) carry only ciphertext.
  *
- * - Only the owner's own control link may open one; a guest or a read-only grant is refused in words, and the host's
+ * - Only a connection this host lets open that name may open one (RemoteHost `siteRefusal`); any other is refused in words, and the host's
  *   front door is never dialed (counted, beside the owner's control count of 1).
  * - The door answers the browser only after the host does: 200 once the host's front door accepted, else 502 with the
  *   reason — never a 200 that leads nowhere.
@@ -98,6 +98,8 @@ const readExactly = (socket: Socket, n: number) => new Promise<Buffer>((resolve)
 
 /** The CA this host's front door signs with, handed to the link; `null` = it has none. */
 let hostCa: string | null = 'HOST-CA-PEM';
+/** What RemoteHost says of this connection and the name; null = it may open it. */
+let refusal: string | null = null;
 let relay: ReturnType<typeof fakeRelay>;
 let link: ReturnType<typeof relayHostLink>;
 let front: ReturnType<typeof fakeFrontDoor>;
@@ -119,7 +121,8 @@ beforeEach(async () => {
         validateGrant: async (token) => verifyMemberGrant(token, { keys: [tynnJwk], workstationId: WS_ID }),
         reconnect: { minMs: 0, maxMs: 0 },
         popTimeoutMs: 1_000,
-        site: { dial: (host: string) => dialFrontDoor(frontPort, host), ca: () => hostCa },
+        // Who may open what is RemoteHost's to say (guest-site-streams-1261.test.ts); here it answers `refusal`.
+        site: { dial: (host: string) => dialFrontDoor(frontPort, host), ca: () => hostCa, refusal: () => refusal },
     } as Parameters<typeof relayHostLink>[0]);
     link.onConnection(() => {});
     link.connect();
@@ -202,29 +205,27 @@ describe('the owner browses the host’s site over the relay', () => {
     });
 });
 
-describe('only the owner’s control link may browse', () => {
-    for (const [who, claims, bind] of [
-        ['a guest of the whole host', { src: 'grant', cap: 'control', scope: ['host:all'] }, true],
-        ['a guest of one workspace', { src: 'invite', cap: 'control', scope: ['workspace:tynn'] }, true],
-        // Bound and proved (audit M-f): an unbound read-only grant is no session at all, so it could not show this rule.
-        ['the owner, read-only', { src: 'owner', cap: 'readonly', scope: ['host:all'] }, true],
+describe('a site opens only when this host says it may (Tynn #1261)', () => {
+    afterEach(() => { refusal = null; });
+
+    for (const [who, claims] of [
+        ['a guest of the whole host', { src: 'grant', cap: 'control', scope: ['host:all'] }],
+        ['a guest of one workspace', { src: 'invite', cap: 'control', scope: ['workspace:tynn'] }],
+        ['the owner', OWNER],
     ] as const) {
-        it(`${who}: 502 in words, and the host’s front door is never dialed (counted)`, async () => {
-            const { door } = await memberDoor(claims, { bind });
+        it(`${who}, refused: 502 in the host’s words, and its front door is never dialed (counted); CONTROL: allowed, it is dialed once`, async () => {
+            refusal = 'studio says no';
+            const { door } = await memberDoor(claims);
             const r = await browserConnect(door.port, 'app.gen:443');
-            expect(r.status).toBe(502);
-            expect(r.body).toMatch(/owner/i);
+            expect(r).toMatchObject({ status: 502, body: 'studio says no' });
             expect(front.accepted).toHaveLength(0);
+            refusal = null;
+            const ok = await browserConnect(door.port, 'app.gen:443');
+            expect(ok.status).toBe(200);
+            expect(front.accepted).toHaveLength(1);
+            ok.socket.destroy();
         });
     }
-
-    it('CONTROL: the owner’s control link, same door and name, is dialed exactly once', async () => {
-        const { door } = await memberDoor(OWNER);
-        const r = await browserConnect(door.port, 'app.gen:443');
-        expect(r.status).toBe(200);
-        expect(front.accepted).toHaveLength(1);
-        r.socket.destroy();
-    });
 });
 
 describe('a stream never has more than one window of bytes in flight', () => {
@@ -291,7 +292,9 @@ describe('the running host serves its sites over its relay link', () => {
 
     it('genie-host hands the relay a site dialer on its front door, and its CA (counted: exactly one)', () => {
         const main = src('src/main/genie-host.ts');
-        expect(main.match(/site: \{ dial: \(name: string\) => dialFrontDoor\(hostingStack\.frontDoorPort, name\), ca: \(\) => hostingStack\.browse/g) ?? []).toHaveLength(1);
+        expect(main.match(/const hostSites: HostSites \| null = hostingStack \? \{\s*dial: \(name\) => dialFrontDoor\(hostingStack\.frontDoorPort, name\),\s*ca: \(\) => hostingStack\.browserTrust\(\)\.caPem,\s*refusal: /g) ?? []).toHaveLength(1);
+        expect(main.match(/dialFrontDoor\(/g) ?? []).toHaveLength(1);
+        expect(main.match(/\{ site: hostSites \}/g) ?? []).toHaveLength(1);
     });
 
     it('startRelayHost passes it to the link (positive control: the reconnect option beside it is found the same way)', () => {

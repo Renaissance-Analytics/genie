@@ -5,6 +5,7 @@ import { configureInProcessBackend, inProcessBackend, resolveDefaultShell } from
 import { detectedGitBash, fancyTermPort, NO_SNAPSHOTS } from './fancy-term-port.js';
 import { processChannel } from './spawn-host-protocol.js';
 import { serveSpawnHost } from './spawn-host-server.js';
+import { CLOSING_LAST_MS, closingPorts } from './terminal-closing.js';
 import { execInProcess, streamInProcess } from './spawn-exec.js';
 import { execFile } from 'node:child_process';
 import { spawnDetachedProcess } from './spawn-exec.js';
@@ -33,12 +34,14 @@ configureInProcessBackend({
     snapshots: NO_SNAPSHOTS,
 } as unknown as Parameters<typeof configureInProcessBackend>[0]);
 
+// A bare `bash` on Windows is Git Bash, in a supervised process (a kept process, a flow's command) as in a terminal (Tynn #1044).
+// Codex gets to quit first in a person's terminal, never in a supervised process.
+const pty = fancyTermPort(inProcessBackend(), { defaultShell: () => resolveDefaultShell(settings), gitBash: detectedGitBash, closing: terminals ? closingPorts() : null });
 const channel = processChannel(process);
 const served = serveSpawnHost(channel, {
     exec: execInProcess,
     stream: streamInProcess,
-    // A bare `bash` on Windows is Git Bash, in a supervised process (a kept process, a flow's command) as in a terminal (Tynn #1044).
-    pty: fancyTermPort(inProcessBackend(), { defaultShell: () => resolveDefaultShell(settings), gitBash: detectedGitBash }),
+    pty,
     // genie-host's git (Tynn #532): created here, off genie-host's thread.
     gitExec: (file, args, options, callback) => execFile(file, [...args], options, callback),
     // The Genie browser (Tynn #535): created here, off genie-host's thread.
@@ -49,7 +52,9 @@ let ending = false;
 const end = (code: number) => {
     if (ending) return;
     ending = true;
-    try { served.killAll(); } finally { setTimeout(() => process.exit(code), 100); }
+    const exit = (): void => { setTimeout(() => process.exit(code), 100); };
+    // Once for all terminals together, those a person closed just before too.
+    try { served.killAll(); } finally { void (pty.settled?.(CLOSING_LAST_MS) ?? Promise.resolve()).then(exit, exit); }
 };
 channel.onClose(() => end(0));
 channel.onFrame((frame) => {

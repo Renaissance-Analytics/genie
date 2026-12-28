@@ -1,4 +1,5 @@
 import { Button, Skeleton } from '@particle-academy/react-fancy';
+import { LookOff } from '../only-look.js';
 import type { TynnProject } from '../../core/tynn.js';
 
 /**
@@ -41,7 +42,7 @@ export function TynnProjectPicker({ state, planning, onPick, onOpen, onCancel }:
             ) : (
                 <>
                     <p className="text-xs text-[var(--fg-3)]">Your projects on <span className="font-mono">{state.host}</span>. Next you pick the parent folder, and Genie shows the plan. Nothing is written until you confirm it.</p>
-                    <ul data-tynn-projects={state.projects.length} className="flex flex-col gap-1">
+                    <LookOff><ul data-tynn-projects={state.projects.length} className="flex flex-col gap-1">
                         {state.projects.map((p) => {
                             const added = state.added?.[p.id];
                             const reading = planning === p.id;
@@ -69,7 +70,7 @@ export function TynnProjectPicker({ state, planning, onPick, onOpen, onCancel }:
                                 </li>
                             );
                         })}
-                    </ul>
+                    </ul></LookOff>
                 </>
             )}
             <div><Button size="xs" type="button" data-action="cancel-tynn-pick" className={button} onClick={onCancel}>Cancel</Button></div>

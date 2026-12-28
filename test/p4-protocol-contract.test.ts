@@ -41,13 +41,13 @@ const ROWS: Partial<Record<RemoteMethod, readonly unknown[]>> = {
     prompt: ['agent_a', 'hello'], resolvePrompt: ['agent_a', 'draft_1', 'send'],
     addAgent: ['work', { name: 'new', purpose: 'contract', provider: 'claude' }],
     answerApproval: ['agent_a', 'allow', 'note'],
-    'agents.restart': ['agent_a', 'graceful'], 'agents.previewDelete': ['agent_a', 'unmount', []],
+    'agents.restart': ['agent_a', 'graceful'], 'agents.repairClaudeConfig': ['agent_a', null], 'agents.switchOffCodexEntry': ['agent_a', null], 'agents.putBackCodexEntry': ['agent_a', 'entry'], 'agents.previewDelete': ['agent_a', 'unmount', []],
     'agents.delete': ['agent_a', 'unmount', [], false], 'agents.switchDriver': ['agent_a', 'codex'],
     'agents.setBudget': ['agent_a', null], 'agents.setMode': ['agent_a', 'manual'],
     'agents.setAccessScope': ['agent_a', 'self'], 'agents.setAccessAgents': ['agent_a', null], 'agents.setAutoApprove': ['agent_a', false],
     'agents.setManageTabs': ['agent_a', false], 'agents.setDrivePages': ['agent_a', false], 'agents.setAppWakeCap': ['agent_a', 12], 'agents.setMcpServer': ['agent_a', 'slack', false], 'agents.setSkill': ['agent_a', 'deploy', false],
     activity: ['work'], 'agents.setIssueWatch': ['agent_a', null], 'agents.setPermissions': ['agent_a', 'ask'],
-    'agents.setModel': ['agent_a', null], 'agents.models': ['agent_a', false], 'agents.diagnose': ['agent_a'], 'agents.toolOutput': ['agent_a', 'call_1'], 'agents.attachment': ['agent_a', '0123456789abcdef0123456789abcdef'], 'agents.typing': ['agent_a', 'hello', 'window-1'],
+    'agents.setModel': ['agent_a', null], 'agents.models': ['agent_a', false], 'agents.renewTynnKey': ['agent_a', false], 'agents.settleTynnSync': ['agent_a', 'mine', 'model', 'opus'], 'agents.diagnose': ['agent_a'], 'agents.toolOutput': ['agent_a', 'call_1'], 'agents.attachment': ['agent_a', '0123456789abcdef0123456789abcdef'], 'agents.olderMessages': ['agent_a', { before: 900 }], 'agents.typing': ['agent_a', 'hello', 'window-1'],
     'workspaces.previewAdd': [ROOT], 'workspaces.confirmAdd': [ROOT],
     'workspaces.create': ['new', ROOT, null, ''], 'workspaces.previewAddFromGit': ['https://example.test/repo.git', ROOT],
     'workspaces.confirmAddFromGit': ['https://example.test/repo.git', ROOT], 'workspaces.readSource': [ROOT],
@@ -55,6 +55,7 @@ const ROWS: Partial<Record<RemoteMethod, readonly unknown[]>> = {
     'workspaces.buildEnvelope': [{ path: ROOT }, null], 'workspaces.discardStaged': [ROOT],
     'workspaces.githubRepos': [], 'workspaces.tynnProjects': [], 'workspaces.tynnOwnerOptions': [],
     'workspaces.createTynnProject': [{ name: 'contract' }], 'workspaces.importedAgents': ['work'],
+    'workspaces.restoreAgent': ['work', 'remote_1'], 'workspaces.settleLeaving': ['work', 'leaving_1', 'keep'],
     'workspaces.adoptAgent': ['work', 'atlas'], 'workspaces.previewAddFromTynn': ['project_1', ROOT],
     'workspaces.confirmAddFromTynn': [ROOT, 'project_1'], 'workspaces.hibernate': ['work'],
     'workspaces.wake': ['work'], 'workspaces.remove': ['work'], 'workspaces.listRepos': ['work'],
@@ -91,6 +92,10 @@ const ROWS: Partial<Record<RemoteMethod, readonly unknown[]>> = {
     'councils.overview': [], 'councils.proposal': ['ui-kit', 'UI-0001'], 'councils.act': [{ kind: 'check' }],
     // Compliance (Tynn #510): this host does not answer it, and says so the same both ways.
     'compliance.scope': ['work'], 'compliance.record': ['work', 'OBL-SOC2'], 'compliance.answer': ['work', { 'Q-SOC2-ASKED': 'yes' }],
+    'compliance.reviews': ['work'], 'compliance.report': ['work', '2026-12-23-gap-review'], 'compliance.guides': ['work'], 'compliance.run': ['work', 'builtin:gap-review'], 'compliance.stop': ['work', 'run-1'],
+    // Who has access (Tynn #1292): only this machine's own window is answered, and neither way here says that it is one.
+    'access.read': [], 'access.newLink': [{ workspaceId: 'work', capability: 'readonly', expiresInDays: 7 }], 'access.endLink': ['link_1'], 'access.takeAway': [{ id: 'share_1', by: 'share' }],
+    'access.lockMachine': [], 'access.letIn': ['000000'], 'access.remove': [], 'access.addAgain': [],
     'inbox.sendFile': ['agent_a', 'hello', 'sample.txt', 'b2s='],
     'files.children': ['work', ''], 'files.open': ['work', 'missing.txt'],
     'files.readMedia': ['work', 'missing.png'], 'files.upload': ['work', '', null],
@@ -115,7 +120,7 @@ Object.assign(ROWS, {
     'appInbox.state': ['work'], 'appInbox.createKey': ['work', 'fixture'], 'appInbox.revokeKey': ['work', 'key_fixture'],
     'appInbox.source': ['work', 'allow', 'site', 'site_fixture'],
     'deviceLink.hosts': [], 'deviceLink.forget': ['wss://example.test/genie'], 'deviceLink.adopt': ['wss://example.test/genie', 'synthetic-token'],
-    'tynnNetwork.workstations': [], 'tynnNetwork.classifyLink': ['https://tynn.example/invites/accept/tok_fixture'], 'crashReport.draft': [], 'crashReport.send': ['the report', 'my notes'], 'providers.chooseProgram': ['claude', 'C:\\fixture\\claude.exe'], 'terminals.scratch': ['work'], 'questions.files': ['q_1', ['a.md']], 'questions.file': ['q_1', 'a.md'], 'questions.visuals': ['q_1'], 'questions.visualPart': ['q_1', 'a', 'src', 0], 'files.openExternal': ['work', 'a.txt'], 'files.reveal': ['work', 'a.txt'], 'deviceLink.open': ['wss://example.test/genie'], 'deviceLink.openRelay': ['ws_fixture'], 'deviceLink.send': ['device_1', 'x', false], 'deviceLink.close': ['device_1'], 'deviceLink.openBrowser': ['relay_1', null, [], {}],
+    'tynnNetwork.workstations': [], 'tynnNetwork.classifyLink': ['https://tynn.example/invites/accept/tok_fixture'], 'crashReport.draft': [], 'crashReport.send': ['the report', 'my notes'], 'providers.chooseProgram': ['claude', 'C:\\fixture\\claude.exe'], 'terminals.scratch': ['work'], 'questions.files': ['q_1', ['a.md']], 'questions.file': ['q_1', 'a.md'], 'questions.visuals': ['q_1'], 'questions.visualPart': ['q_1', 'a', 'src', 0], 'files.openExternal': ['work', 'a.txt'], 'files.reveal': ['work', 'a.txt'], 'deviceLink.open': ['wss://example.test/genie'], 'deviceLink.openRelay': ['ws_fixture'], 'deviceLink.send': ['device_1', 'x', false], 'deviceLink.close': ['device_1'], 'deviceLink.leave': ['wss://other.example.test/genie'], 'deviceLink.openBrowser': ['relay_1', null, [], {}], 'deviceLink.agentMail': ['relay_1'], 'deviceLink.browserSites': ['relay_1', [], { notice: null }],
     'tynnNetwork.shares.list': [null], 'tynnNetwork.shares.mint': [{ workspaceId: null, capability: 'readonly', expiresInDays: 7 }], 'tynnNetwork.shares.revoke': ['share_fixture'],
     // Tynn #959 (2g-3b): no value in the row; this host has no adopter and no Tynn account, and says so the same both ways.
     'keychain.adoptLegacy': [{ phase: 'removed', names: [] }], 'tynn.recheck': [],
@@ -265,7 +270,7 @@ describe('P4 every-method contract: direct HostApi versus the received protocol 
 });
 
 const VOID_CALLS: Record<string, (bridge: ReturnType<typeof connectRemote>['bridge']) => void> = {
-    openAgent: (b) => b.openAgent('agent_a'), stopAgent: (b) => b.stopAgent('agent_a'),
+    openAgent: (b) => b.openAgent('agent_a'),
     'terminals.write': (b) => b.terminals.write('term_1', 'hello'),
     'terminals.resize': (b) => b.terminals.resize('term_1', 80, 24), 'terminals.close': (b) => b.terminals.close('term_1'),
 };
@@ -292,6 +297,25 @@ describe.each(Object.entries(VOID_CALLS))('P4 void client result: %s', (method, 
             await tick();
             expect(methods).toEqual([method]);
             expect(remote.state().lastRefusal).toBe(ok ? null : 'the host refused this call');
+        } finally { remote.close(); }
+    });
+});
+
+/** Its button says how it went (Tynn #1285), so the answer comes back to it; a refusal is said to the window as before. */
+describe('P4 answered client result: stopAgent', () => {
+    it.each([true, false])('gives the host’s answer and says a refused result (ok=%s)', async (ok) => {
+        const pair = inMemoryPair();
+        const reason = 'the host refused this call';
+        pair.server.onMessage((text) => {
+            const frame = JSON.parse(text) as WireMessage;
+            if (frame.kind === 'hello') pair.server.send(JSON.stringify({ kind: 'welcome', connectionId: 'contract-client', host: 'contract-host', isOwner: true, workspaceId: null }));
+            if (frame.kind === 'call') pair.server.send(JSON.stringify(ok ? { kind: 'result', id: frame.id, ok: true, value: null } : { kind: 'result', id: frame.id, ok: false, reason }));
+        });
+        const remote = connectRemote(pair.client, { kind: 'pin', code: '000000' }, 'contract-window');
+        try {
+            expect(await remote.ready).toEqual({ ok: true });
+            expect(await remote.bridge.stopAgent('agent_a')).toEqual(ok ? { ok: true } : { ok: false, reason });
+            expect(remote.state().lastRefusal).toBe(ok ? null : reason);
         } finally { remote.close(); }
     });
 });

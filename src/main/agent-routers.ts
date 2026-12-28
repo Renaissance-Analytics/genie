@@ -16,7 +16,9 @@
  * from a person's content is backed up first under `.agents/_genie/backups/`.
  */
 export interface RouterFs {
+    /** Null: there is none. One that is there and cannot be read is thrown, so nothing is written on a guess (Tynn #1307). */
     read(path: string): Promise<string | null>;
+    /** Of one that was read: only if it still says what was read then, else it is thrown. */
     write(path: string, text: string): Promise<void>;
     isSymlink(path: string): Promise<boolean>;
     unlink(path: string): Promise<void>;
@@ -107,9 +109,12 @@ export async function writeAgentRouters(input: { workspacePath: string; fs: Rout
 
     // A person's text in either harness file (a symlinked one only mirrors its target, so it says nothing of its own).
     const persons: Array<{ file: string; text: string; original: string }> = [];
+    /** Each is read once: what is replaced below is what was moved to RULES.md here. */
+    const there = new Map<string, string | null>();
     for (const h of harnesses) {
         if (await fs.isSymlink(at(h.file))) continue;
         const original = await fs.read(at(h.file));
+        there.set(h.file, original);
         if (original === null) continue;
         const text = personsText(original);
         if (text !== '') persons.push({ file: h.file, text, original });
@@ -142,7 +147,7 @@ export async function writeAgentRouters(input: { workspacePath: string; fs: Rout
         const path = at(h.file);
         const want = routerText(h.harness, has);
         if (await fs.isSymlink(path)) { await fs.unlink(path); await fs.write(path, want); continue; }
-        const current = await fs.read(path);
+        const current = there.has(h.file) ? there.get(h.file) : await fs.read(path);
         if (current === want) continue;
         const person = persons.find((p) => p.file === h.file);
         if (person) await backup(h.file, person.original);

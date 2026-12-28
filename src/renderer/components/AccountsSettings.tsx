@@ -1,21 +1,24 @@
-import { Avatar, Badge, Button, Input, MultiSwitch } from '@particle-academy/react-fancy';
+import { Avatar, Badge, Button, Icon, Input, MultiSwitch } from '@particle-academy/react-fancy';
 import { useEffect, useRef, useState } from 'react';
 import { PANEL_RECHECK_MS } from '../../core/usage-probe.js';
 import { chooseWords, type AccountView, type AccountsSnapshot, type AccountWindowRow } from '../../core/accounts-view.js';
-import { forgetRefusal, SWITCH_OFFER_WINDOW_CHOICES, type AccountsAction, type AccountsActResult } from '../../core/account-settings.js';
+import { PaidUsageRead, PerUseBadge, PerUseConfirm, usageReadPaid } from './PerUseConfirm.js';
+import type { PerUseQuestion } from '../../core/account-payment.js';
+import { askedOf, confirmedAction, isYes, forgetRefusal, SWITCH_OFFER_WINDOW_CHOICES, type AccountsAction, type AccountsActResult } from '../../core/account-settings.js';
 import type { ClaudeSignInFailure, ClaudeSignInView } from '../../core/claude-accounts.js';
 import { shortDateTime } from '../../core/clock-words.js';
 import { usedWords } from '../../core/headroom.js';
 import { parseSwitchOfferWindows } from '../../core/switch-offer.js';
 import { ProviderLogo } from './ProviderLogo.js';
+import { PlanChip } from './AccountsChip.js';
 import { AccountFailure } from './AccountFailure.js';
 import { AccountSettingsFollow } from './AccountSettingsFollow.js';
 import { AddAccountForm } from './AddAccountForm.js';
+import { HostButton } from './HostButton.js';
 import { LiveBadge, SignInPending, signInWords } from './ClaudeSignIn.js';
-import { DesignAuthRow } from './DesignAuthRow.js';
 import { RowMenu } from './RowMenu.js';
 import type { RowAction } from './hosting-rows.js';
-import { UsageFailureNote } from './UsageFailureNote.js';
+import { UsageFailureNote, UsageReadAgain } from './UsageFailureNote.js';
 
 /**
  * SETTINGS → PROVIDERS → ACCOUNTS (Tynn #484, Accounts S11). Every known account of each provider with its usage, the one
@@ -41,11 +44,9 @@ export interface AccountsSettingsProps {
     readonly onSwitch?: ((provider: string, choose?: string) => void) | undefined;
     readonly onAct?: ((action: AccountsAction) => Promise<AccountsActResult>) | undefined;
     readonly now?: number | undefined;
-    /** Design sign-in, as the active Claude account (Tynn #480, #1161). */
-    readonly onDesignSignIn?: (() => void) | undefined;
 }
 
-export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, whenOut, onSetWhenOut, onSwitch, onAct, now, onDesignSignIn }: AccountsSettingsProps) {
+export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, whenOut, onSetWhenOut, onSwitch, onAct, now }: AccountsSettingsProps) {
     const at = now ?? Date.now();
     // Tynn #1084: open, this page asks for readings (under the probe's 15-min rules), and every 5 min while it stays open.
     const act = useRef(onAct);
@@ -89,7 +90,6 @@ export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, wh
                         ? <AddAccount provider={p.provider} onAct={onAct} failures={(snapshot.signInFailures ?? []).filter((f) => (f.provider ?? 'claude') === p.provider && !p.accounts.some((a) => a.id === f.accountId))} />
                         /* USE ANOTHER ACCOUNT (Tynn #850): naming no account, even with one known. */
                         : <Button type="button" size="xs" variant="ghost" icon="user-plus" data-action="account-use-another" className="self-start" onClick={() => onSwitch?.(p.provider)}>Use another account</Button>}
-                    {p.provider === 'claude' && snapshot.design ? <DesignAuthRow design={snapshot.design} account={p.accounts.find((a) => a.active)?.label} onSignIn={onDesignSignIn} /> : null}
                     {p.follow && onAct ? <AccountSettingsFollow provider={p.provider} view={p.follow} onAct={onAct} /> : null}
                 </div>
             ))}
@@ -110,13 +110,15 @@ function usageWords(w: AccountWindowRow, now: number): string {
 function AddAccount({ provider, onAct, failures }: { provider: string; onAct: NonNullable<AccountsSettingsProps['onAct']>; failures: readonly ClaudeSignInFailure[] }) {
     const [adding, setAdding] = useState(false);
     const [refused, setRefused] = useState<{ action: AccountsAction; reason: string } | null>(null);
+    const [asking, setAsking] = useState<{ action: AccountsAction; question: PerUseQuestion } | null>(null);
     const act = (action: AccountsAction) => {
-        setRefused(null);
-        void onAct(action).then((r) => { if (!r.ok) setRefused({ action, reason: r.reason }); }, (e: unknown) => setRefused({ action, reason: e instanceof Error ? e.message : String(e) }));
+        setRefused(null); if (!isYes(action)) setAsking(null);
+        return onAct(action).finally(() => setAsking((now) => (now && isYes(action, now.action) ? null : now))).then((r) => { if (!r.ok && r.confirm) setAsking({ action, question: r.confirm }); else if (!r.ok) setRefused({ action, reason: r.reason }); }, (e: unknown) => setRefused({ action, reason: e instanceof Error ? e.message : String(e) }));
     };
     return (
         <div data-settings-add-account="" className="flex flex-col gap-2 py-1 text-xs">
             {refused ? <AccountFailure reason={refused.reason} onRetry={() => act(refused.action)} onDismiss={() => setRefused(null)} mark={{ 'data-account-refused': refused.action.kind }} /> : null}
+            {asking ? <PerUseConfirm key={askedOf(asking.action)} question={asking.question} of={askedOf(asking.action)} onCancel={() => setAsking(null)} onConfirm={() => act(confirmedAction(asking.action))} /> : null}
             {failures.map((f) => <AccountFailure key={f.key} reason={f.reason} onRetry={() => act(f.retry)} onDismiss={() => act({ kind: 'cancel-sign-in', id: f.accountId })} mark={{ 'data-sign-in-failed': f.accountId }} />)}
             {adding
                 ? <AddAccountForm provider={provider} onCancel={() => setAdding(false)} onAdd={(action) => { setAdding(false); act(action); }} />
@@ -129,19 +131,18 @@ function AccountRow({ account, now, onSwitch, onAct, signIn, failure }: { accoun
     const [renaming, setRenaming] = useState<string | null>(null);
     // A REFUSAL, WITH RETRY AND DISMISS, as in the popover (Tynn #1165). It stays until the row's next action, or Dismiss.
     const [refused, setRefused] = useState<{ kind: AccountsAction['kind']; reason: string } | null>(null);
+    // Who is billed, asked before the switch (Tynn #1205).
+    const [asking, setAsking] = useState<{ action: AccountsAction; question: PerUseQuestion } | null>(null);
     // Retry is what THIS drawing of the row would do: Forget refused for the active account looks again after a switch away.
     const refusedAction = useRef<AccountsAction | null>(null);
     const refuse = (action: AccountsAction, reason: string) => { refusedAction.current = action; setRefused({ kind: action.kind, reason }); };
     const act = (action: AccountsAction) => {
-        setRefused(null);
-        void onAct?.(action).then((r) => { if (!r.ok) refuse(action, r.reason); else setRenaming(null); }, (e: unknown) => refuse(action, e instanceof Error ? e.message : String(e)));
+        setRefused(null); if (!isYes(action)) setAsking(null);
+        return onAct?.(action).finally(() => setAsking((now) => (now && isYes(action, now.action) ? null : now))).then((r) => { if (!r.ok && r.confirm) setAsking({ action, question: r.confirm }); else if (!r.ok) refuse(action, r.reason); else setRenaming(null); }, (e: unknown) => refuse(action, e instanceof Error ? e.message : String(e)));
     };
     // SWITCH BY ID (the review of #2139; Codex too since Tynn #1190): the host makes it active when its provider says it is signed
     // in and signs it in only when it is not. Never a login by its email: two accounts may share one.
-    const switchTo = () => {
-        if (onAct) act({ kind: 'switch', id: account.id });
-        else onSwitch?.(account.provider, chooseWords(account));
-    };
+    const switchTo = (): unknown => (onAct ? act({ kind: 'switch', id: account.id }) : onSwitch?.(account.provider, chooseWords(account)));
     const forget = () => {
         const why = forgetRefusal(account);
         if (why) { refuse({ kind: 'forget', id: account.id }, why); return; }
@@ -155,18 +156,21 @@ function AccountRow({ account, now, onSwitch, onAct, signIn, failure }: { accoun
     const menu: readonly RowAction[] = [
         ...(again ? [{ id: 'sign-in', label: signInWords(account), icon: 'log-in', acts: [] }] : []),
         { id: 'rename', label: 'Rename', icon: 'pencil', acts: [] },
-        ...(onAct ? [{ id: 'check-usage', label: 'Check usage now', icon: 'refresh-cw', acts: [], disabled: account.usage?.state === 'reading' }] : []),
+        // One whose read is paid for by use has its own button in the row, which says so (Tynn #1205).
+        ...(onAct && !usageReadPaid(account) ? [{ id: 'check-usage', label: 'Check usage now', icon: 'refresh-cw', acts: [], disabled: account.usage?.state === 'reading' }] : []),
         { id: 'forget', label: 'Forget', icon: 'user-minus', acts: [] },
         // SIGN OUT AND REMOVE (Tynn #1011): prism-acp's logout() for an account with a folder of its own, not the one every
         // agent uses; then the account and its folder go. No window, no terminal.
         ...(account.ownDirectory === true && !account.active ? [{ id: 'sign-out', label: 'Sign out and remove', icon: 'log-out', acts: [], danger: true }] : []),
     ];
+    // It takes a while: Claude Code is asked to sign out, and then whether it is. The row says so from the press.
+    const [leaving, setLeaving] = useState(false);
     const run = (id: string) => {
         if (id === 'sign-in') act({ kind: 'sign-in', id: account.id });
         else if (id === 'rename') { setRefused(null); setRenaming(account.label); }
         else if (id === 'check-usage') act({ kind: 'read-usage', provider: account.provider, id: account.id, manual: true });
         else if (id === 'forget') forget();
-        else if (id === 'sign-out') act({ kind: 'sign-out', id: account.id });
+        else if (id === 'sign-out') { setLeaving(true); void Promise.resolve(act({ kind: 'sign-out', id: account.id })).finally(() => setLeaving(false)); }
     };
     return (
         <li data-settings-account={account.id} data-active={account.active ? 'true' : 'false'} className="flex min-w-0 flex-col gap-1 py-2 text-sm">
@@ -178,19 +182,22 @@ function AccountRow({ account, now, onSwitch, onAct, signIn, failure }: { accoun
                     <Input size="sm" value={renaming} onValueChange={setRenaming} data-account-rename-input="" aria-label={`New name for ${account.label}`} className="w-48" />
                 )}
                 {account.email && account.email !== account.label ? <span className="truncate text-xs text-[var(--fg-3)]">{account.email}</span> : null}
-                {account.plan ? <Badge size="sm" variant="soft" color="violet" data-account-plan="">{account.plan}</Badge> : null}
+                <PlanChip plan={account.plan} />
                 {account.active ? <Badge size="sm" variant="outline" color="blue" data-account-active="">Active</Badge> : null}
                 {account.live ? <LiveBadge live={account.live} /> : null}
+                {account.perUse ? <PerUseBadge perUse={account.perUse} /> : null}
                 {renaming !== null ? (
                     <span className="ml-auto flex items-center gap-1.5">
                         <Button type="button" size="xs" data-action="account-rename-save" disabled={!renaming.trim()} onClick={() => act({ kind: 'rename', id: account.id, label: renaming.trim() })}>Save</Button>
                         <Button type="button" size="xs" variant="ghost" data-action="account-rename-cancel" onClick={() => setRenaming(null)}>Cancel</Button>
                     </span>
-                ) : signIn ? null : (
+                ) : signIn ? null : leaving ? (
+                    <span data-account-leaving="" role="status" className="ml-auto flex items-center gap-1.5 text-xs text-[var(--fg-3)]"><Icon name="loader" size="xs" className="animate-spin" />Signing out…</span>
+                ) : (
                     <span className="ml-auto flex items-center gap-1.5">
                         {signedOut
                             ? <Button type="button" size="xs" icon="log-in" data-action="account-sign-in" aria-label={`${signInWords(account)} to ${account.label}`} onClick={() => run('sign-in')}>{signInWords(account)}</Button>
-                            : !account.active ? <Button type="button" size="xs" icon="arrow-right-left" data-action="account-switch" aria-label={`Switch to ${account.label}`} onClick={switchTo}>Switch</Button> : null}
+                            : !account.active ? <HostButton action="accounts.switch" of={account.id} type="button" size="xs" icon="arrow-right-left" data-action="account-switch" aria-label={`Switch to ${account.label}`} run={switchTo}>Switch</HostButton> : null}
                         <RowMenu items={menu} onRun={(item) => run(item.id)} label={`More for ${account.label}`} />
                     </span>
                 )}
@@ -202,12 +209,15 @@ function AccountRow({ account, now, onSwitch, onAct, signIn, failure }: { accoun
                 {/* Tynn #1084: being read now, or why it could not be; "Check usage now" reads it at once. */}
                 {account.usage?.state === 'reading'
                     ? <span data-account-usage-reading="" {...(account.read === false ? { 'data-account-usage-unknown': '' } : {})}>{account.read === false ? 'Usage unknown · Reading usage…' : 'Reading usage…'}</span>
-                    : account.read === false ? <span data-account-usage-unknown="">Usage unknown: not read yet</span> : null}
+                    : account.read === false && !usageReadPaid(account) ? <span data-account-usage-unknown="">Usage unknown: not read yet</span> : null}
+                {usageReadPaid(account) ? <PaidUsageRead of={account.id} perUse={account.perUse} unread={account.read === false} reading={account.usage?.state === 'reading'} onCheck={onAct && !signedOut ? () => act({ kind: 'read-usage', provider: account.provider, id: account.id, manual: true }) : undefined} /> : null}
+                {account.usage?.state === 'again' ? <UsageReadAgain /> : null}
                 {/* Signed out is why it could not be read, and the line above says that. */}
                 {account.usage?.state === 'failed' && !signedOut ? <UsageFailureNote code={account.usage.code} reason={account.usage.reason} provider={account.provider} /> : null}
                 {account.windows.map((w) => <span key={w.window} data-account-usage={w.window}><span className="text-[var(--fg-2)]">{w.window}</span> {usageWords(w, now)}</span>)}
             </div>
             {failure ? <div className="pl-7 text-xs"><AccountFailure reason={failure.reason} onRetry={() => act(failure.retry)} onDismiss={() => act({ kind: 'cancel-sign-in', id: failure.accountId })} mark={{ 'data-sign-in-failed': failure.accountId }} /></div> : null}
+            {asking ? <div className="pl-7"><PerUseConfirm key={askedOf(asking.action)} question={asking.question} of={askedOf(asking.action)} onCancel={() => setAsking(null)} onConfirm={() => act(confirmedAction(asking.action))} /></div> : null}
             {refused ? <div className="pl-7 text-xs"><AccountFailure reason={refused.reason} onRetry={retry} onDismiss={() => setRefused(null)} mark={{ 'data-account-refused': refused.kind }} /></div> : null}
         </li>
     );

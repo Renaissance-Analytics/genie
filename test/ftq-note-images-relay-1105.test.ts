@@ -117,11 +117,11 @@ describe('the hops between them pass the images on (their wiring)', () => {
     const strip = (p: string) => readFileSync(p, 'utf8').split(/\r?\n/).map((l) => l.replace(/\/\/.*$/, '')).join('\n');
 
     it('question-window-electron.ts: main\'s handler hands the images to the window\'s controller', () => {
-        expect(strip('src/main/question-window-electron.ts')).toMatch(/answer: \(selections, notes, id, images\) => ctl\.answer\(selections, notes, id, images\)/);
+        expect(strip('src/main/question-window-electron.ts')).toMatch(/answer: \(selections, notes, id, images, revision\) => ctl\.answer\(selections, notes, id, images, revision\)/);
     });
 
     it('question-window.ts: the controller hands them to main\'s answer', () => {
-        expect(strip('src/main/question-window.ts')).toMatch(/this\.#deps\.answer\(item, selections, notes, images\)/);
+        expect(strip('src/main/question-window.ts')).toMatch(/this\.#deps\.answer\(revision === undefined \? item : \{ \.\.\.item, revision \}, selections, notes, images\)/);
     });
 
     it('main.ts: another computer\'s answer goes to the window driving it as deck.answerForm WITH the images', () => {
@@ -129,7 +129,7 @@ describe('the hops between them pass the images on (their wiring)', () => {
     });
 
     it('question-main.tsx: the window\'s page sends the images with the answer', () => {
-        expect(strip('src/renderer/question-main.tsx')).toMatch(/bridge\.answer\(selections, notes, id, images\)/);
+        expect(strip('src/renderer/question-main.tsx')).toMatch(/bridge\.answer\(selections, notes, id, images, revision\)/);
     });
 
     it('App.tsx / deck-answer.ts: the Deck\'s form sends them too', () => {

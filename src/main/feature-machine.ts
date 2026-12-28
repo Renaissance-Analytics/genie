@@ -19,7 +19,7 @@ export type MachineFeatureServices = Pick<WindowServices, 'remote' | 'pairing' |
 };
 export type MachineFeaturePorts = Pick<FeaturePorts, 'tynnAccount' | 'githubAccount' | 'keyring' | 'issueWatch'
     | 'issueWatchRefresh' | 'issueWatchSetRepo' | 'storage' | 'tailscale' | 'firewall' | 'toolchain' | 'tynnWorkstation'
-    | 'remoteAccess' | 'appVersion' | 'whatsNew'>;
+    | 'remoteAccess' | 'appVersion' | 'whatsNew' | 'genieMcp'>;
 
 /** The account, or a refusal in words: without one nothing pretends to sign in. */
 function tynnAccountOf(ports: MachineFeaturePorts): TynnAccountPort {
@@ -67,6 +67,9 @@ export function machineFeatureSnapshot(services: MachineFeatureServices, state: 
             url: services.remote.url(),
             unavailable: services.remote.unavailable(),
             locked: services.remote.locked(),
+            ...(services.remote.neverLocks?.() ? { neverLocks: true } : {}),
+            ...(services.remote.machineLock?.() ? { machineLock: services.remote.machineLock()! } : {}),
+            ...(services.remote.asksLock?.() ? { asksLock: true } : {}),
             pin: services.remote.activePin(),
             pinEnded: services.remote.pinEnded?.() ?? null,
             devices: services.remote.devices(),
@@ -124,10 +127,17 @@ export async function applyMachineFeatureAction(services: MachineFeatureServices
         case 'remote.unlock':
             await services.remote.unlock();
             break;
+        case 'remote.askLock':
+            await services.remote.askLock?.();
+            break;
         case 'remote.setMode':
             // The banner's switch (Tynn #732), from this machine's own window (a remote connection is refused upstream).
             if (action.mode !== 'view' && action.mode !== 'control') throw new Error('a mode is view or control');
             await services.remote.setMode(action.label, action.mode);
+            break;
+        case 'remote.setAgentMail':
+            // Beside it, whether that person's agents may write to those here (Tynn #1268).
+            await services.remote.setAgentMail(String(action.id), action.on === true);
             break;
         case 'remote.restart':
             // Tailscale read again first: Restart after Tailscale connected must not restart against the old reading (Tynn #749).
@@ -207,6 +217,11 @@ export async function applyMachineFeatureAction(services: MachineFeatureServices
             break;
         case 'integrations.githubRefresh':
             await githubAccountOf(ports).refresh();
+            break;
+        // GENIE'S OWN MCP, TRIED NOW (Tynn #1230). Not waited for: each try is pushed as it goes.
+        case 'integrations.mcpRetry':
+            if (!ports.genieMcp) throw new Error('this Genie does not run its own MCP server here');
+            ports.genieMcp.retry();
             break;
         case 'integrations.githubSignOut':
             await githubAccountOf(ports).signOut();

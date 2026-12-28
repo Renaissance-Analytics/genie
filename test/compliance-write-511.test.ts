@@ -302,7 +302,7 @@ describe('files git already has (Tynn #519)', () => {
         const g = run({ 'example/shop': false });
         await g.host.answer('shop', NO, 'person');
         // What it does somewhere else, before the click: a pull is not only git forgetting them.
-        for (const said of ['They stay on this machine', 'deletes them from other people\'s copies', 'Earlier commits still have them']) expect(g.held.items()[0]!.why).toContain(said);
+        for (const said of ['Its files stay on this machine', 'deletes them from other people\'s copies', 'Earlier commits still have them']) expect(g.held.items()[0]!.why).toContain(said);
         await g.press('untrack');
         expect(g.held.items()).toEqual([]);
         expect(JSON.parse(await readFile(at(PROFILE), 'utf8')).answers['Q-CARD-DATA'].answer).toBe('no');
@@ -314,6 +314,78 @@ describe('files git already has (Tynn #519)', () => {
         expect([git('show', ':shop.txt'), await readFile(at('shop.txt'), 'utf8')]).toEqual(['two', 'three']);
         expect(await g.write()).toMatchObject({ ok: true });
         expect(git('status', '--porcelain', '-uall')).not.toMatch(/^(?:\?\?| ?[AM]).*\.ai/m);
+    });
+
+    /** What the card says of "Take out of git", and the folder it names. */
+    const outOf = (item: DeckItem | undefined) => /Take out of git: (.*?) Write anyway:/.exec(item?.why ?? '')?.[1] ?? '';
+    const named = (item: DeckItem | undefined) => /the whole (.+?) folder out of git/.exec(outOf(item))?.[1] ?? null;
+
+    it.each([
+        ['the workspace is the repository', '.ai/compliance/', ''],
+        ['`.ai` is a repository of its own', 'compliance/', ''],
+        // Genie works from the workspace there too: its own `.gitignore` gets the line, and git is given the path from it.
+        ['the workspace is inside a larger one', '.ai/compliance/', 'packages/my app/'],
+    ])('the card names the folder that is given to git, and all of it and nothing else goes: %s (Tynn #1207)', async (_where, expected, inside) => {
+        const top = folder;
+        if (inside !== '') {
+            // The larger one has a folder of that name too, which is not this workspace's.
+            await mkdir(join(top, '.ai', 'compliance'), { recursive: true });
+            await writeFile(join(top, '.ai', 'compliance', 'theirs.txt'), 'x');
+            folder = join(top, 'packages', 'my app');
+        }
+        await mkdir(at('.ai/compliance/reports'), { recursive: true });
+        await writeFile(at(PROFILE), OLD);
+        for (const beside of ['.ai/compliance/reports/old.md', '.ai/compliance/notes.txt', '.ai/compliance-notes.txt', '.ai/other.txt']) await writeFile(at(beside), 'x');
+        const root = expected === 'compliance/' ? at('.ai') : top;
+        gitIn(root, 'init');
+        gitIn(root, 'add', '.');
+        const has = () => gitIn(root, 'ls-files', '-z').split('\0').filter(Boolean);
+        const before = has();
+
+        const given: string[] = [];
+        const held = new ComplianceHeld({ file: null, workspaceName: () => 'Shop' });
+        const door = new ComplianceFiles({ held, untrack: async (_root, path) => { given.push(path); return 'busy'; } });
+        await new ComplianceHost({ folderOf: () => folder, files: door, today: () => '2026-12-23' }).answer('shop', NO, 'person');
+        const name = named(held.items()[0]);
+        await expect(door.answer(held.items()[0]!.id, 'untrack')).rejects.toThrow('busy');
+        expect([name, given.map((path) => `${path}/`)]).toEqual([expected, [expected]]);
+
+        // And what the real git took out is what is in that folder.
+        const g = run();
+        await g.host.answer('shop', NO, 'person');
+        expect(named(g.held.items()[0])).toBe(expected);
+        await g.press('untrack');
+        expect(before.filter((path) => path.startsWith(inside + expected))).toHaveLength(3);
+        expect(has()).toEqual(before.filter((path) => !path.startsWith(inside + expected)));
+        expect(has().includes('.ai/compliance/theirs.txt')).toBe(inside !== '');
+    });
+
+    it('says that reports go too when git has some, and only then (Tynn #1207)', async () => {
+        await had();
+        git('rm', '--cached', '--quiet', '.ai/compliance/reports/old.md');
+        const g = run({ 'example/shop': false });
+        await g.host.answer('shop', NO, 'person');
+        const [first] = g.held.items();
+        expect(named(first)).toBe('.ai/compliance/');
+        expect(outOf(first)).not.toMatch(/report/i);
+        git('add', '.ai/compliance/reports/old.md');
+        await g.host.answer('shop', { 'Q-SOC2-ASKED': 'yes' }, 'person');
+        const [now, ...more] = g.held.items();
+        expect([outOf(now).includes('with the reports already in git'), more, now!.id === first!.id]).toEqual([true, [], false]);
+        // A new report, which git does not have, waits too: what goes is the same.
+        await g.write();
+        expect(outOf(g.held.items()[0])).toBe(outOf(now));
+        await g.press('untrack');
+        expect(git('ls-files')).toBe('shop.txt\n');
+    });
+
+    it('is not offered when git cannot say whether it has reports (Tynn #1207)', async () => {
+        await mkdir(at('.git'));
+        const held = new ComplianceHeld({ file: null, workspaceName: () => 'Shop' });
+        const files = new ComplianceFiles({ held, gitIgnored: async () => 'not-ignored', seen: async () => ({ visibility: 'public', repo: 'r' }), tracked: async (_dir, file) => { if (file.endsWith('reports')) throw new Error('no answer'); return true; } });
+        await new ComplianceHost({ folderOf: () => folder, files, today: () => '2026-12-23' }).answer('shop', NO, 'person');
+        const [item] = held.items();
+        expect(item!.answer.kind === 'inline' ? item!.answer.options.map((o) => o.id) : null).toEqual(['write', 'drop']);
     });
 
     it('when git does not do it: said in git\'s words, nothing is saved, and it can be tried again', async () => {
@@ -374,6 +446,42 @@ describe('what waits', () => {
         expect(JSON.parse(await readFile(at(PROFILE), 'utf8')).answers['Q-CARD-DATA'].answer).toBe('yes');
     });
 
+    it('given again waits once: the last one of the same person to the same question, and room is made for it', async () => {
+        // No git here: a hundred writes would ask it hundreds of times.
+        await mkdir(at('.git'));
+        const held = new ComplianceHeld({ file: null, workspaceName: () => 'Shop' });
+        const files = new ComplianceFiles({ held, gitIgnored: async () => 'not-ignored', tracked: async () => false, seen: async () => ({ visibility: 'public', repo: 'r' }) });
+        const host = new ComplianceHost({ folderOf: () => folder, files, today: () => '2026-12-23' });
+        const g = { held, host, write: () => host.writeReport('shop', review()), press: (option: string) => files.answer(held.items()[0]!.id, option) };
+        const waiting = () => held.asked(held.items()[0]!.id)!.waiting.length;
+        await g.write();
+        for (let i = 0; i < 60; i++) expect(await g.host.answer('shop', { 'Q-CARD-DATA': i % 2 ? 'yes' : 'no' }, 'person')).toMatchObject({ ok: false, held: 'public' });
+        expect(waiting()).toBe(2);
+        const [card] = g.held.items();
+        // Another question, and somebody else's answer to the same one, are not it.
+        await g.host.answer('shop', { 'Q-SOC2-ASKED': 'no' }, 'person');
+        await g.host.answer('shop', { 'Q-CARD-DATA': 'no' }, 'guest');
+        await g.host.answer('shop', { 'Q-CARD-DATA': 'no' }, 'agent', 'agent-a');
+        expect(waiting()).toBe(5);
+        expect(g.held.items()[0]!.id).toBe(card!.id);
+        for (let i = 0; i < 45; i++) await g.write();
+        expect(waiting()).toBe(50);
+        expect(await g.write()).toMatchObject({ ok: false, full: true });
+        expect(await g.host.answer('shop', { 'Q-SOC2-ASKED': 'yes' }, 'person')).toMatchObject({ held: 'public' });
+        expect(waiting()).toBe(50);
+        // The guest and the agent answered after the person, and may not change that.
+        await expect(g.press('write')).rejects.toThrow('A person answered');
+        const saved = JSON.parse(await readFile(at(PROFILE), 'utf8')).answers;
+        expect([saved['Q-CARD-DATA'], saved['Q-SOC2-ASKED']]).toEqual([expect.objectContaining({ answer: 'yes', by: 'person' }), expect.objectContaining({ answer: 'yes', by: 'person' })]);
+    });
+
+    it('its card says that it is lost if Genie stops before the answer', async () => {
+        repo(HUB);
+        const g = run({ 'example/shop': false });
+        await g.write();
+        expect(g.held.items()[0]!.why).toMatch(/lost if Genie stops before you answer/);
+    });
+
     it('that cannot be written any more is said to the person', async () => {
         repo(HUB);
         const g = run({ 'example/shop': false });
@@ -398,7 +506,7 @@ describe('what waits', () => {
 });
 
 describe('who may answer', () => {
-    it('the owner\'s own Deck; a guest and a read-only link are refused, and it still waits', async () => {
+    it('whoever has full control; a one-workspace link, View and a read-only link are refused, and it still waits', async () => {
         const f = await presentationFixture();
         try {
             repo(HUB);
@@ -411,8 +519,7 @@ describe('who may answer', () => {
                 const { answer } = g.held.items()[0]!;
                 expect(answer.kind === 'inline' ? answer.options.map((o) => o.id) : []).toEqual(offered);
                 for (const optionId of offered) {
-                    await expect(act({ isOwner: false, origin: 'relay', connectionId: 'g1' }, optionId)).rejects.toThrow('only the owner');
-                    await expect(act({ readonly: true, connectionId: 'g2' }, optionId)).rejects.toThrow('only the owner');
+                    for (const who of [{ isOwner: false, workspaceId: 'shop' }, { isOwner: false, viewOnly: true }, { isOwner: false, readonly: true }, { readonly: true }]) await expect(act({ ...who, origin: 'relay', connectionId: 'g1' }, optionId)).rejects.toThrow('only someone with full control');
                 }
                 expect(g.held.items()).toHaveLength(1);
             };
@@ -427,7 +534,8 @@ describe('who may answer', () => {
             await refused(['untrack', 'write', 'drop']);
             expect([await readFile(at(PROFILE), 'utf8'), existsSync(at('.gitignore')), git('ls-files')]).toEqual([OLD, false, `${PROFILE}\n`]);
             await g.write();
-            await act({});
+            // A guest with full control answers it as the owner does.
+            await act({ isOwner: false, origin: 'relay', connectionId: 'full' });
             expect(existsSync(at(REPORT))).toBe(true);
         } finally { await f.close(); }
     });
@@ -439,7 +547,7 @@ describe('who may answer', () => {
         expect(holding(/complianceDoor\??\.answer\(/)).toEqual(['main/deck-answer.ts']);
         expect(holding(/\bcomplianceDoor\b/)).toEqual(['main/deck-answer.ts', 'main/features-host.ts', 'main/genie-host.ts']);
         expect(holding(/\bnew ComplianceFiles\(/)).toEqual(['main/compliance-host.ts', 'main/genie-host.ts']);
-        expect(Object.getOwnPropertyNames(ComplianceHost.prototype).sort()).toEqual(['answer', 'constructor', 'flows', 'record', 'result', 'run', 'runs', 'scope', 'view', 'writeReport']);
+        expect(Object.getOwnPropertyNames(ComplianceHost.prototype).sort()).toEqual(['answer', 'constructor', 'fill', 'flows', 'guides', 'record', 'report', 'result', 'reviews', 'run', 'runAsPerson', 'runs', 'scope', 'stop', 'view', 'writeReport']);
     });
 
     it('an answer to no question of ours, or an option it does not have, does nothing', async () => {
@@ -463,7 +571,7 @@ describe('a report', () => {
             { id: TWO, state: 'not_assessed', ask: [{ text: 'Who owns the risks?' }] },
         ] });
         const t = text();
-        expect(section(t, ONE)).toContain('Seen in the repo\n\nSeen:\n- A list is kept (docs/services.md:3)\n\nMissing:\n- Owners\n\nAsk a person:\n- Is the console in the list?');
+        expect(section(t, ONE)).toContain('Seen in the repo\n\nSeen:\n- A list is kept (docs/services.md:3)\n\nLooked for, not found in the repo:\n- Owners\n\nAsk a person:\n- Is the console in the list?');
         expect(section(t, TWO)).toContain('Not assessed: needs a person');
         expect(section(t, ONE)).toContain(`Content checked ${SHIPPED.controls[0]!.as_of}`);
         expect(t).toContain('This is the first report of this review.');

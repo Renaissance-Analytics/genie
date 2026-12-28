@@ -82,9 +82,9 @@ async function main(): Promise<void> {
             return realInstall ? installPhpVersion(version, true, ports()) : { kind: 'installed', version, dir: join(root, version) };
         },
         defaultVersion: () => def,
-        setDefault: (v) => { def = v; return { kind: 'set' }; },
+        replaceOlder: async ({ installed }) => { def = installed; return []; },
+        failedBefore: () => null,
         sites: () => [{ id: 's1', name: 'shop', host: 'shop.gen', workspaceId: 'w', pin: '8.4', running: true }],
-        restartSite: async () => {},
         notices,
         tellAgents: async () => {},
     }, (s) => { if (s) console.log(`    … ${s}`); });

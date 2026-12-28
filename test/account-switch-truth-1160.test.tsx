@@ -39,9 +39,9 @@ describe('an offer names only signed-in accounts', () => {
     }));
     const from = { provider: 'claude', accountId: A, window: '5h', leftPct: 3 };
     const known = (b: boolean | null | undefined) => [
-        { id: A, provider: 'claude', label: 'Account 1', signedIn: true },
-        { id: B, provider: 'claude', label: 'Account 2', ...(b === undefined ? {} : { signedIn: b }) },
-        { id: C, provider: 'claude', label: 'Account 3', signedIn: true },
+        { id: A, provider: 'claude', label: 'Account 1', signedIn: true, payment: 'subscription' as const },
+        { id: B, provider: 'claude', label: 'Account 2', ...(b === undefined ? {} : { signedIn: b }), payment: 'subscription' as const },
+        { id: C, provider: 'claude', label: 'Account 3', signedIn: true, payment: 'subscription' as const },
     ];
 
     it('one Claude Code says is signed out is not suggested, however much room it has', () => {
@@ -86,7 +86,7 @@ describe('Switch: said only after it happened, a failure with its reason', () =>
         };
         w.s = new ActiveOutService({
             providers: () => ['claude'],
-            known: () => [[A, 'Account 1'], [B, 'Account 2'], [C, 'Account 3']].map(([id, label]) => ({ id: id!, provider: 'claude', label: label!, signedIn: signedIn[id!] ?? null })),
+            known: () => [[A, 'Account 1'], [B, 'Account 2'], [C, 'Account 3']].map(([id, label]) => ({ id: id!, provider: 'claude', label: label!, signedIn: signedIn[id!] ?? null, payment: 'subscription' as const })),
             activeId: () => w.active, room: (id) => rooms[id] ?? { state: 'unknown' }, choice: () => w.choice,
             heldOnActive: () => rooms[w.active]?.state === 'spent',
             switchTo: (id) => { w.attempts.push(id); return w.answer(id); },
@@ -176,7 +176,7 @@ describe('Switch: said only after it happened, a failure with its reason', () =>
 
     it('CONTROL: signed in, or not known, is still chosen by the most room', () => {
         const rooms: Record<string, AccountRoom> = { [A]: { state: 'spent', resetsAtMs: RESET }, [B]: { state: 'room', leftPct: 40 }, [C]: { state: 'room', leftPct: 80 } };
-        const out = whenActiveOut({ provider: 'claude', activeId: A, choice: 'ask', room: (id) => rooms[id]!, known: [{ id: A, provider: 'claude', label: '1' }, { id: B, provider: 'claude', label: '2', signedIn: true }, { id: C, provider: 'claude', label: '3', signedIn: null }] });
+        const out = whenActiveOut({ provider: 'claude', activeId: A, choice: 'ask', room: (id) => rooms[id]!, known: [{ id: A, provider: 'claude', label: '1', payment: 'subscription' as const }, { id: B, provider: 'claude', label: '2', signedIn: true, payment: 'subscription' as const }, { id: C, provider: 'claude', label: '3', signedIn: null, payment: 'subscription' as const }] });
         expect(out).toMatchObject({ kind: 'ask', other: { id: C } });
     });
 });
@@ -196,7 +196,7 @@ describe('Claude sign-ins: an automatic switch never signs in, and a failed sign
             recordIdentity: async () => {}, forget: async (id) => { book.delete(id); }, removeDir: () => ({ ok: true }),
             open: async (url) => { opened.push(url); }, changed: () => {}, tell: (words, retry) => { said.push([words, retry]); }, platform: 'linux',
             login: (dir, options) => new Promise((resolve, reject) => { logins.push({ dir, options, resolve, reject }); }),
-            logout: async () => {}, describe: async () => ({ signedIn: false }), inUse: () => 0, signedInNow: async () => false,
+            logout: async () => {}, describe: async () => ({ signedIn: false }), inUse: () => 0, payment: async () => ({ payment: 'subscription', billedTo: null }), agents: () => 0, signedInNow: async () => false,
             prepare: () => {}, ended: () => {}, signedInActive: () => {}, signedIn: () => {}, ...over,
         });
         return { s, logins, calls, opened, said };
@@ -229,7 +229,7 @@ describe('Claude sign-ins: an automatic switch never signs in, and a failed sign
     it.each([
         ['Sign in', (s: ClaudeSignIns) => s.signIn(B), { kind: 'sign-in', id: B }, B],
         ['a switch', (s: ClaudeSignIns) => s.switchTo(B), { kind: 'switch', id: B }, B],
-        ['Use another account (its account is gone again)', (s: ClaudeSignIns) => s.useAnother('console'), { kind: 'use-another', method: 'console' }, C],
+        ['Use another account (its account is gone again)', (s: ClaudeSignIns) => s.useAnother('console', undefined, { activate: false }), { kind: 'use-another', method: 'console', activate: false }, C],
     ] as const)('%s that fails is kept with its reason, and its Retry is the same thing again', async (_n, start, retry, accountId) => {
         const w = world();
         await start(w.s);

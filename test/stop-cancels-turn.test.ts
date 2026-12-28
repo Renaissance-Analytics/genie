@@ -267,6 +267,24 @@ describe('SessionHost.cancel — the slot stays, the agent keeps running', () =>
         expect(counts.cancels).toBe(1);
     });
 
+    it('while an accepted stop has not ended the turn yet, the agent says so; an interrupt that sends a message does not (Tynn #1285)', () => {
+        const { h, dir, endTurn } = host();
+        const agent = agentRecord({ id: mintAgentId(), workspaceId: 'ws_example', provider: 'claude', name: 'atlas' });
+        h.start(agent, dir);
+        h.prompt(agent.id, 'go', 'you');
+        expect(h.probe(agent.id)?.stopAsked).toBe(false);
+        h.cancel(agent.id, 'you', 'interrupt');
+        expect(h.probe(agent.id)?.stopAsked).toBe(false);
+        h.cancel(agent.id);
+        expect(h.probe(agent.id)?.stopAsked).toBe(true);
+        // The turn it is about is numbered: the next one is another.
+        expect(h.probe(agent.id)?.turnsEnded).toBe(0);
+        endTurn(CANCELLED);
+        expect(h.probe(agent.id)?.stopAsked).toBe(false);
+        expect(h.probe(agent.id)?.turnsEnded).toBe(1);
+        h.stop(agent.id);
+    });
+
     it('an agent whose driver has no turn cancel is probed `cancelTurn: false` — no turn Stop is offered on it', () => {
         const { h, dir } = host('no');
         const agent = agentRecord({ id: mintAgentId(), workspaceId: 'ws_example', provider: 'claude', name: 'wren' });
@@ -310,8 +328,8 @@ describe('the wiring — every turn Stop reaches cancel; "Stop agent" still stop
         expect(shell).toMatch(/onCancelTurn=\{readOnly \? undefined : onCancelTurn\}/);
 
         const app = source('../src/renderer/App.tsx');
-        expect(app).toMatch(/onCancelTurn=\{\(agentId, intent\) => \{ void resolvedBridge\?\.cancelTurn\(agentId, intent\); \}\}/);
+        expect(app).toMatch(/onCancelTurn=\{\(agentId, intent\) => resolvedBridge\?\.cancelTurn\(agentId, intent\)\}/);
         // Control: Stop agent still reaches the bridge's stop.
-        expect(app).toMatch(/onStopAgent=\{\(agentId\) => \{ resolvedBridge\?\.stopAgent\(agentId\); \}\}/);
+        expect(app).toMatch(/onStopAgent=\{\(agentId\) => resolvedBridge\?\.stopAgent\(agentId\)\}/);
     });
 });

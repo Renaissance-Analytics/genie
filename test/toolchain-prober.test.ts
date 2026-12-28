@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { platformArgv } from '../src/core/toolchain.js';
-import { latestIndex, probeTools, runUpdate, shouldCheckUpdates, type CommandRunner } from '../src/main/toolchain-prober.js';
+import { shouldCheckUpdates } from '../src/core/toolchain-indexes.js';
+import { latestIndex, probeTools, runUpdate, type CommandRunner } from '../src/main/toolchain-prober.js';
 import type { ElevatedBatch, Elevate } from '../src/core/elevation.js';
 
 /**
@@ -30,7 +31,7 @@ describe('probing', () => {
         const statuses = await probeTools(run, index);
         const by = Object.fromEntries(statuses.map((s) => [s.tool, s]));
         // genie#1306: a language Genie installs also names what it can move to — no 22.x build here, so another line.
-        expect(by.node).toEqual({ tool: 'node', installed: '22.23.2', latest: '22.24.0', tone: 'update-available', source: 'nodejs.org index', upgrade: '24.22.1' });
+        expect(by.node).toEqual({ tool: 'node', installed: '22.23.2', latest: '22.24.0', tone: 'update-available', source: 'nodejs.org index', upgrade: '24.22.1', installer: 'genie' });
         expect(by.php).toMatchObject({ installed: '8.4.27', latest: null, tone: 'unknown' });
         expect(by.git).toMatchObject({ installed: '2.51.0', tone: 'unknown' });
         expect(by.python).toMatchObject({ installed: null, tone: 'not-installed' });
@@ -146,50 +147,30 @@ describe('an update, judged by the version measured after', () => {
     });
 });
 
-describe('the "latest" lookup (latestIndex) — npm is npm.cmd on Windows', () => {
-    const OUTDATED = JSON.stringify({ '@anthropic-ai/claude-code': { current: '2.1.0', wanted: '2.1.0', latest: '2.2.0' }, '@openai/codex': { current: '0.40.0', wanted: '0.40.0', latest: '0.41.0' } });
-    const spyRunner = (calls: Array<[string, readonly string[]]>): CommandRunner => async (binary, args) => {
-        calls.push([binary, [...args]]);
-        // npm outdated exits 1 when something IS outdated; the JSON is the answer either way.
-        return { stdout: OUTDATED, exitCode: 1 };
-    };
-    const noFetch = async (): Promise<unknown> => { throw new Error('no network in this test'); };
+describe('the "latest" lookup (latestIndex)', () => {
+    const REGISTRY: Record<string, string> = { 'https://registry.npmjs.org/@anthropic-ai%2Fclaude-code/latest': '2.2.0', 'https://registry.npmjs.org/@openai%2Fcodex/latest': '0.41.0' };
+    const noFetch = async (): Promise<never> => { throw new Error('no network in this test'); };
+    const noRun: CommandRunner = async () => { throw new Error('nothing is run in this test'); };
 
-    it('on win32, claude-code and codex ask npm THROUGH cmd.exe — exactly one call each, with the exact argv; both read a latest', async () => {
-        const calls: Array<[string, readonly string[]]> = [];
-        const latest = latestIndex({ run: spyRunner(calls), fetchJson: noFetch, platform: 'win32' });
+    // Tynn #1241: `npm outdated -g` named only what npm had installed AND was behind; a CLI from its vendor's installer, or a current one, read unknown.
+    it.each(['win32', 'linux'] as const)('on %s claude-code and codex are read from the npm registry, and npm is never run', async (platform) => {
+        const asked: string[] = [];
+        const latest = latestIndex({ run: noRun, fetchJson: async (url) => { asked.push(url); return { version: REGISTRY[url] }; }, fetchText: noFetch, platform, packageManager: async () => null });
         expect(await latest('claude-code')).toEqual({ version: '2.2.0', source: 'npm registry' });
         expect(await latest('codex')).toEqual({ version: '0.41.0', source: 'npm registry' });
-        expect(calls).toEqual([
-            ['cmd.exe', ['/d', '/s', '/c', 'npm', 'outdated', '-g', '--json']],
-            ['cmd.exe', ['/d', '/s', '/c', 'npm', 'outdated', '-g', '--json']],
-        ]);
-        // COUNTED: npm was never handed to execFile bare on Windows (that is the ENOENT that read `unknown` forever).
-        expect(calls.filter(([b]) => b === 'npm')).toHaveLength(0);
+        expect(asked).toEqual(Object.keys(REGISTRY));
     });
 
-    it('CONTROL on linux: the same lookups run npm directly, once each', async () => {
-        const calls: Array<[string, readonly string[]]> = [];
-        const latest = latestIndex({ run: spyRunner(calls), fetchJson: noFetch, platform: 'linux' });
-        expect(await latest('claude-code')).toEqual({ version: '2.2.0', source: 'npm registry' });
-        expect(await latest('codex')).toEqual({ version: '0.41.0', source: 'npm registry' });
-        expect(calls).toEqual([
-            ['npm', ['outdated', '-g', '--json']],
-            ['npm', ['outdated', '-g', '--json']],
-        ]);
-    });
-
-    it('winget is a real .exe: on win32 a package-managed tool asks winget directly, not through cmd.exe', async () => {
+    it('winget is a real .exe: on win32 a package-managed tool asks winget directly, not through cmd.exe, and only reads', async () => {
         const calls: Array<[string, readonly string[]]> = [];
         const run: CommandRunner = async (binary, args) => { calls.push([binary, [...args]]); return { stdout: '', exitCode: 0 }; };
-        await latestIndex({ run, fetchJson: noFetch, platform: 'win32' })('git');
-        expect(calls).toHaveLength(1);
-        expect(calls[0]![0]).toBe('winget');
+        await latestIndex({ run, fetchJson: noFetch, fetchText: noFetch, platform: 'win32', packageManager: async () => 'winget' })('git');
+        expect(calls).toEqual([['winget', ['list', '--id', 'Git.Git', '--exact', '--source', 'winget', '--accept-source-agreements']]]);
     });
 
-    it('a runner that throws (npm absent) is the honest null — never a crash', async () => {
-        const run: CommandRunner = async () => { throw Object.assign(new Error('spawn cmd.exe ENOENT'), { code: 'ENOENT' }); };
-        expect(await latestIndex({ run, fetchJson: noFetch, platform: 'win32' })('claude-code')).toBeNull();
+    it('a source that cannot be asked (offline, winget absent) is the honest null — never a crash', async () => {
+        const latest = latestIndex({ run: noRun, fetchJson: noFetch, fetchText: noFetch, platform: 'win32', packageManager: async () => 'winget' });
+        for (const tool of ['claude-code', 'git', 'composer', 'cargo', 'npm', 'docker', 'go', 'python']) expect(await latest(tool), tool).toBeNull();
     });
 });
 

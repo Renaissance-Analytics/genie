@@ -177,6 +177,16 @@ pub(crate) fn open_nul() -> HANDLE {
     if h == INVALID_HANDLE_VALUE { null_mut() } else { h }
 }
 
+/// Waits until the process of `h` has ended; its exit code.
+pub(crate) fn wait_for_code(h: HANDLE) -> Option<i32> {
+    let mut code: u32 = 0;
+    let read = unsafe {
+        WaitForSingleObject(h, INFINITE);
+        GetExitCodeProcess(h, &mut code)
+    };
+    (read != 0).then_some(code as i32)
+}
+
 pub(crate) fn close(h: HANDLE) {
     if !h.is_null() && h != INVALID_HANDLE_VALUE {
         unsafe { CloseHandle(h) };

@@ -143,15 +143,15 @@ describe('#1062 — what a card is using, in words: Default or System', () => {
         expect(php).not.toContain('★');
         expect(text(php)).toMatch(/Also 8\.3\.26/);
     });
-    it('Python: the system copy said ONCE, as "System"; one action that says it installs Genie’s copy', () => {
-        const py = card(render(OWNER), 'python');
+    it('Python: the system copy said ONCE, as "System"; a newer one of Genie’s on its line, named as Genie’s (Tynn #1239)', () => {
+        const py = card(render({ ...OWNER, python: { ...OWNER.python!, available: [{ version: '3.15.1', installed: false }, { version: '3.13.16', installed: false }] } }), 'python');
         const words = text(py);
         expect(py).toMatch(/data-in-use="python"[^>]*data-in-use-kind="system"/);
         expect(words.match(/3\.13\.15/g)).toHaveLength(1);
         expect(words).toMatch(/System/);
         expect(words).not.toMatch(/system 3\.13\.15/);
-        expect(py).toMatch(/data-card-primary="install"[^>]*data-version="3\.15\.1"/);
-        expect(words).toMatch(/Install Genie's 3\.15\.1/);
+        expect(py).toMatch(/data-card-primary="install"[^>]*data-version="3\.13\.16"/);
+        expect(words).toMatch(/Install Genie's 3\.13\.16/);
     });
     it('"Versions" is a button, not a ghost word (its look is proved by the screenshots)', () => {
         const php = card(render({ ...OWNER, php: { ...OWNER.php!, available: [] } }), 'php');

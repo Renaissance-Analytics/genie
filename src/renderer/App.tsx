@@ -1,4 +1,5 @@
 import { AgentDetailCache, chatSubscriptionId } from './agent-detail.js';
+import type { AskAgentMail } from './components/AgentMailButton.js';
 import { CommandWindow } from './components/CommandWindow.js';
 import { FlowEditorWindow } from './components/FlowEditorWindow.js';
 import { WhatsNewWindow } from './components/WhatsNewWindow.js';
@@ -11,8 +12,9 @@ import { parsePromptLibrary, promptForPress, promptPaletteItems, promptTarget, t
 import { FTQ_NUDGE_TEXT, bindingsFrom, hotkeyAction } from '../core/hotkeys.js';
 import { sendKeyFrom } from '../core/send-key.js';
 import { setSendKey } from './send-key-store.js';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
 import { goneKeys, withoutAbout } from './alert-list.js';
+import { signedInNoticesOver } from '../core/signed-in-notice.js';
 import { useAlerts, useAlertToasts } from './use-alerts.js';
 import { TERMINAL_NEEDS_YOU, showTerminalRoute } from '../core/terminal-surface.js';
 import { ChatDraftKeeper } from '../core/chat-draft-keeper.js';
@@ -25,16 +27,19 @@ import { mailSignals, type MailSignal } from '../core/mail-signals.js';
 import { addExchange, firstTold, liveExchanges, nextExchangeEnd, type OutsideExchange } from '../core/outside-comms.js';
 import { arrive, NO_PULSES, pulse, pulsingIds, type Pulses } from '../core/view-requests.js';
 import { CHAT_LIVE_LINES } from '../core/chat-window.js';
+import { useOlderChat, usePhoneOlder } from './older-chat.js';
 import { DEFAULT_ROUTE, canonicalAgentRoute, carryChat, formatRoute, parseRoute, routeWorkspace } from '../core/route.js';
 import { takeOverTerminalOf } from '../core/take-over-route.js';
 import { chatPickAfter, chatSubjectFor, resolveChatAgent } from '../core/chat-scope.js';
 import { parseTabs } from '../core/workspace-tabs.js';
-import { addressOf, rehomeAddress, type AddressContext } from '../core/address.js';
-import { routeFor, useAddressQualifier, windowBridge, windowChromeOf } from './window-address.js';
+import { addressOf, type AddressContext } from '../core/address.js';
+import { currentAddress, replaceAddress, routeFor, useAddressBack, useAddressInScope, useAddressQualifier, windowBridge, windowChromeOf } from './window-address.js';
 import { answerOutcome, deckVisualsAnswer, remoteQuestionFeed } from './remote-questions-feed.js';
 import { Button, browserPlatformHints, detectPlatform, setThemePreference } from '@particle-academy/react-fancy';
 import { themePreferenceFrom } from '../core/theme.js';
 import { Shell } from './Shell.js';
+import { mayAskLock, useAskLockOnFocus } from './lock-ask.js';
+import { openSiteHere, siteGuestOf, useSharedSites } from './shared-sites-view.js';
 import { chatSubjectInScope, routeInScope, windowScopeOf } from '../core/workspace-window.js';
 import { TakeOverWindow } from './components/TakeOverWindow.js';
 import { RemoteRefusalBar } from './components/RemoteRefusalBar.js';
@@ -44,18 +49,22 @@ import { dockHolder, pinPanel, routeAfterPin, type DockNotice, type PinnedPanel 
 import { approvalChoice, chatAction, globalAction, isTypingTarget } from '../core/keys.js';
 import { chatAgentsKey, chatSendFor, chatThreadFrom, observedMail, rememberThread, withDrafts, type Draft } from '../core/chat-view.js';
 import { deliverChat, type ChatSendOutcome } from '../core/chat-send.js';
-import type { StartRefused } from '../core/start-refused.js';
+import { heldForSeveral, waitingWith, type StartRefused } from '../core/start-refused.js';
+import { useTakeOvers } from './use-take-overs.js';
 import { sendAll, type SendAllItem, type SendAllState, type SendOutcome } from '../core/send-all.js';
 import type { Attachment } from '../core/prompt-content.js';
 import { copyToClipboard } from './clipboard.js';
-import { EMPTY_SNAPSHOT, NO_FEATURES, NO_FILES, NO_TERMINALS, NO_UPDATES, SERVABLE, pageBridge, tynnBoardHostOf, tynnIssuesHostOf, type AgentDetail, type GenieBridge, type GenieSnapshot } from './bridge.js';
+import { EMPTY_SNAPSHOT, NO_FEATURES, NO_FILES, NO_TERMINALS, NO_UPDATES, SERVABLE, pageBridge, probeRemote, tynnBoardHostOf, tynnIssuesHostOf, type AgentDetail, type GenieBridge, type GenieSnapshot } from './bridge.js';
 import { setDashboardFilter } from './dashboard-filter.js';
 import { useHostHome, withPickerStart } from './host-home.js';
-import { EMPTY_FEATURES, forgetHost, newestSnapshot, toolchainRefusalOf, type FeatureAction, type FeatureData } from './features.js';
+import { NOT_SAVED_DECK_PREFIX, SAVE_CHAT_OPTION } from '../core/not-saved.js';
+import { WorkInHand } from './work-in-hand.js';
+import { fixStart, phoneStartFixes } from './start-fix.js';
+import { switchedOffIds, type CodexPutBack } from '../core/codex-not-used.js';
+import { EMPTY_FEATURES, forgetHost, newestSnapshot, toolchainRefusalOf, type ActOutcome, type FeatureAction, type FeatureData } from './features.js';
 import { refusalReason } from './site-actions.js';
 import { deckAnswerRoute } from '../core/deck-resolve.js';
-import { approvalKey, refusalWords, type ApprovalAnswering, type ApprovalRefusal } from '../core/approval-answering.js';
-import type { Approval } from '../core/approval.js';
+import { deckApproval, refusalWords } from '../core/approval-answering.js';
 import { ALERT_KINDS, alertSound, toastFor, type AlertKind } from '../core/alerts.js';
 import { toolchainSecurityAlerts } from '../core/toolchain-alerts.js';
 import type { ToolStatus } from '../core/toolchain.js';
@@ -69,23 +78,34 @@ import { clientSoundValues } from './client-sound-settings.js';
 import { limitAlertSound } from '../core/limit-alerts.js';
 import { accountSwitchOutcomeOf, accountSwitchToast } from '../core/account-switch.js';
 import type { AccountsSnapshot } from '../core/accounts-view.js';
-import { accountsActionOf, type AccountsAction, type AccountsActResult } from '../core/account-settings.js';
-import { AgentWindows, connectRemote, type RemoteClient, type RemoteState } from './remote-bridge.js';
+import { PAID_PER_USE, PAYMENT_UNKNOWN } from '../core/account-payment.js';
+import { accountsActionOf, confirmedAction, type AccountsAction, type AccountsActResult } from '../core/account-settings.js';
+import { AgentWindows, connectRemote, type RemoteClient, type RemoteState, type BrowseAbout } from './remote-bridge.js';
 import { redialer } from './remote-redial.js';
+import { lockedOutAfter, type LockedOut } from '../core/machine-lock.js';
+import { LockedOutPanel } from './components/LockedOutPanel.js';
 import { hostReconnect, type HostHold } from './host-reconnect.js';
 import { HOST_MIN_BUILD } from '../core/host-version.js';
+import { ApprovalHold, ApprovalHoldContext } from './approval-hold.js';
+import { useApprovalAnswers } from './use-approval-answers.js';
+import { useSentAnswers } from './use-sent-answers.js';
 import { pushed, useSnapshot } from './use-snapshot.js';
+import { useHostSays } from './components/HostButton.js';
+import type { Theirs } from './working.js';
 import type { AuthRequest } from '../core/remote-protocol.js';
 import type { DeckItem } from '../core/deck.js';
 import { copyText } from './components/CopyText.js';
 import type { TreeNode } from '../core/files-panel.js';
 import { fromBase64 } from '../core/mobile-wire.js';
-import { deviceAuth, knownHosts, moveRememberedTokens, openRemoteHost, relayWorkstationOf, remoteFromSearch, remoteNameFromSearch, remoteUrl, rememberedTokens, type KnownHost } from './remote-session.js';
+import type { AgentReadProblem } from './components/AgentReadState.js';
+import { deviceAuth, forgetLinkMachines, knownHosts, moveRememberedTokens, openRemoteHost, relayWorkstationOf, remoteFromSearch, remoteNameFromSearch, remoteUrl, rememberedTokens, rememberWorkstation, type KnownHost } from './remote-session.js';
 import { RelayConnecting } from './components/RelayConnecting.js';
-import { withAsking, type RelayConnect } from '../core/relay-connect.js';
+import { notLetIn, withAsking, type RelayConnect } from '../core/relay-connect.js';
 import { channelTransport, watchTynnSignIn, type TynnWorkstationList, type TynnWorkstationRow } from './relay-transport.js';
 import { ShareWorkspaceModal } from './components/ShareWorkspaceModal.js';
-import { shareDoor } from './share-door.js';
+import { renewKeyDoor, settleSyncDoor, shareDoor } from './share-door.js';
+import { onlyLook, onlyLookWords } from '../core/only-look.js';
+import { OnlyLookProvider, useOnlyLook } from './only-look.js';
 import { HostPathPicker, HostPathPickerContext, type PickHostPath } from './components/HostPathPicker.js';
 import { AddWorkspaceModal } from './components/AddWorkspaceModal.js';
 import { AddWorkspaceWizard, type SourceReadView } from './components/AddWorkspaceWizard.js';
@@ -96,7 +116,9 @@ import { ImportedAgentsModal } from './components/ImportedAgents.js';
 import { NewAgentModal } from './components/NewAgentModal.js';
 import { OffersDialog } from './components/OffersDialog.js';
 import { SaveToRepoDialog } from './components/SaveToRepoDialog.js';
-import { importedAgentsOffer, type ImportedAgent } from '../core/agent-adoption.js';
+import { importedAgentsOffer, type ImportedAgent, type SharedOnly } from '../core/agent-adoption.js';
+import { LOOK_AGAIN_MS, lookedAgain, type ArchiveAnswer, type ArchivedAgent, type LeavingChoice } from '../core/agent-archive.js';
+import type { WiderSettings } from '../core/shared-agent-settings.js';
 import { pickerStart } from '../core/add-workspace.js';
 import { PluginEditorsContext } from './plugin-editors-context.js';
 import { PanelHostContext } from './components/PluginPane.js';
@@ -105,6 +127,7 @@ import type { ClaimingEditor } from '../core/plugin-editors.js';
 const NO_PLUGIN_EDITORS: readonly ClaimingEditor[] = [];
 import { ConnectRemote } from './components/FeatureSurfaces.js';
 import { upgradeHost as runHostUpgrade, type HostUpgradeStep } from '../core/host-upgrade.js';
+import { hasFullControl } from '../core/full-control.js';
 import { hostBehind, hostUpdateOffered, hostUpdateRunning, runHostUpdate, type HostUpdateStep } from '../core/host-update-offer.js';
 import { HostUpdatePrompt } from './components/HostUpdatePrompt.js';
 import { openedHere } from './opened-here.js';
@@ -113,10 +136,13 @@ import { MOBILE_PATH, councilsOnPhone, deviceLabelFromUserAgent, fitWithin, mobi
 import { useAskOnce } from './use-councils.js';
 import { offerKeep, phonePlatform } from '../core/pairing-guide.js';
 import { answerDeckForm, answerWaiting } from './deck-answer.js';
+import { answerGoing, answersOf, keepAnswersWith, useWithLeftAnswers } from './kept-answers.js';
+import { deviceAnswers } from './kept-answers-device.js';
 import type { QuestionImageDraft } from '../core/question-images.js';
 import { ComplianceBody } from './components/CompliancePage.js';
-import { waitingHere } from '../core/compliance-view.js';
-import { MobileAgent, MobileCompliance, MobileConnecting, MobileCouncils, MobileFileView, MobileFiles, MobilePair, MobileShell, type MobilePreview } from './components/MobileShell.js';
+import { complianceLink, waitingHere } from '../core/compliance-view.js';
+import type { Surface } from '../core/rail-view.js';
+import { MobileAgent, MobileCompliance, MobileConnecting, MobileCouncils, MobileFileView, MobileFiles, MobileLocked, MobilePair, MobileShell, type MobilePreview } from './components/MobileShell.js';
 import type { ChatThread } from './components/ChatFlyout.js';
 import type { AgentOpsProps } from './components/AgentView.js';
 import type { WorkspaceOpsProps } from './components/Workspace.js';
@@ -132,8 +158,10 @@ import type { Diagnosis } from '../core/workspace-model.js';
 import type { RepoEntry } from '../core/repo-registry.js';
 import { comingOf, workspaceFault, type WorkspaceFault } from '../core/dashboard-view.js';
 import { useFilesPopped } from './use-files-popped.js';
+import { useFilesWaiting } from './use-files-waiting.js';
 import { moveFilePanel } from './file-window-action.js';
 import { useAppInboxView } from './use-app-inbox-view.js';
+import { useAgentFiles } from './use-agent-files.js';
 import { useShareView } from './use-share-view.js';
 import { forgetPairedHost } from './forget-paired-host.js';
 import { workspaceLabel } from '../core/workspace-label.js';
@@ -171,7 +199,7 @@ function useRoute(): [string, (route: string) => void] {
         const onHash = () => setRoute(window.location.hash.slice(1) || DEFAULT_ROUTE);
         window.addEventListener('hashchange', onHash);
         // Seed the address on first load so the bar and the view agree from the first paint.
-        if (!window.location.hash) window.location.replace(`#${DEFAULT_ROUTE}`);
+        replaceAddress((at) => at || DEFAULT_ROUTE, '');
         return () => window.removeEventListener('hashchange', onHash);
     }, []);
 
@@ -273,6 +301,9 @@ function useTypingMirror(bridge: GenieBridge | undefined, agentId: string | null
 /** Every agent's last detail, for the first frame of a switch (agent-detail.ts). One per window. */
 const detailCache = new AgentDetailCache<AgentDetail>();
 
+/** The places of this window whose read of an agent was refused: once one of them reads it, the others do too (Tynn #1260). */
+const unread = new WeakMap<GenieBridge, Set<{ readonly agentId: string; readonly again: () => void }>>();
+
 /**
  * One agent's detail, with `resolved` reported separately.
  *
@@ -285,8 +316,9 @@ export function useAgentDetail(
     agentId: string | null,
     /** Settle an agent ROUTE reached by name on its id. Off for the chat subject: its id must not rewrite the agent route. */
     settle = true,
-): { detail: AgentDetail | null; resolved: boolean } {
-    const [state, setState] = useState<{ detail: AgentDetail | null; resolved: boolean }>({
+): { detail: AgentDetail | null; resolved: boolean; problem?: AgentReadProblem } {
+    /** `problem` (Tynn #1260): why it could not be read, or is not kept up any more; Retry asks again. */
+    const [state, setState] = useState<{ detail: AgentDetail | null; resolved: boolean; problem?: AgentReadProblem }>({
         detail: null,
         resolved: false,
     });
@@ -305,6 +337,11 @@ export function useAgentDetail(
         let off: (() => void) | null = null;
         let retryOff: (() => void) | null = null;
         let reading = false;
+        /** In words where the agent is shown (Tynn #1260); `null` = it is read again. */
+        const said = (reason: string | null): void => setState(({ problem: _was, ...s }) => (reason === null ? s : { ...s, problem: { reason, retry: () => refusedHere.again() } }));
+        const refusedHere = { agentId, again: () => { said(null); read(); } };
+        const refused = unread.get(bridge) ?? new Set<{ readonly agentId: string; readonly again: () => void }>();
+        unread.set(bridge, refused);
         const failed = (error: unknown): void => {
             reading = false;
             if (!live) return;
@@ -314,7 +351,12 @@ export function useAgentDetail(
                 const reason = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
                 const closed = reason.includes('the connection closed') || reason.includes("Genie's agent host is not connected; it is being restarted.");
                 // Retry a closed link on an actual host update, never permission failures or on a timer.
-                if (!closed) { retryOff?.(); retryOff = null; return; }
+                if (!closed) {
+                    retryOff?.(); retryOff = null;
+                    refused.add(refusedHere);
+                    said(reason || 'Genie did not say why.');
+                    return;
+                }
                 if (!retryOff) retryOff = bridge.subscribe(() => read());
             } catch { /* A refused retry subscription or diagnostic reporter must not escape the failure handler. */ }
         };
@@ -332,17 +374,19 @@ export function useAgentDetail(
                     const id = chatSubscriptionId(agentId, detail);
                     // A push is a transition (use-snapshot.ts `pushed`): typing is committed before it.
                     // Every detail LANDS through the cache (Tynn #659): one whose rows are still pending shows this agent's kept rows.
-                    if (id !== null) off = bridge.subscribeAgent(id, (next) => { if (!live) return; const shown = detailCache.land(agentId, next); pushed(() => setState({ detail: shown, resolved: true })); });
+                    if (id !== null) off = bridge.subscribeAgent(id, (next) => { if (!live) return; const shown = detailCache.land(agentId, next); pushed(() => setState((s) => ({ detail: shown, resolved: true, ...(s.problem ? { problem: s.problem } : {}) }))); }, (reason) => { if (live) said(reason); });
                     // Reached by name (the rail's `genie` row): settle on the id, so the live channel and every
-                    // link key correctly. `replace`, so Back still leaves the agent rather than bouncing here.
-                    const canonical = detail && settle ? canonicalAgentRoute(window.location.hash.slice(1) || '', detail.agent.id) : null;
-                    if (canonical) { window.location.replace(`#${canonical}`); return; }
+                    // link key correctly. `replace`, so Back still leaves the agent rather than bouncing here. Only the address
+                    // that asked for this agent: another one may have been asked for while it was read (Tynn #1267).
+                    if (detail && settle && replaceAddress((at) => canonicalAgentRoute(at, agentId, detail.agent.id), '')) return;
                     setState({ detail: detailCache.land(agentId, detail), resolved: true });
+                    refused.delete(refusedHere);
+                    for (const other of [...refused]) if (other.agentId === agentId || other.agentId === detail?.agent.id) { refused.delete(other); other.again(); }
                 }).catch(failed);
             } catch (error) { failed(error); }
         };
         read();
-        return () => { live = false; off?.(); retryOff?.(); };
+        return () => { live = false; refused.delete(refusedHere); off?.(); retryOff?.(); };
     }, [bridge, agentId]);
 
     return agentId === null ? { detail: null, resolved: false } : state;
@@ -356,12 +400,23 @@ function visibleAgentSubject(snapshot: GenieSnapshot, subject: string | null): s
 }
 
 /**
- * Where THIS machine's Genie browser opens for a relay window's workstation, and what it is called: over this window, on its
+ * Where THIS machine's Genie browser opens for a remote window's machine, and what it is called: over this window, on its
  * display (Tynn #739). genie-host opens it (deviceLink.openBrowser, Tynn #941); this is only where, never which.
  */
 function browserView(): import('./device-channels.js').BrowserView {
     if (typeof window === 'undefined') return {};
     return { title: document.title, anchor: { x: window.screenX, y: window.screenY, width: window.outerWidth, height: window.outerHeight } };
+}
+
+/**
+ * What this machine lends a window of another one, whether Tynn or an address reached it (Tynn #1078): the Genie browser on
+ * that machine's sites, and the word of which sites those are for its picker. A Take Over window says none.
+ */
+function browserLent(net: NonNullable<GenieBridge['tynnNetwork']>, channel: string, companion: boolean): Pick<NonNullable<Parameters<typeof connectRemote>[3]>, 'browse' | 'browseSites'> {
+    return {
+        ...(net.openBrowser ? { browse: (address: string | undefined, hosts: readonly string[], about?: BrowseAbout) => net.openBrowser!(channel, address ?? null, hosts, { ...browserView(), ...about }) } : {}),
+        ...(net.browserSites && !companion ? { browseSites: (hosts: readonly string[], notice: string | null) => net.browserSites!(channel, hosts, notice) } : {}),
+    };
 }
 
 /** The own window's cached bridge, including local protocol families and retained native window/channel ports. */
@@ -373,9 +428,14 @@ function ownWindowBridge(): GenieBridge | undefined {
  * DRIVING ANOTHER MACHINE (§6.8). One client at a time; its bridge replaces the local one while
  * connected; the token a PIN pairing mints is remembered per host in this device's own storage.
  */
-function useRemote(): { client: RemoteClient | null; state: RemoteState | null; remembered: string[]; known: KnownHost[]; bound: string | null; connect: (input: { host: string; pin: string; label: string }) => Promise<boolean>; disconnect: () => void; reconnect: () => void; forget: (url: string) => void; upgrade: HostUpgradeStep | null; upgradeHost: () => void; hostUpdate: RemoteHostUpdate; tynnWorkstations: TynnWorkstationList | null; reloadTynnWorkstations: () => void; tynnRefresh: ConnectProgress; boundName: string | null; relayConnect: RelayConnect; takeControl: () => Promise<void>; clearRefusal: () => void; url: string | null } {
+function useRemote(): { client: RemoteClient | null; state: RemoteState | null; remembered: string[]; known: KnownHost[]; bound: string | null; boundEntered: string | null; connect: (input: { host: string; pin: string; label: string; entered?: string }) => Promise<boolean>; disconnect: () => void; reconnect: () => void; lockedOut: LockedOut | null; forget: (url: string) => void; upgrade: HostUpgradeStep | null; upgradeHost: () => void; hostUpdate: RemoteHostUpdate; tynnWorkstations: TynnWorkstationList | null; reloadTynnWorkstations: () => void; recheckTynnWorkstations: () => void; tynnRefresh: ConnectProgress; boundName: string | null; relayConnect: RelayConnect; takeControl: () => Promise<void>; clearRefusal: () => void; url: string | null; agentMail: AskAgentMail | undefined } {
     const [client, setClient] = useState<RemoteClient | null>(null);
     const [state, setState] = useState<RemoteState | null>(null);
+    // The paired machine is locked (Tynn #1351): shown over every try, until it lets this window in or says something else.
+    const [lockedOut, setLockedOut] = useState<LockedOut | null>(null);
+    useEffect(() => { setLockedOut((before) => lockedOutAfter(before, state)); }, [state]);
+    // The channel of the workstation this window visits, whose agent mail is the channel's (Tynn #1268); null = none, or a device paired by PIN.
+    const [visiting, setVisiting] = useState<string | null>(null);
     // THE HOST DIALS OTHER MACHINES AND HOLDS THEIR TOKENS (P3.4 cut e): this window has a channel, and the addresses that are paired.
     const local = ownWindowBridge();
     const link = local?.deviceLink;
@@ -418,13 +478,20 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
     const [tynnRefresh, setTynnRefresh] = useState<ConnectProgress>({ kind: 'idle' });
     const tynnListNow = useRef<TynnWorkstationList | null>(null);
     useEffect(() => { tynnListNow.current = tynnWorkstations; }, [tynnWorkstations]);
+    // What Tynn listed, on screen; a share link's machine an earlier Genie remembered goes out with it (Tynn #1299).
+    const showTynnList = (list: TynnWorkstationList) => {
+        tynnListNow.current = list;
+        setTynnWorkstations(list);
+        if (hosts) { forgetLinkMachines(hosts, list); setKnown(hosts.list()); }
+    };
+    // The same read without a word: only an answer changes what is shown, so a machine whose visit is over leaves.
+    const recheckTynnWorkstations = () => { void net?.workstations().then((next) => { if (next.ok) showTynnList(next); }, () => {}); };
     const reloadTynnWorkstations = () => {
         if (!net) return;
         setTynnRefresh({ kind: 'working', step: 'Asking Tynn…' });
         const settle = (next: TynnWorkstationList) => {
             const merged = mergeWorkstationRead(tynnListNow.current, next);
-            tynnListNow.current = merged.list;
-            setTynnWorkstations(merged.list);
+            showTynnList(merged.list);
             setTynnRefresh(merged.problem ? { kind: 'failed', reason: merged.problem } : { kind: 'idle' });
         };
         net.workstations().then(settle, (error: unknown) => settle({ ok: false, reason: error instanceof Error ? error.message : String(error) }));
@@ -434,7 +501,7 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
     useEffect(() => {
         const features = ownWindowBridge()?.features;
         if (!net || !features) return;
-        const read = () => { void net.workstations().then(setTynnWorkstations, (error: unknown) => setTynnWorkstations({ ok: false, reason: error instanceof Error ? error.message : String(error) })); };
+        const read = () => { void net.workstations().then(showTynnList, (error: unknown) => setTynnWorkstations({ ok: false, reason: error instanceof Error ? error.message : String(error) })); };
         return watchTynnSignIn(features, read);
     }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -446,10 +513,12 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
         return off;
     }, [client]);
 
+    // As each was entered, for the form (Tynn #1273). What is dialled, and what a pairing is found by, is pairedNow's own address.
+    const showRemembered = (): void => setRemembered(pairedNow.current.map((url) => hosts?.entered(url) ?? url));
     const readPaired = async (): Promise<void> => {
         if (!link) return;
         pairedNow.current = await link.hosts().catch(() => pairedNow.current);
-        setRemembered(pairedNow.current);
+        showRemembered();
         setKnown(hosts?.list() ?? []);
     };
     // Before the first connection: an earlier Genie's tokens move to the host, and the host says what is paired. What did not move is tried again at the next connection.
@@ -462,32 +531,41 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
     };
     useEffect(() => { void prepare(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-    const connectWith = ({ host, pin, label }: { host: string; pin: string; label: string }): Promise<boolean> => {
+    // The last dial's answer was Tynn's that the way in is over (Tynn #1320): it is said, not dialled again.
+    const wayInOver = useRef(false);
+    // `entered`: the address the person typed in the form. A window opened on a machine, or a link made again, has none.
+    const connectWith = ({ host, pin, label, entered }: { host: string; pin: string; label: string; entered?: string }): Promise<boolean> => {
             const url = remoteUrl(host);
             if (!url.ok) { setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: url.reason })); return Promise.resolve(false); }
             client?.close();
+            setVisiting(null);
             const workstationId = relayWorkstationOf(url.url);
             if (workstationId !== null) {
                 if (!net) { setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: 'Tynn workstations open from Genie on a desktop' })); return Promise.resolve(false); }
                 last.current = { url: url.url, label };
+                wayInOver.current = false;
                 setRelayConnect({ kind: 'working', step: 'tynn' });
                 // Main says when Tynn gave the way in and it is reaching the machine.
                 const offStep = net.onOpenStep?.((id, step) => { if (id === workstationId) setRelayConnect({ kind: 'working', step }); });
                 return net.open(workstationId).then((opened) => {
                     offStep?.();
                     if (!opened.ok) {
-                        setRelayConnect({ kind: 'failed', step: opened.stage ?? 'tynn', reason: opened.reason, ...(opened.offline ? { offline: true } : {}) });
+                        wayInOver.current = opened.over === true;
+                        if (notLetIn(opened.reason) !== null) wayInOver.current = true;
+                        setRelayConnect({ kind: 'failed', step: opened.stage ?? 'tynn', reason: opened.reason, ...(opened.offline ? { offline: true } : {}), ...(opened.over === true ? { over: true } : {}) });
                         setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: opened.reason }));
                         return false;
                     }
                     setRelayConnect({ kind: 'working', step: 'host' });
                     const transport = channelTransport(net, opened.channel);
                     // A host older than this client needs is said as such, never as its protocol words (Tynn #651).
-                    const next = connectRemote(transport, { kind: 'relay', label: label || 'another screen' }, label || 'another screen', { ...(companionTicket.current ? { companion: companionTicket.current } : { drive: true }), ...(net.openBrowser ? { browse: (address: string | undefined, hosts: readonly string[]) => net.openBrowser!(opened.channel, address ?? null, hosts, browserView()) } : {}), minBuild: HOST_MIN_BUILD, elevationPrompt: true });
+                    const next = connectRemote(transport, { kind: 'relay', label: label || 'another screen' }, label || 'another screen', { ...(companionTicket.current ? { companion: companionTicket.current } : { drive: true }), ...browserLent(net, opened.channel, companionTicket.current !== null), minBuild: HOST_MIN_BUILD, elevationPrompt: true });
                     setClient(next);
                     setState(next.state());
                     return next.ready.then((r) => {
-                        if (r.ok && hosts) { hosts.noteConnected(url.url, next.state().host, Date.now()); setKnown(hosts.list()); }
+                        // Only once it let this window in: before that there is nothing to ask.
+                        if (r.ok && !companionTicket.current) setVisiting(opened.channel);
+                        if (r.ok && hosts) void rememberWorkstation(hosts, () => net.workstations(), { id: workstationId, name: next.state().host, at: Date.now() }).then(() => setKnown(hosts.list()));
                         if (!r.ok && r.skew) {
                             hostSkewed(r.skew.build, r.reason);
                             return false;
@@ -495,6 +573,7 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
                         // The relay's or the host's own words beat the protocol's generic close.
                         if (!r.ok) {
                             const reason = transport.closedBecause() ?? r.reason;
+                            if (notLetIn(reason) !== null) wayInOver.current = true;
                             setRelayConnect({ kind: 'failed', step: 'host', reason });
                             setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: reason }));
                         }
@@ -514,10 +593,10 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
                 }
                 last.current = { url: url.url, label };
                 const opened = await link.open(url.url);
-                if (!opened.ok) { setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: opened.reason })); return false; }
+                if (!opened.ok) { setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: opened.reason, lockedOut: null })); return false; }
                 const transport = channelTransport(net, opened.channel);
                 const ticket = companionTicket.current;
-                const next = connectRemote(transport, auth, label || 'another screen', { ...(ticket ? { companion: ticket } : { drive: true }), elevationPrompt: true });
+                const next = connectRemote(transport, auth, label || 'another screen', { ...(ticket ? { companion: ticket } : { drive: true }), ...browserLent(net, opened.channel, companionTicket.current !== null), elevationPrompt: true });
                 // Dropped after it was up: the host's words, when it has some.
                 transport.onClose(() => { const why = transport.closedBecause(); if (why) setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: why })); });
                 setClient(next);
@@ -525,11 +604,13 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
                 const r = await next.ready;
                 if (r.ok) {
                     // A known host, with its own name and when (Genie 1's remote.known). The host kept any token before it said welcome.
-                    hosts?.noteConnected(url.url, next.state().host, Date.now());
+                    hosts?.noteConnected(url.url, next.state().host, Date.now(), entered);
                     await readPaired();
                 }
                 // The host's own words beat the protocol's generic close.
                 else setState((s) => ({ ...(s ?? EMPTY_REMOTE), lastRefusal: transport.closedBecause() ?? r.reason }));
+                // Locked there (Tynn #1351): this window tries again by itself, also when it was never up. A Take Over window has its ticket once.
+                if (!r.ok && next.state().lockedOut && bound !== null && ticket === null) redial.dropped();
                 return r.ok;
             });
     };
@@ -661,7 +742,7 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
     const [hostRedial] = useState(() => hostReconnect({
         dial: async () => {
             const ok = await dialAgain.current();
-            return ok ? 'connected' : hostHoldNow.current === 'skew' ? 'skew' : 'failed';
+            return ok ? 'connected' : wayInOver.current ? 'over' : hostHoldNow.current === 'skew' ? 'skew' : 'failed';
         },
         schedule: (ms, fn) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); },
         now: () => Date.now(),
@@ -687,24 +768,29 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
         hostRedial.dropped();
     }, [state?.connected]); // eslint-disable-line react-hooks/exhaustive-deps
     // A share-link guest waiting for the machine's person to let it in says so (Tynn #731).
+    // One function per connection: the button starts over with each (AgentMailButton).
+    const agentMail = useMemo<AskAgentMail | undefined>(() => (visiting !== null && net?.agentMail ? (change) => net.agentMail!(visiting, change) : undefined), [visiting]); // eslint-disable-line react-hooks/exhaustive-deps
     const shownRelayConnect: RelayConnect = hostHold === 'restarting' ? { kind: 'reconnecting' } : hostHold === 'skew' && skewView ? skewView : withAsking(relayConnect, state?.pairing);
     return {
         client,
         state,
         remembered,
         connect: connectWith,
-        disconnect: () => { leaving.current = true; hostRedial.cancel(); client?.close(); setClient(null); setState(null); },
+        disconnect: () => { const left = last.current?.url ?? bound; leaving.current = true; hostRedial.cancel(); client?.close(); if (left !== null) link?.leave?.(left); setClient(null); setState(null); setVisiting(null); },
         known,
         bound,
+        boundEntered: bound === null ? null : hosts?.entered(bound) ?? bound,
         // The link dropped (Genie 1's remote.reconnect): the same host again, with the token this device holds.
         // A Tynn workstation's Retry starts its reconnect over (Tynn #651): a skew found then keeps dialling until it is updated.
         reconnect: () => { void reconnectHost(); },
+        lockedOut,
         upgrade,
         upgradeHost: startUpgrade,
         hostUpdate: hostUpdateView,
-        forget: (url: string) => { hosts?.forget(url); setKnown(hosts?.list() ?? []); setRemembered(pairedNow.current); },
+        forget: (url: string) => { hosts?.forget(url); setKnown(hosts?.list() ?? []); showRemembered(); },
         tynnWorkstations,
         reloadTynnWorkstations,
+        recheckTynnWorkstations,
         tynnRefresh,
         boundName,
         relayConnect: shownRelayConnect,
@@ -713,6 +799,7 @@ function useRemote(): { client: RemoteClient | null; state: RemoteState | null; 
         // The machine this window drives, for its Take Over windows (Tynn #529 part A).
         url: last.current?.url ?? bound,
         clearRefusal: () => client?.clearRefusal(),
+        agentMail,
     };
 }
 
@@ -768,7 +855,11 @@ export function App({ bridge }: AppProps) {
     const [entry] = useState<MobileEntry>(() =>
         typeof window === 'undefined' ? { kind: 'desktop' } : mobileEntry(window.location, (bridge ?? window.genie) !== undefined),
     );
-    return entry.kind === 'mobile' ? <MobileApp entry={entry} /> : <DesktopApp bridge={bridge} />;
+    // What is written in a question is kept on this device, whichever app this is (Tynn #1250).
+    useEffect(() => { const device = deviceAnswers(); if (device) void keepAnswersWith(device).catch((error: unknown) => { console.warn('[genie] what was written in questions could not be read:', error); }); }, []);
+    // A request that has just come up is not answered by the second half of a press on the last one (Tynn #1332).
+    const [hold] = useState(() => new ApprovalHold());
+    return <ApprovalHoldContext.Provider value={hold}>{entry.kind === 'mobile' ? <MobileApp entry={entry} /> : <DesktopApp bridge={bridge} />}</ApprovalHoldContext.Provider>;
 }
 
 /**
@@ -785,6 +876,9 @@ function useMobileRemote(entry: Extract<MobileEntry, { kind: 'mobile' }>) {
     const [state, setState] = useState<RemoteState | null>(null);
     const [refusal, setRefusal] = useState<string | null>(null);
     const [everConnected, setEverConnected] = useState(false);
+    /** That machine is locked (Tynn #1351): shown until it lets this phone in, over every try. */
+    const [lockedOut, setLockedOut] = useState<LockedOut | null>(null);
+    useEffect(() => { setLockedOut((before) => lockedOutAfter(before, state)); }, [state]);
     /** This phone just paired with a PIN (not a token redial): it is shown how to keep Genie (Tynn #752). */
     const [pairedWithPin, setPairedWithPin] = useState(false);
     const current = useRef<RemoteClient | null>(null);
@@ -863,11 +957,12 @@ function useMobileRemote(entry: Extract<MobileEntry, { kind: 'mobile' }>) {
     }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
     const connected = state?.connected === true;
-    const phase = mobilePhase({ connected, everConnected, hasToken: tokenNow() !== null, refusal: refusal ?? state?.lastRefusal ?? null });
+    const phase = mobilePhase({ connected, everConnected, hasToken: tokenNow() !== null, refusal: refusal ?? state?.lastRefusal ?? null, lockedOut: lockedOut !== null });
     return {
         client,
         state,
         phase,
+        lockedOut,
         pairedWithPin,
         refusal: refusal ?? state?.lastRefusal ?? null,
         connecting: client !== null && !connected && refusal === null,
@@ -917,7 +1012,10 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     const lastBridge = useRef<GenieBridge | undefined>(undefined);
     if (connected && remote.client) lastBridge.current = remote.client.bridge;
     const bridge = lastBridge.current;
-    const snapshot = useSnapshot(bridge);
+    // Without what the person has just answered here (Tynn #1255).
+    const { snapshot, refused: refusedAnswer, send: sendAnswer } = useSentAnswers(useSnapshot(bridge));
+    // What waits on the person, and a question that left while they were writing in it (Tynn #1250).
+    const deckItems = useWithLeftAnswers(snapshot.deckItems);
     const [inFlight, setInFlight] = useState<string | null>(null);
     const [note, setNote] = useState<string | null>(null);
     const [hash, setHash] = useState(() => (typeof window === 'undefined' ? '' : window.location.hash));
@@ -931,7 +1029,10 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     const councilAsk = useAskOnce();
     const go = (next: Parameters<typeof mobileHash>[0]) => { window.location.hash = mobileHash(next); };
     const agentId = visibleAgentSubject(snapshot, view.kind === 'agent' ? view.agentId : null);
-    const { detail } = useAgentDetail(bridge, agentId);
+    const { detail, problem: detailProblem } = useAgentDetail(bridge, agentId);
+    useHostSays({ rows: snapshot.agents }, [detail]);
+    // The messages from before the rows a phone is sent, a small page at a time (Tynn #1254).
+    const older = usePhoneOlder(bridge ?? null, detail);
     // A tool row's whole output, from the host, as the desktop Stream asks for it — one function per agent, so rows keep theirs.
     const toolOutput = useMemo(() => (bridge && agentId !== null ? (toolCallId: string) => bridge.agents.toolOutput(agentId, toolCallId) : undefined), [bridge, agentId]);
     // A sent image's thumbnail, from the host (Tynn #642), as the desktop reads it: one function per agent.
@@ -948,10 +1049,14 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     if (remote.phase === 'pair') {
         return <MobilePair host={window.location.host} refusal={remote.refusal} connecting={remote.connecting} waiting={remote.state?.pairing ?? null} onConnect={({ pin, label }) => remote.pair(pin, label)} />;
     }
+    if (remote.phase === 'locked' && remote.lockedOut) return <MobileLocked lockedOut={remote.lockedOut} />;
     // A phone that holds its token — reopened from the home screen, or back from sleep — dials; it is never asked for a PIN.
     if (!bridge) return <MobileConnecting host={window.location.hostname} />;
     const reconnecting = remote.phase === 'reconnecting';
     const host = remote.state?.host ?? window.location.host;
+    // What a phone that may only look says on every page (Tynn #1265).
+    const look = onlyLook(remote.state);
+    const lookWords = look === null ? null : onlyLookWords(look, host);
     const answer = (item: DeckItem, optionId: string, answerNote?: string): void => {
         setNote(null);
         const route = deckAnswerRoute(item, optionId, answerNote ?? '');
@@ -963,22 +1068,34 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 setNote(route.reason);
                 return;
             case 'provider':
-                setInFlight(optionId);
-                void bridge.answerApproval(route.agentId, optionId, route.note).then((r) => { if (!r.ok) setNote(refusalWords(r)); }, (error: unknown) => setNote((error as Error).message)).finally(() => setInFlight(null));
+                sendAnswer(item, answerNote ?? '', bridge.answerApproval(route.agentId, optionId, route.note, route.request ?? null).then((r) => (r.ok ? null : { reason: refusalWords(r), ...(r.waiting ? { next: r.waiting } : {}) }), (error: unknown) => (error as Error).message));
                 return;
-            case 'feature':
+            case 'feature': {
+                const answered = bridge.features.act({ kind: 'deck.answer', item, optionId, ...(answerNote ? { note: answerNote } : {}) }).then(() => null, (error: unknown) => (error as Error).message);
+                // An approval leaves on the press, and says itself why it came back (Tynn #1255); anything else says it is going.
+                if (item.source === 'agent-question') { sendAnswer(item, answerNote ?? '', answered); return; }
                 setInFlight(optionId);
-                void bridge.features.act({ kind: 'deck.answer', item, optionId, ...(answerNote ? { note: answerNote } : {}) }).catch((error: unknown) => setNote((error as Error).message)).finally(() => setInFlight(null));
+                void answered.then((reason) => { if (reason !== null) setNote(reason); setInFlight(null); });
                 return;
+            }
         }
     };
     // A QUESTION FORM answered on the phone (Tynn #652): the desktop Deck's own call, and its refusal said in words.
     const answerForm = (item: DeckItem, selections: string[][], notes: string[], images?: readonly QuestionImageDraft[]): void => {
         setNote(null);
         setInFlight(item.id);
+        const went = answerGoing(item.id);
         void answerDeckForm(bridge.features, item, selections, notes, images)
+            .then(() => went(true), (error: unknown) => { went(false); throw error; })
             .catch((error: unknown) => setNote((error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '')))
             .finally(() => setInFlight(null));
+    };
+    // What was written in a question no longer asked, to its agent as a message (Tynn #1250).
+    const tellAgent = (item: DeckItem, text: string): void => {
+        if (item.agentId === null) return;
+        setNote(null);
+        const went = answerGoing(item.id);
+        void bridge.features.act({ kind: 'inbox.send', to: item.agentId, text }).then(() => went(true), (error: unknown) => { went(false); setNote((error as Error).message); });
     };
     const agentList = { rows: snapshot.workspaces === null ? null : snapshot.agents.filter((a) => !snapshot.workspaces?.some((w) => w.id === a.workspaceId && w.asleep === true)), onOpen: (id: string) => go({ kind: 'agent', agentId: id }) };
 
@@ -986,6 +1103,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     // Back is the browser's back.
     if (agentId !== null) {
         return (
+            <OnlyLookProvider reason={lookWords}>
             <MobileAgent
                 key={agentId}
                 detail={detail}
@@ -993,13 +1111,17 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 agents={agentList}
                 workspaces={snapshot.workspaces}
                 onAnswerForm={answerForm}
+                onTell={tellAgent}
                 loadToolOutput={toolOutput}
                 loadAttachment={attachment}
+                older={older}
+                readProblem={detailProblem}
                 sending={sending}
                 reconnecting={reconnecting}
                 draft={councilAsk.draftFor(agentId)}
                 onDraftTaken={councilAsk.taken}
-                needs={(snapshot.deckItems ?? []).filter((i) => i.agentId === agentId)}
+                needs={(deckItems ?? []).filter((i) => i.agentId === agentId)}
+                refusedAnswer={refusedAnswer}
                 answering={inFlight}
                 onAnswer={answer}
                 sendRefusal={sendRefusal ?? note}
@@ -1021,40 +1143,50 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                         .finally(() => setSending(false));
                 }}
                 // The phone's Start is the one restart too (genie#1238).
-                onStart={() => { void bridge.agents.restart(agentId, 'graceful'); }}
-                onResumeLimit={() => { void bridge!.resumeLimit(agentId); }}
+                onStart={() => bridge.agents.restart(agentId, 'graceful')}
+                onFixStart={(fix) => fixStart(agentId, fix, phoneStartFixes(bridge, host))}
+                onRenewTynnKey={renewKeyDoor(remote.state, bridge.agents.renewTynnKey, agentId)}
+                onSettleSync={settleSyncDoor(remote.state, bridge.agents.settleTynnSync, agentId)}
+                hostName={host}
+                fullControl={!remote.state || hasFullControl(remote.state)}
+                readOnly={look !== null}
+                onResumeLimit={() => bridge!.resumeLimit(agentId)}
             />
+            </OnlyLookProvider>
         );
     }
     if (view.kind === 'councils') {
-        return <MobileCouncils bridge={bridge.councils} council={view.council} proposal={view.ref} onNavigate={(route) => go(councilsOnPhone(route))} onAsk={(id) => { councilAsk.ask(id); go({ kind: 'agent', agentId: id }); }} onLeave={() => go({ kind: 'home', workspaceId: null })} />;
+        return <OnlyLookProvider reason={lookWords}><MobileCouncils bridge={bridge.councils} council={view.council} proposal={view.ref} onNavigate={(route) => go(councilsOnPhone(route))} onAsk={(id) => { councilAsk.ask(id); go({ kind: 'agent', agentId: id }); }} onLeave={() => go({ kind: 'home', workspaceId: null })} /></OnlyLookProvider>;
     }
     if (view.kind === 'compliance') {
         const ws = snapshot.workspaces?.find((w) => w.id === view.workspaceId);
-        const only = remote.state?.readonly === true ? 'This link only reads.' : remote.state?.viewOnly === true ? 'This phone only watches.' : null;
+        const only = remote.state?.readonly === true ? 'This link only reads.' : remote.state?.viewOnly === true ? 'This phone only watches.' : look === 'locked' ? 'Changes to this machine are blocked.' : null;
         return (
-            <MobileCompliance workspaceName={ws?.name ?? view.workspaceId} reconnecting={reconnecting} onBack={() => { window.history.back(); }}>
+            <OnlyLookProvider reason={lookWords}><MobileCompliance workspaceName={ws?.name ?? view.workspaceId} reconnecting={reconnecting} onBack={() => { window.history.back(); }}>
                 <ComplianceBody bridge={bridge.compliance} workspaceId={view.workspaceId} readOnly={only} touch onOpenFile={(path) => go({ kind: 'files', workspaceId: view.workspaceId, path, file: true })}
                     waiting={waitingHere(snapshot.deckItems, view.workspaceId)}
-                    onAnswerWaiting={remote.state?.isOwner === true ? (item, optionId) => answerWaiting(bridge.features, item, optionId) : undefined} />
-            </MobileCompliance>
+                    onAnswerWaiting={remote.state && hasFullControl(remote.state) ? (item, optionId) => answerWaiting(bridge.features, item, optionId) : undefined} />
+            </MobileCompliance></OnlyLookProvider>
         );
     }
     if (view.kind === 'files') {
         const ws = snapshot.workspaces?.find((w) => w.id === view.workspaceId);
-        return <MobileFilesScreen bridge={bridge} workspaceId={view.workspaceId} workspaceName={ws?.name ?? view.workspaceId} path={view.path} file={view.file === true} go={go} />;
+        return <OnlyLookProvider reason={lookWords}><MobileFilesScreen bridge={bridge} workspaceId={view.workspaceId} workspaceName={ws?.name ?? view.workspaceId} path={view.path} file={view.file === true} go={go} /></OnlyLookProvider>;
     }
     return (
+        <OnlyLookProvider reason={lookWords}>
         <MobileShell
             host={host}
             locked={remote.state?.locked ?? false}
             refusal={note ?? remote.refusal}
             reconnecting={reconnecting}
             keep={keep}
-            items={snapshot.deckItems}
+            items={deckItems}
             answering={inFlight}
+            refusedAnswer={refusedAnswer}
             onAnswer={answer}
             onAnswerForm={answerForm}
+            onTell={tellAgent}
             onDisconnect={remote.disconnect}
             workspaces={snapshot.workspaces}
             selectedWorkspace={view.kind === 'home' ? view.workspaceId : null}
@@ -1067,6 +1199,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 onOpen: agentList.onOpen,
             }}
         />
+        </OnlyLookProvider>
     );
 }
 
@@ -1078,6 +1211,7 @@ function MobileFilesScreen({ bridge, workspaceId, workspaceName, path, file, go 
     const [uploading, setUploading] = useState<string | false>(false);
     const [outcome, setOutcome] = useState<string | null>(null);
     const [reload, setReload] = useState(0);
+    const looking = useOnlyLook() !== null;
     const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
 
     useEffect(() => {
@@ -1132,7 +1266,7 @@ function MobileFilesScreen({ bridge, workspaceId, workspaceName, path, file, go 
             onOpen={(entry) => go(entry.type === 'folder' ? { kind: 'files', workspaceId, path: entry.id } : { kind: 'files', workspaceId, path: entry.id, file: true })}
             uploading={uploading}
             outcome={outcome}
-            onUpload={(files) => {
+            onUpload={looking ? undefined : (files) => {
                 const upload = bridge.files.upload;
                 if (!upload) { setOutcome('This host does not take uploads.'); return; }
                 setOutcome(null);
@@ -1158,6 +1292,10 @@ function DesktopApp({ bridge }: AppProps) {
     // works in internal routes. Derived on every render, so an address resolves as soon as the snapshot can name it.
     const [address, writeAddress] = useRoute();
     const remote = useRemote();
+    // This window may only look at the machine it shows (Tynn #1265): the pages take it from Shell, what is over them from here.
+    const look = onlyLook(remote.state);
+    const lookWords = look === null ? null : onlyLookWords(look, remote.state?.host ?? null);
+    useEffect(() => { probeRemote(remote.client); }, [remote.client]);
     // A REMOTE WINDOW ASKED TO RECONNECT (genie#1278, M0 finding 2): its connection dropped and the person pressed Open, so
     // main asks it to connect again — with a grant minted now, under the account signed in now — instead of only focusing.
     const reconnectNow = useRef(remote.reconnect);
@@ -1172,6 +1310,9 @@ function DesktopApp({ bridge }: AppProps) {
     const ownBridge = bridge ?? (typeof window === 'undefined' || window.genie === undefined ? undefined : pageBridge(window.genie));
     const resolvedBridge = windowBridge({ bound: remote.bound, connected: remote.state?.connected === true, remote: remote.client?.bridge ?? null,
         local: ownBridge });
+    // What is written in a host's questions is that host's: another one's questions are not these gone (kept-answers.ts).
+    const answersAt = resolvedBridge === ownBridge ? '' : remote.state?.host ?? 'another host';
+    useLayoutEffect(() => { answersOf(answersAt); }, [answersAt]);
     const local = resolvedBridge?.localProtocol;
     const localState = useSyncExternalStore(local?.onState ?? noLocalSubscription, local?.state ?? noLocalState, local?.state ?? noLocalState);
     const localRevision = localState?.revision ?? 0;
@@ -1190,7 +1331,10 @@ function DesktopApp({ bridge }: AppProps) {
      */
     const restartOne = (agentId: string): Promise<{ ok: true } | StartRefused> =>
         resolvedBridge ? resolvedBridge.agents.restart(agentId, 'graceful') : Promise.resolve({ ok: false, reason: 'Genie is not connected.' });
-    const snapshot = useSnapshot(resolvedBridge);
+    // As this window draws it: without the approvals the person has just answered (Tynn #1255). The alerts hear the host's own.
+    const [listProblem, setListProblem] = useState<AgentReadProblem | null>(null);
+    const hostSnapshot = useSnapshot(resolvedBridge, setListProblem);
+    const { snapshot, refused: refusedAnswer, send: sendAnswer } = useSentAnswers(hostSnapshot);
     // THE CONNECTED MACHINE'S QUESTIONS (Tynn #726): driving another machine, its live questions reach THIS machine's
     // question window; an answer from there is put to the host's own features.act, through this window, while connected.
     const questionFeed = remoteQuestionFeed({ connected: remote.state?.connected === true, host: remote.state?.host ?? null, items: snapshot.deckItems });
@@ -1220,9 +1364,12 @@ function DesktopApp({ bridge }: AppProps) {
     // Not readable yet (no snapshot): an old internal route is used as it is; an address waits on the Dashboard.
     const askedRoute = routeFor(address, addressContext);
     const route = routeInScope(askedRoute, windowScope, snapshot.agents);
-    useEffect(() => {
-        if (route !== askedRoute) window.location.replace(`#${addressContext ? addressOf(route, addressContext) : route}`);
-    }, [route, askedRoute]);
+    // The workspace the person is in, or was in last: a link to Compliance that names none opens its tab (Tynn #1290).
+    const lastWorkspace = useRef<string | null>(null);
+    const throughLink = (asked: string): string => complianceLink(asked, lastWorkspace.current, snapshot.workspaces?.filter((w) => !snapshot.hibernatedWorkspaces?.some((h) => h.id === w.id)) ?? null);
+    const inWorkspace = routeWorkspace(route, snapshot.agents);
+    useEffect(() => { if (snapshot.workspaces?.some((w) => w.id === inWorkspace)) lastWorkspace.current = inWorkspace; }, [inWorkspace, snapshot.workspaces]);
+    useAddressInScope(address, (asked) => throughLink(routeInScope(asked, windowScope, snapshot.agents)), addressContext);
     /*
      * WHERE AN AGENT ACTED (genie#1265; the owner, 2026-10-27): an agent's file, tab or site never moves this window — its
      * workspace is marked, and the rail row (and the Dashboard's header) pulses until the person ARRIVES there; the arrival
@@ -1233,34 +1380,35 @@ function DesktopApp({ bridge }: AppProps) {
     const pulsesRef = useRef(pulses);
     pulsesRef.current = pulses;
     useEffect(() => resolvedBridge?.onWorkspacePulse?.((p) => setPulses((s) => pulse(s, p))), [resolvedBridge]);
-    const arriveAt = (at: string): void => {
-        const arrived = arrive(pulsesRef.current, at);
-        if (arrived.pulses === pulsesRef.current) return;
-        pulsesRef.current = arrived.pulses;
-        setPulses(arrived.pulses);
+    /** The page the window is at now, which it may not have drawn yet (Tynn #1267). */
+    const routeAt = (at: string): string => routeInScope(routeFor(at, addressContext), windowScope, snapshot.agents);
+    // The arrival is at the page the window is at: one asked for since this one was drawn is where the person is, and what waits here
+    // waits on.
+    const arriveNow = (): void => {
         // Replaced, not pushed: the person's own navigation is the history entry; this only fills in what waited there.
-        if (arrived.show !== null) window.location.replace(`#${addressContext ? addressOf(arrived.show, addressContext) : arrived.show}`);
+        replaceAddress((at) => {
+            const arrived = arrive(pulsesRef.current, routeAt(at));
+            if (arrived.pulses === pulsesRef.current) return null;
+            pulsesRef.current = arrived.pulses;
+            setPulses(arrived.pulses);
+            return arrived.show === null ? null : addressContext ? addressOf(arrived.show, addressContext) : arrived.show;
+        }, address);
     };
-    useEffect(() => { arriveAt(route); }, [route]);
+    useEffect(() => { arriveNow(); }, [route]);
     // Clicking the row of the workspace already on screen moves no hash, and is an arrival all the same.
-    const navigate = (next: string): void => { if (next === route) { arriveAt(next); return; } writeAddress(addressContext ? addressOf(next, addressContext) : next); };
+    const navigate = (asked: string): void => {
+        const next = throughLink(asked);
+        if (next !== routeAt(currentAddress(address))) writeAddress(addressContext ? addressOf(next, addressContext) : next);
+        if (next === route) arriveNow();
+    };
     // An OLD address (genie://workspace/<id>?chat=…, a link, a host navigation) is rewritten in place to the new form.
     const shownAddress = addressContext ? addressOf(route, addressContext) : address;
     useAddressQualifier(address, shownAddress, addressContext);
-    // LEAVING A REMOTE HOST (the two-VM proof, 2026-10-20): the address named that machine; once this window's own snapshot
-    // names this one, the same page comes back here — Disconnect on the host's Remote access lands on this machine's Remote
-    // access (the host it left is listed there), not the Dashboard. Not in a window BOUND to a host: it waits for its host.
-    const leftHost = useRef<string | null>(null);
-    useEffect(() => {
-        if (remote.state?.connected && remote.state.host) { leftHost.current = remote.state.host; return; }
-        const from = leftHost.current;
-        const here = snapshot.workstation?.name;
-        if (remote.bound || from === null || !here || here.toLowerCase() === from.toLowerCase()) return;
-        leftHost.current = null;
-        const next = rehomeAddress(address, from, here);
-        if (next !== address) window.location.replace(`#${next}`);
-    }, [remote.state?.connected, remote.state?.host, remote.bound, snapshot.workstation?.name, address]);
+    // Leaving a remote host: the same page, on this machine.
+    useAddressBack(address, { connected: remote.state?.connected === true, host: remote.state?.host ?? null, bound: Boolean(remote.bound) }, snapshot.workstation?.name ?? null);
     const [features, setFeatures] = useFeatures(resolvedBridge);
+    // The sites a one-workspace link shares (Tynn #1261): its guest has no feature data to read them from.
+    const sharedSites = useSharedSites(resolvedBridge?.sharedSites, remote.state?.connected === true && windowScope.kind === 'workspace', `${remote.state?.viewOnly === true}:${remote.state?.locked === true}`);
     // The editors of the plugins enabled on the host (beta.33 item 14): the file panel routes claimed files to them.
     const pluginEditors = features.plugins?.editors ?? NO_PLUGIN_EDITORS;
     // The official panels' host calls (beta.33 item 14): the Repository panel's git, the ArtBoard, the files watcher.
@@ -1269,7 +1417,7 @@ function DesktopApp({ bridge }: AppProps) {
     useEffect(() => { if (resolvedBridge) setCustomSoundLoader((key) => resolvedBridge.features.soundData(key)); }, [resolvedBridge]);
     const keptDrafts = useChatDrafts(resolvedBridge);
     // An alert's toast (genie#1211), until what it is about no longer waits (use-alerts.ts).
-    const { alertToasts, setAlertToasts, dismissAlert, showAlert } = useAlertToasts(snapshot.deckItems);
+    const { alertToasts, setAlertToasts, dismissAlert, showAlert } = useAlertToasts(snapshot.deckItems, hostSnapshot.agents);
     /*
      * EVERY SOUND HAS A SIGHT (Tynn #1057), KEPT BY GENIE-HOST (Tynn #1139): what sounded is the host's activity log
      * (main/activity-log-host.ts) — the same rows and the same seen state in every window, across a restart of either.
@@ -1282,7 +1430,7 @@ function DesktopApp({ bridge }: AppProps) {
     // (On a route change only: what happens while the person stays on the page is new, as it was when it lived here.)
     const seeActivity = activityLog.see;
     useEffect(() => { activityLog.see({ route }); }, [route, seeActivity]);
-    useAlerts(snapshot, features.settings.values, showAlert, resolvedBridge?.activityLog);
+    useAlerts(hostSnapshot, features.settings.values, showAlert, resolvedBridge?.activityLog);
     // A TERMINAL AN AGENT STARTED NEEDS THE PERSON (Tynn #722): main sends it to the window in use. A one-click Show terminal
     // opens that workspace's Terminals tab; nothing moves on its own (core/view-requests.ts).
     useEffect(() => resolvedBridge?.onAction?.((action) => {
@@ -1316,7 +1464,6 @@ function DesktopApp({ bridge }: AppProps) {
     const readAccounts = useCallback(() => { void resolvedBridge?.accounts?.().then((s) => { if (s) setAccountsSnapshot(s); }, () => {}); }, [resolvedBridge]);
     useEffect(() => { readAccounts(); }, [readAccounts, rateLimits]);
     useEffect(() => resolvedBridge?.onAction?.((action) => { if (action.kind === 'account-switch' || action.kind === 'accounts-changed' || action.kind === 'account-notice') readAccounts(); }), [resolvedBridge, readAccounts]);
-    // DESIGN SIGN-IN, as the active Claude account (Tynn #480, #1161): one click from the Claude popover or Settings.
     /**
      * ANOTHER MACHINE'S TERMINAL, HERE (Tynn #529 part A; sign-ins, Tynn #896): its host started a Take Over TUI or a
      * provider's own login and answered with a ticket; this window opens its own window on it. This machine's window is
@@ -1328,9 +1475,13 @@ function DesktopApp({ bridge }: AppProps) {
         if (!opened) { showAlert({ title, body: 'This window cannot open a Take Over window for another machine.' }); return; }
         void opened.then((o) => { if (!o.ok) showAlert({ title, body: o.reason }); });
     }, [remote.state?.connected, remote.state?.host, remote.url, showAlert]);
-    const designSignIn = useCallback(() => {
-        void resolvedBridge?.designSignIn?.().then((r) => { if (!r.ok) { showAlert({ title: 'Design sign-in could not start', body: r.reason }); return; } openCompanion(r, 'Design sign-in'); }, () => {});
-    }, [resolvedBridge, showAlert, openCompanion]);
+    const takeOvers = useTakeOvers({
+        ask: (agentId) => resolvedBridge ? resolvedBridge.takeOver(agentId) : Promise.resolve({ ok: false, reason: 'Genie is not connected.' }),
+        // Another machine's agent (Tynn #529 part A): its TUI started there; its Take Over window opens HERE.
+        opened: (r) => openCompanion(r, 'Take over'),
+        // A window that drives another machine keeps a refusal under its title bar.
+        saidElsewhere: () => remote.state?.connected === true,
+    });
     const switchAccount = useCallback((provider: string, choose?: string): void => {
         void resolvedBridge?.switchAccount?.(provider, choose).then((r) => { if (!r.ok) { showAlert({ title: 'The switch could not start', body: r.reason, action: { label: 'Retry', run: () => switchAccount(provider, choose) } }); return; } openCompanion(r, 'Switch account'); }, () => {});
     }, [resolvedBridge, showAlert, openCompanion]);
@@ -1342,7 +1493,12 @@ function DesktopApp({ bridge }: AppProps) {
     /** An account action from outside the Accounts popover: refused, it says why, with Retry (Tynn #1160). */
     const actOnAccounts = useCallback((action: AccountsAction, title: string): void => {
         const refused = (reason: string) => showAlert({ title, body: reason, action: { label: 'Retry', run: () => actOnAccounts(action, title) } });
-        void accountsAct(action).then((r) => { if (!r.ok) refused(r.reason); }, (error: unknown) => refused(error instanceof Error ? error.message : String(error)));
+        void accountsAct(action).then((r) => {
+            if (r.ok) return;
+            // Not a refusal: who is billed, asked before the switch (Tynn #1205).
+            if (r.confirm) { showAlert({ title: r.confirm.known ? PAID_PER_USE : PAYMENT_UNKNOWN, body: r.reason, action: { label: 'Switch', run: () => actOnAccounts(confirmedAction(action), title) } }); return; }
+            refused(r.reason);
+        }, (error: unknown) => refused(error instanceof Error ? error.message : String(error)));
     }, [accountsAct, showAlert]);
     // A FAILED SIGN-IN TRIED AGAIN OR PUT AWAY, in any window, takes its notice here with it (Tynn #1165).
     const failedSignIns = useRef<readonly string[]>([]);
@@ -1353,7 +1509,9 @@ function DesktopApp({ bridge }: AppProps) {
         failedSignIns.current = now;
         if (gone.length > 0) setAlertToasts((prev) => withoutAbout(prev, gone));
     }, [signInFailures]);
-    const dismissSwitchOffer = useCallback((id: string) => { void resolvedBridge?.dismissSwitchOffer?.(id).then(() => readAccounts(), () => {}); }, [resolvedBridge, readAccounts]);
+    // "Studio is signed in." goes once its provider has refused that sign-in (Tynn #1333).
+    useEffect(() => { setAlertToasts((prev) => withoutAbout(prev, signedInNoticesOver(accountsSnapshot))); }, [accountsSnapshot]);
+    const dismissSwitchOffer = useCallback((id: string) => resolvedBridge?.dismissSwitchOffer?.(id).then(() => readAccounts()), [resolvedBridge, readAccounts]);
     useEffect(() => {
         const handle = (action: BridgeAction): void => {
             // A RATE-LIMIT ALERT the person set (Tynn #748): its own sound, held by Do not disturb, and a notice naming the account.
@@ -1420,25 +1578,26 @@ function DesktopApp({ bridge }: AppProps) {
         const t = setInterval(() => setMailSignalList((s) => mailSignals(s, { kind: 'tick', at: Date.now() })), 1_000);
         return () => clearInterval(t);
     }, [mailSignalList.length]);
-    const featureAct = (action: FeatureAction, what: string) => {
-        void (resolvedBridge?.features ?? NO_FEATURES).act(action).then(setFeatures).catch((error: unknown) => {
-            console.error(`[genie] ${what}:`, (error as Error).message);
-        });
-    };
-    useHostRequests(resolvedBridge, features.settings.values, () => featureAct({ kind: 'whatsNew.show' }, 'What’s new did not open'));
+    const featureAct = (action: FeatureAction): Promise<ActOutcome> =>
+        (resolvedBridge?.features ?? NO_FEATURES).act(action).then((data) => { setFeatures(data); return { ok: true as const }; }, (error: unknown) => ({ ok: false as const, reason: refusalReason(error) }));
+    // This machine is locked on Tynn, and the person is back, maybe from unlocking it (Tynn #1355).
+    useAskLockOnFocus(mayAskLock(remote.state?.connected === true, features.remote), () => featureAct({ kind: 'remote.askLock' }));
+    // Asked for from the menu, where there is no button to say it at.
+    useHostRequests(resolvedBridge, features.settings.values, () => { void featureAct({ kind: 'whatsNew.show' }).then((r) => { if (!r.ok) showAlert({ title: 'What’s new did not open', body: r.reason }); }); });
     // The add-workspace remote choice's GitHub asks (Add workspace parity 10): sign in where Settings does it, GitHub's own
     // install chooser, one installation's page (to approve the permission creating a repository needs), or read the
     // installations again after installing.
-    const githubAsk = (ask: GithubAsk) => {
-        if (typeof ask === 'object') featureAct({ kind: 'integrations.githubOpen', target: { page: 'installation', installationId: ask.approve } }, 'GitHub’s installation page did not open');
-        else if (ask === 'sign-in') navigate(GITHUB_ROUTE);
-        else if (ask === 'install') featureAct({ kind: 'integrations.githubOpen', target: { page: 'install' } }, 'GitHub’s install page did not open');
-        else featureAct({ kind: 'integrations.githubRefresh' }, 'GitHub was not read again');
+    const githubAsk = (ask: GithubAsk): Promise<ActOutcome> | undefined => {
+        if (typeof ask === 'object') return featureAct({ kind: 'integrations.githubOpen', target: { page: 'installation', installationId: ask.approve } });
+        if (ask === 'install') return featureAct({ kind: 'integrations.githubOpen', target: { page: 'install' } });
+        if (ask === 'refresh') return featureAct({ kind: 'integrations.githubRefresh' });
+        navigate(GITHUB_ROUTE);
+        return undefined;
     };
 
     const parsed = parseRoute(route);
     const agentId = visibleAgentSubject(snapshot, parsed.surface === 'agent' ? parsed.agentId : null);
-    const { detail, resolved } = useAgentDetail(resolvedBridge, agentId);
+    const { detail, resolved, problem: detailProblem } = useAgentDetail(resolvedBridge, agentId);
     // Every conversation you open is remembered, newest first (eight), across restarts: a workspace's chat opens on the latest.
     const [openedThreads, setOpenedThreads] = useState<readonly string[]>(() => {
         try { const v: unknown = JSON.parse(window.localStorage.getItem(THREADS_KEY) ?? '[]'); return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []; } catch { return []; }
@@ -1455,7 +1614,10 @@ function DesktopApp({ bridge }: AppProps) {
     // EVER CLOSE"). The subject is permanent (the route's, else the agent the view says); loading only for `chat=` left
     // every page reached without it showing an empty chat, which reads as a closed one. The flyout's transcript is derived
     // from the same stream the Agent view reads (`core/chat-view.ts`).
-    const { detail: chatDetail } = useAgentDetail(resolvedBridge, chatSubject, false);
+    const { detail: chatDetail, problem: chatProblem } = useAgentDetail(resolvedBridge, chatSubject, false);
+    // What was pressed is over once the host shows its outcome, answered or not (Tynn #1285).
+    const knownAccounts = useMemo(() => accountsSnapshot?.providers.flatMap((p) => p.accounts), [accountsSnapshot]);
+    useHostSays({ rows: snapshot.agents, flows: snapshot.signals.flowsLive, offers: accountsSnapshot?.offers, accounts: knownAccounts, mcp: features.integrations ? features.integrations.mcp.problem ?? null : undefined }, [detail, chatDetail]);
 
     // The selected stream row — the Inspector's subject. Deliberately NOT in the URL: the
     // design says the Inspector is closed on arrival and does not remember being open across
@@ -1482,6 +1644,12 @@ function DesktopApp({ bridge }: AppProps) {
     const [addBusy, setAddBusy] = useState(false);
     const navigateRef = useRef(navigate);
     navigateRef.current = navigate;
+    useEffect(() => {
+        if (!resolvedBridge?.onShowPage) return;
+        const work = new WorkInHand(document);
+        const off = resolvedBridge.onShowPage((asked) => { if (!work.held()) navigateRef.current(asked); });
+        return () => { work.stop(); off(); };
+    }, [resolvedBridge]);
     /*
      * "IT CAME WITH AGENTS" (Add workspace parity item 6; Genie 1's WorkspaceBroughtAgents): after ANY add, the `.agents/*`
      * the workspace brought and has not registered, offered for adoption over the workspace it opened. Nothing to offer =
@@ -1548,11 +1716,13 @@ function DesktopApp({ bridge }: AppProps) {
         })).then((entries) => { if (live) setWorkspaceFaults(Object.fromEntries(entries)); });
         return () => { live = false; };
     }, [resolvedBridge, faultKey, faultsTick, localRevision]);
-    const locateRepo = (workspaceId: string, slug: string) => {
+    const locateRepo = (workspaceId: string, slug: string, theirs: Theirs) => {
         // Opens in the envelope: the repo's folder is inside it (Tynn #835).
         const envelope = snapshot.workspaces?.find((w) => w.id === workspaceId)?.path;
-        void pickFolder(`Where is ${slug} now? Pick its folder inside the envelope`, envelope).then((path) => {
-            if (path) void resolvedBridge?.workspaces.locateRepo(workspaceId, slug, path).then((r) => { if (r.ok) setFaultsTick((t) => t + 1); });
+        return theirs(pickFolder(`Where is ${slug} now? Pick its folder inside the envelope`, envelope)).then(async (path) => {
+            const r = path ? await resolvedBridge?.workspaces.locateRepo(workspaceId, slug, path) : undefined;
+            if (r?.ok) setFaultsTick((t) => t + 1);
+            return r;
         });
     };
     // "Locate folder" on a workspace whose own folder is not there (host split P7): the host's picker, then its registry is
@@ -1603,23 +1773,43 @@ function DesktopApp({ bridge }: AppProps) {
      * Reattach adopts one (agent-adoption's rules). A host that cannot read them offers no roster.
      */
     const wsAgentNames = workspaceId ? snapshot.agents.filter((a) => a.workspaceId === workspaceId).map((a) => a.name).sort().join(',') : '';
-    const [roster, setRoster] = useState<{ workspaceId: string; onDisk: readonly ImportedAgent[] | null; busy: string | null; notice: string | null; error: string | null } | null>(null);
+    const [roster, setRoster] = useState<{ workspaceId: string; onDisk: readonly ImportedAgent[] | null; inTynn: readonly SharedOnly[]; archived: readonly ArchivedAgent[]; unanswered?: boolean; mounting: readonly string[]; settings: Readonly<Record<string, string>>; asking: { agentId: string; plan: DeletePlan } | null; error: string | null } | null>(null);
     const readRoster = (bridge: GenieBridge, id: string) => {
         const read = bridge.workspaces.importedAgents;
         if (!read) return;
         void read(id).then(
-            (r) => setRoster((s) => (s && s.workspaceId === id ? { ...s, onDisk: r.ok ? r.agents : [], error: r.ok ? s.error : r.reason } : s)),
+            (r) => setRoster((s) => (s && s.workspaceId === id ? { ...s, onDisk: r.ok ? r.agents : [], ...lookedAgain(s, r.ok ? r : {}), error: r.ok ? null : r.reason } : s)),
             (e: unknown) => setRoster((s) => (s && s.workspaceId === id ? { ...s, onDisk: [], error: e instanceof Error ? e.message : String(e) } : s)),
         );
     };
-    useEffect(() => { setRoster(workspaceId ? { workspaceId, onDisk: null, busy: null, notice: null, error: null } : null); }, [workspaceId]);
-    useEffect(() => { if (resolvedBridge && workspaceId) readRoster(resolvedBridge, workspaceId); }, [resolvedBridge, workspaceId, wsAgentNames]);
+    type Roster = NonNullable<typeof roster>;
+    const ofRoster = (id: string, change: (s: Roster) => Roster) => setRoster((s) => (s && s.workspaceId === id ? change(s) : s));
+    /** One click (Tynn #1016): its row goes on saying so until the key is there too, on whichever side of the list it is by then. */
+    const mountHere = (bridge: GenieBridge, id: string, name: string, accepted?: WiderSettings) => {
+        ofRoster(id, (s) => ({ ...s, mounting: [...s.mounting, name] }));
+        return bridge.workspaces.adoptAgent!(id, name, accepted)
+            .then((r) => { if (r.ok && r.settingsNote) ofRoster(id, (s) => ({ ...s, settings: { ...s.settings, [name]: r.settingsNote! } })); return r; })
+            .finally(() => { ofRoster(id, (s) => ({ ...s, mounting: s.mounting.filter((n) => n !== name) })); readRoster(bridge, id); });
+    };
+    useEffect(() => { setRoster(workspaceId ? { workspaceId, onDisk: null, inTynn: [], archived: [], mounting: [], settings: {}, asking: null, error: null } : null); }, [workspaceId]);
+    /** One archived in Tynn, or one deleted here that waits (Tynn #1275): what could not be put back is said on its row. */
+    const broughtBack = (bridge: GenieBridge, id: string, name: string | undefined, work: Promise<ArchiveAnswer>) => work
+        .then((r) => { if (r.ok && name) ofRoster(id, (s) => ({ ...s, settings: { ...s.settings, [name]: r.note ?? '' } })); return r; })
+        .finally(() => { readRoster(bridge, id); });
+    // One that is archived by now has left the row it waited on, and is under Archived.
+    const wsLeaving = JSON.stringify(workspaceId ? snapshot.workspaces?.find((w) => w.id === workspaceId)?.leaving ?? [] : []);
+    useEffect(() => { if (resolvedBridge && workspaceId) readRoster(resolvedBridge, workspaceId); }, [resolvedBridge, workspaceId, wsAgentNames, wsLeaving]);
+    useEffect(() => {
+        if (!resolvedBridge || !workspaceId || !roster?.unanswered) return undefined;
+        const again = setTimeout(() => readRoster(resolvedBridge, workspaceId), LOOK_AGAIN_MS);
+        return () => clearTimeout(again);
+    }, [resolvedBridge, workspaceId, roster]);
     // ADD A WORKSPACE (Tynn #835): the folder is picked over the HOST's disk — the remote machine's, when this window
     // drives one — then the plan is shown before anything is written.
     // THE WINDOW'S ONE PICKER (Tynn #835): every file and folder is chosen over the HOST's disk — the remote machine's
     // when this window drives one — by promise; `null` when cancelled.
     const [pickerAsk, setPickerAsk] = useState<{ opts: Parameters<PickHostPath>[0]; resolve: (picked: string | string[] | null) => void } | null>(null);
-    const pickHostPath: PickHostPath | null = resolvedBridge?.host ? (opts) => new Promise((resolve) => setPickerAsk({ opts: withPickerStart(opts, addStart), resolve })) : null;
+    const pickHostPath: PickHostPath | null = resolvedBridge?.host ? (opts) => new Promise((resolve) => setPickerAsk((open) => { open?.resolve(null); return { opts: withPickerStart(opts, addStart), resolve }; })) : null;
     const pickFolder = (title: string, initialPath?: string): Promise<string | null> =>
         pickHostPath ? pickHostPath({ mode: 'directory', title, ...(initialPath ? { initialPath } : {}) }).then((p) => (typeof p === 'string' ? p : null)) : Promise.resolve(null);
     /*
@@ -1714,12 +1904,14 @@ function DesktopApp({ bridge }: AppProps) {
         };
         attempt();
     };
+    const agentFiles = useAgentFiles(resolvedBridge?.features, features, setFeatures, workspaceRow);
     const workspaceOps: WorkspaceOpsProps | undefined = resolvedBridge && workspaceId && workspaceRow
         ? {
               asleep: workspaceRow.asleep === true,
               agentCount: snapshot.agents.filter((a) => a.workspaceId === workspaceId).length,
               removePreview: wsView.removePreview,
               lastOutcome: wsView.lastOutcome,
+              agentFiles,
               settings: {
                   values: wsSettings?.values ?? null,
                   overridden: wsSettings?.overridden ?? [],
@@ -1735,21 +1927,27 @@ function DesktopApp({ bridge }: AppProps) {
               ...(resolvedBridge.workspaces.importedAgents && resolvedBridge.workspaces.adoptAgent && roster && roster.workspaceId === workspaceId
                   ? {
                         agentRoster: {
-                            registered: snapshot.agents.filter((a) => a.workspaceId === workspaceId).map((a) => ({ id: a.id, name: a.name, provider: a.provider })),
+                            workspaceId,
+                            registered: snapshot.agents.filter((a) => a.workspaceId === workspaceId).map((a) => ({ id: a.id, name: a.name, provider: a.provider, isDefault: a.id === workspaceRow.defaultAgentId, running: a.state !== 'stopped' })),
                             onDisk: roster.onDisk,
-                            busy: roster.busy,
-                            notice: roster.notice,
+                            inTynn: roster.inTynn,
+                            archived: roster.archived,
+                            leaving: workspaceRow.leaving,
+                            ...(resolvedBridge.workspaces.restoreAgent ? { onRestore: (remoteId: string) => broughtBack(resolvedBridge, workspaceId, roster.archived.find((a) => a.remoteId === remoteId)?.name, resolvedBridge.workspaces.restoreAgent!(workspaceId, remoteId)) } : {}),
+                            ...(resolvedBridge.workspaces.settleLeaving ? { onSettleLeaving: (id: string, choice: LeavingChoice) => broughtBack(resolvedBridge, workspaceId, workspaceRow.leaving?.find((a) => a.id === id)?.name, resolvedBridge.workspaces.settleLeaving!(workspaceId, id, choice)) } : {}),
+                            mounting: roster.mounting,
+                            // What one still misses is in its row of the estate, so it goes by itself.
+                            notes: { ...roster.settings, ...Object.fromEntries(snapshot.agents.filter((a) => a.workspaceId === workspaceId).map((a) => [a.name, [roster.settings[a.name], a.tynnMissing].filter(Boolean).join(' ')])) },
+                            asking: roster.asking,
                             error: roster.error,
-                            onReattach: (name: string) => {
-                                setRoster((s) => (s ? { ...s, busy: name, notice: null, error: null } : s));
-                                void resolvedBridge.workspaces.adoptAgent!(workspaceId, name)
-                                    .then(
-                                        // Name what happened and what it did NOT do.
-                                        (r) => setRoster((s) => (s && s.workspaceId === workspaceId ? (r.ok ? { ...s, notice: `${name} is registered. Its .agents/${name}/AGENT.md was read, not rewritten.` } : { ...s, error: r.reason }) : s)),
-                                        (e: unknown) => setRoster((s) => (s && s.workspaceId === workspaceId ? { ...s, error: e instanceof Error ? e.message : String(e) } : s)),
-                                    )
-                                    .finally(() => { setRoster((s) => (s ? { ...s, busy: null } : s)); readRoster(resolvedBridge, workspaceId); });
+                            onMount: (name: string, accepted?: WiderSettings) => mountHere(resolvedBridge, workspaceId, name, accepted),
+                            onUnmount: (agentId: string) => {
+                                // A running one is asked about first, as on its page; a stopped one keeps its files and one click brings it back.
+                                if (snapshot.agents.find((a) => a.id === agentId)?.state === 'stopped') return resolvedBridge.agents.delete(agentId, 'unmount', [], false);
+                                return resolvedBridge.agents.previewDelete(agentId, 'unmount', []).then((r) => { if (r.ok) ofRoster(workspaceId, (s) => ({ ...s, asking: { agentId, plan: r.plan } })); return r; });
                             },
+                            onConfirmUnmount: (agentId: string, also: string[], handoff: boolean) => resolvedBridge.agents.delete(agentId, 'unmount', also, handoff).then((r) => { if (r.ok) ofRoster(workspaceId, (s) => ({ ...s, asking: null })); return r; }),
+                            onCancelUnmount: () => ofRoster(workspaceId, (s) => ({ ...s, asking: null })),
                         },
                     }
                   : {}),
@@ -1847,6 +2045,8 @@ function DesktopApp({ bridge }: AppProps) {
                 .then((picked) => (typeof picked === 'string' ? resolvedBridge.chooseProviderProgram!(provider, picked) : { ok: false as const }))
                 .then((r) => { if (r.ok) { refreshModels.current = true; setModelsAsked((n) => n + 1); } return r; })
         : null;
+    // An entry of a .codex/config.toml that Genie switched off, put back as it was (Tynn #1246): from the chat's line and from the settings.
+    const putBackEntry = (id: string, entry: string): Promise<CodexPutBack> => resolvedBridge ? resolvedBridge.agents.putBackCodexEntry(id, entry) : Promise.resolve({ ok: false, reason: 'Genie is not connected.' });
     const modelsAgent = useRef<string | null>(null);
     const modelsWanted = parsed.surface === 'agent' && parsed.tab === 'settings';
     const modelsProvider = detail?.agent.provider ?? null;
@@ -1887,6 +2087,9 @@ function DesktopApp({ bridge }: AppProps) {
               // Its MCP servers (Tynn #628): Genie's own, every one a session reported, and the ones switched off.
               mcp: mcpRows({ mcpOff: detail?.agent.mcpOff, mcpOn: detail?.agent.mcpOn, mcpSeen: detail?.agent.mcpSeen }, detail?.agent.workspaceMcpOff ?? []),
               onSetMcpServer: (name, on) => resolvedBridge.agents.setMcpServer(agentId, name, on).then((r) => (r.ok ? { ok: true as const } : { ok: false as const, reason: r.reason }), (e: unknown) => ({ ok: false as const, reason: e instanceof Error ? e.message : String(e) })),
+              // What it does not use of Codex's own files (Tynn #1246). Who may put back is the Shell's to say.
+              codexNotUsed: detail?.agent.codexNotUsed ?? [],
+              onPutBackEntry: (id: string) => putBackEntry(agentId, id),
               // Its skills (Tynn #1114): the ones switched off, and the switch, as its MCP servers have.
               skillsOff: detail?.agent.skillsOff ?? [],
               onSetSkill: (name, on) => resolvedBridge.agents.setSkill(agentId, name, on).then((r) => (r.ok ? { ok: true as const } : { ok: false as const, reason: r.reason }), (e: unknown) => ({ ok: false as const, reason: e instanceof Error ? e.message : String(e) })),
@@ -1905,6 +2108,8 @@ function DesktopApp({ bridge }: AppProps) {
               onSetManageTabs: (on) => { void resolvedBridge.agents.setManageTabs(agentId, on).then((r) => { if (!r.ok) setOpsView((v) => ({ ...v, lastOutcome: r.reason })); }); },
               onSetDrivePages: (on) => { void resolvedBridge.agents.setDrivePages(agentId, on).then((r) => { if (!r.ok) setOpsView((v) => ({ ...v, lastOutcome: r.reason })); }); },
               onSetIssueWatch: (setting) => resolvedBridge.agents.setIssueWatch(agentId, setting).then((r) => (r.ok ? { ok: true as const } : { ok: false as const, reason: r.reason })),
+              onRenewTynnKey: renewKeyDoor(remote.state, resolvedBridge.agents.renewTynnKey, agentId),
+              onSettleSync: settleSyncDoor(remote.state, resolvedBridge.agents.settleTynnSync, agentId),
               // Restart is the one restart (genie#1238); Restart fresh, from the ⋯ menu, is the other operation.
               onRestart: (kind) => {
                   if (kind === 'graceful') { void restartOne(agentId).then((r) => setOpsView((v) => ({ ...v, lastOutcome: r.ok ? 'restarted on the same conversation' : r.reason }))); return; }
@@ -1930,9 +2135,10 @@ function DesktopApp({ bridge }: AppProps) {
               onConfirmDelete: (outcome, also, handoff) => {
                   // The handoff wait is bounded (45 s) but not instant: say what is happening while it runs.
                   if (handoff) setOpsView((v) => ({ ...v, lastOutcome: `asking ${detail?.agent.name ?? 'the agent'} for a handoff first — up to 45 s` }));
-                  void resolvedBridge.agents.delete(agentId, outcome, also, handoff).then((r) => {
+                  return resolvedBridge.agents.delete(agentId, outcome, also, handoff).then((r) => {
                       if (r.ok) { setOpsView({ deletePreview: null, diagnosis: null, lastOutcome: null }); navigate(DEFAULT_ROUTE); }
-                      else setOpsView((v) => ({ ...v, lastOutcome: r.reason }));
+                      else setOpsView((v) => ({ ...v, lastOutcome: null }));
+                      return r;
                   });
               },
               onCancelDelete: () => setOpsView((v) => ({ ...v, deletePreview: null })),
@@ -1964,10 +2170,11 @@ function DesktopApp({ bridge }: AppProps) {
     // The panels in their own windows (§4.3): the host's list, pushed; a remote bridge has none.
     const filesWindows = resolvedBridge?.files.windows;
     const filesPopped = useFilesPopped(filesWindows);
+    const filesWaiting = useFilesWaiting(filesWindows);
     // An agent writing a file you have dirty is ASKED to pause, over its inbox (§4.3); lifted the same way.
     const tellAgent = (agent: string, text: string) => {
         void (resolvedBridge?.features ?? NO_FEATURES).act({ kind: 'inbox.send', to: agent, text }).then(setFeatures).catch((error: unknown) => {
-            console.error('[genie] pause notice not delivered:', (error as Error).message);
+            showAlert({ title: 'The agent was not told', body: refusalReason(error) });
         });
     };
     const toggleFilesPin = (id: string) => {
@@ -1983,6 +2190,7 @@ function DesktopApp({ bridge }: AppProps) {
         const after = routeAfterPin(route, outcome);
         if (after !== route) navigate(after);
     };
+    const [chatAsked, setChatAsked] = useState(0);
     // ⌘B / Ctrl+B toggles the file panel of the workspace on screen (§4.3); ⌘J / Ctrl+J the chat flyout on genie
     // (the board's `Chat ⌘J`). Chords, so they work while typing.
     useEffect(() => {
@@ -1998,6 +2206,8 @@ function DesktopApp({ bridge }: AppProps) {
                 // The chat cannot close (2026-10-19): its key takes you TO it — the composer, ready to type.
                 e.preventDefault();
                 document.querySelector<HTMLElement>('[data-chat-composer] [contenteditable="true"], [data-chat-composer] textarea, [data-chat-composer] [role="textbox"]')?.focus({ preventScroll: true });
+                // Folded in a narrow window it takes no focus: the Shell opens it, then does (Tynn #1306).
+                setChatAsked((n) => n + 1);
                 return;
             }
             if (action !== 'toggle-files') return;
@@ -2017,9 +2227,9 @@ function DesktopApp({ bridge }: AppProps) {
     /**
      * THE ANSWER IN FLIGHT — which agent's, for which approval — and the host's last refusal (`core/approval-answering.ts`).
      * Every surface (the Agent view's card, the chat's card, the Deck's rows, the A/D keys) answers through
-     * `answerApproval`, and each card derives its OWN `answering` from this pair, so only the approval being answered
-     * refuses a second press. The flight ENDS on the host's reply: `ok` clears it; a refusal clears it AND is said on
-     * that approval's card in words.
+     * `answerApproval` (use-approval-answers.ts), and each card derives its OWN `answering` from this pair, so only the
+     * approval being answered refuses a second press. A taken answer stays until its card goes (Tynn #1332); a refusal ends
+     * it AND is said on that approval's card in words.
      *
      * It used to be one window-wide `answering: string | null`, set on every path and cleared by nothing — the comment
      * promised "cleared when the agent's detail changes", and no code did it — so the first approval answered in a window
@@ -2027,24 +2237,13 @@ function DesktopApp({ bridge }: AppProps) {
      * and ask for approval from me but I can't approve anything because the UI is disabled"). And the host's `ok: false`
      * went nowhere, so a refused press looked exactly like that dead button.
      */
-    const [answering, setAnswering] = useState<ApprovalAnswering | null>(null);
-    const [approvalRefusal, setApprovalRefusal] = useState<ApprovalRefusal | null>(null);
-    const answerApproval = useCallback((agentId: string, optionId: string, note: string, approval: Approval | null) => {
-        const key = approvalKey(approval);
-        const flight: ApprovalAnswering = { agentId, key, optionId };
-        setAnswering(flight);
-        setApprovalRefusal(null);
-        const sent = resolvedBridge ? resolvedBridge.answerApproval(agentId, optionId, note) : Promise.resolve<{ ok: false; reason: string }>({ ok: false, reason: 'Genie is not connected' });
-        void sent.then(
-            (r) => { if (!r.ok) setApprovalRefusal({ agentId, key, reason: refusalWords(r) }); },
-            // Electron wraps a handler's throw as "Error invoking remote method '<channel>': Error: <reason>".
-            (error: unknown) => setApprovalRefusal({ agentId, key, reason: refusalWords({ ok: false, reason: (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '') }) }),
-        ).finally(() => setAnswering((current) => (current === flight ? null : current)));
-    }, [resolvedBridge]);
+    const { answering, refusal: approvalRefusal, answer: answerApproval } = useApprovalAnswers((agentId, optionId, note, request) =>
+        resolvedBridge ? resolvedBridge.answerApproval(agentId, optionId, note, request) : Promise.resolve({ ok: false, reason: 'Genie is not connected' }));
 
     // The chat's keys (§4.4, `core/keys.ts`): A / D answer the approval parked in the chat — the letters follow the
     // composer. Never while typing. Esc does not close the docked chat.
     // The chat is always open (on its subject), so its keys work on every page — not only one whose route names `chat=`.
+    const hold = useContext(ApprovalHoldContext);
     const chatApprovalHere = chatDetail?.session?.pendingApproval ?? null;
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
@@ -2054,11 +2253,13 @@ function DesktopApp({ bridge }: AppProps) {
             const optionId = approvalChoice(chatApprovalHere, action);
             if (!optionId || !chatDetail) return;
             e.preventDefault();
-            answerApproval(chatDetail.agent.id, optionId, '', chatApprovalHere);
+            if (hold && chatApprovalHere && !hold.answers(chatApprovalHere)) return;
+            hold?.pressed();
+            void answerApproval(chatDetail.agent.id, optionId, '', chatApprovalHere);
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-    }, [chatDetail, chatApprovalHere, answerApproval]);
+    }, [chatDetail, chatApprovalHere, answerApproval, hold]);
 
     /**
      * The last REFUSED form answer in Pending Questions, said beside that item's Answer button (the owner, 2026-10-14: "I
@@ -2187,6 +2388,8 @@ function DesktopApp({ bridge }: AppProps) {
     // FOLLOWING LIVE (the owner, 2026-10-22): an update derives only the lines the chat shows (core/chat-view.ts
     // chatTailStart) — the flyout says how many, and asks for more when the person pages into earlier history.
     const [chatLines, setChatLines] = useState(CHAT_LIVE_LINES);
+    // And the messages from before the ledger, read from the log as the chat needs them (Tynn #1252).
+    const olderChat = useOlderChat(resolvedBridge ?? null, chatDetail, chatLines);
     // NOT ON EVERY ESTATE SNAPSHOT (genie#1340): the thread reads only the agents' ids, names and fidelity, and the
     // snapshot changes whenever any agent's status does — twenty times a second with eleven at work. Keyed on what it
     // reads, the list it is given changes only when one of those does.
@@ -2197,7 +2400,7 @@ function DesktopApp({ bridge }: AppProps) {
     // Keyed on what it says, not on the object, which is new with every snapshot (Tynn #1164).
     const chatComing = chatDetail === null ? null : comingOf(snapshot, chatDetail.agent.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    const chatBase = useMemo(() => (chatSubject === null ? null : chatThreadFrom(chatDetail, chatSubject, chatAgents, Date.now, chatLines, chatComing)), [chatDetail, chatSubject, chatAgents, chatLines, chatComing?.phase, chatComing?.words]);
+    const chatBase = useMemo(() => (chatSubject === null ? null : chatThreadFrom(chatDetail, chatSubject, chatAgents, Date.now, chatLines, chatComing, olderChat.pages)), [chatDetail, chatSubject, chatAgents, chatLines, chatComing?.phase, chatComing?.words, olderChat.pages]);
     const chatRunning = chatDetail !== null && chatBase !== null && chatDetail.agent.id === chatBase.agentId && chatDetail.session?.running === true;
     const inboxRecent = features.inbox?.recent ?? null;
     const observedRecent = chatBase?.loaded ? chatDetail?.comms ?? inboxRecent : inboxRecent;
@@ -2250,14 +2453,14 @@ function DesktopApp({ bridge }: AppProps) {
             if (action === 'ftq-nudge') {
                 e.preventDefault();
                 e.stopPropagation();
-                sendToAgentInFront(FTQ_NUDGE_TEXT);
+                if (look === null) sendToAgentInFront(FTQ_NUDGE_TEXT);
                 return;
             }
             const prompt = promptForPress(savedPrompts, press, promptPlatform);
             if (!prompt) return;
             e.preventDefault();
             e.stopPropagation();
-            sendSavedPrompt(prompt);
+            if (look === null) sendSavedPrompt(prompt);
         };
         window.addEventListener('keydown', onKey, true);
         return () => window.removeEventListener('keydown', onKey, true);
@@ -2273,7 +2476,9 @@ function DesktopApp({ bridge }: AppProps) {
     if (currentFlow) lastFlowOwner.current = { id: currentFlow.id, workspaceId: currentFlow.workspaceId };
     const flowWorkspaceId = parsed.surface === 'flow' ? parsed.workspaceId ?? (lastFlowOwner.current?.id === parsed.flowId ? lastFlowOwner.current.workspaceId : null) : null;
     useEffect(() => {
-        if (!SERVABLE.includes(surface)) window.location.replace(`#${DEFAULT_ROUTE}`);
+        // A link to Compliance that names no workspace is no page, and waits for the workspaces (`throughLink`).
+        const stays = (s: Surface): boolean => s === 'compliance' || SERVABLE.includes(s);
+        if (!stays(surface)) replaceAddress((at) => (stays(parseRoute(routeAt(at)).surface) ? null : DEFAULT_ROUTE), address);
     }, [surface]);
 
     // A TAKE OVER WINDOW renders the terminal and nothing else: no rail, no bar, no Deck. The
@@ -2293,17 +2498,17 @@ function DesktopApp({ bridge }: AppProps) {
                 <div className="flex h-full flex-col">
                     <RemoteRefusalBar refusal={remote.state.lastRefusal} needsBaton={false} driver={remote.state.driver} onTakeControl={() => {}} onDismiss={remote.clearRefusal} />
                     <div className="min-h-0 flex-1">
-                        <TakeOverWindow terminalId={parsed.terminalId} terminals={resolvedBridge?.terminals ?? NO_TERMINALS} login={parsed.login} switching={parsed.switching} choose={parsed.choose} account={parsed.account} />
+                        <TakeOverWindow terminalId={parsed.terminalId} terminals={resolvedBridge?.terminals ?? NO_TERMINALS} login={parsed.login} switching={parsed.switching} choose={parsed.choose} noTynn={parsed.noTynn} />
                     </div>
                 </div>
             );
         }
-        return <TakeOverWindow terminalId={parsed.terminalId} terminals={resolvedBridge?.terminals ?? NO_TERMINALS} login={parsed.login} switching={parsed.switching} choose={parsed.choose} account={parsed.account} />;
+        return <TakeOverWindow terminalId={parsed.terminalId} terminals={resolvedBridge?.terminals ?? NO_TERMINALS} login={parsed.login} switching={parsed.switching} choose={parsed.choose} noTynn={parsed.noTynn} updates={resolvedBridge?.updates} />;
     }
     // THE FLOW EDITOR IN ITS OWN WINDOW (genie#1204, Genie 1's genie#505): fancy-flow's canvas and nothing else.
     if (parsed.surface === 'flow') {
         return (
-            <FlowEditorWindow
+            <OnlyLookProvider reason={lookWords}><FlowEditorWindow
                 flowId={parsed.flowId}
                 workspaceId={parsed.workspaceId}
                 run={parsed.run ?? null}
@@ -2311,8 +2516,8 @@ function DesktopApp({ bridge }: AppProps) {
                 data={features}
                 workspaces={snapshot.workspaces ?? []}
                 act={(action) => (resolvedBridge ? resolvedBridge.features.act(action) : Promise.reject(new Error('This runs inside Genie.')))}
-                onSaved={(id) => window.location.replace(`#genie://flow/${encodeURIComponent(id)}`)}
-            />
+                onSaved={(id) => replaceAddress((at) => (parseRoute(routeAt(at)).surface === 'flow' ? `genie://flow/${encodeURIComponent(id)}` : null), address)}
+            /></OnlyLookProvider>
         );
     }
     // THE FILE PANEL IN ITS OWN WINDOW (§4.3): the panel and nothing else; closing the window docks it back.
@@ -2320,7 +2525,7 @@ function DesktopApp({ bridge }: AppProps) {
         const ws = snapshot.workspaces?.find((w) => w.id === parsed.workspaceId && !w.asleep) ?? null;
         return (
             <PluginEditorsContext.Provider value={pluginEditors}>
-            <FilesWindow
+            <OnlyLookProvider reason={lookWords}><FilesWindow
                 workspace={ws}
                 hibernated={hiddenWorkspaceIds.has(parsed.workspaceId)}
                 loading={snapshot.workspaces === null}
@@ -2328,7 +2533,7 @@ function DesktopApp({ bridge }: AppProps) {
                 onBringBack={() => window.close()}
                 onPause={(agent: string, path: string, why?: 'conflict') => tellAgent(agent, why === 'conflict' ? conflictMessage(path) : pauseMessage(path))}
                 onResume={(agent, path) => tellAgent(agent, resumeMessage(path))}
-            />
+            /></OnlyLookProvider>
             </PluginEditorsContext.Provider>
         );
     }
@@ -2343,12 +2548,14 @@ function DesktopApp({ bridge }: AppProps) {
         { id: 'go-hosting', label: 'Open Hosting', run: () => navigate('genie://hosting') },
         { id: 'go-compliance', label: 'Open Compliance', run: () => navigate('genie://compliance') },
         { id: 'go-settings', label: 'Open Settings', run: () => navigate('genie://settings') },
-        { id: 'add-workspace', label: 'Add a workspace…', run: () => previewAdd() },
+        // Another window of Genie's browser, on the machine this window shows (Tynn #1078).
+        ...(resolvedBridge?.browserWindow ? [{ id: 'new-browser-window', label: 'New browser window', run: () => { void resolvedBridge.browserWindow?.open(undefined, undefined, true); } }] : []),
+        ...(look === null ? [{ id: 'add-workspace', label: 'Add a workspace…', run: () => previewAdd() }] : []),
         // genie#1278 C1: paste a share link, or find my workstations — for the role Tynn gave this machine (the same in either Tynn role).
         ...connectPaletteActions(features.remote?.tynnWorkstation?.role ?? null).map((a) => ({ id: a.id, label: a.label, run: () => setConnectDialog(a.id === OPEN_SHARE_LINK_ACTION.id ? 'link' : 'workstations') })),
     ];
     const paletteItems: CommandItem[] = [
-        ...promptPaletteItems(savedPrompts, promptPlatform),
+        ...(look === null ? promptPaletteItems(savedPrompts, promptPlatform) : []),
         ...paletteActions.map((a) => ({ id: a.id, category: 'action' as const, label: a.label })),
         ...(snapshot.workspaces ?? []).map((w) => ({ id: w.id, category: 'workspace' as const, label: w.name ?? w.id, hint: w.path })),
         ...snapshot.agents.map((a) => {
@@ -2357,6 +2564,26 @@ function DesktopApp({ bridge }: AppProps) {
         }),
     ];
 
+    // This window's machine cannot be opened any more (Tynn #1293): another one opens in its own window, and this one has nothing left to show.
+    const wayInGone = remote.bound !== null && remote.relayConnect.kind === 'failed' && remote.relayConnect.over === true;
+    const leaveDeadWay = (opened: string): void => { if (wayInGone && opened !== relayWorkstationOf(remote.bound ?? '') && typeof window !== 'undefined' && window.genie?.remoteWindows) window.close(); };
+    const connectingTo = connectDialog ? (
+        <ConnectDialog
+            key={connectDialog}
+            mode={connectDialog}
+            onClose={() => setConnectDialog(null)}
+            onSwitch={setConnectDialog}
+            workstations={remote.tynnWorkstations}
+            onOpenWorkstation={(w: TynnWorkstationRow) => openRemoteHost(`relay:${w.id}`, bridge, typeof window === 'undefined' ? undefined : window.genie, (u) => { void remote.connect({ host: u, pin: '', label: '' }); }, w.name).then(() => leaveDeadWay(w.id))}
+            onOpenSurface={() => setConnectDialog('other')}
+            other={<ConnectRemote state={remote.state} remembered={remote.remembered} onConnect={(i) => { void remote.connect({ ...i, entered: i.host }); }} onDisconnect={remote.disconnect} known={remote.known} onForgetHost={remote.forget} onReconnect={remote.reconnect} onOpenHost={(url: string) => openRemoteHost(url, bridge, typeof window === 'undefined' ? undefined : window.genie, (u) => { void remote.connect({ host: u, pin: '', label: '' }); })} tynnWorkstations={remote.tynnWorkstations} onOpenWorkstation={(w: TynnWorkstationRow) => openRemoteHost(`relay:${w.id}`, bridge, typeof window === 'undefined' ? undefined : window.genie, (u) => { void remote.connect({ host: u, pin: '', label: '' }); }, w.name)} onOpenLink={() => setConnectDialog('link')} onRefresh={remote.reloadTynnWorkstations} onRecheck={remote.recheckTynnWorkstations} refresh={remote.tynnRefresh} />}
+            openLink={typeof window === 'undefined' ? undefined : window.genie?.tynnNetwork?.openLink}
+            onWindowOpened={typeof window === 'undefined' ? undefined : window.genie?.tynnNetwork?.onWindowOpened}
+            refresh={remote.tynnRefresh}
+            onRefresh={remote.reloadTynnWorkstations}
+            onRecheck={remote.recheckTynnWorkstations}
+        />
+    ) : null;
     // A remote host's window (Tynn #819) shows its host's Genie or nothing of this machine's: until connected, only its
     // connecting screen — Reconnect, or the PIN when this device is not paired.
     if (remote.bound && !remote.state?.connected) {
@@ -2373,13 +2600,16 @@ function DesktopApp({ bridge }: AppProps) {
                     </div>
                 ) : null}
                 {relayWorkstationOf(remote.bound) !== null ? (
-                    <RelayConnecting name={remote.boundName} state={remote.relayConnect} onRetry={remote.reconnect} />
+                    <RelayConnecting name={remote.boundName} state={remote.relayConnect} onRetry={remote.reconnect} onMachines={() => setConnectDialog('workstations')} />
+                ) : remote.lockedOut ? (
+                    <LockedOutPanel lockedOut={remote.lockedOut} device="computer" />
                 ) : (
                     <>
                         <h1 className="text-sm font-semibold">Connecting to {tailnetHost}…</h1>
-                        <ConnectRemote state={remote.state} remembered={[remote.bound]} onConnect={(i) => { void remote.connect(i); }} onDisconnect={remote.disconnect} onReconnect={remote.reconnect} upgrade={remote.upgrade} />
+                        <ConnectRemote state={remote.state} remembered={[remote.boundEntered ?? remote.bound]} onConnect={(i) => { void remote.connect({ ...i, entered: i.host }); }} onDisconnect={remote.disconnect} onReconnect={remote.reconnect} upgrade={remote.upgrade} />
                     </>
                 )}
+                {connectingTo}
             </div>
         );
     }
@@ -2412,6 +2642,7 @@ function DesktopApp({ bridge }: AppProps) {
         onSeeAll: () => activityLog.see({ all: true }),
     };
     return (
+        <OnlyLookProvider reason={lookWords}>
         <HostPathPickerContext.Provider value={pickHostPath}>
         <PluginEditorsContext.Provider value={pluginEditors}>
         <PanelHostContext.Provider value={panelHost}>
@@ -2423,6 +2654,7 @@ function DesktopApp({ bridge }: AppProps) {
         ) : null}
         <SoundCuesContext.Provider value={soundCuesView}>
         <Shell
+            chatAsked={chatAsked}
             alertToasts={alertToasts}
             outsideExchanges={outsideList}
             onDismissAlert={dismissAlert}
@@ -2433,7 +2665,6 @@ function DesktopApp({ bridge }: AppProps) {
             onSwitchAccount={switchAccount}
             onDismissSwitchOffer={dismissSwitchOffer}
             onAccountsAct={accountsAct}
-            onDesignSignIn={designSignIn}
             mailSignals={mailSignalList}
             route={route}
             address={shownAddress}
@@ -2455,12 +2686,14 @@ function DesktopApp({ bridge }: AppProps) {
             onShareWorkstation={shares ? () => { setShare({ workspaceId: null, name: remote.state?.host ?? snapshot.workstation?.name ?? 'this workstation', links: null, minted: null, problem: null, busy: false }); readShares(null); } : undefined}
             remote={remote.state?.connected && remote.state.host ? {
                 host: remote.state.host, driver: remote.state.driver, driving: remote.state.driving, locked: remote.state.locked,
-                viewOnly: remote.state.viewOnly === true,
+                viewOnly: remote.state.viewOnly === true, readonly: remote.state.readonly === true, isOwner: remote.state.isOwner,
                 lostTo: remote.state.batonLostTo ?? null, onTakeControl: () => { void remote.takeControl(); },
                 // Disconnect is the host badge's (Tynn #640), no longer Settings → Remote access.
                 onDisconnect: remote.disconnect,
-                // The host's menu and the prompt (Tynn #1108): its owner only; the host refuses `host.update` to anyone else.
-                ...(remote.state.isOwner ? {
+                // The visitor's agents and the ones there (Tynn #1268); never for the owner's own machine.
+                ...(remote.agentMail && !remote.state.isOwner ? { agentMail: remote.agentMail } : {}),
+                // The host's menu and the prompt (Tynn #1108): with full control only; the host refuses its update to anyone else.
+                ...(hasFullControl(remote.state) ? {
                     update: { behind: remote.hostUpdate.behind, hostBuild: remote.state.hostBuild ?? null, step: remote.hostUpdate.step, onUpdate: remote.hostUpdate.start },
                     updatePrompt: remote.hostUpdate.offered ? { hostBuild: remote.state.hostBuild ?? null, clientBuild: remote.hostUpdate.ownBuild, step: remote.hostUpdate.step, onUpdate: remote.hostUpdate.start, onDismiss: remote.hostUpdate.dismiss } : null,
                 } : {}),
@@ -2479,6 +2712,7 @@ function DesktopApp({ bridge }: AppProps) {
                 onOpenWorkstation: (w: TynnWorkstationRow) => openRemoteHost(`relay:${w.id}`, bridge, typeof window === 'undefined' ? undefined : window.genie, (u) => { void remote.connect({ host: u, pin: '', label: '' }); }, w.name),
                 onOpenLink: () => setConnectDialog('link'),
                 onRefresh: remote.reloadTynnWorkstations,
+                onRecheck: remote.recheckTynnWorkstations,
                 refresh: remote.tynnRefresh,
             }}
             agentOps={agentOps}
@@ -2489,11 +2723,17 @@ function DesktopApp({ bridge }: AppProps) {
             onCancelAdd={() => { setAddPreview(null); setTynnRetry(null); }}
             agentDetail={detail}
             agentResolved={resolved}
+            agentProblem={detailProblem}
+            listProblem={listProblem ?? undefined}
+            chatProblem={chatProblem}
             selectedRowId={selectedRowId}
             chatThread={chatThread}
             onChatWindowLines={setChatLines}
+            onChatRetryEarlier={olderChat.retry}
             openedThreads={openedThreads}
             chatSession={chatDetail?.session ?? null}
+            entriesOff={switchedOffIds(chatDetail?.agent.codexNotUsed)}
+            onPutBackEntry={(agentId, id) => putBackEntry(agentId, id)}
             chatRefusal={chatDetail?.refusalHeld === true ? null : chatDetail?.refusal ?? null}
             pinned={pinned}
             // The chat rides every navigation (#258) — but arriving at ANOTHER workspace moves it to an agent of that
@@ -2501,10 +2741,15 @@ function DesktopApp({ bridge }: AppProps) {
             onNavigate={(r) => navigate(carryChat(r, parsed, snapshot.agents, openedThreads))}
             features={features}
             marketplace={resolvedBridge?.marketplace}
+            access={remote.state?.connected === true ? undefined : ownWindowBridge()?.access}
             gapps={resolvedBridge?.gapps}
             pickGappFolder={() => pickFolder('Choose the folder of the app package')}
             onBrowserBounds={(b) => { void (resolvedBridge?.features ?? NO_FEATURES).setBrowserBounds(b); }}
+            siteGuest={siteGuestOf(remote.state)}
+            sharedSites={sharedSites}
             onFeature={(action) =>
+                // Another machine's site opens in THIS machine's browser, through the connection (Tynn #1261).
+                (remote.state?.connected ? openSiteHere(action, sharedSites?.sites ?? features.hosting?.sites ?? [], resolvedBridge?.browserWindow) : null) ??
                 (resolvedBridge?.features ?? NO_FEATURES).act(action).then((data) => {
                     setFeatures((cur) => newestSnapshot(cur, data));
                     // A refused or failed toolchain action comes back IN the snapshot and is drawn on its row
@@ -2525,19 +2770,22 @@ function DesktopApp({ bridge }: AppProps) {
             onRestartAndSend={restartAndSend}
             onSendAllKept={sendAllKept}
             sendAll={chatThread && sendAllState?.agentId === chatThread.agentId ? sendAllState.state : null}
-            onSwitchToAccount={(accountId) => actOnAccounts({ kind: 'switch', id: accountId }, 'Switch account')}
+            onSwitchToAccount={(accountId, way) => actOnAccounts({ kind: 'switch', id: accountId, ...(way ? { way } : {}) }, 'Switch account')}
+            onSwitchNow={(agentId) => accountsAct({ kind: 'move-now', provider: chatAgents.find((a) => a.id === agentId)?.provider ?? 'claude', agentId })}
             onDiscardDraft={discardDraft}
             // Withdraw / Edit a queued message (Tynn #843): the host takes it back, here and from a client window alike.
             onResolveQueued={chatThread && resolvedBridge ? (promptId, action) => resolvedBridge.resolvePrompt(chatThread.agentId, promptId, action) : undefined}
             answeringApproval={answering}
             approvalRefusal={approvalRefusal}
-            onAnswerApproval={(id, optionId, note, approval) => answerApproval(id, optionId, note ?? '', approval ?? null)}
+            onAnswerApproval={(id, optionId, note, approval) => { void answerApproval(id, optionId, note ?? '', approval); }}
             onAnswerDeckForm={(item, selections, notes, images) => {
                 // The filled form goes to main as one feature action — labels and one note per question; the form shows
                 // no overall note. A refusal (a question with neither an option nor a note, a label that is not an
                 // option) comes back as the reason and is said beside the Answer button, never only in the console.
                 setDeckFormRefusal(null);
-                void answerDeckForm(resolvedBridge?.features ?? NO_FEATURES, item, selections, notes, images).then(setFeatures).catch((error: unknown) => {
+                const went = answerGoing(item.id);
+                void answerDeckForm(resolvedBridge?.features ?? NO_FEATURES, item, selections, notes, images).then((data) => { went(true); setFeatures(data); }).catch((error: unknown) => {
+                    went(false);
                     // Electron wraps a handler's throw as "Error invoking remote method '<channel>': Error: <reason>".
                     const reason = (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '');
                     console.error('[genie] deck form refused:', reason);
@@ -2546,6 +2794,8 @@ function DesktopApp({ bridge }: AppProps) {
             }}
             deckFormRefusal={deckFormRefusal}
             deckBusy={deckBusy}
+            // Answered in the chat, and the request asked instead stands in a notice: it is said there too (Tynn #1332).
+            refusedAnswer={approvalRefusal?.next && approvalRefusal.next !== refusedAnswer?.next ? { key: '', reason: approvalRefusal.reason, note: '', next: approvalRefusal.next } : refusedAnswer}
             onAnswerDeckItem={(item, optionId, note) => {
                 if (openedHere(item, optionId, resolvedBridge !== ownBridge, (url) => { window.open(url, '_blank', 'noopener'); })) return;
                 // The Deck answers for an agent the route is NOT on, so the id comes from the
@@ -2561,6 +2811,15 @@ function DesktopApp({ bridge }: AppProps) {
                         return;
                     case 'feature':
                         setDeckFormRefusal(null);
+                        if (item.source === 'agent-question') {
+                            // An approval leaves on the press, and comes back only with the host's refusal (Tynn #1255).
+                            sendAnswer(item, note ?? '', (resolvedBridge?.features ?? NO_FEATURES).act({ kind: 'deck.answer', item, optionId, ...(note ? { note } : {}) }).then((data) => { setFeatures(data); return null; }, (error: unknown) => {
+                                const reason = (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '');
+                                console.error('[genie] deck answer refused:', reason);
+                                return reason;
+                            }));
+                            return;
+                        }
                         if (item.source === 'genie') setDeckBusy({ itemId: item.id, optionId });
                         void (resolvedBridge?.features ?? NO_FEATURES).act({ kind: 'deck.answer', item, optionId, ...(note ? { note } : {}) }).then(setFeatures).catch((error: unknown) => {
                             // Said on its item, never only in the console (Tynn #600).
@@ -2570,8 +2829,8 @@ function DesktopApp({ bridge }: AppProps) {
                         }).finally(() => setDeckBusy(null));
                         return;
                     case 'provider':
-                        // A Deck row holds no approval to compare: the flight is keyed on the agent (one parked at a time).
-                        answerApproval(route.agentId, optionId, route.note, null);
+                        // It answers the request the item is about, or its agent's one from a host that gives requests no id.
+                        sendAnswer(item, note ?? '', answerApproval(route.agentId, optionId, route.note, deckApproval(item)));
                         return;
                 }
             }}
@@ -2594,7 +2853,7 @@ function DesktopApp({ bridge }: AppProps) {
             {...(cloneOfferCount && cloneOfferCount.count > 0 ? { cloneOffers: { workspaceId: cloneOfferCount.workspaceId, count: cloneOfferCount.count, onOpen: () => setOffersFor(cloneOfferCount.workspaceId) } } : {})}
             onAddWorkspace={previewAdd}
             // The Genie browser window: this machine's sites, or — in a window driving a Tynn workstation — that workstation's.
-            onOpenBrowser={resolvedBridge?.browserWindow ? () => { void resolvedBridge.browserWindow?.open(); } : undefined}
+            onOpenBrowser={resolvedBridge?.browserWindow ? () => { void resolvedBridge.browserWindow?.open().catch((error: unknown) => showAlert({ title: 'The browser did not open', body: refusalReason(error) })); } : undefined}
             addFromGit={addFromGit}
             onAddWorkspaceFromGit={startAddFromGit}
             onCancelAddGit={() => setAddFromGit(false)}
@@ -2626,7 +2885,7 @@ function DesktopApp({ bridge }: AppProps) {
                 () => ({ ok: true as const }), (error: unknown) => ({ ok: false as const, error: refusalReason(error) })) : undefined}
             activity={resolvedBridge?.activity}
             compliance={resolvedBridge?.compliance}
-            onAnswerCompliance={remote.state?.connected === true && !remote.state.isOwner ? undefined : (item, optionId) => answerWaiting(resolvedBridge?.features ?? NO_FEATURES, item, optionId, setFeatures)}
+            onAnswerCompliance={remote.state?.connected === true && !hasFullControl(remote.state) ? undefined : (item, optionId) => answerWaiting(resolvedBridge?.features ?? NO_FEATURES, item, optionId, setFeatures)}
             tynnBoard={tynnBoardHost}
             tynnIssues={tynnIssuesHost}
             readCommits={resolvedBridge ? (workspaceId, since) => resolvedBridge.workspaces.commitsSince(workspaceId, since).then((r) => {
@@ -2640,7 +2899,8 @@ function DesktopApp({ bridge }: AppProps) {
             filesWorkspaceId={filesWorkspaceId}
             onToggleFilesPin={toggleFilesPin}
             filesPopped={filesPopped}
-            dockNotice={dockNotice}
+            filesWaiting={filesWaiting}
+            dockNotice={dockNotice?.kind === 'held' ? { ...dockNotice, reason: heldForSeveral(dockNotice.reason, waitingWith(dockNotice, snapshot.agents)) } : dockNotice}
             onDismissDockNotice={() => setDockNotice(null)}
             onFilesDirtyChange={setFilesDirty}
             onPopOutFiles={filesWindows ? (id) => moveFilePanel(() => filesWindows.popOut(id), () => {
@@ -2655,29 +2915,41 @@ function DesktopApp({ bridge }: AppProps) {
             // Attachments (§6.4) are the HOST's files, picked over its disk (Tynn #835).
             pickFiles={pickHostPath ? () => pickHostPath({ mode: 'files', title: 'Attach files', initialPath: pickerStart({ workspacePath: workspaceRow?.path ?? null, primaryWorkspace, home: hostHome }) }).then(async (p) => { const paths = Array.isArray(p) ? p : typeof p === 'string' ? [p] : []; await resolvedBridge?.features?.picked?.(paths); return paths; }) : undefined}
             updates={resolvedBridge?.updates ?? NO_UPDATES}
-            onTynnRecheck={resolvedBridge?.tynnRecheck ? () => { void resolvedBridge.tynnRecheck?.().catch(() => {}); } : undefined}
+            onTynnRecheck={resolvedBridge?.tynnRecheck ? () => resolvedBridge.tynnRecheck?.() : undefined}
             windowChrome={windowChromeOf({ local: ownBridge })}
             // Only for this machine's own host: another machine's host is updated from its own prompt (Tynn #1108).
             clientBuild={resolvedBridge !== undefined && resolvedBridge === ownBridge ? ownBridge.clientBuild ?? null : null}
-            // A refused Take over is said, never a dead click (Tynn #529): a remote window's bridge keeps it under the title bar.
-            onTakeOver={(agentId) => { void resolvedBridge?.takeOver(agentId).then((r) => {
-                if (!r.ok) { if (!remote.state?.connected) showAlert({ title: 'Take over', body: r.reason }); return; }
-                // Another machine's agent (Tynn #529 part A): its TUI started there; its Take Over window opens HERE.
-                openCompanion(r, 'Take over');
-            }, (error: unknown) => showAlert({ title: 'Take over', body: error instanceof Error ? error.message : String(error) })); }}
+            // Its wait shows at once and a refusal stays until it is read (Tynn #529, #1230).
+            onTakeOver={takeOvers.start}
+            takeOvers={takeOvers.asks}
+            onDismissTakeOver={takeOvers.dismiss}
             {...(resolvedBridge?.crashReport ? { crashReport: { draft: () => resolvedBridge.crashReport!.draft(), send: (text: string, notes: string) => resolvedBridge.crashReport!.send(text, notes), copy: (text: string) => copyToClipboard({ plain: text }) } } : {})}
             {...(resolvedBridge?.scratchTerminal ? { onOpenScratchTerminal: (workspaceId: string) => resolvedBridge.scratchTerminal!(workspaceId).then((r) => { if (r.ok) openCompanion(r, 'Terminal'); return r; }) } : {})}
             // The Dashboard's broken-row Restart and every Start: the one restart (genie#1238). A refusal is logged, never dropped silently.
             onRestartAgent={(agentId) => { void restartOne(agentId).then((r) => { if (!r.ok) setDockNotice(r.held ? { kind: 'held', reason: r.reason, agentId } : { kind: 'refused', reason: r.reason, workspaceId: null }); }, (error: unknown) => setDockNotice({ kind: 'refused', reason: error instanceof Error ? error.message : String(error), workspaceId: null })); }}
-            onStopAgent={(agentId) => { resolvedBridge?.stopAgent(agentId); }}
-            onCancelTurn={(agentId, intent) => { void resolvedBridge?.cancelTurn(agentId, intent); }}
+            onStopAgent={(agentId) => resolvedBridge?.stopAgent(agentId)}
+            onCancelTurn={(agentId, intent) => resolvedBridge?.cancelTurn(agentId, intent)}
             // Stop this call (Tynn #855): a refusal (no process of its own, not running) is said, never dropped.
             onStopToolCall={(agentId, toolCallId) => { void resolvedBridge?.stopToolCall?.(agentId, toolCallId).then((r) => { if (!r.ok) showAlert({ title: 'Stop this call', body: r.reason }); }, () => {}); }}
-            onResumeLimit={(agentId) => { void resolvedBridge?.resumeLimit(agentId); }}
+            onResumeLimit={(agentId) => resolvedBridge?.resumeLimit(agentId)}
             onProviderLogin={(agentId) => { void resolvedBridge?.providerLogin(agentId).then((r) => { if (r.ok) openCompanion(r, 'Log in'); else showAlert({ title: 'Log in', body: r.reason }); }, () => {}); }}
-            onAccountRetry={(agentId) => { void resolvedBridge?.accountRetry?.(agentId); }}
-            onDesignLogin={(agentId) => { void resolvedBridge?.designLogin?.(agentId).then((r) => { if (r.ok) openCompanion(r, 'Design sign-in'); else showAlert({ title: 'Design sign-in', body: r.reason }); }, () => {}); }}
-            onMoveNow={(agentId, options) => { void accountsAct({ kind: 'move-now', provider: 'claude', agentId, ...(options?.fresh ? { fresh: true as const } : {}) }).then((r) => { if (!r.ok) showAlert({ title: 'Restart on the active account', body: r.reason }); }, () => {}); }}
+            onFixStart={(agentId, fix) => fixStart(agentId, fix, {
+                restart: restartOne,
+                fresh: (id) => resolvedBridge ? resolvedBridge.agents.restart(id, 'fresh') : Promise.resolve({ ok: false, reason: 'Genie is not connected.' }),
+                signIn: (id) => resolvedBridge ? resolvedBridge.providerLogin(id).then((r) => { if (r.ok) openCompanion(r, 'Log in'); return r; }) : Promise.resolve({ ok: false, reason: 'Genie is not connected.' }),
+                repair: (id, agreed) => resolvedBridge ? resolvedBridge.agents.repairClaudeConfig(id, agreed) : Promise.resolve({ ok: false, reason: 'Genie is not connected.' }),
+                switchOff: (id, agreed) => resolvedBridge ? resolvedBridge.agents.switchOffCodexEntry(id, agreed) : Promise.resolve({ ok: false, reason: 'Genie is not connected.' }),
+                act: (action) => (resolvedBridge?.features ?? NO_FEATURES).act(action).then((data) => { setFeatures(data); return data; }),
+            })}
+            // The notice's own answer (Tynn #1251): one button in two places, one way to do it.
+            onSaveChat={async (agentId) => {
+                const item = (snapshot.deckItems ?? []).find((i) => i.id === `${NOT_SAVED_DECK_PREFIX}${agentId}`);
+                if (!resolvedBridge || !item) return { ok: false, reason: resolvedBridge ? 'Try again in a moment.' : 'Genie is not connected.' };
+                await resolvedBridge.features.act({ kind: 'deck.answer', item, optionId: SAVE_CHAT_OPTION });
+                return { ok: true };
+            }}
+            onAccountRetry={(agentId) => resolvedBridge?.accountRetry?.(agentId)}
+            onMoveNow={(agentId, options) => { void accountsAct({ kind: 'move-now', provider: chatAgents.find((a) => a.id === agentId)?.provider ?? 'claude', agentId, ...(options?.fresh ? { fresh: true as const } : {}) }).then((r) => { if (!r.ok) showAlert({ title: 'Restart on the active account', body: r.reason }); }, () => {}); }}
             onChooseProviderProgram={chooseProviderProgram ?? undefined}
             onStartAgent={(agentId) => { void restartOne(agentId).then((r) => { if (!r.ok) setDockNotice(r.held ? { kind: 'held', reason: r.reason, agentId } : { kind: 'refused', reason: r.reason, workspaceId: null }); }, (error: unknown) => setDockNotice({ kind: 'refused', reason: error instanceof Error ? error.message : String(error), workspaceId: null })); }}
             onSafeModeStartAgent={restartOne}
@@ -2702,10 +2974,10 @@ function DesktopApp({ bridge }: AppProps) {
         {/* The host's password prompt for an elevated step clicked here (Tynn #973): over every page and modal. */}
         <ElevationPrompt elevation={resolvedBridge?.elevation} />
         {/* What's New, once per version (Tynn #762): closing records the version as seen. */}
-        {features.whatsNew && windowScope.kind === 'workstation' ? (
+        {features.whatsNew && look === null && windowScope.kind === 'workstation' ? (
             <WhatsNewWindow
                 whatsNew={features.whatsNew}
-                onClose={() => featureAct({ kind: 'whatsNew.close', version: features.whatsNew!.version }, 'What’s new was not recorded as seen')}
+                onClose={() => { void featureAct({ kind: 'whatsNew.close', version: features.whatsNew!.version }).then((r) => { if (!r.ok) showAlert({ title: 'What’s new was not recorded as seen', body: r.reason }); }); }}
             />
         ) : null}
         {/* ADD A WORKSPACE (Genie 1's modal). Before the picker, so Browse opens on top of it. */}
@@ -2788,7 +3060,7 @@ function DesktopApp({ bridge }: AppProps) {
         {resolvedBridge?.workspaces.adoptAgent ? (
             <ImportedAgentsModal
                 shown={cameWith ? { workspaceId: cameWith.workspaceId, name: workspaceLabel(snapshot.workspaces, cameWith.workspaceId), path: snapshot.workspaces?.find((w) => w.id === cameWith.workspaceId)?.path ?? null, agents: cameWith.agents } : null}
-                api={{ adopt: (workspaceId, name) => resolvedBridge.workspaces.adoptAgent!(workspaceId, name) }}
+                api={{ adopt: (workspaceId, name, accepted) => resolvedBridge.workspaces.adoptAgent!(workspaceId, name, accepted) }}
                 onClose={() => setCameWith(null)}
             />
         ) : null}
@@ -2827,23 +3099,10 @@ function DesktopApp({ bridge }: AppProps) {
                 }}
             />
         ) : null}
-        {connectDialog && windowScope.kind === 'workstation' ? (
-            <ConnectDialog
-                key={connectDialog}
-                mode={connectDialog}
-                onClose={() => setConnectDialog(null)}
-                onSwitch={setConnectDialog}
-                workstations={remote.tynnWorkstations}
-                onOpenWorkstation={(w: TynnWorkstationRow) => openRemoteHost(`relay:${w.id}`, bridge, typeof window === 'undefined' ? undefined : window.genie, (u) => { void remote.connect({ host: u, pin: '', label: '' }); }, w.name)}
-                onOpenSurface={() => setConnectDialog('other')}
-                other={<ConnectRemote state={remote.state} remembered={remote.remembered} onConnect={(i) => { void remote.connect(i); }} onDisconnect={remote.disconnect} known={remote.known} onForgetHost={remote.forget} onReconnect={remote.reconnect} onOpenHost={(url: string) => openRemoteHost(url, bridge, typeof window === 'undefined' ? undefined : window.genie, (u) => { void remote.connect({ host: u, pin: '', label: '' }); })} tynnWorkstations={remote.tynnWorkstations} onOpenWorkstation={(w: TynnWorkstationRow) => openRemoteHost(`relay:${w.id}`, bridge, typeof window === 'undefined' ? undefined : window.genie, (u) => { void remote.connect({ host: u, pin: '', label: '' }); }, w.name)} onOpenLink={() => setConnectDialog('link')} onRefresh={remote.reloadTynnWorkstations} refresh={remote.tynnRefresh} />}
-                openLink={typeof window === 'undefined' ? undefined : window.genie?.tynnNetwork?.openLink}
-                refresh={remote.tynnRefresh}
-                onRefresh={remote.reloadTynnWorkstations}
-            />
-        ) : null}
+        {windowScope.kind === 'workstation' ? connectingTo : null}
         </PanelHostContext.Provider>
         </PluginEditorsContext.Provider>
         </HostPathPickerContext.Provider>
+        </OnlyLookProvider>
     );
 }

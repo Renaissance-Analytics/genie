@@ -3,6 +3,7 @@ import type { AgentId, AgentRecord } from '../core/identity.js';
 import { type Burst, type TakeOverProbe } from '../core/observed.js';
 import { randomUUID } from 'node:crypto';
 import { takeOverEnv } from '../core/take-over-env.js';
+import type { NoTynn } from '../core/take-over-tynn.js';
 import type { TerminalsApi } from './terminals-host.js';
 
 /**
@@ -37,6 +38,8 @@ export interface TakeOverOptions {
     accountFor?: (record: AgentRecord) => ProviderAccountHome | null;
     /** Make the active account's own folder ready for a launch in it (Tynn #1182), as for its agents; words when it cannot be: nothing opens. */
     prepareAccount?: (record: AgentRecord, cwd: string) => string | null | void;
+    /** The agent's chat is where the TUI looks for it (Tynn #1244), on every account. Never throws. */
+    chatReady?: (record: AgentRecord) => void;
     terminals: Pick<TerminalsApi, 'open' | 'close' | 'onData' | 'onExit'>;
     /** Open (or re-open — the opener decides whether that means focus) a window on a route. */
     openWindow: (route: string) => void;
@@ -54,22 +57,37 @@ export function takeOverSignInWords(account: Pick<AccountRecord, 'label' | 'conf
     return account.configDir !== undefined && busy(account.configDir) ? `${account.label} is being signed in right now. Finish or cancel that first, then Take Over.` : null;
 }
 
+/** The TUI was not started: what the person who clicked is told (Tynn #1303). */
+export const takeOverRefused = (reason: string): string => `Take Over did not open: ${reason}`;
+
 interface Live {
     terminalId: string;
+    provider: string;
     /** The account's own folder it runs in; absent for the CLI's default one. */
     configDir?: string;
     startedAt: number;
     lastOutputAt: number | null;
     bursts: Burst[];
+    /** Why its agent has no Tynn in it (Tynn #1230), for whoever opens its window. */
+    noTynn: NoTynn | undefined;
+    /** What was made for this TUI goes with it (take-over-launch.ts). */
+    ended: () => void;
 }
 
 /** How many bursts to remember. A minute of bars needs twelve; this is ten minutes at 1 Hz. */
 const BURSTS_KEPT = 600;
 
+/** Genie going, the window closing and the TUI's own end can each say it: the first counts. */
+function once(fn: (() => void) | undefined): () => void {
+    let left = fn;
+    return () => { const now = left; left = undefined; now?.(); };
+}
+
 export class TakeOverHost {
     readonly #terminals: TakeOverOptions['terminals'];
     readonly #accountFor: TakeOverOptions['accountFor'];
     readonly #prepareAccount: TakeOverOptions['prepareAccount'];
+    readonly #chatReady: TakeOverOptions['chatReady'];
     readonly #listeners = new Set<() => void>();
     readonly #openWindow: (route: string) => void;
     readonly #clock: () => number;
@@ -82,6 +100,7 @@ export class TakeOverHost {
         this.#terminals = options.terminals;
         this.#accountFor = options.accountFor;
         this.#prepareAccount = options.prepareAccount;
+        this.#chatReady = options.chatReady;
         this.#openWindow = options.openWindow;
         this.#clock = options.clock ?? (() => Date.now());
         this.#mcp = options.mcp ?? (() => null);
@@ -101,7 +120,7 @@ export class TakeOverHost {
         // The TUI ended. The take-over simply ends with it — no restart, no revive, no fault.
         this.#terminals.onExit((id) => {
             for (const [agentId, entry] of this.#live) {
-                if (entry.terminalId === id) { this.#live.delete(agentId); this.#changed(); }
+                if (entry.terminalId === id) { this.#live.delete(agentId); entry.ended(); this.#changed(); }
             }
         });
     }
@@ -117,39 +136,45 @@ export class TakeOverHost {
      * `window: false` (Tynn #529 part A): the click came from ANOTHER machine, whose own Take Over window attaches to this
      * terminal over the link — no window here. `started` then says whether this click started the TUI (the remote window
      * may end it) or found one already open (not its to end).
+     *
+     * `caller` is what its connection to Genie's server already names (Tynn #1230), `tui` the whole command line, `env` what the program is given beside it, and `ended` what to do when it is over (take-over-launch.ts).
      */
-    start(record: AgentRecord, cwd: string, tui: string, options: { window?: boolean } = {}): { ok: true; terminalId: string; started?: boolean } | { ok: false; reason: string } {
+    start(record: AgentRecord, cwd: string, tui: string, options: { window?: boolean; caller?: string; noTynn?: NoTynn | undefined; env?: Readonly<Record<string, string>> | undefined; ended?: () => void } = {}): { ok: true; terminalId: string; started?: boolean; noTynn?: NoTynn } | { ok: false; reason: string } {
         const window = options.window !== false;
         const existing = this.#live.get(record.id);
         if (existing) {
             if (window) this.#openWindow(`genie://takeover/${existing.terminalId}`);
-            return window ? { ok: true, terminalId: existing.terminalId } : { ok: true, terminalId: existing.terminalId, started: false };
+            return window ? { ok: true, terminalId: existing.terminalId } : { ok: true, terminalId: existing.terminalId, started: false, ...(existing.noTynn ? { noTynn: existing.noTynn } : {}) };
         }
 
         // The attribution id the TUI will pass as `terminalId` on every tool call. Minted HERE, before
         // the pty exists, because the environment must be in place at spawn; the pty's own id is a
         // different key and stays the terminal host's. This host is the one place that maps the two.
         const mcp = this.#mcp();
-        const callerId = `takeover_${randomUUID()}`;
+        const callerId = options.caller ?? `takeover_${randomUUID()}`;
         let configDir: string | undefined;
         if (this.#accountFor) {
             const account = this.#accountFor(record);
             if (!account || account.provider !== record.provider) return { ok: false, reason: 'The agent’s provider account is unavailable; repair its account before Take Over.' };
             // An account Genie added has a folder of its own (Tynn #1011, Codex #1190); the provider's main one names none (Tynn #753).
             configDir = account.configDir;
+            this.#chatReady?.(record);
             const refused = configDir !== undefined ? this.#prepareAccount?.(record, cwd) : null;
             if (typeof refused === 'string') return { ok: false, reason: refused };
         }
-        const env = mcp === null && configDir === undefined ? undefined : {
+        const env = mcp === null && configDir === undefined && options.env === undefined ? undefined : {
+            ...options.env,
             ...(mcp === null ? {} : takeOverEnv({ mcpUrl: mcp.mcpUrl, token: mcp.token, terminalId: callerId })),
             ...(configDir === undefined ? {} : { [record.provider === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR']: configDir }),
         };
         // A WORKSPACE terminal. There is no agent parameter to pass, which is the point.
-        const opened = this.#terminals.open({ workspaceId: record.workspaceId, cwd, command: tui, personal: true, limited: false, ...(env === undefined ? {} : { env }) });
+        let opened: { id: string };
+        try { opened = this.#terminals.open({ workspaceId: record.workspaceId, cwd, command: tui, personal: true, limited: false, ...(env === undefined ? {} : { env }) }); }
+        catch (error) { return { ok: false, reason: takeOverRefused(error instanceof Error ? error.message : String(error)) }; }
         if (mcp !== null) this.#callers.set(callerId, { agentId: record.id, agentName: record.name, workspaceId: record.workspaceId, workspacePath: cwd });
-        this.#live.set(record.id, { terminalId: opened.id, ...(configDir === undefined ? {} : { configDir }), startedAt: this.#clock(), lastOutputAt: null, bursts: [] });
+        this.#live.set(record.id, { terminalId: opened.id, provider: record.provider, ...(configDir === undefined ? {} : { configDir }), startedAt: this.#clock(), lastOutputAt: null, bursts: [], noTynn: options.noTynn, ended: once(options.ended) });
         this.#changed();
-        if (!window) return { ok: true, terminalId: opened.id, started: true };
+        if (!window) return { ok: true, terminalId: opened.id, started: true, ...(options.noTynn ? { noTynn: options.noTynn } : {}) };
         this.#openWindow(`genie://takeover/${opened.id}`);
         return { ok: true, terminalId: opened.id };
     }
@@ -177,13 +202,24 @@ export class TakeOverHost {
             if (entry.terminalId !== terminalId) continue;
             this.#live.delete(agentId);
             this.#terminals.close(terminalId);
+            entry.ended();
             this.#changed();
         }
+    }
+
+    /** Genie is going, and its terminals with it: their ends may not be heard any more. */
+    shutDown(): void {
+        for (const entry of this.#live.values()) entry.ended();
     }
 
     /** How many TUIs run in this account's folder (Tynn #1183): the folder stays while there is one. */
     openIn(configDir: string): number {
         return [...this.#live.values()].filter((entry) => entry.configDir === configDir).length;
+    }
+
+    /** Whether one of the provider's TUIs runs in that account's folder, its default one included (Tynn #1378). */
+    runsIn(account: { readonly provider: string; readonly configDir?: string }): boolean {
+        return [...this.#live.values()].some((entry) => entry.provider === account.provider && entry.configDir === account.configDir);
     }
 
     /** Every open TUI, as {@link probe} reads each. */

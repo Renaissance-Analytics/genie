@@ -31,10 +31,10 @@ describe('switchNoteFor: what an agent is told on a switch', () => {
     it('an agent that moves now is told the switch, as before', () => {
         expect(switchNoteFor({ to: 'Account 2', from: 'Account 1', movesLater: false, headroom: null, nowMs: 0 })).toMatch(/^Account switched to Account 2/);
     });
-    it('an agent still on the old account is told it stays there until it is idle, then continues on the new one', () => {
+    it('an agent still on the old account is told so, and that it moves at the end of the step it is in', () => {
         const note = switchNoteFor({ to: 'Account 2', from: 'Account 1', movesLater: true, headroom: null, nowMs: 0 });
         expect(note).toMatch(/still running on Account 1/);
-        expect(note).toMatch(/until (its|your) current work is idle/);
+        expect(note).toMatch(/moves you at the end of the step you are in/);
         expect(note).toMatch(/then .*Account 2/);
         expect(note).not.toMatch(/^Account switched to/);
     });
@@ -68,7 +68,7 @@ function makeWorld(dir: string, hosts: SessionHost[], store: 'present' | 'absent
     const host = new SessionHost({
         userData: dir, driverFor, processTree: tree, stopGraceMs: 0,
         activeAccount: () => active,
-        // The conversation is in A's history (it started there); `store` is what any other account's says (Tynn #1131: a start asks too).
+        // A look through A's folder finds the chat; `store` is what one through any other account's says.
         threadInAccount: (_thread, configDir) => (configDir === A.configDir ? 'present' : store),
         onAccountUsed: (account: AccountRecord) => { used.push(account.id); },
         ...(onMovesChanged ? { onMovesChanged } : {}),
@@ -95,7 +95,7 @@ describe('an agent busy on the old account after a switch', () => {
         const w = world();
         expect(w.host.start(w.record, dir)).toEqual({ ok: true });
         await vi.waitFor(() => expect(w.drivers).toHaveLength(1));
-        // A turn in hand: the move waits for a clean idle.
+        // A turn the agent has not begun: the move waits for its first sign of life (Tynn #1248).
         w.host.prompt(w.record.id, 'work', 'you');
         w.switchTo(B);
         await flush();
@@ -130,7 +130,7 @@ describe('an agent busy on the old account after a switch', () => {
         expect(w.host.stillOn('claude')).toEqual([]);
     });
 
-    it('CONTROL: without the explicit go the busy agent stays where it is', async () => {
+    it('CONTROL: without the explicit go a turn it has only just been given is not cut at once', async () => {
         const w = await busyAfterSwitch();
         await flush();
         expect(w.drivers).toHaveLength(1);
@@ -146,12 +146,13 @@ describe('an agent busy on the old account after a switch', () => {
 });
 
 /**
- * AN AGENT THAT CANNOT MOVE SAYS SO (Tynn #1084, the coordinator's review). When its conversation cannot be opened on the new
- * account (it is not in that account's history), the move at its next idle never happens. "Moves at next idle" would then be
- * the very screen this story fixes. So it says it STAYS on the old account and why, in plain words, and "Restart on <active>
- * now" starts it fresh there, a new conversation, only as the person's explicit choice.
+ * AN AGENT THAT DOES NOT MOVE BY ITSELF SAYS SO (Tynn #1084, the coordinator's review; #1244). When Genie could not look for its
+ * chat, the move never happens: the chat may well be there, and is not given up unasked. "Switching to <new>"
+ * would then be the very screen this story fixes. So it says it STAYS on the old account and why, in plain words, and "Restart
+ * on <active> now" starts it fresh there, a new chat, only as the person's explicit choice. A chat that is GONE from the
+ * machine holds nothing back.
  */
-describe('an agent whose conversation cannot move to the new account', () => {
+describe('an agent whose chat Genie could not look for', () => {
     let dir: string;
     const hosts: SessionHost[] = [];
     beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-1084-stays-')); });
@@ -161,11 +162,11 @@ describe('an agent whose conversation cannot move to the new account', () => {
     });
     const flush = async () => { for (let i = 0; i < 10; i += 1) await new Promise((r) => setTimeout(r, 0)); };
 
-    async function stayingAfterSwitch(store: 'absent' | 'indeterminate' = 'absent') {
-        const w = makeWorld(dir, hosts, store);
+    async function stayingAfterSwitch() {
+        const w = makeWorld(dir, hosts, 'indeterminate');
         expect(w.host.start(w.record, dir)).toEqual({ ok: true });
         await vi.waitFor(() => expect(w.drivers).toHaveLength(1));
-        // Idle: the switch asks it to move now, and its conversation is not where the new account can open it.
+        // Idle: the switch asks it to move now, and the look for its chat gives no answer.
         w.switchTo(B);
         await new Promise((r) => setTimeout(r, 20));
         return w;
@@ -177,12 +178,12 @@ describe('an agent whose conversation cannot move to the new account', () => {
         const account = w.host.probe(w.record.id)?.account;
         expect(account).toMatchObject({ id: A.id, label: 'Account 1', stays: { id: B.id, label: 'Account 2' } });
         expect(account?.movesTo).toBeUndefined();
-        expect(account?.stays?.why).toBe("its conversation can't be opened on Account 2");
+        expect(account?.stays?.why).toBe('Genie could not look for its chat on this computer');
     });
 
-    it('the windows are told when an agent turns out to stay, so an open panel shows it (not a stale "until idle")', async () => {
+    it('the windows are told when an agent turns out to stay, so an open panel shows it (not a stale "switching")', async () => {
         let told = 0;
-        const w = makeWorld(dir, hosts, 'absent', () => { told += 1; });
+        const w = makeWorld(dir, hosts, 'indeterminate', () => { told += 1; });
         w.host.start(w.record, dir);
         await vi.waitFor(() => expect(w.drivers).toHaveLength(1));
         const before = told;
@@ -191,17 +192,22 @@ describe('an agent whose conversation cannot move to the new account', () => {
         expect(told).toBeGreaterThan(before);
     });
 
-    it('when Genie cannot tell, it says that, never a guess', async () => {
-        const w = await stayingAfterSwitch('indeterminate');
-        expect(w.host.probe(w.record.id)?.account?.stays?.why).toBe('Genie could not tell whether Account 2 can open its conversation');
+    it('CONTROL: a chat that is gone from the machine holds no move back: it goes on there, on a new one', async () => {
+        const w = makeWorld(dir, hosts, 'absent');
+        expect(w.host.start(w.record, dir)).toEqual({ ok: true });
+        await vi.waitFor(() => expect(w.drivers).toHaveLength(1));
+        w.switchTo(B);
+        await vi.waitFor(() => expect(w.drivers).toHaveLength(2));
+        expect([w.drivers[1]!.account?.id, w.drivers[1]!.resume]).toEqual([B.id, null]);
+        await vi.waitFor(() => expect(w.host.probe(w.record.id)?.account).toEqual({ id: B.id, label: 'Account 2' }));
     });
 
     it('the panel counts it as staying, with the reason', async () => {
         const w = await stayingAfterSwitch();
-        expect(w.host.stillOn('claude')).toEqual([{ accountId: A.id, label: 'Account 1', count: 1, stays: "its conversation can't be opened on Account 2" }]);
+        expect(w.host.stillOn('claude')).toEqual([{ accountId: A.id, label: 'Account 1', count: 1, stays: 'Genie could not look for its chat on this computer' }]);
     });
 
-    it('CONTROL: without the fresh restart, Restart now moves nothing (it cannot carry the conversation)', async () => {
+    it('CONTROL: without the fresh restart, Restart now moves nothing', async () => {
         const w = await stayingAfterSwitch();
         expect(w.host.moveNow('claude')).toBe(0);
         await flush();

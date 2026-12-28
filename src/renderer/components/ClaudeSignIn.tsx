@@ -1,5 +1,6 @@
 import { Badge, Button, Callout, Icon, Input } from '@particle-academy/react-fancy';
 import { useState } from 'react';
+import { Acts } from '../only-look.js';
 import type { AccountsAction } from '../../core/account-settings.js';
 import { mismatchWords, type ClaudeAccountLive, type ClaudeSignInView } from '../../core/claude-accounts.js';
 
@@ -20,7 +21,7 @@ export function SignInPending({ signIn, onAct }: { signIn: ClaudeSignInView; onA
             {signIn.state === 'code'
                 ? <p>Claude Code asks for the code from the sign-in page for {signIn.label}. Paste it here.</p>
                 : <p>Finish signing in to {signIn.label} in your browser.</p>}
-            {signIn.state === 'code' ? (
+            <Acts>{signIn.state === 'code' ? (
                 <div data-sign-in-code="" className="mt-1.5 flex items-center gap-1.5">
                     <Input size="sm" value={code} onValueChange={setCode} aria-label={`Sign-in code for ${signIn.label}`} autoComplete="off" className="flex-1" />
                     <Button type="button" size="xs" data-action="sign-in-send-code" disabled={!code.trim()} onClick={send}>Send</Button>
@@ -28,14 +29,15 @@ export function SignInPending({ signIn, onAct }: { signIn: ClaudeSignInView; onA
             ) : null}
             <div className="mt-1.5 flex gap-1.5">
                 <Button type="button" size="xs" variant="ghost" data-action="sign-in-cancel" onClick={() => { void onAct?.({ kind: 'cancel-sign-in', id: signIn.accountId }); }}>Cancel</Button>
-            </div>
+            </div></Acts>
         </Callout>
     );
 }
 
-/** What Claude Code reports for the account now (prism-acp): ready, not signed in, or a typed mismatch with what was chosen. */
+/** What Claude Code reports for the account now (prism-acp): ready, not signed in, somebody else's sign-in in its place (Tynn #1325), or a typed mismatch with what was chosen. */
 export function LiveBadge({ live }: { live: ClaudeAccountLive }) {
     const { state, differences } = live.check;
+    if (live.elsewhere) return <Badge size="sm" variant="outline" color="zinc" data-account-live="elsewhere">On another account now</Badge>;
     if (state === 'mismatch') {
         return <Badge size="sm" variant="soft" color="amber" data-account-live="mismatch" data-differences={differences.join(' ')} title={`Not what was chosen: ${mismatchWords(differences)}.`}>Mismatch</Badge>;
     }

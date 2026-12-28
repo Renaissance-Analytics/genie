@@ -2,6 +2,8 @@ import { Button, Modal } from '@particle-academy/react-fancy';
 import { useEffect, useMemo, useState } from 'react';
 import { saveDialogView, type SaveDialogView } from '../../core/save-dialog-view.js';
 import type { SaveChoices, SavePreview, SavePreviewReply, SaveReply } from '../../core/workspace-save.js';
+import { LookOff, OnlyLookLine } from '../only-look.js';
+import { CHOSEN_IN_DARK } from './button-tints.js';
 
 /**
  * SAVE TO REPO (Tynn #756 UI; the owner, 2026-11-16: a "Save to repo" button with a diff that is upstream-aware). Each file's
@@ -13,7 +15,7 @@ import type { SaveChoices, SavePreview, SavePreviewReply, SaveReply } from '../.
  */
 
 const muted = 'text-xs text-[var(--fg-3)]';
-const chip = (on: boolean) => `rounded-md border px-2 py-0.5 text-xs ${on ? 'border-[var(--violet-500)] bg-[var(--violet-500)]/15 text-[var(--fg-1)]' : 'border-[var(--border-1)] text-[var(--fg-2)] hover:bg-[var(--bg-2)]'}`;
+const chip = (on: boolean) => `rounded-md border px-2 py-0.5 text-xs ${on ? `border-[var(--violet-500)] bg-[var(--violet-500)]/15 text-[var(--fg-1)] dark:border-[var(--violet-500)] ${CHOSEN_IN_DARK}` : 'border-[var(--border-1)] text-[var(--fg-2)] hover:bg-[var(--bg-2)]'}`;
 const STATUS_TONE = { added: 'text-[var(--success)]', changed: 'text-[var(--warning)]', unchanged: 'text-[var(--fg-3)]' } as const;
 
 export interface SaveToRepoViewProps {
@@ -88,9 +90,10 @@ export function SaveToRepoView({ workspaceName, view, onChoose, onSave, onClose 
             {view.note ? <p data-save-note="" className={muted}>{view.note}</p> : null}
             {view.error ? <p data-save-error="" role="alert" className="rounded-md border border-[var(--danger)] bg-[var(--danger)]/10 px-2.5 py-1.5 text-xs">{view.error}</p> : null}
             {view.done ? <p data-save-done="" role="status" className="rounded-md border border-[var(--success)]/50 bg-[var(--success)]/10 px-2.5 py-1.5 text-xs">{view.done}</p> : null}
+            <OnlyLookLine />
             <div className="flex justify-end gap-2">
                 <Button size="xs" type="button" data-action="save-to-repo-close" onClick={onClose}>{view.done ? 'Close' : 'Cancel'}</Button>
-                <Button size="xs" type="button" data-action="save-to-repo-confirm" disabled={!view.canSave} onClick={onSave}>{view.saveLabel}</Button>
+                <LookOff><Button size="xs" type="button" data-action="save-to-repo-confirm" disabled={!view.canSave} onClick={onSave}>{view.saveLabel}</Button></LookOff>
             </div>
         </div>
     );

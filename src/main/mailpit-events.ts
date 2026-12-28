@@ -76,7 +76,7 @@ export class MailpitEvents implements MailEventsSource {
     #start(): void {
         const api = this.#url();
         if (!api) {
-            for (const w of this.#waiters) if (!w.settled) w.reject(new Error("Genie's shared Mailpit is not there, so there is nothing to wait on"));
+            for (const w of this.#waiters) if (!w.settled) w.reject(new Error("Genie Mail is not set up here yet, so there is nothing to wait on"));
             return;
         }
         let socket: EventSocket;

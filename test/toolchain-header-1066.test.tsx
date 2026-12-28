@@ -15,7 +15,7 @@ import { toolchainProblems } from '../src/renderer/toolchain-view.js';
 type Tc = NonNullable<FeatureData['toolchain']>;
 const t = (tool: string, installed: string | null, tone: ToolStatus['tone'], extra: Partial<ToolStatus> = {}): ToolStatus => ({ tool, installed, latest: null, tone, source: null, ...extra });
 const VM: Tc = {
-    tools: [t('claude-code', null, 'broken', { problem: 'there is no `claude` program on this machine’s PATH' }), t('codex', null, 'broken', { problem: 'there is no `codex` program on this machine’s PATH' }), t('git', '2.52.0', 'up-to-date')],
+    tools: [t('claude-code', null, 'broken', { missing: true, problem: 'there is no `claude` program on this machine’s PATH' }), t('codex', null, 'broken', { missing: true, problem: 'there is no `codex` program on this machine’s PATH' }), t('git', '2.52.0', 'up-to-date')],
     checkedAt: 1,
     php: { managed: [{ version: '8.5.13', dir: '/t/8.5.13', usedBy: [] }], system: null, available: [{ version: '8.6.0', installed: false }] },
     defaults: { php: '8.5.13', node: null, go: null, python: null, dotnet: null, rust: null, ruby: null, java: null },
@@ -51,7 +51,7 @@ describe('with a tool’s panel open, the problems are still named', () => {
 
 describe('a CLI that is not installed is offered Install, not Repair (the fresh-Windows shots)', () => {
     it('not installed → "Install"; installed and broken → "Repair"', () => {
-        const tc: Tc = { ...VM, tools: [t('claude-code', null, 'broken', { problem: 'there is no `claude` program on this machine’s PATH' }), t('codex', '0.71.0', 'broken', { problem: 'it exits at start' })] };
+        const tc: Tc = { ...VM, tools: [t('claude-code', null, 'broken', { missing: true, problem: 'there is no `claude` program on this machine’s PATH' }), t('codex', '0.71.0', 'broken', { problem: 'it exits at start' })] };
         const problems = toolchainProblems(tc);
         const claude = problems.find((p) => p.key === 'claude-code')!;
         const codex = problems.find((p) => p.key === 'codex')!;

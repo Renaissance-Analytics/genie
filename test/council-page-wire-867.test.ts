@@ -25,7 +25,7 @@ beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'genie-867-wire-')); let seq = 0;
     devices = await DeviceStore.open(dir, { now: Date.now, random: () => `w867-${++seq}` });
 });
-afterEach(async () => { for (const close of closes.splice(0)) close(); await tick(); endCouncilRigs(); await devices.flushed(); await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => { for (const close of closes.splice(0)) close(); await tick(); await endCouncilRigs(); await devices.flushed(); await rm(dir, { recursive: true, force: true }); });
 
 async function served() {
     const rig = await councilPageRig({ workflow: { rounds: 1, round_hours: [72] } });
@@ -104,9 +104,19 @@ describe('the councils on the one protocol', () => {
         expect((await mine.overview({ council: 'ui-kit', finished: 40 }))!.councils).toMatchObject([{ earlier: 0 }]);
     });
 
-    it('A GUEST OF THE WHOLE HOST reads them and hears of a change, and decides nothing', async () => {
+    it('A GUEST OF THE WHOLE HOST WITH CONTROL decides, once it drives', async () => {
         const { rig, ref, guest } = await served();
         const pat = await guest({});
+        const reject = await rig.decision('reject', ref);
+        expect(await pat.call('councils.act', reject)).toMatchObject({ ok: false, reason: 'nobody is driving council-host; take the baton to make changes' });
+        await pat.call('baton.take');
+        expect(await pat.call('councils.act', reject)).toMatchObject({ ok: true, value: { ok: true } });
+        expect(rig.store().proposal(rig.council.id, ref)!.state).toBe('rejected');
+    });
+
+    it('A GUEST OF THE WHOLE HOST WHO ONLY READS reads them and hears of a change, and decides nothing', async () => {
+        const { rig, ref, guest } = await served();
+        const pat = await guest({ readonly: true });
         expect((await pat.call('councils.proposal', 'ui-kit', ref)).value).toMatchObject({ ref, can: [], cannot: expect.any(String) });
         const reject = await rig.decision('reject', ref);
         const answer = await pat.call('councils.act', reject);

@@ -1,9 +1,12 @@
 import { initTheme } from '@particle-academy/react-fancy';
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { answeringFor, refusalFor } from '../core/approval-answering.js';
 import type { OsaFacts } from '../core/osa-home.js';
 import { DoctorApp, type DoctorBridge, type DoctorDetail } from './DoctorApp.js';
 import { registerAppIcons } from './icons.js';
+import { ApprovalHold, ApprovalHoldContext } from './approval-hold.js';
+import { useApprovalAnswers } from './use-approval-answers.js';
 import './styles.css';
 
 /**
@@ -18,7 +21,8 @@ function Doctor({ bridge }: { bridge: DoctorBridge }) {
     const [facts, setFacts] = useState<OsaFacts | null>(null);
     const [connect, setConnect] = useState<string | null>(null);
     const [detail, setDetail] = useState<DoctorDetail | null>(null);
-    const [answering, setAnswering] = useState<string | null>(null);
+    const { answering, refusal, answer } = useApprovalAnswers((_agent, optionId, note, request) => bridge.answerApproval(optionId, note, request));
+    const agentId = detail?.agent.id ?? '', approval = detail?.session?.pendingApproval ?? null;
     useEffect(() => {
         void bridge.facts().then(setFacts);
         const read = () => { void bridge.detail().then(setDetail); void bridge.connect().then(setConnect); };
@@ -32,8 +36,9 @@ function Doctor({ bridge }: { bridge: DoctorBridge }) {
             detail={detail}
             onSend={(text, attachments) => { void bridge.prompt(text, attachments ?? []); }}
             onStart={() => { void bridge.start(); }}
-            answeringApproval={answering}
-            onAnswerApproval={(optionId, note) => { setAnswering(optionId); void bridge.answerApproval(optionId, note).finally(() => setAnswering(null)); }}
+            answeringApproval={answeringFor(answering, agentId, approval)}
+            approvalRefusal={refusalFor(refusal, agentId, approval)}
+            onAnswerApproval={(optionId, note) => { void answer(agentId, optionId, note ?? '', approval); }}
         />
     );
 }
@@ -43,4 +48,4 @@ initTheme();
 const host = document.getElementById('root');
 if (!host) throw new Error('#root is missing from doctor.html');
 const bridge = window.genieDoctor;
-createRoot(host).render(bridge ? <Doctor bridge={bridge} /> : <p style={{ padding: 16 }}>The doctor window’s bridge is missing.</p>);
+createRoot(host).render(bridge ? <ApprovalHoldContext.Provider value={new ApprovalHold()}><Doctor bridge={bridge} /></ApprovalHoldContext.Provider> : <p style={{ padding: 16 }}>The doctor window’s bridge is missing.</p>);

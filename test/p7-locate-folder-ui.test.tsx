@@ -249,7 +249,7 @@ describe('clicking Locate folder', () => {
         try {
             expect(m.host.querySelector('[data-action="locate-folder"]')).toBeNull();
             act(() => { m.host.querySelector<HTMLButtonElement>('[data-action="locate-repo"]')!.click(); });
-            expect(onLocateRepo).toHaveBeenCalledExactlyOnceWith('moic', 'site');
+            expect(onLocateRepo).toHaveBeenCalledExactlyOnceWith('moic', 'site', expect.any(Function));
             expect(onLocateFolder).not.toHaveBeenCalled();
         } finally { m.done(); }
     });

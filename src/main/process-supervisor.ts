@@ -1,4 +1,5 @@
 import { OutputTail, type ProcessLog } from '../core/output-tail.js';
+import { isBatchRefusal } from '../core/program-lookup.js';
 import type { PtyPort } from './terminal-host.js';
 import type { ListedPty } from './spawn-host-protocol.js';
 
@@ -127,6 +128,8 @@ interface Entry {
     wanted: boolean;
     cancelRestart: (() => void) | null;
     reason?: string;
+    /** Why this run was not started, when it was not (Tynn #1303). */
+    refused?: string;
     /** The output so far, across every run of this process (P1). */
     log: OutputTail;
     /** When `recheck` first found this run gone; null while it is there (P2). */
@@ -216,6 +219,11 @@ export class ProcessSupervisor {
             entry.log.note(`pid ${pid}`);
             const status = this.#status(entry);
             for (const l of this.#changeListeners) l(status);
+        });
+        // Not started at all, and why (Tynn #1303): its exit follows, and is routed with it.
+        pty.onRefused?.((ptyId, reason) => {
+            const entry = this.#entries.get(this.#byPty.get(ptyId) ?? '');
+            if (entry) entry.refused = reason;
         });
         pty.onData((ptyId, data) => {
             const id = this.#byPty.get(ptyId);
@@ -487,6 +495,7 @@ export class ProcessSupervisor {
         // 0 = not known yet (the spawn host answers it through onPid): never a pid to ask the OS about.
         entry.pid = opened.pid > 0 ? opened.pid : null;
         entry.exitCode = null;
+        delete entry.refused;
         entry.startedAt = this.#clock.now();
         entry.cancelRestart = null;
         entry.suspectAt = null;
@@ -512,6 +521,13 @@ export class ProcessSupervisor {
 
         const failed = exitCode !== 0;
         const policyRestarts = entry.spec.restart === 'always' || (entry.spec.restart === 'on-failure' && failed);
+        // NOT STARTED: said at once (Tynn #1303). A batch file refused for its argument is refused again, so it is not tried again;
+        // a program that is not there may be put there, so that one is, as its policy says.
+        if (entry.refused !== undefined && (!policyRestarts || isBatchRefusal(entry.refused))) {
+            entry.reason = `was not started: ${entry.refused}`;
+            this.#transition(entry, 'failed');
+            return;
+        }
         if (!policyRestarts) {
             entry.log.note(`exited with code ${exitCode}`);
             this.#transition(entry, 'exited');
@@ -521,7 +537,7 @@ export class ProcessSupervisor {
         const healthy = this.#clock.now() - entry.startedAt >= HEALTHY_AFTER_MS;
         entry.consecutiveFailures = healthy ? 1 : entry.consecutiveFailures + 1;
         if (entry.consecutiveFailures > MAX_CONSECUTIVE_FAILURES) {
-            entry.reason = `gave up after ${MAX_CONSECUTIVE_FAILURES} consecutive failures (last exit code ${exitCode}); restart it by hand when the cause is fixed`;
+            entry.reason = `gave up after ${MAX_CONSECUTIVE_FAILURES} consecutive failures (${entry.refused === undefined ? `last exit code ${exitCode}` : `it was not started: ${entry.refused}`}); restart it by hand when the cause is fixed`;
             entry.log.note(`exited with code ${exitCode}; ${entry.reason}`);
             this.#transition(entry, 'failed');
             return;
@@ -529,6 +545,7 @@ export class ProcessSupervisor {
 
         const delay = FIRST_BACKOFF_MS * 2 ** (entry.consecutiveFailures - 1);
         entry.log.note(`exited with code ${exitCode}; restarting in ${delay / 1000}s`);
+        if (entry.refused !== undefined) entry.reason = `was not started: ${entry.refused}`;
         this.#transition(entry, 'restarting');
         entry.cancelRestart = this.#clock.schedule(() => {
             if (!entry.wanted) return;
@@ -540,7 +557,7 @@ export class ProcessSupervisor {
     #transition(entry: Entry, state: ProcessState): void {
         entry.state = state;
         entry.since = this.#clock.now();
-        if (state !== 'failed') delete entry.reason;
+        if (state !== 'failed' && !(state === 'restarting' && entry.refused !== undefined)) delete entry.reason;
         const status = this.#status(entry);
         for (const l of this.#changeListeners) l(status);
     }

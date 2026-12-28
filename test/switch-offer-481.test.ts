@@ -32,10 +32,10 @@ const reading = (accountId: string, windows: WindowReading[], provider = 'claude
     provider, accountId, runId: 'run_1', windows, room: { plan: null, window: '5h', leftPct: 0, resetsAtMs: 0, over: false, windows: [] },
 });
 const KNOWN: KnownAccount[] = [
-    { id: A, provider: 'claude', label: 'Work Max' },
-    { id: B, provider: 'claude', label: 'Personal Pro' },
-    { id: C, provider: 'claude', label: 'ada@example.invalid' },
-    { id: X, provider: 'codex', label: 'Codex Plus' },
+    { id: A, provider: 'claude', label: 'Work Max', payment: 'subscription' },
+    { id: B, provider: 'claude', label: 'Personal Pro', payment: 'subscription' },
+    { id: C, provider: 'claude', label: 'ada@example.invalid', payment: 'subscription' },
+    { id: X, provider: 'codex', label: 'Codex Plus', payment: 'subscription' },
 ];
 const ACTIVE = { claude: A, codex: X };
 const check = (w: SwitchOfferWatcher, choice: SwitchOfferWindows, readings: AccountHeadroom[], active: Record<string, string> = ACTIVE): SwitchOffer[] =>

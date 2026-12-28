@@ -2,6 +2,7 @@ import { Button, Modal } from '@particle-academy/react-fancy';
 import { useState } from 'react';
 import { agentSlug } from '../../core/agent-create.js';
 import { ACP_PROVIDERS } from '../../core/engine.js';
+import { LookOff, OnlyLookLine } from '../only-look.js';
 import { ProviderLogo, providerName } from './ProviderLogo.js';
 
 /**
@@ -15,7 +16,7 @@ import { ProviderLogo, providerName } from './ProviderLogo.js';
  */
 
 const button = 'rounded-md border border-[var(--border-1)] px-3 py-1 text-xs hover:bg-[var(--bg-2)] disabled:opacity-50';
-const primary = 'rounded-md bg-[var(--violet-500)] px-3 py-1 text-xs font-medium text-white hover:bg-[var(--violet-400)] disabled:opacity-50';
+const primary = 'rounded-md px-3 py-1 text-xs font-medium disabled:opacity-50';
 const field = 'rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] px-2 py-1 text-sm';
 const muted = 'text-xs text-[var(--fg-3)]';
 
@@ -61,9 +62,10 @@ export function NewAgentView({ workspaceName, name, purpose, provider, busy, err
                 <span className={muted}>You can switch it later. Its model, mode and permissions are in its Settings once it exists.</span>
             </label>
             {error ? <p data-new-agent-error="" className="rounded-md border border-[var(--danger)] bg-[var(--danger)]/10 px-2.5 py-1.5 text-xs">{error}</p> : null}
+            <OnlyLookLine />
             <div className="flex justify-end gap-2">
                 <Button size="xs" type="button" className={button} disabled={busy} onClick={onCancel}>Cancel</Button>
-                <Button size="xs" type="button" data-action="create-agent" className={primary} disabled={!ready} onClick={onCreate}>{busy ? 'Creating…' : 'Create agent'}</Button>
+                <LookOff><Button size="xs" color="violet" type="button" data-action="create-agent" className={primary} disabled={!ready} onClick={onCreate}>{busy ? 'Creating…' : 'Create agent'}</Button></LookOff>
             </div>
         </div>
     );

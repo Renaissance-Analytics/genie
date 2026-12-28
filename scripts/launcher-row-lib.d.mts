@@ -16,7 +16,10 @@ export interface JudgedFrame { off: number; n: number; toasts: number | null }
 export function badFramesCause(frames: (JudgedFrame | null)[], limit: number): { bad: number; underToasts: number; withoutToasts: number; rewatch: boolean };
 // Agents' providers apart from the hosts' own Codex identity reads (beta.68 gate 1217-093159-cf9bd4; test/launcher-row-provider-starts.test.ts).
 export interface SeenProcess { pid: number; ppid: number; key: string; cmd?: string; at?: string }
-export function providerStarts<T extends SeenProcess>(seen: Iterable<T>, hostPids: ReadonlySet<number>): { providers: T[]; identityReads: T[] };
+export function providerStarts<T extends SeenProcess>(seen: Iterable<T>, hostPids: ReadonlySet<number>, known?: ReadonlySet<string>): { providers: T[]; identityReads: T[] };
+export function hostsSince(host: number, log: string, at: number): Set<number>;
+// Every host that booted, by its own line in lifecycle.log, also one that never served (Tynn #1272).
+export function hostBootPids(log: string, at?: number): Set<number>;
 // The spawn hosts genie-host names in its log: one of them runs an identity read made once they are up (Tynn #1153).
 export function spawnHostPids(log: string): Set<number>;
 // The process table, read fresh, a failed read said as one; the pids a run learned, as the processes they were (beta.68 gate,

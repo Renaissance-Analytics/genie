@@ -19,8 +19,7 @@ import { SessionHost, type DriverFor } from '../src/main/session-host.js';
  * `local_agent` task running; the new process reported it `stopped` ("didn't finish before the previous session ended"),
  * and nobody told the agent unless something else happened to prompt it.
  *
- * Now: a natural move still waits for the background agents; one that goes ahead anyway (the person's explicit go, or the
- * old account refusing work) hands the new run the exact list of what it cut, asks it to resume each background agent with
+ * Now: a move (which does not wait for them since Tynn #1248) hands the new run the exact list of what it cut, asks it to resume each background agent with
  * SendMessage and recreate each scheduled job, and then reports which background agents came back.
  *
  * Fixtures name no person.
@@ -136,28 +135,32 @@ describe('an account move with background agents and a scheduled job (Tynn #1119
     /** Steps the faked clock until `done`, letting what each timer starts run (the move awaits a stop, then starts). */
     const stepUntil = async (done: () => boolean, maxMs: number) => { for (let t = 0; t < maxMs && !done(); t += 50) await vi.advanceTimersByTimeAsync(50); };
 
-    it('a switch WAITS while the main turn is over but two background agents still run, past Cooling', async () => {
+    it('a switch does not wait for two background agents (Tynn #1248): Cooling over, it moves and hands both over, with the job', async () => {
         try {
             const w = await idleWithBackground(true);
             w.switchTo(B);
-            await vi.advanceTimersByTimeAsync(COOLING_MS + 5_000);
+            await vi.advanceTimersByTimeAsync(COOLING_MS - 2_000);
             expect(w.drivers).toHaveLength(1);
-            expect(w.drivers[0]!.killed).toBe(false);
-            expect(w.host.probe(w.record.id)?.account).toMatchObject({ id: A.id, movesTo: { id: B.id } });
+            await stepUntil(() => w.drivers.length === 2, 5_000);
+            expect(w.drivers).toHaveLength(2);
+            expect(w.drivers[1]!.account?.id).toBe(B.id);
+            // The words go after the record is read from disk (`deliverOwed`): real I/O, so a real clock from here.
+            vi.useRealTimers();
+            await vi.waitFor(() => expect(w.said(1)).toMatch(/SendMessage/), { timeout: 5_000 });
+            expect(listed(w.said(1))).toEqual(EXPECTED_LIST);
         } finally { vi.useRealTimers(); }
     });
 
-    it('once both background agents end it moves, and the new run is told the scheduled job died with the old one', async () => {
+    it('background agents that ended before it moved are not named: only the scheduled job, which died with the old process', async () => {
         try {
             const w = await idleWithBackground(true);
             w.switchTo(B);
-            await vi.advanceTimersByTimeAsync(COOLING_MS + 1_000);
+            await vi.advanceTimersByTimeAsync(1_000);
             expect(w.drivers).toHaveLength(1);
             w.drivers[0]!.events.onUpdate?.(agentEnded(SUB1.id));
             w.drivers[0]!.events.onUpdate?.(agentEnded(SUB2.id));
-            await stepUntil(() => w.drivers.length === 2, 5_000);
+            await stepUntil(() => w.drivers.length === 2, COOLING_MS + 5_000);
             expect(w.drivers).toHaveLength(2);
-            // The words go after the record is read from disk (`deliverOwed`): real I/O, so a real clock from here.
             vi.useRealTimers();
             await vi.waitFor(() => expect(w.said(1)).toMatch(/CronCreate/), { timeout: 5_000 });
             expect(w.drivers[1]!.account?.id).toBe(B.id);

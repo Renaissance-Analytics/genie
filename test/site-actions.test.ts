@@ -98,7 +98,7 @@ describe('the surfaces use it', () => {
 
     it('App\'s onFeature answers with the outcome, so a click can tell success from refusal', () => {
         const app = readFileSync(new URL('../src/renderer/App.tsx', import.meta.url), 'utf8');
-        expect(app).toMatch(/onFeature=\{\(action\) =>\s*\(resolvedBridge\?\.features \?\? NO_FEATURES\)\.act\(action\)\.then\(/);
+        expect(app).toMatch(/onFeature=\{\(action\) =>\s*\/\/ [^\n]*\n\s*\(remote\.state\?\.connected \? openSiteHere\(action, [^\n]*, resolvedBridge\?\.browserWindow\) : null\) \?\?\s*\(resolvedBridge\?\.features \?\? NO_FEATURES\)\.act\(action\)\.then\(/);
         expect(app).toMatch(/return \{ ok: true as const \}/);
         expect(app).toMatch(/return \{ ok: false as const, reason/);
     });

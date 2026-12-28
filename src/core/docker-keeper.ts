@@ -90,6 +90,20 @@ export class DockerKeeper {
         return this.#start(by !== 'boot', by);
     }
 
+    /** Asked now, starting nothing: for work that waits for Docker instead of opening it (Tynn #1242). Down is said by `view`, up by `cameUp`. */
+    async look(): Promise<DockerAvailability> {
+        const starting = { ok: false, reason: 'Docker is starting' } as const;
+        if (this.#starting) return starting;
+        const docker = await this.#p.available();
+        if (this.#starting) return starting;
+        if (docker.ok) { this.#up(true); return docker; }
+        // Already said to be down, with why: kept.
+        if (this.#closed || this.#view?.state === 'down') return docker;
+        const canStart = await this.#p.canStart().catch(() => false);
+        if (this.#starting) return starting;
+        return this.#quit ? this.#down('quit', canStart, DOCKER_QUIT) : this.#down('down', canStart, docker.reason);
+    }
+
     /** Something Genie ran was ended: an agent, a terminal, a kept process that was stopped. */
     ended(): void { this.#endedAt = this.#p.now(); }
 

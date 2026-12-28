@@ -55,7 +55,7 @@ export type DeckAnswer =
     | { kind: 'elsewhere'; host: string };
 
 /** A line said under an item's title, with its label in bold ("May not"). */
-export interface DeckLine { readonly label?: string | undefined; readonly text: string; /** The page its label opens (Tynn #1195). */ readonly link?: string | undefined }
+export interface DeckLine { readonly label?: string | undefined; readonly text: string; /** The page its label opens (Tynn #1195). */ readonly link?: string | undefined; /** One of the changes it asks for (Tynn #1394): nobody approves before each was on screen. */ readonly change?: true | undefined }
 
 export interface DeckItem {
     id: string;
@@ -64,6 +64,8 @@ export interface DeckItem {
     agentName: string | null;
     workspaceId: string | null;
     title: string;
+    /** The request an agent's own approval is about (Approval.request): its answer names it (Tynn #1332). */
+    request?: string | undefined;
     /** An agent has STOPPED and is waiting. The single most important bit on the item. */
     blocking: boolean;
     priority: Priority;
@@ -98,14 +100,18 @@ export interface DeckItem {
     stale?: StaleReason | undefined;
     /** Why this was asked although its agent is Autonomous (Tynn #439), in words. Absent = nothing to explain. */
     why?: string | undefined;
-    /** The technical detail (an error, its paths): drawn once, folded with the rest of the item, never in its title (Tynn #693). */
+    /** The rest of what there is to know: drawn once, folded with the rest of the item, never in its title (Tynn #693). */
     detail?: string | undefined;
+    /** The detail is technical output (an error, lines for a file), drawn as it was written; absent = sentences (Tynn #1363). */
+    detailAs?: 'output' | undefined;
     /** What an approval says before its answer, a line each (Tynn #1184: what a new agent may and may not do, and why). */
     lines?: readonly DeckLine[] | undefined;
     /** Nobody would read a note with its answer, so its card offers none (Tynn #866: a council member that is gone). */
     noNote?: boolean | undefined;
     /** What its note field says before anything is typed, when more than the asking agent reads the note (Tynn #1199). */
     noteHint?: string | undefined;
+    /** The folder one of its answers takes out of git, as its words name it, to say once it is done (Tynn #1207). */
+    takesOut?: string | undefined;
     /** The provider it is about (a rate-limit notice: `claude`), drawn as its logo — never an account name or address (Tynn issue #770). */
     provider?: string | undefined;
     /**
@@ -160,12 +166,13 @@ export function deckCopyText(item: DeckItem, optionId: string): string | null {
  * Why a question's agent no longer waits for it: only its removal from the roster (Tynn #1085). "session ended" and
  * "asked by an earlier run" were reasons until beta.66.1, and closed the owner's open windows at every restart.
  */
-export type StaleReason = 'agent-gone';
+export type StaleReason = 'agent-gone' | 'no-longer-asked';
 
 /** The words a person reads for each reason. */
 export function staleLabel(reason: StaleReason): string {
     switch (reason) {
         case 'agent-gone': return 'agent gone';
+        case 'no-longer-asked': return 'no longer asked';
     }
 }
 
@@ -175,7 +182,8 @@ export function isStale(item: DeckItem): boolean {
 
 /** What "Dismiss all stale" removes: the dismissable questions nobody waits for any more. */
 export function dismissableStale(items: readonly DeckItem[]): readonly DeckItem[] {
-    return items.filter((i) => isDismissable(i) && isStale(i));
+    // One no longer asked has nothing to dismiss: it is here for what the person wrote (Tynn #1250).
+    return items.filter((i) => isDismissable(i) && isStale(i) && i.stale !== 'no-longer-asked');
 }
 
 /** A day, in ms — "Dismiss all older than 1 day" on the Deck's questions band. */
@@ -285,7 +293,7 @@ export function isDismissable(item: DeckItem): boolean {
 
 /** The dismissable questions asked more than `ms` before `now` — what "Dismiss all older than 1 day" would remove. */
 export function dismissableOlderThan(items: readonly DeckItem[], now: number, ms: number): readonly DeckItem[] {
-    return items.filter((i) => isDismissable(i) && now - i.at > ms);
+    return items.filter((i) => isDismissable(i) && now - i.at > ms && i.stale !== 'no-longer-asked');
 }
 
 /** `just now` / `5 min ago` / `2 h ago` / `3 d ago` — how long a question has waited, said the way a person reads it. */
@@ -365,6 +373,8 @@ export type SignalAction = 'update-check' | 'update-download' | 'update-install'
 export interface Signal {
     kind: SignalKind;
     label: string;
+    /** How many, where it counts something: what a Dashboard too narrow for the words shows beside the icon. */
+    count?: number;
     /** **Every signal is also a door.** A route to the feature it is about. */
     route: string;
     /**
@@ -424,6 +434,7 @@ export function signalStrip(state: SignalState): readonly Signal[] {
         signals.push({
             kind: 'flows',
             label: `${state.flowsRunning} flow${state.flowsRunning === 1 ? '' : 's'} running`,
+            count: state.flowsRunning,
             route: 'genie://flows',
         });
     }
@@ -434,6 +445,7 @@ export function signalStrip(state: SignalState): readonly Signal[] {
             // Mail BETWEEN AGENTS that the agent it was sent to has not read (Tynn issue #771: "3 messages not collected" read
             // as the person's own, unexplained, above a row of chips). Not the person's mail: that is the Inbox's.
             label: `${state.uncollectedMail} message${state.uncollectedMail === 1 ? '' : 's'} between agents, not read yet`,
+            count: state.uncollectedMail,
             // The AgentInbox flyout over the Deck (beta.33 item 19: not a page); the old page's link would leave the Deck.
             route: 'genie://dashboard?inbox=',
         });

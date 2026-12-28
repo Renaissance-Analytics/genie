@@ -1,8 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { Coalescer, realSchedule } from '../core/coalesce.js';
 import type { AgentRecord } from '../core/identity.js';
 import type { TakeOverProbe } from '../core/observed.js';
+import type { NoTynn } from '../core/take-over-tynn.js';
 import type { Caller } from './mcp-tools.js';
-import type { TakeOverHost } from './take-over-host.js';
+import { takeOverRefused, type TakeOverHost } from './take-over-host.js';
+import type { TakeOverLaunch } from './take-over-launch.js';
 
 /**
  * TAKE OVER, OWNED BY GENIE-HOST (Tynn #553, host split P5d.5c). Who has a TUI open is decided in one place, so a client's click
@@ -13,7 +16,7 @@ import type { TakeOverHost } from './take-over-host.js';
 /** How often a window hears about a TUI that keeps printing. Starting and ending are told at once. */
 export const TAKE_OVER_PUSH_MS = 1_000;
 
-export type TakeOverStart = { ok: true; terminalId: string; started?: boolean } | { ok: false; reason: string };
+export type TakeOverStart = { ok: true; terminalId: string; started?: boolean; /** Why its agent has no Tynn in it, which its window says (Tynn #1230). */ noTynn?: NoTynn } | { ok: false; reason: string };
 
 export interface TakeOverView {
     readonly live: Readonly<Record<string, TakeOverProbe>>;
@@ -24,8 +27,8 @@ export interface TakeOverServicePorts {
     readonly host: TakeOverHost;
     find(id: string): AgentRecord | null;
     workspacePath(record: AgentRecord): string | null;
-    /** The provider's own CLI, resolved the way a session resolves it. */
-    tuiFor(record: AgentRecord): string;
+    /** The provider's own CLI, resolved the way a session resolves it, with what Genie starts it with (take-over-launch.ts). */
+    launchFor(record: AgentRecord, /** What this one window is known by to Genie's server. */ caller: string): Promise<TakeOverLaunch>;
     /**
      * THE WORKSPACE'S VERDICT AS IT IS NOW (Tynn #364), the one its agents read (genie-host's `hostUntrustedNow`): read at each
      * click, never kept. `true` = not trusted, or not read yet.
@@ -33,7 +36,13 @@ export interface TakeOverServicePorts {
     untrustedNow(record: AgentRecord): boolean;
     /** Why its provider's CLI may not start now (it is being replaced, Tynn #1153), or `null`. */
     heldNow?(record: AgentRecord): string | null;
+    /** Resolves once nothing of Genie's reads in its account's folder (Tynn #1378), or it waited long enough. */
+    folderFree?(record: AgentRecord): Promise<void>;
+    /** Why the terminal just opened was not started, or `null` once it was (`TerminalHost.startRefusal`). */
+    startRefusal?(terminalId: string): Promise<string | null>;
     onChange(view: TakeOverView): void;
+    /** A new one is being opened: a session's start that still waits does not follow it (Tynn #1277). */
+    opening?(record: AgentRecord): void;
     readonly schedule?: (ms: number, fn: () => void) => () => void;
     readonly now?: () => number;
 }
@@ -41,6 +50,8 @@ export interface TakeOverServicePorts {
 export class TakeOverService {
     readonly #ports: TakeOverServicePorts;
     readonly #push: Coalescer<'view'>;
+    /** The starts being prepared, by agent: a second click waits for the first and finds its TUI. */
+    readonly #starting = new Map<string, Promise<TakeOverStart>>();
 
     constructor(ports: TakeOverServicePorts) {
         this.#ports = ports;
@@ -48,8 +59,35 @@ export class TakeOverService {
         ports.host.onChange(() => this.#push.request('view'));
     }
 
-    start(agentId: unknown): TakeOverStart {
+    async start(agentId: unknown): Promise<TakeOverStart> {
         if (typeof agentId !== 'string') return { ok: false, reason: 'No agent named.' };
+        const going = this.#starting.get(agentId);
+        if (going) { const first = await going; return first.ok ? { ...first, started: false } : first; }
+        const start = this.#start(agentId);
+        this.#starting.set(agentId, start);
+        try { return await start; } finally { this.#starting.delete(agentId); }
+    }
+
+    async #start(agentId: string): Promise<TakeOverStart> {
+        const asked = this.#mayStart(agentId);
+        if (!asked.ok) return asked;
+        // Already open: found, and nothing is made for it.
+        if (this.#ports.host.probe(asked.record.id) !== null) return this.#ports.host.start(asked.record, asked.path, '', { window: false });
+        this.#ports.opening?.(asked.record);
+        const caller = `takeover_${randomUUID()}`;
+        const launch = await this.#ports.launchFor(asked.record, caller);
+        if (!launch.ok) return launch;
+        await this.#ports.folderFree?.(asked.record);
+        // Asked again: trust, the account or the workspace may have changed while the key was read.
+        const now = this.#mayStart(agentId);
+        let started: TakeOverStart;
+        try { started = now.ok ? this.#ports.host.start(now.record, now.path, launch.command, { window: false, caller, noTynn: launch.noTynn, env: launch.env, ended: () => { launch.ended(); } }) : now; }
+        catch (error) { started = { ok: false, reason: takeOverRefused(error instanceof Error ? error.message : String(error)) }; }
+        if (!started.ok || started.started === false) launch.ended();
+        return started;
+    }
+
+    #mayStart(agentId: string): { ok: true; record: AgentRecord; path: string } | { ok: false; reason: string } {
         const record = this.#ports.find(agentId);
         if (!record) return { ok: false, reason: `No agent is registered as ${agentId}.` };
         const path = this.#ports.workspacePath(record);
@@ -62,7 +100,14 @@ export class TakeOverService {
         }
         const held = this.#ports.host.probe(record.id) === null ? this.#ports.heldNow?.(record) ?? null : null;
         if (held !== null) return { ok: false, reason: held };
-        return this.#ports.host.start(record, path, this.#ports.tuiFor(record), { window: false });
+        return { ok: true, record, path };
+    }
+
+    /** The click: {@link start}, answered once its terminal runs. One that was not started is the reason, never an empty window (Tynn #1303), and a second click on it hears the same. */
+    async open(agentId: unknown): Promise<TakeOverStart> {
+        const started = await this.start(agentId);
+        const refused = started.ok ? await this.#ports.startRefusal?.(started.terminalId) ?? null : null;
+        return refused === null ? started : { ok: false, reason: takeOverRefused(refused) };
     }
 
     ended(terminalId: string): void {
@@ -77,7 +122,7 @@ export class TakeOverService {
     call(method: string, args: readonly unknown[]): unknown {
         switch (method) {
             case 'status': return this.view();
-            case 'start': return this.start(args[0]);
+            case 'start': return this.open(args[0]);
             case 'ended': this.ended(typeof args[0] === 'string' ? args[0] : ''); return null;
             default: throw new Error(`take over has no ${method}`);
         }

@@ -4,6 +4,7 @@ import { useState } from 'react';
 import type { RateLimitAlert } from '../../core/headroom.js';
 import { dashboardRows, shownState, statusOf, type AgentRow } from '../../core/dashboard-view.js';
 import { useDashboardFilter, type DashboardFilter } from '../dashboard-filter.js';
+import { mailRoute } from '../../core/person-inbox.js';
 import { deckBadge, filterRail, type RailItem, type RailSurface } from '../../core/rail-view.js';
 import { folderName } from '../../core/workspace-name.js';
 import { WorkspaceSwatch, wsStyle } from '../workspace-colors.js';
@@ -61,6 +62,13 @@ export interface SidebarProps {
      */
     available: readonly RailSurface[];
     onNavigate: (route: string) => void;
+    /**
+     * A NARROW WINDOW (Tynn #1306): the sidebar is its icons whatever was saved, and `over` stands the whole of it over the page.
+     * `onOver` is its two buttons there: nothing is saved. Absent = the window has room, and the person's own choice stands.
+     */
+    narrow?: { readonly over: boolean; readonly onOver: (open: boolean) => void } | undefined;
+    /** The person collapsed or expanded it. */
+    onCollapse?: ((collapsed: boolean) => void) | undefined;
     /** A ghost row requests redocking; it never navigates into hibernated data. */
     onWakeWorkspace?: ((workspaceId: string) => void) | undefined;
     /** Add a workspace (Tynn #283): the `+` in the rail's tools, any time. Absent = no `+` (a control that does nothing is not offered). */
@@ -111,11 +119,8 @@ export interface SidebarProps {
     onOpenWorkspaceTerminal?: ((workspaceId: string) => Promise<{ ok: true } | { ok: false; reason: string }>) | undefined;
     /** An agent row's folder button (Tynn #733): that workspace's Files in a NEW window, never a navigation. Absent = the button is disabled. */
     onOpenWorkspaceFiles?: ((workspaceId: string) => void) | undefined;
-    /**
-     * THE PERSON'S INBOX (Tynn #742): a row under the Dashboard that opens only the mail addressed to the person, with its
-     * unread count (`null` = not read yet: no count, never a 0). Absent = this window has no inbox to open.
-     */
-    personInbox?: { unread: number | null; open: boolean; onToggle: () => void } | undefined;
+    /** Genie Mail's unread count, on the Inbox row (Tynn #742); `null` = not read yet: no count, never a 0. */
+    unreadMail?: number | null | undefined;
 }
 
 
@@ -227,28 +232,19 @@ function BrowserDoor({ onOpen, compact = false }: { onOpen: () => void; compact?
 }
 
 /**
- * THE INBOX ROW (Tynn #742; Genie Mail since Tynn #1135): opens what Genie's hosted Mailpit caught, over the page (never a
- * navigation away from it). Mailpit's unread count beside the label, and as Sidebar's dot with its words when collapsed. Not a route the rail
- * highlights: the page under it is still the current one.
+ * THE INBOX ROW (Tynn #742; Genie Mail since Tynn #1135, a page since Tynn #1258). Mailpit's unread count beside the label, and as
+ * Sidebar's dot with its words.
  */
-function InboxRow({ inbox, compact = false }: { inbox: NonNullable<SidebarProps['personInbox']>; compact?: boolean }) {
-    const count = inbox.unread !== null && inbox.unread > 0 ? inbox.unread : null;
-    const words = count === null ? 'Inbox' : `Inbox · ${count} unread`;
+function InboxRow({ unread, current, onNavigate, compact = false }: { unread: number | null; current: string; onNavigate: (route: string) => void; compact?: boolean }) {
+    const count = unread !== null && unread > 0 ? unread : null;
     return (
-        <FancySidebar.Item
-            data-person-inbox-row={inbox.open ? 'open' : 'closed'}
-            onClick={inbox.onToggle}
-            icon={<Icon name="inbox" size="sm" className="shrink-0 text-[var(--fg-4)]" />}
-            badge={!compact && count !== null ? (
+        <NavRow route={mailRoute()} current={current} icon="inbox" label="Inbox" within onNavigate={onNavigate} compact={compact} {...(count !== null ? { dot: 'amber' as const, dotLabel: `${count} unread`, dotTooltip: compact } : {})}>
+            {!compact && count !== null ? (
                 <span data-person-inbox-badge={count} aria-hidden="true" className="ml-auto rounded-sm bg-[var(--warning)]/15 px-1.5 font-mono text-[11px] tabular-nums text-[var(--warning)]">
                     {count > 99 ? '99+' : count}
                 </span>
-            ) : undefined}
-            {...(count !== null ? { dot: 'amber' as const, dotLabel: `${count} unread`, dotTooltip: compact } : compact ? { 'aria-label': words } : {})}
-            className={`${compact ? RAIL_ITEM_COMPACT : RAIL_ITEM}${inbox.open ? ' bg-[var(--bg-2)] text-[var(--fg-1)]' : ''}`}
-        >
-            Inbox
-        </FancySidebar.Item>
+            ) : null}
+        </NavRow>
     );
 }
 
@@ -256,6 +252,11 @@ const ICON_BUTTON = 'flex size-8 shrink-0 items-center justify-center rounded-md
 
 /** Where the rail remembers whether it is collapsed — this device's preference (Tynn #799). */
 const COLLAPSED_KEY = 'genie.rail.collapsed';
+
+/** Whether the person collapsed the sidebar on this device. */
+export function readRailCollapsed(storage: Pick<Storage, 'getItem'> | null): boolean {
+    try { return storage?.getItem(COLLAPSED_KEY) === '1'; } catch { return false; }
+}
 
 function browserStorage(): Pick<Storage, 'getItem' | 'setItem'> | null {
     try { return typeof window === 'undefined' ? null : window.localStorage; } catch { return null; }
@@ -385,7 +386,7 @@ function readShowAsleep(): boolean {
     try { return typeof window !== 'undefined' && window.localStorage.getItem(SHOW_ASLEEP_KEY) === '1'; } catch { return false; }
 }
 
-export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, available, onNavigate, onWakeWorkspace, onAddWorkspace, railStorage, currentWorkspaceId = null, onOpenProcesses, onOpenSites, onOpenBrowser, pulsing, rateLimitAlert = null, settingsAlert = null, agents, onChatAgent, onOpenWorkspaceTerminal, onOpenWorkspaceFiles, personInbox }: SidebarProps) {
+export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, available, onNavigate, onWakeWorkspace, onAddWorkspace, railStorage, currentWorkspaceId = null, onOpenProcesses, onOpenSites, onOpenBrowser, pulsing, rateLimitAlert = null, settingsAlert = null, agents, onChatAgent, onOpenWorkspaceTerminal, onOpenWorkspaceFiles, unreadMail = null, narrow, onCollapse }: SidebarProps) {
     countRender('Sidebar');
     // WHAT SOUNDED AND IS NOT SEEN (Tynn #1057): on the row it belongs to — its workspace's, its agent's, Genie's own agent's,
     // or the Dashboard's for what belongs to no workspace.
@@ -395,9 +396,12 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
     const has = (s: RailSurface): boolean => available.includes(s);
     const storage = railStorage === undefined ? browserStorage() : railStorage;
     // COLLAPSED (Tynn #799): an icon rail where every destination is still one click away; remembered on this device.
-    const [collapsed, setCollapsed] = useState(() => { try { return storage?.getItem(COLLAPSED_KEY) === '1'; } catch { return false; } });
+    const [ownCollapsed, setCollapsed] = useState(() => readRailCollapsed(storage));
+    const collapsed = narrow ? !narrow.over : ownCollapsed;
     const setRail = (next: boolean): void => {
+        if (narrow) { narrow.onOver(!next); return; }
         setCollapsed(next);
+        onCollapse?.(next);
         try { storage?.setItem(COLLAPSED_KEY, next ? '1' : '0'); } catch { /* a preference that cannot be saved still applies now */ }
     };
     // WORKSPACES OR AGENTS (Tynn #687): which list the rail shows; remembered on this device like the collapsed state.
@@ -486,11 +490,10 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
                 {has('dashboard') ? (
                     <NavRow route="genie://dashboard" current={route} icon="layout-list" label="Dashboard" onNavigate={onNavigate} compact cue={machineCue} {...(rateLimitAlert ? { dot: limitDot(rateLimitAlert), dotLabel: rateLimitAlert.label, dotTooltip: true } : badge !== null ? { dot: 'amber' as const, dotLabel: `${badge} waiting`, dotTooltip: true } : {})} />
                 ) : null}
-                {personInbox ? <InboxRow inbox={personInbox} compact /> : null}
+                {has('mail') ? <InboxRow unread={unreadMail} current={route} onNavigate={onNavigate} compact /> : null}
                 {has('genie') ? <NavRow route="genie://agent/genie" current={route} icon="sparkles" label="genie" onNavigate={onNavigate} compact cue={genieCue} /> : null}
                 {has('councils') ? <NavRow route="genie://councils" current={route} icon="vote" label="Councils" within onNavigate={onNavigate} compact /> : null}
                 {has('hosting') ? <NavRow route="genie://hosting" current={route} icon="server" label="Hosting" onNavigate={onNavigate} compact /> : null}
-                {has('compliance') ? <NavRow route="genie://compliance" current={route} icon="scale" label="Compliance" onNavigate={onNavigate} compact /> : null}
                 {has('browser') ? (onOpenBrowser ? <BrowserDoor onOpen={onOpenBrowser} compact /> : <NavRow route="genie://browser" current={route} icon="globe" label="Browser" onNavigate={onNavigate} compact />) : null}
                 {has('settings') ? (
                     <NavRow route="genie://settings" current={route} icon="settings" label="Settings" onNavigate={onNavigate} compact {...(settingsAlert ? { dot: 'amber' as const, dotLabel: settingsAlert.label, dotTooltip: true } : {})} />
@@ -541,9 +544,12 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
     }
 
     return (
+        <>
+        {/* Over the page, its icons' place stays taken, so the page does not move (Tynn #1306). */}
+        {narrow ? <div aria-hidden="true" className="w-12 shrink-0 bg-[var(--bg-1)]" /> : null}
         <div
             data-rail="expanded"
-            className="flex min-h-0 w-52 shrink-0 flex-col gap-2 border-r border-[var(--border-1)] bg-[var(--bg-1)] px-2 py-2.5"
+            className={`flex min-h-0 w-52 shrink-0 flex-col gap-2 border-r border-[var(--border-1)] bg-[var(--bg-1)] px-2 py-2.5${narrow ? ' absolute inset-y-0 left-0 z-40 shadow-2xl' : ''}`}
         >
             {/* THE TOOLS, all at the top (Genie 1's rail header; the owner, 2026-10-19: "Move these icons to the top"): collapse,
                 System, hibernated workspaces and add. */}
@@ -597,7 +603,7 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
                 </NavRow>
             ) : null}
             {/* The person's inbox (Tynn #742): right under the Dashboard, where the owner lives. */}
-            {personInbox ? <InboxRow inbox={personInbox} /> : null}
+            {has('mail') ? <InboxRow unread={unreadMail} current={route} onNavigate={onNavigate} /> : null}
 
             {/*
              * The OS agent — the one agent that is not in a workspace, and present on every
@@ -611,7 +617,6 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
 
             {/* Each named as its surface names itself: Sites / Processes / Services live in Hosting. */}
             {has('hosting') ? <NavRow route="genie://hosting" current={route} icon="server" label="Hosting" onNavigate={onNavigate} /> : null}
-            {has('compliance') ? <NavRow route="genie://compliance" current={route} icon="scale" label="Compliance" onNavigate={onNavigate} /> : null}
             {has('browser') ? (onOpenBrowser ? <BrowserDoor onOpen={onOpenBrowser} /> : <NavRow route="genie://browser" current={route} icon="globe" label="Browser" onNavigate={onNavigate} />) : null}
 
             {/* Settings, as a labelled row: the palette is an accelerator, never the only route to a surface. */}
@@ -727,5 +732,6 @@ export function Sidebar({ route, deckCount, deckStaleCount = null, workspaces, a
             </FancySidebar>
             </div>
         </div>
+        </>
     );
 }

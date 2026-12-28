@@ -1,0 +1,65 @@
+import { askedOf } from './account-settings.js';
+import { turnStopOffered } from './agent-view.js';
+import type { HostActionName } from './host-actions.js';
+import type { LiveSession } from './roster.js';
+
+/** What the host says now, as much of it as ends a press. Anything not there is not known, and ends nothing. */
+export interface HostSays {
+    /** The agents on screen, by id. */
+    readonly sessions?: ReadonlyMap<string, LiveSession | null> | undefined;
+    /** Every agent's row: what holds it. */
+    readonly rows?: readonly { readonly id: string; readonly name?: string | undefined; readonly workspaceId?: string | undefined; readonly limit?: { readonly state: string } | null | undefined; readonly accountPaused?: unknown }[] | undefined;
+    /** The runs under way: when each started tells one from the next. `null` = not known. */
+    readonly flows?: readonly { readonly flowId: string; readonly at: string }[] | null | undefined;
+    /** The switch offers standing. `null` = not known. */
+    readonly offers?: readonly { readonly id: string }[] | null | undefined;
+    /** The accounts known. A press on one being added is named by `askedOf` (account-settings.ts): it has no id yet. */
+    readonly accounts?: readonly { readonly id: string; readonly label: string; readonly active: boolean; readonly usage?: { readonly state: string } | undefined }[] | undefined;
+    /** Why Genie's own tools do not serve. `null` = they do; absent = not known. */
+    readonly mcp?: { readonly trying: boolean } | null | undefined;
+    /** The share links listed, and where: a workspace's own list is not the machine's. */
+    readonly links?: { readonly of: string; readonly ids: readonly string[] } | undefined;
+    readonly update?: { readonly phase: string; readonly installing?: { readonly step: string } | undefined } | null | undefined;
+}
+
+/** `null`: this action is safe to repeat, and ends with its answer. */
+function outcome(action: HostActionName, of: string, now: HostSays): boolean | null {
+    const session = now.sessions?.get(of), row = now.rows?.find((r) => r.id === of), update = now.update;
+    switch (action) {
+        // Named by its workspace and its name: it has no id until it is on the list.
+        case 'agent.mount': return now.rows !== undefined && now.rows.some((r) => `${r.workspaceId}/${r.name}` === of);
+        case 'agent.unmount': case 'agent.delete': return now.rows !== undefined && row === undefined;
+        case 'agent.start': return session?.running === true;
+        case 'agent.stop': return session !== undefined && session?.running !== true;
+        case 'agent.stop-turn': return session !== undefined && !turnStopOffered(session);
+        case 'agent.resume-limit': return row !== undefined && (row.limit == null || row.limit.state === 'open');
+        case 'agent.account-retry': return row !== undefined && row.accountPaused == null;
+        case 'accounts.dismiss-offer': return now.offers != null && !now.offers.some((o) => o.id === of);
+        case 'accounts.switch': return now.accounts !== undefined && now.accounts.some((a) => (a.id === of ? a.active : askedOf({ kind: 'use-another', method: 'console', label: a.label }) === of));
+        case 'accounts.read-usage': return now.accounts !== undefined && now.accounts.some((a) => a.id === of && a.usage?.state === 'reading');
+        case 'mcp.retry': return now.mcp === null;
+        case 'update.download': return update != null && update.phase !== 'available';
+        case 'update.install': return update != null && update.phase === 'installing';
+        case 'update.force': return update != null && update.installing?.step !== 'waiting';
+        default: return null;
+    }
+}
+
+/**
+ * WHAT ENDS A PRESS WITHOUT ITS ANSWER (Tynn #1285): the host shows the outcome, and did not when it last spoke. For everything
+ * that is not safe to repeat (core/host-actions.ts), so no button stays held by a press whose work is over.
+ */
+export function pressOver(action: HostActionName, of: string, before: HostSays | null, now: HostSays): boolean {
+    // A try that began has ended, or the run that was stopped is not the one there now.
+    if (action === 'mcp.retry' && before?.mcp?.trying === true && now.mcp?.trying === false) return true;
+    if (action === 'flow.stop') {
+        const was = before?.flows?.find((f) => f.flowId === of);
+        return was !== undefined && now.flows != null && !now.flows.some((f) => f.flowId === of && f.at === was.at);
+    }
+    // The link that was asked for is in the list it was asked from.
+    if (action === 'access.new-link') {
+        const was = before?.links, is = now.links;
+        return was?.of === of && is?.of === of && is.ids.some((id) => !was.ids.includes(id));
+    }
+    return outcome(action, of, now) === true && (before === null || outcome(action, of, before) !== true);
+}

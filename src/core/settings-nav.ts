@@ -13,7 +13,7 @@ export type SectionId =
     | 'general' | 'notifications' | 'keyboard' | 'appearance'
     | 'tynn' | 'github'
     | 'providers' | 'workspace-defaults' | 'prompts' | 'agent-mcp' | 'plugins'
-    | 'remote'
+    | 'remote' | 'access'
     | 'terminals' | 'toolchain';
 
 export interface NavItem {
@@ -57,7 +57,11 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     },
     {
         label: 'Network',
-        items: [{ id: 'remote', label: 'Remote access', icon: 'smartphone' }],
+        items: [
+            { id: 'remote', label: 'Remote access', icon: 'smartphone' },
+            // Of the machine this Genie runs on, so only in its own window (Tynn #1292).
+            { id: 'access', label: 'Who has access', icon: 'users' },
+        ],
     },
     {
         label: 'System',
@@ -69,6 +73,9 @@ export const NAV_GROUPS: readonly NavGroup[] = [
 ];
 
 const SECTIONS: readonly SectionId[] = NAV_GROUPS.flatMap((g) => g.items.map((i) => i.id));
+
+/** The menu as this window has it: Who has access only with this machine's own answers (Tynn #1292), never while it shows another one. */
+export const navGroupsFor = (own: boolean): readonly NavGroup[] => (own ? NAV_GROUPS : NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => i.id !== 'access') })));
 
 /** Kept, never drawn: bookkeeping and one workspace's own layout. (GitHub is no setting: its card reads GitHub itself.) */
 export const NOT_DRAWN: readonly string[] = [
@@ -108,7 +115,7 @@ const PLACE: Readonly<Record<string, SectionId>> = {
     // Beside it (Tynn #1089).
     when_active_account_out: 'providers',
     // Under a provider's accounts (Tynn #1182).
-    account_settings_follow: 'providers',
+    account_settings_follow: 'providers', account_plugin_servers: 'providers',
 };
 
 /** The page a setting is on, or `null` when it is not drawn. Every alert sound (and its custom file) is under Notifications. */

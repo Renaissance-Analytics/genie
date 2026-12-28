@@ -29,13 +29,8 @@ function isProviderOn(cmd: string, thread: string): boolean {
     return new RegExp(`(?:^|\\s)--resume\\s+${escape(thread)}(?=["\\s]|$)`).test(cmd);
 }
 
-/** For each agent with a leftover: the pids to end — each root first, then everything under it. */
-export function leftoverProviders(
-    rows: readonly ProcessRow[],
-    sessions: readonly { readonly name: string; readonly threadId: string | null }[],
-    /** The running Genie: everything under it, at any depth, is its own and never swept. */
-    selfPid: number | null = null,
-): Array<{ agent: string; pids: number[] }> {
+/** The pids of every process `is` names that is not under `selfPid`: each root first, then everything under it. */
+export function processTreesOf(rows: readonly ProcessRow[], is: (row: ProcessRow) => boolean, selfPid: number | null = null): number[] {
     const children = new Map<number, number[]>();
     for (const r of rows) {
         const list = children.get(r.ppid);
@@ -52,23 +47,33 @@ export function leftoverProviders(
         }
         return false;
     };
+    const matched = new Set(rows.filter((r) => is(r) && !underSelf(r.pid)).map((r) => r.pid));
+    const pids: number[] = [];
+    const seen = new Set<number>();
+    const queue = rows.filter((r) => matched.has(r.pid) && !matched.has(r.ppid)).map((r) => r.pid);
+    while (queue.length > 0) {
+        const pid = queue.shift()!;
+        if (seen.has(pid)) continue;
+        seen.add(pid);
+        pids.push(pid);
+        for (const c of children.get(pid) ?? []) queue.push(c);
+    }
+    return pids;
+}
+
+/** For each agent with a leftover: the pids to end — each root first, then everything under it. */
+export function leftoverProviders(
+    rows: readonly ProcessRow[],
+    sessions: readonly { readonly name: string; readonly threadId: string | null }[],
+    /** The running Genie: everything under it, at any depth, is its own and never swept. */
+    selfPid: number | null = null,
+): Array<{ agent: string; pids: number[] }> {
     const out: Array<{ agent: string; pids: number[] }> = [];
     for (const s of sessions) {
         if (s.threadId === null || !threadIdIsResumable(s.threadId)) continue;
         const thread = s.threadId;
-        const matched = new Set(rows.filter((r) => isProviderOn(r.cmd, thread) && !underSelf(r.pid)).map((r) => r.pid));
-        if (matched.size === 0) continue;
-        const roots = rows.filter((r) => matched.has(r.pid) && !matched.has(r.ppid)).map((r) => r.pid);
-        const pids: number[] = [];
-        const seen = new Set<number>();
-        const queue = [...roots];
-        while (queue.length > 0) {
-            const pid = queue.shift()!;
-            if (seen.has(pid)) continue;
-            seen.add(pid);
-            pids.push(pid);
-            for (const c of children.get(pid) ?? []) queue.push(c);
-        }
+        const pids = processTreesOf(rows, (r) => isProviderOn(r.cmd, thread), selfPid);
+        if (pids.length === 0) continue;
         out.push({ agent: s.name, pids });
     }
     return out;

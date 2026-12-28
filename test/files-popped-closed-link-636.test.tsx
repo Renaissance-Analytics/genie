@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GenieBridge } from '../src/renderer/bridge.js';
+import { filesWindowsRig } from './helpers/unsaved-port.js';
 import { useFilesPopped } from '../src/renderer/use-files-popped.js';
 
 // Explicit promise-shaped read boundary records escaped failures; the hook and React lifecycle are real.
@@ -27,7 +28,7 @@ function fixture() {
     const port: NonNullable<GenieBridge['files']['windows']> = {
         list,
         onChange: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
-        popOut: async () => {}, bringBack: async () => {},
+        popOut: async () => {}, bringBack: async () => {}, unsaved: filesWindowsRig().port.unsaved,
     };
     return { port, read, list, listeners, push: (value: string[]) => { for (const listener of listeners) listener(value); } };
 }

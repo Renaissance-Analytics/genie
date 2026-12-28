@@ -134,7 +134,7 @@ describe('S11: the Accounts block in Settings → Providers', () => {
         render();
         expect([...host.querySelectorAll('[data-settings-account]')].map((r) => r.getAttribute('data-settings-account'))).toEqual([A, B]);
         expect(row(A).textContent).toContain('Work Max');
-        expect(row(A).querySelector('[data-account-plan]')!.textContent).toBe('max');
+        expect(row(A).querySelector('[data-account-plan]')!.textContent).toBe('Max or Ultra');
         // An unknown plan draws no chip, as in the popover (Tynn #988, #1181).
         expect(row(B).querySelector('[data-account-plan]')).toBeNull();
         expect(row(A).querySelector('[data-account-usage="5h"]')!.textContent).toContain('60% used');

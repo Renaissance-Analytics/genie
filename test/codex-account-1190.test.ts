@@ -7,7 +7,8 @@ import type { AccountRecord } from '../src/core/accounts.js';
 import { isCodexSignInUrl } from '../src/core/codex-accounts.js';
 import { tomlStatements, withOwnStores, withTrustedFolder } from '../src/core/codex-config.js';
 import { agentRecord, mintAgentId } from '../src/core/identity.js';
-import { sameProcess, subtreeOf, systemProcessTree, type ProcessInfo, type ProcessTree } from '../src/core/process-tree.js';
+import { type ProcessInfo, type ProcessTree } from '../src/core/process-tree.js';
+import { ownTree } from './helpers/own-tree.js';
 import { AccountsHost, type AccountsOptions } from '../src/main/accounts-host.js';
 import { ClaudeSignIns, CODEX_SIGN_IN, type ClaudeLoginOptions } from '../src/main/claude-sign-ins.js';
 import { claudeSignedInNow } from '../src/main/claude-accounts-live.js';
@@ -97,50 +98,50 @@ describe('removing it: the links go as links first, and nothing of the main acco
         put(join(own, 'log', 'deep', 'own.log'), 'its own');
     });
 
-    it('the folder goes, the main account keeps every conversation', () => {
-        expect(removeCodexAccountDir(own, accounts())).toEqual({ ok: true });
+    it('the folder goes, the main account keeps every conversation', async () => {
+        expect(await removeCodexAccountDir(own, accounts())).toEqual({ ok: true });
         expect(existsSync(own)).toBe(false);
         expect(mainHas()).toEqual(history);
         // Again: nothing left to do.
-        expect(removeCodexAccountDir(own, accounts())).toEqual({ ok: true });
+        expect(await removeCodexAccountDir(own, accounts())).toEqual({ ok: true });
     });
 
-    it('a link that did not come off: nothing at all is deleted, and it can be finished later', () => {
+    it('a link that did not come off: nothing at all is deleted, and it can be finished later', async () => {
         const tried: string[] = [];
-        expect(removeCodexAccountDir(own, accounts(), (path) => { tried.push(path); })).toMatchObject({ ok: false, partial: true });
+        expect(await removeCodexAccountDir(own, accounts(), (path) => { tried.push(path); })).toMatchObject({ ok: false, partial: true });
         expect(tried).toEqual([join(own, 'sessions'), join(own, 'archived_sessions')]);
         expect(readFileSync(join(own, 'log', 'deep', 'own.log'), 'utf8')).toBe('its own');
         expect(mainHas()).toEqual(history);
-        expect(removeCodexAccountDir(own, accounts())).toEqual({ ok: true });
+        expect(await removeCodexAccountDir(own, accounts())).toEqual({ ok: true });
     });
 
-    it.each(['sessions', 'archived_sessions'])('its own conversations in %s are the person\'s: the folder stays, both links too', (name) => {
+    it.each(['sessions', 'archived_sessions'])('its own conversations in %s are the person\'s: the folder stays, both links too', async (name) => {
         rmSync(join(own, name)); put(join(own, name, 'mine.jsonl'), 'mine');
         const other = name === 'sessions' ? 'archived_sessions' : 'sessions';
-        const answer = removeCodexAccountDir(own, accounts());
-        expect(answer).toMatchObject({ ok: false, reason: expect.stringMatching(/own conversations/) });
+        const answer = await removeCodexAccountDir(own, accounts());
+        expect(answer).toMatchObject({ ok: false, reason: expect.stringMatching(/^There are chats in this account's folder that are nowhere else/) });
         expect(answer).not.toHaveProperty('partial');
         expect(readFileSync(join(own, name, 'mine.jsonl'), 'utf8')).toBe('mine');
         expect(lstatSync(join(own, other)).isSymbolicLink()).toBe(true);
         expect(mainHas()).toEqual(history);
     });
 
-    it('any other link in it goes as a link', () => {
+    it('any other link in it goes as a link', async () => {
         put(join(dir, 'elsewhere', 'kept.txt'), 'kept');
         symlinkSync(join(dir, 'elsewhere'), join(own, 'log', 'elsewhere'), WINDOWS ? 'junction' : 'dir');
-        expect(removeCodexAccountDir(own, accounts())).toEqual({ ok: true });
+        expect(await removeCodexAccountDir(own, accounts())).toEqual({ ok: true });
         expect(readFileSync(join(dir, 'elsewhere', 'kept.txt'), 'utf8')).toBe('kept');
     });
 
-    it('a folder Genie did not make is never touched: the main one, another place, or a link', () => {
+    it('a folder Genie did not make is never touched: the main one, another place, or a link', async () => {
         for (const place of [main, join(dir, 'accounts', 'codex', 'mine'), join(dir, `account_${'1'.repeat(32)}`)]) {
             put(join(place, 'x.txt'), 'x');
-            const answer = removeCodexAccountDir(place, accounts());
+            const answer = await removeCodexAccountDir(place, accounts());
             expect(answer).toMatchObject({ ok: false, reason: expect.stringMatching(/not a folder Genie made/) });
             expect(readFileSync(join(place, 'x.txt'), 'utf8')).toBe('x');
         }
         const alias = join(accounts(), `account_${'2'.repeat(32)}`); symlinkSync(main, alias, WINDOWS ? 'junction' : 'dir');
-        expect(removeCodexAccountDir(alias, accounts())).toMatchObject({ ok: false, reason: expect.stringMatching(/not a plain folder/) });
+        expect(await removeCodexAccountDir(alias, accounts())).toMatchObject({ ok: false, reason: expect.stringMatching(/not a plain folder/) });
         expect(mainHas()).toEqual(history);
     });
 });
@@ -279,21 +280,6 @@ describe('the book', () => {
     });
 });
 
-/**
- * The machine's processes, but only this worker's own: a stop here can neither see nor end what another worker started. One seen under
- * this worker once stays its own, so one whose parent ended first is not lost sight of.
- */
-function ownTree(): ProcessTree {
-    let seen: ProcessInfo[] = [];
-    const own = (table: readonly ProcessInfo[] | null): readonly ProcessInfo[] | null => {
-        if (table === null) return null;
-        const self = table.filter((p) => p.pid === process.pid);
-        seen = subtreeOf(table, [...self, ...seen.filter((s) => table.some((p) => sameProcess(p, s)))]);
-        return seen;
-    };
-    return { ...systemProcessTree, snapshot: () => own(systemProcessTree.snapshot()), read: async () => own(await systemProcessTree.read!()) };
-}
-
 describe('what runs on the account runs in its folder', () => {
     const account = (over: Partial<AccountRecord> = {}): AccountRecord => ({ id: `account_${'1'.repeat(32)}`, provider: 'codex', label: 'Second', labelEdited: true, home: main, legacy: false, identity: { name: null, email: null, plan: null }, createdAt: '2026-12-22T00:00:00Z', configDir: own, ...over });
     const homes = (env: Readonly<Record<string, string | undefined>> | undefined) => Object.entries(env ?? {}).filter(([k]) => /^codex_home$/i.test(k));
@@ -425,7 +411,7 @@ describe('nothing starts on an account that no longer shares the conversations',
         const r = await rig();
         break_(r.home);
         const started = r.host.start(r.record, dir);
-        expect(started).toMatchObject({ ok: false, reason: expect.stringMatching(/^Second: .*its own conversations.*Switch to another Codex account, then start this agent again\.$/) });
+        expect(started).toMatchObject({ ok: false, reason: expect.stringMatching(/^Second: .*this account's folder has some of its own.*Switch to another Codex account, then start this agent again\.$/) });
         expect(r.host.refusals.get(r.record.id)).toBe((started as { reason: string }).reason);
         await new Promise((done) => setTimeout(done, 100));
         expect(r.spawned()).toBe(0);
@@ -439,7 +425,7 @@ describe('nothing starts on an account that no longer shares the conversations',
         expect(r.host.start(r.record, dir)).toEqual({ ok: true });
         await vi.waitFor(() => expect(r.spawned() > 0 || Boolean(r.host.probe(r.record.id)?.failure)).toBe(true), { timeout: 10_000 });
         expect(r.spawned()).toBe(0);
-        expect(JSON.stringify(r.host.probe(r.record.id)?.failure)).toMatch(/no longer shares your conversations/);
+        expect(JSON.stringify(r.host.probe(r.record.id)?.failure)).toMatch(/no longer leads to the chats on this computer/);
     });
 
     it('a link that is only gone is made again, and it starts', async () => {
@@ -480,6 +466,29 @@ describe('asked in its own folder', () => {
         await expect(readCodexUsage(own, CLI)).rejects.toMatchObject({ code: 'no-reading' });
     }, 60_000);
 
+    it('a saved sign-in Codex was refused is signed out, for who is there and for the limits (Tynn #1325)', async () => {
+        standin('account', { type: 'chatgpt', email: 'second@example.invalid', planType: 'plus' });
+        standin('refused', 'at-once');
+        expect(await describeCodexAccount(own, CLI)).toEqual({ signedIn: false });
+        await expect(readCodexUsage(own, CLI)).rejects.toMatchObject({ code: 'signed-out' });
+        expect(asked()).not.toContain('REFRESH');
+        // Refused only when its limits are asked for.
+        standin('refused', 'at-limits');
+        expect(await describeCodexAccount(own, CLI)).toMatchObject({ signedIn: true });
+        await expect(readCodexUsage(own, CLI)).rejects.toMatchObject({ code: 'signed-out' });
+    }, 60_000);
+
+    it('with no network it is not known, never signed out (Tynn #1325)', async () => {
+        standin('account', { type: 'chatgpt', email: 'second@example.invalid', planType: 'plus' });
+        standin('offline', true);
+        await expect(describeCodexAccount(own, CLI)).rejects.toMatchObject({ code: 'failed', message: 'workspace routing discovery failed' });
+        await expect(readCodexUsage(own, CLI)).rejects.toMatchObject({ code: 'failed' });
+        rmSync(join(own, 'standin-offline.json'));
+        // Signed in, and only its limits are an error: that is what is said, and it stays signed in.
+        const why = await readCodexUsage(own, CLI).catch((error: unknown) => error);
+        expect(why).toMatchObject({ code: 'failed', message: 'no limits here' });
+    }, 60_000);
+
     it('sign in: Codex\'s own page is handed on, and it answers with who came in', async () => {
         standin('login', { end: 'success' });
         const urls: string[] = [];
@@ -487,6 +496,21 @@ describe('asked in its own folder', () => {
         expect(urls).toEqual(['https://auth.openai.com/oauth/authorize?client_id=standin']);
         standin('login', { end: 'success', together: true });
         expect(await signInCodexAccount(own, { onUrl: () => {} }, CLI)).toMatchObject({ signedIn: true });
+    }, 60_000);
+
+    it('Codex is not cut off once it answered: its input is closed and it ends by itself; a sign-in the person cancels ends at once (Tynn #1378)', async () => {
+        standin('account', { type: 'chatgpt', email: 'second@example.invalid', planType: 'plus' });
+        standin('saves', true);
+        const saved = () => asked().filter((l) => l === 'saved').length;
+        expect(await describeCodexAccount(own, CLI)).toMatchObject({ signedIn: true });
+        expect(saved()).toBe(1);
+        standin('login', { end: 'success' });
+        expect(await signInCodexAccount(own, { onUrl: () => {} }, CLI)).toMatchObject({ signedIn: true });
+        expect(saved()).toBe(2);
+        standin('login', {});
+        const stop = new AbortController();
+        await expect(signInCodexAccount(own, { onUrl: () => { stop.abort(); }, signal: stop.signal }, CLI)).rejects.toMatchObject({ code: 'aborted' });
+        expect(saved()).toBe(2);
     }, 60_000);
 
     it('sign in refused, cancelled, too long, or on a page that is not OpenAI\'s: said, and nobody is signed in', async () => {
@@ -534,7 +558,7 @@ describe('signing in, with the steps and words of a Claude account', () => {
             setActive: async () => {}, activated: (p) => { told.push(`activated ${p}`); }, recordIdentity: async () => {}, forget: async (id) => { book.delete(id); }, removeDir: () => ({ ok: true }),
             open: async (u) => { opened.push(u); }, changed: () => {}, tell: (words, retry) => { said.push({ words, retry }); }, platform: 'linux',
             login: (_d, options) => new Promise((res, rej) => { logins.push({ options, resolve: res, reject: rej }); }),
-            logout: async () => {}, describe: async () => ({ signedIn: false }), inUse: () => 0, signedInNow: async () => false, prepare: () => {}, ended: () => {}, signedInActive: () => {}, signedIn: (id) => { told.push(`signed in ${id}`); },
+            logout: async () => {}, describe: async () => ({ signedIn: false }), inUse: () => 0, payment: async () => ({ payment: 'subscription', billedTo: null }), agents: () => 0, signedInNow: async () => false, prepare: () => {}, ended: () => {}, signedInActive: () => {}, signedIn: (id) => { told.push(`signed in ${id}`); },
         });
         return { s, book, said, opened, told, logins };
     };
@@ -564,7 +588,7 @@ describe('signing in, with the steps and words of a Claude account', () => {
         const s = new ClaudeSignIns({
             cli: CODEX_SIGN_IN, get: (id) => book.find((a) => a.id === id) ?? null, activeId: () => active, addClaude: async () => { throw new Error('no account is made'); },
             setActive: async (id) => { active = id; }, activated: (p, id) => { told.push(`${p} ${id}`); }, recordIdentity: async () => {}, forget: async () => {}, removeDir: () => ({ ok: true }), open: async () => {}, changed: () => {}, tell: () => {}, platform: 'linux',
-            login, logout: async () => {}, describe: async () => ({ signedIn: false }), inUse: () => 0, prepare: () => {}, ended: () => {}, signedInActive: () => {}, signedIn: () => {},
+            login, logout: async () => {}, describe: async () => ({ signedIn: false }), inUse: () => 0, payment: async () => ({ payment: 'subscription', billedTo: null }), agents: () => 0, prepare: () => {}, ended: () => {}, signedInActive: () => {}, signedIn: () => {},
             signedInNow: (a) => claudeSignedInNow(a, { accounts: () => book, describe: (home) => describeCodexAccount(home ?? '', CLI), defaultDir: () => main }),
         });
         expect(await s.switchTo('account_legacy_codex')).toEqual({ ok: true });

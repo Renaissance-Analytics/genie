@@ -1,6 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { earlierRuns, needsYouCount, type DeckItem } from '../src/core/deck.js';
+import { readQuestionDraft } from '../src/core/kept-question-draft.js';
+import { noLongerAsked, writeDraft } from '../src/core/question-drafts.js';
 import { QuestionWindow, type QuestionView } from '../src/main/question-window.js';
 import { QuestionApp } from '../src/renderer/components/QuestionApp.js';
 import { control } from './helpers/control-markup.js';
@@ -70,6 +72,25 @@ describe('the ForceTheQuestion window', () => {
         const h = harness([q('b', 20), q('a', 10)]);
         h.ctl.changed();
         expect(h.log).toEqual(['open', 'show a +1']);
+    });
+
+    it('withdrawn while written in, then emptied: it stays on screen until the person is done with it (Tynn #1250)', () => {
+        const a = q('a', 10), b = q('b', 20);
+        const read = (note: string) => readQuestionDraft('a', writeDraft(null, noLongerAsked(a), a, { selections: [[]], notes: [note] }))!;
+        const h = harness([a, b]);
+        h.ctl.changed();
+        h.ctl.draft('a', read('use the'));
+        h.set([b]);
+        expect(h.log.at(-1)).toBe('show a +1');
+        h.ctl.draft('a', read(''));
+        h.ctl.changed();
+        expect(h.log.at(-1)).toBe('show a +1');
+        // Looked at another one and back: it is still in the list.
+        h.ctl.select('b');
+        h.ctl.select('a');
+        expect(h.log.at(-1)).toBe('show a +1');
+        h.ctl.done('a');
+        expect(h.log.at(-1)).toBe('show b +0');
     });
 
     it('an older question arriving never swaps the one on screen', () => {

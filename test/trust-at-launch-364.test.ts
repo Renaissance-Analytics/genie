@@ -115,30 +115,30 @@ describe('Take Over reads the verdict at each click (item 1)', () => {
             terminals: { open: (o: { cwd: string; command: string }) => { opened.push(o); return { id: `term_${opened.length}`, pid: 1, shell: o.command, scrollback: '' }; }, close: () => true, onData: () => () => {}, onExit: () => () => {} } as never,
             openWindow: () => {},
         });
-        const service = new TakeOverService({ host, find: (id) => (id === atlas.id ? atlas : null), workspacePath: () => '/w/acme', tuiFor: () => 'claude', onChange: () => {}, untrustedNow });
+        const service = new TakeOverService({ host, find: (id) => (id === atlas.id ? atlas : null), workspacePath: () => '/w/acme', launchFor: async () => ({ ok: true, command: 'claude', ended: () => {} }), onChange: () => {}, untrustedNow });
         return { service, opened };
     }
 
-    it('untrusted: refused, no terminal opens, and the reason sends the person to the workspace\'s Trust step', () => {
+    it('untrusted: refused, no terminal opens, and the reason sends the person to the workspace\'s Trust step', async () => {
         const r = rig(() => true);
-        const started = r.service.start(atlas.id);
+        const started = await r.service.start(atlas.id);
         expect(started.ok).toBe(false);
         expect(started.ok === false && started.reason).toMatch(/Trust this workspace/);
         expect(r.opened).toEqual([]);
     });
 
-    it('read at the click, not kept: refused while untrusted, and the next click after the person trusts it starts the TUI', () => {
+    it('read at the click, not kept: refused while untrusted, and the next click after the person trusts it starts the TUI', async () => {
         let untrusted = true;
         const r = rig(() => untrusted);
-        expect(r.service.start(atlas.id).ok).toBe(false);
+        expect((await r.service.start(atlas.id)).ok).toBe(false);
         untrusted = false;
-        expect(r.service.start(atlas.id)).toEqual({ ok: true, terminalId: 'term_1', started: true });
+        expect(await r.service.start(atlas.id)).toEqual({ ok: true, terminalId: 'term_1', started: true });
         expect(r.opened).toHaveLength(1);
     });
 
-    it('CONTROL: trusted, the TUI starts in the workspace', () => {
+    it('CONTROL: trusted, the TUI starts in the workspace', async () => {
         const r = rig(() => false);
-        expect(r.service.start(atlas.id)).toEqual({ ok: true, terminalId: 'term_1', started: true });
+        expect(await r.service.start(atlas.id)).toEqual({ ok: true, terminalId: 'term_1', started: true });
         expect(r.opened[0]).toMatchObject({ cwd: '/w/acme', command: 'claude' });
     });
 
