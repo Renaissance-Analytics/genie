@@ -63,6 +63,7 @@ describe('which bodies the app wrote', () => {
         const inside = ['--in', 'Content-Type: text/html', '', '<p>x</p>', '--in--'];
         const files = (...headers: string[]) => mail(...HEAD, 'Content-Type: multipart/mixed; boundary=out', '', '--out', 'Content-Type: multipart/related; boundary="in"', '', ...inside, '--out', ...headers, '', 'a note', '--out--', '');
         expect(bodiesOf(files('Content-Type: text/plain', 'Content-Disposition: attachment; filename="notes.txt"'), true)).toEqual({ text: 'missing', html: 'there' });
+        expect(bodiesOf(files('Content-Type: text/plain', 'Content-Disposition: attachment'), true)).toEqual({ text: 'missing', html: 'there' });
         expect(bodiesOf(files('Content-Type: text/plain; name="notes.txt"'), true)).toEqual({ text: 'missing', html: 'there' });
         expect(bodiesOf(files('Content-Type: text/plain'), true)).toEqual({ text: 'there', html: 'there' });
     });

@@ -85,9 +85,11 @@ describe('its width', () => {
         await open(mail());
         const frame = () => $('iframe[data-mail-html]')!;
         expect([frame().style.width, frame().style.minWidth]).toEqual(['100%', '600px']);
+        expect(frame().getAttribute('srcdoc')).not.toContain('scrollbar-width');
         await click('[data-mail-wide="phone"]');
         expect([frame().style.width, frame().style.minWidth]).toEqual(['390px', '']);
-        // A line on the frame would take its px from the 390.
+        // A line on the frame would take its px from the 390, and so would a scroll bar.
+        expect(frame().getAttribute('srcdoc')).toContain('html{scrollbar-width:none!important}');
         expect(frame().className).toContain('border-0');
         expect($('[data-mail-wide="phone"]')!.getAttribute('aria-pressed')).toBe('true');
     });
@@ -126,6 +128,8 @@ describe('what is missing is said', () => {
 
     it('CONTROL: with both, or when it is not known, nothing is said to be missing', async () => {
         for (const text of ['there', null] as const) {
+            // Closed first: a mail that is open is not read again.
+            await act(async () => { root.render(null); });
             await open(mail({ details: details({ bodies: { text, html: 'there' } }) }));
             await tab('text');
             expect($('[data-mail-finding], [data-mail-no-text]'), String(text)).toBeNull();

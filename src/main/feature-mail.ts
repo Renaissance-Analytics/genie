@@ -1,6 +1,6 @@
-import { GENIE_MAIL_LIST_MAX, MAIL_HTML_MAX, setupWords, type GenieMailFile, type GenieMailItem, type GenieMailList, type GenieMailMessage, type GenieMailPictures, type GenieMailSection, type GenieMailSetup, type GenieMailSource } from '../core/genie-mail-inbox.js';
+import { GENIE_MAIL_LIST_MAX, MAIL_HTML_MAX, setupWords, type GenieMailFile, type GenieMailItem, type GenieMailList, type GenieMailDetails, type GenieMailMessage, type GenieMailPictures, type GenieMailSection, type GenieMailSetup, type GenieMailSource } from '../core/genie-mail-inbox.js';
 import { idsShown, keptDays, MAIL_KEPT_FIRST, MAIL_KEPT_KEY, mailGroups, olderMail, whoseMail, type GenieMailDone, type GenieMailWhose, type MailShow } from '../core/genie-mail-keep.js';
-import { bodiesOf, headersOf, MAIL_FILE_MAX, MAIL_FILE_PIECE, MAIL_RAW_LOOKED_AT, MAIL_RAW_SHOWN, MAIL_TEXT_MAX, type MailBodies } from '../core/mail-source.js';
+import { bodiesOf, headersOf, sentHeaders, MAIL_FILE_MAX, MAIL_FILE_PIECE, MAIL_RAW_LOOKED_AT, MAIL_RAW_SHOWN, MAIL_TEXT_MAX } from '../core/mail-source.js';
 import type { Inbox } from '../core/mail.js';
 import { routeMessage, type MailSource, type MailSummary } from '../core/mail-routing.js';
 import type { MailEventsSource, MailEventsSubscription } from './mailpit-events.js';
@@ -130,13 +130,15 @@ export function mailItemOf(s: MailpitSummary, inboxes: readonly Inbox[], source:
     };
 }
 
+type MailOwn = Pick<GenieMailDetails, 'bodies' | 'sent'>;
+const NOT_READ: MailOwn = { bodies: { text: null, html: null }, sent: null };
 const fileOf = (a: MailpitPart) => ({ name: a.FileName, size: a.Size, type: a.ContentType, part: a.PartID });
 
 /**
  * One message as the Inbox opens it, but for its HTML (`read` adds that). Mailpit marked it read by being asked for it. Routed on
  * its recipients (the whole message carries no SMTP user, so an inbox that only SENT it is not named here).
  */
-export function mailMessageOf(m: MailpitMessage, inboxes: readonly Inbox[], source: MailSource, name: (id: string) => string | null, bodies: MailBodies = { text: null, html: null }): GenieMailMessage {
+export function mailMessageOf(m: MailpitMessage, inboxes: readonly Inbox[], source: MailSource, name: (id: string) => string | null, own: MailOwn = NOT_READ): GenieMailMessage {
     const text = typeof m.Text === 'string' ? m.Text : '';
     const html = typeof m.HTML === 'string' ? m.HTML : '';
     const summaryLike: MailSummary = { ID: m.ID, From: m.From ?? null, To: m.To ?? [], Cc: m.Cc ?? [], Bcc: m.Bcc ?? [] };
@@ -154,7 +156,7 @@ export function mailMessageOf(m: MailpitMessage, inboxes: readonly Inbox[], sour
         attachmentFiles: [...(m.Attachments ?? []).map((a) => fileOf(a)), ...(m.Inline ?? []).map((a) => ({ ...fileOf(a), inline: true }))],
         text: text.slice(0, MAIL_TEXT_MAX),
         ...(text.length > MAIL_TEXT_MAX ? { textCut: true } : {}),
-        details: { bcc: addresses(m.Bcc), replyTo: addresses(m.ReplyTo), returnPath: m.ReturnPath ?? '', messageId: m.MessageID ?? '', size: m.Size, bodies, sent: null },
+        details: { bcc: addresses(m.Bcc), replyTo: addresses(m.ReplyTo), returnPath: m.ReturnPath ?? '', messageId: m.MessageID ?? '', size: m.Size, ...own },
         htmlOnly: text.trim() === '' && html.trim() !== '',
         ...routed(summaryLike, inboxes, source, name),
     };
@@ -405,7 +407,7 @@ export class PersonMail {
     /** One message. Mailpit marks it read; the count is read again and the window told. */
     async read(id: string): Promise<GenieMailMessage> {
         const { reader, message } = await this.#message(id);
-        const view = mailMessageOf(message, this.#port!.inboxes(), reader.source, (w) => this.#port!.workspaceName(w), await this.#bodies(reader, id));
+        const view = mailMessageOf(message, this.#port!.inboxes(), reader.source, (w) => this.#port!.workspaceName(w), await this.#own(reader, id));
         await this.refresh();
         this.#tell(true);
         const html = typeof message.HTML === 'string' ? message.HTML : '';
@@ -419,10 +421,12 @@ export class PersonMail {
         };
     }
 
-    /** Which bodies the app wrote (Tynn #498): Mailpit makes a text from the HTML and does not say so. Not known when its source is not read. */
-    async #bodies(reader: MailpitReader, id: string): Promise<MailBodies> {
+    /** What the app wrote itself (Tynn #498): Mailpit makes a text from the HTML, and headers, and does not say so. Not known when its source is not read. */
+    async #own(reader: MailpitReader, id: string): Promise<MailOwn> {
         const read = await reader.raw?.(id, MAIL_RAW_LOOKED_AT).catch(() => null) ?? null;
-        return read ? bodiesOf(Buffer.from(read.bytes).toString('latin1'), read.whole) : { text: null, html: null };
+        if (!read) return NOT_READ;
+        const raw = Buffer.from(read.bytes).toString('latin1');
+        return { bodies: bodiesOf(raw, read.whole), sent: sentHeaders(raw) };
     }
 
     #rawOf(id: string): { reader: MailpitReader; raw: NonNullable<MailpitReader['raw']> } {

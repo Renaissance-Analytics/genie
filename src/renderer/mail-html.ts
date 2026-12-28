@@ -10,6 +10,8 @@
  */
 const POLICY = "default-src 'none'; img-src data:; style-src 'unsafe-inline'";
 /** Under the mail's own styles: paper, since mails are written for it; and a wide picture fits the page. */
+/** On a phone the scroll bar takes no room: with one the mail would have 375 of its 390 px. */
+const NO_BAR = '@layer{html{scrollbar-width:none!important}}';
 const PAPER = 'html{background:#fff;color:#111;color-scheme:light}body{margin:16px;font:14px/1.5 system-ui,sans-serif;overflow-wrap:break-word}img{max-width:100%}';
 
 /**
@@ -67,7 +69,7 @@ export interface MailPictures {
 }
 
 /** The document for the mail's frame, and the remote pictures left out of it. */
-export function mailDocument(html: string, { inline = {}, pictures = {} }: MailPictures = {}): { doc: string; remote: string[] } {
+export function mailDocument(html: string, { inline = {}, pictures = {} }: MailPictures = {}, phone = false): { doc: string; remote: string[] } {
     const mail = new DOMParser().parseFromString(html, 'text/html');
     const remote = new Set<string>();
     const picture = (src: string): string | null => {
@@ -105,6 +107,6 @@ export function mailDocument(html: string, { inline = {}, pictures = {} }: MailP
     // `<` never stands in a style sheet that is written out, so nothing in one can end it. Its old comment marks hold nothing.
     const styles = [...mail.querySelectorAll('style')].map((s) => quietCss((s.textContent ?? '').split('<!--').join('').split('-->').join('')).replace(/</g, '\\3c ')).join('\n');
     const body = mail.body ? `<body${attributes(mail.body, 'body')}>${[...mail.body.childNodes].map(written).join('')}</body>` : '<body></body>';
-    const doc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${POLICY}"><meta http-equiv="x-dns-prefetch-control" content="off"><meta name="referrer" content="no-referrer"><style>${ADDRESS}</style><style>${PAPER}</style><style>${styles}</style></head>${body}</html>`;
+    const doc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${POLICY}"><meta http-equiv="x-dns-prefetch-control" content="off"><meta name="referrer" content="no-referrer"><style>${ADDRESS}${phone ? NO_BAR : ''}</style><style>${PAPER}</style><style>${styles}</style></head>${body}</html>`;
     return { doc, remote: [...remote] };
 }

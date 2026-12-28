@@ -293,6 +293,10 @@ try {
     check('12', reached.length === 1 && (await went()).length === 1, 'at the end: one link pressed, one page opened, nothing reached', { reached: reached.slice(1), went: await went() });
 
     // 7. ONE MAIL, FOR SOMEBODY WHO TESTS WHAT AN APP SENDS (Tynn #498).
+    const opened498 = async (subject) => {
+        await openMail(subject);
+        await until(`${subject}, opened`, () => page.evaluate((t) => document.querySelector('[data-mail-subject]')?.textContent.includes(t) && document.querySelector('[data-mail-open]') !== null, subject), 20_000);
+    };
     const theme = (to) => page.evaluate((t) => { document.documentElement.classList.toggle('dark', t === 'dark'); document.documentElement.setAttribute('data-theme', t); return true; }, to);
     const both = async (name) => { for (const to of ['light', 'dark']) { await theme(to); await sleep(350); await shot(`${name}_${to}`); } };
     const tab = async (name) => { await press(`[data-mail-as="${name}"]`); await until(`the ${name} view`, () => page.evaluate((n) => document.querySelector(`[data-mail-panel="${n}"]`) !== null && !document.querySelector('[data-mail-source-loading]'), name), 15_000); };
@@ -318,7 +322,7 @@ try {
     const mixed = (text, html, files = []) => ['Content-Type: multipart/mixed; boundary=mix498', '', '--mix498', 'Content-Type: multipart/alternative; boundary=alt498', '', ...(text === null ? [] : ['--alt498', 'Content-Type: text/plain; charset=utf-8', '', text]), ...(html === null ? [] : ['--alt498', 'Content-Type: text/html; charset=utf-8', 'Content-Transfer-Encoding: base64', '', wrap(html)]), '--alt498--', ...files.flatMap(([name, type, bytes]) => ['--mix498', `Content-Type: ${type}; name="${name}"`, `Content-Disposition: attachment; filename="${name}"`, 'Content-Transfer-Encoding: base64', '', wrap(bytes)]), '--mix498--', ''];
     const smtp = mine.publishedPort, api = `http://127.0.0.1:${mine.publishedPorts.ui}/api/v1`;
     await sendWhole(smtp, ['new.member@example.test', 'team-lead@example.test', 'archive@example.test'], [...HEAD, ...mixed(WORDS, INVITE, [['invitation.pdf', 'application/pdf', PDF]])].join('\r\n'));
-    await openMail('You are invited to join');
+    await opened498('You are invited to join');
     await read((r) => /Join the Winter/.test(r.drawn ?? ''));
     await windowIs(1920);
     // Its link, with the mouse on it and not.
@@ -338,7 +342,13 @@ try {
     const during = await colours(corner, ...around);
     check('14', before2[0] !== '24,24,27' && during[0] === '24,24,27' && JSON.stringify(before2.slice(1)) === JSON.stringify(during.slice(1)), 'with the mouse on a link its address stands at the bottom edge, and covers nothing by the link', { before: before2, during });
     await both('10-preview-desktop');
-    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 });
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: linkAt.x, y: linkAt.y + 90 }); await sleep(500);
+    const [off] = await colours(corner);
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...linkAt }); await sleep(500);
+    const [on] = await colours(corner);
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: desk.x + 300, y: desk.y - 125 }); await sleep(500);
+    const [out] = await colours(corner);
+    check('14b', off === before2[0] && on === '24,24,27' && out === before2[0], 'and it goes with the mouse: beside the link, and out of the mail', { off, on, out });
     await press('[data-mail-wide="phone"]');
     const phone = await drawn('phone');
     check('15', phone.inside === 390 && phone.width === 390 && phone.band === '170,0,119', 'as wide as a phone: 390 px of the frame itself, and the mail’s rules for narrow screens act', phone);
@@ -349,6 +359,8 @@ try {
     await press('[data-action="mail-details"]');
     const names = () => page.evaluate(() => [...document.querySelectorAll('[data-mail-detail]')].map((d) => d.getAttribute('data-mail-detail')));
     check('17', JSON.stringify(await names()) === JSON.stringify(['From', 'To', 'Cc', 'Bcc', 'Reply-To', 'Return-Path', 'Date', 'Size', 'Message-ID']) && /archive@example[.]test.*envelope/.test(await textAt('[data-mail-detail="Bcc"]') ?? ''), 'Details: what the mail has, and the one who is only in the envelope as Bcc', await textAt('[data-mail-details]'));
+    const short = await frameBox(), [edge] = await colours([short.x + short.width - 4, short.y + 20]);
+    check('17b', edge === '170,0,119', 'a phone’s mail longer than its place has all of the 390 px: no scroll bar takes any', { edge, height: short.height });
     await press('[data-mail-wide="desktop"]'); await sleep(500); await both('12-details');
     await press('[data-action="mail-details"]');
 
@@ -358,7 +370,9 @@ try {
     await tab('html'); check('19', await page.evaluate(() => { const e = document.querySelector('[data-mail-source="html"]'); return e.children.length === 0 && e.textContent; }).then((t) => typeof t === 'string' && t.trim() === INVITE) && fit(await fits()), 'its HTML, as text, with no sideways page', await fits()); await both('14-html');
     await tab('raw'); check('20', await page.evaluate(() => document.querySelector('[data-mail-source="raw"]').textContent).then((t) => t === invited.raw.toString('utf8')) && fit(await fits()), 'its source, the same as Mailpit has', await fits()); await both('15-raw');
     await tab('headers'); const heads = await page.evaluate(() => [...document.querySelectorAll('[data-mail-header]')].map((h) => h.getAttribute('data-mail-header')));
-    check('21', ['Subject', 'From', 'X-Mailer', 'List-Unsubscribe', 'Content-Type'].every((h) => heads.includes(h)) && heads.indexOf('Subject') < heads.indexOf('From') && fit(await fits()), 'its headers, in the order they came', heads); await both('16-headers');
+    check('21', ['Subject', 'From', 'X-Mailer', 'List-Unsubscribe', 'Content-Type'].every((h) => heads.includes(h)) && heads.indexOf('Subject') < heads.indexOf('From') && fit(await fits()), 'its headers, in the order they came', heads);
+    const added = await page.evaluate(() => [...document.querySelectorAll('[data-mail-header]')].filter((h) => h.querySelector('[data-mail-added]')).map((h) => h.getAttribute('data-mail-header')));
+    check('21b', JSON.stringify(added) === JSON.stringify(['Bcc', 'Return-Path', 'Received']), 'those Mailpit added are marked, and no other', added); await both('16-headers');
 
     // What is saved, noted by a stand-in for the question where to.
     const SAVED = join(root, 'saved'); mkdirSync(SAVED);
@@ -375,18 +389,21 @@ try {
 
     // Without HTML; without a text part; long; large.
     await sendWhole(smtp, ['new.member@example.test'], ['Subject: Your weekly report', ...HEAD.slice(1, 3), '', '1,204 visits, 96 orders.', 'The best day was Thursday.'].join('\r\n'));
-    await openMail('Your weekly report'); await tab('look');
+    await opened498('Your weekly report'); await tab('look');
     check('24', await textAt('[data-mail-no-html]') === 'This mail has no HTML part. This is its text.' && /96 orders/.test(await textAt('[data-mail-text]') ?? ''), 'a mail without HTML: said, and its text shown', await textAt('[data-mail-open]')); await both('18-no-html');
+    await press('[data-action="mail-details"]');
+    const notes = await page.evaluate(() => [...document.querySelectorAll('[data-mail-note]')].map((n) => n.textContent.trim()));
+    check('24b', JSON.stringify(notes) === JSON.stringify(['The app sent no date: this is when the mail came.', 'The app sent none: Genie Mail made this one.']), 'what the app did not send is said, though Mailpit made it up', notes); await both('18-no-html-details');
     await sendWhole(smtp, ['new.member@example.test'], ['Subject: Reset your password', ...HEAD.slice(1, 3), 'Content-Type: text/html; charset=utf-8', '', '<h1>Reset your password</h1><p>Someone asked to reset the password of your account.</p>'].join('\r\n'));
-    await openMail('Reset your password'); await tab('text');
+    await opened498('Reset your password'); await tab('text');
     check('25', await textAt('[data-mail-no-text]') === 'This mail has no text part. Genie Mail made this one from its HTML.' && await page.evaluate(() => Boolean(document.querySelector('[data-mail-as="text"] [data-mail-finding]'))), 'a mail without a text part: said, and marked at the tab', await textAt('[data-mail-open]')); await both('19-no-text');
     const many = Array.from({ length: 40 }, (_, i) => `first.last.number${i}@a-rather-long-name-of-a-company.example.test`);
     await sendWhole(smtp, ['new.member@example.test'], [`Subject: ${'The yearly invoice for all of your workspaces, with every seat, add-on and credit that was carried over '.repeat(4).trim()}`, HEAD[1], `To: ${many.join(',\r\n ')}`, ...mixed('words', '<p>Your yearly invoice</p>')].join('\r\n'));
-    await openMail('The yearly invoice'); await tab('look'); await press('[data-action="mail-details"]'); await sleep(500);
+    await opened498('The yearly invoice'); await tab('look'); await press('[data-action="mail-details"]'); await sleep(500);
     const long = await page.evaluate(() => ({ subject: Math.round(document.querySelector('[data-mail-subject]').getBoundingClientRect().height), details: Math.round(document.querySelector('[data-mail-details]').getBoundingClientRect().height), frame: Math.round(document.querySelector('iframe[data-mail-html]').getBoundingClientRect().height) }));
     check('26', long.subject <= 104 && long.details <= 256 && long.frame >= 300 && fit(await fits()) && /and 38 more/.test(await textAt('[data-mail-who]') ?? ''), 'a long subject and forty addresses leave the mail its place', { ...long, ...(await fits()), who: await textAt('[data-mail-who]') }); await both('20-long');
     await sendWhole(smtp, ['new.member@example.test'], ['Subject: The whole catalogue', HEAD[1], HEAD[2], ...mixed('word '.repeat(300_000), `<p>${'x'.repeat(1_000_000)}</p>`, [['film.bin', 'application/octet-stream', Buffer.alloc(6_000_000, 7)]])].join('\r\n').replace(/(word ){15}/g, '$&\r\n'));
-    await openMail('The whole catalogue');
+    await opened498('The whole catalogue');
     await page.evaluate(() => { let last = performance.now(); globalThis.__stall = 0; const tick = () => { const now = performance.now(); globalThis.__stall = Math.max(globalThis.__stall, now - last); last = now; requestAnimationFrame(tick); }; requestAnimationFrame(tick); return true; });
     const stalls = {};
     for (const name of ['look', 'text', 'html', 'raw', 'headers', 'files']) { await sleep(300); await page.evaluate(() => { globalThis.__stall = 0; return true; }); await tab(name); await sleep(1200); stalls[name] = Math.round(await page.evaluate(() => globalThis.__stall)); }
@@ -398,7 +415,7 @@ try {
     check('29', big[2]?.[1] === 'completed' && same(big[2][0], whole.raw), 'and saved it is whole, in pieces', { saved: big[2], bytes: whole.raw.byteLength });
 
     // A narrow window.
-    await windowIs(390); await openMail('You are invited to join').catch(async () => { await back(); await openMail('You are invited to join'); });
+    await windowIs(390); await opened498('You are invited to join').catch(async () => { await back(); await opened498('You are invited to join'); });
     for (const name of ['look', 'text', 'raw', 'headers', 'files']) { await tab(name); await sleep(500); check(`30-${name}`, fit(await fits()), `at 390 px, ${name}: no sideways page`, await fits()); await both(`22-narrow-${name}`); }
     await press('[data-action="mail-details"]'); await both('22-narrow-details');
     check('31', reached.length === 1 && (await went()).length === 1, 'after all of it: nothing was reached, and nothing opened by itself', { reached: reached.slice(1), went: await went() });

@@ -47,11 +47,22 @@ function headersIn(head: string): MailHeader[] {
     return out;
 }
 
+/** Mailpit's own `Received:`. What it adds stands over it and what the app sent under it (measured with 1.30, queue item 1228-070317-deef77). */
+const addedEnd = (headers: readonly MailHeader[]): number => headers.findIndex((h) => h.name.toLowerCase() === 'received' && /\bby \S+ \(Mailpit\)/.test(h.value));
+
 /** The headers, in the order they came, each on one line, as it was sent: nothing is decoded. */
-export function headersOf(raw: string): MailHeader[] { return headersIn(split(raw, 0, raw.length).head); }
+export function headersOf(raw: string): MailHeader[] {
+    const headers = headersIn(split(raw, 0, raw.length).head), end = addedEnd(headers);
+    return headers.map((h, i) => (i <= end ? { ...h, added: true } : h));
+}
 
 /** `null` = not known: nothing in the source says where what Mailpit added ends. */
-export function sentHeaders(raw: string): MailSent | null { void raw; return null; }
+export function sentHeaders(raw: string): MailSent | null {
+    const headers = headersIn(split(raw, 0, raw.length).head), end = addedEnd(headers);
+    if (end === -1) return null;
+    const own = new Set(headers.slice(end + 1).map((h) => h.name.toLowerCase()));
+    return { messageId: own.has('message-id'), date: own.has('date'), bcc: own.has('bcc') };
+}
 
 /** Which bodies the app wrote. A file that came with it is none, whatever its type. */
 export function bodiesOf(raw: string, whole: boolean): MailBodies {

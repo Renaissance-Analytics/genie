@@ -86,7 +86,7 @@ function Look({ message, html, pictures, width }: { message: GenieMailMessage; h
     const [came, setCame] = useState<Readonly<Record<string, string>>>({});
     const [state, setState] = useState<'off' | 'asked' | 'answered'>('off');
     const [problem, setProblem] = useState<string | null>(null);
-    const { doc, remote } = useMemo(() => mailDocument(html, { inline: message.inline, pictures: came }), [html, message.inline, came]);
+    const { doc, remote } = useMemo(() => mailDocument(html, { inline: message.inline, pictures: came }, width === 'phone'), [html, message.inline, came, width]);
     const live = useRef(true);
     useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
     // Only https is ever fetched (main/mail-pictures.ts): asking for the others again could bring nothing.
@@ -200,10 +200,12 @@ function SourceTab({ message, asks, of }: { message: GenieMailMessage; asks: Mai
     if (!able) return <Note data-mail-source-problem="">{TOO_OLD}</Note>;
     if (read === null) return <div data-mail-source-loading="" className="flex flex-col gap-2 text-[12px] text-[var(--fg-3)]"><Progress indeterminate size="sm" color="blue" aria-label="Reading the mail’s source" /><span>Reading its source…</span></div>;
     if ('problem' in read) return <div data-mail-source-problem="" className="flex flex-wrap items-center gap-2 text-[12px] text-[var(--danger)]"><span className="min-w-0 break-words">{read.problem}</span><Button type="button" size="xs" color="blue" icon="rotate-cw" data-action="mail-source-again" onClick={() => setAgain((n) => n + 1)}>Try again</Button></div>;
+    const added = read.headers.filter((h) => h.added).length, addedWords = `Genie Mail added the first ${added === 1 ? 'header' : `${added} headers`}.`;
     if (of === 'raw') return (
         <>
             <div className="flex flex-wrap items-center gap-2">
                 {read.cut ? <Note data-mail-cut="">The first 1 MB of {sizeWords(message.details!.size)} is shown. The file has all of it.</Note> : null}
+                {added > 0 ? <Note data-mail-added-raw="">{addedWords}</Note> : null}
                 <CopyAll text={read.raw} words={read.cut ? 'Copy what is here' : 'Copy'} />
                 <Save message={message} part={null} name={emlName(message.subject)} size={message.details!.size} asks={asks}>Save as .eml</Save>
             </div>
@@ -213,13 +215,13 @@ function SourceTab({ message, asks, of }: { message: GenieMailMessage; asks: Mai
     return (
         <>
             <div className="flex items-center gap-2">
-                <Note data-mail-headers-count="">{read.headers.length === 1 ? '1 header' : `${read.headers.length} headers`}, in the order they came</Note>
+                <Note data-mail-headers-count="">{read.headers.length === 1 ? '1 header' : `${read.headers.length} headers`}, in the order they came{added > 0 ? `. Genie Mail added the first ${added === 1 ? 'one' : added}.` : ''}</Note>
                 <CopyAll text={read.headers.map((h) => `${h.name}: ${h.value}`).join('\n')} words="Copy all" />
             </div>
             <dl data-mail-headers="" className="flex min-w-0 flex-col text-[12px]">
                 {read.headers.map((h, i) => (
                     <div key={i} data-mail-header={h.name} className="flex flex-col gap-x-4 border-b border-[var(--border-1)] py-1.5 @[700px]:flex-row">
-                        <dt className="shrink-0 text-[var(--fg-3)] [overflow-wrap:anywhere] @[700px]:w-[11rem]">{h.name}</dt>
+                        <dt className="shrink-0 text-[var(--fg-3)] [overflow-wrap:anywhere] @[700px]:w-[11rem]">{h.name}{h.added ? <span data-mail-added="" className="block text-[11px]">added by Genie Mail</span> : null}</dt>
                         <dd className="min-w-0 flex-1 font-mono text-[var(--fg-1)] [overflow-wrap:anywhere]">{h.value}</dd>
                     </div>
                 ))}
@@ -246,9 +248,17 @@ function FilesTab({ message, asks }: { message: GenieMailMessage; asks: MailAsks
     );
 }
 
-/** What the mail says of itself: only what it has. */
+/** What the mail says of itself: only what it has, and which of it the app did not send. */
 function Details({ message }: { message: GenieMailMessage }) {
-    const d = message.details;
+    const d = message.details, sent = d?.sent ?? null;
+    /** `true` = something for the app's maker to look at. */
+    const notes: Record<string, readonly [string, boolean] | undefined> = {
+        Bcc: sent === null ? ['Named in neither To nor Cc.', false]
+            : sent.bcc ? ['The app sent this as a header: everybody who gets the mail may see it.', true]
+            : ['From the envelope: whom the app sent it to, named in neither To nor Cc.', false],
+        Date: sent && !sent.date ? ['The app sent no date: this is when the mail came.', true] : undefined,
+        'Message-ID': sent && !sent.messageId ? ['The app sent none: Genie Mail made this one.', true] : undefined,
+    };
     const rows: Array<readonly [string, string]> = [
         ['From', message.fromName ? `${message.fromName} <${message.from ?? ''}>` : message.from ?? ''],
         ['To', message.to.join(', ')],
@@ -268,7 +278,12 @@ function Details({ message }: { message: GenieMailMessage }) {
                     <dt className="w-[5.5rem] shrink-0 text-[var(--fg-3)]">{name}</dt>
                     <dd className="min-w-0 flex-1 text-[var(--fg-1)] [overflow-wrap:anywhere]">
                         {value}
-                        {name === 'Bcc' ? <span data-mail-bcc-from="" className="block text-[11px] text-[var(--fg-3)]">From the envelope: whom the app sent it to, named in neither To nor Cc.</span> : null}
+                        {notes[name] ? (
+                            <span data-mail-note={name} className="flex items-start gap-1.5 text-[11px] text-[var(--fg-3)]">
+                                {notes[name][1] ? <Icon name="triangle-alert" size="xs" className="mt-0.5 shrink-0 text-[var(--warning)]" /> : null}
+                                <span className="min-w-0">{notes[name][0]}</span>
+                            </span>
+                        ) : null}
                     </dd>
                 </div>
             ))}
