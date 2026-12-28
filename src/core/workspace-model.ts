@@ -100,6 +100,9 @@ function revisionOf(manifest: Record<string, unknown>): string | null {
     return m ? m[1]! : null;
 }
 
+/** Whether a `$schema` is one that Genie writes, of any revision; one with anything else in it is not. */
+export const isGenieSchema = (value: unknown): boolean => { const revision = revisionOf({ $schema: value }); return revision !== null && value === `${SCHEMA_BASE}${revision}${SCHEMA_TAIL}`; };
+
 function compare(a: string, b: string): number {
     const pa = a.split('.').map(Number);
     const pb = b.split('.').map(Number);

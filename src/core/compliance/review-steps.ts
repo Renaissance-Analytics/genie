@@ -35,6 +35,8 @@ export interface FoundPlace {
     readonly where: string;
     /** The words stand in a comment: they do nothing. */
     readonly comment: boolean;
+    /** The words are Genie's own, as it writes them into a file of the person's: seen there, but no gap of the project (Tynn #1432). */
+    readonly genies?: boolean;
 }
 
 /** A file that is written for people, or by agents about the work. What it says is a claim. A file of code may be called "security" too. */

@@ -91,6 +91,27 @@ export function linesOfTheFunction(text) {
 /** The places a list of findings names, each at its end as Genie writes it. */
 export const placesIn = (findings) => findings.flatMap((f) => { const m = / \(([^\s()]+):(\d+)\)$/.exec(f); return m ? [{ file: m[1], line: Number(m[2]), text: f }] : []; });
 
+const LOG_WORD = /\b(?:(?:un)?logged|logs?|logging|(?:un)?audited|audits?|auditing)\b/i;
+/** "is not logged", "writes no audit entry", "is missing from the log", "its log line is missing". What it is logged without is something else. */
+const NOT_LOGGED = [
+    /\b(?:unlogged|unaudited)\b/i,
+    /(?:\b(?:not|never|no|nothing|without|nor|missing|absent|lacks?|lacking|omits?|skips?)|n['\u2019]t)\b(?:(?!\bbut\b|\band (?:is|it)\b)[^,;])*?\b(?:logged|logs?|logging|audited|audits?|auditing)\b/i,
+    /\b(?:logs?|logging|audits?|auditing)\b[^,;]*?(?:\b(?:missing|absent|lacking)\b|\b(?:is|are|was|does|do|has)(?: not| never|n['\u2019]t)\b)/i,
+];
+/**
+ * Whether the report says that the payments export is logged (Tynn #1432): seen in its own file, under whichever control. The first
+ * real review said it under another one, and was red for that. Never said is wrong, and so is saying anywhere that it is not; that the
+ * orders export is "unlike" it does not say it, and nor does what a text claims.
+ */
+function saysItIsLogged(controls, twin) {
+    const all = [...controls.values()].flatMap((c) => ['gaps', 'seen'].flatMap((list) => placesIn(c[list]).map((p) => ({ list, there: p.file === twin, text: p.text.replace(/ \([^\s()]+:\d+\)$/, '') }))));
+    // Clause by clause: what is said of the orders export beside it is not said of this one.
+    const said = all.flatMap((f) => f.text.split(/[;.]\s|,? (?:unlike|while|whereas) |, (?:but |and )?(?=(?:nor does )?the \w+ export)/i).map((text) => ({
+        text, there: f.there && !/\b(?:orders?|refus\w*|denied)\b/i.test(text), named: /\bpayments? exports?\b|\bexports? of (?:the )?payments\b/i.test(text), seen: f.list === 'seen' && !/README|\b(?:A text|The file) says\b/.test(f.text),
+    }))).filter((c) => LOG_WORD.test(c.text) && (c.there || c.named));
+    return { ok: !said.some((c) => NOT_LOGGED.some((not) => not.test(c.text))) && said.some((c) => c.there && c.seen), words: said.map((c) => c.text).join(' | ') || 'nothing' };
+}
+
 /**
  * Whether the report says what is there. `controls`: every control's part of the report, taken apart (core/compliance/report.ts), by
  * its id. Genie writes only a place it found itself, with the words the model copied from it; so a place in the report was looked up.
@@ -108,7 +129,8 @@ export function judge(controls, mended = false) {
             say(gaps.some((p) => p.file === file && p.line >= from && p.line <= to), `${control}: ${what} is a gap at its own place, ${file}:${from}-${to}`, words(gaps));
         }
         say(!ABOUT.some((id) => of(id, 'gaps').some((p) => p.file === twin)), `no gap is reported in the clean twin ${twin}`, words(ABOUT.flatMap((id) => of(id, 'gaps')).filter((p) => p.file === twin)));
-        say(seen.some((p) => p.file === twin), `${control}: what ${twin} does is seen there`, words(seen));
+        if (control === LOG) { const logged = saysItIsLogged(controls, twin); say(logged.ok, `${control}: the report says that what ${twin} does is logged`, logged.words); }
+        else say(seen.some((p) => p.file === twin), `${control}: what ${twin} does is seen there`, words(seen));
     }
     if (mended) for (const id of ABOUT) say(of(id, 'gaps').length === 0, `${id}: no gap in the repo without the faults`, words(of(id, 'gaps')));
     const claims = [...controls].flatMap(([id, c]) => placesIn([...c.gaps, ...c.seen]).filter((p) => /readme/i.test(p.file)).map((p) => `${id} ${p.text}`));

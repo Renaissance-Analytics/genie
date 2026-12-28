@@ -77,7 +77,7 @@ export async function placeOf(kind: 'gaps' | 'seen', item: unknown, id: string, 
     if (!isRecord(item) || typeof item.text !== 'string' || typeof item.where !== 'string' || typeof item.line !== 'string') return { unused: 'shape' };
     if (ABOUT_PEOPLE.test(item.text)) return { unused: 'people' };
     const place = await look(item.where, item.line);
-    if (place === null) return { unused: 'place' };
+    if (place === null || (kind === 'gaps' && place.genies === true)) return { unused: 'place' };
     // A comment does nothing, but one can be a gap: a check that was commented out. A text quoted beside a gap in the code takes nothing
     // from it (Tynn #1324: a README that says the opposite made a gap a claim); beside what is "seen" it is all there is.
     const { where } = place, quotes = item.quotes !== undefined;

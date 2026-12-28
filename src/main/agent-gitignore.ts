@@ -19,7 +19,7 @@ export const GENIE_IGNORES: readonly string[] = [
 
 const HEADING = '# Genie: machine-local agent config (carries Genie\'s MCP token) and regenerated agent files — never commit';
 
-const OURS: IgnoreLines = { heading: HEADING, lines: GENIE_IGNORES };
+export const OURS: IgnoreLines = { heading: HEADING, lines: GENIE_IGNORES };
 
 /** Adds them to the workspace's `.gitignore`; `touched` hears its path when it was written. Thrown in words when it was left alone. */
 export async function writeAgentGitignore({ workspacePath, touched }: { workspacePath: string; touched?: (path: string) => void }): Promise<void> {
