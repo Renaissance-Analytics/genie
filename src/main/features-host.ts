@@ -158,7 +158,7 @@ export class HostFeatures {
     /** The newest list of each language, its default and why an older patch is kept, shared by every caller (Tynn #1066, #1237): an update in the background, or in another window, changes them for all. */
     #shared: SharedToolchain = {};
     /** What changed in the background, and when: an action that began before it read the lists too early (Tynn #1396). */
-    readonly #cameByItself = new Map<DefaultLang | 'composer', number>();
+    readonly #cameByItself = new Map<Came, number>();
     #cameCount = 0;
     #progressProbe: Promise<void> | null = null;
     #seq = 0;
@@ -486,7 +486,7 @@ export class HostFeatures {
         await this.#reprobe(['composer']);
     }
 
-    #came(what: ReadonlyArray<DefaultLang | 'composer'>): void {
+    #came(what: readonly Came[]): void {
         this.#cameCount += 1;
         for (const one of what) this.#cameByItself.set(one, this.#cameCount);
     }
@@ -499,12 +499,13 @@ export class HostFeatures {
         const since = [...this.#cameByItself].filter(([, at]) => at > before).map(([what]) => what);
         await Promise.allSettled([
             since.includes('composer') ? this.refreshComposer() : undefined,
-            this.refreshToolchain(since.filter((what): what is DefaultLang => what !== 'composer')),
+            this.refreshToolchain(since.filter((what): what is DefaultLang => what !== 'composer' && !what.startsWith(TOOL))),
+            this.#reprobe(since.flatMap((what) => (what.startsWith(TOOL) ? [what.slice(TOOL.length)] : []))),
         ]);
     }
 
     /** A tool came on this machine outside the Toolchain (an agent's start found its CLI): its row is read again. */
-    toolFound(tool: string): void { void this.#reprobe([tool]); }
+    toolFound(tool: string): void { this.#came([`${TOOL}${tool}`]); void this.#reprobe([tool]); }
 
     /**
      * Tynn #1130: …and the PHP ROW is read again. A background patch moves the default (8.4.28 → 8.4.29), and the row kept
@@ -560,6 +561,10 @@ export class HostFeatures {
         return { seq, ...personal, ...hosting, ...machine, ...(browser ? { browser: { ...hosting.browser, ...browser } } : {}), toolchain, mail };
     }
 }
+
+/** What Genie changes by itself: a language's versions, its Composer, or one program's row. */
+const TOOL = 'tool:';
+type Came = DefaultLang | 'composer' | `${typeof TOOL}${string}`;
 
 const OWN_WINDOW = 'this feature action needs its caller’s own admitted local window; open Genie there and try again';
 function needsPresentation(action: FeatureAction): boolean {
