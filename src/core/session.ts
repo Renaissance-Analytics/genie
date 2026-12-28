@@ -16,6 +16,7 @@ import { callEndedNotice, callEndedText, callProcesses, stalledNotice, type Live
 import { describeProcesses, newChildrenOf, stillRunning, subtreeOf, systemProcessTree, unionOf, type ProcessInfo, type ProcessTree, type ReapResult, startTimeUnknown } from './process-tree.js';
 import { limitReadingsFromMeta, type LimitReading } from './rate-limit-gate.js';
 import { mcpReportsFromMeta, type McpServerReport } from './mcp-missing.js';
+import type { SaveNote } from './save-note.js';
 import { RATE_LIMIT_META, headroomFromMeta, rateLimitWarning, type Headroom } from './headroom.js';
 import { accountPauseOf, type AccountPause } from './account-pause.js';
 import { randomUUID } from 'node:crypto';
@@ -513,6 +514,8 @@ export interface AgentSessionOptions {
      * for and holds the login on its stated backoff. `reason` is the provider's own.
      */
     onLimitBreach?: (reason: string) => void;
+    /** Whether the note about a nearly used limit goes with this prompt, and what it says (Tynn #1441). Absent = it goes, as it is. */
+    saveNote?: (room: Headroom | null) => SaveNote;
     /**
      * How a session reaps what the driver leaves behind. Injected so a test can assert the
      * reap happened without killing anything on the machine running the test.
@@ -2069,8 +2072,8 @@ export class AgentSession {
         const carry = command ? null : this.#carryOver;
         const redockAt = this.#inTurn || command ? null : this.#redockAt;
         const redock = redockAt === null ? null : redockReorientation(redockAt);
-        // Recheck the newest reading and its reset at delivery, not when this turn's notice was armed.
-        const rateWarning = this.#rateWarningPending && !command ? rateLimitWarning(this.#latestHeadroom, this.#now()) : null;
+        // Recheck the newest reading, its reset and the other accounts at delivery, not when this turn's notice was armed.
+        const rateWarning = this.#rateWarningPending && !command ? rateLimitWarning(this.#latestHeadroom, this.#now(), this.#options.saveNote?.(this.#latestHeadroom)) : null;
         // The provider's last stop, named, goes FIRST (Tynn #859): one line, only on the next turn that opens.
         const stopNote = this.#inTurn || command ? null : this.#stopNote;
         // The account switch goes FIRST of all (Tynn #1011): the room the agent has now, before anything it might weigh it by.
