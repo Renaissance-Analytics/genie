@@ -9,14 +9,12 @@ export function RequestWeights({ fields, may, rows }: { fields: WeightFields; ma
             <ul>
                 {rows.map(({ member: m, text, state, refused }) => (
                     <li key={m.id} data-request-weight={m.id} data-weight-state={state} className="flex flex-wrap items-center gap-x-2 py-0.5">
-                        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                            <span className="text-[var(--fg-1)]">{m.name}</span> <span className="text-[var(--fg-3)]">{m.workspace ?? 'gone'}</span>
+                        <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 text-[var(--fg-3)] [overflow-wrap:anywhere]">
+                            <span className="min-w-0"><span className="text-[var(--fg-1)]">{m.name}</span> {m.workspace ?? 'gone'}</span>
                             {/* What came of it stands under the name, so no field moves while it is typed in. */}
-                            <span className="ml-2 text-[var(--fg-3)]">
-                                {state === 'saving' || state === 'typing' ? <span role="status" className="inline-flex items-center gap-1"><Icon name="loader" size="xs" className="animate-spin" />Saving</span>
-                                    : state === 'saved' ? <span role="status" className="inline-flex items-center gap-1 text-[var(--success)]"><Icon name="check" size="xs" />Saved</span> : null}
-                                {m.weight !== m.asked ? <span className="ml-1 inline-block">{`asked for ${m.asked}`}</span> : null}
-                            </span>
+                            {state === 'saving' || state === 'typing' ? <span role="status" className="inline-flex items-baseline gap-1"><Icon name="loader" size="xs" className="animate-spin self-center" />Saving</span>
+                                : state === 'saved' ? <span role="status" className="inline-flex items-baseline gap-1 text-[var(--success)]"><Icon name="check" size="xs" className="self-center" />Saved</span> : null}
+                            {m.weight !== m.asked ? <span>{`asked for ${m.asked}`}</span> : null}
                         </span>
                         {may ? (
                             <form className="w-20 shrink-0" onSubmit={(e) => { e.preventDefault(); fields.send(m.id); }} onBlur={() => fields.send(m.id)}>
