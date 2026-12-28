@@ -16,6 +16,7 @@ mod common;
 use common::feed::Feed;
 use common::live::*;
 use common::*;
+use genie_launcher::install::{install_from, InstallOptions, Profile};
 use genie_launcher::layout::{launcher_executable_name, Roots};
 use genie_launcher::spawn::pid_alive;
 use serde_json::{json, Value};
@@ -25,6 +26,8 @@ use std::time::Duration;
 
 const OLD: &str = "2026.11.25-1";
 const NEW: &str = "2026.11.26-1";
+/// `launcher.trayAct` runs the tray item's own handler (tests/tray_browser.rs).
+const TRAY: &[(&str, &str)] = &[("GENIE_LAUNCHER_TRAY_PROBE", "1")];
 
 /// A launcher in `r` reading `feed`, with what the test adds.
 fn launcher_reading(r: &Roots, key: &ed25519_dalek::SigningKey, feed: &Feed, program: Option<&Path>, extra: &[(&str, &str)]) -> Command {
@@ -262,10 +265,15 @@ fn retention_keeps_current_and_previous_and_deletes_what_nothing_runs() {
 fn client_applied(name: &str) -> (PathBuf, Roots, ed25519_dalek::SigningKey, Feed, Launcher, Wire) {
     let (base, r, key) = setup(name);
     install_fakes(&r, &key, &base);
+    apply_new_client(base, r, key)
+}
+
+/// The same on a computer where the fakes are installed already. The tray's items can be pressed (`tray_act`).
+fn apply_new_client(base: PathBuf, r: Roots, key: ed25519_dalek::SigningKey) -> (PathBuf, Roots, ed25519_dalek::SigningKey, Feed, Launcher, Wire) {
     let feed = Feed::start(&base.join("feed"));
     write_package(&feed.dir, &key, &fake_client_package(NEW));
     feed.publish("client", NEW, false);
-    let l = start_with(&r, &key, launcher_reading(&r, &key, &feed, None, &[]));
+    let l = start_with(&r, &key, launcher_reading(&r, &key, &feed, None, TRAY));
     let mut w = Wire::hello(&r);
     ok(&w.call("launcher.check", json!([])));
     ok(&w.call("launcher.apply", json!([{"track": "client"}])));
@@ -357,7 +365,7 @@ fn client_applied_beside_a_window(name: &str) -> (Roots, Feed, Launcher, Wire, u
     let feed = Feed::start(&base.join("feed"));
     write_package(&feed.dir, &key, &fake_client_package(NEW));
     feed.publish("client", NEW, false);
-    let l = start_with(&r, &key, launcher_reading(&r, &key, &feed, None, &[]));
+    let l = start_with(&r, &key, launcher_reading(&r, &key, &feed, None, TRAY));
     let mut w = Wire::hello(&r);
     client_mode(&r, "stay");
     let window = ok(&w.call("launcher.openWindow", json!([])))["pid"].as_u64().unwrap() as u32;
@@ -486,6 +494,134 @@ fn a_genie_browser_that_ends_with_an_error_is_a_try_of_the_new_client() {
     wait_for("it is kept", 5, || client_file(&r).exists());
 }
 
+// --- EVERY START OF GENIE IS WATCHED, WHOEVER ASKS FOR IT (Tynn #1429): the tray, Restart, the logon, the icon. ---
+
+fn tray_act(w: &mut Wire, action: &str) {
+    ok(&w.call("launcher.trayAct", json!([{"action": action}])));
+}
+
+/// How many clients the launcher has started so far.
+fn starts(r: &Roots) -> usize {
+    std::fs::read_to_string(r.data.join("client-args.txt")).unwrap_or_default().lines().count()
+}
+
+/// The tray's item pressed once; back when its start has ended or, for one that stays, is up.
+fn tray_opens(r: &Roots, w: &mut Wire, action: &str) {
+    let before = starts(r);
+    tray_act(w, action);
+    wait_for(&format!("{action} started a client"), 15, || starts(r) > before);
+    std::thread::sleep(Duration::from_millis(1500));
+}
+
+/// The launcher ended, and `genie <args>` run in its place as the person or the logon entry runs it.
+fn started_as(l: &mut Launcher, r: &Roots, key: &ed25519_dalek::SigningKey, feed: &Feed, args: &[&str]) -> Launcher {
+    let _ = l.child.kill();
+    let _ = l.child.wait();
+    let _ = std::fs::remove_file(r.runtime_dir().join("launcher.json"));
+    let err = std::fs::File::create(r.data.join("started-as-stderr.log")).unwrap();
+    let child = launcher_reading(r, key, feed, None, &[]).args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(err).spawn().expect("the launcher starts");
+    Launcher { child, roots: r.clone() }
+}
+
+#[test]
+fn opened_from_the_tray_a_new_client_that_ends_at_once_three_times_goes_back_and_it_is_said() {
+    let _one = one_at_a_time();
+    let (_base, r, _key, _feed, _l, mut w) = client_applied("u-tray-back");
+    client_mode(&r, "fail");
+    // Any of the tray's items that opens Genie.
+    tray_opens(&r, &mut w, "openGenie");
+    tray_opens(&r, &mut w, "openSettings");
+    assert_eq!(quick(&r), (true, 2), "each start was a try: {}", state(&r));
+    assert_eq!(current(&r, "client"), NEW, "twice is not three times");
+    tray_opens(&r, &mut w, "openGenie");
+    wait_for("the client went back to previous", 15, || current(&r, "client") == OLD);
+    wait_for("it is kept for the window that says it", 5, || client_file(&r).exists());
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(client_file(&r)).unwrap()).unwrap();
+    assert_eq!((&kept["from"], &kept["to"]), (&json!(OLD), &json!(NEW)), "{kept}");
+}
+
+#[test]
+fn opened_from_the_tray_beside_an_open_window_a_good_update_is_not_taken_back() {
+    let _one = one_at_a_time();
+    let (r, _feed, _l, mut w, window) = client_applied_beside_a_window("u-tray-beside");
+    client_mode(&r, "fail");
+    tray_opens(&r, &mut w, "openGenie");
+    assert_eq!(quick(&r), (true, 1), "CONTROL: an error is a try");
+    client_mode(&r, "");
+    for _ in 0..3 {
+        tray_opens(&r, &mut w, "openGenie");
+    }
+    assert_eq!((current(&r, "client"), quick(&r)), (json!(NEW), (true, 1)), "{}", state(&r));
+    assert!(attached(&mut w).contains(&window), "CONTROL: the window was open all along");
+}
+
+#[test]
+fn opened_from_the_tray_a_new_client_that_stays_ends_its_trial() {
+    let _one = one_at_a_time();
+    let (_base, r, _key, _feed, _l, mut w) = client_applied("u-tray-stays");
+    client_mode(&r, "fail");
+    tray_opens(&r, &mut w, "openGenie");
+    assert_eq!(quick(&r), (true, 1), "CONTROL: an error is a try");
+    client_mode(&r, "stay");
+    tray_opens(&r, &mut w, "openGenie");
+    wait_for("the trial is over", 30, || quick(&r) == (false, 0));
+    assert_eq!(current(&r, "client"), NEW);
+}
+
+#[test]
+fn the_browser_the_tray_starts_itself_is_a_try_when_it_ends_with_an_error() {
+    // A computer with no host of its own: the tray starts the browser, no host does.
+    let _one = one_at_a_time();
+    let (base, r, key) = setup("u-tray-browser");
+    let from = base.join("from");
+    write_package(&from, &key, &fake_client_package(OLD));
+    write_package(&from, &key, &browser_package(OLD));
+    let options = InstallOptions { from, profile: Profile::Client, channel: "stable".into(), launcher_build: OLD.into() };
+    install_from(&r, &options, &[verifying(&key)]).expect("the fakes install");
+    let (_base, r, key, feed, _l, mut w) = apply_new_client(base, r, key);
+    write_package(&feed.dir, &key, &browser_package(NEW));
+    feed.publish("browser", NEW, false);
+    ok(&w.call("launcher.check", json!([])));
+    ok(&w.call("launcher.apply", json!([{"track": "browser"}])));
+    client_mode(&r, "fail");
+    tray_opens(&r, &mut w, "openBrowser");
+    assert_eq!(quick(&r), (true, 1), "an error is a try: {}", state(&r));
+    client_mode(&r, "");
+    tray_opens(&r, &mut w, "openBrowser");
+    assert_eq!(quick(&r), (true, 1), "closed by its person it is none");
+}
+
+#[test]
+fn the_window_a_restart_opens_is_a_try_of_the_new_client() {
+    let _one = one_at_a_time();
+    let (_base, r, _key, _feed, _l, mut w) = client_applied("u-restart-try");
+    client_mode(&r, "fail");
+    ok(&w.call("launcher.restart", json!([])));
+    wait_for("Genie was started again", 60, || starts(&r) > 0);
+    wait_for("the try is counted", 15, || quick(&r) == (true, 1));
+}
+
+#[test]
+fn the_window_opened_at_logon_is_a_try_of_the_new_client() {
+    let _one = one_at_a_time();
+    let (_base, r, key, feed, mut l, _w) = client_applied("u-logon-try");
+    client_mode(&r, "fail");
+    std::fs::write(r.runtime_dir().join("logon.json"), json!({"setting": true, "startMinimized": false}).to_string()).unwrap();
+    let _again = started_as(&mut l, &r, &key, &feed, &["--logon"]);
+    wait_for("Genie was started at logon", 60, || starts(&r) > 0);
+    wait_for("the try is counted", 15, || quick(&r) == (true, 1));
+}
+
+#[test]
+fn the_window_the_icon_opens_with_no_launcher_running_is_a_try_of_the_new_client() {
+    let _one = one_at_a_time();
+    let (_base, r, key, feed, mut l, _w) = client_applied("u-icon-try");
+    client_mode(&r, "fail");
+    let _again = started_as(&mut l, &r, &key, &feed, &[]);
+    wait_for("Genie was started from the icon", 60, || starts(&r) > 0);
+    wait_for("the try is counted", 15, || quick(&r) == (true, 1));
+}
+
 #[test]
 fn a_host_update_that_brings_the_client_that_went_back_ends_it_with_a_host_running_or_none() {
     for running in [true, false] {
@@ -532,7 +668,7 @@ fn a_client_that_went_back_is_not_said_once_that_build_or_a_later_one_is_in_nor_
     for bad in ["{".to_string(), "7".to_string(), json!({"from": OLD, "to": "words", "at": 7, "why": "closed-as-it-started"}).to_string(), json!({"from": OLD, "to": NEW, "at": 7, "why": "words"}).to_string(), format!("{}{}", back, " ".repeat(5000))] {
         keep(bad.clone());
         start();
-        assert_eq!(std::fs::read_to_string(client_file(&r)).unwrap(), bad);
+        assert_eq!(std::fs::read_to_string(client_file(&r)).ok(), Some(bad), "what the launcher did not write so is left alone");
     }
 }
 

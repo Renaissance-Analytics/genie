@@ -430,8 +430,16 @@ try {
     // ---- THE ACTION NOTICE (Tynn #1068, the owner's screenshot): "Open <name> in your browser" with the computer's ask.
     // It must never be buried: a persistent toast with its own buttons, on whatever page the person is on (here an
     // agent's terminal tab in a workspace, at 1050 wide), and the rail's Dashboard badge rises with it.
-    const badge = `document.querySelector('[data-nav="genie://dashboard"] [data-deck-badge]')?.getAttribute('data-deck-badge') ?? null`;
-    const badgeIs = (want) => [(w) => document.querySelector('[data-nav="genie://dashboard"] [data-deck-badge]')?.getAttribute('data-deck-badge') === w, want];
+    // At 1050 the sidebar is folded to its icons (Tynn #1306): there the count is a dot on the Dashboard's icon with its words
+    // ("2 waiting"), and in the whole sidebar it is a number. The title bar has a way to the Dashboard too, without a count. This reads what is drawn, and says which: "folded:2", "whole:2".
+    const badge = `(() => {
+        const row = document.querySelector('[data-rail] [data-nav="genie://dashboard"]'), rail = row?.closest('[data-rail]')?.getAttribute('data-rail');
+        const drawn = (e) => { const r = e?.getBoundingClientRect(); return Boolean(r) && r.width > 0 && r.height > 0; };
+        if (rail === 'expanded') { const n = row.querySelector('[data-deck-badge]'); return drawn(n) ? 'whole:' + n.textContent.trim() : null; }
+        if (rail !== 'collapsed' || !drawn(row.querySelector('[data-react-fancy-sidebar-dot]'))) return null;
+        const words = /^([0-9]+) waiting$/.exec(row.querySelector('[data-react-fancy-sidebar-dot-label]')?.textContent.trim() ?? '');
+        return words ? 'folded:' + words[1] : null;
+    })()`;
     const reachCount = `document.querySelectorAll('[data-toast-column] [data-notice-toast^="genie:open-in-browser:"]').length`;
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1050, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
     // A terminal in storefront, opened as the person does: its Terminals view, "Open a terminal" (a shell: no agent's CLI
@@ -442,7 +450,7 @@ try {
     const onTerminal = await waitFor('a terminal in storefront', `Boolean(document.querySelector('.xterm'))`, 30_000);
     const before = await ev(badge);
     proof.seen.badgeBefore = before;
-    check('10. CONTROL: on a terminal in a workspace, no Reach toast yet; the rail badge counts the leaked secret only', onTerminal && before === '1' && (await ev(reachCount)) === 0, { before });
+    check('10. CONTROL: on a terminal in a workspace, no Reach toast yet; the rail badge counts the leaked secret only', onTerminal && before === 'folded:1' && (await ev(reachCount)) === 0, { before });
     await shot('4-before-action-1050');
     const made = await ev([(repoPath, hostPort) => (window.genieTest ?? window.genie).features.act({ kind: 'hosting.createSite', workspaceId: 'storefront', repoPath, form: { name: 'storefront', mode: 'proxy', devServer: null, hostPort, root: null, spa: false } }).then((r) => JSON.stringify(r ?? null), (e) => 'threw: ' + e), wsPaths.storefront, SITE_PORT]);
     proof.seen.createSite = made;
@@ -452,9 +460,9 @@ try {
     proof.seen.actionToast = card;
     check('11. the site’s "Open … in your browser" ask is a toast over the workspace terminal, marked ACTION and "Needs you"', card !== null && card.cls === 'action' && card.needs && /Open .+ in your browser/.test(card.text) && await ev(`Boolean(document.querySelector('.xterm'))`), card);
     check('11b. with its own buttons on the toast (Open in browser, Not now)', card !== null && card.buttons.includes('Open in browser') && card.buttons.includes('Not now'), card?.buttons);
-    const after = await waitFor('the rail badge to rise', badgeIs('2'), 10_000) ? await ev(badge) : await ev(badge);
+    const after = await waitFor('the rail badge to rise', `${badge} === 'folded:2'`, 10_000) ? await ev(badge) : await ev(badge);
     proof.seen.badgeAfter = after;
-    check('12. the rail’s Dashboard badge rose with it (by one: 1 before, 2 now)', before === '1' && after === '2', { before, after });
+    check('12. the rail’s Dashboard badge rose with it (by one: 1 before, 2 now)', before === 'folded:1' && after === 'folded:2', { before, after });
     await shot('5-action-toast-terminal-1050');
     await sleep(15_000);
     check('13. an ACTION toast does not time out: still there after the INFO time and more', (await ev(reachCount)) > 0);
@@ -464,6 +472,12 @@ try {
     const needs = await ev(`document.querySelector('[data-dashboard-filter="needsYou"]')?.textContent ?? ''`);
     check('14. reachable afterwards: the Dashboard’s Needs you counts it (2: it and the leaked secret), and no Genie row was drawn', /Needs you 2\b/.test(needs) && !(await ev(`Boolean(document.querySelector('[data-surface="dashboard"] [data-waiting-genie]'))`)), needs);
     await shot('7-action-dashboard-1050');
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+    await waitFor('the whole sidebar', `Boolean(document.querySelector('[data-rail="expanded"]'))`, 5_000);
+    const whole = await ev(badge);
+    check('14a. in a wider window the whole sidebar says the same count as a number', whole === 'whole:2', { whole });
+    await shot('7b-action-dashboard-whole-sidebar');
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1050, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
 
     // ---- A SECURITY ALERT (Tynn #1118; the owner: the red-shield chip cleared on a click and showed nothing) ----
     const secId = (a) => SEC + a.key;
@@ -581,9 +595,9 @@ try {
     const tab = (name) => ev([(n) => { document.querySelector(`[data-dashboard-tab="${n}"]`)?.click(); return true; }, name]);
     const securityToasts = [() => [...document.querySelectorAll('[data-toast-column] [data-notice-toast^="genie:security:"]')].map((e) => e.getAttribute('data-notice-toast'))];
     /** What Needs you and the rail say, beside the toasts of Genie's own that are not about alerts. */
-    const counted = [() => ({
+    const counted = async () => ({ ...(await ev(countedOnPage)), rail: await ev(badge) });
+    const countedOnPage = [() => ({
         chip: Number(/Needs you (\d+)/.exec(document.querySelector('[data-dashboard-filter="needsYou"]')?.textContent ?? '')?.[1] ?? -1),
-        rail: Number(document.querySelector('[data-nav="genie://dashboard"] [data-deck-badge]')?.getAttribute('data-deck-badge') ?? 0),
         others: document.querySelectorAll('[data-toast-column] [data-notice-class="action"]:not([data-notice-toast^="genie:security:"])').length,
         folded: document.querySelector('[data-toast-column] [data-notice-more]')?.getAttribute('data-notice-more') ?? null,
     })];
@@ -595,8 +609,8 @@ try {
     const groupSays = await ev(toastCard(SEC_GROUP));
     proof.seen.several = groupSays;
     check('28. several alerts that need the person are exactly one toast, ACTION, saying how many, with Dismiss all', groupUp && groupToasts.length === 1 && groupSays?.cls === 'action' && groupSays.needs && groupSays.text.includes(`${SEVERAL.length} security alerts need you`) && groupSays.buttons.includes('Dismiss all'), { groupToasts, groupSays });
-    const countIs = await ev(counted);
-    check('28a. counted once: Needs you and the rail say one for all of them, and one for each other ask', countIs.folded === null && countIs.chip === countIs.others + 1 && countIs.rail === countIs.others + 1, countIs);
+    const countIs = await counted();
+    check('28a. counted once: Needs you and the rail say one for all of them, and one for each other ask', countIs.folded === null && countIs.chip === countIs.others + 1 && countIs.rail === `folded:${countIs.others + 1}`, countIs);
     const wideRead = await ev(readLines(groupCard, '[data-deck-line]', false));
     proof.seen.severalAt1050 = wideRead;
     check('28b. at 1050 wide every title and reason is in view at once: none cut off, none covered', allRead(wideRead, inNotice), wideRead);
@@ -680,8 +694,8 @@ try {
     await ev([(sel) => { [...document.querySelectorAll(`${sel} button`)].find((x) => (x.textContent ?? '').trim() === 'Dismiss all')?.click(); return true; }, groupCard]);
     const allGone = await waitFor('the notice to leave', notToasted(SEC_GROUP), 10_000);
     await sleep(600);
-    const countAfter = await ev(counted);
-    check('33. Dismiss all ends them: no alert is a toast, and only the other asks are counted', allGone && (await ev(securityToasts)).length === 0 && countAfter.chip === countAfter.others && countAfter.rail === countAfter.others, countAfter);
+    const countAfter = await counted();
+    check('33. Dismiss all ends them: no alert is a toast, and only the other asks are counted', allGone && (await ev(securityToasts)).length === 0 && countAfter.chip === countAfter.others && countAfter.rail === `folded:${countAfter.others}`, countAfter);
     if (Date.now() >= dayEnds) throw new Error('too slow: the last alert may have asked beside the several');
 
     // ONE ALERT ALONE, on the phone: its page opens there, not on the machine it is paired with.

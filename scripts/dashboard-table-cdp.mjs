@@ -14,13 +14,12 @@
  * Checks: (0c) it opens on the Agents tab beside Activity, no notice strip (Tynn #1134); (1) twenty agent rows (the control); (2) every agent name is whole (its box is not narrower than its text);
  * (3) no column is empty on every row; (4) no Comms cell reads "0"; (5) every text cut with an ellipsis carries its whole
  * text as a tooltip; (6) the header's columns line up with every row's cells (the control for 2-3); (7) no blank width at
- * the right: the last column ends at the table's edge; (8) nothing scrolls sideways (genie's chat sits beside the board on every
- * page, so at 1130 px the board is ~400 px wide); (10) a message between agents not read yet comes and goes, and no
+ * the right: the last column ends at the table's edge; (8) nothing scrolls sideways; (10) a message between agents not read yet comes and goes, and no
  * row moves (Tynn #1266): every frame's row positions, with the page at its top.
  *
  * Two shapes, genie's chat dock (on every page) narrowed to its minimum with its own separator and the window sized so the
  * BOARD measures: A, ~1130 px (the owner's report); B, ~600 px (the fallback: Workspace, Status and Current target still
- * drawn). Out: A-1-window.png, A-2-table.png, B-1-window.png, B-2-table.png, and of each, and of C (~400 px), -3-no-line.png and -4-line.png, proof.json. Exit 0 all proven; 1 a check failed;
+ * drawn). Out: A-1-window.png, A-2-table.png, B-1-window.png, B-2-table.png, and of each, of C (~480 px, the least beside the chat) and of D (~400 px, the chat folded to its strip, Tynn #1306), -3-no-line.png and -4-line.png, proof.json. Exit 0 all proven; 1 a check failed;
  * 2 cannot run here.
  */
 import { callFunction } from './cdp-call.mjs';
@@ -408,9 +407,10 @@ try {
     check("0d. genie's chat dock is narrowed to its minimum with its own separator", narrowed !== null && dock > 0 && dock <= 400, { from: narrowed, dock });
     proof.seen.dock = dock;
 
-    /** Size the WINDOW so the BOARD (the Dashboard surface) is `board` px wide, measured; two passes settle it. */
+    /** Size the WINDOW so the BOARD (the Dashboard surface) is `board` px wide, measured. The sidebar and the chat can each fold on
+     *  the way (Tynn #1306), which gives the board their room: a pass for each, and one to settle. */
     async function sizeBoard(board) {
-        for (let pass = 0; pass < 2; pass++) {
+        for (let pass = 0; pass < 4; pass++) {
             const now = JSON.parse(await ev(`JSON.stringify({ inner: window.innerWidth, board: Math.round(document.querySelector('[data-surface="dashboard"]').getBoundingClientRect().width) })`));
             if (Math.abs(now.board - board) <= 4) break;
             await sizeWindow(now.inner + (board - now.board));
@@ -434,10 +434,17 @@ try {
     const labelsB = b.columns.map((c) => c.label);
     check('B.9 Workspace, Status and Current target are all still drawn at ~600 px', ['Workspace', 'Status', 'Current target'].every((l) => labelsB.includes(l)), labelsB);
     await lineComesAndGoes('B', 'a narrower board, ~600 px');
-    // C. BESIDE GENIE'S CHAT in a small window, ~400 px: the line still has its room.
-    const boardC = await sizeBoard(400);
-    check('C.0 the board is sized to ~400 px', Math.abs(boardC - 400) <= 8, { board: boardC });
-    await lineComesAndGoes('C', 'a board beside the chat, ~400 px');
+    // C. BESIDE GENIE'S CHAT, ~480 px: the least the board has there (Tynn #1306: the page keeps room for a form). The line still has its room.
+    const widths = async () => JSON.parse(await ev(`JSON.stringify((() => { const wide = (s) => Math.round(document.querySelector(s)?.getBoundingClientRect().width ?? -1); return { window: window.innerWidth, board: wide('[data-surface="dashboard"]'), chat: wide('[data-dock-frame="chat"]') }; })())`));
+    await sizeBoard(480);
+    const beside = await widths();
+    check('C.0 the board is sized to ~480 px, with the chat docked beside it at its least width', Math.abs(beside.board - 480) <= 8 && beside.chat === dock, beside);
+    await lineComesAndGoes('C', 'a board beside the chat, ~480 px');
+    // D. ~400 px: only in a window so small that the chat is folded to its strip, never beside the chat.
+    await sizeBoard(400);
+    const alone = await widths();
+    check('D.0 the board is sized to ~400 px, and there the chat is folded to its 40 px strip', Math.abs(alone.board - 400) <= 8 && alone.chat === 40, alone);
+    await lineComesAndGoes('D', 'a board beside the folded chat, ~400 px');
 } catch (error) {
     failed = true;
     say(`FAIL ${error?.stack ?? error}`);
