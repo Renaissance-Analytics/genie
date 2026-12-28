@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { accountsView } from '../src/core/accounts-view.js';
 import { previewFullClass } from '../src/core/preview-full.js';
 import { TitleBar, type TitleBarProps } from '../src/renderer/components/TitleBar.js';
 
@@ -98,6 +99,31 @@ describe('the names and the badge', () => {
         for (const at of ['[data-title-end]', '[data-remote-badge]']) {
             expect(q(at).className.split(' '), at).toEqual(expect.arrayContaining(['flex-wrap', 'max-w-full']));
         }
+    });
+});
+
+describe('what the active account says beside its pill', () => {
+    const A = `account_${'a'.repeat(32)}`, B = `account_${'b'.repeat(32)}`;
+    const known = [A, B].map((id, i) => ({ id, provider: 'claude', label: `Account ${i + 1}`, identity: { email: null, plan: null }, configDir: `/g/${i}`, method: 'subscription' as const }));
+    const words = 'Account 1 is out until Dec 3, 7:00 AM · Account 2 has room.';
+    const accountPills: TitleBarProps['accountPills'] = {
+        limits: {}, now: Date.parse('2026-12-02T09:00:00Z'), onAccountsAct: async () => ({ ok: true }),
+        accounts: { providers: [{ ...accountsView(known, [], { claude: A }, {})[0]!, activeOut: { words, switchTo: { id: B, label: 'Account 2' } } }], offers: [] },
+    };
+
+    it('its sentence gives way and its button never does: the pill is no wider than the window, and breaks between its parts', () => {
+        window_ = 480; draw({ accountPills });
+        expect(q('[data-accounts-active-out]').textContent).toContain(words);
+        for (const at of ['[data-title-account-pills]', '[data-rate-limits]', '[data-accounts-chip-wrap]']) {
+            expect(q(at).className.split(' '), at).toEqual(expect.arrayContaining(['min-w-0', 'max-w-full']));
+            expect(q(at).className.split(' '), at).not.toContain('shrink-0');
+        }
+        for (const at of ['[data-rate-limits]', '[data-accounts-chip-wrap]']) expect(q(at).className.split(' '), at).toContain('flex-wrap');
+        const sentence = q('[data-accounts-active-out] > .truncate');
+        expect([sentence.textContent, sentence.getAttribute('title')]).toEqual([words, words]);
+        let el: HTMLElement = q('[data-accounts-active-out] [data-action="switch-account"]');
+        while (el.parentElement !== q('[data-accounts-active-out]')) el = el.parentElement!;
+        expect(el.className.split(' ')).toContain('shrink-0');
     });
 });
 
