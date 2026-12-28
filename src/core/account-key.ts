@@ -1,3 +1,5 @@
+import { PARENT_TOOL_CALL_META } from './stream-event.js';
+
 /**
  * A CLAUDE ACCOUNT THAT WORKS WITH AN API KEY (Tynn #1452), the parts that need no machine. The key itself is only ever in the computer's
  * keychain (main/account-keys.ts), in the call that brings it there, and in the environment of the Claude Code it is started for.
@@ -39,6 +41,9 @@ export function accountKeyRequestOf(value: unknown): AccountKeyRequest | null {
 /** Said before a switch to such an account. */
 export const KEY_NOTES: readonly string[] = ['Take Over does not open on an account with an API key.', 'Commands an agent runs on this account can read the key.'];
 
+/** Why an agent on such an account stands still. */
+export const keyRefusedWords = (label: string): string => `Anthropic refused the API key of ${label}.`;
+
 /** What stands where a key was. */
 export const COVERED = '[API key]';
 
@@ -76,7 +81,7 @@ function opens(text: string, keys: readonly string[]): number {
     return 0;
 }
 
-type Chunk = { readonly sessionUpdate: string; readonly messageId?: unknown; readonly content: { readonly text: string } };
+type Chunk = { readonly sessionUpdate: string; readonly messageId?: unknown; readonly _meta?: Readonly<Record<string, unknown>>; readonly content: { readonly text: string } };
 /** Words that come in pieces: the agent's, and what it thinks. */
 const isChunk = (update: unknown): update is Chunk => {
     const u = update as { sessionUpdate?: unknown; content?: { text?: unknown } } | null;
@@ -86,23 +91,28 @@ type Handler = (...args: never[]) => unknown;
 
 /**
  * WHAT A SESSION SAYS, WITHOUT THE KEY IT RUNS ON: every event of its driver goes through here before Genie sees it. A key can come in two
- * pieces of a streamed message, so the end of a piece that could begin one waits for the next, or for anything else that happens.
+ * pieces of a streamed message, so the end of a piece that could begin one waits for the next, or for anything else that happens. What one
+ * speaker says next is after what it said: its thought is said to the end before its message goes on. Two helpers talk at the same time, so
+ * a piece of one does not end the other's.
  */
 export function coverKey<E extends object>(key: string, events: E): E {
     rememberKey(key);
-    const held = new Map<string, Chunk>();
+    const held = new Map<string, { readonly speaker: unknown; readonly chunk: Chunk }>();
     const handlers = events as Readonly<Record<string, Handler | undefined>>;
     const pass = (name: string, args: readonly unknown[]): unknown => handlers[name]?.(...args as never[]);
-    const release = (): void => { const waiting = [...held.values()]; held.clear(); for (const chunk of waiting) pass('onUpdate', [chunk]); };
+    const release = (before?: { readonly stream: string; readonly speaker: unknown }): void => {
+        for (const [stream, { speaker, chunk }] of [...held]) if (before === undefined || (speaker === before.speaker && stream !== before.stream)) { held.delete(stream); pass('onUpdate', [chunk]); }
+    };
     const update = (one: unknown): unknown => {
         if (!isChunk(one)) { release(); return pass('onUpdate', [maskKeys(one)]); }
-        const keys = longestFirst([key, ...known]), stream = `${one.sessionUpdate} ${String(one.messageId ?? '')}`;
-        const text = without((held.get(stream)?.content.text ?? '') + one.content.text, keys) as string;
+        const keys = longestFirst([key, ...known]), speaker = one._meta?.[PARENT_TOOL_CALL_META], stream = `${String(speaker ?? '')} ${one.sessionUpdate} ${String(one.messageId ?? '')}`;
+        release({ stream, speaker });
+        const text = without((held.get(stream)?.chunk.content.text ?? '') + one.content.text, keys) as string;
         const waits = opens(text, keys), now = text.slice(0, text.length - waits);
-        if (waits === 0) held.delete(stream); else held.set(stream, { ...one, content: { ...one.content, text: text.slice(-waits) } });
+        if (waits === 0) held.delete(stream); else held.set(stream, { speaker, chunk: { ...one, content: { ...one.content, text: text.slice(-waits) } } });
         return now === '' && one.content.text !== '' ? undefined : pass('onUpdate', [{ ...without(one, keys) as Chunk, content: { ...one.content, text: now } }]);
     };
-    return Object.fromEntries(Object.keys(events).map((name) => [name, name === 'onUpdate' ? update : (...args: unknown[]) => {
+    return Object.fromEntries(Object.keys(events).filter((name) => handlers[name] !== undefined).map((name) => [name, name === 'onUpdate' ? update : (...args: unknown[]) => {
         // A line for the log can come in the middle of a word; anything else is after what was said.
         if (name !== 'onStderr') release();
         return pass(name, args.map(maskKeys));

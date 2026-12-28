@@ -681,6 +681,13 @@ function ShellBody({
     const scoped = windowScope.kind === 'workspace' ? windowScope : null;
     // It may only look (Tynn #1265): `lookingProps` has left out most of what writes; what is left is decided below.
     const readOnly = look !== null;
+    /*
+     * REPLACE KEY (Tynn #1452): from an agent whose API key was refused to its account's form in Settings. Which account that is, is
+     * no place to come back to, so it is not in the route: the form opens once.
+     */
+    const [replaceKeyOf, setReplaceKeyOf] = useState<string | null>(null);
+    const toReplaceKey = useCallback((accountId: string): void => { setReplaceKeyOf(accountId); onNavigate('genie://settings/providers'); }, [onNavigate]);
+    const onReplaceKey = accounts?.keys && onKeepAccountKey && !scoped && !readOnly ? toReplaceKey : undefined;
     const lookWords = useOnlyLook();
     // What is the machine's own takes full control of it: one that may only look, or was given one workspace, is told who can.
     const startInstead = (failure: StartFailure | undefined) => failure && insteadOfButton(failure, remote?.host ?? 'the other machine', readOnly ? 'look' : scoped ? 'workspace' : 'all');
@@ -1293,7 +1300,7 @@ function ShellBody({
                     {canServe && parsed.surface === 'councils' ? <ErrorBoundary surface="Councils" resetKeys={[parsed.council, parsed.ref]}><CouncilsSurface bridge={councils} council={parsed.council} proposal={parsed.ref} onNavigate={onNavigate} onAsk={readOnly ? undefined : askForCouncil} waiting={councilWaiting} onAnswerWaiting={readOnly ? undefined : (item, optionId, note) => onAnswerDeckItem(item, optionId, note)} refusedAnswer={refusedAnswer} /></ErrorBoundary> : null}
                     {/* A link that names no workspace, before they are read (Tynn #1290): the window opens the tab once they are. */}
                     {parsed.surface === 'compliance' && !listProblem ? <div className="px-7 py-5"><Reading /></div> : null}
-                    {canServe && parsed.surface === 'settings' ? <ErrorBoundary surface="Settings" resetKeys={[parsed.section]}><SettingsSurface data={features} onAction={onFeature} onNavigate={onNavigate} section={parsed.section} providers={providerStatuses(features, snapshot.agents, onProviderLogin)} workspaces={snapshot.workspaces ?? []} remoteConnect={remoteConnect} update={{ state: updaterSays, onCheck: () => updates.check() }} marketplace={marketplace} access={access} accountsSettings={{ snapshot: accounts, onSwitch: onSwitchAccount, onAct: onAccountsAct, onKeepKey: onKeepAccountKey }} /></ErrorBoundary> : null}
+                    {canServe && parsed.surface === 'settings' ? <ErrorBoundary surface="Settings" resetKeys={[parsed.section]}><SettingsSurface data={features} onAction={onFeature} onNavigate={onNavigate} section={parsed.section} providers={providerStatuses(features, snapshot.agents, onProviderLogin)} workspaces={snapshot.workspaces ?? []} remoteConnect={remoteConnect} update={{ state: updaterSays, onCheck: () => updates.check() }} marketplace={marketplace} access={access} accountsSettings={{ snapshot: accounts, onSwitch: onSwitchAccount, onAct: onAccountsAct, onKeepKey: onKeepAccountKey, replaceKeyOf, onReplaceShown: () => setReplaceKeyOf(null) }} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'browser' ? <ErrorBoundary surface="Browser"><BrowserSurface data={features} onAction={onFeature} onNavigate={onNavigate} onBrowserBounds={onBrowserBounds} /></ErrorBoundary> : null}
 
 
@@ -1388,6 +1395,7 @@ function ShellBody({
                                 onStopToolCall={readOnly ? undefined : onStopToolCall}
                                 onResumeLimit={readOnly ? undefined : onResumeLimit}
                                 onProviderLogin={scoped ? undefined : onProviderLogin}
+                                onReplaceKey={onReplaceKey}
                                 onFixStart={onFixStart} startInstead={startInstead(agentDetail.session?.failure?.start)}
                                 onAccountRetry={scoped ? undefined : onAccountRetry}
                                 onSaveChat={scoped || readOnly ? undefined : onSaveChat}
@@ -1591,7 +1599,7 @@ function ShellBody({
                         <ChatStrip
                             name={chatThread?.name ?? 'genie'}
                             approvals={chatApproval && !readOnly ? 1 : 0}
-                            waits={chatThread !== null && !readOnly && Boolean(chatRefusal || chatSession?.notSaved || chatSession?.accountPaused || (chatSession?.signedOut && !chatSession.failure?.start))}
+                            waits={chatThread !== null && !readOnly && Boolean(chatRefusal || chatSession?.notSaved || chatSession?.accountPaused || chatSession?.keyRefused || (chatSession?.signedOut && !chatSession.failure?.start))}
                             unread={chatThread?.unread ?? 0}
                             working={chatSession?.running === true && chatSession.turnState === 'working' && !chatApproval}
                             hidden={chatPlace === 'over'}
@@ -1652,6 +1660,7 @@ function ShellBody({
                         loadAttachment={loadAttachment}
                         onResumeLimit={chatThread && onResumeLimit && !readOnly && chatSession?.limit && chatSession.limit.state !== 'open' ? () => onResumeLimit(chatThread.agentId) : undefined}
                         onProviderLogin={chatThread && onProviderLogin && !scoped && chatSession?.signedOut && !chatSession.failure?.start ? { provider: snapshot.agents.find((a) => a.id === chatThread.agentId)?.provider ?? '', run: () => onProviderLogin(chatThread.agentId) } : undefined}
+                        onReplaceKey={chatThread && onReplaceKey && chatSession?.keyRefused ? { account: chatSession.keyRefused, run: onReplaceKey } : undefined}
                         onFixStart={onFixStart} startInstead={startInstead(chatSession?.failure?.start)}
                         entriesOff={entriesOff} onPutBackEntry={scoped || readOnly ? undefined : onPutBackEntry}
                         notSaved={chatSession?.notSaved ?? null}

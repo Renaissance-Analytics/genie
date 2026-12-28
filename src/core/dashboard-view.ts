@@ -1,3 +1,4 @@
+import { keyRefusedWords } from './account-key.js';
 import type { WaitingBadge } from './waiting.js';
 import { accountLine, type MoveAfter } from './account-move.js';
 import type { AccountPause } from './account-pause.js';
@@ -79,6 +80,8 @@ export interface AgentRow {
     limit?: GateView | null | undefined;
     /** Signed out of its provider (the login refused, #967): `Log in` fixes it. Absent = not reported. */
     signedOut?: boolean | undefined;
+    /** The account whose API key was refused (Tynn #1452). Absent = not so. */
+    keyRefused?: { readonly id: string; readonly label: string } | undefined;
     /** What it is missing of Tynn on this computer, in words (Tynn #1016): its row in the workspace's list says so. Absent = nothing. */
     tynnMissing?: string | undefined;
     /** Its account is paused by the provider: said, with why. Absent/`null` = not paused. */
@@ -242,6 +245,7 @@ export function statusOf(row: AgentRow): StatusCell {
     // ACCOUNT PAUSED by the provider (the owner, 2026-10-21): the account, not the agent; a waiting question still first.
     if (row.accountPaused && row.state !== 'waiting') return { word: 'Account paused', detail: row.accountPaused.words, tone: 'bad' };
     if (row.signedOut && row.state !== 'waiting') return { word: 'Signed out', detail: 'log in to continue', tone: 'warn' };
+    if (row.keyRefused && row.state !== 'waiting') return { word: 'Key refused', detail: keyRefusedWords(row.keyRefused.label), tone: 'warn', title: keyRefusedWords(row.keyRefused.label) };
     // ENDED AS STALLED (Tynn #855): the provider stopped answering mid-turn — never Working.
     if (row.stalled && row.state === 'broken') return { word: 'Stalled', detail: `no events for ${minutesWords(row.stalled.silentMs)}`, tone: 'bad' };
     // The stronger fact than Cooling or Idle: its work is still running.

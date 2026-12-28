@@ -36,7 +36,7 @@ export function useHostSays({ rows, flows, offers, accounts, mcp, update }: Omit
 
 /** What a remote bridge answers for every call it was still waiting on when its connection went (remote-bridge.ts). */
 const CLOSED = 'the connection closed';
-const wordsFor = (reason: string): string => (reason === CLOSED ? 'The connection closed before an answer came. Look at what is shown now before you try again.' : reason);
+export const refusalWords = (reason: string): string => (reason === CLOSED ? 'The connection closed before an answer came. Look at what is shown now before you try again.' : reason);
 
 /** Whether a button says anything: one with an icon alone has no room for a spinner beside it, nor for words in it. */
 const hasWords = (node: ReactNode): boolean => Children.toArray(node).some((child) => (isValidElement<{ children?: ReactNode }>(child) ? hasWords(child.props.children) : String(child).trim() !== ''));
@@ -68,7 +68,7 @@ export function HostButton({ action, of, during, run, underWay = false, disabled
                 </Button>
             </Popover.Trigger>
             <Popover.Content {...(refused === null ? { 'data-action-waits': action, role: 'status' } : { 'data-action-refused': action, role: 'alert' })} className="flex max-w-80 items-start gap-2 px-2.5 py-1.5 text-xs">
-                <span id={`${me}why`} className={`min-w-0 break-words ${refused === null ? 'text-[var(--fg-2)]' : 'text-[var(--danger)]'}`}>{refused === null ? 'No answer yet' : wordsFor(refused)}</span>
+                <span id={`${me}why`} className={`min-w-0 break-words ${refused === null ? 'text-[var(--fg-2)]' : 'text-[var(--danger)]'}`}>{refused === null ? 'No answer yet' : refusalWords(refused)}</span>
                 <Button size="xs" type="button" variant="ghost" icon="x" data-action="refusal-dismiss" aria-label="Dismiss" onClick={(event) => { event.stopPropagation(); if (refused === null) putAway(true); else work.clear(key); }} />
             </Popover.Content>
         </Popover>

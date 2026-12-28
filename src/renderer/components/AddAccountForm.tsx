@@ -81,7 +81,7 @@ export function AddAccountForm({ provider, clouds = false, awsSetUp = false, key
             </div>
             {codex ? null : <div data-add-account-method="" className="flex flex-col items-start gap-1">
                 <span className="font-medium">Paid by</span>
-                <MultiSwitch size="sm" list={choices.map((c) => ({ value: c.value, label: c.label }))} value={method} onValueChange={(v) => setMethod(choices.find((c) => c.value === v)?.value ?? 'subscription')} aria-label="Paid by" />
+                <MultiSwitch size="sm" list={choices.map((c) => ({ value: c.value, label: c.label }))} value={method} onValueChange={(v) => { setMethod(choices.find((c) => c.value === v)?.value ?? 'subscription'); setKey(''); }} aria-label="Paid by" />
                 {offersKey ? DIFFERENCE.map((line) => <span key={line} data-add-account-difference="" className="text-[var(--fg-3)]">{line}</span>) : null}
                 {choices !== PAID_BY && method !== 'subscription' ? <span data-add-account-billed="" className="text-[var(--fg-3)]">{cloud ? `Paid per use, to ${CLOUD_NAMES[kind]}.` : 'Paid per use, to Anthropic.'}</span> : null}
             </div>}

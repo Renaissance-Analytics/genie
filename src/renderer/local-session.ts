@@ -387,7 +387,8 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
         // The account chips (Tynn #895), as the IPC answered them: nothing known while the link is down, its words, false.
         accounts: async () => { const r = await requestBridge((bridge) => bridge.accounts!()); return r !== null && 'ok' in r ? null : r; },
         accountsAct: (action) => requestBridge((bridge) => bridge.accountsAct!(action)),
-        keepAccountKey: (request, key) => requestBridge((bridge) => bridge.keepAccountKey!(request, key)),
+        // An API key never waits for the link (Tynn #1452): it would be sent after the form it was typed in was closed.
+        keepAccountKey: async (request, key) => (client && state.phase === 'ready' ? client.bridge.keepAccountKey!(request, key) : { ok: false, reason: state.reason ?? LINK_DOWN }),
         dismissSwitchOffer: async (id) => (await requestBridge((bridge) => bridge.dismissSwitchOffer!(id))) === true,
         agents: {
             restart: (id, kind) => requestAgent((agents) => agents.restart(id, kind)),

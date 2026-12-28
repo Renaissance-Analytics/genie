@@ -197,7 +197,7 @@ import { promptDeliveries, type PromptAction, type PromptDelivery } from '../cor
 import { isProviderCommand, slashCommandOf, unsupportedSlashCommand } from '../core/provider-commands.js';
 import { lastNumberedTurn, numberRow, numberTurns } from '../core/turn-numbers.js';
 import { codexThreadIn } from './codex-threads.js';
-import { coverKey } from '../core/account-key.js';
+import { coverKey, keyRefusedWords } from '../core/account-key.js';
 import { choosesProvider, cloudModels, modelOn, modelUsedWords } from '../core/cloud-accounts.js';
 import { cloudLaunchOptions, whoPaysProblem } from './cloud-launch.js';
 import { genieRoot, legacyProviderHomes, sessionsDir, userHome } from './paths.js';
@@ -675,19 +675,20 @@ export const realDriverFor: DriverFor = (record, cwd, resumeSessionId, extras) =
     // The provider's normal home, whichever account is signed in to it (Tynn #753).
     const launch = providerLaunchOptions(providerBinary(record.provider), extras?.serviceEnv ?? {}, { execPath: process.execPath, electron: Boolean(process.versions.electron) });
 
-    // What it says, without the key it runs on (Tynn #1452).
+    // What it says, without the key it runs on (Tynn #1452). Around what Genie shows and keeps, not around what decides a question:
+    // that looks at the path Claude Code will really write to.
     const covered = <E extends object>(events: E): E => (key === undefined ? events : coverKey(key(), events));
 
     switch (record.provider) {
         case 'claude':
-            return (options) => new ClaudeDriver({ ...claudeOptionsFor(onCloud(record, extras?.account), cwd, resumeSessionId), ...cloudLaunchOptions(place, launch), ...claudeDriverAccountOptions(extras?.account, process.env, key?.()), ...claudeTrustOptions(extras?.untrusted ?? null), ...mcp, ...mcpPolicyOptions(record, extras?.mcpServers ?? [], extras?.workspaceMcpOff ?? []), ...skillPolicyOptions('claude', record) }, covered(driverEvents(withToolSetting(options.events, {
+            return (options) => new ClaudeDriver({ ...claudeOptionsFor(onCloud(record, extras?.account), cwd, resumeSessionId), ...cloudLaunchOptions(place, launch), ...claudeDriverAccountOptions(extras?.account, process.env, key?.()), ...claudeTrustOptions(extras?.untrusted ?? null), ...mcp, ...mcpPolicyOptions(record, extras?.mcpServers ?? [], extras?.workspaceMcpOff ?? []), ...skillPolicyOptions('claude', record) }, driverEvents(withToolSetting(covered(options.events), {
                 cwd,
                 home: userHome(),
                 root: genieRoot(),
                 configDir: claudeLaunchConfigDir(extras?.account ?? {}) ?? join(userHome(), '.claude'),
                 pluginDirs: extras?.untrusted ? [extras.untrusted.pluginDir] : [],
                 since: Date.now(),
-            }))));
+            })));
 
         case 'codex':
             return (options) => new CodexDriver({ ...codexOptionsFor(codexRecordFor(record, extras?.untrusted ?? null), cwd, resumeSessionId, extras?.mcpServers ?? []), ...launch, ...(extras?.codexArgs?.length ? { binaryArgs: [...(launch.binaryArgs ?? []), ...extras.codexArgs] } : {}), ...codexDriverAccountOptions(extras?.account, launch), ...mcpPolicyOptions(record, extras?.mcpServers ?? [], extras?.workspaceMcpOff ?? [], extras?.mcpHeldOff ?? []), ...codexConfigOptions(extras?.untrusted ?? null, record) }, driverEvents(options.events));
@@ -808,7 +809,9 @@ export class SessionHost {
     readonly #onHeldChanged: ((provider: string) => void) | undefined;
     readonly #onTurnSignIn: ((account: AccountRecord, signedIn: boolean, startedAt: number) => void) | undefined;
     readonly #accountKey: ((account: AccountRecord) => Promise<KeyForLaunch>) | undefined;
-    readonly #keysRead: Promise<unknown> | undefined;
+    readonly #keysRead: (() => Promise<boolean>) | undefined;
+    /** Agents whose chat was not looked at, for want of a key. */
+    readonly #waitForKeys = new Set<AgentId>();
     /** Starts a sign-in in their account's folder refused (Tynn #1011), as they were asked: started when the sign-in is over (`launchUnblocked`). */
     readonly #blockedStarts = new Map<AgentId, { readonly record: AgentRecord; readonly cwd: string; readonly how: StartHow; readonly reason: string; readonly held: boolean }>();
     /** The Claude folder of each run that is stopping, or that a stop could not end: its process is in that folder until it has ended. */
@@ -1029,8 +1032,8 @@ export class SessionHost {
         onTurnSignIn?: (account: AccountRecord, signedIn: boolean, startedAt: number) => void;
         /** The key of an account that works with one (Tynn #1452), read for one start. Without this such an account starts nothing. */
         accountKey?: (account: AccountRecord) => Promise<KeyForLaunch>;
-        /** Every such key was read once: what an old chat repeats of one is known from then on. */
-        keysRead?: Promise<unknown>;
+        /** Whether every such key was read, or is gone: what an old chat repeats of one is known then. Until it is, none is put back ({@link SessionHost.keysAnswered}). */
+        keysRead?: () => Promise<boolean>;
         /** The person wrote to an agent (a message of their own starts a turn): the plan keepalive's count starts again. */
         onPersonTurn?: (agentId: AgentId) => void;
         /** Each agent's headroom reading, with its provider: the Dashboard header's one-per-provider indicator (main buffers). */
@@ -1350,7 +1353,17 @@ export class SessionHost {
 
     /** The providers whose login signed out at least one running agent, once each (the tray names them). */
     signedOutProviders(): string[] {
-        return [...new Set([...this.#running.values()].filter((e) => e.session.signedOut).map((e) => e.provider))].sort();
+        return [...new Set([...this.#running.values()].filter((e) => e.session.signedOut && this.#keyRefused(e) === undefined).map((e) => e.provider))].sort();
+    }
+    /** The agents to bring back, by provider: those whose API key was refused too, whose provider is not signed out (Tynn #1452). */
+    signedOutByProvider(): Record<string, AgentId[]> {
+        const providers = new Set([...this.#running.values()].filter((e) => e.session.signedOut).map((e) => e.provider));
+        return Object.fromEntries([...providers].sort().map((provider) => [provider, this.signedOutAgents(provider)]));
+    }
+    /** The account whose API key was refused in this run: there is nothing to log in to, it needs another key. */
+    #keyRefused(entry: Running): LiveSession['keyRefused'] {
+        const on = entry.session.signedOut ? this.#accountOn(entry) : undefined;
+        return on?.method === 'key' ? { id: on.id, label: on.label } : undefined;
     }
 
     /** The running agents a provider's login signed out — brought back once the person has signed in again. */
@@ -1685,6 +1698,8 @@ export class SessionHost {
             ...(this.#onHeadroom ? { onHeadroom: (room: Headroom) => this.#onHeadroom!(record.provider, room, { ...this.#readingAccount(entry), runId }) } : {}),
             // Whose limit a rate-limit row is (Tynn #1084): the account this run is on when the reading comes.
             ...(entry.account ? { readingAccountLabel: () => this.#accountOn(entry)?.label ?? null } : {}),
+            // Refused, it is not signed out: it needs another key (Tynn #1452).
+            ...(entry.account?.method === 'key' ? { keyRefusal: ((label) => () => keyRefusedWords(this.#accountOn(entry)?.label ?? label))(entry.account.label) } : {}),
             ...(entry.account?.cloud ? { modelUsed: ((place, label) => (model: string) => modelUsedWords(record.model, model, place, label))(entry.account.cloud, entry.account.label) } : {}),
             onMcpServers: (reports) => this.#onMcpServers?.(record.id, reportedAsGiven(reports, given)),
             onRestartForQueue: () => this.#restartForQueue(record, cwd),
@@ -3226,7 +3241,10 @@ export class SessionHost {
         if (known?.thread === threadId && !again) return known.done;
         const look = async (): Promise<void> => {
             try {
-                await this.#keysRead;
+                // Before it is asked: the answer may come while it is.
+                this.#waitForKeys.add(agentId);
+                if (await this.#keysRead?.() === false) return;
+                this.#waitForKeys.delete(agentId);
                 const file = await providerChatFile(provider, threadId, this.#chatHomes(provider));
                 const answer = file === null ? null : await putBackMissed(store, agentId, { provider, threadId, file });
                 if (answer === null || answer.rows === 0) return;
@@ -3241,6 +3259,13 @@ export class SessionHost {
         this.#lookingBack = done;
         this.#putBacks.set(agentId, { thread: threadId, done });
         return done;
+    }
+
+    /** Every API key is known now (Tynn #1452): the chats that waited for that are looked at. */
+    keysAnswered(): void {
+        const waiting = [...this.#waitForKeys];
+        this.#waitForKeys.clear();
+        for (const agentId of waiting) void this.putBack(agentId, true);
     }
 
     /** At this host's start: the chats' locks a killed Genie or a restart left are moved aside, before anything is written (Tynn #1251). */
@@ -3833,7 +3858,7 @@ export class SessionHost {
             ...this.#activeOutOf(entry),
             // ITS OWN LOGIN'S limit (Tynn #1089): a run held on the spent account it is still in read the ACTIVE one's — open.
             limit: this.#limitOf(this.#runLogin(entry), entry.session.held),
-            signedOut: entry.session.signedOut,
+            ...((refused) => ({ signedOut: entry.session.signedOut && refused === undefined, ...(refused ? { keyRefused: refused } : {}) }))(this.#keyRefused(entry)),
             // The turn its provider stopped, explained and counted (Tynn #859): the red stop line's words.
             providerStop: entry.session.providerStop,
             overloadRetry: entry.session.overloadRetry,

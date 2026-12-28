@@ -499,6 +499,8 @@ export interface AgentSessionOptions {
     onHeadroom?: (headroom: Headroom) => void;
     /** The account this run is on now (Tynn #1084): a rate-limit row keeps it, so it says whose limit it was. */
     readingAccountLabel?: () => string | null;
+    /** On an account that works with an API key (Tynn #1452): what is said when the provider refuses it. There is no login to offer. */
+    keyRefusal?: () => string;
     /** What the chat is told when the provider names the model it uses (Tynn #752): on a cloud account it may be another than was asked for. */
     modelUsed?: (model: string) => { readonly level: 'info' | 'warning'; readonly message: string } | null;
     /** Each MCP server's state as the provider reports it (prism-acp 0.27.0, genie#1202): what a missing server is told by. */
@@ -1793,7 +1795,11 @@ export class AgentSession {
                         // These lines go to the ledger and to the screen: without the secrets an error may quote.
                         this.#stderr = this.#startFailure.repair || this.#startFailure.switchOff ? [...this.#startFailure.said] : this.#stderr.map(shownLine);
                         // As a turn refused for want of a login: Genie brings the agent back once the person is signed in.
-                        if (this.#startFailure.cause === 'signed-out') this.#signedOut = true;
+                        if (this.#startFailure.cause === 'signed-out') {
+                            this.#signedOut = true;
+                            const refusal = this.#options.keyRefusal?.();
+                            if (refusal !== undefined) { this.#startFailure = { ...this.#startFailure, cause: 'unknown', words: `${refusal} Claude Code did not start.` }; this.#failure = this.#startFailure.words; }
+                        }
                     }
 
                     /*
@@ -3053,7 +3059,9 @@ export class AgentSession {
             this.#failure = null;
             this.#failedAt = null;
             this.#signedOut = true;
-            void this.#emitRow({ kind: 'notice', level: 'warning', message: `Signed out: the provider refused this login (${outcome.failure?.reason ?? 'auth'}). Use "Log in" above; Genie brings this agent back once you are signed in.` });
+            const refusal = this.#options.keyRefusal?.();
+            void this.#emitRow({ kind: 'notice', level: 'warning', message: refusal !== undefined ? `${refusal} (${outcome.failure?.reason ?? 'auth'}) Use "Replace key"; Genie brings this agent back once there is another one.`
+                : `Signed out: the provider refused this login (${outcome.failure?.reason ?? 'auth'}). Use "Log in" above; Genie brings this agent back once you are signed in.` });
         } else if (endedByStop) {
             // Stopped, as the person asked: idle, nothing Broken and nothing held.
             this.#turnState = 'idle';

@@ -3,7 +3,8 @@ import { useState } from 'react';
 import { keyProblem, type AccountKeyRequest, type KeepKeyResult } from '../../core/account-key.js';
 import type { AccountView } from '../../core/accounts-view.js';
 import { Acts } from '../only-look.js';
-import { HostButton } from './HostButton.js';
+import { WARNING_IN_DARK } from './button-tints.js';
+import { HostButton, refusalWords } from './HostButton.js';
 import { CloudAccountTry } from './PerUseConfirm.js';
 
 /**
@@ -36,7 +37,18 @@ export function useKeepKey(onKeepKey: OnKeepKey | undefined, kept: (id: string) 
 
 /** Why a key was not kept, in the form it was typed in. */
 export function KeyRefused({ reason }: { readonly reason: string | null }) {
-    return reason === null ? null : <Callout color="red" icon={<Icon name="triangle-alert" size="sm" />} role="alert" data-account-key-refused=""><p className="break-words">{reason}</p></Callout>;
+    return reason === null ? null : <Callout color="red" icon={<Icon name="triangle-alert" size="sm" />} role="alert" data-account-key-refused=""><p className="break-words">{refusalWords(reason)}</p></Callout>;
+}
+
+/** From an agent that stands still over its key, to the account's row in Settings, which has the form. */
+export function ReplaceKeyButton({ account, onReplaceKey }: { readonly account: { readonly id: string; readonly label: string }; readonly onReplaceKey: (accountId: string) => void }) {
+    return (
+        <Button size="xs" labelClassName="contents" type="button" data-action="replace-key" title={`Put in another API key for ${account.label}. Its agents come back once there is one.`} onClick={() => onReplaceKey(account.id)}
+            className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20 ${WARNING_IN_DARK}`}>
+            <Icon name="key-round" size="xs" />
+            Replace key
+        </Button>
+    );
 }
 
 /** Another key for an account that has one. */

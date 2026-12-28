@@ -1968,7 +1968,7 @@ async function main(): Promise<void> {
         if (provider === 'claude' && switchBackNow) await switchBackNow.leave(provider, id, set); else await set();
     };
     /** THE API KEYS OF CLAUDE ACCOUNTS (Tynn #1452), in this computer's keychain and nowhere else. */
-    const accountKeys = new AccountKeys({ secrets: keychain, backend: secrets.kind, add: (label, keep) => accounts.addKey({ label, keep }), get: (id) => accounts.get(id), changed: () => { accountsChangedNow?.(); } });
+    const accountKeys = new AccountKeys({ secrets: keychain, backend: secrets.kind, add: (label, keep) => accounts.addKey({ label, keep }), get: (id) => accounts.get(id), changed: () => { accountsChangedNow?.(); keysAnsweredNow?.(); } });
     /** Why the agents may not be moved to a cloud account, or one with an API key, now (Tynn #752): settings where they work that would change who pays. */
     const cloudRefusal = (account: AccountRecord): string | null => {
         const place = paysThrough(account);
@@ -2240,8 +2240,10 @@ async function main(): Promise<void> {
     let offerReadingNow: ((provider: string, room: Headroom, stamp: ReadingStamp) => void) | null = null;
     let accountsChangedNow: (() => void) | null = null;
     // Every API key read once the keychain is open (Tynn #1452), so none is repeated from an old chat, and again when it answers after it did not.
-    const readKeys = (): Promise<void> => accountKeys.look(accounts.list());
-    const keysRead = accounts.list().some((a) => a.method === 'key') ? keychainOpening.then(readKeys, readKeys) : Promise.resolve();
+    // Until each is read or known to be gone no old chat is put back; then those that waited are looked at.
+    let keysAnsweredNow: (() => void) | null = null;
+    const readKeys = (): Promise<void> => accountKeys.look(accounts.list()).then(() => { keysAnsweredNow?.(); });
+    const keysLooked = accounts.list().some((a) => a.method === 'key') ? keychainOpening.then(readKeys, readKeys) : Promise.resolve();
     keychain.onAnswerChange((answers) => { if (answers) void readKeys(); });
     // A SIGN-IN DONE OUTSIDE GENIE (Tynn #854, identity-watch.ts): who is signed in is asked again, the provider's own way.
     // Every read of a CLI waits while that CLI may be being replaced (Tynn #1153): on Windows one that runs cannot be.
@@ -2674,7 +2676,7 @@ async function main(): Promise<void> {
         // A cloud account whose sign-in has run out says so on its card (Tynn #1462), and so does a key that was refused (Tynn #1452).
         onTurnSignIn: (account, signedIn, startedAt) => { refusedSignIns.turned(account, signedIn); accountKeys.turned(account, signedIn, startedAt); },
         accountKey: (account) => accountKeys.forLaunch(account),
-        keysRead,
+        keysRead: async () => { await keysLooked; return accountKeys.allRead(accounts.list()); },
         userData: home,
         ...engineHostOptions,
         // The servers Genie provides to every agent (Tynn #1017; the Fancy Dev Kit's fancy-ui), each switchable off per workspace.
@@ -2762,6 +2764,7 @@ async function main(): Promise<void> {
     });
     engine.attach(host);
     hostForNotes = host;
+    keysAnsweredNow = () => { if (accountKeys.allRead(accounts.list())) host.keysAnswered(); };
     // Now the host exists: the active-out rule reads its held agents, and looks once at what is already known (Tynn #1089).
     activeOutHost = host;
     checkActiveOut();

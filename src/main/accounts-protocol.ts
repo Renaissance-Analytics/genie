@@ -39,8 +39,13 @@ export function isAccountsMethod(method: string): method is AccountsMethod {
 /** One accounts call, checked. A host without accounts answers `null`, a refusal in words, and `false`. */
 export async function answerAccounts(port: AccountsPort | undefined, method: AccountsMethod, args: readonly unknown[], context?: CallContext): Promise<unknown> {
     switch (method) {
-        case 'accounts.list':
-            return port ? (await port.list()) ?? null : null;
+        case 'accounts.list': {
+            const all = (await port?.list()) ?? null;
+            if (all === null || context?.isOwner === true) return all;
+            // Only the owner of the host may keep a key (Tynn #1452), so nobody else is offered it.
+            const { keys: _keys, ...rest } = all;
+            return rest satisfies AccountsSnapshot;
+        }
         case 'accounts.act': {
             const action = accountsActionOf(args[0]);
             if (!action) return { ok: false, reason: NOT_AN_ACCOUNT_ACTION } satisfies AccountsActResult;

@@ -33,6 +33,10 @@ export class AccountKeys {
     readonly #p: AccountKeysPorts;
     /** What the last read of each found. */
     readonly #read = new Map<string, AccountKeyState>();
+    /** The accounts whose key was read, or is known to be gone: nothing an agent repeats of one goes by unseen. */
+    readonly #known = new Set<string>();
+    #looking: Promise<void> | null = null;
+    #lookAgain = false;
     readonly #refused = new Set<string>();
     /** When the key an account has now was kept: what a turn begun before says is about another one. */
     readonly #keptAt = new Map<string, number>();
@@ -100,9 +104,24 @@ export class AccountKeys {
         return this.#stateOf(account.id) ?? (read.ok ? { state: 'kept' } : { state: 'locked', reason: read.reason });
     }
 
-    /** Every such account's key read once, so that none is repeated from an old chat, and the accounts say what is wrong. */
-    async look(accounts: readonly AccountRecord[]): Promise<void> {
-        for (const account of accounts) if (account.method === 'key') await this.forLaunch(account);
+    /**
+     * Every such account's key read once, so that none is repeated from an old chat, and the accounts say what is wrong. One look at a time:
+     * a read can be what tells that the keychain answers, and that asks for a look. Then those that were not read are read once more.
+     */
+    look(accounts: readonly AccountRecord[]): Promise<void> {
+        if (this.#looking !== null) { this.#lookAgain = true; return this.#looking; }
+        const read = async (some: readonly AccountRecord[]): Promise<void> => { for (const account of some) if (account.method === 'key') await this.forLaunch(account); };
+        this.#lookAgain = false;
+        this.#looking = (async () => {
+            await read(accounts);
+            if (this.#lookAgain) await read(accounts.filter((a) => !this.#known.has(a.id)));
+        })().finally(() => { this.#looking = null; });
+        return this.#looking;
+    }
+
+    /** Whether the key of each of them is known, or known to be gone. */
+    allRead(accounts: readonly AccountRecord[]): boolean {
+        return accounts.every((a) => a.method !== 'key' || this.#known.has(a.id));
     }
 
     /** A turn on that account, in a run begun at `sinceMs`, ended signed out or was answered. */
@@ -115,7 +134,7 @@ export class AccountKeys {
     /** Its key deleted. Refused, in words, when the keychain does not answer: one left behind would be seen by nobody. */
     async drop(id: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }> {
         if (!(await this.#p.secrets.delete(nameOf(id))).ok) return { ok: false, reason: `${NO_ANSWER}, so the key was not deleted and the account stays. Unlock it, then try again.` };
-        this.#read.delete(id); this.#refused.delete(id); this.#keptAt.delete(id);
+        this.#read.delete(id); this.#known.delete(id); this.#refused.delete(id); this.#keptAt.delete(id);
         return { ok: true };
     }
 
@@ -128,11 +147,12 @@ export class AccountKeys {
         return read?.state === 'kept' && this.#refused.has(id) ? REFUSED : read;
     }
     #nowKept(id: string): void {
-        this.#read.set(id, { state: 'kept' }); this.#refused.delete(id); this.#keptAt.set(id, Date.now());
+        this.#read.set(id, { state: 'kept' }); this.#known.add(id); this.#refused.delete(id); this.#keptAt.set(id, Date.now());
     }
     #found(id: string, now: AccountKeyState): void {
         const was = this.#read.get(id)?.state;
         this.#read.set(id, now);
+        if (now.state !== 'locked') this.#known.add(id);
         if (was !== now.state) this.#p.changed();
     }
 }

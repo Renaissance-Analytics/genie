@@ -46,11 +46,16 @@ export interface AccountsSettingsProps {
     readonly onAct?: ((action: AccountsAction) => Promise<AccountsActResult>) | undefined;
     /** An API key for an account (Tynn #1452), in a call of its own. */
     readonly onKeepKey?: OnKeepKey | undefined;
+    /** The account whose Replace key form opens now, asked for elsewhere; `onReplaceShown` once it has. */
+    readonly replaceKeyOf?: string | null | undefined;
+    readonly onReplaceShown?: (() => void) | undefined;
     readonly now?: number | undefined;
 }
 
-export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, whenOut, onSetWhenOut, onSwitch, onAct, onKeepKey, now }: AccountsSettingsProps) {
+export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, whenOut, onSetWhenOut, onSwitch, onAct, onKeepKey: keep, replaceKeyOf, onReplaceShown, now }: AccountsSettingsProps) {
     const at = now ?? Date.now();
+    // Only the owner of a host that keeps keys is told so: nobody else is offered what would be refused (Tynn #1452).
+    const onKeepKey = snapshot?.keys ? keep : undefined;
     // Tynn #1084: open, this page asks for readings (under the probe's 15-min rules), and every 5 min while it stays open.
     const act = useRef(onAct);
     act.current = onAct;
@@ -85,7 +90,7 @@ export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, wh
                 <div key={p.provider} data-settings-accounts-provider={p.provider} className="flex flex-col">
                     <ProviderLogo provider={p.provider} size="md" className="mb-1 text-[var(--fg-1)]" />
                     <ul className="divide-y divide-[var(--border-1)]">
-                        {p.accounts.map((a) => <AccountRow key={a.id} account={a} now={at} onSwitch={onSwitch} onAct={onAct} onKeepKey={onKeepKey}
+                        {p.accounts.map((a) => <AccountRow key={a.id} account={a} now={at} onSwitch={onSwitch} onAct={onAct} onKeepKey={onKeepKey} replaceNow={onKeepKey !== undefined && replaceKeyOf === a.id} onReplaceShown={onReplaceShown}
                             signIn={snapshot.signIns?.find((x) => x.accountId === a.id)}
                             failure={snapshot.signInFailures?.find((x) => x.accountId === a.id)} />)}
                     </ul>
@@ -133,11 +138,18 @@ function AddAccount({ provider, clouds, awsSetUp, keys, onKeepKey, onAct, failur
     );
 }
 
-function AccountRow({ account, now, onSwitch, onAct, onKeepKey, signIn, failure }: { account: AccountView; now: number; onKeepKey: OnKeepKey | undefined; signIn?: ClaudeSignInView | undefined; failure?: ClaudeSignInFailure | undefined; onSwitch: AccountsSettingsProps['onSwitch']; onAct: AccountsSettingsProps['onAct'] }) {
+function AccountRow({ account, now, onSwitch, onAct, onKeepKey, replaceNow, onReplaceShown, signIn, failure }: { account: AccountView; now: number; onKeepKey: OnKeepKey | undefined; replaceNow: boolean; onReplaceShown: (() => void) | undefined; signIn?: ClaudeSignInView | undefined; failure?: ClaudeSignInFailure | undefined; onSwitch: AccountsSettingsProps['onSwitch']; onAct: AccountsSettingsProps['onAct'] }) {
     const [renaming, setRenaming] = useState<string | null>(null);
     /** It works with an API key (Tynn #1452); another one is being typed. */
     const keyed = account.method === 'key';
     const [replacing, setReplacing] = useState(false);
+    const place = useRef<HTMLLIElement>(null);
+    useEffect(() => {
+        if (!replaceNow || !keyed) return;
+        setReplacing(true);
+        place.current?.scrollIntoView?.({ block: 'center' });
+        onReplaceShown?.();
+    }, [replaceNow, keyed]);
     // A REFUSAL, WITH RETRY AND DISMISS, as in the popover (Tynn #1165). It stays until the row's next action, or Dismiss.
     const [refused, setRefused] = useState<{ kind: AccountsAction['kind']; reason: string } | null>(null);
     // Who is billed, asked before the switch (Tynn #1205).
@@ -189,7 +201,7 @@ function AccountRow({ account, now, onSwitch, onAct, onKeepKey, signIn, failure 
         else if (id === 'sign-out') { setLeaving(true); void Promise.resolve(act({ kind: 'sign-out', id: account.id })).finally(() => setLeaving(false)); }
     };
     return (
-        <li data-settings-account={account.id} data-active={account.active ? 'true' : 'false'} className="flex min-w-0 flex-col gap-1 py-2 text-sm">
+        <li ref={place} data-settings-account={account.id} data-active={account.active ? 'true' : 'false'} className="flex min-w-0 flex-col gap-1 py-2 text-sm">
             <div className="flex flex-wrap items-center gap-2">
                 <Avatar size="xs" fallback={(account.label.trim()[0] ?? '?').toUpperCase()} />
                 {renaming === null ? (
