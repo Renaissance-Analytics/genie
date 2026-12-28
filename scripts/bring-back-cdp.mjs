@@ -169,6 +169,21 @@ try {
     check(await doubted() === 0, '5d. and it was asked once');
     await sleep(500);
     await shot('04-after-genie-was-started-again');
+
+    step('6', 'a message sent while the agent answers Genie');
+    const askedBefore = (await requests()).length, linesBefore = (await lines()).length;
+    await press('[data-action="restart"]');
+    check(await until(async () => ((await requests()).length > askedBefore ? true : null), 60_000, 50) === true, '6a. Genie has asked it again');
+    await say('What is 19 times 21? Answer with the number only, and use no tools.');
+    const yours = () => inPage(() => [...document.querySelectorAll('[data-chat="pinned"] [data-chat-message][data-who="you"]')].some((e) => e.innerText.includes('19 times 21')));
+    const stands = await until(async () => ((await yours()) ? true : null), 10_000, 50);
+    const midway = await chat(), over = (await lines()).length > linesBefore;
+    await shot('05-sent-while-it-answers-genie');
+    check(stands === true && !(await requests()).some((r) => r.whole.includes('19 times 21')), '6b. it stands in the chat as the person’s, and not in the closed line', midway.slice(-300));
+    check(!over && midway.includes('its background work is started again first'), '6c. CONTROL: the agent was still at what Genie asked, and the message says what it waits for', midway.slice(-300));
+    check(await until(async () => ((await said()).some((t) => /(^|[^0-9])399([^0-9]|$)/.test(t)) ? true : null), 120_000) === true, '6d. then it is answered', JSON.stringify(await said()).slice(-300));
+    await sleep(500);
+    await shot('06-and-answered');
     code = failures.length ? 1 : 0;
 } catch (error) {
     console.log(`  FAIL  the run ended early — ${error instanceof Error ? error.message : String(error)}`);
