@@ -704,6 +704,8 @@ export interface GenieBridge {
         setOverlayColors(color: string, symbolColor: string): Promise<boolean>;
         /** What the buttons were last painted with; `null` before the first paint. */
         current(): Promise<{ color: string; symbolColor: string } | null>;
+        /** Which window this is, as Windows knows it; `null` elsewhere (main/window-number.ts). */
+        number?(): Promise<string | null>;
     } | undefined;
     /** This WINDOW's own track build, whichever Genie it reads; null when no launcher started it (Tynn #1129). */
     readonly clientBuild?: string | null | undefined;

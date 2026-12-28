@@ -98,7 +98,7 @@ export function elevationPromptEvent(payload: unknown): ElevationPromptEvent | n
 /** What a client offers its page: the host's prompts, and the one way to answer one. */
 export interface ElevationBridge {
     onPrompt(listener: (event: ElevationPromptEvent) => void): () => void;
-    /** `null` = Cancel. `true` = the host took the answer. */
+    /** `null` = Cancel. `true` = the host took the answer. For one with `confirm`, which types nothing, it is which window this is (main/window-number.ts), or empty. */
     answer(id: string, password: string | null): Promise<boolean>;
 }
 

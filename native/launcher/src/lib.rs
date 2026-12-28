@@ -15,6 +15,7 @@
 //! - `ui`: the setup window (direction C) in the platform webview, from assets bundled in `ui/`.
 //! - `feed`, `updates` (L6): the feed read with an ETag, updates made ready, and applied per track (client, browser,
 //!   host with its drain and rollback); the launcher's own update is `control::self_update`.
+//! - `owner_check`: Windows Hello asked for the host, over Genie's window (Windows; Tynn #1193).
 //! - `win`: genie-launch.exe's three modes (`detach`, `job`, `pipe-owner-only`), folded in (Windows).
 
 pub mod archive;
@@ -36,6 +37,7 @@ pub mod manifest;
 pub mod migrate;
 pub mod negotiate;
 pub mod notices;
+pub mod owner_check;
 pub mod panel;
 pub mod secure;
 pub mod spawn;

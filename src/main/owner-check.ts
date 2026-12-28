@@ -1,14 +1,14 @@
 import { statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { userInfo } from 'node:os';
+import { release, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { CouncilError } from '../core/council/index.js';
-import { systemProgram } from '../core/program-lookup.js';
 import type { PasswordAnswer, PasswordQuestion } from './linux-elevation.js';
 import type { AskedFrom, OwnerCheck } from './owner-proof.js';
 import { runtimeDir } from './paths.js';
 import { writeJsonAtomic } from './store.js';
 import { execFileRunner } from './toolchain-runner.js';
+import { winLauncherPath } from './win-launcher.js';
 
 /**
  * HOW A PERSON SHOWS WHO THEY ARE, on this machine (Tynn #1193). Only owner-proof.ts asks, and only for this machine's own
@@ -22,7 +22,12 @@ import { execFileRunner } from './toolchain-runner.js';
  * WRONG TRIES ARE COUNTED HERE, for the account and across restarts, since the helper itself counts none. A program that
  * runs as this person can call the helper without Genie; no count of Genie's reaches that.
  *
- * WINDOWS: Genie's window shows what is confirmed, then Windows Hello's own dialog asks. Only the word Verified counts. That Hello is there is not that somebody passed it.
+ * WINDOWS: Genie's window shows what is confirmed, then Windows Hello's own dialog asks over it. Genie's own signed program asks
+ * Windows (native/launcher/src/owner_check.rs) and names that window. Only the word Verified counts. That Hello is there is not
+ * that somebody passed it.
+ *
+ * WHAT IT PROVES: that somebody who can pass it sat here when this was decided. It keeps out whoever finds the computer unlocked, and
+ * every agent, flow and app that goes through Genie. It does not hold against a program with the full use of this account: that can change Genie itself.
  */
 
 export const TRIES = 5;
@@ -157,44 +162,48 @@ export const runHelper: PasswordPorts['run'] = (helper, args, password) =>
 export interface HelloPorts {
     /** Asks the window the act came from (elevation-broker.ts): what is confirmed is read there, and Windows' own dialog follows. */
     ask: PasswordPorts['ask'];
-    /** Runs one of the two scripts, with `message` on its stdin. `code` null: it did not end in time, or did not start. */
-    run(script: string, message: string, timeoutMs: number): Promise<{ readonly code: number | null; readonly out: string }>;
+    /** Genie's own program that asks Windows, by its whole path; null: it is not here. */
+    helper(): string | null;
+    /** Runs it, with `message` on its stdin. `code` null: it did not end in time, or did not start. */
+    run(helper: string, args: readonly string[], message: string, timeoutMs: number): Promise<{ readonly code: number | null; readonly out: string }>;
+    /** Which Windows this is: `10.0.<build>`. */
+    system(): string;
     now(): number;
     /** Told when "is it set up" has another answer than before. */
     changed(): void;
 }
-/** Both scripts are constants: what the person reads reaches Windows as data. It says what Windows answers, by name, and nothing else. */
-const hello = (type: string, call: string): string => `$ErrorActionPreference = 'Stop'
-try {
-    Add-Type -AssemblyName System.Runtime.WindowsRuntime
-    [void][Windows.Security.Credentials.UI.UserConsentVerifier, Windows.Security.Credentials.UI, ContentType = WindowsRuntime]
-    $asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1' } | Select-Object -First 1
-    $message = (New-Object System.IO.StreamReader([Console]::OpenStandardInput(), [System.Text.Encoding]::UTF8)).ReadToEnd()
-    $task = $asTask.MakeGenericMethod([Windows.Security.Credentials.UI.${type}]).Invoke($null, @([Windows.Security.Credentials.UI.UserConsentVerifier]::${call}))
-    $task.Wait()
-    [Console]::Out.Write($task.Result.ToString())
-    exit 0
-} catch { exit 1 }
-`;
-export const HELLO_AVAILABLE = hello('UserConsentVerifierAvailability', 'CheckAvailabilityAsync()');
-export const HELLO_VERIFY = hello('UserConsentVerificationResult', 'RequestVerificationAsync($message)');
+const AVAILABLE = ['owner-check', 'available'], verify = (window: string): readonly string[] => ['owner-check', 'verify', window];
 
+const NOT_SET_UP = 'Windows Hello is not set up on this computer. Set up a PIN in Windows Settings first';
 const HELLO_SAYS: Readonly<Record<string, string>> = {
-    DeviceNotPresent: 'Windows Hello is not set up on this machine', NotConfiguredForUser: 'Windows Hello is not set up on this machine', DisabledByPolicy: 'Windows Hello is switched off on this machine by a rule',
+    DeviceNotPresent: NOT_SET_UP, NotConfiguredForUser: NOT_SET_UP, DisabledByPolicy: 'Windows Hello is switched off on this computer by a rule',
     DeviceBusy: 'Windows Hello is busy. Try again in a moment', RetriesExhausted: 'Windows Hello took too many tries. Try again later', Canceled: 'You cancelled Windows Hello, so nothing was decided',
 };
 const NOT_SAID = 'Windows did not say that it is you, so nothing was decided';
-const LOOKING = 'Genie is still asking Windows whether Hello is set up on this machine';
+const LOOKING = 'Genie is still asking Windows whether Hello is set up on this computer';
 const LATE = 'Nobody answered Windows Hello in time, so nothing was decided';
-const NO_HELLO = 'Windows did not say whether Hello is set up on this machine';
-const inWords = (out: string, other: string): string => (Object.hasOwn(HELLO_SAYS, out) ? HELLO_SAYS[out]! : other);
+const NO_HELLO = 'Windows did not say whether Hello is set up on this computer';
+/** The first Windows that lets a desktop program ask over its own window. */
+const WINDOWS_11 = 22_000;
+const NEEDS_11 = 'This check needs Windows 11';
+const NO_PART = 'The part of Genie that asks Windows Hello is missing. Install Genie again';
+const NO_WINDOW = 'Genie could not tell Windows which window asks, so nothing was decided';
+/** What the program answers to words it does not know: the launcher is updated on its own, and may be older than this host. */
+const NOT_KNOWN = 125, OLD_PART = 'This Genie is too old to ask Windows Hello. Update Genie first';
+const inWords = ({ code, out }: { readonly code: number | null; readonly out: string }, other: string): string => (code === NOT_KNOWN ? OLD_PART : code === 0 && Object.hasOwn(HELLO_SAYS, out) ? HELLO_SAYS[out]! : other);
 
 export function helloCheck(ports: HelloPorts): OwnerCheck {
     let known: { readonly why: string | null; readonly at: number } | null = null, looking = false;
-    const look = async (): Promise<void> => {
+    /** What asks Windows here, or why nothing can. */
+    const part = (): { readonly helper: string } | { readonly why: string } => {
+        if (!(Number(/^10\.0\.(\d+)$/.exec(ports.system())?.[1]) >= WINDOWS_11)) return { why: NEEDS_11 };
+        const helper = ports.helper();
+        return helper === null ? { why: NO_PART } : { helper };
+    };
+    const look = async (helper: string): Promise<void> => {
         looking = true;
-        const { code, out } = await ports.run(HELLO_AVAILABLE, '', LOOK_MS).catch(() => ({ code: null, out: '' }));
-        const why = code === 0 && out === 'Available' ? null : inWords(code === 0 ? out : '', NO_HELLO), was = known;
+        const said = await ports.run(helper, AVAILABLE, '', LOOK_MS).catch(() => ({ code: null, out: '' }));
+        const why = said.code === 0 && said.out === 'Available' ? null : inWords(said, NO_HELLO), was = known;
         known = { why, at: ports.now() };
         looking = false;
         if (was === null || was.why !== why) ports.changed();
@@ -202,24 +211,30 @@ export function helloCheck(ports: HelloPorts): OwnerCheck {
     return {
         // Asking Windows takes seconds, so a page never waits for it: it reads again when the answer is another one.
         async cannot() {
-            if (!looking && (known === null || ports.now() - known.at >= LOOKED_MS)) void look();
+            const here = part();
+            if ('why' in here) return here.why;
+            if (!looking && (known === null || ports.now() - known.at >= LOOKED_MS)) void look(here.helper);
             return known === null ? LOOKING : known.why;
         },
         async ask({ by, says, shows }) {
+            const here = part();
+            if ('why' in here) throw new CouncilError(here.why);
             // Windows’ dialog has room for a line. What is confirmed is read in Genie’s own window first.
             const read = await ports.ask(by, { purpose: 'identity', confirm: true, title: says, shows, items: [], commands: [], attempt: 1, retry: null });
             if ('refused' in read) throw new CouncilError(read.refused);
-            const { code, out } = await ports.run(HELLO_VERIFY, says, HELLO_MS);
-            if (code === 0 && out === 'Verified') return { method: 'windows-hello', evidence: { answer: out } };
-            throw new CouncilError(code === null ? LATE : inWords(code === 0 ? out : '', NOT_SAID));
+            // The window answers with which one it is, for Windows to ask over it.
+            const window = read.password;
+            if (!/^[1-9]\d{0,19}$/.test(window)) throw new CouncilError(NO_WINDOW);
+            const said = await ports.run(here.helper, verify(window), says, HELLO_MS);
+            if (said.code === 0 && said.out === 'Verified') return { method: 'windows-hello', evidence: { answer: said.out, window: 'named', system: ports.system() } };
+            throw new CouncilError(said.code === null ? LATE : inWords(said, NOT_SAID));
         },
     };
 }
 
-// Windows PowerShell: the newer one cannot call these.
-export const runHello: HelloPorts['run'] = (script, message, timeoutMs) =>
-    execFileRunner(systemProgram('powershell'), ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { input: message, timeoutMs })
-        .then((r) => ({ code: r.exitCode, out: r.streams.stdout }), () => ({ code: null, out: '' }));
+/** What the program prints is one word and a line end. */
+export const runHello: HelloPorts['run'] = (helper, args, message, timeoutMs) =>
+    execFileRunner(helper, args, { input: message, timeoutMs }).then((r) => ({ code: r.exitCode, out: r.streams.stdout.replace(/\r?\n$/, '') }), () => ({ code: null, out: '' }));
 
 // ---------------------------------------------------------------------------------------------------------------------------
 
@@ -231,11 +246,12 @@ export interface OwnerCheckPorts {
     log?(line: string): void;
     readonly platform?: NodeJS.Platform;
 }
-const NOT_HERE = 'Genie can check who you are on Linux and Windows only so far';
+const NOT_HERE = 'Genie can check who you are on Linux and Windows only so far', NOT_ON_A_MAC = 'Genie cannot check who you are on a Mac yet';
 
 /** This machine's own check. Handed over by genie-host, to host-councils.ts alone. */
 export function ownerCheckHere({ home, ask, changed, log, platform = process.platform }: OwnerCheckPorts): OwnerCheck {
     if (platform === 'linux') return passwordCheck({ ask, helper: passwordHelper, run: runHelper, user: () => userInfo().username, tries: new OwnerTries(join(runtimeDir(home), 'owner-check.json')), ...(log ? { log } : {}) });
-    if (platform === 'win32') return helloCheck({ ask, run: runHello, now: Date.now, changed });
-    return { cannot: async () => NOT_HERE, ask: async () => { throw new CouncilError(NOT_HERE); } };
+    if (platform === 'win32') return helloCheck({ ask, helper: winLauncherPath, run: runHello, system: release, now: Date.now, changed });
+    const none = platform === 'darwin' ? NOT_ON_A_MAC : NOT_HERE;
+    return { cannot: async () => none, ask: async () => { throw new CouncilError(none); } };
 }

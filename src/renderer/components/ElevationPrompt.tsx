@@ -13,16 +13,18 @@ import type { ElevationBridge, ElevationPromptEvent } from '../../core/elevation
  *
  * A CHECK OF WHO THE PERSON IS (Tynn #1193) is the same prompt in other words: it runs nothing and needs no administrator.
  * It shows what the person confirms, in full, before they do. Where the system asks for itself (Windows Hello), nothing is typed
- * here. Two can wait at once, a step and a check: the first is shown until it is over.
+ * here, and the answer is which window this is, so that Windows asks over it. Two can wait at once, a step and a check: the first is shown until it is over.
  */
 
 type Ask = Extract<ElevationPromptEvent, { kind: 'ask' }>;
 
 export interface ElevationPromptProps {
     readonly elevation: ElevationBridge | undefined;
+    /** Which window this is, as the system knows it. */
+    readonly windowNumber?: (() => Promise<string | null>) | undefined;
 }
 
-export function ElevationPrompt({ elevation }: ElevationPromptProps) {
+export function ElevationPrompt({ elevation, windowNumber }: ElevationPromptProps) {
     const [asks, setAsks] = useState<readonly Ask[]>([]);
     const ask = asks[0] ?? null, identity = ask?.purpose === 'identity';
     const [sending, setSending] = useState(false);
@@ -41,16 +43,17 @@ export function ElevationPrompt({ elevation }: ElevationPromptProps) {
 
     if (!ask || !elevation) return null;
 
-    const send = (password: string | null): void => {
+    const send = (answer: string | null | Promise<string>): void => {
         setSending(true);
         setFailed(null);
-        void elevation.answer(ask.id, password).then((taken) => {
+        void (answer instanceof Promise ? answer.then((said) => elevation.answer(ask.id, said)) : elevation.answer(ask.id, answer)).then((taken) => {
             if (!taken) { setSending(false); setFailed('Genie did not take the answer: the prompt may have expired. Start it again.'); }
         }, () => { setSending(false); setFailed('Your answer did not reach Genie; check the connection and try again.'); });
     };
     const submit = (e: FormEvent): void => {
         e.preventDefault();
-        if (ask.confirm) { send(''); return; }
+        // One that cannot say which it is still answers: the host refuses it, in words.
+        if (ask.confirm) { send((windowNumber ? windowNumber() : Promise.resolve(null)).then((n) => n ?? '', () => '')); return; }
         const input = field.current;
         if (!input || input.value === '') return;
         const password = input.value;
