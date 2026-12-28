@@ -3,7 +3,8 @@ import { ConnectWatch, connectNotice } from '../core/connected-here.js';
 import { guestAskNotice, newGuestAsks } from '../core/pair-confirm.js';
 import { HeadroomFeed, headroomBufferMs } from '../core/headroom-board.js';
 import type { Headroom, ReadingStamp } from '../core/headroom.js';
-import { MainErrorBook, installMainErrorPolicy, retryHostCopy } from '../core/main-errors.js';
+import { MainErrorBook, dismissMainError, installMainErrorPolicy, retryHostCopy } from '../core/main-errors.js';
+import { updateIsIn } from '../core/update-failed.js';
 import { forwardRendererConsole } from '../core/render-error.js';
 import { relayWorkstationOf, remoteFromSearch, remoteWindowSearch } from '../core/remote-window.js';
 import { takeOverRouteOf, takeOverTerminalOf } from '../core/take-over-route.js';
@@ -68,6 +69,8 @@ import { sweepLeftoverProvidersAsync } from './leftover-sweep.js';
 import { openLifecycleLog } from './lifecycle-log.js';
 import { StallWatchdog, timeIpcHandlers, watchOutboundCalls } from './stall-watchdog.js';
 import { WindowCrashRecorder, startHeartbeat } from './window-crash-recorder.js';
+import { sayErrors } from './window-errors.js';
+import { updateLogToOpen } from './update-log.js';
 import { RECOVER_REPORT, RECOVER_RESTART, pageMemorySampler, recoverRenderer, rendererErrorPage, type RendererNotice } from './renderer-recovery.js';
 import { crashHeader, removeCrashRecord, writeCrashRecord } from './crash-records.js';
 import { routeExecThroughSpawnHost, SpawnHostClient } from './spawn-host-client.js';
@@ -186,13 +189,17 @@ import { installContextMenu, type MenuWebContents } from './context-menu.js';
  *
  * Without an `uncaughtException` listener Electron answers a stray throw with its "A JavaScript error occurred in the
  * main process" dialog, which on Linux is a modal GTK loop on this thread: on 2026-10-15 an uncaught EPIPE from the
- * pty froze all of Genie behind it. With these listeners the error is logged with its stack, recorded on the Deck as
- * Genie's own item (counted when it repeats, Dismiss to put it aside), and Genie keeps running — no dialog, no exit.
- * One raised before the window exists is on the Deck when the window first reads it. A `boot()` that rejects is not
+ * pty froze all of Genie behind it. With these listeners the error is logged with its stack, kept in this book as Genie's
+ * own item (counted when it repeats, Dismiss to put it aside), and Genie keeps running — no dialog, no exit. The book is
+ * said to genie-host on the main window's own connection (window-errors.ts), which gives it back in that window's Deck.
+ * One raised before the window exists is said when its page connects. A `boot()` that rejects is not
  * this: Genie did not start, and `boot().catch` at the bottom says so and quits.
  */
 const mainErrors = new MainErrorBook();
 installMainErrorPolicy(process, mainErrors);
+const NO_UPDATES_WINDOW = 'Genie’s launcher did not answer, so its Updates window could not be opened. Try again in a moment.';
+/** Clear the record of the update that failed, on genie-host, for its Dismiss (Tynn #1361). Set at boot, before one can be shown. */
+let clearFailedUpdate: (at: number) => Promise<void> = async () => { throw new Error('Genie has not finished starting; try again in a moment'); };
 /** Make genie-host's copy again, for the Deck item's Try again (Tynn #693): its error, or `null` when it is made. Set at boot. */
 let remakeHostCopy: () => Promise<string | null> = async () => 'Genie has not finished starting; try again in a moment';
 
@@ -1510,10 +1517,14 @@ async function boot(): Promise<void> {
             quit.choose(how);
             setTimeout(() => { app.quit(); }, QUIT_DELAY_MS);
         });
-        // Why the last install did not happen (the host read its record): said on the Deck, in words, with the log's path.
+        // An update that was not installed (the host keeps its record): said until the person puts it away (Tynn #1361). A window that
+        // is that update, or a later one, says nothing and has the record cleared: genie-host can be older than its window.
         replica.onFailedInstall((notice) => {
-            mainErrors.record('update-failed', new Error(`Genie’s update was not installed: ${notice.reason} The details are in ${notice.log}.`));
+            const isIn = notice !== null && updateIsIn(notice, app.getVersion());
+            if (isIn) void replica.clearFailed(notice.at).catch((error: unknown) => { lifecycleLog(`update: the record of a failed update that is in by now was not cleared: ${error instanceof Error ? error.message : String(error)}`); });
+            mainErrors.updateFailed(isIn ? null : notice);
         });
+        clearFailedUpdate = (at) => replica.clearFailed(at);
         updates = replica;
     }
     updates.onChange(() => { refreshAlerts(); });
@@ -1682,6 +1693,11 @@ async function boot(): Promise<void> {
         notice: (connectionId) => {
             const contents = localDoor.contentsFor(connectionId);
             return contents && contents.id === window?.webContents.id ? rendererNotice : null;
+        },
+        // What this process recorded of its own is the main window's to show, no other's (Tynn #1361).
+        errors: (connectionId) => {
+            const contents = localDoor.contentsFor(connectionId);
+            return contents && contents.id === window?.webContents.id ? mainErrors.deckItems() : [];
         },
     });
     // main's own client was tunnelled before the registry loaded, and its settings watch started there (Tynn #1007, 2g-4e).
@@ -1939,9 +1955,13 @@ async function boot(): Promise<void> {
         },
         mainErrors: {
             deckItems: () => mainErrors.deckItems(),
-            dismiss: (id) => mainErrors.dismiss(id),
+            dismiss: (id) => dismissMainError(mainErrors, id, (update) => clearFailedUpdate(update.at)),
             retryHostCopy: (id) => retryHostCopy(mainErrors, id, () => remakeHostCopy()),
+            openUpdates: () => ownProtocol.call('updates.openLauncher', []).then((answer) => (answer.ok && answer.value === true ? null : NO_UPDATES_WINDOW), () => NO_UPDATES_WINDOW),
             openLog: (id) => {
+                const update = id ? mainErrors.list().find((error) => error.id === id)?.update : undefined;
+                const logs = join(genieRoot(), 'logs');
+                if (update) return shell.openPath(updateLogToOpen(update.log, logs, join(logs, 'genie-browser.log'))).then((failed) => failed || null, () => 'The log could not be opened. Try again from Genie’s logs folder.');
                 if (id && !mainErrors.list().some((error) => error.id === id && (error.kind === 'uncaught-exception' || error.kind === 'unhandled-rejection'))) return Promise.resolve('This error is no longer available.');
                 const path = id ? join(genieRoot(), 'logs', 'genie-browser.log') : join(runtimeDir(genieRoot()), 'lifecycle.log');
                 return shell.openPath(path).then((failed) => failed || null, () => 'The log could not be opened. Try again from Genie’s logs folder.');
@@ -2040,9 +2060,9 @@ async function boot(): Promise<void> {
         if (b.width === 0 || b.height === 0) browserPane.hide();
         else browserPane.setBounds({ x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) });
     });
-    // AN ERROR MAIN CAUGHT AND SURVIVED reaches the in-app Deck AT ONCE (Tynn #998, 2g-4b1): this window's features are said
-    // again down the tunnel (mainErrors.deckItems), never through the window registry's Deck, which nothing reads.
-    mainErrors.onChange(() => { requestFeaturePush(); });
+    // WHAT MAIN RECORDED OF ITS OWN reaches the in-app Deck at once (Tynn #1361): the book's items are said again down the main window's
+    // tunnel (`errors` above), and genie-host pushes that window its Deck with them. A fast repeat is said a few times a second.
+    sayErrors(mainErrors, () => { requestFeaturePush(); });
     let published = '';
     /*
      * A ledger row can change a Dashboard cell — a plan step, a context figure — so the estate-wide snapshot is refreshed

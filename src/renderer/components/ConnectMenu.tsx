@@ -132,7 +132,7 @@ export function TynnWorkstationRows({ list, onOpenWorkstation, opening = {}, onR
                             <Button size="xs" color="blue" type="button" data-action="open-workstation" title={state.kind === 'working' ? state.step : `Open ${w.name} in its own window`} loading={state.kind === 'working'} aria-busy={state.kind === 'working' ? true : undefined} onClick={() => onOpenWorkstation(w)} className={`shrink-0 whitespace-nowrap ${OPEN_BUTTON}`}>Open</Button>
                         </Flash>
                     ) : (
-                        <span className="shrink-0 text-[11px] whitespace-nowrap text-[var(--fg-3)]">{!w.active ? 'not active' : 'not shared with you'}</span>
+                        <span className="shrink-0 text-[11px] whitespace-nowrap text-[var(--fg-3)]">{!w.active ? 'not active' : w.sessionOnly === true ? 'cannot be opened now' : 'not shared with you'}</span>
                     )}
                 </div>
                 {onOpenWorkstation && state.kind === 'failed' ? <Progress state={state} onRetry={() => onOpenWorkstation(w)} retryAction="retry-workstation" /> : null}

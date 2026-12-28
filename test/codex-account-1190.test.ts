@@ -498,6 +498,21 @@ describe('asked in its own folder', () => {
         expect(await signInCodexAccount(own, { onUrl: () => {} }, CLI)).toMatchObject({ signedIn: true });
     }, 60_000);
 
+    it('Codex is not cut off once it answered: its input is closed and it ends by itself; a sign-in the person cancels ends at once (Tynn #1378)', async () => {
+        standin('account', { type: 'chatgpt', email: 'second@example.invalid', planType: 'plus' });
+        standin('saves', true);
+        const saved = () => asked().filter((l) => l === 'saved').length;
+        expect(await describeCodexAccount(own, CLI)).toMatchObject({ signedIn: true });
+        expect(saved()).toBe(1);
+        standin('login', { end: 'success' });
+        expect(await signInCodexAccount(own, { onUrl: () => {} }, CLI)).toMatchObject({ signedIn: true });
+        expect(saved()).toBe(2);
+        standin('login', {});
+        const stop = new AbortController();
+        await expect(signInCodexAccount(own, { onUrl: () => { stop.abort(); }, signal: stop.signal }, CLI)).rejects.toMatchObject({ code: 'aborted' });
+        expect(saved()).toBe(2);
+    }, 60_000);
+
     it('sign in refused, cancelled, too long, or on a page that is not OpenAI\'s: said, and nobody is signed in', async () => {
         standin('login', { end: 'refused' });
         await expect(signInCodexAccount(own, { onUrl: () => {} }, CLI)).rejects.toMatchObject({ code: 'failed', message: 'The sign-in was refused.' });
