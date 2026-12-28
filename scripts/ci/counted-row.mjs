@@ -9,7 +9,8 @@
  * row, and it is not counted, since a row that only ended what it started has proved nothing.
  *
  * Then one line, `CHECKS <row> <n> ran, <f> failed`, which linux.sh and windows.ps1 repeat on the row's ROW line. Exit 1, with the
- * reason on that line, when a check failed, the command failed, it ended before its result, or no check ran at all.
+ * reason on that line, when a check failed, its result is FAIL, the command failed, it ended before its
+ * result, or no check ran at all.
  */
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
@@ -17,16 +18,18 @@ import { createInterface } from 'node:readline';
 const [row, command, ...args] = process.argv.slice(2);
 if (!row || !command) { console.error('usage: counted-row.mjs <row> <command> [argument ...]'); process.exit(64); }
 
-let ran = 0, failed = 0, ended = false;
+let ran = 0, failed = 0, result = null;
 function read(line) {
+    // The row's own result: no space before its `=`, so never taken for a check. A FAIL stays, whatever is said after it.
+    const said = /^### \S+=(PASS|FAIL)\b/.exec(line)?.[1] ?? (/^\d+\/\d+ .*checks passed/.test(line) ? 'PASS' : null);
+    if (said) { if (result !== 'FAIL') result = said; return; }
     const check = /^### \S+ (.+?)=(PASS|FAIL)\b/.exec(line) ?? /^()(PASS|FAIL) \S/.exec(line);
-    if (check) {
-        if (!check[1].startsWith('z-')) ran += 1;
-        if (check[2] === 'FAIL') failed += 1;
-    } else if (/^### \S+=(PASS|FAIL)\b/.test(line) || /^\d+\/\d+ .*checks passed/.test(line)) ended = true;
+    if (!check) return;
+    if (!check[1].startsWith('z-')) ran += 1;
+    if (check[2] === 'FAIL') failed += 1;
 }
 function finish(why) {
-    const reason = why ?? (failed > 0 ? 'a check failed' : ran === 0 ? 'no check ran' : !ended ? 'it ended before its result' : null);
+    const reason = why ?? (failed > 0 ? 'a check failed' : result === 'FAIL' ? 'its result is FAIL' : ran === 0 ? 'no check ran' : result === null ? 'it ended before its result' : null);
     console.log(`CHECKS ${row} ${ran} ran, ${failed} failed${reason === null ? '' : `: ${reason}`}`);
     process.exitCode = reason === null ? 0 : 1;
 }
