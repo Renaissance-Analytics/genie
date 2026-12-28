@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentId, AgentRecord } from '../src/core/identity.js';
 import type { SyncAnswer } from '../src/core/agent-sync-state.js';
+import { SCHEMA_REVISION } from '../src/core/workspace-model.js';
 import { Registry } from '../src/main/registry.js';
 import { Store } from '../src/main/store.js';
 
@@ -144,7 +145,7 @@ describe('somebody saves project.json while an agent is renamed (Tynn #1370)', (
     it('both stay: what they saved, and the new name', async () => {
         const c = await computer(); c.say.at.config = () => { meanwhile.push(saved(1), saved(2)); };
         expect(await c.rename('nova')).toEqual({ ok: true, name: 'nova' });
-        expect(await manifest()).toEqual({ name: 'ws', mine: 2, agents: { nova: { purpose: 'Maps.', provider: 'claude' }, bolt: { purpose: 'By hand 2.' } }, workspace: { defaultAgent: 'nova' } });
+        expect(await manifest(), 'and it says its form, as every write of Genie does').toEqual({ $schema: `https://raw.githubusercontent.com/Civicognita/shared-schemas/v${SCHEMA_REVISION}/schemas/workspace/project.schema.json`, name: 'ws', mine: 2, agents: { nova: { purpose: 'Maps.', provider: 'claude' }, bolt: { purpose: 'By hand 2.' } }, workspace: { defaultAgent: 'nova' } });
     });
     it('and when the rename is taken back after it, what they saved stays', async () => {
         const c = await computer(); c.say.at.config = () => { meanwhile.push(saved(1), saved(2)); }; c.say.failAt = 'record';
