@@ -229,6 +229,17 @@ describe('an API key travels in a call of its own (Tynn #1452)', () => {
         expect(JSON.stringify(refused)).not.toContain(KEY);
         expect(keepKey).not.toHaveBeenCalled();
     });
+    it('only the owner is told that a key can be kept here: a guest with control of the whole host is not, and sees the rest', async () => {
+        const { source, accounts } = keeping(), all = { ...SNAPSHOT, clouds: true, keys: true };
+        accounts.list.mockResolvedValue(all);
+        const owners = [localProof, { ...localProof, kind: 'relay', label: 'relay owner' } as PreAuth];
+        for (const proof of owners) { const peer = source.raw(proof); await peer.hello(); expect(await peer.call('accounts.list')).toMatchObject({ ok: true, value: all }); }
+        const guest = source.raw({ kind: 'relay', label: 'host guest', isOwner: false, workspaceId: null, readonly: false });
+        await guest.hello(); await guest.call('baton.take');
+        const { value } = await guest.call('accounts.list') as unknown as { value: Record<string, unknown> };
+        expect(value).toEqual({ ...SNAPSHOT, clouds: true });
+        expect('keys' in value).toBe(false);
+    });
     it('anything else than an account and a key is refused in words, which repeat nothing', async () => {
         const { source, keepKey } = keeping(), peer = source.raw(localProof);
         await peer.hello();

@@ -1,12 +1,14 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const captured = vi.hoisted((): Array<Record<string, unknown>> => []);
+/** The events each of them was given. */
+const listening = vi.hoisted((): Array<Record<string, unknown>> => []);
 vi.mock('@particle-academy/prism-acp', async (original) => ({
     ...await original<typeof import('@particle-academy/prism-acp')>(),
-    ClaudeDriver: class { constructor(options: Record<string, unknown>) { captured.push(options); } },
+    ClaudeDriver: class { constructor(options: Record<string, unknown>, events: Record<string, unknown>) { captured.push(options); listening.push(events); } },
 }));
 import { accountPayment } from '../src/core/account-payment.js';
 import { accountsActionOf } from '../src/core/account-settings.js';
@@ -34,7 +36,7 @@ const keeper = () => import('../src/main/account-keys.js');
 
 let dir: string, options: AccountsOptions;
 beforeEach(() => {
-    captured.length = 0;
+    captured.length = 0; listening.length = 0;
     dir = mkdtempSync(join(tmpdir(), 'genie-1452-'));
     let n = 0;
     options = { root: join(dir, 'genie'), legacyHomes: { claude: join(dir, 'home', '.claude'), codex: join(dir, 'home', '.codex') }, now: () => '2026-12-28T00:00:00.000Z', mintId: () => `account_${String(++n).padStart(32, '0')}` };
@@ -348,6 +350,54 @@ describe('what an agent prints (Tynn #1452)', () => {
         const text = seen.map((u) => (u as { content?: { text?: string } }).content?.text ?? '').join('');
         expect(text).toBe('It is [API key] indeed, made-up');
         expect(seen.at(-1)).toEqual({ isError: false });
+    });
+});
+
+describe('what an agent asks to do (Tynn #1452)', () => {
+    type Request = { toolCall: Record<string, unknown>; options: readonly unknown[] };
+    type Asked = (request: Request) => Promise<unknown>;
+    const OPTIONS = [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }];
+    /** An agent in `dir` on such an account: what its Claude Code asks with, and what the person was asked. */
+    const asking = (answer: unknown) => {
+        const shown: Request[] = [], onRequestPermission = async (request: Request) => { shown.push(request); return answer; };
+        realDriverFor(agent(), dir, null, { account: keyed(), accountKey: () => KEY } as never)({ events: { onRequestPermission } } as never);
+        return { ask: listening.at(-1)!['onRequestPermission'] as Asked, shown };
+    };
+    it('the person sees it without the key; the answer goes back as it was given, and what was asked is not changed', async () => {
+        const answer = { outcome: 'selected', optionId: 'yes' }, { ask, shown } = asking(answer);
+        const request: Request = { toolCall: { toolCallId: 't', title: `Bash: echo ${KEY}`, rawInput: { command: `echo ${KEY}` } }, options: OPTIONS }, before = JSON.stringify(request);
+        expect(await ask(request)).toBe(answer);
+        expect(shown).toHaveLength(1);
+        expect(shown[0]!.toolCall['rawInput']).toEqual({ command: 'echo [API key]' });
+        expect(JSON.stringify(shown)).not.toContain(KEY);
+        // The command itself is Claude Code's, and it runs as it was written: Genie sends back an answer, never an input.
+        expect(JSON.stringify(request)).toBe(before);
+    });
+    it('whether a write needs a question is decided by the real path: a link with the key as its name hides nothing', async () => {
+        mkdirSync(join(dir, '.claude'));
+        symlinkSync(join(dir, '.claude'), join(dir, KEY), 'junction');
+        const { ask, shown } = asking({ outcome: 'selected', optionId: 'no' });
+        const write = (path: string): Request => ({ toolCall: { toolCallId: 't', title: `Write: ${path}`, rawInput: { file_path: path, content: '{}' } }, options: OPTIONS });
+        // CONTROL: an ordinary file is written without a question.
+        expect(await ask(write(join(dir, 'notes.txt')))).toEqual({ outcome: 'selected', optionId: 'yes' });
+        expect(shown).toHaveLength(0);
+        expect(await ask(write(join(dir, KEY, 'settings.json')))).toEqual({ outcome: 'selected', optionId: 'no' });
+        expect(shown).toHaveLength(1);
+        expect(JSON.stringify(shown)).not.toContain(KEY);
+    });
+});
+
+describe('who hears that the keychain answers (Tynn #1452)', () => {
+    it('everybody who asked to: one more does not take the place of the one before', async () => {
+        const chain = keychain(), one: boolean[] = [], two: boolean[] = [];
+        chain.secrets.onAnswerChange((answers) => { one.push(answers); });
+        const stop = chain.secrets.onAnswerChange((answers) => { two.push(answers); });
+        chain.lock(true); await chain.secrets.get('account/key/a');
+        chain.lock(false); await chain.secrets.get('account/key/a');
+        expect([one, two]).toEqual([[false, true], [false, true]]);
+        stop();
+        chain.lock(true); await chain.secrets.get('account/key/a');
+        expect([one.length, two.length]).toEqual([3, 2]);
     });
 });
 

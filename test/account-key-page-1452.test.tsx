@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccountView, AccountsSnapshot } from '../src/core/accounts-view.js';
 import { AccountsSettings } from '../src/renderer/components/AccountsSettings.js';
+import { Working } from '../src/renderer/working.js';
 
 /** Tynn #1452: a Claude account with an API key, on the Accounts page: added, tried, given another key, and removed. Every key here is made up. */
 const KEY = 'made-up-key-one-1452';
@@ -111,6 +112,54 @@ describe('Add an account with an API key (Tynn #1452)', () => {
     });
 });
 
+describe('a typed key stays in its field (Tynn #1452)', () => {
+    /** Everything a person can read, and every press Genie keeps to say how it ended. */
+    const kept = () => {
+        const start = vi.spyOn(Working.prototype, 'start');
+        return { start, seen: () => JSON.stringify([document.body.textContent, start.mock.calls.map(([key, , press]) => [key, press])]) };
+    };
+    afterEach(() => { vi.restoreAllMocks(); });
+    it.each([
+        ['the host said no', async () => ({ ok: false as const, reason: 'The keychain is locked, so the key was not saved.' }), 'The keychain is locked'],
+        ['the line closed before an answer', async () => ({ ok: false as const, reason: 'the connection closed' }), 'The connection closed before an answer came. Look at what is shown now before you try again.'],
+        ['the call itself failed', async () => { throw new Error('the connection closed'); }, 'The connection closed before an answer came.'],
+    ])('%s: the reason is said, no Retry and no notice has the key, and nothing is sent again by itself', async (_what, keep, says) => {
+        const { start, seen } = kept(), { onAct, onKeepKey } = draw(account(), { keep });
+        await menu('replace-key');
+        type(field(row()), KEY, 'the new key');
+        await press(by('account-replace-key', row()), 'Replace key');
+        expect(row().querySelector('[data-account-key-refused]')?.textContent).toContain(says);
+        // CONTROL: the press was one Genie follows.
+        expect(start).toHaveBeenCalledTimes(1);
+        expect(seen()).not.toContain(KEY);
+        expect([...document.querySelectorAll('button')].filter((b) => /retry/i.test(b.textContent ?? ''))).toEqual([]);
+        await press(by('account-replace-key-cancel', row()), 'Cancel');
+        expect(document.body.innerHTML).not.toContain(KEY);
+        await menu('replace-key');
+        expect(field(row())?.value).toBe('');
+        expect(document.body.innerHTML).not.toContain(KEY);
+        expect(onKeepKey).toHaveBeenCalledTimes(1);
+        expect(onAct).not.toHaveBeenCalled();
+    });
+    it('another way to pay, and back: the field is empty again', async () => {
+        draw(null);
+        await press(by('account-add'), 'Add account');
+        const choose = (name: string) => press(choices().find((b) => b.textContent === name), name);
+        await choose('API key');
+        type(field(), KEY, 'the key');
+        // CONTROL: it was there.
+        expect(field()?.value).toBe(KEY);
+        await choose('Console');
+        await choose('API key');
+        expect(field()?.value).toBe('');
+        type(field(), KEY, 'the key');
+        await press(by('account-add-cancel'), 'Cancel');
+        await press(by('account-add'), 'Add account');
+        await choose('API key');
+        expect(field()?.value).toBe('');
+    });
+});
+
 describe('its row (Tynn #1452)', () => {
     it('says that it works with a key and is paid per use; no usage, no sign-in', async () => {
         draw();
@@ -128,7 +177,7 @@ describe('its row (Tynn #1452)', () => {
     });
     it('a test that worked names the model it was told of, and none when it was told of none', () => {
         draw(account({ test: { state: 'works', model: 'example-model-7', at: 5 } }));
-        expect(row().querySelector('[data-account-test="works"]')?.textContent).toContain('example-model-7');
+        expect(row().querySelector('[data-account-test="works"]')?.textContent).toBe('It works. Claude Code started on example-model-7.');
         draw(account({ test: { state: 'works', model: null, at: 5 } }));
         expect(row().querySelector('[data-account-test="works"]')?.textContent).toBe('It works.');
     });
