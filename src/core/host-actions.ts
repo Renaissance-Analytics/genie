@@ -51,7 +51,7 @@ export const HOST_ACTIONS = {
     // Read again it may cost again (Tynn #1205). Answered at once; the reading is under way until its result is there.
     'accounts.read-usage': progress,
     'accounts.switch': answer,
-    'accounts.open-sign-in': answer,
+    'accounts.open-sign-in': check,
     // An agent that is on its way already is left alone: safe.
     'accounts.move-now': check,
     // An entry of a .codex/config.toml that Genie switched off (Tynn #1246).
