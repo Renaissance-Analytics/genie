@@ -1533,7 +1533,6 @@ fn the_launchers_own_check_updates_the_launcher_before_the_rest() {
 // threads and by other `genie` processes. Each test holds one of them in the code between its read and its write
 // (`state::held`), so which goes first is said and never left to a clock. ---
 
-const NEWER: &str = "2026.11.27-1";
 /// Newer than OLD, older than NEW.
 const BETWEEN: &str = "2026.11.25-2";
 
