@@ -416,6 +416,53 @@ fn a_start_ended_from_outside_counts_beside_an_open_window() {
     assert!(attached(&mut w).contains(&window), "CONTROL: the window was open all along");
 }
 
+/// The client NEW and the browser that runs on it applied, with no window open.
+fn browser_applied(name: &str) -> (PathBuf, Roots, Feed, Launcher, Wire) {
+    let (base, r, key, feed, l, mut w) = client_applied(name);
+    write_package(&feed.dir, &key, &browser_package(NEW));
+    feed.publish("browser", NEW, false);
+    ok(&w.call("launcher.check", json!([])));
+    ok(&w.call("launcher.apply", json!([{"track": "browser"}])));
+    assert_eq!(quick(&r), (true, 0), "CONTROL: the client is on trial");
+    (base, r, feed, l, w)
+}
+
+fn browser_closes_at_once(w: &mut Wire, times: u32) {
+    for _ in 0..times {
+        let v = w.call("launcher.startBrowser", json!([]));
+        assert_eq!(ok(&v)["program"], NEW, "CONTROL: it runs on the client on trial: {v}");
+        std::thread::sleep(Duration::from_millis(1500));
+    }
+}
+
+#[test]
+fn a_genie_browser_closed_by_its_person_is_no_try_of_the_new_client() {
+    // The browser never attaches, and closing its last window ends it with 0 (Tynn #1364).
+    let _one = one_at_a_time();
+    let (_base, r, _feed, _l, mut w) = browser_applied("u-browser-closed");
+    client_mode(&r, "fail");
+    browser_closes_at_once(&mut w, 1);
+    assert_eq!(quick(&r), (true, 1), "CONTROL: an error is a try");
+    client_mode(&r, "");
+    browser_closes_at_once(&mut w, 3);
+    assert_eq!(current(&r, "client"), NEW, "a good update is not taken back");
+    assert_eq!(quick(&r), (true, 1), "neither for it nor against it: {}", state(&r));
+    assert!(!client_file(&r).exists());
+    // Genie's own window that ends with 0, and none open, is a try as before.
+    closes_at_once(&mut w, 1);
+    assert_eq!(quick(&r), (true, 2), "{}", state(&r));
+}
+
+#[test]
+fn a_genie_browser_that_ends_with_an_error_is_a_try_of_the_new_client() {
+    let _one = one_at_a_time();
+    let (_base, r, _feed, _l, mut w) = browser_applied("u-browser-fails");
+    client_mode(&r, "fail");
+    browser_closes_at_once(&mut w, 3);
+    wait_for("the client went back to previous", 15, || current(&r, "client") == OLD);
+    wait_for("it is kept", 5, || client_file(&r).exists());
+}
+
 #[test]
 fn a_host_update_that_brings_the_client_that_went_back_ends_it_with_a_host_running_or_none() {
     for running in [true, false] {
