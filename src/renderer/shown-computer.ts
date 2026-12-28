@@ -4,10 +4,11 @@ import type { AlertShown } from './use-alerts.js';
 /**
  * WHOSE IT IS, IN A WINDOW THAT SWITCHES (Tynn #1438). One window shows this computer and then another, and what was pressed on
  * the first can answer after the switch. What came of a press belongs to the computer it was pressed on: it is kept under that
- * one's name, not shown for the other, and there again when the window is back. A connection made again is the same computer.
+ * one's address (two can have one name), not shown for the other, and there again when the window is back. A connection made
+ * again is the same computer.
  */
 
-/** The computer the window shows, by its name; '' is its own. */
+/** The computer the window shows, by its address; '' is its own. */
 export const ShownComputerContext = createContext('');
 export const useShownComputer = (): string => useContext(ShownComputerContext);
 
@@ -37,13 +38,13 @@ export function useReadHere(at: string): (read: object) => boolean {
 
 /**
  * A toast for the computer the window showed when this was handed out. After a switch it names that computer, and carries nothing
- * to press or to be settled by: that would be the other one's.
+ * to press or to be settled by: that would be the other one's. `name` is what the person knows it by.
  */
-export function useAlertFrom(show: (toast: AlertShown) => void, at: string): (toast: AlertShown) => void {
+export function useAlertFrom(show: (toast: AlertShown) => void, at: string, name: string | null): (toast: AlertShown) => void {
     const now = useRef(at);
     useLayoutEffect(() => { now.current = at; }, [at]);
     return useCallback((toast: AlertShown): void => {
         if (now.current === at) { show(toast); return; }
-        show({ title: `${at === '' ? 'This computer' : at}: ${toast.title}`, body: toast.body, ...(toast.color ? { color: toast.color } : {}) });
-    }, [show, at]);
+        show({ title: `${at === '' ? 'This computer' : name ?? 'Another computer'}: ${toast.title}`, body: toast.body, ...(toast.color ? { color: toast.color } : {}) });
+    }, [show, at, name]);
 }
