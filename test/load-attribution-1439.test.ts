@@ -86,6 +86,14 @@ describe('the system’s own count', () => {
         expect(named(y)).toMatchObject({ git: [2, 300], [ENDED_UNSEEN]: [2, 100] });
     });
 
+    it('of nobody that is let go stays in Genie’s own number also where the system gives the CPU alone', () => {
+        const a = fresh(), rest = group({ key: 'rest', cpuMs: 900, live: [40], cpuOnly: true });
+        a.read(raw(1000, [p(10, 1, 'genie', 0), p(40, 10, 'node', 500)], { groups: [rest] }));
+        const x = of(a.read(raw(3000, [p(10, 1, 'genie', 1000), p(40, 10, 'node', 500)], { groups: [rest] })), 'host')!;
+        const y = of(a.read(raw(5000, [p(10, 1, 'genie', 1000), p(40, 10, 'node', 560)])), 'host')!;
+        expect([x.cpuMs, y.cpuMs]).toEqual([1900, 1960]);
+    });
+
     it('of nobody is Genie’s own, and one that waits for its owner is shown nowhere yet', () => {
         const r = fresh().read(raw(1000, [p(10, 1, 'genie', 0)], { groups: [group({ key: 'rest', cpuMs: 40, started: 4 }), group({ key: 'new', cpuMs: 900, started: 1, waiting: true })] }));
         expect(of(r, 'host')!.cpuMs).toBe(40);
