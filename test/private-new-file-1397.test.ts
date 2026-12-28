@@ -45,7 +45,7 @@ it('a name that is there is refused, and what is there stays', async () => {
 
 // Windows' own programs read a path of up to 259 characters, and the name a file is written under is longer than its own.
 it('a text of Genie’s own is written in a folder with a long path too', async () => {
-    const folder = join(dir, 'f'.repeat(225 - dir.length)), file = join(folder, 'host.json.txt');
+    const folder = join(dir, 'f'.repeat(224 - dir.length)), file = join(folder, 'host.json.txt');
     expect(file.length).toBe(239);
     await mkdir(folder);
     await writeTextPrivate(file, 'a text');

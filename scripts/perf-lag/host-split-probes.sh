@@ -193,7 +193,7 @@ probe "only-the-confirm-button-goes-on" src/core/tray-confirm.ts \
 
 # §13: plaintext files that hold secrets are the owner's alone
 probe "private-files-are-0600" src/main/store.ts \
-    "    const handle = await open(tmp, 'w', mode);" "    const handle = await open(tmp, 'w');" \
+    "        if (own) await createPrivateFile(tmp);" "        if (own) await writeFile(tmp, '');" \
     test/runtime-file-modes.test.ts "a fresh write is 0600"
 
 probe "open-files-are-tightened" src/main/store.ts \

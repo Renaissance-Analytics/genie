@@ -97,7 +97,7 @@ describe('a private JSON file', () => {
 
     // Windows' own programs read a path of up to 259 characters, and the name a file is written under is longer than its own.
     it('is written in a folder with a long path too', async () => {
-        const folder = join(dir, 'f'.repeat(225 - dir.length)), file = join(folder, 'services.json');
+        const folder = join(dir, 'f'.repeat(224 - dir.length)), file = join(folder, 'services.json');
         expect(file.length).toBe(239);
         await mkdir(folder);
         await writeJsonAtomic(file, { text: TEXT }, PRIVATE_FILE);
