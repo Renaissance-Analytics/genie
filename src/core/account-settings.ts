@@ -23,6 +23,8 @@ export type AccountsAction =
     | { readonly kind: 'switch'; readonly id: string; readonly perUse?: true; readonly way?: SwitchWay }
     /** Tynn #1011: sign in in the browser (prism-acp login()); never a terminal. */
     | { readonly kind: 'sign-in'; readonly id: string }
+    /** The page of a cloud account's sign-in (Tynn #752), opened in the browser of the window that pressed. */
+    | { readonly kind: 'open-sign-in'; readonly id: string }
     /** Stop it, or put away one that already failed (Tynn #1160). */
     | { readonly kind: 'cancel-sign-in'; readonly id: string }
     /** The code the CLI asked for, straight back to it; Genie keeps it nowhere. */
@@ -115,7 +117,7 @@ export function accountsActionOf(value: unknown): AccountsAction | null {
         return { kind: 'read-usage', provider: v['provider'], ...id, ...('id' in id && v['manual'] === true ? { manual: true as const } : {}) };
     }
     if (typeof v['id'] !== 'string' || v['id'] === '') return null;
-    if (v['kind'] === 'sign-in' || v['kind'] === 'cancel-sign-in' || v['kind'] === 'sign-out') return { kind: v['kind'], id: v['id'] };
+    if (v['kind'] === 'sign-in' || v['kind'] === 'open-sign-in' || v['kind'] === 'cancel-sign-in' || v['kind'] === 'sign-out') return { kind: v['kind'], id: v['id'] };
     if (v['kind'] === 'set-active') return { kind: 'set-active', id: v['id'], ...yes };
     if (v['kind'] === 'switch') return { kind: 'switch', id: v['id'], ...yes, ...(v['way'] === 'back' ? { way: 'back' as const } : {}) };
     if (v['kind'] === 'forget') return { kind: 'forget', id: v['id'] };

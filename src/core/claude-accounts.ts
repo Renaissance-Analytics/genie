@@ -141,6 +141,10 @@ export interface ClaudeSignInView {
     readonly provider?: 'codex';
     /** Only while a code is asked for: what the code is sent back against. Never the code. */
     readonly requestId?: string;
+    /** An account on somebody's cloud (Tynn #752): who signs it in. Claude Code or Codex when absent. */
+    readonly by?: string;
+    /** That provider's page, opened by the window that presses, and the code to type there when it has one. */
+    readonly page?: { readonly url: string; readonly code?: string };
 }
 
 /**

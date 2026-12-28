@@ -1,13 +1,29 @@
-import { choosesCloud, cloudEnv, CLOUD_PROGRAMS, type CloudPlace } from '../core/cloud-accounts.js';
-import { findBatchFile } from '../core/program-lookup.js';
+import { spawn } from 'node:child_process';
+import { choosesCloud, choosesProvider, cloudEnv, CLOUD_PROGRAMS, type CloudKind, type CloudPlace } from '../core/cloud-accounts.js';
+import { findBatchFile, resolveProgram } from '../core/program-lookup.js';
+import { systemProcessTree } from '../core/process-tree.js';
 import { platformArgv, type Platform } from '../core/toolchain.js';
-import { execFileRunner } from './toolchain-runner.js';
+import { endChildTrees } from './end-child-trees.js';
 
 /**
  * WHO IS SIGNED IN AT THE CLOUD (Tynn #752), asked of the provider's own program and read from how it ends. What it prints is asked away
  * where it can be, and never read: Google's prints a token. What it says of a failure is only told apart, never shown.
  */
-export type CloudRun = (binary: string, args: readonly string[], options: { readonly env: Readonly<Record<string, string>>; readonly timeoutMs: number }) => Promise<{ readonly exitCode: number; readonly stderr: string }>;
+export interface CloudRunning {
+    /** How it ended; rejects with ENOENT when there is no such program. */
+    readonly ended: Promise<{ readonly exitCode: number; readonly stderr: string }>;
+    readonly write: (text: string) => void;
+    /** Ends it with everything it started, and nothing else. Resolves once that is done. */
+    readonly stop: () => Promise<void>;
+}
+export type CloudProgram = (binary: string, args: readonly string[], options: { readonly env: Readonly<Record<string, string>>; readonly onText?: (text: string) => void }) => CloudRunning;
+/** The provider's page to sign in on, and the code to type there; without a code the page gives one, to bring back. */
+export interface CloudPage { readonly url: string; readonly code?: string }
+export interface CloudSignInHow {
+    readonly signal: AbortSignal;
+    readonly onPage: (page: CloudPage) => void;
+    readonly onCodeRequested: (signal: AbortSignal) => Promise<string>;
+}
 export type CloudSignInState =
     | { readonly state: 'ready' }
     /** `missing`: the program is not on this machine. `unknown`: it could not say, so nothing is guessed. */
@@ -20,56 +36,138 @@ const SIGN_IN_MS = 10 * 60_000;
 const asks = (place: CloudPlace): readonly string[] => place.kind === 'bedrock' ? ['sts', 'get-caller-identity', '--profile', place.profile, '--region', place.region, '--no-cli-pager']
     : place.kind === 'vertex' ? ['auth', 'application-default', 'print-access-token', '--format=none', '--quiet']
     : ['account', 'get-access-token', '--resource', 'https://cognitiveservices.azure.com', '--output', 'none'];
-const signsIn = (place: CloudPlace): readonly string[] => place.kind === 'bedrock' ? ['sso', 'login', '--profile', place.profile]
-    : place.kind === 'vertex' ? ['auth', 'application-default', 'login', '--quiet']
-    : ['login', '--output', 'none'];
+/**
+ * NO BROWSER IS OPENED BY ANY OF THEM: the person may be at another computer. By default the page of all three comes back to this machine
+ * (localhost), which that computer cannot reach, so each is asked for its other way: AWS and Azure name a code to type on their page,
+ * Google's page gives one to bring back. `--quiet`: Google asks nothing else.
+ */
+const signsIn = (place: CloudPlace): readonly string[] => place.kind === 'bedrock' ? ['sso', 'login', '--profile', place.profile, '--no-browser', '--use-device-code']
+    : place.kind === 'vertex' ? ['auth', 'application-default', 'login', '--no-launch-browser', '--quiet']
+    : ['login', '--use-device-code', '--output', 'none'];
 
-/** As the agents are started: this account's names, and none of Genie's own environment that say who is asking. */
-function asTheAgents(place: CloudPlace, parent: Readonly<Record<string, string | undefined>>): Record<string, string> {
-    return { ...Object.fromEntries(Object.keys(parent).filter(choosesCloud).map((name) => [name, ''])), ...cloudEnv(place) };
-}
-
-const missing = (place: CloudPlace): CloudSignInState => ({ state: 'missing', reason: `${CLOUD_PROGRAMS[place.kind].name} is not on this machine, and signing in needs it. Install it, then sign in.` });
-
-async function ended(place: CloudPlace, args: readonly string[], run: CloudRun, parent: Readonly<Record<string, string | undefined>>, timeoutMs: number): Promise<{ readonly exitCode: number; readonly stderr: string } | 'missing' | 'silent'> {
+const PAGE_HOSTS: Readonly<Record<CloudKind, RegExp>> = {
+    bedrock: /(^|[.])(amazonaws[.]com|amazonaws[.]com[.]cn|awsapps[.]com|awsapps[.]cn|app[.]aws)$/,
+    vertex: /^accounts[.]google[.]com$/,
+    foundry: /^(aka[.]ms|(www[.]|login[.])?microsoft[.]com|login[.]microsoftonline[.](com|us)|login[.]partner[.]microsoftonline[.]cn)$/,
+};
+function onItsOwnAddress(kind: CloudKind, value: string): boolean {
     try {
-        return await run(CLOUD_PROGRAMS[place.kind].binary, args, { env: asTheAgents(place, parent), timeoutMs });
-    } catch (error) {
-        return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'silent';
-    }
+        const url = new URL(value);
+        return url.protocol === 'https:' && url.port === '' && url.username === '' && url.password === '' && PAGE_HOSTS[kind].test(url.hostname);
+    } catch { return false; }
 }
 
+/** The page in what the program has printed so far, once all of it is there; only on that provider's own address. */
+export function signInPageOf(kind: CloudKind, said: string): CloudPage | null {
+    // An address counts once something follows it: before that, more of it may come.
+    const urls = [...said.matchAll(/(https:[/][/][^ \t\r\n"'<>]+)(?=[ \t\r\n])/g)].map((m) => ({ url: m[1]!, end: m.index + m[1]!.length })).filter(({ url }) => onItsOwnAddress(kind, url));
+    if (kind === 'vertex') return urls[0] ? { url: urls[0].url } : null;
+    if (kind === 'bedrock') {
+        // Its second address has the code in it already; the person still sees that it is the same one.
+        const filled = urls.find(({ url }) => /[?&]user_code=/.test(url));
+        const code = filled && /[?&]user_code=([A-Za-z0-9-]+)/.exec(filled.url)?.[1];
+        return filled && code ? { url: filled.url, code } : null;
+    }
+    const code = urls[0] && /(?:^|[ \t\r\n])([A-Z0-9]{8,12})(?=[ \t\r\n.])/.exec(said.slice(urls[0].end))?.[1];
+    return urls[0] && code ? { url: urls[0].url, code } : null;
+}
+
+/** As the agents are started: this account's names, and nothing of Genie's own environment that says who is asking. */
+function asTheAgents(place: CloudPlace, parent: Readonly<Record<string, string | undefined>>): Record<string, string> {
+    const rest = Object.entries(parent).filter((entry): entry is [string, string] => entry[1] !== undefined && !choosesCloud(entry[0]) && !choosesProvider(entry[0]));
+    return { ...Object.fromEntries(rest), ...cloudEnv(place) };
+}
+
+const missing = (place: CloudPlace): string => `${CLOUD_PROGRAMS[place.kind].name} is not on this machine, and signing in needs it. Install it, then sign in.`;
+const isMissing = (error: unknown): boolean => (error as NodeJS.ErrnoException | null)?.code === 'ENOENT';
 const noProfile = (place: CloudPlace, stderr: string): string | null => place.kind === 'bedrock' && /config profile .* could not be found/i.test(stderr)
     ? `This machine has no AWS profile named ${place.profile}. Add the account again with one it has, or ask an agent on another account to set that profile up.` : null;
 
-export async function cloudSignedIn(place: CloudPlace, label: string, run: CloudRun = realCloudRun, parent: Readonly<Record<string, string | undefined>> = process.env): Promise<CloudSignInState> {
-    const how = await ended(place, asks(place), run, parent, ASK_MS);
-    if (how === 'missing') return missing(place);
-    if (how !== 'silent') {
+/** How it ended, or `cut`: the time was up or the person cancelled, and it has been ended with all it started. */
+async function endOf(running: CloudRunning, ms: number, signal?: AbortSignal): Promise<{ readonly exitCode: number; readonly stderr: string } | 'cut'> {
+    let timer: ReturnType<typeof setTimeout> | undefined, cut: () => void = () => {};
+    const cutShort = new Promise<'cut'>((done) => { cut = () => done('cut'); timer = setTimeout(cut, ms); });
+    signal?.addEventListener('abort', cut, { once: true });
+    if (signal?.aborted) cut();
+    try {
+        const how = await Promise.race([running.ended, cutShort]);
+        if (how === 'cut') await running.stop();
+        return how;
+    } finally { clearTimeout(timer); signal?.removeEventListener('abort', cut); }
+}
+
+export async function cloudSignedIn(place: CloudPlace, label: string, run: CloudProgram = startCloudProgram, parent: Readonly<Record<string, string | undefined>> = process.env, ms = ASK_MS, signal?: AbortSignal): Promise<CloudSignInState> {
+    const unknown: CloudSignInState = { state: 'unknown', reason: `${CLOUD_PROGRAMS[place.kind].name} could not say whether ${label} is signed in. Try again in a moment.` };
+    try {
+        const how = await endOf(run(CLOUD_PROGRAMS[place.kind].binary, asks(place), { env: asTheAgents(place, parent) }), ms, signal);
+        if (how === 'cut') return unknown;
         if (how.exitCode === 0) return { state: 'ready' };
         const none = noProfile(place, how.stderr);
         if (none !== null) return { state: 'signed-out', reason: none };
-        if (!/could not connect|connection (error|refused|reset|aborted)|timed? ?out|getaddrinfo|name resolution|unreachable|proxy/i.test(how.stderr)) return { state: 'signed-out', reason: `${label} is not signed in on this machine. Press Sign in.` };
+        if (/could not connect|connection (error|refused|reset|aborted)|timed? ?out|getaddrinfo|name resolution|unreachable|proxy/i.test(how.stderr)) return unknown;
+        return { state: 'signed-out', reason: `${label} is not signed in on this machine. Press Sign in.` };
+    } catch (error) {
+        return isMissing(error) ? { state: 'missing', reason: missing(place) } : unknown;
     }
-    return { state: 'unknown', reason: `${CLOUD_PROGRAMS[place.kind].name} could not say whether ${label} is signed in. Try again in a moment.` };
 }
 
-/** The provider's own sign-in, which opens its page in this machine's browser; then it is asked whether that worked. Throws, in Genie's words. */
-export async function signInToCloud(place: CloudPlace, label: string, run: CloudRun = realCloudRun, parent: Readonly<Record<string, string | undefined>> = process.env): Promise<{ signedIn: true }> {
-    const how = await ended(place, signsIn(place), run, parent, SIGN_IN_MS);
-    if (how === 'missing') throw new Error((missing(place) as { reason: string }).reason);
-    if (how === 'silent') throw Object.assign(new Error('It did not end in time'), { code: 'timeout' });
-    if (how.exitCode !== 0) throw new Error(noProfile(place, how.stderr) ?? `${CLOUD_PROGRAMS[place.kind].name} did not sign ${label} in. Sign in again when you are ready.`);
-    const now = await cloudSignedIn(place, label, run, parent);
+/**
+ * The provider's own sign-in. Its page and code go to the person, a code the page gives goes back to it and is kept nowhere; then it is
+ * asked whether that worked. Throws, in Genie's words. Cancel, or the time being up, ends the program with what it started first.
+ */
+export async function signInToCloud(place: CloudPlace, label: string, how: CloudSignInHow, run: CloudProgram = startCloudProgram, parent: Readonly<Record<string, string | undefined>> = process.env): Promise<{ signedIn: true }> {
+    let said = '', shown = false;
+    let running: CloudRunning | undefined;
+    const over = new AbortController();
+    const show = () => {
+        const page = shown || running === undefined ? null : signInPageOf(place.kind, said);
+        if (page === null) return;
+        shown = true;
+        said = '';
+        how.onPage(page);
+        if (page.code !== undefined) return;
+        // One line and no more: what is pasted answers that question alone.
+        void how.onCodeRequested(over.signal).then((code) => { running?.write(`${code.replace(/[\r\n]+/g, '').trim()}\n`); }, () => {});
+    };
+    try {
+        running = run(CLOUD_PROGRAMS[place.kind].binary, signsIn(place), { env: asTheAgents(place, parent), onText: (text) => { if (!shown) { said = (said + text).slice(-16_384); show(); } } });
+        show();
+        const end = await endOf(running, SIGN_IN_MS, how.signal);
+        if (end === 'cut') throw Object.assign(new Error('It was ended'), { code: how.signal.aborted ? 'cancelled' : 'timeout' });
+        if (end.exitCode !== 0) throw new Error(noProfile(place, end.stderr) ?? `${CLOUD_PROGRAMS[place.kind].name} did not sign ${label} in. Sign in again when you are ready.`);
+    } catch (error) {
+        throw isMissing(error) ? new Error(missing(place)) : error;
+    } finally { over.abort(); }
+    const now = await cloudSignedIn(place, label, run, parent, ASK_MS, how.signal);
     if (now.state !== 'ready') throw new Error(now.reason);
     return { signedIn: true };
 }
 
-export const realCloudRun: CloudRun = async (binary, args, options) => {
+/** One of those programs, hidden, with exactly this environment. */
+export const startCloudProgram: CloudProgram = (binary, args, { env, onText }) => {
     const platform = process.platform as Platform;
     // Two of them are batch files on Windows: asked by a name cmd cannot find, it would end as any other failure does.
-    if (platform === 'win32' && binary !== 'aws' && findBatchFile(binary) === null) throw Object.assign(new Error(`${binary} is not there`), { code: 'ENOENT' });
+    if (platform === 'win32' && (binary === 'gcloud' || binary === 'az') && findBatchFile(binary) === null) {
+        const ended = Promise.reject(Object.assign(new Error(`${binary} is not there`), { code: 'ENOENT' }));
+        ended.catch(() => {});
+        return { ended, write: () => {}, stop: async () => {} };
+    }
     const [program, argv] = platformArgv(binary, args, platform);
-    const { exitCode, streams } = await execFileRunner(program, argv, { env: options.env, timeoutMs: options.timeoutMs });
-    return { exitCode, stderr: streams.stderr };
+    const child = spawn(resolveProgram(program), argv, { env: { ...env }, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    let stderr = '';
+    child.stdin.on('error', () => {});
+    child.stdout.setEncoding('utf8').on('data', (text: string) => { onText?.(text); });
+    child.stderr.setEncoding('utf8').on('data', (text: string) => { stderr = (stderr + text).slice(-4096); onText?.(text); });
+    const ended = new Promise<{ exitCode: number; stderr: string }>((done, fail) => {
+        child.once('error', fail);
+        child.once('close', (code) => { done({ exitCode: code ?? 1, stderr }); });
+    });
+    ended.catch(() => {});
+    // Nothing to answer: a question it asks reads the end of its input instead of waiting.
+    if (onText === undefined) child.stdin.end();
+    return {
+        ended,
+        write: (text) => { child.stdin.write(text); },
+        stop: async () => { try { await endChildTrees([child], systemProcessTree); } catch { child.kill(); } },
+    };
 };

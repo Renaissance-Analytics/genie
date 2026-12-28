@@ -2017,11 +2017,7 @@ async function main(): Promise<void> {
         // An account on somebody's cloud (Tynn #752): asked of, and signed in by, that provider's own program.
         cloudRefusal,
         cloudState: (account) => cloudSignedIn(account.cloud!, account.label),
-        // Cancel is heard at once; the provider's program ends by itself when nobody finishes in its page.
-        cloudLogin: (place, label, signal) => new Promise((done, fail) => {
-            signal.addEventListener('abort', () => { fail(Object.assign(new Error('cancelled'), { code: 'cancelled' })); }, { once: true });
-            signInToCloud(place, label).then(done, fail);
-        }),
+        cloudLogin: (place, label, how) => signInToCloud(place, label, how),
         // A Switch asks Claude Code about THAT account, fresh: active at once when signed in, a sign-in only when not. When a reading in
         // that folder does not leave in 3 seconds, what it was told as it began counts (Tynn #1378).
         signedInNow: (account) => refusedSignIns.signedInNow(account.id, () => claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => whoSignedIn.soon(dir, MESSAGE_WAIT_MS), defaultDir: () => claudeLaunchConfigDir({}) })),
@@ -2088,6 +2084,7 @@ async function main(): Promise<void> {
                 return switched;
             }
             else if (action.kind === 'use-another') return await (action.provider === 'codex' ? codexSignIns : claudeSignIns).useAnother(action.method, context, { label: action.label, activate: action.activate, perUse: action.perUse });
+            else if (action.kind === 'open-sign-in') return await claudeSignIns.openPage(action.id, context);
             else if (action.kind === 'cancel-sign-in') { if (!claudeSignIns.cancel(action.id)) codexSignIns.cancel(action.id); }
             else if (action.kind === 'submit-code') { if (!claudeSignIns.submitCode(action.requestId, action.code)) return { ok: false, reason: 'That sign-in is no longer waiting for a code.' }; }
             else if (action.kind === 'sign-out') return await signInsOf(action.id).signOut(action.id);

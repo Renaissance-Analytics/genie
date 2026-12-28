@@ -3,14 +3,14 @@ import { claudeAccounts, claudeSignInUrl, type ClaudeAccountOptions } from '@par
 import type { AccountIdentity, AccountRecord } from '../core/accounts.js';
 import { forgetRefusal } from '../core/account-settings.js';
 import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
-import type { CloudPlace } from '../core/cloud-accounts.js';
+import { CLOUD_NAMES, type CloudPlace } from '../core/cloud-accounts.js';
 import { perUseWords, type AccountPayment, type PerUseQuestion } from '../core/account-payment.js';
 import { isCodexSignInUrl } from '../core/codex-accounts.js';
 import { claudeEmailHint, isClaudeSignInUrl, type ClaudeSignInFailure, type ClaudeSignInView } from '../core/claude-accounts.js';
 import { claudePlanName, type ClaudePlanFacts } from '../core/plan-name.js';
 import type { CallContext } from '../core/remote-protocol.js';
 import { signedInNotice } from '../core/signed-in-notice.js';
-import type { CloudSignInState } from './cloud-sign-in.js';
+import type { CloudPage, CloudSignInHow, CloudSignInState } from './cloud-sign-in.js';
 import { withPlanDisplay } from './claude-plan-display.js';
 import { afterSignedIn } from './login-host.js';
 
@@ -77,7 +77,7 @@ export interface ClaudeSignInPorts {
     readonly platform: NodeJS.Platform;
     readonly login: (configDir: string, options: ClaudeLoginOptions) => Promise<{ readonly signedIn: boolean; readonly email?: string } & ClaudePlanFacts>;
     /** An account on somebody's cloud (Tynn #752): its provider's own program signs it in, never Claude Code. Throws, in words. */
-    readonly cloudLogin?: (place: CloudPlace, label: string, signal: AbortSignal) => Promise<{ readonly signedIn: boolean }>;
+    readonly cloudLogin?: (place: CloudPlace, label: string, how: CloudSignInHow) => Promise<{ readonly signedIn: boolean }>;
     /** Whether that provider says it is signed in, or why it could not be asked, in words. */
     readonly cloudState?: (account: AccountRecord) => Promise<CloudSignInState>;
     /** Why the agents may not be moved to it now: settings of one of their workspaces that would change who pays. `null`: they may. */
@@ -118,6 +118,9 @@ interface Running {
     signedInActive: boolean;
     /** Set when the sign-in ended with the account signed in, active or not. */
     signedIn: boolean;
+    /** Who signs a cloud account in (Tynn #752), and its page once it named one. */
+    readonly by?: string;
+    page?: CloudPage;
     code: { requestId: string; resolve: (code: string) => void; reject: (e: unknown) => void } | null;
 }
 
@@ -195,7 +198,7 @@ export class ClaudeSignIns {
 
     /** What windows show: each sign-in in the browser, and whether the CLI asked for a code. Never the code. */
     view(): ClaudeSignInView[] {
-        return [...this.#running.values()].map((r) => ({ accountId: r.accountId, label: r.label, ...this.#whose(), state: r.code ? 'code' : 'browser', ...(r.code ? { requestId: r.code.requestId } : {}) }));
+        return [...this.#running.values()].map((r) => ({ accountId: r.accountId, label: r.label, ...this.#whose(), state: r.code ? 'code' : 'browser', ...(r.code ? { requestId: r.code.requestId } : {}), ...(r.by !== undefined ? { by: r.by } : {}), ...(r.page ? { page: r.page } : {}) }));
     }
 
     /** Windows show both providers' sign-ins from one list, by this: absent is Claude's. */
@@ -349,6 +352,13 @@ export class ClaudeSignIns {
         return true;
     }
 
+    /** The page of a cloud account's sign-in, in the browser of the window that asks now: it may be at another computer than this one. */
+    async openPage(id: string, context?: CallContext): Promise<Result> {
+        const r = this.#running.get(id);
+        if (!r?.page) return { ok: false, reason: 'That sign-in has no page to open any more.' };
+        try { await this.#p.open(r.page.url, context); return { ok: true }; } catch { return { ok: false, reason: `Genie could not open your browser for ${r.label}. Try again.` }; }
+    }
+
     /** The code the CLI asked for, straight to it. `false`: nothing asked for one under that id (or it was already sent). */
     submitCode(requestId: string, code: string): boolean {
         for (const r of this.#running.values()) {
@@ -393,7 +403,7 @@ export class ClaudeSignIns {
             if (how.created) void this.#discard(account);
             return { ok: false, reason: words(error) };
         }
-        const running: Running = { accountId: account.id, label: account.label, configDir, abort: new AbortController(), intent: how.intent, activate: how.activate, perUse: how.perUse === true, signedInActive: false, signedIn: false, code: null };
+        const running: Running = { accountId: account.id, label: account.label, configDir, abort: new AbortController(), intent: how.intent, activate: how.activate, perUse: how.perUse === true, signedInActive: false, signedIn: false, code: null, ...(account.cloud ? { by: CLOUD_NAMES[account.cloud.kind] } : {}) };
         this.#running.set(account.id, running);
         this.#p.changed();
         // Only an email prism-acp will take as the hint; any other and the sign-in runs without one.
@@ -416,7 +426,7 @@ export class ClaudeSignIns {
         };
         const { cloud } = account, { cloudLogin } = this.#p;
         const signingIn = cloud === undefined ? this.#p.login(configDir, options)
-            : cloudLogin ? cloudLogin(cloud, account.label, running.abort.signal) : Promise.reject(new Error(`Genie cannot sign ${account.label} in here.`));
+            : cloudLogin ? cloudLogin(cloud, account.label, { signal: running.abort.signal, onPage: (page) => { running.page = page; this.#p.changed(); }, onCodeRequested: options.onCodeRequested! }) : Promise.reject(new Error(`Genie cannot sign ${account.label} in here.`));
         void signingIn
             .then((status) => this.#finished(running, account, how, status), (error: unknown) => this.#failed(running, account, how, error))
             // Nothing after a sign-in may end as a silent rejection: whatever went wrong is said.
