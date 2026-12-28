@@ -512,6 +512,24 @@ try {
     check('17b. the detail floats over the page (not inside the row), fully in view at 1050, with one heading', detail !== null && !detail.inRow && detail.inView && detail.heading === 'Security alert · 3 alerts', { inRow: detail?.inRow, inView: detail?.inView, heading: detail?.heading });
     check('18. and opening it cleared NOTHING: the row is still unseen', await ev([(s) => document.querySelector(s)?.getAttribute('data-cue-seen') === 'false', rowSel]));
     await shot('8-security-row-detail-1050');
+    // WITH A REAL MOUSE (Tynn #1285): a press, then its release. Either button closes the detail it opened, and it stays closed: the
+    // press is not first an outside press that closes and then a click that opens again.
+    const detailUp = () => ev(`document.querySelector('[data-cue-detail]') !== null`);
+    const press = async (sel) => {
+        const at = await ev([(s) => { const e = document.querySelector(s); const b = e?.getBoundingClientRect(); if (!b || b.width === 0) return null; const x = b.x + b.width / 2; const y = b.y + b.height / 2; const top = document.elementFromPoint(x, y); return top && e.contains(top) ? { x, y } : null; }, sel]);
+        if (!at) return false;
+        const mouse = (type, button, clickCount) => cdp.send('Input.dispatchMouseEvent', { type, ...at, button, clickCount });
+        await mouse('mouseMoved', 'none', 0); await mouse('mousePressed', 'left', 1); await sleep(80); await mouse('mouseReleased', 'left', 1);
+        await sleep(800);
+        return true;
+    };
+    for (const [n, name, act] of [['18a', 'Review', '[data-activity-act="review"]'], ['18b', 'Open', '[data-cue-open]']]) {
+        const sel = `${rowSel} ${act}`;
+        const was = await detailUp();
+        const first = await press(sel); const closed = !(await detailUp());
+        const second = await press(sel); const again = await detailUp();
+        check(`${n}. a real press on ${name} with the detail open closes it, and it stays closed; the next press opens it`, was && first && closed && second && again, { was, first, closed, second, again });
+    }
     await ev(`(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return true; })()`);
     // WHAT A CLEAR DOES (Tynn #1195): the row is seen. A security alert's row still needs the person while the alert asks, since it
     // is the only row that says so; any other ask's row is plain once cleared. The alert stops asking when it is put away.

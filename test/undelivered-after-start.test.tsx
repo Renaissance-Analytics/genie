@@ -49,7 +49,8 @@ describe('on screen', () => {
     it('either way it can be removed, by itself', () => {
         for (const r of ['send', 'restart'] as const) {
             const remove = control(render(threadWith(r)), 'data-action="remove-draft"');
-            expect(remove).toMatchObject({ tag: 'button', fancy: true, text: '×' });
+            expect(remove).toMatchObject({ tag: 'button', fancy: true });
+            expect(remove!.open).toContain('aria-label="Remove this message"');
             expect(remove!.open).toContain('data-draft="d1"');
         }
     });
