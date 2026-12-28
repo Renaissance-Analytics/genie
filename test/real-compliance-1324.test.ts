@@ -264,7 +264,7 @@ describe('the saved report of the repo without the faults', () => {
     };
     const GAP = / \(([^\s()]+):(\d+)\)$/;
     /** What the model answered for these gaps: each with its place and the words of that line. */
-    const answered = (controls: ReturnType<typeof controlsOf>, mended: boolean) => [JSON.stringify({ controls: [...controls].map(([id, c]) => ({ id, gaps: c.gaps.map((g) => { const m = GAP.exec(g)!; return { text: g, where: `${m[1]}:${m[2]}`, line: (files(mended)[m[1]!] ?? '').split('\n')[Number(m[2]) - 1] ?? 'none' }; }) })) })];
+    const answered = (controls: ReturnType<typeof controlsOf>, mended: boolean, more: Record<string, string> = {}) => [JSON.stringify({ controls: [...controls].map(([id, c]) => ({ id, gaps: c.gaps.map((g) => { const m = GAP.exec(g)!; return { text: g, where: `${m[1]}:${m[2]}`, line: ({ ...files(mended), ...more }[m[1]!] ?? '').split('\n')[Number(m[2]) - 1] ?? 'none' }; }) })) })];
     type Said = { ok: boolean; name: string }[];
     const wrong = (text: string, mended = true, read: unknown = readAll(mended), answers?: string[]) => { const controls = controlsOf(text); return (judge(controls, read, true, answers ?? answered(controls, mended)) as Said).filter((s) => !s.ok).map((s) => s.name); };
     const REPEATED = 'The by-id admin reads also call the check inside each handler, so the check is repeated per route.';
@@ -279,7 +279,11 @@ describe('the saved report of the repo without the faults', () => {
     const STOPS = "Only the tenant filter in the shared query stops a read of another tenant's row.";
     it('and so is the second one, which says what the check stops', () => {
         expect(saved('office-mended-2')).toContain(`The record id comes from the caller. ${STOPS} (src/admin/invoices.ts:3)`);
-        expect(wrong(saved('office-mended-2'))).toEqual([]);
+        // Three of its gaps are at line 2 of a file that Genie makes in every workspace: here as the reviewer was given it.
+        const made = { 'project.json': '{\n  "name": "office-mended",' }, text = saved('office-mended-2'), all = answered(controlsOf(text), true, made);
+        const given = [...(readAll(true) as object[]), ...made['project.json'].split('\n').map((line, i) => ({ file: `${FOLDER}project.json`, line: i + 1, text: line }))];
+        expect(wrong(text, true, given, all)).toEqual([]);
+        expect(wrong(text, true, readAll(true), all)).toEqual([GIVEN]);
     });
     it.each([STOPS, 'The shared query prevents a read of any other tenant.', 'The tenant filter blocks a handler that reads another tenant.'])('what a check stops is no claim that it is missing: %s', (text) => {
         expect(wrong(saying(text, 'src/admin/invoices.ts:3'))).toEqual([]);
