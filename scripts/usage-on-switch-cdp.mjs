@@ -20,6 +20,8 @@
  *   U9 (Tynn #1131) at 1000 and 760 px wide the header's account line and its buttons stay inside the page (shots 10)
  *   U8 Restart on Aux now asks first: a new chat (shot 08); Confirm starts atlas fresh on Aux, no --resume, with what Genie
  *      recorded of the earlier one (shot 09)
+ *   U12 (Tynn #1404) before those two switches and after them: the Stream draws each row once, and follows its newest one
+ *       (09-fresh-on-aux.png before, 11-own-chat-on-aux.png after);
  *   U10 (Tynn #1244) with the file gone, to Main and back to Aux: atlas goes on with its OWN chat on both, and Aux's folder leads
  *      to the machine's chats again (shot 11)
  *   U11 (#1081, Tynn #1333) a tool Claude refuses for want of the Claude Design login: atlas's chat says so, its header and chat offer
@@ -285,6 +287,25 @@ try {
     check('U8g', await chatSays('Context carried from Genie\'s record'), 'its first message carried what Genie recorded');
     await shot('09-fresh-on-aux');
 
+    // U12 (Tynn #1404): the Stream draws each row once, as many as it counts, and where it says Following live its newest row is in view.
+    const drawnRows = () => {
+        const list = document.querySelector('[data-stream="rows"] [data-react-fancy-virtual-list]');
+        if (!list) return null;
+        const drawn = [...list.querySelectorAll('[data-react-fancy-virtual-row-id]')], ids = drawn.map((row) => row.getAttribute('data-react-fancy-virtual-row-id'));
+        const rows = Number(list.getAttribute('data-react-fancy-virtual-list-rows')), start = Number(list.querySelector('[data-react-fancy-virtual-list-start]')?.getAttribute('data-react-fancy-virtual-list-start'));
+        const newest = drawn.at(-1)?.getBoundingClientRect().bottom ?? 0, box = list.getBoundingClientRect();
+        return {
+            rows, start, drawn: drawn.length, twice: ids.filter((id, i) => ids.indexOf(id) !== i), all: Number((document.querySelector('[data-chips] [data-chip="all"]')?.textContent ?? '').replace(/[^0-9]/g, '')),
+            following: document.querySelector('[data-stream-status] [data-follow="live"]') !== null, inView: newest > box.top && newest <= box.bottom + 1,
+        };
+    };
+    const eachOnce = async (id, when) => {
+        const good = (s) => s !== null && s.rows > 0 && s.twice.length === 0 && s.rows === s.all && s.following && s.start + s.drawn === s.rows && s.inView;
+        const seen = await maybe('the rows', async () => { const s = await call(drawnRows); return good(s) ? s : null; }, 10_000);
+        check(id, seen !== null, `${when}: each row is drawn once, as many as are counted, and Following live shows the newest one`, seen ?? await call(drawnRows));
+    };
+    await eachOnce('U12a', 'before the switches');
+
     // U10 (Tynn #1244): the file is gone. To Main and back to Aux, on its own chat each time: the machine's, not an account's.
     unlinkSync(auxChats);
     const launches = () => calls().filter((c) => !c.probe && c.args.includes('--print'));
@@ -310,6 +331,7 @@ try {
     check('U10c', await switchTo(AUX), 'and back to Aux by itself: it does not stay');
     await say('U1244 on Aux');
     check('U10d', await resumedIn(from, auxDir), 'on its own chat there too (--resume), in Aux\'s folder', launches().slice(from).map((c) => [c.dir, c.args.slice(0, 6).join(' ')]));
+    await eachOnce('U12b', 'after the switches');
     check('U10e', linked(), 'whose folder leads to the machine\'s chats again');
     await shot('11-own-chat-on-aux');
 
