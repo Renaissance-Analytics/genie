@@ -40,6 +40,9 @@ const task = (payload: Record<string, unknown>) => ({ sessionUpdate: 'notice', n
 const agentStarted = (id: string, toolUseId: string, description: string) =>
     task({ event: 'started', taskId: id, toolUseId, taskType: 'local_agent', description, ambient: false });
 const agentEnded = (id: string) => task({ event: 'ended', taskId: id, toolUseId: null, taskType: 'local_agent', description: null, ambient: false, status: 'completed', summary: 'done' });
+/** What a resumed Claude says at once of each background agent the process before it lost (measured with 2.1.358): over, never started. */
+const agentLost = (id: string, description: string) =>
+    task({ event: 'ended', taskId: id, taskType: 'local_agent', status: 'stopped', reason: 'unfinished_at_resume', summary: `Background agent "${description}" didn't finish before the previous session ended` });
 /** A tool call as prism-acp sends it: the name first, the input on an update, then the answer. */
 const toolCall = (id: string, name: string, input: Record<string, unknown>, output: string) => [
     { sessionUpdate: 'tool_call', toolCallId: id, name, title: name, status: 'pending' },
@@ -206,6 +209,7 @@ describe('an account move with background agents and a scheduled job (Tynn #1119
         w.host.moveNow('claude');
         await vi.waitFor(() => expect(w.said(1)).toMatch(/SendMessage/));
         const ev = w.drivers[1]!.events;
+        for (const lost of [SUB1, SUB2]) ev.onUpdate?.(agentLost(lost.id, lost.description));
         // The agent resumes ONE of them with SendMessage: Claude reports it started again under the same task id.
         ev.onUpdate?.(agentStarted(SUB1.id, 'toolu_resume1', SUB1.description));
         ev.onTurnEnd?.({ stopReason: 'end_turn', isError: false, raw: null });
@@ -214,6 +218,23 @@ describe('an account move with background agents and a scheduled job (Tynn #1119
             expect(notes).toHaveLength(1);
             expect(notes[0]).toContain(`1 of 2 background agents came back after the account move: ${SUB1.id}`);
             expect(notes[0]).toContain(`not resumed: ${SUB2.id}`);
+        });
+    });
+
+    it('one Claude only reports as stopped has not come back, and one that started again and is over has', async () => {
+        const w = await idleWithBackground();
+        w.switchTo(B);
+        await flush();
+        w.host.moveNow('claude');
+        await vi.waitFor(() => expect(w.said(1)).toMatch(/SendMessage/));
+        const ev = w.drivers[1]!.events;
+        for (const lost of [SUB1, SUB2]) ev.onUpdate?.(agentLost(lost.id, lost.description));
+        ev.onUpdate?.(agentStarted(SUB2.id, 'toolu_resume2', SUB2.description));
+        ev.onUpdate?.(agentEnded(SUB2.id));
+        ev.onTurnEnd?.(REPLIED);
+        await vi.waitFor(() => {
+            const notes = w.host.rowsFor(w.record.id).flatMap((r) => (r.event.kind === 'notice' && /came back/.test(r.event.message) ? [r.event.message] : []));
+            expect(notes).toEqual([`1 of 2 background agents came back after the account move: ${SUB2.id} (${SUB2.description}); not resumed: ${SUB1.id} (${SUB1.description}).`]);
         });
     });
 
