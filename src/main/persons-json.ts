@@ -1,3 +1,4 @@
+import { formatLike } from '../core/envelope-sites.js';
 import { splitBom } from './agent-config-files.js';
 import { AlreadyThere, ChangedMeanwhile, changePersonsFile, LeftAlone, readPersonsFile, replacePersonsFile, type Seen } from './persons-file.js';
 
@@ -34,5 +35,7 @@ export async function writePersonsJson(root: string, path: string, value: unknow
     }
     const seen = seenAs.get(was);
     if (seen === undefined) throw new Error(`${path} was not read before it is written`);
-    await replacePersonsFile(root, path, seen, `${splitBom(seen.text ?? '').bom}${text}`);
+    // In the layout the person gave it (Tynn #1370).
+    const { bom, body } = splitBom(seen.text ?? '');
+    await replacePersonsFile(root, path, seen, `${bom}${formatLike(body, value)}`);
 }

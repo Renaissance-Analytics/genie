@@ -171,13 +171,13 @@ export async function replacePersonsFile(root: string, path: string, seen: Seen,
     await inTurn(target, () => replaceWhole(target, seen, text));
 }
 
-/** `change` is given its text ('' when there is no file) and returns what it is to be, or null for "leave it". Whether it was written. */
-export async function changePersonsFile(root: string, path: string, change: (before: string) => string | null): Promise<boolean> {
+/** `change` is given its text ('' when there is no file; `there` says which) and returns what it is to be, or null for "leave it". Whether it was written. */
+export async function changePersonsFile(root: string, path: string, change: (before: string, there: boolean) => string | null | Promise<string | null>): Promise<boolean> {
     const target = await realTarget(root, path);
     return inTurn(target, async () => {
         for (let attempt = 1; ; attempt += 1) {
             const seen = await readPersonsFile(target);
-            const next = change(seen.text ?? '');
+            const next = await change(seen.text ?? '', seen.text !== null);
             if (next === null || next === seen.text) return false;
             try { await replaceWhole(target, seen, next); return true; } catch (error) {
                 if (!(error instanceof ChangedMeanwhile) || attempt >= CHANGE_TRIES) throw error;

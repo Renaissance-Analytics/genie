@@ -120,6 +120,8 @@ import { TerminalsService } from './terminals-host.js';
 import { terminalWorkspaceOf, workspaceFolders } from './host-share-scope.js';
 import { TakeOverHost, takeOverSignInWords } from './take-over-host.js';
 import { followWorkspaceColors, WorkspaceColors } from './workspace-color-host.js';
+import { AgentSettingsMoves } from './agent-config-host.js';
+import { changeProjectJson } from './project-json.js';
 import { nodeEnvelopeFs } from './envelope-sites-host.js';
 import { CloneOffersService } from './clone-offers-service.js';
 import { nodeSaveGit, workspaceSaveOps } from './workspace-save-host.js';
@@ -2599,10 +2601,16 @@ async function main(): Promise<void> {
      * A WORKSPACE'S VERDICT CHANGES WHILE ITS AGENT RUNS (genie#1519, trust-verdict.ts), compared here, on the host's own
      * sessions. A restart is the graceful one: stop, the old run ended, the same conversation started, what it was owed.
      */
+    // The settings an older Genie kept in an AGENT.md are in project.json before the first agent of that workspace starts (Tynn #1370).
+    const settingsMoves = new AgentSettingsMoves({ log: say });
     // EVERY SESSION STARTS ON WHAT TYNN HAS FOR ITS AGENT (Tynn #1277).
     const sessionStarts = agentStart({
         start: (record, cwd, how) => host.start(record, cwd, how), running: (id) => host.probe(id)?.running === true,
-        find: (id) => hostRegistry.find(id), beforeStart: async (id) => { await agentSettingsNow?.beforeStart(id); }, stopping: () => shuttingDown,
+        find: (id) => hostRegistry.find(id), beforeStart: async (id) => {
+            const record = hostRegistry.find(id);
+            if (record) await settingsMoves.beforeStart(hostRegistry.workspace(record.workspaceId), hostUntrustedNow(record));
+            await agentSettingsNow?.beforeStart(id);
+        }, stopping: () => shuttingDown,
         refusal: (record) => startRefusal({ registry: hostRegistry, missing: missingWorkspaces }, record),
         changed: (id) => phoneRegistryNow?.touchAgent(id),
     });
@@ -2771,13 +2779,13 @@ async function main(): Promise<void> {
     safeMode.onChange(() => { phoneRegistry.touch(); });
     phoneRegistry.setHangNotice(() => crashState.view().notice);
     phoneRegistry.setObservedProbe((id) => takeOverHost.probe(id));
-    const workspaceColors = new WorkspaceColors({ fs: nodeEnvelopeFs(), writesAssigned: false, mayReadFolder: (path) => hostRegistry.workspaceStates().find((w) => w.path === path)?.asleep !== true, onChanged: () => phoneRegistry.touch() });
+    const workspaceColors = new WorkspaceColors({ fs: nodeEnvelopeFs(), change: changeProjectJson, mayReadFolder: (path) => hostRegistry.workspaceStates().find((w) => w.path === path)?.asleep !== true, onChanged: () => phoneRegistry.touch() });
     phoneRegistry.setWorkspaceColorer((path) => workspaceColors.colorOf(path));
     phoneRegistry.setMissingWorkspaces((id) => missingWorkspaces.isMissing(id));
     // THE DASHBOARD'S WORKSPACE COLOURS (Tynn #956): this machine's Dashboard is this registry's since Tynn #898 2d-4b, and no
-    // pass ever ran here: every swatch blank, every comms arc the fallback violet. The window's pass, without writing the
-    // colours it assigns (writesAssigned: false): the window writes those, and the same rail order assigns the same ones.
-    // A person's choice (workspaces.setColor, `set`) is still written here.
+    // pass ever ran here: every swatch blank, every comms arc the fallback violet. This pass writes no colour it assigns: a
+    // window's pass, in the same rail order, asks for the same ones to be written (projectJson.write, below, Tynn #1370), so with
+    // no window open no project.json gets one. A person's choice (workspaces.setColor, `set`) is written here too.
     followWorkspaceColors(phoneRegistry, workspaceColors);
     const phoneAgents = () => Object.fromEntries(hostRegistry.listAgents().map((a) => [a.id as string, { name: a.name, workspaceId: a.workspaceId }]));
     /*
@@ -3431,6 +3439,14 @@ async function main(): Promise<void> {
         // This host's registry, read and written by this machine's window registry over the protocol (Tynn #1007, 2g-4e):
         // the same store calls the engine link carried, which keep the host's model following and its writes in order.
         registryFiles: registryAnswers.files,
+        // WHAT A WINDOW'S PASSES PUT INTO A project.json (Tynn #1370): this process is the only one that writes it.
+        projectJson: {
+            color: async (id, color) => { const w = hostRegistry.workspace(id); return w ? workspaceColors.keep(w.path, color) : { ok: false, reason: 'name a workspace' }; },
+            agentSettings: async (id) => {
+                const w = hostRegistry.workspaceStates().find((x) => x.id === id);
+                return w && w.asleep !== true ? settingsMoves.move(w) : { ok: false, reason: 'name a workspace' };
+            },
+        },
         // WHAT AN OLDER GENIE SEALED (Tynn #959, 2g-3b): the window unseals it, this host keeps it in its own keychain and book.
         legacySecrets: legacyAdopt,
         // A window-run tool's approval, from this queue, tied to the agent's real call (Tynn #1006, 2g-4b2).

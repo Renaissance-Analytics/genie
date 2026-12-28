@@ -64,7 +64,6 @@ import { legacyUnsealer, type LegacyUnsealer } from './legacy-unsealer.js';
 import { actOnConnectLink, connectLinkDecisionOf } from '../core/connect-link.js';
 import { remoteWindowAction, windowsLeftByAccountChange } from '../core/remote-window-policy.js';
 import { mkdir, readFile as readFileText, writeFile as writeFileText } from 'node:fs/promises';
-import { moveAgentFrontmatter, nodeAgentConfigFs } from './agent-config-host.js';
 import { sweepLeftoverProvidersAsync } from './leftover-sweep.js';
 import { openLifecycleLog } from './lifecycle-log.js';
 import { StallWatchdog, timeIpcHandlers, watchOutboundCalls } from './stall-watchdog.js';
@@ -160,7 +159,7 @@ import { genieToolDeps, toolRoster } from './genie-tool-deps.js';
 import type { OpenInBrowser } from './hosting-actions.js';
 import { TERMINAL_NEEDS_YOU } from '../core/terminal-surface.js';
 import { clearGenieRunning, markGenieRunning } from './genie-running-file.js';
-import { followWorkspaceColors, WorkspaceColors } from './workspace-color-host.js';
+import { followWorkspaceColors, WorkspaceColors, type Kept } from './workspace-color-host.js';
 import { nodeEnvelopeFs } from './envelope-sites-host.js';
 import { installContextMenu, type MenuWebContents } from './context-menu.js';
 
@@ -447,24 +446,15 @@ function alertAccountPaused(provider: string): void {
 
 /** The automatic update checks (§7, genie2#91): stopped on quit so no check fires into a closing app. */
 let registry: Registry | null = null;
-/** Each workspace's colour (genie#1300): read from and written to its project.json. */
-let workspaceColors: WorkspaceColors | null = null;
 /** Save to repo (Tynn #756): this workspace's project.json and repo files, saved against upstream. */
 const NO_OFFERS = { ok: false as const, reason: 'Genie’s host is not running, so nothing is watching the repo' };
-/** The workspace folders this run has already moved AGENT.md front matter out of (Tynn #694). */
+/** The workspace folders whose AGENT.md front matter genie-host has moved into project.json since this window began (Tynn #694, #1370). */
 const agentConfigsMoved = new Set<string>();
+/** genie-host moves them, and says in its own log what it did: it is the one process that writes a project.json. One that failed is asked again. */
 async function moveAgentConfigs(workspaces: readonly { id: string; path: string }[]): Promise<void> {
-    const fs = nodeAgentConfigFs();
     for (const w of workspaces) {
         if (agentConfigsMoved.has(w.path)) continue;
-        agentConfigsMoved.add(w.path);
-        try {
-            const moved = await moveAgentFrontmatter(fs, w.path);
-            if (!moved.ok) console.warn(`[genie] agent config for ${w.id}: ${moved.reason}`);
-            else if (moved.moved.length > 0) console.log(`[genie] agent config for ${w.id}: moved ${moved.moved.join(', ')} from AGENT.md front matter into project.json`);
-        } catch (error) {
-            console.warn(`[genie] agent config for ${w.id}: ${error instanceof Error ? error.message : String(error)}`);
-        }
+        if (callRefusal(await ownProtocol.call('projectJson.write', ['agentSettings', w.id])) === null) agentConfigsMoved.add(w.path);
     }
 }
 /**
@@ -752,13 +742,6 @@ function broadcast(channel: string, ...args: unknown[]): void {
  * Genie 2's own data root, which v1 never wrote to. The first release read `~/.genie/genie.db`,
  * found nothing, and reported "nothing to carry over" to an owner with 27 workspaces.
  */
-/** A workspace's colour from its Settings (genie#1300): written to its project.json through Genie's writer. */
-async function setWorkspaceColor(rawId: unknown, color: unknown): Promise<{ ok: true } | { ok: false; reason: string }> {
-    const workspace = typeof rawId === 'string' ? registry?.workspace(rawId) ?? null : null;
-    if (!workspace || !workspaceColors) return { ok: false, reason: 'name a workspace' };
-    if (typeof color !== 'string') return { ok: false, reason: 'name a colour (#rrggbb)' };
-    return workspaceColors.set(workspace.path, color);
-}
 
 
 
@@ -1171,18 +1154,20 @@ async function boot(): Promise<void> {
     registry = theRegistry;
     theRegistry.setWorkspaceNamer(workspaceNameFor);
     // WORKSPACE COLOURS (genie#1300): every workspace has one — its project.json's `appearance.color`, or a palette colour
-    // Genie writes there (main/workspace-color-host.ts). A pass runs when the estate changes: at once for a workspace
+    // Genie-host writes there when this window asks (main/workspace-color-host.ts, Tynn #1370). A pass runs when the estate changes: at once for a workspace
     // without a colour (one just added), and at most every 5 s otherwise, so an agent's edit of the colour is picked up.
-    const colors = new WorkspaceColors({ fs: nodeEnvelopeFs(), mayReadFolder: (path) => theRegistry.workspaceStates().find((w) => w.path === path)?.asleep !== true, onChanged: () => theRegistry.touch(), log: (line) => console.log(`[genie] ${line}`) });
-    workspaceColors = colors;
+    const colors = new WorkspaceColors({ fs: nodeEnvelopeFs(), assign: async (w, color) => {
+        const answer = await ownProtocol.call('projectJson.write', ['color', w.id, color]);
+        const refusal = callRefusal(answer);
+        return refusal === null && answer.ok ? answer.value as Kept : { ok: false, reason: refusal ?? 'refused' };
+    }, mayReadFolder: (path) => theRegistry.workspaceStates().find((w) => w.path === path)?.asleep !== true, onChanged: () => theRegistry.touch(), log: (line) => console.log(`[genie] ${line}`) });
     theRegistry.setWorkspaceColorer((path) => colors.colorOf(path));
     // The colour passes (main/workspace-color-host.ts `followWorkspaceColors`, shared with genie-host, Tynn #956): the rail's
-    // order, so the colours beside each other differ; this window is the one that WRITES them.
+    // order, so the colours beside each other differ; this window is the one that has them WRITTEN.
     followWorkspaceColors(theRegistry, colors, {
         log: (line) => console.warn(`[genie] ${line}`),
         // AGENT CONFIG INTO project.json (Tynn #694): the first time this Genie reads a workspace, any AGENT.md front
-        // matter is moved into its project.json `agents` and stripped from the file. After the colour pass, so the
-        // two never write one project.json at once; once per folder per run (a later move is a no-op anyway).
+        // matter is moved into its project.json `agents` and stripped from the file, by genie-host (Tynn #1370).
         after: (current) => moveAgentConfigs(current.filter((w) => theRegistry.workspaceStates().find((s) => s.path === w.path)?.asleep !== true)),
     });
     // THE PLAN KEEPALIVE runs in genie-host now (main/host-plan-keepalive.ts, Tynn #754): it reads the sessions there.

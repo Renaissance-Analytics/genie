@@ -6,6 +6,8 @@ export type { SavePreview, SaveResult } from '../core/workspace-save.js';
 import { withinGitLimit } from './git-ports.js';
 import { gitMayRun } from './git-read-policy.js';
 import type { SaveFolders } from './workspace-save-folders.js';
+import { CHANGE_TRIES } from './persons-file.js';
+import type { ChangeProjectJson, ProjectJsonWrite } from './project-json.js';
 
 /**
  * "SAVE TO REPO" IN MAIN (Tynn #756): the half that touches disk and git.
@@ -21,6 +23,8 @@ export interface SaveFs extends SaveFolders {
     readText(path: string): Promise<string | null>;
     /** Replace the file whole (temp + rename); the old file stays if this throws. */
     writeTextAtomic(path: string, text: string): Promise<void>;
+    /** project.json, changed where it is written (project-json.ts, Tynn #1370). */
+    readonly changeProjectJson: ChangeProjectJson;
 }
 
 export interface SaveGit {
@@ -67,6 +71,9 @@ function stopped(what: string, error: unknown, wanted: readonly { readonly path:
     return { ok: false, reason: `${state} Genie could not ${what}: ${diskWords(error)}. Put that right, then save again.`, written: [...written] };
 }
 
+const PROJECT_JSON = 'project.json';
+const CHANGED = 'project.json kept changing while Genie saved.';
+
 const refusedPreview = (reason: string): SavePreview => ({ plan: { ok: false, reason, violations: [] }, files: [], upstream: { fetched: false, ref: null }, decisions: [], conflicts: [] });
 
 export class WorkspaceSave {
@@ -77,6 +84,17 @@ export class WorkspaceSave {
     }
 
     async preview(workspacePath: string): Promise<SavePreview> {
+        return (await this.#looked(workspacePath)).preview;
+    }
+
+    /** The preview, and project.json's text it was worked out from (null: it did not get that far). */
+    async #looked(workspacePath: string): Promise<{ preview: SavePreview; from: string | null }> {
+        let from: string | null = null;
+        const preview = await this.#preview(workspacePath, (text) => { from = text; });
+        return { preview, from };
+    }
+
+    async #preview(workspacePath: string, read: (manifestText: string) => void): Promise<SavePreview> {
         const { fs, git } = this.#options;
         if (this.#options.mayReadFolder?.(workspacePath) === false) return refusedPreview('this workspace is hibernated; wake it to save');
         const fetched = await git.fetchUpstream(workspacePath);
@@ -85,6 +103,7 @@ export class WorkspaceSave {
         let model: LiveModel | null;
         try { model = await this.#options.liveModel(workspacePath); } catch (error) { return { ...refusedPreview(error instanceof Error ? error.message : String(error)), upstream }; }
         if (model === null) return { ...refusedPreview('this workspace has no project.json'), upstream };
+        read(model.manifestText);
         const plan = planSave(model, this.#options.revision === undefined ? {} : { revision: this.#options.revision });
         if (!plan.ok) return { plan, files: [], upstream, decisions: [], conflicts: [] };
 
@@ -113,8 +132,8 @@ export class WorkspaceSave {
     }
 
     /** `choices` maps a conflict's id to the side the person kept. */
-    async save(workspacePath: string, choices: SaveChoices = {}): Promise<SaveResult> {
-        const preview = await this.preview(workspacePath);
+    async save(workspacePath: string, choices: SaveChoices = {}, attempt = 1): Promise<SaveResult> {
+        const { preview, from } = await this.#looked(workspacePath);
         const plan = preview.plan;
         if (!plan.ok) return { ok: false, reason: plan.reason, written: [] };
         const open = preview.conflicts.filter((id) => choices[id] === undefined);
@@ -129,10 +148,26 @@ export class WorkspaceSave {
         const status = new Map(preview.files.map((f) => [f.path, f.status]));
         const written: string[] = [];
         const wanted = texts.filter((t) => status.get(t.path) !== 'unchanged' || t.text !== plan.files.find((f) => f.path === t.path)?.text);
-        const out = [...plan.backups, ...wanted];
+        const ours = wanted.find((f) => f.path === PROJECT_JSON), backup = plan.backups[0];
+        const out = [...(ours ? [] : plan.backups), ...wanted.filter((f) => f !== ours)];
         // Every folder first, so one that cannot be made stops the save before project.json is changed (#1262).
         for (const folder of foldersOf(wanted)) {
             try { await this.#options.fs.makeFolder(workspacePath, folder); } catch (error) { return stopped(`make the folder ${folder}`, error, wanted, written); }
+        }
+        // project.json first, and only while it still says what this save was worked out from: it was changed meanwhile (a hand edit, an
+        // agent's settings) = nothing is written, and the save is worked out again on what it says now (Tynn #1370).
+        if (ours) {
+            let result: ProjectJsonWrite;
+            try {
+                result = await this.#options.fs.changeProjectJson(workspacePath, (now): ProjectJsonWrite => (now === from
+                    ? { ok: true, text: ours.text, changed: true, backup: backup ? { name: backup.path, text: backup.text } : null }
+                    : { ok: false, reason: CHANGED }));
+            } catch (error) {
+                return stopped(`write ${PROJECT_JSON}`, error, wanted, written);
+            }
+            if (!result.ok && result.reason === CHANGED && attempt < CHANGE_TRIES) return this.save(workspacePath, choices, attempt + 1);
+            if (!result.ok) return { ok: false, reason: `Nothing was saved. ${result.reason} Put that right, then save again.`, written: [] };
+            written.push(...(backup ? [backup.path] : []), PROJECT_JSON);
         }
         for (const file of out) {
             try {
