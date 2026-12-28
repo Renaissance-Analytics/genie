@@ -3,6 +3,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import type { HostActionName } from '../../core/host-actions.js';
 import type { Theirs } from '../working.js';
 import { HostSaid, useHostWork } from './HostButton.js';
+import { SaidAt } from './SaidAt.js';
 
 export interface HostChoiceProps<V> {
     /** What a change asks of the host, by its name on the list (src/core/host-actions.ts). */
@@ -57,11 +58,11 @@ export function HostChoice<V>({ action, of, during, value, run, className = '', 
     };
     const said = (control: ReactNode, at: string) => (
         <Popover open={work.refused !== null || work.held !== null} onOpenChange={() => {}} placement="bottom">
-            <Popover.Trigger className={at}>
+            <SaidAt className={at}>
                 {control}
                 {busy ? <span data-choice-saving="" role="status" className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--fg-3)]"><Icon name="loader" size="xs" className="animate-spin" />Saving…</span> : null}
                 {late ? <span data-choice-late="" role="status" className="shrink-0 text-[11px] text-[var(--fg-3)]">No answer yet</span> : null}
-            </Popover.Trigger>
+            </SaidAt>
             <HostSaid action={action} me={work.me} refused={work.refused} held={work.held} onDismiss={work.clear} />
         </Popover>
     );

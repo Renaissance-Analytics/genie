@@ -1,5 +1,6 @@
 import { Icon, Popover } from '@particle-academy/react-fancy';
 import { useEffect, useState, type ReactNode } from 'react';
+import { SaidAt } from './SaidAt.js';
 
 /** How long a confirmation stays up. */
 export const FLASH_MS = 2500;
@@ -22,9 +23,9 @@ export function Flash({ note, children, attrs }: { note: string | null; children
     if (children === undefined && shown === null) return null;
     return (
         <Popover open={shown !== null} onOpenChange={(open) => { if (!open) setShown(null); }} placement="top">
-            <Popover.Trigger className={children === undefined ? 'pointer-events-none absolute' : 'inline-flex shrink-0'} aria-hidden={children === undefined ? true : undefined}>
+            <SaidAt className={children === undefined ? 'pointer-events-none absolute' : 'inline-flex shrink-0'} aria-hidden={children === undefined ? true : undefined}>
                 {children}
-            </Popover.Trigger>
+            </SaidAt>
             <Popover.Content data-flash="" role="status" aria-live="polite" {...attrs} className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs">
                 <Icon name="check" size="xs" />{shown}
             </Popover.Content>

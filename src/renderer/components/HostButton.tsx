@@ -6,6 +6,7 @@ import { pressOver, type HostSays } from '../../core/press-over.js';
 import type { LiveSession } from '../../core/roster.js';
 import { refusalReason } from '../site-actions.js';
 import { Working, type Theirs } from '../working.js';
+import { SaidAtButton } from './SaidAt.js';
 
 export { NO_ANSWER_MS } from '../working.js';
 
@@ -57,17 +58,6 @@ export const lineLost = (error: unknown): boolean => refusalReason(error) === CL
 
 /** Whether a button says anything: one with an icon alone has no room for a spinner beside it, nor for words in it. */
 const hasWords = (node: ReactNode): boolean => Children.toArray(node).some((child) => (isValidElement<{ children?: ReactNode }>(child) ? hasWords(child.props.children) : String(child).trim() !== ''));
-
-const PLACE = /^-?(?:m[trblxy]?-|self-|order-|col-|row-)/, FILLS = /^(?:flex-1|grow|w-full)$/;
-/** Where a button sits in its row is said on the box around it, which is what the row holds; one that fills it fills both. */
-export function placed(className = ''): { readonly box: string; readonly button: string } {
-    const box: string[] = [], button: string[] = [];
-    for (const name of className.split(/\s+/).filter(Boolean)) {
-        const said = name.slice(name.lastIndexOf(':') + 1);
-        if (PLACE.test(said)) box.push(name); else { button.push(name); if (FILLS.test(said)) box.push(name); }
-    }
-    return { box: box.join(' '), button: button.join(' ') };
-}
 
 /** One piece of work with the host, as this control shows it: what HostButton and HostChoice have in common. */
 export function useHostWork(action: HostActionName, of: string | undefined, during?: string | number | null) {
@@ -156,7 +146,7 @@ export function HeldUp({ held }: { held: AtWork }) {
  * and ends in its result or in why not, said at the button until the next press or until it is put away. No answer for 30 s is
  * said as well; then only what is safe to repeat can be pressed again.
  */
-export function HostButton({ action, of, during, run, underWay: said = false, busyWords, disabled, children, className, ...button }: HostButtonProps) {
+export function HostButton({ action, of, during, run, underWay: said = false, busyWords, disabled, children, className, ref, ...button }: HostButtonProps) {
     const { again } = HOST_ACTIONS[action];
     const asked = useHostWork(action, of, during), { me, refused } = asked;
     const underWay = said || asked.theirs;
@@ -168,16 +158,15 @@ export function HostButton({ action, of, during, run, underWay: said = false, bu
     const [away, putAway] = useState(false);
     useEffect(() => { if (!late) putAway(false); }, [late]);
     const waits = late && bare && !away;
-    const at = placed(className);
     return (
         // Only its own button closes it: a refusal is not lost to a press somewhere else.
         <Popover open={refused !== null || waits || asked.held !== null} onOpenChange={() => {}} placement="bottom">
-            <Popover.Trigger className={`inline-flex min-w-0 shrink-0 ${at.box}`.trimEnd()}>
-                <Button {...button} {...(late && bare ? { icon: 'clock', ...(label ? { 'aria-label': `${label}. No answer yet` } : {}) } : {})} className={`${busy ? '[&>.animate-spin]:shrink-0 ' : ''}${at.button}`} data-host-action={action} loading={busy} {...(refused === null ? {} : { 'aria-describedby': `${me}why` })} disabled={disabled === true || busy || (late && !again)} aria-busy={busy ? true : undefined}
+            <SaidAtButton own={ref}>{(place) => (
+                <Button {...button} ref={place} {...(late && bare ? { icon: 'clock', ...(label ? { 'aria-label': `${label}. No answer yet` } : {}) } : {})} className={`inline-flex min-w-0 shrink-0 ${busy ? '[&>.animate-spin]:shrink-0 ' : ''}${className ?? ''}`} data-host-action={action} loading={busy} {...(refused === null ? {} : { 'aria-describedby': `${me}why` })} disabled={disabled === true || busy || (late && !again)} aria-busy={busy ? true : undefined}
                     onClick={(event) => { event.stopPropagation(); if (!underWay) asked.start(run); }}>
                     {bare && (busy || late) ? null : late ? 'No answer yet' : busy && busyWords !== undefined ? busyWords : children}
                 </Button>
-            </Popover.Trigger>
+            )}</SaidAtButton>
             <HostSaid action={action} me={me} refused={refused} held={asked.held} onDismiss={() => { if (refused === null) putAway(true); else asked.clear(); }} />
         </Popover>
     );
