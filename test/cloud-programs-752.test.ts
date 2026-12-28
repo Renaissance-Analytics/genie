@@ -179,6 +179,16 @@ describe('installing one of them (Tynn #752)', () => {
             expect(await programs.install('gcloud', true)).toMatchObject({ kind: 'installed' });
         } finally { vi.doUnmock('../src/main/aws-signing-key.js'); vi.resetModules(); }
     });
+    it('what an install that was cut off left behind goes with the next one; another tool’s running install keeps its own', async () => {
+        const m = machine(); m.serveAws('2.44.8'); m.serveGoogle('596.0.2');
+        m.ports.fs.writeText('/g/cloud/.new-0000dead/half', 'x');
+        const aws = m.programs.install('aws-cli', true);
+        expect(m.under('/g/cloud/.new-0000dead')).toEqual([]);
+        m.ports.fs.writeText('/g/cloud/.new-0000beef/its', 'x');
+        const google = m.programs.install('gcloud', true);
+        expect(m.under('/g/cloud/.new-0000beef')).toHaveLength(1);
+        expect([await aws, await google]).toMatchObject([{ kind: 'installed' }, { kind: 'installed' }]);
+    });
     it('without a yes nothing is even fetched', async () => {
         const m = machine(); m.serveAws('2.44.8');
         expect(await m.programs.install('aws-cli', false)).toMatchObject({ kind: 'refused' });

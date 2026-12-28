@@ -69,6 +69,27 @@ describe('Take Over opens the TUI as the active account', () => {
     });
 });
 
+describe('a Take Over on somebody’s cloud (Tynn #752)', () => {
+    const cloud = { kind: 'bedrock', profile: 'example-work', region: 'us-west-2', models: { opus: 'example.opus-1' } } as const;
+    it('is that account’s, as its agents are, and nothing Genie itself was started with says who pays', () => {
+        process.env['ANTHROPIC_API_KEY'] = 'made-up';
+        process.env['AWS_SECRET_ACCESS_KEY'] = 'made-up';
+        try {
+            const w = world(account({ configDir: OWN, cloud }));
+            w.host.start(w.agent(), '/work', 'claude');
+            const { env, without } = w.opened[0]!;
+            expect(env).toMatchObject({ CLAUDE_CONFIG_DIR: OWN, GENIE_MCP_TOKEN: 'tok', CLAUDE_CODE_USE_BEDROCK: '1', AWS_PROFILE: 'example-work', AWS_REGION: 'us-west-2', ANTHROPIC_DEFAULT_OPUS_MODEL: 'example.opus-1' });
+            expect(without).toEqual(expect.arrayContaining(['ANTHROPIC_API_KEY', 'AWS_SECRET_ACCESS_KEY']));
+            for (const name of without!) expect(Object.keys(env!)).not.toContain(name);
+        } finally { delete process.env['ANTHROPIC_API_KEY']; delete process.env['AWS_SECRET_ACCESS_KEY']; }
+    });
+    it('CONTROL: any other account keeps what Genie was started with', () => {
+        const w = world(account({ configDir: OWN }));
+        w.host.start(w.agent(), '/work', 'claude');
+        expect(w.opened[0]!.without).toBeUndefined();
+    });
+});
+
 describe('that folder is in use while the window is open', () => {
     it('counted per folder, until the TUI ends or its window closes', () => {
         const w = world(account({ configDir: OWN }));

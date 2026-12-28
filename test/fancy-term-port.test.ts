@@ -327,6 +327,20 @@ describe('a batch file on Windows: an npm site', () => {
  * its 'cwd' event; the adapter never passed that on, so TerminalHost kept each terminal at the folder it opened in. A moved
  * workspace then reopened a terminal that had `cd src` in the workspace's root instead (the move row's M6a, both OSes).
  */
+describe('a terminal opened without some of Genie\u2019s own variables (Tynn #752)', () => {
+    it('has them taken away, not emptied; a CONTROL terminal has nothing taken', () => {
+        const f = streamProducer(), host = new TerminalHost(f.port);
+        host.open({ workspaceId: 'work', cwd: '/synthetic', env: { A: '1' }, without: ['MADE_UP_KEY'] });
+        host.open({ workspaceId: 'work', cwd: '/synthetic', env: { A: '1' } });
+        const [taken, control] = f.created.map((c) => c.env as Record<string, string | undefined>);
+        expect(taken).toMatchObject({ A: '1' });
+        expect(Object.hasOwn(taken!, 'MADE_UP_KEY')).toBe(true);
+        expect(taken!['MADE_UP_KEY']).toBeUndefined();
+        expect(Object.hasOwn(control!, 'MADE_UP_KEY')).toBe(false);
+        host.closeAll();
+    });
+});
+
 describe('the engine\u2019s OSC-7 cwd reaches the host (Tynn #1140)', () => {
     it('one engine subscription; each listener hears (id, cwd); an unsubscribed one does not', () => {
         const f = streamProducer();
