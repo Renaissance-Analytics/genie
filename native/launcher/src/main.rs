@@ -89,7 +89,7 @@ fn main() -> ExitCode {
             Err(why) => fail(&why),
         },
         Some(link) if link.starts_with(control::GENIE_LINK) => cmd_open(roots, serde_json::json!({"url": link})),
-        Some("--doctor") => match genie_launcher::components::component("client").ok_or_else(|| "no client component".to_string()).and_then(|c| control::start_component(&roots, c, vec!["--doctor".to_string()])) {
+        Some("--doctor") => match control::start_doctor(&roots) {
             Ok(_) => ExitCode::SUCCESS,
             Err(why) => fail(&why),
         },
@@ -327,7 +327,8 @@ fn cmd_logon(roots: Roots) -> ExitCode {
         logon::apply_here(&roots);
         return ExitCode::SUCCESS;
     }
-    let served = control::serve_then(roots, None, move |roots| {
+    let served = control::serve_then(roots, None, move |ctx| {
+        let roots = &ctx.roots;
         let has_host = genie_launcher::state::read(&roots.state_file()).ok().and_then(|s| s.track("host").and_then(|t| t.current.clone())).is_some();
         if plan.start_host && has_host {
             if let Err(why) = host::ensure_host(roots, &keys::trusted_keys(roots)) {
@@ -335,7 +336,7 @@ fn cmd_logon(roots: Roots) -> ExitCode {
             }
         }
         if plan.open_window {
-            if let Err(why) = genie_launcher::components::component("client").ok_or_else(|| "no client component".to_string()).and_then(|c| control::start_component(roots, c, vec!["--open-window".to_string()])) {
+            if let Err(why) = control::start_watched(ctx, "client", vec!["--open-window".to_string()]) {
                 eprintln!("genie: {why}");
             }
         }
@@ -378,7 +379,8 @@ fn cmd_open(roots: Roots, asked: serde_json::Value) -> ExitCode {
     if let Err(why) = private_code_root(&roots) {
         return fail(&why);
     }
-    let opened = control::serve_then(roots, None, move |roots| {
+    let opened = control::serve_then(roots, None, move |ctx| {
+        let roots = &ctx.roots;
         control::opened(roots);
         let has_host = genie_launcher::state::read(&roots.state_file()).ok().and_then(|s| s.track("host").and_then(|t| t.current.clone())).is_some();
         if has_host {
@@ -386,7 +388,7 @@ fn cmd_open(roots: Roots, asked: serde_json::Value) -> ExitCode {
                 eprintln!("genie: {why}");
             }
         }
-        if let Err(why) = genie_launcher::components::component("client").ok_or_else(|| "no client component".to_string()).and_then(|c| control::start_component(roots, c, args)) {
+        if let Err(why) = control::start_watched(ctx, "client", args) {
             eprintln!("genie: {why}");
         }
     });
