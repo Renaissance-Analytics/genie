@@ -84,6 +84,8 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         : statuses;
     const toolchainDataDir = () => join(deps.home, 'genie2-toolchain');
     const httpFetch = httpFetchOver(url => deps.download(url));
+    /** What is newest, asked while the page waits: a dead line holds it 10 seconds, not an installer's half hour. */
+    const askNewest = (url: string) => deps.download(url, { timeoutMs: 10_000 });
     // WHICH VERSIONS OF A LANGUAGE THERE ARE IS ITS VENDOR'S TO SAY (Tynn #984): its lists and its files, from its own hosts alone.
     const vendorFetch = Object.fromEntries(FEED_LANGS.map((lang) => [lang, httpFetchOver(url => deps.download(url, { hosts: VENDOR_HOSTS[lang] }))])) as Record<FeedLang, ReturnType<typeof httpFetchOver>>;
     const languageListsFile = join(toolchainDataDir(), 'language-releases.json');
@@ -115,7 +117,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
     const packageManager = rememberedPackageManager(() => detectPackageManager(process.platform as Platform, execFileRunner));
     // Arch's sync databases, Genie's own copy (Tynn #968): one for the cards' "latest" and the installs' check.
     const pacman = pacmanSync({ run: (binary, args, options) => execFileRunner(binary, args, { timeoutMs: 120_000, ...(options?.env ? { env: options.env } : {}) }), dbPath: pacmanDbPath(toolchainDataDir()) });
-    const latestOf = withPacmanLatest(latestIndex({ run: execFileRunner, fetchJson: async url => (await deps.download(url)).json(), fetchText: async url => (await deps.download(url)).text(), platform: process.platform as Platform, packageManager, languages: (lang, installed) => languageFeed.latest(lang, installed) }), { packageManager, sync: pacman });
+    const latestOf = withPacmanLatest(latestIndex({ run: execFileRunner, fetchJson: async url => (await askNewest(url)).json(), fetchText: async url => (await askNewest(url)).text(), platform: process.platform as Platform, packageManager, languages: (lang, installed) => languageFeed.latest(lang, installed) }), { packageManager, sync: pacman });
     // Composer's newest is the newest the PHP here can run (Tynn #1396).
     const latestFor: typeof latestOf = async (tool, installed) => {
         if (!composerIsGenies(tool)) return latestOf(tool, installed);
@@ -127,7 +129,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         platform: process.platform as Platform, toolchainDir: toolchainDataDir(), home: userHome(), ...nodeComposerPorts(userHome()),
         path: () => process.env['PATH'] ?? '',
         run: (binary, args, options) => execFileRunner(binary, args, options),
-        fetchText: httpFetch.text, fetchBytes: httpFetch.bytes,
+        fetchText: httpFetchOver(askNewest).text, fetchBytes: httpFetch.bytes,
         phpByGenie: () => listDefaults(linkOf()).php !== null,
         ...(deps.phpPatch?.log ? { log: deps.phpPatch.log } : {}),
     });

@@ -386,6 +386,7 @@ const firstOfLine = (lang: string, version: string): boolean => (lang === 'pytho
  */
 export function mainOffer<T extends { readonly version: string; readonly note?: string }>(lang: string, offers: readonly T[]): T | undefined {
     const current = offers.filter((o) => o.note === undefined);
+    if (lang === 'java') current.sort((a, b) => newestFirst(a.version, b.version));
     return current.find((o) => !firstOfLine(lang, o.version)) ?? current[0] ?? offers[0];
 }
 

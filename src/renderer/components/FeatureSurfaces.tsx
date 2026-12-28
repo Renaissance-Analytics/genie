@@ -1,6 +1,6 @@
 import { hasFullControl } from '../../core/full-control.js';
 import { SETTING_CONTROL, SETTING_ROW, SETTING_WORDS } from './setting-row.js';
-import { listWords, mainOffer } from '../../core/language-releases.js';
+import { listWords, mainOffer, type FeedLang } from '../../core/language-releases.js';
 import { HostButton } from './HostButton.js';
 import { WhoHasAccess } from './WhoHasAccess.js';
 import type { WhoHasAccessApi } from '../../core/who-has-access.js';
@@ -1772,7 +1772,7 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
         const lang = card.lang!;
         actions = (
             <>
-                <HostButton type="button" size="sm" color="blue" action="toolchain.read-versions" of={lang} data-card-primary="read-versions" disabled={busy} run={() => onAction({ kind: 'toolchain.readVersions', lang })}>Try again</HostButton>
+                <HostButton type="button" size="sm" color="blue" action="toolchain.read-versions" of={lang} data-card-primary="read-versions" disabled={busy} run={() => onAction({ kind: 'toolchain.readVersions', lang: lang as FeedLang })}>Try again</HostButton>
                 {systemInstall}
             </>
         );
@@ -1990,7 +1990,7 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
             {stands !== null ? (
                 <div data-list-stands={lang} role="status" className="flex flex-wrap items-center gap-2 text-xs text-[var(--warning)]">
                     <span className="min-w-0 flex-1 basis-48">{stands}</span>
-                    <HostButton type="button" size="sm" action="toolchain.read-versions" of={lang} data-read-versions={lang} disabled={busy} run={() => onAction({ kind: 'toolchain.readVersions', lang })}>Try again</HostButton>
+                    <HostButton type="button" size="sm" action="toolchain.read-versions" of={lang} data-read-versions={lang} disabled={busy} run={() => onAction({ kind: 'toolchain.readVersions', lang: lang as FeedLang })}>Try again</HostButton>
                 </div>
             ) : null}
             {view.installRefused ? (

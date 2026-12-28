@@ -23,5 +23,5 @@ export const JAVA_RECIPES = [
 ] as const;
 export const javaRelease = (recipe: (typeof JAVA_RECIPES)[number], os: 'win32' | 'linux'): string => recipe.releases[os];
 /** Adoptium's newest is not the same on each OS: the list this test's machine would have. */
-export const useJavaList = (os: 'win32' | 'linux'): void => { list('java', JAVA_RECIPES.map((r) => ({ version: javaRelease(r, os).replace(/^jdk-/, '') }))); };
+export const useJavaList = (os: 'win32' | 'linux'): void => { setLanguageList('java', null); list('java', JAVA_RECIPES.map((r) => ({ version: javaRelease(r, os).replace(/^jdk-/, '') }))); };
 useJavaList('win32');

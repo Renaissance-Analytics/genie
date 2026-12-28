@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 /** The vendors' own answers, as they gave them on 2026-12-28 (test/fixtures/vendor-lists), under the addresses Genie asks. */
-const file = (name: string): string => readFileSync(new URL(`../fixtures/vendor-lists/${name}`, import.meta.url), 'utf8');
+const file = (name: string): string => readFileSync(resolve('test/fixtures/vendor-lists', name), 'utf8');
 
 export const VENDOR_LISTS: Readonly<Record<string, string>> = {
     'https://nodejs.org/dist/index.json': file('node-index.json'),

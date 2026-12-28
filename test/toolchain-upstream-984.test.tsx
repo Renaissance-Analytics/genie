@@ -212,6 +212,19 @@ describe('when a vendor is asked (Tynn #984)', () => {
     });
 });
 
+describe('a dead line (Tynn #984)', () => {
+    it.each(['npm', 'composer'])('%s: what is newest is given up on, so the page opens', async (tool) => {
+        const unbounded: string[] = [];
+        const tc = nativeFeatureToolchain({
+            home, busy: () => {}, activity: async () => ({ sessions: [], processes: [], engines: [] }), providerHealth: new ProviderHealthBook(async () => { throw new Error('nothing is probed here'); }),
+            download: (url, limit) => new Promise((_, reject) => { if (limit?.timeoutMs !== undefined && limit.timeoutMs <= 10_000) setTimeout(() => reject(new Error('No answer in time.')), 5); else unbounded.push(url); }),
+        });
+        const row = await Promise.race([tc.probeTool!(tool), new Promise<'held'>((r) => setTimeout(() => r('held'), 60_000))]);
+        expect(unbounded).toEqual([]);
+        expect(row).toMatchObject({ tool, latest: null });
+    }, 90_000);
+});
+
 describe.skipIf(process.arch !== 'x64' || process.platform === 'darwin')('installing what the page shows (Tynn #984)', () => {
     const suffix = windows ? 'windows-amd64.zip' : 'linux-amd64.tar.gz';
     const INDEX = 'https://go.dev/dl/?mode=json&include=all';

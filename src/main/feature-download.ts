@@ -6,6 +6,8 @@ import { rootsOfThisMachine } from './host-https-fetch.js';
 export interface DownloadLimits {
     /** The only hosts this may be asked of or sent on to (Tynn #984). Absent = any public one. */
     readonly hosts?: readonly string[];
+    /** No answer by then is none: for a question a page waits on (Tynn #984). Absent = as long as a big installer may take. */
+    readonly timeoutMs?: number;
 }
 
 /** Public, checksum-verified installer downloads. Carries no cookies or account credentials across redirects. */
@@ -15,7 +17,7 @@ export function featureDownload(options: { proxyRoutes(url: string): readonly Pr
     const send = (url: string, agent: Agent, limits: DownloadLimits, hops = 0): Promise<Response> => new Promise((resolve, reject) => {
         let target: URL;
         try { target = publicDownloadTarget(url, limits); } catch (error) { reject(error); return; }
-        const ask = request(target, { method: 'GET', headers: { 'User-Agent': 'Genie installer', 'Accept-Encoding': 'identity' }, agent, rejectUnauthorized: true, signal: AbortSignal.timeout(30 * 60_000) }, res => {
+        const ask = request(target, { method: 'GET', headers: { 'User-Agent': 'Genie installer', 'Accept-Encoding': 'identity' }, agent, rejectUnauthorized: true, signal: AbortSignal.timeout(limits.timeoutMs ?? 30 * 60_000) }, res => {
             const status = res.statusCode ?? 0;
             if (status >= 300 && status < 400) {
                 const location = res.headers.location; res.destroy();
@@ -61,7 +63,13 @@ export function featureDownload(options: { proxyRoutes(url: string): readonly Pr
         }
         throw failure;
     };
-    return (url: string, limits: DownloadLimits = {}): Promise<Response> => download(url, limits);
+    return async (url: string, limits: DownloadLimits = {}): Promise<Response> => {
+        if (limits.timeoutMs === undefined) return download(url, limits);
+        // The signal does not end a request that still waits for its proxy to connect it: that one is left here.
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('No answer in time.')), limits.timeoutMs); });
+        try { return await Promise.race([download(url, limits), late]); } finally { clearTimeout(timer); }
+    };
 }
 
 export function publicDownloadTarget(url: string, { hosts }: DownloadLimits = {}): URL {
