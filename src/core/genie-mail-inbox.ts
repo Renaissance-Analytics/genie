@@ -1,4 +1,4 @@
-import type { GenieMailDone, GenieMailWhose } from './genie-mail-keep.js';
+import type { GenieMailDone, GenieMailGroup, GenieMailWhose, MailShow } from './genie-mail-keep.js';
 
 /**
  * THE SIDEBAR INBOX IS GENIE MAIL (Tynn #1135; the owner, 2026-12-18: "The fucking Inbox is for the genie hosted
@@ -95,6 +95,12 @@ export interface GenieMailList {
     readonly items: readonly GenieMailItem[];
     /** How many Mailpit holds in all. */
     readonly total: number;
+    /** How many of those are unread. This and the next two are absent while there is no mail, and from a Genie before Tynn #1431. */
+    readonly unread?: number | undefined;
+    /** Whose mail the items are; `null` = all of it. */
+    readonly show?: MailShow | undefined;
+    /** The workspaces that have mail, and what is no workspace's: every mail counted, not only the items. */
+    readonly groups?: readonly GenieMailGroup[] | undefined;
     /** Why there is nothing to list, in words. Absent = it was read. */
     readonly problem?: string | undefined;
     /** Nobody chose yet how long mail is kept (Tynn #1431): asked once, over the list. `older`: how many are older than `days`. Absent = chosen. */

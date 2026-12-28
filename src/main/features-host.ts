@@ -31,7 +31,7 @@ import { trustSteps } from './hosting-trust.js';
 import { applyMachineFeatureAction, machineFeatureSnapshot, type MachineFeaturePorts, type MachineFeatureServices } from './feature-machine.js';
 import { applyToolchainCoreFeatureAction, readLanguages, rowsOfLang, toolchainSection, type ToolchainCheckControl } from './feature-toolchain.js';
 import type { Elevate } from '../core/elevation.js';
-import { PersonMail, type PersonMailPort } from './feature-mail.js';
+import { mailShow, PersonMail, type PersonMailPort } from './feature-mail.js';
 
 /** Owned machine contributors. Supplying these ports never constructs another service graph. */
 export interface HostFeatureMachinePorts {
@@ -356,15 +356,16 @@ export class HostFeatures {
         if (action.kind === 'mail.whose' || action.kind === 'mail.delete' || action.kind === 'mail.readAll') {
             if (!setUp) throw new Error('only someone with full control of this machine deletes Genie Mail or marks it all read');
             if (action.kind === 'mail.whose') { next.mailWhose = await this.#mail.whose(); return true; }
-            next.mailDone = action.kind === 'mail.delete' ? await this.#mail.remove(action.ids) : await this.#mail.readAll();
+            const show = mailShow(action.show);
+            next.mailDone = action.kind === 'mail.delete' ? await this.#mail.remove(action.ids) : await this.#mail.readAll(show);
             // The list as it is now, so the rows change as the answer comes. Not read: what came of it is still the answer.
-            next.mailList = await this.#mail.list(undefined, { setUp: false }).catch(() => null);
+            next.mailList = await this.#mail.list(undefined, { setUp: false, show }).catch(() => null);
             return true;
         }
         if (action.kind === 'mail.setUp') {
             if (!setUp) throw new Error('only someone with full control of this machine sets Genie Mail up');
             await this.#mail.setUp();
-        } else if (action.kind === 'mail.list') next.mailList = await this.#mail.list(typeof action.limit === 'number' && Number.isFinite(action.limit) ? action.limit : undefined, { setUp });
+        } else if (action.kind === 'mail.list') next.mailList = await this.#mail.list(typeof action.limit === 'number' && Number.isFinite(action.limit) ? action.limit : undefined, { setUp, show: mailShow(action.show) });
         else if (action.kind === 'mail.pictures') next.mailPictures = await this.#mail.pictures(action.id, action.urls);
         else next.mailMessage = await this.#mail.read(action.id);
         return true;

@@ -1,5 +1,5 @@
 import { GENIE_MAIL_LIST_MAX, MAIL_HTML_MAX, setupWords, type GenieMailItem, type GenieMailList, type GenieMailMessage, type GenieMailPictures, type GenieMailSection, type GenieMailSetup } from '../core/genie-mail-inbox.js';
-import { keptDays, MAIL_KEPT_FIRST, MAIL_KEPT_KEY, olderMail, whoseMail, type GenieMailDone, type GenieMailWhose } from '../core/genie-mail-keep.js';
+import { idsShown, keptDays, MAIL_KEPT_FIRST, MAIL_KEPT_KEY, mailGroups, olderMail, whoseMail, type GenieMailDone, type GenieMailWhose, type MailShow } from '../core/genie-mail-keep.js';
 import type { Inbox } from '../core/mail.js';
 import { routeMessage, type MailSource, type MailSummary } from '../core/mail-routing.js';
 import type { MailEventsSource, MailEventsSubscription } from './mailpit-events.js';
@@ -89,6 +89,12 @@ async function everyMail(reader: MailpitReader): Promise<MailpitSummary[]> {
     const all = new Map<string, MailpitSummary>();
     for await (const m of summaries(reader)) if (!all.has(m.ID)) all.set(m.ID, m);
     return [...all.values()];
+}
+/** Which mail a request is about. Anything that names no workspace is refused: it would mean every mail. */
+export function mailShow(show: unknown): MailShow {
+    if (show === undefined || show === null) return null;
+    if (typeof show !== 'string' || show.length > ID_MAX) throw new Error('Nothing was done: it did not say which workspace’s mail');
+    return show;
 }
 const addresses = (list: ReadonlyArray<{ readonly Address: string }> | null | undefined): string[] => (list ?? []).map((a) => a.Address);
 const unique = <T>(values: readonly T[]): T[] => [...new Set(values)];
@@ -224,10 +230,10 @@ export class PersonMail {
     }
 
     /**
-     * What Mailpit caught, newest first (its own order), every workspace's. None to read: Genie sets its own up (Tynn #1242)
+     * What Mailpit caught, newest first (its own order), every workspace's or `show`'s. None to read: Genie sets its own up (Tynn #1242)
      * and the answer is how that stands. `setUp: false`: a caller who may not have it done.
      */
-    async list(limit: number = GENIE_MAIL_LIST_MAX, options: { readonly setUp?: boolean } = {}): Promise<GenieMailList> {
+    async list(limit: number = GENIE_MAIL_LIST_MAX, options: { readonly setUp?: boolean; readonly show?: MailShow | undefined } = {}): Promise<GenieMailList> {
         const reader = this.#port?.reader() ?? null;
         const setup = options.setUp === false ? undefined : this.#port?.setup;
         let page: Awaited<ReturnType<MailpitReader['page']>> | null = null;
@@ -249,15 +255,17 @@ export class PersonMail {
         if (this.#says() !== this.#told) this.#told = null; // only the drawer that asked has this answer: the next read tells the window
         const inboxes = this.#port!.inboxes();
         const name = (id: string) => this.#port!.workspaceName(id);
-        const askKeep = page.total > 0 ? await this.#askKeep(reader, page) : null;
-        return { items: page.messages.map((s) => mailItemOf(s, inboxes, reader.source, name)), total: page.total, ...(askKeep ? { askKeep } : {}) };
-    }
-
-    /** Nobody chose how long mail is kept: what the choice would mean for what is here. */
-    async #askKeep(reader: MailpitReader, page: { messages: readonly MailpitSummary[]; total: number }): Promise<GenieMailList['askKeep'] | null> {
-        if (!this.#port?.keep || this.#port.keep.chosen()) return null;
+        const most = Math.max(1, Math.min(GENIE_MAIL_LIST_MAX, Math.floor(limit))), show = options.show ?? null;
+        if (page.total === 0) return { items: [], total: 0 };
         const all = page.total > page.messages.length ? await everyMail(reader) : page.messages;
-        return { days: MAIL_KEPT_FIRST, older: olderMail(all, MAIL_KEPT_FIRST, Date.now()).length };
+        const whose = whoseMail(all, inboxes, reader.source, name), shown = new Set(idsShown(whose, show));
+        const unread = new Set(all.filter((m) => m.Read !== true).map((m) => m.ID));
+        return {
+            items: all.filter((m) => shown.has(m.ID)).slice(0, most).map((s) => mailItemOf(s, inboxes, reader.source, name)),
+            total: page.total, unread: unread.size, show, groups: mailGroups(whose, unread, inboxes),
+            // Nobody chose how long mail is kept: what the choice would mean for what is here.
+            ...(this.#port!.keep && !this.#port!.keep.chosen() ? { askKeep: { days: MAIL_KEPT_FIRST, older: olderMail(all, MAIL_KEPT_FIRST, Date.now()).length } } : {}),
+        };
     }
 
     #reader(): MailpitReader {
@@ -279,14 +287,16 @@ export class PersonMail {
         return await this.#next(() => this.#remove(reader, [...new Set(ids)]));
     }
 
-    /** Marks read what is unread now, and nothing that comes after. */
-    async readAll(): Promise<GenieMailDone> {
+    /** Marks read what is unread now of what is shown, and nothing that comes after. */
+    async readAll(show: MailShow = null): Promise<GenieMailDone> {
         const reader = this.#reader();
         return await this.#next(async () => {
-            const unread = async () => (await everyMail(reader)).filter((m) => m.Read !== true).map((m) => m.ID);
-            const ids = new Set(await unread());
+            const unread = (all: readonly MailpitSummary[]) => all.filter((m) => m.Read !== true).map((m) => m.ID);
+            const now = await everyMail(reader);
+            const shown = new Set(idsShown(whoseMail(now, this.#port!.inboxes(), reader.source, () => null), show));
+            const ids = new Set(unread(now).filter((id) => shown.has(id)));
             if (ids.size === 0) return { did: 'read', asked: 0, left: 0 };
-            const came = await this.#inParts(async () => (await unread()).filter((id) => ids.has(id)), (part) => reader.markRead(part));
+            const came = await this.#inParts(async () => unread(await everyMail(reader)).filter((id) => ids.has(id)), (part) => reader.markRead(part));
             await this.#moved();
             return { did: 'read', asked: ids.size, ...came };
         });
