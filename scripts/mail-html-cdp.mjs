@@ -347,8 +347,12 @@ try {
     await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...linkAt }); await sleep(500);
     const [on] = await colours(corner);
     await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: desk.x + 300, y: desk.y - 125 }); await sleep(500);
+    const [once] = await colours(corner);
+    // A mouse that leaves goes on moving.
+    for (let i = 1; i <= 5; i++) { await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: desk.x + 300 + 10 * i, y: desk.y - 125 }); await sleep(100); }
+    await sleep(400);
     const [out] = await colours(corner);
-    check('14b', off === before2[0] && on === '24,24,27' && out === before2[0], 'and it goes with the mouse: beside the link, and out of the mail', { off, on, out });
+    check('14b', off === before2[0] && on === '24,24,27' && out === before2[0], 'and it goes with the mouse: beside the link, and out of the mail', { off, on, once, out });
     await press('[data-mail-wide="phone"]');
     const phone = await drawn('phone');
     check('15', phone.inside === 390 && phone.width === 390 && phone.band === '170,0,119', 'as wide as a phone: 390 px of the frame itself, and the mail’s rules for narrow screens act', phone);
@@ -409,6 +413,8 @@ try {
     for (const name of ['look', 'text', 'html', 'raw', 'headers', 'files']) { await sleep(300); await page.evaluate(() => { globalThis.__stall = 0; return true; }); await tab(name); await sleep(1200); stalls[name] = Math.round(await page.evaluate(() => globalThis.__stall)); }
     check('27', Object.values(stalls).every((ms) => ms < 1_000), 'a mail of 9 MB: the longest the window stood still at each view, in ms', stalls);
     await tab('raw'); check('28', /^The first 1 MB of \d+[.]\d MB is shown/.test(await textAt('[data-mail-cut]') ?? '') && fit(await fits()), 'its source is cut, and that is said', await textAt('[data-mail-cut]')); await both('21-large-raw');
+    const tops = await page.evaluate(() => ['mail-copy', 'mail-save'].map((a) => Math.round(document.querySelector(`[data-action="${a}"]`).getBoundingClientRect().top)));
+    check('28b', tops[0] === tops[1], 'Copy and Save stand beside each other', tops);
     const whole = await rawOf('The whole catalogue');
     await press('[data-action="mail-save"]');
     const big = await saved(3);
@@ -416,6 +422,8 @@ try {
 
     // A narrow window.
     await windowIs(390); await opened498('You are invited to join').catch(async () => { await back(); await opened498('You are invited to join'); });
+    const hidden = await page.evaluate(() => { const pane = document.querySelector('[data-mail-open]').getBoundingClientRect(); return [...document.querySelectorAll('[data-mail-as]')].filter((t) => { const r = t.getBoundingClientRect(), at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return r.left < pane.left - 1 || r.right > pane.right + 1 || !t.contains(at); }).map((t) => t.textContent); });
+    check('30', hidden.length === 0, 'at 390 px every view’s name is on the screen', hidden);
     for (const name of ['look', 'text', 'raw', 'headers', 'files']) { await tab(name); await sleep(500); check(`30-${name}`, fit(await fits()), `at 390 px, ${name}: no sideways page`, await fits()); await both(`22-narrow-${name}`); }
     await press('[data-action="mail-details"]'); await both('22-narrow-details');
     check('31', reached.length === 1 && (await went()).length === 1, 'after all of it: nothing was reached, and nothing opened by itself', { reached: reached.slice(1), went: await went() });

@@ -206,8 +206,10 @@ function SourceTab({ message, asks, of }: { message: GenieMailMessage; asks: Mai
             <div className="flex flex-wrap items-center gap-2">
                 {read.cut ? <Note data-mail-cut="">The first 1 MB of {sizeWords(message.details!.size)} is shown. The file has all of it.</Note> : null}
                 {added > 0 ? <Note data-mail-added-raw="">{addedWords}</Note> : null}
-                <CopyAll text={read.raw} words={read.cut ? 'Copy what is here' : 'Copy'} />
-                <Save message={message} part={null} name={emlName(message.subject)} size={message.details!.size} asks={asks}>Save as .eml</Save>
+                <span className="ml-auto flex shrink-0 items-center gap-2">
+                    <CopyAll text={read.raw} words={read.cut ? 'Copy what is here' : 'Copy'} />
+                    <Save message={message} part={null} name={emlName(message.subject)} size={message.details!.size} asks={asks}>Save as .eml</Save>
+                </span>
             </div>
             <Plain mono data-mail-source="raw" text={read.raw} />
         </>
@@ -311,7 +313,7 @@ function Opened({ message, view, onView, asks }: { message: GenieMailMessage; vi
             {details ? <Details message={message} /> : null}
             <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-[var(--border-1)]">
                 <Tabs activeTab={tab} onTabChange={(t) => onView({ ...view, tab: t as MailTab })} variant="underline" className="min-w-0">
-                    <Tabs.List className="overflow-x-auto border-transparent dark:border-transparent">
+                    <Tabs.List className="flex-wrap border-transparent dark:border-transparent">
                         {TABS.map(([id, name]) => (
                             <Tabs.Tab key={id} value={id} data-mail-as={id} className={`flex shrink-0 items-center gap-1 whitespace-nowrap px-2.5 py-1.5 text-[13px] ${id === tab ? 'border-[var(--fg-1)] text-[var(--fg-1)] dark:border-[var(--fg-1)] dark:text-[var(--fg-1)]' : 'text-[var(--fg-3)] hover:text-[var(--fg-1)] dark:text-[var(--fg-3)]'}`}>
                                 {name}
