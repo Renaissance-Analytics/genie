@@ -91,6 +91,7 @@ import { mailClosedDeckItem } from '../core/mail-closed.js';
 import { notSavedDeckItem } from '../core/not-saved.js';
 import { AccountStaysNotices, type FailedMove } from '../core/account-stays.js';
 import { SWITCH_OFFER_WINDOWS_SETTING, SwitchOfferService } from '../core/switch-offer.js';
+import { saveNote, saveNoteChoice, SAVE_NOTE_SETTING } from '../core/save-note.js';
 import { accountRoom, activeOutView, ActiveOutService, ACTIVE_OUT_SETTING, type AccountRoom, type ActiveOutView } from '../core/active-out.js';
 import { SwitchBackService } from '../core/switch-back.js';
 import { accountsView, type AccountsSnapshot } from '../core/accounts-view.js';
@@ -2445,8 +2446,10 @@ async function main(): Promise<void> {
      */
     const roomOf = (accountId: string): AccountRoom => accountRoom(headroomFeed.accounts().find((r) => r.accountId === accountId)?.room ?? null, Date.now(), activeOutHost?.refusedUntil('claude', accountId) ?? null);
     let switchedFor: readonly AgentId[] = [];
+    /** Whose accounts Genie switches by itself. */
+    const SWITCHED_BY_GENIE: readonly string[] = ['claude'];
     const activeOut = new ActiveOutService({
-        providers: () => ['claude'],
+        providers: () => SWITCHED_BY_GENIE,
         known: accountsToSwitchTo,
         activeId: (provider) => accounts.activeFor(provider as (typeof ACP_PROVIDERS)[number]).id,
         room: roomOf,
@@ -2563,6 +2566,14 @@ async function main(): Promise<void> {
         onMovesChanged: () => { accountsChangedNow?.(); accountStays.changed(); },
         // An agent held on the limit, or let go (Tynn #1089): the active-out rule looks again.
         onHeldChanged: () => { checkActiveOut(); },
+        // Whether an agent is told to save its limit (Tynn #1441): asked as each prompt goes, so the setting and the readings are today's.
+        saveNote: (provider, accountId, room) => saveNote({
+            choice: saveNoteChoice(settings.snapshot()[SAVE_NOTE_SETTING]),
+            switches: SWITCHED_BY_GENIE.includes(provider) && settings.snapshot()[ACTIVE_OUT_SETTING] === 'switch',
+            provider, accountId, room, known: accountsToSwitchTo(), now: Date.now(),
+            reading: (id) => headroomFeed.accounts().find((r) => r.accountId === id)?.room ?? null,
+            refusedUntil: (id) => activeOutHost?.refusedUntil(provider, id) ?? null,
+        }),
         userData: home,
         ...engineHostOptions,
         // The servers Genie provides to every agent (Tynn #1017; the Fancy Dev Kit's fancy-ui), each switchable off per workspace.
@@ -3084,6 +3095,7 @@ async function main(): Promise<void> {
     const phpCache = process.platform === 'win32' ? new PhpCacheKeeper({ ...phpCacheInputs(home), log: (line) => { say(line); lifecycleLog(line); } }) : undefined;
     if (phpCache) keepPhpCache(phpCache);
     const nativeToolchain = nativeFeatureToolchain({ home, cliDrain: hostCliDrain, cliReading: (provider, read) => cliReadings.run(provider, read), providerHealth, savedPath, ...(phpCache ? { phpCache } : {}), download: downloadFeature, busy: step => hostFeatures?.busy(step),
+        composerChanged: () => { void hostFeatures?.refreshComposer(); },
         // PHP security patches within a line (Tynn #1066): the php sites, a restart onto the new patch, the person's Deck
         // and the agents of each workspace with a site on it, told by Genie (an app's message, read as data).
         phpPatch: {
@@ -3148,6 +3160,8 @@ async function main(): Promise<void> {
         void (async () => {
             await featureNative.php?.applyDue?.(() => {});
             await hostFeatures?.refreshToolchain(langsOf(await featureNative.older?.tidy() ?? []));
+            // Composer after the PHP it runs on: the first one, or a newer one (Tynn #1396).
+            if ((await featureNative.composer?.pass?.())?.changed) await hostFeatures?.refreshComposer();
         })().catch((error: unknown) => { say(`toolchain pass: ${error instanceof Error ? error.message : String(error)}`); });
     };
     // GENIE_PHP_PATCH_FIRST_MS: a test row photographs the panel BEFORE the pass (php-live-shots); default a minute.

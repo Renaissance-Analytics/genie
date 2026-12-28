@@ -90,6 +90,10 @@ export const HOST_ACTIONS = {
     // Set again to the same, it is the same. `of` is the setting's key.
     'setting.save': check,
     'toolchain.check': check,
+    // Each asked again finds it done: the line is out already, the newest is there already, Genie's versions are on the PATH (Tynn #1396).
+    'toolchain.composer-alias': check,
+    'toolchain.composer-install': check,
+    'toolchain.machine-path': check,
     'tynn.recheck': check,
     'update.check': check,
     'update.download': progress,
