@@ -32,6 +32,22 @@ export type KeychainRead =
     | { readonly kind: 'unavailable'; readonly reason: string };
 export type KeychainResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
+/**
+ * WINDOWS SHOWS A WRITE LATE (Tynn #1446). Measured there: with another call to the keychain under way, the first read after a
+ * write can say there is no such entry, and the next one some ms later has it. So a write is done once it has been read back,
+ * and an entry this process wrote is looked for this long before it is called missing. Milliseconds between the reads.
+ */
+const LOOK_AGAIN = [2, 5, 10, 20, 50, 100, 200, 500, 1000] as const;
+/** Any other entry is asked for twice: who hears "missing" may make a new secret in its place. */
+const ASK_TWICE = [10] as const;
+const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+
+/** Why what was read is not what was written, or null when it is. It never carries a value. */
+export function notReadBack(read: KeychainRead, value: string): string | null {
+    if (read.kind === 'value') return read.value === value ? null : 'it was written, but something else is there when it is read back';
+    return read.kind === 'missing' ? 'it was written, but it is not there when it is read back' : `it was written, but the keychain did not answer when it was read back: ${read.reason}`;
+}
+
 /** The library, as far as this file uses it: injectable, so tests never load a native module. */
 export interface KeyringModule {
     readonly AsyncEntry: new (service: string, username: string, options: typeof ENTRY_OPTIONS) => {
@@ -51,9 +67,23 @@ export class Keychain {
     #module: Promise<KeyringModule> | null = null;
     #answers: boolean | null = null;
     readonly #answerListeners = new Set<(answers: boolean) => void>();
+    readonly #wait: (ms: number) => Promise<void>;
+    /** The entries this process wrote and has not deleted. */
+    readonly #wrote = new Set<string>();
+    /** The last call for each entry that is still under way: one at a time for one entry. */
+    readonly #turns = new Map<string, Promise<unknown>>();
 
-    constructor(load: () => Promise<KeyringModule> = () => import('@napi-rs/keyring') as unknown as Promise<KeyringModule>) {
+    constructor(load: () => Promise<KeyringModule> = () => import('@napi-rs/keyring') as unknown as Promise<KeyringModule>, wait: (ms: number) => Promise<void> = sleep) {
         this.#load = load;
+        this.#wait = wait;
+    }
+
+    #inTurn<T>(name: string, work: () => Promise<T>): Promise<T> {
+        const mine = (this.#turns.get(name) ?? Promise.resolve()).then(work, work);
+        this.#turns.set(name, mine);
+        const over = (): void => { if (this.#turns.get(name) === mine) this.#turns.delete(name); };
+        void mine.then(over, over);
+        return mine;
     }
 
     /** Whether it answered, each time that changes: what a read finds is the one way to hear that a keyring went away while Genie runs. */
@@ -87,32 +117,53 @@ export class Keychain {
     }
 
     get(name: SecretName): Promise<KeychainRead> {
-        return this.#read(name);
+        return this.#inTurn(name, async () => {
+            let read = await this.#read(name);
+            for (const ms of this.#wrote.has(name) ? LOOK_AGAIN : ASK_TWICE) {
+                if (read.kind !== 'missing') break;
+                await this.#wait(ms);
+                read = await this.#read(name);
+            }
+            return read;
+        });
     }
 
+    /** Ok once a read gives back what was written. */
     async set(name: SecretName, value: string): Promise<KeychainResult> {
         if (value.length === 0) return { ok: false, reason: 'An empty secret is not kept: reading it back could not tell it from nothing.' };
         if (value.length > MAX_SECRET_CHARS) return { ok: false, reason: `${name} is ${value.length} characters, and the most the keychain can hold on every system is ${MAX_SECRET_CHARS}, so it was not saved.` };
-        try {
-            await (await this.#entry(name)).setPassword(value);
-            this.#answered(true);
-            return { ok: true };
-        } catch (error) {
-            this.#answered(false);
-            return { ok: false, reason: `${NO_KEYCHAIN}: ${said(error)}` };
-        }
+        return this.#inTurn(name, async () => {
+            try {
+                await (await this.#entry(name)).setPassword(value);
+                this.#answered(true);
+            } catch (error) {
+                this.#answered(false);
+                return { ok: false, reason: `${NO_KEYCHAIN}: ${said(error)}` };
+            }
+            this.#wrote.add(name);
+            let why = notReadBack(await this.#read(name), value);
+            for (const ms of LOOK_AGAIN) {
+                if (why === null) break;
+                await this.#wait(ms);
+                why = notReadBack(await this.#read(name), value);
+            }
+            return why === null ? { ok: true } : { ok: false, reason: why };
+        });
     }
 
     /** Gone either way: deleting what is not there is fine. */
-    async delete(name: SecretName): Promise<KeychainResult> {
-        try {
-            await (await this.#entry(name)).deletePassword();
-            this.#answered(true);
-            return { ok: true };
-        } catch (error) {
-            this.#answered(false);
-            return { ok: false, reason: `${NO_KEYCHAIN}: ${said(error)}` };
-        }
+    delete(name: SecretName): Promise<KeychainResult> {
+        return this.#inTurn(name, async (): Promise<KeychainResult> => {
+            try {
+                await (await this.#entry(name)).deletePassword();
+                this.#wrote.delete(name);
+                this.#answered(true);
+                return { ok: true };
+            } catch (error) {
+                this.#answered(false);
+                return { ok: false, reason: `${NO_KEYCHAIN}: ${said(error)}` };
+            }
+        });
     }
 
     /** Does the keychain answer? A missing entry means it did. */

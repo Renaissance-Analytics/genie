@@ -149,7 +149,7 @@ describe('who makes a new one when there is none', () => {
     it('the signing key of this machine: a first read that says none does not replace the one it has', async () => {
         const store = new Map<string, string>(), registered: unknown[] = [];
         const start = (m: { module: KeyringModule }) => new ProofOfDone({
-            keychain: over(m), approve: async () => 'expired', workspaces: () => [], git: async () => ({ ok: false, stdout: '' }), retry: { load: async () => [], save: async () => {} }, log: () => {},
+            keychain: over(m), approve: async () => 'expired', workspaces: () => [], git: async () => ({ ok: false, stdout: '' }), retry: { load: async () => [], save: async () => {} }, label: () => 'this computer', log: () => {},
             tynn: { signedIn: () => true, userId: () => 'u1', request: async (_path, init) => { if (init.method === 'POST') registered.push(init.body); return { ok: true, status: 200, json: async () => ({ data: [] }) }; } },
         });
         await start(lateModule(3, { store })).tick();
