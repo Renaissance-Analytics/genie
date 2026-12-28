@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,6 +10,8 @@ import { nodeEnvelopeFs } from '../src/main/envelope-sites-host.js';
 import { changeProjectJson, type ProjectJsonWrite } from '../src/main/project-json.js';
 import { answerProjectJsonWrite, type ProjectJsonWrites } from '../src/main/project-json-write.js';
 import { followWorkspaceColors, WorkspaceColors } from '../src/main/workspace-color-host.js';
+import { nodeWorkspaceFs } from '../src/main/workspace-fs.js';
+import { stampExisting, type WorkspaceOpsPorts } from '../src/main/workspace-ops-host.js';
 import { itWithFileSymlinks } from './helpers/file-symlinks.js';
 
 /**
@@ -51,12 +53,36 @@ describe('the change is made on what the file says at the write', () => {
     const withCopy = (now: string | null): ProjectJsonWrite => ({ ...set('mine')(now) as Extract<ProjectJsonWrite, { ok: true }>, backup: { name: COPY, text: now! } });
     /** What it answers, or that it still waits after two seconds. */
     const answered = <T>(p: Promise<T>) => Promise.race([p, new Promise<string>((r) => setTimeout(() => { r('it waits for itself'); }, 2_000))]);
-    itWithFileSymlinks('the copy’s name is a link to project.json itself: refused and said, and the next change is made', async () => {
-        symlinkSync('project.json', join(ws, COPY), 'file');
-        expect(await answered(changeProjectJson(ws, withCopy))).toEqual({ ok: false, reason: `${COPY} is a link to project.json itself, so no copy of it can be kept there. Genie left it as it is.` });
-        expect([text(), lstatSync(join(ws, COPY)).isSymbolicLink()]).toEqual([START, true]);
+    const LINK = { ok: false, reason: `${COPY} is a link, so no copy of project.json can be kept there. Genie left it as it is.` };
+    for (const [what, to] of [['project.json itself', 'project.json'], ['another file', 'notes.txt'], ['nothing', 'gone.txt']] as const) {
+        itWithFileSymlinks(`the copy’s name is a link to ${what}: refused at once, nothing is written, and the next change is made`, async () => {
+            writeFileSync(join(ws, 'notes.txt'), 'my notes');
+            symlinkSync(to, join(ws, COPY), 'file');
+            expect(await answered(changeProjectJson(ws, withCopy))).toEqual(LINK);
+            expect([text(), readFileSync(join(ws, 'notes.txt'), 'utf8'), existsSync(join(ws, 'gone.txt')), lstatSync(join(ws, COPY)).isSymbolicLink()]).toEqual([START, 'my notes', false, true]);
+            expect(await answered(changeProjectJson(ws, set('after')))).toMatchObject({ ok: true });
+            expect(JSON.parse(text())).toMatchObject({ after: true });
+        });
+    }
+    itWithFileSymlinks('project.json is itself a link to the copy’s name: refused too, not waited for', async () => {
+        await rm(at());
+        writeFileSync(join(ws, COPY), START);
+        symlinkSync(COPY, at(), 'file');
+        expect(await answered(changeProjectJson(ws, withCopy))).toEqual({ ok: false, reason: `${COPY} is where project.json itself is kept, so no copy of it can be kept there. Genie left it as it is.` });
+        expect([text(), lstatSync(at()).isSymbolicLink()]).toEqual([START, true]);
         expect(await answered(changeProjectJson(ws, set('after')))).toMatchObject({ ok: true });
-        expect(JSON.parse(text())).toMatchObject({ after: true });
+    });
+    itWithFileSymlinks('a folder added as a workspace: its copy is not written through a link either', async () => {
+        writeFileSync(at(), '{"name":"Shop"}');
+        const add = () => stampExisting({ fs: nodeWorkspaceFs() } as unknown as WorkspaceOpsPorts, ws);
+        writeFileSync(join(ws, 'notes.txt'), 'my notes');
+        const names = (await add(), readdirSync(ws)).filter((n) => n.endsWith('.bak'));
+        expect(names, 'CONTROL: with no link it keeps one').toHaveLength(1);
+        await rm(join(ws, names[0]!));
+        writeFileSync(at(), '{"name":"Shop"}');
+        symlinkSync('notes.txt', join(ws, names[0]!), 'file');
+        expect(await add()).toMatchObject({ ok: false, reason: expect.stringContaining('is a link, so no copy of project.json can be kept there') });
+        expect([text(), readFileSync(join(ws, 'notes.txt'), 'utf8')]).toEqual(['{"name":"Shop"}', 'my notes']);
     });
     it('CONTROL: with no link there the copy is of what was replaced', async () => {
         expect(await answered(changeProjectJson(ws, withCopy))).toMatchObject({ ok: true });
