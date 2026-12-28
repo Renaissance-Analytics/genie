@@ -420,6 +420,9 @@ export function newestSnapshot(current: FeatureData, next: FeatureData): Feature
     return next.seq >= current.seq ? next : current;
 }
 
+export function isMailRead(action: { readonly kind: string }): boolean { void action; return false; }
+export function withAnswer(current: FeatureData, next: FeatureData): FeatureData { void current; return next; }
+
 /**
  * The window now drives ANOTHER host: what of the previous host's snapshot is kept until the new host's first one lands.
  * Another host numbers its snapshots from its own start, so this one's number is forgotten and the new host's first is taken.
@@ -469,12 +472,12 @@ export const EMPTY_FEATURES: FeatureData = {
 /** The actions a feature surface can ask the main process for. Each is a request, never a mutation of renderer state. */
 export type FeatureAction =
     /** THE SIDEBAR INBOX (Tynn #1135): what Genie's hosted Mailpit caught, newest first, `show`'s alone (Tynn #1431); one message (Mailpit marks it read). */
-    | { kind: 'mail.list'; limit?: number; show?: MailShow }
-    | { kind: 'mail.read'; id: string }
+    | { kind: 'mail.list'; limit?: number; show?: MailShow; alone?: true }
+    | { kind: 'mail.read'; id: string; alone?: true }
     /** The person asked for this mail's remote pictures (Tynn #1247): the addresses it names; answered in `mail.pictures`. */
-    | { kind: 'mail.pictures'; id: string; urls: readonly string[] }
+    | { kind: 'mail.pictures'; id: string; urls: readonly string[]; alone?: true }
     /** Emptying it (Tynn #1431): every mail by workspace; delete exactly these, for good; mark read what is unread now of `show`'s. Answered in `mail.whose` / `mail.done`, with `show`'s list. */
-    | { kind: 'mail.whose' }
+    | { kind: 'mail.whose'; alone?: true }
     | { kind: 'mail.delete'; ids: readonly string[]; show?: MailShow }
     | { kind: 'mail.readAll'; show?: MailShow }
     /** The Inbox's own button (Tynn #1242): start a Genie Mail the person stopped, or try its set-up again. */
