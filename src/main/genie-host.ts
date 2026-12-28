@@ -3081,6 +3081,7 @@ async function main(): Promise<void> {
     if (phpCache) keepPhpCache(phpCache);
     const nativeToolchain = nativeFeatureToolchain({ home, cliDrain: hostCliDrain, cliReading: (provider, read) => cliReadings.run(provider, read), providerHealth, savedPath, ...(phpCache ? { phpCache } : {}), download: downloadFeature, busy: step => hostFeatures?.busy(step),
         composerChanged: () => { void hostFeatures?.refreshComposer(); },
+        newestCame: (tool) => { hostFeatures?.toolFound(tool); },
         languagesChanged: (langs) => { void hostFeatures?.refreshToolchain(langs).catch((error: unknown) => { say(`toolchain versions: ${String(error)}`); }); },
         log: (line) => { say(line); lifecycleLog(line); },
         // PHP security patches within a line (Tynn #1066): the php sites, a restart onto the new patch, the person's Deck

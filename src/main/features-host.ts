@@ -486,6 +486,14 @@ export class HostFeatures {
         await this.#reprobe(['composer']);
     }
 
+    /** Which Playwright is newest came after the page was drawn (Tynn #984). It has a card and no row. */
+    async #rereadPlaywright(): Promise<void> {
+        const view = await this.ports.machine?.effects.toolchain?.playwright?.list().catch(() => null);
+        if (!view || this.#closed || this.#toolFacts.toolStatuses === null) return;
+        this.#shared = { ...this.#shared, toolchainPlaywright: view };
+        this.#changed();
+    }
+
     #came(what: readonly Came[]): void {
         this.#cameCount += 1;
         for (const one of what) this.#cameByItself.set(one, this.#cameCount);
@@ -504,7 +512,7 @@ export class HostFeatures {
         ]);
     }
 
-    /** A tool came on this machine outside the Toolchain (an agent's start found its CLI): its row is read again. */
+    /** A tool came on this machine outside the Toolchain (an agent's start found its CLI), or its newest version did late (Tynn #984): its row is read again. */
     toolFound(tool: string): void { this.#came([`${TOOL}${tool}`]); void this.#reprobe([tool]); }
 
     /**
@@ -514,6 +522,7 @@ export class HostFeatures {
     async #reprobe(tools: readonly string[]): Promise<void> {
         const tc = this.ports.machine?.effects.toolchain;
         for (const tool of tools) {
+            if (tool === 'playwright') { await this.#rereadPlaywright(); continue; }
             if (!tc?.probeTool || !this.#toolFacts.toolStatuses?.some((t) => t.tool === tool)) continue;
             let fresh: Awaited<ReturnType<NonNullable<typeof tc.probeTool>>>;
             try { fresh = await tc.probeTool(tool); } catch { continue; }
@@ -575,7 +584,7 @@ function needsPresentation(action: FeatureAction): boolean {
         || ((action.kind === 'deck.answer' || action.kind === 'deck.answerForm') && typeof action.item?.id === 'string' && action.item.id.startsWith(MAIN_ERROR_DECK_PREFIX));
 }
 
-const SHARED_TOOLCHAIN = ['toolchainPhp', 'toolchainNode', 'toolchainGo', 'toolchainPython', 'toolchainDotnet', 'toolchainRust', 'toolchainRuby', 'toolchainJava', 'toolchainDefaults', 'toolchainKept', 'toolchainComposer'] as const;
+const SHARED_TOOLCHAIN = ['toolchainPhp', 'toolchainNode', 'toolchainGo', 'toolchainPython', 'toolchainDotnet', 'toolchainRust', 'toolchainRuby', 'toolchainJava', 'toolchainDefaults', 'toolchainKept', 'toolchainComposer', 'toolchainPlaywright'] as const;
 export type SharedToolchain = Partial<Pick<FeatureState, (typeof SHARED_TOOLCHAIN)[number]>>;
 
 /** A caller's state with the host's newest lists in place of its own, for each the host has one of (Tynn #1066, #1237). */

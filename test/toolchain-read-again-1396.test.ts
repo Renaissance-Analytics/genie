@@ -91,6 +91,14 @@ describe('what came while a look ran', () => {
         for (const data of seen) expect(row(data, 'codex')).toMatchObject({ installed: '0.9.0' });
     });
 
+    it('which Playwright is newest came late (Tynn #984): its card has it', async () => {
+        let latest: string | null = null;
+        const { list: _list, ...rest } = f.toolchain.playwright ?? {};
+        Object.assign(f.toolchain, { playwright: { ...rest, list: async () => ({ browsersPath: '/b', totalBytes: 0, sets: [], stable: '1.60.0', latest, optional: [] }) } });
+        const seen = await lookWith(() => { latest = '1.61.0'; f.service.toolFound('playwright'); });
+        for (const data of seen) expect(data.toolchain!.playwright).toMatchObject({ latest: '1.61.0' });
+    });
+
     it('CONTROL: what came before a look is in it, and nothing is read a second time', async () => {
         composer = view('2.11.4'); await f.service.refreshComposer();
         const before = looks;

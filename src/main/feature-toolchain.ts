@@ -93,6 +93,9 @@ async function phpDefaultWhenNone(next: FeatureState, tc: ToolchainPort, version
 
 /** Re-probe every tool (the snapshot shows the MEASURED state, never a command's word) and how each missing one would install. */
 export async function rescanToolchain(next: FeatureState, tc: ToolchainPort, pins: readonly SitePin[] = []): Promise<void> {
+    // Asks npm which Playwright is newest: beside the rest, never before it (Tynn #984).
+    const playwright = tc.playwright?.list();
+    playwright?.catch(() => undefined);
     if (tc.php) {
         next.toolchainPhp = await tc.php.list(pins);
         // Genie's PHPs on disk and no default (a seeded machine, an older Genie's installs): the newest is the default —
@@ -107,12 +110,12 @@ export async function rescanToolchain(next: FeatureState, tc: ToolchainPort, pin
     if (tc.rust) next.toolchainRust = await tc.rust.list();
     if (tc.ruby) next.toolchainRuby = await tc.ruby.list();
     if (tc.java) next.toolchainJava = await tc.java.list();
-    if (tc.playwright) next.toolchainPlaywright = await tc.playwright.list();
     if (tc.defaults) next.toolchainDefaults = tc.defaults.list();
     if (tc.older) next.toolchainKept = tc.older.kept();
     if (tc.machinePath) next.toolchainMachinePath = await tc.machinePath.status();
     if (tc.composer) next.toolchainComposer = await tc.composer.view();
     const tools = await tc.probe();
+    if (playwright) next.toolchainPlaywright = await playwright;
     next.toolStatuses = tools;
     next.toolchainCheckedAt = tc.now();
     if (tc.preview) {
@@ -167,7 +170,7 @@ async function takeOlderAway(next: FeatureState, tc: ToolchainPort, lang: Defaul
  * scan: the launcher read "PHP 8.4.28" with 8.4.29 installed and the default moved to it.
  */
 const ROWS_OF_LANG: Readonly<Record<string, readonly string[]>> = { php: ['php'], node: ['node', 'npm'], python: ['python'], go: ['go'], rust: ['rustc', 'cargo'] };
-export const rowsOfLang = (lang: DefaultLang): readonly string[] => ROWS_OF_LANG[lang] ?? [];
+export const rowsOfLang = (lang: DefaultLang): readonly string[] => (Object.hasOwn(ROWS_OF_LANG, lang) ? ROWS_OF_LANG[lang]! : []);
 function rowsChangedBy(action: FeatureAction): readonly string[] {
     switch (action.kind) {
         case 'toolchain.setDefault': return ROWS_OF_LANG[action.lang] ?? [];

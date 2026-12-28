@@ -34,6 +34,8 @@ const PORT = Number(process.env.TOOLCHAIN_VERSIONS_CDP_PORT ?? 9573);
 const WIN = process.platform === 'win32';
 const OUT = resolve(process.argv[2] ?? 'ci-out/toolchain-versions');
 const BEGAN = Date.now(), DAY = 86_400_000;
+/** From the press to the drawn cards: the programs here are asked for their versions too, on a slow test machine. */
+const FAST_S = 15;
 const failures = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const check = (ok, name, detail = '') => { console.log(`### toolchain-versions ${name}=${ok ? 'PASS' : 'FAIL'}${detail === '' || detail === null ? '' : `  ${String(detail).replace(/\s+/g, ' ').slice(0, 420)}`}`); if (!ok) failures.push(name); };
@@ -120,7 +122,9 @@ async function open(selector) {
         for (const line of (said.stdout ?? '').split('\n')) if (/npm|node|pacman|checkupdates|winget|claude|codex|php|docker/i.test(line)) console.log(`STILL RUNNING ${line.trim().slice(0, 220)}`);
         throw new Error(`the Toolchain never drew ${selector}`);
     }
-    console.log(`the Toolchain was there after ${Math.round((Date.now() - asked) / 1000)} s, the network ${carries ? 'on' : 'dead'}`);
+    const took = ((Date.now() - asked) / 1000).toFixed(1);
+    if (carries) console.log(`the Toolchain was there after ${took} s, the network on`);
+    else check(Number(took) <= FAST_S, `${existsSync(lists) ? '4' : '5'}-the-page-is-there-within-${FAST_S}-seconds-on-a-dead-line`, `${took} s`);
 }
 async function startAgain(between, selector) {
     p.close();
@@ -181,6 +185,18 @@ try {
     const first = `${card('dotnet')} [data-card-primary="install"][data-version="${OLD}"]`;
     check(await has(p, first, 60_000), '1-the-newest-it-knows-is-the-button', await text(p, card('dotnet')));
     await pictures('1-first-install', 'dotnet', 'card');
+    // Go: Genie's own, with no password, also where the system has a package for it.
+    check(await has(p, `${card('go')} [data-card-primary="install"][data-version]`, 30_000), '1a-go-is-genies-own-to-install', await text(p, card('go')));
+    await pictures('1a-go', 'go', 'card');
+    // Who uses these versions: a sentence, not a column of words.
+    for (const width of [480, 390]) {
+        await p.size(width, 900);
+        await showCard('dotnet');
+        const box = await p.evaluate(() => { const e = document.querySelector('[data-machine-path]'); e?.scrollIntoView({ block: 'center' }); return e?.querySelector('span.flex-1')?.getBoundingClientRect().width ?? 0; });
+        check(box >= 180, `1b-the-sentence-has-room-at-${width}`, box);
+        for (const look of ['light', 'dark']) { await theme(look); await sleep(400); await p.shot(join(OUT, `${WIN ? 'windows' : 'linux'}-1b-who-uses-them-${width}-${look}.png`)); }
+    }
+    await p.size(1440, 900);
     await click(first);
     check(await until(() => installed() === OLD, 600_000, 1_000) && await gone(p, first, 120_000), '1b-and-is-installed', installed());
 

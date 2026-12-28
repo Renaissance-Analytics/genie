@@ -22,7 +22,7 @@ import { installPythonVersion, listPythonVersions, managedPython, pythonVersions
 import { dotnetVersionsRoot, installDotnetVersion, listDotnetVersions, managedDotnet, removeDotnetVersion, type DotnetVersionsPorts } from './dotnet-versions.js';
 import { installRustVersion, listRustVersions, managedRust, removeRustVersion, rustVersionsRoot, type RustVersionsPorts } from './rust-versions.js';
 import { installRubyVersion, listRubyVersions, managedRuby, removeRubyVersion, rubyVersionsRoot, type RubyVersionsPorts } from './ruby-versions.js';
-import { installPlaywrightBrowsers, listPlaywrightBrowsers, nodePlaywrightFs, type PlaywrightBrowsersPorts } from './playwright-browsers.js';
+import { installPlaywrightBrowsers, latestPlaywright, listPlaywrightBrowsers, nodePlaywrightFs, type PlaywrightBrowsersPorts } from './playwright-browsers.js';
 import { installJavaVersion, javaVersionsRoot, listJavaVersions, managedJava, removeJavaVersion, type JavaVersionsPorts } from './java-versions.js';
 import { installNodeVersion, listNodeVersions, managedNode, nodeVersionsRoot, removeNodeVersion, type NodeVersionsPorts } from './node-versions.js';
 import { httpFetchOver, installPhpVersion, listPhpVersions, managedPhp, nodePhpVersionsFs, phpVersionsRoot, refreshAllManagedInis, refreshManagedIni, removePhpVersion, resolvePhpCgi, type PhpCaPort, type PhpCgiPorts, type PhpVersionsPorts, type PhpVersionsView } from './php-versions.js';
@@ -36,6 +36,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import type { PhpCacheKeeper } from './php-cache.js';
 import { PhpReleaseFeed } from './php-release-feed.js';
 import { LanguageReleaseFeed } from './language-release-feed.js';
+import { NewestSoon } from './newest-soon.js';
 import type { DownloadLimits } from './feature-download.js';
 import { FEED_LANGS, VENDOR, isFeedLang, VENDOR_HOSTS, newestOfLines, offerLine, type FeedLang, type FeedMachine, type ListState } from '../core/language-releases.js';
 import { catalogLine, currentPhpCatalog } from '../core/php-releases.js';
@@ -53,6 +54,8 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
     activity(): Promise<ToolchainActivity>; busy(step: string | null): void; download(url: string, limits?: DownloadLimits): Promise<Response>;
     /** A vendor's list of versions, read behind the page, came to something else than it showed (Tynn #984). */
     languagesChanged?(langs: readonly FeedLang[]): void;
+    /** What is newest of a tool came after the page had stopped waiting for it (Tynn #984): its row is to be read again. */
+    newestCame?(tool: string): void;
     /** Said once per change of how a list stands. */
     log?(line: string): void;
     /** Tynn #1067: genie-host's drain of a provider's running agents around its CLI's update. Absent = such an update is refused. */
@@ -124,6 +127,9 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         const version = await composer.newest();
         return version === null ? null : { version, source: 'getcomposer.org' };
     };
+    // A look at every tool waits seconds for what is newest, not for the last dead line (Tynn #984).
+    const newest = new NewestSoon(latestFor, (tool) => deps.newestCame?.(tool));
+    const newestPlaywright = new NewestSoon(async () => { const version = await latestPlaywright(playwrightPorts()); return version === null ? null : { version, source: 'npm' }; }, () => deps.newestCame?.('playwright'));
     // GENIE'S OWN COMPOSER (Tynn #1396): installed, kept new, and first on Genie's PATH. macOS keeps the package manager's.
     const composer = new GenieComposer({
         platform: process.platform as Platform, toolchainDir: toolchainDataDir(), home: userHome(), ...nodeComposerPorts(userHome()),
@@ -401,10 +407,10 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
             repairCli: (provider, progress) => runCliRepair(provider, cliPorts(progress)),
             // Not signed in on the Toolchain: the provider's own login, as the Agent view's Log in opens it (Tynn #698).
             // An agent CLI the health check finds cannot run reads Broken, with why (Tynn #698).
-            probe: async () => agentRows(await onSavedPath(() => probeToolsLive(latestFor, probeRunner), (found) => found.some((t) => t.installed === null))),
+            probe: async () => agentRows(await onSavedPath(() => probeToolsLive(newest.soon, probeRunner), (found) => found.some((t) => t.installed === null))),
             // Tynn #714: one tool, for the one-at-a-time "Check for updates".
             probeTool: async (name) => {
-                const status = await onSavedPath(() => probeToolLive(name, latestFor, probeRunner), (found) => found?.installed === null);
+                const status = await onSavedPath(() => probeToolLive(name, newest.fully, probeRunner), (found) => found?.installed === null);
                 if (status === null) throw new Error('Genie does not manage this tool');
                 return (await agentRows([status]))[0]!;
             },
@@ -452,10 +458,16 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
             },
             // T4: managed PHP versions (main/php-versions.ts) — the installer's progress is the same pushed busy line.
             php: {
-                // The list waits on php.net at most 5 s (the feed caches for 6 h): past that it shows the catalog in use.
+                // With php.net's own list from before nothing waits (Tynn #984): a newer one is shown when it is here. Without one the
+                // list waits on php.net at most 5 s (the feed caches for 6 h): past that it shows the catalog in use.
                 list: async (pins) => {
+                    const before = phpFeed.catalog(), read = phpFeed.refresh();
+                    if (before.source === 'live') {
+                        void read.then(async (now) => { if (now !== before && deps.phpPatch?.changed) deps.phpPatch.changed(await listPhpVersions(phpVersionsPorts(), pins)); }).catch(() => undefined);
+                        return listPhpVersions(phpVersionsPorts(), pins);
+                    }
                     let timer: ReturnType<typeof setTimeout> | undefined;
-                    await Promise.race([phpFeed.refresh(), new Promise((resolve) => { timer = setTimeout(resolve, 5_000); })]);
+                    await Promise.race([read, new Promise((resolve) => { timer = setTimeout(resolve, 5_000); })]);
                     if (timer !== undefined) clearTimeout(timer);
                     return listPhpVersions(phpVersionsPorts(), pins);
                 },
@@ -576,7 +588,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
             },
             // Genie's one Playwright browser install (main/playwright-browsers.ts, Tynn #604) — same busy line.
             playwright: {
-                list: () => listPlaywrightBrowsers(playwrightPorts()),
+                list: () => listPlaywrightBrowsers(playwrightPorts(), async () => (await newestPlaywright.soon('playwright'))?.version ?? null),
                 install: async (version, browsers, consent) => {
                     const outcome = await installPlaywrightBrowsers(version, browsers, consent, playwrightPorts());
                     // What Genie starts from now on uses the set just installed, without a restart (Tynn #604).
