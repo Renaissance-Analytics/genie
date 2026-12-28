@@ -38,13 +38,15 @@ class Host {
     #go: (route: string) => void = () => {};
     #state: LocalProtocolState = { phase: 'ready', reason: null, revision: 0 };
     #heard = new Set<() => void>();
+    /** What it answers when it is asked for everything; `null` = not yet. */
+    now: FeatureData | null = null;
     bridge = {
         snapshot: async (): Promise<GenieSnapshot> => ({ ...EMPTY_SNAPSHOT, workspaces: [{ id: 'ws_1', path: '/w', name: 'orbit-api' }] as never, agents: [row], deckItems: [] }), subscribe: () => () => {},
         agentDetail: () => new Promise(() => {}), subscribeAgent: () => () => {}, workspaces: quiet(), files: NO_FILES, terminals: NO_TERMINALS, updates: NO_UPDATES, takeOver: () => new Promise(() => {}),
         agents: quiet({ restart: async () => ({ ok: true }) }),
         onNavigate: (go: (route: string) => void) => { this.#go = go; return () => {}; },
         localProtocol: { state: () => this.#state, onState: (l: () => void) => { this.#heard.add(l); return () => { this.#heard.delete(l); }; }, retry: () => {} },
-        features: { ...NO_FEATURES, snapshot: () => new Promise(() => {}), subscribe: (heard: (d: FeatureData) => void) => { this.#push = heard; return () => {}; },
+        features: { ...NO_FEATURES, snapshot: () => (this.now === null ? new Promise(() => {}) : Promise.resolve(this.now)), subscribe: (heard: (d: FeatureData) => void) => { this.#push = heard; return () => {}; },
             act: (action: FeatureAction) => new Promise<FeatureData>((yes, no) => { this.asked.push({ action, yes, no }); }) },
     } as unknown as GenieBridge;
     push = (d: FeatureData) => act(async () => { this.#push(d); });
@@ -143,6 +145,20 @@ describe('the same host, started again while the window is open', () => {
         await host.push(sent(3, 'newer'));
         await host.answer(sent(2, 'late'));
         expect(shown()).toBe('newer');
+    });
+
+    it('what it sent before the window knew of the new link is asked for again, and taken by its number', async () => {
+        const host = new Host();
+        await draw(host);
+        await host.push(sent(500, 'before it ended'));
+        // Its only push, too early: the window still counts as before.
+        await host.push(sent(1, 'its only push'));
+        expect(shown()).toBe('before it ended');
+        host.now = sent(2, 'what it has now');
+        await host.again();
+        expect(shown()).toBe('what it has now');
+        await host.push(sent(1, 'its only push'));
+        expect(shown()).toBe('what it has now');
     });
 
     it('CONTROL: a link that did not drop, and one push older than the last: it is not shown', async () => {
