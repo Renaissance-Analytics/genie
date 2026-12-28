@@ -1,10 +1,11 @@
 import { renameOver } from './atomic-rename.js';
 import { breather } from './breath.js';
 import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
+import { createReadStream, existsSync } from 'node:fs';
 import { lstat, mkdir, open, readFile, rename, stat, truncate, unlink, writeFile, type FileHandle } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { FileSessionStore, Thread, type JsonObject, type SessionStore } from '@particle-academy/prism-harness';
+import type { CutWork } from './cut-work.js';
 import { threadKeyFor, type AgentId } from './identity.js';
 import type { StreamEvent } from './stream-event.js';
 import { judgeLock, lockHere, locksIn, setLockAside, type LockHeldWhy, type LockHere } from './thread-lock-guard.js';
@@ -1150,6 +1151,77 @@ export async function readPromptRows(store: SessionStore, agentId: AgentId): Pro
     return { rows: newestFirst.reverse() };
 }
 
+/**
+ * WHAT THE RUN BEFORE LEFT RUNNING IN THE BACKGROUND, as its saved rows say (Tynn #1119): its task notices and the calls that started
+ * what had not ended, in order, back to Genie's own note of what was still open (`open`), if there is one. `skip`: runs that are not
+ * the one before (this one, and any that ended before this was read). Read from the end, and only as far as that run goes; a line is
+ * parsed only when its bytes say it is one of these. `null`: no such run, or no log of ours.
+ */
+export async function readCutRows(store: SessionStore, agentId: AgentId, skip: readonly string[]): Promise<{ open: CutWork | null; paused: boolean; rows: HistoryRow[] } | null> {
+    if (!(store instanceof ThreadStore)) return null;
+    const key = threadKeyFor(agentId);
+    const newestFirst: HistoryRow[] = [];
+    const ended = new Set<string>(), calls = new Set<string>();
+    let before: string | null = null, closed = false;
+    let note: { open: CutWork; paused: boolean } | null = null;
+    /** `false`: the run is read. */
+    const take = (line: Buffer): boolean => {
+        const run = textAfter(line, WRITTEN_BY);
+        // Named by no run: put back from the provider's own file, and passed over; or older than the runs' names, and the end of this.
+        if (run === null) return line.includes(RECOVERED);
+        if (skip.includes(run)) return true;
+        const owed = line.includes(PENDING) || line.includes(KIND_DELIVERY);
+        if (run !== before) {
+            if (owed) return true;
+            if (before !== null) return false;
+            before = run;
+        }
+        const call = line.includes(KIND_TOOL) ? textAfter(line, TOOL_CALL_ID) : null;
+        if (owed || !(call === null ? line.includes(TASK) || line.includes(TASKS) || line.includes(CUT_WORK) : calls.has(call))) return true;
+        const entry = JSON.parse(line.toString('utf8')) as { position?: unknown; message?: unknown; recorded_at?: unknown };
+        const row = historyRow({ position: typeof entry.position === 'number' ? entry.position : 0, message: entry.message, recordedAt: typeof entry.recorded_at === 'string' ? entry.recorded_at : '' }, {});
+        if (row === null) return true;
+        const e = row.event;
+        if (e.kind === 'notice' && e.cutWork) {
+            if (e.cutWork.open === null) closed = true;
+            else if (!closed) { note = { open: e.cutWork.open, paused: e.cutWork.paused === true }; return false; }
+            return true;
+        }
+        if (e.kind === 'notice' && e.task) {
+            if (e.task.event === 'ended') ended.add(e.task.taskId);
+            else if (e.task.toolUseId !== null && !ended.has(e.task.taskId)) calls.add(e.task.toolUseId);
+        }
+        newestFirst.push(row);
+        return true;
+    };
+    read: for (const source of [store.activeLinesFromEnd(key), ...(await store.segmentsNewestFirst(key)).map((seg) => linesFromEndOf(seg.path))]) {
+        for await (const lines of source) for (const line of lines) if (!take(line)) break read;
+    }
+    if (before === null) return null;
+    const found = note as { open: CutWork; paused: boolean } | null;
+    return { open: found?.open ?? null, paused: found?.paused === true, rows: newestFirst.reverse() };
+}
+
+/** Whether an agent has a chat in this store at all: a new one has no run before it to look for. */
+export function hasThreadLog(store: SessionStore, agentId: AgentId): boolean {
+    return store instanceof ThreadStore && existsSync(store.logFile(threadKeyFor(agentId)));
+}
+
+/** The JSON string right after `field` in a line, where the line has that field last; no field of ours holds an escaped one. */
+function textAfter(line: Buffer, field: Buffer): string | null {
+    const at = line.lastIndexOf(field);
+    if (at === -1) return null;
+    const from = at + field.length, to = line.indexOf(0x22, from);
+    return to === -1 ? null : line.toString('utf8', from, to);
+}
+
+const WRITTEN_BY = Buffer.from(`"${RUN_FIELD}":"`);
+const RECOVERED = Buffer.from(`"${RECOVERED_FIELD}":"`);
+const KIND_TOOL = Buffer.from('"kind":"tool"');
+const TOOL_CALL_ID = Buffer.from('"toolCallId":"');
+const TASK = Buffer.from('"task":{');
+const TASKS = Buffer.from('"tasks":[');
+const CUT_WORK = Buffer.from('"cutWork":{');
 const PROMPT_KINDS = new Set(['run', 'message', 'prompt_delivery']);
 const PENDING = Buffer.from('"pending":{');
 const KIND_RUN = Buffer.from('"kind":"run"');

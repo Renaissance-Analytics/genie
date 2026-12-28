@@ -74,6 +74,8 @@ export interface ChatMessage {
     queuedForStart?: boolean;
     /** It goes in a moment, once Genie's reading of the account's usage has left (Tynn #1378). */
     queuedForReading?: boolean;
+    /** It goes right after the turn in which the agent starts its background work again (Tynn #1119). */
+    queuedForBackground?: boolean;
     /** Tynn #1089: carried for the agent's next run while none is up: "Waiting · sent when <agent> is back". */
     queuedForReturn?: boolean;
     /** Tynn #1089: held for the agent's move to this account (its label): "Waiting · moving to <account>". */
@@ -360,6 +362,7 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
             ...(awaitsReturn ? { queuedForReturn: true }
                 : queued && detail.session?.starting === true ? { queuedForStart: true }
                 : queued && detail.session?.waitsForReading === true ? { queuedForReading: true }
+                : queued && detail.session?.bringsBack === true ? { queuedForBackground: true }
                 : queued && detail.session?.turnState === 'idle' && detail.session.inTurn !== true ? { queuedForProvider: true } : {}),
             ...(queued ? { silentSince: lastOutputAt } : {}),
             // Waiting for its move (Tynn #1089): the run it waits in is on another account than the active one.

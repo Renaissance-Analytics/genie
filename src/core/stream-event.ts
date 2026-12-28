@@ -1,4 +1,5 @@
 import { backgroundTasksOf, taskEventOf, type BackgroundTask, type TaskEvent } from './background-tasks.js';
+import type { CutWork } from './cut-work.js';
 import { RATE_LIMIT_META, headroomFromMeta, type Headroom } from './headroom.js';
 import type { ToolStatus } from '@particle-academy/prism-acp';
 import type { PromptBlock } from './prompt-content.js';
@@ -220,6 +221,8 @@ export type StreamEvent =
           tasks?: BackgroundTask[];
           /** One background task's event — started, updated, ended; absent when the notice is not one. */
           task?: TaskEvent;
+          /** Genie's own note of the background work a process ended with (Tynn #1119): `open` = to be started again, `null` = done with. */
+          cutWork?: { open: CutWork | null; paused?: true };
           /**
            * A PROVIDER SWITCH'S CARRY-OVER went with this turn (Tynn story #380, core/carry-over.ts): where it came from, how
            * many turns, and the exact text sent. Minted by the session, never read off the wire, never carried again.

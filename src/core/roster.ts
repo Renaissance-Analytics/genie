@@ -103,6 +103,8 @@ export interface LiveSession {
     starting?: boolean | undefined;
     /** What was sent to it waits a moment for Genie's reading of its account's usage to leave (Tynn #1378). */
     waitsForReading?: true | undefined;
+    /** Genie has its background work started again first (Tynn #1119): what was sent to it waits for that turn, a minute at most. */
+    bringsBack?: true | undefined;
     /** Epoch ms. `null` when the session never recorded a start. */
     startedAt: number | null;
     /**

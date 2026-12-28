@@ -1,6 +1,7 @@
 import type { SessionModelState } from '@particle-academy/prism-acp';
 import type { JsonObject, SessionStore } from '@particle-academy/prism-harness';
 import type { CommandRunRef } from './command-run.js';
+import type { CutWork } from './cut-work.js';
 import { BEGAN_FIELD, openAgentThread, readHistory, RUN_FIELD, ThreadStore } from './thread-store.js';
 import { lostWords, type NotSaved } from './not-saved.js';
 import { unsavedRowsOf, type UnsavedRows } from './unsaved-chat.js';
@@ -1433,8 +1434,8 @@ export class AgentSession {
     }
 
     /** Drain until the provider refuses another input. Codex runs one per turn; Claude accepts queued input itself. */
-    #flushAfterTurn(): void {
-        if (this.#afterTurn.length === 0 || !this.running || this.#needsNewDriver || this.#starting || this.#approval !== null || this.#inTurn || this.#held || this.#options.mayTakeWork?.() === false) return;
+    #flushAfterTurn(intoTurn = false): void {
+        if (this.#afterTurn.length === 0 || !this.running || this.#needsNewDriver || this.#starting || this.#approval !== null || (this.#inTurn && !intoTurn) || this.#held || this.#options.mayTakeWork?.() === false) return;
         this.#refreshSteers();
         while (this.#afterTurn.length > 0 && this.running && this.#approval === null && !this.#held) {
             // A prompt steered into the turn just ended is not sent again while it may still be seen (Tynn #440).
@@ -2044,6 +2045,12 @@ export class AgentSession {
         this.#changed();
     }
 
+    /** As `releaseWork`, into the turn that runs, for a provider that takes a message there (Claude); any other keeps it for the turn's end. */
+    releaseIntoTurn(): void {
+        this.#flushAfterTurn(true);
+        this.#changed();
+    }
+
     /** True = it was still held, and now it is not. */
     withdrawHeld(): boolean {
         const was = this.#heldForNextWork !== null;
@@ -2546,6 +2553,11 @@ export class AgentSession {
     notice(message: string, how: { readonly level?: 'info' | 'warning'; readonly chat?: boolean; readonly switchedOff?: string } = {}): void {
         void this.#emitRow({ kind: 'notice', level: how.level ?? 'warning', message, ...(how.chat === true ? { chat: true } : {}), ...(how.switchedOff === undefined ? {} : { switchedOff: how.switchedOff }) });
         this.#changed();
+    }
+
+    /** Kept with the chat, shown nowhere: the background work a process ended with, still to be started again; `null` = done with (Tynn #1119). */
+    noteCut(open: CutWork | null, paused = false): void {
+        void this.#emitRow({ kind: 'notice', level: 'debug', message: open === null ? 'background work: done with' : 'background work: to be started again', cutWork: { open, ...(paused ? { paused: true } : {}) } });
     }
 
     /** The driver's model state, or `null` when nothing is running or the driver cannot say (`SessionDriver.modelState`). */

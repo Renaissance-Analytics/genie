@@ -202,7 +202,7 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         expect(w.host.cancel(record.id)).toEqual({ ok: true });
         w.endTurn(CANCELLED);
         expect(await asked(w, 2)).toBe('what is new?');
-        expect(w.chat().join()).toContain('you stopped the turn');
+        expect(w.chat().join()).toContain('the turn was stopped');
     });
 
     it('mail and Genie\'s own words wait behind it too, in order', async () => {
