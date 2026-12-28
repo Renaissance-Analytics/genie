@@ -360,7 +360,7 @@ describe('another agent checks it, with nothing but the key Genie has', () => {
 });
 
 describe('no agent, flow, app or command makes one', () => {
-    const ACTIONS = ['list', 'get', 'propose', 'vote', 'revise', 'withdraw', 'ruling', 'request'];
+    const ACTIONS = ['list', 'get', 'propose', 'vote', 'revise', 'withdraw', 'ruling', 'request', 'request_change'];
 
     it('EVERY ACTION OF THE TOOL, called every way, while the person would confirm: nobody is asked and nothing is approved', async () => {
         const p = person();

@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -8,6 +8,7 @@ import { DefiniteRefusal, type CrossStationMode, type StationRow } from '../src/
 import { HUMAN } from '../src/core/inbox.js';
 import { CrossStationHost, StationRefused, type StationLink } from '../src/main/cross-station-host.js';
 import { InboxStore } from '../src/main/inbox-store.js';
+import { rmHome } from './helpers/mail.js';
 
 /*
  * TWO OF THE OWNER'S WORKSTATIONS, A AND B, EACH WITH ITS OWN HOST AND INBOX (P9, own stations first). A's agent mails
@@ -106,7 +107,7 @@ beforeEach(async () => {
     sides.B = await side(B, () => sides.A);
 });
 afterEach(async () => {
-    for (const s of Object.values(sides)) { s.host.stop(); await rm(s.dir, { recursive: true, force: true }); }
+    for (const s of Object.values(sides)) { s.host.stop(); await rmHome(s.dir, { recursive: true, force: true }); }
 });
 
 const sendFromA = (to: string, text: string) => sides.A.host.send(sides.A.atlas, to, text);

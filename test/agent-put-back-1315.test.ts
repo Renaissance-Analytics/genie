@@ -113,7 +113,7 @@ async function computer(t: ReturnType<typeof tynnStandIn>, name = 'home') {
         /** The Tynn agents this agent's settings are sent to (Tynn #1005). */
         sentTo: async (record = agent()) => ((await prep.bindings(record)) ?? []).map((b) => b.remoteId),
         /** What a Take Over's window is given, and what the agent's own chat says meanwhile. */
-        takeOver: async (workspace = 'ws') => { const got = await prep.takeOver(agent(workspace), 20_000); return { server: got.server?.name ?? null, why: got.why, said: prep.note(agent(workspace).id) }; },
+        takeOver: async (workspace = 'ws') => { const got = await prep.takeOver(agent(workspace)); return { server: got.server?.name ?? null, why: got.why, said: prep.note(agent(workspace).id) }; },
     };
 }
 const TOOLS = { servers: ['tynn'], said: null };

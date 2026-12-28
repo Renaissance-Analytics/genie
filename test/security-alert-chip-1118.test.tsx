@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { readFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { act } from 'react';
@@ -22,6 +22,7 @@ import { genieTools, type Caller } from '../src/main/mcp-tools.js';
 import { ActivityTab } from '../src/renderer/components/ActivityTab.js';
 import { SoundCuesContext, type SoundCuesView } from '../src/renderer/sound-cues-context.js';
 import { drawNoticeToasts } from './helpers/deck-on-dashboard.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * A SECURITY ALERT IS NEVER A CHIP THAT VANISHES (Tynn #1118; the owner, 2026-12-16: clicking the red-shield chip on the
@@ -347,7 +348,7 @@ describe('opening an alert\'s row (the Dashboard\'s Activity, Tynn #1134; was it
 describe('an agent says it handled an alert (checkIssues action: handled)', () => {
     let dir: string;
     beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie2-sec-1118-')); });
-    afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+    afterEach(async () => { await rmHome(dir, { recursive: true, force: true }); });
 
     it('records who handled which alert, and how; an alert it does not know is said so', async () => {
         const inbox = await InboxStore.open(dir);

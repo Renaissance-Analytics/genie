@@ -180,6 +180,8 @@ describe('the red stop line', () => {
         const line = html.slice(html.indexOf('data-chat-error'));
         expect(line).toContain('cybersecurity');
         expect(line).toMatch(/data-chat-stop-count[^>]*>[^<]*3/);
+        // Its icon stands at the first line, not halfway down the text (Tynn #1365).
+        expect(line).toMatch(/^data-chat-error="" class="flex items-start /);
     });
 
     it('control: a failure that is not a provider stop keeps its own words and shows no count', () => {

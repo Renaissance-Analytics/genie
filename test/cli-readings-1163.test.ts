@@ -190,12 +190,12 @@ const folder = (): string => { const d = mkdtempSync(join(tmpdir(), 'genie-1163-
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 describe('the real usage reading', () => {
-    it('ends when told, and says when its process has left', async () => {
+    it('ends when told, by force where it does not end by itself (Tynn #1378), and says when its process has left', async () => {
         const dir = folder();
         writeFileSync(join(dir, 'hang.cjs'), "require('fs').writeFileSync(require('path').join(__dirname, 'pid'), String(process.pid)); setInterval(() => {}, 1000);");
         const stop = new AbortController();
         const gone: Promise<unknown>[] = [];
-        const read = readClaudeUsage({ configDir: folder(), cwd: folder(), binary: process.execPath, binaryArgs: [join(dir, 'hang.cjs')], timeoutMs: 60_000, signal: stop.signal, gone: (p) => { gone.push(p); } });
+        const read = readClaudeUsage({ configDir: folder(), cwd: folder(), binary: process.execPath, binaryArgs: [join(dir, 'hang.cjs')], timeoutMs: 60_000, endMs: 1_000, signal: stop.signal, gone: (p) => { gone.push(p); } });
         const ended = expect(read).rejects.toMatchObject({ code: 'ended' });
         await vi.waitFor(() => expect(existsSync(join(dir, 'pid'))).toBe(true), 20_000);
         const pid = Number(readFileSync(join(dir, 'pid'), 'utf8'));
@@ -223,13 +223,14 @@ describe('genie-host', () => {
     const code = host.replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, '');
 
     it('runs every reading of a provider’s CLI through cliReadings: usage, who is signed in, identity, models, health', () => {
-        expect(code).toMatch(/turn: \(account, read\) => cliReadings\.run\(account\.provider, read\)/);
-        // Each of these runs the CLI. The one bare describe is inside the usage reading's own turn.
+        expect(code).toMatch(/turn: \(account, read, givesWay\) => cliReadings\.run\(account\.provider, read, readingFolder\(account\), givesWay, givesWay \? Infinity : READING_END_MS\)/);
+        // Each of these runs the CLI. The one bare describe is what asks who is signed in: in its turn, or inside the usage reading's own.
+        expect(code).toContain("turn: (dir, ask, waitMs) => cliReadings.run('claude', ask, dir, false, waitMs),");
         const bare = (what: RegExp) => code.split('\n').filter((l) => what.test(l) && !l.includes('cliReadings.run(') && !/^import |^\s*import /.test(l));
         expect(bare(/realDescribeClaude\(/)).toHaveLength(1);
         expect(bare(/realListModels\(/)).toEqual([]);
         expect(bare(/accountIdentity\.refreshProvider\(/)).toEqual([]);
-        expect(code).toMatch(/own \? await measure\(\) : await cliReadings\.run\(provider, measure\)/);
+        expect(code).toMatch(/own \? await measure\(\) : await cliReadings\.run\(provider, measure, /);
     });
 
     it('does every update and repair of a CLI, the start’s and the person’s, inside cliReadings.updating', () => {

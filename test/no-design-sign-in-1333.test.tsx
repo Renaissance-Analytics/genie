@@ -5,7 +5,6 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { accountsView, type AccountsSnapshot } from '../src/core/accounts-view.js';
-import { capabilityOf } from '../src/core/remote-protocol.js';
 import { classifyDataPath } from '../src/main/data-root.js';
 import { AccountsSettings } from '../src/renderer/components/AccountsSettings.js';
 import { RateLimitPills } from '../src/renderer/components/Dashboard.js';
@@ -13,8 +12,8 @@ import { RateLimitPills } from '../src/renderer/components/Dashboard.js';
 /**
  * ACCOUNTS SAY NOTHING ABOUT CLAUDE DESIGN (Tynn #1333; the owner: "get rid of the design login in accounts"). The row with its
  * state and its Design sign-in button is gone from the Accounts popover and Settings, and genie-host no longer keeps what the
- * row showed. An agent that Claude refuses for want of that login still says so and offers it (#1081,
- * test/design-login.test.tsx): that notice is the agent's, not an account's. Fixtures name no person.
+ * row showed. The rest of that login went later (Tynn #1381, test/no-design-login-1381.test.tsx).
+ * Fixtures name no person.
  */
 const NOW = Date.UTC(2026, 11, 25, 17, 0, 0);
 const WORK = `account_${'a'.repeat(32)}`, LAB = `account_${'b'.repeat(32)}`;
@@ -66,17 +65,5 @@ describe('what the row showed is no longer kept', () => {
 
     it('nothing follows the authorization any more, and the accounts carry none', () => {
         expect(naming(/DesignAuth|designSignIn\b|onDesignSignIn/)).toEqual([]);
-    });
-});
-
-describe('what stays', () => {
-    it('an older window\'s Design sign-in, and an agent\'s own, are still answered', () => {
-        expect(capabilityOf('logins.design')).toBe('write');
-        expect(readFileSync(join(ROOT, 'src/main/host-api.ts'), 'utf8')).toContain("case 'logins.design':");
-        expect(readFileSync(join(ROOT, 'src/renderer/remote-bridge.ts'), 'utf8')).toContain("designLogin: () => answer<SignInResult>('logins.design')");
-    });
-
-    it('the agents that waited on the login are told once its window has ended', () => {
-        expect(readFileSync(join(ROOT, 'src/main/genie-host.ts'), 'utf8')).toMatch(/onDesignLoginEnded: .*tellDesignLoginRan\(host\)/);
     });
 });

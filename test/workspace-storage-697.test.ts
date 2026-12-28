@@ -1,9 +1,9 @@
 import { existsSync } from 'node:fs';
-import { open, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { cp, open, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Worker } from 'node:worker_threads';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { approvalFor, parseWorktreeList, suggestedCleanup, type StorageReport } from '../src/core/workspace-storage.js';
 import { sizeOf } from '../src/main/dir-size.js';
 import { runCommand } from './helpers/command-report.js';
@@ -35,8 +35,17 @@ let outside: string;
 let sessions: string;
 let storage: WorkspaceStorage;
 let chat: ChatFile[];
+/** The three folders as they were built, and where their copies are. */
+let kept: string;
+const places = () => [[root, join(kept, 'root')], [outside, join(kept, 'outside')], [sessions, join(kept, 'sessions')]] as const;
 
-beforeEach(async () => {
+/**
+ * BUILT ONCE, with real git, and copied back to the SAME paths for each test (a worktree is known by its path). Built anew
+ * for each test it was 18 git commands 24 times: on a busy Windows machine one build passed the 30 s of a hook, went on
+ * behind the next test's and made its worktree there first ("already exists", genie#1992). The limit is above one command's own.
+ */
+beforeAll(async () => {
+    kept = await mkdtemp(join(tmpdir(), 'genie-storage-kept-'));
     root = await mkdtemp(join(tmpdir(), 'genie-storage-ws-'));
     outside = await mkdtemp(join(tmpdir(), 'genie-storage-out-'));
     sessions = await mkdtemp(join(tmpdir(), 'genie-storage-sessions-'));
@@ -62,8 +71,6 @@ beforeEach(async () => {
     await writeFile(join(outside, 'big.bin'), Buffer.alloc(50_000));
     await mkdir(join(outside, 'big'));
     await writeFile(join(outside, 'big', 'data.bin'), Buffer.alloc(50_000));
-    // A junction, not a file symlink: Windows lets a normal user make one (a file symlink is EPERM without the privilege), and it is what Windows tools leave behind.
-    await symlink(join(outside, 'big'), join(app, 'ci-out', 'link-to-big'), 'junction');
     // Worktrees: clean (its HEAD is on the remote), dirty, ahead (a commit no remote has), and one outside the workspace.
     await git(app, 'worktree', 'add', '--quiet', '-b', 'wt-clean', join(root, 'wt', 'clean'));
     await git(app, 'worktree', 'add', '--quiet', '-b', 'wt-dirty', join(root, 'wt', 'dirty'));
@@ -88,13 +95,23 @@ beforeEach(async () => {
     const ledger = join(sessions, 'abc123');
     await mkdir(ledger, { recursive: true });
     await writeFile(join(ledger, 'att-img1.png'), Buffer.alloc(300));
-    chat = [{ agentId: 'kai', agentName: 'kai', attachmentId: 'img1', path: join(ledger, 'att-img1.png'), bytes: 300 }];
+    for (const [dir, copy] of places()) await cp(dir, copy, { recursive: true, preserveTimestamps: true });
+    for (const [dir] of places()) await rm(dir, { recursive: true, force: true });
+}, 180_000);
+
+beforeEach(async () => {
+    for (const [dir, copy] of places()) await cp(copy, dir, { recursive: true, preserveTimestamps: true });
+    // A junction, not a file symlink: Windows lets a normal user make one (a file symlink is EPERM without the privilege), and it is what Windows tools leave behind.
+    await symlink(join(outside, 'big'), join(root, 'repos', 'app', 'ci-out', 'link-to-big'), 'junction');
+    chat = [{ agentId: 'kai', agentName: 'kai', attachmentId: 'img1', path: join(sessions, 'abc123', 'att-img1.png'), bytes: 300 }];
     storage = new WorkspaceStorage({ now: () => NOW });
 });
 
 afterEach(async () => {
     for (const dir of [root, outside, sessions]) await rm(dir, { recursive: true, force: true });
 });
+
+afterAll(async () => { if (kept) await rm(kept, { recursive: true, force: true }); });
 
 const items = (r: StorageReport, category: string) => r.items.filter((i) => i.category === category);
 const byRel = (r: StorageReport, rel: string) => r.items.find((i) => i.rel === rel);

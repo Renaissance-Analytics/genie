@@ -12,6 +12,7 @@ import {
     type AppSource,
 } from '../core/app-inbox.js';
 import type { AgentRecord } from '../core/identity.js';
+import { mailClosedWords } from '../core/mail-closed.js';
 import { agentAddress } from '../core/inbox.js';
 import type { AppInboxKeys } from './app-inbox-keys.js';
 import type { InboxMessage, InboxStore } from './inbox-store.js';
@@ -69,7 +70,7 @@ export interface AppInboxResponse {
 
 export interface AppInboxServiceDeps {
     readonly keys: Pick<AppInboxKeys, 'resolve' | 'used'>;
-    readonly inbox: Pick<InboxStore, 'send' | 'unread' | 'all'>;
+    readonly inbox: Pick<InboxStore, 'send' | 'unread' | 'all'> & Partial<Pick<InboxStore, 'closed'>>;
     readonly roster: () => readonly AgentRecord[];
     readonly slugs?: () => ReadonlyMap<string, string>;
     readonly defaultAgentOf?: (workspaceId: string) => string | null;
@@ -119,6 +120,9 @@ export class AppInboxService {
         // 3. Switched on here.
         if (!this.#deps.enabled(source.workspaceId)) return refuse(403, 'apps and scripts may not message agents in this workspace (its Settings)');
         if (route === 'agents') return this.#agents(source);
+        // The mail cannot be opened now (Tynn #1257): come back, and nothing of the allowance is spent.
+        const closed = this.#deps.inbox.closed?.() ?? null;
+        if (closed !== null) return refuse(503, mailClosedWords(closed.why), { retryAfterMs: 30_000 }, { 'retry-after': '30' });
         if (route === 'receipt') return this.#receipt(source, path.slice('/v1/inbox/'.length));
         return this.#send(source, req);
     }
