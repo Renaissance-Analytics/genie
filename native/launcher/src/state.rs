@@ -143,8 +143,9 @@ fn write_atomic(path: &Path, state: &State) -> std::io::Result<()> {
 /// THE ONE WAY state.json IS CHANGED: the lock taken, the file read as it is now, `what` run on it, the result written, the
 /// lock let go. `what` does nothing but the change: whatever takes time (unpacking, checking a build, starting or stopping a
 /// program) is done before or after, and the updates' lock (`Context::busy`) may be held around a change but is never taken
-/// inside one (tests/source_guard.rs holds both). Where `what` refuses, or changes nothing, nothing is written. Without the
-/// lock nothing is written either: that is refused, in words. `who` names the caller, for the tests.
+/// inside one (tests/source_guard.rs holds both). Where `what` refuses, or changes nothing, nothing is written. A lock that
+/// cannot be had refuses the change, in words; only on a file system that knows no locks (`knows_no_locks`) is it made
+/// without one, as before there was a lock. `who` names the caller, for the tests.
 pub fn change<T>(roots: &Roots, who: &str, what: impl FnOnce(&mut State) -> Result<T, String>) -> Result<T, String> {
     let _lock = Lock::take(roots, who)?;
     let file = roots.state_file();
@@ -177,7 +178,17 @@ impl Lock {
         let file = options.open(&path).map_err(cannot)?;
         let t = Instant::now();
         let mut waits = false;
-        while !try_lock(&file).map_err(cannot)? {
+        loop {
+            match answered_for_a_test(roots).map_or_else(|| try_lock(&file), Err) {
+                Ok(true) => break,
+                Ok(false) => {}
+                // An install that worked on such a file system goes on working.
+                Err(e) if e.raw_os_error().map_or(false, knows_no_locks) => {
+                    said_no_locks(roots, &path, &e);
+                    break;
+                }
+                Err(e) => return Err(cannot(e)),
+            }
             if !waits {
                 waits = true;
                 said_waiting(roots, who);
@@ -189,6 +200,40 @@ impl Lock {
         }
         Ok(Lock(file))
     }
+}
+
+/// The system's answers that mean this file system has no locks at all, not that this one cannot be had.
+#[cfg(unix)]
+pub fn knows_no_locks(code: i32) -> bool {
+    [libc::ENOTSUP, libc::EOPNOTSUPP, libc::ENOSYS, libc::ENOLCK].contains(&code)
+}
+
+/// The system's answers that mean this file system has no locks at all, not that this one cannot be had.
+#[cfg(windows)]
+pub fn knows_no_locks(code: i32) -> bool {
+    use windows_sys::Win32::Foundation::{ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED};
+    [ERROR_NOT_SUPPORTED, ERROR_INVALID_FUNCTION].contains(&(code as u32))
+}
+
+/// Said once in the life of this program, however many changes it makes.
+fn said_no_locks(_roots: &Roots, path: &Path, e: &std::io::Error) {
+    static SAID: std::sync::Once = std::sync::Once::new();
+    SAID.call_once(|| {
+        eprintln!("genie: the file system of {} knows no locks ({e}), so what is installed is changed without one", path.display());
+        #[cfg(feature = "test-keys")]
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(_roots.data.join("state-no-locks.txt")) {
+            let _ = writeln!(f, "{e}");
+        }
+    });
+}
+
+/// For the tests (test builds only): the error the system is to answer with, a code in `<data root>/lock-error.txt`.
+fn answered_for_a_test(_roots: &Roots) -> Option<std::io::Error> {
+    #[cfg(feature = "test-keys")]
+    if let Ok(code) = std::fs::read_to_string(_roots.data.join("lock-error.txt")) {
+        return code.trim().parse().ok().map(std::io::Error::from_raw_os_error);
+    }
+    None
 }
 
 /// `false` while another holds it.

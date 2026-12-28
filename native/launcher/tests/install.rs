@@ -124,6 +124,41 @@ fn a_change_that_cannot_have_the_lock_is_refused_and_nothing_is_written() {
     assert!(st.track("client").is_some() && st.track("host").is_none(), "{st:?}");
 }
 
+/// The system's answers to a lock: those that say the file system has none, and others.
+#[cfg(unix)]
+const NO_LOCKS: &[i32] = &[libc::ENOTSUP, libc::EOPNOTSUPP, libc::ENOSYS, libc::ENOLCK];
+#[cfg(unix)]
+const OTHERS: &[i32] = &[libc::EIO, libc::EBADF, libc::EACCES, libc::EINVAL, libc::EWOULDBLOCK, libc::EINTR];
+/// ERROR_NOT_SUPPORTED, ERROR_INVALID_FUNCTION.
+#[cfg(windows)]
+const NO_LOCKS: &[i32] = &[50, 1];
+/// ERROR_ACCESS_DENIED, ERROR_INVALID_HANDLE, ERROR_LOCK_VIOLATION, ERROR_NOT_ENOUGH_MEMORY, ERROR_IO_DEVICE.
+#[cfg(windows)]
+const OTHERS: &[i32] = &[5, 6, 33, 8, 1117];
+
+#[test]
+fn only_a_file_system_without_locks_is_changed_without_one() {
+    let which = |codes: &[i32]| codes.iter().map(|c| state::knows_no_locks(*c)).collect::<Vec<_>>();
+    assert_eq!(which(NO_LOCKS), vec![true; NO_LOCKS.len()], "{NO_LOCKS:?}");
+    assert_eq!(which(OTHERS), vec![false; OTHERS.len()], "{OTHERS:?}");
+    // The same in a change itself. No other test of this file is on such a file system, so what is said once is said here.
+    let r = roots(&temp_dir("state-no-locks"));
+    let answers = |code: i32| std::fs::write(r.data.join("lock-error.txt"), code.to_string()).unwrap();
+    let said = || std::fs::read_to_string(r.data.join("state-no-locks.txt")).unwrap_or_default().lines().count();
+    answers(OTHERS[0]);
+    let why = state::change(&r, "test", |st| Ok(st.point("client", "2026.11.25-1", "stable"))).expect_err("any other error refuses");
+    assert!(why.contains("could not be locked") && why.contains("Nothing was changed"), "{why}");
+    assert!(!r.state_file().exists(), "and writes nothing");
+    assert_eq!(said(), 0);
+    for (track, code) in ["client", "host"].iter().zip(NO_LOCKS) {
+        answers(*code);
+        state::change(&r, "test", |st| Ok(st.point(track, "2026.11.25-1", "stable"))).expect("an install that worked there goes on working");
+    }
+    let st = state::read(&r.state_file()).unwrap();
+    assert!(st.track("client").is_some() && st.track("host").is_some(), "{st:?}");
+    assert_eq!(said(), 1, "said once, not at every change");
+}
+
 #[test]
 fn install_from_lays_out_every_track_verified_and_points_at_them() {
     let base = temp_dir("install");

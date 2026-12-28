@@ -1642,7 +1642,7 @@ fn what_another_genie_installs_while_a_windows_end_is_judged_stays_installed() {
 
 /// A host update (with its client, NEW) applied while another `genie` installs the client and the browser of `build`: it has
 /// checked them and not unpacked them yet. Applying does not wait for the unpacking.
-fn host_update_applied_while_installing(name: &str, build: &str) -> (Roots, Launcher, Feed) {
+fn host_update_applied_while_installing(name: &str, build: &str) -> (Roots, ed25519_dalek::SigningKey, Feed, Launcher, Wire) {
     let (base, r, key, feed, l, mut w, _old) = host_update_ready(name, &[], None);
     ok(&w.call("launcher.stopHost", json!([])));
     hold(&r, "install");
@@ -1652,13 +1652,13 @@ fn host_update_applied_while_installing(name: &str, build: &str) -> (Roots, Laun
     assert_eq!((current(&r, "host"), current(&r, "client")), (json!(NEW), json!(NEW)), "CONTROL: applied while the other one still unpacks");
     let_go(&r, "install");
     installed(child);
-    (r, l, feed)
+    (r, key, feed, l, w)
 }
 
 #[test]
 fn a_host_update_applied_while_another_genie_installs_stays_applied() {
     let _one = one_at_a_time();
-    let (r, _l, _feed) = host_update_applied_while_installing("u-install-host", NEWER);
+    let (r, _key, _feed, _l, _w) = host_update_applied_while_installing("u-install-host", NEWER);
     assert_eq!(current(&r, "host"), NEW, "{}", state(&r));
     assert_eq!((current(&r, "client"), current(&r, "browser")), (json!(NEWER), json!(NEWER)), "and what it installed is in: {}", state(&r));
 }
@@ -1666,9 +1666,24 @@ fn a_host_update_applied_while_another_genie_installs_stays_applied() {
 #[test]
 fn an_install_never_takes_back_a_newer_build_applied_while_it_unpacked() {
     let _one = one_at_a_time();
-    let (r, _l, _feed) = host_update_applied_while_installing("u-install-older", BETWEEN);
+    let (r, key, feed, _l, mut w) = host_update_applied_while_installing("u-install-older", BETWEEN);
     assert_eq!(current(&r, "client"), NEW, "{}", state(&r));
     assert_eq!(current(&r, "browser"), BETWEEN, "what was not updated meanwhile is installed: {}", state(&r));
+    // That browser runs on the client it came with, which is neither the client's current nor its previous build: the next
+    // clean-up of the clients leaves it, and the browser still opens on it.
+    let client = |build: &str| r.code.join("client").join(build);
+    let stray = client("2026.11.24-1");
+    std::fs::create_dir_all(&stray).unwrap();
+    write_package(&feed.dir, &key, &fake_client_package(NEWER));
+    feed.publish("client", NEWER, false);
+    ok(&w.call("launcher.check", json!([])));
+    ok(&w.call("launcher.apply", json!([{"track": "client"}])));
+    assert_eq!((current(&r, "client"), state(&r)["tracks"]["client"]["previous"].clone()), (json!(NEWER), json!(NEW)), "CONTROL: {}", state(&r));
+    assert!(!stray.exists(), "CONTROL: the clients were cleaned up");
+    assert!(client(BETWEEN).is_dir(), "the client the browser runs on is kept");
+    ok(&w.call("launcher.startBrowser", json!([])));
+    let runs = || std::fs::read_to_string(r.data.join("client-env.txt")).unwrap_or_default().lines().any(|l| l.starts_with("--genie-browser |") && l.contains(BETWEEN));
+    wait_for("the browser opens on it", 30, runs);
 }
 
 #[test]
