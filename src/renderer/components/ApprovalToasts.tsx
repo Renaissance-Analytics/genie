@@ -6,8 +6,9 @@ import { isCouncilRoute } from '../../core/council-page.js';
 import { heldAs, refusedOn, whyBesides, type RefusedAnswer } from '../../core/sent-answers.js';
 import { answeringFor, deckApproval, type ApprovalAnswering } from '../../core/approval-answering.js';
 import type { DeckItem } from '../../core/deck.js';
-import { EMPTY_TOASTS, toastReducer, toastView, type ToastStackView } from '../../core/approval-toasts.js';
+import { CARD_HEIGHT, EMPTY_TOASTS, toastReducer, toastView, type ToastStackView } from '../../core/approval-toasts.js';
 import { workspaceLabel } from '../../core/workspace-label.js';
+import { ToastFold } from '../toast-fold.js';
 import { WorkspaceSwatch } from '../workspace-colors.js';
 import { ApprovalCard } from './ApprovalCard.js';
 
@@ -70,8 +71,8 @@ function ToastCard({ item, refusedAnswer: refused, answering, onAnswer, onOpenAg
     const where = workspaceOf(item, { workspaces, agents });
     const options = item.answer.kind === 'inline' ? item.answer.options : [];
     return (
-        <div data-approval-toast={item.id} className="rounded-lg border border-[var(--warning)]/40 bg-[var(--bg-1)] p-3 text-[13px] shadow-lg">
-            <div className="mb-2 flex items-center gap-2 text-[11px] text-[var(--fg-3)]">
+        <div data-approval-toast={item.id} className={`flex ${CARD_HEIGHT} flex-col overflow-y-auto rounded-lg border border-[var(--warning)]/40 bg-[var(--bg-1)] p-3 text-[13px] shadow-lg`}>
+            <div className="mb-2 flex shrink-0 items-center gap-2 text-[11px] text-[var(--fg-3)]">
                 <span data-approval-toast-agent="" className="font-semibold text-[var(--fg-1)]">{item.agentName ?? 'An agent'}</span>
                 <span aria-hidden="true">·</span>
                 {/* The workspace's colour beside its name (genie#1300). */}
@@ -86,6 +87,7 @@ function ToastCard({ item, refusedAnswer: refused, answering, onAnswer, onOpenAg
                 flat
                 compact
                 growsUp
+                bounded
                 heldAs={heldAs(item)}
                 noNote={item.noNote}
                 noteHint={item.noteHint}
@@ -115,12 +117,12 @@ export function ApprovalToastStack({ view, refusedAnswer, answering, onAnswer, o
             aria-label={`Approvals waiting: ${view.total}`}
             // The first toast is the one most worth answering: it sits in the corner, the rest stack above it, "+N more" on top.
             // In the toast column (ToastColumn): the column is placed, this stack only stacks.
-            className="pointer-events-none flex flex-col-reverse gap-2"
+            className="pointer-events-none flex shrink-0 flex-col-reverse gap-2 has-[[data-toast-fold=card]]:-order-1"
         >
             {view.shown.map((item) => (
-                <div key={item.id} className="pointer-events-auto">
+                <ToastFold key={item.id} id={item.id} needs title={personLine(item.title)}>
                     <ToastCard item={item} refusedAnswer={refusedAnswer} answering={answering} onAnswer={onAnswer} onOpenAgent={onOpenAgent} onTrustWorkspace={onTrustWorkspace} workspaces={workspaces} agents={agents} />
-                </div>
+                </ToastFold>
             ))}
             {view.more > 0 ? (
                 <Button type="button" size="xs" data-toast-more={view.more} className="pointer-events-auto self-start rounded-full border border-[var(--warning)]/40 bg-[var(--bg-1)] px-3 shadow-lg" onClick={() => onExpand(true)}>

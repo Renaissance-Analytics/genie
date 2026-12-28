@@ -33,6 +33,18 @@ export const APPROVAL_LIMIT = 1;
 export const TOAST_WIDTH = 372;
 export const TOAST_GAP = 16;
 
+/**
+ * A PAGE TOO SMALL FOR WHOLE CARDS (Tynn #1435, genie#2263): one narrower than this has next to nothing left beside a card, and
+ * three cards take nearly all the height of a low one. There one card is open and the others are a line each. The page beside
+ * the chat in a 1440 px window (712) is wide enough; in one of 1024, 1050 or 1280 it is not.
+ */
+export const TIGHT_WIDTH = 640;
+export const TIGHT_HEIGHT = 560;
+/** Of the page column, in px. One that was not measured is taken to be large enough. */
+export const toastsTight = (width: number, height: number): boolean => width > 0 && height > 0 && (width < TIGHT_WIDTH || height < TIGHT_HEIGHT);
+/** The most a card is high: what the column may take, less the lines over it (components/ToastColumn.tsx). What is in it scrolls; its buttons do not. */
+export const CARD_HEIGHT = 'max-h-[calc(var(--toast-room,100vh)-var(--toast-lines,0px))]';
+
 /** An approval the toasts carry. */
 export function isApprovalToast(item: DeckItem): boolean {
     return item.source === 'agent-question'

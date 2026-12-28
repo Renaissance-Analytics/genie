@@ -100,6 +100,24 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
     const title = personText(read.title);
     // Its card says what an approval asks, so the row does not say it above as well (Tynn #1332).
     const onCard = item.answer.kind === 'inline' && item.source === 'agent-question' && (looking || !toastIds?.has(item.id));
+    /* WHY GENIE ASKS, in place (Tynn #743): what the computer will be asked and why — "Open shop.gen in your
+       browser" says the one prompt before it is clicked, never behind Show all. Drawn from the first paint. */
+    const why = item.source === 'genie' && item.why ? <p data-deck-why={item.id} className="mt-1 max-w-[72ch] whitespace-pre-line text-[12px] leading-snug text-[var(--fg-3)]">{item.why}</p> : null;
+    /* ONE NOTICE FOR SEVERAL THINGS (Tynn #1195): each by its title, which opens its page, with why under it. */
+    const listed = item.source === 'genie' && item.lines && item.lines.length > 0 ? (
+        <ul data-deck-lines={item.id} className={`mt-1.5 flex flex-col gap-2 text-[12px] leading-snug text-[var(--fg-3)] [overflow-wrap:anywhere] ${stacked ? '' : 'max-h-[50vh] overflow-y-auto'}`}>
+            {item.lines.map((line, i) => (
+                <li key={i} data-deck-line="" className="flex flex-col items-start gap-0.5">
+                    {line.label && line.link ? (
+                        <Button variant="ghost" size="xs" href={line.link} target="_blank" rel="noreferrer" data-deck-link="" className="inline h-auto justify-start whitespace-normal p-0 text-left text-[12px] font-medium text-[var(--accent)] underline">{line.label}</Button>
+                    ) : line.label ? <span className="font-medium text-[var(--fg-1)]">{line.label}</span> : null}
+                    <span>{line.text}</span>
+                </li>
+            ))}
+        </ul>
+    ) : null;
+    /* The whole text, opened (its line breaks kept): instructions read step by step, not as one run-on line. */
+    const whole = expanded && !questions && !onCard ? <DeckItemBody item={item} /> : null;
     return (
         <div
             ref={focused ? focusRef : undefined}
@@ -108,9 +126,9 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
             {...(stale ? { 'data-deck-item-stale': stale } : {})}
             data-blocking={item.blocking && !stale ? 'true' : 'false'}
             data-priority={item.priority}
-            className={`${stacked ? 'px-3 pb-3 pt-1' : 'border-b border-[var(--border-1)] px-7 py-3'} ${focused ? 'bg-[var(--bg-1)] shadow-[inset_2px_0_0_var(--accent)]' : ''}`}
+            className={`${stacked ? 'flex min-h-0 flex-col px-3 pb-3 pt-1' : 'border-b border-[var(--border-1)] px-7 py-3'} ${focused ? 'bg-[var(--bg-1)] shadow-[inset_2px_0_0_var(--accent)]' : ''}`}
         >
-            <div className="flex items-center gap-2 text-[13px]">
+            <div className="flex shrink-0 items-center gap-2 text-[13px]">
                 {/* Blocking is the most important bit on the item, so it is the first thing on the row. An agent has
                     STOPPED — unless it no longer waits, and then the row says that instead. */}
                 {item.blocking && !stale ? <span data-blocking-dot className="size-2 shrink-0 rounded-full bg-[var(--warning)]" /> : null}
@@ -136,11 +154,14 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                     if (!more) return <span data-deck-title={item.id} className="min-w-0 flex-1 break-words font-semibold text-[var(--fg-1)]">{preview}</span>;
                     return (
                         <span data-deck-title={item.id} className="flex min-w-0 flex-1 items-baseline gap-2">
-                            {expanded ? <span className="min-w-0 break-words font-semibold text-[var(--fg-1)]">{deckBody(title).title}</span> : (
-                                // A pop-up is narrow: its title goes on in a second line (Tynn #1363). A Deck row is one line.
-                                <Button size="xs" type="button" data-deck-preview={item.id} onClick={() => setExpanded(true)} className={`min-w-0 text-left font-semibold text-[var(--fg-1)] justify-start ${stacked ? 'h-auto' : 'truncate'}`} {...(stacked ? { labelClassName: 'line-clamp-2 [overflow-wrap:anywhere]' } : {})}>{preview}</Button>
+                            {expanded ? <span className="min-w-0 break-words font-semibold text-[var(--fg-1)]">{deckBody(title).title}</span> : stacked ? (
+                                // A pop-up is narrow: its title goes on in a second line (Tynn #1363). It is plain words: beside the
+                                // pop-up's own buttons a title in a button's frame was one more of them (Tynn #1435).
+                                <span data-deck-preview={item.id} className="line-clamp-2 min-w-0 font-semibold text-[var(--fg-1)] [overflow-wrap:anywhere]">{preview}</span>
+                            ) : (
+                                <Button size="xs" type="button" data-deck-preview={item.id} onClick={() => setExpanded(true)} className="min-w-0 justify-start truncate text-left font-semibold text-[var(--fg-1)]">{preview}</Button>
                             )}
-                            <Button size="xs" type="button" data-action="deck-expand" aria-expanded={expanded} onClick={() => setExpanded((e) => !e)} className="shrink-0 text-[12px] text-[var(--accent)]">{expanded ? 'Show less' : 'Show all'}</Button>
+                            <Button size="xs" type="button" {...(stacked ? { variant: 'ghost' as const } : {})} data-action="deck-expand" aria-expanded={expanded} onClick={() => setExpanded((e) => !e)} className="shrink-0 text-[12px] text-[var(--accent)]">{expanded ? 'Show less' : 'Show all'}</Button>
                         </span>
                     );
                 })()}
@@ -172,29 +193,14 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                 ) : null}
             </div>
 
-            {/* WHY GENIE ASKS, in place (Tynn #743): what the computer will be asked and why — "Open shop.gen in your
-                browser" says the one prompt before it is clicked, never behind Show all. Drawn from the first paint. */}
-            {item.source === 'genie' && item.why ? <p data-deck-why={item.id} className="mt-1 max-w-[72ch] whitespace-pre-line text-[12px] leading-snug text-[var(--fg-3)]">{item.why}</p> : null}
-            {/* ONE NOTICE FOR SEVERAL THINGS (Tynn #1195): each by its title, which opens its page, with why under it. */}
-            {item.source === 'genie' && item.lines && item.lines.length > 0 ? (
-                <ul data-deck-lines={item.id} className="mt-1.5 flex max-h-[50vh] flex-col gap-2 overflow-y-auto text-[12px] leading-snug text-[var(--fg-3)] [overflow-wrap:anywhere]">
-                    {item.lines.map((line, i) => (
-                        <li key={i} data-deck-line="" className="flex flex-col items-start gap-0.5">
-                            {line.label && line.link ? (
-                                <Button variant="ghost" size="xs" href={line.link} target="_blank" rel="noreferrer" data-deck-link="" className="inline h-auto justify-start whitespace-normal p-0 text-left text-[12px] font-medium text-[var(--accent)] underline">{line.label}</Button>
-                            ) : line.label ? <span className="font-medium text-[var(--fg-1)]">{line.label}</span> : null}
-                            <span>{line.text}</span>
-                        </li>
-                    ))}
-                </ul>
-            ) : null}
+            {/* In a pop-up all of its words come before its buttons, and scroll where its height ends (Tynn #1435). */}
+            {stacked ? <div data-deck-words="" className="min-h-0 overflow-y-auto">{why}{listed}{whole}</div> : <>{why}{listed}</>}
             {/* A toast card's buttons: their own row, under what they answer (`stacked`). */}
             {stacked && item.answer.kind === 'inline' && item.source !== 'agent-question' ? (
                 <InlineOptions options={item.answer.options} answering={answeringHere} busy={busy?.itemId === item.id ? busy.optionId : null} onAnswer={(optionId) => onAnswer(item, optionId)} />
             ) : null}
 
-            {/* The whole text, opened (its line breaks kept): instructions read step by step, not as one run-on line. */}
-            {expanded && !questions && !onCard ? <DeckItemBody item={item} /> : null}
+            {stacked ? null : whole}
 
             {/* Answered WHERE IT IS READ. Navigating away is what the acceptance test forbids. */}
             {/*

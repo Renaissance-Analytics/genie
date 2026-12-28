@@ -38,10 +38,12 @@ import { useControlsInset, useOverlayColors } from './window-chrome.js';
 import { ApprovalToastStack, useApprovalToasts } from './components/ApprovalToasts.js';
 import { AlertToasts, type AlertToast } from './components/AlertToasts.js';
 import { ToastColumn } from './components/ToastColumn.js';
+import { useToastRoom } from './toast-fold.js';
 import { NoticeToastStack, useNoticeToasts } from './components/NoticeToasts.js';
 import type { OutsideExchange } from '../core/outside-comms.js';
 import { type SignalAction, earlierRuns, needsYouCount, type DeckItem } from '../core/deck.js';
-import type { RefusedAnswer } from '../core/sent-answers.js';
+import { refusedOn, type RefusedAnswer } from '../core/sent-answers.js';
+import { TOAST_LIMIT } from '../core/approval-toasts.js';
 import type { LiveSession } from '../core/roster.js';
 import { turnNamed, turnStopOffered } from '../core/agent-view.js';
 import { railSurfacesFor, railWorkspaces, type Surface } from '../core/rail-view.js';
@@ -732,13 +734,23 @@ function ShellBody({
     const toastIds = useMemo(() => new Set(toasts.view.ids), [toasts.view.ids]);
     // Those with no card drawn: where the chat and the page say it is answered, they say it is behind "+N more" (Tynn #1342).
     const drawnIds = new Set(toasts.view.shown.map((i) => i.id));
-    const behind: ApprovalsBehind | null = scoped || toasts.view.more === 0 ? null : { ids: new Set(toasts.view.ids.filter((id) => !drawnIds.has(id))), more: toasts.view.more, show: () => toasts.expand(true) };
+    const showCard = useRef<(id: string) => void>(() => {});
+    const behind: ApprovalsBehind | null = scoped || toasts.view.more === 0 ? null : { ids: new Set(toasts.view.ids.filter((id) => !drawnIds.has(id))), more: toasts.view.more, show: (id) => { toasts.expand(true); if (id !== undefined) showCard.current(id); } };
     // ONE REQUEST, ONE NOTICE (Tynn #1316): the small one is not said while the page, the request's card or the open chat has it.
     const chatHas = !narrow.parts.chatFolded || over === 'chat' ? `approval:${chatThread?.agentId ?? ''}` : null;
     const cardAlerts = alertToasts?.filter((t) => t.deckId === undefined || !(onPage.has(t.deckId) || t.deckId === chatHas || (!scoped && toastIds.has(t.deckId))));
     const notices = useNoticeToasts(cardItems, onBoard, features.settings.values?.do_not_disturb === true, (item) => {
         if (!readOnly && item.answer.kind === 'inline' && item.answer.options.some((o) => o.id === 'dismiss')) onAnswerDeckItem(item, 'dismiss');
     });
+    // IN A SMALL PAGE ONE CARD IS OPEN (Tynn #1435): of all of them, in the column's own order. An answer that came back, or a link to a
+    // notice, opens its card.
+    const itemIds = scoped ? [] : [...toasts.view.shown, ...notices.view.shown].map((i) => i.id), told = cardAlerts?.length ?? 0;
+    const cardIds = [...itemIds, ...(cardAlerts ?? []).map((t) => t.id).reverse()];
+    // "+N more" and "Show fewer" are lines as well.
+    const toastLines = itemIds.length + Math.min(told, TOAST_LIMIT + 1) + (scoped ? 0 : [toasts.view, notices.view].filter((v) => v.more > 0 || v.expanded).length) - 1;
+    const linked = parsed.surface === 'dashboard' ? parsed.item ?? null : null;
+    const { room: toastRoom, page: toastPage } = useToastRoom(cardIds, toasts.view.shown.find((i) => refusedOn(refusedAnswer, i).refusal !== undefined)?.id ?? cardIds.find((id) => id === linked) ?? null);
+    showCard.current = toastRoom.onOpen;
     const inToast = (agentId: string): boolean => !scoped && toastIds.has(`approval:${agentId}`);
     // The open workspace's agents' activity feeds, kept live by the host's pushes — its Dashboard's lanes.
     const activityFeeds = useActivityFeeds(activity, parsed.surface === 'workspace' ? parsed.workspaceId : null);
@@ -1152,7 +1164,7 @@ function ShellBody({
                 </>}
 
                 {/* THE PAGE COLUMN: the content beside the rail and BEFORE the chat dock - the approval toasts sit bottom-left inside it, so they are clear of the sidebar nav and can never reach the chat input (Tynn #730). */}
-                <div data-toast-region="" className="relative flex min-h-0 min-w-0 flex-1">
+                <div ref={toastPage} data-toast-region="" className="relative flex min-h-0 min-w-0 flex-1">
                 <OnPageContext.Provider value={tell}>
                 <KeptTabs keep={(id) => snapshot.workspaces === null || workspaceFor(id) !== null} draw={complianceOf}>
                 {/* What is typed in, focused or scrolled to comes to above the cards at the page's foot (ToastColumn.tsx; Tynn #1250). */}
@@ -1526,7 +1538,7 @@ function ShellBody({
                 </main>
                 </KeptTabs>
                 </OnPageContext.Provider>
-                <ToastColumn leaveRoom={parsed.surface === 'councils' || parsed.surface === 'mail' || toasts.view.total > 0}>
+                <ToastColumn leaveRoom={parsed.surface === 'councils' || parsed.surface === 'mail' || toasts.view.total > 0} room={toastRoom} others={toastLines}>
                 {scoped ? null : <ErrorBoundary surface="Approvals">
                 <ApprovalToastStack
                     view={toasts.view}

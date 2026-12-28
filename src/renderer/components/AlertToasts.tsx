@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { WorkspaceSwatch } from '../workspace-colors.js';
 import { personLine } from '../../core/person-text.js';
 import { limitStack } from '../../core/approval-toasts.js';
+import { ToastFold } from '../toast-fold.js';
 
 /**
  * GENIE'S OWN ALERT TOASTS, BOTTOM-LEFT (genie#1211; the owner, 2026-10-26: "move this toast to the left side. it's
@@ -33,9 +34,10 @@ export function AlertToasts({ toasts, onDismiss }: { toasts: readonly AlertToast
     if (toasts.length === 0) return null;
     const { shown, more, expanded: open } = limitStack([...toasts].reverse(), expanded);
     return (
-        <div data-alert-toasts="" role="status" aria-live="polite" className="pointer-events-none flex flex-col-reverse gap-2">
+        <div data-alert-toasts="" role="status" aria-live="polite" className="pointer-events-none flex shrink-0 flex-col-reverse gap-2 has-[[data-toast-fold=card]]:-order-1">
             {shown.map((t) => (
-                <div key={t.id} data-alert-toast={t.id} className="pointer-events-auto flex items-start gap-2 rounded-lg border border-[var(--border-1)] bg-[var(--bg-1)] px-3 py-2 text-[13px] shadow-lg">
+                <ToastFold key={t.id} id={t.id} needs={false} title={personLine(t.title)}>
+                <div data-alert-toast={t.id} className="flex items-start gap-2 rounded-lg border border-[var(--border-1)] bg-[var(--bg-1)] px-3 py-2 text-[13px] shadow-lg">
                     <div className="min-w-0 flex-1">
                         <p className="flex items-center gap-1.5 truncate font-medium"><WorkspaceSwatch color={t.color} /><span className="truncate">{personLine(t.title)}</span></p>
                         <p className="line-clamp-3 text-[var(--fg-3)]">{personLine(t.body)}</p>
@@ -43,6 +45,7 @@ export function AlertToasts({ toasts, onDismiss }: { toasts: readonly AlertToast
                     </div>
                     <Button size="xs" type="button" data-alert-toast-dismiss={t.id} aria-label="Dismiss" className="shrink-0 text-[var(--fg-4)] hover:text-[var(--fg-2)]" onClick={() => onDismiss(t.id)}>×</Button>
                 </div>
+                </ToastFold>
             ))}
             {more > 0 ? (
                 <Button type="button" size="xs" data-alert-more={more} className="pointer-events-auto self-start rounded-full border border-[var(--border-1)] bg-[var(--bg-1)] px-3 shadow-lg" onClick={() => setExpanded(true)}>
