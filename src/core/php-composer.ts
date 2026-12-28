@@ -179,6 +179,16 @@ function genie_composer()
     exit(0);
 }
 
+// Before PHP 8 a required file prints its own first line, \`#!/usr/bin/env php\`: a program that reads the output would read it too.
+if (PHP_VERSION_ID < 80000) {
+    ob_start(function ($out) {
+        static $first = true;
+        $said = $first ? preg_replace('/^#!.*\\R/', '', $out) : $out;
+        $first = false;
+        return $said;
+    }, 1);
+}
+
 require genie_composer();
 `;
 
