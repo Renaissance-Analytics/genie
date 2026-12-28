@@ -51,7 +51,10 @@ export function agentTynn(project = 'project-42') {
         const numbered = state.revisions && body.expected_revision !== undefined;
         const allowed = numbered ? [...KNOWN, ...NEWER] : KNOWN;
         if (body.config && Object.keys(body.config).some((k) => !allowed.includes(k))) return answer(422, { message: 'The config field must be an array.', errors: { config: ['The config field must be an array.'] } });
-        const text = JSON.stringify([body.expected_revision, body.config, body.purpose]);
+        // UpdateAgent there: a name is one agent's in its project, whatever its case, and an archived agent keeps its own.
+        const holder = body.name === undefined ? undefined : agents.find((x) => x !== a && x.name.toLowerCase() === String(body.name).toLowerCase());
+        if (holder) return answer(422, { errors: { name: [`Another agent of this project is already called ${holder.name}.`] } });
+        const text = JSON.stringify([body.expected_revision, body.config, body.purpose, body.name]);
         const made = numbered && body.change_id ? history.get(a.id)?.find((r) => r.changeId === body.change_id) : undefined;
         if (made) return made.body === text ? answer(200, { agent: said(a), change: { revision: made.revision, repeated: true } }) : answer(422, { errors: { change_id: ['This change id was used for a different change.'] } });
         if (numbered && a.status === 'archived') return answer(409, { error: 'agent-archived', fields: [], agent: said(a) });
@@ -61,6 +64,7 @@ export function agentTynn(project = 'project-42') {
         const next: Partial<StandInAgent> = {};
         if (body.config !== undefined) next.config = numbered ? kept({ ...stored, ...body.config }) : kept({ ...body.config, ...Object.fromEntries(NEWER.filter((k) => stored[k] !== undefined).map((k) => [k, stored[k]])) });
         if (body.purpose !== undefined) next.purpose = body.purpose;
+        if (body.name !== undefined) next.name = body.name;
         if (numbered && body.expected_revision !== a.revision) {
             const since = new Set((history.get(a.id) ?? []).filter((r) => r.revision > body.expected_revision).flatMap((r) => r.fields));
             const before = fields(a), after = fields({ ...a, ...next });
