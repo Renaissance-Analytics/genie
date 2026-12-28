@@ -34,6 +34,8 @@ fn launcher_json_says_pid_endpoint_build_and_schema() {
     assert_eq!(rec["schema"], genie_launcher::LAUNCHER_SCHEMA);
     assert_eq!(rec["build"], genie_launcher::LAUNCHER_BUILD);
     assert!(rec["endpoint"].as_str().unwrap().len() > 4);
+    // Where it is, for a window opened past it (Tynn #1456).
+    assert_eq!(rec["exe"], env!("CARGO_BIN_EXE_genie"));
 }
 
 #[test]
@@ -311,6 +313,42 @@ fn genie_with_no_arguments_opens_genie_and_a_second_asks_the_first() {
     assert!(out.status.success(), "{}", text(&out));
     let args = lines_of(&r.data.join("client-args.txt"), 3);
     assert_eq!(args.lines().nth(2), Some("--doctor"), "{args}");
+}
+
+/// GENIE OPENED PAST THE LAUNCHER (Tynn #1456): what that window was asked for comes to the launcher and on to the client.
+#[test]
+fn genie_open_hands_on_a_link_a_host_and_a_page_and_nothing_else() {
+    let _one = one_at_a_time();
+    let (base, r, key) = setup("open-asked");
+    install_fakes(&r, &key, &base);
+    // With no launcher running: this one becomes it, starts the host, and the first window is told the link.
+    let err = std::fs::File::create(r.data.join("open-stderr.log")).unwrap();
+    let child = genie_in(&r, &key).args(["open", "--url", "genie://workstation/open?id=1"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(err).spawn().expect("the launcher starts");
+    let _l = Launcher { child, roots: r.clone() };
+    let file = r.data.join("client-args.txt");
+    assert_eq!(lines_of(&file, 1).lines().next(), Some("--open-window genie://workstation/open?id=1"));
+    let host = genie_launcher::host::read_record(&r).expect("the host was started first").pid;
+    // With one running: it is asked, and this one ends.
+    for (n, asked, told) in [
+        (2, ["open", "--url", "genie://dashboard"], "--open-window genie://dashboard"),
+        (3, ["open", "--show", "genie://settings"], "--open-window --show genie://settings"),
+        (4, ["open", "--host", "relay:abc"], "--host relay:abc"),
+    ] {
+        let out = run(genie_in(&r, &key).args(asked));
+        assert!(out.status.success(), "{asked:?}: {}", text(&out));
+        assert_eq!(lines_of(&file, n).lines().nth(n - 1), Some(told));
+    }
+    // A link as the Linux desktop entry gives it (`Exec=genie %u`): the link alone.
+    let out = run(genie_in(&r, &key).arg("genie://dashboard"));
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(lines_of(&file, 5).lines().nth(4), Some("--open-window genie://dashboard"));
+    assert!(pid_alive(host), "the host was left alone");
+    // A link is Genie's own and one argument; anything else is refused and starts nothing.
+    for bad in [["open", "--url", "https://example.com"], ["open", "--url", "--doctor"], ["open", "--show", "genie://elsewhere"], ["open", "--host", "--doctor"], ["open", "--else", "x"]] {
+        assert_eq!(run(genie_in(&r, &key).args(bad)).status.code(), Some(125), "{bad:?}");
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(std::fs::read_to_string(&file).unwrap().lines().count(), 5, "nothing was started for what was refused");
 }
 
 #[test]

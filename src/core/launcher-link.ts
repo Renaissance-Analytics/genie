@@ -40,6 +40,10 @@ export function clientBuildOf(execPath: string): string | null {
     return !build.includes('+') && parseTrackBuild(build) !== null ? build : null;
 }
 
+export function openedPastTheLauncher(_execPath: string, _env: Readonly<Record<string, string | undefined>>): boolean {
+    return false;
+}
+
 /** How main hands that build to its window's preload (an argument of the page's process). */
 export const CLIENT_BUILD_ARG = '--genie-client-build=';
 
