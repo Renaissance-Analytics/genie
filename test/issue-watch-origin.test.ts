@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -13,6 +13,7 @@ import { genieTools, type Caller } from '../src/main/mcp-tools.js';
 import { CONNECT_DEADLINE_MS, SUBSCRIBE_DEADLINE_MS } from '../src/main/pusher-link.js';
 import { TynnBoardLive } from '../src/main/tynn-board-live.js';
 import { dialTynnSocket } from '../src/main/tynn-socket.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * PRODUCTION'S REVERB ANSWERS ONLY `Origin: https://tynn.ai` (genie#1478). Anything else gets `pusher:error` 4009 `Origin
@@ -770,7 +771,7 @@ describe('the reason reaches whoever asks', () => {
     describe('the tools', () => {
         let dirs: string[] = [];
         afterEach(async () => {
-            for (const dir of dirs) await rm(dir, { recursive: true, force: true });
+            for (const dir of dirs) await rmHome(dir, { recursive: true, force: true });
             dirs = [];
         });
         const call = async (summary: IssueWatchSummary, name: string) => {

@@ -32,15 +32,13 @@ export interface HostAgentKeysOptions {
     readonly log?: AgentTynnPrepOptions['log'];
     /** A mounted agent takes the settings Tynn holds for it, before its first session gets its servers (Tynn #1016). */
     readonly onAdopted?: AgentTynnPrepOptions['onAdopted'];
-    /** How long a Take Over waits for Tynn. Absent = {@link TAKE_OVER_KEY_MS}. */
-    readonly takeOverWaitMs?: number;
+    /** The wait that all sessions' starts and Take Overs share (Tynn #1277, #1356). */
+    readonly starts?: AgentTynnPrepOptions['starts'];
     /** Where the mounts that have no key yet are kept (Tynn #1275). */
     readonly unfinished?: SyncFile;
     /** What is the matter with an agent's key here changed (Tynn #1289). */
     readonly onKeyState?: AgentTynnPrepOptions['onKeyState'];
 }
-/** A click does not wait longer than this for Tynn: the TUI opens with the key the agent already has, or without one and the name denied. */
-const TAKE_OVER_KEY_MS = 20_000;
 
 export interface HostAgentKeysResult {
     readonly servers: readonly McpServer[];
@@ -93,6 +91,7 @@ export function hostAgentKeys(options: HostAgentKeysOptions): HostAgentKeys {
         ...(options.onSettled ? { onSettled: options.onSettled } : {}),
         ...(options.log ? { log: options.log } : {}),
         ...(options.unfinished ? { unfinished: options.unfinished } : {}),
+        ...(options.starts ? { starts: options.starts } : {}),
         ...(options.onAdopted ? { onAdopted: options.onAdopted } : {}),
         ...(options.onTakeOverAsked ? { onTakeOverAsked: options.onTakeOverAsked } : {}),
         ...(options.onKeyState ? { onKeyState: options.onKeyState } : {}),
@@ -102,9 +101,8 @@ export function hostAgentKeys(options: HostAgentKeysOptions): HostAgentKeys {
         options.onPrepared?.();
         return { servers, note: prep.note(agent.id) };
     };
-    const takeOver = (agent: AgentRecord): Promise<TakeOverKey> => prep.takeOver(agent, options.takeOverWaitMs ?? TAKE_OVER_KEY_MS);
     const mount = async (agent: AgentRecord): Promise<string | null> => { try { return await prep.mount(agent); } finally { options.onPrepared?.(); } };
     // An agent mounted by it has its settings to send, as after a Take Over's asking.
     const recovery = async (asked?: { readonly secretsMoved?: boolean }): Promise<string[]> => { try { return await prep.recovery(asked); } finally { options.onTakeOverAsked?.(); } };
-    return Object.assign(read, { takeOver, mount, missing: prep.missing, leave: prep.leave, hasKey: prep.hasKey, placeOf: prep.placeOf, whoIs: prep.whoIs, restored: prep.restored, owedFromBefore: prep.owedFromBefore, recovery, waiting: prep.waiting, lostKeys: prep.lostKeys, bindings: prep.bindings, purposeOf: prep.purposeOf, keyState: prep.keyState, renew: prep.renew });
+    return Object.assign(read, { takeOver: prep.takeOver, mount, missing: prep.missing, leave: prep.leave, hasKey: prep.hasKey, placeOf: prep.placeOf, whoIs: prep.whoIs, restored: prep.restored, owedFromBefore: prep.owedFromBefore, recovery, waiting: prep.waiting, lostKeys: prep.lostKeys, bindings: prep.bindings, purposeOf: prep.purposeOf, keyState: prep.keyState, renew: prep.renew });
 }

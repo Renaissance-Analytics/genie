@@ -3,7 +3,7 @@ import { editFrom } from '../../core/files-panel.js';
 import { HostButton } from './HostButton.js';
 import { trayOf } from '../../core/row-tray.js';
 import type { QuestionImageDraft } from '../../core/question-images.js';
-import { ageLabel, revealOf, type Reveal } from '../../core/reveal.js';
+import { revealOf, type Reveal } from '../../core/reveal.js';
 import { ARC_WINDOW_SECONDS, arcsFor, type Point, type Rect } from '../../core/flight-arcs.js';
 import { FlightPaths } from './FlightPaths.js';
 import { ActivityLight, Button, Dropdown, Icon, Popover, Tabs } from '@particle-academy/react-fancy';
@@ -196,9 +196,9 @@ function DeliveryCell({ delivery, root }: { delivery: Delivery | null; root?: st
 /** The 32px agent row. */
 /** The badges' colours: an approval blocks an agent (amber), a question is the person's to answer (violet), the rest are quiet. */
 const BADGE_TONE: Record<WaitingKind, string> = {
-    approval: 'border-[var(--warning)]/50 bg-[var(--warning)]/10 text-[var(--warning)]',
-    question: 'border-[var(--accent)]/50 bg-[var(--accent)]/10 text-[var(--accent)]',
-    mail: 'border-[var(--success)]/40 bg-[var(--success)]/10 text-[var(--success)]',
+    approval: 'border-[var(--warning)]/50 bg-[var(--warning)]/10 text-[var(--warning-text)] dark:border-[var(--warning)]/50 dark:bg-[var(--warning)]/10 dark:text-[var(--warning-text)] dark:hover:bg-[var(--warning)]/15',
+    question: 'border-[var(--accent)]/50 bg-[var(--accent)]/10 text-[var(--accent-text)] dark:border-[var(--accent)]/50 dark:bg-[var(--accent)]/10 dark:text-[var(--accent-text)] dark:hover:bg-[var(--accent)]/15',
+    mail: 'border-[var(--success)]/40 bg-[var(--success)]/10 text-[var(--success-text)] dark:border-[var(--success)]/40 dark:bg-[var(--success)]/10 dark:text-[var(--success-text)] dark:hover:bg-[var(--success)]/15',
     todo: 'border-[var(--border-2)] text-[var(--fg-2)]',
     genie: 'border-[var(--border-2)] text-[var(--fg-2)]',
     stale: 'border-[var(--border-2)] text-[var(--fg-3)]',
@@ -336,7 +336,6 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
     switchOffer?: { offer: SwitchOffer; onSwitch: (provider: string, choose?: string) => void } | undefined;
 }) {
     const role = reveal ? (reveal.focus === row.id ? 'focus' : reveal.peers[row.id] ? 'peer' : 'dim') : null;
-    const peerLink = role === 'peer' ? reveal!.peers[row.id]! : null;
     const status = statusOf(row);
     const target = targetOf(row);
     const comms = commsOf(row);
@@ -460,10 +459,7 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
                 className="flex items-center gap-1.5 text-xs text-[var(--fg-2)]"
                 {...(comms && comms.count > 0 && onReveal ? { onMouseEnter: (event: ReactMouseEvent) => { onReveal(row.id); onArc?.enter(row.id, event); }, onMouseMove: (event: ReactMouseEvent) => onArc?.move(event), onMouseLeave: () => { onReveal(null); onArc?.leave(); } } : {})}
             >
-                {peerLink ? (
-                    // A peer in the reveal: its link to the focused row — messages · age of the newest.
-                    <span data-peer-link={row.id} className="font-mono text-[11px] text-[var(--violet-400)]">{`↔ ${peerLink.count} · ${ageLabel(peerLink.ageSeconds)}`}</span>
-                ) : comms ? (
+                {comms ? (
                     <>
                         <Icon name="users" size="sm" className="shrink-0 text-[var(--fg-4)]" />
                         <span className="font-mono tabular-nums">{comms.count}</span>

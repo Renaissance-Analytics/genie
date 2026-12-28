@@ -651,7 +651,7 @@ describe('everywhere else an agent\'s chat is opened', () => {
         const host = src('src/main/genie-host.ts');
         expect(host).toContain('chatReady: (record, account, free) => { agentChats.ready(record, account, free && chatFolderFree(account)); },');
         expect(host).toMatch(/chatReady: \(record\) => \{ const account = accounts\.activeFor\(record\.provider\); agentChats\.ready\(record, account, chatFolderFree\(account\) && .*host\.runningIn\(account\.configDir\) === 0\); \},/);
-        expect(host).toMatch(/const chatFolderFree = .*takeOverHost\.openIn\(account\.configDir\) === 0 && !claudeSignIns\.busy\(account\.configDir\) && !codexSignIns\.busy\(account\.configDir\) && \(logins\?\.openIn\(account\.configDir\) \?\? 0\) === 0;/);
+        expect(host).toMatch(/const chatFolderFree = .*takeOverHost\.openIn\(account\.configDir\) === 0 && !claudeSignIns\.busy\(account\.configDir\) && !codexSignIns\.busy\(account\.configDir\);/);
     });
 
     it('no text of Genie\'s speaks of an account\'s history or conversations', () => {

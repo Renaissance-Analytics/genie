@@ -1,10 +1,13 @@
-import { NEVER_EMPTY, type AgentSyncState, type AgentSyncView, type SyncAnswer, type SyncChoice, type SyncedHere, type SyncKey, type SyncRefused } from '../core/agent-sync-state.js';
+import { createHash } from 'node:crypto';
+import { NEVER_EMPTY, SYNC_KEYS, type AgentSyncState, type AgentSyncView, type SyncAnswer, type SyncChoice, type SyncedHere, type SyncKey, type SyncRefused, type WaitChoice } from '../core/agent-sync-state.js';
 import {
     KNOWN_KEYS, asPressed, changeBody, chosen, heldValues, keptOf, keysNamed, labelOf, linesOf, narrowed, observed, pendingKeys, privateKind, reconciled, sameValue, toPutHere, valuesOf,
     type Standing, type Values,
 } from '../core/agent-sync.js';
-import type { AgentRecord } from '../core/identity.js';
+import { NOTHING_ARRIVES, alsoOff, arrivalsOf, changedThere, historyOf, lastChanges, putOf, signOf, waitGroups, type Arrival, type Arriving, type Changes, type WaitGroup } from '../core/agent-arrivals.js';
+import type { AgentRecord, AgentPermissions } from '../core/identity.js';
 import { remoteAgentsOf } from './tynn-agent-identities.js';
+import { startWait, type StartWait } from './start-wait.js';
 import type { TynnSessionPort } from './tynn-agent-token.js';
 
 /**
@@ -19,6 +22,8 @@ import type { TynnSessionPort } from './tynn-agent-token.js';
  *   person chooses on the agent's page (core/agent-sync.ts `reconciled`).
  * - A TYNN FROM BEFORE REVISIONS says no `revision` with its agents. That is read anew each time: it gets the seven settings
  *   it knows, unnumbered, and the others stay on the list until it says one.
+ * - WHAT WAS CHANGED ELSEWHERE COMES HERE (Tynn #1277), at a sign-in, when Tynn is there again, and before a session starts. It goes on
+ *   between turns, a provider only while the agent is stopped. What lets the agent do more, and is somebody else's, waits for the click.
  * - NOT ALL AT ONCE. One request at a time, a few changes in a go, and the first request with no answer ends the go.
  */
 export interface SyncFile {
@@ -29,7 +34,19 @@ export interface SyncFile {
 }
 export interface SyncBinding { readonly userId: string; readonly projectId: string; readonly remoteId: string }
 /** `write`: the registry changed. `bound`: an agent was prepared, and may have its Tynn agent now. */
-export type SyncReason = 'start' | 'signed-in' | 'bound' | 'write' | 'retry';
+/** `back`: Tynn may be there again after a while without it. */
+export type SyncReason = 'start' | 'signed-in' | 'bound' | 'write' | 'retry' | 'back';
+/** What this machine can say and do for a setting that comes from Tynn. */
+export interface ArrivePorts {
+    /** Is that provider installed and signed in here? */
+    providerHere(provider: string): boolean;
+    /** `busy`: in a turn, or holding a question. `idle`: a session between turns. */
+    activity(agentId: string): 'stopped' | 'idle' | 'busy';
+    /** Put settings on this machine's record, by the same doors as the agent's settings page. */
+    put(agentId: string, settings: SyncedHere): Promise<SyncAnswer>;
+    /** When it is known whether somebody is signed in to Tynn. */
+    ready?(): Promise<unknown>;
+}
 export interface AgentSyncPorts {
     readonly file: SyncFile;
     /** The agents of the open workspaces. */
@@ -42,9 +59,13 @@ export interface AgentSyncPorts {
     tynn(): TynnSessionPort | null;
     /** Put a narrower access on this machine's record. */
     applyNarrower(agentId: string, settings: SyncedHere): Promise<void>;
+    /** Absent: nothing that was changed elsewhere goes on here. */
+    readonly arrive?: ArrivePorts;
     schedule(ms: number, run: () => void): () => void;
     newId(): string;
     log?(line: string): void;
+    /** The wait that all sessions' starts share. Absent = one of its own. */
+    readonly starts?: StartWait;
     /** How an agent stands changed: its page is told. */
     onView?(agentId: string): void;
 }
@@ -56,12 +77,16 @@ const CHANGES_A_GO = 10;
 const NEXT_GO_MS = 15_000;
 /** A change refused because the agent moved on is made again from what Tynn has now, this often in one go. */
 const TRIES = 5;
+/** Asked so short a time ago, a start does not ask again. */
+const FRESH_MS = 10_000;
+/** How far back one agent's history is read, in pages of 50. */
+const PAGES = 10;
 
 type Remote = NonNullable<ReturnType<typeof remoteAgentsOf>>[number] & { readonly revision?: unknown; readonly purpose?: unknown };
 interface Sending { readonly body: Record<string, unknown>; readonly values: Values }
-interface Entry extends Standing { readonly userId: string; readonly projectId: string; readonly agentId: string; readonly remoteId: string; /** Sent, and its answer not here yet. */ readonly sending?: Sending | undefined }
+interface Entry extends Standing { readonly userId: string; readonly projectId: string; readonly agentId: string; readonly remoteId: string; /** Sent, and its answer not here yet. */ readonly sending?: Sending | undefined; /** Who changed what in Tynn, as read at `rev`, and what the person said of it (Tynn #1277). */ readonly more?: (Arriving & { readonly rev: number }) | undefined }
 /** What was learned since Genie started. */
-interface Note { outcome?: Extract<AgentSyncState, 'waiting' | 'not-allowed' | 'archived' | 'gone'> | undefined; numbered?: boolean; readonly refused: Map<SyncKey, { readonly value: unknown; readonly why: string }> }
+interface Note { outcome?: Extract<AgentSyncState, 'waiting' | 'not-allowed' | 'archived' | 'gone'> | undefined; numbered?: boolean; readonly refused: Map<SyncKey, { readonly value: unknown; readonly why: string }>; /** What came and could not be put here, by its sign. */ readonly stays: Map<SyncKey, { readonly sign: string; readonly why: string }> }
 type Reply = { readonly status: number; readonly body: unknown };
 /** Tynn gave no answer, or none that says yes or no: later. */
 class Later extends Error {}
@@ -76,8 +101,17 @@ function parsed(text: string): Record<string, Entry> {
     for (const e of Object.values(list.agents)) {
         if (!isRecord(e) || ![e.userId, e.projectId, e.agentId, e.remoteId].every((v) => typeof v === 'string') || !isRecord(e.here) || !isRecord(e.seen) || (e.tynn !== null && !isRecord(e.tynn)) || !isRecord(e.clash) || !Array.isArray(e.kept)) throw new Error('not this list');
     }
-    return list.agents as unknown as Record<string, Entry>;
+    const entries = list.agents as unknown as Record<string, Entry>;
+    // What is known of the changes elsewhere can be read from Tynn again.
+    for (const [key, e] of Object.entries(entries)) if (e.more !== undefined && !(isRecord(e.more) && typeof e.more.rev === 'number' && isRecord(e.more.from) && isRecord(e.more.keep) && isRecord(e.more.allow))) entries[key] = { ...e, more: undefined };
+    return entries;
 }
+
+const tokenOf = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 24);
+/** An agent as it was when last looked at. */
+const asSeen = (agent: AgentRecord, seen: Values): AgentRecord => ({
+    ...agent, provider: seen.provider as AgentRecord['provider'], permissions: (seen.permissions as AgentPermissions[] | undefined)?.[0] ?? 'all', autoApprove: seen.auto_approve === true, accessScope: seen.access_scope as AgentRecord['accessScope'],
+});
 
 export function agentSyncQueue(ports: AgentSyncPorts) {
     let entries: Record<string, Entry> | null = null;
@@ -86,13 +120,20 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
     const bound = new Map<string, readonly SyncBinding[]>();
     const looked = new Map<string, string>();
     const shown = new Map<string, string>();
+    /** Agents something came for that goes on once they are in this state. */
+    const due = new Map<string, 'idle' | 'stopped'>();
+    const askedAt = new Map<string, number>();
+    const putting = new Map<string, Promise<unknown>>();
     let timer: (() => void) | null = null;
     let failures = 0;
+    /** Tynn was asked what it has and did not say: the next try asks for that too, not only for what waits here. */
+    let owed = false;
+    const starts = ports.starts ?? startWait({ schedule: ports.schedule });
     let running: Promise<unknown> = Promise.resolve();
     const inTurn = <T>(run: () => Promise<T>): Promise<T> => { const work = running.then(run, run); running = work.catch(() => {}); return work; };
 
     const log = (line: string) => ports.log?.(`tynn agent settings ${line}`);
-    const note = (key: string): Note => { let n = notes.get(key); if (!n) { n = { refused: new Map() }; notes.set(key, n); } return n; };
+    const note = (key: string): Note => { let n = notes.get(key); if (!n) { n = { refused: new Map(), stays: new Map() }; notes.set(key, n); } return n; };
     const signedIn = (): string | null => { const tynn = ports.tynn(); return tynn?.status().signedIn ? tynn.userId?.() ?? null : null; };
     /** Whose changes are made now: signed in, or the saved account. null: nobody's in particular. */
     const person = (): string | null => signedIn() ?? ports.tynn()?.savedUserId?.() ?? null;
@@ -123,6 +164,14 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
         });
     };
 
+    const arrivals = (e: Entry, agent: AgentRecord): { readonly [K in SyncKey]?: Arrival } => (ports.arrive ? arrivalsOf(e, e.more ?? NOTHING_ARRIVES, agent, (p) => ports.arrive!.providerHere(p)) : {});
+    /** One the person was told of, or kept their own of, and sets here now: Tynn's value was known, so this is the newer choice. */
+    const answered = (e: Entry, now: Values, agent: AgentRecord): Entry => {
+        const how = arrivals(e, asSeen(agent, e.seen)), here: Record<string, unknown> = { ...e.here };
+        for (const k of SYNC_KEYS) if (k !== 'provider' && k !== 'model' && (how[k]?.how === 'ask' || how[k]?.how === 'kept') && !sameValue(now[k], e.seen[k])) here[k] = e.tynn?.[k] ?? null;
+        return { ...e, here };
+    };
+
     /** Look at the agents: who has a Tynn agent, and what changed since the last look. The keys of the entries that did. */
     const observe = async (reason: SyncReason): Promise<Set<string>> => {
         const list = entries!, who = person(), changed = new Set<string>(), here = new Set<string>();
@@ -138,13 +187,14 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
                 const key = JSON.stringify([b.userId, b.projectId, agent.id]);
                 const was = list[key], kept = keptOf(agent);
                 if (was?.remoteId !== b.remoteId) { list[key] = { ...b, agentId: agent.id, here: now, seen: now, tynn: null, clash: {}, kept }; notes.delete(key); changed.add(key); continue; }
-                const next = { ...was, ...observed(was, now, kept, who === null || who === b.userId) };
+                const own = who === null || who === b.userId;
+                const next = { ...was, ...observed(own ? answered(was, now, agent) : was, now, kept, own) };
                 if (JSON.stringify(next.seen) !== JSON.stringify(was.seen) || JSON.stringify(next.kept) !== JSON.stringify(was.kept)) changed.add(key);
                 list[key] = next;
             }
         }
         for (const [key, e] of Object.entries(list)) if (!here.has(e.agentId) && ports.registered(e.agentId) === false) { delete list[key]; notes.delete(key); }
-        for (const id of [...bound.keys()]) if (!here.has(id)) { looked.delete(id); bound.delete(id); shown.delete(id); }
+        for (const id of [...bound.keys()]) if (!here.has(id)) { looked.delete(id); bound.delete(id); shown.delete(id); due.delete(id); askedAt.delete(id); }
         return changed;
     };
 
@@ -177,6 +227,63 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
         return found as Remote;
     };
 
+    /** Who changed what is on its way here, from Tynn's history. */
+    const whose = async (key: string, remote: Remote, user: string): Promise<void> => {
+        const e = entries![key]!, there = changedThere(e), was = e.more, rev = remote.revision as number;
+        if (there.length === 0 || (was?.rev === rev && there.every((k) => was.from[k] !== undefined))) return;
+        let found: Changes = {}, reached = false, before: number | null = null;
+        for (let page = 0; page < PAGES && !reached && !there.every((k) => found[k]); page++) {
+            const answer = await ask(user, `${pathOf(e.projectId)}/${encodeURIComponent(e.remoteId)}/revisions?limit=50${before === null ? '' : `&before=${before}`}`, 'GET');
+            const history = answer.status < 400 ? historyOf(answer.body) : null;
+            // No history to read: nothing is said of who it was.
+            if (history === null) { found = {}; break; }
+            found = lastChanges(history.rows, rev, user, found);
+            const oldest = history.rows.at(-1)?.revision as number | undefined;
+            reached = history.next === null || (was !== undefined && oldest !== undefined && oldest <= was.rev + 1);
+            if (before !== null && history.next !== null && history.next >= before) break;
+            before = history.next;
+        }
+        const from: Changes = { ...(reached && was ? was.from : {}), ...found };
+        const unknown = Object.fromEntries(there.filter((k) => from[k] === undefined).map((k) => [k, { rev: 0, by: null, at: null, own: false }]));
+        entries![key] = { ...entries![key]!, more: { rev, from: { ...from, ...unknown }, keep: was?.keep ?? {}, allow: was?.allow ?? {} } };
+    };
+    const signNow = (e: Entry, k: SyncKey): string => signOf(e.more?.from[k] ?? { rev: 0, by: null, at: null, own: false }, e.tynn?.[k]);
+
+    /** What came goes on here, as far as the agent is free for it. */
+    const take = async (key: string): Promise<void> => {
+        const arrive = ports.arrive, n = note(key), id = entries![key]!.agentId;
+        if (!arrive) return;
+        due.delete(id);
+        const units: (readonly SyncKey[])[] = [['provider', 'model'], ...SYNC_KEYS.filter((k) => k !== 'provider' && k !== 'model').map((k) => [k])];
+        for (const unit of units) {
+            const agent = ports.agents().find((a) => a.id === id), e = entries![key]!;
+            if (!agent) return;
+            const how = arrivals(e, agent), keys = unit.filter((k) => how[k]?.how === 'apply');
+            const values: Partial<Record<SyncKey, unknown>> = Object.fromEntries(keys.map((k) => [k, e.tynn![k] ?? null]));
+            const list = unit[0] === 'skills_off' || unit[0] === 'mcp_off' ? unit[0] : null;
+            // Somebody else switched one off and another on again: the first is off now, the second waits.
+            if (list !== null && how[list]?.how === 'ask' && !sameValue(alsoOff(e, list), e.seen[list])) values[list] = alsoOff(e, list);
+            const all = Object.keys(values) as SyncKey[];
+            if (all.length === 0 || all.every((k) => n.stays.get(k)?.sign === signNow(e, k))) continue;
+            const first = how[all[0]!]!, at = arrive.activity(id);
+            if (all.includes('provider') ? at !== 'stopped' : !(first.how === 'apply' && (first.narrows || first.allowed)) && at === 'busy') {
+                due.set(id, all.includes('provider') ? due.get(id) ?? 'stopped' : 'idle');
+                continue;
+            }
+            looked.delete(id);
+            const work = arrive.put(id, putOf(values)).catch((error: unknown): SyncAnswer => { log(`agent=${id} not put here code=${said(error)}`); return { ok: false, reason: 'Genie could not write it down.' }; });
+            putting.set(id, work);
+            const done = await work;
+            putting.delete(id);
+            const now = ports.agents().find((a) => a.id === id);
+            if (!now) return;
+            const has = valuesOf(now, (e.seen.purpose ?? null) as string | null), there = all.filter((k) => sameValue(has[k], values[k]));
+            entries![key] = { ...e, here: { ...e.here, ...Object.fromEntries(there.map((k) => [k, values[k]])) }, seen: { ...e.seen, ...Object.fromEntries(there.map((k) => [k, values[k]])) } };
+            for (const k of all) if (!there.includes(k)) n.stays.set(k, { sign: signNow(e, k), why: done.ok ? 'It was changed here meanwhile.' : done.reason });
+            log(`agent=${id} taken from Tynn ${there.join(',') || 'nothing'}${there.length < all.length ? ` not ${all.filter((k) => !there.includes(k)).join(',')}` : ''}`);
+        }
+    };
+
     /** Bring one entry to where Tynn has it all, or to why not. False: this go has made its share of changes. */
     const settle = async (key: string, found: Remote | undefined, user: string, go: { made: number }): Promise<boolean> => {
         const all = entries!, n = note(key);
@@ -202,6 +309,7 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
                     try { await ports.applyNarrower(e.agentId, narrower); set(narrowed(all[key]!)); log(`agent=${e.agentId} narrower applied ${Object.keys(narrower).join(',')}`); }
                     catch (error) { log(`agent=${e.agentId} narrower not applied code=${said(error)}`); set({ clash: Object.fromEntries(Object.entries(next.clash).map(([k, c]) => [k, c?.applied ? {} : c])) }); }
                 }
+                if (ports.arrive && n.numbered) { await whose(key, remote, user); await take(key); }
                 const keys = sendable(key, all[key]!);
                 n.outcome = undefined;
                 if (keys.length === 0) return true;
@@ -241,22 +349,23 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
         return false;
     };
 
-    const wait = (ms: number): void => { timer?.(); timer = ports.schedule(ms, () => { timer = null; void look('retry'); }); };
+    const wait = (ms: number): void => { timer?.(); timer = ports.schedule(ms, () => { timer = null; void look(owed ? 'back' : 'retry'); }); };
     const noWait = (): void => { timer?.(); timer = null; };
 
     /** Ask Tynn about what is due, one agent after another. `only`: just these. */
-    const contact = async (reason: SyncReason, changed: ReadonlySet<string>, only: ReadonlySet<string> | null): Promise<void> => {
+    const contact = async (reason: SyncReason, changed: ReadonlySet<string>, only: ReadonlySet<string> | null, first?: { readonly key: string; readonly settled: () => void }): Promise<void> => {
         const user = signedIn();
         if (user === null) { noWait(); failures = 0; return; }
-        const all = reason === 'start' || reason === 'signed-in';
+        const all = reason === 'start' || reason === 'signed-in' || reason === 'back';
         const due = Object.entries(entries!).filter(([key, e]) => {
             if (e.userId !== user || (only !== null && !only.has(key))) return false;
             const n = note(key);
-            if (all) { n.refused.clear(); delete n.numbered; return true; }
+            if (first !== undefined) return true;
+            if (all) { if (reason !== 'back') n.refused.clear(); n.stays.clear(); delete n.numbered; return true; }
             // Said once, it is not asked again by what else happens here: only for a new change, or when the agent starts.
             if (n.outcome !== undefined && n.outcome !== 'waiting' && !changed.has(key) && reason !== 'bound') return false;
             return e.sending !== undefined || e.tynn === null || sendable(key, e).length > 0;
-        }).map(([key]) => key);
+        }).map(([key]) => key).sort((a, b) => Number(b === first?.key) - Number(a === first?.key));
         if (due.length === 0) return;
         const go = { made: 0 };
         let more = false;
@@ -265,17 +374,21 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
                 const keys = due.filter((key) => entries![key]!.projectId === projectId);
                 const agents = await list(user, projectId);
                 for (const key of keys) {
+                    askedAt.set(entries![key]!.agentId, Date.now());
                     if (agents === null) { note(key).outcome = 'not-allowed'; continue; }
                     if (!await settle(key, agents.find((a) => a.id === entries![key]!.remoteId), user, go)) more = true;
+                    if (key === first?.key) first.settled();
                 }
             }
             await save();
             failures = 0;
+            if (all) owed = false;
             if (more) wait(NEXT_GO_MS); else if (only === null) noWait();
         } catch (error) {
             if (!(error instanceof Later)) { log(`stopped code=${said(error)}`); }
             for (const key of due) { const n = note(key); if (n.outcome === undefined) n.outcome = 'waiting'; }
             if (signedIn() === null) { noWait(); failures = 0; return; }
+            if (all || first !== undefined) owed = true;
             wait(RETRY_MS[Math.min(failures, RETRY_MS.length - 1)]!);
             failures += 1;
         }
@@ -306,6 +419,20 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
         const who = person();
         return Object.entries(entries ?? {}).find(([, e]) => e.agentId === agentId && (who === null || e.userId === who)) ?? null;
     };
+    const waiting = (key: string): readonly WaitGroup[] => {
+        const e = entries![key]!, agent = ports.agents().find((a) => a.id === e.agentId);
+        return agent && ports.arrive && note(key).outcome !== 'gone' && note(key).outcome !== 'archived' ? waitGroups(e, e.more ?? NOTHING_ARRIVES, arrivals(e, agent), tokenOf) : [];
+    };
+    /** What came from elsewhere, as the page says it. */
+    const comes = (key: string): Pick<AgentSyncView, 'waits' | 'stays' | 'comes'> => {
+        const e = entries![key]!, agent = ports.agents().find((a) => a.id === e.agentId), n = note(key);
+        if (!agent) return {};
+        const how = Object.entries(arrivals(e, agent)) as [SyncKey, Arrival][];
+        const refused = (k: SyncKey) => { const s = n.stays.get(k); return s?.sign === signNow(e, k) ? s.why : null; };
+        const waits = waiting(key).map(({ by, at, words, token }) => ({ by, at, words, token }));
+        const stays = how.flatMap(([k, a]) => { if (a.how === 'stays') return [a.why]; const why = a.how === 'apply' ? refused(k) : null; return why === null ? [] : [`${labelOf(k)}: Tynn’s value could not be used here. ${why}`]; });
+        return { ...(waits.length > 0 ? { waits } : {}), ...(stays.length > 0 ? { stays } : {}), ...(how.some(([k, a]) => a.how === 'apply' && refused(k) === null) ? { comes: true as const } : {}) };
+    };
     const view = (agentId: string): AgentSyncView | null => {
         if (entries === null) return (bound.get(agentId)?.length ?? 0) > 0 ? { state: 'unreadable' } : null;
         const found = mine(agentId);
@@ -315,11 +442,11 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
         const pending = pendingKeys(e).length > 0;
         if (outcome === 'not-allowed') return pending ? { state: 'not-allowed' } : null;
         const lines = linesOf(e), refused = refusedOf(key, e);
-        const more = { ...(lines.length > 0 ? { lines } : {}), ...(refused.length > 0 ? { refused } : {}) };
+        const more = { ...(lines.length > 0 ? { lines } : {}), ...(refused.length > 0 ? { refused } : {}), ...comes(key) };
         if (lines.length > 0) return { state: 'clash', ...more };
         if (refused.length > 0) return { state: 'refused', ...more };
-        if (pending || e.sending !== undefined) return { state: 'waiting' };
-        return e.tynn === null ? null : { state: 'synced' };
+        if (pending || e.sending !== undefined) return { state: 'waiting', ...more };
+        return e.tynn === null ? null : { state: 'synced', ...more };
     };
     const tell = (): void => {
         for (const { id } of ports.agents()) {
@@ -337,6 +464,84 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
         /** When what was begun has ended. */
         settled: async (): Promise<void> => { await running; },
         view,
+        /** The agents that wait for the person's word, one entry a person who changed something. */
+        waiting: (): { readonly agentId: string; readonly by: string | null; readonly at: string | null; readonly words: string; readonly token: string }[] => {
+            if (entries === null || !ports.arrive) return [];
+            return ports.agents().flatMap(({ id }) => { const found = mine(id); return found ? waiting(found[0]).map(({ by, at, words, token }) => ({ agentId: id, by, at, words, token })) : []; });
+        },
+        /** An agent's session has changed: what came for it goes on if it is free now. */
+        free: (agentId: string): void => {
+            const needs = due.get(agentId);
+            if (needs === undefined || !ports.arrive) return;
+            const at = ports.arrive.activity(agentId);
+            if (at !== 'stopped' && at !== needs) return;
+            void inTurn(async () => {
+                const found = entries === null ? null : mine(agentId);
+                if (!found || !due.has(agentId)) return;
+                await take(found[0]);
+                try { await save(); } catch { /* It is on the agent's record, and found equal at the next look. */ }
+                tell();
+            });
+        },
+        /**
+         * BEFORE A SESSION STARTS: what was changed elsewhere, if Tynn says it soon (start-wait.ts). Slow, away, refusing or signed out,
+         * the session starts with what is here, and Tynn is asked again by itself. One question answers for every agent of the project.
+         */
+        beforeStart: async (agentId: string): Promise<void> => {
+            const arrive = ports.arrive;
+            if (!arrive) return;
+            const fresh = () => Date.now() - (askedAt.get(agentId) ?? 0) < FRESH_MS;
+            let over = starts.left() <= 0, settled = (): void => {};
+            // Its own are here: it does not wait for the others'.
+            const mineAreHere = new Promise<void>((done) => { settled = done; });
+            const work = (async () => {
+                await arrive.ready?.();
+                if (signedIn() === null) return;
+                await inTurn(async () => {
+                    // Its session has started: one try for all of them is enough, and the person's click does not stand behind theirs.
+                    if (over) { owed = true; if (timer === null) wait(RETRY_MS[0]!); return; }
+                    if (signedIn() === null || !await load()) return;
+                    const changed = await observe('write');
+                    const found = mine(agentId);
+                    if (!found) return;
+                    if (fresh()) await take(found[0]); else await contact('bound', changed, new Set([...Object.entries(entries!).filter(([, e]) => e.userId === found[1].userId && e.projectId === found[1].projectId).map(([key]) => key), ...changed]), { key: found[0], settled });
+                    try { await save(); } catch { /* As above. */ }
+                    tell();
+                });
+            })().catch((error: unknown) => { log(`agent=${agentId} not asked for before its start code=${said(error)}`); });
+            if (!over) {
+                await starts.within(Promise.race([work, mineAreHere]));
+                over = true;
+            }
+            // A provider being changed is not started beside itself.
+            await putting.get(agentId);
+        },
+        /** THE PERSON'S WORD on what somebody else changed. `token` is the line they read: another one since is not agreed to. */
+        decide: (agent: AgentRecord, choice: WaitChoice, token: string): Promise<SyncAnswer> => inTurn(async () => {
+            if (entries !== null) { looked.delete(agent.id); await observe('write'); }
+            const found = entries === null ? null : mine(agent.id);
+            const group = found ? waiting(found[0]).find((g) => g.token === token) : undefined;
+            if (!found || !group) { tell(); return { ok: false, reason: 'This is no longer waiting as it was shown. Look at the agent’s page again.' }; }
+            const [key] = found, n = note(key), before = entries![key]!, field = choice === 'allow' ? 'allow' : 'keep';
+            for (const k of group.keys) n.stays.delete(k);
+            const more = before.more ?? { ...NOTHING_ARRIVES, rev: 0 };
+            entries![key] = { ...before, more: { ...more, [field]: { ...more[field], ...Object.fromEntries(group.keys.map((k) => [k, signNow(before, k)])) } } };
+            try { await save(); } catch { entries![key] = before; return { ok: false, reason: 'Genie could not write this down. Try again.' }; }
+            let refused: string | undefined;
+            if (choice === 'allow') {
+                await take(key);
+                refused = group.keys.map((k) => n.stays.get(k)?.why).find((why) => why !== undefined);
+                // Not in force, so not agreed for good either: it waits as before, and can be pressed again.
+                if (refused !== undefined) {
+                    for (const k of group.keys) n.stays.delete(k);
+                    const now = entries![key]!;
+                    entries![key] = { ...now, more: { ...now.more!, allow: more.allow } };
+                }
+                try { await save(); } catch { /* As above. */ }
+            }
+            tell();
+            return refused === undefined ? { ok: true } : { ok: false, reason: refused };
+        }),
         /**
          * THE PERSON'S CHOICE on a line of the agent's page. `seen`: Tynn's value as the line showed it, the one they agree to.
          * `apply` puts settings on this machine's record, by the same doors as the agent's settings page.

@@ -2,17 +2,19 @@ import { COPY_DETAIL_OPTION, deckCopyText, type DeckItem } from './deck.js';
 import { TRUST_DECK_ID } from './gen-ca.js';
 import { ELEVATION_WAITING_DECK_ID } from './elevation-waiting.js';
 import { HOSTS_APPROVAL_DECK_ID, HOSTS_APPROVE_OPTION, HOSTS_LATER_OPTION } from './hosts-approval.js';
-import { MAIN_ERROR_DECK_PREFIX } from './main-errors.js';
+import { MAIN_ERROR_DECK_PREFIX, OPEN_UPDATE_LOG_OPTION, OPEN_UPDATES_OPTION } from './main-errors.js';
 import { SITE_REACH_DECK_PREFIX, SITE_REACH_LATER_OPTION, SITE_REACH_OPEN_OPTION, siteReachUrl } from './site-reach.js';
 import { ATTACH_DECK_PREFIX } from './attach-report.js';
 import { LIMIT_NOTICE_DECK_PREFIX } from './limit-alerts.js';
 import { ACCOUNT_STAYS_DECK_PREFIX } from './account-stays.js';
+import { AGENT_WIDER_DECK_PREFIX, widerIn } from './agent-arrivals.js';
 import { PLAYWRIGHT_NOTICE_DECK_PREFIX } from './playwright-managed.js';
 import { PHP_PATCH_DECK_PREFIX } from './php-releases.js';
 import { COMPLIANCE_DECK_PREFIX } from './compliance/consent.js';
 import { TYNN_APPROVAL_DECK_PREFIX } from './tynn-approvals.js';
-import { COUNCIL_DECK_PREFIX, COUNCILS_STOPPED_ID } from './council-deck.js';
+import { COUNCIL_DECK_PREFIX, COUNCILS_STOPPED_ID, isCouncilChange } from './council-deck.js';
 import { STALLED_DECK_PREFIX } from './hung-call.js';
+import { MAIL_CLOSED_DECK_ID, MAIL_EMPTY_OPTION } from './mail-closed.js';
 import { NOT_SAVED_DECK_PREFIX, SAVE_CHAT_OPTION } from './not-saved.js';
 import { isAlertUrl, SECURITY_DECK_PREFIX, SECURITY_DISMISS_OPTION, SECURITY_OPEN_OPTION } from './security-notices.js';
 
@@ -68,8 +70,12 @@ export type DeckCommand =
     | { kind: 'answer-compliance'; id: string; optionId: string }
     /** Something a host could not restore on a rebuilt machine (core/attach-report.ts, Tynn #419): its action, or Dismiss. */
     | { kind: 'attach'; id: string; optionId: string }
+    /** Somebody else let an agent do more (core/agent-arrivals.ts, Tynn #1277): it may here, or keeps what it has here. */
+    | { kind: 'agent-wider'; agentId: string; token: string; choice: 'allow' | 'keep' }
     /** A chat that is not being saved (core/not-saved.ts, Tynn #1251): save it now. */
     | { kind: 'save-chat'; agentId: string }
+    /** The agents' mail cannot be opened (core/mail-closed.ts, Tynn #1257): try it now, or start with an empty mailbox. */
+    | { kind: 'open-mail'; empty: boolean }
     /** A turn Genie ended as stalled (core/hung-call.ts, Tynn #855): Stop the agent, Restart it, or put the item away. */
     | { kind: 'stalled-turn'; agentId: string; action: 'stop' | 'restart' | 'dismiss' }
     /** Open an editable issue draft for an internal error; the diagnostic log stays local (#636). */
@@ -78,6 +84,8 @@ export type DeckCommand =
     | { kind: 'retry-host-copy'; id: string }
     /** Open the item's log: an internal error ID selects the window log; other items use lifecycle.log. */
     | { kind: 'open-lifecycle-log'; id?: string }
+    /** Open the launcher's Updates window, for its update that failed (Tynn #1363). */
+    | { kind: 'open-launcher-updates'; id: string }
     | { kind: 'refused'; reason: string };
 
 const refuse = (reason: string): DeckCommand => ({ kind: 'refused', reason });
@@ -189,7 +197,7 @@ export function resolveDeckAnswer(item: DeckItem, optionId: string, note = ''): 
         return refuse(`this question was raised on ${host} and must be answered there`);
     }
     if (item.answer.kind === 'form') return refuse('this question needs the full form; there is no one-click answer');
-    if (!item.answer.options.some((o) => o.id === optionId)) return refuse(`${optionId} is not one of this item’s options`);
+    if (!item.answer.options.some((o) => o.id === optionId)) return refuse((isCouncilChange(item.id) ? item.why : undefined) ?? `${optionId} is not one of this item’s options`);
 
     switch (item.source) {
         case 'agent-question':
@@ -226,6 +234,10 @@ export function resolveDeckAnswer(item: DeckItem, optionId: string, note = ''): 
             if (item.id.startsWith(LIMIT_NOTICE_DECK_PREFIX)) return { kind: 'dismiss-limit-alert', id: item.id };
             if (item.id.startsWith(ACCOUNT_STAYS_DECK_PREFIX)) return { kind: 'dismiss-account-stays', id: item.id };
             if (item.id.startsWith(COMPLIANCE_DECK_PREFIX)) return { kind: 'answer-compliance', id: item.id, optionId };
+            if (item.id.startsWith(AGENT_WIDER_DECK_PREFIX)) {
+                const wider = widerIn(item.id);
+                if (wider && (optionId === 'allow' || optionId === 'keep')) return { kind: 'agent-wider', ...wider, choice: optionId };
+            }
             if (item.id.startsWith(ATTACH_DECK_PREFIX)) return { kind: 'attach', id: item.id, optionId };
             if (item.id.startsWith(STALLED_DECK_PREFIX)) {
                 const agentId = item.id.slice(STALLED_DECK_PREFIX.length);
@@ -234,6 +246,7 @@ export function resolveDeckAnswer(item: DeckItem, optionId: string, note = ''): 
             }
             // A CHAT THAT IS NOT BEING SAVED (Tynn #1251): its one button, here and in the chat.
             if (item.id.startsWith(NOT_SAVED_DECK_PREFIX) && optionId === SAVE_CHAT_OPTION) return { kind: 'save-chat', agentId: item.id.slice(NOT_SAVED_DECK_PREFIX.length) };
+            if (item.id === MAIL_CLOSED_DECK_ID) return { kind: 'open-mail', empty: optionId === MAIL_EMPTY_OPTION };
             if (item.id.startsWith(PLAYWRIGHT_NOTICE_DECK_PREFIX)) return { kind: 'playwright-install', id: item.id, retry: optionId === 'retry' };
             if (item.id === COUNCILS_STOPPED_ID) return { kind: 'answer-council', id: item.id, optionId, note: '' };
             if (item.id.startsWith(PHP_PATCH_DECK_PREFIX)) return { kind: 'dismiss-php-patch', id: item.id };
@@ -245,6 +258,8 @@ export function resolveDeckAnswer(item: DeckItem, optionId: string, note = ''): 
                 // An action that does something (Tynn #693), beside Dismiss.
                 if (optionId === 'retry') return { kind: 'retry-host-copy', id: item.id };
                 if (optionId === 'report') return { kind: 'report-main-error', id: item.id };
+                if (optionId === OPEN_UPDATES_OPTION) return { kind: 'open-launcher-updates', id: item.id };
+                if (optionId === OPEN_UPDATE_LOG_OPTION) return { kind: 'open-lifecycle-log', id: item.id };
                 if (optionId === 'open-log') return { kind: 'open-lifecycle-log', ...(item.answer.kind === 'inline' && item.answer.options.some((o) => o.id === 'report') ? { id: item.id } : {}) };
                 return { kind: 'dismiss-main-error', id: item.id };
             }

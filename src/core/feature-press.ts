@@ -192,6 +192,8 @@ export const FEATURE_PRESSES = {
     'remote.setMode': { ids: (a) => [a.label], lanes: (a) => [`driver ${a.label}`] },
     'remote.setAgentMail': { ids: (a) => [a.id], lanes: (a) => [`contact ${a.id}`] },
     'remote.unlock': { lanes: on('remote') },
+    // Tynn is asked whether the machine is still locked, as the window comes back: a question, beside anything.
+    'remote.askLock': { ...quiet, lanes: NONE },
     'remote.restart': { ...once, lanes: on('remote') },
     'remote.allowFirewall': { lanes: on('firewall') },
     'remote.removeFirewall': { lanes: on('firewall') },

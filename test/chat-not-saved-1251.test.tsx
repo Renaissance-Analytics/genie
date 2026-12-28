@@ -91,7 +91,8 @@ describe('rows that cannot be written', () => {
         expect(rows.state).not.toBeNull();
         store.fault = null;
         await vi.waitFor(async () => { expect(await notes(store)).toEqual(['a']); }, { timeout: 10_000 });
-        expect(rows.state).toBeNull();
+        // The row is in the file before the write has returned: only then is the chat no longer said to be unsaved.
+        await vi.waitFor(() => { expect(rows.state).toBeNull(); }, { timeout: 10_000 });
     });
 
     it('within a bound: past it the oldest go, are counted, and it is said', async () => {

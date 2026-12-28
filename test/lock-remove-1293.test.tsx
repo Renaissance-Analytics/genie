@@ -35,7 +35,7 @@ function host(answers: Record<string, Said | Said[]>, over: { removed?: boolean 
             return { ok: said.status < 300, status: said.status, json: async () => { if (said.body === undefined) throw new Error('not JSON'); return said.body; } };
         } }),
         workstation: () => (off ? { registered: false, removed: true, reason: 'removed' } : { registered: true, workstationId: 'ws_own' }),
-        endSessions: async () => { order.push('sessions'); }, nowRestricted: () => { order.push('role'); }, removed: async (id) => { order.push(`removed ${id}`); off = true; }, addAgain: async () => { order.push('add'); off = false; return { ok: true }; },
+        endSessions: async () => { order.push('sessions'); }, nowRestricted: () => { order.push('role'); }, locked: async (id) => { order.push(`locked ${id}`); }, removed: async (id) => { order.push(`removed ${id}`); off = true; }, addAgain: async () => { order.push('add'); off = false; return { ok: true }; },
     });
     return { api, asked, bodies, order, lines };
 }
@@ -45,9 +45,12 @@ describe('genie-host locks this machine', () => {
     it('at Tynn, by its pairing and with no machine named; then everybody\'s right is asked again at once', async () => {
         const h = host({ ...HERE, [`POST ${OWN}/lock`]: DONE });
         expect(await h.api.lock()).toEqual({ ok: true });
-        expect(h.order).toEqual([`GET ${OWN}`, `POST ${OWN}/lock`, 'sessions']);
+        expect(h.order).toEqual([`GET ${OWN}`, `POST ${OWN}/lock`, 'locked ws_own', 'sessions']);
         expect(h.bodies).toEqual([]);
-        expect(await host({ ...HERE, [`POST ${OWN}/lock`]: { status: 409, body: { message: 'There is nothing to lock.' } } }).api.lock()).toEqual({ ok: false, reason: 'There is nothing to lock.' });
+        const no = host({ ...HERE, [`POST ${OWN}/lock`]: { status: 409, body: { message: 'There is nothing to lock.' } } });
+        expect(await no.api.lock()).toEqual({ ok: false, reason: 'There is nothing to lock.' });
+        // Nobody is cut off by a lock Tynn did not set.
+        expect(no.order).toEqual([`GET ${OWN}`, `POST ${OWN}/lock`]);
     });
     it('never a cloud machine, nor one it cannot tell from a cloud machine', async () => {
         const cloud = host({ ...CLOUD, [`POST ${OWN}/lock`]: DONE });
@@ -177,7 +180,7 @@ describe('the page', () => {
         let status = 'active';
         const w = waits(), api = await page(async () => reading({ status }), { lock: w.fn });
         await press('[data-action="lock-machine"]');
-        expect(q('[data-lock-machine]')!.textContent).toMatch(/Everybody connected through Tynn is cut off now, you included.*Nobody can connect through Tynn until you unlock it\..*You unlock it on tynn\.example, not here/);
+        expect(q('[data-lock-machine]')!.textContent).toMatch(/Everybody connected from somewhere else is cut off now, you included\. Nobody can connect until you unlock it\.You unlock it on tynn\.example, not here/);
         expect(w.fn).not.toHaveBeenCalled();
         await press('[data-action="lock-confirm"]');
         expect([q('[data-action="lock-confirm"]')!.getAttribute('aria-busy'), q('[data-action="lock-confirm"]')!.disabled]).toEqual(['true', true]);
@@ -297,23 +300,34 @@ describe('the page', () => {
         await page(reading({ role: 'drone' }, { shares: [] }));
         expect(q('[data-access-not-let-in]')).toBeNull();
     });
-    it('devices paired with a PIN come in without Tynn: said, with the way there, to somebody who has one, and to nobody else', async () => {
+    it('devices paired with a PIN come in without Tynn: letting fewer in and removing leave them, said with the way there to somebody who has one, and to nobody else', async () => {
         const open = vi.fn();
         await page(reading(), {}, open);
-        for (const b of ['lock-machine', 'let-in-change']) {
+        for (const b of ['remove-machine', 'let-in-change']) {
             await press(`[data-action="${b}"]`);
             expect(q('[data-access-by-pin]')!.textContent, b).toBe('Devices paired with a PIN are not affected. See Remote access');
             await press('[data-action="see-remote-access"]'); await press('[data-action="dialog-cancel"]');
         }
         expect(open).toHaveBeenCalledTimes(2);
         await page(reading());
-        for (const b of ['lock-machine', 'let-in-change']) { await press(`[data-action="${b}"]`); expect(q('[data-access-by-pin]'), b).toBeNull(); await press('[data-action="dialog-cancel"]'); }
+        for (const b of ['remove-machine', 'let-in-change']) { await press(`[data-action="${b}"]`); expect(q('[data-access-by-pin]'), b).toBeNull(); await press('[data-action="dialog-cancel"]'); }
+    });
+    it('the lock cuts them off too: said to somebody who has one, and no longer that they are not affected', async () => {
+        await page(reading(), {}, () => {});
+        await press('[data-action="lock-machine"]');
+        expect(q('[data-lock-paired]')!.textContent).toBe('Devices paired with a PIN are cut off too. After the unlock they connect again, without pairing again.');
+        expect(q('[data-access-by-pin]')).toBeNull();
+        await press('[data-action="dialog-cancel"]');
+        await page(reading());
+        expect(words()).toMatch(/Cuts off everybody connected from somewhere else, devices paired with a PIN too, and nobody can connect\./);
+        await press('[data-action="lock-machine"]');
+        expect(q('[data-lock-paired]')).toBeNull();
     });
     it('Settings says whether there is such a device, and leads to Remote access', async () => {
         for (const devices of [[], [{ id: 'd1' }]]) {
             const gone = vi.fn();
             await act(async () => { root.render(<SettingsSurface data={{ ...EMPTY_FEATURES, settings: { values: {} }, remote: { devices } as never }} onAction={() => {}} onNavigate={gone} section="access" access={{ read: async () => reading() } as unknown as WhoHasAccessApi} />); });
-            await press('[data-action="lock-machine"]');
+            await press('[data-action="let-in-change"]');
             expect(q('[data-access-by-pin]') !== null).toBe(devices.length > 0);
             if (devices.length > 0) { await press('[data-action="see-remote-access"]'); expect(gone.mock.calls).toEqual([['genie://settings/remote']]); }
             await press('[data-action="dialog-cancel"]');

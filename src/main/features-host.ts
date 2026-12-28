@@ -84,7 +84,7 @@ export interface HostFeaturesPorts {
     readonly settings: Pick<SettingsStore, 'snapshot' | 'get' | 'set' | 'reset' | 'onChange'>;
     readonly knowledge: Pick<KnowledgeStore, 'summaries' | 'search' | 'add' | 'get'>;
     readonly flows: FlowsApi;
-    readonly inbox: Pick<InboxStore, 'all' | 'unread' | 'involving' | 'send' | 'receive' | 'attachmentForPerson' | 'deleteThread' | 'onSend' | 'onRead'>;
+    readonly inbox: Pick<InboxStore, 'all' | 'unread' | 'involving' | 'send' | 'receive' | 'attachmentForPerson' | 'deleteThread' | 'onSend' | 'onRead'> & Partial<Pick<InboxStore, 'closed' | 'onOpen'>>;
     readonly attention: Pick<AttentionStore, 'asked'>;
     readonly roster: () => readonly AgentRecord[];
     readonly workspaceSlugs?: () => ReadonlyMap<string, string>;
@@ -230,7 +230,7 @@ export class HostFeatures {
         } });
         const changed = () => this.#changed();
         this.#mail = ports.mail ? new PersonMail(ports.mail, changed) : null;
-        this.#offs = [ports.settings.onChange(changed), ports.flows.onChange(changed), ports.inbox.onSend(changed), ports.inbox.onRead(changed)];
+        this.#offs = [ports.settings.onChange(changed), ports.flows.onChange(changed), ports.inbox.onSend(changed), ports.inbox.onRead(changed), ports.inbox.onOpen?.(changed) ?? (() => undefined)];
         if (h) this.#offs.push(h.api.engines.onChange(changed), h.api.sites.onChange(changed), h.processes.onChange(changed),
             h.supervisor.onChange(changed), h.supervisor.onOutput(changed), h.api.onFrontDoorChange(changed), h.api.onDockerChange(changed), h.api.trust.onVerdict(changed));
         if (m) this.#offs.push(m.onChange(changed));
@@ -357,6 +357,9 @@ export class HostFeatures {
         if (action.kind === 'remote.setAgentMail' && context.origin !== 'local-window') {
             throw new Error('whose agents may write here is set on this machine’s own screen, never from another device');
         }
+        if (action.kind === 'remote.askLock' && context.origin !== 'local-window') {
+            throw new Error('whether this machine is still locked is asked on its own screen, never from another device');
+        }
         const machine = this.ports.machine?.effectsFor?.(context) ?? this.ports.machine?.effects;
         const tc = machine?.toolchain;
         // This caller's elevation (Tynn #973): an elevated install or update asks THIS connection for the password, or another that asked for the same.
@@ -401,7 +404,7 @@ export class HostFeatures {
                 || (this.#machine ? await applyMachineFeatureAction(this.#machine, action, state, next, effects) : false)
                 || (this.#hosting ? await applyToolchainCoreFeatureAction(this.#hosting, action, state, next, effects, this.#repairingCli, this.#checkControl) : false)
                 // "Open <name> in your browser" ends in the person's normal browser, from the window they clicked in (Tynn #743).
-                || (deck ? await applyDeckFeatureAction({ ...deck, ...(context.isOwner ? {} : { guest: true }), ...(hasFullControl(context) ? {} : { tynnApprovals: undefined, complianceDoor: undefined, councilNotices: undefined }), ...(ui?.mainErrors ? { mainErrors: ui.mainErrors } : {}), ...(ui?.openExternal ? { openExternal: ui.openExternal } : {}) }, action) : false)
+                || (deck ? await applyDeckFeatureAction({ ...deck, ...(context.isOwner ? {} : { guest: true }), ...(hasFullControl(context) ? {} : { tynnApprovals: undefined, complianceDoor: undefined, councilNotices: undefined, agentWider: undefined }), ...(ui?.mainErrors ? { mainErrors: ui.mainErrors } : {}), ...(ui?.openExternal ? { openExternal: ui.openExternal } : {}) }, action) : false)
                 || await applyFeatureControlAction({ ...(this.#machine ? { pairing: this.#machine.pairing } : {}), routes: () => this.#hosting?.routes() ?? [] }, action, next,
                     { ...effects, ...this.ports.system, ...(ui?.rendererNotice ? { rendererNotice: ui.rendererNotice } : {}),
                         ...(ui?.browser ? { browser: ui.browser } : {}),

@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,6 +10,7 @@ import { AttentionStore } from '../src/main/attention-store.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import type { IssueWatchRefreshAnswer } from '../src/main/issue-watch-client.js';
 import { genieTools, type Caller } from '../src/main/mcp-tools.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * WHAT IS OPEN ON GITHUB, ASKED FOR (Tynn #806; Genie 1's `checkIssues` and the count line on every imDone — "so an agent
@@ -45,7 +46,7 @@ describe('the tools', () => {
         inbox = await InboxStore.open(dir);
         attention = await AttentionStore.open(dir, inbox);
     });
-    afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+    afterEach(async () => { await rmHome(dir, { recursive: true, force: true }); });
 
     const tools = (summary: IssueWatchSummary) => genieTools({
         inbox, attention, roster: () => [atlas], resolveCaller: (id) => (id === 't-atlas' ? caller : null),
@@ -89,7 +90,7 @@ describe('checkIssues(refresh: true) — Tynn reads GitHub now', () => {
         inbox = await InboxStore.open(dir);
         attention = await AttentionStore.open(dir, inbox);
     });
-    afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+    afterEach(async () => { await rmHome(dir, { recursive: true, force: true }); });
 
     function rig(answer: IssueWatchRefreshAnswer) {
         const asked: string[] = [];

@@ -1,5 +1,6 @@
 import { useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { Button, Icon } from '@particle-academy/react-fancy';
+import type { StepWait } from '../../core/identity.js';
 import { PLAN_WIDTH_DEFAULT, PLAN_WIDTH_MAX, PLAN_WIDTH_MIN, clampPlanWidth, planDragWidth, readPlanWidth, writePlanWidth } from '../../core/plan-column.js';
 
 type Store = Pick<Storage, 'getItem' | 'setItem'>;
@@ -8,13 +9,24 @@ export interface PlanColumnStep {
     readonly content: string;
     readonly status: string;
     readonly current: boolean;
+    /** What the step waits for (Tynn #1377). */
+    readonly waits?: StepWait | undefined;
 }
+
+const clock = (iso: string): string => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+/** `Waiting for crank`, `Waiting for the test run, until 14:30`. */
+export const stepWaitWords = (w: StepWait): string => `Waiting for ${w.name ?? w.what ?? 'an agent'}${w.until ? `, until ${clock(w.until)}` : ''}`;
+const WaitLine = ({ words, own }: { words: string; own: 'step' | 'agent' }) => (
+    <span data-plan-waits={own} className="flex items-center gap-1 text-[11px] font-normal text-[var(--fg-3)]"><Icon name="clock" size="xs" className="shrink-0" /><span className="min-w-0 break-words">{words}</span></span>
+);
 
 export interface PlanColumnViewProps {
     /** The agent's name, for the sentence before any plan. */
     name: string;
     plan: { step: number; of: number; doing: string } | null;
     steps: readonly PlanColumnStep[] | null;
+    /** What the agent waits for now, as Genie sees it (`AgentRow.waiting`, Tynn #1377). */
+    waiting?: string | null | undefined;
     width: number;
     /** Talk about a step in this agent's chat (genie#1280). Absent = no chat icon, never a dead one. */
     onDiscuss?: ((step: string) => void) | undefined;
@@ -32,7 +44,10 @@ export interface PlanColumnViewProps {
  *
  * Hook-free, so a test can press its buttons.
  */
-export function PlanColumnView({ name, plan, steps, width, onDiscuss, onResizeStart, onResizeKey, onResetWidth }: PlanColumnViewProps) {
+export function PlanColumnView({ name, plan, steps, waiting, width, onDiscuss, onResizeStart, onResizeKey, onResetWidth }: PlanColumnViewProps) {
+    // Its step says it already, or Genie does: once, not twice.
+    const said = steps?.find((s) => s.current && s.waits)?.waits;
+    const above = waiting && !(said && stepWaitWords({ ...said, until: undefined }) === waiting) ? waiting : null;
     return (
         <aside data-plan-column="" style={{ width }} className="relative flex min-h-0 shrink-0 flex-col border-l border-[var(--border-1)] bg-[var(--bg-1)] text-xs">
             {/* The left edge, outside the scroller so it never scrolls away: drag it or arrow it; a double-click resets it (Genie 1's gutter). */}
@@ -57,12 +72,13 @@ export function PlanColumnView({ name, plan, steps, width, onDiscuss, onResizeSt
                     <p className="font-mono text-[11px] text-[var(--fg-3)]">
                         {plan.step}/{plan.of}
                     </p>
+                    {above ? <WaitLine words={above} own="agent" /> : null}
                     {steps ? (
                         <ol className="mt-1.5 flex flex-col gap-1">
                             {steps.map((step, i) => (
                                 <li key={i} data-plan-step={step.status} {...(step.current ? { 'data-current': 'true' } : {})} className={`group flex items-start gap-1.5 text-[12px] ${step.current ? 'font-semibold text-[var(--fg-1)]' : step.status === 'completed' ? 'text-[var(--fg-3)]' : 'text-[var(--fg-2)]'}`}>
                                     <span className={`w-3 shrink-0 ${step.status === 'completed' ? 'text-[var(--success)]' : step.current ? 'text-[var(--sky-400)]' : 'text-[var(--fg-4)]'}`}>{step.status === 'completed' ? '✓' : step.current ? '◐' : '○'}</span>
-                                    <span className="min-w-0 flex-1">{step.content}</span>
+                                    <span className="min-w-0 flex-1">{step.content}{step.waits && step.status !== 'completed' ? <WaitLine words={stepWaitWords(step.waits)} own="step" /> : null}</span>
                                     {onDiscuss ? (
                                         <Button variant="ghost" size="xs" labelClassName="contents"
                                             type="button"
