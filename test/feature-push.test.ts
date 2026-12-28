@@ -128,7 +128,8 @@ describe('snapshots are ordered (genie#1393)', () => {
     it('the window applies pushes AND the click\'s own answer through newestSnapshot (App.tsx)', () => {
         const app = readFileSync(new URL('../src/renderer/App.tsx', import.meta.url), 'utf8');
         expect(app).toMatch(/features\.subscribe\(\(d\) => \{ if \(live\) setData\(\(cur\) => newestSnapshot\(cur, d\)\)/);
-        expect(app).toMatch(/onFeature=\{\(action\) =>[\s\S]{0,400}?setFeatures\(\(cur\) => newestSnapshot\(cur, data\)\)/);
+        expect(app).toMatch(/const keep = useCallback\(\(answer: FeatureData\): void => \{ if \(now\.current === bridge\) setData\(\(cur\) => newestSnapshot\(cur, answer\)\); \}, \[bridge\]\);/);
+        expect(app).toMatch(/onFeature=\{\(action\) =>[\s\S]{0,400}?keepFeatures\(data\);/);
     });
 });
 

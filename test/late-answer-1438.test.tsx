@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { readFileSync } from 'node:fs';
-import { act, useState } from 'react';
+import { act, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentRow } from '../src/core/dashboard-view.js';
@@ -131,7 +131,7 @@ describe('the window, switched while the first computer has not answered', () =>
 });
 
 describe('what is said of a press', () => {
-    const draw = (node: React.ReactNode) => act(async () => { root.render(node); });
+    const draw = (node: ReactNode) => act(async () => { root.render(node); });
 
     it('a button at work, or refused, on one computer is a free one on the other', async () => {
         let end: (r: { ok: false; reason: string }) => void = () => {};
