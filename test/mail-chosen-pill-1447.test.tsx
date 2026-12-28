@@ -8,18 +8,22 @@ import { GenieMailPage, type MailCame } from '../src/renderer/components/PersonI
 import { settle } from './inbox-genie-mail-1135.fixtures.js';
 
 /**
- * WHOSE MAIL IS SHOWN CAN BE READ IN BOTH THEMES (Tynn #1447). Fancy's ghost Button brings `dark:text-zinc-300` and
- * `dark:hover:bg-zinc-800`, which a plain `text-…` or `hover:bg-…` class does not replace: the chosen one was light grey on white.
+ * WHOSE MAIL IS SHOWN CAN BE READ IN BOTH THEMES (Tynn #1447). Fancy's ghost Button brings a `dark:text-…` and a
+ * `dark:hover:bg-…` of its own, which a plain `text-…` or `hover:bg-…` class does not replace: the chosen one was light grey on white.
  * Here the classes it ends up with are looked up in tokens.css; scripts/mail-empty-cdp.mjs measures what the real app paints.
  */
 const css = readFileSync('src/renderer/tokens.css', 'utf8').split('\r').join('');
 const darkAt = css.indexOf('.dark, [data-theme="dark"] {');
 const DARK = css.slice(darkAt, css.indexOf('\n}', darkAt));
 const said = (text: string, name: string): string | null => new RegExp(`--${name}: *([^;]+);`).exec(text)?.[1]?.trim() ?? null;
-/** `[var(--fg-1)]` or `zinc-300` as the hex it is in that theme. */
+/** What a class names (`[var(--fg-1)]`, Fancy's `[color:var(--fancy-x,var(--color-zinc-300))]`) as the hex it is in that theme. */
 function hex(value: string, dark: boolean): string {
-    const token = /^\[?var\(--([\w-]+)\)\]?$/.exec(value)?.[1] ?? /^zinc-\d+$/.exec(value)?.[0];
-    return token === undefined ? value : hex((dark ? said(DARK, token) : null) ?? said(css, token)!, dark);
+    if (/^#[0-9a-f]{6}$/i.test(value)) return value;
+    const [, name, other] = /^var\(--([\w-]+)(?:,(.+))?\)$/.exec(value.replace(/^\[(?:color:)?(.+)\]$/, '$1')) ?? [];
+    const found = name === undefined ? undefined : (dark ? said(DARK, name) : null) ?? said(css, name.replace(/^color-/, '')) ?? other;
+    // Never passed over: without a colour this cannot read, the test would look at another one.
+    if (!found) throw new Error(`not a colour this test can read: ${value}`);
+    return hex(found, dark);
 }
 function luminance(h: string): number {
     const [r, g, b] = [1, 3, 5].map((i) => { const v = parseInt(h.slice(i, i + 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
@@ -30,7 +34,7 @@ const contrast = (a: string, b: string): number => { const [x, y] = [luminance(a
 function wins(classes: readonly string[], kind: 'text' | 'bg', dark: boolean, hover: boolean): string {
     for (const variant of [...(dark && hover ? ['dark:hover:'] : []), ...(hover ? ['hover:'] : []), ...(dark ? ['dark:'] : []), '']) {
         const start = `${variant}${kind}-`;
-        const found = classes.filter((c) => c.startsWith(start)).map((c) => c.slice(start.length)).filter((v) => /^(?:\[var\(--|zinc-\d)/.test(v));
+        const found = classes.filter((c) => c.startsWith(start)).map((c) => c.slice(start.length)).filter((v) => !/^(?:transparent|xs|sm|base|left|center|right)$/.test(v));
         if (found.length > 0) return hex(found.at(-1)!, dark);
     }
     throw new Error(`no ${kind} colour in: ${classes.join(' ')}`);
