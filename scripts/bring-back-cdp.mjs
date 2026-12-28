@@ -125,10 +125,18 @@ try {
     check(says(line, HELPER), '3b. the chat says so in one line', String(line));
     check(await until(async () => ((await said()).some((t) => /(^|[^0-9])391([^0-9]|$)/.test(t)) ? true : null), 120_000) === true, '3c. then the message is answered', JSON.stringify(await said()).slice(-400));
     check(waits('wait-for.sh', MAIN).length === 1 && waits('wait-for.sh', HELPER).length === 1, '3d. each once');
-    const doubted = async () => (await chat()).split('Genie sees no sign').length - 1;
+    /** Genie's requests: each one line, closed, with its whole text in it. */
+    const requests = () => inPage(() => [...document.querySelectorAll('[data-chat="pinned"] [data-chat-carried]')].map((e) => ({ line: e.querySelector('summary').innerText.trim(), open: e.open, whole: e.querySelector('pre').textContent })));
+    const doubted = async () => (await requests()).filter((r) => r.whole.includes('Genie sees no sign')).length;
     check(await doubted() === 0, '3e. and it was asked once');
+    const [asked] = await requests();
+    check(asked?.line === 'Genie asked atlas to start its background work again' && asked.open === false && asked.whole.includes('Resume each one now') && !(await chat()).includes('Resume each one now'), '3f. the request is one closed line in the chat, with its whole text inside', JSON.stringify(asked ?? null).slice(0, 300));
     await sleep(1_000);
     await shot('03-it-came-back');
+    await press('[data-chat="pinned"] [data-chat-carried] summary');
+    check(await until(async () => ((await chat()).includes('Resume each one now') ? true : null), 5_000) === true, '3g. a click opens it');
+    await shot('03b-the-request-opened');
+    await press('[data-chat="pinned"] [data-chat-carried] summary');
 
     // How the new process began, for the time Genie leaves it: each row of its first turn, from its start on.
     const began = await inPage((id) => window.genieTest.agentDetail(id).then((d) => {

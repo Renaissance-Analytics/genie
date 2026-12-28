@@ -309,6 +309,51 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         expect(events.findIndex((e) => e.kind === 'notice' && e.chat === true)).toBeLessThan(events.findLastIndex((e) => e.kind === 'turn'));
     });
 
+    /** What the person reads, but for the first turn's. */
+    const read = (w: World) => chatMessages({ agent: { ...record, fidelity: 'declared' }, session: w.host.probe(record.id), rows: w.host.rowsFor(record.id) }).filter((m) => m.text !== 'work');
+
+    it('in the chat it is one line, with the whole request and the answer to it inside; the person\'s question and its answer stand together', async () => {
+        const w = busy();
+        await w.restart();
+        w.host.prompt(record.id, 'what is new?', 'you');
+        const words = await asked(w);
+        all(w); w.say(nested('bnest2', H1, 'again'), says(`I resumed ${H1} and ${H2}.`));
+        w.endTurn();
+        await asked(w, 2);
+        w.say(says('Nothing is new.'));
+        w.endTurn();
+        const seen = read(w);
+        expect(seen.map((m) => [m.who, m.text])).toEqual([
+            ['you', 'what is new?'],
+            ['system', 'Genie asked atlas to start its background work again'],
+            ['system', 'Started again after the restart: 2 helpers, 2 background commands.'],
+            ['agent', 'Nothing is new.'],
+        ]);
+        expect(seen[1]!.carried).toContain(words);
+        expect(seen[1]!.carried).toContain(`atlas:\nI resumed ${H1} and ${H2}.`);
+        // The Stream keeps every row as it is.
+        expect(w.host.rowsFor(record.id).flatMap((r) => (r.event.kind === 'message' ? [r.event.text] : []))).toEqual(expect.arrayContaining([words, `I resumed ${H1} and ${H2}.`]));
+    });
+
+    it('asked once more, its line says so; what the agent answers the person in that same turn stays in the chat', async () => {
+        const w = busy();
+        await w.restart();
+        await asked(w);
+        w.host.prompt(record.id, 'what is new?', 'you');
+        w.say(says('On it.'));
+        w.endTurn();
+        await asked(w, 2);
+        w.say(says('Still on it.'));
+        w.minute();
+        expect(w.last().prompts[2]).toBe('what is new?');
+        w.say({ sessionUpdate: 'tool_call', toolCallId: 'toolu_look', name: 'Read', title: 'Read', status: 'completed' }, says('Nothing is new.'));
+        w.endTurn();
+        await vi.waitFor(() => expect(w.chat()).toHaveLength(1));
+        const seen = read(w);
+        expect(seen.filter((m) => m.carried !== undefined).map((m) => m.text)).toEqual(['Genie asked atlas to start its background work again', 'Genie asked atlas once more to start its background work again']);
+        expect(seen.filter((m) => m.who === 'agent').map((m) => m.text)).toEqual(['Nothing is new.']);
+    });
+
     it('a filler answer is asked once more, for what is missing only, and then the reason is said', async () => {
         const w = busy();
         await w.restart();

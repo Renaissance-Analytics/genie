@@ -1,0 +1,43 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { chatMessages } from '../src/core/chat-view.js';
+import { agentRecord } from '../src/core/identity.js';
+import type { StreamEvent } from '../src/core/stream-event.js';
+import { ChatCarriedRow } from '../src/renderer/components/ChatFlyout.js';
+
+/** Genie's request to start background work again is written for the agent: the chat has one line of it (Tynn #1119). */
+const agent = { ...agentRecord({ id: 'agent-atlas', workspaceId: 'ws', provider: 'claude', name: 'atlas' }), fidelity: 'declared' as const };
+const LINE = 'Genie asked atlas to start its background work again';
+const REQUEST = 'You were restarted.\n- a1: the helper';
+const read = (...events: StreamEvent[]) => chatMessages({ agent, session: null, rows: events.map((event, i) => ({ id: `r${i}`, event, at: i })) });
+const turn = (by: string | null): StreamEvent => ({ kind: 'turn', n: 1, by });
+const request: StreamEvent = { kind: 'message', speaker: 'peer', peerName: 'genie', text: REQUEST, foldedAs: LINE };
+const says = (text: string): StreamEvent => ({ kind: 'message', speaker: 'agent', peerName: null, text });
+
+describe('what Genie asked of the agent, in the chat', () => {
+    it('is closed until it is opened, and has the whole of it', () => {
+        const [m] = read(turn('genie'), request, { kind: 'think', text: 'Both are gone.', tokens: null }, says('- a1: resumed'));
+        const html = renderToStaticMarkup(<ChatCarriedRow m={m!} />);
+        expect(html).toMatch(/^<details(?![^>]* open)/);
+        expect(html.slice(0, html.indexOf('</summary>'))).toContain(LINE);
+        const whole = html.slice(html.indexOf('</summary>'));
+        for (const part of ['- a1: the helper', 'Both are gone.', '- a1: resumed']) expect(whole).toContain(part);
+    });
+    it('a reply that goes on is there once, whole', () => {
+        const all = read(turn('genie'), request, says('I resumed'), { kind: 'message', speaker: 'agent', peerName: null, text: 'I resumed both.', continues: true });
+        expect(all).toHaveLength(1);
+        expect(all[0]!.carried!.split('I resumed')).toHaveLength(2);
+        expect(all[0]!.carried).toContain('I resumed both.');
+    });
+    it('ends with its turn, and with a stop', () => {
+        expect(read(turn('genie'), request, turn(null), says('The helper is done.')).map((m) => m.text)).toEqual([LINE, 'The helper is done.']);
+        expect(read(turn('genie'), request, { kind: 'stopped', n: 1, by: 'you' }, says('Stopped, as you asked.')).map((m) => m.text)).toEqual([LINE, 'Stopped by you', 'Stopped, as you asked.']);
+    });
+    it('a request the agent never got is not shown, as any other message that was taken back', () => {
+        expect(read({ ...request, pending: { id: 'p1', content: null } }, { kind: 'prompt_delivery', id: 'p1', status: 'discarded' })).toEqual([]);
+    });
+    it('CONTROL: what Genie says to an agent for any other reason stays as it was', () => {
+        const plain: StreamEvent = { kind: 'message', speaker: 'peer', peerName: 'genie', text: 'Go on.' };
+        expect(read(turn('genie'), plain, says('I go on.')).map((m) => [m.who, m.text])).toEqual([['peer', 'Go on.'], ['agent', 'I go on.']]);
+    });
+});
