@@ -12,7 +12,7 @@ import { parsePromptLibrary, promptForPress, promptPaletteItems, promptTarget, t
 import { FTQ_NUDGE_TEXT, bindingsFrom, hotkeyAction } from '../core/hotkeys.js';
 import { sendKeyFrom } from '../core/send-key.js';
 import { setSendKey } from './send-key-store.js';
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { goneKeys, withoutAbout } from './alert-list.js';
 import { signedInNoticesOver } from '../core/signed-in-notice.js';
 import { useAlerts, useAlertToasts } from './use-alerts.js';
@@ -62,7 +62,8 @@ import { WorkInHand } from './work-in-hand.js';
 import { fixStart, phoneStartFixes } from './start-fix.js';
 import { switchedOffIds, type CodexPutBack } from '../core/codex-not-used.js';
 import { isReadAlone } from '../core/mail-reads.js';
-import { EMPTY_FEATURES, forgetHost, newestSnapshot, toolchainRefusalOf, withAnswer, type ActOutcome, type FeatureAction, type FeatureData } from './features.js';
+import { toolchainRefusalOf, type ActOutcome, type FeatureAction } from './features.js';
+import { useFeatures } from './use-features.js';
 import { refusalReason } from './site-actions.js';
 import { deckAnswerRoute } from '../core/deck-resolve.js';
 import { deckApproval, refusalWords } from '../core/approval-answering.js';
@@ -228,22 +229,6 @@ function useHostRequests(bridge: GenieBridge | undefined, settings: Readonly<Rec
             window.location.hash = `#${route}`;
         });
     }, [bridge]);
-}
-
-function useFeatures(bridge: GenieBridge | undefined): [FeatureData, Dispatch<SetStateAction<FeatureData>>] {
-    const [data, setData] = useState<FeatureData>(EMPTY_FEATURES);
-    useEffect(() => {
-        const features = bridge?.features ?? NO_FEATURES;
-        let live = true;
-        // Another host numbers its snapshots from its own start: forget this one's, so its first is taken.
-        setData(forgetHost);
-        // The NEWER snapshot wins, whichever lands last (genie#1393): pushes and a click's answer race.
-        // A connection that failed is said by the local protocol's own banner, with Retry.
-        void features.snapshot().then((d) => { if (live) setData((cur) => newestSnapshot(cur, d)); }, () => {});
-        const off = features.subscribe((d) => { if (live) setData((cur) => newestSnapshot(cur, d)); });
-        return () => { live = false; off(); };
-    }, [bridge]);
-    return [data, setData];
 }
 
 /**
@@ -1407,7 +1392,7 @@ function DesktopApp({ bridge }: AppProps) {
     useAddressQualifier(address, shownAddress, addressContext);
     // Leaving a remote host: the same page, on this machine.
     useAddressBack(address, { connected: remote.state?.connected === true, host: remote.state?.host ?? null, bound: Boolean(remote.bound) }, snapshot.workstation?.name ?? null);
-    const [features, setFeatures] = useFeatures(resolvedBridge);
+    const [features, shownHost] = useFeatures(resolvedBridge, localRevision);
     // The sites a one-workspace link shares (Tynn #1261): its guest has no feature data to read them from.
     const sharedSites = useSharedSites(resolvedBridge?.sharedSites, remote.state?.connected === true && windowScope.kind === 'workspace', `${remote.state?.viewOnly === true}:${remote.state?.locked === true}`);
     // The editors of the plugins enabled on the host (beta.33 item 14): the file panel routes claimed files to them.
@@ -1580,7 +1565,7 @@ function DesktopApp({ bridge }: AppProps) {
         return () => clearInterval(t);
     }, [mailSignalList.length]);
     const featureAct = (action: FeatureAction): Promise<ActOutcome> =>
-        (resolvedBridge?.features ?? NO_FEATURES).act(action).then((data) => { setFeatures(data); return { ok: true as const }; }, (error: unknown) => ({ ok: false as const, reason: refusalReason(error) }));
+        shownHost.act(action).then(() => ({ ok: true as const }), (error: unknown) => ({ ok: false as const, reason: refusalReason(error) }));
     // This machine is locked on Tynn, and the person is back, maybe from unlocking it (Tynn #1355).
     useAskLockOnFocus(mayAskLock(remote.state?.connected === true, features.remote), () => featureAct({ kind: 'remote.askLock' }));
     // Asked for from the menu, where there is no button to say it at.
@@ -1905,7 +1890,7 @@ function DesktopApp({ bridge }: AppProps) {
         };
         attempt();
     };
-    const agentFiles = useAgentFiles(resolvedBridge?.features, features, setFeatures, workspaceRow);
+    const agentFiles = useAgentFiles(resolvedBridge ? shownHost : undefined, features, workspaceRow);
     const workspaceOps: WorkspaceOpsProps | undefined = resolvedBridge && workspaceId && workspaceRow
         ? {
               asleep: workspaceRow.asleep === true,
@@ -2174,7 +2159,7 @@ function DesktopApp({ bridge }: AppProps) {
     const filesWaiting = useFilesWaiting(filesWindows);
     // An agent writing a file you have dirty is ASKED to pause, over its inbox (§4.3); lifted the same way.
     const tellAgent = (agent: string, text: string) => {
-        void (resolvedBridge?.features ?? NO_FEATURES).act({ kind: 'inbox.send', to: agent, text }).then(setFeatures).catch((error: unknown) => {
+        void shownHost.act({ kind: 'inbox.send', to: agent, text }).catch((error: unknown) => {
             showAlert({ title: 'The agent was not told', body: refusalReason(error) });
         });
     };
@@ -2307,7 +2292,7 @@ function DesktopApp({ bridge }: AppProps) {
         const row = snapshot.agents.find((r) => r.id === agentId);
         return deliverChat(row ? chatSendFor(row) : { kind: 'prompt' }, text, attachments, {
             prompt: resolvedBridge ? (t, files) => resolvedBridge.prompt(agentId, t, files) : null,
-            mail: (to, t) => (resolvedBridge?.features ?? NO_FEATURES).act({ kind: 'inbox.send', to, text: t }).then(setFeatures),
+            mail: async (to, t) => { await shownHost.act({ kind: 'inbox.send', to, text: t }); },
             keepUndelivered: () => keepDraft(agentId, text, attachments),
         });
     };
@@ -2751,8 +2736,7 @@ function DesktopApp({ bridge }: AppProps) {
             onFeature={(action) =>
                 // Another machine's site opens in THIS machine's browser, through the connection (Tynn #1261).
                 (remote.state?.connected ? openSiteHere(action, sharedSites?.sites ?? features.hosting?.sites ?? [], resolvedBridge?.browserWindow) : null) ??
-                (resolvedBridge?.features ?? NO_FEATURES).act(action).then((data) => {
-                    setFeatures((cur) => newestSnapshot(cur, data));
+                shownHost.act(action).then((data) => {
                     // A refused or failed toolchain action comes back IN the snapshot and is drawn on its row
                     // (ToolchainSurface); the console keeps its line as well.
                     const refusal = toolchainRefusalOf(action, data);
@@ -2767,7 +2751,7 @@ function DesktopApp({ bridge }: AppProps) {
             }
             // The AgentInbox flyout reads its actions' answers (a thread, an attachment) and a send's refusal.
             mailAt={answersAt}
-            featureAsk={(action) => (resolvedBridge?.features ?? NO_FEATURES).act(isReadAlone(action) ? { ...action, alone: true } : action).then((data) => { setFeatures((cur) => withAnswer(cur, data)); return data; })}
+            featureAsk={(action) => shownHost.act(isReadAlone(action) ? { ...action, alone: true } : action)}
             onSend={(id, text, attachments) => (id ? send(id, text, attachments ?? []) : Promise.resolve<ChatSendOutcome>({ kind: 'failed', reason: 'No agent to send to.' }))}
             onRestartAndSend={restartAndSend}
             onSendAllKept={sendAllKept}
@@ -2785,7 +2769,7 @@ function DesktopApp({ bridge }: AppProps) {
                 // option) comes back as the reason and is said beside the Answer button, never only in the console.
                 setDeckFormRefusal(null);
                 const went = answerGoing(item.id);
-                void answerDeckForm(resolvedBridge?.features ?? NO_FEATURES, item, selections, notes, images).then((data) => { went(true); setFeatures(data); }).catch((error: unknown) => {
+                void answerDeckForm(shownHost, item, selections, notes, images).then(() => { went(true); }).catch((error: unknown) => {
                     went(false);
                     // Electron wraps a handler's throw as "Error invoking remote method '<channel>': Error: <reason>".
                     const reason = (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '');
@@ -2814,7 +2798,7 @@ function DesktopApp({ bridge }: AppProps) {
                         setDeckFormRefusal(null);
                         if (item.source === 'agent-question') {
                             // An approval leaves on the press, and comes back only with the host's refusal (Tynn #1255).
-                            sendAnswer(item, note ?? '', (resolvedBridge?.features ?? NO_FEATURES).act({ kind: 'deck.answer', item, optionId, ...(note ? { note } : {}) }).then((data) => { setFeatures(data); return null; }, (error: unknown) => {
+                            sendAnswer(item, note ?? '', shownHost.act({ kind: 'deck.answer', item, optionId, ...(note ? { note } : {}) }).then(() => null, (error: unknown) => {
                                 const reason = (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '');
                                 console.error('[genie] deck answer refused:', reason);
                                 return reason;
@@ -2822,7 +2806,7 @@ function DesktopApp({ bridge }: AppProps) {
                             return;
                         }
                         if (item.source === 'genie') setDeckBusy({ itemId: item.id, optionId });
-                        void (resolvedBridge?.features ?? NO_FEATURES).act({ kind: 'deck.answer', item, optionId, ...(note ? { note } : {}) }).then(setFeatures).catch((error: unknown) => {
+                        void shownHost.act({ kind: 'deck.answer', item, optionId, ...(note ? { note } : {}) }).catch((error: unknown) => {
                             // Said on its item, never only in the console (Tynn #600).
                             const reason = (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '');
                             console.error('[genie] deck answer refused:', reason);
@@ -2886,7 +2870,7 @@ function DesktopApp({ bridge }: AppProps) {
                 () => ({ ok: true as const }), (error: unknown) => ({ ok: false as const, error: refusalReason(error) })) : undefined}
             activity={resolvedBridge?.activity}
             compliance={resolvedBridge?.compliance}
-            onAnswerCompliance={remote.state?.connected === true && !hasFullControl(remote.state) ? undefined : (item, optionId) => answerWaiting(resolvedBridge?.features ?? NO_FEATURES, item, optionId, setFeatures)}
+            onAnswerCompliance={remote.state?.connected === true && !hasFullControl(remote.state) ? undefined : (item, optionId) => answerWaiting(shownHost, item, optionId)}
             tynnBoard={tynnBoardHost}
             tynnIssues={tynnIssuesHost}
             readCommits={resolvedBridge ? (workspaceId, since) => resolvedBridge.workspaces.commitsSince(workspaceId, since).then((r) => {
@@ -2940,7 +2924,7 @@ function DesktopApp({ bridge }: AppProps) {
                 signIn: (id) => resolvedBridge ? resolvedBridge.providerLogin(id).then((r) => { if (r.ok) openCompanion(r, 'Log in'); return r; }) : Promise.resolve({ ok: false, reason: 'Genie is not connected.' }),
                 repair: (id, agreed) => resolvedBridge ? resolvedBridge.agents.repairClaudeConfig(id, agreed) : Promise.resolve({ ok: false, reason: 'Genie is not connected.' }),
                 switchOff: (id, agreed) => resolvedBridge ? resolvedBridge.agents.switchOffCodexEntry(id, agreed) : Promise.resolve({ ok: false, reason: 'Genie is not connected.' }),
-                act: (action) => (resolvedBridge?.features ?? NO_FEATURES).act(action).then((data) => { setFeatures(data); return data; }),
+                act: (action) => shownHost.act(action),
             })}
             // The notice's own answer (Tynn #1251): one button in two places, one way to do it.
             onSaveChat={async (agentId) => {

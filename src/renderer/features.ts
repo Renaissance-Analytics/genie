@@ -434,6 +434,13 @@ export function withAnswer(current: FeatureData, answer: FeatureData): FeatureDa
     return { ...current, mail: section };
 }
 
+/** What the window shows stays, its number does not: the host started again and counts from its own start (Tynn #1459). */
+export function forgetNumber(current: FeatureData): FeatureData {
+    if (current.seq === undefined) return current;
+    const { seq: _before, ...rest } = current;
+    return rest;
+}
+
 /**
  * The window now drives ANOTHER host: what of the previous host's snapshot is kept until the new host's first one lands.
  * Another host numbers its snapshots from its own start, so this one's number is forgotten and the new host's first is taken.
@@ -441,8 +448,7 @@ export function withAnswer(current: FeatureData, answer: FeatureData): FeatureDa
  * picker opened before the new host's first snapshot started there.
  */
 export function forgetHost(current: FeatureData): FeatureData {
-    const { seq: _previousHost, ...rest } = current;
-    return { ...rest, settings: { values: null } };
+    return { ...forgetNumber(current), settings: { values: null } };
 }
 
 /** What a feature action came to, for a control that shows its progress (renderer/site-actions.ts). */
