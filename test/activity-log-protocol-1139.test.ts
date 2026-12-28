@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Baton, PairingPins } from '../src/core/remote.js';
 import { ACTIVITY_LOG_EVENT, capabilityOf, inMemoryPair, LOCAL_EVENTS, REMOTE_METHODS, type PreAuth, type ServerConnection, type WireMessage } from '../src/core/remote-protocol.js';
 import { ACTIVITY_LOG_MAX_ROWS } from '../src/core/activity-log.js';
@@ -57,7 +57,10 @@ function server(store: ActivityLogStore) {
         pair.client.onMessage((text) => { frames.push(JSON.parse(text) as WireMessage); });
         accept({ ...pair.server, preAuth: { kind: 'relay', label: 'pat', isOwner: false, workspaceId, readonly: false } }); closes.push(() => pair.client.close());
         let id = 0;
-        const send = async (frame: unknown) => { frames.length = 0; pair.client.send(JSON.stringify(frame)); await settle(); return frames.filter((f) => f.kind !== 'event').at(-1) as { ok: boolean; value?: unknown }; };
+        const send = async (frame: unknown) => { frames.length = 0; pair.client.send(JSON.stringify(frame)); await settle();
+            // A clear is answered once it is on disk, which is longer than a few turns.
+            const answer = () => frames.filter((f) => f.kind !== 'event').at(-1) as { ok: boolean; value?: unknown } | undefined;
+            return vi.waitFor(() => { const said = answer(); if (!said) throw new Error('no answer yet'); return said; }, 5000); };
         await send({ kind: 'hello', auth: { kind: 'relay' } });
         return { call: (method: string, ...args: unknown[]) => send({ kind: 'call', id: ++id, method, args }), events: () => frames.filter((f) => f.kind === 'event') };
     };

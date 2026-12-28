@@ -200,8 +200,7 @@ describe('the Activity tab: one row per event, in the Agents table\'s row and gr
         ]);
         expect(root.querySelector('[data-activity-workspace]')).not.toBeNull();
         expect(text(root.querySelector('[data-activity-clear-all]'))).toBe('Clear all 9');
-        expect(text(root.querySelector('[data-activity-footer]'))).toContain('9 events · newest first');
-        expect(text(root.querySelector('[data-activity-footer]'))).toContain('7 new · 4 need you');
+        expect(text(root.querySelector('[data-activity-footer]'))).toBe('9 events, newest first·7 new·4 need you');
     });
 
     it('a kind or a workspace given: only its rows', () => {

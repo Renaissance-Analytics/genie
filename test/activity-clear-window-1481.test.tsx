@@ -75,7 +75,8 @@ describe('Clear all', () => {
         expect(shown()).toEqual([]);
         expect(clearAll()).toBeNull();
         expect(words('[data-activity-empty]')).toBe('Everything is cleared. What happens next shows here.');
-        expect(words('[data-activity-footer]')).toContain('0 events');
+        // What is 0 is not said.
+        expect(words('[data-activity-footer]')).toBe('0 events, newest first');
     });
 
     it('what happens next is listed, also one of a kind that was cleared', async () => {
@@ -134,14 +135,15 @@ describe('the × of a row', () => {
 });
 
 describe('what it says', () => {
-    it('the foot and the hover words say what it does; what needs the person says its notice stays', async () => {
+    it('the hover words say what it does and that what needs the person keeps its notice; the foot only counts', async () => {
         await draw(ROWS);
-        expect(words('[data-activity-footer]')).toContain('Clear takes a row off this list. What needs you keeps its notice and count until it is handled.');
-        expect(clearAll()!.title).toBe('Take every row off this list');
+        const keeps = 'What needs you keeps its notice and count until it is handled.';
+        expect(words('[data-activity-footer]')).not.toContain('Clear');
+        expect(clearAll()!.title).toBe(`Take every row off this list. ${keeps}`);
         expect(cross('p')!.title).toBe('Take this row off the list');
         expect(cross('q')!.title).toBe('Take this row off the list. Its notice stays until it is handled.');
         await act(async () => { host.querySelector<HTMLButtonElement>('[data-activity-kind="replies"]')!.click(); });
-        expect(clearAll()!.title).toBe('Take the rows shown off this list');
+        expect(clearAll()!.title).toBe(`Take the rows shown off this list. ${keeps}`);
         expect(host.textContent).not.toMatch(/mark(s|ed)? .*seen/i);
     });
 

@@ -121,8 +121,9 @@ describe('who else reads the log', () => {
     it('a security alert\'s row, which needs the person even when seen, is off the list and its count with it', () => {
         const alert = { ref: 'acme/app#7', title: 'A leaked token', url: 'https://github.com/acme/app/security/1', deckId: 'genie:security:7', repo: 'acme/app', severity: 'high' };
         const s = build([cue('s', 1000, { kind: 'ghsecurity', agentId: null, workspaceId: null, who: null, about: [alert] })]);
-        expect(activityTabCounts(logCuesFor(logSee(s, 'owner', { all: true }), 'owner'), null).needs).toBe(1);
-        expect(activityTabCounts(logCuesFor(logClear(s, 'owner', ['s']), 'owner'), null).needs).toBe(0);
+        const open: Parameters<typeof activityTabCounts>[1] = new Map([[alert.deckId, { id: alert.deckId } as never]]);
+        expect(activityTabCounts(logCuesFor(logSee(s, 'owner', { all: true }), 'owner'), open).needs).toBe(1);
+        expect(activityTabCounts(logCuesFor(logClear(s, 'owner', ['s']), 'owner'), open).needs).toBe(0);
     });
 
     it('the workspace filtered to stays in the filter once its rows are cleared: it never names another', () => {
@@ -147,7 +148,7 @@ describe('genie-host keeps it (main/activity-log-host.ts)', () => {
         const first = await three();
         expect(await first.clear('owner', ['a', 'c'])).toEqual({ ok: true });
         // On disk by the time it is answered: a host killed right after keeps it.
-        expect((await onDisk()).cleared).toEqual({ owner: ['a', 'c'] });
+        expect((await onDisk()).cleared).toEqual({ owner: ['c', 'a'] });
         const second = await open();
         expect(listed(second.cuesFor('owner'))).toEqual(['b']);
         expect(listed(second.cuesFor('guest:pat'))).toEqual(['c', 'b', 'a']);
@@ -197,7 +198,7 @@ describe('genie-host keeps it (main/activity-log-host.ts)', () => {
         await store.flushed();
         expect(listed(store.cuesFor('owner'))).toEqual(['d']);
         const file = await onDisk();
-        expect([file.rows.map((r) => r.id), file.cleared]).toEqual([['d', 'c', 'b', 'a'], { owner: ['a', 'b', 'c'] }]);
+        expect([file.rows.map((r) => r.id), file.cleared]).toEqual([['d', 'c', 'b', 'a'], { owner: ['c', 'b', 'a'] }]);
     });
 
     it('two clears at once are both kept', async () => {
