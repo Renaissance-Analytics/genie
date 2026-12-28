@@ -147,10 +147,12 @@ export function cutWorkWords(cut: CutWork, input: MoveCut): string | null {
     return out.join('\n');
 }
 
-/** Which of the cut background agents started again in the new run's rows (the same task id, after SendMessage). */
+/**
+ * Which of the cut background agents started again in the new run's rows (the same task id, after SendMessage). Only a start counts, or
+ * being in the live set: a resumed Claude reports every one it lost as `stopped` (`unfinished_at_resume`) whether or not it comes back.
+ */
 export function resumedSubagents(cut: CutWork, rows: readonly TimedEvent[]): { back: CutSubagent[]; notBack: CutSubagent[] } {
-    const seen = agentShells(rows);
-    const started = new Set([...seen.running, ...seen.ended].map((s) => s.key));
+    const started = new Set(rows.flatMap(({ event: e }) => (e.kind !== 'notice' ? [] : [...(e.task?.event === 'started' ? [e.task.taskId] : []), ...(e.tasks ?? []).map((t) => t.taskId)])));
     return { back: cut.subagents.filter((s) => started.has(s.id)), notBack: cut.subagents.filter((s) => !started.has(s.id)) };
 }
 
