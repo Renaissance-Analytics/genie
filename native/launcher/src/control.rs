@@ -276,7 +276,7 @@ fn unsupported(id: &Value, method: &str) -> Value {
 
 /// This launcher's own program, as its programs are told it (GENIE_LAUNCHER_EXE): their way to its Windows modes.
 pub fn launcher_exe() -> Result<String, String> {
-    std::env::current_exe().map(|p| p.display().to_string()).map_err(|e| format!("this launcher's own path could not be read: {e}"))
+    std::env::current_exe().map(|p| crate::doctor::launcher_of(p).display().to_string()).map_err(|e| format!("this launcher's own path could not be read: {e}"))
 }
 
 /// The host build a client links to: the running host's, else the installed current one.

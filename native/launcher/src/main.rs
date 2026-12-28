@@ -44,7 +44,7 @@ fn main() -> ExitCode {
         // No DLL is loaded from the working folder or PATH: System32 only (the planted-DLL class of #1031's RCE).
         windows_sys::Win32::System::LibraryLoader::SetDefaultDllDirectories(windows_sys::Win32::System::LibraryLoader::LOAD_LIBRARY_SEARCH_SYSTEM32);
     }
-    let args: Vec<OsString> = std::env::args_os().collect();
+    let mut args: Vec<OsString> = std::env::args_os().collect();
     // Under the client's name, above its builds, this program only starts the launcher (forward.rs), before anything else.
     if std::env::current_exe().map_or(false, |me| genie_launcher::forward::is_forwarder(&me)) {
         let given: Vec<String> = args.iter().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
@@ -55,6 +55,11 @@ fn main() -> ExitCode {
                 ExitCode::from(LAUNCH_FAILED as u8)
             }
         };
+    }
+    // The doctor's own program (doctor.rs), opened by itself: the doctor, never the launcher.
+    if args.len() < 2 && std::env::current_exe().map_or(false, |me| genie_launcher::doctor::is_doctor(&me)) {
+        args.resize(1, OsString::new());
+        args.push("--doctor".into());
     }
     let first = args.get(1).and_then(|a| a.to_str()).unwrap_or("");
     // The command line (and genie-launch.exe's modes) answer in the terminal that started them; what a person opens stays

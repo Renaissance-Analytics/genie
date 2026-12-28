@@ -30,15 +30,20 @@ pub fn is_forwarder(exe: &Path) -> bool {
 /// The forwarder made this launcher's own bytes: `true` when it was written, `false` when it already was or when no client
 /// is here.
 pub fn place(roots: &Roots, launcher: &Path) -> Result<bool, String> {
-    let (at, new) = (path(roots), partial(roots));
     if !roots.track_dir(Track::Client).is_dir() {
         return Ok(false);
     }
+    copy_when_different(launcher, &path(roots))
+}
+
+/// `at` made `launcher`'s own bytes, by way of `<at>.new`: it is always a whole program, the old one or the new.
+pub fn copy_when_different(launcher: &Path, at: &Path) -> Result<bool, String> {
+    let new = at.with_file_name(format!("{}.new", at.file_name().and_then(|n| n.to_str()).unwrap_or_default()));
     let mine = std::fs::read(launcher).map_err(|e| format!("{} could not be read: {e}", launcher.display()))?;
-    if std::fs::read(&at).map_or(false, |there| there == mine) {
+    if std::fs::read(at).map_or(false, |there| there == mine) {
         return Ok(false);
     }
-    std::fs::copy(launcher, &new).and_then(|_| std::fs::rename(&new, &at)).map_err(|e| {
+    std::fs::copy(launcher, &new).and_then(|_| std::fs::rename(&new, at)).map_err(|e| {
         let _ = std::fs::remove_file(&new);
         format!("{} could not be written: {e}", at.display())
     })?;

@@ -11,6 +11,7 @@
 //! - `components`: the registry of what the launcher starts (the host, the client, the browser; GApps later).
 //! - `local`, `control`, `host`: the owner-only control wire, and starting and stopping the host.
 //! - `logon`: the logon entry the launcher writes, and what its run does (`logonEntry`'s table, held with the TypeScript).
+//! - `doctor`: the doctor's own program beside Genie.exe, and its shortcuts (Windows).
 //! - `forward`, `entries`: the program above the client's builds, and Windows' own entries made to name it (Windows).
 //! - `tray`: the launcher's tray (Shell_NotifyIcon, StatusNotifierItem) and what its menu does (L5).
 //! - `ui`: the setup window (direction C) in the platform webview, from assets bundled in `ui/`.

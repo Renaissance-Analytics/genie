@@ -18,7 +18,7 @@ pub const LINK_KEY: &str = r"Software\Classes\genie\shell\open\command";
 pub const NOTICES_KEY: &str = r"Software\Classes\CLSID";
 
 /// Two paths that name the same place as Windows reads them: either separator, any case.
-fn same(a: &Path, b: &Path) -> bool {
+pub(crate) fn same(a: &Path, b: &Path) -> bool {
     let parts = |p: &Path| p.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect::<Vec<_>>();
     parts(a) == parts(b)
 }
@@ -92,19 +92,26 @@ pub fn registered(roots: &Roots) {
     said("a pressed notice", notices(roots, NOTICES_KEY).map(|n| n > 0));
 }
 
-/// Every entry there is, corrected. It comes back after `WAIT` at the latest; what is left then goes on beside it.
+/// Every entry there is, corrected, and the doctor's shortcuts given its own program (doctor.rs). It comes back after `WAIT`
+/// at the latest; what is left then goes on beside it.
 #[cfg(windows)]
 pub fn correct(roots: &Roots) {
-    // Never to a program that is not there.
-    if !forward::path(roots).is_file() {
-        return;
-    }
     let (done, wait) = std::sync::mpsc::channel();
     let roots = roots.clone();
     std::thread::spawn(move || {
         registered(&roots);
+        // Never to a program that is not there.
+        let above = forward::path(&roots).is_file();
+        let genie = crate::doctor::ready();
         for link in links::all() {
-            said(&link.display().to_string(), shortcut(&roots, &link));
+            if above {
+                said(&link.display().to_string(), shortcut(&roots, &link));
+            }
+            match genie.as_ref().map(|me| crate::doctor::shortcut(me, &link)) {
+                Some(Ok(true)) => eprintln!("genie: {} starts the doctor's own program now", link.display()),
+                Some(Err(why)) => eprintln!("genie: {} was left as it was: {why}", link.display()),
+                Some(Ok(false)) | None => {}
+            }
         }
         let _ = done.send(());
     });
@@ -122,8 +129,7 @@ fn said(what: &str, corrected: Result<bool, String>) {
     }
 }
 
-/// The shortcut `link` corrected: `true` when it was, `false` when it names something else. One that could not be written
-/// whole is put back as it was.
+/// The shortcut `link` corrected: `true` when it was, `false` when it names something else.
 #[cfg(windows)]
 pub fn shortcut(roots: &Roots, link: &Path) -> Result<bool, String> {
     let Some(was) = links::may_name(link, client_executable_name()) else { return Ok(false) };
@@ -133,15 +139,22 @@ pub fn shortcut(roots: &Roots, link: &Path) -> Result<bool, String> {
     if !links::target(link)?.map_or(false, |p| is_build(&p)) {
         return Ok(false);
     }
-    let written = links::point(link, &to, &is_build).and_then(|_| match links::target(link)? {
-        Some(now) if same(&now, &to) => Ok(true),
+    turn(link, &was, &to, &is_build)
+}
+
+/// `link`, whose bytes are `was`, made to start `to`, and read again to see that it does. One that could not be written whole
+/// is put back as it was.
+#[cfg(windows)]
+pub(crate) fn turn(link: &Path, was: &[u8], to: &Path, is_build: &dyn Fn(&Path) -> bool) -> Result<bool, String> {
+    let written = links::point(link, to, is_build).and_then(|_| match links::target(link)? {
+        Some(now) if same(&now, to) => Ok(true),
         now => Err(format!("it was written and names {now:?}")),
     });
     written.map_err(|why| {
         if std::fs::read(link).map_or(false, |now| now == was) {
             return why;
         }
-        match std::fs::write(link, &was) {
+        match std::fs::write(link, was) {
             Ok(()) => why,
             Err(e) => format!("{why}; and it could not be put back: {e}"),
         }
@@ -150,7 +163,7 @@ pub fn shortcut(roots: &Roots, link: &Path) -> Result<bool, String> {
 
 /// Windows' shortcuts, read and written by Windows' own code for them.
 #[cfg(windows)]
-mod links {
+pub(crate) mod links {
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
     use std::path::{Path, PathBuf};
@@ -256,6 +269,15 @@ mod links {
     /// The program `link` starts; `None` when it starts none (a page, a folder of Windows').
     pub fn target(link: &Path) -> Result<Option<PathBuf>, String> {
         open(link, STGM_READ).map(|(shell, _)| target_of(&shell))
+    }
+
+    /// What `link` hands to the program it starts.
+    pub fn arguments(link: &Path) -> Result<String, String> {
+        let (shell, _file) = open(link, STGM_READ)?;
+        // Windows allows a shortcut's arguments no more than this (INFOTIPSIZE).
+        let mut text = [0u16; 1024];
+        unsafe { shell.GetArguments(&mut text) }.map_err(|e| format!("its arguments could not be read: {e}"))?;
+        Ok(path_of(&text).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
     }
 
     /// `link` made to start `to`. Its start folder and its picture follow only where they are that build's too.
