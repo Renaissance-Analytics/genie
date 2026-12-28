@@ -34,7 +34,8 @@
  *   arguments) is applied and opened three times: the launcher goes back to NEW, and Genie's window says so (Tynn #1364,
  *   clientTakenBack), also once the launcher and the host were started again, until Dismiss, or until a good client (GOOD, the
  *   one after) runs. GOOD opened three times beside the open window hands over to it (exit code 0, read from the launcher's
- *   log) and is not counted; with that window closed, opened and closed by hand three times once it had come up, it stays.
+ *   log) and is not counted; nor is the Genie Browser on it, opened and closed by its window within 20 s three times with
+ *   Genie's window closed; then Genie opened and closed by hand three times once it had come up: it stays.
  *
  * host-update  The feed offers host and client NEW. The tray's offer "Update host" (NEW in its tooltip) (launcher.trayAct
  *   installHostUpdate) asks the running host to install through its own drain; while the launcher's hostUpdate phase is
@@ -214,7 +215,7 @@ const UPDATES = join(TRACKS, 'updates', NEW);
  * One NEW package, packed from `from` and signed with the run's throwaway key, in `dir`. A package this run already made
  * there (the same build, signed by the same key: its `.made` file says so) is used as it is.
  */
-async function newPackage(track, { from = join(TREES, track), dir = UPDATES, notes = null, build = NEW } = {}) {
+async function newPackage(track, { from = join(TREES, track), dir = UPDATES, notes = null, build = NEW, withClient = NEW } = {}) {
     const stem = `${track}-${build}-${PLATFORM}-${ARCH}`;
     const made = join(dir, `${stem}.made`);
     const manifest = join(dir, `${stem}.manifest.json`);
@@ -225,7 +226,7 @@ async function newPackage(track, { from = join(TREES, track), dir = UPDATES, not
     const t = Date.now();
     const r = await packTrack({
         from, out: dir, track, build, channel: 'stable', platform: PLATFORM, arch: ARCH, minLauncher: null,
-        notes: notes ?? `What is new in ${track} ${build}.`, ...(track === 'host' || track === 'browser' ? { withClient: NEW } : {}),
+        notes: notes ?? `What is new in ${track} ${build}.`, ...(track === 'host' || track === 'browser' ? { withClient } : {}),
     });
     writeFileSync(`${r.manifest}.sig`, signManifestBytes(readFileSync(r.manifest), PEM));
     writeFileSync(made, PUB);
@@ -700,6 +701,55 @@ async function openedAndGone(times) {
         await sleep(1_500);
     }
 }
+/** The Genie Browser's own main process: no parent that is one (a Chromium child carries the flag too). */
+async function browserMains() {
+    const found = (await processesNamed('--genie-browser')) ?? [];
+    return found.filter((p) => !found.some((q) => q.pid === p.ppid));
+}
+/** Its window closed as a person closes it, asked until the process has gone: there may be no window yet. */
+async function closeBrowserWindow(pid) {
+    const ask = () => {
+        if (WIN) { spawnSync('taskkill', ['/PID', String(pid)], { timeout: SYNC_MS, windowsHide: true }); return; }
+        const said = [['dispatch', 'closewindow', `pid:${pid}`], ['eval', `hl.dispatch(hl.dsp.window.close({ window = "pid:${pid}" }))`]]
+            .map((a) => String(spawnSync('hyprctl', ['-i', '0', ...a], { encoding: 'utf8', timeout: SYNC_MS }).stdout ?? '').trim().slice(0, 100));
+        console.log(`  the browser's window ${pid} was asked to close: ${said.join(' | ')}`);
+    };
+    return await until(() => { if (!alive(pid)) return true; ask(); return null; }, 12_000, 1_000) === true;
+}
+/**
+ * THE GENIE BROWSER ON THE CLIENT ON TRIAL, WITH GENIE'S WINDOW CLOSED (Tynn #1364): opened from the tray and closed within
+ * 20 s, three times. It never attaches; closing it ends it with 0, which says nothing of the client. Asked for while it is
+ * open, the host says it to the browser that runs, and the launcher starts nothing.
+ */
+async function browserOpenedAndClosed(id) {
+    const dir = await newPackage('browser', { dir: join(HOME, 'good-browser-package'), build: GOOD, withClient: GOOD });
+    feed.publish({ track: 'browser', build: GOOD, dir });
+    await wireCall(RUNTIME, 'launcher.check', [{ tools: false }], 600_000);
+    const applied = await wireCall(RUNTIME, 'launcher.apply', [{ track: 'browser' }], 60_000);
+    check(applied.ok && state().browser?.current === GOOD && state().client?.trial === true, `${id}. the browser ${GOOD} is applied, its client still on trial`, applied.reason ?? JSON.stringify(state()));
+    const press = () => wireCall(RUNTIME, 'launcher.trayAct', [{ action: 'openBrowser' }], 15_000);
+    for (let n = 1; n <= 3; n++) {
+        const before = new Set((await browserMains()).map((p) => p.key));
+        await press();
+        const one = await until(async () => (await browserMains()).find((p) => !before.has(p.key)) ?? null, 30_000, 250);
+        if (one) installedClientPids.add(one.pid);
+        await sleep(3_000);
+        if (n === 1) shot(`browser-on-trial-${OS}.png`);
+        if (n === 3) {
+            const logAt = readOr(LAUNCHER_LOG).length;
+            await press();
+            const said = await until(() => /asked the host [(](.*)[)]/.exec(readOr(LAUNCHER_LOG).slice(logAt))?.[1] ?? null, 5_000, 250);
+            await sleep(2_000);
+            const now = await browserMains();
+            check(before.size === 0 && now.length === 1 && now[0].pid === one?.pid && String(said).includes('"browserUp":true'), `${id}. asked for while it is open: the running browser is told, and nothing is started`, `${said}; ${JSON.stringify(now.map((p) => p.pid))}`);
+        }
+        const closed = one ? await closeBrowserWindow(one.pid) : false;
+        const end = one ? await endOf(one.pid) : null;
+        check(closed && end?.code === '0' && end.ms < 20_000 && !end.beside && !end.counted, `${id}.${n} the browser opened and closed: it ended with 0, and is not counted`, JSON.stringify(end));
+        await sleep(2_000);
+    }
+    check(state().client?.current === GOOD && state().client?.trial === true && (state().client?.quick_exits ?? 0) === 0, `${id}. Genie stays on ${GOOD}, still on trial`, JSON.stringify(state().client));
+}
 /**
  * ONLY GENIE'S WINDOW WAS UPDATED, AND THE LAUNCHER TOOK IT BACK (Tynn #1364). The host runs on, of the build it was: it is the
  * one that says it, so OLD has to be built from this tree, as it is.
@@ -796,6 +846,7 @@ async function clientTakenBack() {
     await pageShot(session, `client-good-beside-${OS}.png`);
     await endClient(session);
     session = null;
+    await browserOpenedAndClosed('21h');
     for (let n = 1; n <= 3; n++) {
         const opened = await wireCall(RUNTIME, 'launcher.openWindow', [], 90_000), pid = opened.value?.pid;
         if (Number.isInteger(pid)) installedClientPids.add(pid);

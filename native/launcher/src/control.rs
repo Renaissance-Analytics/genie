@@ -486,7 +486,8 @@ fn started_window(ctx: &Context, v: &Value) {
         let roots = ctx.roots.clone();
         let build = build.to_string();
         let clients = Arc::clone(&ctx.clients);
-        std::thread::spawn(move || crate::updates::watch_client(shared, roots, pid, build, || attached_in(&clients).iter().any(|p| *p != pid)));
+        let browser = v["component"] == "browser";
+        std::thread::spawn(move || crate::updates::watch_client(shared, roots, pid, build, browser, || attached_in(&clients).iter().any(|p| *p != pid)));
     }
 }
 

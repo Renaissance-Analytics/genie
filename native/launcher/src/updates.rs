@@ -903,8 +903,9 @@ pub fn apply_window(shared: &Shared, roots: &Roots, track: Track) -> Result<(Str
 /// A client this launcher started, watched for its first 20 s while its build is on trial (just applied): one that exits
 /// first without ever attaching did not come up; three in a row send the client back to `previous`. Genie runs once: a start
 /// that ends with 0 while another window is open (`window_open`, asked as it ends) handed over to that one, and says nothing
-/// of its build, for it or against it (Tynn #1364). An error counts, and so does an end whose code cannot be read.
-pub fn watch_client(shared: std::sync::Arc<Shared>, roots: Roots, pid: u32, build: String, window_open: impl Fn() -> bool) {
+/// of its build, for it or against it (Tynn #1364). So does the Genie Browser (`browser`) that ends with 0: it never attaches,
+/// and a person closing its last window ends it so. An error counts, and so does an end whose code cannot be read.
+pub fn watch_client(shared: std::sync::Arc<Shared>, roots: Roots, pid: u32, build: String, browser: bool, window_open: impl Fn() -> bool) {
     let attaches = shared.attaches.load(Ordering::SeqCst);
     let t = Instant::now();
     while t.elapsed() < CLIENT_UP && pid_alive(pid) {
@@ -916,13 +917,14 @@ pub fn watch_client(shared: std::sync::Arc<Shared>, roots: Roots, pid: u32, buil
         let beside = window_open();
         let took = t.elapsed().as_millis();
         let code = crate::spawn::exit_code(pid);
-        let handed_over = beside && code == Some(0);
+        let says_nothing = code == Some(0) && (browser || beside);
         eprintln!(
-            "genie: Genie {build} (pid {pid}) ended {took} ms after it was started, exit code {}, another window open: {beside}, counted: {}",
+            "genie: {} {build} (pid {pid}) ended {took} ms after it was started, exit code {}, another window open: {beside}, counted: {}",
+            if browser { "the Genie Browser on client" } else { "Genie" },
             code.map_or("unknown".to_string(), |c| c.to_string()),
-            !handed_over
+            !says_nothing
         );
-        if handed_over {
+        if says_nothing {
             return;
         }
     }
