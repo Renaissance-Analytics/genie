@@ -258,6 +258,18 @@ describe('a start on it (Tynn #1452)', () => {
         expect(given).toEqual([]);
         expect(failure).toContain('The keychain of this computer is locked.');
     });
+    it('a keychain that lets it wait, for one: after the usual delay the chat says that it is the keychain, and nothing has started', async () => {
+        const given: unknown[] = [];
+        const host = new SessionHost({ userData: dir, driverFor: (() => () => { given.push(1); return { start: () => {}, prompt: () => {}, kill: () => {}, cliSessionId: null }; }) as unknown as DriverFor, processTree: { snapshot: () => [], killTree: () => ({ killed: 0, refused: false }) }, stopGraceMs: 0, startReportMs: 15,
+            prepareMcpServers: async () => [], activeAccount: () => keyed(), accountKey: () => new Promise(() => {}), lifecycle: { spawned: () => {}, ended: () => {}, straggler: () => {} } } as never);
+        hosts.push(host);
+        const record = agent();
+        expect(host.start(record, dir)).toEqual({ ok: true });
+        const said = () => host.rowsFor(record.id).flatMap((row) => (row.event.kind === 'notice' ? [row.event.message] : [])).join(' ');
+        await vi.waitFor(() => expect(said()).toMatch(/has not come up after/), { timeout: 10_000 });
+        expect(said()).toContain('still waiting for the keychain of this computer.');
+        expect(given).toEqual([]);
+    });
     it('the reasons: locked, and gone from the keychain, are two different things', async () => {
         const w = await world(), account = await w.added();
         const got = await w.keys.forLaunch(account);

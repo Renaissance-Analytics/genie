@@ -5,7 +5,8 @@
  *
  *   1 the form     2 a keychain that does not answer, said in the form, and the same press once it does     3 what a switch says first
  *   4 the agent goes on there     5 the test     6 the account menu     7 an agent that repeats its key     8 a refused key, on the agent, in
- *   its chat, on the Dashboard and in Settings     9 the same as somebody else with full control of this computer sees it (a second Genie)
+ *   its chat, on the Dashboard and in Settings     9 the same as somebody else with full control of this computer sees it (a second Genie), and
+ *   as the owner sees it from another machine of theirs (a third)
  *   10 Replace key from the agent     11 a keychain that does not answer, on the account and at a start     12 a key that is gone
  *   13 Remove, which deletes the key; and no file and no command line of the run has a key in it
  *
@@ -21,10 +22,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { click as press, gone, has, text, uncover } from './cdp-hands.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
-import { twoGenies, until } from './two-genies-relay.mjs';
+import { waitForPageProbe } from './page-probe-cdp.mjs';
+import { HOST_NAME, HOST_WORKSTATION, Page, twoGenies, until } from './two-genies-relay.mjs';
 
 if (process.env.GENIE_TEST_MACHINE !== '1') { console.error('refusing: this starts Electron and writes to the keychain; test machines only (GENIE_TEST_MACHINE=1)'); process.exit(2); }
-const OUT = resolve(process.argv[2] ?? 'ci-out/account-key'), WIN = process.platform === 'win32', CAP = 28;
+const OUT = resolve(process.argv[2] ?? 'ci-out/account-key'), WIN = process.platform === 'win32', CAP = 32;
 const FIRST = 'made-up-key-for-a-test-0001', SECOND = 'made-up-key-for-a-test-0002', LABEL = 'Console work', SILENT = /locked or did not answer/;
 const ATLAS = `agent_${'14520001'.repeat(4)}`, MAIN = 'account_legacy_claude', SESSION = '5b0c6a1e-84d2-4c3f-9e7a-0752aaaa0001';
 const failures = [];
@@ -59,7 +61,10 @@ function seed({ home, runtime }) {
     writeFileSync(join(services, 'org.freedesktop.secrets.service'), '[D-BUS Service]\nName=org.freedesktop.secrets\nExec=/bin/false\n');
 }
 
-const g = await twoGenies({ out: OUT, say, grant: { cap: 'control', scope: ['host:all'] }, host: { agents: [{ id: ATLAS, name: 'atlas', provider: 'claude', model: 'opus' }], seed } });
+const g = await twoGenies({ out: OUT, say, grant: { cap: 'control', scope: ['host:all'] }, 
+    // The owner, from another machine of theirs: Tynn says so of the account that is signed in on the host.
+    second: { grant: { cap: 'control', scope: ['host:all'], src: 'owner', sub: 'user-host', name: 'Studio Person', src_ws: 'ws_sample_second' } },
+    host: { agents: [{ id: ATLAS, name: 'atlas', provider: 'claude', model: 'opus' }], seed } });
 const book = () => json(join(g.host.runtime, 'claude-cloud-accounts.json')) ?? { accounts: [], active: null };
 const idOf = () => book().accounts.find((a) => a.label === LABEL)?.id ?? null;
 
@@ -184,6 +189,27 @@ async function over() {
 }
 setTimeout(() => { check(false, `the-${CAP}-min-cap`); void over(); }, CAP * 60_000).unref();
 
+/** What the host tells this window about keys: a list of accounts asked for in the window's own call. */
+const toldOfKeys = (page, far) => page.evaluate((there) => (there ? window.genieTestRemote.bridge : (window.genieTest ?? window.genie)).accounts().then((s) => ({ accounts: s.providers.flatMap((q) => q.accounts).length, keys: s.keys === true })), far);
+/** A window of the host in another Genie, which the person at the host lets in when they are asked. */
+async function windowIn(side, asked) {
+    await side.page.evaluate((id, name) => window.genie.remoteWindows.open(`relay:${id}`, name), HOST_WORKSTATION, HOST_NAME);
+    const target = await until(async () => (await side.targets()).find((t) => t.type === 'page' && decodeURIComponent(String(t.url)).includes(`remote=relay:${HOST_WORKSTATION}`)), 60_000);
+    if (!target) throw new Error(`${side.name}: the window of the host never opened`);
+    const page = await Page.connect(target.webSocketDebuggerUrl);
+    await waitForPageProbe(page);
+    await page.size(1440, 900);
+    if (asked) {
+        await uncover(g.host);
+        await closeWhatsNew((e) => g.host.page.evaluate(e), { log: say });
+        if (!(await g.allow())) throw new Error(`${side.name}: the host was never asked to let them in`);
+    }
+    await uncover(side, page);
+    await closeWhatsNew((e) => page.evaluate(e), { log: say });
+    return page;
+}
+const linkOf = (page) => until(() => page.evaluate(() => { const at = window.genieTestRemote?.state(); return at?.connected ? { isOwner: at.isOwner, workspaceId: at.workspaceId } : null; }), 60_000);
+
 let remote = null;
 try {
     p = await g.host.start();
@@ -281,14 +307,12 @@ try {
 
     // 9. SOMEBODY ELSE, with full control of this computer: the reason, and nothing they may not do.
     await g.viewer.start();
-    remote = await g.dial();
-    await uncover(g.host);
-    await closeWhatsNew((e) => g.host.page.evaluate(e), { log: say });
-    if (!(await g.allow())) throw new Error('the host was never asked to let the other one in');
-    await uncover(g.viewer, remote);
-    const link = await until(() => remote.evaluate(() => { const at = window.genieTestRemote?.state(); return at?.connected ? { isOwner: at.isOwner, workspaceId: at.workspaceId } : null; }), 60_000);
+    remote = await windowIn(g.viewer, true);
+    const link = await linkOf(remote);
     check(link?.isOwner === false && link.workspaceId === null, '9-control-they-are-in-with-full-control-and-are-not-the-owner', JSON.stringify(link));
-    await closeWhatsNew((e) => remote.evaluate(e), { log: say });
+    const guest = await toldOfKeys(remote, true), here = await toldOfKeys(p, false);
+    check(here.keys && here.accounts > 0, '9-the-owners-own-window-is-told-of-keys', JSON.stringify(here));
+    check(!guest.keys && guest.accounts === here.accounts, '9-they-are-given-the-same-accounts-and-are-not-told-of-keys', JSON.stringify(guest));
     await go(SETTINGS, remote);
     check(await reads(`${row(id)} [data-account-key-problem="refused"]`, /Anthropic refused this key/, 60_000, remote) && !(await has(remote, `${row(id)} [data-action="account-ask-key"]`, 1_000)), '9-they-see-why-and-no-replace-key', await text(remote, row(id)));
     await pictures('9a-other-person-account', row(id), { page: remote });
@@ -302,6 +326,20 @@ try {
     await go(AGENT, remote);
     check(await reads(PAGE, /API key refused/, 60_000, remote) && !(await has(remote, FROM_AGENT, 1_000)) && !(await has(remote, '[data-action="provider-login"]', 500)), '9-the-agent-says-why-and-has-no-button-for-them', await text(remote, PAGE));
     await pictures('9c-other-person-agent', PAGE, { page: remote, fits: false });
+    remote.close(); remote = null;
+
+    // The OWNER, from another machine of theirs: what they have at the host itself.
+    await g.second.start();
+    remote = await windowIn(g.second, false);
+    const own = await linkOf(remote);
+    check(own?.isOwner === true, '9-control-the-owner-is-in-from-another-machine', JSON.stringify(own));
+    const far = await toldOfKeys(remote, true);
+    check(far.keys && far.accounts === here.accounts, '9-the-owners-window-from-there-is-told-of-keys', JSON.stringify(far));
+    await go(SETTINGS, remote);
+    check(await has(remote, `${row(id)} [data-action="account-ask-key"]`, 60_000), '9-and-has-replace-key', await text(remote, row(id)));
+    await pictures('9d-owner-from-another-machine', row(id), { page: remote });
+    await go(AGENT, remote);
+    check(await has(remote, `${PAGE} ${FROM_AGENT}`, 60_000), '9-also-on-the-agent', await text(remote, PAGE));
     remote.close(); remote = null;
     await uncover(g.host);
 
@@ -364,7 +402,7 @@ try {
     check(await gone(p, row(id), 60_000) && idOf() === null && keychain(id) === 'missing', '13-the-account-and-its-key-are-gone', keychain(id));
 
     // NOWHERE ELSE. The control comes first: the same search finds a key that was put down for it.
-    const side = dirname(g.host.home), folders = [side, dirname(g.viewer.home), bin, OUT], put = join(side, 'control.txt');
+    const side = dirname(g.host.home), folders = [side, dirname(g.viewer.home), dirname(g.second.home), bin, OUT], put = join(side, 'control.txt');
     writeFileSync(put, `x${FIRST}x`);
     const seen = filesWith(folders, FIRST);
     rmSync(put);
