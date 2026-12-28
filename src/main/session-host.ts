@@ -20,6 +20,7 @@ import { cutWork, cutWorkWords, resumedWords, type CutWork, type MoveCut } from 
 import { agentActionOf, type AgentActionKind } from '../core/agent-actions.js';
 import { RateLimitGate, type GateView, type LimitReading } from '../core/rate-limit-gate.js';
 import { resetsIn, type Headroom, type ReadingStamp } from '../core/headroom.js';
+import type { SaveNote } from '../core/save-note.js';
 import type { McpServerReport } from '../core/mcp-missing.js';
 import { codexConfigFiles, codexFileInvalid, codexFileProblem, codexGiven, codexLeftOutArgs, codexManagedFile, reportedAsGiven, type CodexGiven } from './codex-server-names.js';
 import { leftOutWords, type CodexSwitchOffered, type McpLeftOut } from '../core/codex-not-used.js';
@@ -812,6 +813,7 @@ export class SessionHost {
     readonly #keysRead: (() => Promise<boolean>) | undefined;
     /** Agents whose chat was not looked at, for want of a key. */
     readonly #waitForKeys = new Set<AgentId>();
+    readonly #saveNote: ((provider: string, accountId: string, room: Headroom | null) => SaveNote) | undefined;
     /** Starts a sign-in in their account's folder refused (Tynn #1011), as they were asked: started when the sign-in is over (`launchUnblocked`). */
     readonly #blockedStarts = new Map<AgentId, { readonly record: AgentRecord; readonly cwd: string; readonly how: StartHow; readonly reason: string; readonly held: boolean }>();
     /** The Claude folder of each run that is stopping, or that a stop could not end: its process is in that folder until it has ended. */
@@ -1034,6 +1036,8 @@ export class SessionHost {
         accountKey?: (account: AccountRecord) => Promise<KeyForLaunch>;
         /** Whether every such key was read, or is gone: what an old chat repeats of one is known then. Until it is, none is put back ({@link SessionHost.keysAnswered}). */
         keysRead?: () => Promise<boolean>;
+        /** Whether an agent on this account is told to save its limit, asked as each prompt goes (Tynn #1441; core/save-note.ts). */
+        saveNote?: (provider: string, accountId: string, room: Headroom | null) => SaveNote;
         /** The person wrote to an agent (a message of their own starts a turn): the plan keepalive's count starts again. */
         onPersonTurn?: (agentId: AgentId) => void;
         /** Each agent's headroom reading, with its provider: the Dashboard header's one-per-provider indicator (main buffers). */
@@ -1112,6 +1116,7 @@ export class SessionHost {
         this.#onTurnSignIn = options.onTurnSignIn;
         this.#accountKey = options.accountKey;
         this.#keysRead = options.keysRead;
+        this.#saveNote = options.saveNote;
         this.#mcpServersFor = options.mcpServersFor;
         this.#untrustedFilesFor = options.untrustedFilesFor;
         this.#endToolCalls = options.endToolCalls;
@@ -1701,6 +1706,7 @@ export class SessionHost {
             // Refused, it is not signed out: it needs another key (Tynn #1452).
             ...(entry.account?.method === 'key' ? { keyRefusal: ((label) => () => keyRefusedWords(this.#accountOn(entry)?.label ?? label))(entry.account.label) } : {}),
             ...(entry.account?.cloud ? { modelUsed: ((place, label) => (model: string) => modelUsedWords(record.model, model, place, label))(entry.account.cloud, entry.account.label) } : {}),
+            ...(this.#saveNote ? { saveNote: (room: Headroom | null) => this.#saveNote!(record.provider, this.#readingAccount(entry).accountId, room) } : {}),
             onMcpServers: (reports) => this.#onMcpServers?.(record.id, reportedAsGiven(reports, given)),
             onRestartForQueue: () => this.#restartForQueue(record, cwd),
             // An overloaded agent that exited during the wait (Tynn #1060): reloaded on the same conversation, the failed prompt resent.
