@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -308,6 +309,71 @@ describe('Empty', () => {
         await press('[data-action="mail-empty"]');
         expect(words('[data-action-refused="mail.whose"]')).toContain('full control of this machine');
         expect(there('[data-mail-question]')).toBe(false);
+    });
+});
+
+/** A window with no windows of its own to open (a browser, a phone) shows another computer in its place, and comes back to this one. */
+describe('another computer shown in the same window', () => {
+    const begun = async (here: ReturnType<typeof mailpit>, over: Port = {}) => {
+        await draw(here, { at: '', ...over });
+        await press('[data-mail-show="ws-b"]');
+        await press('[data-action="mail-empty"]');
+    };
+    const escape = () => act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await settle(); });
+    const other = () => mailpit(some(5, 'ws-s', 'other'));
+
+    it('what is deleted on this one is not said on that one, and is said here again', async () => {
+        const here = both(), go = held<MailCame>();
+        await begun(here, { remove: go.ask });
+        await press('[data-action="mail-empty-confirm"]');
+        await escape();
+        expect(there('[data-mail-emptying]')).toBe(true);
+        await draw(other(), { at: 'other.example' });
+        expect(there('[data-mail-emptying]')).toBe(false);
+        expect(words('[data-mail-total]')).toBe('Genie Mail · 5 mails');
+        await draw(here, { at: '' });
+        expect(words('[data-mail-emptying]')).toBe('Deleting 240 mails of billing-portal');
+        await go.answer(await here.remove(here.whose().workspaces.find((w) => w.workspaceId === 'ws-b')!.ids, null));
+        expect(there('[data-mail-emptying]')).toBe(false);
+    });
+
+    it('why it stopped waits on the computer it stopped on', async () => {
+        const here = both(), go = held<MailCame>();
+        await begun(here, { remove: go.ask });
+        await press('[data-action="mail-empty-confirm"]');
+        await draw(other(), { at: 'other.example' });
+        expect(there('[data-mail-question]')).toBe(false);
+        await go.fail('fetch failed');
+        expect(there('[data-mail-emptying]')).toBe(false);
+        expect(rows()).toHaveLength(5);
+        await draw(here, { at: '' });
+        expect(words('[data-mail-emptying]')).toContain('Deleting 240 mails of billing-portal stopped: fetch failed');
+        await press('[data-action="mail-emptying-dismiss"]');
+    });
+
+    it('a question about the one is not asked over the other, nor are its mails, its workspace or its ticks', async () => {
+        const here = both(), there2 = other();
+        await begun(here);
+        await draw(there2, { at: 'other.example' });
+        expect(there('[data-mail-question]')).toBe(false);
+        expect(rows()).toEqual(['other0', 'other1', 'other2', 'other3', 'other4']);
+        expect([here.asked, there2.asked]).toEqual([[], []]);
+    });
+
+    it('why the picked did not go is said on its own computer', async () => {
+        await draw(both(), { at: '', remove: async () => { throw new Error('fetch failed'); } });
+        await press('[data-action="mail-pick"]');
+        await press('[data-mail-item="s0"]');
+        await press('[data-action="mail-delete-picked"]');
+        expect(there('[data-action-refused="mail.delete"]')).toBe(true);
+        await draw(other(), { at: 'other.example' });
+        await press('[data-action="mail-pick"]');
+        expect(there('[data-action-refused="mail.delete"]')).toBe(false);
+    });
+
+    it('the window says which computer it shows, as it does for the answers it keeps', () => {
+        expect(readFileSync('src/renderer/App.tsx', 'utf8')).toContain('mailAt={answersAt}');
+        expect(readFileSync('src/renderer/Shell.tsx', 'utf8')).toContain('at={mailAt}');
     });
 });
 
