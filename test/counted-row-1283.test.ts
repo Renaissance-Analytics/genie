@@ -32,6 +32,10 @@ describe('a row says how many checks it made', () => {
         expect(r.status).toBe(0);
     });
 
+    it('counts a check whose name holds a space', () => {
+        expect(run(['### sample 1-the page of today=PASS', '### sample=PASS']).out).toMatch(/^CHECKS sample 1 ran, 0 failed$/m);
+    });
+
     it('counts the phone\'s checks, which are written another way', () => {
         const r = run(['PASS the first page came', 'PASS the next one: 300 ms', '', '2/2 phone page checks passed']);
         expect(r.out).toMatch(/^CHECKS sample 2 ran, 0 failed$/m);
