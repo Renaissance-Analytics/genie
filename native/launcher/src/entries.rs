@@ -81,15 +81,42 @@ pub fn notices(roots: &Roots, all: &str) -> Result<usize, String> {
 #[cfg(windows)]
 const WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// One correction at a time, wherever it was asked for: a start, an update, a window that attached or ended.
+#[cfg(windows)]
+static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(windows)]
+fn writing() -> std::sync::MutexGuard<'static, ()> {
+    WRITING.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 /// The two entries of the registry, corrected: the ones a client writes by itself as it starts and at its first notice.
 #[cfg(windows)]
 pub fn registered(roots: &Roots) {
+    let _one = writing();
     // Never to a program that is not there.
     if !forward::path(roots).is_file() {
         return;
     }
     said("the genie:// links", command(roots, LINK_KEY));
     said("a pressed notice", notices(roots, NOTICES_KEY).map(|n| n > 0));
+}
+
+/// The window `pid` has attached. The genie:// entry named its build before that. What a pressed notice starts names it from
+/// its first notice on, and Windows starts that only when the window's process is no longer there: both are corrected now
+/// and again once it has ended. Neither the window nor the launcher waits for it.
+#[cfg(windows)]
+pub fn attached(roots: &Roots, pid: u32) {
+    // Taken here, while that window waits for its answer. One already gone is corrected below all the same.
+    let window = crate::win::Held::open(pid);
+    let roots = roots.clone();
+    std::thread::spawn(move || {
+        registered(&roots);
+        if let Some(window) = window {
+            window.ended();
+            registered(&roots);
+        }
+    });
 }
 
 /// Every entry there is, corrected, and the doctor's shortcuts given its own program (doctor.rs). It comes back after `WAIT`
@@ -104,12 +131,13 @@ pub fn correct(roots: &Roots) {
         let above = forward::path(&roots).is_file();
         let genie = crate::doctor::ready();
         for link in links::all() {
+            let _one = writing();
             if above {
                 said(&link.display().to_string(), shortcut(&roots, &link));
             }
             match genie.as_ref().map(|me| crate::doctor::shortcut(me, &link)) {
                 Some(Ok(true)) => eprintln!("genie: {} starts the doctor's own program now", link.display()),
-                Some(Err(why)) => eprintln!("genie: {} was left as it was: {why}", link.display()),
+                Some(Err(why)) => left(&link.display().to_string(), &why),
                 Some(Ok(false)) | None => {}
             }
         }
@@ -125,7 +153,19 @@ fn said(what: &str, corrected: Result<bool, String>) {
     match corrected {
         Ok(true) => eprintln!("genie: {what} named one build of Genie's window and now opens Genie through the launcher"),
         Ok(false) => {}
-        Err(why) => eprintln!("genie: {what} was left as it was: {why}"),
+        Err(why) => left(what, &why),
+    }
+}
+
+/// What could not be corrected, in the log: once, however often it is tried again.
+#[cfg(windows)]
+fn left(what: &str, why: &str) {
+    static SAID: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let line = format!("genie: {what} was left as it was: {why}");
+    let mut before = SAID.lock().unwrap_or_else(|p| p.into_inner());
+    if !before.contains(&line) {
+        eprintln!("{line}");
+        before.push(line);
     }
 }
 

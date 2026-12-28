@@ -246,6 +246,105 @@ mod on_windows {
         wait_for("a pressed notice starts no build", 15, || key_says(&format!(r"{notice}\LocalServer32")).as_deref() == Some(above.as_str()));
     }
 
+    /// A window as the launcher knows one: a process that attached. It lives until the test ends it.
+    struct Window {
+        child: std::process::Child,
+        _wire: Wire,
+    }
+    impl Window {
+        fn attach(r: &Roots) -> Window {
+            let mut wire = Wire::hello(r);
+            let child = std::process::Command::new("ping").args(["-n", "600", "127.0.0.1"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("a process of the test's own");
+            let said = wire.call("launcher.attach", serde_json::json!([{ "pid": child.id() }]));
+            let window = Window { child, _wire: wire };
+            assert_eq!(said["ok"], true, "{said}");
+            window
+        }
+        fn end(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+    impl Drop for Window {
+        fn drop(&mut self) {
+            self.end();
+        }
+    }
+
+    /// A window names its own build's program for a pressed notice at its first one, long after it attached. Windows starts
+    /// what stands there once that window's process has ended: by then it names the program above the builds, whichever
+    /// window it was. While the window is open nothing is written.
+    #[test]
+    fn a_window_that_ended_leaves_no_entry_naming_its_build() {
+        let _one = one_at_a_time();
+        let (base, r, key) = setup("entries-ended");
+        install_fakes(&r, &key, &base);
+        let _l = start(&r, &key);
+        let id = base.file_name().unwrap().to_string_lossy().to_string();
+        let keys = [Key(format!(r"{}\{id}", entries::NOTICES_KEY)), Key(format!(r"{}\{id}-other", entries::NOTICES_KEY))];
+        let [notice, other] = [format!(r"{}\LocalServer32", keys[0].0), format!(r"{}\LocalServer32", keys[1].0)];
+        let old = in_build(&r, BUILD).display().to_string();
+        let above = format!("\"{}\"", forward::path(&r).display());
+        write_key(&other, r"C:\Windows\System32\notepad.exe");
+        let _entry = LinkEntry::set(&format!("\"{old}\" \"%1\""));
+        let names = ["the first", "the second"];
+        let mut windows = Vec::new();
+        for n in names {
+            write_key(&notice, &old);
+            windows.push(Window::attach(&r));
+            wait_for(&format!("{n} window attached"), 15, || key_says(&notice).as_deref() == Some(above.as_str()));
+        }
+        for (n, window) in names.into_iter().zip(&mut windows) {
+            // Its first notice, now.
+            write_key(&notice, &old);
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            assert_eq!(key_says(&notice).as_deref(), Some(old.as_str()), "{n} window is open: nothing is written");
+            window.end();
+            wait_for(&format!("a pressed notice starts no build once {n} window has ended"), 15, || key_says(&notice).as_deref() == Some(above.as_str()));
+        }
+        assert_eq!(key_says(entries::LINK_KEY), Some(format!("{above} \"%1\"")));
+        assert_eq!(key_says(&other).as_deref(), Some(r"C:\Windows\System32\notepad.exe"), "what is not Genie's stays");
+    }
+
+    /// Each window that comes and goes tries again; the log says it the first time.
+    #[test]
+    fn an_entry_that_cannot_be_written_is_in_the_log_once() {
+        let _one = one_at_a_time();
+        let (base, r, key) = setup("entries-once");
+        install_fakes(&r, &key, &base);
+        let _l = start(&r, &key);
+        let of_test = Key(format!(r"{}\{}", entries::NOTICES_KEY, base.file_name().unwrap().to_string_lossy()));
+        let notice = format!(r"{}\LocalServer32", of_test.0);
+        let old = in_build(&r, BUILD).display().to_string();
+        let above = format!("\"{}\" \"%1\"", forward::path(&r).display());
+        let link = format!("\"{old}\" \"%1\"");
+        // The links' entry can be written, and is, each time before the notice's: it tells that one was tried.
+        let _entry = LinkEntry::set(&link);
+        let tried = |what: String| {
+            wait_for(&what, 15, || key_says(entries::LINK_KEY).as_deref() == Some(above.as_str()));
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            write_key(entries::LINK_KEY, &link);
+        };
+        write_key(&notice, &old);
+        allow(&notice, "KR");
+        let went = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            for n in ["the first", "the second"] {
+                let mut window = Window::attach(&r);
+                tried(format!("{n} window attached"));
+                window.end();
+                tried(format!("{n} window ended"));
+            }
+        }));
+        allow(&notice, "KA");
+        if let Err(why) = went {
+            std::panic::resume_unwind(why);
+        }
+        assert_eq!(key_says(&notice), Some(old), "it could not be written");
+        let logs = std::fs::read_dir(&r.data).unwrap().flatten().filter(|f| f.file_name().to_string_lossy().starts_with("launcher-stderr-"));
+        let log: String = logs.map(|f| std::fs::read_to_string(f.path()).unwrap()).collect();
+        assert_eq!(log.matches("a pressed notice was left as it was").count(), 1, "{log}");
+    }
+
     /// The case after an update from a Genie that wrote its own program everywhere: nothing opened yet, and each of the
     /// old entries is there. By the time the first window starts, none of them names a build.
     #[test]
