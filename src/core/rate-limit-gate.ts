@@ -199,6 +199,9 @@ export class RateLimitGate {
         if (s.rejected.size === 0 && !s.needsPerson) { s.held = false; s.message = null; }
     }
 
+    /** The login was read again and has room (Tynn #1428). */
+    readAfterReset(_key: GateKey, _nowMs: number): void { /* as before: it waits */ }
+
     /** The person's "Resume now": open at once, nothing left to resume later. */
     resumeNow(key: GateKey): void {
         const s = this.#state(key);

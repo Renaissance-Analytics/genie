@@ -12,6 +12,7 @@ import { whenActiveOut, type AccountRoom, type ActiveOutView } from '../src/core
 import { BackgroundCount } from '../src/core/background-count.js';
 import { LIMIT_DANGER_LEFT_PCT, type Headroom } from '../src/core/headroom.js';
 import type { StreamEvent } from '../src/core/stream-event.js';
+import type { TimedEvent } from '../src/core/stream-view.js';
 import { BACK_SAID_MS, followWords, limitName, RESET_GRACE_MS, SwitchBackService, type Follower, type WayBack } from '../src/core/switch-back.js';
 import { SWITCH_OFFER_LEFT_PCT } from '../src/core/switch-offer.js';
 import { PROBE_STALE_MS } from '../src/core/usage-probe.js';
@@ -390,18 +391,18 @@ describe('when an agent moves', () => {
 });
 
 describe('what counts as running in the background', () => {
-    const at = 1;
+    const row = (event: StreamEvent): TimedEvent => ({ event, at: 1 }) as TimedEvent;
     const bash = (id: string, status: string): StreamEvent => ({ kind: 'tool', toolCallId: id, name: 'Bash', title: 'Bash', status, rawInput: { command: 'npm run watch', run_in_background: true } }) as unknown as StreamEvent;
-    const kinds = (...events: StreamEvent[]) => { const c = new BackgroundCount(); events.forEach((e) => { c.changed(e); }); return c.kinds(events.map((event) => ({ event, at }))); };
+    const kinds = (...events: StreamEvent[]) => { const c = new BackgroundCount(); events.forEach((e) => { c.changed(e); }); return c.kinds(events.map(row)); };
     it('a command the provider never reported on may still run; one whose call failed does not', () => {
         expect(kinds(bash('t1', 'completed'))).toEqual(['shell']);
         expect(kinds(bash('t1', 'failed'))).toEqual([]);
         expect(kinds()).toEqual([]);
     });
     it('read again when a call or a task changes it', () => {
-        const c = new BackgroundCount(), rows: { event: StreamEvent; at: number }[] = [];
+        const c = new BackgroundCount(), rows: TimedEvent[] = [];
         expect(c.kinds(rows)).toEqual([]);
-        rows.push({ event: bash('t1', 'completed'), at });
+        rows.push(row(bash('t1', 'completed')));
         c.changed(rows[0]!.event);
         expect(c.kinds(rows)).toEqual(['shell']);
     });

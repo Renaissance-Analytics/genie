@@ -22,6 +22,7 @@ const REPLIED: TurnOutcomeLike = { stopReason: 'end_turn', isError: false, raw: 
 const GAP_MS = 1_500, COOLED_MS = 16_000, LONG_MS = 2 * 60_000;
 const WORDS = 'Back on Account 2: its 5-hour limit has reset.';
 
+type Update = Parameters<NonNullable<DriverEvents['onUpdate']>>[0];
 const textOf = (content: unknown): string => (Array.isArray(content)
     ? content.map((b) => (typeof b === 'object' && b !== null && typeof (b as { text?: unknown }).text === 'string' ? (b as { text: string }).text : '')).join('')
     : typeof content === 'string' ? content : JSON.stringify(content));
@@ -29,14 +30,15 @@ const textOf = (content: unknown): string => (Array.isArray(content)
 const call = (id: string, title: string, kind: string, input: Record<string, unknown> = {}) => ({ sessionUpdate: 'tool_call', toolCallId: id, name: title, title, kind, status: 'in_progress', rawInput: input });
 const called = (id: string) => ({ sessionUpdate: 'tool_call_update', toolCallId: id, status: 'completed', rawOutput: 'done' });
 const build = call('build', 'Bash', 'execute', { command: 'npm run build' });
-const task = (payload: Record<string, unknown>) => ({ sessionUpdate: 'notice', notice: { level: 'debug', message: 'task' }, _meta: { 'particle.academy/task': payload } });
+const task = (payload: Record<string, unknown>): Update => ({ sessionUpdate: 'notice', notice: { level: 'debug', message: 'task' }, _meta: { 'particle.academy/task': payload } });
 const SUB = { id: 'a336841d170a4a15b', description: 'Fix the light-theme links' };
 const subagent = task({ event: 'started', taskId: SUB.id, toolUseId: 'toolu_sub', taskType: 'local_agent', description: SUB.description, ambient: false });
-const shell = [
+const shell: Update[] = [
     { sessionUpdate: 'tool_call', toolCallId: 'toolu_sh', name: 'Bash', title: 'Bash', kind: 'execute', status: 'completed', rawInput: { command: 'npm run watch', run_in_background: true } },
     task({ event: 'started', taskId: 'bsh1', toolUseId: 'toolu_sh', taskType: 'local_bash', description: 'Watch the build', ambient: false }),
 ];
-const spent = { sessionUpdate: 'notice', notice: { level: 'warning', message: 'Rate limit' }, _meta: { 'particle.academy/rate_limit': { status: 'rejected', rateLimitType: 'seven_day', resetsAtMs: Date.now() + 9e8, windows: { seven_day: { utilization: 1, resetsAtMs: Date.now() + 9e8 } }, raw: {} } } };
+const refusedUntil = (at: number): Update => ({ sessionUpdate: 'notice', notice: { level: 'warning', message: 'Rate limit' }, _meta: { 'particle.academy/rate_limit': { status: 'rejected', rateLimitType: 'seven_day', resetsAtMs: at, windows: { seven_day: { utilization: 1, resetsAtMs: at } }, raw: {} } } });
+const spent = refusedUntil(Date.now() + 9e8);
 const byLimit = { stopReason: null, isError: true, raw: 'error_during_execution', failure: { kind: 'rate_limit', reason: 'rate_limit' } } as TurnOutcomeLike;
 
 interface Run { agent: string; account: string | undefined; resume: string | null; prompts: unknown[]; events: DriverEvents; killed: boolean; at: number; ready: (ok: boolean) => void; up: (ok: boolean) => void }
@@ -285,6 +287,30 @@ describe('the way back', { timeout: 60_000 }, () => {
         w.switchTo(w.B);
         await step(32_000, () => w.runs.length === 2);
         expect(w.runs[1]?.account).toBe('Account 2');
+    });
+
+    it('back on an account whose limit has just reset: nobody is held there for that limit any more', async () => {
+        fake();
+        const w = world();
+        w.switchTo(w.B);
+        const id = w.start();
+        w.host.prompt(id, 'work', 'you');
+        // Account 2 refuses until a moment ago: Genie would wait two minutes more before it asks again.
+        w.runs[0]!.events.onUpdate?.(refusedUntil(Date.now()));
+        w.runs[0]!.events.onTurnEnd?.(byLimit);
+        expect(w.host.probe(id)?.limit).toMatchObject({ state: 'paused' });
+        w.switchTo(w.A);
+        await step(32_000, () => w.runs.length === 2);
+        expect(w.runs[1]?.account).toBe('Account 1');
+        w.runs[1]!.events.onTurnEnd?.(REPLIED);
+        w.goBack(w.B);
+        await step(COOLED_MS + 2_000, () => w.runs.length === 3);
+        expect(w.runs[2]?.account).toBe('Account 2');
+        await step(1_000);
+        expect(w.host.probe(id)?.limit).toEqual({ state: 'open' });
+        expect(w.chat(id).join(' ')).not.toContain('Held:');
+        w.host.prompt(id, 'and look at this', 'you');
+        await arrives(() => w.said(w.runs[2]), 'and look at this');
     });
 
     it('"Switch back" is in the chat of every agent on the active account while it is offered', () => {
