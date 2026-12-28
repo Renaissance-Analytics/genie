@@ -189,6 +189,28 @@ async function fits(name) {
     check(`${name}: it fits`, m.page !== null && m.wide <= m.window && [m.acts, m.shows, m.list].every(inside) && (m.shows === null || m.shows.bottom - m.shows.top <= 110) && (m.list === null || m.list.bottom - m.list.top >= 150), m);
 }
 
+/** What is painted of the chosen one of the buttons that say whose mail is shown, in both themes, with the mouse on it and not (Tynn #1447). */
+async function chosen(id) {
+    const seen = [];
+    for (const to of ['light', 'dark']) for (const hover of [false, true]) {
+        await theme(to);
+        const at = await ev(() => { const r = document.querySelector('[data-mail-show][aria-pressed="true"]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+        await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...(hover ? at : { x: 1, y: 1 }), button: 'none' });
+        await sleep(500);
+        seen.push({ to, hover, ...await ev(() => {
+            const g = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+            const rgb = (c) => { g.clearRect(0, 0, 1, 1); g.fillStyle = c; g.fillRect(0, 0, 1, 1); return [...g.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+            const lum = (c) => { const [r, gg, b] = c.map((v) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * gg + 0.0722 * b; };
+            const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return Math.round(((x + 0.05) / (y + 0.05)) * 10) / 10; };
+            const el = document.querySelector('[data-mail-show][aria-pressed="true"]'), back = rgb(getComputedStyle(el).backgroundColor);
+            const texts = [...el.querySelectorAll('span')].filter((s) => s.children.length === 0).map((s) => { const o = Number(getComputedStyle(s).opacity); return rgb(getComputedStyle(s).color).map((v, i) => v * o + back[i] * (1 - o)); });
+            return { on: el.matches(':hover'), text: rgb(getComputedStyle(el).color), back, contrast: texts.map((t) => ratio(t, back)) };
+        }) });
+    }
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1, button: 'none' });
+    check(id, seen.every((s) => s.on === s.hover && s.contrast.length === 2 && s.contrast.every((c) => c >= 4.5)), 'whose mail is shown can be read, light and dark, the mouse on it and not (4.5:1)', seen);
+}
+
 const env = { ...process.env, HOME: root, GENIE_HOME: join(root, '.genie'), XDG_CONFIG_HOME: join(root, '.config'), XDG_DATA_HOME: join(root, '.local', 'share'), GENIE_PAGE_PROBE: '1' };
 async function launch() {
     const began = Date.now(), fd = openSync(join(OUT, 'electron.log'), 'a');
@@ -259,6 +281,7 @@ try {
 
     check('2a', JSON.stringify(await wait(async () => { const c = await chips(); return c.length === 4 ? c : null; })) === JSON.stringify(['All 257*', 'billing-portal 240', 'storefront 16', 'No workspace 2']), 'a button for each workspace that has mail', await chips());
     check('2b', await says('[data-mail-total]', '257 mails') && await says('[data-mail-newest]', 'The newest 100 of 257'), 'all of it is counted, past the page');
+    await chosen('2c');
     await press('[data-mail-item]:nth-child(1)');
     await ev(() => { const r = [...document.querySelectorAll('[data-mail-item]')].find((x) => x.textContent.includes('Invoice 2026-0418')); r?.click(); return true; });
     await there('[data-mail-open]');
