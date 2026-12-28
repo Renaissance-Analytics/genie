@@ -48,8 +48,9 @@ describe('a new process and the background work of the one before (Tynn #1119)',
     afterEach(async () => { await end(); await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
 
     const record: AgentRecord = { ...agentRecord({ id: mintAgentId(), workspaceId: 'workspace', provider: 'claude', name: 'atlas' }), threadId: THREAD };
-    /** `answers`: the provider can be asked whether it is there, and the test says when it answers; otherwise it cannot be asked. `prepared`: that, and every process after the first begins as a real agent does, its provider there a moment after the start. */
-    function world(answers: boolean | 'prepared' = false) {
+    /** `answers`: the provider can be asked whether it is there, and the test says when it answers; otherwise it cannot be asked. `prepared`: that, and every process after the first begins as a real agent does, its provider there a moment after the start. `held`: the same, and the test says when it is there, or that it will not be. */
+    function world(answers: boolean | 'prepared' | 'held' = false) {
+        const gates: ((there: boolean) => void)[] = [];
         const drivers: Driver[] = [];
         const timers: { ms: number; fire: () => void }[] = [];
         let processes: ProcessInfo[] = [{ pid: process.pid, ppid: 1, started: 1, name: 'genie-test' }];
@@ -80,13 +81,14 @@ describe('a new process and the background work of the one before (Tynn #1119)',
             };
             return driver;
         };
-        const driverFor: DriverFor = () => (answers === 'prepared' && drivers.length > 0 ? deferredDriverFactory(() => Promise.resolve(made)) : made);
+        const prepare = () => (answers === 'held' ? new Promise<SessionDriverFactory>((yes, no) => { gates.push((there) => { if (there) yes(made); else no(new Error('no connection')); }); }) : Promise.resolve(made));
+        const driverFor: DriverFor = () => ((answers === 'prepared' || answers === 'held') && drivers.length > 0 ? deferredDriverFactory(prepare) : made);
         const readLater = (ms: number, fire: () => void) => { const t = { ms, fire }; timers.push(t); return () => { const at = timers.indexOf(t); if (at >= 0) timers.splice(at, 1); }; };
         const host = new SessionHost({ userData: dir, driverFor, processTree: tree, stopGraceMs: 0, readLater });
         hosts.push(host);
         const last = () => drivers.at(-1)!;
         return {
-            host, drivers, last,
+            host, drivers, last, gates,
             say: (...updates: Record<string, unknown>[]) => { for (const u of updates) last().events.onUpdate?.(u); },
             endTurn: (how: TurnOutcomeLike = REPLIED) => { last().events.onTurnEnd?.(how); },
             crash: () => { last().dead = true; last().gone(); },
@@ -99,7 +101,7 @@ describe('a new process and the background work of the one before (Tynn #1119)',
     }
     type World = ReturnType<typeof world>;
     /** Idle after its own turn, with two helpers (one of them with a wait of its own) and a command of its own running. */
-    function busy(answers: boolean | 'prepared' = false): World {
+    function busy(answers: boolean | 'prepared' | 'held' = false): World {
         const w = world(answers);
         expect(w.host.start(record, dir)).toEqual({ ok: true });
         w.host.prompt(record.id, 'work', 'you');
@@ -158,6 +160,48 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         expect(loud.last().prompts[0]).toContain(H1);
     });
 
+    it('a provider that is not there for a long time: the message is shown as waiting for the start, as ever, and nothing is said of the background work until it was asked for', async () => {
+        const w = busy('held');
+        await w.restart();
+        w.host.prompt(record.id, 'what is new?', 'you');
+        await vi.waitFor(() => expect(w.gates).toHaveLength(1));
+        await w.host.settled();
+        w.minute(); w.quiet();
+        expect(waiting(w, 'what is new?')).toMatchObject({ queued: true, queuedForStart: true });
+        expect(w.drivers).toHaveLength(1);
+        expect(w.chat()).toEqual([]);
+        // There after all: asked first, the line, then the message.
+        w.gates[0]!(true);
+        await vi.waitFor(() => expect(w.drivers).toHaveLength(2));
+        w.last().answer(false);
+        expect(await asked(w)).toContain(H1);
+        expect(w.chat()).toEqual([]);
+        all(w); w.say(nested('bnest2', H1, 'again')); w.endTurn();
+        expect(await asked(w, 2)).toBe('what is new?');
+        w.endTurn();
+        expect(w.chat()).toEqual(['Started again after the restart: 2 helpers, 2 background commands.']);
+    });
+
+    it('a provider that never gets there: the message is not delivered and says so, no line comes, and the next restart asks for all of it', async () => {
+        const w = busy('held');
+        await w.restart();
+        w.host.prompt(record.id, 'what is new?', 'you');
+        await vi.waitFor(() => expect(w.gates).toHaveLength(1));
+        w.gates[0]!(false);
+        await vi.waitFor(() => expect(waiting(w, 'what is new?')).toMatchObject({ delivered: false, queued: false }));
+        expect(w.host.probe(record.id)?.turnState).toBe('failed');
+        await w.host.settled();
+        w.minute(); w.quiet();
+        expect(w.chat()).toEqual([]);
+        await w.restart();
+        await vi.waitFor(() => expect(w.gates).toHaveLength(2));
+        w.gates[1]!(true);
+        await vi.waitFor(() => expect(w.drivers).toHaveLength(2));
+        w.last().answer(false);
+        const words = await asked(w);
+        for (const s of [H1, H2, WAIT, 'wait for the build of the links']) expect(words).toContain(s);
+    });
+
     it('a plain start: the message waits for the same, and has the words above it', async () => {
         const w = busy(true);
         await w.restart('start');
@@ -205,6 +249,9 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         expect(await asked(w, 2)).toBe('what is new?');
         expect(w.host.probe(record.id)?.bringsBack).toBeUndefined();
         expect(w.chat()).toEqual(['Started again after the restart: 2 helpers, 2 background commands.']);
+        // The line belongs to that turn: it is there before the message's own begins.
+        const events = w.host.rowsFor(record.id).map((r) => r.event);
+        expect(events.findIndex((e) => e.kind === 'notice' && e.chat === true)).toBeLessThan(events.findLastIndex((e) => e.kind === 'turn'));
     });
 
     it('a filler answer is asked once more, for what is missing only, and then the reason is said', async () => {
