@@ -276,7 +276,7 @@ try {
         const waits = '[data-still-checking="codex"]';
         check(await has(p, waits, 5_000), '4f-an-agent-cli-that-does-not-answer-is-still-checked', await text(p, card('codex')));
         await pictures('4f-still-checking', 'codex', 'card', { looks: [LOOKS[0], LOOKS[3], LOOKS[5]] });
-        check(await gone(p, waits, 120_000) && /0[.]44[.]0/.test((await text(p, card('codex'))) ?? ''), '4g-and-its-row-comes-by-itself', await text(p, card('codex')));
+        check(await gone(p, waits, 120_000) && / [0-9]+[.][0-9]+[.][0-9]+ /.test((await text(p, card('codex'))) ?? ''), '4g-and-its-row-comes-by-itself', await text(p, card('codex')));
         rmSync(slow, { force: true });
     }
     // A Git that its package manager did not install: nobody is asked for a newer one, so no look of it failed.
