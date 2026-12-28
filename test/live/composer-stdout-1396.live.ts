@@ -90,9 +90,9 @@ for (const php of phps) {
     try { read = JSON.parse(php.run([dirs.script, 'show', '--format=json']).stdout); } catch { /* said below */ }
     check(read !== null, 'and its JSON is read as JSON');
     const nested = php.run([dirs.script, 'nested']);
-    check(nested.code === 0 && nested.stdout.includes(`Composer version ${made.version}`), '@composer in a project\'s scripts', `${nested.code} ${JSON.stringify(nested.stdout.slice(0, 160))}`);
+    check(nested.code === 0 && nested.stdout.startsWith(`Composer version ${made.version}`), '@composer in a project\'s scripts', `${nested.code} ${JSON.stringify(nested.stdout.slice(0, 160))}`);
     const selfie = php.run([dirs.script, 'selfie']);
-    check(selfie.code === 0 && /Genie keeps it new/.test(selfie.stdout), '@composer self-update comes through Genie\'s script too', `${selfie.code} ${JSON.stringify((selfie.stdout + selfie.stderr).slice(0, 200))}`);
+    check(selfie.code === 0 && /^Composer .* is the newest one your PHP can run\. Genie keeps it new/.test(selfie.stdout), '@composer self-update comes through Genie\'s script too', `${selfie.code} ${JSON.stringify((selfie.stdout + selfie.stderr).slice(0, 200))}`);
 }
 
 // With Xdebug loaded, Composer starts itself again without it.
