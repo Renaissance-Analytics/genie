@@ -207,7 +207,7 @@ export function refuse(next: FeatureState, tool: string, reason: string, version
     next.toolchainRefusals = [...(next.toolchainRefusals ?? []), { tool, reason, ...(version !== undefined ? { version } : {}), ...(retry !== undefined ? { retry } : {}), ...(systemUpdate !== undefined ? { systemUpdate } : {}) }];
 }
 
-const LABELS: Readonly<Record<string, string>> = { php: 'PHP', node: 'Node', python: 'Python', go: 'Go', 'claude-code': 'Claude Code', codex: 'Codex' };
+const LABELS: Readonly<Record<string, string>> = { php: 'PHP', node: 'Node', python: 'Python', go: 'Go', 'claude-code': 'Claude Code', codex: 'Codex', 'aws-cli': 'AWS CLI', gcloud: 'Google Cloud CLI' };
 /** The provider whose agents run each agent CLI (Tynn #1067's drain). */
 const CLI_PROVIDER: Readonly<Record<string, string>> = { 'claude-code': 'claude', codex: 'codex' };
 

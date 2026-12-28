@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { cloudInstall } from '../src/core/cloud-accounts.js';
-import { AWS_SIGNER, CloudPrograms, withCloudPrograms, type CloudProgramPorts } from '../src/main/cloud-programs.js';
+import { AWS_SIGNER, CloudPrograms, installThroughToolchain, withCloudPrograms, type CloudProgramPorts } from '../src/main/cloud-programs.js';
+import { cloudProgramStarter } from '../src/main/cloud-sign-in.js';
 import { pgpKey, signatureProblem } from '../src/main/pgp-signature.js';
 import { unzip } from '../src/main/unzip.js';
 
@@ -267,6 +268,22 @@ describe('in the Toolchain (Tynn #752)', () => {
         expect(base.probeTool).toHaveBeenCalledWith('git');
         expect(base.update).toHaveBeenCalledWith('git', '2');
         expect(m.fetched).toEqual([]);
+    });
+});
+
+describe('from the account (Tynn #752)', () => {
+    it('it is the Toolchain’s own Install, and what that refused is said at the account', async () => {
+        const act = vi.fn(async () => ({ toolchain: { refusals: [{ tool: 'git', reason: 'not this one' }] } }));
+        const features = { act } as unknown as Parameters<typeof installThroughToolchain>[0];
+        expect(await installThroughToolchain(features, 'aws-cli')).toEqual({ ok: true });
+        expect(act.mock.calls[0]).toEqual([{ kind: 'toolchain.install', tool: 'aws-cli', consent: true }, expect.objectContaining({ origin: 'local-window' })]);
+        act.mockResolvedValueOnce({ toolchain: { refusals: [{ tool: 'aws-cli', reason: 'no room on the disk' }] } });
+        expect(await installThroughToolchain(features, 'aws-cli')).toEqual({ ok: false, reason: 'The AWS CLI was not installed: no room on the disk.' });
+        expect(await installThroughToolchain(null, 'aws-cli')).toMatchObject({ ok: false });
+    });
+    it('the sign-in starts the one Genie installed, with its own first words before the question', async () => {
+        const start = cloudProgramStarter((binary) => (binary === 'aws' ? [process.execPath, '-e', 'process.exit(process.argv.slice(1).join(" ") === "sso login" ? 7 : 8)', '--'] : null));
+        expect(await start('aws', ['sso', 'login'], { env: { ...process.env } as Record<string, string> }).ended).toMatchObject({ exitCode: 7 });
     });
 });
 

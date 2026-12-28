@@ -22,6 +22,23 @@ export const CLOUD_PROGRAMS: Readonly<Record<CloudKind, { readonly binary: strin
     bedrock: { binary: 'aws', name: 'The AWS CLI' }, vertex: { binary: 'gcloud', name: 'The Google Cloud CLI' }, foundry: { binary: 'az', name: 'The Azure CLI' },
 };
 
+/** Genie's own install of such a program, through the Toolchain, or its vendor's page where Genie has none. */
+export type CloudTool = 'aws-cli' | 'gcloud';
+export type CloudInstall = { readonly name: string; /** Whose it is, and where it comes from. */ readonly by: string } & ({ readonly tool: CloudTool } | { readonly page: string });
+export const CLOUD_TOOLS: Readonly<Record<CloudTool, { readonly kind: CloudKind; readonly name: string; readonly by: string }>> = {
+    'aws-cli': { kind: 'bedrock', name: 'AWS CLI', by: 'Amazon' }, gcloud: { kind: 'vertex', name: 'Google Cloud CLI', by: 'Google' },
+};
+export const isCloudTool = (tool: string): tool is CloudTool => Object.hasOwn(CLOUD_TOOLS, tool);
+const VENDOR_PAGES: Readonly<Record<CloudKind, string>> = {
+    bedrock: 'https://aws.amazon.com/cli/', vertex: 'https://cloud.google.com/sdk/docs/install', foundry: 'https://learn.microsoft.com/cli/azure/install-azure-cli',
+};
+/** Microsoft publishes no checksum for the one a person can install alone, so that one is not Genie's to install. */
+export function cloudInstall(kind: CloudKind, platform: string): CloudInstall {
+    if (kind === 'foundry') return { name: 'Azure CLI', by: 'Microsoft', page: VENDOR_PAGES.foundry };
+    const tool = kind === 'bedrock' ? 'aws-cli' : 'gcloud', { name, by } = CLOUD_TOOLS[tool];
+    return platform === 'linux' || platform === 'win32' ? { name, by, tool } : { name, by, page: VENDOR_PAGES[kind] };
+}
+
 /** Each becomes a variable and an argument of the provider's program: nothing that begins like an option, no line break. */
 const SHAPES: Readonly<Record<string, RegExp>> = {
     profile: /^[A-Za-z0-9_][A-Za-z0-9_.@+= -]{0,127}$/,

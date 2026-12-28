@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { choosesCloud, choosesProvider, cloudEnv, CLOUD_PROGRAMS, type CloudKind, type CloudPlace } from '../core/cloud-accounts.js';
-import { findBatchFile, resolveProgram } from '../core/program-lookup.js';
+import { findBatchFile, findProgram, resolveProgram } from '../core/program-lookup.js';
 import { systemProcessTree } from '../core/process-tree.js';
 import { platformArgv, type Platform } from '../core/toolchain.js';
 import { endChildTrees } from './end-child-trees.js';
@@ -136,23 +138,29 @@ export async function signInToCloud(place: CloudPlace, label: string, how: Cloud
         if (end === 'cut') throw Object.assign(new Error('It was ended'), { code: how.signal.aborted ? 'cancelled' : 'timeout' });
         if (end.exitCode !== 0) throw new Error(noProfile(place, end.stderr) ?? `${CLOUD_PROGRAMS[place.kind].name} did not sign ${label} in. Sign in again when you are ready.`);
     } catch (error) {
-        throw isMissing(error) ? new Error(missing(place)) : error;
+        throw isMissing(error) ? Object.assign(new Error(missing(place)), { code: 'missing' }) : error;
     } finally { over.abort(); }
     const now = await cloudSignedIn(place, label, run, parent, ASK_MS, how.signal);
     if (now.state !== 'ready') throw new Error(now.reason);
     return { signedIn: true };
 }
 
-/** One of those programs, hidden, with exactly this environment. */
-export const startCloudProgram: CloudProgram = (binary, args, { env, onText }) => {
-    const platform = process.platform as Platform;
+/** Where Amazon's installers put it: Genie's PATH is from before one that was run meanwhile. */
+function awsInItsFolder(): string | null {
+    const folders = [[process.env['LOCALAPPDATA'], 'Programs'], [process.env['ProgramFiles']]].flatMap(([top, ...rest]) => (top ? [join(top, ...rest as string[], 'Amazon', 'AWSCLIV2', 'aws.exe')] : []));
+    return folders.find((path) => existsSync(path)) ?? null;
+}
+
+/** One of those programs, hidden, with exactly this environment: the one Genie installed (`own`), else the machine's. */
+export const cloudProgramStarter = (own: (binary: string) => readonly string[] | null): CloudProgram => (binary, args, { env, onText }) => {
+    const platform = process.platform as Platform, ours = own(binary) ?? (platform === 'win32' && binary === 'aws' && findProgram('aws') === null ? [awsInItsFolder()].filter((p) => p !== null) : []);
     // Two of them are batch files on Windows: asked by a name cmd cannot find, it would end as any other failure does.
-    if (platform === 'win32' && (binary === 'gcloud' || binary === 'az') && findBatchFile(binary) === null) {
+    if (ours.length === 0 && platform === 'win32' && (binary === 'gcloud' || binary === 'az') && findBatchFile(binary) === null) {
         const ended = Promise.reject(Object.assign(new Error(`${binary} is not there`), { code: 'ENOENT' }));
         ended.catch(() => {});
         return { ended, write: () => {}, stop: async () => {} };
     }
-    const [program, argv] = platformArgv(binary, args, platform);
+    const [program, argv] = ours.length > 0 ? [ours[0]!, [...ours.slice(1), ...args]] : platformArgv(binary, args, platform);
     const child = spawn(resolveProgram(program), argv, { env: { ...env }, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     let stderr = '';
     child.stdin.on('error', () => {});
@@ -171,3 +179,4 @@ export const startCloudProgram: CloudProgram = (binary, args, { env, onText }) =
         stop: async () => { try { await endChildTrees([child], systemProcessTree); } catch { child.kill(); } },
     };
 };
+export const startCloudProgram: CloudProgram = cloudProgramStarter(() => null);
