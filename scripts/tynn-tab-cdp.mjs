@@ -953,6 +953,8 @@ try {
     await ev(`document.querySelector('[data-tynn-page="rules"]')?.scrollTo?.(0, 0)`); await sleep(200);
     await shot('14-rules');
     await ev(`document.querySelector('[data-rules-workspace]')?.scrollIntoView({ block: 'start' })`); await sleep(200);
+    const change = await ev(`(() => { const a = document.querySelector('[data-rules-workspace] a[data-rules-workspace-change]'); return a ? { href: a.href, target: a.target, text: a.innerText.trim() } : null; })()`);
+    check(change?.href === RULES_URL && change?.target === '_blank' && change?.text === 'Change in Tynn', 'F1d-the-workspaces-rules-have-a-button-to-where-they-are-changed', JSON.stringify(change));
     await shot('14-1416-rules-workspace');
     // A repository that uses the workspace's rules: its form says, before Save, that it gets its own.
     await spikePress('[data-rules-repo="rp-2"] [data-rules-edit]');

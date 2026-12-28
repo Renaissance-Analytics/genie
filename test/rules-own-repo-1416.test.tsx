@@ -134,8 +134,22 @@ describe('the page', () => {
         draw(answer([OWN, APP]));
         expect($('[data-rules-workspace]')).not.toBeNull();
         expect($('[data-rules-workspace] [data-rules-edit]')).toBeNull();
-        expect(text('[data-rules-workspace]')).toContain('Change them in Tynn');
+        expect(text('[data-rules-workspace]')).toContain('Change in Tynn');
         expect($('[data-rules-repo="01b"] [data-rules-edit]')).not.toBeNull();
+    });
+
+    it('opens the place in Tynn where the rules of the workspace are changed, outside Genie', () => {
+        draw(answer([OWN, APP]));
+        const change = $('[data-rules-workspace] a[data-rules-workspace-change]');
+        expect(change?.getAttribute('href')).toBe('https://tynn.ai/u/sample-owner/sample-project/details#rules');
+        expect(change?.getAttribute('target')).toBe('_blank');
+        expect(change?.getAttribute('rel')).toBe('noreferrer');
+    });
+
+    it('has no button where Tynn gave no address, and still says where the rules are changed', () => {
+        draw({ ...answer([OWN, APP]), rules_url: null });
+        expect($('[data-rules-workspace] [data-rules-workspace-change]')).toBeNull();
+        expect(text('[data-rules-workspace]')).toContain('They are changed in Tynn.');
     });
 
     it('offers it in neither choice of a repository', () => {
