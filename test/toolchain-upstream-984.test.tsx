@@ -9,6 +9,7 @@ import { FEED_LANGS, availableFrom, listWords, mainOffer, offeredVersions, parse
 import { newestFirst } from '../src/core/patch-line.js';
 import { bakedPhpCatalog, currentPhpCatalog, setPhpCatalog } from '../src/core/php-releases.js';
 import { installableVersions, updateChoices } from '../src/core/toolchain-update.js';
+import type { PackageManager } from '../src/core/toolchain.js';
 import type { FeatureState } from '../src/main/feature-ipc.js';
 import { nativeFeatureToolchain } from '../src/main/feature-native-toolchain.js';
 import { applyToolchainCoreFeatureAction, rescanToolchain } from '../src/main/feature-toolchain.js';
@@ -16,6 +17,7 @@ import { LanguageReleaseFeed, type LanguageFeedPorts } from '../src/main/languag
 import { withPacmanLatest } from '../src/main/pacman.js';
 import { listPlaywrightBrowsers } from '../src/main/playwright-browsers.js';
 import { ProviderHealthBook } from '../src/main/provider-health.js';
+import { latestIndex, probeToolNamed, type CommandRunner } from '../src/main/toolchain-prober.js';
 import { ToolchainSurface } from '../src/renderer/components/FeatureSurfaces.js';
 import { EMPTY_FEATURES, type FeatureAction, type ToolchainSection } from '../src/renderer/features.js';
 import { toolchainCards } from '../src/renderer/toolchain-view.js';
@@ -279,6 +281,43 @@ describe('a dead line (Tynn #984)', () => {
         expect(asked).toBe(before);
     }, 60_000);
 
+    /** An agent CLI whose program says `version`; what the first one said is held until `answer`. */
+    const updated = () => {
+        const cli = { version: '0.44.0', came: [] as string[], answer: (): void => {} };
+        const held = new Promise<void>((resolve) => { cli.answer = resolve; });
+        const tc = nativeFeatureToolchain({
+            home, busy: () => {}, activity: async () => ({ sessions: [], processes: [], engines: [] }), download: async () => { throw new Error('no network'); },
+            providerHealth: new ProviderHealthBook(async () => { throw new Error('nothing is probed here'); }), newestCame: (tool) => { cli.came.push(tool); },
+            cliReading: (async (provider: string) => {
+                if (provider !== 'codex') return { stdout: '', exitCode: 1 };
+                const said = cli.version;
+                if (said === '0.44.0') await held;
+                return { stdout: `codex-cli ${said}`, exitCode: 0 };
+            }) as never,
+        });
+        return { tc, cli };
+    };
+
+    it('an agent CLI asked before its update ended: what it answers after does not take the new version’s place', async () => {
+        const { tc, cli } = updated();
+        expect((await tc.probe()).find((r) => r.tool === 'codex')).toMatchObject({ checking: true });
+        cli.version = '0.45.0';
+        await tc.install!('codex', false);
+        cli.answer();
+        await vi.waitFor(() => { expect(cli.came).toContain('codex'); }, 30_000);
+        expect(await tc.probeTool!('codex')).toMatchObject({ installed: '0.45.0' });
+    }, 60_000);
+
+    it('a late answer that nobody has read yet is not read after an update', async () => {
+        const { tc, cli } = updated();
+        await tc.probe();
+        cli.answer();
+        await vi.waitFor(() => { expect(cli.came).toContain('codex'); }, 30_000);
+        cli.version = '0.45.0';
+        await tc.install!('codex', false);
+        expect(await tc.probeTool!('codex')).toMatchObject({ installed: '0.45.0' });
+    }, 60_000);
+
     it('a look in which one has not answered keeps what was known of it', async () => {
         const known = { tool: 'claude-code', installed: '2.1.300', latest: '2.1.300', tone: 'up-to-date', source: 'npm' };
         const next = { knowledgeQuery: '', toolStatuses: [known] } as unknown as FeatureState;
@@ -528,6 +567,68 @@ describe('what the card and the panel show (Tynn #984)', () => {
         await draw('up-to-date');
         expect(box.querySelector('[data-not-looked]')).toBeNull();
         await act(async () => { root.unmount(); }); box.remove();
+    });
+
+    /** Git's row where `manager` answers as it is told to, and the Toolchain page with that row. */
+    const gitBy = async (manager: PackageManager | null, answer: { readonly stdout: string; readonly exitCode: number } | Error) => {
+        const run: CommandRunner = async (binary) => {
+            if (binary === 'git') return { stdout: 'git version 2.55.0', exitCode: 0 };
+            if (answer instanceof Error) throw answer;
+            return answer;
+        };
+        const offline = async (): Promise<never> => { throw new Error('no network'); };
+        const latest = latestIndex({ run, platform: 'linux', packageManager: async () => manager, languages: async () => undefined, fetchJson: offline, fetchText: offline });
+        const git = (await probeToolNamed('git', run, latest, 'linux'))!;
+        const box = document.createElement('div'); document.body.append(box);
+        const root = createRoot(box);
+        await act(async () => { root.render(<ToolchainSurface data={{ ...EMPTY_FEATURES, toolchain: section({}, { tools: [git] }) }} onAction={() => Promise.resolve()} onNavigate={() => {}} />); });
+        const card = box.querySelector('[data-tool-card="git"]')!;
+        const seen = { git, state: card.getAttribute('data-card-state'), words: card.querySelector('[data-card-actions]')!.textContent, checkNow: card.querySelector('[data-action="toolchain-check-tool"]') !== null, top: box.querySelector('[data-not-looked]')?.textContent ?? null };
+        await act(async () => { root.unmount(); }); box.remove();
+        return seen;
+    };
+
+    it.each<[string, PackageManager | null, { stdout: string; exitCode: number } | Error]>([
+        ['winget', 'winget', { stdout: 'No installed package found matching input criteria.', exitCode: 2316632084 }],
+        ['winget, its code as a signed number', 'winget', { stdout: '', exitCode: -1978335212 }],
+        ['brew', 'brew', { stdout: JSON.stringify({ formulae: [{ versions: { stable: '2.56.0' }, installed: [] }], casks: [] }), exitCode: 0 }],
+        ['apt', 'apt', { stdout: 'git:\n  Installed: (none)\n  Candidate: 1:2.56.0-1\n', exitCode: 0 }],
+        ['apt, which has no such package', 'apt', { stdout: '', exitCode: 0 }],
+        ['dnf', 'dnf', { stdout: 'package git is not installed\n', exitCode: 1 }],
+        ['no package manager at all', null, new Error('nothing to ask')],
+    ])('a Git that is not installed by the package manager gives no line at the top, offline too: %s', async (_name, manager, answer) => {
+        expect(await gitBy(manager, answer)).toMatchObject({ state: 'quiet', words: 'Genie does not look for newer versions of this copy.', checkNow: false, top: null, git: { installed: '2.55.0', tone: 'unknown', noSource: true } });
+    });
+
+    it('nor one on Arch that pacman does not have, and pacman’s lists are not waited for', async () => {
+        type Sync = Parameters<typeof withPacmanLatest>[1]['sync'];
+        const run: CommandRunner = async () => ({ stdout: 'git version 2.55.0', exitCode: 0 });
+        const git = (sync: unknown) => probeToolNamed('git', run, withPacmanLatest(async () => null, { packageManager: async () => 'pacman', sync: sync as Sync }), 'linux');
+        expect(await git({ installed: async () => new Map([['curl', '8.23.0-1']]), info: () => new Promise<never>(() => {}) })).toMatchObject({ installed: '2.55.0', noSource: true });
+        // Its own, on a dead line: that is a source which did not answer. So is a pacman that does not say what it has.
+        for (const has of [new Map([['git', '2.55.0-1']]), new Map()]) {
+            const own = (await git({ installed: async () => has, info: async () => null }))!;
+            expect(own).toMatchObject({ installed: '2.55.0', tone: 'unknown' });
+            expect(own.noSource).toBeUndefined();
+        }
+    });
+
+    it.each<[string, PackageManager, { stdout: string; exitCode: number } | Error]>([
+        ['winget cannot open its list', 'winget', { stdout: 'Failed when opening source(s)', exitCode: 2316632079 }],
+        ['the package manager does not answer in time', 'apt', Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' })],
+        ['brew fails', 'brew', { stdout: '', exitCode: 1 }],
+    ])('a source that does not answer is counted at the top, and can be asked again: %s', async (_name, manager, answer) => {
+        const seen = await gitBy(manager, answer);
+        expect(seen).toMatchObject({ state: 'quiet', words: 'Could not look for newer versions.Check now', checkNow: true, top: 'Could not look for newer versions of Git.' });
+        expect(seen.git.noSource).toBeUndefined();
+    });
+
+    it('Check for updates does not call a copy without a source a failure', async () => {
+        const git = { tool: 'git', installed: '2.55.0', latest: null, tone: 'unknown', source: null, noSource: true };
+        const state = { knowledgeQuery: '', toolStatuses: [git] } as unknown as FeatureState, next = { ...state };
+        await applyToolchainCoreFeatureAction({ sites: { list: () => [] } } as never, { kind: 'toolchain.checkUpdates' }, state, next, { toolchain: { now: () => 1, probeTool: async () => git } } as never);
+        expect(next.toolStatuses).toEqual([git]);
+        expect(next.toolchainCheckRun?.rows).toEqual({});
     });
 
     it('one that has not answered yet says so: nothing to fix, nothing to install, and what was known of it stands', async () => {

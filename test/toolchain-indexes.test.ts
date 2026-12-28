@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aptRow, brewRow, composerLatest, dnfRow, npmLatest, phpLatestFromReleases, rustLatest, wingetRow } from '../src/core/toolchain-indexes.js';
+import { aptRow, brewRow, composerLatest, dnfRow, notInstalledBy, npmLatest, phpLatestFromReleases, rustLatest, wingetRow } from '../src/core/toolchain-indexes.js';
 
 /**
  * WHERE "LATEST" COMES FROM — pure parsers over what each source actually returns, so the honest
@@ -43,6 +43,18 @@ describe('the other package managers', () => {
         expect(brewRow(JSON.stringify({ formulae: [], casks: [{ version: '4.51.0,205023', installed: '4.48.0,201000' }] }))).toEqual({ installed: '4.48.0', latest: '4.51.0' });
         expect(brewRow(JSON.stringify({ formulae: [{ versions: { stable: '2.51.0' }, installed: [] }], casks: [] }))).toBeNull();
         expect(brewRow('not json')).toBeNull();
+    });
+
+    it('a package that is not installed is told apart from no answer (Tynn #984)', () => {
+        for (const exitCode of [2316632084, -1978335212]) expect(notInstalledBy('winget', { stdout: '', exitCode })).toBe(true);
+        // It is there, by a version winget does not know.
+        expect(notInstalledBy('winget', { stdout: 'Git Git.Git Unknown 2.51.0 winget', exitCode: 0 })).toBe(false);
+        expect(notInstalledBy('winget', { stdout: 'Failed when opening source(s)', exitCode: 2316632079 })).toBe(false);
+        expect(notInstalledBy('brew', { stdout: JSON.stringify({ formulae: [], casks: [{ version: '4.51.0', installed: null }] }), exitCode: 0 })).toBe(true);
+        for (const stdout of ['', 'not json', '{}', 'null']) expect(notInstalledBy('brew', { stdout, exitCode: 0 }), stdout).toBe(false);
+        expect(notInstalledBy('apt', { stdout: 'git:\n  Installed: 1:2.43.0-1\n  Candidate: 1:2.43.0-1\n', exitCode: 0 })).toBe(false);
+        expect(notInstalledBy('apt', { stdout: '', exitCode: 100 })).toBe(false);
+        expect(notInstalledBy('dnf', { stdout: 'error: rpmdb open failed', exitCode: 1 })).toBe(false);
     });
 
     it('apt and dnf: the upstream version, without epoch and revision', () => {
