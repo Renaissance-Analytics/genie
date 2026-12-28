@@ -300,7 +300,7 @@ describe('a finding does not turn on one word of the reviewer\'s', () => {
         // The first as a real review said it (Azure, 2026-12-28), and Genie left it out.
         for (const text of ['A session is refused once its expiry time has passed.', 'After the deadline has passed, the link is refused', 'Rows are removed when the retention period has passed.', 'A token is refused once its end date had passed and it is not renewed',
             // So did the review of the same day, of a session that is not over yet.
-            'Session lookup only accepts a session whose expiry time has not passed.', 'A session is refused whose expiry time has passed', 'The link works while its end date has not yet passed']) {
+            'Session lookup only accepts a session whose expiry time has not passed.', 'A session is refused whose expiry time has passed', 'A session whose expiry time has passed is refused', 'The link works while its end date has not yet passed']) {
             expect([text, await told(text)]).toEqual([text, { finding: { text, where: TOLD.where }, claim: false }]);
         }
         for (const text of ['The check has passed', 'This passed the review', 'This has passed the last security audit.', 'All tests passed after the deadline has passed', 'The deadline has passed and the check has passed',
@@ -310,6 +310,18 @@ describe('a finding does not turn on one word of the reviewer\'s', () => {
         }
         // Handed on, as before.
         for (const text of ['The key is passed as an argument', 'The handler is passed the user', 'The tenant is passed into the query']) expect(await told(text)).toHaveProperty('finding');
+    });
+    it('what becomes of a thing "whose" time has passed may follow at once, and of no other', async () => {
+        const told = async (text: string) => placeOf('seen', { text, where: TOLD.where, line: TOLD.line }, LOG, repoPlaces(dir));
+        for (const text of ['A session whose expiry time has passed is refused', 'Links whose end date has passed are still served', 'A token whose expiry date has not passed is accepted', 'A link whose deadline has passed is not opened', 'A session whose expiry time has passed cannot read a row', 'A row whose retention period has passed stays in the table']) {
+            expect([text, await told(text)]).toEqual([text, { finding: { text, where: TOLD.where }, claim: false }]);
+        }
+        for (const text of ['The deadline has passed is written on the page', 'Its expiry time has passed is what the page says', 'A session whose check has passed is kept', 'A session whose date has passed the review is kept', 'A build whose tests have passed is kept']) {
+            expect([text, await told(text)]).toEqual([text, { unused: { reason: expect.stringContaining('uses "passed", which reads as a result') } }]);
+        }
+        for (const [text, word] of [['A session whose expiry time has passed is compliant', 'compliant'], ['A session whose expiry time has passed is certified', 'certified']] as const) {
+            expect([text, await told(text)]).toEqual([text, { unused: { reason: expect.stringContaining(`uses "${word}", which reads as a result`) } }]);
+        }
     });
     describe('a quote that names its own place', () => {
         const SAYS = 'Every export is written to the audit log.';
