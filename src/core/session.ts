@@ -1,7 +1,7 @@
 import type { SessionModelState } from '@particle-academy/prism-acp';
 import type { JsonObject, SessionStore } from '@particle-academy/prism-harness';
 import type { CommandRunRef } from './command-run.js';
-import type { CutWork } from './cut-work.js';
+import { keptCut, type CutWork } from './cut-work.js';
 import { BEGAN_FIELD, openAgentThread, readHistory, RUN_FIELD, ThreadStore } from './thread-store.js';
 import { lostWords, type NotSaved } from './not-saved.js';
 import { unsavedRowsOf, type UnsavedRows } from './unsaved-chat.js';
@@ -2557,7 +2557,7 @@ export class AgentSession {
 
     /** Kept with the chat, shown nowhere: the background work a process ended with, still to be started again; `null` = done with (Tynn #1119). */
     noteCut(open: CutWork | null, paused = false): void {
-        void this.#emitRow({ kind: 'notice', level: 'debug', message: open === null ? 'background work: done with' : 'background work: to be started again', cutWork: { open, ...(paused ? { paused: true } : {}) } });
+        void this.#emitRow({ kind: 'notice', level: 'debug', message: open === null ? 'background work: done with' : 'background work: to be started again', cutWork: { open: open === null ? null : keptCut(open), ...(paused ? { paused: true } : {}) } });
     }
 
     /** The driver's model state, or `null` when nothing is running or the driver cannot say (`SessionDriver.modelState`). */

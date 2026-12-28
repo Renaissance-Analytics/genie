@@ -52,6 +52,13 @@ describe('the saved chat', () => {
         expect(await done.read('this')).toEqual({ open: null, tasks: [['b0', null], ['b1', null]] });
     });
 
+    it('only the newest live set is read: it says what runs, the ones before it nothing more', async () => {
+        const set = (...ids: string[]) => ({ kind: 'notice', level: 'debug', message: 'tasks', tasks: ids.map((taskId) => ({ taskId, taskType: 'local_bash', description: `the task ${taskId}`, ambient: false })) });
+        const { store, id, read } = await saved(['before', [task('b1', 'started'), set('b1'), set('b1', 'b2'), task('b3', 'started'), set('b2')]]);
+        expect((await readCutRows(store, id, ['this']))!.rows.filter((r) => r.event.kind === 'notice' && r.event.tasks)).toHaveLength(1);
+        expect((await read('this'))?.tasks).toEqual([['b2', null]]);
+    });
+
     it('text that looks like a note is text', async () => {
         const { read } = await saved(['before', [{ kind: 'message', speaker: 'agent', peerName: null, text: JSON.stringify({ cutWork: { open: OPEN }, writtenByRun: 'x' }) }, task('b1', 'started')]]);
         expect(await read('this')).toEqual({ open: null, tasks: [['b1', null]] });

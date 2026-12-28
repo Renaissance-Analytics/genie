@@ -774,8 +774,8 @@ function endedWords(how: StartHow): string {
     return 'You were restarted, in a new Claude process.';
 }
 const NOT_TOLD = 'The agent was not told to carry on: ';
-/** What a run ended with in the background. `paused`: the person had stopped the agent. `crashed`: its process was gone already. */
-interface CutBefore { readonly cut: CutWork; readonly paused: boolean; readonly crashed: boolean }
+/** What a run ended with in the background. `paused`: the person had stopped the agent. */
+interface CutBefore { readonly cut: CutWork; readonly paused: boolean }
 interface OwedWords { readonly id: string; readonly text: string; readonly by: string }
 
 export class SessionHost {
@@ -2582,7 +2582,7 @@ export class SessionHost {
         else {
             const cut = this.#cutOf(entry);
             const paused = session.stoppedByYou || session.stopAskedByYou || entry.heldCut !== undefined || readingCut?.known?.paused === true;
-            this.#cutAtStop.set(agentId, { cut, paused, crashed: session.exit !== null });
+            this.#cutAtStop.set(agentId, { cut, paused });
             // Before the stop: Claude Code reports all of it as stopped on its way out, which is not what became of it.
             if (!nothingToAsk(cut)) session.noteCut(cut, paused);
         }
@@ -2595,16 +2595,16 @@ export class SessionHost {
         if (saved === null) return null;
         const rows: TimedEvent[] = saved.rows.map((r) => ({ id: `saved:${r.position}`, event: r.event, at: r.at }));
         const now = cutWork(rows, this.#clock());
-        if (saved.open === null) return { cut: now, paused: false, crashed: true };
+        if (saved.open === null) return { cut: now, paused: false };
         const back = backIn(saved.open, rows);
         const open = { ...saved.open, subagents: saved.open.subagents.filter((s) => !back.has(s.id)), tasks: saved.open.tasks.filter((t) => !back.has(t.id)) };
-        return { cut: mergeCut(open, now), paused: saved.paused, crashed: false };
+        return { cut: mergeCut(open, now), paused: saved.paused };
     }
 
     /**
      * A NEW PROCESS STARTS ITS BACKGROUND WORK AGAIN FIRST (Tynn #1119, core/bring-back.ts), whatever started it: a move, a Restart, a CLI
-     * update, Genie's own start. Everything sent meanwhile waits, a minute at most. An agent the person had stopped, or stopped and now
-     * starts, is not set to work: it is told with its next message.
+     * update, Genie's own start. Everything sent meanwhile waits, a minute at most. Not at a plain start, which is mostly the person's
+     * message, maybe days later, nor for an agent they had stopped: those are told with that message, and it does not wait.
      */
     async #bringBack(record: AgentRecord, entry: Running, how: StartHow, takesWork: () => boolean): Promise<void> {
         const { session } = entry;
@@ -2619,7 +2619,7 @@ export class SessionHost {
         else session.notice(`Genie could not read this chat (${unread instanceof Error ? unread.message : String(unread)}), so it does not know whether something ran in the background before. Ask the agent.`, { chat: true });
         if (found !== null && !nothingToAsk(found.cut)) {
             const why = endedWords(how);
-            if (found.paused || ((how.why ?? 'start') === 'start' && !found.crashed)) {
+            if (found.paused || (how.why ?? 'start') === 'start') {
                 entry.heldCut = found.cut;
                 session.noteCut(found.cut, true);
                 this.#holdForNext(entry, askWords(found.cut, { why, withNext: true }), 'Genie told it what had stopped in the background.');

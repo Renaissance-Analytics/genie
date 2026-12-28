@@ -1,5 +1,5 @@
 import { agentShells } from './agent-shells.js';
-import { cutNothing, type CutSubagent, type CutTask, type CutWork } from './cut-work.js';
+import { cutNothing, TEXT_KEPT, type CutSubagent, type CutTask, type CutWork } from './cut-work.js';
 import type { TimedEvent } from './stream-view.js';
 
 /**
@@ -15,6 +15,9 @@ import type { TimedEvent } from './stream-view.js';
 
 /** How long what the person sent waits for the asking at most, and how long a helper has to start its own command again. */
 export const BRING_BACK_MS = 60_000;
+/** The most of a command's text, or of a description, that the agent is told. */
+const TEXT_SHOWN = 500;
+const CUT = '… [cut]';
 /** The agent is asked, and then once more. */
 const ASKS = 2;
 
@@ -37,7 +40,8 @@ export function mergeCut(a: CutWork, b: CutWork): CutWork {
 }
 
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
-const taskWords = (t: CutTask): string => [t.description, t.command === null ? null : `command: ${t.command}`].filter((x) => x !== null).join(', ') || '(no description)';
+const short = (text: string): string => (text.length > TEXT_SHOWN ? `${text.slice(0, TEXT_SHOWN)}${CUT}` : text);
+const taskWords = (t: CutTask): string => [t.description === null ? null : short(t.description), t.command === null ? null : `command: ${short(t.command)}`].filter((x) => x !== null).join(', ') || '(no description)';
 
 /**
  * What the agent is asked. `why`: what ended the old process. `again`: the second time, for these ids only. `withNext`: it goes ahead
@@ -55,7 +59,7 @@ export function askWords(cut: CutWork, how: { readonly why: string; readonly aga
     if (helpers.length > 0) {
         out.push('', 'Helpers (background agents). Resume each one now with SendMessage to its id, also one that another helper had started. It keeps its own transcript. Tell it that it was stopped part-way by a restart, to check what is there before it goes on, and to start its own commands below again if they are still needed:');
         for (const h of helpers) {
-            out.push(`- ${h.id}: ${oneLine(h.description ?? '(no description)')}${cut.subagents.includes(h) ? '' : ' (it had finished, but its command below had not)'}`);
+            out.push(`- ${h.id}: ${short(oneLine(h.description ?? '(no description)'))}${cut.subagents.includes(h) ? '' : ' (it had finished, but its command below had not)'}`);
             for (const t of cut.tasks) if (t.owner === h.id) out.push(`  its command: ${taskWords(t)}`);
         }
     }
@@ -68,6 +72,7 @@ export function askWords(cut: CutWork, how: { readonly why: string; readonly aga
         out.push('', 'Your background commands. Start each one again in the background, with the same command, unless what it was for is done or still runs somewhere else. Check that first:');
         for (const t of commands) out.push(`- ${t.id}: ${taskWords(t)}`);
     }
+    if (out.some((l) => l.includes(CUT))) out.push('', `Text that ends in "${CUT}" was too long to repeat here. The whole of it is in the call that started it, earlier in the conversation: use that, never the shortened text.`);
     if (cut.jobs.length > 0 && again === undefined) out.push('', 'Your scheduled jobs come back by themselves. Do not create them again.');
     out.push('', 'For each one you do not start again, end with a line of its own: "- <id>: <why>".');
     return out.join('\n');
@@ -88,7 +93,7 @@ export function backIn(cut: CutWork, rows: readonly TimedEvent[]): Set<string> {
     const back = new Set(cut.subagents.filter((s) => started.has(s.id)).map((s) => s.id));
     const shells = agentShells(rows);
     const free = new Set([...shells.running, ...shells.ended].filter((s) => started.has(s.key) && s.kind !== 'subagent' && !s.ambient && s.foreground !== true));
-    const same = (a: string | null, b: string | null): boolean => a !== null && b !== null && oneLine(a) === oneLine(b);
+    const same = (a: string | null, b: string | null): boolean => a !== null && b !== null && oneLine(a.slice(0, TEXT_KEPT)) === oneLine(b.slice(0, TEXT_KEPT));
     const rules: readonly ((t: CutTask, s: { readonly command: string | null; readonly description: string | null }) => boolean)[] = [
         (t, s) => same(t.command, s.command),
         (t, s) => same(t.description, s.description),

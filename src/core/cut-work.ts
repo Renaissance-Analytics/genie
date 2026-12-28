@@ -105,6 +105,16 @@ export function cutWork(rows: readonly TimedEvent[], nowMs: number): CutWork {
     };
 }
 
+/** The most of a command's own text, and of a description, that is kept with the chat and compared. */
+export const TEXT_KEPT = 2_000;
+
+/** As it is kept with the chat: no text longer than {@link TEXT_KEPT}. */
+export function keptCut(cut: CutWork): CutWork {
+    const head = (text: string | null): string | null => (text === null ? null : text.slice(0, TEXT_KEPT));
+    const helpers = (all: readonly CutSubagent[]): CutSubagent[] => all.map((s) => ({ ...s, description: head(s.description) }));
+    return { ...cut, subagents: helpers(cut.subagents), tasks: cut.tasks.map((t) => ({ ...t, description: head(t.description), command: head(t.command) })), ...(cut.over ? { over: helpers(cut.over) } : {}) };
+}
+
 export const cutNothing = (cut: CutWork): boolean => cut.subagents.length === 0 && cut.tasks.length === 0 && cut.jobs.length === 0;
 
 export interface MoveCut {
