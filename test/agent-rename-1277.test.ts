@@ -196,6 +196,16 @@ describe('a name given on another computer', () => {
         const began = Date.now(); await c.renaming.follow(c.id);
         expect(Date.now() - began).toBeLessThan(10_000);
     });
+    it('that look given up, it writes nothing any more when the drive answers after all: a session may have started; the next look finds the new folder', async () => {
+        const c = await computer(); await c.renaming.take(c.id, 'nova');
+        await mkdir(at('.agents', 'nova')); await writeFile(at('.agents', 'nova', 'AGENT.md'), 'atlas keeps the maps.');
+        let answer = () => {}; c.say.gate = new Promise<void>((done) => { answer = done; });
+        await c.renaming.follow(c.id);
+        answer(); await new Promise((done) => setTimeout(done, 300));
+        expect(c.find('nova').instructions).toBe('.agents/atlas/AGENT.md');
+        await c.renaming.follow(c.id);
+        expect(c.find('nova').instructions).toBe('.agents/nova/AGENT.md');
+    });
     it('it has the new name and moves no file; its folder and entry are found under the old name', async () => {
         const c = await computer();
         expect(await c.renaming.take(c.id, 'nova')).toEqual({ ok: true });
