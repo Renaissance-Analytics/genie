@@ -270,6 +270,8 @@ try {
     write('planner', words('Each part of the pages has a helper.'));
     const LONG = ['pages of the settings and of everything they open', 'pictures of the help, in both colours', 'lists with more than a hundred lines in them', 'names that are longer than their place'];
     for (let i = 1; i <= 12; i += 1) { begin('planner', `p${i}`, `Part ${i}: go through the ${LONG[i % 4]} and write down what is wrong`); step('planner', `p${i}`, i % 2 ? 'Read' : 'Grep', i % 2 ? { file_path: join(workspace, 'a.md') } : { pattern: 'a' }); }
+    // So its row says a time.
+    await sleep(4_000);
     finishHelper('planner', 'p3', 'failed', 'The pages did not open.');
     await goTo(`genie://agent/${AGENTS.planner}?tab=stream`);
     check('6a. another agent’s panel is open though this one is folded', await there('[data-helpers-list]') && await until(20_000, () => ev(() => document.querySelectorAll('[data-helper]').length === 12)));
