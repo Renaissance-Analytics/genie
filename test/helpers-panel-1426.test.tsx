@@ -91,25 +91,29 @@ const LEDGER: TimedEvent[] = [
 ];
 
 describe('a helper’s own work', () => {
-    it('is the call that started it, every step under it, and its whole report', () => {
+    it('is every step under the call that started it, and its whole report; not that call, which says its heading again', () => {
         const work = helperWork(LEDGER, 'h1', null);
-        expect([...work.calls]).toEqual(['call-1', 'step-a', 'step-c']);
-        expect(work).toMatchObject({ on: 'Part 1', report: LONG, outcome: 'finished', steps: 2 });
+        expect([...work.steps]).toEqual(['step-a', 'step-c']);
+        expect(work).toMatchObject({ on: 'Part 1', report: LONG, outcome: 'finished', known: true });
     });
 
     it('is found by its first call when the ledger no longer holds its start, and by a later one that resumed it', () => {
-        expect([...helperWork(LEDGER.slice(2), 'h1', { call: 'call-1', on: 'Said now' }).calls]).toEqual(['call-1', 'step-a', 'step-c']);
+        expect([...helperWork(LEDGER.slice(2), 'h1', { call: 'call-1', on: 'Said now' }).steps]).toEqual(['step-a', 'step-c']);
         expect(helperWork(LEDGER.slice(2), 'h1', { call: 'call-1', on: 'Said now' }).on).toBe('Said now');
         const told = at('r12', { kind: 'notice', level: 'info', message: 'x', helper: { ...end, id: 'h1', call: 'call-1', on: 'Said at its end' } });
-        expect(helperWork([...LEDGER.slice(2, 7), told], 'h1', null)).toMatchObject({ on: 'Said at its end', report: end.report, steps: 2 });
+        expect(helperWork([...LEDGER.slice(2, 7), told], 'h1', null)).toMatchObject({ on: 'Said at its end', report: end.report, steps: new Set(['step-a', 'step-c']) });
         const again = helperWork([...LEDGER, tool('r9', 'send-1'), task('r10', { event: 'started', toolUseId: 'send-1' }), tool('r11', 'step-d', 'send-1')], 'h1', null);
-        expect([...again.calls]).toEqual(['call-1', 'step-a', 'step-c', 'send-1', 'step-d']);
+        expect([...again.steps]).toEqual(['step-a', 'step-c', 'step-d']);
         // At work again: how it ended before is no longer so, and what it reported then is still there to read.
         expect(again).toMatchObject({ outcome: null, report: LONG });
     });
 
     it('claims nothing of one it does not know', () => {
-        expect(helperWork(LEDGER, 'nobody', null)).toEqual({ on: '', report: null, outcome: null, calls: new Set(), steps: 0 });
+        expect(helperWork(LEDGER, 'nobody', null)).toEqual({ on: '', report: null, outcome: null, known: false, steps: new Set() });
+    });
+
+    it('is known from its start on, before its first step', () => {
+        expect(helperWork(LEDGER.slice(0, 2), 'h1', null)).toMatchObject({ on: 'Part 1', known: true, steps: new Set() });
     });
 
     it('has an address of its own', () => {
@@ -265,7 +269,7 @@ describe('its report and its steps in the Agent view', () => {
 
     it('draws its own steps alone, and everybody’s without it', () => {
         const rows = (shown: string | null) => [...renderToStaticMarkup(page(shown)).matchAll(/data-stream-row="([^"]+)"/g)].map((m) => m[1]);
-        expect(rows('h1')).toEqual(['r1', 'r4', 'r6']);
+        expect(rows('h1')).toEqual(['r4', 'r6']);
         expect(rows(null)).toEqual(['r1', 'r3', 'r4', 'r5', 'r6', 'r7']);
         expect(rows('nobody')).toEqual([]);
         expect(renderToStaticMarkup(page('nobody'))).toContain('Nothing of this helper is in what Genie has loaded here.');
@@ -313,6 +317,8 @@ describe('the phone', () => {
         mount(phone(some(2)));
         press('[data-helper="h1"]');
         expect(q('[data-mobile-panel="work"] [data-helper-work="h1"]')!.textContent).toContain('The last word.');
+        expect(q('[data-helper-work="h1"]')!.textContent).toContain('2 steps');
+        expect(all('[data-mobile-panel="work"] [data-stream-row]').map((r) => r.getAttribute('data-stream-row'))).toEqual(['r4', 'r6']);
         expect(q('[data-chat-helpers]')).toBeNull();
         press('[data-action="leave-helper"]');
         expect(q('[data-mobile-panel="work"]')).not.toBeNull();

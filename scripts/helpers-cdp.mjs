@@ -252,7 +252,7 @@ try {
     await chatShots('2-one-finished-its-result-at-once');
     check('4b. a click opens one on its own steps', await press('[data-helper="h2"]') && await says('[data-helper-work="h2"]', 'Check every link'), await textOf('[data-helper-work]'));
     const own = await ev(() => [...document.querySelectorAll('[data-surface="agent"] [data-stream-row]')].map((r) => r.textContent));
-    check('4c. and only its own', own.length === 2 && own.some((t) => t.includes('help.md')) && !own.some((t) => t.includes('reports.md')), own);
+    check('4c. and only its own', own.length === 1 && own.some((t) => t.includes('help.md')) && (await textOf('[data-helper-work]')).includes('1 step') && !own.some((t) => t.includes('reports.md')), own);
     await windowShots('5-its-steps');
     check('4d. back to all the work', await press('[data-action="leave-helper"]') && await until(10_000, () => ev(() => document.querySelector('[data-helper-work]') === null && document.querySelectorAll('[data-surface="agent"] [data-stream-row]').length > 5)));
 
