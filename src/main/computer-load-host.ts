@@ -266,7 +266,7 @@ export class TerminalOpeners {
 
     /** Some terminal or process of Genie's started or ended. */
     changed(): void {
-        const there = new Set(this.terminals().filter((t) => t.pid > 0).map((t) => t.id));
+        const there = new Set(this.terminals().map((t) => t.id));
         for (const id of this.#by.keys()) if (!there.has(id)) this.#by.delete(id);
     }
 }
