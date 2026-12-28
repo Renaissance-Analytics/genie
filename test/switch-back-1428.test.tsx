@@ -493,12 +493,12 @@ describe('the host', () => {
         expect(accountsActionOf({ kind: 'switch', id: 'x', way: 'up' })).toEqual({ kind: 'switch', id: 'x' });
     });
     it('keeps it in a file of this machine, and every switch somebody makes ends it', () => {
-        const source = readFileSync(join(__dirname, '..', 'src', 'main', 'genie-host.ts'), 'utf8');
+        const source = readFileSync(join(__dirname, '..', 'src', 'main', 'genie-host.ts'), 'utf8').replaceAll('\r\n', '\n');
         expect(source).toContain("join(home, 'switch-back.json')");
         // One door for a sign-in in the browser, a switch by id or name, the offer's, and Settings' own.
         expect(source.match(/accounts\.setActive\(/g)).toHaveLength(1);
         expect(source.match(/makeActive\((?:own, id|target\.provider, target\.id)\)/g)).toHaveLength(2);
         expect(source).toMatch(/const makeActive = [\s\S]{0,900}switchBackNow\.leave\(provider, id, set\)/);
-        expect(source).toContain('usageProbes.request(account, { atOnce: true }); },\n        switchBack:'.replace('\n', source.includes('\r\n') ? '\r\n' : '\n'));
+        expect(source).toContain('usageProbes.request(account, { atOnce: true }); },\n        switchBack:');
     });
 });
