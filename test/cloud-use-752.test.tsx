@@ -58,7 +58,7 @@ process.stdin.on('end', () => { if (!works) process.exit(0); });
 const tryIt = (script: string, place: CloudPlace, env: Record<string, string> = {}) => testCloudAccount({ label: 'Work account', place, configDir: folder(), cwd: join(folder(), 'empty'), launch: { binary: process.execPath, binaryArgs: [script], parentEnv: { ...process.env, ...env } }, timeoutMs: 20_000 });
 
 describe('one small paid turn (Tynn #752)', () => {
-    it('goes to that account by its own names, with no tools and nothing kept, and says which model answered', async () => {
+    it('goes to that account by its own names, with no tools and nothing kept, and says which model it started on', async () => {
         const s = standIn();
         expect(await tryIt(s.script, { ...AWS, models: { opus: 'example.opus-1', haiku: 'example.haiku-1' } }, { ANTHROPIC_API_KEY: 'made-up', AWS_ACCESS_KEY_ID: 'made-up' })).toEqual({ ok: true, model: 'example.haiku-1' });
         expect(s.starts()).toHaveLength(1);
@@ -288,7 +288,8 @@ describe('on the page (Tynn #752)', () => {
         draw({ tests: { account_1: { state: 'running' } } });
         expect(row().querySelector<HTMLButtonElement>('[data-action="account-test"]')!.disabled).toBe(true);
         draw({ tests: { account_1: { state: 'works', model: 'example.haiku-1', at: 1 } } });
-        expect(row().querySelector('[data-account-test="works"]')!.textContent).toContain('example.haiku-1');
+        // Claude Code names it as the turn starts. Which one wrote the answer it does not say, so the page does not either.
+        expect(row().querySelector('[data-account-test="works"]')!.textContent).toBe('It works. Claude Code started on example.haiku-1.');
         draw({ tests: { account_1: { state: 'failed', reason: 'No such model there.', at: 1 } } });
         expect(row().querySelector('[data-account-test="failed"]')!.textContent).toContain('No such model there.');
     });
