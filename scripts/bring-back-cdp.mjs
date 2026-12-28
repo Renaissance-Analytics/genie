@@ -101,10 +101,15 @@ try {
     await press('[data-action="restart"]');
     await say('What is 17 times 23? Answer with the number only, and use no tools.');
     // While its old process ends the message is refused and stays in the box, as at any Restart: pressed again until it is taken.
-    let refused = 0;
-    while ((await chat()).includes('is still stopping') && refused < 200) { refused += 1; await sleep(100); await press(`${BOX} [data-react-fancy-prompt-input-send]`); await sleep(100); }
-    console.log(`  refused while the old process ended: ${refused} times`);
-    const waiting = await until(async () => ((await chat()).includes('its background work is started again first') ? true : null), 60_000, 100);
+    const sentAt = Date.now(), inBox = () => inPage((sel) => { const b = document.querySelector(sel); return b?.value ?? b?.innerText ?? ''; }, `${BOX} textarea, ${BOX} [contenteditable="true"]`);
+    let refused = 0, firstSaid = null;
+    const waiting = await until(async () => {
+        const now = await chat();
+        if (now.includes('its background work is started again first')) return true;
+        if (now.includes('is still stopping') && (await inBox()).includes('17 times 23')) { firstSaid ??= Date.now() - sentAt; refused += 1; await press(`${BOX} [data-react-fancy-prompt-input-send]`); await sleep(400); }
+        return null;
+    }, 60_000, 100);
+    console.log(`  refused while the old process ended: ${refused} times${firstSaid === null ? '' : `, first said ${firstSaid} ms after Send`}`);
     await shot('02-the-message-waits');
     check(waiting === true, '2a. the message waits, and says for what', waiting ? '' : (await chat()).slice(-400));
     check(await gone(mainFirst, 5_000) !== false && !waits('wait-for.sh', MAIN).includes(mainFirst) && !waits('wait-for.sh', HELPER).includes(helperFirst), '2b. both waits ended with the old process');
@@ -121,9 +126,18 @@ try {
     await sleep(1_000);
     await shot('03-it-came-back');
 
+    // How the new process began, for the time Genie leaves it: each row of its first turn, from its start on.
+    const began = await inPage((id) => window.genieTest.agentDetail(id).then((d) => {
+        const rows = d?.rows ?? [], at = rows.findLastIndex((r) => r.event.kind === 'run');
+        return at < 0 ? [] : rows.slice(at, at + 25).map((r) => `${r.at - rows[at].at} ms ${r.event.kind} ${String(r.event.message ?? r.event.by ?? '').slice(0, 60)} ${r.event.task ? `${r.event.task.event} ${r.event.task.status ?? ''}` : ''}`);
+    }), added.id);
+    for (const l of began) console.log(`  began: ${l}`);
+
     step('4', 'the scheduled jobs');
     await say('Call CronList now. Then reply with one line for each job it lists: the word JOB, then its cron expression.');
-    const jobs = await until(async () => { const all = (await said()).at(-1) ?? ''; return /JOB/.test(all) ? all : null; }, 180_000) ?? '';
+    // Whole only once it has stopped growing.
+    let before = '', since = Date.now();
+    const jobs = await until(async () => { const all = (await said()).at(-1) ?? ''; if (all !== before) { before = all; since = Date.now(); } return /JOB/.test(all) && Date.now() - since > 5_000 ? all : null; }, 180_000) ?? '';
     const count = (cron) => jobs.split('\n').filter((l) => l.includes('JOB') && l.includes(cron)).length;
     check(count('7 3 * * *') === 1, '4a. the recurring one is there once', JSON.stringify(jobs).slice(0, 300));
     check(count(`${soon.getMinutes()} ${soon.getHours()} ${soon.getDate()}`) === 1, '4b. so is the one that fires once', JSON.stringify(jobs).slice(0, 300));

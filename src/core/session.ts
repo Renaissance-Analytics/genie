@@ -2064,6 +2064,8 @@ export class AgentSession {
      */
     async startReported(later: (ms: number, fire: () => void) => unknown): Promise<void> {
         const driver = this.#driver;
+        // One that is still being prepared cannot be asked: its `ping` comes with the provider (deferred-driver.ts). A start that failed is said elsewhere.
+        try { await driver?.ready; } catch { return; }
         if (!driver?.ping || !(await driver.ping({ timeoutMs: START_ANSWER_MS }))) return;
         for (let looks = 0; looks < QUIET_LOOKS && this.running && !this.#ended; looks += 1) {
             const last = driver.lastFrameAt;
