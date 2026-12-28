@@ -62,7 +62,8 @@ const args = ['.', `--remote-debugging-port=${PORT}`, ...(WIN ? [] : ['--no-sand
 if (!WIN && ['wayland', 'x11'].includes(process.env.XDG_SESSION_TYPE ?? '')) args.push(`--ozone-platform=${process.env.XDG_SESSION_TYPE}`);
 const electron = createRequire(import.meta.url)('electron');
 const launch = (more = {}) => spawn(electron, args, { env: { ...env, ...more }, stdio: ['ignore', out, out], detached: !WIN });
-let app = launch();
+// Genie's own look, a minute after a start, would bring the update before the button is pressed: here it waits until part 6.
+let app = launch({ GENIE_PHP_PATCH_FIRST_MS: '3600000' });
 const hostPid = () => { try { return JSON.parse(readFileSync(join(home, '.genie', 'runtime', 'host.json'), 'utf8')).pid ?? null; } catch { return null; } };
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 async function stop() {
@@ -183,8 +184,8 @@ try {
     const update = `${CARD} [data-action="toolchain-update"][data-version="${newest}"]`;
     check(await has(p, update, 60_000), '4b-the-newest-is-offered', await text(p, CARD));
     await shot('5-update-available', CARD);
-    await click(p, update);
-    check(await until(async () => genies('--version', '--no-ansi').includes(`Composer version ${newest}`), 120_000) && await gone(p, update, 60_000), '4c-and-comes', await text(p, CARD));
+    const pressed = await click(p, update);
+    check(pressed && await until(async () => genies('--version', '--no-ansi').includes(`Composer version ${newest}`), 120_000) && await gone(p, update, 60_000), '4c-and-comes', await text(p, CARD));
     await shot('6-updated', CARD);
 
     // 5. THE PERSON'S OWN PATH.
