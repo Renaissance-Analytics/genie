@@ -62,14 +62,34 @@ export const choosesProvider = (name: string): boolean => /^(ANTHROPIC_|CLAUDE_|
 /** One a cloud's own programs and libraries read to know who is asking. On such an account none comes from a workspace. */
 export const choosesCloud = (name: string): boolean => /^(AWS_|GOOGLE_|GCLOUD_|GCP_|CLOUDSDK_|CLOUD_ML_|VERTEX_|AZURE_|ARM_|MSI_|IDENTITY_)/i.test(name);
 
-/** The settings of Claude Code's own that say who pays, which its guard for hosts is not known to cover: its documentation names them as the way to do it. */
-const PAYING_SETTINGS = ['awsAuthRefresh', 'awsCredentialExport', 'gcpAuthRefresh'];
-/** What in a settings file could change who pays on a cloud account, by name; none = nothing. */
-export function payingSettings(settings: unknown): string[] {
+/** Settings of Claude Code's own that run a command which hands out credentials, or signs in: whose they are, nobody can say beforehand. */
+const CREDENTIAL_COMMANDS = ['apiKeyHelper', 'awsAuthRefresh', 'awsCredentialExport', 'gcpAuthRefresh'];
+/** Names in a settings file that choose the provider, the account or the address, on every cloud. */
+const PAYS_ANYWHERE = /^(ANTHROPIC_(API_KEY$|AUTH_TOKEN$|BASE_URL$|AWS_|BEDROCK_|FOUNDRY_|VERTEX_)|CLAUDE_CODE_(PROVIDER_MANAGED_BY_HOST$|OAUTH_TOKEN|USE_(ANTHROPIC_AWS|BEDROCK|FOUNDRY|MANTLE|VERTEX)$|SKIP_[A-Z_]*AUTH$))/;
+/** The names the cloud of this account reads. Another cloud's are never asked for. */
+const PAYS_THERE: Readonly<Record<CloudKind, RegExp>> = { bedrock: /^AWS_/, vertex: /^(GOOGLE_|GCLOUD_|GCP_|CLOUDSDK_|CLOUD_ML_|VERTEX_)/, foundry: /^(AZURE_|ARM_|MSI_|IDENTITY_)/ };
+/** How a program prints and tries again. Any other name of that cloud counts as saying who pays, one nobody here knows included. */
+const HARMLESS = /^AWS_(PAGER|MAX_ATTEMPTS|RETRY_MODE|DEFAULT_OUTPUT|CLI_AUTO_PROMPT|SDK_LOAD_CONFIG)$/;
+
+/** What this account says itself, under every name the settings may say it. */
+function saidByAccount(place: CloudPlace): Record<string, string> {
+    const same: Record<string, string> = place.kind === 'bedrock' ? { AWS_DEFAULT_PROFILE: place.profile, AWS_DEFAULT_REGION: place.region }
+        : place.kind === 'vertex' ? { GOOGLE_CLOUD_PROJECT: place.project, GCLOUD_PROJECT: place.project, CLOUDSDK_CORE_PROJECT: place.project }
+        : {};
+    return { ...cloudEnv(place), ...same };
+}
+
+/** What in a settings file says something else than this account about who pays, by name and never by value; none = nothing. */
+export function payingSettings(settings: unknown, place: CloudPlace): string[] {
     if (typeof settings !== 'object' || settings === null) return [];
     const { env } = settings as Record<string, unknown>;
-    const names = typeof env === 'object' && env !== null ? Object.keys(env) : [];
-    return [...PAYING_SETTINGS.filter((name) => Object.hasOwn(settings, name)), ...names.filter((name) => choosesCloud(name) || /^ANTHROPIC_(VERTEX|FOUNDRY|BEDROCK)_/i.test(name))];
+    const ours = saidByAccount(place);
+    const others = Object.entries(typeof env === 'object' && env !== null ? env : {}).filter(([written, value]) => {
+        const name = written.toUpperCase();
+        if (!PAYS_ANYWHERE.test(name) && (!PAYS_THERE[place.kind].test(name) || HARMLESS.test(name))) return false;
+        return !Object.hasOwn(ours, name) || String(value) !== ours[name];
+    });
+    return [...CREDENTIAL_COMMANDS.filter((name) => Object.hasOwn(settings, name)), ...others.map(([written]) => written)];
 }
 
 const familyOf = (model: string): ModelFamily | undefined => MODEL_FAMILIES.find((f) => new RegExp(`(^|[^a-z])${f}([^a-z]|$)`, 'i').test(model));

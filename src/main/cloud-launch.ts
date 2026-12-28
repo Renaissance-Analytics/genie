@@ -24,10 +24,11 @@ const NOT_STARTED = (label: string) => `so Genie does not start this agent on ${
 
 /**
  * SETTINGS THAT WOULD CHANGE WHO PAYS (Tynn #752). What a settings file says wins over what a process is started with, and a workspace has
- * files of its own; so do the person's own settings, which follow them to every account. An agent is not started over one that names
- * another cloud account. `null`: nothing does.
+ * files of its own; so do the person's own settings, which follow them to every account. An agent is not started over one that says
+ * something else than its account, or that runs a command for credentials. Read at every start: a change while it runs is seen at the
+ * next one. `null`: nothing does.
  */
-export function whoPaysProblem(launch: { readonly label: string; readonly cwd: string; readonly configDir: string | null }): string | null {
+export function whoPaysProblem(launch: { readonly label: string; readonly place: CloudPlace; readonly cwd: string; readonly configDir: string | null }): string | null {
     const workspace = 'The Claude settings of this workspace', person = 'Your own Claude settings';
     const files: ReadonlyArray<readonly [string, string]> = [
         [workspace, join(launch.cwd, '.claude', 'settings.json')],
@@ -42,8 +43,14 @@ export function whoPaysProblem(launch: { readonly label: string; readonly cwd: s
             if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) continue;
             return `${whose} could not be read, ${NOT_STARTED(launch.label)}`;
         }
-        const names = payingSettings(settings);
-        if (names.length > 0) return `${whose} say who pays (${names.join(', ')}), ${NOT_STARTED(launch.label)}`;
+        const names = payingSettings(settings, launch.place);
+        if (names.length > 0) return `${whose} say something else about who pays (${names.join(', ')}), ${NOT_STARTED(launch.label)}`;
     }
     return null;
+}
+
+/** The same before a switch, for the workspaces of the agents it would move: each one once. */
+export function whoPaysProblems(account: { readonly label: string; readonly place: CloudPlace; readonly configDir: string | null }, agents: ReadonlyArray<{ readonly workspace: string; readonly cwd: string }>): Array<{ readonly workspace: string; readonly problem: string }> {
+    const once = new Map(agents.map((agent) => [agent.cwd, agent.workspace]));
+    return [...once].flatMap(([cwd, workspace]) => { const problem = whoPaysProblem({ ...account, cwd }); return problem === null ? [] : [{ workspace, problem }]; });
 }
