@@ -256,6 +256,80 @@ describe('a dead line (Tynn #984)', () => {
         expect(line.gaveUp).toBe(0);
     }, 90_000);
 
+    it('an agent CLI that does not answer holds nobody up; its row comes by itself, and it is asked once', async () => {
+        const came: string[] = [];
+        let asked = 0, answer: () => void = () => {};
+        const answered = new Promise<void>((resolve) => { answer = resolve; });
+        const tc = nativeFeatureToolchain({
+            home, busy: () => {}, activity: async () => ({ sessions: [], processes: [], engines: [] }), download: async () => { throw new Error('no network'); },
+            providerHealth: new ProviderHealthBook(async (provider) => { asked += 1; await answered; throw new Error(`${provider} was not looked at`); }), newestCame: (tool) => { came.push(tool); },
+        });
+        const began = Date.now(), rows = await tc.probe();
+        expect(Date.now() - began).toBeLessThan(12_000);
+        const row = (tool: string) => rows.find((r) => r.tool === tool);
+        expect(row('claude-code')).toMatchObject({ checking: true, tone: 'unknown', installed: null });
+        expect(row('codex')).toMatchObject({ checking: true });
+        expect(rows.filter((r) => r.checking).length).toBeLessThan(rows.length);
+        expect(came).not.toContain('claude-code');
+        answer();
+        await vi.waitFor(() => { expect(came).toEqual(expect.arrayContaining(['claude-code', 'codex'])); }, 30_000);
+        const before = asked;
+        expect(await tc.probeTool!('claude-code')).toMatchObject({ unchecked: true, problem: 'claude was not looked at.' });
+        expect(asked).toBe(before);
+    }, 60_000);
+
+    it('a look in which one has not answered keeps what was known of it', async () => {
+        const known = { tool: 'claude-code', installed: '2.1.300', latest: '2.1.300', tone: 'up-to-date', source: 'npm' };
+        const next = { knowledgeQuery: '', toolStatuses: [known] } as unknown as FeatureState;
+        await rescanToolchain(next, { now: () => 1, probe: async () => [{ tool: 'claude-code', installed: null, latest: null, tone: 'unknown', source: null, unanswered: true, checking: true }] } as never);
+        expect(next.toolStatuses).toEqual([{ ...known, checking: true }]);
+    });
+
+    it('the languages are looked at together: one whose program does not answer holds no other up', async () => {
+        const asked: string[] = [];
+        let answer: (v: unknown) => void = () => {};
+        const slow = new Promise((resolve) => { answer = resolve; });
+        const next = { knowledgeQuery: '', toolStatuses: null } as unknown as FeatureState;
+        const looked = rescanToolchain(next, {
+            now: () => 1, probe: async () => [], node: { list: () => { asked.push('node'); return slow; } }, java: { list: async () => { asked.push('java'); return { managed: [], system: null, available: [] }; } },
+        } as never);
+        await vi.waitFor(() => { expect(asked).toEqual(['node', 'java']); });
+        answer({ managed: [], system: null, available: [] });
+        await looked;
+    });
+
+    it('a list that could not be read again: a program that is on its newest is not called up to date', async () => {
+        const web = vendorWeb();
+        const tc = toolchain({ ...web, download: async () => { throw new Error('no network'); } });
+        await tc.languages!.read(['node']);
+        const at = Date.now() - 3 * DAY, installed = process.version.slice(1);
+        setLanguageList('node', { at, offers: [{ version: installed, line: installed.split('.')[0]! }] });
+        const row = await tc.probeTool!('node');
+        expect(row.installed).toBe(installed);
+        expect(row).toMatchObject({ tone: 'unknown', notLooked: { at } });
+    }, 40_000);
+
+    it('PHP says it too: from php.net when it was read, or by the list Genie came with', async () => {
+        const before = currentPhpCatalog();
+        try {
+            setPhpCatalog(bakedPhpCatalog());
+            const changed: unknown[] = [];
+            const tc = nativeFeatureToolchain({
+                home, busy: () => {}, activity: async () => ({ sessions: [], processes: [], engines: [] }), download: async () => { throw new Error('no network'); },
+                providerHealth: new ProviderHealthBook(async () => { throw new Error('nothing is probed here'); }),
+                phpPatch: { sites: () => [], changed: (v: unknown) => { changed.push(v); } } as never,
+            });
+            const never = (await tc.php!.list([])).list!;
+            expect(never).toEqual({ from: 'php.net', at: null, baked: true, problem: { why: 'unread', host: 'php.net' } });
+            expect(listWords(never, READ_AT)).toBe('php.net could not be read. This list came with this Genie.');
+            setPhpCatalog({ ...bakedPhpCatalog(), source: 'live', at: READ_AT });
+            await tc.languages!.read(['php']);
+            expect((await tc.php!.list([])).list).toEqual({ from: 'php.net', at: READ_AT, problem: { why: 'unread', host: 'php.net' } });
+            // It was known to be unread before, and still is: nothing changed on the page.
+            expect(changed).toEqual([]);
+        } finally { setPhpCatalog(before); }
+    }, 40_000);
+
     it('PHP’s versions from before are shown at once, while php.net does not answer', async () => {
         const before = currentPhpCatalog();
         try {
@@ -389,6 +463,95 @@ describe('what the card and the panel show (Tynn #984)', () => {
         const card = cardOf(section({ dotnet: view({ list: { from: 'Microsoft', at: null, problem: { why: 'unread', host: 'builds.dotnet.microsoft.com' } } }) }), 'dotnet');
         expect(card).toMatchObject({ unread: true, state: 'missing' });
         expect(card.primary).toBeUndefined();
+    });
+
+    it('no list was ever read: a version that is here is not called up to date; its card asks again', async () => {
+        const never = { from: 'nodejs.org', at: null, problem: { why: 'unread', host: 'nodejs.org' } };
+        const system = view({ system: { version: '22.23.1' }, list: never }), own = view({ managed: [{ version: '3.4.12', dir: '/d' }], list: never });
+        expect(cardOf(section({ node: system }), 'node')).toMatchObject({ state: 'quiet', looked: { at: null, failed: true } });
+        expect(cardOf(section({ ruby: own }), 'ruby')).toMatchObject({ state: 'quiet', looked: { at: null, failed: true } });
+        // With a list, and nothing newer in it, it is.
+        expect(cardOf(section({ node: { ...system, list: { from: 'nodejs.org', at: 1 } } }), 'node').state).toBe('ok');
+        const sent: FeatureAction[] = [];
+        const box = document.createElement('div'); document.body.append(box);
+        const root = createRoot(box);
+        await act(async () => { root.render(<ToolchainSurface data={{ ...EMPTY_FEATURES, toolchain: section({ node: system, ruby: own }) }} onAction={(a) => { sent.push(a); return new Promise(() => {}); }} onNavigate={() => {}} />); });
+        for (const lang of ['node', 'ruby']) {
+            const card = box.querySelector(`[data-tool-card="${lang}"]`)!;
+            expect(card.textContent).toContain('Could not look for newer versions.');
+            expect(card.textContent).not.toContain('Last looked');
+            expect(card.textContent).not.toContain('Up to date');
+            expect(card.querySelector('[data-card-status]')).toBeNull();
+            expect(card.querySelector(`[data-open-panel="${lang}"]`)).not.toBeNull();
+        }
+        expect(box.querySelector('[data-not-looked]')!.textContent).toBe('Could not look for newer versions of 2 tools.');
+        sent.length = 0;
+        const again = box.querySelector<HTMLElement>('[data-tool-card="node"] [data-card-read-versions]')!;
+        await act(async () => { again.click(); });
+        expect(sent).toEqual([{ kind: 'toolchain.readVersions', lang: 'node' }]);
+        expect(box.querySelector('[data-tool-card="node"] [data-card-read-versions]')!.getAttribute('aria-busy')).toBe('true');
+        await act(async () => { root.unmount(); }); box.remove();
+    });
+
+    it('a list that could not be read again says when it last could, in the card of every kind of tool', async () => {
+        const at = Date.now() - 3 * DAY - 60_000, old = { from: 'x', at, problem: { why: 'unread', host: 'x' } };
+        const row = (tool: string, more = {}) => ({ tool, installed: '1.27.5', latest: '1.27.5', tone: 'up-to-date', source: 'x', ...more });
+        const tc = section({
+            node: view({ system: { version: '26.15.1' }, available: [{ version: '26.15.1', installed: false }], list: old }),
+            php: view({ managed: [{ version: '8.6.1', dir: '/d', usedBy: [] }], available: [{ version: '8.6.1', installed: true }], list: old }),
+            go: view({ system: { version: '1.27.5' }, available: [{ version: '1.27.5', installed: false }], list: old }),
+            playwright: { browsersPath: '/b', totalBytes: 1, sets: [{ version: '1.61.0', ready: true, browsers: [] }], stable: '1.61.0', latest: null, optional: [] },
+        }, { tools: [row('go'), row('cargo', { tone: 'unknown', notLooked: { at } }), row('composer', { tone: 'unknown', latest: null }), row('npm')] });
+        const box = document.createElement('div'); document.body.append(box);
+        const root = createRoot(box);
+        await act(async () => { root.render(<ToolchainSurface data={{ ...EMPTY_FEATURES, toolchain: tc }} onAction={() => Promise.resolve()} onNavigate={() => {}} />); });
+        const said = (key: string) => box.querySelector(`[data-tool-card="${key}"] [data-newest-unknown] span`)?.textContent ?? null;
+        for (const key of ['node', 'php', 'go', 'cargo']) expect([key, said(key)]).toEqual([key, 'Could not look for newer versions. Last looked 3 days ago.']);
+        for (const key of ['composer', 'playwright']) expect([key, said(key)]).toEqual([key, 'Could not look for newer versions.']);
+        expect(box.querySelector('[data-tool-card="npm"]')!.textContent).toContain('Up to date');
+        expect(box.textContent!.match(/Up to date/g)).toHaveLength(1);
+        expect(box.querySelector('[data-not-looked]')!.textContent).toBe('Could not look for newer versions of 6 tools.');
+        await act(async () => { root.unmount(); }); box.remove();
+    });
+
+    it('one tool that Genie could not look for is named at the top; none, and nothing is said', async () => {
+        const row = (tone: string) => ({ tool: 'git', installed: '2.55.0', latest: null, tone, source: null });
+        const box = document.createElement('div'); document.body.append(box);
+        const root = createRoot(box);
+        const draw = (tone: string) => act(async () => { root.render(<ToolchainSurface data={{ ...EMPTY_FEATURES, toolchain: section({}, { tools: [row(tone)] }) }} onAction={() => Promise.resolve()} onNavigate={() => {}} />); });
+        await draw('unknown');
+        expect(box.querySelector('[data-not-looked]')!.textContent).toBe('Could not look for newer versions of Git.');
+        await draw('up-to-date');
+        expect(box.querySelector('[data-not-looked]')).toBeNull();
+        await act(async () => { root.unmount(); }); box.remove();
+    });
+
+    it('one that has not answered yet says so: nothing to fix, nothing to install, and what was known of it stands', async () => {
+        const waits = { tool: 'claude-code', installed: null, latest: null, tone: 'unknown', source: null, unanswered: true, checking: true };
+        const tc = section({}, { tools: [waits, { ...waits, tool: 'codex', installed: '0.44.0', latest: '0.44.0', tone: 'up-to-date', unanswered: undefined }], installs: { 'claude-code': { label: 'npm install', elevated: false } } });
+        const box = document.createElement('div'); document.body.append(box);
+        const root = createRoot(box);
+        await act(async () => { root.render(<ToolchainSurface data={{ ...EMPTY_FEATURES, toolchain: tc }} onAction={() => Promise.resolve()} onNavigate={() => {}} />); });
+        const claude = box.querySelector('[data-tool-card="claude-code"]')!, codex = box.querySelector('[data-tool-card="codex"]')!;
+        for (const card of [claude, codex]) {
+            expect(card.querySelector('[data-still-checking]')!.textContent).toBe('Still checking');
+            expect(card.querySelector('[data-card-actions]')!.querySelector('button')).toBeNull();
+        }
+        expect(claude.textContent).toContain('Version not known yet');
+        expect(codex.textContent).toContain('0.44.0');
+        expect(box.querySelector('[data-toolchain-problems]')).toBeNull();
+        await act(async () => { root.unmount(); }); box.remove();
+    });
+
+    it('in a narrow window a card’s buttons go under its name where both do not fit, and never over it', async () => {
+        const box = document.createElement('div'); document.body.append(box);
+        const root = createRoot(box);
+        await act(async () => { root.render(<ToolchainSurface data={{ ...EMPTY_FEATURES, toolchain: section({ node: view({ system: { version: '22.23.1' } }) }) }} onAction={() => Promise.resolve()} onNavigate={() => {}} />); });
+        // Its own width counts when the line is filled: with `flex-1` it counts as nothing, and the buttons lay over it.
+        const name = [...box.querySelector('[data-select-tool="node"]')!.classList];
+        expect(name).toContain('flex-auto');
+        expect(name).not.toContain('flex-1');
+        await act(async () => { root.unmount(); }); box.remove();
     });
 
     it('Go is Genie’s own to install where the system has a package too, which is offered beside it', async () => {

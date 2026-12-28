@@ -202,7 +202,7 @@ describe('#1241: what a card says', () => {
         const html = card(render([t(tool, '2.11.3', 'unknown')]), tool);
         expect(html).not.toContain('data-action="toolchain-update"');
         expect(html).not.toMatch(/>Update</);
-        expect(words(html)).toMatch(/Newest version not known/);
+        expect(words(html)).toMatch(/Could not look for newer versions[.]/);
         expect(html).toMatch(/<button[^>]*data-action="toolchain-check-tool"/);
         expect(html).toContain('Check now');
     });

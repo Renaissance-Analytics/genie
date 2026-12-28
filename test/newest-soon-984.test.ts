@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { NewestSoon } from '../src/main/newest-soon.js';
+import { Soon } from '../src/main/newest-soon.js';
 import type { Latest } from '../src/core/toolchain-indexes.js';
 
 /** Tynn #984: a look at the tools waits a few seconds for what is newest; an answer that comes later is not lost. */
@@ -10,7 +10,7 @@ const NEW: Latest = { version: '11.9.0', source: 'npm' };
 function asked() {
     const answers: Array<(v: Latest | null) => void> = [];
     const came: string[] = [];
-    const newest = new NewestSoon(() => new Promise((resolve) => { answers.push(resolve); }), (tool) => { came.push(tool); });
+    const newest = new Soon<Latest>(() => new Promise((resolve) => { answers.push(resolve); }), (tool) => { came.push(tool); });
     return { newest, answers, came };
 }
 
