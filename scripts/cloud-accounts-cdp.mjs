@@ -11,6 +11,9 @@
  *      CLI then says there is no such profile. Google's own installed for real, its real sign-in asks for a code, and Cancel ends it.
  *      Both have their row in the Toolchain.
  *
+ *   D. (Linux; Tynn #1462) An AWS profile that is not there, set up from four names at the failure; one that is there with other names is left as it
+ *      is and used; the same names in the form. In C the real AWS CLI writes one, with the network cut: nobody's sign-in page is asked for.
+ *
  *   GENIE_TEST_MACHINE=1 node scripts/cloud-accounts-cdp.mjs [out-dir]
  *
  * One picture of each state in each look. `### cloud-accounts <check>=PASS|FAIL`, then `### cloud-accounts=`.
@@ -201,6 +204,13 @@ async function form(kind, label, fields = {}) {
     for (const [name, value] of Object.entries(fields)) if (!(await type(field(name), value))) return false;
     return true;
 }
+const SET_UP = { startUrl: 'https://example.awsapps.com/start', startRegion: 'us-east-1', accountId: '1234-5678-9012', role: 'ExampleRole' };
+const WRITTEN = { sso_region: 'us-east-1', sso_account_id: '123456789012', sso_role_name: 'ExampleRole', sso_start_url: 'https://example.awsapps.com/start' };
+/** The names an AWS profile is set up from, typed where they are asked for. */
+async function setUpNames(where, names) {
+    for (const [name, value] of Object.entries(names)) if (!(await type(`${where} input[data-cloud-field="${name}"]`, value))) return false;
+    return true;
+}
 /** Switch to it once it is signed in: not asked for by itself for an account paid per use, so it is one press. */
 async function tick() {
     const ticked = () => p.evaluate((s) => document.querySelector(s)?.checked ?? null, `${FORM} [data-add-account-activate] input[type="checkbox"]`);
@@ -217,7 +227,7 @@ function running(words) {
     return said.stdout.split('\n').filter((l) => words.every((w) => l.includes(w)));
 }
 
-setTimeout(() => { check(false, 'the-26-min-cap'); void stop().then(() => process.exit(1)); }, 26 * 60_000).unref();
+setTimeout(() => { check(false, 'the-32-min-cap'); void stop().then(() => process.exit(1)); }, 32 * 60_000).unref();
 try {
     const target = await until(async () => mainWindow(await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()), 180_000, 500);
     if (!target) throw new Error('the window never appeared on its debugger port');
@@ -356,6 +366,43 @@ try {
         await pictures('10-microsofts-code', PENDING, { looks: LOOKS.slice(0, 3) });
         await click(`${PENDING} [data-action="sign-in-cancel"]`);
         check(await gone(p, PENDING, 20_000), '10-cancelled');
+
+        // D. THE AWS PROFILE IS NOT THERE.
+        const book = join(bin, 'aws-profiles.json'), others = { 'example-other': { sso_region: 'us-east-2' } };
+        rmSync(join(bin, 'aws.in'), { force: true });
+        writeFileSync(book, JSON.stringify(others));
+        check(await form('bedrock', 'Fourth cloud', { profile: 'example-set-up', region: 'us-west-2' }) && await signIn() && await reads(FAILED, /no AWS profile named example-set-up/) !== null, '15-no-profile-is-said', await text(p, FAILED));
+        const four = await p.evaluate((s) => ({ fields: document.querySelectorAll(`${s} input[data-cloud-field]`).length, secret: [...document.querySelectorAll(`${s} [data-cloud-field-says]`)].filter((e) => e.innerText.endsWith('Not a secret.')).length, off: document.querySelector(`${s} [data-action="account-set-up-profile"]`)?.disabled }), FAILED);
+        check(four.fields === 4 && four.secret === 4 && four.off === true, '15-four-names-are-asked-for-and-none-is-a-secret', JSON.stringify(four));
+        await pictures('15a-profile-missing', FAILED);
+        check(await setUpNames(FAILED, { ...SET_UP, startUrl: 'http://example.awsapps.com/start' }) && await reads(FAILED, /begins with https:/, 5_000) !== null, '15-an-address-without-https-is-said');
+        await pictures('15b-address-not-https', FAILED);
+        await setUpNames(FAILED, { startUrl: SET_UP.startUrl });
+        writeFileSync(join(bin, 'aws-slow'), '');
+        await click(`${FAILED} [data-action="account-set-up-profile"]`);
+        check(await has(p, `${PENDING} [data-sign-in-setting-up]`, 5_000), '15-one-press-and-it-says-what-it-does', await text(p, PENDING));
+        await pictures('15c-setting-up', `${PENDING}:has([data-sign-in-setting-up])`);
+        rmSync(join(bin, 'aws-slow'));
+        check(/BCDF-GHJK/.test(await reads(`${PENDING} [data-sign-in-page-code]`, /\w/, 60_000) ?? ''), '15-then-the-sign-in-goes-on-by-itself', await text(p, PENDING));
+        const made = json(book) ?? {};
+        check(JSON.stringify(made['example-set-up']) === JSON.stringify(WRITTEN) && JSON.stringify(made['example-other']) === JSON.stringify(others['example-other']), '15-the-four-names-are-there-and-the-other-profile-is-as-it-was', JSON.stringify(made));
+        await click(`${PENDING} [data-action="sign-in-cancel"]`);
+        await gone(p, PENDING, 20_000);
+
+        // The same names in the form, for a profile that is there and says something else.
+        check(await form('bedrock', 'Fifth cloud', { profile: 'default', region: 'us-west-2' }) && await click(`${FORM} [data-aws-set-up-choice] label`) && await has(p, `${FORM} [data-aws-set-up]`), '16-the-form-asks-for-them-when-the-profile-is-not-there');
+        check(await setUpNames(FORM, SET_UP) && await reads(FORM, /Choose another profile name/, 5_000) !== null, '16-a-name-that-cannot-be-set-up-is-said', await text(p, FORM));
+        await pictures('16a-form-name-not-to-be-set-up', FORM);
+        await type(field('profile'), 'example-other');
+        await pictures('16b-form-with-the-four-names', FORM);
+        await signIn();
+        const taken = await reads(FAILED, /already has an AWS profile named example-other/);
+        check(taken !== null && /Use it as it is/.test(taken) && !(await has(p, `${FAILED} [data-aws-set-up]`, 500)), '16-one-that-is-there-is-said-to-be', taken ?? await text(p, FAILED));
+        await pictures('16c-profile-is-there', FAILED);
+        await click(`${FAILED} [data-action="account-retry"]`);
+        check(/BCDF-GHJK/.test(await reads(`${PENDING} [data-sign-in-page-code]`, /\w/, 30_000) ?? '') && JSON.stringify(json(book)) === JSON.stringify(made), '16-it-is-used-and-was-never-changed', JSON.stringify(json(book)));
+        await click(`${PENDING} [data-action="sign-in-cancel"]`);
+        await gone(p, PENDING, 20_000);
         for (const name of PROGRAMS) rmSync(join(bin, name));
     } else {
         await go('#genie://settings/providers');
@@ -385,6 +432,18 @@ try {
     const profile = await reads(FAILED, /no AWS profile named example-new/, 8 * 60_000);
     check(profile !== null, '12-really-installed-the-sign-in-goes-on-by-itself-and-the-real-aws-has-no-such-profile', profile ?? await text(p, FAILED));
     await pictures('12d-profile-missing', FAILED);
+    // Set up by the real one (Tynn #1462). The network is cut, so its sign-in then fails, and what was typed stands there to be put right.
+    const config = join(home, '.aws', 'config');
+    check(!existsSync(config), '12-control-this-machine-has-no-aws-profile-at-all');
+    network('cut');
+    await setUpNames(FAILED, SET_UP);
+    await click(`${FAILED} [data-action="account-set-up-profile"]`);
+    const after = await reads(FAILED, /did not sign New cloud in/, 6 * 60_000);
+    const wrote = existsSync(config) ? readFileSync(config, 'utf8').replace(/\r/g, '') : '';
+    check(wrote.trim() === ['[profile example-new]', ...Object.entries(WRITTEN).map(([name, value]) => `${name} = ${value}`)].join('\n'), '12-amazons-own-program-wrote-the-four-names-and-nothing-else', wrote);
+    check(after !== null && await p.evaluate((s) => document.querySelector(s)?.value, `${FAILED} input[data-cloud-field="role"]`) === SET_UP.role, '12-a-sign-in-that-fails-then-gives-them-back', after ?? await text(p, CLAUDE));
+    await pictures('12e-sign-in-failed-after-set-up', FAILED);
+    network('carries');
     await dismiss();
 
     check(await form('vertex', 'New cloud', { project: 'example-project', region: 'us-east5' }) && await signIn(), '13-google-asked');
