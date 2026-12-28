@@ -233,8 +233,8 @@ describe('delete only ever removes a folder inside the workspace’s .agents/', 
         expect(f.current()).not.toBeNull();
     });
 
-    it('a good name over a record that names a folder outside .agents/ is refused as well (Tynn #1277)', async () => {
-        const f = fakes({ record: record({ instructions: '.agents/../AGENT.md' }) });
+    it.each([['found on the disk', {}], ['not found there', { [resolve('/w/tynn')]: null }]])('a good name over a record that names a folder outside .agents/ is refused as well, %s (Tynn #1277)', async (_which, realPaths) => {
+        const f = fakes({ record: record({ instructions: '.agents/../AGENT.md' }), realPaths });
         expect(await previewDelete(f.ports, 'agent_a', 'delete', [])).toMatchObject({ ok: false, reason: expect.stringMatching(/not inside .*[.]agents/) });
         expect(await deleteAgent(f.ports, 'agent_a', 'delete', [])).toMatchObject({ ok: false, reason: expect.stringMatching(/not inside .*[.]agents/) });
         expect([f.calls, f.current() === null]).toEqual([[], false]);
