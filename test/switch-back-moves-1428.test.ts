@@ -195,7 +195,7 @@ describe('the way back', { timeout: 60_000 }, () => {
         fake();
         const w = world(), id = w.start();
         w.host.prompt(id, 'work', 'you');
-        w.runs[0]!.events.onUpdate?.(shell[0]);
+        w.runs[0]!.events.onUpdate?.(shell[0]!);
         w.runs[0]!.events.onTurnEnd?.(REPLIED);
         w.goBack(w.B);
         await step(LONG_MS);
@@ -302,6 +302,8 @@ describe('the way back', { timeout: 60_000 }, () => {
         w.switchTo(w.A);
         await step(32_000, () => w.runs.length === 2);
         expect(w.runs[1]?.account).toBe('Account 1');
+        // The refusal cut its turn: Genie tells it so there. Only when that turn is over too is it quiet.
+        await arrives(() => w.said(w.runs[1]), 'Your turn was cut mid-way');
         w.runs[1]!.events.onTurnEnd?.(REPLIED);
         w.goBack(w.B);
         await step(COOLED_MS + 2_000, () => w.runs.length === 3);
