@@ -112,6 +112,15 @@ const tooWide = () => p.evaluate((s) => {
 }, PANEL);
 const again = () => act({ kind: 'toolchain.check', force: true });
 const reads = (selector, words, ms = 60_000) => until(async () => { const said = await text(p, selector); return said !== null && words.test(said) ? said : null; }, ms);
+/** Whether a person can press it by scrolling alone, with whatever is open left open; else what lies over it, or that it is not drawn. */
+const reachable = (selector) => p.evaluate(async (s) => {
+    const e = [...document.querySelectorAll(s)].find((x) => x.getBoundingClientRect().width > 0);
+    if (!e) return 'it is not drawn';
+    e.scrollIntoView({ block: 'center' });
+    await new Promise((done) => setTimeout(done, 500));
+    const b = e.getBoundingClientRect(), top = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+    return top && (e.contains(top) || top.contains(e)) ? 'reached' : `under ${top?.closest('[data-notice-toast]') ? 'a notice' : top?.outerHTML.slice(0, 120) ?? 'nothing'}`;
+}, selector);
 /** The thing the picture is of in view, the mouse out of the way. */
 const shot = async (name, selector = PANEL) => {
     await p.evaluate((s) => { document.querySelector(s)?.scrollIntoView({ block: 'center' }); }, selector);
@@ -181,7 +190,15 @@ try {
     // 5. THE PERSON'S OWN PATH.
     if (!WIN) {
         const profile = join(home, '.profile'), profileText = () => (existsSync(profile) ? readFileSync(profile, 'utf8') : 'no .profile');
-        // Beside the cards, which the open tool covers in a window of this width.
+        // The open tool takes the cards' place in a window of this width: the button is reached by scrolling, with nothing closed first.
+        const covered = await reachable('[data-machine-path-apply]');
+        check(await has(p, '[data-panel-close]', 1_000) && covered === 'reached', '5-CONTROL-the-tool-is-open-and-the-button-is-reached-by-scrolling', covered);
+        await shot('6b-the-button-under-an-open-tool', '[data-toolchain-aside-path]');
+        await p.evaluate(() => { document.activeElement?.blur(); });
+        for (const type of ['keyDown', 'keyUp']) await p.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+        check(await gone(p, '[data-panel-close]', 5_000), '5-the-tool-closes-with-Escape');
+        await click(p, `${CARD} [data-select-tool="composer"]`);
+        // Then as it is done from the cards.
         await click(p, '[data-panel-close]');
         await click(p, '[data-machine-path-apply]');
         check(await has(p, '[data-machine-path-undo]', 30_000) && profileText().includes(`${composerDir}/bin`), '5-turned-on-now-it-has-composer', profileText());

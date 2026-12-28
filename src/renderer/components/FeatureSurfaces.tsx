@@ -11,7 +11,8 @@ import { PluginsPage } from './PluginsPage.js';
 import { MarketplacePane } from './MarketplacePane.js';
 import type { MarketplaceApi } from '../../core/marketplace.js';
 import { SOUND_FILE_EXTENSIONS } from '../../core/custom-sound.js';
-import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { isTypingTarget } from '../../core/keys.js';
 import { TynnTooOldContext, TynnTooOldNotice } from './TynnTooOldNotice.js';
 import { McpServerPanel } from './McpServerPanel.js';
 import { mcpRetryOf } from './StartHeld.js';
@@ -1383,6 +1384,23 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
     const refusedCard = (tc?.refusals ?? []).map((r) => (r.version !== undefined ? cardKeyOfTool(r.tool) : null)).find((key) => key !== null && cards.some((c) => c.key === key)) ?? null;
     const selectedKey = typeof chosen === 'string' && cards.some((c) => c.key === chosen) ? chosen : chosen === undefined ? refusedCard : null;
     const selectedCard = cards.find((c) => c.key === selectedKey) ?? null;
+    // It closes as any other thing over a page does (Tynn #1396): with Escape, unless that was for a text or a menu, and with a
+    // click beside it that is for nothing else.
+    const panelOpen = selectedCard !== null;
+    useEffect(() => {
+        if (!panelOpen) return undefined;
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key !== 'Escape' || e.defaultPrevented || isTypingTarget(e.target instanceof HTMLElement ? e.target : null)) return;
+            e.preventDefault();
+            setChosen(null);
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [panelOpen]);
+    const onBeside = (e: ReactMouseEvent<HTMLDivElement>) => {
+        if (!panelOpen || !(e.target instanceof Element) || !e.currentTarget.contains(e.target)) return;
+        if (e.target.closest('[data-toolchain-aside],[data-tool-card],[data-toolchain-problems],a,button,input,select,summary,label') === null && (getSelection()?.toString() ?? '') === '') setChosen(null);
+    };
     const checkRows = tc?.checkRun?.rows ?? {};
     // A refused or failed action, drawn on the card it was for (who or what is busy, verbatim); a language version's goes to
     // its panel, and one for a tool with no card (a prerequisite such as vcredist) is said above the cards, never dropped.
@@ -1395,9 +1413,10 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
         return null;
     };
     const tally = toolchainTally(groups, problems);
+    const machinePath = tc?.machinePath ? <div className="mx-4 mt-3 overflow-hidden @min-[440px]:mx-6 rounded-xl border border-[var(--border-1)] bg-[var(--bg-1)]"><MachinePathCard mp={tc.machinePath} busy={busy !== null} onAction={onAction} refusal={refusals.find((r) => r.tool === 'machine-path')?.reason ?? null} /></div> : null;
     return (
         // ONE TITLE (Tynn #1062): Settings already heads this page "Toolchain"; the surface brings only its toolbar.
-        <div data-surface="toolchain" className="@container flex h-full min-h-0 flex-1 flex-col">
+        <div data-surface="toolchain" onClick={onBeside} className="@container flex h-full min-h-0 flex-1 flex-col">
             <div data-toolchain-toolbar="" className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-2 border-b border-[var(--border-1)] px-4 py-2.5 @min-[440px]:gap-x-3 @min-[440px]:px-6">
                 {tc !== null ? <ToolchainTallies tally={tally} /> : null}
                 {/* ONE GROUP, KEPT TOGETHER ON THE RIGHT (Tynn #1066): "Checked just now" growing into "Checked 8m ago" wrapped
@@ -1427,7 +1446,7 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
                             <RefusalLine key={r.tool} reason={r.reason} attrs={{ 'data-tool-refusal': r.tool }} className="mx-4 mt-3 @min-[440px]:mx-6" busy={running} {...(r.tool in INSTALL_KIND ? { onInstall: (version: string) => { void onAction({ kind: INSTALL_KIND[r.tool as LangKey], version, consent: true } as FeatureAction); } } : {})} />
                         ))}
                         {problems.length > 0 ? <ProblemsStrip problems={problems} busy={running} onAction={onAction} onOpen={setChosen} /> : null}
-                        {tc.machinePath ? <div className="mx-4 mt-3 overflow-hidden @min-[440px]:mx-6 rounded-xl border border-[var(--border-1)] bg-[var(--bg-1)]"><MachinePathCard mp={tc.machinePath} busy={busy !== null} onAction={onAction} refusal={refusals.find((r) => r.tool === 'machine-path')?.reason ?? null} /></div> : null}
+                        {machinePath}
                         {groups.map((g) => (
                             <section key={g.group} data-card-group={g.group} className="px-4 @min-[440px]:px-6">
                                 <h3 className="mb-2 mt-4 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-3)]">
@@ -1461,6 +1480,8 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
                             {/* Tynn #1066: where the cards are hidden by the panel, what "need you" counts is still named here. */}
                             {problems.length > 0 ? <div data-toolchain-aside-problems="" className="pb-1 @min-[860px]:hidden"><ProblemsStrip problems={problems} busy={running} onAction={onAction} onOpen={setChosen} /></div> : null}
                             <ToolPanel card={selectedCard} tc={tc} busy={busy !== null} check={selectedCard.lang ? checkRows[selectedCard.lang] : undefined} working={working} onAction={onAction} onClose={() => setChosen(null)} />
+                            {/* Tynn #1396: where the cards are hidden by the panel, no button of the page goes with them. */}
+                            {machinePath ? <div data-toolchain-aside-path="" className="pb-4 @min-[860px]:hidden">{machinePath}</div> : null}
                         </aside>
                     ) : null}
                 </div>
