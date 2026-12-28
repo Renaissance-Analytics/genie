@@ -1,6 +1,7 @@
-import { clockAmPm, fullDateTime } from './clock-words.js';
+import { clockAmPm, fullDateTime, shortDateTime } from './clock-words.js';
 import { planName } from './plan-name.js';
 import { providerLogin } from './provider-login.js';
+import type { SaveNote } from './save-note.js';
 import type { StreamEvent } from './stream-event.js';
 import type { TimedEvent } from './stream-view.js';
 
@@ -138,15 +139,16 @@ export function headroomOf(rows: readonly TimedEvent[]): Headroom | null {
     return null;
 }
 
-/** Story389: a stale window cannot warn about a limit that has already reset. No reading means no notice. */
-export function rateLimitWarning(headroom: Headroom | null, nowMs: number): string | null {
-    if (!headroom || !Number.isFinite(nowMs)) return null;
+/** Story389: a stale window cannot warn about a limit that has already reset. No reading means no notice. `how`: core/save-note.ts. */
+export function rateLimitWarning(headroom: Headroom | null, nowMs: number, how: SaveNote = { nobody: false }): string | null {
+    if (how === null || !headroom || !Number.isFinite(nowMs)) return null;
     let left = Infinity;
     for (const window of headroom.windows) {
         if (!Number.isFinite(window.leftPct) || !Number.isFinite(window.resetsAtMs) || window.resetsAtMs <= nowMs) continue;
         left = Math.min(left, window.over ? 0 : Math.max(0, window.leftPct));
     }
-    return left <= 10 ? `You have ${Math.floor(left)}% until you hit your rate limit. Reduce the size of your work per turn to minimize loss` : null;
+    const alone = !how.nobody ? '' : `, and no other account can take over${how.firstResetAtMs === null ? '' : `: the first limit resets ${shortDateTime(how.firstResetAtMs)}`}`;
+    return left <= 10 ? `You have ${Math.floor(left)}% until you hit your rate limit${alone}. Reduce the size of your work per turn to minimize loss` : null;
 }
 
 

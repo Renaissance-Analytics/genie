@@ -5,11 +5,11 @@ import { opensDesktopApp } from '../core/provider-program.js';
 import { CliUpdateFailures, recordedCliUpdate, withUpdateFailures } from './cli-update-failures.js';
 import { cliVersion } from '../core/startup-updates.js';
 import { writeCliUpdateMark } from './cli-update-marks.js';
-import { execFileRunner, probeToolLive, probeToolsLive, execFileText } from './toolchain-runner.js';
-import { latestIndex, probeInstalled, runUpdate, type CommandRunner, type LanguageUpdatePorts } from './toolchain-prober.js';
+import { execFileRunner, probeToolLive, execFileText } from './toolchain-runner.js';
+import { latestIndex, probeInstalled, runUpdate, type CommandRunner, type LanguageUpdatePorts, type LatestIndex } from './toolchain-prober.js';
 import { pacmanDbPath, pacmanSync, withPacmanLatest } from './pacman.js';
 import type { SavedPath } from './saved-path.js';
-import { HOST_TOOLS, planInstall, repairOutcome, withProviderHealth, type PackageManager, type Platform } from '../core/toolchain.js';
+import { byItsList, HOST_TOOLS, planInstall, repairOutcome, stillChecking, withProviderHealth, type PackageManager, type Platform } from '../core/toolchain.js';
 import { applyPlaywrightEnv, checkAndRepair, detectPackageManager, rememberedPackageManager, ensurePhpCaBundle, installTool, nodeToolchainFs, phpCaBundleNow, phpWorkerEnv, preferGenieNode, processEnv, refreshPersistedPath, restoreToolchainEnv, toolchainPaths, type ToolchainOpsPorts } from './toolchain-ops.js';
 import { GenieComposer, nodeComposerPorts } from './composer-tool.js';
 import { composerDirs } from '../core/php-composer.js';
@@ -25,10 +25,11 @@ import { installRubyVersion, listRubyVersions, managedRuby, removeRubyVersion, r
 import { installPlaywrightBrowsers, latestPlaywright, listPlaywrightBrowsers, nodePlaywrightFs, type PlaywrightBrowsersPorts } from './playwright-browsers.js';
 import { installJavaVersion, javaVersionsRoot, listJavaVersions, managedJava, removeJavaVersion, type JavaVersionsPorts } from './java-versions.js';
 import { installNodeVersion, listNodeVersions, managedNode, nodeVersionsRoot, removeNodeVersion, type NodeVersionsPorts } from './node-versions.js';
-import { httpFetchOver, installPhpRuntime, installPhpVersion, listPhpVersions, managedPhp, nodePhpVersionsFs, phpVersionsRoot, refreshAllManagedInis, refreshManagedIni, removePhpVersion, resolvePhpCgi, type PhpCaPort, type PhpCgiPorts, type PhpVersionsPorts, type PhpVersionsView } from './php-versions.js';
+import { httpFetchOver, installPhpRuntime, installPhpVersion, listPhpVersions, managedPhp, nodePhpVersionsFs, phpVersionsRoot, refreshAllManagedInis, refreshManagedIni, removePhpVersion, resolvePhpCgi, type PhpCaPort, type PhpCgiPorts, type PhpVersionsPorts, type SitePin, type PhpVersionsView } from './php-versions.js';
 import { availableParallelism, userInfo } from 'node:os';
 import { dockerAccount, probeDockerHealth, startDocker, withDockerHealth } from './docker-engine.js';
 import type { ToolStatus } from '../core/toolchain.js';
+import type { Newest } from '../core/toolchain-indexes.js';
 import type { PatchOutcome } from '../core/patch-line.js';
 import { runtimeDir, userHome } from './paths.js';
 import { join, resolve } from 'node:path';
@@ -36,7 +37,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import type { PhpCacheKeeper } from './php-cache.js';
 import { PhpReleaseFeed } from './php-release-feed.js';
 import { LanguageReleaseFeed } from './language-release-feed.js';
-import { NewestSoon } from './newest-soon.js';
+import { Soon } from './newest-soon.js';
 import type { DownloadLimits } from './feature-download.js';
 import { FEED_LANGS, VENDOR, isFeedLang, VENDOR_HOSTS, newestOfLines, offerLine, type FeedLang, type FeedMachine, type ListState } from '../core/language-releases.js';
 import { dllVersion, ensureVcRuntimeAtLeast } from './vc-runtime.js';
@@ -44,6 +45,14 @@ import { applyDuePhpUpdates, PhpPatchNotices, type PhpPatchSite } from './php-pa
 import type { FeaturePorts } from './feature-ipc.js';
 import type { ProviderHealthBook } from './provider-health.js';
 import type { ToolchainActivity } from '../core/toolchain-risk.js';
+
+/** How long a look at all tools waits for one of them: its program's answer, an agent CLI's health, and the few seconds for its newest. */
+const LOOK_MS = 6_000;
+/** `work`, but no longer than this. */
+async function inTime(work: Promise<unknown>, ms: number): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([work, new Promise<void>((resolve) => { timer = setTimeout(resolve, ms); })]).finally(() => clearTimeout(timer));
+}
 
 /** Real native planners moved from the window. Stores and service graphs are supplied by genie-host. */
 export function nativeFeatureToolchain(deps: { home: string; providerHealth: ProviderHealthBook;
@@ -115,6 +124,12 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         if (languageFeed.state(lang)?.problem !== undefined || now === undefined || now === version) return outcome;
         return { ...outcome, reason: `${LANG_LABEL[lang]} ${version} is no longer offered by ${VENDOR[lang]}, which has ${now} now; ${(outcome as unknown as { reason: string }).reason}` };
     };
+    /**
+     * HOW OFTEN SOMETHING WAS INSTALLED, UPDATED, TAKEN AWAY OR MADE THE DEFAULT (Tynn #984). What a program answered before the last time
+     * says what was here then: such a row is read again, and never takes the place of the newer one.
+     */
+    let changes = 0;
+    const afterwards = async <T>(work: () => Promise<T>): Promise<T> => { try { return await work(); } finally { changes += 1; } };
     const packageManager = rememberedPackageManager(() => detectPackageManager(process.platform as Platform, execFileRunner));
     // Arch's sync databases, Genie's own copy (Tynn #968): one for the cards' "latest" and the installs' check.
     const pacman = pacmanSync({ run: (binary, args, options) => execFileRunner(binary, args, { timeoutMs: 120_000, ...(options?.env ? { env: options.env } : {}) }), dbPath: pacmanDbPath(toolchainDataDir()) });
@@ -126,8 +141,8 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         return version === null ? null : { version, source: 'getcomposer.org' };
     };
     // A look at every tool waits seconds for what is newest, not for the last dead line (Tynn #984).
-    const newest = new NewestSoon(latestFor, (tool) => deps.newestCame?.(tool));
-    const newestPlaywright = new NewestSoon(async () => { const version = await latestPlaywright(playwrightPorts()); return version === null ? null : { version, source: 'npm' }; }, () => deps.newestCame?.('playwright'));
+    const newest = new Soon<Newest>(latestFor, (tool) => deps.newestCame?.(tool));
+    const newestPlaywright = new Soon<{ readonly version: string }>(async () => { const version = await latestPlaywright(playwrightPorts()); return version === null ? null : { version }; }, () => deps.newestCame?.('playwright'));
     // GENIE'S OWN COMPOSER (Tynn #1396): installed, kept new, and first on Genie's PATH. macOS keeps the package manager's.
     const composer = new GenieComposer({
         platform: process.platform as Platform, toolchainDir: toolchainDataDir(), home: userHome(), ...nodeComposerPorts(userHome()),
@@ -205,6 +220,10 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         // Tynn #1066: the card offers the newest PHP this machine's Visual C++ runtime can run.
         ...(process.platform === 'win32' ? { vcRuntimeVersion: () => dllVersion((binary, args) => execFileRunner(binary, args, { timeoutMs: 30_000 }), process.env.SystemRoot ?? 'C:/Windows') } : {}),
     });
+    const phpView = async (pins?: readonly SitePin[]): Promise<PhpVersionsView> => {
+        const view = await listPhpVersions(phpVersionsPorts(), pins);
+        return view.installRefused ? view : { ...view, list: phpFeed.state() };
+    };
     const nodeVersionsPorts = (): NodeVersionsPorts => ({
         platform: process.platform as NodeVersionsPorts['platform'],
         arch: process.arch === 'arm64' ? 'arm64' : 'x64',
@@ -287,16 +306,17 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
     const setLanguageDefault = (lang: Parameters<typeof setDefault>[0], version: string | null) => {
         const platform = process.platform as Platform;
         const linkPorts = { platform, toolchainDir: toolchainDataDir(), fs: nodeLinkFs(platform) };
+        changes += 1;
         const outcome = setDefault(lang, version, { ...linkPorts, managed: (l) => managedOf(l).map((m) => m.version) });
         if (outcome.kind !== 'refused') restoreDefaultsEnv({ ...linkPorts, env: processEnv });
         // A machine's first PHP brings its Composer, and one that moved to another line the one that line can run (Tynn #1396).
-        if (outcome.kind !== 'refused' && lang === 'php' && deps.composerChanged) void composer.pass().then((r) => { if (r.changed) deps.composerChanged?.(); });
+        if (outcome.kind !== 'refused' && lang === 'php' && deps.composerChanged) void afterwards(() => composer.pass()).then((r) => { if (r.changed) deps.composerChanged?.(); });
         return outcome;
     };
     const busyLine = (step: string | null) => deps.busy(step);
     // Tynn #1238: said before anything is taken away. It stands until the action has answered, the list read again included
     // (features-host.ts ends an action's busy line with the action).
-    const removing = (name: string, version: string): void => { deps.busy(`Removing ${name} ${version}`); };
+    const removing = (name: string, version: string): void => { changes += 1; deps.busy(`Removing ${name} ${version}`); };
     const linkOf = () => ({ platform: process.platform as Platform, toolchainDir: toolchainDataDir(), fs: nodeLinkFs(process.platform as Platform) });
     const removeOf = (lang: DefaultLang, version: string): PatchRemoval | Promise<PatchRemoval> => {
         switch (lang) {
@@ -400,19 +420,29 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
     const cliFailures = new CliUpdateFailures(join(toolchainDataDir(), 'cli-update-failures.json'));
     // Only the CLIs among these rows are asked: a check goes tool by tool, and one that does not answer takes a minute (Tynn #1229).
     const agentRows = async (statuses: ToolStatus[]): Promise<ToolStatus[]> => withDocker(withUpdateFailures(withProviderHealth(statuses, await Promise.all(statuses.flatMap((s) => AGENT_CLI_PROVIDER[s.tool] ?? []).map((p) => providerHealth.told(p)))), cliFailures));
+    // ONE ROW, whole: its program's answer, an agent CLI's health, and how the list stands that says what is newest.
+    const listOf = (tool: string): ListState | null => (tool === 'php' ? (process.platform === 'darwin' ? null : phpFeed.state()) : tool === 'rustc' || tool === 'cargo' ? languageFeed.state('rust') : isFeedLang(tool) ? languageFeed.state(tool) : null);
+    const rowOf = async (name: string, latest: LatestIndex): Promise<ToolStatus> => {
+        for (;;) {
+            const before = changes;
+            const status = await onSavedPath(() => probeToolLive(name, latest, probeRunner), (found) => found?.installed === null);
+            if (status === null) throw new Error('Genie does not manage this tool');
+            const row = byItsList((await agentRows([status]))[0]!, listOf(name));
+            if (before === changes) return row;
+        }
+    };
+    // A LOOK AT ALL OF THEM WAITS A FEW SECONDS FOR EACH (Tynn #984). At its start Genie looks for updates of the agent CLIs, up to 30
+    // seconds on a dead line, and nothing else runs them meanwhile: that held the whole page. Such a row comes by itself later.
+    const looks = new Soon<ToolStatus>((name) => rowOf(name, newest.soon).catch((error: unknown): ToolStatus => ({ tool: name, installed: null, latest: null, tone: 'unknown', source: null, unanswered: true, unchecked: true, problem: error instanceof Error ? error.message : String(error) })), (tool) => deps.newestCame?.(tool), LOOK_MS, () => changes);
     return {
             // A Broken agent CLI's Repair (Tynn #698): the vendor's installer, step by step, judged by checking it again.
-            repairCli: (provider, progress) => runCliRepair(provider, cliPorts(progress)),
+            repairCli: (provider, progress) => afterwards(() => runCliRepair(provider, cliPorts(progress))),
             // Not signed in on the Toolchain: the provider's own login, as the Agent view's Log in opens it (Tynn #698).
             // An agent CLI the health check finds cannot run reads Broken, with why (Tynn #698).
-            probe: async () => agentRows(await onSavedPath(() => probeToolsLive(newest.soon, probeRunner), (found) => found.some((t) => t.installed === null))),
+            probe: () => Promise.all(HOST_TOOLS.map(async ({ name }) => await looks.soon(name) ?? stillChecking(name))),
             // Tynn #714: one tool, for the one-at-a-time "Check for updates".
-            probeTool: async (name) => {
-                const status = await onSavedPath(() => probeToolLive(name, newest.fully, probeRunner), (found) => found?.installed === null);
-                if (status === null) throw new Error('Genie does not manage this tool');
-                return (await agentRows([status]))[0]!;
-            },
-            update: async (tool, version, progress, elevate, options) => {
+            probeTool: async (name) => looks.late(name) ?? rowOf(name, newest.fully),
+            update: (tool, version, progress, elevate, options) => afterwards(async () => {
                 // Which versions it can go to, before one is chosen (Tynn #984).
                 if (isFeedLang(tool)) await languageFeed.ready(tool);
                 return composerIsGenies(tool)
@@ -423,7 +453,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
                     ? recordedCliUpdate(cliFailures, AGENT_CLI_PROVIDER[tool]!, cliVersion(providerHealth.latest(AGENT_CLI_PROVIDER[tool]!)?.version ?? null), version ?? null,
                         () => runCliUpdate(AGENT_CLI_PROVIDER[tool]!, cliPorts((step) => { busyLine(step); if (step) progress?.(step); }), version ?? null))
                     : runUpdate(tool, { platform: process.platform as Platform, packageManager: await packageManager(), pacman }, longRunner, version ?? null, languageUpdates(progress), elevate, { ...(options?.systemUpdate === true ? { systemUpdate: true } : {}), progress });
-            },
+            }),
             updateHeld: (tool, from, to) => (AGENT_CLI_PROVIDER[tool] !== undefined ? cliFailures.held(AGENT_CLI_PROVIDER[tool]!, from, to) : null),
             // The row's in-progress state, pushed: which update, and its step (genie#1306).
             now: Date.now,
@@ -432,13 +462,13 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
             activity: () => deps.activity(),
             ...(deps.cliDrain ? { cliDrain: deps.cliDrain } : {}),
             // Tynn #973: `elevate` is the host's, bound to the client that clicked (genie-host's effectsFor).
-            install: async (tool, consent, elevate, options) => {
+            install: (tool, consent, elevate, options) => afterwards(async () => {
                 if (composerIsGenies(tool)) return composer.install(consent, busyLine);
                 const outcome = await installTool(tool, consent, { ...toolchainOps(), ...(elevate ? { elevate } : {}) }, options);
                 const provider = AGENT_CLI_PROVIDER[tool];
                 if (provider !== undefined && outcome.kind !== 'refused') providerHealth.outdated(provider);
                 return outcome;
-            },
+            }),
             // Tynn #970: Docker's Start, one elevated batch for the client that clicked, judged by `docker info` after.
             startDocker: (elevate) => startDocker({ platform: process.platform as Platform, run: execFileRunner, user: linuxUser(), elevate }),
             preview: async (tool) => {
@@ -459,15 +489,15 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
                 // With php.net's own list from before nothing waits (Tynn #984): a newer one is shown when it is here. Without one the
                 // list waits on php.net at most 5 s (the feed caches for 6 h): past that it shows the catalog in use.
                 list: async (pins) => {
-                    const before = phpFeed.catalog(), read = phpFeed.refresh();
+                    const before = phpFeed.catalog(), failed = phpFeed.state().problem !== undefined, read = phpFeed.refresh();
                     if (before.source === 'live') {
-                        void read.then(async (now) => { if (now !== before && deps.phpPatch?.changed) deps.phpPatch.changed(await listPhpVersions(phpVersionsPorts(), pins)); }).catch(() => undefined);
-                        return listPhpVersions(phpVersionsPorts(), pins);
+                        void read.then(async (now) => { if ((now !== before || failed !== (phpFeed.state().problem !== undefined)) && deps.phpPatch?.changed) deps.phpPatch.changed(await phpView(pins)); }).catch(() => undefined);
+                        return phpView(pins);
                     }
                     let timer: ReturnType<typeof setTimeout> | undefined;
                     await Promise.race([read, new Promise((resolve) => { timer = setTimeout(resolve, 5_000); })]);
                     if (timer !== undefined) clearTimeout(timer);
-                    return listPhpVersions(phpVersionsPorts(), pins);
+                    return phpView(pins);
                 },
                 install: async (version, consent) => { await phpFeed.refresh(); return installPhpVersion(version, consent, phpVersionsPorts()); },
                 remove: (version, pins) => { removing('PHP', version); return removePhpVersion(version, pins, phpVersionsBase()); },
@@ -494,13 +524,13 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
                     // What the Toolchain shows moves with it: a patch installed, or php.net's catalog read anew.
                     if (p?.changed && (result.updated.length > 0 || phpFeed.catalog() !== catalogBefore)) {
                         const pins = (p.sites()).flatMap((s) => (s.pin ? [{ host: s.host, pin: s.pin }] : []));
-                        try { p.changed(await listPhpVersions(phpVersionsPorts(), pins)); } catch { /* the next scan shows it */ }
+                        try { p.changed(await phpView(pins)); } catch { /* the next scan shows it */ }
                     }
                     return result;
                 },
             },
             // The person's Check for updates and Try again (Tynn #984).
-            languages: { read: (langs) => languageFeed.read(langs) },
+            languages: { read: async (langs) => { await Promise.all([languageFeed.read(langs), langs?.includes('php') ? inTime(phpFeed.refresh({ force: true }), 20_000) : undefined]); } },
             // Genie's own Node (main/node-versions.ts) — same busy line.
             node: {
                 list: () => listed('node', () => listNodeVersions(nodeVersionsPorts())),
@@ -515,7 +545,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
                 },
                 remove: (version) => { removing('Node', version); return removeNodeVersion(version, nodeVersionsPorts()); },
             },
-            ...(process.platform === 'darwin' ? {} : { composer: { view: () => composer.view(), removeAlias: (file: string, text: string, consent: boolean) => composer.removeAlias(file, text, consent), pass: () => composer.pass() } }),
+            ...(process.platform === 'darwin' ? {} : { composer: { view: () => composer.view(), removeAlias: (file: string, text: string, consent: boolean) => composer.removeAlias(file, text, consent), pass: () => afterwards(() => composer.pass()) } }),
             // The machine's own PATH (the owner's decision 3): the fixed `current` entries, once, with consent.
             machinePath: (() => {
                 const composerBin = (): string[] => (process.platform === 'darwin' ? [] : [composerDirs(toolchainDataDir(), process.platform).bin]);

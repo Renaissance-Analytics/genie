@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { phpAdvisoryText, phpGetsNoFixes, phpVersionRisk } from '../core/php-advisories.js';
+import type { ListState } from '../core/language-releases.js';
 import { catalogLine, catalogVersions, currentPhpCatalog } from '../core/php-releases.js';
 import {
     PHP_PIN,
@@ -133,6 +134,8 @@ export interface PhpVersionsView {
     readonly available: ReadonlyArray<{ readonly version: string; readonly installed: boolean }>;
     /** Why nothing can be installed here (macOS/Linux), when that is so. */
     readonly installRefused?: string;
+    /** How php.net's list stands (Tynn #984). */
+    readonly list?: ListState;
 }
 
 export type PhpInstallOutcome =

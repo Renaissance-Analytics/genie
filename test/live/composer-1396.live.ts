@@ -90,15 +90,17 @@ check(sha(join(theirs, 'auth.json')) === before && readdirSync(theirs).join() ==
 
 // Every shell gets one line to run, in a file where the shell has files.
 interface Shell { readonly name: string; run(line: string, path?: string, cwd?: string): { code: number | null; out: string } }
-const spawnIn = (command: string, args: string[], path = process.env['PATH']!, cwd = project): { code: number | null; out: string } => {
-    const r = spawnSync(command, args, { cwd, env: { ...process.env, PATH: path }, encoding: 'utf8', timeout: 120_000, windowsHide: true });
+const spawnIn = (command: string, args: string[], path = process.env['PATH']!, cwd = project, more: NodeJS.ProcessEnv = {}): { code: number | null; out: string } => {
+    const r = spawnSync(command, args, { cwd, env: { ...process.env, ...more, PATH: path }, encoding: 'utf8', timeout: 120_000, windowsHide: true });
     return { code: r.status, out: `${r.stdout ?? ''}${r.stderr ?? ''}${r.error ? ` ${r.error.message}` : ''}` };
 };
+/** Where a program is on this machine's PATH, as a shell looks for it. */
+const onPath = (name: string): string => process.env['PATH']!.split(delimiter).map((d) => join(d, name)).find((file) => existsSync(file))!;
 let n = 0;
 const script = (ext: string, text: string): string => { const file = join(root, `line-${n += 1}.${ext}`); writeFileSync(file, text); return file; };
 // Where its installer puts it, or beside the git that is on the PATH.
 const GIT = ['C:\\Program Files\\Git', ...process.env['PATH']!.split(delimiter).map((d) => dirname(d))].find((d) => existsSync(join(d, 'bin', 'bash.exe')) && existsSync(join(d, 'cmd', 'git.exe'))) ?? 'C:\\Program Files\\Git';
-const BASH = WINDOWS ? join(GIT, 'bin', 'bash.exe') : 'bash';
+const BASH = WINDOWS ? join(GIT, 'bin', 'bash.exe') : onPath('bash');
 const git = WINDOWS ? join(GIT, 'cmd', 'git.exe') : 'git';
 const bash: Shell = { name: WINDOWS ? 'Git Bash' : 'bash', run: (line, path, cwd) => spawnIn(BASH, [script('sh', `${line}\n`).replaceAll('\\', '/')], path, cwd) };
 const hook: Shell = { name: 'a script run by a git hook', run: (line, path, cwd = project) => {
@@ -114,7 +116,8 @@ const SYSTEM = process.env['SystemRoot'] ?? 'C:\\Windows';
 const ps5: Shell = { name: 'Windows PowerShell', run: (line, path, cwd) => spawnIn(join(SYSTEM, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script('ps1', `${line}\r\nexit $LASTEXITCODE\r\n`)], path, cwd) };
 const PWSH = 'C:\\Program Files\\PowerShell\\7\\pwsh.exe';
 const ps7: Shell = { ...ps5, name: 'PowerShell 7', run: (line, path, cwd) => spawnIn(PWSH, ['-NoProfile', '-File', script('ps1', `${line}\r\nexit $LASTEXITCODE\r\n`)], path, cwd) };
-const cmd: Shell = { name: 'cmd', run: (line, path, cwd) => spawnIn(join(SYSTEM, 'System32', 'cmd.exe'), ['/d', '/c', script('cmd', `@${line}\r\n`)], path, cwd) };
+// Its file is named in the environment: the command stays the same whatever the folder is called.
+const cmd: Shell = { name: 'cmd', run: (line, path, cwd) => spawnIn(join(SYSTEM, 'System32', 'cmd.exe'), ['/d', '/c', '%GENIE_LINE%'], path, cwd, { GENIE_LINE: `"${script('cmd', `@${line}\r\n`)}"` }) };
 if (WINDOWS) told(`PowerShell 7 is ${existsSync(PWSH) ? 'here' : 'not on this machine'}`);
 const shells = WINDOWS ? [bash, hook, ps5, ...(existsSync(PWSH) ? [ps7] : []), cmd] : [bash, hook];
 
@@ -246,7 +249,7 @@ if (!WINDOWS) {
     // Genie builds its PHP from source here: this machine's program stands in for that build, in the folder where Genie keeps one.
     const v = spawnIn('php', ['-r', 'echo PHP_VERSION;']).out.trim(), dir = join(phpVersionsRoot(toolchain), v);
     mkdirSync(dir, { recursive: true });
-    copyFileSync(realpathSync(spawnIn('bash', ['-c', 'command -v php']).out.trim()), join(dir, 'php'));
+    copyFileSync(realpathSync(onPath('php')), join(dir, 'php'));
     chmodSync(join(dir, 'php'), 0o755);
     writeFileSync(join(dir, 'php-cgi'), '');
 }

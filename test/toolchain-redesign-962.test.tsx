@@ -100,7 +100,7 @@ describe('#962 — the tallies', () => {
     it('ready, updates (with how many are security), need you', () => {
         const tally = toolchainTally(toolchainCards(SCENE), toolchainProblems(SCENE));
         // ready: go, composer, claude-code; updates: node, git; need you: the three problems; php's security is one.
-        expect(tally).toEqual({ ready: 3, updates: 2, security: 1, needYou: 3 });
+        expect(tally).toEqual({ ready: 3, updates: 2, security: 1, needYou: 3, notLooked: [] });
         const html = render(SCENE);
         expect(html).toMatch(/data-tally="ready"[^]*?>3</);
         expect(html).toMatch(/data-tally="need-you"[^]*?>3</);

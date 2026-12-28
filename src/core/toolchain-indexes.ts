@@ -1,4 +1,4 @@
-import { compareVersions } from './toolchain.js';
+import { compareVersions, type PackageManager } from './toolchain.js';
 
 /**
  * WHERE "LATEST" COMES FROM — pure parsers over what each source actually returns.
@@ -18,6 +18,13 @@ export interface Latest {
     /** The product both numbers count, when it is not the tool's own: Docker Desktop. */
     readonly product?: string;
 }
+
+/**
+ * THIS COPY HAS NO SOURCE (Tynn #984): it is not its package manager's, and nobody else is asked for it. Not `null`, which is a source
+ * that did not answer: asking that one again can help, and this never does.
+ */
+export const NO_SOURCE = { none: true } as const;
+export type Newest = Latest | typeof NO_SOURCE;
 
 export function phpLatestFromReleases(releases: unknown, options: { major?: number; minor?: number } = {}): Latest | null {
     if (typeof releases !== 'object' || releases === null) return null;
@@ -71,6 +78,27 @@ export function wingetRow(output: string, packageId: string): PackageRow | null 
         return { installed, latest: available && NUMBERS.test(available) ? available : installed };
     }
     return null;
+}
+
+/** winget's "no installed package found matching input criteria". */
+const WINGET_HAS_IT_NOT = 0x8a150014;
+/**
+ * Whether the package manager SAID that it did not install this (Tynn #984). Anything else it answers, or an error, is no answer to that:
+ * winget has a code of its own, brew an empty list, apt "(none)" or nothing at all (it lists each package that is installed), rpm a sentence.
+ */
+export function notInstalledBy(manager: Exclude<PackageManager, 'pacman'>, said: { readonly stdout: string; readonly exitCode: number }): boolean {
+    switch (manager) {
+        case 'winget': return said.exitCode >>> 0 === WINGET_HAS_IT_NOT;
+        case 'apt': return said.exitCode === 0 && (said.stdout.trim() === '' || /^\s*Installed:\s*\(none\)/m.test(said.stdout));
+        case 'dnf': return said.exitCode !== 0 && said.stdout.includes('is not installed');
+        case 'brew':
+            try {
+                const { formulae, casks } = JSON.parse(said.stdout) as { formulae?: Array<{ installed?: unknown[] }>; casks?: Array<{ installed?: string | null }> };
+                return formulae?.[0]?.installed?.length === 0 || casks?.[0]?.installed === null;
+            } catch {
+                return false;
+            }
+    }
 }
 
 /** `brew info --json=v2 <name>`: a formula's stable version, or a cask's (`4.51.0,205023`: version, build). */

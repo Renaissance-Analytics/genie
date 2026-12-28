@@ -1,6 +1,6 @@
 import { DEFAULT_LANGS, LANG_LABEL, type DefaultLang } from '../core/toolchain-defaults.js';
 import { patchWords, type PatchOutcome } from '../core/patch-line.js';
-import { updateTarget, type RepairOutcome, type ToolStatus } from '../core/toolchain.js';
+import { COULD_NOT_LOOK, updateTarget, type RepairOutcome, type ToolStatus } from '../core/toolchain.js';
 import { updateRisk } from '../core/toolchain-risk.js';
 import { DOCKER_DAEMON_WORDS } from '../core/docker-engine.js';
 import type { FeatureAction, ToolchainRefusal, ToolchainSection } from '../renderer/features.js';
@@ -96,25 +96,19 @@ export async function rescanToolchain(next: FeatureState, tc: ToolchainPort, pin
     // Asks npm which Playwright is newest: beside the rest, never before it (Tynn #984).
     const playwright = tc.playwright?.list();
     playwright?.catch(() => undefined);
-    if (tc.php) {
-        next.toolchainPhp = await tc.php.list(pins);
-        // Genie's PHPs on disk and no default (a seeded machine, an older Genie's installs): the newest is the default —
-        // the first-install rule (Tynn #1066), so a listed PHP is never "not installed" to the sites.
-        const newest = next.toolchainPhp.managed[0]?.version;
-        if (newest) await phpDefaultWhenNone(next, tc, newest);
-    }
-    if (tc.node) next.toolchainNode = await tc.node.list();
-    if (tc.go) next.toolchainGo = await tc.go.list();
-    if (tc.python) next.toolchainPython = await tc.python.list();
-    if (tc.dotnet) next.toolchainDotnet = await tc.dotnet.list();
-    if (tc.rust) next.toolchainRust = await tc.rust.list();
-    if (tc.ruby) next.toolchainRuby = await tc.ruby.list();
-    if (tc.java) next.toolchainJava = await tc.java.list();
+    // All languages at once: each asks a program of this machine (Tynn #984).
+    await Promise.all(DEFAULT_LANGS.map((lang) => readLanguage(next, tc, lang, pins)));
+    // Genie's PHPs on disk and no default (a seeded machine, an older Genie's installs): the newest is the default —
+    // the first-install rule (Tynn #1066), so a listed PHP is never "not installed" to the sites.
+    const newest = tc.php ? next.toolchainPhp?.managed[0]?.version : undefined;
+    if (newest) await phpDefaultWhenNone(next, tc, newest);
     if (tc.defaults) next.toolchainDefaults = tc.defaults.list();
     if (tc.older) next.toolchainKept = tc.older.kept();
     if (tc.machinePath) next.toolchainMachinePath = await tc.machinePath.status();
     if (tc.composer) next.toolchainComposer = await tc.composer.view();
-    const tools = await tc.probe();
+    const before = next.toolStatuses ?? [];
+    // One that has not answered yet keeps what was known of it.
+    const tools = (await tc.probe()).map((t) => { const known = t.checking ? before.find((b) => b.tool === t.tool) : undefined; return known ? { ...known, checking: true as const } : t; });
     if (playwright) next.toolchainPlaywright = await playwright;
     next.toolStatuses = tools;
     next.toolchainCheckedAt = tc.now();
@@ -282,6 +276,11 @@ const legacyCheckControl: ToolchainCheckControl = { running: false, stop: false 
 
 type CheckRows = Record<string, NonNullable<ToolchainSection['checkRun']>['rows'][string]>;
 
+/** A tool's row of the check. One whose copy has no source of newer versions has none: nothing was looked for, and nothing failed (Tynn #984). */
+function noteCheck(rows: CheckRows, status: ToolStatus): void {
+    if (status.noSource) delete rows[status.tool]; else rows[status.tool] = checkStateOf(status);
+}
+
 /** What one tool's fresh status says for its row: the five states of the check. */
 function checkStateOf(status: ToolStatus): CheckRows[string] {
     if (status.tone === 'up-to-date') return { state: 'up-to-date' };
@@ -289,7 +288,7 @@ function checkStateOf(status: ToolStatus): CheckRows[string] {
     if (status.unanswered) return { state: 'failed', reason: status.unchecked ? 'it could not be checked' : 'it did not answer in time' };
     if (status.tone === 'broken') return { state: 'failed', reason: status.problem ?? 'it could not run' };
     if (status.tone === 'not-installed') return { state: 'failed', reason: 'it did not answer' };
-    return { state: 'failed', reason: 'no source could name its newest version' };
+    return { state: 'failed', reason: COULD_NOT_LOOK };
 }
 
 /**
@@ -299,7 +298,7 @@ function checkStateOf(status: ToolStatus): CheckRows[string] {
  */
 async function lookForMissing(statuses: readonly ToolStatus[], tc: ToolchainPort, ask: { readonly only?: string | undefined; readonly stopped?: () => boolean; readonly found?: (status: ToolStatus) => void } = {}): Promise<ToolStatus[]> {
     let now = [...statuses];
-    for (const { tool } of statuses.filter((t) => t.installed === null && (ask.only === undefined || t.tool === ask.only))) {
+    for (const { tool } of statuses.filter((t) => t.installed === null && !t.checking && (ask.only === undefined || t.tool === ask.only))) {
         if (!tc.probeTool || ask.stopped?.()) break;
         const fresh = await tc.probeTool(tool).catch(() => null);
         if (fresh === null) continue;
@@ -391,7 +390,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
             };
             let stopped = false;
             // The vendors' lists first (Tynn #984): each row below is compared with them.
-            const lists = DEFAULT_LANGS.filter((lang) => tc.languages !== undefined && lang !== 'php' && (action.tool === undefined || rowsOfLang(lang).includes(action.tool)));
+            const lists = DEFAULT_LANGS.filter((lang) => tc.languages !== undefined && (action.tool === undefined || rowsOfLang(lang).includes(action.tool)));
             try {
                 publish(true);
                 if (lists.length > 0) {
@@ -409,7 +408,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                     try {
                         const fresh = await tc.probeTool(tool);
                         statuses = statuses.map((t) => (t.tool === tool ? fresh : t));
-                        rows[tool] = checkStateOf(fresh);
+                        noteCheck(rows, fresh);
                     } catch (error) {
                         rows[tool] = { state: 'failed', reason: error instanceof Error ? error.message : String(error) };
                     }
@@ -418,7 +417,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                 if (!stopped) {
                     statuses = await lookForMissing(statuses, tc, {
                         only: action.tool, stopped: () => checkControl.stop,
-                        found: (status) => { rows[status.tool] = checkStateOf(status); publish(true); },
+                        found: (status) => { noteCheck(rows, status); publish(true); },
                     });
                     stopped = checkControl.stop;
                 }

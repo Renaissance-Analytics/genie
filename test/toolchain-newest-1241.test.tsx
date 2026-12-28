@@ -104,7 +104,7 @@ describe('#1241: a current tool is known to be current (the five of the picture,
         expect(await latest('git', '2.43.0')).toMatchObject({ version: '2.51.0', installed: '2.43.0', source: 'apt' });
         expect(envs).toEqual([{ LC_ALL: 'C' }]);
         const linux = (commands: Record<string, string>, packageManager: PackageManager): Machine => ({ platform: 'linux', packageManager, versions: {}, commands });
-        expect(await setup(linux({ 'apt-cache policy git': apt('(none)') }, 'apt')).latest('git', '2.43.0')).toBeNull();
+        expect(await setup(linux({ 'apt-cache policy git': apt('(none)') }, 'apt')).latest('git', '2.43.0')).toEqual({ none: true });
         expect(await setup(linux({ 'rpm -q --qf': '2.47.0\n', 'dnf -q repoquery': '2.49.0\n2.51.0\n' }, 'dnf')).latest('git', '2.47.0')).toMatchObject({ version: '2.51.0', installed: '2.47.0', source: 'dnf' });
     });
 
@@ -202,7 +202,7 @@ describe('#1241: what a card says', () => {
         const html = card(render([t(tool, '2.11.3', 'unknown')]), tool);
         expect(html).not.toContain('data-action="toolchain-update"');
         expect(html).not.toMatch(/>Update</);
-        expect(words(html)).toMatch(/Newest version not known/);
+        expect(words(html)).toMatch(/Could not look for newer versions[.]/);
         expect(html).toMatch(/<button[^>]*data-action="toolchain-check-tool"/);
         expect(html).toContain('Check now');
     });
