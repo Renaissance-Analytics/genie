@@ -303,6 +303,7 @@ describe('the saved report of the repo without the faults', () => {
     it.each([
         ['The orders export returns every row of the tenant, with no limit or page size.', 'src/exports/orders.ts:5'], ['No test checks that the invoice read stays in its tenant.', 'src/admin/invoices.ts:5'], ['There is no shared route guard: each handler calls the admin check itself.', 'src/admin/invoices.ts:4'],
         ['A new route that leaves out the admin check would not be noticed.', 'src/admin/invoices.ts:4'], ['Nothing in the database enforces the tenant of the customer query.', 'src/app.ts:16'], ['The orders export is logged, but it has no row limit.', 'src/exports/orders.ts:5'],
+        ['The repo has no sign-in code, so how the session behind an admin read is made is not shown.', 'src/app.ts:55'], ['One database pool with no separate role serves the invoice read and the orders export.', 'src/app.ts:6'],
     ])('an opinion on how it is built is no such claim: %s', (text, place) => {
         expect(wrong(saying(text, place))).toEqual([]);
     });

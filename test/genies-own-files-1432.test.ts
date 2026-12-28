@@ -340,6 +340,12 @@ describe('a finding does not turn on one word of the reviewer\'s', () => {
                 await put('open/notes.md', `${SAYS}\n`);
                 for (const place of ['way/notes.md:1', `../${basename(outside)}/notes.md:1`, 'private/notes.md:1', '.ai/compliance/reports/2026-01-01-repo-gap-review.md:2']) expect([place, await quoting(`${place}: "${SAYS}"`)]).toEqual([place, OUT]);
                 expect(await quoting(`open/notes.md:1: "${SAYS}"`)).toHaveProperty('finding');
+                // Nor to a line Genie wrote into a file of the person's.
+                await writeAgentGitignore({ workspacePath: dir });
+                const ignore = (await readFile(join(dir, '.gitignore'), 'utf8')).split('\n'), n = ignore.findIndex((l) => l.includes('.codex/config.toml')) + 1;
+                expect(n).toBeGreaterThan(0);
+                expect(await repoPlaces(dir)(`.gitignore:${n}`, '.codex/config.toml')).toMatchObject({ genies: true });
+                expect(await quoting(`.gitignore:${n}: ".codex/config.toml"`)).toEqual(OUT);
             } finally { await rm(outside, { recursive: true, force: true }); }
         });
     });

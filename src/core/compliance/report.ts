@@ -98,9 +98,10 @@ const RESULT = new RegExp(String.raw`(?<![a-z])(?:scor(?:e|es|ed|ing)|grade[sd]?
 
 /**
  * "once its expiry time has passed": a time that is over, no result (Tynn #1432; a right finding was left out for it). The time itself
- * is what has passed: it is named first ("the check of the expiry date" is a check), it "has" passed, and nothing follows that it passed.
+ * is what has passed: it is named first ("the check of the expiry date" is a check), it "has" passed, or has not, and nothing follows
+ * that it passed.
  */
-const TIME_IS_OVER = new RegExp(String.raw`(?<!(?<![a-z])(?:of|at|for|in|on|by|with|against|to)\s+)(?<![a-z])(?:its|the|this|that|their|an?|each)\s+(?:(?!(?:of|at|for|in|on|by|with|against|to|and|or)\s)[a-z'’-]+\s+){0,2}(?:expiry|expiration|deadline|date|day|time|period)\s+(?:has|have|had)\s+passed(?=\s*(?:$|[.,;:!?)])|\s+(?:and|or|but|when|while|so)(?![a-z]))`, 'gi');
+const TIME_IS_OVER = new RegExp(String.raw`(?<!(?<![a-z])(?:of|at|for|in|on|by|with|against|to)\s+)(?<![a-z])(?:its|the|this|that|their|whose|an?|each)\s+(?:(?!(?:of|at|for|in|on|by|with|against|to|and|or)\s)[a-z'’-]+\s+){0,2}(?:expiry|expiration|deadline|date|day|time|period)\s+(?:has|have|had)\s+(?:not\s+(?:yet\s+)?)?passed(?=\s*(?:$|[.,;:!?)])|\s+(?:and|or|but|when|while|so)(?![a-z]))`, 'gi');
 
 /** The word in a finding that gives a result, however it is written, or null. */
 export const resultWord = (text: string): string | null => { const read = oneLine(text.normalize('NFKC')); return claimsIn(read)[0]?.word ?? RESULT.exec(read.replace(TIME_IS_OVER, (over) => '·'.repeat(over.length)))?.[0] ?? null; };

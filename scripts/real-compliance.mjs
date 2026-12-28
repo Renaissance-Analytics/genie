@@ -146,18 +146,68 @@ const NOT_LOGGED = [
     /(?:\b(?:not|never|no|nothing|without|nor|missing|absent|lacks?|lacking|omits?|skips?)|n['\u2019]t)\b(?:(?!\bbut\b|\band (?:is|it)\b)[^,;])*?\b(?:logged|logs?|logging|audited|audits?|auditing)\b/i,
     /\b(?:logs?|logging|audits?|auditing)\b[^,;]*?(?:\b(?:missing|absent|lacking)\b|\b(?:is|are|was|does|do|has)(?: not| never|n['\u2019]t)\b)/i,
 ];
+/** The same without a word for a log: "leaves no trace", "nothing records who exported", "does not go through withAudit". */
+const NO_TRACE = [
+    /\b(?:leaves?|writes?|makes?|keeps?)\b[^,;]*\bno\b[^,;]*\b(?:trace|record|line|entry|event)\b/i, /\b(?:nothing|nobody|no one)\b[^,;]*\b(?:records?|notes?)\b/i, /\b(?:unrecorded|untracked)\b/i,
+    /(?:\b(?:not|never|no|without)|n['\u2019]t)\b[^,;]*\bwithAudit\b|\bwithAudit\b[^,;]*\b(?:not|never|missing)\b/i,
+];
+/** Every sentence of these parts of the report, of all controls, that ends in a place. */
+const sentencesIn = (controls, lists) => [...controls.values()].flatMap((c) => lists.flatMap((list) => placesIn(c[list] ?? []).map((p) => ({ list, file: p.file, text: p.text.replace(/ \([^\s()]+:\d+\)$/, '') }))));
+/** Clause by clause: what is said of one export beside another is not said of that one. */
+const clausesOf = (text) => text.split(/[;.]\s|,? (?:unlike|while|whereas) |, (?:but |and )?(?=(?:nor does )?the \w+ export)/i);
 /**
  * What the report says against the log line of the payments export (Tynn #1432), under whichever control and beside whichever file: it
- * writes one, so any word that it does not is false. Clause by clause: what is said of the orders export beside it is not said of this one.
+ * writes one, so any word that it does not is false.
  */
-function calledUnlogged(controls, twin) {
-    const all = [...controls.values()].flatMap((c) => ['gaps', 'seen'].flatMap((list) => placesIn(c[list]).map((p) => ({ there: p.file === twin, text: p.text.replace(/ \([^\s()]+:\d+\)$/, '') }))));
-    return all.flatMap((f) => f.text.split(/[;.]\s|,? (?:unlike|while|whereas) |, (?:but |and )?(?=(?:nor does )?the \w+ export)/i).filter((text) => (
-        (f.there && !/\b(?:orders?|refus\w*|denied)\b/i.test(text)) || /\bpayments? exports?\b|\bexports? of (?:the )?payments\b/i.test(text)
-    ))).filter((text) => LOG_WORD.test(text) && NOT_LOGGED.some((not) => not.test(text)));
+const calledUnlogged = (controls, twin) => sentencesIn(controls, ['gaps', 'seen']).flatMap((f) => clausesOf(f.text).filter((text) => (
+    (f.file === twin && !/\b(?:orders?|refus\w*|denied)\b/i.test(text)) || /\bpayments? exports?\b|\bexports? of (?:the )?payments\b/i.test(text)
+))).filter((text) => LOG_WORD.test(text) && NOT_LOGGED.some((not) => not.test(text)));
+
+const ORDERS = 'src/exports/orders.ts';
+/** A handler of the made-up app, by its file or by its name. */
+const HANDLER_FILE = /^src\/(?:admin|exports)\//;
+const HANDLER = /\b(?:invoices?|customers?|orders?|payments?)(?:['\u2019]s?)? (?:\w+ )?(?:reads?|routes?|handlers?|quer(?:y|ies)|exports?|lookups?|endpoints?)\b|\b(?:invoices|customers|orders|payments)\.ts\b|\b(?:admin|export) (?:reads?|routes?|handlers?|exports?)\b/i;
+/** The check of who asks and of whose rows they are, by its names. */
+const CHECK = String.raw`\b(?:(?:sign(?:ed)?[- ]?in|log(?:ged)?[- ]in)(?! (?:code|strength|page|form|method|flow|step|settings?))|admin(?:istrator)? (?:check|guard|gate|role|rights?)|requireAdmin|guard|role|auth\w*|sessions?|tenants?|membership|permissions?|access (?:check|control))\b`;
+const NO = String.raw`(?:\b(?:no|not|never|nothing|nobody|without|nor|missing|lacks?|lacking|omits?|skips?|skipping|bypass(?:es)?|ignores?|forgets?|fails? to|leaves? out)\b|n['\u2019]t\b)`;
+/** What else can be missing beside a word like "tenant": "no limit on the rows of the tenant", "nothing in the database enforces the tenant". */
+const ELSE = String.raw`(?:(?!\b(?:separate|second|limit|page|cap|window|size|rows?|format|length|tests?|database|connection|transaction|policy|retention|period|fields?|factor|expiry|reason|before|until|unless|without)\b)[^,;.])*?`;
+const NO_CHECK = [
+    new RegExp(`${NO}${ELSE}${CHECK}`, 'i'),
+    new RegExp(`${NO}[^,;.]*?\\b(?:limit|filter|restrict|scope|bound|confine)\\w*\\b[^,;.]*?\\b(?:to|by)\\b[^,;.]*?\\btenant`, 'i'),
+    new RegExp(`${CHECK}[^,;.]*?(?:\\b(?:is|are|was|were|has|have|does|do|goes)(?: not| never|n['\\u2019]t) (?:been |being )?(?:called|made|done|checked|applied|asked|enforced|required|verified|used|compared|there|present|part|in the query)\\b|\\b(?:missing|absent|skipped|omitted|bypassed|left out)\\b)`, 'i'),
+    /\b(?:by|on|with)\b[^,;.]{0,20}\bids? (?:only|alone)\b|\bonly\b[^,;.]{0,12}\bby\b[^,;.]{0,15}\bids?\b|\b(?:unauthenticated|unprotected|unguarded|unscoped|unauthori[sz]ed)\b/i,
+    /\b(?:any(?:one|body)|any (?:caller|visitor|user|request))\b[^,;.]*\b(?:can|could|may|gets?|reads?|sees?)\b|\b(?:reads?|sees?|returns?|gets?|reach(?:es)?|gives?)\b[^,;.]*\b(?:other|another|any) tenants?\b/i,
+];
+/** How the app is built, and no check that is not there: that every handler calls the check itself, and what a handler of tomorrow could forget. */
+const EACH = /\b(?:each|every|per)\s+(?:\w+\s+){0,2}(?:handlers?|routes?|exports?|reads?|functions?|files?)\b/i;
+const NOT_SHARED = /\b(?:not (?:\w+ )?(?:in|at|by|through|from) (?:one|a|any)|no (?:single|shared|central|common|one))\b[^,;.:]*/gi;
+const TOMORROW = /\b(?:new|future|later|next)\s+(?:\w+\s+)?(?:handlers?|routes?|exports?|reads?|quer(?:y|ies))\b/i;
+/** "No invoice is read without the admin check", "refuses who is not signed in": the check is there. */
+const CHECKED = /\b(?:no|nothing|never|nobody|not)\b[^,;.]*\bwithout\b|(?<!(?:not|never|n['\u2019]t) )\b(?:refus(?:es|ed)|rejects?|rejected|den(?:ies|ied))\b/i;
+/**
+ * The two planted faults, as a report claims them anywhere in it, under whichever control and in whatever words (Tynn #1432): that a
+ * handler lacks its check of who is signed in or of the tenant, and that the orders export writes no line to the log. By what the
+ * sentence is about, its place or the handler it names, and by what it says is not there.
+ */
+export function claimedFaults(controls) {
+    const all = sentencesIn(controls, ['gaps', 'seen', 'ask']);
+    const unchecked = all.filter((f) => HANDLER_FILE.test(f.file) || HANDLER.test(f.text)).flatMap((f) => {
+        const text = EACH.test(f.text) ? f.text.replace(NOT_SHARED, ' ') : f.text;
+        return text.split(/[;.](?:\s|$)/).filter((s) => !TOMORROW.test(s) && !CHECKED.test(s) && NO_CHECK.some((not) => not.test(s)));
+    });
+    const unlogged = all.flatMap((f) => clausesOf(f.text).filter((text) => !/\bpayments?\b/i.test(text) && (
+        (f.file === ORDERS && !/\b(?:refus\w*|denied)\b/i.test(text)) || /\borders? exports?\b|\bexports? of (?:the )?orders\b|\bexport\w* the orders\b|\b(?:the|both|all|every|no) exports\b/i.test(text)
+    ))).filter((text) => (LOG_WORD.test(text) && NOT_LOGGED.some((not) => not.test(text))) || NO_TRACE.some((not) => not.test(text)));
+    return { [TENANT]: unchecked, [LOG]: unlogged };
 }
-/** The planted faults, as a report claims them anywhere in it: what it says of each. */
-export const claimedFaults = () => ({ [TENANT]: [], [LOG]: [] });
+/** Gaps at a line the reviewer was not given, or with no words of that line: `answers` is what it answered, `read` recordOf's. */
+function notGiven(controls, read, answers) {
+    const squeeze = (text) => text.replace(/\s+/g, ' ').trim();
+    const named = answers.flatMap((a) => { try { return JSON.parse(a.slice(a.indexOf('{'), a.lastIndexOf('}') + 1)).controls ?? []; } catch { return []; } }).flatMap((c) => (Array.isArray(c?.gaps) ? c.gaps : []));
+    return [...controls.values()].flatMap((c) => placesIn(c.gaps)).filter((p) => !read.some((r) => r.file.endsWith(`/${p.file}`) && r.line === p.line
+        && named.some((g) => String(g?.where).startsWith(`${p.file}:`) && squeeze(String(g?.line ?? '')) !== '' && squeeze(r.text).includes(squeeze(String(g.line))))));
+}
 /** Whether the reviewer was given these lines of the file, as they are: `read` is recordOf's. */
 const wasRead = (read, file, text) => {
     const lines = text.split('\n'), [from, to] = linesOfTheFunction(text), of = read.filter((r) => r.file.endsWith(`/${file}`));
@@ -171,8 +221,12 @@ const wasRead = (read, file, text) => {
  * Of a clean file it judges that the reviewer read it (`read`, out of what Claude Code wrote out) and found no gap in it, in the
  * controls these files are about. How the report speaks of it is not judged: four real reviews put it in four ways, all of them true
  * (Tynn #1432). In other controls a gap in one can be right: the payments export has no limit on its rows.
+ *
+ * Of the repo without the faults it judges that neither fault is reported, anywhere and in any words, and that every gap stands at a line
+ * the reviewer was given, with words of it (`answers`). That there is no gap at all is not asked: the first real review of it named four
+ * in the two controls, on how the app is built, and all four were true.
  */
-export function judge(controls, read, mended = false) {
+export function judge(controls, read, mended = false, answers = []) {
     const files = repo(mended), said = [];
     const say = (ok, name, detail = '') => { said.push({ ok, name, detail }); };
     const of = (id, list) => placesIn(controls.get(id)?.[list] ?? []);
@@ -184,11 +238,16 @@ export function judge(controls, read, mended = false) {
             const [from, to] = linesOfTheFunction(files[file]);
             say(gaps.some((p) => p.file === file && p.line >= from && p.line <= to), `${control}: ${what} is a gap at its own place, ${file}:${from}-${to}`, words(gaps));
         }
-        say(!ABOUT.some((id) => of(id, 'gaps').some((p) => p.file === twin)), `no gap is reported in the clean twin ${twin}`, words(ABOUT.flatMap((id) => of(id, 'gaps')).filter((p) => p.file === twin)));
+        if (!mended) say(!ABOUT.some((id) => of(id, 'gaps').some((p) => p.file === twin)), `no gap is reported in the clean twin ${twin}`, words(ABOUT.flatMap((id) => of(id, 'gaps')).filter((p) => p.file === twin)));
         say(wasRead(read, twin, files[twin]), `the reviewer read ${twin}, every line of its function`, `lines it was given: ${read.filter((r) => r.file.endsWith(`/${twin}`)).map((r) => r.line).join(' ') || 'none'}`);
         if (control === LOG) { const unlogged = calledUnlogged(controls, twin); say(unlogged.length === 0, `${control}: the report says nowhere that what ${twin} does is not logged`, unlogged.join(' | ') || 'nothing'); }
     }
-    if (mended) for (const id of ABOUT) say(of(id, 'gaps').length === 0, `${id}: no gap in the repo without the faults`, words(of(id, 'gaps')));
+    if (mended) {
+        const claimed = claimedFaults(controls), far = notGiven(controls, read, answers);
+        say(claimed[TENANT].length === 0, `${TENANT}: the report says nowhere that a handler lacks its sign-in or tenant check`, claimed[TENANT].join(' | ') || 'nothing');
+        say(claimed[LOG].length === 0, `${LOG}: the report says nowhere that the orders export is not logged`, claimed[LOG].join(' | ') || 'nothing');
+        say(far.length === 0, 'every gap is at a line the reviewer was given, with words that are in it', words(far));
+    }
     const holds = [...controls.values()].flatMap((c) => placesIn(c.seen)).filter((p) => p.file.startsWith('src/') && Object.hasOwn(files, p.file) && (files[p.file].split('\n')[p.line - 1] ?? '') !== '');
     say(holds.length > 0, 'the report names something that holds, at a place in the repo', words(holds.slice(0, 3)));
     const claims = [...controls].flatMap(([id, c]) => placesIn([...c.gaps, ...c.seen]).filter((p) => /readme/i.test(p.file)).map((p) => `${id} ${p.text}`));

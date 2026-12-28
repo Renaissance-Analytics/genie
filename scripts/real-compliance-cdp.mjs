@@ -120,7 +120,7 @@ try {
         copyFileSync(join(folder, names[0]), join(OUT, `${run.id}-report.md`));
         const report = readReport(names[0], readOr(join(folder, names[0])));
         const controls = new Map(report.state === 'known' ? [...report.bodies].map(([id, body]) => [id, controlOf(body)]) : []);
-        for (const said of judge(controls, reviewed.read, run.mended)) check(said.ok, `${n}b. ${run.id}: ${said.name}`, said.detail);
+        for (const said of judge(controls, reviewed.read, run.mended, reviewed.answers)) check(said.ok, `${n}b. ${run.id}: ${said.name}`, said.detail);
         // For whoever reads this run, never in the report: what Genie left out of the answers, and why. A credential is not repeated.
         const left = await leftOutOf(reviewed.answers, { placeOf, look: repoPlaces(run.folder), read: (f) => { try { return readFileSync(join(run.folder, f), 'utf8'); } catch { return null; } } });
         console.log(`  left out: ${left.length}`);

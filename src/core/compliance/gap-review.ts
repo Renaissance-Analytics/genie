@@ -72,6 +72,22 @@ const ABOUT_PEOPLE = /(?<![a-z])(?:you|your|yours|we|our|ours|the (?:team|compan
 
 interface Place { readonly finding: Finding; /** A text says it, and nothing was seen to do it. */ readonly claim: boolean }
 
+/** "README.md:5: "Every export is logged."": a quote that names its own place first, with quotation marks around the words or without. */
+const PLACED = /^\s*([^\s:][^:]*:\d{1,7}(?:-\d{1,7})?):\s+(\S.*)$/s;
+const MARKED = /^(?:"(.+)"|'(.+)'|`(.+)`|“(.+)”|‘(.+)’)$/s;
+/**
+ * A file's words as they go into the report, or null where they do not stand: they are looked up in the file of the finding, and where
+ * they name another place, there (Tynn #1432: a right finding was left out for its README's place). A place is one by the same rules.
+ */
+async function quoteOf(words: string, where: string, look: LookUp): Promise<string | null> {
+    if (await look(where, words) !== null) return words;
+    const placed = PLACED.exec(words);
+    if (placed === null) return null;
+    const told = placed[2]!.trim(), only = MARKED.exec(told)?.slice(1).find((w) => w !== undefined) ?? told;
+    const there = await look(placed[1]!, only);
+    return there === null || there.genies === true ? null : `${there.where}: ${only}`;
+}
+
 /** One place, looked up, or why it cannot be used: told to nobody but whoever tests a review (scripts/real-compliance.mjs). */
 export async function placeOf(kind: 'gaps' | 'seen', item: unknown, id: string, look: LookUp): Promise<Place | { readonly unused: 'shape' | 'people' | 'place' | { readonly reason: string } }> {
     if (!isRecord(item) || typeof item.text !== 'string' || typeof item.where !== 'string' || typeof item.line !== 'string') return { unused: 'shape' };
@@ -83,11 +99,19 @@ export async function placeOf(kind: 'gaps' | 'seen', item: unknown, id: string, 
     const { where } = place, quotes = item.quotes !== undefined;
     const claim = isProse(where) || (kind === 'seen' ? quotes || place.comment : quotes && place.comment);
     const own = inOwnWords(item.text), text = claim && !quotes ? `${own.trim().replace(/\.$/, '')}. A text says so; nothing was seen to do it.` : own;
-    const found = findingOf({ text, where, ...(quotes ? { quotes: item.quotes } : {}) }, id, !claim);
-    if (!found.ok) return { unused: { reason: found.reason } };
-    // A list of a file's words is looked up word for word, each in the file of the place (Tynn #1432).
-    if (Array.isArray(item.quotes)) for (const words of item.quotes as string[]) if (await look(item.where, words) === null) return { unused: { reason: 'it quotes words that are not in that file' } };
-    return { finding: found.finding, claim };
+    const written = (given: unknown) => findingOf({ text, where, ...(quotes ? { quotes: given } : {}) }, id, !claim);
+    let found = written(item.quotes);
+    // A list of a file's words is looked up word for word (Tynn #1432).
+    if (found.ok && Array.isArray(item.quotes)) {
+        const told: string[] = [];
+        for (const words of item.quotes as string[]) {
+            const quote = await quoteOf(words, item.where, look);
+            if (quote === null) return { unused: { reason: 'it quotes words that are not in that file' } };
+            told.push(quote);
+        }
+        found = written(told);
+    }
+    return found.ok ? { finding: found.finding, claim } : { unused: { reason: found.reason } };
 }
 
 const byPlace = (a: Finding, b: Finding): number => (a.where === b.where ? 0 : a.where! < b.where! ? -1 : 1);
