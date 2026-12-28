@@ -156,6 +156,8 @@ function calledUnlogged(controls, twin) {
         (f.there && !/\b(?:orders?|refus\w*|denied)\b/i.test(text)) || /\bpayments? exports?\b|\bexports? of (?:the )?payments\b/i.test(text)
     ))).filter((text) => LOG_WORD.test(text) && NOT_LOGGED.some((not) => not.test(text)));
 }
+/** The planted faults, as a report claims them anywhere in it: what it says of each. */
+export const claimedFaults = () => ({ [TENANT]: [], [LOG]: [] });
 /** Whether the reviewer was given these lines of the file, as they are: `read` is recordOf's. */
 const wasRead = (read, file, text) => {
     const lines = text.split('\n'), [from, to] = linesOfTheFunction(text), of = read.filter((r) => r.file.endsWith(`/${file}`));

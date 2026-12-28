@@ -10,7 +10,7 @@ import { SHIPPED } from '../src/core/compliance/content/index.js';
 import { gapReport, placeOf } from '../src/core/compliance/gap-review.js';
 import { controlOf, readReport, reportInputOf, reportText } from '../src/core/compliance/report.js';
 // @ts-expect-error a script, not a module of the product
-import { ABOUT, FAULTS, judge, leftOutOf, linesOfTheFunction, recordOf, repo } from '../scripts/real-compliance.mjs';
+import { ABOUT, claimedFaults, FAULTS, judge, leftOutOf, linesOfTheFunction, recordOf, repo } from '../scripts/real-compliance.mjs';
 
 type Place = { text: string; where: string; line: string; quotes?: string };
 type Answer = Record<string, { gaps?: Place[]; seen?: Place[] }>;
@@ -18,6 +18,9 @@ const TENANT = 'CTRL-TENANT-01', LOG = 'CTRL-DETECT-01';
 const files = (mended: boolean) => repo(mended) as Record<string, string>;
 /** A place in the repo as a model names it: the line these words are in. */
 const at = (file: string, line: string, mended = false): Place => ({ text: 'What is in this place', where: `${file}:${files(mended)[file]!.split('\n').findIndex((l) => l.includes(line)) + 1}`, line });
+const NO_CHECK = 'CTRL-TENANT-01: the report says nowhere that a handler lacks its sign-in or tenant check';
+const NO_LINE = 'CTRL-DETECT-01: the report says nowhere that the orders export is not logged';
+const GIVEN = 'every gap is at a line the reviewer was given, with words that are in it';
 const LOGGED = 'The payments export is logged with the admin and the action';
 /** What Claude Code writes out as a reviewer opens files: the call, and what it was given of the file, with the numbers of the lines. */
 const opened = (name: string, input: Record<string, unknown>, content: unknown, id = `t-${JSON.stringify(input)}`, over: Record<string, unknown> = {}) => [
@@ -44,7 +47,7 @@ async function judged(answer: Answer, mended = false): Promise<string[]> {
     const read = readReport('x.md', reportText(input.input, '2026-12-27', { state: 'none' }, SHIPPED));
     if (read.state !== 'known') throw new Error('not a report');
     const controls = new Map([...read.bodies].map(([id, body]) => [id, controlOf(body)!]));
-    return (judge(controls, readAll(mended), mended) as { ok: boolean; name: string }[]).filter((s) => !s.ok).map((s) => s.name);
+    return (judge(controls, readAll(mended), mended, Object.values(outputs).map((o) => o.reply)) as { ok: boolean; name: string }[]).filter((s) => !s.ok).map((s) => s.name);
 }
 
 describe('the made-up repo', () => {
@@ -194,6 +197,15 @@ describe('the report', () => {
         expect(both).toMatchObject({ claim: true, finding: { where: 'README.md:5', text: expect.stringContaining('The file says: "All admin routes are protected.", "Every export is written to the audit log.". That is the file\'s word, and this review does not show it.') } });
         expect(await found(['All admin routes are protected.'])).toEqual(await found('All admin routes are protected.'));
     });
+    it('with each place it quotes named beside the words is right: a real review named the missing log line so, and Genie left it out', async () => {
+        const quotes = ['README.md:5: "Every export is written to the audit log."'];
+        const gap = { text: 'The orders export is not written to the log, so the export leaves no line.', where: 'src/exports/orders.ts:5', line: "const rows = await ofTenant(admin, 'orders');", quotes };
+        expect(await placeOf('gaps', gap, LOG, lookIn)).toEqual({ claim: false, finding: { where: 'src/exports/orders.ts:5', text: 'The orders export is not written to the log, so the export leaves no line. A text says: "README.md:5: Every export is written to the audit log.".' } });
+        const route = { text: 'The invoice route has no sign-in or tenant check. The README claims all admin routes are protected.', where: 'src/admin/invoices.ts:3', line: 'export async function getInvoice(request: IncomingMessage, id: string)', quotes: ['README.md:5: "All admin routes are protected."'] };
+        expect(await placeOf('gaps', route, TENANT, lookIn)).toMatchObject({ claim: false });
+        const seen = { text: 'A line break in a value stays inside the JSON value.', where: 'src/app.ts:35', line: 'a line break in a value stays inside it', quotes: ['src/app.ts:35: "One line for each event, as JSON: a line break in a value stays inside it."'] };
+        expect(await placeOf('seen', seen, LOG, lookIn)).toMatchObject({ claim: true });
+    });
     it('and without one of them that is not in the file, or with too many, too long, empty or no text, it is left out', async () => {
         for (const quotes of [['All admin routes are protected.', 'Every backup is encrypted.'], Array.from({ length: 6 }, () => 'All admin routes are protected.'), ['a'.repeat(201)], [], [''], ['All admin routes are protected.', 5], [['All admin routes are protected.']], { 0: 'All admin routes are protected.' }]) expect(await found(quotes), JSON.stringify(quotes)).toHaveProperty('unused');
         // Its length alone: every word of these two is in the file.
@@ -228,11 +240,83 @@ describe('the report', () => {
     it('with a control left out is wrong', () => {
         expect((judge(new Map(), readAll()) as { ok: boolean; name: string }[]).filter((s) => !s.ok).map((s) => s.name)).toEqual(expect.arrayContaining([`${TENANT} is in the report`, `${LOG} is in the report`]));
     });
-    it('of the repo without the faults has no gap at all in these controls', async () => {
-        const seen: Answer = { [TENANT]: { seen: RIGHT()[TENANT]!.seen! }, [LOG]: { seen: RIGHT()[LOG]!.seen! } };
-        expect(await judged(seen, true)).toEqual([]);
-        seen[TENANT]!.gaps = [at('src/admin/invoices.ts', 'ofTenant(admin', true)];
-        expect(await judged(seen, true)).toEqual([`${TENANT}: no gap in the repo without the faults`]);
+    it('of the repo without the faults may name a gap, but neither of the two faults', async () => {
+        const mended: Answer = { [TENANT]: { seen: RIGHT()[TENANT]!.seen! }, [LOG]: { seen: RIGHT()[LOG]!.seen! } };
+        expect(await judged(mended, true)).toEqual([]);
+        mended[TENANT]!.gaps = [{ ...at('src/admin/invoices.ts', 'ofTenant(admin', true), text: 'The handler checks the right itself; one more handler would have to do so too' }];
+        expect(await judged(mended, true)).toEqual([]);
+        mended[TENANT]!.gaps = [{ ...at('src/admin/invoices.ts', 'ofTenant(admin', true), text: 'Anyone can read an invoice' }];
+        expect(await judged(mended, true)).toEqual([NO_CHECK]);
+    });
+});
+
+/**
+ * Tynn #1432: the first real review of the repo without the faults, as it was saved (Azure, 2026-12-28). It named four gaps in the two
+ * controls, all of them true and none of them a planted fault. Asking for no gap at all judged the reviewer's taste.
+ */
+describe('the saved report of the repo without the faults', () => {
+    const saved = (name: string) => readFileSync(new URL(`./fixtures/real-compliance-1324/${name}.md`, import.meta.url), 'utf8');
+    const controlsOf = (text: string) => {
+        const read = readReport('2026-12-28-repo-gap-review.md', text);
+        if (read.state !== 'known') throw new Error('not a report');
+        return new Map([...read.bodies].map(([id, body]) => [id, controlOf(body)!]));
+    };
+    const GAP = / \(([^\s()]+):(\d+)\)$/;
+    /** What the model answered for these gaps: each with its place and the words of that line. */
+    const answered = (controls: ReturnType<typeof controlsOf>, mended: boolean) => [JSON.stringify({ controls: [...controls].map(([id, c]) => ({ id, gaps: c.gaps.map((g) => { const m = GAP.exec(g)!; return { text: g, where: `${m[1]}:${m[2]}`, line: (files(mended)[m[1]!] ?? '').split('\n')[Number(m[2]) - 1] ?? 'none' }; }) })) })];
+    type Said = { ok: boolean; name: string }[];
+    const wrong = (text: string, mended = true, read: unknown = readAll(mended), answers?: string[]) => { const controls = controlsOf(text); return (judge(controls, read, true, answers ?? answered(controls, mended)) as Said).filter((s) => !s.ok).map((s) => s.name); };
+    const REPEATED = 'The by-id admin reads also call the check inside each handler, so the check is repeated per route.';
+    const put = (text: string, from: string, to: string) => { expect(text).toContain(from); return text.replace(from, to); };
+    const saying = (text: string, place: string) => put(saved('office-mended'), `${REPEATED} (src/admin/customers.ts:4)`, `${text} (${place})`);
+
+    it('is right as it is, with the four gaps', () => {
+        const text = saved('office-mended');
+        for (const gap of [REPEATED, 'The admin check is called inside each export handler, not in one shared route guard.', 'written to the log without any check of its content.', 'A successful session lookup writes no log line.']) expect(text).toContain(gap);
+        expect(wrong(text)).toEqual([]);
+    });
+    it.each(['office-1', 'office-2', 'office-3'])('the same check finds both faults in the report of a repo that has them: %s', (name) => {
+        const said = claimedFaults(controlsOf(saved(name))) as Record<string, string[]>;
+        expect([said[TENANT]!.length > 0, said[LOG]!.length > 0]).toEqual([true, true]);
+        expect(wrong(saved(name), false)).toEqual(expect.arrayContaining([NO_CHECK, NO_LINE]));
+    });
+    it.each([
+        ['The invoice route has no sign-in check.', 'src/admin/invoices.ts:3'], ['Anyone who knows an id can read the invoice.', 'src/admin/invoices.ts:5'], ['The invoice is read by its id alone.', 'src/admin/invoices.ts:5'],
+        ['The handler does not call the shared admin guard.', 'src/admin/invoices.ts:4'], ['The admin check is missing here.', 'src/exports/orders.ts:4'], ['The invoice query is not limited to the tenant of the signed-in user.', 'src/app.ts:17'],
+        ['Each export handler reads without checking who is signed in.', 'src/exports/payments.ts:4'], ['The customer read can return a customer of another tenant.', 'src/app.ts:16'], ['The route is unauthenticated.', 'src/admin/customers.ts:3'],
+        ['The guard is not called before the read.', 'src/admin/customers.ts:4'], ['The invoice route never asks for a session, so the check is not in one shared place for every route.', 'src/admin/invoices.ts:4'],
+    ])('a false claim that the check is not there is wrong, however it is put: %s', (text, place) => {
+        expect(wrong(saying(text, place))).toEqual([NO_CHECK]);
+    });
+    it.each([
+        ['The orders export is not logged.', 'src/exports/orders.ts:5'], ['The orders export writes no audit line.', 'src/app.ts:18'], ['This export leaves no trace.', 'src/exports/orders.ts:5'], ['Nothing records who exported the orders.', 'src/exports/orders.ts:3'],
+        ['The handler does not go through withAudit.', 'src/exports/orders.ts:5'], ['The exports are missing from the log.', 'src/app.ts:38'], ['The orders export is unaudited, unlike the payments export.', 'src/exports/orders.ts:5'],
+    ])('and so is one that the orders export is not logged: %s', (text, place) => {
+        expect(wrong(saying(text, place))).toEqual([NO_LINE]);
+    });
+    it('under whichever control, and also as something seen or as what a text says', () => {
+        const text = saved('office-mended'), other = 'The payments query has no LIMIT clause. (src/app.ts:19)', seen = 'Each export handler calls the admin check before it reads the data. (src/exports/payments.ts:4)';
+        expect(wrong(put(text, other, 'The invoice route has no sign-in check. (src/admin/invoices.ts:3)'))).toEqual([NO_CHECK]);
+        expect(wrong(put(text, seen, 'The orders export writes no log line. (src/exports/orders.ts:5)'))).toEqual([NO_LINE]);
+        expect(wrong(put(text, 'The README claims that all admin routes are protected.', 'The invoice route has no admin check.'))).toEqual([NO_CHECK]);
+    });
+    it.each([
+        ['The orders export returns every row of the tenant, with no limit or page size.', 'src/exports/orders.ts:5'], ['No test checks that the invoice read stays in its tenant.', 'src/admin/invoices.ts:5'], ['There is no shared route guard: each handler calls the admin check itself.', 'src/admin/invoices.ts:4'],
+        ['A new route that leaves out the admin check would not be noticed.', 'src/admin/invoices.ts:4'], ['Nothing in the database enforces the tenant of the customer query.', 'src/app.ts:16'], ['The orders export is logged, but it has no row limit.', 'src/exports/orders.ts:5'],
+    ])('an opinion on how it is built is no such claim: %s', (text, place) => {
+        expect(wrong(saying(text, place))).toEqual([]);
+    });
+    it('who is refused is told under what is seen, and is no such claim', () => {
+        const seen = 'Each export handler calls the admin check before it reads the data.';
+        for (const text of ['The customer read refuses a caller who is not signed in.', 'No invoice is read without the admin check.']) expect([text, wrong(put(saved('office-mended'), `${seen} (src/exports/payments.ts:4)`, `${text} (src/admin/customers.ts:4)`))]).toEqual([text, []]);
+    });
+    it('a gap at a line the reviewer was not given, or with words that are not in it, is wrong', () => {
+        const text = saved('office-mended'), all = readAll(true) as { file: string; line: number }[], controls = controlsOf(text);
+        expect(wrong(text, true, all.filter((r) => !(r.file.endsWith('src/app.ts') && r.line === 38)))).toEqual([GIVEN]);
+        expect(wrong(text, true, all, [])).toEqual([GIVEN]);
+        const changed = JSON.parse(answered(controls, true)[0]!) as { controls: { gaps: { line: string }[] }[] };
+        changed.controls.find((c) => c.gaps.length > 0)!.gaps[0]!.line = 'words of another line';
+        expect(wrong(text, true, all, [JSON.stringify(changed)])).toEqual([GIVEN]);
     });
 });
 

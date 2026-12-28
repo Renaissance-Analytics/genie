@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, symlinkSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SHIPPED } from '../src/core/compliance/content/index.js';
 import { EVIDENCE_PLAN, planReport, planSteps } from '../src/core/compliance/evidence-plan.js';
@@ -298,15 +298,50 @@ describe('a finding does not turn on one word of the reviewer\'s', () => {
     it('a time that has passed is no result; a check that has passed is one, whatever time stands beside it', async () => {
         const told = async (text: string) => placeOf('seen', { text, where: TOLD.where, line: TOLD.line }, LOG, repoPlaces(dir));
         // The first as a real review said it (Azure, 2026-12-28), and Genie left it out.
-        for (const text of ['A session is refused once its expiry time has passed.', 'After the deadline has passed, the link is refused', 'Rows are removed when the retention period has passed.', 'A token is refused once its end date had passed and it is not renewed']) {
+        for (const text of ['A session is refused once its expiry time has passed.', 'After the deadline has passed, the link is refused', 'Rows are removed when the retention period has passed.', 'A token is refused once its end date had passed and it is not renewed',
+            // So did the review of the same day, of a session that is not over yet.
+            'Session lookup only accepts a session whose expiry time has not passed.', 'A session whose expiry time has passed is refused', 'The link works while its end date has not yet passed']) {
             expect([text, await told(text)]).toEqual([text, { finding: { text, where: TOLD.where }, claim: false }]);
         }
-        for (const text of ['The check has passed', 'This passed the review', 'This has passed the last security audit.', 'All tests passed after the deadline has passed', 'The deadline has passed and the check has passed', 'The check of the expiry date has passed', 'The check for expiry has passed',
+        for (const text of ['The check has passed', 'This passed the review', 'This has passed the last security audit.', 'All tests passed after the deadline has passed', 'The deadline has passed and the check has passed',
+            'The tests have not passed', 'The review has not passed', 'The expiry date check has not passed', 'The date has not passed validation', 'A session whose check has not passed is kept', 'The check of the expiry date has passed', 'The check for expiry has passed',
             'The date has passed validation', 'The date has passed the review', 'The expiry date check has passed', 'The expiry date passed']) {
             expect([text, await told(text)]).toEqual([text, { unused: { reason: expect.stringContaining('uses "passed", which reads as a result') } }]);
         }
         // Handed on, as before.
         for (const text of ['The key is passed as an argument', 'The handler is passed the user', 'The tenant is passed into the query']) expect(await told(text)).toHaveProperty('finding');
+    });
+    describe('a quote that names its own place', () => {
+        const SAYS = 'Every export is written to the audit log.';
+        const quoting = (...quotes: string[]) => placeOf('gaps', { text: 'The export writes no line', where: TOLD.where, line: TOLD.line, quotes }, LOG, repoPlaces(dir));
+        const OUT = { unused: { reason: 'it quotes words that are not in that file' } };
+        it('is looked up there, and shown with that place', async () => {
+            await put('README.md', `# Office\n\nIt is small.\n\n${SAYS}\n`);
+            for (const quote of [`README.md:5: "${SAYS}"`, `README.md:5: ${SAYS}`, `README.md:5: \u201c${SAYS}\u201d`, `README.md:4: "${SAYS}"`]) {
+                expect([quote, await quoting(quote)]).toEqual([quote, expect.objectContaining({ claim: false, finding: { where: TOLD.where, text: `The export writes no line. A text says: "README.md:5: ${SAYS}".` } })]);
+            }
+        });
+        it('is no use where its words do not stand, and nor is the finding', async () => {
+            await put('README.md', `# Office\n\n${SAYS}\n\nA line.\n${SAYS}\n`);
+            for (const quote of ['README.md:3: "Every backup is encrypted."', `src/gone.md:3: "${SAYS}"`, `README.md:5: "${SAYS}"`, `README.md: "${SAYS}"`, `"${SAYS}"`]) expect([quote, await quoting(quote)]).toEqual([quote, OUT]);
+            expect(await quoting(`README.md:3: "${SAYS}"`, 'README.md:3: "Every backup is encrypted."')).toEqual(OUT);
+            // The finding's own place is still asked for itself.
+            expect(await placeOf('gaps', { text: 'The export writes no line', where: TOLD.where, line: 'words that are nowhere', quotes: [`README.md:3: "${SAYS}"`] }, LOG, repoPlaces(dir))).toEqual({ unused: 'place' });
+        });
+        it('leads to no file outside the workspace, none that git ignores and none that Genie writes', async () => {
+            const outside = await mkdtemp(join(tmpdir(), 'genie-1432-outside-'));
+            try {
+                await writeFile(join(outside, 'notes.md'), `${SAYS}\n`);
+                await symlink(outside, join(dir, 'way'), process.platform === 'win32' ? 'junction' : 'dir');
+                init();
+                await put('.gitignore', 'private/\n');
+                await put('private/notes.md', `${SAYS}\n`);
+                await put('.ai/compliance/reports/2026-01-01-repo-gap-review.md', `<!-- genie compliance report, version 1 -->\n${SAYS}\n`);
+                await put('open/notes.md', `${SAYS}\n`);
+                for (const place of ['way/notes.md:1', `../${basename(outside)}/notes.md:1`, 'private/notes.md:1', '.ai/compliance/reports/2026-01-01-repo-gap-review.md:2']) expect([place, await quoting(`${place}: "${SAYS}"`)]).toEqual([place, OUT]);
+                expect(await quoting(`open/notes.md:1: "${SAYS}"`)).toHaveProperty('finding');
+            } finally { await rm(outside, { recursive: true, force: true }); }
+        });
     });
     it('a text\'s own words are masked, not written anew', async () => {
         const c = await stands({ gaps: [{ ...TOLD, quotes: 'All exports are audited' }] });
