@@ -26,7 +26,7 @@ import { callFunction } from './cdp-call.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { attach, check, failures, hostPid, killHard, launch, makeHome, readOr, sleep, step, until } from './crash-cdp-lib.mjs';
 import { MODEL, TOKEN_FILE, installClaude, writeRealClaude } from './real-claude.mjs';
-import { ABOUT, judge, recordOf, repo } from './real-compliance.mjs';
+import { ABOUT, judge, leftOutOf, recordOf, repo } from './real-compliance.mjs';
 
 if (process.env.GENIE_TEST_MACHINE !== '1' || process.platform !== 'linux' || !existsSync(TOKEN_FILE)) {
     console.error('real-compliance-cdp has a real model do a review through the real app: a Linux test machine whose job asked for the Claude API (claude=1)');
@@ -68,6 +68,9 @@ try {
     const built = join(h.root, 'report.mjs');
     createRequire(import.meta.url)('esbuild').buildSync({ entryPoints: ['src/core/compliance/report.ts'], bundle: true, platform: 'node', format: 'esm', outfile: built, logLevel: 'silent' });
     const { controlOf, readReport } = await import(pathToFileURL(built).href);
+    const looking = join(h.root, 'looking.mjs');
+    createRequire(import.meta.url)('esbuild').buildSync({ stdin: { contents: "export { placeOf } from './src/core/compliance/gap-review.ts'; export { repoPlaces } from './src/main/repo-places.ts';", resolveDir: process.cwd() }, bundle: true, platform: 'node', format: 'esm', outfile: looking, logLevel: 'silent' });
+    const { placeOf, repoPlaces } = await import(pathToFileURL(looking).href);
 
     app = launch(h, { port: PORT, inspect: INSPECT, label: 'review' });
     ({ cdp } = await attach({ port: PORT, inspect: INSPECT, label: 'review' }));
@@ -118,6 +121,10 @@ try {
         const report = readReport(names[0], readOr(join(folder, names[0])));
         const controls = new Map(report.state === 'known' ? [...report.bodies].map(([id, body]) => [id, controlOf(body)]) : []);
         for (const said of judge(controls, run.mended)) check(said.ok, `${n}b. ${run.id}: ${said.name}`, said.detail);
+        // For whoever reads this run, never in the report: what Genie left out of the answers, and why. A credential is not repeated.
+        const left = await leftOutOf(reviewed.answers, { placeOf, look: repoPlaces(run.folder), read: (f) => { try { return readFileSync(join(run.folder, f), 'utf8'); } catch { return null; } } });
+        console.log(`  left out: ${left.length}`);
+        for (const { control, kind, item, why } of left) console.log(`    ${control} ${kind}: ${why} :: ${JSON.stringify(item).replace(/Bearer [^\s"\\]+/g, 'Bearer [...]')}`);
         check(reviewed.models.length === 1 && reviewed.models[0].startsWith(MODEL), `${n}c. ${run.id}: Claude Code itself says who answered: ${MODEL}`, reviewed.models.join(', '));
         await press(`[data-review="${GAP}"] [data-action="open-report"]`);
         for (const id of ABOUT) {

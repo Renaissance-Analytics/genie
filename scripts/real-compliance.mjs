@@ -116,9 +116,30 @@ export function judge(controls, mended = false) {
     return said;
 }
 
-/** What Genie left out of a review, and why. */
+/**
+ * What Genie left out of a review, and why: a report only counts these. Asked again of the code that left them out (`placeOf`,
+ * core/compliance/gap-review.ts; `look`, main/repo-places.ts). `read`: a file of the repo, or null.
+ */
 export async function leftOutOf(answers, { placeOf, look, read }) {
-    return [answers, placeOf, look, read].slice(4);
+    const out = [], squeeze = (text) => text.replace(/\s+/g, ' ').trim();
+    const notThere = ({ where, line }) => {
+        const words = squeeze(line), text = read(where.replace(/:\d+(?:[-:]\d+)*$/, ''));
+        if (text === null) return 'no such file';
+        if (words.length < 6) return 'the words are too short to look up';
+        const on = text.split(/\r?\n/).flatMap((l, i) => (squeeze(l).includes(words) ? [i + 1] : []));
+        return on.length === 0 ? 'the words stand nowhere in the file' : `the words stand on another line: ${on.join(', ')}`;
+    };
+    for (const answer of answers) {
+        let given;
+        try { given = JSON.parse(answer.slice(answer.indexOf('{'), answer.lastIndexOf('}') + 1)); } catch { continue; }
+        for (const c of Array.isArray(given?.controls) ? given.controls : []) for (const kind of ['gaps', 'seen']) for (const item of Array.isArray(c?.[kind]) ? c[kind] : []) {
+            const { unused } = await placeOf(kind, item, c.id, look);
+            if (unused === undefined) continue;
+            const why = unused === 'place' ? notThere(item) : unused === 'people' ? 'it speaks about people' : unused === 'shape' ? 'it has no text, no place or no words of the line' : unused.reason;
+            out.push({ control: c.id, kind, item, why });
+        }
+    }
+    return out;
 }
 
 /** What Claude Code itself wrote out in one start: the models that answered, how many turns, and the answers. */
