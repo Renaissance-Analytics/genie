@@ -213,11 +213,42 @@ describe('what is remembered', () => {
     });
 });
 
+describe('the newest runtime Microsoft offers is still too old', () => {
+    const B: Build = { version: '8.6.1', vs: 'vs18', linked: '14.60' };
+    const SAID = 'PHP 8.6.1 cannot run here yet: it needs the Microsoft Visual C++ runtime 14.60 or newer, and the newest from Microsoft is 14.52.';
+
+    it('the button says so without asking for the administrator, and is not offered again', async () => {
+        const m = machine(B, { runtime: '14.51.36231.0' });
+        await m.install();
+        const r = await m.button();
+        expect(r).toMatchObject({ ok: false, outcome: 'none-newer' });
+        expect(m.state.prompts).toBe(0);
+        const said = core.vcRuntimeOutcomeText('8.6.1', r as { ok: false; outcome: string; reason: string });
+        expect(said).toBe(SAID);
+        expect(plainRefusal(said)).toEqual({ text: SAID });
+    });
+
+    it('Install again says the same, with no button and no download', async () => {
+        const m = machine(B, { runtime: '14.51.36231.0' });
+        await m.install();
+        expect(plainRefusal(reasonOf(await m.install()))).toEqual({ text: SAID });
+        expect(m.state.downloads).toBe(1);
+    });
+
+    it('CONTROL: once Microsoft offers a new enough one, the button is back and works', async () => {
+        const m = machine(B, { runtime: '14.51.36231.0', redist: '14.60.40000.0' });
+        await m.install();
+        expect(plainRefusal(reasonOf(await m.install())).vcRuntime).toBe(true);
+        expect(await m.button()).toEqual({ ok: true });
+        expect(await m.install()).toMatchObject({ kind: 'installed' });
+    });
+});
+
 describe('a security release Genie installs by itself', () => {
     const B: Build = { version: '8.4.29', vs: 'vs17', linked: '14.44' };
     const ID = 'genie:php-patch:8.4';
-    function keeper(approve = true) {
-        const m = machine(B, { runtime: '14.40.33810.0', redist: '14.44.35211.0', managed: ['8.4.28'], approve });
+    function keeper(approve = true, redist = '14.44.35211.0') {
+        const m = machine(B, { runtime: '14.40.33810.0', redist, managed: ['8.4.28'], approve });
         const notices = new PhpPatchNotices(() => 5_000);
         const swapped: string[] = [];
         const ports: PhpPatchPorts = {
@@ -288,6 +319,18 @@ describe('a security release Genie installs by itself', () => {
         // A check before that restart changes nothing about it.
         await k.pass();
         expect(k.item().detail).toContain('Restart Windows');
+    });
+
+    it('Microsoft has none new enough: said after the press and at every check, with nothing to press', async () => {
+        const k = keeper(true, '14.42.34433.0');
+        await k.pass();
+        await k.press();
+        for (const check of [async () => {}, k.pass]) {
+            await check();
+            expect(k.item().detail).toContain('the newest from Microsoft is 14.42. PHP 8.4.28 stays in use. Genie looks again at its next check.');
+            expect(labels(k.item())).toEqual(['Dismiss']);
+        }
+        expect([k.m.state.prompts, k.m.state.downloads]).toEqual([0, 1]);
     });
 
     it('pressed twice at once it asks for the administrator once', async () => {
