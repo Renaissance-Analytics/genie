@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -151,6 +151,11 @@ describe('somebody saves project.json while an agent is renamed (Tynn #1370)', (
         expect(await c.rename('nova')).toMatchObject({ ok: false, reason: expect.stringMatching(/^atlas keeps its name/) });
         expect(await manifest()).toEqual({ name: 'ws', mine: 2, agents: { atlas: { purpose: 'Maps.', provider: 'claude' }, bolt: { purpose: 'By hand 2.' } }, workspace: { defaultAgent: 'atlas' } });
         expect([c.find('atlas').renaming, existsSync(at('.agents', 'atlas', 'notes', 'one.md'))]).toEqual([undefined, true]);
+    });
+    it('saved after the new name was in it, and then the rename is taken back: what they saved is not written over', async () => {
+        const c = await computer(), theirs = '{ "name": "ws", "mine": 3 }'; c.say.at.record = () => { writeFileSync(at('project.json'), theirs); }; c.say.failAt = 'record';
+        expect(await c.rename('nova')).toMatchObject({ ok: false, reason: expect.stringMatching(/^atlas keeps its name/) });
+        expect(await readFile(at('project.json'), 'utf8')).toBe(theirs);
     });
     it('it never stops changing: it is left as it is, all else is put back, and why is said', async () => {
         const c = await computer(); c.say.at.config = () => { for (let n = 1; n < 30; n += 1) meanwhile.push(saved(n)); };
