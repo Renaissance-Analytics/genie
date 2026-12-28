@@ -176,7 +176,10 @@ describe('the way back', { timeout: 60_000 }, () => {
         expect(w.runs).toHaveLength(1);
         expect(w.host.following('claude')).toEqual([{ name: 'atlas', does }]);
         expect(row(w, id)).toEqual({ words: `${WORDS} This agent follows when it is quiet.`, moveNow: true });
-        expect(w.account(id)).toMatchObject({ label: 'Account 1', movesTo: { label: 'Account 2', after: 'quiet' } });
+        expect(w.account(id)).toMatchObject({ label: 'Account 1', movesTo: { label: 'Account 2', whenQuiet: true } });
+        // What an older window does not know is never in the field it reads (it would say "undefined").
+        expect((w.account(id) as { movesTo?: { after?: string } }).movesTo?.after).toBeUndefined();
+        expect(w.host.stillOn('claude')).toEqual([{ accountId: w.A.id, label: 'Account 1', count: 1, whenQuiet: true }]);
         const changes = w.changes();
         w.runs[0]!.events.onUpdate?.(over);
         await step(COOLED_MS, () => w.runs.length === 2);

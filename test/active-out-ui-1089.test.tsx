@@ -69,7 +69,7 @@ describe('the Accounts chip', () => {
         const button = host.querySelector<HTMLButtonElement>('[data-accounts-active-out] [data-action="switch-account"]');
         expect(button?.textContent).toContain('Switch to Account 3');
         await act(async () => { button!.click(); });
-        expect(onAct).toHaveBeenCalledWith({ kind: 'switch', id: C, way: 'out' });
+        expect(onAct).toHaveBeenCalledWith({ kind: 'switch', id: C });
     });
 
     it('CONTROL: nothing out, no line', () => {

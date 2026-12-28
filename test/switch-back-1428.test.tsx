@@ -233,6 +233,44 @@ describe('on "switch"', () => {
         }
     });
 
+    it.each([
+        ['the person picks another one in the Accounts menu', 0], ['the near-limit offer is taken, at 8 % left', 8],
+    ])('%s: that one was left for its limit too, and is gone back to', async (_how, left) => {
+        const { w, s, go, until, reads } = world();
+        w.readings.set('a', { room: room(['5h', left, RESET], ['7d', 60, WEEK]), at: NOW });
+        await s.leave('claude', 'b', go('b'));
+        expect(w.saved.map((e) => [e.left, e.taken, e.dueAt])).toEqual([['a', 'b', RESET]]);
+        await until(RESET + MIN);
+        await reads(...FRESH);
+        expect(w.backs).toEqual(['a: Back on Account 1: its 5-hour limit has reset.']);
+    });
+
+    it('away from one with room in every window: a plain choice, and nothing is kept', async () => {
+        const { w, s, go } = world();
+        w.readings.set('a', { room: room(['5h', 11, RESET], ['7d', 60, WEEK]), at: NOW });
+        await s.leave('claude', 'b', go('b'));
+        expect(w.saved).toEqual([]);
+    });
+
+    it('B was taken for A, and C is chosen while B has room: the way back to A is over', async () => {
+        const { w, s, go, until, reads } = world();
+        await s.leave('claude', 'b', go('b'));
+        w.readings.set('b', { room: room(['5h', 70, RESET], ['7d', 80, WEEK]), at: NOW });
+        await s.leave('claude', 'c', go('c'));
+        expect(w.saved).toEqual([]);
+        await until(RESET + HOUR);
+        await reads(...FRESH);
+        expect([w.active, w.read]).toEqual(['c', []]);
+    });
+
+    it('the person goes back themselves: there is nothing left to go back to', async () => {
+        const { w, s, go } = world();
+        await s.leave('claude', 'b', go('b'));
+        w.readings.set('b', { room: room(['5h', 5, NOW + HOUR]), at: NOW });
+        await s.leave('claude', 'a', go('a'));
+        expect(w.saved).toEqual([]);
+    });
+
     it('a switch that did not happen, or an account left with room, keeps nothing', async () => {
         const refused = world();
         await refused.s.leave('claude', 'b', async () => ({ ok: false, reason: 'no' }));
@@ -346,8 +384,8 @@ describe('when an agent moves', () => {
         expect(moveWhen(state({ inTurn: true, inCall: true, due: true }))).toBe('now');
     });
     it('its line and the panel say it', () => {
-        expect(accountLine({ label: 'Account 2', movesTo: 'Account 1', after: 'quiet' }).words).toBe('Switching to Account 1 when it is quiet');
-        expect(switchingWords(2, 'Account 1', 'quiet')).toBe('2 agents follow to Account 1 when they are quiet');
+        expect(accountLine({ label: 'Account 2', movesTo: 'Account 1', whenQuiet: true }).words).toBe('Switching to Account 1 when it is quiet');
+        expect(switchingWords(2, 'Account 1', undefined, true)).toBe('2 agents follow to Account 1 when they are quiet');
     });
 });
 
@@ -398,10 +436,10 @@ describe('on screen', () => {
         expect(button.textContent).toBe('Switch now');
         expect(calls).toEqual([{ kind: 'move-now', provider: 'claude' }]);
     });
-    it('the way out is still a warning, and is marked as pressed there', async () => {
+    it('the way out is still a warning, and a switch like any other', async () => {
         const { line, calls } = await chip({ words: 'Account 1 is out.', switchTo: { id: C, label: 'Account 2' } }, 'switch-account');
         expect(line.className).toContain('--warning');
-        expect(calls).toEqual([{ kind: 'switch', id: C, way: 'out' }]);
+        expect(calls).toEqual([{ kind: 'switch', id: C }]);
     });
 
     const thread = (activeOut: ActiveOutView): ChatThread => ({ agentId: 'a1', name: 'tynn', fidelity: 'declared', unread: null, context: { text: 'Ready', tone: 'ok' } as never, messages: [], activeOut } as unknown as ChatThread);
@@ -427,14 +465,15 @@ describe('on screen', () => {
 describe('the host', () => {
     it('takes where a switch was pressed, and nothing else for it', () => {
         expect(accountsActionOf({ kind: 'switch', id: 'x', way: 'back' })).toEqual({ kind: 'switch', id: 'x', way: 'back' });
-        expect(accountsActionOf({ kind: 'switch', id: 'x', way: 'out' })).toEqual({ kind: 'switch', id: 'x', way: 'out' });
         expect(accountsActionOf({ kind: 'switch', id: 'x', way: 'up' })).toEqual({ kind: 'switch', id: 'x' });
     });
     it('keeps it in a file of this machine, and every switch somebody makes ends it', () => {
         const source = readFileSync(join(__dirname, '..', 'src', 'main', 'genie-host.ts'), 'utf8');
         expect(source).toContain("join(home, 'switch-back.json')");
-        // The browser sign-ins, a switch by id or name, and Settings' own.
-        expect(source.match(/^\s+switchedTo\((?:provider, id|target\.provider, target\.id)\);$/gm)).toHaveLength(2);
+        // One door for a sign-in in the browser, a switch by id or name, the offer's, and Settings' own.
+        expect(source.match(/accounts\.setActive\(/g)).toHaveLength(1);
+        expect(source.match(/makeActive\((?:own, id|target\.provider, target\.id)\)/g)).toHaveLength(2);
+        expect(source).toMatch(/const makeActive = [\s\S]{0,900}switchBackNow\.leave\(provider, id, set\)/);
         expect(source).toContain('usageProbes.request(account, { atOnce: true }); },\n        switchBack:'.replace('\n', source.includes('\r\n') ? '\r\n' : '\n'));
     });
 });
