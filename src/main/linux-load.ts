@@ -18,7 +18,7 @@ export interface LinuxPorts {
     readonly rmdir: (path: string) => void;
     readonly write: (path: string, text: string) => void;
     readonly now: () => number;
-    /** The processor time this process has used: what a look cost, for the pause after it. By the wall's clock a busy computer would be looked at less. */
+    /** The processor time used so far: what a look cost, for the pause after it. By the wall's clock a busy computer would be looked at less. */
     readonly clock: () => number;
     readonly later: (fn: () => void, ms: number) => () => void;
     readonly pid: number;
@@ -37,9 +37,9 @@ const notSeen = (ms: number): string => `programs that ended within ${ms <= EVER
 /** `name`: another one when the program became another by exec. */
 interface Known { readonly name: string; readonly command: string | null; readonly system: boolean }
 
-/** The processor time used so far. */
+/** The processor time used so far by the thread that asks: a busy worker of this host is no reason to look less. All threads' where Node cannot say it (before 23.9). */
 export function usedMs(of: Pick<NodeJS.Process, 'cpuUsage'> & Partial<Pick<NodeJS.Process, 'threadCpuUsage'>>): number {
-    const u = of.cpuUsage();
+    const u = of.threadCpuUsage?.() ?? of.cpuUsage();
     return (u.user + u.system) / 1000;
 }
 

@@ -6,7 +6,7 @@
 //! process ends: the last handle closes, and the programs run on.
 //!
 //! JSON lines. In: `{"put":pid,"key":"k","split":false}`, `{"own":"k","pid":p}` (a split job's child is somebody's), `{"drop":"k"}`,
-//! `{"read":1}`. Out: `{"put":"k","ok":true,"error":null,"had":[..]}` and a reading every two seconds. It ends with its input.
+//! `{"read":1}`. Out: `{"put":"k","ok":true,"error":null,"had":[..]}`, `{"own":"k","pid":p,"late":false}` and a reading every two seconds. It ends with its input.
 
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -185,7 +185,15 @@ struct Live {
     handle: usize,
     name: String,
     command: Option<String>,
+    /// The child of the spawn host it comes from; whose number that adds to says `Job::to`.
     part: u32,
+    /// Its CPU until it was claimed too late: that stays in the rest.
+    before: u64,
+}
+impl Live {
+    fn cpu(&self) -> u64 {
+        cpu_of(self.handle).unwrap_or(0).saturating_sub(self.before)
+    }
 }
 /// What ended, by name: how many, their CPU, and one of the command lines.
 #[derive(Clone, Default)]
@@ -212,6 +220,8 @@ struct Job {
     parts: HashMap<u32, Part>,
     /// Whose child a program is whose parent ended a moment ago.
     was: HashMap<u32, (u32, Instant)>,
+    /// Parts nobody claimed in time: what they use is in the rest, until somebody does.
+    folded: HashSet<u32>,
     /// The CPU of parts that were let go: in the job's number for ever, and nobody's any more.
     let_go: u64,
 }
@@ -227,18 +237,38 @@ impl Job {
     fn part(&mut self, part: u32) -> &mut Part {
         self.parts.entry(part).or_insert_with(|| Part { since: Some(Instant::now()), ..Part::default() })
     }
+    fn to(&self, part: u32) -> u32 {
+        if self.folded.contains(&part) { 0 } else { part }
+    }
+    /// Somebody's from now on. `true`: too late, it was in the rest already, and what it used until now stays there.
+    fn claim(&mut self, part: u32) -> bool {
+        let late = self.folded.remove(&part);
+        if late {
+            for l in self.live.values_mut().filter(|l| l.part == part) {
+                l.before = cpu_of(l.handle).unwrap_or(0);
+            }
+        }
+        self.part(part).claimed = true;
+        late
+    }
     fn began(&mut self, pid: u32, live: Live) {
         self.ended(pid);
-        let p = self.part(live.part);
+        // A number that was given again: this one is not the one nobody claimed.
+        if live.part == pid {
+            self.folded.remove(&pid);
+        }
+        let to = self.to(live.part);
+        let p = self.part(to);
         p.started += 1;
         self.live.insert(pid, live);
     }
     fn ended(&mut self, pid: u32) -> bool {
         let Some(l) = self.live.remove(&pid) else { return false };
-        let cpu = cpu_of(l.handle).unwrap_or(0);
+        let cpu = l.cpu();
         close(l.handle);
         self.was.insert(pid, (l.part, Instant::now()));
-        let e = self.part(l.part).ended.entry(l.name).or_default();
+        let to = self.to(l.part);
+        let e = self.part(to).ended.entry(l.name).or_default();
         e.count += 1;
         e.cpu += cpu;
         e.example = l.command.or(e.example.take());
@@ -261,6 +291,8 @@ impl Job {
             self.merge(k);
         }
         self.was.retain(|_, w| w.1.elapsed() < Duration::from_secs(10));
+        let used: HashSet<u32> = self.live.values().map(|l| l.part).chain(self.was.values().map(|w| w.0)).collect();
+        self.folded.retain(|k| used.contains(k));
     }
     /// Its owner is gone, and so are its programs: what it used does not become somebody else's.
     fn release(&mut self, part: u32) {
@@ -273,12 +305,7 @@ impl Job {
     }
     fn merge(&mut self, part: u32) {
         let Some(p) = self.parts.remove(&part) else { return };
-        for l in self.live.values_mut().filter(|l| l.part == part) {
-            l.part = 0;
-        }
-        for w in self.was.values_mut().filter(|w| w.0 == part) {
-            w.0 = 0;
-        }
+        self.folded.insert(part);
         let rest = self.part(0);
         rest.started += p.started;
         rest.missed += p.missed;
@@ -301,7 +328,7 @@ impl Job {
         let total = self.total();
         let mut cpu: HashMap<u32, u64> = self.parts.iter().map(|(k, p)| (*k, p.ended.values().map(|e| e.cpu).sum())).collect();
         for l in self.live.values() {
-            *cpu.entry(l.part).or_insert(0) += cpu_of(l.handle).unwrap_or(0);
+            *cpu.entry(self.to(l.part)).or_insert(0) += l.cpu();
         }
         // The job's own number has what came and went unseen; that is nobody's in a split one.
         let named: u64 = cpu.iter().filter(|(k, _)| **k != 0).map(|(_, c)| *c).sum();
@@ -317,7 +344,7 @@ impl Job {
                     (true, n) => format!("{}/{n}", self.key),
                 };
                 json!({"key": key, "claimed": !self.split || *k == 0 || p.claimed, "cpu": ms(cpu.get(k).copied().unwrap_or(0)), "started": p.started, "missed": p.missed,
-                    "live": self.live.iter().filter(|(_, l)| l.part == *k).map(|(pid, _)| *pid).collect::<Vec<_>>(),
+                    "live": self.live.iter().filter(|(_, l)| self.to(l.part) == *k).map(|(pid, _)| *pid).collect::<Vec<_>>(),
                     "ended": ended.iter().take(200).map(|(n, e)| json!([n, e.count, ms(e.cpu), e.example])).collect::<Vec<_>>()})
             })
             .collect()
@@ -412,7 +439,7 @@ fn put(state: &Mutex<State>, key: &str, pid: u32, split: bool) -> Value {
         Err(e) => return json!({"put": key, "ok": false, "error": format!("the job could not be made ({e})"), "had": []}),
     };
     let parts = HashMap::from([(0, Part { since: Some(Instant::now()), claimed: true, ..Part::default() })]);
-    s.jobs.insert(id, Job { key: key.into(), handle, root: pid, split, live: HashMap::new(), parts, was: HashMap::new(), let_go: 0 });
+    s.jobs.insert(id, Job { key: key.into(), handle, root: pid, split, live: HashMap::new(), parts, was: HashMap::new(), folded: HashSet::new(), let_go: 0 });
     if let Err(e) = assign(handle, pid) {
         s.jobs.remove(&id);
         return json!({"put": key, "ok": false, "error": format!("the program could not be put in it ({e})"), "had": []});
@@ -457,7 +484,7 @@ fn listen(state: Arc<Mutex<State>>, port: usize) {
                 match seen {
                     Some((parent, name, command)) => {
                         let part = j.part_for(pid, parent);
-                        j.began(pid, Live { handle: h, name, command, part });
+                        j.began(pid, Live { handle: h, name, command, part, before: 0 });
                     }
                     None => {
                         let rest = j.part(0);
@@ -476,6 +503,35 @@ fn listen(state: Arc<Mutex<State>>, port: usize) {
     });
 }
 
+/// The CPU of the thread that asks, in 100 ns: not the listener's, and no waiting.
+fn thread_cpu() -> u64 {
+    unsafe {
+        let (mut c, mut e, mut k, mut u): (FILETIME, FILETIME, FILETIME, FILETIME) = zeroed();
+        GetThreadTimes(GetCurrentThread(), &mut c, &mut e, &mut k, &mut u);
+        ft(&k) + ft(&u)
+    }
+}
+/// How long to wait after a look: under one percent of one processor, on a machine with thousands of programs too. By what looks cost, not by
+/// how long they take: a busy computer would be looked at less, and that is when somebody asks.
+#[derive(Default)]
+struct Pace {
+    looks: u64,
+    cost: f64,
+}
+impl Pace {
+    fn after(&mut self, cpu: u64) -> Duration {
+        self.looks += 1;
+        match self.looks {
+            // The first one reads every command line, once: that is no measure.
+            1 => return EVERY,
+            2 => self.cost = cpu as f64,
+            // Windows counts in steps of 16 ms, more than most looks cost: so the average of the last ones.
+            _ => self.cost += (cpu as f64 - self.cost) / 5.0,
+        }
+        EVERY.max(Duration::from_secs_f64(self.cost * 150.0 / 1e7))
+    }
+}
+
 fn say(v: &Value) -> bool {
     let mut out = std::io::stdout().lock();
     writeln!(out, "{v}").and_then(|_| out.flush()).is_ok()
@@ -490,15 +546,17 @@ pub fn main() -> i32 {
     let state = Arc::new(Mutex::new(State { port, next: 0, jobs: HashMap::new(), said: HashSet::new(), buf: vec![0u64; 65_536] }));
     listen(state.clone(), port);
     let timed = state.clone();
-    std::thread::spawn(move || loop {
-        let t = Instant::now();
-        let v = read(&mut timed.lock().unwrap());
-        // Nobody reads any more: whoever asked for this has ended.
-        if !say(&v) {
-            std::process::exit(0);
+    std::thread::spawn(move || {
+        let mut pace = Pace::default();
+        loop {
+            let from = thread_cpu();
+            let v = read(&mut timed.lock().unwrap());
+            // Nobody reads any more: whoever asked for this has ended.
+            if !say(&v) {
+                std::process::exit(0);
+            }
+            std::thread::sleep(pace.after(thread_cpu() - from));
         }
-        // Under one percent of one processor, on a machine with thousands of programs too.
-        std::thread::sleep(EVERY.max(t.elapsed() * 150));
     });
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
@@ -506,12 +564,11 @@ pub fn main() -> i32 {
         if let (Some(pid), Some(key)) = (v["put"].as_u64(), v["key"].as_str()) {
             say(&put(&state, key, pid as u32, v["split"].as_bool().unwrap_or(false)));
         } else if let (Some(key), Some(pid)) = (v["own"].as_str(), v["pid"].as_u64()) {
-            if let Some(j) = state.lock().unwrap().jobs.values_mut().find(|j| j.key == key && j.split) {
-                j.part(pid as u32).claimed = true;
-            }
+            let late = state.lock().unwrap().jobs.values_mut().find(|j| j.key == key && j.split).is_some_and(|j| j.claim(pid as u32));
+            say(&json!({"own": key, "pid": pid, "late": late}));
         } else if let Some(key) = v["drop"].as_str() {
             let mut s = state.lock().unwrap();
-            let id = s.jobs.iter().find(|(_, j)| j.key == key && !j.split).map(|(id, _)| *id);
+            let id = s.jobs.iter().find(|(_, j)| j.key == key).map(|(id, _)| *id);
             if let Some(id) = id {
                 s.jobs.remove(&id);
             } else if let Some((at, part)) = key.rsplit_once('/').and_then(|(a, p)| p.parse::<u32>().ok().map(|p| (a.to_string(), p))) {
@@ -541,5 +598,24 @@ mod tests {
         let mut b = below(&all, 1);
         b.sort_unstable();
         assert_eq!(b, [2, 3]);
+    }
+
+    #[test]
+    fn the_pause_goes_by_what_looks_cost_and_not_by_the_first() {
+        let mut p = Pace::default();
+        assert_eq!(p.after(10_000_000), EVERY);
+        assert_eq!(p.after(400_000), Duration::from_secs(6));
+        for _ in 0..40 {
+            p.after(0);
+        }
+        assert_eq!(p.after(0), EVERY);
+        // Waiting costs nothing, nor does what another thread does.
+        let from = thread_cpu();
+        let other = std::thread::spawn(|| {
+            let t = Instant::now();
+            while t.elapsed() < Duration::from_millis(400) {}
+        });
+        other.join().unwrap();
+        assert!(thread_cpu() - from < 1_000_000);
     }
 }

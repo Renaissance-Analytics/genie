@@ -28,6 +28,8 @@ export const GENIE_OWNER: LoadOwner = { kind: 'genie', id: 'host', name: 'Genie'
 /** The counter ended by itself: started again after this long, longer each time. */
 export const AGAIN_MS: readonly number[] = [5_000, 30_000, 120_000, 600_000];
 export const RESTARTED = 'the counter ended while this ran, so it is only looked at every two seconds until it is started again; programs that ended in between are missing';
+const LATE = 'what it used in its first seconds, before Genie knew whose it is, is with Genie’s own';
+const hostNotCounted = (why: string): string => `${why}, so it is only looked at every two seconds; programs that ended in between are missing`;
 const early = (n: number): string => `${n} program${n === 1 ? '' : 's'} it had started before Genie could count it ${n === 1 ? 'is' : 'are'} only looked at every two seconds; what ended in between is missing`;
 
 export interface Pty { readonly profile: SpawnProfile; readonly id: string; readonly pid: number }
@@ -39,7 +41,7 @@ export class ComputerLoadHost {
     readonly #agents = new Map<string, Started>();
     readonly #ptys = new Map<string, { readonly pty: Pty; named: boolean }>();
     /** The spawn hosts that are counted: put in before their first child, or never. */
-    readonly #hosts = new Map<SpawnProfile, { readonly pid: number; counted: Promise<boolean> }>();
+    readonly #hosts = new Map<SpawnProfile, { readonly pid: number; /** `null`: it is; else why it is not. */ readonly counted: Promise<string | null> }>();
     #failed = 0;
     #stopped = true;
     #again: (() => void) | null = null;
@@ -94,10 +96,13 @@ export class ComputerLoadHost {
 
     #put(key: string, a: Started): void {
         const { reader } = this.ports;
+        // Its count may be in a reading before the answer is here: it is this agent's from the first.
+        this.#attribution.change(key, { group: key });
         void reader.put(key, a.pid, false).then((answer) => {
             if (!this.#agents.has(key)) { if (answer.ok) reader.drop(key); return; }
             if (answer.ok) this.#attribution.change(key, { group: key, notCounted: answer.had > 0 ? early(answer.had) : null });
-            else if (reader.countsTrees) this.#attribution.change(key, { group: null, notCounted: `it is only looked at every two seconds, so programs that ended in between are missing: ${answer.why ?? 'it could not be counted'}` });
+            else if (!reader.countsTrees) this.#attribution.change(key, { group: null });
+            else this.#attribution.change(key, { group: null, notCounted: `it is only looked at every two seconds, so programs that ended in between are missing: ${answer.why ?? 'it could not be counted'}` });
         });
     }
 
@@ -107,12 +112,16 @@ export class ComputerLoadHost {
 
     /** A spawn host was forked, and has started nothing yet. */
     spawnHost(profile: SpawnProfile, pid: number): void {
-        const counted = this.ports.reader.put(`spawn:${profile}:${pid}`, pid, true).then((answer) => {
+        const { reader } = this.ports, before = this.#hosts.get(profile);
+        // The one before has ended.
+        if (before) reader.drop(`spawn:${profile}:${before.pid}`);
+        const counted = reader.put(`spawn:${profile}:${pid}`, pid, true).then((answer) => {
             // It had started something already: too late for it, and it is let go.
             const ok = answer.ok && answer.had === 0;
-            if (answer.ok && !ok) this.ports.reader.drop(`spawn:${profile}:${pid}`);
-            if (!ok && this.ports.reader.countsTrees) this.ports.log(`computer load: the ${profile} spawn host (pid ${pid}) is not counted: ${answer.why ?? 'it had started something already'}`);
-            return ok;
+            if (answer.ok && !ok) reader.drop(`spawn:${profile}:${pid}`);
+            const why = ok ? null : answer.ok ? 'its spawn host had started something before Genie could count it' : `its spawn host could not be counted (${answer.why ?? 'no reason given'})`;
+            if (why !== null && reader.countsTrees) this.ports.log(`computer load: the ${profile} spawn host (pid ${pid}) is not counted: ${why}`);
+            return why === null ? null : hostNotCounted(why);
         });
         this.#hosts.set(profile, { pid, counted });
     }
@@ -142,10 +151,13 @@ export class ComputerLoadHost {
             const host = this.#hosts.get(p.profile);
             if (!host) { if (reader.countsTrees) this.#attribution.change(key, { notCounted: RESTARTED }); continue; }
             const group = `spawn:${p.profile}:${host.pid}`;
-            void host.counted.then((ok) => {
+            void host.counted.then(async (why) => {
                 // Another host, or none, since: that one's count is gone with it.
                 if (this.#hosts.get(p.profile) !== host) return;
-                if (ok) { void reader.own(group, p.pid); this.#attribution.change(key, { group: `${group}/${p.pid}` }); } else if (reader.countsTrees) this.#attribution.change(key, { notCounted: RESTARTED });
+                if (why !== null) { if (reader.countsTrees) this.#attribution.change(key, { notCounted: why }); return; }
+                const late = reader.own(group, p.pid);
+                this.#attribution.change(key, { group: `${group}/${p.pid}` });
+                if (await late && this.#hosts.get(p.profile) === host) this.#attribution.change(key, { notCounted: LATE });
             });
         }
     }
@@ -162,10 +174,18 @@ export class ComputerLoadHost {
 
 /** What the code that starts agents and terminals tells the counter. */
 export type LoadTold = Pick<ComputerLoadHost, 'agentStarted' | 'agentEnded' | 'spawnHost' | 'ptys' | 'stop'>;
-export function toldAside(load: LoadTold | null, _log: (line: string) => void): LoadTold {
+/** Counting never stops a start, nor an end: what goes wrong in it is logged, once for each, and goes no further. */
+export function toldAside(load: LoadTold | null, log: (line: string) => void): LoadTold {
+    const said = new Set<string>();
+    const aside = (what: string, tell: () => void): void => {
+        try { tell(); } catch (error) { if (!said.has(what)) { said.add(what); log(`computer load: ${what} was not taken in: ${error instanceof Error ? error.message : String(error)}`); } }
+    };
     return {
-        agentStarted: (id, run, pids) => { load?.agentStarted(id, run, pids); }, agentEnded: (id, run) => { load?.agentEnded(id, run); },
-        spawnHost: (profile, pid) => { load?.spawnHost(profile, pid); }, ptys: (all) => { load?.ptys(all); }, stop: () => { load?.stop(); },
+        agentStarted: (id, run, pids) => { aside('an agent’s start', () => load?.agentStarted(id, run, pids)); },
+        agentEnded: (id, run) => { aside('an agent’s end', () => load?.agentEnded(id, run)); },
+        spawnHost: (profile, pid) => { aside('a spawn host’s start', () => load?.spawnHost(profile, pid)); },
+        ptys: (all) => { aside('the terminals there are', () => load?.ptys(all)); },
+        stop: () => { aside('Genie’s end', () => load?.stop()); },
     };
 }
 

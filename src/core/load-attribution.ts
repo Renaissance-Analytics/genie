@@ -83,6 +83,8 @@ export class LoadAttribution {
     #known = new Map<string, Known>();
     readonly #looked = new Map<string, Count>();
     readonly #others = new Map<string, number>();
+    /** Genie's own of the system's counts, as they were: one that is let go stays in Genie's number, which only grows. */
+    #rest = new Map<string, { readonly cpu: number; readonly started: number; readonly programs: readonly LoadProgram[] }>();
     /** Counts whose owner is gone: the reader is asked to let them go, and until it has they are nobody's. */
     readonly #left = new Set<string>();
     readonly #said = new Set<string>();
@@ -111,13 +113,20 @@ export class LoadAttribution {
 
     read(raw: RawReading): MachineReading {
         // Another reader: its groups count from nothing, and nobody saw what ran in between.
-        if (this.#run !== raw.run) { this.#run = raw.run; this.#looked.clear(); this.#others.clear(); for (const k of this.#known.values()) k.outside = 2; }
+        if (this.#run !== raw.run) { this.#run = raw.run; this.#looked.clear(); this.#others.clear(); this.#rest.clear(); for (const k of this.#known.values()) k.outside = 2; }
         const first = this.#known.size === 0;
         const byPid = new Map(raw.processes.map((p) => [p.pid, p]));
         const groups = new Map(raw.groups.map((g) => [g.key, g]));
         const keyOfGroup = new Map([...this.#roots.values()].flatMap((r) => (r.group === null ? [] : [[r.group, r.key] as const])));
         const inGroup = new Map<number, string>();
         for (const g of raw.groups) for (const pid of g.live) inGroup.set(pid, g.key);
+        for (const [key, was] of this.#rest) if (!groups.has(key)) {
+            const look = this.#lookOf(GENIE, raw.atMs);
+            look.cpu += was.cpu;
+            look.started += was.started;
+            for (const p of was.programs) { const q = look.programs.get(p.name); look.programs.set(p.name, { count: (q?.count ?? 0) + p.count, cpu: (q?.cpu ?? 0) + p.cpuMs, example: q?.example ?? p.example ?? null }); }
+        }
+        this.#rest = new Map();
         const keyOfPid = new Map<number, string>(this.genie.pids(raw.processes).map((pid) => [pid, GENIE]));
         for (const r of this.#roots.values()) if (!r.gone) keyOfPid.set(r.pid, r.key);
 
@@ -217,12 +226,17 @@ export class LoadAttribution {
             const programs = programsOf([...own.flatMap((g) => g.ended), ...live.filter((p) => own.some((g) => g.cpuOnly !== true && g.key === inGroup.get(p.pid))).map((p) => ({ name: p.name, count: 1, cpuMs: p.cpuMs, example: p.command })),
                 ...[...(look?.programs ?? [])].map(([name, p]) => ({ name, count: p.count, cpuMs: p.cpu, example: p.example }))]);
             const cpuMs = own.reduce((n, g) => n + g.cpuMs, 0) + (look?.cpu ?? 0);
-            const rest = cpuMs - programs.reduce((n, p) => n + p.cpuMs, 0), missed = own.reduce((n, g) => n + g.missed, 0);
+            if (root === null) for (const g of own) {
+                const inIt = g.cpuOnly === true ? [] : programsOf([...g.ended, ...live.filter((p) => inGroup.get(p.pid) === g.key).map((p) => ({ name: p.name, count: 1, cpuMs: p.cpuMs, example: p.command }))]);
+                this.#rest.set(g.key, { cpu: g.cpuMs, started: g.started, programs: g.cpuOnly === true ? [] : [...inIt, { name: ENDED_UNSEEN, count: g.missed, cpuMs: Math.max(0, g.cpuMs - inIt.reduce((n, p) => n + p.cpuMs, 0)), example: null }] });
+            }
+            const seen = programs.filter((p) => p.name !== ENDED_UNSEEN);
+            const rest = cpuMs - seen.reduce((n, p) => n + p.cpuMs, 0), missed = own.reduce((n, g) => n + g.missed, 0) + (look?.programs.get(ENDED_UNSEEN)?.count ?? 0);
             const over = root?.gone === true && live.length > 0;
             const owner = root === null ? this.genie.owner : over ? { ...root.owner, kind: 'left-over' as const, id: key } : root.owner;
             put({
                 owner, cpuMs, started: own.reduce((n, g) => n + g.started, 0) + (look?.started ?? 0), atLeast: own.length === 0 || own.some((g) => g.cpuOnly === true) || (look?.started ?? 0) > 0, live,
-                programs: rest > 1 || missed > 0 ? [...programs, { name: ENDED_UNSEEN, count: missed, cpuMs: Math.max(0, rest), example: null }] : programs,
+                programs: rest > 1 || missed > 0 ? [...seen, { name: ENDED_UNSEEN, count: missed, cpuMs: Math.max(0, rest), example: null }] : seen,
                 notCounted: root?.notCounted ?? null, ...(over ? { was: `${root.owner.kind}:${root.owner.id}` } : {}),
             });
         }

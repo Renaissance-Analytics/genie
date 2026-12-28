@@ -99,7 +99,7 @@ import { setGitReadPolicy, trustAwarePolicy } from './git-read-policy.js';
 import { writeGenieInstructions } from './genie-instructions.js';
 import { SpawnLedger } from './spawn-ledger.js';
 import { startSpawnRelay, type SpawnRelay } from './spawn-relay.js';
-import { ComputerLoadHost, loadReaderHere, ptyOwnersOf } from './computer-load-host.js';
+import { ComputerLoadHost, loadReaderHere, ptyOwnersOf, toldAside } from './computer-load-host.js';
 import { routeExecThroughSpawnHost, SpawnHostClient } from './spawn-host-client.js';
 import { setGitExecRoute } from './git-exec.js';
 import { ProcessSupervisor, osPidAlive } from './process-supervisor.js';
@@ -1088,6 +1088,8 @@ async function main(): Promise<void> {
         later: (fn, ms) => { const t = setTimeout(fn, ms); t.unref(); return () => { clearTimeout(t); }; },
     });
     computerLoad?.start();
+    /** For the code that starts and ends agents and terminals: nothing that goes wrong in counting reaches it. */
+    const loadTold = toldAside(computerLoad, lifecycleLog);
     /** What tells the host summary (below) to read again: the relay host's role, and the Tynn account (Tynn #954, 2g-3a). */
     const summaryPokes = new Set<() => void>();
     const pokeSummary = (): void => { for (const l of [...summaryPokes]) l(); };
@@ -2590,13 +2592,13 @@ async function main(): Promise<void> {
                 spawnLedger.record({ kind: 'agent', ownerId: agentId, run, processes });
                 lifecycleLog(`spawn kind=agent owner=${agentId} run=${run} pids=${describeProcesses(processes)}`);
             },
-            launched: (agentId, run, pids) => { computerLoad?.agentStarted(agentId, run, pids); },
+            launched: (agentId, run, pids) => { loadTold.agentStarted(agentId, run, pids); },
             phase: (agentId, run, phase) => { lifecycleLog(`agent start owner=${agentId} run=${run} phase=${phase}`); },
             // WHY each run started (Tynn #1085): one line per run, so a restart of every agent at once can be traced.
             starting: (agentId, run, why) => { lifecycleLog(agentRunLine(agentId, run, why)); },
             ended: (agentId, run, verdict) => {
                 hostingNow?.processEnded();
-                computerLoad?.agentEnded(agentId, run);
+                loadTold.agentEnded(agentId, run);
                 if (verdict.verified) {
                     spawnLedger.forget('agent', agentId, run);
                     lifecycleLog(`exit kind=agent owner=${agentId} run=${run} verified ended=${verdict.ended}`);
@@ -4094,11 +4096,11 @@ async function main(): Promise<void> {
         log: (line) => { say(line); lifecycleLog(line); },
         onPtys: (ptys) => {
             writePtys(ptys);
-            computerLoad?.ptys(ptys);
+            loadTold.ptys(ptys);
             const open = new Set(ptys.map((p) => p.id));
             for (const id of openedTerminals.keys()) if (!open.has(id)) openedTerminals.delete(id);
         },
-        onChildStart: (profile, pid) => { computerLoad?.spawnHost(profile, pid); },
+        onChildStart: (profile, pid) => { loadTold.spawnHost(profile, pid); },
     });
 
     // This host's OWN endpoint (a local socket or pipe, token-checked): every window here is local — the only kind asked to
@@ -4226,7 +4228,7 @@ async function main(): Promise<void> {
             } catch (error) {
                 lifecycleLog(`host shutdown: its record could not be removed: ${error instanceof Error ? error.message : String(error)}`);
             }
-            computerLoad?.stop();
+            loadTold.stop();
             stopping.step('exit');
             // THE CLEAN-EXIT MARKER, LAST (Tynn #386): everything above ended; its absence at the next boot is safe mode.
             safeMode.writeCleanExit(why);

@@ -6,7 +6,7 @@ import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 import { renameOverSync } from '../core/atomic-rename.js';
 import { maskCommand } from '../core/command-mask.js';
-import type { RawGroup, RawProcess } from '../core/load-attribution.js';
+import type { RawGroup, RawProcess, RawReading } from '../core/load-attribution.js';
 import type { LoadReader, PutAnswer } from './load-reader.js';
 
 /**
@@ -30,6 +30,7 @@ export class WindowsMeter implements LoadReader {
     #child: MeterChild | null = null;
     #run = 0;
     readonly #asked = new Map<string, (answer: PutAnswer) => void>();
+    readonly #owned = new Map<string, (late: boolean) => void>();
     #commands = new Map<string, string | null>();
     #examples = new Map<string, string>();
 
@@ -45,6 +46,8 @@ export class WindowsMeter implements LoadReader {
             this.#child = null;
             for (const answer of this.#asked.values()) answer(NOBODY);
             this.#asked.clear();
+            for (const answer of this.#owned.values()) answer(false);
+            this.#owned.clear();
             on.ended(why);
         };
         child.on('error', (e) => ended(e instanceof Error ? e.message : String(e)));
@@ -59,6 +62,12 @@ export class WindowsMeter implements LoadReader {
                 this.#asked.delete(v['put']);
                 return;
             }
+            if (typeof v['own'] === 'string') {
+                const key = `${v['own']}/${String(v['pid'])}`;
+                this.#owned.get(key)?.(v['late'] === true);
+                this.#owned.delete(key);
+                return;
+            }
             if (!Array.isArray(v['processes'])) return;
             for (const [pid, started, text] of (v['commands'] ?? []) as [number, number, string | null][]) this.#commands.set(`${pid}@${started}`, text === null ? null : maskCommand(text));
             const processes = (v['processes'] as [number, number, number, number, number, string][]).map(([pid, parent, startedAtMs, cpuMs, memoryBytes, name]): RawProcess =>
@@ -69,7 +78,7 @@ export class WindowsMeter implements LoadReader {
             // The same few lines come again with every reading.
             const before = this.#examples, examples = (this.#examples = new Map<string, string>());
             const masked = (line: string): string => { const m = examples.get(line) ?? before.get(line) ?? maskCommand(line); examples.set(line, m); return m; };
-            on.reading({
+            const reading: RawReading = {
                 run, atMs: num(v['at']), cores: num(v['cores']), busyMs: num(v['busy']), memoryBytes: num(v['memory']), memoryUsedBytes: num(v['used']), processes,
                 groups: ((v['groups'] ?? []) as Record<string, unknown>[]).map((g): RawGroup => ({
                     key: String(g['key']), cpuMs: num(g['cpu']), started: num(g['started']), missed: num(g['missed']), live: (g['live'] ?? []) as number[], ...(g['claimed'] === false ? { waiting: true } : {}),
@@ -77,7 +86,9 @@ export class WindowsMeter implements LoadReader {
                 })),
                 commandOf: (pid, startedAtMs) => commands.get(`${pid}@${startedAtMs}`) ?? null,
                 notSeen: processes.some((p) => /^vmmem/i.test(p.name)) ? ['what runs in Docker or WSL is one program here (vmmem), without the names of its programs'] : [],
-            });
+            };
+            // Nothing that goes wrong with a number may reach the host this runs in.
+            try { on.reading(reading); } catch (error) { child.stdin?.end(); ended(error instanceof Error ? error.message : String(error)); }
         });
     }
 
@@ -85,7 +96,10 @@ export class WindowsMeter implements LoadReader {
         if (!this.#child) return Promise.resolve(NOBODY);
         return new Promise((done) => { this.#asked.set(key, done); this.#say({ put: pid, key, split }); });
     }
-    own(key: string, pid: number): Promise<boolean> { this.#say({ own: key, pid }); return Promise.resolve(false); }
+    own(key: string, pid: number): Promise<boolean> {
+        if (!this.#child) return Promise.resolve(false);
+        return new Promise((done) => { this.#owned.set(`${key}/${pid}`, done); this.#say({ own: key, pid }); });
+    }
     drop(key: string): void { this.#say({ drop: key }); }
     stop(): void { const child = this.#child; this.#child = null; child?.stdin?.end(); }
 
