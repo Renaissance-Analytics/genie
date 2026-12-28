@@ -73,6 +73,19 @@ describe('the system’s own count', () => {
         expect(of(at(3000, 200), 'host')!.cpuMs).toBe(200);
     });
 
+    it('of nobody that is let go stays in Genie’s own number, and what still runs goes on from there', () => {
+        const a = fresh();
+        const rest = group({ key: 'spawn/rest', cpuMs: 900, started: 5, missed: 2, live: [40], ended: [{ name: 'git', count: 2, cpuMs: 300, example: null }] });
+        a.read(raw(1000, [p(10, 1, 'genie', 0), p(40, 10, 'node', 500)], { groups: [rest] }));
+        const x = of(a.read(raw(3000, [p(10, 1, 'genie', 1000), p(40, 10, 'node', 500)], { groups: [rest] })), 'host')!;
+        const y = of(a.read(raw(5000, [p(10, 1, 'genie', 1000), p(40, 10, 'node', 560)])), 'host')!;
+        expect([x.cpuMs, y.cpuMs]).toEqual([1900, 1960]);
+        expect([x.started, y.started]).toEqual([5, 5]);
+        const named = (o: typeof x) => Object.fromEntries(o.programs.map((q) => [q.name, [q.count, q.cpuMs]]));
+        expect(named(x)).toMatchObject({ git: [2, 300], [ENDED_UNSEEN]: [2, 100] });
+        expect(named(y)).toMatchObject({ git: [2, 300], [ENDED_UNSEEN]: [2, 100] });
+    });
+
     it('of nobody is Genie’s own, and one that waits for its owner is shown nowhere yet', () => {
         const r = fresh().read(raw(1000, [p(10, 1, 'genie', 0)], { groups: [group({ key: 'rest', cpuMs: 40, started: 4 }), group({ key: 'new', cpuMs: 900, started: 1, waiting: true })] }));
         expect(of(r, 'host')!.cpuMs).toBe(40);

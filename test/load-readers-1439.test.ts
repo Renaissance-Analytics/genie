@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import type { RawReading } from '../src/core/load-attribution.js';
-import { LinuxLoad, realLinuxPorts, statOf, type LinuxPorts } from '../src/main/linux-load.js';
+import { LinuxLoad, realLinuxPorts, statOf, usedMs, type LinuxPorts } from '../src/main/linux-load.js';
 import { WindowsMeter, type MeterChild } from '../src/main/windows-meter.js';
 
 /** The two systems' readers (Tynn #1439), each with its system written out by hand. */
@@ -54,6 +54,30 @@ describe('Windows', () => {
         expect((await b).ok).toBe(false);
         expect(ended).toEqual(['it exited (1)']);
         expect((await meter.put('later', 1, false)).ok).toBe(false);
+    });
+
+    it('says of a terminal that is claimed whether it was with nobody’s already', async () => {
+        const { child, meter } = made();
+        const a = meter.own('spawn', 9), b = meter.own('spawn', 10), c = meter.own('spawn', 11);
+        child.say({ own: 'spawn', pid: 10, late: true });
+        child.say({ own: 'spawn', pid: 9, late: false });
+        await settled();
+        child.emit('exit', 1);
+        expect([await a, await b, await c]).toEqual([false, true, false]);
+    });
+
+    it('whose reading cannot be taken in is ended and said, and brings nothing else down', async () => {
+        const child = new Child(), ended: string[] = [];
+        const meter = new WindowsMeter(() => child);
+        meter.start({ reading: () => { throw new Error('not to be counted'); }, ended: (w) => { ended.push(w); } });
+        const thrown: unknown[] = [], on = (e: unknown): void => { thrown.push(e); };
+        const had = process.listeners('uncaughtException');
+        process.removeAllListeners('uncaughtException');
+        process.on('uncaughtException', on);
+        try { child.say(line); child.say(line); await settled(); await settled(); } finally { process.removeListener('uncaughtException', on); for (const l of had) process.on('uncaughtException', l); }
+        expect(thrown).toEqual([]);
+        expect(ended).toEqual(['not to be counted']);
+        expect(child.stdin.writableEnded).toBe(true);
     });
 
     it('is ended by closing what it reads, and that is no failure', () => {
@@ -129,6 +153,12 @@ describe('Linux', () => {
         const busy = clock(), end = Date.now() + 300;
         while (Date.now() < end) { /* busy */ }
         expect(clock() - busy).toBeGreaterThan(50);
+    });
+
+    it('goes by its own thread’s, where the system says it: a busy worker of the host is no reason to look less', () => {
+        const cpuUsage = (() => ({ user: 900_000, system: 100_000 })) as NodeJS.Process['cpuUsage'];
+        expect(usedMs({ cpuUsage, threadCpuUsage: () => ({ user: 3000, system: 1000 }) })).toBe(4);
+        expect(usedMs({ cpuUsage })).toBe(1000);
     });
 
     it('counts an agent in a group inside Genie’s own, and nowhere else', async () => {

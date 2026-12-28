@@ -85,7 +85,7 @@ export class WindowsMeter implements LoadReader {
         if (!this.#child) return Promise.resolve(NOBODY);
         return new Promise((done) => { this.#asked.set(key, done); this.#say({ put: pid, key, split }); });
     }
-    own(key: string, pid: number): void { this.#say({ own: key, pid }); }
+    own(key: string, pid: number): Promise<boolean> { this.#say({ own: key, pid }); return Promise.resolve(false); }
     drop(key: string): void { this.#say({ drop: key }); }
     stop(): void { const child = this.#child; this.#child = null; child?.stdin?.end(); }
 

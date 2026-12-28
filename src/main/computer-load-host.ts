@@ -145,7 +145,7 @@ export class ComputerLoadHost {
             void host.counted.then((ok) => {
                 // Another host, or none, since: that one's count is gone with it.
                 if (this.#hosts.get(p.profile) !== host) return;
-                if (ok) { reader.own(group, p.pid); this.#attribution.change(key, { group: `${group}/${p.pid}` }); } else if (reader.countsTrees) this.#attribution.change(key, { notCounted: RESTARTED });
+                if (ok) { void reader.own(group, p.pid); this.#attribution.change(key, { group: `${group}/${p.pid}` }); } else if (reader.countsTrees) this.#attribution.change(key, { notCounted: RESTARTED });
             });
         }
     }
@@ -158,6 +158,15 @@ export class ComputerLoadHost {
         this.#again?.();
         this.ports.reader.stop();
     }
+}
+
+/** What the code that starts agents and terminals tells the counter. */
+export type LoadTold = Pick<ComputerLoadHost, 'agentStarted' | 'agentEnded' | 'spawnHost' | 'ptys' | 'stop'>;
+export function toldAside(load: LoadTold | null, _log: (line: string) => void): LoadTold {
+    return {
+        agentStarted: (id, run, pids) => { load?.agentStarted(id, run, pids); }, agentEnded: (id, run) => { load?.agentEnded(id, run); },
+        spawnHost: (profile, pid) => { load?.spawnHost(profile, pid); }, ptys: (all) => { load?.ptys(all); }, stop: () => { load?.stop(); },
+    };
 }
 
 /** This host and what it starts; its windows and its launcher, which are not its children. */
@@ -195,7 +204,7 @@ export class PsLoad implements LoadReader {
         void look();
     }
     put(): ReturnType<LoadReader['put']> { return Promise.resolve({ ok: false, why: null, had: 0 }); }
-    own(): void { /* nothing is counted as a whole */ }
+    own(): Promise<boolean> { /* nothing is counted as a whole */ return Promise.resolve(false); }
     drop(): void { /* nor let go */ }
     stop(): void { if (this.#timer) clearTimeout(this.#timer); }
 }

@@ -1,7 +1,14 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { LoadOwner } from '../src/core/computer-load.js';
 import type { RawGroup, RawProcess, RawReading } from '../src/core/load-attribution.js';
-import { AGAIN_MS, ComputerLoadHost, psRows, ptyOwnersOf, RESTARTED, type Pty } from '../src/main/computer-load-host.js';
+import { mintAgentId } from '../src/core/identity.js';
+import { makeProcessTree } from '../src/core/process-tree.js';
+import { AgentSession } from '../src/core/session.js';
+import { openDurableStore } from '../src/core/thread-store.js';
+import { AGAIN_MS, ComputerLoadHost, psRows, ptyOwnersOf, RESTARTED, toldAside, type LoadTold, type Pty } from '../src/main/computer-load-host.js';
 import type { LoadReader, PutAnswer } from '../src/main/load-reader.js';
 
 /** What genie-host tells the reader and when (Tynn #1439), with a reader that only writes down what it was asked. */
@@ -15,7 +22,8 @@ class Fake implements LoadReader {
     constructor(readonly countsTrees = true) {}
     start(on: Parameters<LoadReader['start']>[0]): void { this.on = on; this.run += 1; this.said.push('start'); }
     put(key: string, pid: number, split: boolean): Promise<PutAnswer> { this.said.push(`put ${key} ${pid}${split ? ' split' : ''}`); return Promise.resolve(this.answer); }
-    own(key: string, pid: number): void { this.said.push(`own ${key} ${pid}`); }
+    late = false;
+    own(key: string, pid: number): Promise<boolean> { this.said.push(`own ${key} ${pid}`); return Promise.resolve(this.late); }
     drop(key: string): void { this.said.push(`drop ${key}`); }
     stop(): void { this.said.push('stop'); }
     read(processes: RawProcess[], groups: RawGroup[] = []): void {
@@ -118,7 +126,72 @@ describe('a spawn host and its terminals', () => {
         expect(reader.said.some((s) => s.startsWith('own'))).toBe(false);
         expect(logged.join()).toMatch(/terminals spawn host .* is not counted/);
         reader.read([row(71, 70, 'bash')]); reader.read([row(71, 70, 'bash')]);
-        expect(owner('t1')!.notCounted).not.toBeNull();
+        expect(owner('t1')!.notCounted).toMatch(/its spawn host had started something before Genie could count it/);
+    });
+});
+
+describe('a spawn host that is started again', () => {
+    it('takes the place of the one before: that one is let go', async () => {
+        const { reader, host } = made();
+        host.spawnHost('terminals', 70);
+        host.spawnHost('supervised', 75);
+        await settled();
+        host.spawnHost('terminals', 80);
+        await settled();
+        expect(reader.said).toEqual(['start', 'put spawn:terminals:70 70 split', 'put spawn:supervised:75 75 split', 'drop spawn:terminals:70', 'put spawn:terminals:80 80 split']);
+    });
+});
+
+describe('a terminal Genie knew too late', () => {
+    it('says that its first seconds are with Genie’s own', async () => {
+        const { reader, host, owners, owner } = made();
+        reader.late = true;
+        owners.set('t1', TERMINAL);
+        host.spawnHost('terminals', 70);
+        host.ptys([{ profile: 'terminals', id: 't1', pid: 71 }]);
+        await settled();
+        const all = [row(70, process.pid, 'node'), row(71, 70, 'bash')];
+        reader.read(all); reader.read(all);
+        expect(owner('t1')!.notCounted).toMatch(/first seconds.*with Genie’s own/);
+    });
+});
+
+describe('a reading that comes before the counter’s answer', () => {
+    it('is the agent’s, not Genie’s', async () => {
+        const { reader, host, owner } = made();
+        const genie = row(process.pid, 1, 'node');
+        reader.read([genie]);
+        host.agentStarted('a1', 3, [50]);
+        reader.read([genie, row(50, process.pid, 'claude', 500)], [{ key: 'agent:a1#3', cpuMs: 500, started: 1, missed: 0, live: [50], ended: [] }]);
+        expect(owner('a1')!.cpuMs).toBe(500);
+        expect(owner('host')?.cpuMs ?? 0).toBe(0);
+        await settled();
+    });
+});
+
+describe('a counter that throws', () => {
+    const bad = (): never => { throw new Error('the counter is broken'); };
+    const broken: LoadTold = { agentStarted: bad, agentEnded: bad, spawnHost: bad, ptys: bad, stop: bad };
+
+    it('stops no agent from starting', () => {
+        const logged: string[] = [], told = toldAside(broken, (l) => { logged.push(l); });
+        const dir = mkdtempSync(join(tmpdir(), 'genie-1439-'));
+        let started = false;
+        const session = new AgentSession({
+            agentId: mintAgentId(), cwd: dir, store: openDurableStore(dir), onLaunched: (pids) => { told.agentStarted('a1', 1, pids); },
+            processTree: makeProcessTree({ snapshot: () => [], killOne: () => { /* none */ }, snapshotAsync: () => Promise.resolve([]), killOneAsync: () => Promise.resolve(), captureSpawns: (fn, sink) => { fn(); sink.push(930_001); } }),
+            driverFactory: () => ({ start: () => { started = true; }, prompt: () => { /* not here */ }, kill: () => { /* none */ }, cliSessionId: null }),
+        });
+        expect(() => { session.start(); }).not.toThrow();
+        expect(started).toBe(true);
+        expect(logged.join()).toMatch(/the counter is broken/);
+        rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('nor a terminal, a spawn host, or Genie from ending; and it is said once for each', () => {
+        const logged: string[] = [], told = toldAside(broken, (l) => { logged.push(l); });
+        for (const tell of [() => { told.spawnHost('terminals', 70); }, () => { told.ptys([]); }, () => { told.agentEnded('a1', 1); }, () => { told.stop(); }]) for (let i = 0; i < 3; i += 1) expect(tell).not.toThrow();
+        expect(logged).toHaveLength(4);
     });
 });
 

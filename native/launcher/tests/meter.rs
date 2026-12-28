@@ -123,6 +123,77 @@ fn a_spawn_hosts_children_are_told_apart_and_the_unclaimed_are_its_own() {
     host.wait().unwrap();
 }
 
+/// Its key alone, without a child's number: the whole of it goes, and nothing of it is said any more.
+#[test]
+fn a_spawn_host_that_is_let_go_is_gone() {
+    let mut m = Meter::start();
+    let (mut host, to) = shell();
+    assert_eq!(m.put(host.id(), "s", true)["ok"], true);
+    m.group("s/rest", |g| g["live"] == json!([host.id()]));
+    m.say(json!({"drop": "s"}));
+    m.say(json!({"read": 1}));
+    m.next(|v| v["groups"] == json!([]));
+    // It runs on, and its key may be used again.
+    assert_eq!(host.try_wait().unwrap(), None);
+    assert_eq!(m.put(host.id(), "s", true)["ok"], true);
+    drop(to);
+    host.wait().unwrap();
+}
+
+/// Nobody claimed it in time, so it went to the spawn host's own; then somebody did. It has its programs from then on, what it used until
+/// then stays where it was said to be, and the answer says so.
+#[test]
+fn a_child_that_is_claimed_too_late_is_told_apart_from_then_on() {
+    let mut m = Meter::start();
+    let (mut host, mut to) = shell();
+    assert_eq!(m.put(host.id(), "s", true)["ok"], true);
+    // One that is busy for as long as it runs.
+    writeln!(to, "start /b {CMD} /d /c \"for /l %i in (1,0,2) do @rem\"").unwrap();
+    m.say(json!({"read": 1}));
+    let v = m.next(|v| v["groups"].as_array().is_some_and(|g| g.iter().any(|g| g["claimed"] == false)));
+    let key = v["groups"].as_array().unwrap().iter().find(|g| g["claimed"] == false).unwrap()["key"].as_str().unwrap().to_string();
+    let pid: u32 = key.rsplit('/').next().unwrap().parse().unwrap();
+    let rest = m.group("s/rest", |g| g["live"].as_array().unwrap().contains(&json!(pid)) && g["cpu"].as_f64().unwrap() > 1000.0);
+    m.say(json!({"own": "s", "pid": pid}));
+    assert_eq!(m.next(|v| v["own"] == "s")["late"], true);
+    let part = m.group(&key, |g| g["live"].as_array().unwrap().contains(&json!(pid)) && g["cpu"].as_f64().unwrap() > 0.0);
+    assert!(part["cpu"].as_f64().unwrap() < rest["cpu"].as_f64().unwrap(), "what it used before is not told twice: {part}");
+    let after = m.group("s/rest", |g| g["live"] == json!([host.id()]));
+    assert!(after["cpu"].as_f64().unwrap() >= rest["cpu"].as_f64().unwrap(), "nor taken back: {after} after {rest}");
+    // One that is claimed in time says that too.
+    writeln!(to, "start /b ping -n 60 127.0.0.1").unwrap();
+    m.say(json!({"read": 1}));
+    let v = m.next(|v| v["groups"].as_array().is_some_and(|g| g.iter().any(|g| g["claimed"] == false)));
+    let ping = v["groups"].as_array().unwrap().iter().find(|g| g["claimed"] == false).unwrap()["key"].as_str().unwrap().rsplit('/').next().unwrap().parse::<u32>().unwrap();
+    m.say(json!({"own": "s", "pid": ping}));
+    assert_eq!(m.next(|v| v["own"] == "s" && v["pid"] == ping)["late"], false);
+    let _ = Command::new(r"C:\Windows\System32\taskkill.exe").args(["/f", "/t", "/pid", &host.id().to_string()]).output();
+    drop(to);
+    host.wait().unwrap();
+}
+
+/// On a busy computer a look takes long and costs no more. Here it is held up for seconds by a reader that does not read.
+#[test]
+fn a_look_that_was_held_up_is_not_followed_by_a_longer_pause() {
+    let mut child = common::genie().arg("meter").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    out.read_line(&mut line).unwrap();
+    // The second one does not fit into the pipe.
+    std::thread::sleep(Duration::from_secs(6));
+    let (to, lines) = channel();
+    std::thread::spawn(move || {
+        for l in out.lines().map_while(Result::ok) {
+            let _ = to.send(l.len());
+        }
+    });
+    let end = Instant::now() + Duration::from_secs(20);
+    let got = (0..3).filter(|_| lines.recv_timeout(end.saturating_duration_since(Instant::now())).is_ok()).count();
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!(got, 3, "readings within 20 s after it was held up");
+}
+
 /// THE RULE OF THIS PROGRAM: measuring never ends a program, and none lives longer for it.
 #[test]
 fn measuring_never_ends_a_program_and_none_lives_longer_for_it() {

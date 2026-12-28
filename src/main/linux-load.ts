@@ -37,12 +37,18 @@ const notSeen = (ms: number): string => `programs that ended within ${ms <= EVER
 /** `name`: another one when the program became another by exec. */
 interface Known { readonly name: string; readonly command: string | null; readonly system: boolean }
 
+/** The processor time used so far. */
+export function usedMs(of: Pick<NodeJS.Process, 'cpuUsage'> & Partial<Pick<NodeJS.Process, 'threadCpuUsage'>>): number {
+    const u = of.cpuUsage();
+    return (u.user + u.system) / 1000;
+}
+
 export function realLinuxPorts(): LinuxPorts {
     return {
         read: (path) => { try { return readFileSync(path, 'latin1'); } catch { return null; } },
         list: (path) => { try { return readdirSync(path); } catch { return []; } },
         mkdir: (path) => { mkdirSync(path); }, rmdir: (path) => { rmdirSync(path); }, write: (path, text) => { writeFileSync(path, text); },
-        now: Date.now, clock: () => { const u = process.cpuUsage(); return (u.user + u.system) / 1000; },
+        now: Date.now, clock: () => usedMs(process),
         later: (fn, ms) => { const t = setTimeout(fn, ms); t.unref(); return () => { clearTimeout(t); }; },
         pid: process.pid, uid: process.getuid?.() ?? -1,
     };
@@ -108,7 +114,7 @@ export class LinuxLoad implements LoadReader {
         this.#groups.set(key, path);
         return Promise.resolve({ ok: true, why: null, had: 0 });
     }
-    own(): void { /* each terminal is known by its shell */ }
+    own(): Promise<boolean> { /* each terminal is known by its shell */ return Promise.resolve(false); }
     drop(key: string): void { const path = this.#groups.get(key); if (path !== undefined && this.#remove(path)) this.#groups.delete(key); }
     stop(): void { this.#stop?.(); this.#stop = null; }
 

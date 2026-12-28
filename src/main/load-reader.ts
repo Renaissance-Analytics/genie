@@ -16,8 +16,8 @@ export interface LoadReader {
     start(on: { readonly reading: (raw: RawReading) => void; readonly ended: (why: string) => void }): void;
     /** `split`: each child of it is somebody else's (a spawn host and its terminals). */
     put(key: string, pid: number, split: boolean): Promise<PutAnswer>;
-    /** The child `pid` of a split one has an owner. */
-    own(key: string, pid: number): void;
+    /** The child `pid` of a split one has an owner. `true`: it was with nobody's already, so what it used until now stays there. */
+    own(key: string, pid: number): Promise<boolean>;
     drop(key: string): void;
     stop(): void;
 }
