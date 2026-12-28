@@ -1176,7 +1176,7 @@ function AgentViewBody({
                                     range={helped ? null : range}
                                     findQuery={helped ? '' : findQuery}
                                     lanes={helped ? null : lanes}
-                                    only={helped?.calls}
+                                    only={helped?.steps}
                                     at={at}
                                     selectedId={selectedId}
                                     cursorId={cursorId}

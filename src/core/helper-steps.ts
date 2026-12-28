@@ -10,10 +10,10 @@ export interface HelperWork {
     readonly report: string | null;
     /** `null` = it is at work, or nobody said. */
     readonly outcome: 'finished' | 'failed' | 'stopped' | null;
-    /** The calls that started it and every call under them. */
-    readonly calls: ReadonlySet<string>;
-    /** How many of those are its own steps. */
-    readonly steps: number;
+    /** Something of it is in this ledger. */
+    readonly known: boolean;
+    /** Every call under those that started it. Not those themselves: such a row only says again what it is about. */
+    readonly steps: ReadonlySet<string>;
 }
 
 /** Where one is opened: its agent's Stream, on that helper alone. */
@@ -23,13 +23,13 @@ export function helperRoute(agentId: string, helperId: string): string {
 
 /** `known`: what the chat already says of it, for a ledger that no longer holds its start. */
 export function helperWork(rows: readonly TimedEvent[], id: string, known: { readonly call: string | null; readonly on: string } | null): HelperWork {
-    const calls = new Set<string>(known?.call == null ? [] : [known.call]);
+    const steps = new Set<string>(), calls = new Set<string>(known?.call == null ? [] : [known.call]);
     // Said at its end, after its steps: read first, for a ledger that begins in the middle of them.
     for (const { event: e } of rows) if (e.kind === 'notice' && e.helper?.id === id && e.helper.call !== null) calls.add(e.helper.call);
-    let on = known?.on ?? '', report: string | null = null, outcome: HelperWork['outcome'] = null, steps = 0;
+    let on = known?.on ?? '', report: string | null = null, outcome: HelperWork['outcome'] = null;
     for (const { event: e } of rows) {
         if (e.kind === 'tool') {
-            if (e.parentToolCallId !== undefined && calls.has(e.parentToolCallId) && !calls.has(e.toolCallId)) { calls.add(e.toolCallId); steps += 1; }
+            if (e.parentToolCallId !== undefined && calls.has(e.parentToolCallId) && !calls.has(e.toolCallId)) { calls.add(e.toolCallId); steps.add(e.toolCallId); }
             continue;
         }
         if (e.kind !== 'notice') continue;
@@ -50,5 +50,5 @@ export function helperWork(rows: readonly TimedEvent[], id: string, known: { rea
             if (t.summary !== null && t.summary.trim() !== '') report = t.summary;
         }
     }
-    return { on, report, outcome, calls, steps };
+    return { on, report, outcome, known: calls.size > 0 || report !== null, steps };
 }

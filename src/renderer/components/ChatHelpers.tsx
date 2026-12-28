@@ -118,7 +118,6 @@ const ENDED = { finished: 'Finished', failed: 'Failed', stopped: 'Stopped' } as 
 
 /** ABOVE ITS STEPS in the Agent view, and on the phone's work page: what it is about, its whole report, and the way back to everything. */
 export function HelperWorkHead({ id, work, onLeave }: { id: string; work: HelperWork; onLeave: () => void }) {
-    const known = work.calls.size > 0 || work.report !== null;
     return (
         <section data-helper-work={id} className="flex max-h-[45%] shrink-0 flex-col border-b border-[var(--border-1)] bg-[var(--bg-1)]">
             <div className="flex shrink-0 items-start gap-2 px-5 pb-1.5 pt-2.5">
@@ -126,7 +125,7 @@ export function HelperWorkHead({ id, work, onLeave }: { id: string; work: Helper
                 <div className="min-w-0 flex-1">
                     <div className="text-[13px] font-medium text-[var(--fg-1)] [overflow-wrap:anywhere]">{personLine(work.on) || 'A helper'}</div>
                     <div className={`text-[11.5px] ${work.outcome === 'failed' ? BAD : 'text-[var(--fg-3)]'}`}>
-                        {known ? `${work.outcome === null ? '' : `${ENDED[work.outcome]} · `}${work.steps} ${work.steps === 1 ? 'step' : 'steps'}` : 'Nothing of this helper is in what Genie has loaded here.'}
+                        {work.known ? `${work.outcome === null ? '' : `${ENDED[work.outcome]} · `}${work.steps.size} ${work.steps.size === 1 ? 'step' : 'steps'}` : 'Nothing of this helper is in what Genie has loaded here.'}
                     </div>
                 </div>
                 <Button size="xs" type="button" data-action="leave-helper" onClick={onLeave} className="shrink-0">Show all work</Button>

@@ -674,7 +674,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                     {helped && helper ? <HelperWorkHead id={helper} work={helped} onLeave={() => setOpened(null)} /> : null}
                     <div className="min-h-0 flex-1">
                         <Stream
-                            only={helped?.calls}
+                            only={helped?.steps}
                             rows={detail.rows}
                             calls={calls}
                             lanes={null}
