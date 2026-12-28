@@ -449,9 +449,9 @@ export interface GenieMailPageProps {
 
 const why = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-/** The page over a host. It lists when opened and when mail arrives, and reads the mail its address names once there is a list. */
 /** Another computer's mail is another page: no question, tick, row or workspace of the one shown before. */
 export function GenieMailPage(p: GenieMailPageProps) { return <MailOfOne key={p.at ?? ''} {...p} />; }
+/** The page over a host. It lists when opened and when mail arrives, and reads the mail its address names once there is a list. */
 function MailOfOne(p: GenieMailPageProps) {
     const at = p.at ?? '';
     const [list, setList] = useState<GenieMailList | null>(null);
