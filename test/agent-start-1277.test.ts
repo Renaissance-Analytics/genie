@@ -42,6 +42,29 @@ describe('a session starts on what Tynn has', () => {
         expect([await first, await second]).toEqual([{ ok: true }, { ok: true }]);
         expect(r.started.map(([record]) => (record as AgentRecord).threadId)).toEqual(['thread-2']);
     });
+    describe('its renaming is not finished', () => {
+        const held = () => {
+            const a = agent(), r = rig(a); let end = () => {};
+            const over = new Promise<void>((done) => { end = done; }), late: unknown[] = [];
+            let words: string | null = 'It is being renamed.';
+            Object.assign(r.ports, { hold: () => (words === null ? null : { words, over }), refusedLater: (_id: string, reason: string) => { late.push(reason); } });
+            return { a, r, late, starts: agentStart(r.ports), end: async () => { words = null; end(); await new Promise((r) => setTimeout(r, 20)); } };
+        };
+        it('whoever asks is told at once that it waits, and it starts by itself when that is over', async () => {
+            const h = held();
+            expect(await h.starts.start(h.a, '/work')).toEqual({ ok: false, held: true, reason: 'It is being renamed.' });
+            expect([h.r.started.length, h.r.asked.length, h.starts.starting(h.a.id)]).toEqual([0, 0, true]);
+            await h.end();
+            expect([h.r.started.length, h.starts.starting(h.a.id)]).toEqual([1, false]);
+        });
+        it('asked for twice: one start', async () => { const h = held(); await h.starts.start(h.a, '/work'); await h.starts.start(h.a, '/work'); await h.end(); expect(h.r.started).toHaveLength(1); });
+        it('stopped meanwhile: it does not start', async () => { const h = held(); await h.starts.start(h.a, '/work'); expect(h.starts.stop(h.a.id)).toBe(true); await h.end(); expect(h.r.started).toHaveLength(0); });
+        it('it cannot start when that is over: that is said', async () => {
+            const h = held(); h.r.ports.start = () => ({ ok: false, reason: 'its folder is gone' });
+            await h.starts.start(h.a, '/work'); await h.end();
+            expect(h.late).toEqual(['its folder is gone']);
+        });
+    });
     it('one that runs, and Genie’s own agent, ask nothing', async () => {
         const a = agent(), r = rig(a); r.state.running = true;
         await r.start(a, '/work');

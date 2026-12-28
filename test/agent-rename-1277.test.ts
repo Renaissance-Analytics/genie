@@ -31,7 +31,7 @@ async function computer() {
     await registry.load({ name: 'fixture', healthy: true });
     await registry.addWorkspace({ id: 'ws', path: ws });
     for (const name of ['atlas', 'bolt']) await registry.register({ workspaceId: 'ws', name, provider: 'claude', instructions: `.agents/${name}/AGENT.md` });
-    const say = { busy: false, open: [] as { path: string; by: string }[], takeOver: false, leaving: null as string | null, sacred: null as string | null, failAt: null as string | null };
+    const say = { busy: false, open: [] as { path: string; by: string }[], takeOver: false, leaving: null as string | null, sacred: null as string | null, failAt: null as string | null, gate: null as Promise<void> | null };
     const tynn = { answer: null as SyncAnswer | null, later: false, asked: [] as string[] };
     const restarted: string[] = [], vault: string[] = [], log: string[] = [];
     const breaks = (step: string) => { if (say.failAt === step) throw Object.assign(new Error('in use'), { code: 'EBUSY' }); };
@@ -40,6 +40,7 @@ async function computer() {
         registry: () => registry,
         busy: () => say.busy, takenOver: () => say.takeOver, inUse: () => say.open,
         isLeaving: (_ws: string, name: string) => say.leaving === name, sacredName: async () => say.sacred,
+        answers: async () => { await say.gate; },
         tynn: { rename: async (_a: AgentRecord, to: string, apply: () => Promise<SyncAnswer>) => { tynn.asked.push(to); if (tynn.answer) return tynn.answer; const done = await apply(); return done.ok && tynn.later ? { ok: true, later: true } : done; } },
         vaultName: async (id: string, name: string) => { vault.push(`${id === find(name)?.id}:${name}`); },
         applyOnStart: (id: string) => { restarted.push(registry.find(id as AgentId)!.name); },
@@ -152,10 +153,49 @@ describe('Genie ended in the middle', () => {
         expect(c.tynn.asked, 'Tynn was asked already').toEqual([]);
         expect(c.find('nova').renaming).toBeUndefined();
     });
+    /** Its workspace's drive does not answer until `answer`. */
+    const silent = async () => {
+        const c = await computer(); await halfway(c, 1);
+        let answer = () => {}; const gate = new Promise<void>((done) => { answer = done; });
+        c.say.gate = gate;
+        return { c, answer };
+    };
+    it('a drive that does not answer holds the host for the time given and no longer; that agent alone waits, and the log says so', async () => {
+        const { c, answer } = await silent(), began = Date.now();
+        await c.renaming.finish(50);
+        expect(Date.now() - began).toBeLessThan(5_000);
+        const wait = c.renaming.unfinished(c.id);
+        expect(wait?.words).toMatch(/atlas.*nova.*starts by itself when that is done/);
+        expect(c.renaming.unfinished(c.find('bolt').id)).toBeNull();
+        expect(c.log.join('|')).toMatch(new RegExp(`still not finished.*agent=${c.id}`));
+        expect(await c.rename('comet', 'bolt'), 'nobody waits behind it').toMatchObject({ ok: false, reason: expect.stringMatching(/still finishing/) });
+        answer(); await wait!.over;
+        expect(c.renaming.unfinished(c.id)).toBeNull();
+        expect(c.find('nova')).toMatchObject({ id: c.id, formerNames: ['atlas'] });
+        expect(await c.rename('comet', 'bolt')).toMatchObject({ ok: true });
+    });
+    it('it answers late, and it still cannot: nothing waits for it any more, and the page says that it is not finished', async () => {
+        const { c, answer } = await silent(); c.say.failAt = 'folder';
+        await c.renaming.finish(50);
+        const wait = c.renaming.unfinished(c.id); answer(); await wait!.over;
+        expect([c.renaming.unfinished(c.id), c.find('atlas').renaming]).toEqual([null, 'nova']);
+    });
+    it('done in time: nothing waits, and no timer is left', async () => {
+        const c = await computer(); await halfway(c, 1);
+        const began = Date.now(); await c.renaming.finish(60_000);
+        expect(Date.now() - began).toBeLessThan(30_000);
+        expect([c.renaming.unfinished(c.id), c.find('nova').id]).toEqual([null, c.id]);
+    });
     it('with nothing to finish it does nothing', async () => { const c = await computer(); await c.renaming.finish(); await untouched(c); });
 });
 
 describe('a name given on another computer', () => {
+    it('a drive that does not answer does not hold a start: its folder is looked for a moment only', async () => {
+        const c = await computer(); await c.renaming.take(c.id, 'nova');
+        c.say.gate = new Promise(() => {});
+        const began = Date.now(); await c.renaming.follow(c.id);
+        expect(Date.now() - began).toBeLessThan(10_000);
+    });
     it('it has the new name and moves no file; its folder and entry are found under the old name', async () => {
         const c = await computer();
         expect(await c.renaming.take(c.id, 'nova')).toEqual({ ok: true });

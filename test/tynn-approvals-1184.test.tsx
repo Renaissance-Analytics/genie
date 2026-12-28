@@ -57,6 +57,15 @@ function genie(over: Partial<TynnApprovalPorts> = {}) {
     return { s, sent, posts, approvals, create, start, press, ports, deliverToAgent, resolve };
 }
 
+it('the agent that asked has another name since: the card is still its own, and the one asked for is a new agent (Tynn #1277)', async () => {
+    const g = genie({ agentNamed: () => null, askedBy: (_ws, name) => (name === 'planner' || name === 'reviewer' ? { id: `once-${name}` } : null) });
+    await g.approvals.look();
+    const item = g.approvals.items()[0]!;
+    expect(item.agentId).toBe('once-planner');
+    await g.press('approve');
+    expect(g.create).toHaveBeenCalled();
+});
+
 describe('the request in the Deck', () => {
     it('is an approval toast, in the count, with an alert, on the row of the agent that asked', async () => {
         const g = genie();

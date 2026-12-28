@@ -100,6 +100,12 @@ describe('doctor data', () => {
         expect(r.json.history.rows.map((h: { text: string }) => h.text)).toEqual(['use your lists tool', 'terminal genie is not one Genie knows']);
     });
 
+    it('loadAgent by a name it had before (Tynn #1277)', async () => {
+        await new Store(home).writeAgents([{ ...kai, formerNames: ['kit'] }, osa]);
+        expect((await call('loadAgent', { workspace: 'tynn.ai', agent: 'kit' })).isError).toBeFalsy();
+        expect((await call('loadAgent', { workspace: 'tynn.ai', agent: 'nobody' })).isError).toBe(true);
+    });
+
     it('loadAgent with no workspace is the workstation agent, genie', async () => {
         const r = await call('loadAgent', { agent: 'genie' });
         expect(r.json.agent).toMatchObject({ id: osa.id, name: 'genie' });

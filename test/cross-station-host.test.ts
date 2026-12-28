@@ -122,6 +122,28 @@ describe('mail between two of the owner’s workstations', () => {
         expect(sides.A.inbox.unread(sides.A.bolt.id)).toEqual([]); // the local bolt got nothing
     });
 
+    describe('one of them has another name now (Tynn #1277)', () => {
+        const extra = (s: Side, name: string, over: Partial<AgentRecord> = {}) => { const a = { ...agentRecord({ id: mintAgentId(), workspaceId: 'ws_p8x', provider: 'claude', name, accessScope: 'all' }), ...over } as AgentRecord; s.extra.push(a); return a; };
+        it('mail to its old name reaches it, and is kept under the new one', async () => {
+            const nova = extra(sides.B, 'nova', { formerNames: ['crank'] });
+            await sides.A.host.peers(sides.A.atlas);
+            expect(await sendFromA('crank@p8x@laptop', 'hello')).toMatchObject({ ok: true, delivered: true });
+            expect(sides.B.inbox.unread(nova.id).map((m) => m.text)).toEqual(['hello']);
+            expect(sides.A.inbox.all().at(-1)!.to).toBe(`peer:${B}:nova@p8x`);
+            expect(await sendFromA('nobody@p8x@laptop', 'hello'), 'nobody had that one').toMatchObject({ ok: false });
+        });
+        it('one that was written to under its old name still answers one that is closed to others', async () => {
+            const shy = extra(sides.B, 'shy', { accessScope: 'none' }), crank = extra(sides.A, 'crank');
+            expect(await sides.B.host.send(shy, 'crank@p8x@desk', 'question')).toMatchObject({ ok: true, delivered: true });
+            const got = sides.A.inbox.unread(crank.id)[0]!;
+            sides.A.extra[0] = { ...crank, name: 'nova', formerNames: ['crank'] };
+            expect(await sides.A.host.send(sides.A.extra[0]!, got.from, 'answer')).toMatchObject({ ok: true, delivered: true });
+            expect(sides.B.inbox.unread(shy.id).map((m) => m.text)).toEqual(['answer']);
+            const other = extra(sides.A, 'other');
+            expect(await sides.A.host.send(other, got.from, 'me too'), 'nobody else does').toMatchObject({ ok: false });
+        });
+    });
+
     it('the station may be named by its Tynn id too', async () => {
         expect(await sendFromA(`bolt@p8x@${B}`, 'by id')).toMatchObject({ ok: true, delivered: true });
     });
