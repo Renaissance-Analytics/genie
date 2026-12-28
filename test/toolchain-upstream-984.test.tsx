@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FEED_LANGS, availableFrom, listWords, mainOffer, offeredVersions, parseStoredLists, setLanguageList, type FeedLang } from '../src/core/language-releases.js';
 import { newestFirst } from '../src/core/patch-line.js';
@@ -621,6 +622,16 @@ describe('what the card and the panel show (Tynn #984)', () => {
         const seen = await gitBy(manager, answer);
         expect(seen).toMatchObject({ state: 'quiet', words: 'Could not look for newer versions.Check now', checkNow: true, top: 'Could not look for newer versions of Git.' });
         expect(seen.git.noSource).toBeUndefined();
+    });
+
+    it('a check that failed says why on its card; that Genie could not look is there already, and is not said twice', () => {
+        const row = (tool: string) => ({ tool, installed: '1.0.0', latest: null, tone: 'unknown', source: null });
+        const failed = (reason: string) => ({ state: 'failed', reason });
+        const box = document.createElement('div');
+        box.innerHTML = renderToStaticMarkup(<ToolchainSurface data={{ ...EMPTY_FEATURES, toolchain: section({}, { tools: [row('git'), row('npm')], checkRun: { running: false, rows: { git: failed('the disk is full'), npm: failed('it could not look for newer versions') } } }) }} onAction={() => {}} onNavigate={() => {}} />);
+        const said = (tool: string) => box.querySelector(`[data-tool-card="${tool}"] [data-check-state]`)?.textContent ?? null;
+        expect([said('git'), said('npm')]).toEqual(['Failed: the disk is full', null]);
+        expect(box.querySelector('[data-tool-card="npm"]')!.textContent).toContain('Could not look for newer versions.');
     });
 
     it('Check for updates does not call a copy without a source a failure', async () => {
