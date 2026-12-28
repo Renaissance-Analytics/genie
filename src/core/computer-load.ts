@@ -36,6 +36,8 @@ export interface LoadProgram {
     readonly name: string;
     readonly count: number;
     readonly cpuMs: number;
+    /** The command line of one of them, masked. */
+    readonly example?: string | null;
 }
 
 /** One owner in one reading. The counters only grow while the reader runs. */
@@ -49,6 +51,8 @@ export interface OwnerReading {
     readonly programs: readonly LoadProgram[];
     /** Why not everything of it is in the numbers; `null`: everything is. */
     readonly notCounted: string | null;
+    /** Under which name its counters ran until now: what an agent left behind was the agent's. */
+    readonly was?: string;
 }
 
 export interface MachineReading {
@@ -65,6 +69,8 @@ export interface MachineReading {
     readonly others: ReadonlyArray<LoadProgram & { readonly memoryBytes: number }>;
     /** Programs under nobody whose parent has ended: an agent may have started them before the reader ran, and nobody can tell. */
     readonly orphans: readonly LoadProcess[];
+    /** What this reader never sees. */
+    readonly notSeen?: readonly string[];
 }
 
 /** Of one owner over a stretch of time. `cores`: 1 is one processor in full use. */
@@ -167,12 +173,12 @@ export function difference(a: MachineReading, b: MachineReading): LoadAnswer {
     const ms = b.atMs - a.atMs, cores = (cpu: number): number => (ms > 0 ? cpu / ms : 0);
     const before = new Map(a.owners.map((o) => [ownerKey(o.owner), o]));
     const owners = b.owners.map((o): OwnerLoad => {
-        const was = before.get(ownerKey(o.owner));
+        const was = before.get(ownerKey(o.owner)) ?? (o.was === undefined ? undefined : before.get(o.was));
         // Smaller than before: the counters of this one began again, so all it has now is new.
         const same = was !== undefined && o.cpuMs >= was.cpuMs && o.started >= was.started ? was : null;
         const programs = o.programs.map((p) => {
             const q = same?.programs.find((x) => x.name === p.name);
-            return { name: p.name, count: p.count - (q?.count ?? 0), cpuMs: p.cpuMs - (q?.cpuMs ?? 0) };
+            return { ...p, count: p.count - (q?.count ?? 0), cpuMs: p.cpuMs - (q?.cpuMs ?? 0) };
         }).filter((p) => p.count > 0 || p.cpuMs > 0).sort((x, y) => y.cpuMs - x.cpuMs);
         const cpuMs = o.cpuMs - (same?.cpuMs ?? 0);
         return {
@@ -189,7 +195,7 @@ export function difference(a: MachineReading, b: MachineReading): LoadAnswer {
     return {
         fromMs: a.atMs, toMs: b.atMs, cores: b.cores, busyCores, memoryBytes: b.memoryBytes, memoryUsedBytes: b.memoryUsedBytes,
         owners, others, orphans: b.orphans, notAssignedCores: Math.max(0, busyCores - named),
-        notCounted: owners.filter((o) => o.notCounted !== null).map((o) => `${o.owner.name}: ${o.notCounted!}`),
+        notCounted: [...owners.filter((o) => o.notCounted !== null).map((o) => `${o.owner.name}: ${o.notCounted!}`), ...(b.notSeen ?? [])],
     };
 }
 

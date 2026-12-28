@@ -522,6 +522,7 @@ export interface AgentSessionOptions {
      * (hosting plan 1.2). What the host writes into its spawn ledger, so a crash cannot orphan them unrecorded.
      */
     onSpawned?: (processes: readonly ProcessInfo[]) => void;
+    onLaunched?: (pids: readonly number[]) => void;
     /** The driver's declared `ready` settled: `true` up, `false` failed (Tynn #558). Never called for a driver with no `ready`. */
     onStartSettled?: (ok: boolean) => void;
     /** The machine could not be read after a spawn, twice: these pids are recorded with no start time. */

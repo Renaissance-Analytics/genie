@@ -42,6 +42,7 @@ export interface SpawnRelayOptions {
     readonly pidAlive?: (pid: number) => boolean;
     readonly schedule?: (fn: () => void, ms: number) => () => void;
     readonly log?: (line: string) => void;
+    readonly onChildStart?: (profile: SpawnProfile, pid: number) => void;
     /** A child exited (it is started again): whoever drives it stops sending into a child between lives (P3.3b). */
     readonly onChildExit?: (profile: SpawnProfile) => void;
     /**

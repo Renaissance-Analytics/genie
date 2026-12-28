@@ -71,7 +71,7 @@ export type ScheduleView = ProcessSchedule & { readonly enabled: boolean; readon
  * A row of Hosting → Processes: the supervisor's status, plus what the book knows when it is one the person keeps, plus
  * the last lines of its output when the supervisor has any (feature-ipc.ts adds them; kept after an exit or a crash).
  */
-export type HostedProcess = ProcessStatus & { readonly durable?: true; readonly command?: string; readonly log?: ProcessLog; readonly schedule?: ScheduleView };
+export type HostedProcess = ProcessStatus & { readonly durable?: true; readonly by?: string; readonly command?: string; readonly log?: ProcessLog; readonly schedule?: ScheduleView };
 
 export interface CreateProcessInput {
     readonly workspaceId: string;
@@ -86,6 +86,7 @@ export interface CreateProcessInput {
     readonly schedule?: { readonly cron: string; readonly kind: ScheduleKind; readonly prompt?: string | undefined; readonly agent?: string | undefined } | undefined;
     /** A scheduled task's schedule starts enabled unless this is false. */
     readonly enabled?: boolean | undefined;
+    readonly by?: string | undefined;
 }
 
 /** One scheduled task to keep as given (the move out of Flows, genie#1204) — upserted by id. */
