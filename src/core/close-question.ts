@@ -111,6 +111,8 @@ export class CloseQuestion {
     /** Genie did not go after all: what was given up counts again. */
     stays(): void { this.#givenUp = new Set(); }
 
+    updating(_on: boolean): void {}
+
     /** The computer shuts down: nothing waits for an answer. */
     force(): void { this.#out?.abort(); }
 

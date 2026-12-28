@@ -24,6 +24,11 @@ export interface UnsavedFilesPort {
     onAsked?(answer: (what: AskedOfWindow) => Promise<SavedInWindow | true>): () => void;
     /** Whether the person lets an update close Genie, asked before it starts. */
     mayInstall?(): Promise<boolean>;
+    notInstalled?(): void;
+}
+
+export async function installAsked<T>(device: Pick<UnsavedFilesPort, 'mayInstall' | 'notInstalled'> | undefined, install: () => Promise<T | null>): Promise<T | null> {
+    return await device?.mayInstall?.() === false ? null : install();
 }
 
 let port: UnsavedFilesPort | null = null;

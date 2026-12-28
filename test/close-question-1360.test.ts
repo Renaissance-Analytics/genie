@@ -5,6 +5,7 @@ import type { AskedOfWindow, SavedInWindow } from '../src/core/unsaved-files.js'
 import type { UnsavedPlace } from '../src/core/unsaved-shelf.js';
 import { AskWindows, askInDialog, closePorts } from '../src/main/close-windows.js';
 import { registerUnsavedFiles } from '../src/main/unsaved-files-ipc.js';
+import { installAsked } from '../src/renderer/kept-files.js';
 import { shelfRig } from './helpers/unsaved-shelf.js';
 
 /**
@@ -301,6 +302,49 @@ describe('nothing waits for ever', () => {
     });
 });
 
+describe('Genie is still there after "Close without saving"', () => {
+    const givenUp = async (which?: () => boolean) => {
+        const g = genie(); await g.window(1).type('.env', 'KEY=1'); g.answers('close', 'close');
+        expect(await g.question.mayClose(WHEN_THE_PERSON_CLOSES, which)).toBe(true);
+        expect(g.asked).toHaveLength(1);
+        return g;
+    };
+
+    it('the update it was given up for ended and Genie did not close: the next close asks', async () => {
+        const g = await givenUp();
+        g.question.updating(true); g.question.updating(false);
+        await g.question.mayClose(WHEN_THE_LAUNCHER_CLOSES);
+        expect(g.asked).toHaveLength(2);
+    });
+
+    it('CONTROL: while that update goes on it is not asked again', async () => {
+        const g = await givenUp();
+        g.question.updating(false); g.question.updating(true); g.question.updating(true);
+        await g.question.mayClose(WHEN_AN_UPDATE_CLOSES);
+        expect(g.asked).toHaveLength(1);
+    });
+
+    it('it was one window that closed: the next close asks', async () => {
+        const g = await givenUp(() => true);
+        await g.question.mayClose(WHEN_THE_LAUNCHER_CLOSES);
+        expect(g.asked).toHaveLength(2);
+    });
+
+    it.each([['is refused', () => Promise.reject(new Error('no'))], ['has nothing to install', () => Promise.resolve(null)]])('an install that %s is said to main', async (_how, install: () => Promise<object | null>) => {
+        const notInstalled = vi.fn();
+        await installAsked({ mayInstall: async () => true, notInstalled }, install).catch(() => null);
+        expect(notInstalled).toHaveBeenCalledTimes(1);
+    });
+
+    it('an install that starts, and one the person cancels, say nothing; cancelled, it answers null and nothing is installed', async () => {
+        const notInstalled = vi.fn(), install = vi.fn(async () => ({ report: 'done' }));
+        expect(await installAsked({ mayInstall: async () => false, notInstalled }, install)).toBeNull();
+        expect(install).not.toHaveBeenCalled();
+        expect(await installAsked({ mayInstall: async () => true, notInstalled }, install)).toEqual({ report: 'done' });
+        expect(notInstalled).not.toHaveBeenCalled();
+    });
+});
+
 /** main.ts is Electron, so its lines are read; comments are taken out. */
 describe('main asks at each way out', () => {
     const main = readFileSync('src/main/main.ts', 'utf8').split(/\r?\n/).map((l) => l.replace(/^\s*(\/\/|\*|\/\*).*$/, '')).join('\n');
@@ -327,7 +371,13 @@ describe('main asks at each way out', () => {
         expect(part('replica.onInstalling(', '\n        });')).toContain('closing?.mayClose(WHEN_AN_UPDATE_CLOSES)');
         expect(part("ipcMain.handle('genie:unsaved-files-may-install'", '\n    });')).toContain('closing?.mayClose(WHEN_THE_PERSON_CLOSES)');
         const bridge = readFileSync('src/renderer/bridge.ts', 'utf8');
-        expect(bridge).toContain('await preload.unsavedFiles?.mayInstall?.() === false ? null : local.updates.install()');
+        expect(bridge).toContain('install: () => installAsked(preload.unsavedFiles, () => local.updates.install())');
+    });
+
+    it('an update that leaves Genie open is said to the question, each way it can end', () => {
+        expect(main).toContain("updates.onChange((state) => { closing?.updating(state.phase === 'installing'); });");
+        expect(part("if (how === 'stay')", '\n')).toContain('closing?.stays();');
+        expect(main).toContain("ipcMain.on('genie:unsaved-files-not-installed', () => { if (updates?.state().phase !== 'installing') closing?.stays(); });");
     });
 
     it('a shutdown asks nothing, and takes an open question away', () => {

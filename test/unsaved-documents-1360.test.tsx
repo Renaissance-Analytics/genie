@@ -35,9 +35,10 @@ const b64 = (text: string) => bytesToBase64(new TextEncoder().encode(text));
 let rig: ReturnType<typeof filesWindowsRig>;
 let disk: Record<string, { text: string; sha: string } | null>;
 let wrote: unknown[][];
+let renamed: string[][];
 let mounted: Root[];
 beforeEach(() => {
-    rig = filesWindowsRig(); keepFilesWith(rig.kept); mounted = []; drawn.panels = []; drawn.cannot = false; drawn.written = 0; wrote = []; window.localStorage.clear();
+    rig = filesWindowsRig(); keepFilesWith(rig.kept); mounted = []; drawn.panels = []; drawn.cannot = false; drawn.written = 0; wrote = []; renamed = []; window.localStorage.clear();
     disk = { 'note.md': { text: '# Note', sha: 's1' }, '.env': { text: 'KEY=', sha: 's1' } };
     vi.spyOn(console, 'error').mockImplementation(() => {});
 });
@@ -49,6 +50,8 @@ const files = (): GenieBridge['files'] => ({
     readBytes: async (_w: string, _p: string, path: string) => { const at = disk[path]; return at ? { ok: true, path, base64: b64(at.text), sha: at.sha } : { ok: false, path, error: 'ENOENT' }; },
     write: async (...a: unknown[]) => { wrote.push(a); return { ok: true, sha: 's9' }; },
     writeBytes: async (...a: unknown[]) => { wrote.push(a); return { ok: true, sha: 's9' }; },
+    create: async () => ({ ok: true, path: '' }), duplicate: async () => ({ ok: true, path: '' }), trash: async () => ({ ok: true }),
+    rename: async (_w: string, from: string, to: string) => { renamed.push([from, to]); disk[to] = disk[from] ?? null; disk[from] = null; return { ok: true, path: to }; },
 }) as unknown as GenieBridge['files'];
 const wait = (ms: number) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
 async function until(what: string, is: () => boolean): Promise<void> { for (let i = 0; i < 150; i += 1) { if (is()) return; await wait(10); } throw new Error(`timed out waiting for ${what}`); }
@@ -170,6 +173,51 @@ describe('its editor cannot give it', () => {
         drawn.cannot = true; await edit('early and late'); await until('the note', () => p.now().keptNote !== null);
         expect(kept()).toEqual([['note.md', b64('early')]]);
         expect(rig.shelf.lost().map((l) => [l.path, l.why])).toEqual([['note.md', 'document']]);
+    });
+});
+
+describe('a document its editor cannot give is renamed', () => {
+    const press = (what: string) => act(async () => { document.querySelector<HTMLElement>(`[data-action="${what}"]`)!.click(); });
+    /** Edited, and renamed in the tree's own dialog. */
+    async function rename(cannot: boolean): Promise<Panel> {
+        const p = await panel(); await open(p); drawn.cannot = cannot; await edit('mine');
+        await act(async () => { p.now().fileActions!.onAction('rename', 'note.md', 'tree-file'); });
+        const name = document.querySelector<HTMLInputElement>('[data-file-op="rename"] input')!;
+        await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(name, 'plan.md'); name.dispatchEvent(new Event('input', { bubbles: true })); });
+        await act(async () => { name.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+        return p;
+    }
+
+    it('it asks first, by name, and nothing is renamed; Keep editing leaves all as it was', async () => {
+        const p = await rename(true);
+        expect([renamed, document.querySelector('[data-discard-prompt]')?.textContent]).toEqual([[], expect.stringContaining('note.md is not saved. Save it, or discard your edits?')]);
+        expect(document.querySelector('[data-file-op]')).toBeNull();
+        await press('keep-editing');
+        expect([renamed, text(), p.now().unsaved, wrote]).toEqual([[], 'mine', ['note.md'], []]);
+    });
+
+    it('Save writes it first, and then it is renamed', async () => {
+        await rename(true); drawn.cannot = false; await press('save-unsaved');
+        await until('the rename', () => renamed.length === 1);
+        expect([wrote, renamed]).toEqual([[[WS, 'ai.genie.document', 'note.md', b64('mine'), 's1']], [['note.md', 'plan.md']]]);
+    });
+
+    it('a save that fails: nothing is renamed', async () => {
+        const p = await rename(true); await press('save-unsaved');
+        await until('why not', () => (p.now().problems ?? []).length > 0);
+        expect([renamed, wrote, text()]).toEqual([[], [], 'mine']);
+    });
+
+    it('Discard gives the edits up, and it is renamed', async () => {
+        const p = await rename(true); await press('discard');
+        await until('the rename', () => renamed.length === 1 && p.now().tabs.includes('plan.md'));
+        expect([wrote, p.now().unsaved]).toEqual([[], []]);
+    });
+
+    it('CONTROL: one that can be given is renamed without a question, with its edits', async () => {
+        const p = await rename(false);
+        await until('the rename', () => p.now().tabs.includes('plan.md') && text() === 'mine');
+        expect([document.querySelector('[data-discard-prompt]'), p.now().unsaved]).toEqual([null, ['plan.md']]);
     });
 });
 
