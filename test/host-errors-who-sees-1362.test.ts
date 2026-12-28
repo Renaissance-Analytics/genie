@@ -85,7 +85,7 @@ describe('who is shown it', () => {
     it('this computer’s main window: with Open the log, read and pushed, before the host’s own notices', async () => {
         const w = await connect(here);
         const read = await w.read();
-        expect(read.map((i) => i.title)).toEqual(['Genie’s background host recovered from an internal error.', FROM_HOST.title]);
+        expect(read.map((i) => i.title)).toEqual(['Genie recovered from an internal error.', FROM_HOST.title]);
         expect(read[0]).toMatchObject({ notice: 'info', detail: 'Genie went on, but something may not have finished. The details are in the log on this computer.' });
         expect(read[0]!.answer).toMatchObject({ options: [{ id: 'open-log' }, { id: 'report' }, { id: 'dismiss' }] });
         await say();
@@ -264,11 +264,15 @@ describe('a full disk', () => {
         target.emit('uncaughtException', full());
         time.pass(0);
         expect(wrote).toBe(1);
-        expect(windows).toEqual([['Genie’s background host recovered from an internal error.']]);
+        expect(windows).toEqual([['Genie recovered from an internal error.']]);
         // Whoever changed something still hears that a listener failed.
         expect(() => { registry.touch(); }).toThrow(/ENOSPC/);
         expect(windows).toHaveLength(2);
     });
+});
+
+it('the issue draft is titled in the words of the notice, with the version and nothing of the error', () => {
+    expect(new URL(hostErrorReportUrl('2.0.0-beta.70')).searchParams.get('title')).toBe('[v2.0.0-beta.70] Genie recovered from an internal error');
 });
 
 describe('recording is safe', () => {
@@ -320,7 +324,8 @@ describe('recording is safe', () => {
         for (let n = 0; n < 10_000; n++) r.raise(new Error(`number ${n}`));
         const items = r.errors.items(true);
         expect(items).toHaveLength(21);
-        expect(items.at(-1)!.title).toBe('Genie’s background host recovered from 9980 more errors than Genie lists.');
+        expect(items.at(-1)!.title).toBe('Genie recovered from 9980 more errors than it lists.');
+        expect(r.errors.items(false).at(-1)!.title).toBe('Genie on studio recovered from 9980 more errors than it lists.');
         expect(r.lines).toHaveLength(LINES_A_MINUTE);
         r.time.pass(60_000); r.raise(new Error('later'));
         expect(r.lines.at(-1)).toContain(`(${10_000 - LINES_A_MINUTE} more errors were not written here)`);

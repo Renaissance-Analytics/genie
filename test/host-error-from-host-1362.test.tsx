@@ -25,7 +25,7 @@ import { connectRemote, type RemoteClient } from '../src/renderer/remote-bridge.
 const TSX = import.meta.resolve('tsx');
 const PRIVATE = ['private-folder-1362', 'token-1362-abcdef'];
 const MESSAGE = `cannot write /home/someone/${PRIVATE[0]}/notes.txt with ${PRIVATE[1]}`;
-const TITLE = 'Genie’s background host recovered from an internal error.';
+const TITLE = 'Genie recovered from an internal error.';
 let home: string, host: ChildProcess, record: HostRecord, hostLog = '';
 const closing: (() => void)[] = [];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
