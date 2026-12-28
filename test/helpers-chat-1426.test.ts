@@ -83,6 +83,18 @@ describe('the host', () => {
         expect(rowsAbout(r)).toEqual(['finished']);
     });
 
+    it('its result is always in one of the two: never in the list and the chat at once, and never in neither', () => {
+        const r = agent();
+        host.start(r, dir);
+        begin();
+        end();
+        const seen: string[] = [];
+        host.subscribe(() => { seen.push(`${host.probe(r.id)!.helpers?.length ?? 0} listed, ${rowsAbout(r).length} said`); });
+        pass(FINISHED_AFTER_MS);
+        expect(seen.length).toBeGreaterThan(0);
+        expect(new Set(seen)).toEqual(new Set(['0 listed, 1 said']));
+    });
+
     it('after a restart none is shown at work', async () => {
         const r = agent();
         host.start(r, dir);

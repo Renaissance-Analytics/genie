@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { agentShells } from '../src/core/agent-shells.js';
 import { BackgroundCount } from '../src/core/background-count.js';
 import { FAILED_AFTER_MS, FINISHED_AFTER_MS, helperEndWords, Helpers } from '../src/core/helpers.js';
-import { cutWords, lastDid, RAN_A_COMMAND, REPORT_START, reportStart } from '../src/core/helper-words.js';
+import { cutWords, lastDid, LINE_REPORT, RAN_A_COMMAND, REPORT_START, reportStart } from '../src/core/helper-words.js';
 import { toStreamEvent, type StreamEvent } from '../src/core/stream-event.js';
 
 /**
@@ -188,19 +188,39 @@ describe('an end, told once', () => {
         expect(h.settle(2000 + FAILED_AFTER_MS)).toMatchObject([{ outcome: 'failed', report: 'It could not be done.' }]);
     });
 
-    it('a failure stays in the list until the person writes, also when it goes on and finishes', () => {
+    it('the start of its report is in the list at once, cleaned and cut there, and leaves it with the end that is told', () => {
+        for (const [status, wait] of [['completed', FINISHED_AFTER_MS], ['failed', FAILED_AFTER_MS]] as const) {
+            const h = feed(begun(), 5000, ...ends('h1', status, `## Done\n\n**All** links work. ${'And one more thing was looked at. '.repeat(20)}`));
+            const line = h.view()[0]!.report!;
+            expect(line).toMatch(/^Done All links work[.] And one more/);
+            expect(line.length).toBeLessThanOrEqual(LINE_REPORT);
+            expect(line.endsWith('…')).toBe(true);
+            expect(h.settle(5000 + wait)).toHaveLength(1);
+            expect(h.view(), status).toEqual([]);
+        }
+        // Resumed before that, it is at work, and what it said before is no result.
+        const again = feed(begun(), 5000, ...ends('h1'));
+        feed(again, 6000, call('sm1', 'SendMessage'), ...starts('h1', 'sm1'));
+        expect(again.view()[0]).not.toHaveProperty('report');
+        // None to show, or one that looks like it holds a key: nothing is said of it.
+        const key = ['AKIA', 'IOSFODNN7EXAMPLE'].join('');
+        for (const none of ['', `Use ${key} for it.`]) expect(feed(begun(), 5000, ...ends('h1', 'completed', none)).view()[0]).not.toHaveProperty('report');
+    });
+
+    it('a failure is said with whatever it does next until the person writes; told in the chat, it leaves the list', () => {
         const h = feed(begun(), 2000, ...ends('h1', 'failed'));
+        expect(h.view()).toMatchObject([{ state: 'stopped', ended: 'failed', failedAt: 2000 }]);
         h.settle(2000 + FAILED_AFTER_MS);
-        expect(h.view()).toMatchObject([{ state: 'stopped', failedAt: 2000 }]);
+        expect(h.view()).toEqual([]);
         feed(h, 200_000, call('sm1', 'SendMessage'), ...starts('h1', 'sm1'));
         expect(h.view()).toMatchObject([{ state: 'working', failedAt: 2000 }]);
         feed(h, 300_000, ...ends('h1'));
         const [end] = h.settle(300_000 + FINISHED_AFTER_MS);
         expect(end).toMatchObject({ outcome: 'finished', failedAt: 2000 });
         expect(helperEndWords(end!)).toMatch(/^Helper finished after a failure: /);
-        expect(h.view()).toMatchObject([{ failedAt: 2000 }]);
-        feed(h, 2e6, you);
         expect(h.view()).toEqual([]);
+        feed(h, 2e6, you, call('sm2', 'SendMessage'), ...starts('h1', 'sm2'));
+        expect(h.view()[0]).not.toHaveProperty('failedAt');
     });
 
     it('one that was stopped is not told: it neither finished nor failed', () => {

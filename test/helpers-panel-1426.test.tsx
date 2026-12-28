@@ -15,6 +15,9 @@ import type { AgentDetail } from '../src/renderer/bridge.js';
 import { AgentView } from '../src/renderer/components/AgentView.js';
 import { ChatFlyout, type ChatThread } from '../src/renderer/components/ChatFlyout.js';
 import { MobileAgent } from '../src/renderer/components/MobileShell.js';
+import { EMPTY_SNAPSHOT, NO_FILES } from '../src/renderer/bridge.js';
+import { EMPTY_FEATURES } from '../src/renderer/features.js';
+import { Shell } from '../src/renderer/Shell.js';
 
 /**
  * WHAT AN AGENT'S HELPERS ARE DOING, ABOVE THE MESSAGE BOX (Tynn #1426; the owner picked the panel, 2026-12-28): always in
@@ -49,6 +52,8 @@ describe('the words', () => {
         expect(line({ state: 'waits', waitsFor: 'helper', last: null }).words).toBe('Waits for a helper it started');
         expect(line({ state: 'stopped' })).toEqual({ mark: 'stopped', bad: false, words: 'Stopped', since: null });
         expect(line({ state: 'stopped', ended: 'finished' })).toMatchObject({ mark: 'done', words: 'Finished' });
+        expect(line({ state: 'stopped', ended: 'finished', report: 'All links work.' }).words).toBe('Finished · All links work.');
+        expect(line({ state: 'stopped', ended: 'failed', failedAt: NOW - 2 * MIN, report: 'It could not be done.' }).words).toBe('Failed 2 min ago · It could not be done.');
         expect(line({ state: 'stopped', ended: 'failed', failedAt: NOW - 12 * MIN })).toMatchObject({ mark: 'failed', bad: true, words: 'Failed 12 min ago' });
         expect(line({ failedAt: NOW - 12 * MIN })).toMatchObject({ mark: 'works', bad: true, words: 'Failed 12 min ago, at work again · Read a file · 20 s ago' });
         expect(line({ state: 'stopped', ended: 'finished', failedAt: NOW - 12 * MIN })).toMatchObject({ mark: 'done', bad: true, words: 'Finished, after it failed 12 min ago' });
@@ -118,6 +123,18 @@ describe('a helper’s own work', () => {
     });
 });
 
+/** The chat of one agent, docked beside another page. */
+const beside = (route: string, go: (to: string) => void) => {
+    const nothing = (): void => {};
+    const agents = [['a1', 'builder'], ['a2', 'reader']].map(([id, name]) => ({ id, name, provider: 'claude', workspaceId: 'w1', fidelity: 'declared', state: 'working', duration: null, ask: null, reason: null, fixes: [], step: null, target: null, activity: null, delivery: null, collaborators: null, commsAgeSeconds: null, contextUsed: null, contextSize: null }));
+    const snapshot = { ...EMPTY_SNAPSHOT, agents, workspaces: [{ id: 'w1', path: '/w/shop.example', name: 'shop.example', agentsKnown: true }] } as never;
+    const other = { agent: { id: 'a2', name: 'reader', provider: 'claude', fidelity: 'declared', cwd: '/w' }, session, rows: [], turns: 1, cost: null, refusal: null } as unknown as AgentDetail;
+    const said: ChatThread = { ...thread, messages: [...thread.messages, { id: 'a1:7', who: 'system', from: '', text: 'x', delivered: true, at: NOW, helper: end }] };
+    return <Shell route={route} snapshot={snapshot} servable={['dashboard', 'agent', 'workspace', 'settings']} agentDetail={route.includes('agent/a2') ? other : null} agentResolved selectedRowId={null}
+        chatThread={said} chatSession={{ ...session, helpers: some(2) } as LiveSession} pinned={null} files={NO_FILES} features={EMPTY_FEATURES}
+        onNavigate={go} onOpenAgent={nothing} onChatAgent={nothing} onAddAgent={nothing} onAddWorkspace={nothing} onOpenPalette={nothing} onSelectRow={nothing} onSend={nothing} onToggleFilesPin={nothing} onCloseChat={nothing} onAnswerApproval={nothing} onAnswerDeckItem={nothing} answeringApproval={null} />;
+};
+
 const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
 let host: HTMLDivElement, root: Root;
 beforeEach(() => { g.IS_REACT_ACT_ENVIRONMENT = true; localStorage.clear(); vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setInterval', 'clearInterval'] }); host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
@@ -185,6 +202,13 @@ describe('the panel above the message box', () => {
         expect(q('[data-helpers-list]')).not.toBeNull();
     });
 
+    it('says a result on one line', () => {
+        mount(chat([helper(1, { state: 'stopped', ended: 'finished', report: 'All links work.' })]));
+        const said = [...q('[data-helper="h1"]')!.querySelectorAll('span')].find((s) => s.textContent === 'Finished · All links work.');
+        expect(classes(said!)).toContain('truncate');
+        expect(said!.getAttribute('title')).toBe('Finished · All links work.');
+    });
+
     it('opens one with a click, and offers no click where there is nowhere to open it', () => {
         mount(chat(some(2)));
         press('[data-helper="h2"]');
@@ -248,12 +272,25 @@ describe('its report and its steps in the Agent view', () => {
     });
 });
 
+describe('a chat docked beside another page', () => {
+    it('opens its own agent’s helper, whatever page is beside it', () => {
+        Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1_400 });
+        for (const route of ['genie://settings', 'genie://agent/a2?tab=stream']) {
+            const go = vi.fn();
+            mount(beside(route, go));
+            press('[data-action="open-helper-report"]');
+            press('[data-helper="h2"]');
+            expect(go.mock.calls.map(([to]) => to as string), route).toEqual(['genie://agent/a1?tab=stream&helper=h9', 'genie://agent/a1?tab=stream&helper=h2']);
+        }
+    });
+});
+
 describe('the phone', () => {
-    const detail = (helpers: readonly HelperView[]): AgentDetail => ({
-        agent: { id: 'a1', name: 'builder', provider: 'claude', fidelity: 'declared', cwd: '/w' }, session: { ...session, ...(helpers.length > 0 ? { helpers } : {}) }, turns: 1, cost: null, refusal: null,
+    const detail = (helpers: readonly HelperView[], id = 'a1'): AgentDetail => ({
+        agent: { id, name: 'builder', provider: 'claude', fidelity: 'declared', cwd: '/w' }, session: { ...session, ...(helpers.length > 0 ? { helpers } : {}) }, turns: 1, cost: null, refusal: null,
         rows: [at('m1', { kind: 'message', speaker: 'you', peerName: null, text: 'Go on.' }), ...LEDGER],
     } as unknown as AgentDetail);
-    const phone = (helpers: readonly HelperView[]) => <MobileAgent detail={detail(helpers)} sending={false} onBack={() => {}} onSend={() => {}} onStart={() => {}} onResumeLimit={() => {}} />;
+    const phone = (helpers: readonly HelperView[], id?: string) => <MobileAgent detail={detail(helpers, id)} sending={false} onBack={() => {}} onSend={() => {}} onStart={() => {}} onResumeLimit={() => {}} />;
     it('has the same panel right above its box, bounded too', () => {
         mount(phone(some(12)));
         expect(q('[data-chat-helpers]')!.nextElementSibling!.querySelector('[data-mobile-composer]')).not.toBeNull();
@@ -261,6 +298,15 @@ describe('the phone', () => {
         expect(classes(q('[data-helpers-list]')).some((c) => c.startsWith('max-h-['))).toBe(true);
         mount(phone([]));
         expect(q('[data-chat-helpers]')).toBeNull();
+    });
+
+    it('never shows one agent’s helper on another agent’s page', () => {
+        mount(phone(some(2)));
+        press('[data-helper="h1"]');
+        // Helper ids are the provider's: another agent's own h1 is another helper.
+        mount(phone(some(2), 'a2'));
+        expect(q('[data-mobile-agent-view="a2"]')).not.toBeNull();
+        expect(q('[data-helper-work]')).toBeNull();
     });
 
     it('opens one on its work page, with its report, and goes back to all the work', () => {
