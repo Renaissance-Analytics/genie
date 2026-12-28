@@ -867,7 +867,7 @@ function ChatFlyoutBody({
                         <span className="flex min-w-0 items-baseline gap-2">
                             {contextWords}
                             {/* THE ACCOUNT IT IS REALLY ON (Tynn #1084), and each step of a move to another (Tynn #1248). */}
-                            <span data-chat-account="" className={`shrink-0 truncate ${thread.account.movesTo || thread.account.restarting || thread.account.stays ? 'text-[var(--warning-text)]' : 'text-[var(--fg-3)]'}`}
+                            <span data-chat-account="" className={`shrink-0 truncate ${accountLine(thread.account).warn || thread.account.stays ? 'text-[var(--warning-text)]' : 'text-[var(--fg-3)]'}`}
                                 title={thread.account.stays ? `It stays on ${thread.account.label}: ${thread.account.stays}` : accountLine(thread.account).title}>
                                 {thread.account.stays ? `· stays on ${thread.account.label}: ${thread.account.stays}` : `· ${accountLine(thread.account).words.replace(/^./, (c) => c.toLowerCase())}`}
                             </span>

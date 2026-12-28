@@ -893,7 +893,7 @@ function AgentViewBody({
                                 title={session.account.stays
                                     ? `It did not move to ${session.account.stays.label}: ${session.account.stays.why}. Restart on ${session.account.stays.label} now starts a new chat there.`
                                     : accountSaid!.title}
-                                className={accountInMenu ? 'sr-only' : `min-w-0 max-w-full shrink truncate text-xs ${session.account.movesTo || session.account.restarting || session.account.stays ? 'text-[var(--warning)]' : 'text-[var(--fg-3)]'}`}>
+                                className={accountInMenu ? 'sr-only' : `min-w-0 max-w-full shrink truncate text-xs ${accountSaid!.warn || session.account.stays ? 'text-[var(--warning)]' : 'text-[var(--fg-3)]'}`}>
                                 {session.account.stays
                                     ? `Stays on ${session.account.label}: ${session.account.stays.why}`
                                     : accountSaid!.words}

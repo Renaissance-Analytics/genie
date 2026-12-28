@@ -69,12 +69,14 @@ describe('the agent itself', () => {
     it('its header', () => {
         const html = renderToStaticMarkup(<AgentView agent={{ id: 'a1', name: 'atlas', provider: 'claude', fidelity: 'declared', cwd: '/w' }} session={session} rows={[]} tab="stream" lanes={null} at={null} selectedId={null} turns={3} cost={null} onNavigate={() => {}} onSelect={() => {}} onStart={() => {}} onStop={() => {}} onTakeOver={() => {}} now={() => 1} workspace={{ id: 'w', name: 'W', path: '/w' }} log={[]} ops={OPS} onMoveNow={() => {}} />);
         expect(/data-agent-runs-on[^>]*>([^<]*)</.exec(html)?.[1]).toBe(WORDS);
+        expect(/<span data-agent-runs-on[^>]*>/.exec(html)?.[0]).not.toContain('--warning');
     });
 
     it('its chat', () => {
         const thread = chatThreadFrom({ agent: { id: 'a1', name: 'atlas', provider: 'claude', fidelity: 'declared', cwd: '/w' }, session, turns: 1, cost: null, refusal: null, rows: [] } as unknown as AgentDetail, 'a1', [], () => 1);
         const html = renderToStaticMarkup(<ChatFlyout thread={thread as unknown as ChatThread} onSend={() => {}} onClose={() => {}} />);
         expect(/data-chat-account[^>]*>([^<]*)</.exec(html)?.[1]?.toLowerCase()).toBe(`· ${WORDS.toLowerCase()}`);
+        expect(/<span data-chat-account[^>]*>/.exec(html)?.[0]).not.toContain('--warning');
     });
 
     it('its row on the Dashboard, and no warning', () => {
