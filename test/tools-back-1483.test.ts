@@ -1,4 +1,5 @@
 import { createServer, type Server } from 'node:http';
+import { createServer as createTlsServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -6,13 +7,15 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { agentRecord, mintAgentId, type AgentId, type AgentRecord } from '../src/core/identity.js';
 import type { McpServerReport } from '../src/core/mcp-missing.js';
-import { REFUSED_GAP_MS, REFUSED_SPREAD_MS, REFUSED_WAIT_MAX_MS, REFUSED_WAIT_MS, refusedWaitMs, TOOLS_BACK_BOUND_MS } from '../src/core/mcp-wait.js';
+import { HOLD_MAX_MS, REFUSED_GAP_MS, REFUSED_SPREAD_MS, REFUSED_WAIT_MAX_MS, REFUSED_WAIT_MIN_MS, REFUSED_WAIT_MS, refusedWaitMs, TOOLS_BACK_BOUND_MS } from '../src/core/mcp-wait.js';
 import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
 import type { DriverEvents, SessionDriver, TurnOutcomeLike } from '../src/core/session.js';
 import { restoreAfterRelaunch } from '../src/main/relaunch-restore.js';
+import { hostHttpsFetch } from '../src/main/host-https-fetch.js';
 import { hostMcpRecovery } from '../src/main/host-mcp-recovery.js';
 import { ServerWaits, type ServerWaitsPorts, type ToolServer } from '../src/main/mcp-server-waits.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
+import { issueCa, issueLeaf } from '../src/main/x509.js';
 
 /**
  * "TOO MANY REQUESTS" FROM A TOOL SERVER IS WAITED FOR (Tynn #1483). An agent whose server failed at its start was restarted at once, in the
@@ -67,13 +70,19 @@ describe('how long it says to wait', () => {
     it.each<[string, string | null, string, number]>([
         ['the header, in seconds', '11', '', 11_000],
         ['the header, a date', 'Mon, 28 Dec 2026 14:00:40 GMT', '', 40_000],
-        ['the header before the answer', '7', '{"retry_after":30}', 7_000],
+        ['the header before the answer', '17', '{"retry_after":30}', 17_000],
         ['the answer', null, '{"error":"rate_limit_exceeded","retry_after":26}', 26_000],
         ['nothing: a minute', null, 'Too many', REFUSED_WAIT_MS],
         ['nonsense: a minute', 'soon', '{"retry_after":"later"}', REFUSED_WAIT_MS],
-        ['a date that is over: now', 'Mon, 28 Dec 2026 13:00:00 GMT', '', 0],
+        ['a date that is over: ten seconds', 'Mon, 28 Dec 2026 13:00:00 GMT', '', REFUSED_WAIT_MIN_MS],
+        ['no time at all: ten seconds', '0', '', REFUSED_WAIT_MIN_MS],
         ['a day: an hour at the most', '86400', '', REFUSED_WAIT_MAX_MS],
-    ])('%s', (_what, header, body, ms) => { expect(refusedWaitMs(header, body, NOW)).toBe(ms); });
+    ])('%s', (_what, header, body, ms) => { expect(refusedWaitMs(header, body, NOW, 1)).toBe(ms); });
+
+    it('refused again and again: the least it waits doubles from the second time on, up to an hour; what it says counts when it is longer', () => {
+        expect([1, 2, 3, 4, 9, 10, 2_000].map((n) => refusedWaitMs('0', '', NOW, n))).toEqual([10_000, 20_000, 40_000, 80_000, 2_560_000, REFUSED_WAIT_MAX_MS, REFUSED_WAIT_MAX_MS]);
+        expect([1, 2, 3].map((n) => refusedWaitMs('26', '', NOW, n))).toEqual([26_000, 26_000, 40_000]);
+    });
 });
 
 describe('the wait for one address', () => {
@@ -93,6 +102,42 @@ describe('the wait for one address', () => {
         full = false;
         await w.clock.go(1);
         expect([w.asked.map((a) => a.at - start), done, told]).toEqual([[0, 22_500], true, [22_500]]);
+    });
+
+    it('one that says "again at once" for ever is asked less and less, and another answer starts it over', async () => {
+        const says: Said[] = [...Array.from({ length: 4 }, () => ({ status: 429, header: '0' })), { status: 200 }, { status: 429, header: '0' }];
+        const w = setup(() => says.shift() ?? { status: 200 }), start = w.clock.now();
+        const first = w.waits.ready(server('one'), () => undefined);
+        await w.clock.go(150_000);
+        expect(await first).toBe(true);
+        await w.clock.go(50_000);
+        void w.waits.ready(server('one'), () => undefined);
+        await w.clock.go(20_000);
+        expect(w.asked.map((a) => a.at - start)).toEqual([0, 10_000, 30_000, 70_000, 150_000, 200_000, 210_000]);
+    });
+
+    it('a place is taken only when all addresses are free, and each address counts once', () => {
+        const w = setup(() => ({ status: 200 }));
+        expect(w.waits.turn([URL_A, `${URL_A}/second`])).toBe(0);
+        expect(w.waits.turn([URL_B, URL_A])).toBe(REFUSED_GAP_MS);
+        expect(w.waits.turn([URL_B])).toBe(0);
+    });
+
+    it('a server that keeps its answer open costs no time, and the request is ended', async () => {
+        const day = 86_400_000, from = new Date(Date.now() - day), to = new Date(Date.now() + 30 * day);
+        const ca = issueCa({ commonName: 'Tools Test CA', organization: 'Genie Test', notBefore: from, notAfter: to }), leaf = issueLeaf(ca, ['localhost'], from, to);
+        let closed: () => void = () => undefined;
+        const ended = new Promise<void>((r) => { closed = r; });
+        const tls = createTlsServer({ key: leaf.keyPem, cert: leaf.certPem }, (_req, res) => { res.on('close', closed); res.writeHead(200, { 'Content-Type': 'text/event-stream' }); res.write(': open\n\n'); });
+        await new Promise<void>((r) => { tls.listen(0, '127.0.0.1', r); });
+        try {
+            const call = hostHttpsFetch({ machineRoots: () => [ca.certPem], env: {} });
+            const waits = new ServerWaits({ post: (url, headers, body, signal) => call(url, { method: 'POST', headers: { ...headers }, body, credentials: 'omit', redirect: 'error', signal }), now: Date.now, later: () => () => undefined, random: () => 0 });
+            const at = Date.now();
+            expect(await waits.ready({ url: `https://localhost:${(tls.address() as AddressInfo).port}/mcp`, headers: {} }, () => undefined)).toBe(false);
+            await ended;
+            expect(Date.now() - at).toBeLessThan(5_000);
+        } finally { tls.closeAllConnections(); await new Promise((r) => { tls.close(r); }); }
     });
 
     it('one request asks for all of them, and none while a wait runs; another address is another matter', async () => {
@@ -130,21 +175,22 @@ describe('the wait for one address', () => {
 
     it('a real server and its own header', async () => {
         const seen: string[] = [];
-        const http: Server = createServer((req, res) => { seen.push(req.method ?? ''); if (seen.length === 1) { res.writeHead(429, { 'Retry-After': '1', 'Content-Type': 'application/json' }); res.end('{"retry_after":9}'); } else { res.writeHead(200); res.end('{}'); } });
+        const http: Server = createServer((req, res) => { seen.push(req.method ?? ''); if (seen.length === 1) { res.writeHead(429, { 'Retry-After': '12', 'Content-Type': 'application/json' }); res.end('{"retry_after":9}'); } else { res.writeHead(200); res.end('{}'); } });
         await new Promise<void>((r) => { http.listen(0, '127.0.0.1', r); });
         try {
-            const waits = new ServerWaits({ post: (url, headers, body) => fetch(url, { method: 'POST', headers: { ...headers }, body }), now: Date.now, later: (run, ms) => { const t = setTimeout(run, ms); return () => clearTimeout(t); }, random: () => 0 });
-            const at = Date.now();
+            // Its clock jumps over the wait.
+            let skew = 0;
+            const slept: number[] = [];
+            const waits = new ServerWaits({ post: (url, headers, body, signal) => fetch(url, { method: 'POST', headers: { ...headers }, body, signal }), now: () => skew, later: (run, ms) => { slept.push(ms); skew += ms; const t = setTimeout(run, 0); return () => clearTimeout(t); }, random: () => 0 });
             expect(await waits.ready({ url: `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`, headers: {} }, () => undefined)).toBe(true);
             expect(seen).toEqual(['POST', 'POST']);
-            expect(Date.now() - at).toBeGreaterThanOrEqual(990);
-            expect(Date.now() - at).toBeLessThan(8_000);
+            expect(slept).toEqual([12_000]);
         } finally { http.closeAllConnections(); await new Promise((r) => { http.close(r); }); }
     });
 });
 
 describe('Genie brings the tools back', () => {
-    function world(options: { says?: () => Said | Error; inTurn?: boolean } = {}) {
+    function world(options: { says?: () => Said | Error; inTurn?: boolean; both?: boolean } = {}) {
         const clock = clockwork(), s = toolServer(clock, options.says ?? (() => ({ status: 200 })));
         const notices: Array<[string, string]> = [], restarts: Array<{ id: string; at: number }> = [], between: Array<{ id: string; afterMs: number; may: (yes: boolean) => void }> = [];
         const runs = new Map<string, number>(), start = clock.now();
@@ -153,7 +199,7 @@ describe('Genie brings the tools back', () => {
         const recovery = hostMcpRecovery({
             notice: (id, text) => { notices.push([id, text]); }, noteSeen: () => {}, now: clock.now, later: clock.later, waits,
             restart: async (id) => { restarts.push({ id, at: clock.now() - start }); runs.set(id, (runs.get(id) ?? 1) + 1); },
-            serverOf: (id, name) => (name === 'tynn' ? server(id) : null),
+            serverOf: (id, name) => (name === 'tynn' ? server(id) : options.both ? server(id, `${URL_A}/second`) : null),
             inTurn: () => state.inTurn, runOf: (id) => runs.get(id) ?? 1,
             between: (id, afterMs) => (state.inTurn ? new Promise((may) => { between.push({ id, afterMs, may }); }) : Promise.resolve(true)),
         });
@@ -177,8 +223,8 @@ describe('Genie brings the tools back', () => {
         const says: Said[] = [{ status: 429, header: '10' }, { status: 429, header: '10' }];
         const w = world({ says: () => says.shift() ?? { status: 200 } });
         w.recovery.heard('a', [failed()]);
-        await w.clock.go(20_000);
-        expect([w.notices.length, w.asked.length, w.restarts]).toEqual([1, 3, [{ id: 'a', at: 20_000 }]]);
+        await w.clock.go(30_000);
+        expect([w.notices.length, w.asked.length, w.restarts]).toEqual([1, 3, [{ id: 'a', at: 30_000 }]]);
     });
 
     it('in a turn: the chat says that the turn is not cut for it, and it is asked for the five minutes from when the server was ready', async () => {
@@ -205,6 +251,13 @@ describe('Genie brings the tools back', () => {
         expect([w.restarts, w.between.length]).toEqual([[], 1]);
         w.between[0]!.may(true);
         await w.clock.settle();
+        expect(w.restarts).toHaveLength(1);
+    });
+
+    it('two servers at one address: it comes back all the same', async () => {
+        const w = world({ both: true });
+        w.recovery.heard('a', [failed('genie'), failed()]);
+        await w.clock.go(1_000);
         expect(w.restarts).toHaveLength(1);
     });
 
@@ -271,7 +324,7 @@ describe('Genie starts with many agents', () => {
         await restoreAfterRelaunch({
             safeMode: () => false, pending: async () => ({ running: ids, interrupted: [] }), started: async () => {},
             schedule: (fn, ms) => { clock.later(() => { void fn(); }, ms); },
-            start: async (id) => { await waits.hold(); started.push({ id, at: clock.now() - begin }); },
+            start: async (id) => { await waits.hold(id); started.push({ id, at: clock.now() - begin }); },
         });
         await clock.go(9 * 3_000 + 1);
         expect(started.map((x) => x.at)).toEqual(Array.from({ length: 10 }, (_, i) => i * 3_000));
@@ -287,6 +340,24 @@ describe('Genie starts with many agents', () => {
         expect(Math.min(...gaps)).toBeGreaterThanOrEqual(3_000);
         // Never more than twenty in any minute.
         for (const t of at) expect(at.filter((x) => x >= t && x < t + 60_000).length).toBeLessThanOrEqual(21);
+    });
+});
+
+describe('a server that is full for an hour', () => {
+    it('no agent is held for longer than two minutes, then it starts, and the log says so', async () => {
+        const clock = clockwork(), log: string[] = [], started: Array<{ id: string; at: number }> = [], begin = clock.now();
+        const s = toolServer(clock, () => ({ status: 429, header: '3600' }));
+        const waits = new ServerWaits({ post: s.post, now: clock.now, later: clock.later, random: () => 0, log: (l) => { log.push(l); } });
+        void waits.ready(server('first'), () => undefined);
+        void waits.ready(server('first', URL_B), () => undefined);
+        await clock.settle();
+        for (const [i, id] of ['atlas', 'vega', 'lyra'].entries()) clock.later(() => { void waits.hold(id).then(() => { started.push({ id, at: clock.now() - begin }); }); }, i * 3_000);
+        await clock.go(HOLD_MAX_MS - 1);
+        expect(started).toEqual([]);
+        await clock.go(10_000);
+        expect(started).toEqual([{ id: 'atlas', at: 120_000 }, { id: 'vega', at: 123_000 }, { id: 'lyra', at: 126_000 }]);
+        expect(log.filter((l) => l.startsWith('atlas'))).toEqual(['atlas is started now: held for 2 minutes for tools.example.invalid, other.example.invalid, still full']);
+        waits.close();
     });
 });
 
