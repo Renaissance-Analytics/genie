@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { JsonObject } from '@particle-academy/prism-mcp';
@@ -7,6 +7,7 @@ import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity
 import { AttentionStore } from '../src/main/attention-store.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import { genieTools, type Caller, type Registration } from '../src/main/mcp-tools.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * WHO HAS ACCESS TO AN AGENT IS LIVE (genie#1188; the owner, 2026-10-25: "I should not have to restart an agent when I
@@ -41,7 +42,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-    await rm(dir, { recursive: true, force: true });
+    await rmHome(dir, { recursive: true, force: true });
 });
 
 async function inboxTool(args: JsonObject) {

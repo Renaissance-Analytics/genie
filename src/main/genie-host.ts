@@ -87,6 +87,7 @@ import type { Headroom, ReadingStamp } from '../core/headroom.js';
 import { ReadingAttribution } from '../core/reading-attribution.js';
 import { LIMIT_ALERTS_SETTING, LimitAlertService, LimitNoticeBook, parseLimitAlerts } from '../core/limit-alerts.js';
 import { StalledTurnBook } from '../core/hung-call.js';
+import { mailClosedDeckItem } from '../core/mail-closed.js';
 import { notSavedDeckItem } from '../core/not-saved.js';
 import { AccountStaysNotices, type FailedMove } from '../core/account-stays.js';
 import { SWITCH_OFFER_WINDOWS_SETTING, SwitchOfferService } from '../core/switch-offer.js';
@@ -2852,6 +2853,8 @@ async function main(): Promise<void> {
         const agent = hostRegistry.find(agentId);
         return agent ? [notSavedDeckItem({ agentId, agentName: agent.name, workspaceId: agent.workspaceId, state })] : [];
     });
+    // The agents' mail, while it cannot be opened (Tynn #1257).
+    const mailClosed = () => { const closed = own.inbox.closed(); return closed ? [mailClosedDeckItem(closed)] : []; };
     // What somebody else let an agent do, while it waits for the person's word (Tynn #1277).
     const waitsSeen = Date.now();
     const agentsWider = () => settingsQueue.waiting().flatMap((w) => { const agent = hostRegistry.find(w.agentId); return agent ? [widerDeckItem(agent, w, waitsSeen)] : []; });
@@ -2862,7 +2865,7 @@ async function main(): Promise<void> {
         // What its hosting asks, and what waits for a window to ask it in (WindowElevation): before the split a window read the
         // latter from the hosting replica's dump; genie-host's own Deck says it now, to deck.watch and every client (2g-4d E2b).
         trust: [...(hostingStack?.trustDeckItems() ?? []), ...hostingElevation.deckItems()],
-        notices: [...attachHost.items(), ...limitNotices.items(Date.now()), ...playwrightInstaller.items(), ...phpPatchNotices.items(), ...stalledTurns.items(), ...chatsNotSaved(), ...accountStays.items(), ...agentsWider(), ...securityNotices.items(), ...complianceHeld.items(), ...councilNotices.notices()],
+        notices: [...attachHost.items(), ...limitNotices.items(Date.now()), ...playwrightInstaller.items(), ...phpPatchNotices.items(), ...stalledTurns.items(), ...chatsNotSaved(), ...mailClosed(), ...accountStays.items(), ...agentsWider(), ...securityNotices.items(), ...complianceHeld.items(), ...councilNotices.notices()],
         attention: own.attention,
         inbox: own.inbox,
         agents: phoneAgents(), workspaceColor: path => workspaceColors.colorOf(path),
@@ -2873,6 +2876,8 @@ async function main(): Promise<void> {
     activityRecorder.deckReadable((id) => (id.startsWith(TYNN_APPROVAL_DECK_PREFIX) ? tynnApprovals.isRead(id) : id.startsWith(COUNCIL_DECK_PREFIX) ? councilNotices.isRead() : true));
     // A PHP security patch Genie installed by itself (Tynn #1066) is on the Deck at once, not at the next estate change.
     phpPatchNotices.onChange(() => phoneRegistry.touch());
+    // Open again: what an earlier run promised an agent is sent now, as at a start.
+    own.inbox.onOpen((open) => { phoneRegistry.touch(); if (open) void complianceMail.tellLost(); });
     // A security alert raised, handled by an agent or dismissed (Tynn #1118) is on the Deck at once.
     securityNotices.onChange(() => phoneRegistry.touch());
     tynnApprovals.onChange(() => phoneRegistry.touch());
@@ -3200,6 +3205,7 @@ async function main(): Promise<void> {
             phpPatchNotices: { dismiss: (id) => phpPatchNotices.dismiss(id) },
             securityNotices: { dismiss: (id) => securityNotices.dismiss(id) },
             saveChat: (agentId) => host.saveChat(agentId as AgentId),
+            openMail: (empty) => (empty ? own.inbox.startEmpty() : own.inbox.openNow()),
             // A stalled turn's Stop / Restart / Dismiss (Tynn #855): on this host's session host; Restart is the one Restart.
             stalledTurns: { act: async (agentId, action) => {
                 if (!stalledTurns.has(agentId)) return false;
@@ -4188,6 +4194,8 @@ async function main(): Promise<void> {
             await appInboxDoor.close().catch(() => undefined);
             await gappServer?.close().catch(() => undefined);
             await takeOverFilesGone();
+            // After every door mail comes in by, and before the next host may open it (Tynn #1257).
+            await own.inbox.close();
             // From here nobody can reach this host and the next one may start, which takes this one's saves for over (Tynn #1338):
             // so a record that cannot be removed does not stop it from ending.
             server.close();
