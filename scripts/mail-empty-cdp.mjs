@@ -5,8 +5,8 @@
  *
  *   dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/mail-empty-cdp.mjs [out-dir]
  *
- * Ten workspaces, two of them with mail at first: 16 and 240; and 2 of an inbox that is gone, so of no workspace. The question about the 240 is open while one more arrives; Mailpit is
- * paused while they go, so that what the button says meanwhile is seen. What is left is asked of Mailpit itself, not of the page.
+ * Ten workspaces, two of them with mail at first: 16 and 240; and 2 of an inbox that is gone, so of no workspace. The question about the 240 is open while one more arrives. A gate of this
+ * script stands before Mailpit's port meanwhile: it slows the deleting so that it is seen, and stops it half way. What is left is asked of Mailpit itself, not of the page.
  *
  * Pictures of each state, light and dark: the page at the mockup's 1080 x 800, the window at 1024 with the chat open, and at 390.
  * Exit 0 all proven; 1 a check failed; 2 cannot run here.
@@ -18,6 +18,7 @@ import { appVersion, closeWhatsNew, WHATS_NEW_SEEN } from './cdp-whats-new.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer, request } from 'node:http';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -42,6 +43,28 @@ async function wait(read, ms = 30_000, every = 150) { const end = Date.now() + m
 async function until(label, read, ms) { const v = await wait(read, ms); demand(v, `${label} was not ready`); return v; }
 function docker(...args) { const r = spawnSync('docker', args, { encoding: 'utf8', timeout: 180_000 }); return { ok: r.status === 0, out: `${r.stdout ?? ''}${r.stderr ?? ''}`.trim() }; }
 
+/** Before Mailpit's API, for new connections of this machine: `before` each delete waits or refuses. Everything else passes as it is. */
+const GATE = 31431;
+const gate = { before: async () => true, deletes: 0, server: null, rule: null };
+function sudo(...args) { const r = spawnSync('sudo', ['-n', ...args], { encoding: 'utf8', timeout: 60_000 }); demand(r.status === 0, `sudo ${args.join(' ')}: ${(r.stderr ?? '').trim()}`); }
+async function gateUp() {
+    const ip = docker('inspect', '-f', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', OWN).out;
+    gate.server = createServer(async (req, res) => {
+        if (req.method === 'DELETE') { gate.deletes += 1; if (!(await gate.before(gate.deletes))) { req.resume(); res.writeHead(503).end('stopped by the test'); return; } }
+        const on = request({ host: ip, port: 8025, method: req.method, path: req.url, headers: req.headers }, (from) => { res.writeHead(from.statusCode, from.headers); from.pipe(res); });
+        on.on('error', () => res.destroy());
+        req.pipe(on);
+    });
+    await new Promise((ok, no) => { gate.server.once('error', no); gate.server.listen(GATE, '127.0.0.1', ok); });
+    const rule = ['OUTPUT', '-p', 'tcp', '-d', '127.0.0.1', '--dport', String(own().publishedPorts.ui), '-j', 'REDIRECT', '--to-ports', String(GATE)];
+    sudo('iptables', '-t', 'nat', '-I', ...rule); gate.rule = rule;
+    await sleep(7_000); // what Genie still had open goes past it
+}
+function gateDown() {
+    if (gate.rule) { try { sudo('iptables', '-t', 'nat', '-D', ...gate.rule); } catch (e) { console.log(`NOTE ${e.message}`); } gate.rule = null; }
+    gate.server?.close(); gate.server?.closeAllConnections(); gate.server = null;
+}
+
 /** Mails over SMTP as apps send them. Whoever sends a mail has it too (core/mail-routing), so each is sent by the inbox it is for. */
 async function send(port, mails) {
     for (let i = 0; i < mails.length;) {
@@ -53,7 +76,7 @@ async function send(port, mails) {
 }
 function sendAs(user, port, mails) {
     const talk = ['EHLO app.example.test'], login = Buffer.from(['', user, PASSWORD].join(String.fromCharCode(0))).toString('base64');
-    for (const m of mails) talk.push(`MAIL FROM:<${m.address ?? 'noreply@example.test'}>`, `RCPT TO:<${m.to}>`, 'DATA', `From: ${m.from} <${m.address ?? 'noreply@example.test'}>\r\nTo: ${m.to}\r\nSubject: ${m.subject}\r\n\r\n${m.text}\r\n.`);
+    for (const m of mails) talk.push(`MAIL FROM:<${m.address ?? 'noreply@example.test'}>`, `RCPT TO:<${m.to}>`, ...(m.too ? [`RCPT TO:<${m.too}>`] : []), 'DATA', `From: ${m.from} <${m.address ?? 'noreply@example.test'}>\r\nTo: ${[m.to, ...(m.too ? [m.too] : [])].join(', ')}\r\nSubject: ${m.subject}\r\n\r\n${m.text}\r\n.`);
     talk.push('QUIT');
     return new Promise((ok, no) => {
         const s = connect(port, '127.0.0.1');
@@ -184,12 +207,12 @@ const TO = (workspace) => `app@${workspace}.mail.gen`;
 const INVITE = { from: 'Storefront', to: TO('storefront'), subject: 'You are invited to join the Winter Sale team', text: 'Accept the invitation to start working' };
 const bill = (subject, text) => ({ from: 'Billing', to: TO('billing-portal'), subject, text });
 const shop = (subject, text) => ({ ...INVITE, subject, text });
-/** Oldest first: 240 for one, 16 for the other, the last of them as in the mockup. */
+/** Oldest first: 240 for one, 16 for the other, one of them for both; the last of them as in the mockup. */
 const GONE = TO('old-project');
 const FIRST = [
     ...['For no workspace', 'For no workspace either'].map((subject) => ({ from: 'Sample', to: GONE, subject, text: 'Its inbox was deleted since' })),
-    ...Array.from({ length: 234 }, (_, i) => bill(`Invoice 2026-${String(100 + i).padStart(4, '0')}`, 'Your invoice is attached to this mail')),
-    ...Array.from({ length: 12 }, (_, i) => shop(`Your order ${10400 + i} is on its way`, 'Two parcels, expected on Tuesday')),
+    ...Array.from({ length: 234 }, (_, i) => ({ ...bill(`Invoice 2026-${String(100 + i).padStart(4, '0')}`, 'Your invoice is attached to this mail'), ...(i === 0 ? { too: TO('storefront') } : {}) })),
+    ...Array.from({ length: 11 }, (_, i) => shop(`Your order ${10400 + i} is on its way`, 'Two parcels, expected on Tuesday')),
     bill('Your weekly usage', '1,204 requests, 12 seats'), shop('Your order 10482 is on its way', 'Two parcels, expected on Tuesday'),
     bill('Payment failed, we try again on Friday', 'Nothing to do if your card is valid'), bill('Invoice 2026-0417', 'Your invoice is attached to this mail'),
     shop('Reset your password', 'Someone asked to reset the password'), bill('Your card ends next month', 'Add another card so nothing stops'), bill('Payment received', 'Thank you. We received 48.00 for invoice 2026-0417'),
@@ -204,7 +227,7 @@ try {
     dockerMine = true;
     const pulled = docker('pull', SAME_IMAGE); demand(pulled.ok, `the Mailpit image did not come from GHCR: ${pulled.out.slice(-300)}`);
     demand(docker('tag', SAME_IMAGE, IMAGE).ok, 'the image could not be named');
-    demand(FIRST.filter((m) => m.from === 'Billing').length === 240 && FIRST.length === 258, 'the mails are not 240, 16 and 2');
+    demand(FIRST.filter((m) => m.from === 'Billing').length === 240 && FIRST.length === 257, 'the mails are not 240, 16 and 2, one of them twice');
 
     const hashed = await hash(PASSWORD, 10), BOOK = join(runtime, 'mail-inboxes.json');
     const inbox = (name, i) => ({ id: `inbox_${i}`, workspaceId: `ws-${name}`, name: 'app', address: TO(name), smtpUser: TO(name), createdAt: 0, hash: hashed });
@@ -222,7 +245,7 @@ try {
     docker('start', OWN);
     demand(await wait(async () => (await held()).length === 0), 'Mailpit is not up without Genie');
     await send(own().publishedPort, FIRST);
-    demand((await held()).length === 258, `Mailpit holds ${(await held()).length} of 258`);
+    demand((await held()).length === 257, `Mailpit holds ${(await held()).length} of 257`);
     { const book = json(BOOK); demand(book.inboxes.length === 11, 'the book of inboxes is not as it was written'); writeFileSync(BOOK, JSON.stringify({ ...book, inboxes: book.inboxes.filter((i) => i.address !== GONE) }), { mode: 0o600 }); }
     { const s = json(SETTINGS); delete s.mail_kept_days; writeFileSync(SETTINGS, JSON.stringify(s)); }
     await launch();
@@ -232,10 +255,10 @@ try {
     await pictures('7-asked-once-after-the-update');
     await press('[data-action="mail-keep-all"]');
     check('1b', await gone('[data-mail-ask-keep]') && await wait(() => json(SETTINGS)?.mail_kept_days === 'none', 10_000), 'Keep them is kept, and the question goes');
-    check('1c', (await held()).length === 258, 'nothing went by age');
+    check('1c', (await held()).length === 257, 'nothing went by age');
 
-    check('2a', JSON.stringify(await wait(async () => { const c = await chips(); return c.length === 4 ? c : null; })) === JSON.stringify(['All 258*', 'billing-portal 240', 'storefront 16', 'No workspace 2']), 'a button for each workspace that has mail', await chips());
-    check('2b', await says('[data-mail-total]', '258 mails') && await says('[data-mail-newest]', 'The newest 100 of 258'), 'all of it is counted, past the page');
+    check('2a', JSON.stringify(await wait(async () => { const c = await chips(); return c.length === 4 ? c : null; })) === JSON.stringify(['All 257*', 'billing-portal 240', 'storefront 16', 'No workspace 2']), 'a button for each workspace that has mail', await chips());
+    check('2b', await says('[data-mail-total]', '257 mails') && await says('[data-mail-newest]', 'The newest 100 of 257'), 'all of it is counted, past the page');
     await press('[data-mail-item]:nth-child(1)');
     await ev(() => { const r = [...document.querySelectorAll('[data-mail-item]')].find((x) => x.textContent.includes('Invoice 2026-0418')); r?.click(); return true; });
     await there('[data-mail-open]');
@@ -249,39 +272,57 @@ try {
     check('3a', await says('[data-mail-picked]', '3 picked'), 'three with a tick are counted');
     await pictures('2-three-picked');
     await show('ws-billing-portal');
-    check('3b', await says('[data-mail-picked]', '0 picked') && (await held()).length === 258, 'another workspace shown: no tick is left, and nothing went');
+    check('3b', await says('[data-mail-picked]', '0 picked') && (await held()).length === 257, 'another workspace shown: no tick is left, and nothing went');
     await show('all');
     await wait(() => ev((id) => document.querySelector(`[data-mail-item="${id}"]`) !== null, picks[0]));
     for (const id of picks) await press(`[data-mail-item="${id}"]`);
     await press('[data-action="mail-delete-picked"]');
-    check('3c', await says('[data-mail-total]', '255 mails') && await chip('storefront 13'), 'they go, and the counts with them', await chips());
+    check('3c', await says('[data-mail-total]', '254 mails') && await chip('storefront 13'), 'they go, and the counts with them', await chips());
     const left = (await held()).map((m) => m.ID);
-    check('3d', left.length === 255 && picks.every((id) => !left.includes(id)), 'Mailpit has the others, all of them');
+    check('3d', left.length === 254 && picks.every((id) => !left.includes(id)), 'Mailpit has the others, all of them');
 
     await show('ws-billing-portal');
     check('4a', await chip('billing-portal 240*') && await says('[data-mail-newest]', 'The newest 100 of 240'), 'one workspace shown', await chips());
+    await pictures('1b-one-workspace-chosen');
+    await gateUp();
     await press('[data-action="mail-empty"]');
-    check('4b', await says('body', 'Delete all 240 mails of billing-portal?') && await says('body', 'This cannot be undone.'), 'the question names how many, and whose');
+    check('4b', await says('[data-mail-question]', 'Delete all 240 mails of billing-portal?') && await says('[data-mail-question]', '1 of them is another workspace’s too. This cannot be undone.'), 'the question names how many, and whose');
     await pictures('3-the-question');
     await send(own().publishedPort, [bill('It came while the question was open', 'Late')]);
     check('4c', await chip('billing-portal 241*') && await textOf('[data-action="mail-empty-confirm"]') === 'Delete 240 mails', 'one more arrives: it is counted, and the question is about the 240', await chips());
-    docker('pause', OWN);
+    // The first hundred go once the picture is taken; the next are refused.
+    let let1 = () => {};
+    const first = new Promise((ok) => { let1 = ok; });
+    gate.deletes = 0; gate.before = async (n) => { if (n === 1) await first; return n === 1; };
     await press('[data-action="mail-empty-confirm"]');
     check('4d', await says('[data-action="mail-empty-confirm"]', 'Deleting 240 mails', 5_000), 'it says that it works');
-    const b = await box();
-    await shot(`4-deleting_page-1080_${await ev(() => document.documentElement.getAttribute('data-theme'))}`, b);
-    docker('unpause', OWN);
-    check('4e', await gone('[data-mail-question], [data-action="mail-empty-confirm"]', 30_000) && await chip('billing-portal 1*'), 'they are gone', await chips());
-    check('4f', (await heldFor('billing-portal')).map((m) => m.Subject).join() === 'It came while the question was open' && (await heldFor('storefront')).length === 13, 'Mailpit has the late one, and all of the other workspace');
+    await pictures('4-deleting', ['wide', '390']);
+    let1();
+    check('4e', await says('[data-action-refused="mail.delete"]', '140 of the 240 are still here.') && await says('[data-action="mail-empty-confirm"]', 'Delete 140 mails') && await chip('billing-portal 141*'), 'STOPPED HALF WAY: why, how many are left, and the counts follow', { said: await textOf('[data-action-refused="mail.delete"]'), chips: await chips(), deletes: gate.deletes });
+    await pictures('4b-stopped-half-way', ['wide', '390']);
+    // Again, for the rest; the question is closed with Escape while they go.
+    let go2 = () => {};
+    const second = new Promise((ok) => { go2 = ok; });
+    gate.before = async () => { await second; return true; };
+    await press('[data-action="mail-empty-confirm"]');
+    await says('[data-action="mail-empty-confirm"]', 'Deleting 140 mails', 5_000);
+    for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    check('4f', await gone('[data-mail-question]') && await says('[data-mail-emptying]', 'Deleting 140 mails of billing-portal'), 'closed with Escape while they go: the page says that it goes on', await textOf('[data-mail-emptying]'));
+    await pictures('4c-deleting-with-the-question-closed', ['wide', '390']);
+    go2();
+    check('4g', await gone('[data-mail-emptying]', 30_000) && await chip('billing-portal 1*') && await wait(async () => (await ev(() => document.querySelectorAll('[data-mail-item]').length)) === 1), 'they are gone, from the list and the counts', await chips());
+    check('4h', (await heldFor('billing-portal')).map((m) => m.Subject).join() === 'It came while the question was open' && (await heldFor('storefront')).length === 12, 'Mailpit has the late one, and all of the other workspace');
 
     check('5a', await chip('No workspace 2'), 'mail of no workspace has a button', await chips());
     await show('');
+    await wait(async () => (await ev(() => document.querySelectorAll('[data-mail-item]').length)) === 2);
+    await pictures('11-no-workspace', ['wide', '390']);
     await press('[data-action="mail-read-all"]');
     check('5b', await wait(async () => (await held()).filter((m) => !m.Read).every((m) => (m.To ?? [])[0]?.Address !== GONE)) && (await heldFor('storefront')).some((m) => !m.Read), 'Mark these read marks those, and no other workspace’s');
     await press('[data-action="mail-empty"]');
     check('5c', await says('body', 'Delete all 2 mails of no workspace?'), 'the question about them');
     await press('[data-action="mail-empty-confirm"]');
-    check('5d', await wait(async () => (await held()).length === 14) && await chip('All 14*'), 'they can be emptied by themselves; then all is shown again', await chips());
+    check('5d', await wait(async () => (await held()).length === 13) && await chip('All 13*'), 'they can be emptied by themselves; then all is shown again', await chips());
 
     await send(own().publishedPort, WORKSPACES.slice(2).flatMap((name, i) => Array.from({ length: i + 1 }, () => ({ from: 'Sample', to: TO(name), subject: 'A sample mail', text: 'From a workspace of its own' }))));
     check('6a', await wait(async () => (await chips()).length === 11), 'ten workspaces with mail', await chips());
@@ -290,6 +331,26 @@ try {
     await show(`ws-${LONG}`);
     check('6b', await wait(async () => (await chips()).some((c) => c.endsWith('*') && c.startsWith('customer-support'))), 'the longest name can be pressed at 1024');
     await pictures('9-a-long-name', ['1024', '390']);
+
+    // Refused once its question was put away with the cross.
+    await wide();
+    await show('ws-returns');
+    let go3 = () => {};
+    const third = new Promise((ok) => { go3 = ok; });
+    gate.before = async () => { await third; return false; };
+    await press('[data-action="mail-empty"]');
+    await says('[data-mail-question]', 'Delete all 8 mails of returns?');
+    await press('[data-action="mail-empty-confirm"]');
+    await says('[data-action="mail-empty-confirm"]', 'Deleting 8 mails', 5_000);
+    await press('[data-mail-question] [aria-label="Close"]');
+    await gone('[data-mail-question]');
+    go3();
+    check('6c', await says('[data-mail-emptying]', '8 of the 8 are still here.') && (await heldFor('returns')).length === 8, 'refused with the question closed: the page says why', await textOf('[data-mail-emptying]'));
+    await pictures('4d-stopped-with-the-question-closed', ['wide', '390']);
+    await press('[data-action="mail-emptying-dismiss"]');
+    check('6d', await gone('[data-mail-emptying]'), 'and it can be put away');
+    gateDown();
+    await sleep(7_000);
 
     await show('all');
     docker('stop', '-t', '1', OWN);
@@ -302,7 +363,7 @@ try {
     await go('genie://dashboard'); await sleep(500); await go('genie://mail');
     await there('[data-action="mail-empty"]', 60_000);
     await press('[data-action="mail-empty"]');
-    check('7b', await says('body', 'Delete all 50 mails?'), 'all of it is asked about too', (await held()).length);
+    check('7b', await says('body', 'Delete all 49 mails?'), 'all of it is asked about too', (await held()).length);
     await press('[data-action="mail-empty-confirm"]');
     check('7c', await there('[data-mail-empty]') && (await held()).length === 0, 'nothing is left');
     await pictures('5-nothing-left');
@@ -317,7 +378,7 @@ try {
     failure = e.stack ?? String(e); console.error(failure);
     try { await shot('99-failed'); } catch { /* no window */ }
 } finally {
-    if (dockerMine) docker('unpause', OWN);
+    gateDown();
     await endGenie();
     try { writeFileSync(join(OUT, 'genie-host.log'), readFileSync(join(root, '.genie', 'logs', 'genie-host.log'))); } catch { /* none */ }
     if (dockerMine) { docker('rm', '-f', '-v', OWN); docker('volume', 'rm', `${OWN}-data`); }

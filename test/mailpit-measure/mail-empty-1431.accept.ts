@@ -1,4 +1,8 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { containerPlan } from '../../src/core/services.js';
@@ -13,14 +17,30 @@ import { MAILPIT_MEASURED_IMAGE } from './mailpit-image.js';
  *    refusal in main/mailpit-reader.ts stands on what 1.30 does and not on its documentation;
  *  - a list that names a mail which is gone: whether the others go, and whether Mailpit still answers after it;
  *  - Genie's own delete, mark all read and events over it.
+ *
+ * Windows' test machines have no Docker: MAIL_EMPTY_MAILPIT=<mailpit.exe> has it measured on Mailpit's own Windows build.
  */
 const run = promisify(execFile);
 const docker = async (...args: string[]) => (await run('docker', args, { maxBuffer: 16 * 1024 * 1024 })).stdout.trim();
 const finding = (name: string, value: unknown) => { console.log(`MAILPIT_FINDING ${name} ${JSON.stringify(value)}`); };
 const SEND = { user: 'genie', password: ['Empty', 'Measure', '0001'].join('-') };
 
+const EXE = process.env.MAIL_EMPTY_MAILPIT ?? '';
 let name = '';
 let base = '';
+let own: { at: string; child: ChildProcess } | null = null;
+const freePort = () => new Promise<number>((ok, no) => { const s = createServer(); s.on('error', no); s.listen(0, '127.0.0.1', () => { const { port } = s.address() as { port: number }; s.close(() => ok(port)); }); });
+/** The one this test started, and no other. */
+async function end(): Promise<void> {
+    if (name) await docker('rm', '-f', '-v', name).catch(() => '');
+    name = '';
+    const was = own;
+    own = null;
+    if (!was) return;
+    if (was.child.exitCode === null) { const over = new Promise((r) => was.child.once('exit', r)); was.child.kill(); await over; }
+    rmSync(was.at, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+}
+const logged = async () => (own ? readFileSync(join(own.at, 'log.txt'), 'utf8').slice(-2000) : await run('docker', ['logs', '--tail', '8', name]).then((r) => `${r.stdout}${r.stderr}`, (e: unknown) => String(e)));
 const api = (path: string, init?: RequestInit) => fetch(`${base}${path}`, { ...init, signal: AbortSignal.timeout(15_000) });
 const held = async () => ((await (await api('/api/v1/messages?limit=500')).json()) as { messages: Array<{ ID: string; Read: boolean; Subject: string }> }).messages;
 const send = async (subject: string) => {
@@ -32,11 +52,18 @@ const fill = async (n: number) => { for (let i = 0; i < n; i++) await send(`mail
 const change = (method: 'DELETE' | 'PUT', body: string) => api('/api/v1/messages', { method, headers: { 'Content-Type': 'application/json' }, body });
 
 async function start(): Promise<void> {
-    if (name) await docker('rm', '-f', '-v', name).catch(() => '');
+    await end();
     name = `genie-mail-empty-${process.pid}-${Date.now()}`;
     const plan = containerPlan({ engine: 'mailpit', major: '1.30', scope: { kind: 'shared' }, publishedPort: 1, surfacePorts: { ui: 2 }, credentials: SEND });
-    await docker('run', '-d', '--name', name, '-p', '127.0.0.1::8025', '-v', '/data', ...Object.entries(plan.env).flatMap(([k, v]) => ['-e', `${k}=${v}`]), MAILPIT_MEASURED_IMAGE);
-    base = `http://127.0.0.1:${/:(\d+)\s*$/m.exec(await docker('port', name, '8025/tcp'))![1]}`;
+    if (EXE) {
+        name = '';
+        const at = mkdtempSync(join(tmpdir(), 'mail-empty-measure-')), [ui, smtp] = [await freePort(), await freePort()];
+        const child = spawn(EXE, ['--listen', `127.0.0.1:${ui}`, '--smtp', `127.0.0.1:${smtp}`, '--log-file', join(at, 'log.txt')], { env: { ...process.env, ...plan.env, MP_DATABASE: join(at, 'mailpit.db') }, stdio: 'ignore', windowsHide: true });
+        child.on('error', () => {}); // said by the wait below
+        own = { at, child };
+        base = `http://127.0.0.1:${ui}`;
+    } else await docker('run', '-d', '--name', name, '-p', '127.0.0.1::8025', '-v', '/data', ...Object.entries(plan.env).flatMap(([k, v]) => ['-e', `${k}=${v}`]), MAILPIT_MEASURED_IMAGE);
+    if (!EXE) base = `http://127.0.0.1:${/:(\d+)\s*$/m.exec(await docker('port', name, '8025/tcp'))![1]}`;
     for (let i = 0; i < 120; i++) {
         try { if ((await api('/readyz')).ok) return; } catch { /* not listening yet */ }
         await new Promise((r) => setTimeout(r, 250));
@@ -44,10 +71,10 @@ async function start(): Promise<void> {
     throw new Error('Mailpit did not become ready');
 }
 
-beforeAll(async () => { await docker('pull', MAILPIT_MEASURED_IMAGE); }, 180_000);
+beforeAll(async () => { if (!EXE) await docker('pull', MAILPIT_MEASURED_IMAGE); else if (!existsSync(EXE)) throw new Error('MAIL_EMPTY_MAILPIT names no file'); }, 180_000);
 // A new one for each: one of these may leave it hanging, which is what is measured.
 beforeEach(start, 60_000);
-afterAll(async () => { if (name) await docker('rm', '-f', '-v', name).catch(() => ''); });
+afterAll(end);
 
 describe('what Mailpit 1.30 does with an empty list', () => {
     it.each([['{"IDs":[]}'], ['{}'], ['']])('DELETE with %j deletes every mail', async (body) => {
@@ -85,7 +112,7 @@ describe('a list that names a mail which is gone', () => {
         const said = await change('DELETE', JSON.stringify({ IDs: ids })).then(async (r) => `${r.status} ${await r.text()}`, (e: unknown) => String(e));
         const after = await held().then((m) => m.length as number | string, (e: unknown) => String(e));
         const stores = await send('after it').then(() => true, (e: unknown) => String(e));
-        const log = await run('docker', ['logs', '--tail', '8', name]).then((r) => `${r.stdout}${r.stderr}`, (e: unknown) => String(e));
+        const log = await logged();
         finding('delete-with-a-gone-id', { said, after, stores, log });
         // Whichever it is, Genie never sends one: PersonMail names only what Mailpit still lists.
         expect(said).toBeDefined();
