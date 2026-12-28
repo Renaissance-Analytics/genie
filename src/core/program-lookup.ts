@@ -143,6 +143,12 @@ export function findBatchFile(name: string, ports: LookupPorts = { platform: pro
     return onPath(/\.(cmd|bat)$/i.test(name) ? [name] : [`${name}.cmd`, `${name}.bat`], ports);
 }
 
+/** The first program or batch file by this name on PATH, whichever folder comes first: what a shell would start. Windows only. */
+export function findStartable(name: string, ports: LookupPorts = { platform: process.platform, env: process.env }): string | null {
+    if (ports.platform !== 'win32' || /[\\/]/.test(name)) return null;
+    return onPath([`${name}.com`, `${name}.exe`, `${name}.bat`, `${name}.cmd`], ports);
+}
+
 /**
  * Windows always runs a batch file through cmd, so an argument can be a command to it however it's quoted. The argument
  * that can't go to one, or `null`. fancy-pty refuses the same set, from 0.5.0.

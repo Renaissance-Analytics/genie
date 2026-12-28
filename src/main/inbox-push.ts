@@ -45,7 +45,13 @@ import { AppTurnBudget, appDelivery, isAppCaused, type AppDelivery, type AppWake
  * session reads idle now (2026-11-01), and this still keys on `promptable`: a session still starting is idle too.
  */
 export interface InboxPushPorts {
-    readonly inbox: { onSend(listener: (to: string, message?: { readonly from: string }) => void): () => void };
+    readonly inbox: {
+        onSend(listener: (to: string, message?: { readonly from: string }) => void): () => void;
+        /** The mail could not be opened, and is (Tynn #1257): nothing of what is in it was announced. */
+        onOpen?(listener: (open: boolean) => void): () => void;
+    };
+    /** Every agent, for `onOpen`: the ones with a session are told of their unread mail, once. A stopped one is not started for old mail. */
+    readonly agents?: (() => readonly string[]) | undefined;
     readonly host: {
         subscribe(listener: (agentId: AgentId) => void): () => void;
         /**
@@ -315,10 +321,12 @@ export function wireInboxPush(ports: InboxPushPorts): () => void {
         arrived(to);
     });
     const offHost = host.subscribe((agentId) => push(agentId));
+    const offOpen = inbox.onOpen?.((open) => { if (open) for (const id of ports.agents?.() ?? []) if (host.runOf(id as AgentId) !== null) push(id); });
     return () => {
         disposed = true;
         offSend();
         offHost();
+        offOpen?.();
         for (const cancel of [...coalescing.values(), ...deferred.values(), ...retrying.values()]) cancel();
         retryStates.clear();
         coalescing.clear();

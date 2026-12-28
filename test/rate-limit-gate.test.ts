@@ -61,6 +61,17 @@ describe('readings from the provider’s own rate-limit detail', () => {
 });
 
 describe('the gate', () => {
+    it('read again after the reset, with room: it holds nothing any more, without the two minutes; a window still ahead does (Tynn #1428)', () => {
+        const gate = new RateLimitGate();
+        gate.report(claude, limitReadingsFromMeta(claudeMeta({ status: 'rejected' })), T0, null);
+        gate.readAfterReset(claude, T0 + 89 * MIN);
+        expect(gate.view(claude, T0 + 89 * MIN).state).toBe('paused');
+        gate.readAfterReset(claude, T0 + 90 * MIN);
+        expect(gate.view(claude, T0 + 90 * MIN).state).toBe('open');
+        // What was held is let go once.
+        expect([gate.due(T0 + 90 * MIN), gate.due(T0 + 90 * MIN)]).toEqual([[claude], []]);
+    });
+
     it('a rejected window pauses the login until its reset PLUS the margin; other logins stay open', () => {
         const gate = new RateLimitGate({ marginMs: 2 * MIN });
         const v = gate.report(claude, [{ window: 'five_hour', status: 'rejected', resetsAtMs: T0 + 90 * MIN }], T0, 'You have hit your limit');

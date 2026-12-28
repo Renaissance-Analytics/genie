@@ -81,7 +81,6 @@ export const ENGINE_METHODS = [
     'engine.accountsAct',
     'engine.dismissSwitchOffer',
     'engine.resumeLimit',
-    'engine.clearDesignLogin',
     'engine.stopAll',
     // An agent's recorded rows, bounded, for a provider switch's carry-over (Tynn story #380): read by the host from its own store.
     'engine.historyRows',
@@ -258,7 +257,6 @@ export interface EngineGlobalView {
     readonly pausedProviders: readonly string[];
     readonly pausedAgents: Readonly<Record<string, readonly string[]>>;
     readonly signedOutAgents: Readonly<Record<string, readonly string[]>>;
-    readonly designLoginAgents: readonly string[];
 }
 
 /**

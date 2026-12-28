@@ -1,10 +1,11 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mintAgentId } from '../src/core/identity.js';
 import { openAgentStores } from '../src/main/agent-stores-open.js';
 import { assembleDeckItems } from '../src/main/deck-assembly.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * A DISMISSED OR ANSWERED QUESTION STAYS GONE (Tynn #600, acceptance 1 and 3): decided, genie-host restarted on the same
@@ -19,7 +20,7 @@ const q = (header: string) => [{ header, question: `${header}?`, options: [{ lab
 const agent = mintAgentId();
 
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-decided-restart-')); });
-afterEach(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
+afterEach(async () => { await rmHome(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
 
 describe('decided, then a restart and a fresh window', () => {
     it('neither the dismissed nor the answered question returns; the one left open does', async () => {

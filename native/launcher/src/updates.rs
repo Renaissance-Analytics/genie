@@ -9,7 +9,7 @@
 //! - **Client, browser** (`launcher.apply {track}`): `current` is pointed at the ready build. Windows already open stay on
 //!   their build and are told (`launcher.updateReady`); the next window runs the new one. The host is never touched. A new
 //!   client build that exits within 20 s of its start three times running (never coming up) sends the track back to
-//!   `previous`, said to the next window.
+//!   `previous`, and is said on its row and, through `client-update.json`, in Genie's window (Tynn #1364).
 //! - **Host**: applied only by a person (the Updates list, the tray, `host.update`). The launcher asks the running host to
 //!   install (`engine.updates install`): its own UpdateHost drains (the notice, the roster, Force), writes who comes back,
 //!   stops what it hosts and calls `launcher.apply {track: host, afterPid}` before it exits. The launcher then waits for
@@ -33,7 +33,7 @@ use crate::folder::{verify_build, HashScope};
 use crate::layout::{Roots, Track};
 use crate::manifest::{check, this_arch, this_platform, Manifest, Wanted};
 use crate::spawn::{end, pid_alive, wait_gone};
-use crate::version::compare_track_builds;
+use crate::version::{compare_track_builds, parse_track_build};
 use crate::{host, install, keys, state, LAUNCHER_BUILD};
 use ed25519_dalek::VerifyingKey;
 use serde_json::{json, Value};
@@ -119,8 +119,17 @@ struct Asking {
 fn write_kept(file: &std::path::Path, v: &Value) {
     let tmp = file.with_extension("json.tmp");
     if let Err(e) = std::fs::write(&tmp, v.to_string()).and_then(|_| std::fs::rename(&tmp, file)) {
-        eprintln!("genie: the host update's state could not be kept in {}: {e}", file.display());
+        eprintln!("genie: what is known of an update could not be kept in {}: {e}", file.display());
     }
+}
+
+/// Why a client went back, as `client-update.json` says it: Genie has the sentence for each (src/main/launcher-failed-file.ts).
+pub const CLIENT_CLOSED: &str = "closed-as-it-started";
+/// A longer `client-update.json` is none this launcher wrote.
+const CLIENT_KEPT_MAX: u64 = 4096;
+
+fn client_closed_words(to: &str, from: &str) -> String {
+    format!("Genie client {to} closed right after it started, {CLIENT_TRIES} times in a row, so Genie went back to {from}.")
 }
 
 /// The steps of a host update that is not over.
@@ -153,6 +162,50 @@ impl Shared {
         self.apply_failed.lock().unwrap_or_else(|p| p.into_inner()).remove(what);
         if what == "host" {
             self.keep();
+        }
+        if what == "client" {
+            self.forget_client_back();
+        }
+    }
+    /// `<runtime>/client-update.json` (Tynn #1364), beside the host's.
+    fn client_file(&self) -> Option<std::path::PathBuf> {
+        self.kept.lock().unwrap_or_else(|p| p.into_inner()).as_ref().map(|f| f.with_file_name("client-update.json"))
+    }
+    /// THE CLIENT WENT BACK, AND WHY (Tynn #1364): on its row, and on the disk for genie-host, whose window says it, and for the
+    /// next launcher. It has gone back by now: a file that cannot be written is one line in the log.
+    fn client_went_back(&self, to: &str, from: &str) {
+        self.say(client_closed_words(to, from));
+        self.build_failed("client", Some(to.to_string()), &client_closed_words(to, from));
+        if let Some(file) = self.client_file() {
+            write_kept(&file, &json!({"format": 1, "from": from, "to": to, "at": now(), "why": CLIENT_CLOSED}));
+        }
+    }
+    fn forget_client_back(&self) {
+        let Some(file) = self.client_file() else { return };
+        match std::fs::remove_file(&file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => eprintln!("genie: {} could not be removed: {e}", file.display()),
+            _ => {}
+        }
+    }
+    /// What `client-update.json` says, `(to, from)`; `None` for anything this launcher does not write.
+    fn client_back(&self) -> Option<(String, String)> {
+        let file = self.client_file()?;
+        if std::fs::metadata(&file).ok()?.len() > CLIENT_KEPT_MAX {
+            return None;
+        }
+        let v = serde_json::from_str::<Value>(&std::fs::read_to_string(&file).ok()?).ok()?;
+        let build = |k: &str| v[k].as_str().filter(|b| !b.contains('+') && b.trim() == *b && parse_track_build(b).is_some()).map(str::to_string);
+        if v["why"] != CLIENT_CLOSED {
+            return None;
+        }
+        Some((build("to")?, build("from")?))
+    }
+    /// The client is on the build that went back, or a later one: nothing is left to say of it.
+    fn client_is_in(&self, roots: &Roots) {
+        let Some((to, _)) = self.client_back() else { return };
+        let Ok(st) = state::read(&roots.state_file()) else { return };
+        if current_of(&st, Track::Client).map_or(false, |b| compare_track_builds(&b, &to) != std::cmp::Ordering::Less) {
+            self.apply_asked("client");
         }
     }
     pub fn keep_in(&self, roots: &Roots) {
@@ -595,6 +648,10 @@ fn stopped_in_the_middle(shared: &Shared, roots: &Roots, h: &Value) {
 /// host's row until the update is asked again; one under way goes on (the host asks THIS launcher for the swap after its
 /// drain), or is said to have stopped. Over once the host is on the build it was for.
 pub fn restore(shared: &Shared, roots: &Roots) {
+    shared.client_is_in(roots);
+    if let Some((to, from)) = shared.client_back() {
+        shared.build_failed("client", Some(to.clone()), &client_closed_words(&to, &from));
+    }
     let Some(file) = shared.kept.lock().unwrap_or_else(|p| p.into_inner()).clone() else { return };
     let Some(v) = std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return };
     let h = v["hostUpdate"].clone();
@@ -764,18 +821,19 @@ pub fn view_tracks(shared: &Shared, roots: &Roots) -> Value {
 /// `launcher.channel {channel}` (every track) or `{track, channel}`.
 pub fn set_channel(roots: &Roots, args: &Value) -> Result<Value, String> {
     let channel = args["channel"].as_str().filter(|c| *c == "stable" || *c == "dev").ok_or("launcher.channel needs {channel: stable|dev}")?;
-    let mut st = state::read(&roots.state_file())?;
     let only = args["track"].as_str().map(|t| Track::parse(t).ok_or_else(|| format!("there is no track '{t}'"))).transpose()?;
-    for track in Track::ALL {
-        if only.map_or(true, |o| o == track) {
-            if let Some(t) = st.tracks.get_mut(track.as_str()) {
-                t.channel = channel.to_string();
-            } else if track == Track::Launcher {
-                st.tracks.insert(track.as_str().to_string(), state::TrackState { channel: channel.to_string(), ..Default::default() });
+    state::change(roots, "channel", |st| {
+        for track in Track::ALL {
+            if only.map_or(true, |o| o == track) {
+                if let Some(t) = st.tracks.get_mut(track.as_str()) {
+                    t.channel = channel.to_string();
+                } else if track == Track::Launcher {
+                    st.tracks.insert(track.as_str().to_string(), state::TrackState { channel: channel.to_string(), ..Default::default() });
+                }
             }
         }
-    }
-    state::write_atomic(&roots.state_file(), &st).map_err(|e| format!("state.json could not be written: {e}"))?;
+        Ok(())
+    })?;
     Ok(json!({"channel": channel}))
 }
 
@@ -816,25 +874,31 @@ pub fn retain(shared: &Shared, roots: &Roots, track: Track) -> Vec<String> {
 /// `told` is run with what every open window is told.
 pub fn apply_window(shared: &Shared, roots: &Roots, track: Track) -> Result<(String, Value), String> {
     let keys = keys::trusted_keys(roots);
-    let mut st = state::read(&roots.state_file())?;
-    let current = current_of(&st, track);
-    let (build, m) = ready_build(roots, &keys, track, current.as_deref()).ok_or_else(|| format!("There is no {} update ready to apply.", track.as_str()))?;
-    if track == Track::Browser {
-        let client = current_of(&st, Track::Client);
-        let wanted = m.with_client.clone().unwrap_or_default();
-        if client.as_deref() != Some(wanted.as_str()) {
-            return Err(format!("The browser {build} runs on client {wanted}; update the client first."));
+    let none = || format!("There is no {} update ready to apply.", track.as_str());
+    let current = current_of(&state::read(&roots.state_file())?, track);
+    // Its files are checked here, before the lock; what is installed is looked at again under it.
+    let (build, m) = ready_build(roots, &keys, track, current.as_deref()).ok_or_else(none)?;
+    state::change(roots, "apply", |st| {
+        if current_of(st, track).map_or(false, |c| compare_track_builds(&build, &c) != std::cmp::Ordering::Greater) {
+            return Err(none());
         }
-    }
-    let channel = channel_of(&st, track);
-    st.point(track.as_str(), &build, &channel);
-    if track == Track::Client {
-        if let Some(t) = st.tracks.get_mut(track.as_str()) {
-            t.trial = true;
-            t.quick_exits = 0;
+        if track == Track::Browser {
+            let client = current_of(st, Track::Client);
+            let wanted = m.with_client.clone().unwrap_or_default();
+            if client.as_deref() != Some(wanted.as_str()) {
+                return Err(format!("The browser {build} runs on client {wanted}; update the client first."));
+            }
         }
-    }
-    state::write_atomic(&roots.state_file(), &st).map_err(|e| format!("state.json could not be written: {e}"))?;
+        let channel = channel_of(st, track);
+        st.point(track.as_str(), &build, &channel);
+        if track == Track::Client {
+            if let Some(t) = st.tracks.get_mut(track.as_str()) {
+                t.trial = true;
+                t.quick_exits = 0;
+            }
+        }
+        Ok(())
+    })?;
     retain(shared, roots, track);
     // The browser runs on a client build: once it has moved, a client build only its old previous needed can go.
     if track == Track::Browser {
@@ -844,35 +908,59 @@ pub fn apply_window(shared: &Shared, roots: &Roots, track: Track) -> Result<(Str
 }
 
 /// A client this launcher started, watched for its first 20 s while its build is on trial (just applied): one that exits
-/// first without ever attaching did not come up; three in a row send the client back to `previous`.
-pub fn watch_client(shared: std::sync::Arc<Shared>, roots: Roots, pid: u32, build: String) {
+/// first without ever attaching did not come up; three in a row send the client back to `previous`. Genie runs once: a start
+/// that ends with 0 while another window is open (`window_open`, asked as it ends) handed over to that one, and says nothing
+/// of its build, for it or against it (Tynn #1364). So does the Genie Browser (`browser`) that ends with 0: it never attaches,
+/// and a person closing its last window ends it so. An error counts, and so does an end whose code cannot be read.
+pub fn watch_client(shared: std::sync::Arc<Shared>, roots: Roots, pid: u32, build: String, browser: bool, window_open: impl Fn() -> bool) {
     let attaches = shared.attaches.load(Ordering::SeqCst);
     let t = Instant::now();
     while t.elapsed() < CLIENT_UP && pid_alive(pid) {
         std::thread::sleep(Duration::from_millis(200));
     }
     let came_up = pid_alive(pid) || shared.attaches.load(Ordering::SeqCst) != attaches;
-    let Ok(mut st) = state::read(&roots.state_file()) else { return };
-    let Some(t) = st.tracks.get_mut(Track::Client.as_str()) else { return };
-    if !t.trial || t.current.as_deref() != Some(build.as_str()) {
-        return;
-    }
-    if came_up {
-        t.trial = false;
-        t.quick_exits = 0;
-    } else {
-        t.quick_exits += 1;
-        if t.quick_exits >= CLIENT_TRIES {
-            if let Some(prev) = t.previous.clone() {
-                t.previous = Some(build.clone());
-                t.current = Some(prev.clone());
-                t.trial = false;
-                t.quick_exits = 0;
-                shared.say(format!("Genie client {build} closed as it started {CLIENT_TRIES} times running, so Genie went back to {prev}."));
-            }
+    if !came_up {
+        let beside = window_open();
+        let took = t.elapsed().as_millis();
+        let code = crate::spawn::exit_code(pid);
+        let says_nothing = code == Some(0) && (browser || beside);
+        eprintln!(
+            "genie: {} {build} (pid {pid}) ended {took} ms after it was started, exit code {}, another window open: {beside}, counted: {}",
+            if browser { "the Genie Browser on client" } else { "Genie" },
+            code.map_or("unknown".to_string(), |c| c.to_string()),
+            !says_nothing
+        );
+        if says_nothing {
+            return;
         }
     }
-    let _ = state::write_atomic(&roots.state_file(), &st);
+    // The build it went back to, when this was the last try.
+    let judged = state::change(&roots, "watch", |st| {
+        let Some(t) = st.tracks.get_mut(Track::Client.as_str()) else { return Ok(None) };
+        if !t.trial || t.current.as_deref() != Some(build.as_str()) {
+            return Ok(None);
+        }
+        if came_up {
+            t.trial = false;
+            t.quick_exits = 0;
+            return Ok(None);
+        }
+        t.quick_exits += 1;
+        if t.quick_exits < CLIENT_TRIES {
+            return Ok(None);
+        }
+        let Some(prev) = t.previous.clone() else { return Ok(None) };
+        t.previous = Some(build.clone());
+        t.current = Some(prev.clone());
+        t.trial = false;
+        t.quick_exits = 0;
+        Ok(Some(prev))
+    });
+    match judged {
+        Ok(Some(prev)) => shared.client_went_back(&build, &prev),
+        Ok(None) => {}
+        Err(why) => eprintln!("genie: how Genie {build} started could not be kept: {why}"),
+    }
 }
 
 /// A host update asked for by a person (no host pid yet): a running host is asked to install, through its own drain; with
@@ -905,6 +993,7 @@ pub fn ask_host(shared: &Shared, roots: &Roots, windows_open: usize) -> Result<V
             host::ensure_host(roots, &keys).map_err(|why| format!("The new host {to} did not start: {why}"))?;
         }
         shared.host_phase("done", from.as_deref(), &to, None);
+        shared.client_is_in(roots);
         retain(shared, roots, Track::Host);
         retain(shared, roots, Track::Client);
         return Ok(json!({"applied": true, "build": to, "hostRunning": false}));
@@ -922,14 +1011,15 @@ pub fn ask_host(shared: &Shared, roots: &Roots, windows_open: usize) -> Result<V
 }
 
 fn point_host(roots: &Roots, host_build: &str, client: Option<&str>) -> Result<(), String> {
-    let mut st = state::read(&roots.state_file())?;
-    let channel = channel_of(&st, Track::Host);
-    st.point(Track::Host.as_str(), host_build, &channel);
-    if let Some(c) = client {
-        let channel = channel_of(&st, Track::Client);
-        st.point(Track::Client.as_str(), c, &channel);
-    }
-    state::write_atomic(&roots.state_file(), &st).map_err(|e| format!("state.json could not be written: {e}"))
+    state::change(roots, "point-host", |st| {
+        let channel = channel_of(st, Track::Host);
+        st.point(Track::Host.as_str(), host_build, &channel);
+        if let Some(c) = client {
+            let channel = channel_of(st, Track::Client);
+            st.point(Track::Client.as_str(), c, &channel);
+        }
+        Ok(())
+    })
 }
 
 /// THE SWAP, once the host that drained has said it is going (`launcher.apply {track: host, afterPid}`): wait for its pid,
@@ -961,6 +1051,7 @@ pub fn swap_host(shared: &Shared, roots: &Roots, after_pid: u32) -> Option<Value
     match host::ensure_host_within(roots, &keys, host::StartBounds::from_env()) {
         Ok(_) => {
             shared.host_phase("done", from.as_deref(), &to, None);
+            shared.client_is_in(roots);
             retain(shared, roots, Track::Host);
             retain(shared, roots, Track::Client);
             m.with_client.filter(|c| prev_client.as_deref() != Some(c.as_str())).map(|c| json!({"kind": "event", "name": "launcher.updateReady", "track": "client", "build": c}))

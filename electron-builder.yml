@@ -52,6 +52,10 @@ extraResources:
   - from: build/win-launcher
     to: bin
     filter: ['genie-launch.exe', 'THIRD-PARTY-NOTICES']
+  # composer.exe (Windows, Tynn #1396): what `composer` is there, built from native/composer by `npm run build:main` and signed with the rest.
+  - from: build/win-composer
+    to: bin
+    filter: ['composer.exe']
   # Genie's own tray mark, read at runtime from resources/ (an asar-packed PNG cannot be handed to the tray).
   - from: build/tray-icon.png
     to: tray-icon.png
