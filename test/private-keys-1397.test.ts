@@ -12,7 +12,7 @@ import { isOwnerOnlyFile } from '../src/main/private-credentials.js';
  * is theirs only and moved to its place, and one an earlier Genie left is made theirs at start, with the same certificate. Local
  * sites work also where that cannot be done.
  */
-const seen = vi.hoisted(() => ({ keys: [] as string[], noPermissions: false }));
+const seen = vi.hoisted(() => ({ keys: [] as string[], noPermissions: false, held: null as Promise<void> | null }));
 vi.mock('node:fs', async (original) => {
     const real = await original<typeof import('node:fs')>();
     return { ...real, writeFileSync: (...args: Parameters<typeof real.writeFileSync>) => { if (String(args[1]).includes('PRIVATE KEY')) seen.keys.push(String(args[0])); real.writeFileSync(...args); } };
@@ -22,12 +22,16 @@ vi.mock('../src/main/private-credentials.js', async (original) => {
     const refusing = <A>(work: (given: A) => Promise<void>) => async (given: A): Promise<void> => { if (seen.noPermissions) throw new Error('no permissions here'); await work(given); };
     return { ...real, restrictPrivateFile: refusing(real.restrictPrivateFile), restrictPrivateDirectories: refusing(real.restrictPrivateDirectories) };
 });
+vi.mock('../src/main/store.js', async (original) => {
+    const real = await original<typeof import('../src/main/store.js')>();
+    return { ...real, makePrivate: async (...args: Parameters<typeof real.makePrivate>) => { await seen.held; await real.makePrivate(...args); } };
+});
 
-let root: string, own: string, clock: number, said: string[];
-beforeEach(async () => { root = await mkdtemp(join(tmpdir(), 'genie-keys-')); own = join(root, 'gen-ca'); clock = Date.now(); said = []; seen.keys = []; seen.noPermissions = false; });
-afterEach(async () => { await rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); });
+let root: string, opened: GenCa[] = [], own: string, clock: number, said: string[];
+beforeEach(async () => { root = await mkdtemp(join(tmpdir(), 'genie-keys-')); own = join(root, 'gen-ca'); clock = Date.now(); said = []; seen.keys = []; seen.noPermissions = false; seen.held = null; opened = []; });
+afterEach(async () => { for (const ca of opened) await ca.settled(); await rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); });
 const log = (line: string): void => { said.push(line); };
-const start = async (v1Dirs: string[] = []): Promise<GenCa> => { const keyFolder = await prepareKeys(own, log); return GenCa.open({ dir: own, v1Dirs, now: () => clock, keyFolder, log }); };
+const start = async (v1Dirs: string[] = []): Promise<GenCa> => { const keyFolder = await prepareKeys(own, log); const ca = GenCa.open({ dir: own, v1Dirs, now: () => clock, keyFolder, log }); opened.push(ca); return ca; };
 /** As an earlier Genie made them: with no folder for the keys. */
 const earlier = (dir = own): GenCa => { const ca = GenCa.open({ dir, v1Dirs: [], now: () => clock }); ca.leafFor(['docs.gen']); for (const key of ['ca.key', 'leaf.key']) if (process.platform !== 'win32') chmodSync(join(dir, key), 0o644); seen.keys = []; return ca; };
 const both = async (): Promise<boolean[]> => [await isOwnerOnlyFile(join(own, 'ca.key')), await isOwnerOnlyFile(join(own, 'leaf.key'))];
@@ -74,6 +78,39 @@ describe('a new key', () => {
             expect(there.toString('utf8', 0, readSync(held, there, 0, 100, 0))).toBe('older');
         } finally { closeSync(held); }
     }, 60_000);
+});
+
+describe('a key whose own permissions are still on their way', () => {
+    /** A start with every permission held back, until `go`. */
+    const held = async (): Promise<{ ca: GenCa; go: () => void }> => {
+        const ca = await start(); await ca.settled();
+        let go = (): void => {};
+        seen.held = new Promise<void>((r) => { go = r; });
+        return { ca, go };
+    };
+    it('is waited for: the last one written too', async () => {
+        const { ca, go } = await held();
+        ca.leafFor(['docs.gen']);
+        let settled = false;
+        const all = ca.settled(60_000).then(() => { settled = true; });
+        ca.leafFor(['docs.gen', 'tynn.gen']);
+        await new Promise((r) => { setTimeout(r, 50); });
+        expect(settled).toBe(false);
+        go(); await all;
+        expect(await both()).toEqual([true, true]);
+    }, 60_000);
+
+    it('is not waited for without end', async () => {
+        const { ca, go } = await held();
+        ca.leafFor(['docs.gen']);
+        await ca.settled(20);
+        expect(bytes('leaf.key')).toContain('PRIVATE KEY');
+        go();
+    }, 60_000);
+
+    it('is waited for when hosting shuts down', () => {
+        expect(readFileSync('src/main/hosting-compose.ts', 'utf8')).toContain('const settled = async () => { await Promise.all([portAllocator?.settled(), genCaOpened?.ca?.settled()]); };');
+    });
 });
 
 describe('the keys an earlier Genie left', () => {

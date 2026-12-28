@@ -221,7 +221,7 @@ export interface HostingStack extends HostingApi {
     closeFrontDoor(): Promise<void>;
     /** No trust pass starts from here; the one in flight is waited for, and this process's git policy goes (genie#1519). */
     closeTrust(): Promise<void>;
-    /** The port allocator's last write landed. */
+    /** The port allocator's last write landed, and the authority's keys have their own permissions. */
     settled(): Promise<void>;
 }
 
@@ -846,7 +846,7 @@ export async function composeHosting(input: HostingComposeInput): Promise<Hostin
     };
     const drainEnvFiles = () => envFiles.close();
     const closeFrontDoor = () => new Promise<void>((r) => frontDoor.close(r));
-    const settled = async () => { await portAllocator?.settled(); };
+    const settled = async () => { await Promise.all([portAllocator?.settled(), genCaOpened?.ca?.settled()]); };
     const engineDependents = (id: string): string[] => {
         const i = engines.list().find((x) => x.id === id);
         if (!i) throw new Error(`no service ${id}`);
