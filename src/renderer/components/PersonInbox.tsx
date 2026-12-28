@@ -230,7 +230,7 @@ function Row({ item, open, now, tick, onOpen }: { item: GenieMailItem; open: boo
             <span className={`truncate pl-3.5 text-[12px] ${item.unread ? 'text-[var(--fg-1)]' : 'text-[var(--fg-3)]'}`}>{item.subject || '(no subject)'}</span>
             <span className="flex items-center gap-2 pl-3.5 text-[11px] text-[var(--fg-4)]">
                 <span className="truncate">{item.snippet}</span>
-                {item.workspaces.length > 0 ? <span data-mail-workspace={item.workspaces.join(',')} className="ml-auto shrink-0 rounded-sm bg-[var(--bg-2)] px-1 font-mono">{item.workspaces.join(', ')}</span> : null}
+                {item.workspaces.length > 0 ? <span data-mail-workspace={item.workspaces.join(',')} title={item.workspaces.join(', ')} className="ml-auto max-w-[60%] shrink-0 truncate rounded-sm bg-[var(--bg-2)] px-1 font-mono">{item.workspaces.join(', ')}</span> : null}
             </span>
         </Button>
     );
