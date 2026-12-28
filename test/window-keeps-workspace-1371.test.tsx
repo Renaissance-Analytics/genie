@@ -70,7 +70,7 @@ describe('the first of two workspaces called Web is removed', () => {
         await list(FIRST_GONE);
         expect([hash(), shown()]).toEqual(['genie://desk/dashboard', null]);
         expect(asked).not.toContain(OTHER);
-        expect(gone()).toMatch(/^Web was removed from Genie/);
+        expect(gone() ?? 'nothing is said').toMatch(/^Web was removed from Genie/);
     });
 
     it('that is said until the person closes it, also on another page', async () => {
@@ -78,7 +78,7 @@ describe('the first of two workspaces called Web is removed', () => {
         await list(FIRST_GONE);
         await go('genie://desk/settings');
         await go('genie://desk/dashboard');
-        expect(gone()).toMatch(/^Web was removed/);
+        expect(gone() ?? 'nothing is said').toMatch(/^Web was removed/);
         await act(async () => { page.querySelector<HTMLElement>('[data-action="dismiss-workspace-gone"]')!.click(); });
         expect(gone()).toBeNull();
     });
@@ -89,7 +89,7 @@ describe('the first of two workspaces called Web is removed', () => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'], shouldAdvanceTime: true });
         await list(FIRST_GONE);
         for (let i = 0; i < 20; i += 1) await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
-        expect(gone()).toMatch(/^Web was removed/);
+        expect(gone() ?? 'nothing is said').toMatch(/^Web was removed/);
     });
 
     it('a window on the second one stays there, at its new address, and is told nothing', async () => {
@@ -107,7 +107,7 @@ describe('the first of two workspaces called Web is removed', () => {
         // Back: the entry's address and what was kept with it.
         window.location.hash = `#${entry.address}`; window.history.replaceState(entry.state, ''); await settle();
         expect([hash(), shown()]).toEqual(['genie://desk/dashboard', null]);
-        expect(gone()).toMatch(/^Web was removed/);
+        expect(gone() ?? 'nothing is said').toMatch(/^Web was removed/);
     });
 
     it('Back from the second one’s page to one of the first at the same address: that one is gone, and the second one’s is not taken for it', async () => {
@@ -120,7 +120,7 @@ describe('the first of two workspaces called Web is removed', () => {
         await act(async () => { window.history.replaceState(entry, ''); window.dispatchEvent(new PopStateEvent('popstate', { state: entry })); });
         await settle();
         expect([hash(), shown()]).toEqual(['genie://desk/dashboard', null]);
-        expect(gone()).toMatch(/^Web was removed/);
+        expect(gone() ?? 'nothing is said').toMatch(/^Web was removed/);
     });
 
     it('the window’s page loaded again after that keeps to its workspace as well', async () => {
@@ -132,7 +132,7 @@ describe('the first of two workspaces called Web is removed', () => {
         await act(async () => { root.render(<App bridge={bridge} />); });
         await settle();
         expect([hash(), shown()]).toEqual(['genie://desk/dashboard', null]);
-        expect(gone()).toMatch(/^Web was removed/);
+        expect(gone() ?? 'nothing is said').toMatch(/^Web was removed/);
     });
 
     it('a window kept from before, with no id beside its address, finds it by its name once and keeps to it from then on', async () => {
