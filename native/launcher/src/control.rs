@@ -989,7 +989,7 @@ pub fn serve_then(roots: Roots, handover: Option<u32>, ready: impl FnOnce(&Roots
     // written is tried again at the next start.
     #[cfg(windows)]
     {
-        if let Err(why) = std::env::current_exe().map_err(|e| e.to_string()).and_then(|me| crate::forward::place(&ctx.roots, &me)) {
+        if let Err(why) = std::env::current_exe().map_err(|e| e.to_string()).and_then(|me| crate::doctor::place_forwarder(&ctx.roots, me)) {
             eprintln!("genie: {why}");
         }
         crate::entries::correct(&ctx.roots);
@@ -1234,21 +1234,27 @@ fn hand_over(ctx: &Arc<Context>, build: &str, guard: std::sync::MutexGuard<'_, (
     if let Err(why) = ctx.updates.keep_asked(roots, updates_window_open()) {
         return undo_why(format!("What was asked for could not be kept for the new launcher: {why}"));
     }
-    // The new program, put in place.
+    // The new program, put in place. It is Genie.exe also when the doctor's program was asked (doctor.rs), and where Genie.exe
+    // was gone it is there again: `stale` is the one set aside, `None` when there was none.
     #[cfg(windows)]
     let (program, exe, stale) = {
-        let Ok(exe) = std::env::current_exe() else { return undo_why("this launcher's own path could not be read".to_string()) };
-        let stale = exe.with_file_name("Genie.exe.old");
+        let Ok(me) = std::env::current_exe() else { return undo_why("this launcher's own path could not be read".to_string()) };
+        let exe = crate::doctor::genie_beside(&me);
+        let Some(program) = crate::layout::launcher_at(&exe) else { return undo_why(format!("{} is not the launcher's program", exe.display())) };
         let Some(new) = roots.program(Track::Launcher, build) else { return undo_why(format!("{build} is not a launcher build")) };
-        let _ = std::fs::remove_file(&stale);
-        if let Err(e) = std::fs::rename(&exe, &stale) {
+        let aside = exe.with_file_name("Genie.exe.old");
+        let _ = std::fs::remove_file(&aside);
+        let stale = exe.is_file().then_some(aside);
+        if let Some(Err(e)) = stale.as_ref().map(|aside| std::fs::rename(&exe, aside)) {
             return undo_why(format!("{} could not be set aside: {e}", exe.display()));
         }
         if let Err(e) = std::fs::copy(new.path(), &exe) {
-            let _ = std::fs::rename(&stale, &exe);
+            let _ = match &stale {
+                Some(aside) => std::fs::rename(aside, &exe),
+                None => std::fs::remove_file(&exe),
+            };
             return undo_why(format!("the new launcher could not be put at {}: {e}", exe.display()));
         }
-        let Some(program) = crate::layout::launcher_at(&exe) else { return undo_why(format!("{} is not the launcher's program", exe.display())) };
         (program, exe, stale)
     };
     #[cfg(unix)]
@@ -1260,13 +1266,17 @@ fn hand_over(ctx: &Arc<Context>, build: &str, guard: std::sync::MutexGuard<'_, (
         program
     };
     let put_back = |st_before: &Option<state::TrackState>| {
-        // The old program back over the new one (a rename replaces it). Windows may hold the image of a process it has just
-        // ended for a moment after it has gone, so the rename is tried again for up to 10 s, and a failure is said.
+        // The old program back over the new one (a rename replaces it), or the new one away where there was none. Windows may hold the image of a process it has just
+        // ended for a moment after it has gone, so it is tried again for up to 10 s, and a failure is said.
         #[cfg(windows)]
         {
             let t = std::time::Instant::now();
             loop {
-                match std::fs::rename(&stale, &exe) {
+                let put = match &stale {
+                    Some(aside) => std::fs::rename(aside, &exe),
+                    None => std::fs::remove_file(&exe),
+                };
+                match put {
                     Ok(()) => break,
                     Err(e) if t.elapsed() >= std::time::Duration::from_secs(10) => {
                         eprintln!("genie: the old launcher could not be put back at {}: {e}", exe.display());

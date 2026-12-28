@@ -19,11 +19,23 @@ pub fn is_doctor(exe: &Path) -> bool {
 /// The launcher `exe` stands for, as its programs are told it: Genie's own beside the doctor's, or the doctor's itself where
 /// Genie's is gone (it is the same program). Any other `exe` is the launcher.
 pub fn launcher_of(exe: PathBuf) -> PathBuf {
-    if !is_doctor(&exe) {
-        return exe;
-    }
-    let genie = exe.with_file_name(launcher_executable_name());
+    let genie = genie_beside(&exe);
     if genie.is_file() { genie } else { exe }
+}
+
+/// Where Genie's own program is or belongs, whichever of the two `exe` is.
+pub fn genie_beside(exe: &Path) -> PathBuf {
+    if is_doctor(exe) { exe.with_file_name(launcher_executable_name()) } else { exe.to_path_buf() }
+}
+
+/// The program above the client's builds made by the launcher that runs as `me`: from Genie's own program, since the doctor's
+/// may still be an older build. Where Genie's is gone the doctor's makes only one that is missing.
+pub fn place_forwarder(roots: &crate::layout::Roots, me: PathBuf) -> Result<bool, String> {
+    let from = launcher_of(me);
+    if is_doctor(&from) && crate::forward::path(roots).is_file() {
+        return Ok(false);
+    }
+    crate::forward::place(roots, &from)
 }
 
 /// The doctor's program beside `launcher` made its own bytes: `true` when it was written, `false` when it already was.
