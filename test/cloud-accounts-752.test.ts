@@ -7,7 +7,8 @@ import { accountPayment } from '../src/core/account-payment.js';
 import { cloudEnv, cloudPlaceOf, modelChangeWords, modelOn, type CloudPlace } from '../src/core/cloud-accounts.js';
 import { AccountsHost } from '../src/main/accounts-host.js';
 import { cloudLaunchOptions, whoPaysProblem, whoPaysProblems } from '../src/main/cloud-launch.js';
-import { serviceEnvDriverOptions } from '../src/main/session-host.js';
+import { deferredDriverFactory } from '../src/main/deferred-driver.js';
+import { realDriverFor, serviceEnvDriverOptions } from '../src/main/session-host.js';
 
 /**
  * Tynn #752: Claude agents on Amazon Bedrock, Google Vertex or Microsoft Foundry, through that provider's own sign-in on this machine.
@@ -127,6 +128,25 @@ describe('nothing of a workspace changes who pays (Tynn #752)', () => {
     it('settings that cannot be read are not taken for harmless', () => {
         settings('work/.claude', 'settings.json', '{ "env": ');
         expect(asked()).toContain('could not be read');
+    });
+
+    it('a start it stops says so on the agent’s card, in the same words; what any other error says is not repeated', async () => {
+        const cwd = join(dir, 'work'), account = { id: 'acct_1', provider: 'claude', label: 'Work account', legacy: false, method: 'cloud', cloud: AWS, configDir: join(dir, 'account') };
+        settings('work/.claude', 'settings.json', { env: { AWS_PROFILE: 'somebody-else' } });
+        // As a start goes: prepared first, and its reason told to the session.
+        const reasonOf = async (prepare: Parameters<typeof deferredDriverFactory>[0]): Promise<unknown> => {
+            const said: unknown[] = [];
+            const driver = deferredDriverFactory(prepare)({ cwd, events: { onProtocolError: (reason: string) => { said.push(reason); } } } as never);
+            driver.start();
+            await expect(driver.ready).rejects.toThrow();
+            expect(said).toHaveLength(1);
+            return said[0];
+        };
+        const problem = asked();
+        expect(problem).toContain('AWS_PROFILE');
+        expect(await reasonOf(async () => realDriverFor({ provider: 'claude', name: 'atlas' } as never, cwd, null, { account } as never)!)).toBe(problem);
+        // CONTROL: an error Genie did not write.
+        expect(await reasonOf(async () => { throw new Error('synthetic-sensitive-error'); })).not.toContain('synthetic-sensitive-error');
     });
 });
 
