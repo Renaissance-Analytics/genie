@@ -1,0 +1,67 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { cutWork, type CutWork } from '../src/core/cut-work.js';
+import { mintAgentId } from '../src/core/identity.js';
+import { hasThreadLog, openAgentThread, openDurableStore, readCutRows, RUN_FIELD } from '../src/core/thread-store.js';
+
+/** WHAT RAN IN THE BACKGROUND WHEN GENIE WAS LAST THERE, read from the end of the saved chat (Tynn #1119). */
+describe('the saved chat', () => {
+    let dir: string;
+    beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-1119s-')); });
+    afterEach(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
+
+    const task = (id: string, event: 'started' | 'ended', tool: string | null = null) => ({ kind: 'notice', level: 'debug', message: 'task', task: { event, taskId: id, toolUseId: tool, taskType: 'local_bash', description: `the task ${id}`, ambient: false, status: null, summary: null, outputFile: null, endTime: null } });
+    const call = (id: string, command: string) => ({ kind: 'tool', toolCallId: id, name: 'Bash', title: 'Bash', rawInput: { command, run_in_background: true } });
+    const note = (open: CutWork | null) => ({ kind: 'notice', level: 'debug', message: 'background work', cutWork: { open } });
+    const OPEN: CutWork = { subagents: [{ id: 'a1', description: 'a helper' }], tasks: [], jobs: [] };
+
+    async function saved(...runs: [string, object[]][]) {
+        const store = openDurableStore(dir), id = mintAgentId();
+        for (const [run, rows] of runs) await openAgentThread(store, id).record(rows.map((r) => ({ ...JSON.parse(JSON.stringify(r)), [RUN_FIELD]: run })));
+        const read = async (...skip: string[]) => {
+            const got = await readCutRows(store, id, skip);
+            return got && { open: got.open, tasks: cutWork(got.rows.map((r) => ({ id: String(r.position), event: r.event, at: r.at })), Date.now()).tasks.map((t) => [t.id, t.command]) };
+        };
+        return { store, id, read };
+    }
+
+    it('only the run before this one, with the command of what had not ended', async () => {
+        const { read } = await saved(
+            ['older', [call('t0', 'old'), task('b0', 'started', 't0')]],
+            ['before', [call('t1', 'npm test'), task('b1', 'started', 't1'), call('t2', 'npm run lint'), task('b2', 'started', 't2'), task('b2', 'ended')]],
+            ['this', [task('b9', 'started')]]);
+        expect(await read('this')).toEqual({ open: null, tasks: [['b1', 'npm test']] });
+    });
+
+    it('it passes over what was kept for the agent between two runs, and over a run that ended before it was read', async () => {
+        const kept = [{ kind: 'message', speaker: 'you', peerName: null, text: 'later', pending: { id: 'p1', content: null } }, { kind: 'prompt_delivery', id: 'p1', status: 'undelivered' }];
+        const { read } = await saved(['before', [call('t1', 'npm test'), task('b1', 'started', 't1')]], ['a random one', kept], ['cut short', [{ kind: 'notice', level: 'info', message: 'hello' }]], ['another', kept]);
+        expect((await read('this', 'cut short'))?.tasks).toEqual([['b1', 'npm test']]);
+        expect((await read('this'))?.tasks).toEqual([]);
+    });
+
+    it('Genie\'s own note ends the reading, whatever Claude said after it; one that is done with does not count', async () => {
+        const first = await saved(['before', [task('b0', 'started'), note(OPEN), task('b1', 'started')]]);
+        expect(await first.read('this')).toEqual({ open: OPEN, tasks: [['b1', null]] });
+        const done = await saved(['before', [note(OPEN), task('b0', 'started'), note(null), task('b1', 'started')]]);
+        expect(await done.read('this')).toEqual({ open: null, tasks: [['b0', null], ['b1', null]] });
+    });
+
+    it('text that looks like a note is text', async () => {
+        const { read } = await saved(['before', [{ kind: 'message', speaker: 'agent', peerName: null, text: JSON.stringify({ cutWork: { open: OPEN }, writtenByRun: 'x' }) }, task('b1', 'started')]]);
+        expect(await read('this')).toEqual({ open: null, tasks: [['b1', null]] });
+    });
+
+    it('an agent with no chat has nothing to look for', async () => {
+        const store = openDurableStore(dir), id = mintAgentId();
+        expect(hasThreadLog(store, id)).toBe(false);
+        expect(await readCutRows(store, id, [])).toBeNull();
+    });
+
+    it('every start that is not a person\'s names itself, so its agents are asked at once', async () => {
+        const host = await readFile(join(__dirname, '..', 'src', 'main', 'genie-host.ts'), 'utf8');
+        for (const why of ['cli-update', 'workspace-move', 'boot-restore']) expect(host).toContain(`startAgent(record, phoneCwd(record), { why: '${why}' })`);
+    });
+});
