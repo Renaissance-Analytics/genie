@@ -77,6 +77,8 @@ describe('what git ignores is not looked at', () => {
     it('a repository inside the workspace is asked about its own files', async () => {
         init();
         init(join(dir, 'repos', 'shop'));
+        // The workspace itself keeps its repositories out of its own git, as one with submodules or clones may.
+        await put('.gitignore', '/repos\n');
         await put('repos/shop/.gitignore', 'local.json\n');
         await put('repos/shop/local.json', '{ "level": "debug" }\n');
         await put('repos/shop/shared.json', '{ "level": "debug" }\n');
