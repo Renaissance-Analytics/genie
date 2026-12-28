@@ -135,6 +135,7 @@ export class AgentChats {
             const into = account.configDir === undefined ? store : join(account.configDir, CHAT_FOLDERS[provider][0]!);
             if (bringChat(provider, id, into, [store, ...others]) === 'brought') this.#o.log('chats: an agent\'s chat was put back where its CLI looks for it');
         });
+        if (provider === 'claude') this.#try('the date of a chat', () => { this.#o.fresh?.(id); });
     }
 
     #try(what: string, run: () => void): void {
