@@ -85,7 +85,7 @@ export type Route =
      */
     | ({ surface: 'dashboard'; item?: string } & Common)
     /** `layout`: the Stream as a ledger (the default, writes nothing) or folded into `turns` cards (the board's `&layout=turns`). */
-    | ({ surface: 'agent'; agentId: string; tab: AgentTab; lane: string | null; at: string | null; range: TimeRange | null; layout: StreamLayout } & Common)
+    | ({ surface: 'agent'; agentId: string; tab: AgentTab; lane: string | null; at: string | null; /** One helper's own steps and its report (Tynn #1426); absent = all the work. */ helper?: string; range: TimeRange | null; layout: StreamLayout } & Common)
     /**
      * A workspace opens on its AGENTS (`home`, the board's workspace surface); `terminals` (§4.6) and the
      * workspace's `settings` are the other two views of the same route. Home writes no `view=`.
@@ -211,6 +211,7 @@ export function parseRoute(input: string): Route {
                 // Malformed is DROPPED, not fatal: the lane and anchor beside it still open.
                 range: parseRange(params.get('range')),
                 layout: params.get('layout') === 'turns' ? 'turns' : 'ledger',
+                ...(params.get('helper') ? { helper: params.get('helper')! } : {}),
                 ...common,
             };
         }
@@ -332,6 +333,7 @@ export function formatRoute(route: Route): string {
             if (route.range) params.set('range', formatRange(route.range) as string);
             if (route.at) params.set('at', route.at);
             if (route.layout === 'turns') params.set('layout', 'turns');
+            if (route.helper) params.set('helper', route.helper);
             break;
         case 'workspace':
             if (route.panel === 'files') {
