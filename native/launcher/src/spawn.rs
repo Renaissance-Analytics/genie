@@ -15,12 +15,15 @@ const ENDED_KEPT: usize = 32;
 
 fn has_ended(pid: u32, code: Option<i32>) {
     let mut ended = ENDED.lock().unwrap_or_else(|p| p.into_inner());
-    // A pid is used again: the last word on it is the one that holds.
-    ended.retain(|(p, _)| *p != pid);
     if ended.len() >= ENDED_KEPT {
         ended.remove(0);
     }
     ended.push((pid, code));
+}
+
+/// A pid is used again: what an earlier program with it ended with is not the new one's.
+fn has_started(pid: u32) {
+    ENDED.lock().unwrap_or_else(|p| p.into_inner()).retain(|(p, _)| *p != pid);
 }
 
 /// The exit code of a program this process started, once it has gone; `None` when it cannot be known.
@@ -85,6 +88,7 @@ fn start(program: &Program, args: &[String], env: &[(String, String)], log: &Pat
     }
     let mut child = cmd.spawn().map_err(|e| format!("{} could not be started: {e}", program.path().display()))?;
     let pid = child.id();
+    has_started(pid);
     // Reaped when it ends, so a pid that has gone reads as gone while this process lives on.
     std::thread::spawn(move || {
         let code = child.wait().ok().and_then(|s| s.code());
@@ -116,6 +120,7 @@ fn start(program: &Program, args: &[String], env: &[(String, String)], log: &Pat
         Ok(pi) => {
             win::close(pi.hThread);
             let pid = pi.dwProcessId;
+            has_started(pid);
             // Its handle is held until it ends: its exit code is read from it.
             let process = pi.hProcess as usize;
             std::thread::spawn(move || {
