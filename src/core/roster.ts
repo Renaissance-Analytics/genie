@@ -67,8 +67,6 @@ export interface LiveSession {
     accountPaused?: AccountPause | null | undefined;
     /** Its chat is not being saved (Tynn #1251): why, and the one button. Absent / `null` = it is, or not reported. */
     notSaved?: NotSaved | null | undefined;
-    /** Waiting on the Claude Design login (core/design-login.ts, #1081): `Log in to Claude Design`. Absent = not waiting. */
-    designLogin?: boolean | undefined;
     /**
      * The account it is really on (Tynn #1084), and the active one it moves to when that differs (Tynn #1248: at the end of the
      * step it is in, or after what `after` names).
@@ -277,7 +275,6 @@ export function agentRowFor(
         limit: session?.limit ?? null,
         signedOut: session?.signedOut === true,
         accountPaused: session?.accountPaused ?? null,
-        designLogin: session?.designLogin === true,
         ...(session?.account ? { account: { label: session.account.label, ...(session.account.movesTo ? { movesTo: session.account.movesTo.label, ...(session.account.movesTo.after ? { after: session.account.movesTo.after } : {}) } : {}), ...(session.account.restarting ? { restarting: true as const } : {}), ...(session.account.stays ? { stays: session.account.stays.why } : {}) } } : {}),
         // Only a running process has work running: a process that exited leaves its last count behind, until its next `run`.
         background: session?.running ? session.background ?? null : null,

@@ -89,8 +89,9 @@ export const REMOTE_METHODS = [
     'stopToolCall',
     'resumeLimit',
     'providerLogin',
-    // The machine's design sign-in and a switch of account (Tynn #896): the provider's own login, like providerLogin.
+    // Only an older Genie asks for it, for a window this one no longer opens (Tynn #1381): answered in words.
     'logins.design',
+    // A switch of account (Tynn #896): the provider's own login, like providerLogin.
     'accounts.switch',
     // The tray's Log in, by provider (Tynn #896, 2b-2b): the provider's own login, like the others.
     'logins.provider',
@@ -614,8 +615,8 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
 };
 
 /**
- * THE SIGN-INS, NAMED ONCE (Tynn #896): an agent's provider login, the machine's design sign-in, a switch of account and
- * a login by provider (the tray's Log in, 2b-2b).
+ * THE SIGN-INS, NAMED ONCE (Tynn #896): an agent's provider login, a switch of account and a login by provider (the
+ * tray's Log in, 2b-2b); and the design sign-in, which only an older Genie asks for (Tynn #1381).
  * Each starts the PROVIDER'S OWN login on the host; Genie never reads, writes or relays a credential. They are the host
  * owner's, and RemoteHost checks them in one place (#signInRefusal), where step 3 adds a step-up check (2FA from a
  * paired device) without re-plumbing.

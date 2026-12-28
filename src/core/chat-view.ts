@@ -260,8 +260,6 @@ export function chatContext(detail: ChatDetail, coming?: ComingAgent | null): Ch
         const planView = chatPlanView(s.planSteps && s.planSteps.length > 0 ? s.planSteps : planSteps(detail.rows));
         return { text: `Working · Plan ${s.plan.step}/${s.plan.of} · ${s.plan.doing}`, tone: 'ok', ...(planView ? { planView } : {}) };
     }
-    // Waiting on the Claude Design login (#1081): the line's `Log in to Claude Design` fixes it.
-    if (s.designLogin) return { text: 'Claude Design login needed', tone: 'warn' };
     // ITS TURN ENDED, ITS WORK DID NOT (the owner, 2026-10-21).
     // ...AND ITS PLAN STAYS IN VIEW (Tynn #918): the background count joins the plan's step, never replaces it.
     if (s.running && (s.background ?? 0) > 0) {
