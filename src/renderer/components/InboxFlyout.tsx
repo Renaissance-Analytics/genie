@@ -631,6 +631,8 @@ export function InboxFlyout({ value, inbox, compose, loadThread, searchThread, l
     const pendingScroll = useRef<{ cause: 'live' | 'older' | 'reset' | 'jump'; prevTop: number; prevHeight: number } | null>(null);
     /** Bumped on every fresh load of a thread: an answer to an older load is dropped. */
     const epoch = useRef(0);
+    /** The live refreshes asked for, and the newest whose answer came: one that comes after a newer one is dropped (Tynn #1458). */
+    const refreshes = useRef({ asked: 0, came: 0 });
     /** The thread summary's stamp at the last load or refresh. */
     const seenStamp = useRef('');
 
@@ -671,17 +673,23 @@ export function InboxFlyout({ value, inbox, compose, loadThread, searchThread, l
     }, [value]);
 
     // A push moved the open thread: refresh what is on screen and take the new mail — merged, never rebuilt.
+    // While the thread is loaded anew it waits: that load may be from before the push, and replaces what is on screen.
     useEffect(() => {
-        if (!win || win.key !== openKey || stamp === '' || stamp === seenStamp.current) return;
+        if (loading || !win || win.key !== openKey || stamp === '' || stamp === seenStamp.current) return;
         seenStamp.current = stamp;
         const first = win.messages[0];
         if (!first) { fresh({ key: win.key }, null, 'reset'); return; }
-        const mine = epoch.current;
+        const mine = epoch.current, turn = ++refreshes.current.asked;
+        const late = (): boolean => {
+            if (mine !== epoch.current || turn < refreshes.current.came) return true;
+            refreshes.current.came = turn;
+            return false;
+        };
         // Following the newest end: take everything new (the oldest end gives way). Paged far back: patch the window only.
         const following = !win.newer;
         void loadThread({ key: win.key, fromSeq: first.seq, limit: following ? LIVE_LIMIT : win.messages.length })
             .then((t) => {
-                if (!t || mine !== epoch.current) return;
+                if (late() || !t) return;
                 remember('live');
                 setNow(Date.now());
                 setWin((w) => {
@@ -690,8 +698,8 @@ export function InboxFlyout({ value, inbox, compose, loadThread, searchThread, l
                     return { ...w, messages: merged.messages, more: w.more || (following && merged.trimmed), newer: following ? t.newer === true : w.newer || t.newer === true };
                 });
             })
-            .catch((e: unknown) => { if (mine === epoch.current) setError((e as Error).message); });
-    }, [stamp, win?.key, openKey]);
+            .catch((e: unknown) => { if (!late()) setError((e as Error).message); });
+    }, [stamp, win?.key, openKey, loading]);
 
     // A different thread starts with an empty composer and no search.
     useEffect(() => { setDraft(''); setError(null); setThreadQuery(''); setSearch(null); }, [openKey]);

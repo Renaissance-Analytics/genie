@@ -6,14 +6,14 @@ import type { Resolution } from '../core/inbox.js';
 import { hasFullControl } from '../core/full-control.js';
 import type { CallContext } from '../core/remote-protocol.js';
 import type { GenieMailSection } from '../core/genie-mail-inbox.js';
-import { isMailRead, type MailRead } from '../core/mail-reads.js';
-import type { FeatureAction, FeatureData } from '../renderer/features.js';
+import { isInboxRead, isMailRead, type InboxRead, type MailRead } from '../core/mail-reads.js';
+import type { FeatureAction, FeatureData, InboxSection } from '../renderer/features.js';
 import type { AttentionStore } from './attention-store.js';
 import type { FlowsApi } from './flows-host.js';
 import type { InboxStore } from './inbox-store.js';
 import type { KnowledgeStore } from './knowledge-store.js';
 import type { SettingsStore } from './settings-store.js';
-import { applyPersonalFeatureAction, customSoundData, personalFeatureSnapshot, type PersonalFeatureServices } from './feature-personal.js';
+import { applyPersonalFeatureAction, customSoundData, inboxAnswers, personalFeatureSnapshot, type PersonalFeatureServices } from './feature-personal.js';
 import type { FeaturePorts, FeatureState } from './feature-ipc.js';
 import type { InstallOptions } from './toolchain-ops.js';
 import type { DeckItem } from '../core/deck.js';
@@ -228,6 +228,8 @@ export class HostFeatures {
             caller.pending++;
             // Reading mail changes nothing another action goes by, so it waits for none (Tynn #1447).
             if (isMailRead(action)) try { return await this.#readMail(action, context, caller); } finally { caller.pending--; }
+            // Nor does reading the AgentInbox (Tynn #1458).
+            if (isInboxRead(action)) try { return await this.#readInbox(action, context, caller); } finally { caller.pending--; }
             // Same-caller actions see the last committed view, including after a refusal. Other callers never wait here.
             // A Stop cannot queue behind the run it stops: it is answered at once, outside the caller's queue.
             if (action.kind === 'toolchain.stopCheck') return await this.#act(action, context, caller);
@@ -368,9 +370,28 @@ export class HostFeatures {
             : { whose: await mail.whose() };
         this.#check(context);
         if (action.alone === true) return { seq: ++this.#seq, mail: { ...mail.section(), ...asked } } as FeatureData;
-        const whole = await this.#snapshot(this.#toolFacts.toolStatuses === null ? caller.state : { ...caller.state, ...this.#toolFacts }, context);
+        const whole = await this.#snapshot(this.#seenBy(caller), context);
         this.#check(context);
         return { ...whole, mail: { ...mail.section(), ...asked } };
+    }
+
+    /** What this caller sees now: its own view, and what is known of the tools. */
+    #seenBy(caller: FeatureCaller): FeatureState {
+        return this.#toolFacts.toolStatuses === null ? caller.state : { ...caller.state, ...this.#toolFacts };
+    }
+
+    /**
+     * THE AGENTINBOX, READ (Tynn #1458): a thread, a search in one, an answered question, a file. The answer is that alone; a window
+     * of an older Genie gets the whole snapshot with it. Nothing of it is kept in the caller's view.
+     */
+    async #readInbox(action: InboxRead, context: CallContext, caller: FeatureCaller): Promise<FeatureData> {
+        const state = this.#seenBy(caller), next = { ...state };
+        await applyPersonalFeatureAction(this.#services, action, state, next, {}, featureOriginOf(context, caller.picks));
+        this.#check(context);
+        if (action.alone === true) return { seq: ++this.#seq, inbox: inboxAnswers(this.#services.inbox.all(), next) as InboxSection } as FeatureData;
+        const whole = await this.#snapshot(next, context);
+        this.#check(context);
+        return whole;
     }
 
     /** What changes Genie Mail (Tynn #1242, #1431), answered to the action that asked. */

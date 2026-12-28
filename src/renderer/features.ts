@@ -423,9 +423,11 @@ export function newestSnapshot(current: FeatureData, next: FeatureData): Feature
 /**
  * The snapshot after an action's answer. One that carries the mail alone (Tynn #1447) brings its count and nothing else, and only
  * when it is newer than what the window has. The window keeps its own number: a push started before it still brings the rest.
+ * One that carries the AgentInbox alone (Tynn #1458) is for who asked, and changes nothing here. A whole one is taken when it is the
+ * newer: these reads do not take turns, so it may come after a newer one.
  */
 export function withAnswer(current: FeatureData, answer: FeatureData): FeatureData {
-    if ('settings' in answer) return answer;
+    if ('settings' in answer) return newestSnapshot(current, answer);
     const { mail, seq } = answer as Pick<FeatureData, 'mail' | 'seq'>;
     if (!mail || (seq !== undefined && current.seq !== undefined && seq < current.seq)) return current;
     const { list: _list, message: _message, pictures: _pictures, whose: _whose, ...section } = mail;
@@ -683,14 +685,14 @@ export type FeatureAction =
     | { kind: 'inbox.send'; to: string; text: string; attachments?: readonly string[] }
     | { kind: 'inbox.markRead'; messageId: string }
     /** A thread's history, by its key or by a message in it; answered in `inbox.thread`, never pushed. */
-    | { kind: 'inbox.thread'; key?: string; messageId?: string; limit: number; beforeSeq?: number; fromSeq?: number }
+    | { kind: 'inbox.thread'; key?: string; messageId?: string; limit: number; beforeSeq?: number; fromSeq?: number; alone?: true }
     /** Search one thread's STORED mail host-side (text, sender, question ids); answered in `inbox.search`, never pushed. */
-    | { kind: 'inbox.search'; key: string; query: string }
+    | { kind: 'inbox.search'; key: string; query: string; alone?: true }
     /** The questions a decided ForceTheQuestion asked, by its id; answered in `inbox.question`, never pushed. */
-    | { kind: 'inbox.question'; questionId: string }
+    | { kind: 'inbox.question'; questionId: string; alone?: true }
     | { kind: 'inbox.markAllRead' }
     /** An attachment's bytes for the person, answered once in `inbox.servedAttachment`. */
-    | { kind: 'inbox.attachment'; attachmentId: string }
+    | { kind: 'inbox.attachment'; attachmentId: string; alone?: true }
     | { kind: 'inbox.deleteThread'; key: string }
     | { kind: 'settings.set'; key: string; value: boolean | string }
     /** Pick your own sound file for an alert (Tynn #766 B2): the host's picker; the alert is set to Custom file. */
