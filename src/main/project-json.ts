@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { splitBom } from './agent-config-files.js';
-import { changePersonsFile, LeftAlone } from './persons-file.js';
+import { changePersonsFile, keepCopy, LeftAlone } from './persons-file.js';
 
 /**
  * GENIE CHANGES A WORKSPACE'S project.json HERE (Tynn #1370). It is the person's file, and several parts of Genie keep something in it:
@@ -30,7 +30,7 @@ export async function changeProjectJson<W extends ProjectJsonWrite>(workspace: s
             if (!next.ok || !next.changed || !there) return null;
             // The copy MIGRATIONS.md asks for, of exactly what is replaced.
             const kept = next.backup;
-            if (kept) await changePersonsFile(workspace, join(workspace, kept.name), () => `${bom}${kept.text}`, target);
+            if (kept) await keepCopy(join(workspace, kept.name), `${bom}${kept.text}`, target);
             return `${bom}${next.text}`;
         });
     } catch (error) {

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { constants, readFileSync } from 'node:fs';
-import { access, chmod, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { access, chmod, lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
 import { renameOver } from '../core/atomic-rename.js';
 import { confinePathSync } from './workspace-confine.js';
@@ -175,12 +175,27 @@ export async function replacePersonsFile(root: string, path: string, seen: Seen,
 
 /**
  * `change` is given its text ('' when there is no file; `there` says which) and returns what it is to be, or null for "leave it". Whether
- * it was written. `within`: the file whose turn this is asked in (`change` is given its real path). A link to that same file is refused:
- * it would wait for the turn that waits for it, and so would every later change.
+ * it was written. `target`: its real path, whose turn this is.
  */
-export async function changePersonsFile(root: string, path: string, change: (before: string, there: boolean, target: string) => string | null | Promise<string | null>, within?: string): Promise<boolean> {
-    const target = await realTarget(root, path);
-    if (within !== undefined && turnOf(target) === turnOf(within)) throw new LeftAlone(path, `is a link to ${basename(within)} itself, so no copy of it can be kept there`);
+export async function changePersonsFile(root: string, path: string, change: (before: string, there: boolean, target: string) => string | null | Promise<string | null>): Promise<boolean> {
+    return changeAt(await realTarget(root, path), change);
+}
+
+/**
+ * Keeps a copy of a workspace's project.json at `path`, beside it. A link there is never followed, wherever it leads: what it leads to is
+ * another file of the person's, and the copy would be written over it. `original`: project.json's real path, whose turn the caller may
+ * have; the copy is never asked for in that same turn, which would wait for itself.
+ */
+export async function keepCopy(path: string, text: string, original: string): Promise<void> {
+    const target = join(await realpath(dirname(path)), basename(path));
+    const there = await lstat(target).catch((error: unknown) => { if (isGone(error)) return null; throw new LeftAlone(path, couldNotBe('read', path, error)); });
+    if (there?.isSymbolicLink()) throw new LeftAlone(path, 'is a link, so no copy of project.json can be kept there');
+    if (turnOf(target) === turnOf(original)) throw new LeftAlone(path, 'is where project.json itself is kept, so no copy of it can be kept there');
+    await changeAt(target, () => text);
+}
+
+/** `target` is a real path. */
+function changeAt(target: string, change: (before: string, there: boolean, target: string) => string | null | Promise<string | null>): Promise<boolean> {
     return inTurn(target, async () => {
         for (let attempt = 1; ; attempt += 1) {
             const seen = await readPersonsFile(target);

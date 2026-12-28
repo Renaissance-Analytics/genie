@@ -1,6 +1,8 @@
+import { realpath } from 'node:fs/promises';
+import { join } from 'node:path';
 import { formatLike } from '../core/envelope-sites.js';
 import { splitBom } from './agent-config-files.js';
-import { AlreadyThere, ChangedMeanwhile, changePersonsFile, LeftAlone, readPersonsFile, replacePersonsFile, type Seen } from './persons-file.js';
+import { AlreadyThere, ChangedMeanwhile, keepCopy, LeftAlone, readPersonsFile, replacePersonsFile, type Seen } from './persons-file.js';
 
 /**
  * A JSON FILE OF THE PERSON'S THAT GENIE CHANGES (Tynn #1308): a workspace's `project.json`. As persons-file.ts, and what is not a JSON
@@ -24,11 +26,11 @@ export async function readPersonsJson(path: string): Promise<JsonObject | null> 
 
 /**
  * Writes `value`. `was`: the object `readPersonsJson` gave, or null when there was no file; it is written only while that still holds.
- * Without it the file is Genie's own (a copy it keeps beside the person's) and is replaced. `root`: the workspace.
+ * With no `was` it is the copy of project.json Genie keeps beside it, and replaces the one before. `root`: the workspace.
  */
 export async function writePersonsJson(root: string, path: string, value: unknown, was?: object | null): Promise<void> {
     const text = `${JSON.stringify(value, null, 2)}\n`;
-    if (was === undefined) { await changePersonsFile(root, path, () => text); return; }
+    if (was === undefined) { await keepCopy(path, text, await realpath(join(root, 'project.json')).catch(() => '')); return; }
     if (was === null) {
         try { await replacePersonsFile(root, path, { bytes: null, text: null }, text); } catch (error) { throw error instanceof ChangedMeanwhile ? new AlreadyThere(path) : error; }
         return;
