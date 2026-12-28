@@ -88,14 +88,23 @@ writeFileSync(join(project, 'composer.json'), JSON.stringify({
     scripts: { nested: '@composer --version --no-ansi', selfie: '@composer self-update' },
 }));
 
-/** Composer's own output as it is when it was started as Genie's script: each place its file is named, by path or by name, counted. */
-const byItsName = (text: string): { text: string; paths: number; names: number } => {
+/**
+ * The two outputs read side by side. The only thing passed over is a place where Composer names the script it was started with: its own
+ * file in the one, Genie's script in the other, by the whole path (as it is, or as JSON writes it) or by the file name. Each is counted;
+ * the first other difference ends it.
+ */
+const sameButItsName = (own: string, ours: string): { same: boolean; paths: number; names: number; at: string } => {
     const json = (path: string) => JSON.stringify(path).slice(1, -1).replaceAll('/', '\\/');
-    let paths = 0, names = 0;
-    for (const [from, to] of [[json(phar), json(dirs.script)], [phar, dirs.script]] as const) { const parts = text.split(from); paths += parts.length - 1; text = parts.join(to); }
-    const parts = text.split('composer.phar');
-    names = parts.length - 1;
-    return { text: parts.join(basename(dirs.script)), paths, names };
+    const named = [['paths', json(phar), json(dirs.script)], ['paths', phar, dirs.script], ['names', basename(phar), basename(dirs.script)]] as const;
+    const count = { paths: 0, names: 0 };
+    let i = 0, j = 0;
+    while (i < own.length || j < ours.length) {
+        const name = named.find(([, a, b]) => own.startsWith(a, i) && ours.startsWith(b, j) && !ours.startsWith(a, j));
+        if (name) { count[name[0]] += 1; i += name[1].length; j += name[2].length; }
+        else if (own[i] === ours[j]) { i += 1; j += 1; }
+        else return { same: false, ...count, at: `Composer's ${JSON.stringify(own.slice(Math.max(0, i - 80), i + 80))}, Genie's ${JSON.stringify(ours.slice(Math.max(0, j - 80), j + 80))}` };
+    }
+    return { same: true, ...count, at: '' };
 };
 
 for (const php of phps) {
@@ -104,10 +113,10 @@ for (const php of phps) {
     for (const args of [['--version'], ['--version', '--no-ansi'], ['show', '--format=json'], ['config', '--list'], ['validate', '--no-check-publish'], ['no-such-command'], ['list', '--format=json'], ['help', 'update'], ['show', 'nobody/nothing']]) {
         const own = php.run([phar, ...args]), ours = php.run([dirs.script, ...args]);
         // Composer writes the script it was started with into its usage lines, and that is Genie's here: the one thing that may differ.
-        const named = byItsName(own.stdout);
-        const same = (own.stdout === ours.stdout || named.text === ours.stdout) && own.stderr === ours.stderr && own.code === ours.code;
-        if (same && own.stdout !== ours.stdout) told(`its own name differs, nothing else: ${named.paths} times the whole path, ${named.names} times the file name (${Buffer.byteLength(own.stdout)} and ${Buffer.byteLength(ours.stdout)} bytes)`);
-        check(same, `composer ${args.join(' ')}: the same ${Buffer.byteLength(own.stdout)} bytes, ${Buffer.byteLength(own.stderr)} on stderr, and exit ${own.code}`, same ? '' : `begins ${JSON.stringify(ours.stdout.slice(0, 120))}, exit ${ours.code}; Composer's begins ${JSON.stringify(own.stdout.slice(0, 80))}; stderr ${JSON.stringify(ours.stderr.slice(0, 200))}, Composer's ${JSON.stringify(own.stderr.slice(0, 200))}`);
+        const read = sameButItsName(own.stdout, ours.stdout);
+        const same = read.same && own.stderr === ours.stderr && own.code === ours.code;
+        if (own.stdout !== ours.stdout) told(`${args.join(' ')}: ${Buffer.byteLength(own.stdout)} and ${Buffer.byteLength(ours.stdout)} bytes; its own name differs ${read.paths} times as the whole path and ${read.names} times as the file name; ${read.same ? 'nothing else does' : `then ${read.at}`}`);
+        check(same, `composer ${args.join(' ')}: ${own.stdout === ours.stdout ? 'the same' : 'the same but for its own name,'} ${Buffer.byteLength(own.stdout)} bytes, ${Buffer.byteLength(own.stderr)} on stderr, and exit ${own.code}`, same ? '' : `begins ${JSON.stringify(ours.stdout.slice(0, 120))}, exit ${ours.code}; Composer's begins ${JSON.stringify(own.stdout.slice(0, 80))}; stderr ${JSON.stringify(ours.stderr.slice(0, 200))}, Composer's ${JSON.stringify(own.stderr.slice(0, 200))}`);
     }
     // The two the comparison above is for: one that prints a lot, and one that only complains and fails.
     const long = php.run([dirs.script, 'list', '--format=json']), fails = php.run([dirs.script, 'show', 'nobody/nothing']);
