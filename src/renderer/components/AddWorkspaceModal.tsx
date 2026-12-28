@@ -25,7 +25,7 @@ import { HostRow } from './HostRow.js';
 const card = 'flex min-h-[132px] flex-col items-start gap-2 rounded-lg border border-[var(--border-1)] bg-[var(--bg-1)] p-4 text-left hover:border-[var(--violet-400)] hover:bg-[var(--bg-2)] justify-start';
 const groupLabel = 'text-[11px] font-semibold uppercase tracking-wide text-[var(--fg-4)]';
 const button = 'rounded-md border border-[var(--border-1)] px-3 py-1 text-xs hover:bg-[var(--bg-2)] disabled:opacity-50';
-const primary = 'flex items-center gap-1.5 rounded-md bg-[var(--violet-500)] px-3 py-1 text-xs font-medium text-white hover:bg-[var(--violet-400)] disabled:opacity-50';
+const primary = 'flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium disabled:opacity-50';
 
 /** One card — a call, not a component, so the chooser stays one hook-free tree a test can walk and press. */
 function sourceCard({ id, icon, title, desc, onClick, busy = false }: { id: string; icon: string; title: string; desc: string; onClick: () => void; busy?: boolean }) {
@@ -129,7 +129,7 @@ export function NewWorkspaceForm({ name, parent, sep, busy, goesOn = false, erro
             {goesOn && busy ? <GoesOn /> : null}
             <div className="flex items-center justify-end gap-2">
                 <Button size="xs" type="button" data-action="cancel-add" onClick={onCancel} className={button}>{goesOn ? 'Close' : 'Cancel'}</Button>
-                <LookOff><HostButton {...addPress.made(parent, name)} size="xs" labelClassName="contents" type="button" data-action="create-workspace" disabled={!ready} busyWords="Creating the workspace…" run={onCreate} className={primary}><Icon name="check" size="xs" />Create workspace</HostButton></LookOff>
+                <LookOff><HostButton {...addPress.made(parent, name)} size="xs" color="violet" labelClassName="contents" type="button" data-action="create-workspace" disabled={!ready} busyWords="Creating the workspace…" run={onCreate} className={primary}><Icon name="check" size="xs" />Create workspace</HostButton></LookOff>
             </div>
         </div>
     );

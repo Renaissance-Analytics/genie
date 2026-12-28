@@ -1,9 +1,10 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { mintAgentId } from '../src/core/identity.js';
 import { InboxStore, type InboxMessage } from '../src/main/inbox-store.js';
+import { rmHome } from './helpers/mail.js';
 
 it('story394: a hidden message is never acknowledged by a later visible receive and returns after redock, even after restart', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'genie2-ghost-inbox-394-'));
@@ -33,5 +34,5 @@ it('story394: a hidden message is never acknowledged by a later visible receive 
         expect(reopened.all().map((message) => message.text)).toEqual(['Deferred while hidden', 'Visible mail']);
         const replay = await reopened.receive({ participant: 'human', cursor: 0, acknowledge: false });
         expect(replay.messages).toHaveLength(2);
-    } finally { await rm(dir, { recursive: true, force: true }); }
+    } finally { await rmHome(dir, { recursive: true, force: true }); }
 });

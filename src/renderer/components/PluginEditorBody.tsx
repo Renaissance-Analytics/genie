@@ -26,6 +26,9 @@ const DeckEditorLazy = lazy(() => import('@particle-academy/fancy-slides').then(
 const SlideViewerLazy = lazy(() => import('@particle-academy/fancy-slides').then((m) => ({ default: m.SlideViewer })));
 const documents = () => import('../plugin-documents.js');
 
+/** `true` once all of it is on disk, or why it was not saved; `false` where that is said here (a conflict) or more was typed meanwhile. */
+export type PluginSave = () => Promise<boolean | { readonly ok: false; readonly reason: string }>;
+
 export interface PluginEditorBodyProps {
     readonly pluginId: string;
     readonly fancyExport: string;
@@ -34,8 +37,8 @@ export interface PluginEditorBodyProps {
     readonly path: string;
     readonly files: GenieBridge['files'];
     readonly onDirtyChange: (dirty: boolean) => void;
-    /** Hands the parent this body's save, so its Save button and Ctrl/Cmd+S drive it. It answers why it was not saved; a conflict is said here. */
-    readonly registerSave: (save: () => Promise<unknown>) => void;
+    /** Hands the parent this body's save, so its Save button and Ctrl/Cmd+S drive it. */
+    readonly registerSave: (save: PluginSave) => void;
 }
 
 type Model =
@@ -93,7 +96,7 @@ export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, fil
         return () => { alive = false; };
     }, [vetted, files, workspaceId, pluginId, path, fancyExport, rev]);
 
-    const write = useCallback(async (expected: string | null): Promise<{ ok: false; reason: string } | undefined> => {
+    const write = useCallback(async (expected: string | null): ReturnType<PluginSave> => {
         const m = modelRef.current;
         if (!m || !files.writeBytes) return { ok: false, reason: 'This window cannot save this file.' };
         const id = (saves.current.last += 1);
@@ -109,12 +112,12 @@ export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, fil
             bytes = docs.bytesFromDeck(m.deck);
         }
         const r = await files.writeBytes(workspaceId, pluginId, path, docs.bytesToBase64(bytes), expected);
-        if (id <= saves.current.answered) return undefined;
+        if (id <= saves.current.answered) return false;
         if (!r.ok) {
             if (!r.conflict) return { ok: false, reason: r.reason };
             saves.current.answered = id;
             setConflict({ sha: r.conflict.sha }); setError(r.reason);
-            return undefined;
+            return false;
         }
         saves.current.answered = id;
         sha.current = r.sha;
@@ -125,7 +128,7 @@ export function PluginEditorBody({ pluginId, fancyExport, workspaceId, path, fil
         const typed = modelRef.current !== m;
         if (m.kind === 'doc' && m.split && written !== null) { const split = parseFrontMatter(written); setModel((now) => (now === m ? { ...m, split, frontMatter: split.frontMatter, body: split.body } : now?.kind === 'doc' ? { ...now, split } : now)); }
         if (!typed) dirtyRef.current(false);
-        return undefined;
+        return !typed;
     }, [files, workspaceId, pluginId, path]);
 
     useEffect(() => { registerSave(() => write(sha.current)); }, [registerSave, write]);

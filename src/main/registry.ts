@@ -1,7 +1,7 @@
 import { observedRowFor, type TakeOverProbe } from '../core/observed.js';
 import { ACP_PROVIDERS, isAcpProvider, type AcpProvider } from '../core/engine.js';
 import type { CarryOver } from '../core/carry-over.js';
-import { OS_AGENT_NAME, agentRecord, mintAgentId, type AgentRecord, type AgentId, type AgentPermissions, type PlanStepRecord, threadIdIsResumable } from '../core/identity.js';
+import { OS_AGENT_NAME, agentRecord, mintAgentId, type AgentRecord, type AgentId, type AgentPermissions, type PlanStepRecord, planStepsKept, threadIdIsResumable } from '../core/identity.js';
 import type { IssueWatchSetting } from '../core/issue-watch.js';
 import { agentRowFor, type LiveSession } from '../core/roster.js';
 import type { ComingAgent } from '../core/restore-states.js';
@@ -70,6 +70,7 @@ export class Registry {
     #probe: SessionProbe = () => null;
     #observed: (id: AgentId) => TakeOverProbe | null = () => null;
     #coming: (id: AgentId) => ComingAgent | null = () => null;
+    #waiting: (id: AgentId) => string | null = () => null;
     #tynnMissing: (id: AgentId) => string | null = () => null;
     #leaving: (workspaceId: string) => readonly LeavingAgent[] = () => [];
     #handoff: (id: AgentId) => { text: string; at: number } | null = () => null;
@@ -301,9 +302,13 @@ export class Registry {
         this.#leaving = leaving;
     }
 
+    /** What an agent waits for, in words (Tynn #1377): beside its row, for the Active Plan column. */
+    setWaiting(waiting: (id: AgentId) => string | null): void { this.#waiting = waiting; }
+
     #withComing(row: AgentRow): AgentRow {
         const coming = row.state === 'stopped' ? this.#coming(row.id as AgentId) : null;
-        return coming ? { ...row, coming } : row;
+        const waiting = row.state === 'stopped' ? null : this.#waiting(row.id as AgentId);
+        return coming || waiting ? { ...row, ...(coming ? { coming } : {}), ...(waiting ? { waiting } : {}) } : row;
     }
 
     /** An agent's last finished turn's handoff (the attention store's record), for the workspace dashboard (q_09d1f4a0). */
@@ -946,7 +951,7 @@ export class Registry {
 
     /** The agent's latest plan (identity.ts `plan`): what its next run shows at once, and what the `plan` tool reads back. */
     async setPlan(agentId: AgentId, plan: readonly PlanStepRecord[]): Promise<AgentRecord | null> {
-        const steps = plan.map((s) => ({ content: s.content, status: s.status }));
+        const steps = planStepsKept(plan);
         return this.#update(agentId, (a) => (JSON.stringify(a.plan ?? null) === JSON.stringify(steps) ? a : { ...a, plan: steps }));
     }
 

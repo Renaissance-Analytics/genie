@@ -28,9 +28,19 @@ export type AgentSyncState =
 /** One setting two people chose differently. `applied`: Tynn's narrower one is already in force here. */
 export interface SyncLine { readonly key: SyncKey; readonly label: string; readonly here: string; readonly tynn: string; readonly applied?: true; /** Tynn has none, and this machine must have one: only `mine` can be chosen. */ readonly tynnEmpty?: true }
 export interface SyncRefused { readonly key: SyncKey; readonly label: string; readonly why: string }
-export interface AgentSyncView { readonly state: AgentSyncState; readonly lines?: readonly SyncLine[]; readonly refused?: readonly SyncRefused[] }
+export interface AgentSyncView {
+    readonly state: AgentSyncState; readonly lines?: readonly SyncLine[]; readonly refused?: readonly SyncRefused[];
+    /** Changes of other people that let it do more here, one entry for each person (Tynn #1277). */
+    readonly waits?: readonly { readonly by: string | null; readonly at: string | null; readonly words: string; readonly token: string }[];
+    /** What Tynn has and this machine cannot use, each a sentence. */
+    readonly stays?: readonly string[];
+    /** Something changed elsewhere goes on at its next session, or once it is free. */
+    readonly comes?: true;
+}
 export const NEVER_EMPTY = 'It cannot be empty here.';
 export type SyncChoice = 'mine' | 'tynn';
+/** What the person says of somebody else's change that waits. */
+export type WaitChoice = 'allow' | 'keep';
 export type SyncAnswer = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
 /** Settings as an agent's record has them, to put here. `null` takes a model, or an IssueWatch choice, off. */
@@ -52,4 +62,7 @@ const WORDS: Record<AgentSyncState, readonly [string, string]> = {
     'other-account': ['Other Tynn account', 'A change was made under another Tynn account. It goes when that person signs in here again.'],
     unreadable: ['List unreadable', 'Genie cannot read its list of changes, so nothing is sent to Tynn.'],
 };
+/** The mark for what arrives, beside a state that says nothing itself: a field of its own, so a window from before it draws the state. */
+export const COMES: readonly [string, string] = ['New at next start', 'A setting was changed elsewhere. It is used from this agent’s next session.'];
+export const ASKS: readonly [string, string] = ['May do more', 'Somebody else let this agent do more. Say below whether it may on this computer.'];
 export const syncWords = (state: AgentSyncState): { readonly short: string; readonly long: string } => ({ short: WORDS[state][0], long: WORDS[state][1] });

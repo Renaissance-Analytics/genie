@@ -116,7 +116,7 @@ export function AddSiteForm({ defaults, problems, onSubmit, onCancel, phpVersion
                 Single-page app — serve index.html for unknown paths
             </label>
             <div className="flex gap-2">
-                <Button size="xs" type="submit" className="rounded-lg bg-[var(--primary)] px-3 py-1.5 text-sm text-white">{submitLabel}</Button>
+                <Button size="xs" color="blue" type="submit" className="rounded-lg px-3 py-1.5 text-sm">{submitLabel}</Button>
                 <Button size="xs" type="button" onClick={onCancel} className="rounded-lg border border-[var(--border-1)] px-3 py-1.5 text-sm">Cancel</Button>
             </div>
         </form>
@@ -255,13 +255,13 @@ export function AddServiceForm({ defaults, problems, consent, workspaceName, onS
             {consent ? (
                 <div data-consent className="rounded-xl border border-[var(--warning)] p-3 text-sm">
                     <p>{consent.note}</p>
-                    <Button size="xs" type="submit" name="consent" value="pull" className="mt-2 rounded-lg bg-[var(--primary)] px-3 py-1.5 text-sm text-white">
+                    <Button size="xs" color="blue" type="submit" name="consent" value="pull" className="mt-2 rounded-lg px-3 py-1.5 text-sm">
                         Pull {consent.image} and add
                     </Button>
                 </div>
             ) : null}
             <div className="flex gap-2">
-                <Button size="xs" type="submit" value="add" className="rounded-lg bg-[var(--primary)] px-3 py-1.5 text-sm text-white">Add engine</Button>
+                <Button size="xs" color="blue" type="submit" value="add" className="rounded-lg px-3 py-1.5 text-sm">Add engine</Button>
                 <Button size="xs" type="button" onClick={onCancel} className="rounded-lg border border-[var(--border-1)] px-3 py-1.5 text-sm">Cancel</Button>
             </div>
         </form>
@@ -324,7 +324,7 @@ export function AddKnowledgeForm({ defaults, problems, workspaces, onSubmit, onC
                 </select>
             </Row>
             <div className="flex gap-2">
-                <Button size="xs" type="submit" className="rounded-lg bg-[var(--primary)] px-3 py-1.5 text-sm text-white">Add memory</Button>
+                <Button size="xs" color="blue" type="submit" className="rounded-lg px-3 py-1.5 text-sm">Add memory</Button>
                 <Button size="xs" type="button" onClick={onCancel} className="rounded-lg border border-[var(--border-1)] px-3 py-1.5 text-sm">Cancel</Button>
             </div>
         </form>

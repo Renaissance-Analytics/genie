@@ -7,9 +7,14 @@
  *      after the wait the window opens without the agent's Tynn and says so in one line. Pressed once more while that window is
  *      open, no second window opens.
  *   2. Tynn answers: the window opens with the agent's own key, nothing is said, the key is in no command line and not in the
- *      workspace, and closing the window leaves none of its files.
+ *      workspace, and closing the window leaves none of its files. Then Tynn is slow again: it opens within five seconds, with
+ *      that same key (Tynn #1356).
  *   3. No private folder can be written: it does not open, says which folder and why, and stays until read. Once the folder can
  *      be written again, the strip's own Try again opens it.
+ *
+ * With TAKE_OVER_TYNN_SERVES=<date>, this Tynn serves only that API date, and one thing is shown instead (Tynn #1313): Genie asks
+ * it nothing, so the window opens at once and says which of the two is too old, with Genie's update beside it when it is Genie.
+ * With a status there (403), a page comes instead of Tynn's version, as from a proxy, and neither is called too old.
  *
  * On a TEST MACHINE only (on Linux under scripts/with-test-keyring.sh). Tynn is reached as scripts/agent-never-minted-cdp.mjs does:
  * HTTPS_PROXY to a local CONNECT proxy, and SSL_CERT_FILE; on Windows, where Genie reads the machine's own roots, the test's is
@@ -45,6 +50,7 @@ const PORT = Number(process.env.TAKE_OVER_TYNN_CDP_PORT ?? 9521);
 const PAIRING = `gpk_01ARZ3NDEKTSV4RRFFQ69G5FAV.${'ab'.repeat(32)}`;
 const USER = { id: 'vm-user-1', name: 'VM Person', email: 'vm@example.invalid' };
 const PROJECT = 'vm-project-1';
+const SPOKEN = '2026-12-01', SERVES = process.env.TAKE_OVER_TYNN_SERVES ?? SPOKEN, PAGE = SERVES.length === 3 ? Number(SERVES) : null, APART = PAGE !== null ? `unchecked-${PAGE}` : SERVES === SPOKEN ? null : SERVES > SPOKEN ? 'update-genie' : 'update-tynn';
 const SCOPES = ['genie:discovery', 'genie:projects', 'genie:workstations', 'genie:agents', 'genie:agent-tokens', 'genie:issue-watch', 'genie:issues', 'genie:inbox'];
 const ATLAS = `agent_${'12301230'.repeat(4)}`;
 const BEACON = `agent_${'12301231'.repeat(4)}`;
@@ -82,7 +88,7 @@ writeFileSync(join(workspace, 'project.json'), JSON.stringify({ name: 'orbit-api
 const OWN = JSON.stringify({ mcpServers: { tynn: { type: 'http', url: 'https://old.example.invalid/mcp' } } });
 writeFileSync(join(workspace, '.mcp.json'), OWN);
 writeFileSync(join(runtime, 'workspaces.json'), JSON.stringify([{ id: 'orbitapi', path: workspace }]));
-const agent = (id, name) => ({ id, workspaceId: 'orbitapi', provider: 'claude', name, instructions: null, threadId: null, createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'none' });
+const agent = (id, name) => ({ id, workspaceId: 'orbitapi', provider: 'claude', name, instructions: APART ? `.agents/${name}/AGENT.md` : null, threadId: null, createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'none' });
 writeFileSync(join(runtime, 'agents.json'), JSON.stringify([agent(ATLAS, 'atlas'), agent(BEACON, 'beacon')]));
 writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark', [WHATS_NEW_SEEN]: appVersion(ROOT) }));
 
@@ -104,7 +110,7 @@ if (args.includes('--settings') && !args.includes('stream-json')) {
 chmodSync(stub, 0o755);
 const started = () => { try { return readFileSync(RECORD, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)); } catch { return []; } };
 
-const tynn = { slow: true, asked: 0, remote: [], minted: [], waiting: [] };
+const tynn = { slow: APART === null, asked: 0, remote: [], minted: [], waiting: [] };
 function answer(req, res) {
     let text = '';
     req.on('data', (chunk) => { text += chunk; });
@@ -112,11 +118,13 @@ function answer(req, res) {
         const reply = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
         const path = (req.url ?? '').split('?')[0];
         // Which API dates it serves, asked with no key (PM GC-1). Unanswered, Genie takes this for an older Tynn and asks it nothing.
-        if (path === '/api/meta') return reply(200, { current: '2026-12-01', versions: [{ date: '2026-12-01', sunset: null }], min_genie: '2.0.0-beta.66' });
+        if (path === '/api/meta' && PAGE !== null) { res.writeHead(PAGE, { 'Content-Type': 'text/html' }); res.end('<html><body>Blocked by the proxy</body></html>'); return; }
+        if (path === '/api/meta') return reply(200, { current: SERVES, versions: [{ date: SERVES, sunset: null }], min_genie: '2.0.0-beta.66' });
         if (req.headers.authorization !== `Bearer ${PAIRING}`) return reply(404, { message: 'Not Found' });
         if (path === '/api/v1/me') return reply(200, USER);
         const agents = path === `/api/v1/projects/${PROJECT}/agents`;
         if (!agents && path !== '/api/v1/projects/agent-token') return reply(404, { message: 'Not Found' });
+        if (APART) tynn.asked += 1;
         const go = () => {
             if (agents && req.method === 'GET') return reply(200, { project_id: PROJECT, agents: tynn.remote });
             const body = JSON.parse(text);
@@ -263,7 +271,7 @@ if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 's
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 860, deviceScaleFactor: 1, mobile: false });
     if (!await until(60_000, () => cdp.evaluate('document.querySelector(\'[data-surface="dashboard"]\') !== null'))) throw new Error('the Dashboard never came');
     await closeWhatsNew((expression) => cdp.evaluate(...[].concat(expression)), { log: say });
-    check('0. Genie is signed in to the stand-in Tynn', await until(45_000, () => cdp.evaluate((name) => window.genieTest.features.snapshot().then((d) => d?.integrations?.tynn?.user?.name === name), USER.name)));
+    if (!APART) check('0. Genie is signed in to the stand-in Tynn', await until(45_000, () => cdp.evaluate((name) => window.genieTest.features.snapshot().then((d) => d?.integrations?.tynn?.user?.name === name), USER.name)));
     await cdp.evaluate((id, path) => window.genieTest.features.act({ kind: 'workspace.trust', workspaceId: id, workspacePath: path }).then(() => true), 'orbitapi', workspace);
     const open = async (id) => {
         await cdp.evaluate((hash) => { window.location.hash = hash; return true; }, `#genie://agent/${id}`);
@@ -271,6 +279,48 @@ if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 's
         await sleep(800);
     };
     const now = () => cdp.evaluate(() => ({ notice: document.querySelector('[data-take-over-notice]')?.getAttribute('data-take-over-notice') ?? null, words: document.querySelector('[data-take-over-notice]')?.textContent ?? null, busy: document.querySelector('[data-action="take-over"]')?.getAttribute('aria-busy') === 'true' }));
+
+    if (APART) {
+        const side = PAGE !== null ? `Genie could not check Tynn’s version (status ${PAGE})` : APART === 'update-genie' ? 'this Genie is too old for Tynn' : 'Tynn is too old for this Genie';
+        say(`4. this Tynn answers ${SERVES}, and Genie speaks ${SPOKEN}: ${APART}`);
+        await sleep(3000);
+        // An agent made now: that is when Genie asks Tynn for its key, and its page says what is the matter until it has one.
+        const made = await cdp.evaluate(() => window.genieTest.addAgent('orbitapi', { name: 'harbour', purpose: 'Keeps the harbour.', provider: 'claude' }).then((r) => ({ id: r.id ?? null, note: r.note ?? null, reason: r.reason ?? null })));
+        if (!made.id) throw new Error(`no agent was made: ${made.reason}`);
+        await open(made.id);
+        const strip = await until(20_000, () => cdp.evaluate(() => { const el = document.querySelector('[data-tynn-key]'); return el && { state: el.getAttribute('data-tynn-key'), words: el.textContent, update: el.querySelector('[data-tynn-update]') !== null }; }));
+        check('4a. the agent’s page says which side is too old; an update button only when it is Genie', strip?.state === APART && strip.words.toLowerCase().includes(side.toLowerCase()) && strip.update === (APART === 'update-genie') && (PAGE === null || !strip.words.includes('too old')) && made.note?.toLowerCase().includes(side.toLowerCase()), { ...strip, note: made.note });
+        const row = await cdp.evaluate(() => { const edit = document.querySelector('[data-action="edit-persona"]'), box = edit?.closest('[data-stream="empty"]'); if (!edit || !box) return null; const a = edit.getBoundingClientRect(), b = box.getBoundingClientRect(); return { right: Math.round(a.right), of: Math.round(b.right), whole: a.right <= b.right && document.elementFromPoint(a.right - 3, a.y + a.height / 2)?.closest('[data-action="edit-persona"]') === edit }; });
+        check('4b. at 1280 wide the empty page’s Edit button is whole', row?.whole, row);
+        await cdp.shot('1-the-agents-page');
+        const pressed = Date.now();
+        await cdp.click('[data-action="take-over"]');
+        const opened = await until(45_000, async () => (await takeOverTargets())[0] ?? null), ms = Date.now() - pressed;
+        check('4c. the window opens without waiting for an answer nobody was asked for', opened !== null && ms < 10_000, { ms });
+        const said = await Cdp.connect(opened.webSocketDebuggerUrl);
+        const words = await until(15_000, () => said.evaluate(() => { const el = document.querySelector('[data-take-over-no-tynn]'); return el && { why: el.getAttribute('data-take-over-no-tynn'), words: el.textContent, update: el.querySelector('[data-tynn-update]') !== null }; }));
+        check('4d. it says which side is too old, not that Tynn did not answer; an update button only when it is Genie', words?.why === APART && words.words.includes(side) && !words.words.includes('did not answer') && words.update === (APART === 'update-genie') && (PAGE === null || !words.words.includes('too old')), words);
+        check('4e. Tynn was asked nothing about its agents', tynn.asked === 0, tynn.asked);
+        await sleep(1500);
+        await said.shot('2-the-window');
+        if (APART === 'update-genie') {
+            const update = () => said.evaluate(() => { const el = document.querySelector('[data-tynn-update]'); return { phase: el?.getAttribute('data-update-phase'), words: el?.closest('span:has([data-tynn-update-note])')?.textContent ?? el?.textContent }; });
+            const before = await update();
+            // A check may answer within one look: every phase the button goes through is written down as it happens.
+            await said.evaluate(() => { const seen = window.phasesSeen = []; new MutationObserver(() => { const now = document.querySelector('[data-tynn-update]')?.getAttribute('data-update-phase'); if (now && now !== seen.at(-1)) seen.push(now); }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-update-phase'] }); return true; });
+            await said.click('[data-tynn-update]');
+            const after = await until(20_000, async () => { const u = await update(), seen = await said.evaluate(() => window.phasesSeen); return seen.includes('checking') && u.phase !== 'checking' ? { ...u, seen } : null; });
+            check('4f. pressed, the button shows what became of it', after !== null, { before, after });
+            await said.shot('3-the-update-asked-for');
+        }
+        said.close();
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 621, height: 700, deviceScaleFactor: 1, mobile: false });
+        await cdp.evaluate(() => { window.location.hash = '#genie://files/orbitapi'; return true; });
+        const dock = await until(20_000, () => cdp.evaluate(() => { const el = document.querySelector('[data-action="bring-back-files"]'); if (!el) return null; const text = document.createRange(); text.selectNodeContents(el); return { lines: new Set([...text.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top))).size, right: Math.round(el.getBoundingClientRect().right) }; }));
+        check('4g. at 621 wide the files window’s Dock it back is on one line, inside the window', dock?.lines === 1 && dock.right <= 621, dock);
+        await cdp.shot('4-the-files-window');
+        await finish(proof.checks.every((c) => c.ok) ? 0 : 1);
+    }
 
     say('1. Tynn is slow');
     await open(ATLAS);
@@ -295,7 +345,8 @@ if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 's
     check('1d. the second click still shows it working', second.notice === 'opening' && second.busy, second);
     await cdp.shot('2-after-a-second-click');
     const without = await until(45_000, async () => (await takeOverTargets())[0] ?? null);
-    check('1e. the window opens after the wait, and not before', without !== null && Date.now() - began > 15_000, { seconds: Math.round((Date.now() - began) / 1000) });
+    const waited = Date.now() - began;
+    check('1e. the window opens within five seconds, and not before the wait', without !== null && waited > 3_000 && waited < 5_000, { ms: waited });
     const ran = await until(15_000, () => started()[0] ?? null);
     check('1f. Claude Code runs once, with the name tynn denied and only Genie’s own server given', started().length === 1 && ran.denied.includes('tynn') && Object.keys(ran.servers ?? {}).join() === 'genie', { runs: started().length, denied: ran?.denied, given: Object.keys(ran?.servers ?? {}) });
     const tui = await Cdp.connect(without.webSocketDebuggerUrl);
@@ -343,12 +394,31 @@ if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 's
     const logged = ['lifecycle.log', 'genie-host.log'].flatMap((name) => [join(runtime, name), join(genieHome, 'logs', name)]).filter(existsSync);
     check('2g. the key is in no log', logged.length > 0 && logged.every((file) => !readFileSync(file, 'utf8').includes(key)), logged.length);
 
+    say('2b. Tynn is slow again');
+    tynn.slow = true;
+    const again = Date.now();
+    await cdp.click('[data-action="take-over"]');
+    const quick = await until(45_000, async () => (await takeOverTargets())[0] ?? null), after = Date.now() - again;
+    check('2h. the window opens within five seconds', quick !== null && after < 5_000, { ms: after });
+    const kept = await until(15_000, () => started()[2] ?? null);
+    check('2i. with the key the agent has', Boolean(minted) && JSON.stringify(kept?.servers?.tynn?.headers ?? {}).includes(minted) && tynn.minted.filter((m) => m.agent === BEACON).length === 1, { keyed: JSON.stringify(kept?.servers?.tynn?.headers ?? {}).includes(key) });
+    if (!quick) throw new Error('no Take Over window while Tynn is slow');
+    const tui3 = await Cdp.connect(quick.webSocketDebuggerUrl);
+    await sleep(2000);
+    check('2j. nothing is said about Tynn', await tui3.evaluate('document.querySelector("[data-surface=takeover]") !== null && document.querySelector("[data-take-over-no-tynn]") === null'));
+    await tui3.shot('4b-tynn-is-slow-and-it-has-its-key');
+    tui3.close();
+    await fetch(`http://127.0.0.1:${PORT}/json/close/${quick.id}`);
+    await until(15_000, () => leftovers().length === 0);
+    tynn.slow = false;
+    for (const go of tynn.waiting.splice(0)) { try { go(); } catch { /* the asker has gone */ } }
+
     say('3. no private folder can be written');
     for (const place of PLACES) writable(place, false);
     await cdp.click('[data-action="take-over"]');
     const refused = await until(20_000, async () => { const n = await now(); return n.notice === 'refused' ? n : null; });
     check('3a. it does not open, and says which folder and why', refused !== null && PLACES.every((place) => refused.words.includes(place)) && /EACCES|EPERM|permission denied|not permitted/i.test(refused.words), refused);
-    check('3b. nothing was started and no window is open', started().length === 2 && (await takeOverTargets()).length === 0);
+    check('3b. nothing was started and no window is open', started().length === 3 && (await takeOverTargets()).length === 0);
     await cdp.shot('5-it-does-not-open');
     await sleep(65_000);
     await cdp.evaluate(() => { window.location.hash = '#genie://settings/mcp'; return true; });
@@ -358,7 +428,7 @@ if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 's
     await cdp.shot('6-still-there-on-another-page');
     for (const place of PLACES) writable(place, true);
     await cdp.click('[data-action="take-over-again"]');
-    check('3d. once the folder can be written, Try again opens it', await until(30_000, () => started().length === 3) && await until(15_000, async () => (await takeOverTargets()).length === 1));
+    check('3d. once the folder can be written, Try again opens it', await until(30_000, () => started().length === 4) && await until(15_000, async () => (await takeOverTargets()).length === 1));
     check('3e. and the strip is gone', await until(5_000, async () => (await now()).notice === null));
 } catch (error) {
     check('the run got to its end', false, String(error?.stack ?? error).slice(0, 600));

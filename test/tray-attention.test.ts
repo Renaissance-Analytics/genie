@@ -46,10 +46,10 @@ describe('the dot', () => {
 
 describe('the tooltip', () => {
     it('says how many are waiting, first; none waiting is just Genie', () => {
-        expect(trayTooltip([], [], [], false, 2)).toBe('Genie — 2 waiting on you');
-        expect(trayTooltip([], [], [], false, 1)).toBe('Genie — 1 waiting on you');
-        expect(trayTooltip([{ provider: 'claude', words: 'rate limit · resumes 2:31 PM' }], [], [], false, 3)).toBe('Genie — 3 waiting on you; Claude: rate limit · resumes 2:31 PM');
-        expect(trayTooltip([], [], [], false, 0)).toBe('Genie');
+        expect(trayTooltip([], [], [], 2)).toBe('Genie — 2 waiting on you');
+        expect(trayTooltip([], [], [], 1)).toBe('Genie — 1 waiting on you');
+        expect(trayTooltip([{ provider: 'claude', words: 'rate limit · resumes 2:31 PM' }], [], [], 3)).toBe('Genie — 3 waiting on you; Claude: rate limit · resumes 2:31 PM');
+        expect(trayTooltip([], [], [], 0)).toBe('Genie');
         expect(trayTooltip([])).toBe('Genie');
     });
 });

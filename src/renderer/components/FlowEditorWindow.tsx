@@ -185,7 +185,7 @@ export function FlowEditorWindow({ flowId, workspaceId, run: openRun = null, hib
                     </select>
                 ) : null}
                 <OnlyLookLine />
-                <LookOff><Flash note={savedFlash}><Button size="xs" type="button" disabled={busy || run !== null} onClick={() => void save()} className="rounded-lg bg-[var(--primary)] px-3 py-1 text-sm text-white disabled:opacity-50">Save</Button></Flash></LookOff>
+                <LookOff><Flash note={savedFlash}><Button size="xs" color="blue" type="button" disabled={busy || run !== null} onClick={() => void save()} className="rounded-lg px-3 py-1 text-sm disabled:opacity-50">Save</Button></Flash></LookOff>
             </div>
             {note ? <p data-flow-note className="shrink-0 border-b border-[var(--border-1)] px-4 py-1 text-xs text-[var(--fg-2)]">{note}</p> : null}
             {problems.length > 0 && run === null ? (

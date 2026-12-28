@@ -3,9 +3,10 @@ import { createIn, fileOpDialog, tabsAfterDelete, tabsAfterRename, targetOf, typ
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EMPTY_WORKBENCH, activeText, dirtyPaths, pathOfSave, workbench, type Workbench, type WorkbenchAction } from '../../core/editor-workbench.js';
 import { editorFor } from '../../core/plugin-editors.js';
+import { unsavedDocuments, unsavedText } from '../../core/unsaved-files.js';
 import { usePluginEditors } from '../plugin-editors-context.js';
 import { OnlyLookLine, useOnlyLook } from '../only-look.js';
-import { PluginEditorBody } from './PluginEditorBody.js';
+import { PluginEditorBody, type PluginSave } from './PluginEditorBody.js';
 import { useTheme } from '@particle-academy/react-fancy';
 import { readPanelPrefs, writePanelPrefs, type PanelPrefs, type PrefsStorage } from '../../core/files-panel-prefs.js';
 import { DiscardModal } from './DiscardModal.js';
@@ -133,10 +134,29 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
      * claims opens as a plugin tab, in that editor (client-side routing, fail-closed: no claim = the code editor).
      */
     const editors = usePluginEditors();
+    const editorsRef = useRef(editors);
+    editorsRef.current = editors;
     const [bench, setBench] = useState<Workbench>(EMPTY_WORKBENCH);
     const benchRef = useRef(bench);
     // The ref moves with the action, not with the next drawing: an answer is judged by how the tabs stand when it comes.
     const act = useCallback((action: WorkbenchAction) => { benchRef.current = workbench(benchRef.current, action); setBench(benchRef.current); }, []);
+    /*
+     * WHAT IS TYPED HERE GOES ALONG WHEN THIS PANEL GOES (Tynn #1312): into a window of its own and back, whoever closes that, or
+     * behind another page of this window. A code pane is one file of its own and has no part in it.
+     */
+    const unsaved = single ? undefined : files.windows?.unsaved;
+    const leave = useCallback(() => { const mine = unsavedText(benchRef.current); if (mine.length > 0) unsaved?.leave(workspace.id, mine); }, [unsaved, workspace.id]);
+    useEffect(() => {
+        if (!unsaved) return;
+        const take = () => { const brought = unsaved.take(workspace.id); if (brought.length > 0) act({ kind: 'brought', files: brought }); };
+        take();
+        const off = unsaved.onLeft((id) => { if (id === workspace.id) take(); });
+        // A window that somebody closes does not take its page apart, so nothing else would say it.
+        window.addEventListener('pagehide', leave);
+        return () => { off(); window.removeEventListener('pagehide', leave); leave(); };
+    }, [unsaved, workspace.id, act, leave]);
+    const documentsKey = JSON.stringify(unsavedDocuments(bench));
+    useEffect(() => { if (popped) unsaved?.hold(workspace.id, unsavedDocuments(benchRef.current)); }, [popped, unsaved, workspace.id, documentsKey]);
     const tabs = bench.tabs;
     const open: OpenFile | null = activeText(bench);
     // The board's `All | Changed N` filter (§4.3): Changed shows the files grouped by who changed them.
@@ -261,6 +281,8 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
                 if (r.file) act({ kind: 'loaded', file: r.file });
             }
             if (front) { act({ kind: 'open', path: front.t, editor: front.editor }); setRequested(front.t); }
+            // The plugins' editors may have become known while these were read.
+            act({ kind: 'claim', editors: editorsRef.current });
         });
         return () => { alive = false; };
     }, []);
@@ -295,7 +317,7 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
     }, [onRouteChange, requested, bench.active]);
 
     // Each plugin tab hands its save over (PluginEditorBody registerSave): the Save button and Ctrl/Cmd+S drive it.
-    const pluginSaves = useRef(new Map<string, () => Promise<unknown>>());
+    const pluginSaves = useRef(new Map<string, PluginSave>());
     const closeTab = useCallback((path: string) => {
         const before = benchRef.current;
         // The ref moves now, so "Close all" closing several in one go each closes from what the last one left.
@@ -310,10 +332,57 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
 
     const shown: OpenFile | null = open;
     // CLOSING WHAT YOU HAVE NOT SAVED ASKS FIRST (Genie 1 showPrompt): a dirty tab, "Close others / all", the panel itself.
-    const [discard, setDiscard] = useState<{ paths: readonly string[]; then: () => void } | null>(null);
+    const [discard, setDiscard] = useState<{ paths: readonly string[]; then: () => void; leaving?: boolean; saving?: boolean } | null>(null);
     const askClose = (paths: readonly string[], then: () => void) => {
         const unsaved = dirtyPaths(benchRef.current).filter((p) => paths.includes(p));
         if (unsaved.length === 0) then(); else setDiscard({ paths: unsaved, then });
+    };
+    // Answered: what was asked for comes once what was given up is gone, here and in main.
+    const [answered, setAnswered] = useState<{ then: () => void; leaving?: boolean | undefined } | null>(null);
+    // Its window goes. A page that closes its own window gets no `pagehide`, so what it leaves is left here.
+    const goes = (then: () => unknown): unknown => { if (popped) leave(); return then(); };
+    useEffect(() => {
+        if (!answered) return;
+        setAnswered(null);
+        if (answered.leaving) goes(answered.then); else answered.then();
+    }, [answered]);
+    // Once the question is gone nothing waits for its answer.
+    const asksToLeave = discard?.leaving === true;
+    useEffect(() => (popped && asksToLeave ? () => unsaved?.stay(workspace.id) : undefined), [popped, asksToLeave, unsaved, workspace.id]);
+    // THE PANEL GOES TO ANOTHER WINDOW (Tynn #1312): its text goes along; a plugin's document cannot, so that is asked about here.
+    // What it answers is the press's; where it is asked about first, the question is what the press came to.
+    const move = (then: () => unknown): unknown => {
+        if (!unsaved) { askClose(benchRef.current.tabs, then); return undefined; }
+        if (discard?.saving) return undefined;
+        const documents = unsavedDocuments(benchRef.current);
+        if (documents.length === 0) return goes(then);
+        setDiscard({ paths: documents, then, leaving: true });
+        return undefined;
+    };
+    const moveRef = useRef(() => {});
+    moveRef.current = () => move(onClose);
+    useEffect(() => (popped ? unsaved?.onAsked((id) => { if (id === workspace.id) moveRef.current(); }) : undefined), [popped, unsaved, workspace.id]);
+    const saveThenMove = (asked: NonNullable<typeof discard>) => {
+        setDiscard({ ...asked, saving: true });
+        void (async () => {
+            for (const path of asked.paths) {
+                const of = `save:${path}`, name = nameOf(path);
+                forget(of);
+                let saved: Awaited<ReturnType<PluginSave>> | undefined;
+                try { saved = await pluginSaves.current.get(path)?.(); }
+                catch (error) { problem(of, lineLost(error) ? `No answer about ${name}.` : `${name} was not saved: ${refusalReason(error)}`); }
+                if (saved === true) continue;
+                // That tab in front, with why it was not saved (a conflict is said in its editor), and nothing goes.
+                if (typeof saved === 'object') problem(of, `${name} was not saved: ${saved.reason}`);
+                setDiscard(null);
+                setRequested(path);
+                act({ kind: 'open', path, editor: null });
+                return;
+            }
+            setDiscard(null);
+            if (popped) unsaved?.hold(workspace.id, []);
+            setAnswered(asked);
+        })();
     };
     const closeTabs = (paths: readonly string[]) => askClose(paths, () => { for (const t of paths) closeTab(t); });
     /*
@@ -508,20 +577,20 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
             path: t,
             pluginName: p.editor.pluginName,
             dirty: p.dirty && !looking,
-            onSave: () => pluginSaves.current.get(t)?.(),
+            onSave: () => { forget(`save:${t}`); return pluginSaves.current.get(t)?.(); },
             node: <PluginEditorBody key={`${t}:${p.rev}`} pluginId={p.editor.pluginId} fancyExport={p.editor.fancyEditor.export} workspaceId={workspace.id} path={t} files={files} onDirtyChange={(d) => act({ kind: 'plugin-dirty', path: t, dirty: d })} registerSave={(fn) => { pluginSaves.current.set(t, fn); }} />,
         }];
     });
     const gitProblemRow = gitProblem ? <GitReadProblem reason={gitProblem} of={workspace.id} onRetry={readGit} /> : null;
     const opening = bench.active !== null && open === null && !bench.plugins[bench.active] ? bench.active : null;
     const now = [...asked].reverse().find((a) => working.on(a.key) && a.key !== `op:${fileOp?.id ?? ''}`), late = now !== undefined && working.late(now.key);
-    const panel = <FilesPanel waiting={opening === null ? null : { late: working.late(`read:${opening}`), onAgain: () => load(opening) }} doing={now === undefined ? null : { words: late ? `No answer yet: ${now.name}` : now.words, late }} problems={problems} onProblemRead={forget} active={bench.active} pluginTabs={pluginTabs} workspace={workspace} tree={tree} state={state} tabs={tabs} open={shown} pinned={pinned} onSelect={select} onCloseTab={(t) => closeTabs([t])} onPin={onPin} onClose={() => askClose(tabs, onClose)} prefs={prefs} onPrefs={changePrefs} theme={theme} unsaved={dirty} git={git} {...(open?.ok && bench.texts[open.path]?.ok ? { baseline: (bench.texts[open.path] as { text: string }).text } : {})} edit={edit} onShowDiff={onShowDiff} blindDiff={blindDiff} onPopOut={onPopOut} popped={popped} paused={paused} single={single} onOpenInPane={onOpenInPane} fileActions={fileActions} copied={pathCopy.state} filter={filter} onFilter={pickFilter} treeError={treeError} {...(lazy ? { expanded, onExpandedChange: (ids: readonly string[]) => setExpanded(ids) } : {})} line={shown?.ok && shown.path === routeFile ? routeLine : null} />;
+    const panel = <FilesPanel waiting={opening === null ? null : { late: working.late(`read:${opening}`), onAgain: () => load(opening) }} doing={now === undefined ? null : { words: late ? `No answer yet: ${now.name}` : now.words, late }} problems={problems} onProblemRead={forget} active={bench.active} pluginTabs={pluginTabs} workspace={workspace} tree={tree} state={state} tabs={tabs} open={shown} pinned={pinned} onSelect={select} onCloseTab={(t) => closeTabs([t])} onPin={onPin} onClose={() => (popped ? move(onClose) : askClose(tabs, onClose))} prefs={prefs} onPrefs={changePrefs} theme={theme} unsaved={dirty} git={git} {...(open?.ok && bench.texts[open.path]?.ok ? { baseline: (bench.texts[open.path] as { text: string }).text } : {})} edit={edit} onShowDiff={onShowDiff} blindDiff={blindDiff} onPopOut={onPopOut ? () => move(() => onPopOut()) : undefined} popped={popped} paused={paused} single={single} onOpenInPane={onOpenInPane} fileActions={fileActions} copied={pathCopy.state} filter={filter} onFilter={pickFilter} treeError={treeError} {...(lazy ? { expanded, onExpandedChange: (ids: readonly string[]) => setExpanded(ids) } : {})} line={shown?.ok && shown.path === routeFile ? routeLine : null} />;
     return (
         <>
             {gitProblemRow}
             {looking ? <OnlyLookLine className="shrink-0 px-3 py-1.5" /> : null}
             {panel}
-            {discard ? <DiscardModal paths={discard.paths} onCancel={() => setDiscard(null)} onDiscard={() => { const then = discard.then; setDiscard(null); then(); }} /> : null}
+            {discard ? <DiscardModal paths={discard.paths} saving={discard.saving} onSave={discard.leaving ? () => saveThenMove(discard) : undefined} onCancel={() => { if (!discard.saving) setDiscard(null); }} onDiscard={() => { act({ kind: 'discarded', paths: discard.paths }); setDiscard(null); setAnswered(discard); }} /> : null}
             {fileOp && !looking ? <FileOpModal key={fileOp.id} dialog={fileOp.dialog} error={working.failed(`op:${fileOp.id}`)} busy={working.on(`op:${fileOp.id}`) && !working.late(`op:${fileOp.id}`)} late={working.late(`op:${fileOp.id}`)} onConfirm={(name) => runFileOp(fileOp, name)} onCancel={() => setFileOp(null)} /> : null}
         </>
     );

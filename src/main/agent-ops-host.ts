@@ -1,6 +1,6 @@
 import { withSkill } from '../core/agent-skill-switches.js';
 import type { RenewTynnKeyAnswer } from '../core/tynn-key-state.js';
-import type { SyncAnswer, SyncChoice, SyncedHere, SyncKey } from '../core/agent-sync-state.js';
+import type { SyncAnswer, SyncChoice, SyncedHere, SyncKey, WaitChoice } from '../core/agent-sync-state.js';
 import { permissionDecisionFor } from '../core/agent-ops.js';
 import { isOsAgent } from '../core/os-agent.js';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -141,6 +141,8 @@ export interface AgentOpsPorts {
     /** The choice between this machine's value of a setting and Tynn's (Tynn #1005, agent-sync-queue.ts). Absent = nothing is sent from here. */
     tynnSync?: {
         resolve(record: AgentRecord, key: SyncKey, choice: SyncChoice, seen: string, apply: (settings: SyncedHere) => Promise<SyncAnswer>): Promise<SyncAnswer>;
+        /** The person's word on what somebody else changed (Tynn #1277); `token` names the line they read. */
+        decide?(record: AgentRecord, choice: WaitChoice, token: string): Promise<SyncAnswer>;
         startAnew(): Promise<SyncAnswer>;
     };
     /** Write what an agent is for to its workspace's project.json. */
@@ -732,17 +734,18 @@ export async function renewTynnKey(ports: AgentOpsPorts, agentId: string, revoke
  * goes through the same doors as the agent's own settings, so a provider that is not set up here refuses with its reason.
  * `anew`: Genie's list could not be read, and is begun again.
  */
-export async function settleTynnSync(ports: AgentOpsPorts, agentId: string, choice: SyncChoice | 'anew', key: SyncKey | null, seen: string): Promise<SyncAnswer> {
+export async function settleTynnSync(ports: AgentOpsPorts, agentId: string, choice: SyncChoice | WaitChoice | 'anew', key: SyncKey | null, seen: string): Promise<SyncAnswer> {
     const record = ports.registry.find(agentId);
     if (!record) return UNKNOWN;
     if (!ports.tynnSync) return { ok: false, reason: 'This Genie sends no agent settings to Tynn.' };
     if (choice === 'anew') return ports.tynnSync.startAnew();
+    if (choice === 'allow' || choice === 'keep') return ports.tynnSync.decide?.(record, choice, seen) ?? { ok: false, reason: 'This Genie takes no agent settings from Tynn.' };
     if (key === null) return { ok: false, reason: 'Say which setting.' };
     return ports.tynnSync.resolve(record, key, choice, seen, (settings) => putSettings(ports, record.id, settings));
 }
 
 /** Settings put on an agent one after another; the first that is refused ends it, with its reason. */
-async function putSettings(ports: AgentOpsPorts, agentId: AgentRecord['id'], put: SyncedHere): Promise<SyncAnswer> {
+export async function putSettings(ports: AgentOpsPorts, agentId: AgentRecord['id'], put: SyncedHere): Promise<SyncAnswer> {
     const steps: Array<() => Promise<{ ok: boolean; reason?: string }>> = [];
     const kept = async (written: Promise<AgentRecord | null>) => ((await written) ? { ok: true } : UNKNOWN);
     if (put.provider !== undefined) steps.push(() => switchDriver(ports, agentId, put.provider!));

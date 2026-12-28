@@ -4,9 +4,9 @@ import { SIGN_IN_METHODS, type RemoteMethod } from '../core/remote-protocol.js';
 import type { FeatureAction, FeatureData } from '../renderer/features.js';
 import { agentDetailFor, type AgentDetailPorts } from './agent-detail.js';
 import { ActivityFeeds, activityOfWorkspace } from './activity-feeds.js';
-import type { AgentSyncView } from '../core/agent-sync-state.js';
+import type { AgentSyncView, SyncAnswer, SyncedHere } from '../core/agent-sync-state.js';
 import { agentOpsApi, agentOpsPorts, type AgentOpsWiring } from './agent-ops-api.js';
-import { restartAgent, retryPausedAgents, SettingApplier } from './agent-ops-host.js';
+import { putSettings, restartAgent, retryPausedAgents, SettingApplier } from './agent-ops-host.js';
 import { wireInboxChatUpdates } from './agent-push.js';
 import type { InboxStore } from './inbox-store.js';
 import { agentShells } from '../core/agent-shells.js';
@@ -158,8 +158,10 @@ export interface HostAlonePorts {
     /** Deleted for everyone, and restored (agent-archive.ts, Tynn #1275). Absent = a delete is this computer's alone. */
     readonly archive?: Pick<AgentArchive, 'outlook' | 'begin' | 'of' | 'isLeaving' | 'usedAgain' | 'choose' | 'restore'> | undefined;
     readonly withConfig?: AgentOpsWiring['withConfig'];
+    /** Starts a session on what Tynn has for the agent (agent-start.ts, Tynn #1277). */
+    readonly startSession?: AgentOpsWiring['startSession'];
     /** How an agent's settings stand with Tynn, and the person's choice where two differ (Tynn #1005). */
-    readonly tynnSync?: (NonNullable<AgentOpsWiring['tynnSync']> & { view(agentId: string): AgentSyncView | null }) | undefined;
+    readonly tynnSync?: (NonNullable<AgentOpsWiring['tynnSync']> & { view(agentId: string): AgentSyncView | null; serve?(put: (agentId: string, settings: SyncedHere) => Promise<SyncAnswer>): void }) | undefined;
     /** The host's lifecycle log, for the agents' operations: a changed setting is one line (Tynn #1053). */
     readonly lifecycleLog?: ((line: string) => void) | undefined;
     /** The sign-ins (Tynn #896, host-sign-ins.ts): the provider's own login for whoever asked. Absent = this host cannot. */
@@ -299,6 +301,7 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
         ...(ports.providerAgain ? { providerAgain: ports.providerAgain } : {}),
         signedIn: ports.signedIn ?? (() => true),
         applyOnStart: (id) => settingApplier.requested(id),
+        ...(ports.startSession ? { startSession: ports.startSession } : {}),
         ...(ports.chatNotice ? { chatNotice: ports.chatNotice } : {}),
         ...(ports.codexEntries ? { codexEntries: ports.codexEntries } : {}),
         ...(ports.repairClaudeConfig ? { repairClaudeConfig: ports.repairClaudeConfig } : {}),
@@ -309,6 +312,8 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
         ...(ports.tynnSync ? { tynnSync: ports.tynnSync } : {}),
         ...(ports.withConfig ? { withConfig: ports.withConfig } : {}),
     });
+    // What Tynn has for an agent goes on by the same doors as its settings page (Tynn #1277).
+    ports.tynnSync?.serve?.((id, settings) => putSettings(agentOps, id as AgentId, settings).finally(() => registry.touch()));
     // A model change waiting for its agent to be free applies the moment it is, with or without a window.
     const settingApplier = new SettingApplier(agentOps, (id) => agentShells(ports.engine()?.rowsFor(id) ?? []).count);
     ports.engine()?.subscribe((id) => settingApplier.changed(id as AgentId));
@@ -327,9 +332,10 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
         const workspace = registry.workspace(id);
         return workspace ? ports.colors.set(workspace.path, color) : { ok: false as const, reason: 'name a workspace' };
     };
+    const startSession = (record: Parameters<HostAloneEngine['start']>[0], cwd: string) => (ports.startSession ? ports.startSession(record, cwd) : engine().start(record, cwd));
     const startOnDemand = (record: Parameters<HostApiDeps['cwdFor']>[0]) => startForWork({
         probe: (id) => ports.engine()?.probe(id) ?? null,
-        start: (r, cwd) => engine().start(r, cwd),
+        start: startSession,
         cwdFor: ports.cwdFor,
         startRefusal: ports.startRefusal,
     }, record);
@@ -376,7 +382,7 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
             notice: (id, message) => ports.engine()?.notice(id, message) ?? false,
         }, record),
         host: {
-            start: (record, cwd) => engine().start(record, cwd),
+            start: startSession,
             stop: (id) => engine().stop(id),
             cancel: (id, intent) => engine().cancel(id, 'you', intent),
             stopToolCall: (id, toolCallId) => engine().stopToolCall(id, toolCallId, 'you'),

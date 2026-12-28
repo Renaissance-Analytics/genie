@@ -243,6 +243,9 @@ const MEASURE = `(() => {
   return JSON.stringify({ overlay: true, size: { w: box.width, h: box.height }, z: getComputedStyle(svg).zIndex, pointerEvents: getComputedStyle(svg).pointerEvents, arcs, dimmed: document.querySelectorAll('[data-reveal="dim"]').length, peers: document.querySelectorAll('[data-reveal="peer"]').length, swatches: Object.fromEntries([...document.querySelectorAll('[data-agent]')].map((row) => [row.getAttribute('data-agent'), row.querySelector('[data-column="workspace"] [data-workspace-color]')?.getAttribute('data-workspace-color') ?? null])) });
 })()`;
 
+/** Where every cell of every agent's row is, to a tenth of a pixel. */
+const COLUMNS = `JSON.stringify([...document.querySelectorAll('[data-agent]')].flatMap((row) => [...row.querySelectorAll(':scope > [data-column]')].map((c) => { const r = c.getBoundingClientRect(); return row.getAttribute('data-agent') + ' ' + c.getAttribute('data-column') + ' ' + r.left.toFixed(1) + ' ' + r.width.toFixed(1); })))`;
+
 let failed = false;
 try {
     const page = await (async () => { const until = Date.now() + 90_000; while (Date.now() < until) { try { const p = mainWindow(await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()); if (p) return p; } catch { /* not up */ } await sleep(500); } return null; })();
@@ -282,6 +285,7 @@ try {
     const rest = JSON.parse(await ev(MEASURE));
     check('nothing is drawn at rest', rest.overlay === false && JSON.parse(await ev(`JSON.stringify(document.querySelectorAll('[data-reveal]').length)`)) === 0);
     await shot('01-rest');
+    const stillColumns = JSON.parse(await ev(COLUMNS));
 
     // 2. HOVER: a real pointer on the Comms icon.
     const cell = await cdp.call((sel) => { const r = document.querySelector(sel).getBoundingClientRect(); const i = document.querySelector(`${sel} svg`)?.getBoundingClientRect() ?? r; return { x: i.x + i.width / 2, y: i.y + i.height / 2, left: r.left, right: r.right, top: r.top, bottom: r.bottom }; }, cellSel);
@@ -291,6 +295,9 @@ try {
     const hover = JSON.parse(await ev(MEASURE));
     proof.hover = hover;
     check('hovering the Comms icon draws the overlay', hover.overlay === true);
+    const hoverColumns = JSON.parse(await ev(COLUMNS));
+    proof.columns = { still: stillColumns, hover: hoverColumns };
+    check('no column moves or changes its width while the lines are shown (Tynn #1376)', stillColumns.length > 0 && JSON.stringify(hoverColumns) === JSON.stringify(stillColumns), { still: stillColumns.length, hover: hoverColumns.length });
     // The same hover left STILL for 1.5 s, with nothing re-sent: does the overlay stay, and does the browser still say :hover?
     await sleep(1500);
     proof.idle = await cdp.call((sel) => ({ overlay: Boolean(document.querySelector('[data-flight-paths]')), hovered: document.querySelector(sel).matches(':hover') }), cellSel);

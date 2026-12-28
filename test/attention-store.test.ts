@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -7,6 +7,7 @@ import { HUMAN } from '../src/core/inbox.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import { AttentionStore } from '../src/main/attention-store.js';
 import { deckItemsFrom } from '../src/core/deck-sources.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * THE ATTENTION PROTOCOL — the durable half (§6.3): imDone with a handoff, ForceTheQuestion
@@ -32,7 +33,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-    await rm(dir, { recursive: true, force: true });
+    await rmHome(dir, { recursive: true, force: true });
 });
 
 describe('imDone', () => {

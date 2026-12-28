@@ -87,6 +87,8 @@ export interface IssueWatchServicePorts {
     readonly security?: IssueWatchSecurity;
     readonly now?: () => number;
     readonly log?: (line: string) => void;
+    /** Tynn answers again after its line was down (Tynn #1277). */
+    readonly onBack?: () => void;
 }
 
 type Change = { enabled?: boolean; includeUpstream?: boolean };
@@ -97,6 +99,7 @@ export class IssueWatchService {
     readonly #client: IssueWatchClient;
     #state: IssueWatchSummary['state'] = 'stopped';
     #reason: string | undefined;
+    #wasLive = false;
     readonly #latest = new Map<string, IwEntry>();
     readonly #delivered = new Map<string, number>();
     readonly #recent = new Map<string, IwEvent[]>();
@@ -132,6 +135,8 @@ export class IssueWatchService {
                 this.#changed();
             },
             onState: (state) => {
+                if (state.kind === 'live' && this.#state !== 'live' && this.#wasLive) ports.onBack?.();
+                if (state.kind === 'live') this.#wasLive = true;
                 this.#state = state.kind;
                 this.#reason = 'reason' in state ? state.reason : undefined;
                 this.#changed();
