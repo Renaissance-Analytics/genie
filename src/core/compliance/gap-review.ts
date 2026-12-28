@@ -84,7 +84,10 @@ export async function placeOf(kind: 'gaps' | 'seen', item: unknown, id: string, 
     const claim = isProse(where) || (kind === 'seen' ? quotes || place.comment : quotes && place.comment);
     const own = inOwnWords(item.text), text = claim && !quotes ? `${own.trim().replace(/\.$/, '')}. A text says so; nothing was seen to do it.` : own;
     const found = findingOf({ text, where, ...(quotes ? { quotes: item.quotes } : {}) }, id, !claim);
-    return found.ok ? { finding: found.finding, claim } : { unused: { reason: found.reason } };
+    if (!found.ok) return { unused: { reason: found.reason } };
+    // A list of a file's words is looked up word for word, each in the file of the place (Tynn #1432).
+    if (Array.isArray(item.quotes)) for (const words of item.quotes as string[]) if (await look(item.where, words) === null) return { unused: { reason: 'it quotes words that are not in that file' } };
+    return { finding: found.finding, claim };
 }
 
 const byPlace = (a: Finding, b: Finding): number => (a.where === b.where ? 0 : a.where! < b.where! ? -1 : 1);

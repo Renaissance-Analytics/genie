@@ -60,11 +60,8 @@ export interface ReportInput {
 type Refused = { readonly ok: false; readonly reason: string };
 const refuse = (reason: string): Refused => ({ ok: false, reason: `${reason} Nothing was written.` });
 
-/**
- * A file's own words, in a finding: any word in them that gives a result is left out, so no report says it. `beside`: the finding
- * stands without them, and they are only what a text says of it.
- */
-function quoted(words: string, beside: boolean): string {
+/** A file's own words, in a finding: any word in them that gives a result is left out, so no report says it. */
+function masked(words: string): string {
     const all = oneLine(words.normalize('NFKC'));
     // Cut before it is masked: a cut can make a word.
     let text = all.length > MAX.quote ? `${all.slice(0, MAX.quote)}…` : all;
@@ -74,13 +71,21 @@ function quoted(words: string, beside: boolean): string {
         if (without === text) break;
         text = without;
     }
-    return beside ? `A text says: "${text}".` : `The file says: "${text}". That is the file's word, and this review does not show it.`;
+    return `"${text}"`;
 }
+/** `beside`: the finding stands without them, and they are only what a text says of it. */
+const quoted = (words: readonly string[], beside: boolean): string => {
+    const all = words.map(masked).join(', ');
+    return beside ? `A text says: ${all}.` : `The file says: ${all}. That is the file's word, and this review does not show it.`;
+};
+/** One text, or some short ones: a session gives both (Tynn #1432). */
+const quotesOf = (given: unknown): readonly string[] | null => (typeof given === 'string' ? [given]
+    : Array.isArray(given) && given.length > 0 && given.length <= MAX.quotes && given.every((q): q is string => typeof q === 'string' && oneLine(q) !== '' && q.length <= MAX.quote) ? given : null);
 
 const FLOW = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const LISTS = [['gaps', 'Gaps seen:'], ['seen', 'Seen:'], ['missing', 'Looked for, not found in the repo:'], ['ask', 'Ask a person:']] as const;
 const LIST_OF: Readonly<Record<FindingState, (typeof LISTS)[number][0]>> = { gap: 'gaps', seen: 'seen', not_seen: 'missing', not_assessed: 'ask' };
-const MAX = { controls: 500, items: 50, text: 500, where: 300, quote: 200 } as const;
+const MAX = { controls: 500, items: 50, text: 500, where: 300, quote: 200, quotes: 5 } as const;
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** One line, without the characters that show nothing and could hide or split a word. */
@@ -101,8 +106,9 @@ export const inOwnWords = (text: string): string => text.replace(/(?<![\p{L}\p{N
 /** One finding, checked: the same for every review. */
 export function findingOf(given: unknown, id: string, beside = false): { readonly ok: true; readonly finding: Finding } | Refused {
     if (!isRecord(given) || typeof given.text !== 'string') return refuse(`${id} has a finding without a text.`);
-    if (given.quotes !== undefined && typeof given.quotes !== 'string') return refuse(`A finding of ${id} has quotes that are no text.`);
-    const own = oneLine(given.text), text = given.quotes === undefined || own === '' ? own : `${own.replace(/\.$/, '')}. ${quoted(given.quotes, beside)}`;
+    const quotes = given.quotes === undefined ? [] : quotesOf(given.quotes);
+    if (quotes === null) return refuse(`A finding of ${id} has quotes that are no text.`);
+    const own = oneLine(given.text), text = quotes.length === 0 || own === '' ? own : `${own.replace(/\.$/, '')}. ${quoted(quotes, beside)}`;
     if (text === '' || text.length > MAX.text) return refuse(`A finding of ${id} is empty or longer than ${MAX.text} characters.`);
     const word = resultWord(text);
     if (word !== null) return refuse(`A finding of ${id} uses "${word}", which reads as a result. Say what is there and what is not, and put a file's own words in "quotes".`);
