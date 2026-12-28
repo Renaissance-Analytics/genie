@@ -13,6 +13,7 @@ import { ProviderModelCache } from '../src/core/provider-models.js';
 import { UsageProbes } from '../src/core/usage-probe.js';
 import { ClaudeSignIns, type ClaudeSignInPorts } from '../src/main/claude-sign-ins.js';
 import { CloudTests, testCloudAccount } from '../src/main/cloud-test.js';
+import { AccountsChip } from '../src/renderer/components/AccountsChip.js';
 import { AccountsSettings } from '../src/renderer/components/AccountsSettings.js';
 import { PerUseConfirm } from '../src/renderer/components/PerUseConfirm.js';
 
@@ -44,7 +45,7 @@ process.stdin.on('data', (chunk) => {
         if (frame.type !== 'user') continue;
         send({ type: 'system', subtype: 'init', session_id, claude_code_version: '2.1.330', model: 'example.haiku-1', tools: [], mcp_servers: [], cwd: process.cwd() });
         const text = fails ? fails.text : 'OK';
-        send({ type: 'assistant', session_id, parent_tool_use_id: null, ...(fails ? { error: fails.error } : {}), message: { id: 'm', model: 'example.haiku-1', content: [{ type: 'text', text }], usage: { input_tokens: 1, output_tokens: 1 } } });
+        send({ type: 'assistant', session_id, parent_tool_use_id: null, ...(fails ? { error: fails.error } : {}), message: { id: 'm', model: fails ? '<synthetic>' : 'example.haiku-1', content: [{ type: 'text', text }], usage: { input_tokens: 1, output_tokens: 1 } } });
         send({ type: 'result', subtype: 'success', is_error: fails !== null, stop_reason: fails ? 'stop_sequence' : 'end_turn', session_id, num_turns: 1, result: text, usage: { input_tokens: 1, output_tokens: 1 } });
     }
 });
@@ -221,6 +222,16 @@ describe('on the page (Tynn #752)', () => {
         expect(row().querySelector('[data-account-test="works"]')!.textContent).toContain('example.haiku-1');
         draw({ tests: { account_1: { state: 'failed', reason: 'No such model there.', at: 1 } } });
         expect(row().querySelector('[data-account-test="failed"]')!.textContent).toContain('No such model there.');
+    });
+    it('in the menu too: the same line and button, and no usage', async () => {
+        const onAct = vi.fn(async () => ({ ok: true as const }));
+        act(() => root.render(<AccountsChip view={view()[0]!} offer={null} now={0} onAccountsAct={onAct} />));
+        await act(async () => { box.querySelector('[data-account-chip="claude"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+        const card = document.querySelector<HTMLElement>('[data-account="account_1"]')!;
+        expect(card.textContent).toContain('Amazon Bedrock · example-work · us-west-2');
+        expect(card.textContent).not.toMatch(/usage/i);
+        await act(async () => { card.querySelector<HTMLButtonElement>('[data-action="account-test"]')!.click(); });
+        expect(onAct).toHaveBeenCalledWith({ kind: 'test-account', id: 'account_1' });
     });
     it('the notes stand in the question, above its button', () => {
         act(() => root.render(<PerUseConfirm question={{ label: 'Work account', provider: 'claude', known: true, billedTo: null, agents: 2, notes: ['Each agent keeps its chat.'] }} of="account_1" onConfirm={() => {}} onCancel={() => {}} />));

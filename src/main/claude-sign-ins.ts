@@ -86,6 +86,8 @@ export interface ClaudeSignInPorts {
     readonly cloudState?: (account: AccountRecord) => Promise<CloudSignInState>;
     /** Why the agents may not be moved to it now: settings of one of their workspaces that would change who pays. `null`: they may. */
     readonly cloudRefusal?: (account: AccountRecord) => string | null;
+    /** What a switch to it changes for the agents that run, a sentence each. */
+    readonly cloudNotes?: (place: CloudPlace, label: string) => readonly string[];
     readonly logout: (configDir: string, options?: { signal?: AbortSignal }) => Promise<void>;
     readonly describe: (configDir: string) => Promise<{ readonly signedIn: boolean }>;
     /** How many agent runs are in that folder now (one still stopping included): a folder is never removed under one. */
@@ -275,7 +277,7 @@ export class ClaudeSignIns {
         const { addCloud } = this.#p, activate = how.activate !== false;
         if (this.#p.platform === 'darwin') return { ok: false, reason: MACOS };
         if (!addCloud) return { ok: false, reason: 'Genie cannot add such an account here.' };
-        if (activate && how.perUse !== true) return this.#question({ label, known: true, billedTo: null, afterSignIn: true });
+        if (activate && how.perUse !== true) return this.#question({ label, known: true, billedTo: null, afterSignIn: true, notes: this.#p.cloudNotes?.(place, label) });
         return this.#once(`cloud:${label}`, label, async (intent) => this.#start(await addCloud({ label, place }), context, { activate, perUse: how.perUse, intent, created: true,
             retry: { kind: 'add-cloud', label, place, ...(activate ? {} : { activate: false as const }), ...(how.perUse === true ? { perUse: true as const } : {}) } }));
     }
@@ -379,10 +381,10 @@ export class ClaudeSignIns {
         if (confirmed) return null;
         const { payment, billedTo } = await this.#payment(account.id, false);
         if (payment === 'subscription' || (afterSignIn && payment === 'unknown')) return null;
-        return this.#question({ label: account.label, known: payment === 'perUse', billedTo, ...(afterSignIn ? { afterSignIn: true as const } : {}) });
+        return this.#question({ label: account.label, known: payment === 'perUse', billedTo, ...(afterSignIn ? { afterSignIn: true as const } : {}), ...(account.cloud ? { notes: this.#p.cloudNotes?.(account.cloud, account.label) } : {}) });
     }
 
-    #question(about: Pick<PerUseQuestion, 'label' | 'known' | 'billedTo' | 'afterSignIn'>): Extract<Result, { ok: false }> {
+    #question(about: Pick<PerUseQuestion, 'label' | 'known' | 'billedTo' | 'afterSignIn' | 'notes'>): Extract<Result, { ok: false }> {
         const confirm: PerUseQuestion = { provider: this.#cli.provider, agents: this.#p.agents(), ...about };
         return { ok: false, reason: perUseWords(confirm), confirm };
     }
@@ -414,6 +416,13 @@ export class ClaudeSignIns {
         r.abort.abort();
         r.code?.reject(new Error('cancelled'));
         return true;
+    }
+
+    /** Genie goes: the providers' programs that sign somebody in are ended with all they started (Tynn #752). One that does not go keeps nobody. */
+    async quit(withinMs = 5_000): Promise<void> {
+        const until = Date.now() + withinMs, left = () => [...this.#running.values()].filter((r) => r.by !== undefined);
+        for (const { accountId } of left()) this.cancel(accountId);
+        while (left().length > 0 && Date.now() < until) await new Promise<void>((go) => { setTimeout(go, 20); });
     }
 
     /** The page of a cloud account's sign-in, in the browser of the window that asks now: it may be at another computer than this one. */

@@ -2,7 +2,7 @@ import { Avatar, Badge, Button, Icon, Input, MultiSwitch } from '@particle-acade
 import { useEffect, useRef, useState } from 'react';
 import { PANEL_RECHECK_MS } from '../../core/usage-probe.js';
 import { chooseWords, type AccountView, type AccountsSnapshot, type AccountWindowRow } from '../../core/accounts-view.js';
-import { PaidUsageRead, PerUseBadge, PerUseConfirm, usageReadPaid } from './PerUseConfirm.js';
+import { CloudAccountTry, PaidUsageRead, PerUseBadge, PerUseConfirm, usageReadPaid } from './PerUseConfirm.js';
 import type { PerUseQuestion } from '../../core/account-payment.js';
 import { askedOf, confirmedAction, isYes, forgetRefusal, SWITCH_OFFER_WINDOW_CHOICES, type AccountsAction, type AccountsActResult } from '../../core/account-settings.js';
 import type { ClaudeSignInFailure, ClaudeSignInView } from '../../core/claude-accounts.js';
@@ -207,10 +207,10 @@ function AccountRow({ account, now, onSwitch, onAct, signIn, failure }: { accoun
             <div className="flex flex-wrap gap-3 pl-7 text-xs text-[var(--fg-3)]">
                 {/* Tynn #1070: an account never read says so; one read lists the windows IT has, and only those. */}
                 {/* Tynn #1084: being read now, or why it could not be; "Check usage now" reads it at once. */}
-                {account.usage?.state === 'reading'
+                {account.cloud ? <CloudAccountTry account={account} onTest={onAct ? () => act({ kind: 'test-account', id: account.id }) : undefined} /> : account.usage?.state === 'reading'
                     ? <span data-account-usage-reading="" {...(account.read === false ? { 'data-account-usage-unknown': '' } : {})}>{account.read === false ? 'Usage unknown · Reading usage…' : 'Reading usage…'}</span>
                     : account.read === false && !usageReadPaid(account) ? <span data-account-usage-unknown="">Usage unknown: not read yet</span> : null}
-                {usageReadPaid(account) ? <PaidUsageRead of={account.id} perUse={account.perUse} unread={account.read === false} reading={account.usage?.state === 'reading'} onCheck={onAct && !signedOut ? () => act({ kind: 'read-usage', provider: account.provider, id: account.id, manual: true }) : undefined} /> : null}
+                {usageReadPaid(account) && !account.cloud ? <PaidUsageRead of={account.id} perUse={account.perUse} unread={account.read === false} reading={account.usage?.state === 'reading'} onCheck={onAct && !signedOut ? () => act({ kind: 'read-usage', provider: account.provider, id: account.id, manual: true }) : undefined} /> : null}
                 {account.usage?.state === 'again' ? <UsageReadAgain /> : null}
                 {/* Signed out is why it could not be read, and the line above says that. */}
                 {account.usage?.state === 'failed' && !signedOut ? <UsageFailureNote code={account.usage.code} reason={account.usage.reason} provider={account.provider} /> : null}

@@ -50,6 +50,8 @@ export const HOST_ACTIONS = {
     'accounts.dismiss-offer': answer,
     // Read again it may cost again (Tynn #1205). Answered at once; the reading is under way until its result is there.
     'accounts.read-usage': progress,
+    // It costs each time (Tynn #752). Answered at once; under way until the turn has ended.
+    'accounts.test': progress,
     'accounts.switch': answer,
     'accounts.open-sign-in': check,
     // Under way until the program is there; pressed again meanwhile it is the same install.

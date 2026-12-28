@@ -144,6 +144,8 @@ export class CloudPrograms {
     async #install(tool: CloudTool, say: (step: string | null) => void): Promise<Done> {
         const { name } = CLOUD_TOOLS[tool], staging = join(this.#p.root, `.new-${randomUUID().slice(0, 8)}`);
         const before = this.#kept(tool);
+        // What a cut-off install left; one that runs now has its own there.
+        if (this.#running.size === 0) for (const name of this.#p.fs.list(this.#p.root)) if (name.startsWith('.new-')) this.#remove(join(this.#p.root, name));
         try {
             const version = tool === 'gcloud' ? await this.#google(staging, say) : this.#p.platform === 'win32' ? await this.#awsWindows(staging, say) : await this.#awsLinux(staging, say);
             say(`${name}: checking that it runs`);

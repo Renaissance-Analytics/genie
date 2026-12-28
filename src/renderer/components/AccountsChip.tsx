@@ -15,7 +15,7 @@ import { AddAccountForm } from './AddAccountForm.js';
 import { LiveBadge, SignInPending, signInWords } from './ClaudeSignIn.js';
 import { PANEL_RECHECK_MS } from '../../core/usage-probe.js';
 import { MoveFreshConfirm } from './MoveFreshConfirm.js';
-import { PaidUsageRead, PerUseBadge, PerUseConfirm, perUseName, usageReadPaid } from './PerUseConfirm.js';
+import { CloudAccountTry, PaidUsageRead, PerUseBadge, PerUseConfirm, perUseName, usageReadPaid } from './PerUseConfirm.js';
 import { askedOf, confirmedAction, isYes, type AccountsAction, type AccountsActResult } from '../../core/account-settings.js';
 import type { ClaudeSignInFailure, ClaudeSignInView } from '../../core/claude-accounts.js';
 import { ProviderLogo, providerName } from './ProviderLogo.js';
@@ -147,7 +147,9 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
     const signingIn = (id: string): boolean => (signIns ?? []).some((x) => x.accountId === id);
     // The offer's Switch: the account it suggests BY ID (two accounts may share an email).
     const switchToOffer = (): unknown => (onAccountsAct && firstTarget ? onAccountsAct({ kind: 'switch', id: firstTarget.accountId }) : switchTo(offerChoose));
-    const other = (a: AccountView, rank?: number) => <OtherAccount key={a.id} account={a} rank={rank} now={now} action={choose(a)} signingIn={signingIn(a.id)} onCheck={onAccountsAct ? () => onAccountsAct({ kind: 'read-usage', provider, id: a.id, manual: true }) : undefined} />;
+    /** One on somebody's cloud has no usage to read; it is tried instead (Tynn #752). */
+    const ask = (a: AccountView): AccountsAction => (a.cloud ? { kind: 'test-account', id: a.id } : { kind: 'read-usage', provider, id: a.id, manual: true });
+    const other = (a: AccountView, rank?: number) => <OtherAccount key={a.id} account={a} rank={rank} now={now} action={choose(a)} signingIn={signingIn(a.id)} onCheck={onAccountsAct ? () => onAccountsAct(ask(a)) : undefined} />;
     return (
         <span data-accounts-chip-wrap="" className="flex min-w-0 items-center gap-2">
         <Popover placement="bottom-end" open={open} onOpenChange={setOpen}>
@@ -238,7 +240,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
                             ) : null}
                         </Callout>
                     ) : null}
-                    <ActiveAccount account={active} now={now} onCheck={onAccountsAct ? () => onAccountsAct({ kind: 'read-usage', provider, id: active.id, manual: true }) : undefined} onSignIn={onAccountsAct && canSignIn(active) && !signingIn(active.id) ? () => { void onAccountsAct({ kind: 'sign-in', id: active.id }); } : undefined} />
+                    <ActiveAccount account={active} now={now} onCheck={onAccountsAct ? () => onAccountsAct(ask(active)) : undefined} onSignIn={onAccountsAct && canSignIn(active) && !signingIn(active.id) ? () => { void onAccountsAct({ kind: 'sign-in', id: active.id }); } : undefined} />
                     </>}
                 </div>
                 <div data-accounts-pane="others" className="flex w-60 shrink-0 flex-col border-l border-[var(--border-1)] bg-[var(--bg-1)]">
@@ -366,6 +368,7 @@ function BillingChip({ account }: { account: AccountView }) {
 function UsageState({ account, onCheck }: { account: AccountView; onCheck?: (() => unknown) | undefined }) {
     const reading = account.usage?.state === 'reading', paid = usageReadPaid(account);
     const ask = paid && account.live?.signedIn === false ? undefined : onCheck;
+    if (account.cloud) return <CloudAccountTry account={account} onTest={ask} />;
     // The button draws the work; the line does only where there is no button.
     // Being read replaces "not read yet"; a read that failed says why, under "Usage unknown" when the account was never read.
     return (

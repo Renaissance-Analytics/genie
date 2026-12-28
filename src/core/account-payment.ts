@@ -57,6 +57,8 @@ export interface PerUseQuestion {
     readonly agents: number;
     /** It has still to be signed in, so it starts after that. */
     readonly afterSignIn?: true;
+    /** What else changes for the agents (Tynn #752), a sentence each. */
+    readonly notes?: readonly string[] | undefined;
 }
 
 export const PAID_PER_USE = 'Paid per use';

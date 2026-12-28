@@ -196,7 +196,7 @@ import { promptDeliveries, type PromptAction, type PromptDelivery } from '../cor
 import { isProviderCommand, slashCommandOf, unsupportedSlashCommand } from '../core/provider-commands.js';
 import { lastNumberedTurn, numberRow, numberTurns } from '../core/turn-numbers.js';
 import { codexThreadIn } from './codex-threads.js';
-import { choosesProvider, modelOn, modelUsedWords } from '../core/cloud-accounts.js';
+import { choosesProvider, cloudModels, modelOn, modelUsedWords } from '../core/cloud-accounts.js';
 import { cloudLaunchOptions, whoPaysProblem } from './cloud-launch.js';
 import { genieRoot, legacyProviderHomes, sessionsDir, userHome } from './paths.js';
 import type { StartWhy } from '../core/start-why.js';
@@ -532,6 +532,7 @@ function realCliOptions(provider: string): { binary?: string; binaryArgs?: reado
 export const realListModels = (provider: Parameters<ListProviderModels>[0], account?: ProviderAccountHome): ReturnType<ListProviderModels> => {
     const problem = providerStartProblem(provider);
     if (problem !== null) return Promise.reject(new Error(problem));
+    if (account?.cloud) return Promise.resolve(cloudModels(account.cloud));
     return listModels(provider, listModelsOptionsFor(provider, process.env, { execPath: process.execPath, electron: Boolean(process.versions.electron) }, undefined, account));
 };
 
@@ -1947,6 +1948,11 @@ export class SessionHost {
      * never dictate agent operations, only rate limits." Every running agent of the provider moves to the new account within
      * moments, busy ones too (Tynn #1248, core/account-move.ts: at the end of the call it is in).
      */
+    /** The model each running agent of the provider had chosen (Tynn #752); none for one that chose none. */
+    modelsOf(provider: string): Array<string | undefined> {
+        return [...this.#running].flatMap(([id, entry]) => (entry.provider === provider ? [(this.#currentRecord?.(id) ?? entry.startRecord)?.model] : []));
+    }
+
     /** The provider's agents running now, on whichever account (Tynn #1205): the ones a switch is for. */
     runningOf(provider: string): number {
         return [...this.#running.values()].filter((entry) => entry.provider === provider).length;

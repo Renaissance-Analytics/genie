@@ -41,6 +41,8 @@ export type AccountsAction =
     | { readonly kind: 'add-cloud'; readonly label: string; readonly place: CloudPlace; readonly activate?: false; readonly perUse?: true }
     /** Tynn #752: the program a sign-in did not find, through the Toolchain; the sign-in goes on once it is there. By that failure's key. */
     | { readonly kind: 'install-program'; readonly key: string }
+    /** Tynn #752: one small paid turn on a cloud account, to see that it works. */
+    | { readonly kind: 'test-account'; readonly id: string }
     /**
      * Tynn #1084: read the provider's accounts' usage. From the panel opening (and every 5 min while open): each account under
      * the probe's 15-min rules. With an id and `manual` ("Check usage now"): that account, at once.
@@ -127,7 +129,7 @@ export function accountsActionOf(value: unknown): AccountsAction | null {
         return { kind: 'read-usage', provider: v['provider'], ...id, ...('id' in id && v['manual'] === true ? { manual: true as const } : {}) };
     }
     if (typeof v['id'] !== 'string' || v['id'] === '') return null;
-    if (v['kind'] === 'sign-in' || v['kind'] === 'open-sign-in' || v['kind'] === 'cancel-sign-in' || v['kind'] === 'sign-out') return { kind: v['kind'], id: v['id'] };
+    if (v['kind'] === 'sign-in' || v['kind'] === 'open-sign-in' || v['kind'] === 'cancel-sign-in' || v['kind'] === 'sign-out' || v['kind'] === 'test-account') return { kind: v['kind'], id: v['id'] };
     if (v['kind'] === 'set-active') return { kind: 'set-active', id: v['id'], ...yes };
     if (v['kind'] === 'switch') return { kind: 'switch', id: v['id'], ...yes, ...(v['way'] === 'back' ? { way: 'back' as const } : {}) };
     if (v['kind'] === 'forget') return { kind: 'forget', id: v['id'] };

@@ -1,3 +1,6 @@
+import type { SessionModelState } from '@particle-academy/prism-acp';
+import { MOVE_BOUND_MS } from './account-move.js';
+
 /**
  * CLAUDE ON SOMEBODY'S CLOUD (Tynn #752): agents whose models come from Amazon Bedrock, Google Vertex or Microsoft Foundry, paid per use to
  * that provider. The provider's own sign-in on this machine says who that is; Genie keeps the NAMES of the place (a profile, a region, a
@@ -141,6 +144,23 @@ export function modelUsedWords(chosen: string | undefined, used: string, place: 
     if (named !== undefined || (family !== undefined && familyOf(used) !== family)) return { level: 'warning', message: `This agent asked for ${named ?? family} on ${label}, and Claude Code uses ${used} instead.` };
     const why = family === undefined ? 'No model was chosen for it' : `The account names no model for ${family}`;
     return { level: 'info', message: `On ${label} this agent uses ${used}. ${why}, so Claude Code chose it.` };
+}
+
+/** What to choose from there: Claude Code's own short names, with what the account calls them. Nobody is asked: a list costs a start. */
+export function cloudModels(place: CloudPlace): SessionModelState {
+    const named = MODEL_FAMILIES.map((family) => { const there = place.models?.[family]; return { modelId: family, name: `${family[0]!.toUpperCase()}${family.slice(1)}`, ...(there === undefined ? {} : { resolvedModel: there }) }; });
+    return { availableModels: [{ modelId: 'default', name: 'Default', isDefault: true }, ...named], currentModelId: null };
+}
+
+/** Where such an account is, by the names the person gave. */
+export const cloudWhere = (place: CloudPlace): string => [CLOUD_NAMES[place.kind], ...(place.kind === 'bedrock' ? [place.profile, place.region] : place.kind === 'vertex' ? [place.project, place.region] : [place.resource])].join(' \u00b7 ');
+
+/** What the test turn of an account said. */
+export type CloudTestState = { readonly state: 'running' } | { readonly state: 'works'; /** What answered. */ readonly model: string | null; readonly at: number } | { readonly state: 'failed'; readonly reason: string; readonly at: number };
+
+/** Said before a switch to it (core/account-move.ts): the models, then what becomes of the agents' work. Nothing when none runs. */
+export function switchNotes(chosen: ReadonlyArray<string | undefined>, place: CloudPlace, label: string): string[] {
+    return chosen.length === 0 ? [] : [...modelChangeWords(chosen, place, label), `Each agent keeps its chat. One that is working moves after its current step, or after ${MOVE_BOUND_MS / 1000} seconds.`];
 }
 
 /** Said before a switch to it, one line for each model the provider's agents had chosen. */
