@@ -149,10 +149,10 @@ export class ComplianceHeld {
         this.#changed();
     }
 
-    /** An answer did not do it: the question stays, says why, and can be answered again. `again`: the same answer may do it yet. */
-    failed(workspaceId: string, why: string, again: boolean): void {
+    /** An answer did not do it: the question stays, says why, and can be answered again. `again`: the same answer may do it yet. `tracked`: what goes with it now, where that is not what was said. */
+    failed(workspaceId: string, why: string, again: boolean, tracked?: TakenOut): void {
         const was = this.#asking.get(workspaceId);
-        if (was) this.#asking.set(workspaceId, { ...was, ...(again ? {} : { line: null, tracked: false }), failed: why, n: ++this.#n });
+        if (was) this.#asking.set(workspaceId, { ...was, ...(again ? { tracked: tracked ?? was.tracked } : { line: null, tracked: false }), failed: why, n: ++this.#n });
         this.#changed();
     }
 
