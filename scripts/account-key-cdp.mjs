@@ -61,7 +61,7 @@ function seed({ home, runtime }) {
     writeFileSync(join(services, 'org.freedesktop.secrets.service'), '[D-BUS Service]\nName=org.freedesktop.secrets\nExec=/bin/false\n');
 }
 
-const g = await twoGenies({ out: OUT, say, grant: { cap: 'control', scope: ['host:all'] }, 
+const g = await twoGenies({ out: OUT, say, grant: { cap: 'control', scope: ['host:all'] },
     // The owner, from another machine of theirs: Tynn says so of the account that is signed in on the host.
     second: { grant: { cap: 'control', scope: ['host:all'], src: 'owner', sub: 'user-host', name: 'Studio Person', src_ws: 'ws_sample_second' } },
     host: { agents: [{ id: ATLAS, name: 'atlas', provider: 'claude', model: 'opus' }], seed } });
