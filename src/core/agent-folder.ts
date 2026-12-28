@@ -23,6 +23,12 @@ export const onceCalled = <A extends { readonly formerNames?: readonly string[] 
     return had.length === 1 ? had[0]! : null;
 };
 
+/** The old names that still mean it, as for an address: no agent of its workspace has one now, and none but it had it. */
+export const stillCalled = <A extends { readonly name: string; readonly workspaceId: string; readonly formerNames?: readonly string[] | undefined }>(agent: A, agents: readonly A[]): string[] => {
+    const here = agents.filter((a) => a.workspaceId === agent.workspaceId);
+    return (agent.formerNames ?? []).filter((name) => !here.some((a) => sameName(a.name, name)) && onceCalled(here, name) === agent);
+};
+
 const KEPT = 10;
 /** The names it had, once it is called `to`. */
 export const formerAfter = (agent: NamedAgent, to: string): string[] => [...new Set([agent.name, ...(agent.formerNames ?? [])])].filter((name) => !sameName(name, to)).slice(0, KEPT);

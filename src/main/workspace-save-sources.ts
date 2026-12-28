@@ -1,7 +1,8 @@
-import { namesOf } from '../core/agent-folder.js';
+import { namesOf, onceCalled, sameName } from '../core/agent-folder.js';
 import type { AgentRecord } from '../core/identity.js';
 import { addressNow } from '../core/inbox.js';
 import type { IssueWatchSetting } from '../core/issue-watch.js';
+import { OUTSIDE_MAIL_KIND } from '../core/outside-comms.js';
 import type { ServiceInstance } from '../core/services.js';
 import { withElements, type ElementSources } from '../core/workspace-elements.js';
 import type { LiveModel } from '../core/workspace-save.js';
@@ -29,13 +30,14 @@ export interface SourcePorts {
     readonly processes?: { kept(): readonly { name: string; workspaceId: string; command: string; cwd: string; restart: 'never' | 'on-failure' | 'always'; schedule?: { cron: string; kind: 'command' | 'agent-nudge'; prompt?: string; agent?: string } }[] };
 }
 
-/** A flow's document with the address of each agent it prompts as `now` has it; the same document when none changes. */
-function promptedNow(document: Record<string, unknown>, now: (address: string) => string): Record<string, unknown> {
+/** A flow's document with each agent it prompts as `now` has it, and each it hears mail for as `heard` has it; the same document when none changes. */
+function promptedNow(document: Record<string, unknown>, now: (address: string) => string, heard: (name: string) => string): Record<string, unknown> {
     const graph = document.graph as { nodes?: unknown } | null | undefined;
     if (typeof graph !== 'object' || graph === null || !Array.isArray(graph.nodes)) return document;
     let changed = false;
     const nodes = graph.nodes.map((node: { kind?: unknown; config?: { agent?: unknown } } | null) => {
-        const said = node?.kind === 'genie/agent_prompt' ? node.config?.agent : undefined, agent = typeof said === 'string' ? now(said) : said;
+        const read = node?.kind === 'genie/agent_prompt' ? now : node?.kind === OUTSIDE_MAIL_KIND ? heard : null;
+        const said = read ? node?.config?.agent : undefined, agent = read && typeof said === 'string' ? read(said) : said;
         if (agent === said) return node;
         changed = true;
         return { ...node, config: { ...node!.config, agent } };
@@ -48,6 +50,8 @@ export function elementSourcesFor(ports: SourcePorts, workspaceId: string): Elem
     const defaultId = ports.registry.chosenDefaultAgentOf(workspaceId);
     // A clone has no old names (Tynn #1277): what prompts an agent is saved with the name it has now. What is kept here stays as it is.
     const now = (address: string): string => addressNow(address, ports.registry.listAgents(), ports.registry.workspaceSlugs?.());
+    // The trigger has a plain name, of an agent of this workspace.
+    const heard = (name: string): string => (agents.some((a) => sameName(a.name, name)) ? name : onceCalled(agents, name)?.name ?? name);
     return {
         services: ports.services.list(),
         workspace: {
@@ -59,7 +63,7 @@ export function elementSourcesFor(ports: SourcePorts, workspaceId: string): Elem
         // Its entry has its old name until git brings the new one (Tynn #1277).
         agents: agents.map((a) => ({ name: a.name, ...(namesOf(a).length > 1 ? { formerly: namesOf(a).slice(1) } : {}), issueWatch: a.issueWatch ?? null })),
         // Name, workspace and document only: the store's id, arming, runs and history stay on this machine.
-        ...(ports.flows ? { flows: ports.flows.list(workspaceId).filter((f) => f.workspaceId === workspaceId).map((f) => ({ name: f.name, workspaceId: f.workspaceId, document: promptedNow(f.document, now) })) } : {}),
+        ...(ports.flows ? { flows: ports.flows.list(workspaceId).filter((f) => f.workspaceId === workspaceId).map((f) => ({ name: f.name, workspaceId: f.workspaceId, document: promptedNow(f.document, now, heard) })) } : {}),
         // Name, command, folder, restart and schedule only: the book's id, the person's intent and the run history stay on this machine.
         ...(ports.processes ? { processes: ports.processes.kept().filter((p) => p.workspaceId === workspaceId).map((p) => ({ name: p.name, workspaceId: p.workspaceId, command: p.command, cwd: p.cwd, restart: p.restart, ...(p.schedule ? { schedule: { cron: p.schedule.cron, kind: p.schedule.kind, ...(p.schedule.prompt !== undefined ? { prompt: p.schedule.prompt } : {}), ...(p.schedule.agent !== undefined ? { agent: now(p.schedule.agent) } : {}) } } : {}) })) } : {}),
     };

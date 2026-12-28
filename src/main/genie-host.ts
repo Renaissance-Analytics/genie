@@ -3821,7 +3821,7 @@ async function main(): Promise<void> {
             planners.push(engineFlows.scheduler);
             // OUTSIDE MAIL STARTS FLOWS (Tynn #1111): a message another workstation's agent sent an agent here (its `origin`) fires
             // the armed `genie/outside_mail` flows that watch the recipient's workspace. Mail from here has no origin and fires none.
-            clocks.push({ stop: startFlowsOnOutsideMail({ inbox: own.inbox, agent: (id) => hostRegistry.find(id), scheduler: engineFlows.scheduler }) });
+            clocks.push({ stop: startFlowsOnOutsideMail({ inbox: own.inbox, agents: () => hostRegistry.listAgents(), scheduler: engineFlows.scheduler }) });
             // A hibernate or a wake changes what may fire: plan again on every registry write.
             let flowVisibility = JSON.stringify(hiddenWorkspaces().sort());
             stores.onEvent((event) => {

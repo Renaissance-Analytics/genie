@@ -96,11 +96,11 @@ export interface OutsideMailTriggerConfig {
 
 const words = (v: unknown): string => (typeof v === 'string' ? v.trim().toLowerCase() : '');
 
-/** Whether this trigger takes this message. */
-export function matchesOutsideMailTrigger(config: OutsideMailTriggerConfig, mail: OutsideMailProps): boolean {
+/** Whether this trigger takes this message. `formerly`: the old names that still mean the recipient (Tynn #1277). */
+export function matchesOutsideMailTrigger(config: OutsideMailTriggerConfig, mail: OutsideMailProps, formerly: readonly string[] = []): boolean {
     if (mail.workspaceId !== config.workspace) return false;
     const agent = words(config.agent);
-    if (agent !== '' && agent !== mail.to.toLowerCase()) return false;
+    if (agent !== '' && ![mail.to, ...formerly].some((name) => words(name) === agent)) return false;
     const from = words(config.from);
     return from === '' || mail.from.toLowerCase().includes(from);
 }

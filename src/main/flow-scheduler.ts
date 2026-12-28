@@ -272,14 +272,14 @@ export class FlowScheduler {
      * `genie/outside_mail` trigger it matches (its Workspace is the recipient's) runs once, from that trigger, with the
      * message, recorded as a `mail` run. A disarmed flow, one of a workspace not trusted, and safe mode start nothing.
      * A flow never starts itself: its own mail stays on this workstation (mcp-tools.ts), so it has no `origin`. Answers whether
-     * any flow took it.
+     * any flow took it. `formerly`: the old names that still mean the recipient; the run is told the one it has now.
      */
-    outsideMail(mail: OutsideMailProps): boolean {
+    outsideMail(mail: OutsideMailProps, formerly: readonly string[] = []): boolean {
         if (this.#deps.safeMode?.() === true) return false;
         let taken = false;
         for (const flow of this.#deps.store.list()) {
             if (!flow.armed || this.#untrusted(flow.workspaceId)) continue;
-            const hit = this.#deps.store.mailTriggers(flow.id).find((t) => matchesOutsideMailTrigger(t.config as OutsideMailTriggerConfig, mail));
+            const hit = this.#deps.store.mailTriggers(flow.id).find((t) => matchesOutsideMailTrigger(t.config as OutsideMailTriggerConfig, mail, formerly));
             if (!hit) continue;
             taken = true;
             this.#startReported(flow, { nodeId: hit.nodeId, mail }, 'mail');
