@@ -19,6 +19,7 @@ function held(platform: 'linux' | 'win32' = 'win32') {
         startDocker: () => work('start docker'), php: { ...versions('php'), installVcRuntime: () => work('vc') }, node: versions('node'), rust: versions('rust'), playwright: { list: async () => ({}), install: (v: string | null) => work(`playwright ${v}`) },
         defaults: { list: () => ({ node: null, php: null }), set: (lang: string, v: string) => { log.push(`default ${lang} ${v}`); return { kind: 'set', version: v }; } },
         machinePath: { status: async () => ({}), apply: () => work('path on'), remove: () => work('path off') },
+        composer: { view: async () => ({}), removeAlias: (_file: string, text: string, yes: boolean) => work(`alias ${text}${yes ? '' : ' unasked'}`), pass: () => work('pass') },
     } as unknown as Toolchain;
     return { log, says, lanes, native, tc: laneToolchain(native, lanes, platform), let: async (name: string) => { await vi.waitFor(() => { expect(gates.has(name)).toBe(true); }); gates.get(name)!(); await steps(); } };
 }
@@ -37,6 +38,9 @@ describe('side by side, or one after the other', () => {
         ['one agent CLI, updated and repaired', (tc) => tc.update('claude-code'), (tc) => tc.repairCli!('claude', () => {}), false],
         ['rustup and Genie\'s own Rust', (tc) => tc.update('cargo'), (tc) => tc.rust!.install('1.90', true), false],
         ['Docker installed and started', (tc) => tc.install!('docker', true), (tc) => tc.startDocker!(), false],
+        ['Genie’s own Composer and a tool of the package manager', (tc) => tc.install!('composer', true), (tc) => tc.install!('git', true), true],
+        ['Composer asked for, and Genie’s own look for a newer one', (tc) => tc.composer!.pass!(), (tc) => tc.update('composer'), false],
+        ['an old Composer line taken out, and the PATH', (tc) => tc.composer!.removeAlias('/h/.bashrc', 'a', true), (tc) => tc.machinePath!.apply(true), false],
         ['Playwright and the package manager', (tc) => tc.playwright!.install('1.65.1', [], true), (tc) => tc.install!('git', true), true],
     ])('%s', async (_what, first, second, together) => {
         const t = held(); void first(t.tc); void second(t.tc); await steps();
@@ -44,8 +48,8 @@ describe('side by side, or one after the other', () => {
         await t.let(t.log[0]!); expect(t.log).toHaveLength(2);
     });
     it('without the person\'s yes nothing is waited for', async () => {
-        const t = held(); void t.tc.node!.install('24', true); void t.tc.node!.install('26', false); void t.tc.install!('git', false); await steps();
-        expect(t.log).toEqual(['node 24', 'node 26', 'install git']);
+        const t = held(); void t.tc.node!.install('24', true); void t.tc.node!.install('26', false); void t.tc.install!('git', false); void t.tc.machinePath!.apply(true); void t.tc.composer!.removeAlias('/h/.bashrc', 'a', false); await steps();
+        expect(t.log).toEqual(['node 24', 'node 26', 'install git', 'path on', 'alias a unasked']);
     });
     it('a look at what is there waits for nothing', async () => {
         const t = held(); void t.tc.node!.install('24', true); void t.tc.install!('git', true);

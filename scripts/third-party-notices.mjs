@@ -36,6 +36,8 @@ import { CADDY_MODULES, IN_CADDY, IN_RUST, caddyParts, leftOut, namedIn, readCad
 export const THIRD_PARTY_FILE = 'THIRD-PARTY-NOTICES';
 export const APP_NOTICES = 'build/third-party/THIRD-PARTY-NOTICES';
 export const LAUNCHER_NOTICES = 'build/third-party/launcher/THIRD-PARTY-NOTICES';
+/** The list of the Rust programs in the app's resources/bin: genie-launch.exe and composer.exe. */
+export const BIN_NOTICES = 'build/win-launcher/THIRD-PARTY-NOTICES';
 /** The app's list as the window reads it (src/renderer/components/LicenceRow.tsx). */
 const WINDOW_NOTICES = 'dist/renderer/assets/third-party-notices.json';
 const RULES = 'scripts/third-party-licences.json';
@@ -407,7 +409,7 @@ export function writeLauncherNotices(root, out = LAUNCHER_NOTICES) {
     const parts = [...crates, ...rust.filter((p) => !linked.has(`${p.name}@${p.version}`))];
     write(join(root, out), noticesText({
         parts, rules,
-        whose: 'What others made in the Genie launcher, on Windows and on Linux.',
+        whose: `What others made in the Genie launcher, on Windows and on Linux${out === BIN_NOTICES ? ", and in\ncomposer.exe, which holds the Rust standard library's alone" : ''}.`,
         source: 'The source of each is at\nhttps://crates.io/crates/<name>/<version>.',
         also: LAUNCHER_ALSO,
     }));
@@ -428,7 +430,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
         if (what === 'app') {
             // The single app on Windows holds the launcher as genie-launch.exe, when this machine could build it.
             const launch = existsSync(join(root, 'build', 'win-launcher', 'genie-launch.exe'));
-            const beside = 'build/win-launcher/THIRD-PARTY-NOTICES';
+            const beside = BIN_NOTICES;
             refuse([...writeAppNotices(root), ...(launch ? writeLauncherNotices(root, beside) : [])]);
             if (launch) refuse(leftOut({ notices: readFileSync(join(root, beside), 'utf8'), launcher: readFileSync(join(root, 'build', 'win-launcher', 'genie-launch.exe')) }).map((p) => `${p}: in genie-launch.exe, and not in ${beside}`));
         } else if (what === 'launcher') refuse(writeLauncherNotices(root));

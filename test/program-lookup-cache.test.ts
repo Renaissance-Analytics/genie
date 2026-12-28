@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { probeToolNamed } from '../src/main/toolchain-prober.js';
 import { findBatchFile, findProgram, PROGRAM_LOOKUP_FRESH_MS, ProgramLookupCache, programLookupCache, resolveProgram } from '../src/core/program-lookup.js';
 
 /**
@@ -115,5 +116,18 @@ describe('program lookup, cached per PATH', () => {
         const after = programLookupCache.walks;
         for (let i = 0; i < 20; i += 1) resolveProgram('git');
         expect(programLookupCache.walks).toBe(after);
+    });
+});
+
+describe('a tool asked for its version', () => {
+    // Genie's Composer was put before the person's own copy on the same PATH: the page showed theirs until the next look (Tynn #1396).
+    it('is the program that is there now, not the one that was found a moment ago', async () => {
+        const theirs = String.raw`C:\theirs\composer.cmd`, path = process.env['PATH'] ?? process.env['Path'] ?? '';
+        for (const files of ['composer.com|composer.exe|composer.bat|composer.cmd', 'composer.cmd|composer.bat']) programLookupCache.find(`${files}\0${path}`, () => theirs);
+        expect(findBatchFile('composer', { platform: 'win32', env: process.env })).toBe(theirs);
+        const asked: string[] = [];
+        await probeToolNamed('composer', async (binary, args) => { asked.push([binary, ...args].join(' ')); return { stdout: 'Composer version 2.11.4', exitCode: 0 }; }, async () => null, 'win32');
+        expect(asked).toHaveLength(1);
+        expect(asked[0]).not.toContain(theirs);
     });
 });
