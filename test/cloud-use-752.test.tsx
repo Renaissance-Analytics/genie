@@ -77,6 +77,29 @@ describe('one small paid turn (Tynn #752)', () => {
         expect((r as { reason: string }).reason).toContain('no such model there');
     }, 30_000);
 
+    describe('on an account with an API key (Tynn #1452)', () => {
+        const KEY = 'made-up-key-one-1452';
+        const tried = (script: string, configDir = folder()) => testCloudAccount({ label: 'Work key', key: () => KEY, configDir, cwd: join(folder(), 'empty'), launch: { binary: process.execPath, binaryArgs: [script], parentEnv: { ...process.env, ANTHROPIC_API_KEY: 'somebody-else' } }, timeoutMs: 20_000 } as never);
+        it('Claude Code is given that key in its environment, in the account’s own folder, and never in its arguments', async () => {
+            const s = standIn(), home = folder();
+            expect(await tried(s.script, home)).toEqual({ ok: true, model: 'example.haiku-1' });
+            const [{ args, env }] = s.starts() as [{ args: string[]; env: Record<string, string> }];
+            expect(env).toMatchObject({ ANTHROPIC_API_KEY: KEY, CLAUDE_CONFIG_DIR: home });
+            expect(args.join(' ')).not.toContain(KEY);
+        }, 30_000);
+        it('why it failed does not repeat the key', async () => {
+            const r = await tried(standIn({ error: 'authentication_failed', text: `Invalid API key ${KEY}` }).script) as { ok: boolean; reason: string };
+            expect(r.ok).toBe(false);
+            expect(r.reason).toContain('Invalid API key');
+            expect(r.reason).not.toContain(KEY);
+        }, 30_000);
+        it('its Test is one such turn too', async () => {
+            const test = vi.fn(async () => ({ ok: true as const, model: null })), { t } = tests(test);
+            expect(t.run(cloudAccount({ method: 'key' as never, cloud: undefined as never }))).toEqual({ ok: true });
+            await vi.waitFor(() => expect(test).toHaveBeenCalledTimes(1));
+        });
+    });
+
     const tests = (test: (account: AccountRecord) => Promise<{ ok: true; model: string | null } | { ok: false; reason: string }>) => { const changed = vi.fn(); return { changed, t: new CloudTests({ turn: (run) => run({ signal: new AbortController().signal, gone: () => {} }), test, changed, now: () => 5 }) }; };
     it('is answered at once, shown while it runs, and two presses are one turn', async () => {
         let done: (r: { ok: true; model: string }) => void = () => {};
