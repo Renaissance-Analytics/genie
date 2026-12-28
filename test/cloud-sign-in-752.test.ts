@@ -210,8 +210,8 @@ describe('Sign in (Tynn #752)', () => {
     });
 
     it('a switch that cannot be asked about says why in its own words, and nothing changes', async () => {
-        const s = signIns({ cloudState: async () => ({ state: 'missing', reason: 'made-up: the program is not here' }) });
-        expect(await s.it.switchTo(id, undefined, { perUse: true })).toEqual({ ok: false, reason: 'made-up: the program is not here' });
+        const s = signIns({ cloudState: async () => ({ state: 'unknown', reason: 'made-up: it did not answer' }) });
+        expect(await s.it.switchTo(id, undefined, { perUse: true })).toEqual({ ok: false, reason: 'made-up: it did not answer' });
         expect(s.ports.cloudLogin).not.toHaveBeenCalled();
         expect(s.active).toEqual([]);
     });

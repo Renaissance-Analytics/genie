@@ -3,7 +3,7 @@ import { claudeAccounts, claudeSignInUrl, type ClaudeAccountOptions } from '@par
 import type { AccountIdentity, AccountRecord } from '../core/accounts.js';
 import { forgetRefusal } from '../core/account-settings.js';
 import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
-import { CLOUD_NAMES, type CloudPlace } from '../core/cloud-accounts.js';
+import { cloudInstall, CLOUD_NAMES, type CloudInstall, type CloudPlace, type CloudTool } from '../core/cloud-accounts.js';
 import { perUseWords, type AccountPayment, type PerUseQuestion } from '../core/account-payment.js';
 import { isCodexSignInUrl } from '../core/codex-accounts.js';
 import { claudeEmailHint, isClaudeSignInUrl, type ClaudeSignInFailure, type ClaudeSignInView } from '../core/claude-accounts.js';
@@ -63,6 +63,10 @@ export interface ClaudeSignInPorts {
     readonly get: (id: string) => AccountRecord | null;
     readonly activeId: () => string;
     readonly addClaude: (input: { method: 'subscription' | 'console'; label?: string }) => Promise<AccountRecord>;
+    /** An account on somebody's cloud (Tynn #752), by the names of the place. */
+    readonly addCloud?: (input: { label: string; place: CloudPlace }) => Promise<AccountRecord>;
+    /** The program its sign-in needs, through the Toolchain. */
+    readonly installProgram?: (tool: CloudTool) => Promise<AccountsActResult>;
     readonly setActive: (id: string) => Promise<void>;
     /** An account became the active one: the agents move to it and are told their new room. */
     readonly activated: (provider: string, id: string) => void;
@@ -264,6 +268,38 @@ export class ClaudeSignIns {
         });
     }
 
+    /** A NEW ACCOUNT ON SOMEBODY'S CLOUD (Tynn #752): as above, but signed in by its provider's own program, and not again where it is already. */
+    async addCloud(label: string, place: CloudPlace, context?: CallContext, how: { readonly activate?: boolean | undefined; readonly perUse?: boolean | undefined } = {}): Promise<Result> {
+        const { addCloud } = this.#p, activate = how.activate !== false;
+        if (this.#p.platform === 'darwin') return { ok: false, reason: MACOS };
+        if (!addCloud) return { ok: false, reason: 'Genie cannot add such an account here.' };
+        if (activate && how.perUse !== true) return this.#question({ label, known: true, billedTo: null, afterSignIn: true });
+        return this.#once(`cloud:${label}`, label, async (intent) => this.#start(await addCloud({ label, place }), context, { activate, perUse: how.perUse, intent, created: true,
+            retry: { kind: 'add-cloud', label, place, ...(activate ? {} : { activate: false as const }), ...(how.perUse === true ? { perUse: true as const } : {}) } }));
+    }
+
+    /** THE PROGRAM A SIGN-IN DID NOT FIND (Tynn #752), installed; then that sign-in goes on, unless it was put away meanwhile. Answered at once. */
+    async install(key: string, context?: CallContext): Promise<Result> {
+        const failed = this.#failures.get(key), { installProgram } = this.#p;
+        if (failed?.install === undefined || !('tool' in failed.install) || !installProgram) return { ok: false, reason: 'There is nothing to install for that any more.' };
+        if (failed.installing) return { ok: true };
+        const { tool } = failed.install, waits: ClaudeSignInFailure = { ...failed, installing: true };
+        const say = (reason: string) => { this.#failures.set(key, { ...failed, reason }); this.#quietly(() => this.#p.changed()); };
+        this.#failures.set(key, waits);
+        this.#p.changed();
+        void (async () => {
+            const done = await installProgram(tool).catch((error: unknown): Result => ({ ok: false, reason: words(error) }));
+            if (this.#failures.get(key) !== waits) return;
+            if (!done.ok) { say(done.reason); return; }
+            this.#failures.delete(key);
+            const { retry } = failed;
+            const goesOn = await (retry.kind === 'add-cloud' ? this.addCloud(retry.label, retry.place, context, retry) : retry.kind === 'switch' ? this.switchTo(retry.id, context, { perUse: retry.perUse === true })
+                : retry.kind === 'sign-in' ? this.signIn(retry.id, context) : Promise.resolve<Result>({ ok: true }));
+            if (goesOn.ok) this.#quietly(() => this.#p.changed()); else say(goesOn.reason);
+        })();
+        return { ok: true };
+    }
+
     /**
      * SWITCH TO AN ACCOUNT, BY ITS ID (the review of #2139). Claude Code is asked whether THAT account is signed in: one that
      * is becomes the active account, with no login and no new folder; one that is not is signed in in the browser and is
@@ -287,7 +323,8 @@ export class ClaudeSignIns {
         const perUse = how.perUse === true;
         if (signingIn) return await this.#ask(account, perUse, true) ?? this.signIn(id, context, { activate: true, perUse });
         const cloud = account.cloud === undefined ? undefined : await this.#p.cloudState?.(account);
-        if (cloud?.state === 'missing' || cloud?.state === 'unknown') return { ok: false, reason: cloud.reason };
+        // Its program is not there: the sign-in says so, with the way to get it.
+        if (cloud?.state === 'unknown' || (cloud?.state === 'missing' && how.signIn === false)) return { ok: false, reason: cloud.reason };
         const signedIn = cloud ? cloud.state === 'ready' : await this.#signedInNow(account);
         if (signedIn === null) return { ok: false, reason: this.#cannotAsk(account) };
         if (!signedIn && how.signIn === false) return { ok: false, reason: `${account.label} is not signed in.` };
@@ -424,9 +461,9 @@ export class ClaudeSignIns {
                 this.#p.changed();
             }),
         };
-        const { cloud } = account, { cloudLogin } = this.#p;
+        const { cloud } = account, { cloudLogin, cloudState } = this.#p;
         const signingIn = cloud === undefined ? this.#p.login(configDir, options)
-            : cloudLogin ? cloudLogin(cloud, account.label, { signal: running.abort.signal, onPage: (page) => { running.page = page; this.#p.changed(); }, onCodeRequested: options.onCodeRequested! }) : Promise.reject(new Error(`Genie cannot sign ${account.label} in here.`));
+            : cloudLogin ? (how.created && cloudState ? cloudState(account).then((now) => now.state === 'ready') : Promise.resolve(false)).then((already) => already ? { signedIn: true } : cloudLogin(cloud, account.label, { signal: running.abort.signal, onPage: (page) => { running.page = page; this.#p.changed(); }, onCodeRequested: options.onCodeRequested! })) : Promise.reject(new Error(`Genie cannot sign ${account.label} in here.`));
         void signingIn
             .then((status) => this.#finished(running, account, how, status), (error: unknown) => this.#failed(running, account, how, error))
             // Nothing after a sign-in may end as a silent rejection: whatever went wrong is said.
@@ -482,9 +519,9 @@ export class ClaudeSignIns {
         const kept = how.created ? await this.#discard(account) : null;
         // The person's own Cancel is no failure: said, with nothing to retry.
         if (code === 'aborted' || code === 'cancelled' || running.abort.signal.aborted) { this.#say(`Signing in to ${account.label} was cancelled.${kept ? ` ${kept}` : ''}`); return; }
-        const said = code === 'timeout' ? `Signing in to ${account.label} took too long and was stopped. Sign in again when you are ready.`
+        const said = code === 'missing' ? words(error) : code === 'timeout' ? `Signing in to ${account.label} took too long and was stopped. Sign in again when you are ready.`
             : `Signing in to ${account.label} did not finish: ${words(error)}`;
-        this.#sayFailed(running, how, `${said}${kept ? ` ${kept}` : ''}`);
+        this.#sayFailed(running, how, `${said}${kept ? ` ${kept}` : ''}`, code === 'missing' && account.cloud ? cloudInstall(account.cloud.kind, this.#p.platform) : undefined);
     }
 
     /**
@@ -502,10 +539,10 @@ export class ClaudeSignIns {
     }
 
     /** Said, and kept for the Accounts popover with its Retry (Tynn #1160). */
-    #sayFailed(running: Running, how: How, reason: string): void {
+    #sayFailed(running: Running, how: How, reason: string, install?: CloudInstall): void {
         // A click that joined it asked for more than the one that started it: Retry is what was asked for in the end.
         const retry: AccountsAction = running.activate && how.retry.kind === 'sign-in' ? { kind: 'switch', id: how.retry.id, ...(running.perUse ? { perUse: true as const } : {}) } : how.retry;
-        this.#failures.set(how.intent, { key: how.intent, ...this.#whose(), accountId: running.accountId, label: running.label, reason, retry });
+        this.#failures.set(how.intent, { key: how.intent, ...this.#whose(), accountId: running.accountId, label: running.label, reason, retry, ...(install ? { install } : {}) });
         this.#quietly(() => this.#p.tell(reason, retry, how.intent));
     }
 

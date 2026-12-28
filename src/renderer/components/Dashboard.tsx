@@ -1051,7 +1051,7 @@ export function RateLimitPills({ limits, now: pinned, accounts, onSwitchAccount,
         <div data-rate-limits="" className="flex items-center gap-1.5">
             {providers.map((p) => {
                 const view = viewOf(p);
-                if (view) return <AccountsChip key={p} view={view} offer={accounts?.offers.find((o) => o.provider === p) ?? null} now={now} onSwitch={onSwitchAccount} onDismissOffer={onDismissSwitchOffer} onAccountsAct={onAccountsAct} signIns={accounts?.signIns} signInFailures={accounts?.signInFailures} onOpenSettings={onOpenSettings} />;
+                if (view) return <AccountsChip key={p} view={view} offer={accounts?.offers.find((o) => o.provider === p) ?? null} now={now} onSwitch={onSwitchAccount} onDismissOffer={onDismissSwitchOffer} onAccountsAct={onAccountsAct} signIns={accounts?.signIns} signInFailures={accounts?.signInFailures} clouds={accounts?.clouds} onOpenSettings={onOpenSettings} />;
                 return limits[p] ? <RateLimitPill key={p} provider={p} limit={limits[p]!} now={now} /> : null;
             })}
         </div>

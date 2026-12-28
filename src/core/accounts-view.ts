@@ -82,6 +82,8 @@ export interface AccountsSnapshot {
     readonly signIns?: readonly import('./claude-accounts.js').ClaudeSignInView[] | undefined;
     /** The Claude sign-ins that did not finish (Tynn #1160), each with its reason and Retry; absent from an older host. */
     readonly signInFailures?: readonly import('./claude-accounts.js').ClaudeSignInFailure[] | undefined;
+    /** Tynn #752: this host can add a Claude account on somebody's cloud. Absent from an older one. */
+    readonly clouds?: true;
 }
 
 export interface KnownAccountRecord {

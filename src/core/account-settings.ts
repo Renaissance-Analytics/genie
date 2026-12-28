@@ -1,6 +1,7 @@
 import { followProvider, isFollowMode, knownParts, type FollowMode, type FollowPartId } from './account-settings-follow.js';
 import type { PerUseQuestion } from './account-payment.js';
 import type { AccountView } from './accounts-view.js';
+import { cloudPlaceOf, type CloudPlace } from './cloud-accounts.js';
 
 /** A switch pressed on the way back (Tynn #1428): no agent is cut for it. Absent: a switch like any other. */
 export type SwitchWay = 'back';
@@ -36,6 +37,10 @@ export type AccountsAction =
      * account as it is with `activate: false`; without that it becomes the active one once it is signed in.
      */
     | { readonly kind: 'use-another'; readonly method: 'subscription' | 'console'; /** Absent: Claude (Tynn #1190). */ readonly provider?: 'codex'; readonly label?: string; readonly activate?: false; readonly perUse?: true }
+    /** Tynn #752: a Claude account on somebody's cloud, by the names of the place alone; signed in by that provider's own program. */
+    | { readonly kind: 'add-cloud'; readonly label: string; readonly place: CloudPlace; readonly activate?: false; readonly perUse?: true }
+    /** Tynn #752: the program a sign-in did not find, through the Toolchain; the sign-in goes on once it is there. By that failure's key. */
+    | { readonly kind: 'install-program'; readonly key: string }
     /**
      * Tynn #1084: read the provider's accounts' usage. From the panel opening (and every 5 min while open): each account under
      * the probe's 15-min rules. With an id and `manual` ("Check usage now"): that account, at once.
@@ -55,7 +60,7 @@ export type AccountsActResult = { readonly ok: true } | { readonly ok: false; re
 
 /** The same action, with the person's yes to who is billed (Tynn #1205). */
 export function confirmedAction(action: AccountsAction): AccountsAction {
-    return action.kind === 'switch' || action.kind === 'set-active' || action.kind === 'use-another' ? { ...action, perUse: true } : action;
+    return action.kind === 'switch' || action.kind === 'set-active' || action.kind === 'use-another' || action.kind === 'add-cloud' ? { ...action, perUse: true } : action;
 }
 
 /** Which account an action is about: its id, or the name of the one it adds. */
@@ -89,6 +94,11 @@ export function accountsActionOf(value: unknown): AccountsAction | null {
         const label = typeof v['label'] === 'string' ? v['label'].trim() : '';
         return { kind: 'use-another', method: v['method'] === 'console' ? 'console' : 'subscription', ...(v['provider'] === 'codex' ? { provider: 'codex' as const } : {}), ...(label !== '' ? { label } : {}), ...(v['activate'] === false ? { activate: false as const } : {}), ...yes };
     }
+    if (v['kind'] === 'add-cloud') {
+        const label = typeof v['label'] === 'string' ? v['label'].trim() : '', place = cloudPlaceOf(v['place']);
+        return label === '' || place === null ? null : { kind: 'add-cloud', label, place, ...(v['activate'] === false ? { activate: false as const } : {}), ...yes };
+    }
+    if (v['kind'] === 'install-program') return typeof v['key'] === 'string' && v['key'] !== '' ? { kind: 'install-program', key: v['key'] } : null;
     if (v['kind'] === 'submit-code') {
         // A code is one short line: anything else is not a code, and is never handed on.
         const code = typeof v['code'] === 'string' ? v['code'].trim() : '';

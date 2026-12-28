@@ -18,7 +18,7 @@ export interface HostAction {
 const answer: HostAction = { shows: 'answer', again: false };
 const check: HostAction = { shows: 'answer', again: true };
 const progress: HostAction = { shows: 'progress', again: false };
-/** The window that opens is brought up when it is open already. */
+/** What opens is brought up when it is open already, and what is being installed is not installed twice. */
 const opening: HostAction = { shows: 'progress', again: true };
 
 export const HOST_ACTIONS = {
@@ -52,6 +52,8 @@ export const HOST_ACTIONS = {
     'accounts.read-usage': progress,
     'accounts.switch': answer,
     'accounts.open-sign-in': check,
+    // Under way until the program is there; pressed again meanwhile it is the same install.
+    'accounts.install-program': opening,
     // An agent that is on its way already is left alone: safe.
     'accounts.move-now': check,
     // An entry of a .codex/config.toml that Genie switched off (Tynn #1246).

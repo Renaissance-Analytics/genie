@@ -29,7 +29,7 @@ import { whatsNewFor } from '../core/whats-new.js';
 import { RELEASE_NOTES } from './release-notes.js';
 import { signedOutGithubView } from '../core/github.js';
 import type { MachineFeaturePorts } from './feature-machine.js';
-import { getTailscaleStatus, installTailscale, tailscaleCommand, tailscaleUp } from './tailscale-cli.js';
+import { getTailscaleStatus, installTailscale, readAuthenticode, tailscaleCommand, tailscaleUp } from './tailscale-cli.js';
 import { tailscaleLive } from './tailscale-live.js';
 import { ensureFirewallRule, firewallReader, readFirewallRule, removeFirewallRule } from './remote-firewall.js';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
@@ -74,7 +74,9 @@ import { accountLaunchDir, claudeLaunchConfigDir, providerBinary, realProgramPor
 import { accountsToOffer, ClaudeAccountsLive, claudeSignedInNow, CodexAccountsLive, usageReadRefusal, WhoSignedIn } from './claude-accounts-live.js';
 import { RefusedSignIns } from '../core/refused-sign-ins.js';
 import { whoPaysProblems } from './cloud-launch.js';
-import { cloudSignedIn, signInToCloud } from './cloud-sign-in.js';
+import { CloudPrograms, installThroughToolchain, withCloudPrograms } from './cloud-programs.js';
+import { cloudProgramStarter, cloudSignedIn, signInToCloud } from './cloud-sign-in.js';
+import { unzip } from './unzip.js';
 import { claudeAccountNamed, claudeSignedInActive, ClaudeSignIns, CODEX_SIGN_IN, inItsFolder, realClaudeLogin, type ClaudeSignInPorts } from './claude-sign-ins.js';
 import { accountStartRefusal, removeCodexAccountDir } from './codex-account-dirs.js';
 import { describeCodexAccount, readCodexUsage, signInCodexAccount, signOutCodexAccount } from './codex-accounts.js';
@@ -292,7 +294,7 @@ import { installPlaywrightBrowsers, nodePlaywrightFs, readyOnDisk } from './play
 import { PLAYWRIGHT_AUTO_INSTALL_ENV, autoInstallEnabled } from '../core/playwright-managed.js';
 import { applyPlaywrightEnv, nodeToolchainFs, processEnv } from './toolchain-ops.js';
 import { playwrightServerPort } from './playwright-server.js';
-import { nodePhpVersionsFs } from './php-versions.js';
+import { httpFetchOver, nodePhpVersionsFs } from './php-versions.js';
 import { keepPhpCache, PhpCacheKeeper } from './php-cache.js';
 import { toolchainTrash } from './tree-trash.js';
 import { checkProviderHealth, locateProviderProgram, ProviderHealthBook, realProviderHealthPorts } from './provider-health.js';
@@ -2004,8 +2006,18 @@ async function main(): Promise<void> {
             resumeLimit: (provider, id) => { host.resumeLimit(provider, id); },
         }),
     } satisfies Partial<ClaudeSignInPorts>);
+    /** The AWS and Google programs Genie installed for such an account (Tynn #752). Nothing is downloaded before the Toolchain below is up. */
+    const cloudDownload = httpFetchOver((url) => downloadFeature(url));
+    const cloudPrograms = new CloudPrograms({
+        platform: process.platform, arch: process.arch, root: join(home, 'genie2-toolchain', 'cloud'), systemRoot: process.env['SystemRoot'] ?? 'C:/Windows', localAppData: process.env['LOCALAPPDATA'],
+        fs: nodePhpVersionsFs(), run: (binary, args, options) => execFileRunner(binary, args, { timeoutMs: options?.timeoutMs ?? 30 * 60_000, ...(options?.env ? { env: options.env } : {}) }),
+        fetchBytes: cloudDownload.bytes, fetchText: cloudDownload.text, unzip, signature: readAuthenticode, progress: (step) => { hostFeatures?.busy(step); },
+    });
+    const startCloud = cloudProgramStarter((binary) => cloudPrograms.own(binary));
     const claudeSignIns = new ClaudeSignIns({
         ...signInPorts('claude'),
+        addCloud: (input) => accounts.addCloud(input),
+        installProgram: (tool) => installThroughToolchain(hostFeatures, tool),
         addClaude: (input) => accounts.addClaude(input),
         removeDir: (configDir) => removeAccountDir(configDir, join(home, 'accounts', 'claude')),
         ...inItsFolder(realClaudeLogin(() => realClaudeCliOptions()), {
@@ -2016,8 +2028,8 @@ async function main(): Promise<void> {
         describe: (configDir) => whoSignedIn.inTurn(configDir, FOLDER_WAIT_MS),
         // An account on somebody's cloud (Tynn #752): asked of, and signed in by, that provider's own program.
         cloudRefusal,
-        cloudState: (account) => cloudSignedIn(account.cloud!, account.label),
-        cloudLogin: (place, label, how) => signInToCloud(place, label, how),
+        cloudState: (account) => cloudSignedIn(account.cloud!, account.label, startCloud),
+        cloudLogin: (place, label, how) => signInToCloud(place, label, how, startCloud),
         // A Switch asks Claude Code about THAT account, fresh: active at once when signed in, a sign-in only when not. When a reading in
         // that folder does not leave in 3 seconds, what it was told as it began counts (Tynn #1378).
         signedInNow: (account) => refusedSignIns.signedInNow(account.id, () => claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => whoSignedIn.soon(dir, MESSAGE_WAIT_MS), defaultDir: () => claudeLaunchConfigDir({}) })),
@@ -2084,6 +2096,8 @@ async function main(): Promise<void> {
                 return switched;
             }
             else if (action.kind === 'use-another') return await (action.provider === 'codex' ? codexSignIns : claudeSignIns).useAnother(action.method, context, { label: action.label, activate: action.activate, perUse: action.perUse });
+            else if (action.kind === 'add-cloud') return await claudeSignIns.addCloud(action.label, action.place, context, { activate: action.activate, perUse: action.perUse });
+            else if (action.kind === 'install-program') return await claudeSignIns.install(action.key, context);
             else if (action.kind === 'open-sign-in') return await claudeSignIns.openPage(action.id, context);
             else if (action.kind === 'cancel-sign-in') { if (!claudeSignIns.cancel(action.id)) codexSignIns.cancel(action.id); }
             else if (action.kind === 'submit-code') { if (!claudeSignIns.submitCode(action.requestId, action.code)) return { ok: false, reason: 'That sign-in is no longer waiting for a code.' }; }
@@ -2137,7 +2151,7 @@ async function main(): Promise<void> {
     // The header's account chips (Tynn #483): the book, each account's readings from the board, and the standing offers.
     // Tynn #1089: the active-out line per provider, beside the Accounts chip (ActiveOutService below sets it).
     const activeOutViews = new Map<string, ActiveOutView>();
-    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), { ...claudeLive.current(20_000), ...codexLive.current(60_000) }, { usage: usageProbes.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider) ?? switchBackNow?.view(v.provider, activeOutHost?.following(v.provider)), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], signIns: [...claudeSignIns.view(), ...codexSignIns.view()], signInFailures: [...claudeSignIns.failures(), ...codexSignIns.failures()] });
+    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), { ...claudeLive.current(20_000), ...codexLive.current(60_000) }, { usage: usageProbes.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider) ?? switchBackNow?.view(v.provider, activeOutHost?.following(v.provider)), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], signIns: [...claudeSignIns.view(), ...codexSignIns.view()], signInFailures: [...claudeSignIns.failures(), ...codexSignIns.failures()], ...(process.platform === 'darwin' ? {} : { clouds: true as const }) });
     // ...the same book on the one protocol (Tynn #895), answered here for every client.
     accountsPortNow = { list: () => accountsSnapshot(), act: (action, context) => accountsAct(action, context), dismissOffer: (id) => switchOffersNow?.dismiss(id) ?? false };
     // WHOSE READING IT IS ACROSS A SIGN-IN (Tynn #753, core/reading-attribution.ts): while who is signed in is read, a provider's
@@ -3146,7 +3160,7 @@ async function main(): Promise<void> {
         const provider = START_PROVIDERS.find((p) => PROVIDER_TOOL[p] === tool);
         return provider !== undefined && providerHold.words(provider) !== null ? `Genie is already checking or updating ${providerName(provider)}; try again when that is done` : null;
     };
-    const cliToolchain = withCliReadings(nativeToolchain);
+    const cliToolchain = withCliReadings(withCloudPrograms(nativeToolchain, cloudPrograms));
     const featureNative: typeof nativeToolchain = {
         ...cliToolchain,
         update: async (tool, ...rest) => { const held = heldTool(tool); return held !== null ? { kind: 'refused', reason: held } : cliToolchain.update(tool, ...rest); },

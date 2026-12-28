@@ -160,4 +160,8 @@ export interface ClaudeSignInFailure {
     readonly label: string;
     readonly reason: string;
     readonly retry: import('./account-settings.js').AccountsAction;
+    /** Tynn #752: the program it needs is not on this machine: how it gets there. */
+    readonly install?: import('./cloud-accounts.js').CloudInstall;
+    /** It is being installed now; the sign-in goes on after. */
+    readonly installing?: true;
 }
