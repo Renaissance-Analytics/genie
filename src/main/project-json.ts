@@ -23,14 +23,14 @@ export type ChangeProjectJson = typeof changeProjectJson;
 export async function changeProjectJson<W extends ProjectJsonWrite>(workspace: string, change: (text: string | null) => W): Promise<W | { readonly ok: false; readonly reason: string }> {
     const answers: W[] = [];
     try {
-        await changePersonsFile(workspace, join(workspace, 'project.json'), async (before, there) => {
+        await changePersonsFile(workspace, join(workspace, 'project.json'), async (before, there, target) => {
             const { bom, body } = splitBom(before);
             const mine = change(there ? body : null), next: ProjectJsonWrite = mine;
             answers.push(mine);
             if (!next.ok || !next.changed || !there) return null;
             // The copy MIGRATIONS.md asks for, of exactly what is replaced.
             const kept = next.backup;
-            if (kept) await changePersonsFile(workspace, join(workspace, kept.name), () => `${bom}${kept.text}`);
+            if (kept) await changePersonsFile(workspace, join(workspace, kept.name), () => `${bom}${kept.text}`, target);
             return `${bom}${next.text}`;
         });
     } catch (error) {

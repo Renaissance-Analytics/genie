@@ -128,9 +128,11 @@ async function realTarget(root: string, path: string): Promise<string> {
 }
 
 const turns = new Map<string, Promise<unknown>>();
+/** Whose turn it is, by its real path. */
+const turnOf = (path: string): string => (process.platform === 'linux' ? path : path.toLowerCase());
 /** One at a time for each `key`, in order. A failure stops nothing that follows. */
 export function inTurn<T>(key: string, run: () => Promise<T>): Promise<T> {
-    const id = process.platform === 'linux' ? key : key.toLowerCase();
+    const id = turnOf(key);
     const next = (turns.get(id) ?? Promise.resolve()).then(run, run);
     const kept = next.catch(() => undefined).finally(() => { if (turns.get(id) === kept) turns.delete(id); });
     turns.set(id, kept);
@@ -171,13 +173,18 @@ export async function replacePersonsFile(root: string, path: string, seen: Seen,
     await inTurn(target, () => replaceWhole(target, seen, text));
 }
 
-/** `change` is given its text ('' when there is no file; `there` says which) and returns what it is to be, or null for "leave it". Whether it was written. */
-export async function changePersonsFile(root: string, path: string, change: (before: string, there: boolean) => string | null | Promise<string | null>): Promise<boolean> {
+/**
+ * `change` is given its text ('' when there is no file; `there` says which) and returns what it is to be, or null for "leave it". Whether
+ * it was written. `within`: the file whose turn this is asked in (`change` is given its real path). A link to that same file is refused:
+ * it would wait for the turn that waits for it, and so would every later change.
+ */
+export async function changePersonsFile(root: string, path: string, change: (before: string, there: boolean, target: string) => string | null | Promise<string | null>, within?: string): Promise<boolean> {
     const target = await realTarget(root, path);
+    if (within !== undefined && turnOf(target) === turnOf(within)) throw new LeftAlone(path, `is a link to ${basename(within)} itself, so no copy of it can be kept there`);
     return inTurn(target, async () => {
         for (let attempt = 1; ; attempt += 1) {
             const seen = await readPersonsFile(target);
-            const next = await change(seen.text ?? '', seen.text !== null);
+            const next = await change(seen.text ?? '', seen.text !== null, target);
             if (next === null || next === seen.text) return false;
             try { await replaceWhole(target, seen, next); return true; } catch (error) {
                 if (!(error instanceof ChangedMeanwhile) || attempt >= CHANGE_TRIES) throw error;

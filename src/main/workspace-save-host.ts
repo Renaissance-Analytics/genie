@@ -166,7 +166,7 @@ export class WorkspaceSave {
                 return stopped(`write ${PROJECT_JSON}`, error, wanted, written);
             }
             if (!result.ok && result.reason === CHANGED && attempt < CHANGE_TRIES) return this.save(workspacePath, choices, attempt + 1);
-            if (!result.ok) return { ok: false, reason: `Nothing was saved. ${result.reason} Put that right, then save again.`, written: [] };
+            if (!result.ok) return { ok: false, reason: `Nothing was saved. ${result.reason} ${result.reason === CHANGED ? 'Save again.' : 'Put that right, then save again.'}`, written: [] };
             written.push(...(backup ? [backup.path] : []), PROJECT_JSON);
         }
         for (const file of out) {
