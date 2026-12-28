@@ -225,7 +225,7 @@ describe('the source', () => {
         for (const { line } of lines.filter((l) => /writeJson\(/.test(l.line) && NAMES.test(l.line))) expect(line, line).toMatch(/, (?:manifest|m\.manifest|was|null|current|isRecord\(written\) \? written : null)\);/);
     });
     it('the parts that keep something in it have no other way: their files are read and changed, never written', () => {
-        for (const file of ['main/workspace-color-host.ts', 'main/agent-ops-api.ts', 'main/envelope-sites-host.ts']) {
+        for (const file of ['main/workspace-color-host.ts', 'main/agent-ops-api.ts', 'main/agent-rename.ts', 'main/envelope-sites-host.ts']) {
             const own = lines.filter((l) => l.file === file && /writeTextAtomic\(/.test(l.line)).map((l) => l.line);
             expect(own, file).toEqual(file === 'main/envelope-sites-host.ts' ? [expect.stringContaining('export function nodeEnvelopeFs()')] : []);
         }

@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentId, AgentRecord } from '../src/core/identity.js';
 import type { SyncAnswer } from '../src/core/agent-sync-state.js';
 import { Registry } from '../src/main/registry.js';
@@ -12,10 +12,21 @@ import { Store } from '../src/main/store.js';
  * RENAMING AN AGENT ON THE COMPUTER WHERE THE PERSON DOES IT (Tynn #1277): the real registry and a real folder. Its folder, its
  * handoff, its entry in project.json and its record change together, or nothing does; a Genie that ended halfway goes on.
  */
+/** One for each next read of project.json, done before whoever read it has it: somebody saves it meanwhile. */
+const meanwhile = vi.hoisted(() => [] as (() => Promise<void>)[]);
+vi.mock('node:fs/promises', async (original) => {
+    const real = await original<typeof import('node:fs/promises')>();
+    const over = { readFile: async (path: never, ...rest: never[]) => {
+        const got = await real.readFile(path, ...rest);
+        if (String(path).endsWith('project.json')) await meanwhile.shift()?.();
+        return got;
+    } };
+    return { ...real, ...over, default: { ...real, ...over } };
+});
 const { agentRenaming } = await import('../src/main/agent-rename.js').catch(() => ({}) as any);
 let dir: string, ws: string;
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-rename-1277-')); ws = join(dir, 'ws'); });
-afterEach(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
+afterEach(async () => { meanwhile.length = 0; await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
 
 const at = (...parts: string[]) => join(ws, ...parts);
 const manifest = async () => JSON.parse(await readFile(at('project.json'), 'utf8'));
@@ -31,10 +42,10 @@ async function computer() {
     await registry.load({ name: 'fixture', healthy: true });
     await registry.addWorkspace({ id: 'ws', path: ws });
     for (const name of ['atlas', 'bolt']) await registry.register({ workspaceId: 'ws', name, provider: 'claude', instructions: `.agents/${name}/AGENT.md` });
-    const say = { busy: false, open: [] as { path: string; by: string }[], takeOver: false, leaving: null as string | null, sacred: null as string | null, failAt: null as string | null, gate: null as Promise<void> | null };
+    const say = { busy: false, open: [] as { path: string; by: string }[], takeOver: false, leaving: null as string | null, sacred: null as string | null, failAt: null as string | null, at: {} as { [step: string]: () => unknown }, gate: null as Promise<void> | null };
     const tynn = { answer: null as SyncAnswer | null, later: false, asked: [] as string[] };
     const restarted: string[] = [], vault: string[] = [], log: string[] = [];
-    const breaks = (step: string) => { if (say.failAt === step) throw Object.assign(new Error('in use'), { code: 'EBUSY' }); };
+    const breaks = (step: string) => { say.at[step]?.(); if (say.failAt === step) throw Object.assign(new Error('in use'), { code: 'EBUSY' }); };
     const find = (name: string): Named => registry.agentsOf('ws').find((a) => a.name === name) as Named;
     const renaming = agentRenaming({
         registry: () => registry,
@@ -124,6 +135,29 @@ describe('refused, and nothing has changed', () => {
         await untouched(c);
         c.say.failAt = null;
         expect(await c.rename('nova'), 'and it works the next time').toMatchObject({ ok: true });
+    });
+});
+
+describe('somebody saves project.json while an agent is renamed (Tynn #1370)', () => {
+    /** Written without a read, so it is not in its own way. */
+    const saved = (n: number) => async () => { await writeFile(at('project.json'), JSON.stringify({ name: 'ws', mine: n, agents: { atlas: { purpose: 'Maps.', provider: 'claude' }, bolt: { purpose: `By hand ${n}.` } }, workspace: { defaultAgent: 'atlas' } }, null, 2)); };
+    it('both stay: what they saved, and the new name', async () => {
+        const c = await computer(); c.say.at.config = () => { meanwhile.push(saved(1), saved(2)); };
+        expect(await c.rename('nova')).toEqual({ ok: true, name: 'nova' });
+        expect(await manifest()).toEqual({ name: 'ws', mine: 2, agents: { nova: { purpose: 'Maps.', provider: 'claude' }, bolt: { purpose: 'By hand 2.' } }, workspace: { defaultAgent: 'nova' } });
+    });
+    it('and when the rename is taken back after it, what they saved stays', async () => {
+        const c = await computer(); c.say.at.config = () => { meanwhile.push(saved(1), saved(2)); }; c.say.failAt = 'record';
+        expect(await c.rename('nova')).toMatchObject({ ok: false, reason: expect.stringMatching(/^atlas keeps its name/) });
+        expect(await manifest()).toEqual({ name: 'ws', mine: 2, agents: { atlas: { purpose: 'Maps.', provider: 'claude' }, bolt: { purpose: 'By hand 2.' } }, workspace: { defaultAgent: 'atlas' } });
+        expect([c.find('atlas').renaming, existsSync(at('.agents', 'atlas', 'notes', 'one.md'))]).toEqual([undefined, true]);
+    });
+    it('it never stops changing: it is left as it is, all else is put back, and why is said', async () => {
+        const c = await computer(); c.say.at.config = () => { for (let n = 1; n < 30; n += 1) meanwhile.push(saved(n)); };
+        expect(await c.rename('nova')).toMatchObject({ ok: false, reason: expect.stringMatching(/^atlas keeps its name.*project[.]json kept changing/) });
+        meanwhile.length = 0;
+        await untouched(c);
+        expect((await manifest()).mine).toBeGreaterThan(0);
     });
 });
 
