@@ -190,6 +190,10 @@ describe('the report', () => {
     });
     it('and without one of them that is not in the file, or with too many, too long, empty or no text, it is left out', async () => {
         for (const quotes of [['All admin routes are protected.', 'Every backup is encrypted.'], Array.from({ length: 6 }, () => 'All admin routes are protected.'), ['a'.repeat(201)], [], [''], ['All admin routes are protected.', 5], [['All admin routes are protected.']], { 0: 'All admin routes are protected.' }]) expect(await found(quotes), JSON.stringify(quotes)).toHaveProperty('unused');
+        // Its length alone: every word of these two is in the file.
+        const long = (length: number) => placeOf('gaps', README_SAYS(['a'.repeat(length)]), 'CTRL-APP-01', async (where: string) => ({ where, comment: false }));
+        expect(await long(200)).toHaveProperty('finding');
+        expect(await long(201)).toHaveProperty('unused');
     });
     it('and a word in one of them that gives a result is taken out, as it is out of one', async () => {
         const look = async (where: string) => ({ where, comment: false });
