@@ -116,7 +116,9 @@ export type Resolution =
 /** A known hibernated target is refused, without advertising it in the reachable roster. No folder reads. */
 export function hibernatedRecipientRefusal(text: string, records: readonly AgentRecord[], asleep: ReadonlySet<string>, slugs: ReadonlyMap<string, string>, workspaceScope?: string): string | null {
     const scoped = records.filter((r) => workspaceScope === undefined || r.workspaceId === workspaceScope);
-    if (resolveAddress(text, scoped.filter((r) => !asleep.has(r.workspaceId)), slugs).kind !== 'none') return null;
+    // As `resolveAddress` is asked for a letter: nobody awake answers to a hibernated one's name, so what is said is that it sleeps.
+    const taken = new Set([...slugs].filter(([id]) => asleep.has(id)).map(([, slug]) => slug));
+    if (resolveAddress(text, scoped.filter((r) => !asleep.has(r.workspaceId)), Object.assign(new Map(slugs), { taken })).kind !== 'none') return null;
     const hidden = scoped.filter((r) => asleep.has(r.workspaceId));
     const target = resolveAddress(text, hidden, slugs);
     if (target.kind === 'one') return `${hidden.find((r) => r.id === target.id)!.name}'s workspace is hibernated; redock it first`;
