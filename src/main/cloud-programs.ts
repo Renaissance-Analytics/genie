@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import type { AccountsActResult } from '../core/account-settings.js';
 import { CLOUD_PROGRAMS, CLOUD_TOOLS, isCloudTool, type CloudTool } from '../core/cloud-accounts.js';
 import { compareVersions, parseVersionOutput, toolStatus, type RepairOutcome, type ToolStatus } from '../core/toolchain.js';
@@ -14,12 +14,15 @@ import type { InstallOutcome } from './toolchain-ops.js';
 import type { CommandRunner } from './toolchain-prober.js';
 
 /**
- * THE AWS AND GOOGLE PROGRAMS AN ACCOUNT'S SIGN-IN NEEDS (Tynn #752), installed by Genie for this person alone: no administrator, nothing of
+ * THE AWS, GOOGLE AND AZURE PROGRAMS AN ACCOUNT'S SIGN-IN NEEDS (Tynn #752, #1460), installed by Genie for this person alone: no administrator, nothing of
  * the system's touched. Each comes from its vendor's own address, and nothing of it is unpacked or run before it is known to be the vendor's:
  *
  *   AWS, Linux: Amazon's PGP signature on the archive, by the key Genie brings.
  *   AWS, Windows: Amazon's installer for one person, on Windows' word that Amazon signed it.
  *   Google: the sha256 its own list of parts names for each, the list its own updater reads.
+ *   Microsoft: the sha256 its release names for the file, and GitHub's for it, which must be the same. Both come from where the file does: a
+ *     damaged or swapped download is found, a break-in at the vendor is not. Its archive for Linux has no Python in it; the one it was made
+ *     for comes from Astral, by the sha256 in that release's list, is this program's alone, and is on nobody's PATH.
  *
  * The Toolchain has a row for one only from when Genie installed it, and its Update is this install again.
  */
@@ -47,6 +50,11 @@ export interface CloudProgramPorts {
 const AMAZON = ['Amazon Web Services, Inc.', 'Amazon.com Services LLC', 'Amazon.com, Inc.'] as const;
 const AWS_AT = 'https://awscli.amazonaws.com';
 const GOOGLE_AT = 'https://dl.google.com/dl/cloudsdk/channels/rapid';
+const AZURE_NEWEST = 'https://api.github.com/repos/Azure/azure-cli/releases/latest';
+const AZURE_AT = 'https://github.com/Azure/azure-cli/releases/download';
+const PYTHON_AT = 'https://github.com/astral-sh/python-build-standalone/releases';
+/** What Microsoft's libraries for Linux are linked with (2.94.1). An archive that needs a newer one does not run, and is then not installed. */
+const AZURE_GLIBC = [2, 34] as const;
 const VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/;
 /** msiexec: done, and done with a restart it did not make. */
 const MSI_DONE = [0, 1641, 3010];
@@ -54,6 +62,18 @@ const MSI_DONE = [0, 1641, 3010];
 /** Why it was not installed, in words that begin after "not installed:". */
 class NotInstalled extends Error {}
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
+/**
+ * What is started on Linux for `az`: Microsoft's own starter, with the Python beside it. A person's Python settings are not for it, and it
+ * loads nothing from the folder it is called in, which may be a repository with a file of a library's name.
+ */
+const azureStarter = (python: string): string => `#!/bin/sh
+here=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd) || exit 1
+unset PYTHONHOME PYTHONSTARTUP
+export PYTHONSAFEPATH=1 AZ_PYTHON="$here/python/bin/${python}"
+exec "$here/azure/libexec/bin/az" "$@"
+`;
 
 interface GooglePart { readonly id: string; readonly source: string; readonly checksum: string }
 type Done = Extract<InstallOutcome, { kind: 'installed' | 'not-installed' }>;
@@ -70,7 +90,34 @@ export class CloudPrograms {
         const version = tool === undefined ? null : this.#kept(tool);
         if (tool === undefined || version === null) return null;
         const argv = this.#argv(tool, version);
-        return argv.every((part) => part.startsWith('-') || this.#p.fs.exists(part)) ? argv : null;
+        // A word that names no file is an argument.
+        return argv.every((part) => !/[/\\]/.test(part) || this.#p.fs.exists(part)) ? argv : null;
+    }
+
+    /** Why Genie cannot install it on this machine; `null`: it can. */
+    async notHere(tool: CloudTool): Promise<string | null> {
+        const { platform, arch } = this.#p, { name } = CLOUD_TOOLS[tool];
+        if (platform !== 'win32' && platform !== 'linux') return `Genie cannot install the ${name} on this system`;
+        if (tool !== 'azure-cli') return null;
+        if (arch !== 'x64' && arch !== 'arm64') return `Microsoft has no ${name} for this processor that Genie can install.`;
+        if (platform === 'win32') return null;
+        const said = await this.#p.run('getconf', ['GNU_LIBC_VERSION'], { timeoutMs: 10_000 }).then((r) => /^glibc (\d+)\.(\d+)/.exec(r.stdout), () => null);
+        const [major, minor] = [Number(said?.[1] ?? 0), Number(said?.[2] ?? 0)], needs = `Microsoft’s ${name} for Linux needs glibc ${AZURE_GLIBC.join('.')} or newer`;
+        if (said === null) return `${needs}, and Genie found none on this machine.`;
+        return major > AZURE_GLIBC[0] || (major === AZURE_GLIBC[0] && minor >= AZURE_GLIBC[1]) ? null : `${needs}, and this machine has ${major}.${minor}.`;
+    }
+
+    /**
+     * What an update replaced, or a cut-off install left, taken away: at the host's start, when nothing it started runs. An agent on Foundry
+     * asks the `az` it was started with for as long as it runs, so no update takes that one away (Tynn #1460).
+     */
+    sweep(): void {
+        const { fs, root } = this.#p;
+        const replaced = (Object.keys(CLOUD_TOOLS) as CloudTool[]).flatMap((tool) => {
+            const kept = this.#kept(tool);
+            return kept === null ? [] : fs.list(root).filter((name) => name.startsWith(`${tool}-`) && name !== `${tool}-${kept}`);
+        });
+        for (const name of [...replaced, ...fs.list(root).filter((n) => n.startsWith('.new-'))]) this.#remove(join(root, name));
     }
 
     /** Its row; `null` for one Genie did not install. */
@@ -87,9 +134,12 @@ export class CloudPrograms {
 
     async install(tool: CloudTool, consent: boolean, progress?: (step: string | null) => void): Promise<InstallOutcome> {
         if (consent !== true) return { kind: 'refused', reason: `Genie installs nothing without your go-ahead; the ${CLOUD_TOOLS[tool].name} was not installed` };
-        if (this.#p.platform !== 'win32' && this.#p.platform !== 'linux') return { kind: 'refused', reason: `Genie cannot install the ${CLOUD_TOOLS[tool].name} on this system` };
         const flying = this.#running.get(tool);
         if (flying) return flying;
+        const { platform } = this.#p, why = tool === 'azure-cli' || (platform !== 'win32' && platform !== 'linux') ? await this.notHere(tool) : null;
+        if (why !== null) return { kind: 'refused', reason: why.replace(/[.]$/, '') };
+        const other = this.#running.get(tool);
+        if (other) return other;
         const run = this.#install(tool, (step) => { this.#p.progress?.(step); progress?.(step); }).finally(() => { this.#running.delete(tool); });
         this.#running.set(tool, run);
         return run;
@@ -117,16 +167,24 @@ export class CloudPrograms {
     #argv(tool: CloudTool, version: string): readonly string[] {
         const dir = this.#dir(tool, version), windows = this.#p.platform === 'win32';
         if (tool === 'aws-cli') return [windows ? join(this.#p.localAppData ?? '', 'Programs', 'Amazon', 'AWSCLIV2', 'aws.exe') : join(dir, 'aws', 'dist', 'aws')];
+        if (tool === 'azure-cli') return windows ? [join(dir, 'python.exe'), '-IBm', 'azure.cli'] : [join(dir, 'bin', 'az')];
         // What its batch file does in the end, without cmd reading the arguments first.
         return windows ? [join(dir, 'platform', 'bundledpython', 'python.exe'), '-S', join(dir, 'lib', 'gcloud.py')] : [join(dir, 'bin', 'gcloud')];
     }
 
     async #version(tool: CloudTool, version: string): Promise<string | null> {
         const [program, ...first] = this.#argv(tool, version);
+        // Its `--version` asks the network whether there is a newer one.
+        if (tool === 'azure-cli') {
+            try {
+                const said = (JSON.parse((await this.#p.run(program!, [...first, 'version', '--output', 'json'], { timeoutMs: 180_000 })).stdout) as Record<string, unknown>)['azure-cli'];
+                return typeof said === 'string' ? said : null;
+            } catch { return null; }
+        }
         try { return parseVersionOutput(tool, (await this.#p.run(program!, [...first, '--version'], { timeoutMs: 120_000 })).stdout); } catch { return null; }
     }
 
-    async #newest(tool: CloudTool): Promise<string> { return tool === 'aws-cli' ? this.#newestAws() : (await this.#googleList()).version; }
+    async #newest(tool: CloudTool): Promise<string> { return tool === 'aws-cli' ? this.#newestAws() : tool === 'gcloud' ? (await this.#googleList()).version : (await this.#newestAzure()).version; }
     async #newestAws(): Promise<string> {
         const said = await this.#p.fetchText(`${AWS_AT}/v2/version.txt`);
         if (!said.ok) throw new NotInstalled(`Amazon could not be asked for the newest version (${said.error})`);
@@ -137,7 +195,7 @@ export class CloudPrograms {
 
     async #bytes(url: string, by: string): Promise<Uint8Array> {
         const got = await this.#p.fetchBytes(url);
-        if (!got.ok) throw new NotInstalled(`${url.split('/').at(-1)} could not be downloaded from ${by} (${got.error})`);
+        if (!got.ok) throw new NotInstalled(`${decodeURIComponent(url.split('/').at(-1)!)} could not be downloaded from ${by} (${got.error})`);
         return got.body;
     }
 
@@ -147,7 +205,7 @@ export class CloudPrograms {
         // What a cut-off install left; one that runs now has its own there.
         if (this.#running.size === 0) for (const name of this.#p.fs.list(this.#p.root)) if (name.startsWith('.new-')) this.#remove(join(this.#p.root, name));
         try {
-            const version = tool === 'gcloud' ? await this.#google(staging, say) : this.#p.platform === 'win32' ? await this.#awsWindows(staging, say) : await this.#awsLinux(staging, say);
+            const version = tool === 'azure-cli' ? await this.#azure(staging, before, say) : tool === 'gcloud' ? await this.#google(staging, say) : this.#p.platform === 'win32' ? await this.#awsWindows(staging, say) : await this.#awsLinux(staging, say);
             say(`${name}: checking that it runs`);
             const runs = await this.#version(tool, version);
             if (runs !== version) {
@@ -155,8 +213,8 @@ export class CloudPrograms {
                 throw new NotInstalled(runs === null ? `the ${name} ${version} is there, but does not run` : `${version} was asked for, and what runs says ${runs}`);
             }
             this.#p.fs.writeText(this.#note(tool), JSON.stringify({ version }));
-            // The one before it; one that still runs is taken away at the next update.
-            for (const old of this.#p.fs.list(this.#p.root)) if (old.startsWith(`${tool}-`) && join(this.#p.root, old) !== this.#dir(tool, version)) this.#remove(join(this.#p.root, old));
+            // The one before it; one that still runs is taken away at the next update. An `az` may be an agent's: `sweep` takes that one.
+            if (tool !== 'azure-cli') for (const old of this.#p.fs.list(this.#p.root)) if (old.startsWith(`${tool}-`) && join(this.#p.root, old) !== this.#dir(tool, version)) this.#remove(join(this.#p.root, old));
             return { kind: 'installed', version };
         } catch (error) {
             return { kind: 'not-installed', reason: error instanceof NotInstalled ? error.message : `the ${name} could not be put in place: ${words(error)}` };
@@ -241,7 +299,7 @@ export class CloudPrograms {
         for (const [i, { source, checksum }] of parts.entries()) {
             say(`Google Cloud CLI ${version}: downloading from Google, part ${i + 1} of ${parts.length}`);
             const bytes = await this.#bytes(`${GOOGLE_AT}/${source}`, 'Google'), file = source.split('/').at(-1)!;
-            if (createHash('sha256').update(bytes).digest('hex') !== checksum) throw new NotInstalled(`${file} does not match the sha256 Google publishes, so nothing of it was opened`);
+            if (sha256(bytes) !== checksum) throw new NotInstalled(`${file} does not match the sha256 Google publishes, so nothing of it was opened`);
             got.push({ file, bytes });
         }
         say(`Google Cloud CLI ${version}: unpacking`);
@@ -254,6 +312,75 @@ export class CloudPrograms {
         }
         this.#put('gcloud', version, join(staging, 'new'));
         return version;
+    }
+
+    /** Microsoft's newest release: its version, and the sum of its file for this system. */
+    async #newestAzure(): Promise<{ readonly version: string; readonly file: string; readonly checksum: string }> {
+        const said = await this.#p.fetchText(AZURE_NEWEST);
+        if (!said.ok) throw new NotInstalled(`Microsoft’s releases could not be asked for the newest version (${said.error})`);
+        let release: { tag_name?: unknown; body?: unknown; assets?: unknown };
+        try { release = JSON.parse(said.body) as typeof release; } catch { release = {}; }
+        const version = typeof release.tag_name === 'string' ? /^azure-cli-(.+)$/.exec(release.tag_name)?.[1] : undefined;
+        if (version === undefined || !VERSION.test(version)) throw new NotInstalled('Microsoft did not name a newest version');
+        const { platform, arch } = this.#p, file = `azure-cli-${version}-${platform === 'win32' ? 'x64.zip' : `linux-${arch === 'arm64' ? 'arm64' : 'x86_64'}.tar.gz`}`;
+        const asset = (Array.isArray(release.assets) ? release.assets as Array<{ name?: unknown; digest?: unknown }> : []).find((a) => a.name === file);
+        if (asset === undefined) throw new NotInstalled(`Microsoft’s newest version, ${version}, has no file for this system`);
+        const theirs = /^([0-9a-f]{64}) /.exec(String(release.body).split(/\r?\n/).find((line) => line.endsWith(` ${file}`)) ?? '')?.[1];
+        const github = typeof asset.digest === 'string' ? /^sha256:([0-9a-f]{64})$/.exec(asset.digest)?.[1] : undefined, checksum = theirs ?? github;
+        if (checksum === undefined) throw new NotInstalled(`no sha256 is published for ${file}, so it cannot be checked`);
+        if (github !== undefined && github !== checksum) throw new NotInstalled(`Microsoft and GitHub do not name the same sha256 for ${file}`);
+        return { version, file, checksum };
+    }
+
+    /** The newest ready-made Python of that line for this Linux, from Astral's newest release. */
+    async #pythonFor(line: string): Promise<{ readonly version: string; readonly url: string; readonly file: string; readonly checksum: string }> {
+        const said = await this.#p.fetchText(`${PYTHON_AT}/latest/download/SHA256SUMS`);
+        if (!said.ok) throw new NotInstalled(`Astral could not be asked for Python ${line} (${said.error})`);
+        const arch = this.#p.arch === 'arm64' ? 'aarch64' : 'x86_64';
+        const found = said.body.split(/\r?\n/).flatMap((row) => {
+            const [, checksum, file, version, tag, on] = /^([0-9a-f]{64}) [ *](cpython-(\d+\.\d+\.\d+)\+(\d{8})-([a-z0-9_]+)-unknown-linux-gnu-install_only_stripped\.tar\.gz)$/.exec(row) ?? [];
+            return checksum && file && version && tag && on === arch && version.startsWith(`${line}.`) ? [{ version, file, checksum, url: `${PYTHON_AT}/download/${tag}/${encodeURIComponent(file)}` }] : [];
+        }).sort((a, b) => compareVersions(b.version, a.version))[0];
+        if (found === undefined) throw new NotInstalled(`Microsoft’s program needs Python ${line}, and there is no ready-made one for this machine`);
+        return found;
+    }
+
+    async #azure(staging: string, before: string | null, say: (step: string) => void): Promise<string> {
+        const { fs } = this.#p, { version, file, checksum } = await this.#newestAzure();
+        // The newest is there and runs: somebody may be using it.
+        if (before === version && await this.#version('azure-cli', version) === version) return version;
+        const checked = async (url: string, name: string, by: string, sum: string): Promise<string> => {
+            const bytes = await this.#bytes(url, by);
+            if (sha256(bytes) !== sum) throw new NotInstalled(`${name} does not match the sha256 ${by} publishes, so it was not opened`);
+            fs.mkdirp(staging);
+            fs.writeBytes(join(staging, name), bytes);
+            return join(staging, name);
+        };
+        say(`Azure CLI ${version}: downloading from Microsoft`);
+        const archive = await checked(`${AZURE_AT}/azure-cli-${version}/${file}`, file, 'Microsoft', checksum), into = join(staging, 'new');
+        say(`Azure CLI ${version}: unpacking`);
+        if (this.#p.platform === 'win32') {
+            fs.mkdirp(into);
+            await this.#p.unzip(archive, into);
+        } else {
+            await this.#untar(archive, join(into, 'azure'));
+            const lines = fs.list(join(into, 'azure', 'libexec', 'lib')).flatMap((name) => /^python(\d+\.\d+)$/.exec(name)?.[1] ?? []);
+            if (lines.length !== 1) throw new NotInstalled('Microsoft’s archive does not say which Python it was made for');
+            const python = await this.#pythonFor(lines[0]!);
+            say(`Azure CLI ${version}: downloading its Python from Astral`);
+            await this.#untar(await checked(python.url, python.file, 'Astral', python.checksum), into);
+            fs.mkdirp(join(into, 'bin'));
+            fs.writeText(join(into, 'bin', 'az'), azureStarter(`python${lines[0]!}`));
+            await this.#p.run('chmod', ['755', join(into, 'bin', 'az')]);
+        }
+        this.#put('azure-cli', version, into);
+        return version;
+    }
+
+    async #untar(archive: string, into: string): Promise<void> {
+        this.#p.fs.mkdirp(into);
+        const { exitCode } = await this.#p.run('tar', ['-xzf', archive, '--no-same-owner', '-C', into]);
+        if (exitCode !== 0) throw new NotInstalled(`${basename(archive)} could not be unpacked (code ${exitCode})`);
     }
 }
 
@@ -268,7 +395,7 @@ export async function installThroughToolchain(features: Pick<LauncherToolchainFe
 }
 
 type Toolchain = NonNullable<FeaturePorts['toolchain']>;
-/** The Toolchain with these two in it: the same Install, Update, check and row as every other tool has. */
+/** The Toolchain with these three in it: the same Install, Update, check and row as every other tool has. */
 export function withCloudPrograms(toolchain: Toolchain, programs: CloudPrograms): Toolchain {
     const { install, probeTool, preview } = toolchain;
     return {

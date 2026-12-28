@@ -74,7 +74,7 @@ import { accountLaunchDir, claudeLaunchConfigDir, providerBinary, realProgramPor
 import { accountsToOffer, ClaudeAccountsLive, claudeSignedInNow, CodexAccountsLive, usageReadRefusal, WhoSignedIn } from './claude-accounts-live.js';
 import { RefusedSignIns } from '../core/refused-sign-ins.js';
 import { switchNotes } from '../core/cloud-accounts.js';
-import { whoPaysProblem, whoPaysProblems } from './cloud-launch.js';
+import { cloudProgramsRoot, whoPaysProblem, whoPaysProblems } from './cloud-launch.js';
 import { CloudPrograms, installThroughToolchain, withCloudPrograms } from './cloud-programs.js';
 import { cloudProgramStarter, cloudSignedIn, signInToCloud } from './cloud-sign-in.js';
 import { CloudTests, testCloudAccount } from './cloud-test.js';
@@ -2011,13 +2011,15 @@ async function main(): Promise<void> {
             resumeLimit: (provider, id) => { host.resumeLimit(provider, id); },
         }),
     } satisfies Partial<ClaudeSignInPorts>);
-    /** The AWS and Google programs Genie installed for such an account (Tynn #752). Nothing is downloaded before the Toolchain below is up. */
+    /** The AWS, Google and Azure programs Genie installed for such an account (Tynn #752, #1460). Nothing is downloaded before the Toolchain below is up. */
     const cloudDownload = httpFetchOver((url) => downloadFeature(url));
     const cloudPrograms = new CloudPrograms({
-        platform: process.platform, arch: process.arch, root: join(home, 'genie2-toolchain', 'cloud'), systemRoot: process.env['SystemRoot'] ?? 'C:/Windows', localAppData: process.env['LOCALAPPDATA'],
+        platform: process.platform, arch: process.arch, root: cloudProgramsRoot(home), systemRoot: process.env['SystemRoot'] ?? 'C:/Windows', localAppData: process.env['LOCALAPPDATA'],
         fs: nodePhpVersionsFs(), run: (binary, args, options) => execFileRunner(binary, args, { timeoutMs: options?.timeoutMs ?? 30 * 60_000, ...(options?.env ? { env: options.env } : {}) }),
         fetchBytes: cloudDownload.bytes, fetchText: cloudDownload.text, unzip, signature: readAuthenticode, progress: (step) => { hostFeatures?.busy(step); },
     });
+    // Nothing of an earlier host still runs, so nothing uses what an update replaced.
+    cloudPrograms.sweep();
     /** One small paid turn on such an account, when the person asks. */
     const cloudTests = new CloudTests({
         turn: (run) => cliReadings.run('claude', run, undefined, false, READING_END_MS),
@@ -2035,6 +2037,7 @@ async function main(): Promise<void> {
         ...signInPorts('claude'),
         addCloud: (input) => accounts.addCloud(input),
         installProgram: (tool) => installThroughToolchain(hostFeatures, tool),
+        programNotHere: (tool) => cloudPrograms.notHere(tool),
         addClaude: (input) => accounts.addClaude(input),
         removeDir: (configDir) => removeAccountDir(configDir, join(home, 'accounts', 'claude')),
         ...inItsFolder(realClaudeLogin(() => realClaudeCliOptions()), {
