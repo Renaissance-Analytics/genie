@@ -61,7 +61,7 @@ export function HostButton({ action, of, during, run, underWay = false, disabled
     return (
         // Only its own button closes it: a refusal is not lost to a press somewhere else.
         <Popover open={refused !== null || waits} onOpenChange={() => {}} placement="bottom">
-            <Popover.Trigger className="inline-flex min-w-0 shrink-0">
+            <Popover.Trigger className="inline-flex min-w-0 max-w-full shrink-0">
                 <Button {...button} {...(late && bare ? { icon: 'clock', ...(label ? { 'aria-label': `${label}. No answer yet` } : {}) } : {})} className={`${busy ? '[&>.animate-spin]:shrink-0 ' : ''}${className ?? ''}`} data-host-action={action} loading={busy} {...(refused === null ? {} : { 'aria-describedby': `${me}why` })} disabled={disabled === true || busy || (late && !again)} aria-busy={busy ? true : undefined}
                     onClick={(event) => { event.stopPropagation(); if (!underWay) work.start(key, async (theirs) => { const answer = await run(theirs); return answer === false ? { ok: false, reason: 'It did not start. Try again.' } : answer; }, { again, by: me, over: (before, now) => pressOver(action, of ?? '', before, now) }); }}>
                     {bare && (busy || late) ? null : late ? 'No answer yet' : children}

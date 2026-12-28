@@ -50,6 +50,8 @@ const GOOGLE_AT = 'https://dl.google.com/dl/cloudsdk/channels/rapid';
 const VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/;
 /** msiexec: done, and done with a restart it did not make. */
 const MSI_DONE = [0, 1641, 3010];
+/** msiexec: a rule of this computer forbids it (Windows Server's own, or a company's). */
+const MSI_FORBIDDEN = 1625;
 
 /** Why it was not installed, in words that begin after "not installed:". */
 class NotInstalled extends Error {}
@@ -204,6 +206,7 @@ export class CloudPrograms {
         if (refused !== null) throw new NotInstalled(`Amazon's installer was not run: ${refused}`);
         say(`AWS CLI ${version}: installing for you`);
         const { exitCode } = await this.#p.run(join(systemRoot, 'System32', 'msiexec.exe'), ['/i', installer, '/qn', '/norestart']);
+        if (exitCode === MSI_FORBIDDEN) throw new NotInstalled(`the rules of this computer do not let you install programs. Ask whoever manages it (Windows Installer code ${exitCode})`);
         if (!MSI_DONE.includes(exitCode)) throw new NotInstalled(`Amazon's installer stopped with code ${exitCode}`);
         return version;
     }

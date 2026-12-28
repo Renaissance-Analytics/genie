@@ -41,7 +41,8 @@ mkdirSync(OUT, { recursive: true });
 
 const root = mkdtempSync(join(tmpdir(), 'cloud-accounts-')), home = join(root, 'home'), workspace = join(root, 'workspace'), bin = join(root, 'bin');
 const runtime = join(home, '.genie', 'runtime'), log = join(OUT, 'electron.log');
-for (const dir of [home, workspace, bin, runtime]) mkdirSync(dir, { recursive: true });
+// Windows takes a program's own folders from USERPROFILE, and gives none that is not there.
+for (const dir of [home, workspace, bin, runtime, ...(WIN ? [join(home, 'AppData', 'Roaming'), join(home, 'AppData', 'Local')] : [])]) mkdirSync(dir, { recursive: true });
 seedWhatsNewSeen(join(home, '.genie'));
 const json = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 const lines = (path) => { try { return readFileSync(path, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };

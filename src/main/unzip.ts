@@ -2,7 +2,8 @@ import { createWriteStream } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import yauzl, { type Entry, type ZipFile } from 'yauzl';
+import yauzl from 'yauzl';
+import type { Entry, ZipFile } from 'yauzl';
 
 /**
  * A VENDOR'S ZIP, UNPACKED (Tynn #752), once it is known to be theirs. A Linux machine need not have `unzip`, and its tar does not read one.
