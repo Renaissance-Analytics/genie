@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -174,8 +174,32 @@ describe('what earlier runs left', () => {
         const tmp = dirname(scratchArea(root, { pid: 424242, started: 5 }).directory());
         for (const pid of [434343, 444444]) scratchArea(root, { pid, started: 5 }).directory();
         const held = readdirSync(tmp).sort()[0]!;
-        await expect(sweepOldScratch(root, { readProcesses: async () => [], remove: async (path) => { if (basename(path) === held) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' }); rmSync(path, { recursive: true }); } })).rejects.toThrow(/EBUSY/);
+        await expect(sweepOldScratch(root, { readProcesses: async () => [], rename: async (from, to) => { if (basename(from) === held) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' }); renameSync(from, to); } })).rejects.toThrow(/EBUSY/);
         expect(readdirSync(tmp)).toEqual([held]);
+    });
+
+    it('a terminal that lived on after its host, still in that host’s folder, keeps its files; they go once it has ended', async () => {
+        const cwd = join(scratchArea(root, { pid: 424242, started: 5 }).directory(), 'genie-login-codex-w8Val4');
+        const other = scratchArea(root, { pid: 434343, started: 5 }).directory();
+        mkdirSync(cwd); writeFileSync(join(cwd, 'mine.txt'), 'mine'); writeFileSync(join(other, 'left.txt'), 'x');
+        const shell = spawn(process.execPath, ['-e', "process.stdout.write('in'); setTimeout(() => {}, 60000)"], { cwd, stdio: ['ignore', 'pipe', 'ignore'] });
+        const ended = new Promise((r) => shell.once('exit', r));
+        try {
+            await new Promise((r) => shell.stdout!.once('data', r));
+            await sweepOldScratch(root, { readProcesses: async () => [] }).catch(() => {});
+            expect(existsSync(join(cwd, 'mine.txt'))).toBe(true);
+            // CONTROL: the sweep did its work; nobody was in the other one.
+            expect(existsSync(other)).toBe(false);
+        } finally { shell.kill('SIGKILL'); await ended; }
+        await sweepOldScratch(root, { readProcesses: async () => [] });
+        expect(readdirSync(dirname(dirname(cwd)))).toEqual([]);
+    }, 20_000);
+
+    it('one that was set aside and not finished is finished', async () => {
+        const at = scratchArea(root, { pid: 424242, started: 5 }).directory();
+        renameSync(at, `${at}.removing`);
+        await sweepOldScratch(root, { readProcesses: async () => [] });
+        expect(readdirSync(dirname(at))).toEqual([]);
     });
 
     it('genie-host clears them when it starts, for one that runs with no window', () => {
