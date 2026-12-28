@@ -163,6 +163,21 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         expect(w.last().prompts[0]).toContain(H1);
     });
 
+    it('two starts in a row: the second process is waited for as the first was', async () => {
+        const w = busy(true);
+        for (let start = 1; start <= 2; start += 1) {
+            await w.restart(start === 1 ? 'restart' : 'account-back');
+            expect(w.drivers).toHaveLength(start + 1);
+            w.last().answer(true);
+            w.say(over(H1, 'stopped'), over('bwait', 'stopped'));
+            for (let i = 0; i < 10; i += 1) { await vi.waitFor(() => expect(w.waitsForQuiet()).toBe(true)); w.quiet(); await w.host.settled(); }
+            expect(w.last().prompts, `start ${start}`).toEqual([]);
+            w.say(begins());
+            await vi.waitFor(() => { w.quiet(); expect(w.last().prompts).toHaveLength(1); }, { timeout: 10_000 });
+            expect(w.last().prompts[0], `start ${start}`).toContain(H1);
+        }
+    });
+
     it('one whose turns never come is asked anyway', async () => {
         const w = busy(true);
         await w.restart();

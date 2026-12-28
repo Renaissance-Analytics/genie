@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { askWords, backIn, lostWords, mergeCut, reasonsIn, reportWords } from '../src/core/bring-back.js';
+import { askWords, backIn, BringBack, lostWords, mergeCut, reasonsIn, reportWords } from '../src/core/bring-back.js';
 import { cutWork, keptCut, type CutWork } from '../src/core/cut-work.js';
 import { toStreamEvent } from '../src/core/stream-event.js';
 import type { TimedEvent } from '../src/core/stream-view.js';
@@ -187,4 +187,21 @@ it('what was still open joins what runs now, each once', () => {
     expect(mergeCut(cut, now).subagents.map((s) => s.id)).toEqual([ONE, TWO, THREE]);
     expect(mergeCut(cut, now).tasks).toHaveLength(4);
     expect(mergeCut(cut, now).over).toEqual([{ id: OVER, description: 'helper over' }]);
+});
+
+describe('what waits for it', () => {
+    it('goes even when the line in the chat cannot be written', () => {
+        let ended = 0;
+        const released: boolean[] = [];
+        const bring = new BringBack(cut, 'You were restarted, in a new Claude process.', {
+            ready: () => true, ask: () => undefined, release: (failed) => { released.push(failed); }, releaseIntoTurn: () => undefined,
+            say: () => { throw new Error('the disk is full'); }, keep: () => undefined, rows: () => [],
+            turnsEnded: () => ended, lastEnd: () => 'stopped', lastBegun: () => true, inTurn: () => false, later: () => () => undefined,
+        });
+        bring.step();
+        expect(released).toEqual([]);
+        ended = 1;
+        expect(() => { bring.step(); }).toThrow('the disk is full');
+        expect(released).toEqual([false]);
+    });
 });
