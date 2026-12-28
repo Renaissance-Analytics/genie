@@ -137,11 +137,32 @@ export async function makePrivate(file: string, mode: number = PRIVATE_FILE.mode
     });
 }
 
+/** The saves on their way, every file's: what the host's stop waits for (Tynn #1397). */
+const saving = new Set<Promise<void>>();
+function saves(write: Promise<void>): Promise<void> {
+    saving.add(write);
+    const over = (): void => { saving.delete(write); };
+    write.then(over, over);
+    return write;
+}
+
+/** Every save begun so far, and those begun meanwhile, has ended, well or not; or `withinMs` is over. Answers how many are still on their way. */
+export async function savesSettled(withinMs: number): Promise<number> {
+    let bound: ReturnType<typeof setTimeout> | undefined, waiting = true;
+    const all = async (): Promise<void> => { while (waiting && saving.size > 0) await Promise.allSettled(saving); };
+    await Promise.race([all(), new Promise<void>((r) => { bound = setTimeout(r, withinMs); })]);
+    waiting = false;
+    clearTimeout(bound);
+    return saving.size;
+}
+
 /**
  * A secret in a file of its own text (host.token, mcp-endpoint.json, a workspace's MCP files): the new file beside it is the person's only before the text goes in, and whole before it has the name.
  * `onAnyDrive`: a drive that keeps no permissions stops the write no more than it stops makePrivate; it is said.
  */
-export async function writeTextPrivate(file: string, text: string, { onAnyDrive = false, create = createPrivateFile }: { readonly onAnyDrive?: boolean; readonly create?: (path: string) => Promise<void> } = {}): Promise<void> {
+export function writeTextPrivate(file: string, text: string, options: TextPrivateOptions = {}): Promise<void> { return saves(writeTextPrivateNow(file, text, options)); }
+interface TextPrivateOptions { readonly onAnyDrive?: boolean; readonly create?: (path: string) => Promise<void> }
+async function writeTextPrivateNow(file: string, text: string, { onAnyDrive = false, create = createPrivateFile }: TextPrivateOptions): Promise<void> {
     await mkdir(dirname(file), { recursive: true });
     const tmp = privateTemp(file);
     try {
@@ -162,7 +183,7 @@ export async function writeTextPrivate(file: string, text: string, { onAnyDrive 
 
 export function writeJsonAtomic(file: string, value: unknown, options?: { readonly mode?: number }): Promise<void> {
     const previous = inFlight.get(file) ?? Promise.resolve();
-    const mine = previous.catch(() => undefined).then(() => writeJsonAtomicNow(file, value, options?.mode));
+    const mine = saves(previous.catch(() => undefined).then(() => writeJsonAtomicNow(file, value, options?.mode)));
     inFlight.set(file, mine);
     const settle = (): void => { if (inFlight.get(file) === mine) inFlight.delete(file); };
     void mine.then(settle, settle);
