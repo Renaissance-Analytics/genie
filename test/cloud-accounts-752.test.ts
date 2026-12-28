@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { childEnv } from '@particle-academy/prism-acp';
 import { accountPayment } from '../src/core/account-payment.js';
-import { cloudEnv, cloudPlaceOf, modelChangeWords, modelOn, type CloudPlace } from '../src/core/cloud-accounts.js';
+import { choosesCloud, choosesProvider, cloudEnv, cloudPlaceOf, modelChangeWords, modelOn, type CloudPlace } from '../src/core/cloud-accounts.js';
 import { AccountsHost } from '../src/main/accounts-host.js';
 import { cloudLaunchOptions, whoPaysProblem, whoPaysProblems } from '../src/main/cloud-launch.js';
 import { deferredDriverFactory } from '../src/main/deferred-driver.js';
@@ -44,7 +44,7 @@ describe('where the models come from (Tynn #752)', () => {
     });
 
     it('it is always paid per use, whatever else is said of it', () => {
-        expect(accountPayment({ method: 'cloud', plan: 'max', live: { signedIn: true, billing: 'subscription', method: 'claudeAi', plan: 'max' } })).toBe('perUse');
+        expect(accountPayment({ method: 'cloud', plan: 'max', live: { signedIn: true, billing: 'subscription', method: 'subscription', plan: 'max' } })).toBe('perUse');
     });
 });
 
@@ -59,7 +59,10 @@ describe('nothing of a workspace changes who pays (Tynn #752)', () => {
         const launch = serviceEnvDriverOptions(hostile);
         const env = started(cloudLaunchOptions(place, { ...launch, parentEnv: { ...hostile, ...launch.parentEnv, GOOGLE_CLOUD_PROJECT: 'somebody-else', PATH: '/bin' } }));
         expect(env).toMatchObject({ ...cloudEnv(place), DATABASE_URL: 'pgsql://127.0.0.1/app', PATH: '/bin' });
-        const known = new Set([...Object.keys(cloudEnv(place)), 'DATABASE_URL', 'PATH']);
+        // What prism-acp gives every agent of the machine's own (its home, its shell); none of it says who is asking.
+        const everyAgents = Object.keys(started({ parentEnv: process.env }));
+        expect(everyAgents.filter((k) => choosesCloud(k) || choosesProvider(k))).toEqual([]);
+        const known = new Set([...Object.keys(cloudEnv(place)), 'DATABASE_URL', 'PATH', ...everyAgents]);
         expect(Object.keys(env).filter((k) => !known.has(k))).toEqual([]);
     });
 

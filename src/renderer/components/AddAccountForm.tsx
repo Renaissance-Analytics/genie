@@ -54,6 +54,7 @@ export function AddAccountForm({ provider, clouds = false, awsSetUp = false, onA
         return <Input key={f} size="sm" label={called} value={typed[f] ?? ''} onValueChange={(v) => setTyped((now) => ({ ...now, [f]: v }))} placeholder={example} autoComplete="off" spellCheck={false} data-cloud-field={f}
             {...(said(f) !== '' && !cloudFieldFits(f, said(f)) ? { error: wrong } : f === 'profile' && noSuchName !== null ? { error: noSuchName } : {})} />;
     };
+    const choices = (clouds ? PAID_BY_ALL : PAID_BY).map((c) => ({ value: c.value, label: c.label })), choose = (v: string) => setMethod(v === 'console' || v === 'cloud' ? v : 'subscription');
     return (
         <form data-add-account="" className="flex max-w-md flex-col gap-3 text-xs" onSubmit={(e) => {
             e.preventDefault();
@@ -69,7 +70,9 @@ export function AddAccountForm({ provider, clouds = false, awsSetUp = false, onA
             </div>
             {codex ? null : <div data-add-account-method="" className="flex flex-col items-start gap-1">
                 <span className="font-medium">Paid by</span>
-                <MultiSwitch size="sm" list={(clouds ? PAID_BY_ALL : PAID_BY).map((c) => ({ value: c.value, label: c.label }))} value={method} onValueChange={(v) => setMethod(v === 'console' || v === 'cloud' ? v : 'subscription')} aria-label="Paid by" />
+                {/* More than two do not fit beside each other in a narrow window: a list there. */}
+                <div className={clouds ? 'max-sm:hidden' : 'contents'}><MultiSwitch size="sm" list={choices} value={method} onValueChange={choose} aria-label="Paid by" /></div>
+                {clouds ? <div className="w-full sm:hidden"><Select size="sm" list={choices} value={method} onValueChange={choose} aria-label="Paid by" data-add-account-paid-by="" /></div> : null}
                 {clouds && method !== 'subscription' ? <span data-add-account-billed="" className="text-[var(--fg-3)]">{cloud ? `Paid per use, to ${CLOUD_NAMES[kind]}.` : 'Paid per use, to Anthropic.'}</span> : null}
             </div>}
             {cloud ? <div data-add-account-cloud={kind} className="flex flex-col gap-3">
