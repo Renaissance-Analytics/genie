@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { addressAtPlace, addressOf, isInternalRoute, placeOf, rehomeAddress, routeOfAddress, type AddressContext, type AddressPlace } from '../core/address.js';
 import { DEFAULT_ROUTE } from '../core/route.js';
 
@@ -33,8 +33,13 @@ export function windowChromeOf<C>(input: { local: { readonly windowChrome?: C } 
 function keptPlace(address: string): AddressPlace | null {
     if (typeof window === 'undefined') return null;
     const place = (window.history.state as { genieAt?: Partial<AddressPlace> } | null)?.genieAt;
-    return place && place.address === address && typeof place.workstation === 'string' && typeof place.workspaceId === 'string' && typeof place.name === 'string' ? place as AddressPlace : null;
+    if (place && place.address === address && typeof place.workstation === 'string' && typeof place.workspaceId === 'string' && typeof place.name === 'string') return drawn = place as AddressPlace;
+    // The window has gone on, and draws that a task later. What it draws until then is still the page of the workspace it was at, never
+    // of the one that has its name now.
+    return drawn?.address === address && currentAddress('') !== address ? drawn : null;
 }
+/** The workspace of the page the window drew last. */
+let drawn: AddressPlace | null = null;
 
 /** Puts the id beside the address the window is at now, unless it is there. */
 function keepPlace(ctx: AddressContext): void {
@@ -98,6 +103,15 @@ export function rewrittenAddress(address: string, ctx: AddressContext | null, be
 export function useAddressQualifier(address: string, shownAddress: string, ctx: AddressContext | null, onGone?: (place: AddressPlace) => void): void {
     // The workstation this window read until now: connecting in place, its page goes with it to the host (beta.61, step four).
     const readBefore = useRef<string | null>(null);
+    // Back to another entry of the SAME address changes no hash, and it may be another workspace's: it is read again.
+    const [wentBack, setWentBack] = useState(0);
+    const drawnAt = useRef(address);
+    drawnAt.current = address;
+    useEffect(() => {
+        const onPop = () => { if (currentAddress('') === drawnAt.current) setWentBack((n) => n + 1); };
+        window.addEventListener('popstate', onPop);
+        return () => window.removeEventListener('popstate', onPop);
+    }, []);
     useEffect(() => {
         const gone = ctx ? goneFrom(currentAddress(address), ctx) : null;
         replaceAddress((at) => {
@@ -107,7 +121,7 @@ export function useAddressQualifier(address: string, shownAddress: string, ctx: 
         }, address);
         if (gone !== null) onGone?.(gone);
         if (ctx) keepPlace(ctx);
-    }, [address, shownAddress, ctx !== null, ctx?.workstation]);
+    }, [address, shownAddress, ctx !== null, ctx?.workstation, wentBack]);
 }
 
 /**
