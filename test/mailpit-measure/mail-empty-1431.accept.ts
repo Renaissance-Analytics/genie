@@ -54,8 +54,8 @@ describe('what Mailpit 1.30 does with an empty list', () => {
         await fill(3);
         expect(await held()).toHaveLength(3);
         const res = await change('DELETE', body);
-        const left = (await held()).length;
-        finding('empty-delete', { body, status: res.status, before: 3, left });
+        const answer = await res.text(), left = (await held()).length;
+        finding('empty-delete', { body, status: res.status, answer, before: 3, left });
         expect({ ok: res.ok, left }).toEqual({ ok: true, left: 0 });
     }, 60_000);
 
@@ -63,8 +63,8 @@ describe('what Mailpit 1.30 does with an empty list', () => {
         await fill(3);
         expect((await held()).filter((m) => !m.Read)).toHaveLength(3);
         const res = await change('PUT', '{"IDs":[],"Read":true}');
-        const unread = (await held()).filter((m) => !m.Read).length;
-        finding('empty-read', { status: res.status, unread });
+        const answer = await res.text(), unread = (await held()).filter((m) => !m.Read).length;
+        finding('empty-read', { status: res.status, answer, unread });
         expect({ ok: res.ok, unread }).toEqual({ ok: true, unread: 0 });
     }, 60_000);
 
@@ -82,10 +82,11 @@ describe('a list that names a mail which is gone', () => {
         await fill(3);
         const ids = (await held()).map((m) => m.ID);
         await change('DELETE', JSON.stringify({ IDs: [ids[0]] }));
-        const said = await change('DELETE', JSON.stringify({ IDs: ids })).then((r) => r.status as number | string, (e: unknown) => String(e));
+        const said = await change('DELETE', JSON.stringify({ IDs: ids })).then(async (r) => `${r.status} ${await r.text()}`, (e: unknown) => String(e));
         const after = await held().then((m) => m.length as number | string, (e: unknown) => String(e));
         const stores = await send('after it').then(() => true, (e: unknown) => String(e));
-        finding('delete-with-a-gone-id', { said, after, stores });
+        const log = await run('docker', ['logs', '--tail', '8', name]).then((r) => `${r.stdout}${r.stderr}`, (e: unknown) => String(e));
+        finding('delete-with-a-gone-id', { said, after, stores, log });
         // Whichever it is, Genie never sends one: PersonMail names only what Mailpit still lists.
         expect(said).toBeDefined();
     }, 120_000);
