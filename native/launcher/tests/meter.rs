@@ -63,6 +63,13 @@ fn shell() -> (Child, ChildStdin) {
     let input = c.stdin.take().unwrap();
     (c, input)
 }
+/// Ends a shell and all it started, also when the test fails: what is left would hold the output of the test run open.
+struct Tree(u32);
+impl Drop for Tree {
+    fn drop(&mut self) {
+        let _ = Command::new(r"C:\Windows\System32\taskkill.exe").args(["/f", "/t", "/pid", &self.0.to_string()]).output();
+    }
+}
 fn ended(g: &Value, name: &str) -> u64 {
     g["ended"].as_array().unwrap().iter().find(|e| e[0].as_str().unwrap().eq_ignore_ascii_case(name)).map_or(0, |e| e[1].as_u64().unwrap())
 }
@@ -102,6 +109,7 @@ fn a_spawn_hosts_children_are_told_apart_and_the_unclaimed_are_its_own() {
     let mut m = Meter::start();
     // It starts two that stay, each of which starts one that stays, as a spawn host starts terminals.
     let (mut host, mut to) = shell();
+    let end = Tree(host.id());
     assert_eq!(m.put(host.id(), "s", true)["ok"], true);
     for _ in 0..2 {
         writeln!(to, "start /b {CMD} /d /c \"{CMD} /d /c ping -n 40 127.0.0.1\"").unwrap();
@@ -118,7 +126,7 @@ fn a_spawn_hosts_children_are_told_apart_and_the_unclaimed_are_its_own() {
     m.say(json!({"read": 1}));
     let v = m.next(|v| v["groups"].is_array());
     assert!(!v["groups"].as_array().unwrap().iter().any(|g| g["key"] == two.as_str()));
-    let _ = Command::new(r"C:\Windows\System32\taskkill.exe").args(["/f", "/t", "/pid", &host.id().to_string()]).output();
+    drop(end);
     drop(to);
     host.wait().unwrap();
 }
@@ -146,9 +154,10 @@ fn a_spawn_host_that_is_let_go_is_gone() {
 fn a_child_that_is_claimed_too_late_is_told_apart_from_then_on() {
     let mut m = Meter::start();
     let (mut host, mut to) = shell();
+    let end = Tree(host.id());
     assert_eq!(m.put(host.id(), "s", true)["ok"], true);
     // One that is busy for as long as it runs.
-    writeln!(to, "start /b {CMD} /d /c \"for /l %i in (1,0,2) do @rem\"").unwrap();
+    writeln!(to, "start /b {CMD} /d /c \"for /l %i in (1,1,100000000) do @rem\"").unwrap();
     m.say(json!({"read": 1}));
     let v = m.next(|v| v["groups"].as_array().is_some_and(|g| g.iter().any(|g| g["claimed"] == false)));
     let key = v["groups"].as_array().unwrap().iter().find(|g| g["claimed"] == false).unwrap()["key"].as_str().unwrap().to_string();
@@ -167,7 +176,7 @@ fn a_child_that_is_claimed_too_late_is_told_apart_from_then_on() {
     let ping = v["groups"].as_array().unwrap().iter().find(|g| g["claimed"] == false).unwrap()["key"].as_str().unwrap().rsplit('/').next().unwrap().parse::<u32>().unwrap();
     m.say(json!({"own": "s", "pid": ping}));
     assert_eq!(m.next(|v| v["own"] == "s" && v["pid"] == ping)["late"], false);
-    let _ = Command::new(r"C:\Windows\System32\taskkill.exe").args(["/f", "/t", "/pid", &host.id().to_string()]).output();
+    drop(end);
     drop(to);
     host.wait().unwrap();
 }
@@ -176,22 +185,33 @@ fn a_child_that_is_claimed_too_late_is_told_apart_from_then_on() {
 #[test]
 fn a_look_that_was_held_up_is_not_followed_by_a_longer_pause() {
     let mut child = common::genie().arg("meter").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut input = child.stdin.take().unwrap();
     let mut out = BufReader::new(child.stdout.take().unwrap());
     let mut line = String::new();
     out.read_line(&mut line).unwrap();
-    // The second one does not fit into the pipe.
-    std::thread::sleep(Duration::from_secs(6));
+    // More than the pipe holds, so that whatever it says next waits; and a question whose answer comes after all of them.
+    for _ in 0..100 {
+        writeln!(input, "{}", json!({"read": 1})).unwrap();
+    }
+    writeln!(input, "{}", json!({"put": 0, "key": "mark", "split": false})).unwrap();
+    std::thread::sleep(Duration::from_secs(10));
     let (to, lines) = channel();
     std::thread::spawn(move || {
         for l in out.lines().map_while(Result::ok) {
-            let _ = to.send(l.len());
+            let _ = to.send(l.starts_with('{') && l.contains("\"mark\"") && l.contains("\"put\""));
         }
     });
-    let end = Instant::now() + Duration::from_secs(20);
+    let mut asked = 0;
+    while !lines.recv_timeout(Duration::from_secs(20)).expect("it answers once it is read again") {
+        asked += 1;
+    }
+    assert!(asked >= 100, "{asked}");
+    // The one that was held up may come after the mark; the next ones come only if it is not followed by minutes of nothing.
+    let end = Instant::now() + Duration::from_secs(15);
     let got = (0..3).filter(|_| lines.recv_timeout(end.saturating_duration_since(Instant::now())).is_ok()).count();
     let _ = child.kill();
     let _ = child.wait();
-    assert_eq!(got, 3, "readings within 20 s after it was held up");
+    assert_eq!(got, 3, "readings within 15 s after it was held up");
 }
 
 /// THE RULE OF THIS PROGRAM: measuring never ends a program, and none lives longer for it.
