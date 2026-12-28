@@ -785,6 +785,7 @@ export class SessionHost {
     readonly #onMovesChanged: (() => void) | undefined;
     /** Tynn #1089: an agent's limit hold began or ended (what the active-out rule acts on). */
     readonly #onHeldChanged: ((provider: string) => void) | undefined;
+    readonly #saveNote: ((provider: string, accountId: string, room: Headroom | null) => SaveNote) | undefined;
     /** Starts a sign-in in their account's folder refused (Tynn #1011), as they were asked: started when the sign-in is over (`launchUnblocked`). */
     readonly #blockedStarts = new Map<AgentId, { readonly record: AgentRecord; readonly cwd: string; readonly how: StartHow; readonly reason: string; readonly held: boolean }>();
     /** The Claude folder of each run that is stopping, or that a stop could not end: its process is in that folder until it has ended. */
@@ -1078,6 +1079,7 @@ export class SessionHost {
         this.#onAccountUsed = options.onAccountUsed;
         this.#onMovesChanged = options.onMovesChanged;
         this.#onHeldChanged = options.onHeldChanged;
+        this.#saveNote = options.saveNote;
         this.#mcpServersFor = options.mcpServersFor;
         this.#untrustedFilesFor = options.untrustedFilesFor;
         this.#endToolCalls = options.endToolCalls;
@@ -1658,6 +1660,7 @@ export class SessionHost {
             ...(this.#onHeadroom ? { onHeadroom: (room: Headroom) => this.#onHeadroom!(record.provider, room, { ...this.#readingAccount(entry), runId }) } : {}),
             // Whose limit a rate-limit row is (Tynn #1084): the account this run is on when the reading comes.
             ...(entry.account ? { readingAccountLabel: () => this.#accountOn(entry)?.label ?? null } : {}),
+            ...(this.#saveNote ? { saveNote: (room: Headroom | null) => this.#saveNote!(record.provider, this.#readingAccount(entry).accountId, room) } : {}),
             onMcpServers: (reports) => this.#onMcpServers?.(record.id, reportedAsGiven(reports, given)),
             onRestartForQueue: () => this.#restartForQueue(record, cwd),
             // An overloaded agent that exited during the wait (Tynn #1060): reloaded on the same conversation, the failed prompt resent.

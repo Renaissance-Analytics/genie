@@ -43,6 +43,18 @@ export interface SaveNoteInput {
     readonly now: number;
 }
 
-export function saveNote(_input: SaveNoteInput): SaveNote {
-    return { nobody: false };
+/** When the last of its nearly used limits resets; `null`: none is known. */
+function canGoOnAt(room: Headroom | null, refusedUntil: number | null, now: number): number | null {
+    const resets = [...windowsOf(room).filter(nearlyUsed).map((w) => w.resetsAtMs), ...(refusedUntil === null ? [] : [refusedUntil])].filter((at) => at > now);
+    return resets.length > 0 ? Math.max(...resets) : null;
+}
+
+export function saveNote({ choice, switches, provider, accountId, room, known, reading, refusedUntil, now }: SaveNoteInput): SaveNote {
+    if (choice === 'never') return null;
+    if (!switches) return { nobody: false };
+    const others = known.filter((a) => a.provider === provider && a.id !== accountId && a.signedIn !== false && a.payment === 'subscription')
+        .map((a) => ({ room: reading(a.id), refused: refusedUntil(a.id) }));
+    if (others.some((o) => (o.refused === null || o.refused <= now) && windowsOf(o.room).length > 0 && !windowsOf(o.room).some(nearlyUsed))) return choice === 'always' ? { nobody: false } : null;
+    const first = [canGoOnAt(room, null, now), ...others.map((o) => canGoOnAt(o.room, o.refused, now))].filter((at): at is number => at !== null);
+    return { nobody: true, firstResetAtMs: first.length > 0 ? Math.min(...first) : null };
 }

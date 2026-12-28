@@ -2082,8 +2082,8 @@ export class AgentSession {
         const carry = command ? null : this.#carryOver;
         const redockAt = this.#inTurn || command ? null : this.#redockAt;
         const redock = redockAt === null ? null : redockReorientation(redockAt);
-        // Recheck the newest reading and its reset at delivery, not when this turn's notice was armed.
-        const rateWarning = this.#rateWarningPending && !command ? rateLimitWarning(this.#latestHeadroom, this.#now()) : null;
+        // Recheck the newest reading, its reset and the other accounts at delivery, not when this turn's notice was armed.
+        const rateWarning = this.#rateWarningPending && !command ? rateLimitWarning(this.#latestHeadroom, this.#now(), this.#options.saveNote?.(this.#latestHeadroom)) : null;
         // The provider's last stop, named, goes FIRST (Tynn #859): one line, only on the next turn that opens.
         const stopNote = this.#inTurn || command ? null : this.#stopNote;
         // The account switch goes FIRST of all (Tynn #1011): the room the agent has now, before anything it might weigh it by.
