@@ -353,7 +353,7 @@ import { readV1Inbox } from './v1-inbox.js';
 import { SettingsStore } from './settings-store.js';
 import { ChatDraftStore } from './chat-draft-store.js';
 import { readV1Settings } from './v1-settings.js';
-import { PRIVATE_FILE, Store, writeJsonAtomic } from './store.js';
+import { PRIVATE_FILE, savesSettled, Store, writeJsonAtomic } from './store.js';
 import { HostRegistry } from './host-registry.js';
 import { HostCouncils, councilOwner } from './host-councils.js';
 import { CouncilPage, councilsOwnAnswers } from './council-page.js';
@@ -449,6 +449,9 @@ process.on('unhandledRejection', (error) => say(`unhandled rejection: ${error in
 const toolCalls = new AgentToolCalls();
 
 const sleepFor = (ms: number): Promise<void> => (ms > 0 ? new Promise((done) => setTimeout(done, ms)) : Promise.resolve());
+
+/** Longer than a save whose Windows helper hangs (windows-helper.ts), shorter than the launcher's own limit for a step that stands still (native/launcher/src/host.rs StopBounds). */
+const SAVES_ON_STOP_MS = 30_000;
 
 async function main(): Promise<void> {
     // FTS5 FIRST (P10.1b): a Node whose node:sqlite has none (before 22.16) refuses here, in words, with nothing bound.
@@ -4152,6 +4155,10 @@ async function main(): Promise<void> {
             await appInboxDoor.close().catch(() => undefined);
             await gappServer?.close().catch(() => undefined);
             await takeOverFilesGone();
+            // What is still being saved lands before this host ends itself (Tynn #1397): a phone's last connection, a renewed sign-in.
+            stopping.step('saves');
+            const unsaved = await savesSettled(SAVES_ON_STOP_MS);
+            if (unsaved > 0) lifecycleLog(`host shutdown: ${unsaved} file(s) were still being saved after ${SAVES_ON_STOP_MS / 1000} s`);
             // From here nobody can reach this host and the next one may start, which takes this one's saves for over (Tynn #1338):
             // so a record that cannot be removed does not stop it from ending.
             server.close();

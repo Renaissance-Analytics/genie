@@ -5,9 +5,12 @@ import { join } from 'node:path';
  * ONE LONG-LIVED POWERSHELL, BECAUSE THE LAUNCH WAS THE COST (genie-test-windows: a launch 1.6 to 2.2 s, the same ACL work through a running helper 2 to 16 ms, the same ACL left behind). A write on
  * Windows launched PowerShell every time, and so did every reading of the process table.
  *
- * It holds nothing: scripts arrive as `<id> <base64 UTF-16>` a line, each script's own output comes back, and `DONE <id> 0|1` ends it. Paths and a SID are all a script ever holds, no secret goes
+ * It holds nothing: scripts arrive as `<id> <base64 UTF-16>` a line, what one works on beside it (`$given`, base64 UTF-16 with commas between), each script's own output comes back, and `DONE <id> 0|1` ends it. Paths and a SID are all a script ever holds, no secret goes
  * through it. stdin is a pipe of its owner's alone, and its end is the helper's end: when the owner dies, however it dies, the pipe closes. Measured with the owner killed outright, idle 63 ms and
  * busy 70 ms (the pipe going takes a running script with it).
+ *
+ * A SCRIPT STAYS THE SAME, WHATEVER THE FILE (Tynn #1397): one PowerShell has not had yet costs it 10 to 20 ms before it does anything, one it has had about 1 (measured on Windows Server in
+ * Azure). So a path goes into `$given` and not into the script.
  *
  * A HELPER THAT DOES NOT ANSWER IS TRIED ONCE MORE, THEN LEFT ALONE. Each loss costs a write its deadline, and a launch after it, which is right once and wrong for a burst. Two losses in a row and it rests (5 minutes): a request is told at once and the
  * caller launches. An answer ends the count. Starting one runs CreateProcess on this thread, which has held a thread for minutes on a real machine (genie#1397), so a slow start is said.
@@ -61,8 +64,9 @@ $out=[Console]::OpenStandardOutput()
 function Send-Line([string]$m){ $b=$utf.GetBytes($m+[Environment]::NewLine); $out.Write($b,0,$b.Length); $out.Flush() }
 Send-Line 'READY'
 while($null -ne ($line=$in.ReadLine())){
-    $id,$body=$line -split ' ',2
+    $id,$body,$words=$line -split ' ',3
     try {
+        $given=@("$words" -split ',' | ForEach-Object { [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($_)) })
         $s=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($body))
         $ErrorActionPreference='Stop'
         & ([scriptblock]::Create($s)) | ForEach-Object { Send-Line "$_" }
@@ -86,6 +90,7 @@ export function helperSpawnArgs(): { file: string; args: string[]; env: NodeJS.P
 interface Pending {
     readonly id: number;
     readonly body: string;
+    readonly given: readonly string[];
     readonly stdout: EventEmitter;
     text: string;
     resolve(value: { stdout: string; stderr: string }): void;
@@ -130,12 +135,13 @@ export class WindowsHelper {
     /** The running helper's pid, or the last one's. */
     get pid(): number | null { return this.#lastPid; }
 
-    run(body: string): HelperRequest {
+    /** `given`: what the script works on, its `$given[0]` and so on. */
+    run(body: string, given: readonly string[] = []): HelperRequest {
         const stdout = new EventEmitter();
         let resolve!: Pending['resolve'];
         let reject!: Pending['reject'];
         const completed = new Promise<{ stdout: string; stderr: string }>((yes, no) => { resolve = yes; reject = no; });
-        const pending: Pending = { id: ++this.#next, body, stdout, text: '', resolve, reject, timer: null };
+        const pending: Pending = { id: ++this.#next, body, given, stdout, text: '', resolve, reject, timer: null };
         const stdin = Object.assign(new EventEmitter(), {
             write: (text: string): boolean => { if (this.#active === pending) this.#child?.stdin?.write(text); return true; },
             end: (text?: string): void => { if (text !== undefined && this.#active === pending) this.#child?.stdin?.write(text); },
@@ -206,7 +212,8 @@ export class WindowsHelper {
         this.#refChild(child, true);
         pending.timer = realSetTimeout(() => this.#lose(`no answer within ${this.#deadlineMs} ms`), this.#deadlineMs);
         try {
-            child.stdin?.write(`${pending.id} ${Buffer.from(pending.body, 'utf16le').toString('base64')}\n`);
+            const words = pending.given.map((word) => Buffer.from(word, 'utf16le').toString('base64')).join(',');
+            child.stdin?.write(`${pending.id} ${Buffer.from(pending.body, 'utf16le').toString('base64')}${words ? ` ${words}` : ''}\n`);
         } catch (error) {
             this.#lose(`the helper could not be written to: ${error instanceof Error ? error.message : String(error)}`);
         }

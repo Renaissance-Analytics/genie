@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createPrivateFile, isOwnerOnlyFile, newPrivateFile, useAclHelper } from '../src/main/private-credentials.js';
+import { createPrivateFile, isOwnerOnlyFile, newPrivateFile, restrictPrivateFile, useAclHelper } from '../src/main/private-credentials.js';
 import { PRIVATE_FILE, writeJsonAtomic, writeTextPrivate } from '../src/main/store.js';
 import { WindowsHelper } from '../src/main/windows-helper.js';
 import { ACL_FAILURE } from './helpers/acl-guard.js';
@@ -63,13 +63,15 @@ describe.runIf(process.platform === 'win32')('on Windows', () => {
     /** The real helper, and what it is asked. `plain`: a new file is made without the permissions it is asked to have. */
     class Watched extends WindowsHelper {
         readonly asked: string[] = [];
+        readonly scripts: string[] = [];
         constructor(readonly plain: boolean) { super({ spawn: (file, args, env) => spawn(file, [...args], { env, windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] }) }); }
-        override run(body: string): ReturnType<WindowsHelper['run']> {
+        override run(body: string, given?: readonly string[]): ReturnType<WindowsHelper['run']> {
+            this.scripts.push(body);
             const makes = body.includes('[IO.FileMode]::CreateNew');
             this.asked.push(makes ? 'made' : body.includes('SetAccessControl($path,$acl)') ? 'restricted' : 'read');
             const without = body.replace('[IO.FileOptions]::None,$acl)', '[IO.FileOptions]::None)');
             if (this.plain && makes && without === body) throw new Error('CONTROL: the script no longer says how the file is made');
-            return super.run(this.plain ? without : body);
+            return super.run(this.plain ? without : body, given);
         }
     }
     it('a folder on a drive of this machine never needs the second step', async () => {
@@ -79,6 +81,27 @@ describe.runIf(process.platform === 'win32')('on Windows', () => {
         expect(helper.asked).toEqual(['made', 'made']);
         helper.stop();
     }, 60_000);
+    // A script PowerShell has not had yet costs it 10 to 20 ms, whatever it does; one it has had, about 1.
+    it('the script is the same whatever the file: made, restricted, looked at', async () => {
+        const helper = new Watched(false); useAclHelper(helper);
+        const files = ['one.json', 'a, b (2).json', '\u00e9\u6587 it\u2019s $given.json'].map((name) => join(dir, name));
+        for (const file of files) await createPrivateFile(file);
+        for (const file of files) await restrictPrivateFile(file);
+        for (const file of files) expect(await isOwnerOnlyFile(file), file).toBe(true);
+        expect(helper.asked).toEqual([...Array<string>(3).fill('made'), ...Array<string>(3).fill('restricted'), ...Array<string>(3).fill('read')]);
+        expect(new Set(helper.scripts).size).toBe(3);
+        expect((await readdir(dir)).length).toBe(3);
+        helper.stop();
+    }, 60_000);
+    it('and the same names with a launch each', async () => {
+        useAclHelper(null);
+        const file = join(dir, '\u00e9\u6587 it\u2019s, $given.json');
+        await createPrivateFile(file);
+        await restrictPrivateFile(file);
+        expect(await isOwnerOnlyFile(file)).toBe(true);
+        await writeFile(join(dir, 'plain.json'), '');
+        expect(await isOwnerOnlyFile(join(dir, 'plain.json')), 'CONTROL').toBe(false);
+    }, 120_000);
     it('where a new file is made without its permissions, it is written all the same, and is the person’s only', async () => {
         const helper = new Watched(true); useAclHelper(helper);
         await writeJsonAtomic(join(dir, 'a.json'), { a: 1 }, PRIVATE_FILE);

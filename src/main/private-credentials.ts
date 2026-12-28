@@ -98,11 +98,13 @@ const OWNER_ONLY_READ_BACK = `        $rules=@($actual.GetAccessRules($true,$tru
         if ($rule.IsInherited -or $rule.IdentityReference.Value -ne $sid.Value -or $rule.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow -or $rule.FileSystemRights -ne [Security.AccessControl.FileSystemRights]::FullControl -or $rule.InheritanceFlags -ne $inheritance -or $rule.PropagationFlags -ne [Security.AccessControl.PropagationFlags]::None) { throw 'Unsafe rule' }
         if (([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Reparse point' }`;
 
-function windowsAcl(targets: readonly Target[]): string {
+const inScript = (path: string): string => `[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${Buffer.from(path, 'utf16le').toString('base64')}'))`;
+/** `given`: the paths are the script's `$given`, in this order, and not in its text, which then stays the same (windows-helper.ts). */
+function windowsAcl(targets: readonly Target[], given = false): string {
     // A fresh protected DACL replaces explicit foreign grants as well as inherited ones.
     // Never /reset an existing credential directory: that would temporarily restore parent grants.
     // The owner is named only where it is not this user, by SID, or cannot be read: naming one takes a right of its own, which not every folder gives. The read-back asks for this user either way.
-    const paths = targets.map((target) => `@{Path=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${Buffer.from(target.path, 'utf16le').toString('base64')}'));Directory=$${target.directory}}`).join(',');
+    const paths = targets.map((target, at) => `@{Path=${given ? `$given[${at}]` : inScript(target.path)};Directory=$${target.directory}}`).join(',');
     return `
     $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
     foreach($target in @(${paths})) {
@@ -137,11 +139,10 @@ ${OWNER_ONLY_READ_BACK}
  * would read as an ACL failure). A link, a directory or a file not there is a no.
  */
 const OWNER_ONLY = 'OWNER_ONLY', NOT_OWNER_ONLY = 'NOT_OWNER_ONLY';
-function windowsOwnerOnlyCheck(file: string): string {
-    return `
+const WINDOWS_OWNER_ONLY_CHECK = `
     try {
     $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
-    $path=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${Buffer.from(file, 'utf16le').toString('base64')}'))
+    $path=$given[0]
     $attributes=[IO.File]::GetAttributes($path)
     if (($attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Reparse point' }
     if (($attributes -band [IO.FileAttributes]::Directory) -ne 0) { throw 'Wrong kind' }
@@ -151,7 +152,6 @@ ${OWNER_ONLY_READ_BACK}
     '${OWNER_ONLY}'
     } catch { '${NOT_OWNER_ONLY}' }
 `;
-}
 
 /**
  * WHAT ENDED WRITES LEFT, REMOVED (`ended` above), once the folder is its owner's only: each a plain file and no link, this account's, and with nobody writing it, seen on the opened file itself,
@@ -261,12 +261,12 @@ async function withHelperOrALaunch<T>(work: () => Promise<T>): Promise<T> {
     }
 }
 
-function startWindowsAcl(body: string): NativeAcl {
+function startWindowsAcl(body: string, given: readonly string[] = []): NativeAcl {
     const state = attempt.getStore();
     const through = state?.oneShot ? null : sharedWindowsHelper();
     if (through) {
         const began = performance.now();
-        const request = through.run(body);
+        const request = through.run(body, given);
         return {
             child: { stdin: request.stdin, stdout: request.stdout, kill: () => request.kill() } as unknown as ChildProcess,
             completed: request.completed.catch((error: unknown) => {
@@ -276,7 +276,8 @@ function startWindowsAcl(body: string): NativeAcl {
             }),
         };
     }
-    const script = windowsScript(body);
+    // A launch pays for its script anyway, and whoever traces one reads the path in it (scripts/artboard-main-trace.mjs).
+    const script = windowsScript(body.replace(/\$given\[(\d+)\]/g, (_, at) => inScript(given[Number(at)]!)));
     const env = { ...process.env };
     for (const key of Object.keys(env)) if (key.toUpperCase() === 'PSMODULEPATH') delete env[key];
     const began = performance.now();
@@ -307,7 +308,7 @@ async function restrict(targets: readonly Target[]): Promise<void> {
         }
         return;
     }
-    await startWindowsAcl(windowsAcl(targets)).completed;
+    await startWindowsAcl(windowsAcl(targets, true), targets.map((target) => target.path)).completed;
 }
 
 const PREPARED = 'PRIVATE_CREDENTIAL_PREPARED\n';
@@ -431,10 +432,9 @@ export async function restrictPrivateFile(file: string): Promise<void> {
 }
 
 /** An empty new file that has the owner-only ACL from the moment it exists, and the same read-back, answered in words: a file that was not made fails the script. */
-function windowsNewFile(file: string): string {
-    return `
+const WINDOWS_NEW_FILE = `
     $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
-    $path=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${Buffer.from(file, 'utf16le').toString('base64')}'))
+    $path=$given[0]
     $inheritance=[Security.AccessControl.InheritanceFlags]::None
     $acl=[Security.AccessControl.FileSecurity]::new()
     $acl.SetAccessRuleProtection($true,$false)
@@ -448,7 +448,6 @@ ${OWNER_ONLY_READ_BACK}
     '${OWNER_ONLY}'
     } catch { '${NOT_OWNER_ONLY}' }
 `;
-}
 
 /**
  * WHAT COMES OF MAKING ONE (Tynn #1397). A folder can give a new file other permissions than it was asked for (a network drive): only then the file, still empty, is restricted as one that is
@@ -476,7 +475,7 @@ export async function createPrivateFile(file: string): Promise<void> {
             // The helper was lost on the way: it may have made the file before.
             if (again) await rm(path, { force: true });
             again = true;
-            return (await startWindowsAcl(windowsNewFile(path)).completed).stdout.toString();
+            return (await startWindowsAcl(WINDOWS_NEW_FILE, [path]).completed).stdout.toString();
         }),
         restrict: () => withHelperOrALaunch(() => restrict([{ path, directory: false }])),
         // Once in a process: some of these files are written often.
@@ -495,7 +494,7 @@ export async function isOwnerOnlyFile(file: string): Promise<boolean> {
         try { const entry = await lstat(path); return entry.isFile() && (entry.mode & 0o077) === 0; } catch { return false; }
     }
     try {
-        const { stdout } = await withHelperOrALaunch(() => startWindowsAcl(windowsOwnerOnlyCheck(path)).completed);
+        const { stdout } = await withHelperOrALaunch(() => startWindowsAcl(WINDOWS_OWNER_ONLY_CHECK, [path]).completed);
         return stdout.toString().replace(/\r/g, '').trim() === OWNER_ONLY;
     } catch { return false; }
 }
