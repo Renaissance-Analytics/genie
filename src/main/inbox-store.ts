@@ -113,6 +113,8 @@ export interface StationArrival {
     /** The message's id on the sending station. */
     readonly id: string;
     readonly from: Participant;
+    /** Who the sender was before (Tynn #1277): for whoever hears of the arrival, never kept. */
+    readonly was?: readonly Participant[];
     readonly to: Participant;
     readonly text: string;
     readonly sentAt: string;
@@ -228,7 +230,7 @@ export class InboxStore {
     readonly #owed = new Map<string, { readonly message: InboxMessage; readonly gone: boolean }>();
     #mail: MailState;
     readonly #waiters = new Set<Waiter>();
-    readonly #sendListeners = new Set<(to: Participant, message: InboxMessage) => void>();
+    readonly #sendListeners = new Set<(to: Participant, message: InboxMessage, was: readonly Participant[]) => void>();
     readonly #readListeners = new Set<(reader: Participant, ids?: readonly string[]) => void>();
     readonly #now: () => string;
     readonly #sessionOf: InboxSessionProbe;
@@ -372,8 +374,8 @@ export class InboxStore {
         return join(this.#dir, 'attachments');
     }
 
-    /** A message landed for `to` — the event the reminder wiring keys on, so nothing polls. */
-    onSend(listener: (to: Participant, message: InboxMessage) => void): () => void {
+    /** A message landed for `to` — the event the reminder wiring keys on, so nothing polls. `was`: who its sender was before. */
+    onSend(listener: (to: Participant, message: InboxMessage, was: readonly Participant[]) => void): () => void {
         this.#sendListeners.add(listener);
         return () => { this.#sendListeners.delete(listener); };
     }
@@ -541,14 +543,14 @@ export class InboxStore {
         origins.set(key, message);
         this.#arrivals.set(input.station, [...seen, at]);
         await this.#flush([message]);
-        this.#arrived(message);
+        this.#arrived(message, input.was);
         return { message, repeat: false };
     }
 
     /** It is kept: whoever waits for it wakes, and the reminders are told. */
-    #arrived(message: InboxMessage): void {
+    #arrived(message: InboxMessage, was: readonly Participant[] = []): void {
         for (const w of [...this.#waiters]) if (w.participant === message.to) w.wake();
-        for (const l of this.#sendListeners) l(message.to, message);
+        for (const l of this.#sendListeners) l(message.to, message, was);
     }
 
     /** Every origin another station's mail came from, built once from the mailbox and kept as mail arrives. */

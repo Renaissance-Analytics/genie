@@ -1,4 +1,4 @@
-import { onceCalled, sameName } from '../core/agent-folder.js';
+import { onceCalled, sameName, stillCalled } from '../core/agent-folder.js';
 import {
     DefiniteRefusal, findStation, notConnectedWords, opensFrom, parseStationAddress, peerParticipant, readPeer, rosterOf, sendPlan, stationWord,
     type CrossStationMethod, type CrossStationMode, type RosterEntry, type StationRow,
@@ -111,7 +111,7 @@ export const QUEUE_LIMITS: QueueLimits = { count: 500, bytes: 16 * 1024 * 1024, 
 const MAX_TEXT = 256 * 1024;
 const SEGMENT = /^[A-Za-z0-9._-]+$/;
 
-interface DeliverArg { id: string; from: { name: string; /** Its names before (Tynn #1277): who was written to under one of them may answer. */ was?: readonly string[]; workspace: string; shared: string | null }; to: string; text: string; sentAt: string }
+interface DeliverArg { id: string; from: { name: string; /** Its names before (Tynn #1277): who was written to under one of them may answer, and a flow that waits for one starts. */ was?: readonly string[]; workspace: string; shared: string | null }; to: string; text: string; sentAt: string }
 
 /** Genie itself, telling an agent what became of its mail to another workstation (core/app-inbox.ts kind `genie`). */
 function genieSource(workspaceId: string): AppSource {
@@ -339,12 +339,12 @@ export class CrossStationHost {
         }
         try {
             for (const m of mail) {
-                const sender = this.#p.roster().find((r) => r.id === m.from);
+                const all = this.#p.roster(), sender = all.find((r) => r.id === m.from), was = sender ? stillCalled(sender, all) : [];
                 const to = readPeer(m.to);
                 if (!sender || !to || self === null) { await this.#p.inbox.settleOutbound(m.id, { state: 'refused', reason: 'its sender is no longer in Genie' }); continue; }
                 const arg: DeliverArg = {
                     id: m.id,
-                    from: { name: sender.name, ...(sender.formerNames?.length ? { was: sender.formerNames } : {}), workspace: this.#p.slugs().get(sender.workspaceId) ?? sender.workspaceId, shared: this.#p.sharedIdOf(sender.workspaceId) },
+                    from: { name: sender.name, ...(was.length > 0 ? { was } : {}), workspace: this.#p.slugs().get(sender.workspaceId) ?? sender.workspaceId, shared: this.#p.sharedIdOf(sender.workspaceId) },
                     to: `${to.name}@${to.workspace}`, text: m.text, sentAt: m.sentAt,
                 };
                 try {
@@ -467,7 +467,7 @@ export class CrossStationHost {
         // Not capable of receiving now (the owner's rule): not taken, and NOT definite, so the sender keeps it and tries again.
         const cannot = this.#p.cannotReceive?.(record.id) ?? null;
         if (cannot) throw new Error(`${d.to} on ${myWord} cannot take mail right now: ${cannot}`);
-        const stored = await this.#p.inbox.receiveFromStation({ station, stationName: fromRow?.name ?? station, id: d.id, from: sender, to: record.id as Participant, text: d.text, sentAt: d.sentAt }, this.#p.arrivalLimits);
+        const stored = await this.#p.inbox.receiveFromStation({ station, stationName: fromRow?.name ?? station, id: d.id, from: sender, was: (d.from.was ?? []).map((name) => peerParticipant(station, name, d.from.workspace)), to: record.id as Participant, text: d.text, sentAt: d.sentAt }, this.#p.arrivalLimits);
         return { messageId: stored.message.id };
     }
 }

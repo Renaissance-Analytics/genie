@@ -96,13 +96,17 @@ export interface OutsideMailTriggerConfig {
 
 const words = (v: unknown): string => (typeof v === 'string' ? v.trim().toLowerCase() : '');
 
-/** Whether this trigger takes this message. `formerly`: the old names that still mean the recipient (Tynn #1277). */
-export function matchesOutsideMailTrigger(config: OutsideMailTriggerConfig, mail: OutsideMailProps, formerly: readonly string[] = []): boolean {
+/** The old names that still mean the two (Tynn #1277): the recipient's, and the sender's as `from` reads. */
+export interface OutsideFormerly { readonly to: readonly string[]; readonly from: readonly string[] }
+export const NEVER_RENAMED: OutsideFormerly = { to: [], from: [] };
+
+/** Whether this trigger takes this message. */
+export function matchesOutsideMailTrigger(config: OutsideMailTriggerConfig, mail: OutsideMailProps, formerly: OutsideFormerly = NEVER_RENAMED): boolean {
     if (mail.workspaceId !== config.workspace) return false;
     const agent = words(config.agent);
-    if (agent !== '' && ![mail.to, ...formerly].some((name) => words(name) === agent)) return false;
+    if (agent !== '' && ![mail.to, ...formerly.to].some((name) => words(name) === agent)) return false;
     const from = words(config.from);
-    return from === '' || mail.from.toLowerCase().includes(from);
+    return from === '' || [mail.from, ...formerly.from].some((sender) => sender.toLowerCase().includes(from));
 }
 
 /** What starts such a flow, in words: "an agent on another workstation writes to rhea in docs, from a sender with “betabox”". */

@@ -4,7 +4,7 @@ import type { NodeOutcome } from '../core/flow-canvas.js';
 import type { RunObserver, RunResume } from './flow-runner.js';
 import { mergeStep, type FlowRunStepDetail } from '../core/flow-run-review.js';
 import type { Actor, FileFired, FlowRecord, FlowRun, FlowRunStep, FlowStore, MailFired, RunOutcome, Schedule } from './flow-store.js';
-import { matchesOutsideMailTrigger, type OutsideMailProps, type OutsideMailTriggerConfig } from '../core/outside-comms.js';
+import { matchesOutsideMailTrigger, NEVER_RENAMED, type OutsideFormerly, type OutsideMailProps, type OutsideMailTriggerConfig } from '../core/outside-comms.js';
 
 /**
  * FLOWS (§6.6) — the scheduler. ONE timer, set to the nearest due among the ARMED flows'
@@ -272,9 +272,9 @@ export class FlowScheduler {
      * `genie/outside_mail` trigger it matches (its Workspace is the recipient's) runs once, from that trigger, with the
      * message, recorded as a `mail` run. A disarmed flow, one of a workspace not trusted, and safe mode start nothing.
      * A flow never starts itself: its own mail stays on this workstation (mcp-tools.ts), so it has no `origin`. Answers whether
-     * any flow took it. `formerly`: the old names that still mean the recipient; the run is told the one it has now.
+     * any flow took it. `formerly`: the old names that still mean the two; the run is told the present ones.
      */
-    outsideMail(mail: OutsideMailProps, formerly: readonly string[] = []): boolean {
+    outsideMail(mail: OutsideMailProps, formerly: OutsideFormerly = NEVER_RENAMED): boolean {
         if (this.#deps.safeMode?.() === true) return false;
         let taken = false;
         for (const flow of this.#deps.store.list()) {
