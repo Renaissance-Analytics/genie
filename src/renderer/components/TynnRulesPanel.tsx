@@ -416,7 +416,10 @@ export function TynnRulesPanel({ state, op, onAction }: TynnRulesPanelProps) {
             {view.workspace ? (
                 <Section icon="layout-grid" title="Workspace" data={{ 'data-rules-workspace': '' }}>
                     <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--border-1)] p-2.5">
-                        <p className="text-[12px] text-[var(--fg-3)]">These count for work without a repository, and in every repository that uses them. Change them in Tynn.</p>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <p className="min-w-0 flex-1 text-[12px] text-[var(--fg-3)]">These count for work without a repository, and in every repository that uses them.{view.rulesUrl ? null : ' They are changed in Tynn.'}</p>
+                            {view.rulesUrl ? <Button data-rules-workspace-change="" variant="default" size="sm" href={view.rulesUrl} target="_blank" rel="noreferrer" icon="external-link">Change in Tynn</Button> : null}
+                        </div>
                         <RuleValues keys={repoKeys} rules={view.workspace.rules} />
                     </div>
                 </Section>
