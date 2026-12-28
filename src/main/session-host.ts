@@ -794,6 +794,7 @@ export class SessionHost {
     readonly #onMovesChanged: (() => void) | undefined;
     /** Tynn #1089: an agent's limit hold began or ended (what the active-out rule acts on). */
     readonly #onHeldChanged: ((provider: string) => void) | undefined;
+    readonly #onTurnSignIn: ((account: AccountRecord, signedIn: boolean) => void) | undefined;
     /** Starts a sign-in in their account's folder refused (Tynn #1011), as they were asked: started when the sign-in is over (`launchUnblocked`). */
     readonly #blockedStarts = new Map<AgentId, { readonly record: AgentRecord; readonly cwd: string; readonly how: StartHow; readonly reason: string; readonly held: boolean }>();
     /** The Claude folder of each run that is stopping, or that a stop could not end: its process is in that folder until it has ended. */
@@ -1010,6 +1011,8 @@ export class SessionHost {
         /** An agent turned out to stay on its account, or stopped staying (Tynn #1084): the Accounts panel's count changed. */
         onMovesChanged?: () => void;
         onHeldChanged?: (provider: string) => void;
+        /** What a turn that ended said of its account's sign-in (Tynn #1462): it replied, or it ended signed out. */
+        onTurnSignIn?: (account: AccountRecord, signedIn: boolean) => void;
         /** The person wrote to an agent (a message of their own starts a turn): the plan keepalive's count starts again. */
         onPersonTurn?: (agentId: AgentId) => void;
         /** Each agent's headroom reading, with its provider: the Dashboard header's one-per-provider indicator (main buffers). */
@@ -1085,6 +1088,7 @@ export class SessionHost {
         this.#onAccountUsed = options.onAccountUsed;
         this.#onMovesChanged = options.onMovesChanged;
         this.#onHeldChanged = options.onHeldChanged;
+        this.#onTurnSignIn = options.onTurnSignIn;
         this.#mcpServersFor = options.mcpServersFor;
         this.#untrustedFilesFor = options.untrustedFilesFor;
         this.#endToolCalls = options.endToolCalls;
@@ -1696,6 +1700,8 @@ export class SessionHost {
                 if (turns > reportedTurns) {
                     reportedTurns = turns;
                     this.#reportResumed(record.id, entry);
+                    const on = this.#accountOn(entry), end = session.lastTurnEnd;
+                    if (on && (end === 'replied' || end === 'signed-out')) { try { this.#onTurnSignIn?.(on, end === 'replied'); } catch { /* a listener's failure is its own */ } }
                     // A REPLY that ended — not a failed, stopped or held turn; and the plan sounds again next turn.
                     if (session.lastTurnEnd === 'replied') {
                         this.#onAction?.(record.id, 'replied');

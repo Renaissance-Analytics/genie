@@ -68,5 +68,5 @@ export function LiveBadge({ live }: { live: ClaudeAccountLive }) {
         : <Badge size="sm" variant="outline" color="zinc" data-account-live="signedOut">Not signed in</Badge>;
 }
 
-/** Sign in, or Sign in again for an account that has been signed in before (Claude Code has said who it is). */
-export const signInWords = (account: { readonly email: string | null }): string => (account.email ? 'Sign in again' : 'Sign in');
+/** Sign in, or Sign in again for an account that has been signed in before: Claude Code has said who it is, or a turn on it ended signed out. */
+export const signInWords = (account: { readonly email: string | null; readonly cloud?: unknown; readonly live?: { readonly signedIn: boolean } }): string => (account.email || (account.cloud !== undefined && account.live?.signedIn === false) ? 'Sign in again' : 'Sign in');

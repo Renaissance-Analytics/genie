@@ -2021,7 +2021,11 @@ async function main(): Promise<void> {
     /** One small paid turn on such an account, when the person asks. */
     const cloudTests = new CloudTests({
         turn: (run) => cliReadings.run('claude', run, undefined, false, READING_END_MS),
-        test: (account, reading) => testCloudAccount({ label: account.label, place: account.cloud!, configDir: account.configDir ?? null, cwd: join(home, 'usage-probe'), launch: realClaudeCliOptions(), reading }),
+        test: async (account, reading) => {
+            const result = await testCloudAccount({ label: account.label, place: account.cloud!, configDir: account.configDir ?? null, cwd: join(home, 'usage-probe'), launch: realClaudeCliOptions(), reading });
+            if (result.ok) refusedSignIns.turned(account, true);
+            return result;
+        },
         changed: () => { accountsChangedNow?.(); }, now: () => Date.now(),
     });
     const startCloud = cloudProgramStarter((binary) => cloudPrograms.own(binary));
@@ -2042,7 +2046,12 @@ async function main(): Promise<void> {
         // An account on somebody's cloud (Tynn #752): asked of, and signed in by, that provider's own program.
         cloudRefusal,
         cloudNotes: (place, label) => switchNotes(host.modelsOf('claude'), place, label),
-        cloudState: (account) => cloudSignedIn(account.cloud!, account.label, startCloud),
+        cloudState: async (account) => {
+            const now = await cloudSignedIn(account.cloud!, account.label, startCloud);
+            // Signed in outside Genie meanwhile.
+            if (now.state === 'ready') refusedSignIns.turned(account, true);
+            return now;
+        },
         cloudLogin: (place, label, how) => signInToCloud(place, label, how, startCloud),
         cloudSetUp: (place, names, signal) => awsProfiles.setUp(place, names, signal),
         cloudWorks: (place) => { awsProfiles.worked(place.profile); },
@@ -2610,6 +2619,8 @@ async function main(): Promise<void> {
         onMovesChanged: () => { accountsChangedNow?.(); accountStays.changed(); },
         // An agent held on the limit, or let go (Tynn #1089): the active-out rule looks again.
         onHeldChanged: () => { checkActiveOut(); },
+        // A cloud account whose sign-in has run out says so on its card (Tynn #1462).
+        onTurnSignIn: (account, signedIn) => { refusedSignIns.turned(account, signedIn); },
         userData: home,
         ...engineHostOptions,
         // The servers Genie provides to every agent (Tynn #1017; the Fancy Dev Kit's fancy-ui), each switchable off per workspace.
