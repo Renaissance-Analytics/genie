@@ -14,8 +14,10 @@
  * and in the workspace's Compliance tab (Tynn #519, #1290), pressed as a person presses it:
  *   7 the warning where the answer was given     8 added to .gitignore: saved, and what applies is up to date
  *   9 it did not work: why, and Retry            10 git has the files already     11 taken out of git
+ *   11b a report was added to git since the warning: it comes back and says so, and nothing was taken out (Tynn #1225)
  *   12 "Write anyway" while Genie works on it    13 written anyway
- *   14 on a phone, the card says the folder that is taken out, and that reports go too (Tynn #1207)
+ *   14 on a phone, the card says the folder that is taken out, and that reports go too (Tynn #1207): it came back, since
+ *      git had none when it was pressed first, and its button says what it does, not Retry (Tynn #1225)
  *   15 on the phone, the workspace's Compliance screen (Tynn #520)
  *
  * Prints a PASS/FAIL line per check, then `### compliance-write=PASS|FAIL`; exits non-zero on FAIL.
@@ -61,7 +63,7 @@ const temp = join(root, 'tmp');
 for (const d of [runtime, data, temp]) mkdirSync(d, { recursive: true });
 const git = (cwd, ...args) => { const r = spawnSync('git', args, { cwd, encoding: 'utf8' }); if (r.status !== 0) throw new Error(`git ${args[0]}: ${r.stderr}`); return r.stdout; };
 const PROFILE = join('.ai', 'compliance', 'profile.json');
-const folders = Object.fromEntries(['storefront', 'notes', 'ledger', 'catalog', 'blocked', 'archive', 'gallery'].map((name) => {
+const folders = Object.fromEntries(['storefront', 'notes', 'ledger', 'catalog', 'blocked', 'archive', 'gallery', 'press'].map((name) => {
     const at = join(root, name);
     mkdirSync(at);
     writeFileSync(join(at, 'project.json'), `${JSON.stringify({ name, repos: [{ name, slug: 'host', path: '.' }] }, null, 2)}\n`);
@@ -69,7 +71,7 @@ const folders = Object.fromEntries(['storefront', 'notes', 'ledger', 'catalog', 
     git(at, 'remote', 'add', 'origin', `https://github.com/example/${name}.git`);
     return [name, at];
 }));
-for (const name of ['ledger', 'archive']) {
+for (const name of ['ledger', 'archive', 'press']) {
     mkdirSync(join(folders[name], '.ai', 'compliance'), { recursive: true });
     writeFileSync(join(folders[name], PROFILE), '{"version":1,"answers":{}}\n');
     git(folders[name], 'add', '.ai');
@@ -91,7 +93,7 @@ seedWhatsNewSeen(genieHome);
 // ── THE FAKE GITHUB: two public repos; of `notes` it says what GitHub says of a repo this sign-in does not see ──
 /** How long GitHub takes to answer: what Genie shows meanwhile can be looked at. */
 let slow = 0;
-const PUBLIC = ['storefront', 'ledger', 'catalog', 'blocked', 'archive', 'gallery'].map((name) => `example/${name}`);
+const PUBLIC = ['storefront', 'ledger', 'catalog', 'blocked', 'archive', 'gallery', 'press'].map((name) => `example/${name}`);
 let github = null;
 
 class Cdp {
@@ -332,7 +334,7 @@ try {
     await answerOnPage('blocked');
     await pressAt('[data-waiting-option="ignore"]');
     const refused = await until('why it did not work', async () => { const w = await waits(); return w?.failed ? w : null; }, 20_000);
-    check(refused?.failed.includes('could not add the line') === true && refused.buttons.includes('Retry') && !refused.cut && saved('blocked') === null, '9-what-did-not-work-says-why-and-offers-retry', JSON.stringify(refused));
+    check(refused?.failed.includes('could not add the line') === true && refused.buttons.join('|') === 'Retry|Write anyway|Don’t save' && !refused.cut && saved('blocked') === null, '9-what-did-not-work-says-why-and-offers-retry', JSON.stringify(refused));
     await shot('9-page-it-did-not-work');
     rmSync(join(folders.blocked, '.gitignore'), { recursive: true });
     await pressAt('[data-waiting-option="ignore"]');
@@ -346,6 +348,18 @@ try {
     check(out11?.includes('all of .ai/compliance/') === true && !git(folders.archive, 'ls-files').includes('.ai') && Object.keys(saved('archive') ?? {}).length === 1, '11-git-has-them-no-more-and-they-are-still-here', JSON.stringify({ out11, files: git(folders.archive, 'ls-files') }));
     await shot('11-page-taken-out-of-git');
 
+    // Tynn #1225: git has a report by the time it is pressed.
+    const noReport = await answerOnPage('press');
+    reportInGit('press');
+    const has = git(folders.press, 'ls-files');
+    await pressAt('[data-waiting-option="untrack"]');
+    const back = await until('the warning to come back', async () => { const w = await waits(); return w?.failed ? w : null; }, 20_000);
+    check(noReport?.text.includes(FOLDER) === true && !noReport.text.includes(REPORTS) && back?.text.includes(REPORTS) === true && back.failed.includes('Nothing was taken out') && back.buttons.join('|') === 'Take out of git|Write anyway|Don’t save' && back.whole && !back.cut && git(folders.press, 'ls-files') === has && Object.keys(saved('press') ?? {}).length === 0,
+        '11b-a-report-added-meanwhile-is-named-first-and-nothing-was-taken-out', JSON.stringify({ noReport, back, files: git(folders.press, 'ls-files') }));
+    await shot('11b-page-reports-would-go-too');
+    await pressAt('[data-waiting-option="untrack"]');
+    check((await settled('untrack')) !== null && !git(folders.press, 'ls-files').includes('.ai') && Object.keys(saved('press') ?? {}).length === 1, '11c-the-second-press-does-it', git(folders.press, 'ls-files'));
+
     await answerOnPage('gallery');
     slow = 4_000;
     await pressAt('[data-waiting-option="write"]');
@@ -357,6 +371,7 @@ try {
     await shot('13-page-written-anyway');
 
     // ── ON A PHONE (Tynn #1207): the page the host serves, paired, over its own connection. ──
+    git(folders.ledger, 'rm', '--cached', '--quiet', REPORT);
     await answer('ledger', { 'Q-CARD-DATA': 'no' });
     const act = (action) => ev((a) => window.genieTest.features.act(a).then((d) => d.remote), action);
     await act({ kind: 'settings.set', key: 'remote_access', value: true });
@@ -375,14 +390,20 @@ try {
     await cdp.send('Runtime.enable');
     await cdp.send('Page.enable');
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-    const onPhone = await until('the card on the phone', () => ev(() => {
+    const phoneCard = () => ev(() => {
         const c = [...document.querySelectorAll('[data-mobile-item^="genie:compliance:"]')];
         if (c.length !== 1) return null;
         const why = c[0].querySelector('[data-approval-why]');
         why?.scrollIntoView({ block: 'center' });
         const r = why?.getBoundingClientRect();
         return { text: why?.textContent ?? '', buttons: [...c[0].querySelectorAll('[data-approval-option]')].map((b) => { const own = b.cloneNode(true); own.querySelector('[data-key-hint]')?.remove(); return own.textContent.trim(); }), whole: Boolean(r && r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth), wide: document.documentElement.scrollWidth > innerWidth };
-    }), 45_000);
+    });
+    const atFirst = await until('the card on the phone', phoneCard, 45_000);
+    check(atFirst?.text.includes(FOLDER) === true && !atFirst.text.includes(REPORTS), '14b-the-phone-says-nothing-of-reports-while-git-has-none', JSON.stringify(atFirst));
+    reportInGit('ledger');
+    await pressAt('[data-mobile-item^="genie:compliance:"] [data-approval-option="untrack"]');
+    const onPhone = await until('the card to come back', async () => { const c = await phoneCard(); return c?.text.includes(REPORTS) ? c : null; }, 20_000);
+    check(onPhone?.text.includes('Nothing was taken out') === true && git(folders.ledger, 'ls-files').includes(REPORT) && Object.keys(saved('ledger') ?? {}).length === 0, '14c-pressed-on-the-phone-nothing-was-taken-out', JSON.stringify({ onPhone, files: git(folders.ledger, 'ls-files') }));
     check(onPhone?.text.includes(FOLDER) === true && onPhone.text.includes(REPORTS) && onPhone.buttons.join('|') === 'Take out of git|Write anyway|Don’t save' && onPhone.whole && !onPhone.wide, '14-the-phone-names-the-folder-and-the-reports-in-full', JSON.stringify(onPhone));
     await shot('14-phone-git-has-a-report-too');
 
