@@ -309,6 +309,43 @@ describe('a switch while helpers are at work', { timeout: 60_000 }, () => {
         await arrives(() => w.said(w.runs[1]), SUB.id);
     });
 
+    /** What Claude says of a helper whose own request the account refused. */
+    const LIMIT = "Agent terminated early due to an API error: You've hit your 5-hour limit · resets 1:23am (UTC) (error type rate_limit, HTTP 429)";
+    const failedBy = (summary: string) => task({ event: 'ended', taskId: SUB.id, toolUseId: 'toolu_sub', status: 'failed', summary });
+
+    it('the refusal ends one helper first, and the move cuts the other: both are started again, once, and no failure is told', async () => {
+        fake();
+        const w = world(), id = await with_(w, subagent, helper('hother'));
+        w.switchTo(w.B);
+        await step(MIN);
+        w.runs[0]!.events.onUpdate?.(failedBy(LIMIT));
+        w.runs[0]!.events.onUpdate?.(spent);
+        await step(3_000, () => w.runs.length === 2);
+        expect(w.runs[1]?.account).toBe('Account 2');
+        await arrives(() => w.said(w.runs[1]), 'hother');
+        expect(w.said(w.runs[1])).toContain(SUB.id);
+        for (const u of [subagent, helper('hother')]) w.runs[1]!.events.onUpdate?.(u);
+        w.runs[1]!.events.onUpdate?.(says('Both go on.'));
+        w.runs[1]!.events.onTurnEnd?.(REPLIED);
+        await step(3 * MIN);
+        expect(w.runs[1]!.prompts).toHaveLength(1);
+        expect(w.chat(id).join(' ')).toContain('Started again after the restart: 2 helpers.');
+        expect(w.chat(id).join(' ')).not.toContain('Helper failed');
+    });
+
+    it('the refusal ended its only helper and the agent itself does nothing: it moves at once and starts it again, with no word from the person', async () => {
+        fake();
+        const w = world(), id = await with_(w, subagent);
+        w.switchTo(w.B);
+        await step(MIN);
+        w.runs[0]!.events.onUpdate?.(failedBy(LIMIT));
+        w.runs[0]!.events.onUpdate?.(spent);
+        await step(5_000, () => w.runs.length === 2);
+        expect(w.runs[1]?.account).toBe('Account 2');
+        await arrives(() => w.said(w.runs[1]), SUB.id);
+        expect(w.account(id)?.['movesTo']).toBeUndefined();
+    });
+
     it('Move now: it goes, and starts its helper again', async () => {
         fake();
         const w = world(), id = await with_(w, subagent);
