@@ -184,6 +184,29 @@ fn a_client_update_leaves_open_windows_alone_and_the_next_window_runs_the_new_bu
     assert!(last.contains(&new_dir), "the next window is the new build ({new_dir}): {last}");
 }
 
+/// A client from before Tynn #1456 names its own build for the genie:// links each time it starts. Its last window may be
+/// closed after the update and no other opened: the link then has to open Genie through the launcher all the same.
+#[cfg(windows)]
+#[test]
+fn after_a_client_update_the_links_name_no_build() {
+    use common::shortcuts::{key_says, LinkEntry};
+    let _one = one_at_a_time();
+    let (base, r, key) = setup("u-links");
+    install_fakes(&r, &key, &base);
+    let feed = Feed::start(&base.join("feed"));
+    write_package(&feed.dir, &key, &fake_client_package(NEW));
+    feed.publish("client", NEW, false);
+    let _l = start_with(&r, &key, launcher_reading(&r, &key, &feed, None, &[]));
+    let mut w = Wire::hello(&r);
+    ok(&w.call("launcher.check", json!([])));
+    // Only now, as the old window would: what the launcher corrected at its own start is over.
+    let old = r.code.join("client").join(OLD).join(genie_launcher::layout::client_executable_name());
+    let _entry = LinkEntry::set(&format!("\"{}\" \"%1\"", old.display()));
+    ok(&w.call("launcher.apply", json!([{"track": "client"}])));
+    let above = format!("\"{}\" -- \"%1\"", genie_launcher::forward::path(&r).display());
+    wait_for("the links name no build", 15, || key_says(genie_launcher::entries::LINK_KEY).as_deref() == Some(above.as_str()));
+}
+
 #[test]
 fn a_client_or_browser_update_never_touches_the_hosts_pid() {
     let _one = one_at_a_time();
@@ -913,6 +936,11 @@ fn installed_launcher(base: &Path, r: &Roots, key: &ed25519_dalek::SigningKey) -
 }
 
 fn self_update_ready(name: &str, program_bytes: Vec<u8>, extra: &[(&str, &str)]) -> (PathBuf, Roots, PathBuf, Feed, Launcher, u32) {
+    self_update_ready_in(name, program_bytes, extra, |exe| exe.to_path_buf())
+}
+
+/// The same, with the launcher that serves run from what `program` makes of the installed one.
+fn self_update_ready_in(name: &str, program_bytes: Vec<u8>, extra: &[(&str, &str)], program: impl Fn(&Path) -> PathBuf) -> (PathBuf, Roots, PathBuf, Feed, Launcher, u32) {
     let (base, r, key) = setup(name);
     if cfg!(windows) {
         install_fakes(&r, &key, &base);
@@ -923,7 +951,7 @@ fn self_update_ready(name: &str, program_bytes: Vec<u8>, extra: &[(&str, &str)])
     held.extend(genie_launcher::notices::FILES.iter().map(|f| (f.to_string(), format!("{f} of {NEW}").into_bytes())));
     write_package(&feed.dir, &key, &Package::new("launcher", NEW, held));
     feed.publish("launcher", NEW, false);
-    let mut c = launcher_reading(&r, &key, &feed, Some(&exe), extra);
+    let mut c = launcher_reading(&r, &key, &feed, Some(&program(&exe)), extra);
     c.env("HOME", base.join("home")).env_remove("XDG_DATA_HOME");
     let l = start_with(&r, &key, c);
     let old = l.child.id();
@@ -964,6 +992,70 @@ fn a_launcher_self_update_hands_over_the_pipe_and_the_old_one_exits() {
         assert_eq!(std::fs::read_link(format!("/proc/{new}/exe")).unwrap(), r.code.join("launcher").join(NEW).join("genie"), "the new launcher runs from its build");
         assert_eq!(state(&r)["tracks"]["launcher"]["previous"], OLD);
     }
+}
+
+/// Tynn #1440: the doctor's program is the launcher too, under a name of its own, and could be told to serve.
+#[cfg(windows)]
+fn the_doctors(exe: &Path) -> PathBuf {
+    let copy = exe.with_file_name(genie_launcher::doctor::PROGRAM);
+    std::fs::copy(exe, &copy).unwrap();
+    copy
+}
+
+#[cfg(windows)]
+#[test]
+fn an_update_asked_of_the_doctors_program_changes_genies_and_not_the_doctors() {
+    let _one = one_at_a_time();
+    let me = std::fs::read(env!("CARGO_BIN_EXE_genie")).unwrap();
+    let newer = [me.clone(), b"a newer build".to_vec()].concat();
+    let (_base, r, exe, _feed, mut l, old) = self_update_ready_in("u-self-doctor", newer.clone(), &[], the_doctors);
+    ok(&Wire::hello(&r).call("launcher.apply", json!([{"track": "launcher"}])));
+    wait_for("a new launcher answers in launcher.json", 30, || launcher_pid(&r).map_or(false, |p| p != old && pid_alive(p)));
+    wait_for("the old launcher exited", 30, || matches!(l.child.try_wait(), Ok(Some(_))));
+    assert!(std::fs::read(&exe).unwrap() == newer, "Genie.exe is the new build");
+    assert!(std::fs::read(exe.with_file_name(genie_launcher::doctor::PROGRAM)).unwrap() == me, "the program that ran is as it was");
+    assert_eq!(current(&r, "launcher"), NEW);
+}
+
+#[cfg(windows)]
+#[test]
+fn an_update_asked_of_the_doctors_program_brings_genies_back_where_it_is_gone() {
+    let _one = one_at_a_time();
+    let me = std::fs::read(env!("CARGO_BIN_EXE_genie")).unwrap();
+    let alone = |exe: &Path| {
+        let copy = the_doctors(exe);
+        std::fs::remove_file(exe).unwrap();
+        copy
+    };
+    let (_base, r, exe, _feed, mut l, old) = self_update_ready_in("u-self-doctor-alone", me.clone(), &[], alone);
+    ok(&Wire::hello(&r).call("launcher.apply", json!([{"track": "launcher"}])));
+    wait_for("a new launcher answers in launcher.json", 30, || launcher_pid(&r).map_or(false, |p| p != old && pid_alive(p)));
+    wait_for("the old launcher exited", 30, || matches!(l.child.try_wait(), Ok(Some(_))));
+    assert!(std::fs::read(&exe).map_or(false, |b| b == me), "Genie.exe is there again");
+    assert_eq!(current(&r, "launcher"), NEW);
+}
+
+/// And where that new build does not take over, everything is as it was: no Genie.exe that does not work is left there.
+#[cfg(windows)]
+#[test]
+fn an_update_of_the_doctors_program_that_fails_leaves_no_genie_that_was_not_there() {
+    let _one = one_at_a_time();
+    let alone = |exe: &Path| {
+        let copy = the_doctors(exe);
+        std::fs::remove_file(exe).unwrap();
+        copy
+    };
+    let (_base, r, exe, _feed, mut l, old) = self_update_ready_in("u-self-doctor-back", fake_bytes(), &[("GENIE_LAUNCHER_HANDOVER_MS", "4000")], alone);
+    let was = current(&r, "launcher");
+    ok(&Wire::hello(&r).call("launcher.apply", json!([{"track": "launcher"}])));
+    wait_for("the new launcher was started", 20, || r.data.join("handover-pid.txt").is_file());
+    let new: u32 = std::fs::read_to_string(r.data.join("handover-pid.txt")).unwrap().trim().parse().unwrap();
+    wait_for("the new launcher that did not take the pipe was ended", 30, || !pid_alive(new));
+    wait_for("what did not take over is not left there", 15, || !exe.exists());
+    wait_for("the state is as it was", 15, || current(&r, "launcher") == was);
+    assert!(matches!(l.child.try_wait(), Ok(None)), "the launcher that was asked still runs");
+    assert_eq!(launcher_pid(&r), Some(old));
+    assert!(exe.with_file_name(genie_launcher::doctor::PROGRAM).is_file(), "and its own program is there");
 }
 
 #[test]

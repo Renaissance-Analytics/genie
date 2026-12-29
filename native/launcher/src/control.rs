@@ -1,9 +1,10 @@
 //! THE CONTROL WIRE. JSON lines, the engine protocol's frames (`hello` -> `welcome` | `refused`, `call` -> `result`), on
 //! the named pipe `genie-launcher-<user SID>` (protected DACL: the user and SYSTEM) or `<data root>/runtime/launcher.sock`
 //! (0600), with the token in `<data root>/runtime/launcher.token` (0600) and `launcher.json` `{pid, endpoint, build,
-//! schema}` beside `host.json`. The hello carries an offer on track `launcher` and both sides `negotiate`.
+//! schema, exe}` beside `host.json`. The hello carries an offer on track `launcher` and both sides `negotiate`.
 //!
-//! Methods (L2): `launcher.status`, `launcher.ensureHost`, `launcher.stopHost`, `launcher.openWindow {host}`,
+//! Methods (L2): `launcher.status`, `launcher.ensureHost`, `launcher.stopHost`, `launcher.openWindow {host}` (or
+//! `{url}`, `{show}`),
 //! `launcher.startBrowser`. L5 (the tray, logon and quit): `launcher.attach {pid}` (a client holds its link open and is
 //! told `{kind: event, name: launcher.closeUi}` on it), `launcher.closeUi` ("Just close the UI": every client closes, the
 //! host and the launcher keep running, the host is marked left running), `launcher.shutDown` ("Shut down everything":
@@ -275,7 +276,7 @@ fn unsupported(id: &Value, method: &str) -> Value {
 
 /// This launcher's own program, as its programs are told it (GENIE_LAUNCHER_EXE): their way to its Windows modes.
 pub fn launcher_exe() -> Result<String, String> {
-    std::env::current_exe().map(|p| p.display().to_string()).map_err(|e| format!("this launcher's own path could not be read: {e}"))
+    std::env::current_exe().map(|p| crate::doctor::launcher_of(p).display().to_string()).map_err(|e| format!("this launcher's own path could not be read: {e}"))
 }
 
 /// The host build a client links to: the running host's, else the installed current one.
@@ -332,6 +333,51 @@ pub fn start_doctor(roots: &Roots) -> Result<Value, String> {
     start_component(roots, component("client").ok_or("no client component")?, vec!["--doctor".to_string()])
 }
 
+/// How a link of Genie's own begins.
+pub const GENIE_LINK: &str = "genie://";
+
+/// The genie:// HOSTS Genie opens from outside the app: the sign-in callback (`oauth`) and the workstation open link
+/// (`workstation`), and nothing else — in-app navigation between pages does not come through a genie:// launch. This is
+/// the same list the client reads in core/tynn-sign-in.ts; contracts/link-routes.json holds it, and a test on each side
+/// reads that file so the two cannot drift. An address whose host is not one of these forwards nothing.
+pub const ROUTED_HOSTS: &[&str] = &["oauth", "workstation"];
+
+pub fn routed_host(url: &str) -> bool {
+    let rest = match url.strip_prefix(GENIE_LINK) {
+        Some(r) => r,
+        None => return false,
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    ROUTED_HOSTS.iter().any(|h| host.eq_ignore_ascii_case(h))
+}
+
+/// The client's arguments for what a window is asked for: `{host}`, `{url}` (a genie:// link) or `{show}` (one of the
+/// tray's pages); nothing asked, Genie alone. What it cannot be is refused, never handed on as an option of the client's.
+pub fn window_args(asked: &Value) -> Result<Vec<String>, String> {
+    if let Some(host) = asked["host"].as_str() {
+        if host.starts_with("--") {
+            return Err(format!("'{host}' is not a host's address"));
+        }
+        return Ok(vec!["--host".to_string(), host.to_string()]);
+    }
+    let mut args = vec!["--open-window".to_string()];
+    if let Some(url) = asked["url"].as_str() {
+        if !url.starts_with(GENIE_LINK) || !routed_host(url) {
+            return Err(format!("only a {GENIE_LINK} link Genie routes opens in Genie, not '{url}'"));
+        }
+        args.push(url.to_string());
+    }
+    if let Some(show) = asked["show"].as_str() {
+        use crate::tray::Action;
+        if ![Action::OpenDeck, Action::OpenSettings, Action::OpenTaskManager].iter().any(|a| a.route() == Some(show)) {
+            return Err(format!("Genie has no page '{show}' to open at"));
+        }
+        args.push("--show".to_string());
+        args.push(show.to_string());
+    }
+    Ok(args)
+}
+
 /// The frames that answer one line.
 pub fn handle_line(ctx: &Context, conn: &mut Connection, line: &str) -> Vec<Value> {
     let Ok(frame) = serde_json::from_str::<Value>(line) else {
@@ -386,6 +432,9 @@ pub fn handle_line(ctx: &Context, conn: &mut Connection, line: &str) -> Vec<Valu
             };
             conn.attach = Some(pid);
             ctx.updates.attaches.fetch_add(1, Ordering::SeqCst);
+            // It may name its own build for the genie:// links and for a pressed notice, now or later (entries.rs).
+            #[cfg(windows)]
+            crate::entries::attached(roots, pid);
             Ok(json!({"attached": true, "pid": pid}))
         }
         "launcher.closeUi" => close_ui(ctx),
@@ -446,11 +495,7 @@ pub fn handle_line(ctx: &Context, conn: &mut Connection, line: &str) -> Vec<Valu
         "launcher.openWindow" => {
             let _g = busy();
             opened(roots);
-            let wanted = args.first().and_then(|a| a["host"].as_str()).map(str::to_string);
-            start_watched(ctx, "client", match wanted {
-                Some(h) => vec!["--host".to_string(), h],
-                None => vec!["--open-window".to_string()],
-            })
+            window_args(args.first().unwrap_or(&Value::Null)).and_then(|a| start_watched(ctx, "client", a))
         }
         "launcher.startBrowser" => {
             let _g = busy();
@@ -950,6 +995,16 @@ pub fn serve_then(roots: Roots, handover: Option<u32>, ready: impl FnOnce(&Conte
         crate::asked::clear(&ctx.roots);
     }
     publish(&ctx)?;
+    // The program the Start menu's Genie names (forward.rs), and what still names one build made to name it (entries.rs):
+    // before a host is started or a window opened, so that none of them opens Genie past this launcher. One that cannot be
+    // written is tried again at the next start.
+    #[cfg(windows)]
+    {
+        if let Err(why) = std::env::current_exe().map_err(|e| e.to_string()).and_then(|me| crate::doctor::place_forwarder(&ctx.roots, me)) {
+            eprintln!("genie: {why}");
+        }
+        crate::entries::correct(&ctx.roots);
+    }
     if let Some(old) = handover {
         eprintln!("genie: took over from the launcher {old}");
         clear_old_program(&ctx.roots, old);
@@ -983,11 +1038,21 @@ pub fn serve_then(roots: Roots, handover: Option<u32>, ready: impl FnOnce(&Conte
     }
 }
 
+/// What `launcher.json` says of this launcher. Its own path is left out when it cannot be read: the launcher runs all the
+/// same, and a window opened past it looks where the installer puts it (Tynn #1456).
+pub fn record_of(endpoint: &str, exe: Result<String, String>) -> Value {
+    let mut record = json!({"pid": std::process::id(), "endpoint": endpoint, "build": LAUNCHER_BUILD, "schema": LAUNCHER_SCHEMA});
+    if let Ok(exe) = exe {
+        record["exe"] = json!(exe);
+    }
+    record
+}
+
 /// The token and `launcher.json` written for this launcher.
 fn publish(ctx: &Context) -> Result<(), String> {
     let runtime = ctx.roots.runtime_dir();
     write_private(&runtime.join("launcher.token"), ctx.token.as_bytes())?;
-    let record = json!({"pid": std::process::id(), "endpoint": ctx.endpoint, "build": LAUNCHER_BUILD, "schema": LAUNCHER_SCHEMA});
+    let record = record_of(&ctx.endpoint, launcher_exe());
     write_private(&runtime.join("launcher.json"), record.to_string().as_bytes())
 }
 
@@ -1180,21 +1245,27 @@ fn hand_over(ctx: &Arc<Context>, build: &str, guard: std::sync::MutexGuard<'_, (
     if let Err(why) = ctx.updates.keep_asked(roots, updates_window_open()) {
         return undo_why(format!("What was asked for could not be kept for the new launcher: {why}"));
     }
-    // The new program, put in place.
+    // The new program, put in place. It is Genie.exe also when the doctor's program was asked (doctor.rs), and where Genie.exe
+    // was gone it is there again: `stale` is the one set aside, `None` when there was none.
     #[cfg(windows)]
     let (program, exe, stale) = {
-        let Ok(exe) = std::env::current_exe() else { return undo_why("this launcher's own path could not be read".to_string()) };
-        let stale = exe.with_file_name("Genie.exe.old");
+        let Ok(me) = std::env::current_exe() else { return undo_why("this launcher's own path could not be read".to_string()) };
+        let exe = crate::doctor::genie_beside(&me);
+        let Some(program) = crate::layout::launcher_at(&exe) else { return undo_why(format!("{} is not the launcher's program", exe.display())) };
         let Some(new) = roots.program(Track::Launcher, build) else { return undo_why(format!("{build} is not a launcher build")) };
-        let _ = std::fs::remove_file(&stale);
-        if let Err(e) = std::fs::rename(&exe, &stale) {
+        let aside = exe.with_file_name("Genie.exe.old");
+        let _ = std::fs::remove_file(&aside);
+        let stale = exe.is_file().then_some(aside);
+        if let Some(Err(e)) = stale.as_ref().map(|aside| std::fs::rename(&exe, aside)) {
             return undo_why(format!("{} could not be set aside: {e}", exe.display()));
         }
         if let Err(e) = std::fs::copy(new.path(), &exe) {
-            let _ = std::fs::rename(&stale, &exe);
+            let _ = match &stale {
+                Some(aside) => std::fs::rename(aside, &exe),
+                None => std::fs::remove_file(&exe),
+            };
             return undo_why(format!("the new launcher could not be put at {}: {e}", exe.display()));
         }
-        let Some(program) = crate::layout::launcher_at(&exe) else { return undo_why(format!("{} is not the launcher's program", exe.display())) };
         (program, exe, stale)
     };
     #[cfg(unix)]
@@ -1206,13 +1277,18 @@ fn hand_over(ctx: &Arc<Context>, build: &str, guard: std::sync::MutexGuard<'_, (
         program
     };
     let put_back = |st_before: &Option<state::TrackState>| {
-        // The old program back over the new one (a rename replaces it). Windows may hold the image of a process it has just
-        // ended for a moment after it has gone, so the rename is tried again for up to 10 s, and a failure is said.
+        // The old program back over the new one (a rename replaces it), or the new one away where there was none. Windows may
+        // hold the image of a process it has just ended for a moment after it has gone, so it is tried again for up to
+        // 10 s, and a failure is said.
         #[cfg(windows)]
         {
             let t = std::time::Instant::now();
             loop {
-                match std::fs::rename(&stale, &exe) {
+                let put = match &stale {
+                    Some(aside) => std::fs::rename(aside, &exe),
+                    None => std::fs::remove_file(&exe),
+                };
+                match put {
                     Ok(()) => break,
                     Err(e) if t.elapsed() >= std::time::Duration::from_secs(10) => {
                         eprintln!("genie: the old launcher could not be put back at {}: {e}", exe.display());

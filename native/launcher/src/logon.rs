@@ -248,7 +248,9 @@ fn on(b: bool) -> &'static str {
 #[cfg(windows)]
 pub(crate) mod reg {
     use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
-    use windows_sys::Win32::System::Registry::{RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ};
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegDeleteKeyValueW, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, RegSetKeyValueW, HKEY, HKEY_CURRENT_USER, KEY_ENUMERATE_SUB_KEYS, REG_SZ, RRF_RT_REG_SZ,
+    };
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(Some(0)).collect()
@@ -268,6 +270,28 @@ pub(crate) mod reg {
         }
         let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
         Some(String::from_utf16_lossy(&buf[..end]))
+    }
+
+    /// The names of the keys right below `key`; none when it is not there.
+    pub fn below(key: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut open: HKEY = std::ptr::null_mut();
+        if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, wide(key).as_ptr(), 0, KEY_ENUMERATE_SUB_KEYS, &mut open) } != ERROR_SUCCESS {
+            return found;
+        }
+        // Windows allows a key's name 255 characters. An error is the end of them.
+        let mut name = [0u16; 256];
+        loop {
+            let mut length = name.len() as u32;
+            let next = found.len() as u32;
+            let r = unsafe { RegEnumKeyExW(open, next, name.as_mut_ptr(), &mut length, std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) };
+            if r != ERROR_SUCCESS {
+                break;
+            }
+            found.push(String::from_utf16_lossy(&name[..length as usize]));
+        }
+        unsafe { RegCloseKey(open) };
+        found
     }
 
     pub fn write(key: &str, value: &str, data: &str) -> Result<(), String> {

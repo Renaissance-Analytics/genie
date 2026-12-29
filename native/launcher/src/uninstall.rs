@@ -4,7 +4,7 @@
 //! - `refusal`: the code root may not be a filesystem root, nor be or hold the home folder or the data root. Checked
 //!   before anything is stopped or removed.
 //! - `remove_owned`: the track builds state.json names (current and previous) and every `<build>.partial` (names that are
-//!   track builds: only the launcher makes them), the trusted keys, state.json and its lock; then a track folder, and the code root
+//!   track builds: only the launcher makes them), the program above the client's builds (forward.rs), the trusted keys, state.json and its lock; then a track folder, and the code root
 //!   itself, only when nothing else is left in it. Anything else in the code root is kept.
 
 use crate::keys::TRUSTED_KEYS_FILE;
@@ -122,6 +122,12 @@ pub fn remove_owned(roots: &Roots) -> Result<Vec<PathBuf>, String> {
                 if is_partial && entry.path().is_dir() {
                     remove_dir(&entry.path(), &mut removed)?;
                 }
+            }
+        }
+        if track == Track::Client {
+            // One that is showing its message cannot go on Windows: it stays, and the rest of the uninstall goes on.
+            for file in [crate::forward::path(roots), crate::forward::partial(roots)] {
+                let _ = remove_file(&file, &mut removed);
             }
         }
         remove_if_empty(&dir, &mut removed);

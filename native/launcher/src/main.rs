@@ -6,6 +6,10 @@
 //!   genie                         open Genie, as the Start menu and the desktop entry run it: with a launcher already
 //!                                 running, ask it for a window and exit; else run the launcher (one per user), start
 //!                                 the host (profile both) and open a client window
+//!   genie open [--url <genie://link> | --host <address> | --show <page>]
+//!                                 the same, and the window is told what it was asked for: a client program started past
+//!                                 the launcher hands over so (Tynn #1456). `genie <genie://link>`, as the Linux desktop
+//!                                 entry gives a link, is `open --url`
 //!   genie serve | --hidden        run the launcher alone: its control wire and its tray, until it is ended
 //!   genie --logon                 what the logon entry runs (L5): the logon table decides; with nothing to start it exits
 //!                                 (Genie stays down until it is opened), else the host and, unless start-minimised, a
@@ -42,7 +46,23 @@ fn main() -> ExitCode {
         // No DLL is loaded from the working folder or PATH: System32 only (the planted-DLL class of #1031's RCE).
         windows_sys::Win32::System::LibraryLoader::SetDefaultDllDirectories(windows_sys::Win32::System::LibraryLoader::LOAD_LIBRARY_SEARCH_SYSTEM32);
     }
-    let args: Vec<OsString> = std::env::args_os().collect();
+    let mut args: Vec<OsString> = std::env::args_os().collect();
+    // Under the client's name, above its builds, this program only starts the launcher (forward.rs), before anything else.
+    if std::env::current_exe().map_or(false, |me| genie_launcher::forward::is_forwarder(&me)) {
+        let given: Vec<String> = args.iter().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+        return match genie_launcher::forward::run(&given) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(why) => {
+                genie_launcher::forward::say(&why);
+                ExitCode::from(LAUNCH_FAILED as u8)
+            }
+        };
+    }
+    // The doctor's own program (doctor.rs), opened by itself: the doctor, never the launcher.
+    if args.len() < 2 && std::env::current_exe().map_or(false, |me| genie_launcher::doctor::is_doctor(&me)) {
+        args.resize(1, OsString::new());
+        args.push("--doctor".into());
+    }
     let first = args.get(1).and_then(|a| a.to_str()).unwrap_or("");
     // The command line (and genie-launch.exe's modes) answer in the terminal that started them; what a person opens stays
     // windowless.
@@ -70,7 +90,17 @@ fn main() -> ExitCode {
     match text.first().map(String::as_str) {
         // `--updated`: what electron-updater's NSIS run starts the installed app with (L9: the bridge's installer
         // starts the launcher so), and Genie opens.
-        None | Some("--updated") => cmd_open(roots),
+        None | Some("--updated") => cmd_open(roots, serde_json::Value::Null),
+        Some("open") => match open_asked(&text[1..]) {
+            Ok(asked) => cmd_open(roots, asked),
+            Err(why) => fail(&why),
+        },
+        // A link as the Linux desktop entry gives it: one address, alone. One Genie does not open from outside opens Genie.
+        Some(link) if link.starts_with(control::GENIE_LINK) => match text.len() {
+            1 if control::routed_host(link) => cmd_open(roots, serde_json::json!({"url": link})),
+            1 => cmd_open(roots, serde_json::Value::Null),
+            _ => fail("a link came with something beside it; nothing was opened"),
+        },
         Some("--doctor") => match control::start_doctor(&roots) {
             Ok(_) => ExitCode::SUCCESS,
             Err(why) => fail(&why),
@@ -92,7 +122,7 @@ fn main() -> ExitCode {
             let Some(from) = from else { return fail("setup needs --from <folder>") };
             match cmd_setup(&roots, from, channel, false).and_then(|_| hand_over_to_installed(&roots)) {
                 Ok(true) => ExitCode::SUCCESS,
-                Ok(false) => cmd_open(roots),
+                Ok(false) => cmd_open(roots, serde_json::Value::Null),
                 Err(why) => fail(&why),
             }
         }
@@ -237,7 +267,7 @@ fn console_probe() {
 }
 
 fn shown_to_a_person(first: Option<&str>) -> bool {
-    matches!(first, None | Some("--updated" | "--logon" | "serve" | "--hidden" | "setup" | "--doctor" | "moving-card"))
+    first.map_or(false, |f| f.starts_with(control::GENIE_LINK)) || matches!(first, None | Some("open" | "--updated" | "--logon" | "serve" | "--hidden" | "setup" | "--doctor" | "moving-card"))
 }
 
 /// Open Genie. A launcher already running is asked for a window; otherwise this one becomes the launcher, starts the host
@@ -329,7 +359,21 @@ fn cmd_logon(roots: Roots) -> ExitCode {
     }
 }
 
-fn cmd_open(roots: Roots) -> ExitCode {
+/// What `genie open` was asked for, as `launcher.openWindow` takes it; refused here, before anything is started.
+fn open_asked(rest: &[String]) -> Result<serde_json::Value, String> {
+    let asked = match rest {
+        [] => serde_json::Value::Null,
+        [option, value] if matches!(option.as_str(), "--url" | "--host" | "--show") => serde_json::json!({ (&option[2..]): value }),
+        _ => return Err("open takes one of --url <genie://link>, --host <address> or --show <page>".to_string()),
+    };
+    control::window_args(&asked).map(|_| asked)
+}
+
+fn cmd_open(roots: Roots, asked: serde_json::Value) -> ExitCode {
+    let args = match control::window_args(&asked) {
+        Ok(a) => a,
+        Err(why) => return fail(&why),
+    };
     let installed = genie_launcher::state::read(&roots.state_file()).ok().and_then(|s| s.track("client").and_then(|t| t.current.clone())).is_some();
     if !installed {
         let Some(from) = packages_beside_me() else {
@@ -339,7 +383,7 @@ fn cmd_open(roots: Roots) -> ExitCode {
             return fail(&why);
         }
     }
-    match control::call_running(&roots, "launcher.openWindow", serde_json::json!([])) {
+    match control::call_running(&roots, "launcher.openWindow", if asked.is_null() { serde_json::json!([]) } else { serde_json::json!([asked]) }) {
         Ok(Some(_)) => return ExitCode::SUCCESS,
         Ok(None) => {}
         Err(why) => return fail(&why),
@@ -347,7 +391,7 @@ fn cmd_open(roots: Roots) -> ExitCode {
     if let Err(why) = private_code_root(&roots) {
         return fail(&why);
     }
-    let opened = control::serve_then(roots, None, |ctx| {
+    let opened = control::serve_then(roots, None, move |ctx| {
         let roots = &ctx.roots;
         control::opened(roots);
         let has_host = genie_launcher::state::read(&roots.state_file()).ok().and_then(|s| s.track("host").and_then(|t| t.current.clone())).is_some();
@@ -356,7 +400,7 @@ fn cmd_open(roots: Roots) -> ExitCode {
                 eprintln!("genie: {why}");
             }
         }
-        if let Err(why) = control::start_watched(ctx, "client", vec!["--open-window".to_string()]) {
+        if let Err(why) = control::start_watched(ctx, "client", args) {
             eprintln!("genie: {why}");
         }
     });
