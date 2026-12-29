@@ -338,7 +338,7 @@ describe('Windows: Hello', () => {
 
     it('GENIE’S OWN PROGRAM IS NOT THERE: refused in one line, nobody is asked, and nothing else is tried', async () => {
         const s = said(YES, IT_IS, { part: null });
-        expect(await settle(s.check)).toMatch(/part of Genie/);
+        expect(await settle(s.check)).toEqual(expect.stringMatching(/part of Genie/));
         expect(await why(s.check.ask(ASK))).toMatch(/part of Genie/);
         expect([s.ran, s.asked]).toEqual([[], []]);
         // Gone after it was looked at.

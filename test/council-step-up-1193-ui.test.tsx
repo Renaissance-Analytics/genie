@@ -54,7 +54,7 @@ describe('the switches in a council’s settings', () => {
         await show(settings());
         expect(has('[data-council-help="check"]')).toBe(false);
         await press('[data-council-ask-help="check"]');
-        expect(at('[data-council-help="check"]').textContent).toBe('It asks this computer whether the person at it confirms; it does not protect against a program that already changes Genie’s own files under your account.');
+        expect(host.querySelector('[data-council-help="check"]')?.textContent).toBe('It asks this computer whether the person at it confirms; it does not protect against a program that already changes Genie’s own files under your account.');
         await press('[data-council-ask-help="check"]');
         expect(has('[data-council-help="check"]')).toBe(false);
     });
@@ -139,7 +139,7 @@ describe('the prompt', () => {
         expect(p.answers.at(-1)).toEqual(['p2', null]);
     });
 
-    it.each([['none', undefined], ['not known', async () => null], ['a failure', async (): Promise<string | null> => { throw new Error('x'); }]] as const)('A WINDOW THAT CANNOT SAY WHICH IT IS (%s) says so to the host, which refuses it: it never waits', async (_name, number) => {
+    it.each([['none', undefined], ['not known', async (): Promise<string | null> => null], ['a failure', async (): Promise<string | null> => { throw new Error('x'); }]] as const)('A WINDOW THAT CANNOT SAY WHICH IT IS (%s) says so to the host, which refuses it: it never waits', async (_name, number) => {
         const p = shown(number);
         p.emit(ask('p1', { confirm: true }));
         await press('[data-action="elevation-allow"]');
