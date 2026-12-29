@@ -1412,7 +1412,7 @@ export class AgentSession {
                 if (!this.#inTurn) throw error;
             }
         }
-        this.#noteTold(by, context);
+        this.#noteTold(text, by, context);
         const id = this.#queuePrompt(text, by, sent, context);
         this.#options.onQueuedBehind?.();
         this.#steerIntoTurn(id);
@@ -1581,7 +1581,7 @@ export class AgentSession {
         if (!this.running) throw new Error('session is not running');
         // Withdrawn by the person while the record that owes it was being read (Tynn #843): never handed over.
         if (this.hasQueuedPrompt(id) || this.#withdrawn.has(id)) return;
-        this.#noteTold(by, context);
+        this.#noteTold(text, by, context);
         this.#afterTurn.push({ id, text, by, sent, context, ...(options.unwritten ? { unwritten: true as const } : {}) });
         // WAITING IN THIS RUN (Tynn #1089): handed over, it is no longer "undelivered" — the owner's message read "Not
         // delivered. Kept for you to send again." while it waited here. `sent` follows when it goes.
@@ -2089,7 +2089,7 @@ export class AgentSession {
     prompt(text: string, by: string | null = null, sent: { content: readonly PromptBlock[]; attachments: readonly string[] } | null = null, context: PromptContext = {}): string | null {
         if (!this.#driver) throw new Error('session is not started');
         if (by === 'you') this.resumeAfterStop();
-        this.#noteTold(by, context);
+        this.#noteTold(text, by, context);
         this.#stalled = null;
         if (this.#held || this.#starting || this.#options.mayTakeWork?.() === false) return this.#queuePrompt(text, by, sent, context);
         this.#send(text, by, sent, true, context);
@@ -2210,7 +2210,9 @@ export class AgentSession {
         return this.#toldByGenie;
     }
     #toldByGenie = false;
-    #noteTold(by: string | null, context: PromptContext): void {
+    #noteTold(text: string, by: string | null, context: PromptContext): void {
+        // Told to continue after a limit or an overload: that is a turn of this run, not what it did before.
+        if (text.startsWith(LIMIT_RESUME_PROMPT) || text.startsWith(OVERLOAD_RESUME_PROMPT)) return;
         if (by === 'genie' && context.retold !== true && context.foldedAs === undefined && !context.mail?.length) this.#toldByGenie = true;
     }
 
