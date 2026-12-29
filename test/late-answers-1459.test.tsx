@@ -61,7 +61,7 @@ let root: Root, box: HTMLElement;
 beforeEach(() => { g.IS_REACT_ACT_ENVIRONMENT = true; page.props = null; window.location.hash = '#genie://dashboard'; box = document.createElement('div'); document.body.append(box); root = createRoot(box); });
 afterEach(async () => { await act(async () => { root.unmount(); }); box.remove(); window.location.hash = ''; });
 const props = () => page.props as ShellProps;
-const shown = () => props().features.settings?.values?.mark;
+const shown = () => props().features?.settings?.values?.mark;
 const draw = async (host: Host) => { await act(async () => { root.render(<App bridge={host.bridge} />); }); await act(async () => { await new Promise((r) => { setTimeout(r, 20); }); }); };
 
 /** Every way this window asks the host for something and takes the answer; `done` = what the place that asked is told after it. */

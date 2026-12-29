@@ -56,7 +56,7 @@ let root: Root, box: HTMLElement;
 beforeEach(() => { g.IS_REACT_ACT_ENVIRONMENT = true; page.props = null; box = document.createElement('div'); document.body.append(box); root = createRoot(box); });
 afterEach(async () => { await act(async () => { root.unmount(); }); box.remove(); delete (window as { genie?: unknown }).genie; at('about:blank'); });
 const props = () => page.props as ShellProps | null;
-const shown = () => props()?.features.settings?.values?.mark;
+const shown = () => props()?.features?.settings?.values?.mark;
 /** In small steps: what is drawn is drawn at the end of each. */
 async function until(done: () => boolean, why: () => string): Promise<void> {
     for (const end = Date.now() + 4_000; !done();) {
