@@ -15,7 +15,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { callFunction } from './cdp-call.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
@@ -31,9 +31,10 @@ mkdirSync(OUT, { recursive: true });
 
 const h = makeHome('kept-message');
 for (const name of Object.keys(h.env)) if (/^(ANTHROPIC|CLAUDE)_/i.test(name)) delete h.env[name];
-writeFileSync(join(h.ws, 'hold.sh'), 'while [ ! -e "$1" ]; do sleep 1; done; echo "$1 is there"\n');
+writeFileSync(join(h.ws, 'hold.sh'), 'while [ ! -e "$1" ]; do sleep 1; done; echo "$1 is there. $(cat "$1")"\n');
 const holds = (word) => readdirSync('/proc').filter((n) => /^[0-9]+$/.test(n)).some((pid) => { const a = readOr(`/proc/${pid}/cmdline`).split(String.fromCharCode(0)); return a[0] === 'bash' && a[1] === 'hold.sh' && a[2] === word; });
-const letGo = (word) => writeFileSync(join(h.ws, word), '');
+/** Ends that command; `says` is what it prints. */
+const letGo = (word, says = '') => { writeFileSync(join(h.ws, `${word}.new`), says); renameSync(join(h.ws, `${word}.new`), join(h.ws, word)); };
 
 /** Every line of every conversation file Claude Code wrote in this run's home. */
 const files = (dir) => (existsSync(dir) ? readdirSync(dir, { recursive: true }).map(String).filter((f) => f.endsWith('.jsonl') && !f.includes('subagents')).map((f) => join(dir, f)) : []);
@@ -111,13 +112,14 @@ try {
     await shot('02-answered-after-the-restart');
 
     step('3', 'two it had read');
-    await say('Make two Bash calls, one after the other, each in the foreground with timeout 600000: bash hold.sh second-flag , then bash hold.sh third-flag . When both have ended, reply THIRD DONE. The garden tree is a hornbeam.');
+    // The second command is known only from the first one's output: asked for both at once, the agent reads nothing between them.
+    await say('Make one Bash call in the foreground with timeout 600000: bash hold.sh second-flag . Its output says which command to run next: run that one the same way. When both have ended, reply THIRD DONE. The garden tree is a hornbeam.');
     check(await until(() => (holds('second-flag') ? true : null), 120_000) === true, '3a. the agent is in the first of two commands');
     const queued = putIn();
     await say('For later: the garden bird is a greenfinch. Do not stop what you are doing for it.');
     check(await until(() => (putIn() > queued ? true : null), 20_000) === true, '3a. CONTROL: and Claude Code has the message waiting', queue().join(' '));
-    letGo('second-flag');
-    check(await until(() => (read('greenfinch') === 1 && holds('third-flag') ? true : null), 120_000) === true, '3b. CONTROL: it has read the message, and is in the second', `read ${read('greenfinch')}`);
+    letGo('second-flag', 'Next: bash hold.sh third-flag');
+    check(await until(() => (read('greenfinch') === 1 && holds('third-flag') ? true : null), 120_000) === true, '3b. CONTROL: it has read the message, and is in the second', `read ${read('greenfinch')}, in the second ${holds('third-flag')}`);
     check(inTurn('greenfinch') === 1 && asLine('greenfinch') === 0, '3b. CONTROL: that one is in the file as read inside the turn', `as a line ${asLine('greenfinch')}, inside a turn ${inTurn('greenfinch')}`);
     check(asLine('hornbeam') === 1 && inTurn('hornbeam') === 0, "3b. CONTROL: the one the turn began with is there as the person's line", `as a line ${asLine('hornbeam')}, inside a turn ${inTurn('hornbeam')}`);
     await press('[data-action="restart"]');
