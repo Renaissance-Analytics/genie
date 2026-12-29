@@ -12,7 +12,7 @@ import { PluginsPage } from './PluginsPage.js';
 import { MarketplacePane } from './MarketplacePane.js';
 import type { MarketplaceApi } from '../../core/marketplace.js';
 import { SOUND_FILE_EXTENSIONS } from '../../core/custom-sound.js';
-import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { isTypingTarget } from '../../core/keys.js';
 import { TynnTooOldContext, TynnTooOldNotice } from './TynnTooOldNotice.js';
 import { McpServerPanel } from './McpServerPanel.js';
@@ -1327,16 +1327,16 @@ export function ToolchainCheckBar({ tc, busy, onAction }: { tc: ToolchainData | 
     const at = tc?.checkedAt ?? null;
     return (
         <>
-            <span data-toolchain-checked={at ?? ''} className="ml-auto hidden w-28 truncate whitespace-nowrap text-right text-xs text-[var(--fg-3)] @min-[700px]:inline" {...(at !== null ? { title: new Date(at).toLocaleString() } : {})}>
+            <span data-toolchain-checked={at ?? ''} className="hidden w-28 truncate whitespace-nowrap text-right text-xs text-[var(--fg-3)] @min-[700px]:inline" {...(at !== null ? { title: new Date(at).toLocaleString() } : {})}>
                 {at === null ? 'Not checked yet' : `Checked ${agoText(at, Date.now())}`}
             </span>
             {running ? (
-                <Button size="xs" type="button" color="red" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap" data-action="toolchain-check-stop" onClick={() => onAction({ kind: 'toolchain.stopCheck' })}>
-                    <Icon name="square" size="xs" /><span className="hidden @min-[440px]:inline">Stop</span>
+                <Button size="xs" type="button" color="red" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap @min-[540px]:min-w-32" data-action="toolchain-check-stop" aria-label="Stop" title="Stop the check" onClick={() => onAction({ kind: 'toolchain.stopCheck' })}>
+                    <Icon name="square" size="xs" /><span className="hidden @min-[540px]:inline">Stop</span>
                 </Button>
             ) : (
-                <Button size="xs" type="button" labelClassName="contents" className="ml-auto shrink-0 gap-1.5 whitespace-nowrap @min-[440px]:ml-0" data-action="toolchain-check-updates" aria-label="Check for updates" title={at === null ? 'Not checked yet' : `Checked ${agoText(at, Date.now())}`} disabled={busy} onClick={() => onAction({ kind: 'toolchain.checkUpdates' })}>
-                    <Icon name="refresh-cw" size="xs" /><span className="hidden @min-[440px]:inline">Check for updates</span>
+                <Button size="xs" type="button" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap @min-[540px]:min-w-32" data-action="toolchain-check-updates" aria-label="Check for updates" title={at === null ? 'Not checked yet' : `Checked ${agoText(at, Date.now())}`} disabled={busy} onClick={() => onAction({ kind: 'toolchain.checkUpdates' })}>
+                    <Icon name="refresh-cw" size="xs" /><span className="hidden @min-[540px]:inline">Check for updates</span>
                 </Button>
             )}
         </>
@@ -1458,20 +1458,22 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
     return (
         // ONE TITLE (Tynn #1062): Settings already heads this page "Toolchain"; the surface brings only its toolbar.
         <div ref={surface} data-surface="toolchain" className="@container flex h-full min-h-0 flex-1 flex-col">
-            <div data-toolchain-toolbar="" className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-2 border-b border-[var(--border-1)] px-4 py-2.5 @min-[440px]:gap-x-3 @min-[440px]:px-6">
-                {tc !== null ? <ToolchainTallies tally={tally} /> : null}
+            {/* NOTHING IN IT MOVES, AND NOTHING BELOW IT (Tynn #1522): as many lines as this width needs with every button there and the longest counts,
+                whichever of them there are now. What comes and goes, "Fix N problems", is the first of the group, so the others stay where they are. */}
+            <div data-toolchain-toolbar="" className="grid shrink-0 grid-cols-1 grid-rows-[1.25rem_2rem] items-center gap-y-1.5 border-b border-[var(--border-1)] px-4 py-2.5 @min-[440px]:px-6 @min-[960px]:grid-cols-[minmax(0,1fr)_auto] @min-[960px]:grid-rows-[2rem] @min-[960px]:gap-x-3">
+                <div className="min-w-0 overflow-hidden">{tc !== null ? <ToolchainTallies tally={tally} /> : null}</div>
                 {/* ONE GROUP, KEPT TOGETHER ON THE RIGHT (Tynn #1066): "Checked just now" growing into "Checked 8m ago" wrapped
                     "Fix 2 problems" under the counts on one page and not the next. The group never wraps inside itself. */}
-                <div data-toolchain-actions="" className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-2 gap-y-2 @min-[700px]:flex-nowrap @min-[440px]:gap-x-3">
-                    <ToolchainCheckBar tc={tc} busy={busy !== null} onAction={onAction} />
-                    <Button size="xs" type="button" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap" aria-label="Check and repair" title="Check and repair" disabled={busy !== null} onClick={() => onAction({ kind: 'toolchain.repair' })}>
-                        <Icon name="stethoscope" size="xs" /><span className="hidden @min-[440px]:inline">Check and repair</span>
-                    </Button>
+                <div data-toolchain-actions="" className="flex min-w-0 flex-nowrap items-center justify-end gap-x-2 @min-[440px]:gap-x-3">
                     {fixable.length > 0 ? (
-                        <Button size="sm" type="button" color="blue" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap" data-action="toolchain-fix-all" disabled={running || fix !== null} loading={fix !== null} title={`Fixes: ${problems.filter((p) => p.action !== null).map((p) => p.title).join('; ')}`} onClick={() => setFix({ queue: fixable, waiting: false, refusals: refusals.length })}>
+                        <Button size="sm" type="button" color="blue" labelClassName="contents" className="min-w-[8.75rem] shrink-0 gap-1.5 whitespace-nowrap" data-action="toolchain-fix-all" disabled={running || fix !== null} loading={fix !== null} title={`Fixes: ${problems.filter((p) => p.action !== null).map((p) => p.title).join('; ')}`} onClick={() => setFix({ queue: fixable, waiting: false, refusals: refusals.length })}>
                             <Icon name="wrench" size="xs" />Fix {fixable.length} {fixable.length === 1 ? 'problem' : 'problems'}
                         </Button>
                     ) : null}
+                    <ToolchainCheckBar tc={tc} busy={busy !== null} onAction={onAction} />
+                    <Button size="xs" type="button" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap @min-[540px]:min-w-32" aria-label="Check and repair" title="Check and repair" disabled={busy !== null} onClick={() => onAction({ kind: 'toolchain.repair' })}>
+                        <Icon name="stethoscope" size="xs" /><span className="hidden @min-[540px]:inline">Check and repair</span>
+                    </Button>
                 </div>
             </div>
             {tc === null ? (
@@ -1534,16 +1536,16 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
 
 /** The counts, on ONE line in the toolbar (Tynn #1062: three big tiles took a screen's worth of room): ready, updates, need you. */
 function ToolchainTallies({ tally }: { tally: ReturnType<typeof toolchainTally> }) {
-    const item = (id: string, n: number, word: string, dot: string) => (
+    const item = (id: string, n: number, word: ReactNode, dot: string) => (
         <span data-tally={id} className={`inline-flex items-center gap-1.5 ${n === 0 && id !== 'ready' ? 'text-[var(--fg-3)]' : 'text-[var(--fg-1)]'}`}>
             <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${n === 0 && id !== 'ready' ? 'bg-[var(--fg-4)]' : dot}`} />
             <b className="font-semibold">{n}</b><span>{word}</span>
         </span>
     );
     return (
-        <div data-toolchain-tallies="" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+        <div data-toolchain-tallies="" className="flex items-center gap-x-3 whitespace-nowrap text-xs">
             {item('ready', tally.ready, 'ready', 'bg-[var(--success)]')}
-            {item('updates', tally.updates, `${tally.updates === 1 ? 'update' : 'updates'}${tally.security > 0 ? ` · ${tally.security} security` : ''}`, 'bg-[var(--warning)]')}
+            {item('updates', tally.updates, <>{tally.updates === 1 ? 'update' : 'updates'}{tally.security > 0 ? <span className="hidden @min-[440px]:inline">{` · ${tally.security} security`}</span> : null}</>, 'bg-[var(--warning)]')}
             {item('need-you', tally.needYou, 'need you', 'bg-[var(--danger)]')}
         </div>
     );
