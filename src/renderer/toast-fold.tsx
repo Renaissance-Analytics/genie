@@ -1,6 +1,7 @@
 import { Button, Icon } from '@particle-academy/react-fancy';
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toastsTight } from '../core/approval-toasts.js';
+import { firstCouncilDeckId as cardOf } from '../core/council-deck.js';
 import { ShownContext, useShown } from './kept-tabs.js';
 
 /**
@@ -10,6 +11,8 @@ import { ShownContext, useShown } from './kept-tabs.js';
  *
  * A FOLDED CARD IS KEPT, ONLY NOT SHOWN: a note begun in it is there when it is opened again. It counts as out of sight
  * (`ShownContext`), so no key answers it and its buttons rest when it comes up (approval-hold.ts).
+ *
+ * A council's request that says something else by now has another id and is the same card (`cardOf`, Tynn #1288): it stays open.
  */
 export interface ToastRoom {
     readonly tight: boolean;
@@ -20,10 +23,11 @@ export interface ToastRoom {
 export const ToastRoomContext = createContext<ToastRoom>({ tight: false, open: null, onOpen: () => {} });
 
 /**
- * For the Shell: `cards` are the ids drawn, the first in the corner; `wanted` one that is to be open now (an answer that came
+ * For the Shell: `ids` are the cards drawn, the first in the corner; `wantedId` one that is to be open now (an answer that came
  * back, a link to it), which opens once each time it becomes another. `page` goes on the page column.
  */
-export function useToastRoom(cards: readonly string[], wanted: string | null): { room: ToastRoom; page: (el: HTMLElement | null) => void } {
+export function useToastRoom(ids: readonly string[], wantedId: string | null): { room: ToastRoom; page: (el: HTMLElement | null) => void } {
+    const cards = ids.map(cardOf), wanted = wantedId === null ? null : cardOf(wantedId);
     const [page, setPage] = useState<HTMLElement | null>(null);
     const [tight, setTight] = useState(false);
     const [chosen, setChosen] = useState<string | null>(null);
@@ -37,7 +41,7 @@ export function useToastRoom(cards: readonly string[], wanted: string | null): {
             was = now;
             // The card the person is in stays the open one when the page gets small around it.
             const inside = now ? document.activeElement?.closest('[data-toast-fold]')?.getAttribute('data-toast-id') : null;
-            if (inside) setChosen(inside);
+            if (inside) setChosen(cardOf(inside));
             setTight(now);
         };
         // Before the first paint, and then as it changes.
@@ -47,18 +51,18 @@ export function useToastRoom(cards: readonly string[], wanted: string | null): {
         return () => watch.disconnect();
     }, [page]);
     const [asked, setAsked] = useState<string | null>(null);
-    if (asked !== wanted) setAsked(wanted);
-    const want = asked !== wanted && wanted !== null ? wanted : chosen;
+    if (asked !== wantedId) setAsked(wantedId);
+    const want = asked !== wantedId && wanted !== null ? wanted : chosen;
     const open = want !== null && cards.includes(want) ? want : cards[0] ?? null;
     if (open !== chosen && open !== null && (tight || (wanted !== null && want === wanted))) setChosen(open);
-    return { room: useMemo(() => ({ tight, open, onOpen: setChosen }), [tight, open]), page: setPage };
+    return { room: useMemo(() => ({ tight, open, onOpen: (id) => setChosen(cardOf(id)) }), [tight, open]), page: setPage };
 }
 
 /** One card of the column, or its line. `title` is what the line says, `needs` that it waits for the person. */
 export function ToastFold({ id, title, needs = false, children }: { id: string; title: string; needs?: boolean; children: ReactNode }) {
     const { tight, open, onOpen } = useContext(ToastRoomContext);
     const shown = useShown();
-    const folded = tight && open !== id;
+    const folded = tight && open !== cardOf(id);
     const card = useRef<HTMLDivElement | null>(null);
     const pressed = useRef(false);
     // The line that was pressed is gone: the keyboard goes on in the card.
