@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { entryFor } from '../src/core/entry-mode.js';
 import { LAUNCHER_WORDS, QUIT_ARG, QUIT_DATA, launchDecision, protocolLinkIn, restartArgs, secondInstanceAction, wellFormedGenieUrl } from '../src/core/quit-flag.js';
 import { genieUrlRoutes } from '../src/core/tynn-sign-in.js';
 
@@ -123,6 +124,27 @@ describe('launchDecision — an address is read the same way wherever the launch
     });
     it('a second instance never boots (unchanged)', () => {
         expect(launchDecision({ argv: [EXE, '--', OAUTH], primary: false }).kind).toBe('exit');
+    });
+});
+
+describe('entryFor — with an address present the start is Genie’s own, whatever stands beside it', () => {
+    const WORDS = { '--doctor': 'doctor', '--updater': 'updater', '--genie-browser': 'browser' } as const;
+    it('takes none of the words that start another part of Genie beside an address, before or after it', () => {
+        for (const word of Object.keys(WORDS)) for (const address of [OAUTH, 'genie://dashboard', 'GENIE:x']) {
+            expect(entryFor([EXE, '--', address, word]), word).toBe('main');
+            expect(entryFor([EXE, word, address]), word).toBe('main');
+        }
+    });
+    it('and that start then opens nothing', () => {
+        for (const word of Object.keys(WORDS)) expect(launchDecision({ argv: [EXE, '--', OAUTH, word], primary: true }).kind, word).toBe('exit');
+    });
+    it('CONTROL: without an address each word starts its own part, a tray page beside it or not; a plain start is Genie', () => {
+        for (const [word, part] of Object.entries(WORDS)) {
+            expect(entryFor([EXE, word])).toBe(part);
+            expect(entryFor(['/x/electron', '/repo', word, '--no-sandbox'])).toBe(part);
+            expect(entryFor([EXE, '--show', 'genie://settings', word])).toBe(part);
+        }
+        for (const plain of [[EXE], [EXE, '--open-window'], [EXE, '--hidden'], [EXE, '-Embedding'], [EXE, '--', OAUTH]]) expect(entryFor(plain)).toBe('main');
     });
 });
 

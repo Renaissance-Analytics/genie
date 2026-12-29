@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { ENGINE_PROTOCOL } from '../src/core/engine-protocol.js';
 import { openedPastTheLauncher, programForLinks } from '../src/core/launcher-link.js';
+import { moreThanAnAddress } from '../src/core/quit-flag.js';
 import type { LineTransport } from '../src/core/line-transport.js';
 import { launcherOwnsHost, launcherProgram, type LauncherPlacePorts } from '../src/main/launcher-place.js';
 import { legacyLinkToHost } from '../src/main/legacy-host-start.js';
@@ -88,6 +89,27 @@ describe('where the launcher is', () => {
     });
 });
 
+describe('an address with more beside it, and no launcher behind it', () => {
+    const link = 'genie://workstation/open?id=1';
+    it('is one that opens nothing, whatever the word and wherever it stands', () => {
+        for (const argv of [['--', link, '--open-window'], [link, '--host', 'relay:abc'], ['--quit', link], ['--', link, '--doctor'], ['--show', 'genie://settings', link], ['--', link, `${link}2`], ['--', 'genie:x', 'y']]) {
+            expect(moreThanAnAddress([CLIENT, ...argv]), argv.join(' ')).toBe(true);
+        }
+    });
+    it('CONTROL: an address alone, and every start without one, is not', () => {
+        for (const argv of [['--', link], [link], [], ['--open-window'], ['-Embedding'], ['--quit'], ['--doctor'], ['--host', 'relay:abc'], ['--show', 'genie://settings'], ['--hidden', '--no-sandbox']]) {
+            expect(moreThanAnAddress([CLIENT, ...argv]), argv.join(' ')).toBe(false);
+        }
+    });
+    it('is read before the launcher is started and before an open window is asked', () => {
+        const entry = readFileSync('src/main/entry.ts', 'utf8');
+        const refused = entry.indexOf("openedPastTheLauncher(process.execPath, process.env) && moreThanAnAddress(process.argv)) {");
+        expect(refused).toBeGreaterThan(0);
+        expect(entry.slice(refused, entry.indexOf('} else', refused))).toContain('app.exit(0);');
+        for (const later of ["import('./through-launcher-process.js')", "import('./main.js')"]) expect(entry.indexOf(later), later).toBeGreaterThan(refused);
+    });
+});
+
 describe('what is handed to it', () => {
     it('a genie:// link, another computer’s host and a page of the tray; nothing else', () => {
         expect(handedArgs([CLIENT, 'genie://workstation/open?id=1'])).toEqual(['open', '--url', 'genie://workstation/open?id=1']);
@@ -134,6 +156,18 @@ describe('opening through it', () => {
         const r = run([125, 0]);
         expect(await openThroughLauncher(r.ports, [CLIENT, 'genie://workstation/open?id=1'])).toBeNull();
         expect(r.started).toEqual([[PLACE, 'open', '--url', 'genie://workstation/open?id=1'], [PLACE]]);
+    });
+
+    it('CONTROL: the entry’s own address, a shortcut’s own word with no address, a notice, a host and a page of the tray still start it', async () => {
+        const link = 'genie://workstation/open?id=1';
+        for (const [argv, asked] of [
+            [['--', link], ['open', '--url', link]], [[], []], [['--open-window'], []], [['-Embedding'], []],
+            [['--host', 'relay:abc'], ['open', '--host', 'relay:abc']], [['--show', 'genie://settings'], ['open', '--show', 'genie://settings']],
+        ] as const) {
+            const r = run([0]);
+            expect(await openThroughLauncher(r.ports, [CLIENT, ...argv])).toBeNull();
+            expect(r.started, argv.join(' ')).toEqual([[PLACE, ...asked]]);
+        }
     });
 
     it('says so when it is not there, cannot start or ends with an error', async () => {
