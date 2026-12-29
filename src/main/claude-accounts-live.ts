@@ -6,7 +6,7 @@ import { claudePlanName, MAX_UNSURE, planName, type ClaudePlanFacts } from '../c
 import { StillThere } from '../core/cli-readings.js';
 import { signedOutLive } from '../core/refused-sign-ins.js';
 import type { KnownAccount } from '../core/switch-offer.js';
-import { USAGE_FAILURE, type UsageFailure } from '../core/usage-failure.js';
+import { homeOtherAccount, USAGE_FAILURE, type UsageFailure } from '../core/usage-failure.js';
 
 /**
  * EACH CLAUDE ACCOUNT'S LIVE STATE (Tynn #1011), asked of Claude Code itself with prism-acp's `describe` (`claude auth status
@@ -82,7 +82,7 @@ export async function usageReadRefusal(account: AccountRecord, ports: WhoIsSigne
     if (whose === 'its') return null;
     if (whose === null) return { code: USAGE_FAILURE.whoUnknown, detail: `${cli} could not be asked who is signed in` };
     return whose === 'other'
-        ? { code: USAGE_FAILURE.homeOtherAccount, detail: `${cli}'s default home is signed in to another account now` }
+        ? homeOtherAccount(account.provider)
         : { code: USAGE_FAILURE.signedOut, detail: `${cli} says nobody is signed in here` };
 }
 
@@ -151,6 +151,7 @@ export function accountsToOffer(all: readonly AccountRecord[], views: Readonly<P
 export interface SignedOutBook {
     readonly mark: () => number;
     readonly told: (id: string, signedIn: boolean, since: number) => void;
+    readonly elsewhere: (id: string, since: number) => void;
     readonly replaced: (id: string, since: number) => void;
     readonly over: (view: Readonly<Record<string, ClaudeAccountLive>>, ids: readonly string[]) => Readonly<Record<string, ClaudeAccountLive>>;
 }
@@ -237,7 +238,7 @@ abstract class AccountsLive {
         const next = await this.read(since);
         const before = JSON.stringify(this.#view);
         this.#view = next;
-        for (const [id, live] of Object.entries(next)) { if (live.elsewhere) this.#out?.replaced(id, since); else this.#out?.told(id, live.signedIn, since); }
+        for (const [id, live] of Object.entries(next)) { if (live.elsewhere) this.#out?.elsewhere(id, since); else this.#out?.told(id, live.signedIn, since); }
         if (JSON.stringify(next) !== before) this.#changed();
     }
 }
