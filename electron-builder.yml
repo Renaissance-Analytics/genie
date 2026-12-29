@@ -92,6 +92,11 @@ afterPack: ./scripts/after-pack.cjs
 # this on, opening one with no keyring destroys what is in it.
 electronFuses:
   enableCookieEncryption: true
+  # A shipped client does not take the Node inspector command-line arguments: the fuse is off at the binary, and
+  # scripts/ci/check-fuses.mjs reads it back on the packaged client. The in-process profiler (src/main/main.ts,
+  # node:inspector Session) does not use those arguments and is unaffected. RunAsNode stays ON: the host and the
+  # spawn/session/plugin runners all run Electron as Node (ELECTRON_RUN_AS_NODE=1); turning it off breaks them.
+  enableNodeCliInspectArguments: false
 
 # ─────────────────────────────────────────────────────────────────────────────────────────
 # PUBLISH — and the pairs this half belongs to.

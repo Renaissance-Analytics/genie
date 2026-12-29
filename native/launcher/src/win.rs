@@ -49,9 +49,9 @@ use windows_sys::Win32::System::Pipes::{
 };
 use windows_sys::Win32::System::Threading::{
     CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess, GetExitCodeProcess, InitializeProcThreadAttributeList,
-    OpenProcessToken, ResumeThread, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject, CREATE_BREAKAWAY_FROM_JOB,
+    OpenProcess, OpenProcessToken, ResumeThread, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject, CREATE_BREAKAWAY_FROM_JOB,
     CREATE_NEW_PROCESS_GROUP, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, DETACHED_PROCESS, EXTENDED_STARTUPINFO_PRESENT, INFINITE,
-    PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, STARTF_USESHOWWINDOW, STARTF_USESTDHANDLES, STARTUPINFOEXW,
+    PROCESS_INFORMATION, PROCESS_SYNCHRONIZE, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, STARTF_USESHOWWINDOW, STARTF_USESTDHANDLES, STARTUPINFOEXW,
 };
 
 fn say(what: &str, error: u32) {
@@ -185,6 +185,26 @@ pub(crate) fn wait_for_code(h: HANDLE) -> Option<i32> {
         GetExitCodeProcess(h, &mut code)
     };
     (read != 0).then_some(code as i32)
+}
+
+/// A running process, held: for as long as this is kept Windows gives its number to no other process.
+pub(crate) struct Held(usize);
+impl Held {
+    /// `None` when there is no such process any more.
+    pub(crate) fn open(pid: u32) -> Option<Held> {
+        let h = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+        (!h.is_null()).then_some(Held(h as usize))
+    }
+
+    /// Waits until it has ended. It asks nothing meanwhile: Windows wakes this thread.
+    pub(crate) fn ended(&self) {
+        unsafe { WaitForSingleObject(self.0 as HANDLE, INFINITE) };
+    }
+}
+impl Drop for Held {
+    fn drop(&mut self) {
+        close(self.0 as HANDLE);
+    }
 }
 
 pub(crate) fn close(h: HANDLE) {

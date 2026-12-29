@@ -1,4 +1,4 @@
-import { isAbsolute } from 'node:path';
+import { isAbsolute, win32 } from 'node:path';
 import { parseTrackBuild } from './protocol-version.js';
 
 /**
@@ -38,6 +38,25 @@ export function clientBuildOf(execPath: string): string | null {
     const [program, build, track] = execPath.split(/[\\/]/).reverse();
     if (track !== 'client' || !build || !/^genie-client(\.exe)?$/i.test(program ?? '')) return null;
     return !build.includes('+') && parseTrackBuild(build) !== null ? build : null;
+}
+
+/**
+ * OPENED PAST THE LAUNCHER (Tynn #1456): the client's own program, and no launcher named itself. A shortcut, a genie:// link
+ * and a pressed notice start it so. A development tree and a Genie of one program are not in a client folder.
+ */
+export function openedPastTheLauncher(execPath: string, env: Readonly<Record<string, string | undefined>>): boolean {
+    return clientBuildOf(execPath) !== null && launcherLink(env) === null;
+}
+
+/**
+ * THE PROGRAM A genie:// LINK STARTS (Tynn #1456). On Windows this client's own build is removed two updates later, so the
+ * links name the launcher's program above the builds, `<code>/client/genie-client.exe` (native/launcher/src/forward.rs),
+ * where it stands. `null`: this program, as Electron has it.
+ */
+export function programForLinks(execPath: string, platform: NodeJS.Platform, exists: (file: string) => boolean): string | null {
+    if (platform !== 'win32' || clientBuildOf(execPath) === null) return null;
+    const above = win32.join(win32.dirname(win32.dirname(execPath)), win32.basename(execPath));
+    return exists(above) ? above : null;
 }
 
 /** How main hands that build to its window's preload (an argument of the page's process). */

@@ -4,7 +4,7 @@
  * "What the CI rows become"). One script, four rows, both OSes:
  *
  *   node scripts/launcher-updates-row.mjs --row client-only-update | host-update | host-update-rollback | launcher-self-update
- *                                              | host-update-slow-tools | host-update-rollback-hung | version-skew
+ *                                              | host-update-slow-tools | host-update-rollback-hung | version-skew | links
  *
  * EVERY ROW starts the same way. A home of its own (HOME, USERPROFILE, APPDATA, LOCALAPPDATA, XDG_CONFIG_HOME,
  * XDG_DATA_HOME), seeded with smoke-seed.mjs. The package-tracks row's signed packages (release/tracks/packages, the build
@@ -78,6 +78,13 @@
  *   Once a track release is published, OLD is meant to be that release (version-skew-client-new-host-old-<os>.png,
  *   version-skew-client-old-host-new-<os>.png).
  *
+ * links  Nothing is offered. genie:// addresses opened through the system's own handler (xdg-open, Start-Process) and
+ *   answered by the INSTALLED client: a sign-in and another computer's window, each with no window open and with one open,
+ *   and an address Genie does not know, which only opens Genie. The client's build is on trial each time, so a start that
+ *   ended by itself would be counted: none is. The host, the providers and their ticks go on. The sign-in's code is made
+ *   up and never leaves the machine (HTTPS_PROXY names a port nothing answers on): the proof is that Genie took it and says
+ *   it could not be used (links-<step>-<os>.png).
+ *
  * RESTORE ONCE (vm-host-update-linux.sh and vm-windows-update.ps1's proof, P6-2, kept): the agents' provider processes are
  * sampled the whole time the update runs (pid and start time, so a reused pid is another process), never only after it.
  * Every provider from before is gone; exactly as many new providers as agents run under the new host, after ten more
@@ -129,7 +136,7 @@ import { dirname, join, resolve } from 'node:path';
  *                              never serves: the launcher ends it and goes back. Three agents, a kept process and a site must
  *                              all run again, with no safe mode, and the screen says each agent's real state.
  */
-const ROWS = ['client-only-update', 'host-update', 'host-update-rollback', 'host-update-slow-tools', 'host-update-rollback-hung', 'launcher-self-update', 'launcher-first', 'version-skew'];
+const ROWS = ['client-only-update', 'host-update', 'host-update-rollback', 'host-update-slow-tools', 'host-update-rollback-hung', 'launcher-self-update', 'launcher-first', 'version-skew', 'links'];
 /** How the NEW host fails: it exits at once, or it never serves. */
 const HOST_BREAKS = { 'host-update-rollback': 'exit', 'host-update-rollback-hung': 'hang' };
 const ROW = (() => { const i = process.argv.indexOf('--row'); return i > 0 ? process.argv[i + 1] : null; })();
@@ -198,6 +205,10 @@ const DEADLINE_MS = Number(process.env.LAUNCHER_ROW_DEADLINE_MS ?? 1_200_000);
 const BUSY = ['draining', 'stopping', 'swapping', 'starting', 'rolling-back'];
 // Everything this run starts (the launcher, the host it starts, the clients) reads the same roots and the same stub provider.
 Object.assign(process.env, { GENIE_HOME, GENIE_CODE_ROOT: CODE_ROOT, GENIE2_CODEX_BINARY: process.env.GENIE2_CODEX_BINARY || STUB, GENIE_TEST_MACHINE: '1' });
+if (ROW === 'links') {
+    for (const name of ['NO_PROXY', 'no_proxy', 'https_proxy']) delete process.env[name];
+    process.env.HTTPS_PROXY = 'http://127.0.0.1:9';
+}
 
 const state = () => readJson(STATE)?.tracks ?? {};
 const hostRecord = () => readJson(HOST_RECORD);
@@ -314,6 +325,7 @@ async function cleanup(why) {
     console.log(`[${since()}] cleanup (${why})`);
     rmSync(TICKER, { force: true });
     observer?.close();
+    putLinkEntryBack();
     // The agents first, through the product, while a client is there to ask (bounded per agent).
     const live = sessions.filter((s) => s.cdp && !s.app.gone).pop();
     if (live) {
@@ -381,6 +393,7 @@ function finish() {
         'launcher-self-update': `the launcher ${OLD} handed its endpoint to ${NEW}; the host and every provider kept their pids`,
         'launcher-first': `one click on Update all took the launcher ${OLD} -> ${NEW} first, and the new one took the client, the browser and the host there; ${AGENTS} agents came back once`,
         'version-skew': `the installed client ${NEW} ran against the installed host ${OLD}, and the client ${OLD} against the host ${NEW}, a turn streamed both ways in each`,
+        'links': `a sign-in, another computer's window and an unknown address reached the installed client ${OLD} through the system's handler, with no failed start counted, the host and every provider untouched`,
     }[ROW];
     console.log(`\n[${since()}] ${ROW.toUpperCase()} (LAUNCHER L6) — measured: ${words}.`);
     process.exit(0);
@@ -439,7 +452,9 @@ const published = [];
 try {
     feed = await startFeed();
     const offer = async (track, dir) => { feed.publish({ track, build: NEW, dir }); published.push(track); };
-    if (ROW === 'client-only-update') {
+    if (ROW === 'links') {
+        // Nothing is updated here.
+    } else if (ROW === 'client-only-update') {
         await offer('client', await newPackage('client'));
         await offer('browser', await newPackage('browser'));
         // The host is offered too, for the tray's "Update host" (NEW in its tooltip) in its screenshot; this row never applies it.
@@ -1491,6 +1506,148 @@ async function launcherFirst() {
     shot(`launcher-first-done-${OS}.png`);
 }
 
+/**
+ * GENIE'S OWN ADDRESSES, opened as a person's system opens them: the entry an installed Genie wrote, its handler asked by
+ * xdg-open or Start-Process. The INSTALLED client answers, started by the launcher.
+ */
+const CLIENT_LOG = join(GENIE_HOME, 'logs', 'genie-client.log');
+const LINK_KEY = 'HKCU\\Software\\Classes\\genie\\shell\\open\\command';
+/** What stands in Windows' genie:// entry now, as it is written; '' when there is none. */
+function linkEntry() {
+    const said = spawnSync('reg', ['query', LINK_KEY, '/ve'], { encoding: 'utf8', timeout: SYNC_MS, windowsHide: true });
+    return /REG_(?:EXPAND_)?SZ\s+(.*)/.exec(String(said.stdout ?? ''))?.[1]?.trim() ?? '';
+}
+let entryBefore = null;
+function putLinkEntryBack() {
+    if (!WIN || entryBefore === null) return;
+    if (entryBefore === '') spawnSync('reg', ['delete', 'HKCU\\Software\\Classes\\genie', '/f'], { timeout: SYNC_MS, windowsHide: true });
+    else spawnSync('reg', ['add', LINK_KEY, '/ve', '/d', entryBefore, '/f'], { timeout: SYNC_MS, windowsHide: true });
+}
+/** `address` given to the system's own handler, as a browser or a mail gives it one. */
+function openAddress(address) {
+    const [program, args] = WIN ? ['powershell', ['-NoProfile', '-Command', `Start-Process '${address}'`]] : ['xdg-open', [address]];
+    const out = openSync(join(OUT, 'opened.log'), 'a');
+    const child = spawn(program, args, { detached: !WIN, stdio: ['ignore', out, out], windowsHide: true, env: process.env });
+    child.once('error', (e) => { check(false, `${program} could be started`, e.message); });
+    child.unref();
+}
+async function links() {
+    const program = join(CODE_ROOT, 'client', OLD, WIN ? 'genie-client.exe' : 'genie-client');
+    const windows = async () => (await wireCall(RUNTIME, 'launcher.status', [], 15_000)).value?.clients ?? [];
+    const attached = () => until(async () => (await windows())[0] ?? null, 90_000);
+    const noWindow = async () => {
+        for (const pid of await windows()) { installedClientPids.add(pid); endPid(pid, true); }
+        check(await until(async () => ((await windows()).length === 0 ? true : null), 30_000) === true, 'no window of Genie is open');
+    };
+    /** The client's build as it is just after an update: a start that ends by itself is counted. */
+    const onTrial = () => {
+        const st = readJson(STATE);
+        Object.assign(st.tracks.client, { trial: true, quick_exits: 0 });
+        writeFileSync(STATE, JSON.stringify(st, null, 2));
+    };
+    const signIn = (n) => `genie://oauth/callback?token=${String(n).repeat(64)}`;
+    const machine = (n) => `genie://workstation/open?id=row-machine-${n}&name=Row%20machine%20${n}`;
+    /** Genie took the code, asked for it to be used, and says why it was not. Tynn itself is never reached: HTTPS_PROXY names a port nothing answers on. */
+    const SIGN_IN_SAID = /\[tynn\] (Tynn pairing could not be completed|Genie needs a keyring)/;
+    const MAIN = / main: show\(\)/, REMOTE = / remote: show\(\)/;
+
+    step('10', `the fuses, read from the installed program (${program})`);
+    const fuses = spawnSync(process.execPath, [join('scripts', 'ci', 'check-fuses.mjs'), program], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
+    check(fuses.status === 0, '10. the installed client has the fuses it is packed with', `${fuses.stdout ?? ''}${fuses.stderr ?? ''}`.trim());
+
+    step('11', 'the installed Genie opened once: it tells the system that genie:// is its own');
+    if (WIN) entryBefore = linkEntry();
+    await endClient(a);
+    const opened = await wireCall(RUNTIME, 'launcher.openWindow', [], 90_000);
+    if (Number.isInteger(opened.value?.pid)) installedClientPids.add(opened.value.pid);
+    check(opened.ok && await attached() !== null, '11a. it is open and attached to the launcher', opened.reason ?? JSON.stringify(opened.value));
+    await sleep(5_000);
+    if (WIN) {
+        const says = await until(() => linkEntry() || null, 30_000) ?? '';
+        console.log(`  THE ENTRY, AS WRITTEN: ${says}`);
+        const above = join(CODE_ROOT, 'client', 'genie-client.exe');
+        check(samePath(says, `"${above}" -- "%1"`), '11b. the entry names the program above the builds, a `--`, and the address', says);
+    } else {
+        const ask = () => String(spawnSync('xdg-mime', ['query', 'default', 'x-scheme-handler/genie'], { encoding: 'utf8', timeout: SYNC_MS }).stdout ?? '').trim();
+        let says = ask();
+        console.log(`  THE HANDLER, AS THE SYSTEM NAMES IT: ${JSON.stringify(says)}`);
+        if (says !== 'genie.desktop') {
+            spawnSync('xdg-mime', ['default', 'genie.desktop', 'x-scheme-handler/genie'], { timeout: SYNC_MS });
+            console.log(`  set by this row with xdg-mime: ${JSON.stringify(says = ask())}`);
+        }
+        check(says === 'genie.desktop', '11b. genie:// is the launcher\'s desktop entry', says);
+        console.log(`  ${readOr(join(process.env.XDG_DATA_HOME, 'applications', 'genie.desktop')).split('\n').filter((l) => /^(Exec|MimeType)=/.test(l)).join(' | ')}`);
+    }
+    await noWindow();
+
+    const said = (at) => readOr(CLIENT_LOG).slice(at);
+    /** An address with no window open: the launcher starts the installed client, which stays, and shows `wants`. */
+    async function cold(id, what, address, wants, never = null) {
+        step(id, `${what}, no window open`);
+        onTrial();
+        const at = readOr(CLIENT_LOG).length, launcherAt = readOr(LAUNCHER_LOG).length;
+        openAddress(address);
+        const pid = await attached();
+        if (pid !== null) installedClientPids.add(pid);
+        check(pid !== null && under(executableOf(pid), join(CODE_ROOT, 'client', OLD)), `${id}a. the installed client was started and attached`, `pid ${pid}`);
+        const all = await until(() => (wants.every((w) => w.test(said(at))) ? true : null), 60_000);
+        check(all === true, `${id}b. ${what}: Genie answered it`, said(at).split('\n').filter((l) => /show\(\)|\[tynn\]|genie:\/\//.test(l)).join(' | ').slice(0, 500));
+        if (never) check(!never.test(said(at)), `${id}c. and opened nothing else for it`);
+        // Past the 20 s in which the launcher watches a build on trial.
+        await sleep(22_000);
+        shot(`links-${id}-${OS}.png`);
+        const client = state().client;
+        check(alive(pid) && client?.current === OLD && client?.trial !== true && (client?.quick_exits ?? 0) === 0, `${id}d. the build is off trial, with no failed start counted`, JSON.stringify(client));
+        check(!/counted: true/.test(readOr(LAUNCHER_LOG).slice(launcherAt)), `${id}e. the launcher counted no start against it`);
+        sameHostAndProviders(`${id}f`, `after ${what}`);
+        return pid;
+    }
+    /** An address with Genie open: the same window's process answers it, and no other stays. */
+    async function warm(id, what, address, wants, pid) {
+        step(id, `${what}, Genie open`);
+        const at = readOr(CLIENT_LOG).length, launcherAt = readOr(LAUNCHER_LOG).length;
+        openAddress(address);
+        const all = await until(() => (wants.every((w) => w.test(said(at))) ? true : null), 60_000);
+        check(all === true, `${id}a. ${what}: Genie answered it`, said(at).split('\n').filter((l) => /show\(\)|\[tynn\]|genie:\/\//.test(l)).join(' | ').slice(0, 500));
+        await sleep(3_000);
+        shot(`links-${id}-${OS}.png`);
+        const now = await windows();
+        check(now.length === 1 && now[0] === pid && alive(pid), `${id}b. the window that was open answered it`, `${pid} → ${JSON.stringify(now)}`);
+        check(!/counted: true/.test(readOr(LAUNCHER_LOG).slice(launcherAt)) && (state().client?.quick_exits ?? 0) === 0, `${id}c. the launcher counted no failed start`, JSON.stringify(state().client));
+        sameHostAndProviders(`${id}d`, `after ${what}`);
+    }
+
+    const first = await cold('12', 'a sign-in', signIn(1), [MAIN, SIGN_IN_SAID], REMOTE);
+    await warm('13', 'another computer', machine(1), [REMOTE], first);
+    await noWindow();
+    const second = await cold('14', 'another computer', machine(2), [MAIN, REMOTE], SIGN_IN_SAID);
+    await warm('15', 'a sign-in', signIn(2), [SIGN_IN_SAID], second);
+    await noWindow();
+    await cold('16', 'an address Genie does not know', 'genie://row-unknown/page', [MAIN], /remote: show\(\)|\[tynn\] (?:Tynn pairing|Genie needs)/);
+    await noWindow();
+
+    step('17', 'an address with something beside it, given to the program the entry names: nothing opens');
+    onTrial();
+    const entry = WIN ? join(CODE_ROOT, 'client', 'genie-client.exe') : LAUNCHER;
+    const launcherAt = readOr(LAUNCHER_LOG).length, at = readOr(CLIENT_LOG).length;
+    const beside = spawnSync(entry, [signIn(3), '--open-window'], { encoding: 'utf8', timeout: 30_000, env: process.env, windowsHide: true });
+    await sleep(10_000);
+    console.log(`  exit ${beside.status}: ${`${beside.stdout ?? ''}${beside.stderr ?? ''}`.trim()}`);
+    check(beside.status === (WIN ? 0 : 125) && (await windows()).length === 0 && said(at) === '', '17a. no client was started', `exit ${beside.status}`);
+    check(state().client?.trial === true && (state().client?.quick_exits ?? 0) === 0 && !/counted: true/.test(readOr(LAUNCHER_LOG).slice(launcherAt)), '17b. and nothing is counted against the build, still on trial', JSON.stringify(state().client));
+
+    step('18', 'the agents, read again in a window of this row\'s own: every one streamed through all of it');
+    copyFileSync(CLIENT_LOG, join(OUT, 'genie-client.log'));
+    a = keep(await openClient({ label: 'last', id: 18, port: PORT, launcherExe: LAUNCHER, hostBuild: OLD }));
+    sameHostAndProviders('18d', 'after every address');
+    for (const ag of agents) {
+        const t = await until(async () => { const x = await ticksOf(a.cdp, ag.id); return x.max > ag.before.max + 100 ? x : null; }, 30_000) ?? await ticksOf(a.cdp, ag.id);
+        const from = Math.max(ag.before.max + 1, Math.min(...t.ticks.keys()));
+        const gap = contiguous(t.ticks, from, t.max);
+        check(t.running === true && t.pids.length === 1 && t.pids[0] === ag.pid && t.max > ag.before.max + 100 && gap === null, `18e. ${ag.name} streamed on, from the same provider, every tick in order`, `${ag.before.max} → ${t.max}, read from ${from}${gap === null ? '' : `, tick ${gap} missing`}`);
+    }
+}
+
 try {
     a = await openClient({ label: 'first', id: 1, port: PORT, launcherExe: LAUNCHER, hostBuild: OLD });
     keep(a);
@@ -1510,6 +1667,7 @@ try {
     else if (HOST_BREAKS[ROW]) await hostUpdate(HOST_BREAKS[ROW]);
     else if (ROW === 'version-skew') await versionSkew();
     else if (ROW === 'launcher-first') await launcherFirst();
+    else if (ROW === 'links') await links();
     else await launcherSelfUpdate();
 } catch (error) {
     check(false, `the run stopped in step ${run.current}`, String(error?.stack ?? error?.message ?? error).split('\n').slice(0, 3).join(' | '));

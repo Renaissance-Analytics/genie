@@ -514,6 +514,8 @@ const SWALLOWS: Readonly<Record<string, readonly [times: number, why: typeof LOO
     'safe-mode-host.ts': [1, OWN],
     'session-host.ts': [1, LOOKED],
     'terminal-closing.ts': [1, LOOKED],
+    // The launcher's record (Tynn #1456): unread, the launcher is looked for where its installer puts it.
+    'through-launcher-process.ts': [1, OWN],
     'toolchain-ops.ts': [1, OWN],
     'trust-watch.ts': [1, LOOKED],
     'tynn-account.ts': [2, OWN],

@@ -61,6 +61,7 @@ $Rows = @(
     'package', 'sign-plan', 'packed-tree', 'update-metadata', 'package-fuse', 'packaged-launcher',
     'package-tracks', 'sign-plan-client', 'sign-plan-browser', 'sign-plan-host', 'sign-plan-launcher',
     'packed-tree-client', 'packed-tree-browser', 'packed-tree-host', 'track-manifest', 'launcher-install', 'client-no-host', 'quit-keeps-host',
+    'links',
     'logon',
     'launcher-unit',
     'full-control', 'shared-listed', 'link-end-date', 'who-has-access', 'only-look', 'title-bar-menus', 'guest-sites', 'guest-mail', 'browser-workstation', 'browser-windows', 'remote-long-chat', 'inbox-answers',
@@ -660,6 +661,11 @@ function Row-migrate-single-install {
     }
     if ($migrateFailed.Count) { throw "migrate-single-install failed: $($migrateFailed -join ', ')" }
 }
+# GENIE'S OWN ADDRESSES (genie://) through Start-Process, answered by the installed client, with and without a window open.
+function Row-links {
+    Need-Build; Need-Tracks; Need-TestMachine
+    Invoke-LauncherUpdatesRow 'links' @{ LAUNCHER_ROW_OUT = (Join-Path $Out 'links'); LAUNCHER_ROW_KEY_DIR = $Setup; CDP_PORT = '9439'; LAUNCHER_ROW_DEADLINE_MS = '1620000' }
+}
 function Row-version-skew {
     Need-Build; Need-Tracks; Need-TestMachine
     Invoke-LauncherUpdatesRow 'version-skew' @{ LAUNCHER_ROW_OUT = (Join-Path $Out 'version-skew'); LAUNCHER_ROW_KEY_DIR = $Setup; CDP_PORT = '9419'; LAUNCHER_ROW_DEADLINE_MS = '1800000' }
@@ -736,7 +742,7 @@ function Row-sign-plan-host { Need-Tracks; Run 'win-sign-plan host' { node scrip
 function Row-sign-plan-launcher { Need-Tracks; Run 'win-sign-plan launcher' { node scripts/win-sign-plan.mjs release/tracks/trees/launcher electron-builder.yml --package --check } }
 # WHAT EACH PACKAGE HOLDS (scripts/track-tree-check.mjs): no host.js in the client's or the browser's app.asar, no launcher
 # or Caddy there; no app.asar and none of Tynn #437's leftovers in the host, and everything it runs with.
-function Row-packed-tree-client { Need-Tracks; Run 'track-tree-check client' { node scripts/track-tree-check.mjs release/tracks/trees client --asar-files release/tracks/packages/asar-files.json } }
+function Row-packed-tree-client { Need-Tracks; Run 'track-tree-check client' { node scripts/track-tree-check.mjs release/tracks/trees client --asar-files release/tracks/packages/asar-files.json }; Run 'check-fuses' { node scripts/ci/check-fuses.mjs release/tracks/trees/client/genie-client.exe } }
 function Row-packed-tree-browser { Need-Tracks; Run 'track-tree-check browser' { node scripts/track-tree-check.mjs release/tracks/trees browser --asar-files release/tracks/packages/asar-files.json } }
 function Row-packed-tree-host { Need-Tracks; Run 'track-tree-check host' { node scripts/track-tree-check.mjs release/tracks/trees host } }
 # EVERY PACKAGE'S MANIFEST VERIFIES, EVERY FILE'S HASH MATCHES, A FLIPPED BYTE REFUSES (the spec's track-manifest).
@@ -874,6 +880,7 @@ function Ceiling([string]$name) {
         { $_ -in 'guest-sites', 'guest-mail', 'lock-this-machine', 'cloud-never-locks' } { return 1080 }
         { $_ -in 'full-control', 'only-look' } { return 1200 }
         { $_ -in 'machine-lock' } { return 1320 }
+        'links' { return 1800 }
         default { return 600 }
     }
 }

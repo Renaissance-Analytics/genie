@@ -5,6 +5,8 @@
 
 pub mod feed;
 pub mod live;
+#[cfg(windows)]
+pub mod shortcuts;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use ed25519_dalek::{Signer, SigningKey, VerifyingKey};

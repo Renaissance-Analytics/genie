@@ -46,6 +46,7 @@ ROWS=(
     flows zip64 host-plain-node mailpit genie-mail mail-html launcher-unit
     package package-fuse
     package-tracks packed-tree-client packed-tree-browser packed-tree-host track-manifest launcher-install client-no-host quit-keeps-host
+    links
     logon
     full-control shared-listed link-end-date who-has-access only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers
     actions-show agent-key-renew-guest mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start
@@ -885,7 +886,8 @@ row_package-tracks() {
 need_tracks() { [ -f release/tracks/build.txt ] || block 'nothing was packaged per track (no release/tracks/build.txt): see the package-tracks row'; }
 # WHAT EACH PACKAGE HOLDS (Tynn #1058 L3; scripts/track-tree-check.mjs): the client and the browser no host.js in their
 # app.asar, no launcher and no Caddy; the host no app.asar and none of Tynn #437's leftovers, and all it runs with.
-row_packed-tree-client() { need_tracks && node scripts/track-tree-check.mjs release/tracks/trees client --asar-files release/tracks/packages/asar-files.json; }
+# The client people install has its fuses read back out of the program itself (check-fuses.mjs).
+row_packed-tree-client() { need_tracks && node scripts/track-tree-check.mjs release/tracks/trees client --asar-files release/tracks/packages/asar-files.json && node scripts/ci/check-fuses.mjs release/tracks/trees/client/genie-client; }
 row_packed-tree-browser() { need_tracks && node scripts/track-tree-check.mjs release/tracks/trees browser --asar-files release/tracks/packages/asar-files.json; }
 row_packed-tree-host() { need_tracks && node scripts/track-tree-check.mjs release/tracks/trees host; }
 # EVERY PACKAGE'S MANIFEST VERIFIES, EVERY FILE'S HASH MATCHES, A FLIPPED BYTE REFUSES (was update-metadata; the spec's track-manifest).
@@ -952,6 +954,8 @@ row_migrate-single-install() {
     on_display timeout 1560 env MIGRATE_ROW_OUT="$OUT/migrate-single-install-changed" CDP_PORT=9422 MIGRATE_CLIENT_PORT=9423 MIGRATE_ROW_DEADLINE_MS=1500000 node scripts/migrate-single-install-row.mjs --case changed || b=1
     return $((a | b))
 }
+# GENIE'S OWN ADDRESSES (genie://) through xdg-open, answered by the installed client, with and without a window open.
+row_links() { need_build && need_tracks && need_display && on_display timeout 1320 env LAUNCHER_ROW_OUT="$OUT/links" LAUNCHER_ROW_KEY_DIR="$SETUP" CDP_PORT=9439 LAUNCHER_ROW_DEADLINE_MS=1200000 node scripts/launcher-updates-row.mjs --row links; }
 row_version-skew() { need_build && need_tracks && need_display && on_display timeout 1500 env LAUNCHER_ROW_OUT="$OUT/version-skew" LAUNCHER_ROW_KEY_DIR="$SETUP" CDP_PORT=9419 LAUNCHER_ROW_DEADLINE_MS=1380000 node scripts/launcher-updates-row.mjs --row version-skew; }
 row_toolchain() {
     need_build && need_display || return 1
@@ -1052,6 +1056,7 @@ ceiling() {
         full-control|only-look) echo 1200 ;;
         machine-lock) echo 1320 ;;
         phone-pages|phone-start) echo 960 ;;
+        links) echo 1500 ;;
         *) echo 600 ;;
     esac
 }
@@ -1246,7 +1251,7 @@ run_rows() {
     for name in "${selected[@]}"; do
         echo "=== $name"
         machine_line "$name"
-        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch composer-page dashboard-notices connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon full-control shared-listed link-end-date who-has-access only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers actions-show agent-key-renew-guest mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew " in
+        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch composer-page dashboard-notices connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon full-control shared-listed link-end-date who-has-access only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers actions-show agent-key-renew-guest mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew links " in
             *" $name "*) reap_leftovers "$name" ;;
         esac
         from="$(now_ms)"

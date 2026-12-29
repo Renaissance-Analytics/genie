@@ -10,13 +10,18 @@
  * host), so a single-app update still brings the host to the new build. main.ts reaches it in one place, behind
  * `launched === null`; nothing else imports it (test/client-never-starts-host.test.ts holds that).
  *
+ * NEVER A LAUNCHER'S HOST (Tynn #1456): where a launcher looks after the host (launcher-place.ts `launcherOwnsHost`), this
+ * window only links to it. It asks no host to stop, ends none and starts none, whatever that host's build.
+ *
  * REMOVAL: L9 (the bridge and the migration) deletes this file with `--updater` and `materializeHostRuntime`.
  */
 import { execFile, spawn as spawnChild } from 'node:child_process';
-import { closeSync, mkdirSync, openSync, readFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ENGINE_PROTOCOL, hostDecision, parseHostRecord, type HostRecord } from '../core/engine-protocol.js';
-import { connectSocket, pidAlive, type EngineLaunchPorts, type EngineLink } from './engine-launch.js';
+import { connectSocket, linkToHost, pidAlive, type EngineLaunchPorts, type EngineLink } from './engine-launch.js';
+import { launcherOwnsHost } from './launcher-place.js';
 import { SessionEngineClient } from './session-engine-client.js';
 import { winLauncherPath } from './win-launcher.js';
 
@@ -114,7 +119,14 @@ export async function legacyLinkToHost(ports: LegacyLaunchPorts): Promise<Engine
         return { transport, token: token.trim(), record, how };
     };
 
-    const decision = hostDecision(parseHostRecord(read(recordFile)), alive, { protocol: ENGINE_PROTOCOL, build: ports.build });
+    const recorded = parseHostRecord(read(recordFile));
+    if (launcherOwnsHost({ runtimeDir: ports.runtimeDir, execPath: process.execPath, platform: process.platform, env: ports.env, home: homedir(), read, exists: existsSync, alive }, recorded)) {
+        const link = await linkToHost(ports);
+        if (link === null) throw new Error('Genie’s launcher starts the host on this computer, and it did not open this window. Close this window and open Genie again.');
+        return link;
+    }
+
+    const decision = hostDecision(recorded, alive, { protocol: ENGINE_PROTOCOL, build: ports.build });
     if (decision.kind === 'adopt') {
         try {
             const link = await adopt(decision.record, 'adopted');
