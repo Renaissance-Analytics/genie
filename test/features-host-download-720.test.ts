@@ -35,6 +35,24 @@ describe('the host installer download adapter (Tynn #720)', () => {
         await expect(featureDownload({ proxyRoutes: () => [{ kind: 'direct' }], env: {} })(url)).rejects.toThrow(/HTTPS/);
         expect(native.request).not.toHaveBeenCalled();
     });
+    it('a download for one vendor goes to that vendor’s hosts alone, sent on or not (Tynn #984)', async () => {
+        const hosts = { hosts: ['go.example', 'files.example'] };
+        const sentTo = (host: string) => { native.request.mockClear(); install(url => url.hostname === 'go.example' ? reply(302, '', { location: `https://${host}/go.zip` }) : reply(200, 'bytes')); return featureDownload({ proxyRoutes: () => [{ kind: 'direct' }], env: {} }); };
+        expect(await (await sentTo('files.example')('https://go.example/go.zip', hosts)).text()).toBe('bytes');
+        await expect(sentTo('elsewhere.example')('https://go.example/go.zip', hosts)).rejects.toThrow(/elsewhere[.]example is not one of the hosts/);
+        expect(native.request).toHaveBeenCalledTimes(1);
+        await expect(sentTo('files.example')('https://elsewhere.example/go.zip', hosts)).rejects.toThrow(/is not one of the hosts/);
+        expect(native.request).not.toHaveBeenCalled();
+        for (const near of ['files.example.evil', 'sub.files.example']) await expect(sentTo(near)('https://go.example/go.zip', hosts)).rejects.toThrow(/is not one of the hosts/);
+    });
+    it('a question with a limit is given up on when nobody answers, an installer is not (Tynn #984)', async () => {
+        native.request.mockImplementation(() => Object.assign(new EventEmitter(), { end: () => {} }));
+        const download = featureDownload({ proxyRoutes: () => [{ kind: 'direct' }], env: {} });
+        await expect(download('https://downloads.example.com/newest.json', { timeoutMs: 30 })).rejects.toThrow('No answer in time.');
+        await vi.waitFor(() => { expect((native.request.mock.calls[0]![1] as { signal: AbortSignal }).signal.aborted).toBe(true); });
+        const file = download('https://downloads.example.com/file').catch(() => undefined);
+        await expect(Promise.race([file, new Promise((r) => setTimeout(() => r('still waiting'), 60))])).resolves.toBe('still waiting');
+    });
     it('a redirect never downgrades TLS, and a certificate refusal never tries another OS route', async () => {
         install(() => reply(302, '', { location: 'http://cdn.example.com/file' }));
         const download = featureDownload({ proxyRoutes: () => [{ kind: 'direct' }], env: {} });

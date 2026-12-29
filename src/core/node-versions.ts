@@ -10,23 +10,14 @@ import { compareVersionsDesc } from './php-versions.js';
  * machine-wide winget install — on the owner's machine that resolved to `C:\Program Files\nodejs`, Herd's link to a
  * folder holding a v24 node.exe next to v22's npm, which crashed on load. Genie 2 now manages Node the way it manages PHP
  * (core/php-versions.ts): the official nodejs.org zip, checked against the `SHASUMS256.txt` nodejs.org publishes in the
- * same directory, one directory per version, and a static pick-list (Genie 1's reason: a box that accepts any string
- * mostly produces failed downloads). Windows only for now, as the PHP manager is: elsewhere the system Node is listed.
+ * same directory, one directory per version. Which versions there are is nodejs.org's to say
+ * (core/language-releases.ts, Tynn #984). Windows only for now, as the PHP manager is: elsewhere the system Node is listed.
  */
 
-export interface NodeRecipe {
-    /** The exact version this release of Genie installs. */
-    readonly version: string;
-}
-
-/**
- * The default: the current Node 24 LTS ("Krypton"), v24.22.1 with npm 11.19.1, released 2026-10-20 — read off
- * nodejs.org/dist/index.json on 2026-10-23.
- */
-export const NODE_LTS_DEFAULT = '24.22.1';
-
-/** What this release installs, newest first. */
-export const NODE_RECIPES: readonly NodeRecipe[] = [{ version: NODE_LTS_DEFAULT }];
+/** Every release nodejs.org has, with the files of each. */
+export const NODE_INDEX = 'https://nodejs.org/dist/index.json';
+/** The Node project's own plan of its lines: when each one ends. */
+export const NODE_SCHEDULE = 'https://raw.githubusercontent.com/nodejs/Release/main/schedule.json';
 
 const FULL_VERSION = /^\d+\.\d+\.\d+$/;
 
@@ -34,6 +25,11 @@ export type NodePlatform = 'win32' | 'linux' | 'darwin';
 export type NodeArch = 'x64' | 'arm64';
 
 const NODE_OS: Record<NodePlatform, string> = { win32: 'win', linux: 'linux', darwin: 'darwin' };
+
+/** What the index calls that archive, in a release's `files`. */
+export function nodeIndexFile(platform: NodePlatform, arch: NodeArch): string {
+    return platform === 'win32' ? `win-${arch}-zip` : platform === 'darwin' ? `osx-${arch}-tar` : `linux-${arch}`;
+}
 
 /** nodejs.org's archive for this OS: `node-v24.22.1-win-x64.zip`, `node-v24.22.1-linux-x64.tar.gz`. */
 export function nodeArchiveName(version: string, platform: NodePlatform, arch: NodeArch): string {

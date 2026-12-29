@@ -1,6 +1,7 @@
 import { join } from 'node:path';
-import { PYTHON_MODULES_CHECK_ARGS, PYTHON_PROOF_ARGS, PYTHON_RECIPES, PYTHON_WIN_INDEX, missingModulesAdvice, parseMissingModules, parsePythonProof, parsePythonVersion, pythonArchiveName, pythonDownloadUrl, pythonMachine, pythonReleaseFilesUrl, pythonShaFromIndex, pythonSourceName, pythonSourceShaFromApi, pythonSourceUrl, type PythonArch } from '../core/python-versions.js';
+import { PYTHON_MODULES_CHECK_ARGS, PYTHON_PROOF_ARGS, PYTHON_WIN_INDEX, missingModulesAdvice, parseMissingModules, parsePythonProof, parsePythonVersion, pythonArchiveName, pythonDownloadUrl, pythonMachine, pythonReleaseFilesUrl, pythonShaFromIndex, pythonSourceName, pythonSourceShaFromApi, pythonSourceUrl, type PythonArch } from '../core/python-versions.js';
 import { managedVersions, type ManagedPhp } from '../core/php-versions.js';
+import { availableFrom, notOffered, offerOf, type AvailableVersion, type ListState } from '../core/language-releases.js';
 import { installArchive } from './archive-install.js';
 import { buildFromSource } from './source-build.js';
 import type { Fetched, PhpVersionsFs } from './php-versions.js';
@@ -31,7 +32,9 @@ export interface PythonVersionsView {
     readonly managed: ReadonlyArray<{ readonly version: string; readonly dir: string }>;
     /** The python on PATH, or `null` when none answers (the Windows Store alias is not a Python). */
     readonly system: { readonly version: string } | null;
-    readonly available: ReadonlyArray<{ readonly version: string; readonly installed: boolean }>;
+    readonly available: readonly AvailableVersion[];
+    /** Who that list comes from and how old it is (Tynn #984). */
+    readonly list?: ListState;
     /** Why nothing can be installed on this OS yet. */
     readonly installRefused?: string;
 }
@@ -72,17 +75,17 @@ export async function listPythonVersions(ports: PythonVersionsPorts): Promise<Py
     }
     const have = new Set(managed.map((m) => m.version));
     if (ports.platform === 'darwin') return { managed, system, available: [], installRefused: NOT_HERE };
-    return { managed, system, available: PYTHON_RECIPES.map((r) => ({ version: r.version, installed: have.has(r.version) })) };
+    return { managed, system, available: availableFrom('python', have) };
 }
 
 /** INSTALL ONE VERSION — only on the person's click; through the shared installer, proven by that python. */
 export async function installPythonVersion(version: string, consent: boolean, ports: PythonVersionsPorts): Promise<PythonInstallOutcome> {
     if (consent !== true) return { kind: 'refused', reason: `Genie installs nothing without your go-ahead; Python ${version} was not installed` };
     if (ports.platform === 'darwin') return { kind: 'refused', reason: NOT_HERE };
-    const recipe = PYTHON_RECIPES.find((r) => r.version === version);
-    if (!recipe) return { kind: 'refused', reason: `Genie has no installer for Python ${version}; this release installs ${PYTHON_RECIPES.map((r) => r.version).join(', ')}` };
+    const offer = offerOf('python', version);
+    if (offer === null) return { kind: 'refused', reason: notOffered('python', 'Python', version) };
     if (ports.fs.exists(binOf(join(ports.root, version), ports.platform))) return { kind: 'already-installed', version };
-    if (ports.platform === 'linux') return buildPythonOnLinux(version, recipe.release, ports);
+    if (ports.platform === 'linux') return offer.release === undefined ? { kind: 'refused', reason: `python.org does not say which release Python ${version} is` } : buildPythonOnLinux(version, offer.release, ports);
     const file = pythonArchiveName(version, ports.arch);
     const machine = pythonMachine('win32', ports.arch);
     return installArchive({

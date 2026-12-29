@@ -99,11 +99,17 @@ describe('#962 — the problems strip: one row and ONE button per problem', () =
 describe('#962 — the tallies', () => {
     it('ready, updates (with how many are security), need you', () => {
         const tally = toolchainTally(toolchainCards(SCENE), toolchainProblems(SCENE));
-        // ready: go, composer, claude-code; updates: node, git; need you: the three problems; php's security is one.
-        expect(tally).toEqual({ ready: 3, updates: 2, security: 1, needYou: 3 });
+        // ready: go, composer, claude-code; updates: node, git; need you: the three problems; php's security is one. What is newest of
+        // Claude Code is not known here: it is ready, and the page says that Genie could not look (Tynn #984).
+        expect(tally).toEqual({ ready: 3, updates: 2, security: 1, needYou: 3, notLooked: ['Claude Code'] });
         const html = render(SCENE);
         expect(html).toMatch(/data-tally="ready"[^]*?>3</);
         expect(html).toMatch(/data-tally="need-you"[^]*?>3</);
+        expect(html).toMatch(/data-not-looked="1"[^>]*>Could not look for newer versions of Claude Code/);
+        // CONTROL: a copy nobody can be asked about is no failed look.
+        const asked = { ...SCENE, tools: SCENE.tools.map((row) => (row.tool === 'claude-code' ? { ...row, noSource: true as const } : row)) };
+        expect(toolchainTally(toolchainCards(asked), toolchainProblems(asked))).toEqual({ ...tally, notLooked: [] });
+        expect(render(asked)).not.toContain('data-not-looked');
     });
 });
 

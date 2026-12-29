@@ -72,6 +72,7 @@ export const HOST_ACTIONS = {
     'toolchain.composer-alias': check,
     'toolchain.composer-install': check,
     'toolchain.machine-path': check,
+    'toolchain.read-versions': check,
     'tynn.recheck': check,
     'update.check': check,
     'update.download': progress,

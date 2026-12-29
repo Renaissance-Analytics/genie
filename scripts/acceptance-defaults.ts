@@ -15,7 +15,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { GO_RECIPES, goBinaryName } from '../src/core/go-versions.js';
+import { goBinaryName } from '../src/core/go-versions.js';
+import { liveVersions } from './live-languages.js';
 import { currentLinkDir, defaultPathEntry } from '../src/core/toolchain-defaults.js';
 import { installGoVersion, managedGo, type GoVersionsPorts } from '../src/main/go-versions.js';
 import { httpFetchOver, nodePhpVersionsFs } from '../src/main/php-versions.js';
@@ -33,7 +34,7 @@ async function main(): Promise<void> {
     const root = join(tc, 'go-versions');
     nodePhpVersionsFs().mkdirp(root);
     const goPorts: GoVersionsPorts = { platform, arch: process.arch === 'arm64' ? 'arm64' : 'x64', root, fs: nodePhpVersionsFs(), run, fetchBytes: liveFetch.bytes, fetchText: liveFetch.text };
-    const [A, B] = [GO_RECIPES[0]!.version, GO_RECIPES[1]!.version];
+    const [A, B] = (await liveVersions('go')) as [string, string];
     for (const v of [A, B]) {
         const r = await installGoVersion(v, true, goPorts);
         check(r.kind === 'installed', `Go ${v} installed for real`, r.kind === 'installed' ? r.dir : JSON.stringify(r));

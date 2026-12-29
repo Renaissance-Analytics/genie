@@ -1,0 +1,224 @@
+manifest-version = "2"
+date = "2026-12-24"
+
+[pkg.rustc]
+version = "1.101.0 (4fe83d837 2026-12-22)"
+git_commit_hash = "4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25"
+
+[pkg.rustc.target.aarch64-apple-darwin]
+available = true
+url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-aarch64-apple-darwin.tar.gz"
+hash = "0c596470f1666ff106db0f1b62d4b1e5dc7e98d4be8f021fafdbcd7844c1b6b1"
+xz_url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-aarch64-apple-darwin.tar.xz"
+xz_hash = "363255fc6383e76914f449499d3262fffa7cedbd1f3141f43a042656372ed1f4"
+
+[pkg.rustc.target.aarch64-pc-windows-gnullvm]
+available = true
+url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-aarch64-pc-windows-gnullvm.tar.gz"
+hash = "ace8b17afff7f6088600d621c91bbbf58a0b6b32e2312cb634c79b1b7411c1c0"
+xz_url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-aarch64-pc-windows-gnullvm.tar.xz"
+xz_hash = "8f7ff4018d81a2ace9b8e91c3649624bb141112298ec1b0dfd2d77f027a7d6a8"
+
+[pkg.rustc.target.aarch64-pc-windows-msvc]
+available = true
+url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-aarch64-pc-windows-msvc.tar.gz"
+hash = "77dc76d45a9a6658c2ac57ed6f9a6f9086abcd295b79b7af23505040ca400491"
+xz_url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-aarch64-pc-windows-msvc.tar.xz"
+xz_hash = "247e3323946b3568354bf10d04338805b8db468891d6361c0bc1ede09f5d2de4"
+
+[pkg.rustc.target.aarch64-unknown-freebsd]
+available = true
+url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-aarch64-unknown-freebsd.tar.gz"
+hash = "ab3f39218f203e17a45488a024b3d8136e6fcb2ef70eca7d5d65c0d7d75f7077"
+xz_url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-aarch64-unknown-freebsd.tar.xz"
+xz_hash = "d250832d33b43e5d537d08b0f9aa5cc21a13381107dcb4b8896612b81b598521"
+
+[pkg.rustc.target.aarch64-unknown-linux-gnu]
+available = true
+url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-aarch64-unknown-linux-gnu.tar.gz"
+hash = "2a86197efb0e64a15d660a7ac3b0cd9692ce587dde46b312fa382ced6e815a80"
+xz_url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-aarch64-unknown-linux-gnu.tar.xz"
+xz_hash = "accc191a7172350b5e14938f3469e56eabd61be07633546dbd7d8191d226a16a"
+
+[pkg.rustc.target.aarch64-unknown-linux-musl]
+available = true
+url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-aarch64-unknown-linux-musl.tar.gz"
+hash = "e2d37e9d529daba6008c63286fa1994ecd0daca62958b2f99f486ac6fda1d289"
+xz_url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-aarch64-unknown-linux-musl.tar.xz"
+xz_hash = "9df3e39b044d0ae4a86a320e58dd460c087e1327389cd6640683ce7ce786a7c8"
+
+[pkg.rustc.target.aarch64-unknown-linux-ohos]
+available = true
+url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-aarch64-unknown-linux-ohos.tar.gz"
+hash = "61005d13a41ab3878ee14428d1668a9379d42b785a5ae564ec134e3637dd3c1a"
+xz_url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-aarch64-unknown-linux-ohos.tar.xz"
+xz_hash = "680191603059c4c9069610c7aac3a873e2ea41684eba1e96ad520ec01ac6241c"
+
+[pkg.rustc.target.arm-unknown-linux-gnueabi]
+available = true
+url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-arm-unknown-linux-gnueabi.tar.gz"
+hash = "6a987c1cf44174bb809104d94c89352a5e3c1aec0cb6c6a873b5b21c112687b6"
+xz_url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-arm-unknown-linux-gnueabi.tar.xz"
+xz_hash = "034193a28768a8bb430feb6aa22ce46b867dcc9319d25846fd65b609ad93330c"
+
+[pkg.rustc.target.arm-unknown-linux-gnueabihf]
+available = true
+url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-arm-unknown-linux-gnueabihf.tar.gz"
+hash = "df95a860d8afea6541879fd88784d14974bc890aea41aba6b5ee6278ea4a1861"
+xz_url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-arm-unknown-linux-gnueabihf.tar.xz"
+xz_hash = "08b0e6f70c177224a38ad13d03f5d1db52a0f25d723f59e1a4a6f7ca18a26056"
+
+[pkg.rustc.target.armv7-unknown-linux-gnueabihf]
+available = true
+url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-armv7-unknown-linux-gnueabihf.tar.gz"
+hash = "afca0f54b9f7d7ffbb0e4063d10873817797df18ffc7e7984b8e4165cd4f2ac4"
+xz_url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-armv7-unknown-linux-gnueabihf.tar.xz"
+xz_hash = "94329d3adc6eff50f0f6a182a71328b2400f44928a348ea440f5ca90866bcb0a"
+
+[pkg.rustc.target.i686-unknown-linux-gnu]
+available = true
+url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-i686-unknown-linux-gnu.tar.gz"
+hash = "4a11ff1b987f141d5a73406d1e5bc00ff514899dd0b9f5421003562880609d17"
+xz_url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-i686-unknown-linux-gnu.tar.xz"
+xz_hash = "f3f02a7e806f5f377484592645bbd1ec5170280f6f6a0ec373f4f7574cd1cbdc"
+
+[pkg.rustc.target.loongarch64-unknown-linux-gnu]
+available = true
+url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-loongarch64-unknown-linux-gnu.tar.gz"
+hash = "f38ac4a3bf43eed1c4c99928c6e494768d3e81ddd721be634b776353a2303cae"
+xz_url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-loongarch64-unknown-linux-gnu.tar.xz"
+xz_hash = "875e5bb7427b701b17c677201c039ffa3d35078f1e9c9ae37e47509f78c67a59"
+
+[pkg.rustc.target.loongarch64-unknown-linux-musl]
+available = true
+url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-loongarch64-unknown-linux-musl.tar.gz"
+hash = "3671abd9b324ea44f8df0e888d6f67de6717721ae3a42045b80561bef8b51ef2"
+xz_url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-loongarch64-unknown-linux-musl.tar.xz"
+xz_hash = "7f681c96444bee018f1e70f1534530e95c0e822c0247deecbdd02f2983f71f63"
+
+[pkg.rustc.target.powerpc-unknown-linux-gnu]
+available = true
+url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-powerpc-unknown-linux-gnu.tar.gz"
+hash = "69c25515e4b2f3610e9921aa664bd0ccc7c09396dd4107d8ee16f851f0a62635"
+xz_url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-powerpc-unknown-linux-gnu.tar.xz"
+xz_hash = "63cfb74287db660ae722bb16aeb17dfdb516fe8108b89c389ad2386b656be6ae"
+
+[pkg.rustc.target.powerpc64-unknown-linux-gnu]
+available = true
+url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-powerpc64-unknown-linux-gnu.tar.gz"
+hash = "230722ef4aea9ab64f7ed064f439529d8ed5e4880cedcd154cf8f438f5a5e511"
+xz_url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-powerpc64-unknown-linux-gnu.tar.xz"
+xz_hash = "680699fb93a131b532feb2cfdd9c851f9feb53f649f19a1cee6fd9e47d28b6df"
+
+[pkg.rustc.target.powerpc64-unknown-linux-musl]
+available = true
+url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-powerpc64-unknown-linux-musl.tar.gz"
+hash = "9ce12d15011d5ed167a14f43a8f5b8a6dc4dd659becc8804ccaeca820c8cd266"
+xz_url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-powerpc64-unknown-linux-musl.tar.xz"
+xz_hash = "24d7963ed0a73596f52451133b09c70cfdb2039ead7415621b33c4f871393bfd"
+
+[pkg.rustc.target.powerpc64le-unknown-linux-gnu]
+available = true
+url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-powerpc64le-unknown-linux-gnu.tar.gz"
+hash = "8c9c391e395a0c3b1779b81655427b83f8d00850acaab69476a033cc1599d5d8"
+xz_url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-powerpc64le-unknown-linux-gnu.tar.xz"
+xz_hash = "062b29902922bb44b3eab983f1bc68450b5ea2598832ae93260e5240ed438de3"
+
+[pkg.rustc.target.powerpc64le-unknown-linux-musl]
+available = true
+url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-powerpc64le-unknown-linux-musl.tar.gz"
+hash = "d4e279aa5c5f2449295788079ef42c5e85e7482af51e82359dab8b6e9cd31955"
+xz_url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-powerpc64le-unknown-linux-musl.tar.xz"
+xz_hash = "902bf727fac6ac96683d6cb04829d7cf467b02e6e4d16c59d4dda0f9cf8da065"
+
+[pkg.rustc.target.riscv64gc-unknown-linux-gnu]
+available = true
+url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-riscv64gc-unknown-linux-gnu.tar.gz"
+hash = "5b8d3075720397f39392aabc0a89ef9118b951f20ce881ba64812e7fd5da24ea"
+xz_url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-riscv64gc-unknown-linux-gnu.tar.xz"
+xz_hash = "061cc9d5c9e7a21e9ca453f5226be80f76d3438737d77e2af1fabfa222cae49e"
+
+[pkg.rustc.target.riscv64gc-unknown-linux-musl]
+available = true
+url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-riscv64gc-unknown-linux-musl.tar.gz"
+hash = "0288afe6245084dddf2c3a0d2545c5498e10d528c3c58defde5f0f36886d34e3"
+xz_url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-riscv64gc-unknown-linux-musl.tar.xz"
+xz_hash = "199925571a74293bf3b2364a8c6c371c03c39cd7b59eb02106a14f3fb6c83874"
+
+[pkg.rustc.target.s390x-unknown-linux-gnu]
+available = true
+url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-s390x-unknown-linux-gnu.tar.gz"
+hash = "5e9dc9e38fd59c05b9697e56dc27b003afad0ffd19a0a8aa047875a3048ab496"
+xz_url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-s390x-unknown-linux-gnu.tar.xz"
+xz_hash = "ec92a1e6fab4abfd22fdb8021a60fe078c9365e2842d9457a23460c4fe90bc8f"
+
+[pkg.rustc.target.sparcv9-sun-solaris]
+available = true
+url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-sparcv9-sun-solaris.tar.gz"
+hash = "e4ba377fa27b90dc13137e82a6eadd0a3c07e5552ff5a1c61910290951433d44"
+xz_url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-sparcv9-sun-solaris.tar.xz"
+xz_hash = "64fdd06e167e0cde78b4f798c29a7331cda7931f51169f98e6dedbc93469666c"
+
+[pkg.rustc.target.x86_64-apple-darwin]
+available = true
+url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-x86_64-apple-darwin.tar.gz"
+hash = "8d91e7adbff6cbdbdbe5e6a6520f1b6ac6296ed39e4bcb3d3372d6058b5111e3"
+xz_url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-x86_64-apple-darwin.tar.xz"
+xz_hash = "d61902508b0d27d80202540b96326879125dbb2c64c87094f095b471d6084f13"
+
+[pkg.rustc.target.x86_64-pc-solaris]
+available = true
+url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-x86_64-pc-solaris.tar.gz"
+hash = "e452a4bc1413dce40c733535ae40149edcb287d0cd6e54afec0ca578fd6231c7"
+xz_url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-x86_64-pc-solaris.tar.xz"
+xz_hash = "1c9ecde499b6f3d4844cb7915abd2a496a7039ba3c2b68c723fa2f8381532e3d"
+
+[pkg.rustc.target.x86_64-pc-windows-gnu]
+available = true
+url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-x86_64-pc-windows-gnu.tar.gz"
+hash = "6e6889270a534bd683eccfd77ab02b85fd7a117c86182943c093f4542fd4d768"
+xz_url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-x86_64-pc-windows-gnu.tar.xz"
+xz_hash = "c6014908d7ac053a3255c2dc84b2e5ca610f025e2e2fde61ee355d207847a790"
+
+[pkg.rustc.target.x86_64-pc-windows-gnullvm]
+available = true
+url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-x86_64-pc-windows-gnullvm.tar.gz"
+hash = "1c21936fcec2dc090aa64185af2e30a0ad072313e335a8ab94285ecfe80a5018"
+xz_url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-x86_64-pc-windows-gnullvm.tar.xz"
+xz_hash = "d559b91431082b8a85b37962b3d21c65cc61ae06408ada69f8d1bd9ca75efc7f"
+
+[pkg.rustc.target.x86_64-pc-windows-msvc]
+available = true
+url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-x86_64-pc-windows-msvc.tar.gz"
+hash = "9531527060ef4ac0af7a7e72555f82b697be75ccb0930876adf3bdbfcd5745aa"
+xz_url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-x86_64-pc-windows-msvc.tar.xz"
+xz_hash = "53cc02e86e43f2c41a73a12f4e585ba17421cb3dab492c88cf92152d0a74ac6e"
+
+[pkg.rustc.target.x86_64-unknown-freebsd]
+available = true
+url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-x86_64-unknown-freebsd.tar.gz"
+hash = "1b464d87a2965d64cc2d39d6c1d8bf2c3468b9a2e82cb33a3ab7e5ad926edddd"
+xz_url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-x86_64-unknown-freebsd.tar.xz"
+xz_hash = "8712b688ce9d865c6a50fb8c6897d61b6ba81b9694bb6c629789f920f95f0d83"
+
+[pkg.rustc.target.x86_64-unknown-illumos]
+available = true
+url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-x86_64-unknown-illumos.tar.gz"
+hash = "baa9bdfca3489c8a94ce68bc613fb6f91bd73ccadc8ce60afd052e40d43c4a20"
+xz_url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-x86_64-unknown-illumos.tar.xz"
+xz_hash = "dc80141e27f0f3a46f3fb54c66eed1544b121373d269084200d7989ebbc0035d"
+
+[pkg.rustc.target.x86_64-unknown-linux-gnu]
+available = true
+url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-x86_64-unknown-linux-gnu.tar.gz"
+hash = "497c0839ffd7eefce34383e5f49b4eaed0d5b628f07dbf2d83949973210fae56"
+xz_url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-x86_64-unknown-linux-gnu.tar.xz"
+xz_hash = "e4b015cbd2cc8abd44ab79e97f813e9f6053069ef1cb3093829d2f25e1a6baed"
+
+[pkg.rustc.target.x86_64-unknown-linux-musl]
+available = true
+url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-x86_64-unknown-linux-musl.tar.gz"
+hash = "b814afe99023d7ab2d3f89fef74b9d1bf2348b1d6777c36f550923bb4c65ca64"
+xz_url = "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-x86_64-unknown-linux-musl.tar.xz"
+xz_hash = "cdefbf2de00478e8c404877ef90cac6166fca7c3dc309119dea0e62037950736"
+

@@ -595,6 +595,8 @@ export type FeatureAction =
     /** Tynn #714: re-check every installed tool one at a time (installs nothing), or only `tool` (Tynn #1241, a row's Check now); and stop it after the tool in flight. */
     | { kind: 'toolchain.checkUpdates'; tool?: string }
     | { kind: 'toolchain.stopCheck' }
+    /** Tynn #984: which versions of this language there are, asked of its vendor again. */
+    | { kind: 'toolchain.readVersions'; lang: 'php' | 'node' | 'go' | 'python' | 'dotnet' | 'rust' | 'ruby' | 'java' }
     /**
      * `confirmed`: the person read the warning (Docker's restart, what runs on the old PHP) and chose to go ahead. A
      * REFUSAL is never confirmable. `version` (genie#1306): the version the button names — a language's patch or another
