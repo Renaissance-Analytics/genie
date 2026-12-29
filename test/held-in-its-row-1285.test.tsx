@@ -21,11 +21,11 @@ afterEach(async () => { await act(async () => { for (const end of open.splice(0)
 const ASK: FeatureAction = { kind: 'toolchain.setDefault', lang: 'node', version: '24.1.0' };
 const at = { action: 'agent.stop', of: 'x' } as const satisfies HostAsk;
 /** Goes on until its test is over: what is under way is the window's, and the next test's window has pressed nothing. */
-const open: Array<() => void> = [], never = () => new Promise<void>((done) => { open.push(done); });
+const open: Array<() => void> = [], never = () => new Promise<void>((done) => { open.push(done); }), noAnswer = () => new Promise<{ ok: true }>((done) => { open.push(() => { done({ ok: true }); }); });
 /** The window can take back what waits. */
 const Window = ({ children }: { children: ReactNode }) => { useLetGo(() => {}); return children; };
 const each: Record<string, [ReactNode, AtWork]> = {
-    'a feature button': [<ActButton ask={ASK} onAction={never}>Make default</ActButton>, pressOfFeature(ASK)],
+    'a feature button': [<ActButton ask={ASK} onAction={noAnswer}>Make default</ActButton>, pressOfFeature(ASK)],
     'a button': [<HostButton {...at} run={never}>Stop</HostButton>, at as AtWork],
     'a choice': [<HostChoice {...at} value="a" run={never}>{({ change }) => <button type="button" onClick={() => { change('b'); }}>b</button>}</HostChoice>, at as AtWork],
     'a menu': [<HostMenu asks={[at]}>{({ start }) => <button type="button" onClick={() => { void start(at, never); }}>menu</button>}</HostMenu>, at as AtWork],
