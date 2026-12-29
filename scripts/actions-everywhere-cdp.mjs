@@ -151,9 +151,22 @@ try {
     // A SWITCH THAT IS REFUSED: Claude Code cannot say who is signed in to Main.
     await part('a-refusal', async () => {
         table[dirs[MAIN]] = { broken: true }; status();
+        // This window has its answer at once, and reads a moment later that the work is over: how long the reason stood beside a button
+        // still at work is written down in the page, at each change of it.
+        await here.evaluate((row) => {
+            const seen = window.refusal = { why: null, free: null };
+            new MutationObserver(() => {
+                const li = document.querySelector(row), button = li?.querySelector('[data-action="account-switch"]');
+                if (!li?.querySelector('[data-account-refused] p')) return;
+                seen.why ??= performance.now();
+                if (button && button.getAttribute('aria-busy') !== 'true') seen.free ??= performance.now();
+            }).observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+        }, ROW(MAIN));
         await press(here, SWITCH(MAIN));
-        const no = await waitRow(here, MAIN, (s) => s.refused !== null, 40_000);
-        check(no !== null && !no.busy && /Main/.test(no.refused), '4-refused-it-says-why-in-its-row', words(no ?? await rowOf(here, MAIN)));
+        const no = await waitRow(here, MAIN, (s) => s.refused !== null, 40_000), free = await waitRow(here, MAIN, (s) => s.refused !== null && !s.busy, 5_000);
+        const seen = await here.evaluate(() => window.refusal), both = seen.why === null || seen.free === null ? null : Math.round(seen.free - seen.why);
+        say(`the reason stood beside a button still at work for ${both ?? 'an unknown number of'} ms`);
+        check(no !== null && /Main/.test(no.refused) && free?.refused === no.refused && both !== null && both <= 1_000, '4-refused-it-says-why-in-its-row', `${both} ms at work beside it  ${words(free ?? await rowOf(here, MAIN))}`);
         const other = await rowOf(there, MAIN);
         check(other !== null && other.refused === null && !other.busy, '4b-only-where-it-was-pressed', words(other));
         await here.shot(join(OUT, '4-refused-and-why.png'));
