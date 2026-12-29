@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { AgentRecord } from '../core/identity.js';
 import { agentAddress } from '../core/inbox.js';
 import { WorkBook, type Listed } from '../core/at-work.js';
-import { goesFirst, isStart, lanesOf, listedFeature, sameFeature, thingOf, waitWords } from '../core/feature-press.js';
+import { changesTools, goesFirst, isStart, lanesOf, listedFeature, sameFeature, thingOf, waitWords } from '../core/feature-press.js';
 import { StopMarks, stoppedFirst } from './stop-marks.js';
 import { answerOf, changedParts, withChange, type FeatureChange } from './feature-parts.js';
 import { askedFor } from './not-started.js';
@@ -284,7 +284,7 @@ export class HostFeatures {
                     if (same !== undefined && !joined) this.#joined.set(same, askers);
                     let change: FeatureChange;
                     try {
-                        change = await this.#progressContext.run(token, () => this.#lanes.run({ lanes: lanesOf(action, context.connectionId), says: waitWords(action), kind: action.kind, same, first, run: async () => {
+                        change = await this.#progressContext.run(token, () => this.#lanes.run({ lanes: lanesOf(action, context.connectionId), says: waitWords(action), kind: action.kind, same, first, heldToo: changesTools(action), run: async () => {
                             try {
                                 if (overtaken()) throw new Error(stoppedFirst('It'));
                                 this.#check(context);

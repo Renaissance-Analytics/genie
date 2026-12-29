@@ -1,7 +1,7 @@
 import { Button, Popover } from '@particle-academy/react-fancy';
 import { Children, isValidElement, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { HOST_ACTIONS, type HostActionName } from '../../core/host-actions.js';
-import type { AtWork } from '../../core/at-work.js';
+import { waitsWords, type AtWork } from '../../core/at-work.js';
 import { pressOver, type HostSays } from '../../core/press-over.js';
 import type { LiveSession } from '../../core/roster.js';
 import { useReadHere, useShownComputer } from '../shown-computer.js';
@@ -134,7 +134,7 @@ export function HeldUp({ held }: { held: AtWork }) {
     const end = held.stops === true ? 'work.end' : held.back === true ? 'work.takeBack' : null;
     return (
         <>
-            {heldUp(held) !== null ? <span className="min-w-0 break-words text-[var(--fg-2)]">{held.waits !== undefined ? `Waits for ${held.waits}` : 'It has not answered yet'}</span> : null}
+            {heldUp(held) !== null ? <span className="min-w-0 break-words text-[var(--fg-2)]">{held.waits !== undefined ? waitsWords(held.waits) : 'It has not answered yet'}</span> : null}
             {end !== null && letGo !== null ? <Button size="xs" type="button" className="shrink-0" data-work-let-go={end} loading={asked} disabled={asked} onClick={(event) => {
                 event.stopPropagation(); setAsked(true);
                 void Promise.resolve(letGo?.(end, held)).then(() => { setAsked(false); }, () => { setAsked(false); });

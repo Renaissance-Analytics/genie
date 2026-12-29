@@ -10,7 +10,7 @@ import { personMailPort, settingsMailKeep } from './feature-mail.js';
 import { pictureFetch } from './mail-pictures.js';
 import { launcherToolchain } from './launcher-toolchain.js';
 import { FeatureCallers } from './feature-callers.js';
-import { WorkLanes } from './work-lanes.js';
+import { NOT_DURING_UPDATE_TOLD, WorkLanes } from './work-lanes.js';
 import { PACKAGES } from './toolchain-lanes.js';
 import { nativeFeatureToolchain, adoptFeatureEnvironment, restoreHostEnvironment } from './feature-native-toolchain.js';
 import { applyStartupUpdates, START_PROVIDERS } from './startup-updates-host.js';
@@ -1386,7 +1386,7 @@ async function main(): Promise<void> {
     const updateHold = new UpdateHold({ file: join(runtime, 'update-hold.json') });
     /** What waits for its turn in a lane does not begin while Genie stops; the next host names it (Tynn #1535, #1369). */
     const notStarted = new NotStarted(join(runtime, 'not-started.json'));
-    const holdWaiting = (): void => { toolLanes.hold(); hostFeatures?.hold((what) => { notStarted.waiting(what); }); };
+    const holdWaiting = (): void => { toolLanes.hold(true); hostFeatures?.hold((what) => { notStarted.waiting(what); }); };
     const releaseWaiting = (): void => { toolLanes.release(); hostFeatures?.release(); };
     let endedOnList: Promise<unknown> = Promise.resolve();
     const agentShutdown = new AgentShutdownDrain({
@@ -2543,7 +2543,8 @@ async function main(): Promise<void> {
     const toolchainBuilt = new Promise<ReturnType<typeof nativeFeatureToolchain>>((resolve) => { toolchainReady = resolve; });
     const playwrightInstaller = new PlaywrightInstaller({
         // Through the toolchain every other install goes through (Tynn #1369): the same version asked for in a window is this install.
-        install: async (version, browsers) => (await toolchainBuilt).playwright!.install(version, browsers, true),
+        install: async (version, browsers) => { const { playwright } = await toolchainBuilt; return toolLanes.answerNow(NOT_DURING_UPDATE_TOLD, () => playwright!.install(version, browsers, true)); },
+        held: () => toolLanes.held,
         ready: () => readyOnDisk({ toolchainDir: playwrightToolchain, fs: nodePlaywrightFs() }),
         enabled: () => autoInstallEnabled(process.env[PLAYWRIGHT_AUTO_INSTALL_ENV]),
         // What Genie starts from now on uses the set just installed, without a restart (Tynn #845).

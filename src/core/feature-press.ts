@@ -250,6 +250,9 @@ export function listedFeature(action: FeatureAction): { readonly work: AtWork; r
     try { return { work: pressOfFeature(action), most: row.long ? LONG_MS : undefined, stays: row.long === true }; } catch { return null; }
 }
 
+/** Whether it installs, updates, repairs, removes or otherwise changes a tool of this machine: none begins during an update (Tynn #1535). */
+export const changesTools = (action: FeatureAction): boolean => /^(?:toolchain[.](?:install|remove|update$|repair|startDocker$|composerAlias$|setDefault$|machinePath$)|tailscale[.]install$)/.test(action.kind);
+
 /** A stop or a cancel, which waits for nothing asked before it. */
 export const goesFirst = (action: FeatureAction): boolean => rowOf(action)?.now === true;
 

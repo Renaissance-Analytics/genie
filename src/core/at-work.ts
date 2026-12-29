@@ -1,5 +1,10 @@
 import type { HostActionName } from './host-actions.js';
 
+/** What work that does not begin during an update waits for (Tynn #1535). A window of before this one reads "Waits for Genie to update". */
+export const NOT_DURING_UPDATE = 'Genie to update';
+/** Said at the button of what waits. */
+export const waitsWords = (waits: string): string => (waits === NOT_DURING_UPDATE ? 'Not started while Genie updates' : `Waits for ${waits}`);
+
 /** One thing the host is doing because somebody asked, by the name its button has. */
 export interface AtWork {
     readonly action: HostActionName;
