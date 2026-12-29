@@ -552,7 +552,7 @@ describe('a Claude agent in a project that brings a plugin', () => {
                     read('first');
                     set('ask'); await second();
                     await vi.waitFor(() => { expect([times(1, 'second'), times(1, CUT_TURN)]).toEqual([1, 1]); }, slow);
-                    expect(times(1, 'first')).toBe(0);
+                    expect(got(1).replace(CUT_TURN, '')).not.toContain('first');
                 }, 40_000);
 
                 it('one that was read does not go again', async () => {
@@ -561,7 +561,8 @@ describe('a Claude agent in a project that brings a plugin', () => {
                     set('ask'); await second();
                     await vi.waitFor(() => { expect(times(1, CUT_TURN)).toBe(1); }, slow);
                     await tick(300);
-                    expect([times(1, 'first'), times(1, 'second')]).toEqual([0, 0]);
+                    // Genie’s own words have a “first” in them.
+                    expect(got(1).replace(CUT_TURN, '')).not.toMatch(/first|second/);
                 }, 40_000);
             });
 
