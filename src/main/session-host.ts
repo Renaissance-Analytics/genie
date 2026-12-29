@@ -821,7 +821,7 @@ interface Running {
     /** The servers it was given, as they were given: where one that failed is asked (Tynn #1483). Their headers hold keys. */
     servers?: readonly McpServer[];
     /** Its minute is over (`#bringBack`), and something else still held what waited: that goes into the turn that runs, not after it. */
-    intoTurn?: boolean;
+    intoTurn?: boolean | undefined;
     /** What waited goes to this run after all, now: not held again for the same move. */
     releasing?: boolean;
     /** The record and folder this run was started with: what a move to another account starts again (Tynn #1011). */
