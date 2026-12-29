@@ -77,7 +77,7 @@ function machine(over: Partial<CloudProgramPorts> = {}, libc = 'glibc 2.39') {
     const pythons = (versions: readonly string[], tag = '20261215') => {
         const names = versions.flatMap((v) => ['x86_64', 'x86_64_v3', 'aarch64', 'riscv64'].flatMap((a) => ['install_only', 'install_only_stripped'].map((kind) => `cpython-${v}+${tag}-${a}-unknown-linux-gnu-${kind}.tar.gz`)));
         served.set(`${PYTHONS}/latest/download/SHA256SUMS`, names.map((n) => `${sha(n)}  ${n}`).join('\n'));
-        for (const n of names) served.set(`${PYTHONS}/download/${tag}/${n.replace('+', '%2B')}`, Buffer.from(n));
+        for (const n of names) served.set(`${PYTHONS}/download/${tag}/${n.replaceAll('+', '%2B')}`, Buffer.from(n));
     };
     return { ports, programs: new CloudPrograms(ports), calls, fetched, written, served, files, says, under, release, pythons, downloads: () => fetched.filter((u) => /[.](zip|gz|msi)$/.test(u)).map((u) => u.split('/').at(-1)) };
 }
