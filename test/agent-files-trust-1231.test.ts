@@ -34,7 +34,7 @@ function pass(trust: FilesTrustSource, hosting = true) {
     const written: string[] = [];
     const health = new AgentFilesHealth();
     const workspaces = () => [{ id: 'acme', path: W }];
-    const made = filesTrust({ workspaces, trust, hosting, health, settleMs: 40 });
+    const made = filesTrust({ workspaces, trust, hosting, health, folderThere: async () => true, settleMs: 40 });
     gate = made;
     const docs = async () => { if (await made.may(W, 'docs')) written.push('docs'); };
     const config = async () => { if (!await made.may(W, 'config')) return []; written.push('config'); return []; };

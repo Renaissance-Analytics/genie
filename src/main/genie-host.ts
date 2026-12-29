@@ -389,7 +389,7 @@ import { HelperLinks } from './helper-links.js';
 import { CouncilError } from '../core/council/types.js';
 import { workspaceEnv } from './workspace-env.js';
 import { dotEnvTargets } from '../core/dotenv.js';
-import { nodeMissingWorkspaces } from './missing-workspaces.js';
+import { nodeIsDirectory, nodeMissingWorkspaces } from './missing-workspaces.js';
 import { hostAgentWake, wireHostMailWake } from './host-mail-wake.js';
 import { wireHostPlanKeepalive, type HostPlanKeepalive } from './host-plan-keepalive.js';
 import { IssueWatchService, TynnBoardHub } from './issue-watch-host.js';
@@ -2484,7 +2484,7 @@ async function main(): Promise<void> {
     // THE FILE PANEL, AS GENIE-HOST'S OWN ANSWERS WATCH IT (Tynn #898 step 2d-3b): the same hub, under its own owner; a
     // batch feeds its files host's record of disk changes, as a window's main fed its own.
     const hostFilesWatches = hostFilesWatch({ hub: () => files, workspace: (id) => hostRegistry.workspace(id) ?? null, recordDiskChanges: (id, changes) => phoneFiles.recordDiskChanges(id, changes), log: say });
-    files = new FilesWatchHub({ source: workerWatchSource({ log: say }), send: (owner, event) => { if (owner === HOST_LOCAL_OWNER) hostFilesWatches.deliver(event); }, workspaceVisible: (id) => { const w = hostRegistry.workspace(id); return !!w && w.asleep !== true; }, gitTree: gitTreeStatus, repoStatus, log: say });
+    files = new FilesWatchHub({ source: workerWatchSource({ log: say }), send: (owner, event) => { if (owner === HOST_LOCAL_OWNER) hostFilesWatches.deliver(event); }, workspaceVisible: (id) => { const w = hostRegistry.workspace(id); return !!w && w.asleep !== true; }, workspacePath: (id) => hostRegistry.workspace(id)?.path ?? null, gitTree: gitTreeStatus, repoStatus, log: say });
     stores.onEvent((event) => { if (event.store === 'registry') files?.visibilityChanged(); });
     const engineHostOptions = engine.hostOptions();
     // Every action and tool signal, to the activity recorder, whether or not a window is connected (Tynn #1139).
@@ -3204,7 +3204,7 @@ async function main(): Promise<void> {
     // word (Tynn #1231). With no hosting, the person's yeses are read from their record alone.
     const withoutHosting = hostingStack ? null : trustWithoutHosting({ recordFile: join(home, 'runtime', 'workspace-trust.json'), workspaces: () => hostRegistry.workspaceStates() });
     if (withoutHosting) workspacesListeners.add(() => withoutHosting.workspacesChanged());
-    const agentFilesTrust = filesTrust({ workspaces: () => hostRegistry.workspaceStates(), trust: hostingStack?.trust ?? withoutHosting!.trust, hosting: hostingStack !== null, health: featureFilesHealth });
+    const agentFilesTrust = filesTrust({ workspaces: () => hostRegistry.workspaceStates(), trust: hostingStack?.trust ?? withoutHosting!.trust, hosting: hostingStack !== null, health: featureFilesHealth, folderThere: nodeIsDirectory });
     const featureFiles = featureWorkspaceFiles({ mayWriteInto: (folder, source) => agentFilesTrust.may(folder, 'docs', source), settings, health: featureFilesHealth,
         tools: () => mcp?.status().tools ?? [], tracking: () => tynnAccountNow?.status().signedIn ? 'tynn' : 'files' });
     const featureConfig = async (workspacePath: string, source: import('../core/agent-files-health.js').SyncSource = 'start') => {
@@ -3220,6 +3220,7 @@ async function main(): Promise<void> {
             mcp_sync_claude: values.mcp_sync_claude !== false, mcp_sync_cursor: values.mcp_sync_cursor !== false,
             mcp_sync_codex: values.mcp_sync_codex !== false, mcp_sync_hooks: values.mcp_sync_hooks !== false,
         } }));
+        if (results.some((r) => !r.ok)) await agentFilesTrust.may(workspacePath, 'config', source); // Its folder went meanwhile: written when it is back.
         featureFilesHealth.config(workspacePath, [...results], Date.now(), source);
         return results;
     };

@@ -82,6 +82,8 @@ export const HOST_ACTIONS = {
     'mail.save': check,
     'mcp.retry': progress,
     'repo.locate': check,
+    // Asked again with the same folder it is there already: safe.
+    'workspace.locate': check,
     'toolchain.check': check,
     // Each asked again finds it done: the line is out already, the newest is there already, Genie's versions are on the PATH (Tynn #1396).
     'toolchain.composer-alias': check,
