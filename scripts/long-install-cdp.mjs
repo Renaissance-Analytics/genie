@@ -96,20 +96,29 @@ const rowsAt = (p) => p.evaluate(() => { const top = document.querySelector('[da
 const rowsOnPage = (p) => p.evaluate(() => Object.fromEntries([...document.querySelectorAll('[data-toolchain-panel="node"] :is([data-node-version],[data-node-system-row],[data-install-another])')].map((e) => { const r = e.getBoundingClientRect(); return [e.getAttribute('data-node-version') ?? (e.hasAttribute('data-node-system-row') ? 'system' : 'another'), [Math.round(r.top), Math.round(r.height)]]; })));
 const WIDTHS = [[1440, 900], [1024, 768], [480, 900]];
 const highs = async (p, name, at = null) => {
-    const was = await p.evaluate(() => [window.innerWidth, window.innerHeight]), all = {};
+    const was = await sizeOf(p), all = {};
     for (const [w, h] of WIDTHS) {
         await p.size(w, h); await until(() => p.evaluate((x) => window.innerWidth === x, w), 5_000, 100); await inView(p, PLAY);
         all[w] = at === null ? await p.evaluate(() => Object.fromEntries([...document.querySelectorAll('[data-tool-card]')].map((e) => [e.getAttribute('data-tool-card'), Math.round(e.getBoundingClientRect().height)])))
             : await p.evaluate((card, sel) => { const of = document.querySelector(card)?.getBoundingClientRect(), r = document.querySelector(sel)?.getBoundingClientRect(); return of && r ? [r.left - of.left, r.right - of.left].map(Math.round) : null; }, PLAY, at);
         if (name) await p.shot(join(OUT, `${name}-${w}.png`));
     }
-    await p.size(...was); await until(() => p.evaluate((x) => window.innerWidth === x, was[0]), 5_000, 100);
+    await sizeBack(p, was);
     return all;
+};
+/** The size a window had, and the page as wide in it as it was then: the page lays itself out after its window, and one covered before that keeps the narrow rows. */
+const pageWide = (p) => p.evaluate(() => Math.round(document.querySelector('[data-settings-toolchain]')?.getBoundingClientRect().width ?? 0));
+const wideAt = new Map();
+const sizeOf = async (p) => { const at = await p.evaluate(() => [window.innerWidth, window.innerHeight]); const w = await pageWide(p); wideAt.set(p, w); if (w === 0) check(false, 'the-page-s-width-can-be-read'); return at; };
+const sizeBack = async (p, was) => {
+    await p.size(...was);
+    const back = await until(async () => await p.evaluate((x) => window.innerWidth === x, was[0]) && await pageWide(p) === wideAt.get(p), 5_000, 100);
+    if (!back) check(false, 'the-page-is-as-wide-again-as-before', words({ was: wideAt.get(p), now: await pageWide(p) }));
 };
 const rowWide = (p) => p.evaluate((row) => Math.round(document.querySelector(row)?.getBoundingClientRect().width ?? 0), ROW);
 /** The row of that version at each width (a cut line would be 12 px more; letters reach 2 px out of their line): how high it is, where Remove is, and, while it waits, whether the words and Cancel are whole and inside it. */
 const waitRow = async (p, name) => {
-    const was = await p.evaluate(() => [window.innerWidth, window.innerHeight]), wide = await rowWide(p), all = {};
+    const was = await sizeOf(p), all = {};
     for (const [w, h] of WIDTHS) {
         await p.size(w, h); await until(() => p.evaluate((x) => window.innerWidth === x, w), 5_000, 100); await inView(p, ROW);
         all[w] = await p.evaluate((row, remove) => {
@@ -120,10 +129,7 @@ const waitRow = async (p, name) => {
         }, ROW, REMOVE);
         if (name) await p.shot(join(OUT, `${name}-${w}.png`));
     }
-    await p.size(...was); await until(() => p.evaluate((x) => window.innerWidth === x, was[0]), 5_000, 100);
-    // The page lays itself out after its window: a window covered before that keeps the narrow row.
-    const back = await until(async () => await rowWide(p) === wide, 5_000, 100);
-    if (!back) check(false, 'the-row-is-as-wide-again-as-its-window', words({ was: wide, now: await rowWide(p) }));
+    await sizeBack(p, was);
     return all;
 };
 /** As high as before, words and Cancel whole and in it, and Cancel not where Remove was: a second press of a double click must not take it back. */
@@ -170,7 +176,7 @@ try {
         check(await click(there, PUT_AWAY) && await until(async () => !(await has(there, REFUSAL, 100)), 5_000, 100), `${as}-put-away`);
         return during;
     };
-    const FOLDER = join(home, 'genie2-toolchain', 'current', 'node'), size = await there.evaluate(() => [window.innerWidth, window.innerHeight]);
+    const FOLDER = join(home, 'genie2-toolchain', 'current', 'node'), size = await sizeOf(there);
     await uncover(g.host);
     check(!existsSync(FOLDER) && await isDefault(false), 'r0-CONTROL-no-node-is-the-default');
     for (const [width, height] of WIDTHS) {
@@ -186,7 +192,7 @@ try {
         check(Object.keys(was).length > 1 && words(said) === words(was) && words(gone) === words(was), `r-remove-${width}-no-row-moves`, words({ was, said, gone }));
         check(await ask({ kind: 'toolchain.setDefault', lang: 'node', version: null }) === 'ok' && await isDefault(false), `r-${width}-CONTROL-no-node-is-the-default-again`);
     }
-    await there.size(...size); await until(() => there.evaluate((w) => window.innerWidth === w, size[0]), 5_000, 100);
+    await sizeBack(there, size);
     // The other machine was told too; put away there, nothing lies over its rows below.
     await uncover(g.viewer, here);
     for (let left = 0; left < 4 && await has(here, PUT_AWAY, 500); left += 1) await click(here, PUT_AWAY);
@@ -268,7 +274,7 @@ try {
     for (const [who, p] of [['this-machine', there], ['another-machine', here]]) {
         // A covered window is not laid out anew at another width.
         await (p === there ? uncover(g.host) : uncover(g.viewer, here));
-        const was = await p.evaluate(() => [window.innerWidth, window.innerHeight]);
+        const was = await sizeOf(p);
         for (const [name, width, height] of [['wide', ...was], ['narrow', 1024, 768], ['slim', 480, 900]]) {
             if (name !== 'wide') await p.size(width, height);
             await until(() => p.evaluate((w) => window.innerWidth === w, width), 5_000, 100); await inView(p, DEFAULT);
@@ -288,7 +294,7 @@ try {
             check(cards === 1, `5i-${who}-${name}-one-card-of-the-path-is-visible`, words(cards));
             await p.shot(join(OUT, `5i-${who}-${name}.png`));
         }
-        await p.size(...was); await until(() => p.evaluate((w) => window.innerWidth === w, was[0]), 5_000, 100);
+        await sizeBack(p, was);
     }
     await uncover(g.host);
     await still('5j-no-row-moved-in-either-window-as-this-wait-began', was3);
@@ -324,7 +330,7 @@ try {
     check(WIDTHS.every(([w]) => high[w].playwright > 0) && other.length === 0, '7e-no-card-is-higher-or-lower-than-before', words({ other, playwright: WIDTHS.map(([w]) => high[w].playwright) }));
     check(WIDTHS.every(([w]) => pressAt[w] && stopAt[w] && (stopAt[w][1] <= pressAt[w][0] || stopAt[w][0] >= pressAt[w][1])), '7f-stop-is-not-where-the-card-s-button-was', words({ button: pressAt, stop: stopAt }));
     // The same card in a narrow window: its step, its time and Stop inside it and beside each other. A long step may be cut short.
-    const wide = await there.evaluate(() => [window.innerWidth, window.innerHeight]);
+    const wide = await sizeOf(there);
     await there.size(1024, 768); await until(() => there.evaluate(() => window.innerWidth === 1024), 5_000, 100); await inView(there, PLAY);
     const narrow = await there.evaluate((card, stop) => {
         const box = (e) => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; };
@@ -336,7 +342,7 @@ try {
     }, PLAY, STOP);
     check(narrow?.width === 1024 && narrow.inside && narrow.apart && /[0-9]/.test(narrow.time) && narrow.stop === 'Stop', '7d-step-time-and-stop-are-in-the-card-at-1024', words(narrow));
     await there.shot(join(OUT, '7b-the-card-at-1024.png'));
-    await there.size(...wide); await until(() => there.evaluate((w) => window.innerWidth === w, wide[0]), 5_000, 100); await inView(there, PLAY);
+    await sizeBack(there, wide); await inView(there, PLAY);
     const stopped = Date.now();
     check(await click(there, STOP), '8a-stop-pressed');
     const none = await until(() => programs().length === 0, 20_000, 250);
