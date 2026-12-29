@@ -9,12 +9,13 @@
  */
 export async function buttonsFollow(page) {
     await page.send('Emulation.clearDeviceMetricsOverride'); await new Promise((r) => setTimeout(r, 1_000));
-    return page.evaluate(() => {
-        const api = navigator.windowControlsOverlay; if (!api?.visible) return null;
-        const at = api.getTitlebarAreaRect(), taken = Math.round(window.innerWidth - at.x - at.width);
-        api.getTitlebarAreaRect = () => new DOMRect(0, 0, window.innerWidth - taken, at.height);
-        return taken;
+    const read = await page.evaluate(() => {
+        const api = navigator.windowControlsOverlay, at = api?.getTitlebarAreaRect() ?? null, taken = api?.visible ? Math.round(window.innerWidth - at.x - at.width) : null;
+        if (taken !== null) api.getTitlebarAreaRect = () => new DOMRect(0, 0, window.innerWidth - taken, at.height);
+        return { taken, visible: api?.visible ?? null, right: at && at.x + at.width, page: window.innerWidth, window: window.outerWidth, inset: document.querySelector('[data-title-bar]')?.getAttribute('data-controls-inset') ?? null };
     });
+    console.log(`THE WINDOW'S OWN BUTTONS ${JSON.stringify(read)}`);
+    return read.taken;
 }
 /** As the window says it again. */
 export const buttonsAsTheyAre = () => { delete navigator.windowControlsOverlay?.getTitlebarAreaRect; window.dispatchEvent(new Event('resize')); return true; };
