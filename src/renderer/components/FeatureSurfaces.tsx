@@ -1735,20 +1735,33 @@ function CardStatus({ card }: { card: ToolCard }) {
     );
 }
 
-/** The step, the elapsed time, and a bar, ON the card; the rest of the page goes on working. */
+/** The step, the elapsed time, and a bar, ON the card; the rest of the page goes on working. As high as a button in each of its states (Tynn #1522). */
 function CardProgress({ card, progress }: { card: ToolCard; progress: { step: string; elapsed: string | null; held?: AtWork | null } }) {
-    const held = progress.held ?? null, late = held !== null && (held.waits !== undefined || held.late === true);
+    const held = progress.held ?? null, waits = held?.waits !== undefined, late = held !== null && !waits && held.late === true;
     return (
-        <div data-card-progress={card.key} {...(card.tool ? { 'data-tool-updating': card.tool.tool } : card.systemTool ? { 'data-tool-updating': card.systemTool } : {})} className="mt-auto flex w-full flex-col gap-1.5">
-            {late ? <div data-card-held={card.key} role="status" className="flex items-center justify-between gap-2 text-[11px]"><HeldUp held={held!} /></div> : null}
-            <div className={`${held?.waits !== undefined ? 'hidden' : 'flex'} items-center justify-between gap-2 text-[11px] text-[var(--fg-2)]`}>
-                <span className="flex min-w-0 items-center gap-1.5"><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" /><span className="truncate">{progress.step}</span></span>
+        <div data-card-progress={card.key} {...(card.tool ? { 'data-tool-updating': card.tool.tool } : card.systemTool ? { 'data-tool-updating': card.systemTool } : {})}
+            className={`grid h-7 w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] content-center items-center gap-x-2 text-[11px] leading-[13px] [&_button]:col-start-2 [&_button]:row-start-1 ${late ? '[&_button]:row-span-2' : ''}`}>
+            <div className={`${waits ? 'hidden' : 'flex'} min-w-0 items-center justify-between gap-2 text-[var(--fg-2)]`}>
+                <span title={progress.step} className="flex min-w-0 items-center gap-1.5"><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" /><span className="truncate">{progress.step}</span></span>
                 {progress.elapsed !== null ? <span data-card-elapsed="" className="ml-auto shrink-0 font-mono">{progress.elapsed}</span> : null}
-                {held !== null && !late ? <HeldUp held={held} /> : null}
             </div>
-            <Progress indeterminate size="sm" color="blue" aria-label={`${card.title}: ${progress.step}`} />
+            {waits || late ? <div data-card-held={card.key} role="status" title={waits ? `Waits for ${held!.waits}` : undefined} className="contents [&>span]:col-start-1 [&>span]:line-clamp-2"><HeldUp held={held!} /></div> : held !== null ? <HeldUp held={held} /> : null}
+            {/* On the card's lower edge, where it takes no room. */}
+            <div className="absolute inset-x-3 bottom-0.5 @min-[440px]:bottom-1"><Progress indeterminate size="sm" color="blue" aria-label={`${card.title}: ${progress.step}`} /></div>
         </div>
     );
+}
+
+/** A CARD IS AS HIGH WHILE ITS TOOL IS AT WORK AS IT WAS WITH ITS BUTTONS (Tynn #1522): what says how far it is stands in the room they had, so the cards below stay where they are. */
+function CardFoot({ progress, children }: { progress: ReactNode; children: ReactNode }) {
+    const foot = useRef<HTMLDivElement>(null), had = useRef<{ readonly minHeight: number; readonly flexBasis: number } | null>(null);
+    useLayoutEffect(() => {
+        const el = foot.current;
+        if (!progress && el && el.offsetHeight > 0) had.current = { minHeight: el.offsetHeight, flexBasis: el.offsetWidth };
+    });
+    return progress
+        ? <div data-card-foot="work" style={had.current ? { minHeight: had.current.minHeight, ['--had' as string]: `${had.current.flexBasis}px` } : undefined} className="flex min-h-7 min-w-0 grow-[99] basis-[var(--had,10rem)] items-center @min-[440px]:mt-auto @min-[440px]:grow-0 @min-[440px]:basis-auto">{progress}</div>
+        : <div ref={foot} data-card-foot="" data-card-actions="" className="ml-auto flex min-h-7 flex-wrap items-center gap-1.5 @min-[440px]:ml-0 @min-[440px]:mt-auto [&_.ml-auto]:ml-0">{children}</div>;
 }
 
 /**
@@ -1907,11 +1920,7 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
             {/* Tynn #698: an agent CLI the health check found cannot run says why; an Update cannot fix it (the repair is its own action). */}
             {t?.problem ? <span data-tool-problem={t.tool} className="w-full text-xs [overflow-wrap:anywhere] text-[var(--danger)]">{cliFix(t, install)?.why ?? t.problem}</span> : null}
             {t?.daemon && t.installed !== null ? <span data-docker-why={t.daemon} className="w-full text-xs text-[var(--warning)]">{DOCKER_DAEMON_WORDS[t.daemon].why}</span> : null}
-            {progress ? (
-                <CardProgress card={card} progress={progress} />
-            ) : (
-                <div data-card-actions="" className="ml-auto flex min-h-7 flex-wrap items-center gap-1.5 @min-[440px]:ml-0 @min-[440px]:mt-auto [&_.ml-auto]:ml-0">{actions}</div>
-            )}
+            <CardFoot progress={progress ? <CardProgress card={card} progress={progress} /> : null}>{actions}</CardFoot>
             {/* An update that failed on its own at a start (Tynn #1155): once, with why and Retry; a click's own refusal replaces it. */}
             {t?.updateFailed && !refusal && !progress && updating?.tool !== t.tool ? (
                 <span data-tool-update-failed={t.tool} title={t.updateFailed.reason} className="flex w-full flex-wrap items-start gap-2 text-xs text-[var(--danger)]">
@@ -1959,8 +1968,14 @@ function ToolPanel({ card, tc, busy, atWork, check, working, onAction, onClose }
                 <ToolLogo tool={card.key} size="lg" />
                 <div className="min-w-0">
                     <div className="flex flex-wrap items-baseline gap-x-2 text-base font-semibold">{card.title}<span className="font-mono text-sm font-normal text-[var(--fg-2)]">{card.version ?? ''}</span></div>
-                    {origin ? (
-                        <div data-panel-origin={card.inUse ?? 'none'} className="flex items-center gap-1 text-xs text-[var(--fg-3)]">
+                    {/* WHAT IS RUNNING NOW, in the panel the person is looking at (Tynn #1066: a click on "Install it (asks for administrator)"
+                        showed nothing while Windows waited for approval), in the place of where it comes from: nothing below it moves (Tynn #1522). */}
+                    {atWork ? (
+                        <p data-panel-busy={card.key} role="status" title={atWork} className="flex h-6 items-center gap-1.5 text-[11px] leading-3 text-[var(--fg-2)]">
+                            <Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" /><span className="line-clamp-2">{atWork}</span>
+                        </p>
+                    ) : origin ? (
+                        <div data-panel-origin={card.inUse ?? 'none'} className="flex min-h-6 items-center gap-1 text-xs text-[var(--fg-3)]">
                             <span>{origin}</span>
                             {dir ? (
                                 <Button type="button" size="xs" variant="ghost" data-copy-path="" aria-label="Copy the folder it is in" title={copied.state === 'copied' ? 'Copied' : copied.state === 'failed' ? 'Copy failed' : dir} className="size-6 p-0" onClick={() => { void copied.copy(dir); }}>
@@ -1969,16 +1984,9 @@ function ToolPanel({ card, tc, busy, atWork, check, working, onAction, onClose }
                             ) : null}
                             <CopyAnnounce state={copied.state} />
                         </div>
-                    ) : null}
+                    ) : <div className="h-6" />}
                 </div>
             </div>
-            {/* WHAT IS RUNNING NOW, in the panel the person is looking at (Tynn #1066: a click on "Install it (asks for
-                administrator)" showed nothing while Windows waited for approval). */}
-            {atWork ? (
-                <p data-panel-busy={card.key} role="status" className="flex items-center gap-2 border-b border-[var(--border-1)] px-5 py-2 text-xs text-[var(--fg-2)]">
-                    <Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" />{atWork}
-                </p>
-            ) : null}
             {card.lang && view ? (
                 <LanguagePanel lang={card.lang} view={view} kept={tc.kept ?? {}} current={current} busy={busy} check={check} working={working} onAction={onAction} refusals={(tc.refusals ?? []).filter((r) => r.tool === card.lang && r.version !== undefined)} />
             ) : card.key === 'playwright' && tc.playwright ? (
@@ -2102,10 +2110,10 @@ function RemoveVersion({ name, version, what, ask, working, held, busy, onRemove
     return (
         <>
             {held !== null && !on ? <span data-remove-held="" className="ml-auto text-xs text-[var(--fg-3)]">{held.short}</span> : null}
-            <Button size="xs" type="button" variant="ghost" aria-label={`${on ? 'Removing' : 'Remove'} ${name} ${version}`} aria-busy={on} data-removing={on ? version : undefined} labelClassName="contents" className="gap-1" disabled={on || busy || held !== null} title={held?.full ?? `Remove ${name} ${version}`} onClick={() => { working.start(key, onRemove); }}>
-                {on ? <><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" />{waits?.waits !== undefined ? 'Waiting…' : 'Removing…'}</> : <><Icon name="trash-2" size="xs" />Remove</>}
-            </Button>
-            {waits !== null ? <span data-remove-waits="" role="status" className="flex basis-full items-center gap-2 text-xs"><HeldUp held={waits} /></span> : null}
+            {/* What it waits for stands where its button was, as high as it: the versions below stay where they are (Tynn #1522). */}
+            {waits !== null ? <span data-remove-waits="" role="status" title={waits.waits !== undefined ? `Waits for ${waits.waits}` : undefined} className="flex h-[26px] min-w-0 flex-1 basis-32 items-center justify-end gap-1.5 text-[11px] leading-3 [&>span]:line-clamp-2"><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" /><HeldUp held={waits} /></span> : <Button size="xs" type="button" variant="ghost" aria-label={`${on ? 'Removing' : 'Remove'} ${name} ${version}`} aria-busy={on} data-removing={on ? version : undefined} labelClassName="contents" className="gap-1" disabled={on || busy || held !== null} title={held?.full ?? `Remove ${name} ${version}`} onClick={() => { working.start(key, onRemove); }}>
+                {on ? <><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" />Removing…</> : <><Icon name="trash-2" size="xs" />Remove</>}
+            </Button>}
             {failed !== null && !on ? <span data-remove-failed="" role="alert" className="basis-full text-xs text-[var(--danger)]">{`Not removed: ${failed}`}</span> : null}
         </>
     );
