@@ -28,7 +28,7 @@ const VENDOR = `${HOME}\\.local\\bin\\claude.exe`;
 const NPM = `${ROAMING}\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe`;
 const ALIAS = `${LOCAL}\\Microsoft\\WindowsApps\\claude.exe`;
 const EXTENSION = `${HOME}\\.vscode\\extensions\\anthropic.claude-code-2.1.300-win32-x64\\resources\\native-binary\\claude.exe`;
-/** `<version>/<build id>/claude`, as the real app lays it out: measured on Linux, documented by the vendor for Windows and macOS (Tynn #1531). */
+/** `<version>/<build id>/claude`, as the real app lays it out: measured on Linux and on Windows (Tynn #1531). */
 const IN_BUILD = 'claude-code\\2.1.358\\b6c7bb2d1f4e\\claude.exe';
 const PACKAGE = `${LOCAL}\\Packages\\Claude_pzs8sxrjxfjjc\\LocalCache`;
 const DESKTOP = `${ROAMING}\\Claude\\${IN_BUILD}`;
