@@ -493,6 +493,8 @@ export class HostFeatures {
         const asked: Partial<GenieMailSection> = action.kind === 'mail.list' ? { list: await mail.list(typeof action.limit === 'number' && Number.isFinite(action.limit) ? action.limit : undefined, { setUp: full, show: mailShow(action.show) }) }
             : action.kind === 'mail.read' ? { message: await mail.read(action.id) }
             : action.kind === 'mail.pictures' ? { pictures: await mail.pictures(action.id, action.urls) }
+            : action.kind === 'mail.source' ? { source: await mail.source(action.id) }
+            : action.kind === 'mail.file' ? { file: await mail.file(action.id, action.part, action.from) }
             : { whose: await mail.whose() };
         this.#check(context);
         if (action.alone === true) return { seq: ++this.#seq, mail: { ...mail.section(), ...asked } } as FeatureData;
