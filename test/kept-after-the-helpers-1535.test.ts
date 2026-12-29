@@ -21,9 +21,10 @@ const HELPER = 'a336841d170a4a15b', YOURS = 'please keep the old name', THEIRS =
 const helper = () => ({ sessionUpdate: 'notice', notice: { level: 'debug', message: 'task' }, _meta: { 'particle.academy/task': { event: 'started', taskId: HELPER, toolUseId: `toolu_${HELPER}`, taskType: 'local_agent', description: 'Fix the links', isBackgrounded: true } } });
 const says = (text: string) => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
 let dir: string, record: AgentRecord, hosts: SessionHost[];
-function genie() {
+/** `read`: the workspace is trusted by a read, as most are, not by the person's own yes: each turn needs a new one (Tynn #364). */
+function genie(read: boolean) {
     const prompts: string[] = [], events: DriverEvents[] = [], timers: { ms: number; fire: () => void }[] = [];
-    const host = new SessionHost({ userData: dir, processTree: noTree, driverFor: () => (options) => {
+    const host = new SessionHost({ userData: dir, processTree: noTree, ...(read ? { untrustedFilesFor: async () => null, untrustedNow: () => false, verdictNow: { durable: () => false, read: async () => true } } : {}), driverFor: () => (options) => {
         events.push(options.events);
         return { start: () => {}, prompt: (text) => { prompts.push(typeof text === 'string' ? text : JSON.stringify(text)); }, kill: () => {}, cancel: () => {}, cliSessionId: THREAD };
     }, readLater: (ms, fire) => { const t = { ms, fire }; timers.push(t); return () => { const at = timers.indexOf(t); if (at >= 0) timers.splice(at, 1); }; } });
@@ -41,8 +42,8 @@ beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-1535-')); hos
 afterEach(async () => { for (const h of hosts) { h.stopAll(); await h.settled(); } await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
 
 /** An agent whose reply is over while its helper works, stopped for an update, written to meanwhile, and up again in the new host. */
-async function updated() {
-    const old = genie();
+async function updated(read = false) {
+    const old = genie(false);
     old.host.start(record, dir);
     old.host.prompt(record.id, 'the work', 'you'); old.say(helper()); old.say(says('It works on it.')); old.end();
     old.host.holdForShutdown();
@@ -53,7 +54,7 @@ async function updated() {
     expect(old.host.prompt(record.id, YOURS, 'you')).toBe(true);
     await old.host.stopAll();
     await old.host.drained(1_000);
-    const next = genie();
+    const next = genie(read);
     expect(next.host.start(record, dir, { why: 'boot-restore' })).toEqual({ ok: true });
     await next.host.deliverKept(record.id);
     const request = await next.asked(1);
@@ -91,8 +92,8 @@ describe('the person\'s message kept over an update, behind the request to start
         await wentInOrder(g, 3);
     });
 
-    it('a minute after the first request it goes, also when the agent is at the second one then', async () => {
-        const g = await updated();
+    it.each([['', false], [', also when that takes a new read of the trust', true]])('a minute after the first request it goes, also when the agent is at the second one then%s', async (_, read) => {
+        const g = await updated(read);
         g.say(says('On it.')); g.end();
         await g.asked(2);
         g.say(says('Still on it.'));
@@ -101,8 +102,8 @@ describe('the person\'s message kept over an update, behind the request to start
         await wentInOrder(g, 3);
     });
 
-    it('a minute after the request it goes, also when the agent does nothing at all', async () => {
-        const g = await updated();
+    it.each([['', false], [', also when that takes a new read of the trust', true]])('a minute after the request it goes, also when the agent does nothing at all%s', async (_, read) => {
+        const g = await updated(read);
         await showsAsWaiting(g);
         g.minute();
         await wentInOrder(g, 2);
