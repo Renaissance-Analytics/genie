@@ -22,7 +22,7 @@ export interface Painted {
 type N = { type: string; start: number; end: number; [k: string]: unknown };
 const isN = (v: unknown): v is N => !!v && typeof v === 'object' && typeof (v as N).type === 'string';
 const kids = (n: N): N[] => Object.entries(n).flatMap(([k, v]) => (k === 'type' ? [] : (Array.isArray(v) ? v : [v]).filter(isN)));
-const BUTTONS = new Set(['Button', 'HostButton', 'WordButton']);
+const BUTTONS = new Set(['Button', 'HostButton', 'ActButton', 'WordButton']);
 /** The greys a surface is made of: a Button in one of these is meant to be plain, and is in both themes. */
 const PLAIN = /^bg-(?:transparent|\[var\(--(?:bg-\d|surface(?:-raised)?)\)\](?:\/\d+)?)$/;
 /** See-through, or the colour a swatch offers. */

@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createElement } from 'react';
-import { Button } from '@particle-academy/react-fancy';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flowPillSignals } from '../src/core/flow-pill-signals.js';
 import type { FlowPill } from '../src/core/flow-pills.js';
@@ -21,6 +20,7 @@ import { FlowRow } from '../src/renderer/components/FeatureSurfaces.js';
 import { HostButton } from '../src/renderer/components/HostButton.js';
 import { FlowPills, StopFlowButton } from '../src/renderer/components/FlowPills.js';
 import type { FeatureAction } from '../src/renderer/features.js';
+import { isButton, pressElement } from './helpers/press-element.js';
 
 /**
  * TYNN #833 — "I should be able to stop a flow." Nothing could end a run once it started: the scheduler kept only its
@@ -186,7 +186,7 @@ describe('Stop in the title bar\'s pill and the Flows view (Tynn #833)', () => {
             if (x === null || typeof x !== 'object') return;
             if (Array.isArray(x)) { x.forEach(walk); return; }
             const el = x as { type?: unknown; props?: Record<string, unknown> };
-            if (el.type === Button && el.props?.children === label && typeof el.props.onClick === 'function') (el.props.onClick as () => void)();
+            if (isButton(el) && el.props?.children === label) pressElement(el);
             walk(el.props?.children);
         };
         walk(node);

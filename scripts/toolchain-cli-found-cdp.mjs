@@ -30,6 +30,7 @@
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
+import { program, shim } from './stand-in-program.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { createServer } from 'node:https';
 import { endOwnRun } from './end-own-tree.mjs';
@@ -74,15 +75,6 @@ const env = {
     XDG_DATA_HOME: join(home, '.local', 'share'),
 };
 for (const key of ['ANTHROPIC_API_KEY', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN', 'GENIE_HOME']) delete env[key];
-/** npm's shim, which runs a script beside it with Node. */
-const shim = (script) => `@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\nIF EXIST "%dp0%\\node.exe" (\r\n  SET "_prog=%dp0%\\node.exe"\r\n) ELSE (\r\n  SET "_prog=node"\r\n)\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\${script}" %*\r\n`;
-/** `name` in `dir`, a program that runs this JavaScript. */
-function program(dir, name, js) {
-    mkdirSync(dir, { recursive: true });
-    if (!WIN) { writeFileSync(join(dir, name), `#!${process.execPath}\n${js}\n`); chmodSync(join(dir, name), 0o755); return; }
-    writeFileSync(join(dir, `${name}-program.js`), js);
-    writeFileSync(join(dir, `${name}.cmd`), shim(`${name}-program.js`));
-}
 const VERSION = '2.1.300';
 const INSTALLED = '2.1.301';
 /** Claude Code of this version at `dir/name`: npm's shim on Windows, a script elsewhere, over the stand-in in a folder of its own. Answers its state folder. */

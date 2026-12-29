@@ -125,7 +125,8 @@ describe('a press the host never answered ends when the host shows its outcome',
     };
 
     it('each action that cannot be repeated has its outcome', () => {
-        expect(Object.keys(ENDS).sort()).toEqual((Object.keys(HOST_ACTIONS) as HostActionName[]).filter((a) => !HOST_ACTIONS[a].again).sort());
+        // `feature.once` is over when the host no longer lists it: test/act-button-1285.test.tsx.
+        expect([...Object.keys(ENDS), 'feature.once'].sort()).toEqual((Object.keys(HOST_ACTIONS) as HostActionName[]).filter((a) => !HOST_ACTIONS[a].again).sort());
     });
 
     it.each(Object.entries(ENDS) as [HostActionName, readonly [HostSays, HostSays]][])('%s: its outcome ends it; the same said again, another one’s, or nothing said, does not', (action, [before, now]) => {
