@@ -28,7 +28,7 @@ export const WATCH_WORKER_SOURCE = [
     "const { parentPort, workerData } = require('node:worker_threads');",
     "const { watch, stat } = require('node:fs');",
     "const { readdir, stat: statAsync } = require('node:fs/promises');",
-    "const { join, sep } = require('node:path');",
+    "const { join, relative, sep } = require('node:path');",
     'const { root, ignored, since, limit } = workerData;',
     'const skip = new Set(ignored);',
     'let batch = [], timer = null;',
@@ -44,7 +44,8 @@ export const WATCH_WORKER_SOURCE = [
     '        if (timer === null) timer = setTimeout(flush, 20);',
     '    });',
     '});',
-    "watcher.on('error', () => { parentPort.postMessage('lost'); });",
+    // An error about something INSIDE it (a folder that was gone again before it could be read) ends no watch: only one about itself.
+    "watcher.on('error', (e) => { const at = typeof e?.path === 'string' ? relative(root, e.path) : ''; if (at === '' || at.split(sep)[0] === '..') parentPort.postMessage('lost'); });",
     "parentPort.on('message', (m) => { if (m === 'close') { watcher.close(); if (timer) clearTimeout(timer); flush(); process.exit(0); } });",
     // WHERE THE CATCH-UP STOPS (Tynn #576): this watch is up now, so anything stamped later is the watch's to report. Without
     // it a walk that reaches a file late (6,000 entries sorted before it, run 42527142658) reported an edit the watch already

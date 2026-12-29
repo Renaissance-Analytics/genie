@@ -1,6 +1,6 @@
 import { watch } from 'node:fs';
 import { stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { confine, countsAsDiskChange } from '../core/files-panel.js';
 import type { GitTreeState } from './git-ports.js';
 import type { RepoResult } from './repo-git.js';
@@ -273,7 +273,11 @@ export const nodeWatchSource: WatchSource = (root, onPath, onWhole) => {
             () => { if (!closed && countsAsDiskChange(null, since)) onPath(rel); },
         );
     });
-    // A lost watcher means no new marks; the tree still opens.
-    watcher.on('error', () => { if (!closed) onWhole?.(); });
+    // A lost watcher means no new marks; the tree still opens. An error about something inside it (a folder that was gone again before
+    // it could be read) ends no watch.
+    watcher.on('error', (error) => {
+        const path = (error as NodeJS.ErrnoException).path, at = typeof path === 'string' ? relative(root, path) : '';
+        if (!closed && (at === '' || at.split(sep)[0] === '..')) onWhole?.();
+    });
     return { close: () => { closed = true; watcher.close(); } };
 };
