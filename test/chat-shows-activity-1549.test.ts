@@ -116,6 +116,33 @@ describe('a compaction is one line, there from its beginning', () => {
         expect(lines([...rowsUpTo(5), { id: 'f', event: update('failed'), at: WRITTEN + 9_000 }, answer], working)).toContain('The conversation could not be compacted');
     });
 
+    describe('a /compact the person stopped', () => {
+        const row = (id: string, event: StreamEvent, after: number): Row => ({ id, event, at: WRITTEN + after });
+        const says = (id: string, text: string, after: number): Row => row(id, { kind: 'message', speaker: 'agent', peerName: null, text }, after);
+        const you = (id: string, text: string, after: number): Row => row(id, { kind: 'message', speaker: 'you', peerName: null, text }, after);
+        const turn = (id: string, n: number, after: number): Row => row(id, { kind: 'turn', n, by: 'you' }, after);
+        const stopped = [you('q', '/compact', 0), turn('t', 3, 5), row('c', update('in_progress'), 10), row('x', update('cancelled'), 4_000)];
+
+        it('is said once, by the line: what the provider answers in that same turn is left out, whatever its words are', () => {
+            for (const words of ['API Error: Request was aborted.', 'Anything else']) expect(lines([...stopped, says('m', words, 4_005)], session({}))).toEqual(['/compact', 'Compacting was stopped']);
+        });
+
+        it('an answer in the next turn is shown, the same words included', () => {
+            const next = [...stopped, says('m', 'API Error: Request was aborted.', 4_005), you('q2', 'And now?', 9_000), turn('t2', 4, 9_005), says('m2', 'API Error: Request was aborted.', 9_500)];
+            expect(lines(next, working)).toEqual(['/compact', 'Compacting was stopped', 'And now?', 'API Error: Request was aborted.']);
+        });
+
+        it('stopped while it compacted by itself: nothing is left out', () => {
+            const auto = [...rowsUpTo(5), row('x', update('cancelled'), 9_000), says('m', 'I stopped.', 9_005)];
+            expect(lines(auto, session({})).slice(-2)).toEqual(['Compacting was stopped', 'I stopped.']);
+        });
+
+        it('one that was finished keeps the answer', () => {
+            const done = [...stopped.slice(0, 3), row('x', update('completed'), 4_000), says('m', 'Compacted', 4_005)];
+            expect(lines(done, session({}))).toEqual(['/compact', 'Compacted the context', 'Compacted']);
+        });
+    });
+
     it('said again while it runs, it is one line with its first time', () => {
         const again = (id: string, after: number): Row => ({ id, event: update('in_progress'), at: WRITTEN + after });
         const rows = [...rowsUpTo(5), again('a1', 35_400), again('a2', 65_400)];
