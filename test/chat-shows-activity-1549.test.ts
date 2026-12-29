@@ -16,8 +16,10 @@ import { toStreamEvent, type StreamEvent } from '../src/core/stream-event.js';
 type Session = NonNullable<AgentDetail['session']>;
 type Row = AgentDetail['rows'][number];
 const WRITTEN = 1_700_000_000_000;
-/** As prism-acp sends it for Claude and Codex: the same id from the start to the end; what set it off is said at the end only. */
-const update = (status: string, compactionId = 'c-1', compactError?: string): StreamEvent => toStreamEvent({ sessionUpdate: 'compaction_update', compactionId, status, ...(status === 'in_progress' ? {} : { _meta: { trigger: 'auto', ...(compactError === undefined ? {} : { compact_error: compactError }) } }) })!;
+/** As prism-acp sends it for Claude and Codex: the same id from the start to the end. */
+const update = (status: string, compactionId = 'c-1'): StreamEvent => toStreamEvent({ sessionUpdate: 'compaction_update', compactionId, status })!;
+/** A failure with the short code of its reason, as Genie's own event: where prism-acp puts the code is read in one place (core/stream-event.ts). */
+const failedFor = (reason: string, id = 'c-1'): StreamEvent => ({ kind: 'divider', variant: 'compaction', before: null, after: null, id, phase: 'failed', reason } as StreamEvent);
 const session = (over: Partial<Session>): Session => ({
     running: true, turnState: 'idle', startedAt: WRITTEN - 60_000, pendingApproval: null, failure: null, contextUsed: null, contextSize: null, plan: null, ...over,
 } as Session);
@@ -91,7 +93,7 @@ describe('a compaction is one line, there from its beginning', () => {
 
     // Measured on Claude Code 2.1.358: in the middle of a turn it tried, gave up after 4 ms for want of anything to leave out, and did it at the next step.
     it('there was nothing to compact yet: the line goes without a trace, and Working is there again', () => {
-        const tried = [...rowsUpTo(5), { id: 'f', event: update('failed', 'c-1', 'too_few_groups'), at: WRITTEN + 5_404 }];
+        const tried = [...rowsUpTo(5), { id: 'f', event: failedFor('too_few_groups'), at: WRITTEN + 5_404 }];
         const after = thread(tried, working);
         expect(after.messages.map((m) => m.text)).toEqual(lines(rowsUpTo(4), working));
         expect(after.activity).toEqual({ words: 'Working', since: WRITTEN + 5_100 });
@@ -99,8 +101,19 @@ describe('a compaction is one line, there from its beginning', () => {
         expect(thread(next, working).messages.at(-1)).toMatchObject({ id: 'g', text: 'Compacting the conversation', runsSince: WRITTEN + 6_000 });
     });
 
-    it.each(['API Error: 400 made to fail for a test', 'a reason of a later version', ''])('any other reason is a failure: "%s"', (why) => {
-        expect(lines([...rowsUpTo(5), { id: 'f', event: update('failed', 'c-1', why), at: WRITTEN + 9_000 }], working).at(-1)).toBe('The conversation could not be compacted');
+    it('any other code, or none, is a failure', () => {
+        for (const event of [failedFor('a_code_of_a_later_version'), update('failed')]) {
+            expect(lines([...rowsUpTo(5), { id: 'f', event, at: WRITTEN + 9_000 }], working).at(-1)).toBe('The conversation could not be compacted');
+        }
+    });
+
+    it('a /compact that failed is said once: by the answer of the provider, or by the line when there is none', () => {
+        const asked: Row[] = [{ id: 'q', event: { kind: 'message', speaker: 'you', peerName: null, text: '/compact' }, at: WRITTEN }, { id: 'c', event: update('in_progress'), at: WRITTEN + 10 }, { id: 'f', event: update('failed'), at: WRITTEN + 6_000 }];
+        const answer: Row = { id: 'm', event: { kind: 'message', speaker: 'agent', peerName: null, text: 'Error during compaction' }, at: WRITTEN + 6_005 };
+        expect(lines(asked, session({}))).toEqual(['/compact', 'The conversation could not be compacted']);
+        expect(lines([...asked, answer], session({}))).toEqual(['/compact', 'Error during compaction']);
+        // CONTROL: one that began by itself is not explained by the answer that follows it.
+        expect(lines([...rowsUpTo(5), { id: 'f', event: update('failed'), at: WRITTEN + 9_000 }, answer], working)).toContain('The conversation could not be compacted');
     });
 
     it('said again while it runs, it is one line with its first time', () => {
@@ -110,7 +123,7 @@ describe('a compaction is one line, there from its beginning', () => {
         expect(lines([...rows, ...rowsUpTo(7).slice(5)], working).filter((t) => /ompact/.test(t))).toEqual(['Compacted the context from 366,000 to 18,000 tokens']);
     });
 
-    it('two compactions are two lines, each with its own end', () => {
+    it('two compactions in one turn are two lines, each with its own end', () => {
         const at = (id: string, event: StreamEvent): Row => ({ id, event, at: WRITTEN });
         const rows = [at('a', update('in_progress', 'c-1')), at('b', update('cancelled', 'c-1')), at('c', update('in_progress', 'c-2')), at('d', update('completed', 'c-2'))];
         expect(lines(rows, working)).toEqual(['Compacting was stopped', 'Compacted the context']);
@@ -163,7 +176,7 @@ describe('the Stream', () => {
     });
 
     it('nothing to compact yet leaves no row', () => {
-        expect(drawn([...rowsUpTo(5), { id: 'f', event: update('failed', 'c-1', 'too_few_groups'), at: WRITTEN + 5_404 }])).toEqual([]);
+        expect(drawn([...rowsUpTo(5), { id: 'f', event: failedFor('too_few_groups'), at: WRITTEN + 5_404 }])).toEqual([]);
     });
 
     it('row by row as they come, it reads the same as all at once', () => {
