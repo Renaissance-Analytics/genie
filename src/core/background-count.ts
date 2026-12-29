@@ -1,4 +1,5 @@
 import { agentShells, type AgentShell } from './agent-shells.js';
+import { limitedHelpers } from './cut-work.js';
 import type { StreamEvent } from './stream-event.js';
 import type { TimedEvent } from './stream-view.js';
 
@@ -28,10 +29,13 @@ export class BackgroundCount {
     #scans = 0;
     #kindsStale = true;
     #kinds: readonly AgentShell['kind'][] = [];
+    #limitedStale = true;
+    #limited = false;
 
     /** A row arrived or was replaced: its event (and, for a replacement, the one it held). */
     changed(e: StreamEvent): void {
         if (touchesBackground(e)) this.#stale = true;
+        if (touchesBackground(e) || e.kind === 'finished') this.#limitedStale = true;
         if (e.kind !== 'tool' && !touchesBackground(e)) return;
         this.#kindsStale = true;
     }
@@ -40,6 +44,12 @@ export class BackgroundCount {
     kinds(rows: readonly TimedEvent[]): readonly AgentShell['kind'][] {
         if (this.#kindsStale) { this.#kinds = mayStillRun(rows); this.#kindsStale = false; }
         return this.#kinds;
+    }
+
+    /** Whether the account's limit ended a helper that nobody has dealt with (Tynn #1542). */
+    limited(rows: readonly TimedEvent[]): boolean {
+        if (this.#limitedStale) { this.#limited = limitedHelpers(rows).size > 0; this.#limitedStale = false; }
+        return this.#limited;
     }
 
     /** The count, read again from `rows` only if something that can change it arrived. */

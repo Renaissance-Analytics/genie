@@ -59,7 +59,7 @@ export function askWords(cut: CutWork, how: { readonly why: string; readonly aga
     if (helpers.length > 0) {
         out.push('', 'Helpers (background agents). Resume each one now with SendMessage to its id, also one that another helper had started. It keeps its own transcript. Tell it that it was stopped part-way by a restart, to check what is there before it goes on, and to start its own commands below again if they are still needed:');
         for (const h of helpers) {
-            out.push(`- ${h.id}: ${short(oneLine(h.description ?? '(no description)'))}${cut.subagents.includes(h) ? '' : ' (it had finished, but its command below had not)'}`);
+            out.push(`- ${h.id}: ${short(oneLine(h.description ?? '(no description)'))}${h.limited === true ? ' (its account had reached its limit; do not wait for the reset, resume it now)' : cut.subagents.includes(h) ? '' : ' (it had finished, but its command below had not)'}`);
             for (const t of cut.tasks) if (t.owner === h.id) out.push(`  - its command: ${taskWords(t)}`);
         }
     }

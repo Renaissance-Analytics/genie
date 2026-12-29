@@ -9,8 +9,8 @@
  *   1  atlas has two helpers and a command of its own at work. The person switches to the other account
  *   2  nothing is cut; its header, its chat and the panel say what holds it, with "Move now"; then the same of its command
  *   3  all of it is done: atlas goes on on the other account, and each helper did its work once
- *   4  boreas has two helpers at work, the person switches, and the old account refuses: it moves by itself, each helper goes on and is done
- *   5  corvus the same, with 3 % left and no refusal
+ *   4  corvus has two helpers at work, the person switches, and the old account comes to 3 % left: it moves by itself, each helper goes on and is done
+ *   5  boreas the same, and the old account refuses, which ends the helpers it refuses (last: Genie remembers a refusal until the limit resets)
  * Exit 0 all proven, 1 not, 2 not a machine for it.
  */
 import { spawnSync } from 'node:child_process';
@@ -147,7 +147,7 @@ CLAUDE_CODE_OAUTH_TOKEN="stand-in-$who" ANTHROPIC_BASE_URL="${relay.url}/$who" A
     const atlas = await ask('atlas', true);
     const before = Date.now();
     await switchTo(MAIN);
-    const panel = await text(`${POP} [data-accounts-holds]`);
+    const panel = await until(() => text(`${POP} [data-accounts-holds]`), 20_000);
     check(/^atlas switches to Main when its 2 helpers and its command are done/.test(panel ?? ''), '1a. the panel says what holds it', panel);
     await shot('01-panel');
     await popover(false);
@@ -205,8 +205,8 @@ CLAUDE_CODE_OAUTH_TOKEN="stand-in-$who" ANTHROPIC_BASE_URL="${relay.url}/$who" A
         await shot(`0${Number(n) + 1}-${name}-done`);
         await history(id);
     };
-    await limited('4', 'boreas', () => { limits.main.refused = true; }, 'the old account refuses while its helpers work');
-    await limited('5', 'corvus', () => { limits.main.used = 0.97; }, '3 % left while its helpers work');
+    await limited('4', 'corvus', () => { limits.main.used = 0.97; }, '3 % left while its helpers work');
+    await limited('5', 'boreas', () => { limits.main.refused = true; }, 'the old account refuses while its helpers work');
     code = failures.length ? 1 : 0;
 } catch (error) {
     console.log(`  FAIL  the run ended early — ${error instanceof Error ? error.message : String(error)}`);

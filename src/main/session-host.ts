@@ -2918,7 +2918,8 @@ export class SessionHost {
         if (session.turnState === 'failed' || session.signedOut || session.limitCutTurn) return false;
         if (entry.heldForMove === true || session.workWaiting || entry.moveAsked === true) return false;
         if (entry.provider !== 'codex' && session.cooling) return false;
-        return !entry.background.kinds(entry.rows).includes('subagent');
+        // One of its helpers was ended by the limit: that is work, and it goes on where there is room (Tynn #1542).
+        return !entry.background.kinds(entry.rows).includes('subagent') && !entry.background.limited(entry.rows);
     }
 
     /**
@@ -3185,7 +3186,7 @@ export class SessionHost {
         const limited = session.limitIdle;
         const of: MoveCut = { from: from.label, to: active.label, provider: entry.provider, fresh: newChat, turnCut: (session.inTurn && !limited) || (session.limitCutTurn && !session.workWaiting) || (session.signedOut && session.lastTurnEnd === 'signed-out' && !session.workWaiting), calls: limited ? [] : session.openCalls };
         // It did nothing: no turn is opened to tell it what the move ended (Tynn #1480).
-        const withNext = !of.turnCut && !session.inTurn && !entry.background.kinds(entry.rows).includes('subagent');
+        const withNext = !of.turnCut && !session.inTurn && !entry.background.kinds(entry.rows).includes('subagent') && !entry.background.limited(entry.rows);
         this.#takeMoveGap(agentId);
         clearTimeout(entry.moveWait?.timer);
         this.#moving.add(agentId);
@@ -3279,11 +3280,12 @@ export class SessionHost {
         else session.notice(`Genie could not read this chat (${unread instanceof Error ? unread.message : String(unread)}), so it does not know whether something ran in the background before. Ask the agent.`, { chat: true });
         if (found !== null && !nothingToAsk(found.cut)) {
             const why = endedWords(how);
-            entry.helpers.hold(waitedFor(found.cut));
             // Whichever way it is told, the process first says for itself what it lost.
             let reported = false;
             entry.readingCut = { known: found };
             const plain = found.paused || found.withNext === true || (how.why ?? 'start') === 'start';
+            // Asked for only with the person's next message, a failure is told meanwhile.
+            entry.helpers.hold(waitedFor(found.cut), new Set(plain ? [] : found.cut.subagents.flatMap((s) => (s.limited === true ? [s.id] : []))));
             if (!plain) {
                 entry.readingCut = undefined;
                 entry.bring = new BringBack(found.cut, why, {
