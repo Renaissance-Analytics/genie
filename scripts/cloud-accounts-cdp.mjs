@@ -402,6 +402,22 @@ try {
         check(await reads(`[data-tool-card="${tool}"]`, new RegExp(`${name}.*\\d+\\.\\d+\\.\\d+`), 180_000), `14-the-toolchain-has-a-row-for-the-${tool}`, await text(p, `[data-tool-card="${tool}"]`));
         await pictures(`14-toolchain-${tool}`, `[data-tool-card="${tool}"]`);
     }
+    // 15. THE LOCK stays beside its button, whatever the width.
+    const LOCK = '[data-tool-card] [data-install-note]';
+    if (await has(p, LOCK, 5_000)) {
+        const alone = [];
+        for (const width of [1440, 480, 390]) {
+            await p.size(width, 900);
+            await sleep(500);
+            alone.push(...await p.evaluate((s) => [...document.querySelectorAll(s)].filter((lock) => {
+                const at = lock.getBoundingClientRect(), button = lock.previousElementSibling?.getBoundingClientRect(), middle = at.top + at.height / 2;
+                return at.width > 0 && !(button && middle > button.top && middle < button.bottom && at.left >= button.right);
+            }).map((lock) => lock.getAttribute('data-install-note')), LOCK).then((tools) => tools.map((tool) => `${tool} at ${width}`)));
+        }
+        await p.size(1440, 900);
+        check(alone.length === 0, '15-the-lock-stays-beside-its-button', alone.join(', '));
+        await pictures('15-an-install-with-a-lock', `[data-tool-card="${await p.evaluate((s) => document.querySelector(s).getAttribute('data-install-note'), LOCK)}"]`);
+    } else check(WIN, '15-an-install-that-asks-for-the-password-is-there', 'none on this machine');
 } catch (error) {
     check(false, 'the-run-finished', error instanceof Error ? error.stack : String(error));
     try { await p?.shot(join(OUT, '99-at-the-failure.png')); } catch { /* gone */ }
