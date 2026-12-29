@@ -77,7 +77,7 @@ describe('SessionHost: the active Claude account changes under a running agent',
         return { host, record, drivers, actions, probed, switchTo, notices };
     }
 
-    it('an IDLE agent is started again on the new account, on the same thread, with no start sound and no visible run row', async () => {
+    it('an IDLE agent is started again on the new account with its next work (Tynn #1480), on the same thread, with no start sound and no visible run row', async () => {
         const w = world();
         expect(w.host.start(w.record, dir)).toEqual({ ok: true });
         expect(w.drivers[0]!.account?.id).toBe(A.id);
@@ -85,8 +85,13 @@ describe('SessionHost: the active Claude account changes under a running agent',
         await vi.waitFor(() => expect(w.host.ledgerFor(w.record.id).filter((r) => r.event.kind === 'run')).toHaveLength(1));
         w.actions.length = 0;
         w.switchTo(B);
+        await new Promise((r) => setTimeout(r, 50));
+        expect([w.drivers.length, w.drivers[0]!.killed]).toEqual([1, false]);
+        expect(w.host.prompt(w.record.id, 'the next thing', 'you')).toBe(true);
         await vi.waitFor(() => expect(w.drivers).toHaveLength(2));
         expect(w.drivers[0]!.killed).toBe(true);
+        expect(w.drivers[0]!.prompts).toEqual([]);
+        await vi.waitFor(() => expect(w.drivers[1]!.prompts).toEqual(['the next thing']));
         expect(w.drivers[1]!.account?.id).toBe(B.id);
         expect(w.drivers[1]!.resume).toBe(THREAD);
         // Its start looked under A's directory (Tynn #1131), and the move under B's before it stopped anything; the move's own
@@ -103,7 +108,7 @@ describe('SessionHost: the active Claude account changes under a running agent',
     /** Steps the faked clock until `done`, letting what each timer starts run (the move awaits a stop, then starts). */
     const stepUntil = async (done: () => boolean, maxMs: number) => { for (let t = 0; t < maxMs && !done(); t += 50) await vi.advanceTimersByTimeAsync(50); };
 
-    it('a turn the agent has not begun is not cut, and one that ends meanwhile is followed by Cooling before the move', async () => {
+    it('a turn the agent has not begun is not cut, and what is sent as it ends waits out Cooling before the move', async () => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         try {
             const w = world();
@@ -114,6 +119,7 @@ describe('SessionHost: the active Claude account changes under a running agent',
             expect(w.drivers).toHaveLength(1);
             expect(w.drivers[0]!.killed).toBe(false);
             w.drivers[0]!.events.onTurnEnd?.(REPLIED);
+            w.host.prompt(w.record.id, 'the next thing', 'you');
             // COOLING: Claude may still open a turn for a prompt it took mid-turn. Nothing moves in it.
             await vi.advanceTimersByTimeAsync(COOLING_MS - 1_000);
             expect(w.drivers).toHaveLength(1);
@@ -125,7 +131,7 @@ describe('SessionHost: the active Claude account changes under a running agent',
         } finally { vi.useRealTimers(); }
     });
 
-    it('a message taken behind the turn is kept: it runs on the old account first, then the agent moves, with nothing sent twice', async () => {
+    it('a message taken behind the turn is kept: it runs on the old account first, then the agent moves with its next one, and nothing is sent twice', async () => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         try {
             const w = world();
@@ -139,18 +145,23 @@ describe('SessionHost: the active Claude account changes under a running agent',
             expect(w.drivers).toHaveLength(1);
             expect(w.drivers[0]!.prompts).toEqual(['work', 'and then this']);
             w.drivers[0]!.events.onTurnEnd?.(REPLIED);
-            await vi.advanceTimersByTimeAsync(1_000);
-            expect(w.drivers).toHaveLength(1);
             await stepUntil(() => w.drivers.length === 2, COOLING_MS + 5_000);
+            expect(w.drivers).toHaveLength(1);
+            w.host.prompt(w.record.id, 'the next thing', 'you');
+            await stepUntil(() => w.drivers.length === 2, 5_000);
             expect(w.drivers).toHaveLength(2);
-            expect(w.drivers[1]!.prompts).toEqual([]);
+            vi.useRealTimers();
+            await vi.waitFor(() => expect(w.drivers[1]!.prompts).toEqual(['the next thing']));
+            expect(w.drivers[0]!.prompts).toEqual(['work', 'and then this']);
         } finally { vi.useRealTimers(); }
     });
 
-    it('a thread Genie could not look for is never forked: the agent stays on its old process and account, told once', async () => {
+    it('a thread Genie could not look for is never forked: the agent stays on its old process and account, told once, and its message goes there', async () => {
         const w = world({ store: 'indeterminate' });
         w.host.start(w.record, dir);
         w.switchTo(B);
+        w.host.prompt(w.record.id, 'the next thing', 'you');
+        await vi.waitFor(() => expect(w.drivers[0]!.prompts).toEqual(['the next thing']));
         await new Promise((r) => setTimeout(r, 20));
         expect(w.drivers).toHaveLength(1);
         expect(w.drivers[0]!.killed).toBe(false);
@@ -165,6 +176,7 @@ describe('SessionHost: the active Claude account changes under a running agent',
         const w = world({ failOn: B.id });
         w.host.start(w.record, dir);
         w.switchTo(B);
+        w.host.prompt(w.record.id, 'the next thing', 'you');
         await vi.waitFor(() => expect(w.drivers).toHaveLength(3));
         expect(w.drivers[2]!.account?.id).toBe(A.id);
         expect(w.drivers.map((d) => d.resume)).toEqual([THREAD, THREAD, THREAD]);

@@ -61,6 +61,8 @@ export interface StillOnAccount {
     readonly after?: MoveAfter;
     /** They follow when they are quiet: Genie went back by itself (Tynn #1428). */
     readonly whenQuiet?: true;
+    /** They do nothing now and move with their next work (Tynn #1480). */
+    readonly withWork?: true;
     /** It cannot move to the active account: why, in plain words (Restart then starts it fresh, a new conversation). */
     readonly stays?: string;
 }

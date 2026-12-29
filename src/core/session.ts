@@ -13,6 +13,7 @@ import { MODEL_META, REPLAY_META, REPLAY_SUMMARY_META, toStreamEvent, type Attac
 import { extensionsFrom, type ProviderExtensions } from './provider-commands.js';
 import { planStepsKept, threadKeyFor, type AgentId, type PlanStepRecord } from './identity.js';
 import type { PromptBlock } from './prompt-content.js';
+import { HandedPrompts, type HandedPrompt } from './unread-prompts.js';
 import { carriedLabel, type CarryOver } from './carry-over.js';
 import { callEndedNotice, callEndedText, callProcesses, stalledNotice, type Liveness, type RunningCall, type StalledReason, type StalledTurn } from './hung-call.js';
 import { describeProcesses, newChildrenOf, stillRunning, subtreeOf, systemProcessTree, unionOf, type ProcessInfo, type ProcessTree, type ReapResult, startTimeUnknown } from './process-tree.js';
@@ -374,6 +375,8 @@ export interface OverloadRetryState {
 
 /** The prompt an overloaded turn failed, as it is sent again (Tynn #1060). */
 export interface OverloadedPrompt {
+    /** Its message's id in the chat. */
+    readonly id?: string;
     /** Exactly what the provider was handed. */
     readonly payload: string | readonly PromptBlock[];
     /** The same as text: for a reload that sends it through `redeliver`, and the echo it may come back as. */
@@ -639,7 +642,9 @@ export class AgentSession {
      * Each prompt still waiting for its turn, oldest first: who sent it (`by`, as `prompt` takes it), and what it was, so
      * one Claude DROPS at a Stop (prism-acp 0.37.0, `#dropped`) can be sent again or kept as a draft.
      */
-    #queued: Array<{ turnId?: string; by: string | null; text: string; sent: { content: readonly PromptBlock[]; attachments: readonly string[] } | null; context: PromptContext }> = [];
+    #queued: Array<{ turnId?: string; by: string | null; text: string; sent: { content: readonly PromptBlock[]; attachments: readonly string[] } | null; context: PromptContext; handed: HandedPrompt }> = [];
+    /** What the provider was given and may not have read (Tynn #1214): what the next run is owed when this one ends first. */
+    readonly #handed = new HandedPrompts();
     /**
      * THE DRIVER STOPPED ITSELF and will take no prompt again (prism-acp 0.37.0: Claude's cancel state uncertain,
      * `CANCEL_STATE_UNCERTAIN`). Not Broken — nothing about the agent is wrong — but this run is over: the person's next
@@ -918,6 +923,7 @@ export class AgentSession {
             return;
         }
         this.#queued = [];
+        this.#handed.openedAgain();
         void this.#emitRow({ kind: 'turn', n: this.#nextTurn(), by: failed.by });
         this.#turnPrompt = failed;
         this.#inTurn = true;
@@ -1165,6 +1171,13 @@ export class AgentSession {
         return Math.max(this.#marked, this.#turns);
     }
 
+    /** The oldest prompt that waited began a turn of its own. */
+    #nextQueued(): { by: string | null } | undefined {
+        const next = this.#queued.shift();
+        this.#handed.began(next?.handed);
+        return next;
+    }
+
     /** The next turn's number, taken now: one past every turn started or ended. */
     #nextTurn(): number {
         this.#begun = false;
@@ -1313,7 +1326,7 @@ export class AgentSession {
     }
 
     /** Messages a provider refused mid-turn, sent in order as soon as a turn ends. */
-    #afterTurn: Array<{ id: string; text: string; by: string | null; sent: { content: readonly PromptBlock[]; attachments: readonly string[] } | null; context: PromptContext; steer?: string }> = [];
+    #afterTurn: Array<{ id: string; text: string; by: string | null; sent: { content: readonly PromptBlock[]; attachments: readonly string[] } | null; context: PromptContext; steer?: string; unwritten?: true }> = [];
 
     /**
      * MAIL STEERED INTO A RUNNING CODEX TURN (prism-acp 0.38.0, Tynn #440), by the steer's fresh client id. Its prompt
@@ -1471,7 +1484,7 @@ export class AgentSession {
             // gone, never half-sent. Refused, it goes back where it was.
             this.#afterTurn.splice(at, 1);
             try {
-                this.#send(next.text, next.by, next.sent, false, next.context);
+                this.#send(next.text, next.by, next.sent, false, next.context, false, next.id, next.unwritten !== true);
             } catch (error) {
                 this.#afterTurn.splice(Math.min(at, this.#afterTurn.length), 0, next);
                 // One message started a turn. The rest still wait, including after a provider hold resumes.
@@ -1499,11 +1512,11 @@ export class AgentSession {
      * (`sent`, or `undelivered` again if this run breaks before it goes) settles THAT message. Sent in queue order once the
      * run can take a turn: at once, at `ready`, or when the current turn ends. Already waiting here: nothing is added.
      */
-    redeliver(id: string, text: string, by: string | null, sent: { content: readonly PromptBlock[]; attachments: readonly string[] } | null = null, context: PromptContext = {}, options: { hold?: boolean } = {}): void {
+    redeliver(id: string, text: string, by: string | null, sent: { content: readonly PromptBlock[]; attachments: readonly string[] } | null = null, context: PromptContext = {}, options: { hold?: boolean; /** No row of the chat holds it to send again. */ unwritten?: true } = {}): void {
         if (!this.running) throw new Error('session is not running');
         // Withdrawn by the person while the record that owes it was being read (Tynn #843): never handed over.
         if (this.hasQueuedPrompt(id) || this.#withdrawn.has(id)) return;
-        this.#afterTurn.push({ id, text, by, sent, context });
+        this.#afterTurn.push({ id, text, by, sent, context, ...(options.unwritten ? { unwritten: true as const } : {}) });
         // WAITING IN THIS RUN (Tynn #1089): handed over, it is no longer "undelivered" — the owner's message read "Not
         // delivered. Kept for you to send again." while it waited here. `sent` follows when it goes.
         void this.#emitRow({ kind: 'prompt_delivery', id, status: 'carried' });
@@ -1596,7 +1609,8 @@ export class AgentSession {
      * Sent on the next microtask: prism-acp ends every dropped prompt in one go, and one sent in between would read the
      * next one's end as its own.
      */
-    #dropped(p: { by: string | null; text: string; sent: { content: readonly PromptBlock[]; attachments: readonly string[] } | null; context: PromptContext }): void {
+    #dropped(p: { by: string | null; text: string; sent: { content: readonly PromptBlock[]; attachments: readonly string[] } | null; context: PromptContext; handed: HandedPrompt }): void {
+        p.handed.open = false;
         if (p.context.retold === true) return;
         const id = randomUUID();
         if (this.#needsNewDriver || !this.running || (this.#stoppedByYou && p.by !== 'you')) {
@@ -2043,6 +2057,11 @@ export class AgentSession {
         this.#changed();
     }
 
+    /** It does not move after all (Tynn #1480): what it was to be told of the switch, if it was not told yet. */
+    accountStays(note: string): void {
+        if (this.#accountNote !== null) this.#accountNote = note;
+    }
+
     /** A word from Genie held for the next turn this session opens (`holdForNextWork`); `null` = none. */
     #heldForNextWork: string | null = null;
     #heldSent: (() => void) | null = null;
@@ -2112,7 +2131,7 @@ export class AgentSession {
     }
 
     /** Hand a prompt to the provider and open (or queue) its turn; `record` writes its message row too. */
-    #send(text: string, by: string | null, sent: { content: readonly PromptBlock[]; attachments: readonly string[] } | null, record = false, context: PromptContext = {}, command = false): void {
+    #send(text: string, by: string | null, sent: { content: readonly PromptBlock[]; attachments: readonly string[] } | null, record = false, context: PromptContext = {}, command = false, id: string = randomUUID(), kept = false): void {
         if (!this.#driver) throw new Error('session is not started');
         // The provider takes it FIRST: a prompt it refuses (Codex while a turn runs, a driver that throws) writes nothing
         // and leaves the session as it was — it used to leave a turn marker and your message for a turn that never ran,
@@ -2156,13 +2175,15 @@ export class AgentSession {
         }
         // The marker lands BEFORE the provider's first frame, so every row that follows is inside this turn — unless a
         // turn is running, when this prompt waits for its own (see `#queued`).
-        if (this.#inTurn) this.#queued.push({ ...(typeof turnId === 'string' ? { turnId } : {}), by, text, sent, context });
+        const handedOver = { id, text, by, sent, mail: context.mail, at: Date.now(), kept, retold: context.retold === true || context.foldedAs !== undefined };
+        if (this.#inTurn) this.#queued.push({ ...(typeof turnId === 'string' ? { turnId } : {}), by, text, sent, context, handed: this.#handed.joined(handedOver) });
         else {
+            this.#handed.opened(command ? null : handedOver);
             // Whatever the queue still holds was folded into an earlier turn (no turn of its own came): not ahead of this.
             this.#queued = [];
             void this.#emitRow({ kind: 'turn', n: this.#nextTurn(), by });
             if (!command && !(by === 'genie' && (text.startsWith(LIMIT_RESUME_PROMPT) || text.startsWith(OVERLOAD_RESUME_PROMPT)))) this.#turnTask = text;
-            this.#turnPrompt = command ? null : { payload, text: `${above}${handed}`, by, sent };
+            this.#turnPrompt = command ? null : { id, payload, text: `${above}${handed}`, by, sent };
             this.#inTurn = true;
             this.#limitThisTurn = false;
             this.#stopWindow = false;
@@ -2177,7 +2198,7 @@ export class AgentSession {
         // Instruction text is never drawn: one line says it was sent (Tynn #615).
         if (held !== null) void this.#emitRow(heldShownAs !== null ? { kind: 'notice', level: 'info', message: heldShownAs } : promptRow(held, 'genie', null, {}));
         if (record && command) void this.#emitRow(commandRow(text));
-        else if (record) { const kept = this.#keptImages(sent); void this.#emitRow(promptRow(text, by, sent, context, kept.refs), kept.files); }
+        else if (record) { const kept = this.#keptImages(sent); void this.#emitRow(promptRow(text, by, sent, context, kept.refs, id), kept.files); }
         // A provider that DOES echo it is not recorded twice (see `#handle`) — the carry-over and held text above it included.
         this.#echo = `${above}${handed}`;
         this.#echoSeen = '';
@@ -2495,9 +2516,23 @@ export class AgentSession {
         return this.#inTurn && this.#begun;
     }
 
-    /** Prompts Claude took mid-turn and has not answered for: it may or may not have read them, and they end with its process. */
-    get takenMidTurn(): readonly { readonly by: string | null; readonly text: string }[] {
-        return this.#queued.map((p) => ({ by: p.by, text: p.text }));
+    /**
+     * THIS RUN ENDS, AND WHAT IT MAY NOT HAVE READ IS WRITTEN DOWN (Tynn #1214), with what is needed to send it again: the provider's own
+     * file of the conversation says which it had read (`SessionHost.#settleUnread`, or the next Genie's). Asked before `stop`. Answers how many.
+     */
+    noteUnread(provider: string, chat: string | null): number {
+        const left = this.#handed.leave(this.#stopAskedBy !== null || this.#needsNewDriver);
+        for (const { prompt: p, since, nth } of left) void this.#emitRow({ kind: 'prompt_delivery', id: p.id, status: 'unsettled',
+            given: { provider, chat: this.cliSessionId ?? chat, since, nth, ...(p.opening ? { opening: true as const } : {}), ...(this.#carryQueue ? { carry: true as const } : {}) },
+            ...(p.kept ? {} : { prompt: { by: p.by, text: p.text, content: p.sent?.content ?? null, ...(p.sent && p.sent.attachments.length > 0 ? { attachments: p.sent.attachments } : {}), ...(p.mail && p.mail.length > 0 ? { mail: p.mail } : {}) } }),
+        });
+        return left.length;
+    }
+
+    /** What became of a message of a run before this one. */
+    settlePrompt(id: string, status: 'sent' | 'undelivered' | 'carried' | 'unconfirmed'): void {
+        void this.#emitRow({ kind: 'prompt_delivery', id, status });
+        this.#changed();
     }
 
     /** The person's Stop is on its way to the provider, and the turn has not ended yet. */
@@ -2976,7 +3011,10 @@ export class AgentSession {
         if (outcome.foldedInto !== undefined) {
             // The driver proves the join from Claude's result list. A listener may already have started newer work
             // while the parent ended: do not close that turn, clear its queue, repeat a failure or restart Cooling.
-            if (outcome.turnId !== undefined) this.#queued = this.#queued.filter((p) => p.turnId !== outcome.turnId);
+            if (outcome.turnId !== undefined) {
+                for (const p of this.#queued) if (p.turnId === outcome.turnId) p.handed.open = false;
+                this.#queued = this.#queued.filter((p) => p.turnId !== outcome.turnId);
+            }
             return;
         }
         this.#turnEnded(outcome);
@@ -3010,7 +3048,7 @@ export class AgentSession {
         // A provider turn that ends while Genie holds none open ran SILENTLY — no reply, no tool — so nothing
         // opened its marker: it is the oldest queued prompt's turn, marked now. Nothing queued: no prompt's
         // turn, and it opens nothing, as before.
-        if (!this.#inTurn && this.#queued.length > 0 && outcome.unsolicited !== true) void this.#emitRow({ kind: 'turn', n: this.#nextTurn(), by: this.#queued.shift()?.by ?? null });
+        if (!this.#inTurn && this.#queued.length > 0 && outcome.unsolicited !== true) void this.#emitRow({ kind: 'turn', n: this.#nextTurn(), by: this.#nextQueued()?.by ?? null });
 
         this.#turns += 1;
         this.#endedThisRun += 1;
@@ -3044,6 +3082,8 @@ export class AgentSession {
         // Overloaded (the provider's, and it passes): waited out and sent on again, until OVERLOAD_RETRY_MS runs out.
         const byOverload = failed && !byLimit && paused === null && !bySignOut && outcome.failure?.kind === 'overloaded' && this.#overloads < OVERLOAD_RETRY_MS.length;
         this.#lastTurnEnd = byLimit || byOverload ? 'held' : bySignOut ? 'signed-out' : failed ? 'failed' : outcome.stopReason === 'cancelled' || endedByStop ? 'stopped' : 'replied';
+        // What it began with is over; one that failed before the agent had said a word may not have been read (Tynn #1214).
+        if (this.#lastTurnEnd !== 'failed' && this.#lastTurnEnd !== 'signed-out') this.#handed.openingRead();
         // The prompt this turn opened with is an overload retry's to send again, and nobody else's (Tynn #1060).
         const turnPrompt = outcome.unsolicited === true ? null : this.#turnPrompt;
         this.#turnPrompt = null;
@@ -3333,7 +3373,7 @@ export class AgentSession {
             this.#turnState = 'working';
         } else if (this.#turnState === 'idle' && activity) {
             // A prompt queued while the last turn ran is credited to this one (it ran as its own turn); none = nobody's.
-            void this.#emitRow({ kind: 'turn', n: this.#nextTurn(), by: this.#queued.shift()?.by ?? null });
+            void this.#emitRow({ kind: 'turn', n: this.#nextTurn(), by: this.#nextQueued()?.by ?? null });
             this.#inTurn = true;
             this.#stalled = null;
             this.#turnState = 'working';
@@ -3351,7 +3391,7 @@ export class AgentSession {
             }
         }
 
-        if (activity && this.#inTurn && !(event.kind === 'tool' && event.parentToolCallId !== undefined)) this.#begun = true;
+        if (activity && this.#inTurn && !(event.kind === 'tool' && event.parentToolCallId !== undefined)) { this.#begun = true; this.#handed.openingRead(); }
 
         if (this.#besideTheOpen(event)) {
             this.#heldBeside.push(event);
@@ -3544,12 +3584,12 @@ function commandRow(text: string): GenieRow {
     return { kind: 'notice', level: 'info', message: `Ran ${text.trim()}` };
 }
 
-function promptRow(text: string, by: string | null, sent: { attachments: readonly string[] } | null, context: PromptContext, kept: readonly AttachmentRef[] = []): GenieRow {
+function promptRow(text: string, by: string | null, sent: { attachments: readonly string[] } | null, context: PromptContext, kept: readonly AttachmentRef[] = [], id?: string): GenieRow {
     const attachments = sent && sent.attachments.length > 0 ? { attachments: sent.attachments, ...(kept.length > 0 ? { attachmentRefs: kept } : {}) } : {};
-    const mail = context.mail && context.mail.length > 0 ? { mail: context.mail } : {};
+    const mail = context.mail && context.mail.length > 0 ? { mail: context.mail } : {}, own = id === undefined ? {} : { promptId: id };
     return by === null || by === 'you'
-        ? { kind: 'message', speaker: 'you', peerName: null, text, ...attachments }
-        : { kind: 'message', speaker: 'peer', peerName: by, text, ...attachments, ...mail, ...(context.foldedAs === undefined ? {} : { foldedAs: context.foldedAs }) };
+        ? { kind: 'message', speaker: 'you', peerName: null, text, ...attachments, ...own }
+        : { kind: 'message', speaker: 'peer', peerName: by, text, ...attachments, ...mail, ...own, ...(context.foldedAs === undefined ? {} : { foldedAs: context.foldedAs }) };
 }
 
 /**
