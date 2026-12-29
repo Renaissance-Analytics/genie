@@ -17,7 +17,7 @@ import { MOVE_BOUND_MS, MOVE_EDIT_MS, MOVE_GAP_MS, MOVE_SETTLE_MS, moveAfter, mo
 import type { StillOnAccount } from '../core/accounts-view.js';
 import { followsWords, type Follower } from '../core/switch-back.js';
 import { askedLine, askWords, backIn, BringBack, lostWords, mergeCut, nothingToAsk } from '../core/bring-back.js';
-import { cutWork, cutWorkWords, type CutWork, type MoveCut } from '../core/cut-work.js';
+import { cutWork, cutWorkWords, type CutWork, type MoveCut, waitedFor } from '../core/cut-work.js';
 import { agentActionOf, type AgentActionKind } from '../core/agent-actions.js';
 import { RateLimitGate, type GateView, type LimitReading } from '../core/rate-limit-gate.js';
 import { resetsIn, type Headroom, type ReadingStamp } from '../core/headroom.js';
@@ -2645,6 +2645,7 @@ export class SessionHost {
         else session.notice(`Genie could not read this chat (${unread instanceof Error ? unread.message : String(unread)}), so it does not know whether something ran in the background before. Ask the agent.`, { chat: true });
         if (found !== null && !nothingToAsk(found.cut)) {
             const why = endedWords(how);
+            entry.helpers.hold(waitedFor(found.cut));
             // Whichever way it is told, the process first says for itself what it lost.
             let reported = false;
             entry.readingCut = { known: found };
@@ -2656,7 +2657,7 @@ export class SessionHost {
                     ask: (words, again) => { const queued = session.prompt(words, 'genie', null, { foldedAs: askedLine(record.name, again) }); if (queued !== null) { session.discardPrompt(queued); throw new Error('it was not taken'); } },
                     release: (failed) => { session.releaseWork(); if (failed) void this.deliverOwed(record.id).catch(() => undefined); },
                     releaseIntoTurn: () => { session.releaseIntoTurn(); },
-                    say: (words) => { session.notice(words, { level: 'info', chat: true }); },
+                    say: (words) => { entry.helpers.release(this.#clock()); session.notice(words, { level: 'info', chat: true }); },
                     keep: (open) => { session.noteCut(open); },
                     rows: () => entry.rows,
                     turnsEnded: () => session.turnsEndedThisRun,
@@ -2678,6 +2679,7 @@ export class SessionHost {
             }
         }
         entry.readingCut = undefined;
+        this.#helpersMoved(record.id, entry);
         this.#releaseWork(entry);
         this.#emit(record.id);
     }
@@ -2693,7 +2695,7 @@ export class SessionHost {
         entry.heldWords = [...entry.heldWords ?? [], words];
         entry.session.holdForNextWork(entry.heldWords.join('\n\n'), () => {
             entry.heldWords = undefined;
-            if (entry.heldCut !== undefined) { entry.heldCut = undefined; entry.session.noteCut(null); }
+            if (entry.heldCut !== undefined) { entry.heldCut = undefined; entry.helpers.release(this.#clock()); entry.session.noteCut(null); }
         }, shownAs);
     }
 
@@ -4021,7 +4023,8 @@ export class SessionHost {
     #helpersMoved(agentId: AgentId, entry: Running): void {
         const memos = entry.helpers.takeMemo();
         if (memos !== null) void this.#helperLinks?.save(agentId, memos);
-        const at = entry.helpers.nextDue();
+        // Not before it is known what of theirs is started again (Tynn #1119).
+        const at = entry.readingCut === undefined ? entry.helpers.nextDue() : null;
         if (at === (entry.helpersDue?.at ?? null)) return;
         entry.helpersDue?.cancel();
         entry.helpersDue = at === null ? undefined : { at, cancel: this.#schedule(at - this.#clock(), () => { entry.helpersDue = undefined; this.#tellHelpers(agentId, entry); }) };
