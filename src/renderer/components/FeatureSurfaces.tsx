@@ -18,7 +18,7 @@ import { PluginsPage } from './PluginsPage.js';
 import { MarketplacePane } from './MarketplacePane.js';
 import type { MarketplaceApi } from '../../core/marketplace.js';
 import { SOUND_FILE_EXTENSIONS } from '../../core/custom-sound.js';
-import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { isTypingTarget } from '../../core/keys.js';
 import { TynnTooOldContext, TynnTooOldNotice } from './TynnTooOldNotice.js';
 import { McpServerPanel } from './McpServerPanel.js';
@@ -1203,9 +1203,12 @@ export function CliRepairAction({ t, install, busy, updating, onAction }: { t: T
 
 /** Where "Up to date" would claim more than Genie knows (Tynn #984): the same words for every tool, then its buttons. */
 function NotLooked({ tool, looked, className = '', children }: { tool: string; looked: NonNullable<ToolCard['looked']>; className?: string; children?: React.ReactNode }) {
+    // A sign and what to press, as high as any other answer (Tynn #1522): its two lines of words went when the answer came, and the cards below moved.
+    // What was not looked for is named in words below the cards.
+    const words = looked.failed ? notLookedWords(looked.at, Date.now()) : 'Looking for newer versions';
     return (
-        <span data-newest-unknown={tool} className={`flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-[var(--fg-3)] ${className}`}>
-            <span className="min-w-0">{looked.failed ? notLookedWords(looked.at, Date.now()) : 'Looking for newer versions'}</span>
+        <span data-newest-unknown={tool} title={words} className={`relative flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-[var(--fg-3)] ${className}`}>
+            {looked.failed ? <><span className="sr-only">{words}</span><Icon name="circle-help" size="xs" className="shrink-0" /></> : <span className="min-w-0">{words}</span>}
             {children}
         </span>
     );
@@ -1310,7 +1313,7 @@ export function ToolchainUpdateWarning({ warning, busy, onAction }: { warning: N
 }
 
 /** One row's state in a "Check for updates" run (Tynn #714): an icon and a word, the reason when it failed. */
-export function CheckStateMark({ tool, check }: { tool: string; check: ToolCheckState }) {
+export function CheckStateMark({ tool, check, corner = false }: { tool: string; check: ToolCheckState; corner?: boolean }) {
     const look = {
         waiting: { icon: 'circle', word: 'Waiting', tone: 'text-[var(--fg-4)]' },
         checking: { icon: 'loader-circle', word: 'Checking', tone: 'text-[var(--fg-3)]' },
@@ -1318,6 +1321,14 @@ export function CheckStateMark({ tool, check }: { tool: string; check: ToolCheck
         'update-available': { icon: 'circle-arrow-up', word: 'Update available', tone: 'text-[var(--warning)]' },
         failed: { icon: 'circle-x', word: 'Failed', tone: 'text-[var(--danger)]' },
     }[check.state];
+    // ON A CARD, IN ITS CORNER (Tynn #1522): a line of its own made each card taller as the check reached it, and moved those below.
+    if (corner) {
+        return (
+            <span data-check-state={check.state} data-check-tool={tool} title={look.word} className={`absolute right-3 top-1.5 grid place-items-center @min-[440px]:top-3 @min-[440px]:size-5 ${look.tone}`}>
+                <Icon name={look.icon} size="xs" {...(check.state === 'checking' ? { className: 'animate-spin' } : {})} /><span className="sr-only">{look.word}</span>
+            </span>
+        );
+    }
     return (
         <span data-check-state={check.state} data-check-tool={tool} className={`inline-flex items-center gap-1 text-xs ${look.tone}`}>
             <Icon name={look.icon} size="xs" {...(check.state === 'checking' ? { className: 'animate-spin' } : {})} />
@@ -1329,22 +1340,24 @@ export function CheckStateMark({ tool, check }: { tool: string; check: ToolCheck
 /**
  * THE CHECK'S CONTROLS (Tynn #714): "Check for updates" re-checks every row one at a time and installs nothing; while it
  * runs the same place says Stop; and the last-checked time sits beside it. Opening the page never starts this.
+ * The buttons change their colours slowly, never their width: Settings' menu folds before the first picture, and a width that grew
+ * after it moved the button beside it 16 px (Tynn #1522).
  */
 export function ToolchainCheckBar({ tc, busy, onAction }: { tc: ToolchainData | null; busy: boolean; onAction: SurfaceProps['onAction'] }) {
     const running = tc?.checkRun?.running === true;
     const at = tc?.checkedAt ?? null;
     return (
         <>
-            <span data-toolchain-checked={at ?? ''} className="ml-auto hidden w-28 truncate whitespace-nowrap text-right text-xs text-[var(--fg-3)] @min-[700px]:inline" {...(at !== null ? { title: new Date(at).toLocaleString() } : {})}>
+            <span data-toolchain-checked={at ?? ''} className="hidden w-28 truncate whitespace-nowrap text-right text-xs text-[var(--fg-3)] @min-[700px]:inline" {...(at !== null ? { title: new Date(at).toLocaleString() } : {})}>
                 {at === null ? 'Not checked yet' : `Checked ${agoText(at, Date.now())}`}
             </span>
             {running ? (
-                <ActButton size="xs" type="button" color="red" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap" data-action="toolchain-check-stop" ask={{ kind: 'toolchain.stopCheck' }} onAction={onAction}>
-                    <Icon name="square" size="xs" /><span className="hidden @min-[440px]:inline">Stop</span>
+                <ActButton size="xs" type="button" color="red" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap transition-colors @min-[540px]:min-w-36" icon="square" data-action="toolchain-check-stop" aria-label="Stop" title="Stop the check" ask={{ kind: 'toolchain.stopCheck' }} onAction={onAction}>
+                    <span className="hidden @min-[540px]:inline">Stop</span>
                 </ActButton>
             ) : (
-                <ActButton size="xs" type="button" labelClassName="contents" className="ml-auto shrink-0 gap-1.5 whitespace-nowrap @min-[440px]:ml-0" data-action="toolchain-check-updates" aria-label="Check for updates" title={at === null ? 'Not checked yet' : `Checked ${agoText(at, Date.now())}`} disabled={busy} ask={{ kind: 'toolchain.checkUpdates' }} onAction={onAction}>
-                    <Icon name="refresh-cw" size="xs" /><span className="hidden @min-[440px]:inline">Check for updates</span>
+                <ActButton size="xs" type="button" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap transition-colors @min-[540px]:min-w-36" icon="refresh-cw" data-action="toolchain-check-updates" aria-label="Check for updates" title={at === null ? 'Not checked yet' : `Checked ${agoText(at, Date.now())}`} disabled={busy} ask={{ kind: 'toolchain.checkUpdates' }} onAction={onAction}>
+                    <span className="hidden @min-[540px]:inline">Check for updates</span>
                 </ActButton>
             )}
         </>
@@ -1360,6 +1373,7 @@ export function ToolchainCheckBar({ tc, busy, onAction }: { tc: ToolchainData | 
  * renderer/toolchain-view.ts.
  */
 export function ToolchainSurface({ data, onAction: act, selected: initial }: SurfaceProps & { selected?: string | undefined }) {
+    const looking = useOnlyLook() !== null;
     const tc = data.toolchain;
     // EACH TOOL ON ITS OWN (Tynn #1369): the host names every tool being worked on, and only that one's card is off. An older host does
     // one thing at a time and names none: there the page waits for it, as before.
@@ -1405,7 +1419,9 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
     }, [running, atWork.size > 0]);
     const scan = useToolScan(tc, onAction);
     const servicesWaiting = (data.services?.instances ?? []).filter((s) => s.status === 'docker-not-running').length;
-    const groups = tc ? toolchainCards(tc) : [];
+    // One that may only look is offered no install (Tynn #1522), also when an earlier host still sends how it would be done.
+    const installs = looking ? undefined : tc?.installs;
+    const groups = !tc ? [] : !looking ? toolchainCards(tc) : toolchainCards(tc).map((g) => ({ ...g, cards: g.cards.map((c) => (c.primary?.kind === 'install' ? { ...c, primary: undefined } : c)) }));
     const problems = tc ? toolchainProblems(tc, servicesWaiting) : [];
     const fixable = problems.flatMap((p) => (p.action ? [p.action] : []));
     // "FIX N PROBLEMS": the strip's actions one at a time, each after main has answered the last (toolchain-view nextFix).
@@ -1465,24 +1481,27 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
         return null;
     };
     const tally = toolchainTally(groups, problems);
-    const machinePath = tc?.machinePath ? <div className="mx-4 mt-3 overflow-hidden @min-[440px]:mx-6 rounded-xl border border-[var(--border-1)] bg-[var(--bg-1)]"><MachinePathCard mp={tc.machinePath} busy={busy !== null} onAction={onAction} refusal={refusals.find((r) => r.tool === 'machine-path')?.reason ?? null} /></div> : null;
+    const machinePath = tc?.machinePath && !looking ? <div className="mx-4 mt-3 overflow-hidden @min-[440px]:mx-6 rounded-xl border border-[var(--border-1)] bg-[var(--bg-1)]"><MachinePathCard mp={tc.machinePath} busy={busy !== null} onAction={onAction} refusal={refusals.find((r) => r.tool === 'machine-path')?.reason ?? null} /></div> : null;
     return (
         // ONE TITLE (Tynn #1062): Settings already heads this page "Toolchain"; the surface brings only its toolbar.
         <div ref={surface} data-surface="toolchain" className="@container flex h-full min-h-0 flex-1 flex-col">
-            <div data-toolchain-toolbar="" className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-2 border-b border-[var(--border-1)] px-4 py-2.5 @min-[440px]:gap-x-3 @min-[440px]:px-6">
-                {tc !== null ? <ToolchainTallies tally={tally} /> : null}
+            {/* NOTHING IN IT MOVES, AND NOTHING BELOW IT (Tynn #1522): as many lines as this width needs with every button there and the longest counts,
+                whichever of them there are now. What comes and goes, "Fix N problems", is the first of the group, so the others stay where they are. */}
+            <div data-toolchain-toolbar="" className="grid shrink-0 grid-cols-1 grid-rows-[1.25rem_2rem] items-center gap-y-1.5 border-b border-[var(--border-1)] px-4 py-2.5 @min-[440px]:px-6 @min-[960px]:grid-cols-[minmax(0,1fr)_auto] @min-[960px]:grid-rows-[2rem] @min-[960px]:gap-x-3">
+                <div className="min-w-0 overflow-hidden">{tc !== null ? <ToolchainTallies tally={tally} /> : null}</div>
+                {/* Each icon is the button's own: its spinner then takes the icon's place, and no button grows as it is pressed. */}
                 {/* ONE GROUP, KEPT TOGETHER ON THE RIGHT (Tynn #1066): "Checked just now" growing into "Checked 8m ago" wrapped
                     "Fix 2 problems" under the counts on one page and not the next. The group never wraps inside itself. */}
-                <div data-toolchain-actions="" className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-2 gap-y-2 @min-[700px]:flex-nowrap @min-[440px]:gap-x-3">
-                    <ToolchainCheckBar tc={tc} busy={busy !== null} onAction={onAction} />
-                    <ActButton size="xs" type="button" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap" aria-label="Check and repair" title="Check and repair" disabled={busy !== null} ask={{ kind: 'toolchain.repair' }} onAction={onAction}>
-                        <Icon name="stethoscope" size="xs" /><span className="hidden @min-[440px]:inline">Check and repair</span>
-                    </ActButton>
+                <div data-toolchain-actions="" className="flex min-w-0 flex-nowrap items-center justify-end gap-x-2 @min-[440px]:gap-x-3">
                     {fixable.length > 0 ? (
-                        <Button size="sm" type="button" color="blue" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap" data-action="toolchain-fix-all" disabled={running || fix !== null} loading={fix !== null} title={`Fixes: ${problems.filter((p) => p.action !== null).map((p) => p.title).join('; ')}`} onClick={() => setFix({ queue: fixable, waiting: false, refusals: refusals.length })}>
-                            <Icon name="wrench" size="xs" />Fix {fixable.length} {fixable.length === 1 ? 'problem' : 'problems'}
+                        <Button size="sm" type="button" color="blue" labelClassName="contents" className="min-w-[8.75rem] shrink-0 gap-1.5 whitespace-nowrap" icon="wrench" data-action="toolchain-fix-all" disabled={running || fix !== null} loading={fix !== null} title={`Fixes: ${problems.filter((p) => p.action !== null).map((p) => p.title).join('; ')}`} onClick={() => setFix({ queue: fixable, waiting: false, refusals: refusals.length })}>
+                            Fix {fixable.length} {fixable.length === 1 ? 'problem' : 'problems'}
                         </Button>
                     ) : null}
+                    <ToolchainCheckBar tc={tc} busy={busy !== null} onAction={onAction} />
+                    <ActButton size="xs" type="button" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap transition-colors @min-[540px]:min-w-36" icon="stethoscope" aria-label="Check and repair" title="Check and repair" disabled={busy !== null} ask={{ kind: 'toolchain.repair' }} onAction={onAction}>
+                        <span className="hidden @min-[540px]:inline">Check and repair</span>
+                    </ActButton>
                 </div>
             </div>
             {tc === null ? (
@@ -1499,7 +1518,6 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
                         ))}
                         {problems.length > 0 ? <ProblemsStrip problems={problems} busy={running} onAction={onAction} onOpen={setChosen} /> : null}
                         {machinePath}
-                        {tally.notLooked.length > 0 ? <p data-not-looked={tally.notLooked.length} className="mx-4 mt-3 text-xs text-[var(--fg-3)] @min-[440px]:mx-6">{`Could not look for newer versions of ${tally.notLooked.length === 1 ? tally.notLooked[0] : `${tally.notLooked.length} tools`}.`}</p> : null}
                         {groups.map((g) => (
                             <section key={g.group} data-card-group={g.group} className="px-4 @min-[440px]:px-6">
                                 <h3 className="mb-2 mt-4 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-3)]">
@@ -1517,7 +1535,7 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
                                             updated={tc.updated ?? null}
                                             refusal={c.tool ? toolRefusal(c.tool.tool) : c.systemTool ? toolRefusal(c.systemTool) : null}
                                             check={c.tool ? checkRows[c.tool.tool] : undefined}
-                                            install={c.tool ? tc.installs?.[c.tool.tool] : c.systemTool ? tc.installs?.[c.systemTool] : undefined}
+                                            install={c.tool ? installs?.[c.tool.tool] : c.systemTool ? installs?.[c.systemTool] : undefined}
                                             progress={progressOf(c.key)}
                                             onSelect={() => setChosen(c.key)}
                                             onAction={onAction}
@@ -1526,6 +1544,8 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
                                 </ul>
                             </section>
                         ))}
+                        {/* Below the cards (Tynn #1522): it comes and goes with each answer, and moves none of them. */}
+                        {tally.notLooked.length > 0 ? <p data-not-looked={tally.notLooked.length} className="mx-4 mt-3 text-xs text-[var(--fg-3)] @min-[440px]:mx-6">{`Could not look for newer versions of ${tally.notLooked.length === 1 ? tally.notLooked[0] : `${tally.notLooked.length} tools`}.`}</p> : null}
                         <ActivityFeed tc={tc} />
                     </div>
                     {selectedCard ? (
@@ -1545,16 +1565,16 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
 
 /** The counts, on ONE line in the toolbar (Tynn #1062: three big tiles took a screen's worth of room): ready, updates, need you. */
 function ToolchainTallies({ tally }: { tally: ReturnType<typeof toolchainTally> }) {
-    const item = (id: string, n: number, word: string, dot: string) => (
+    const item = (id: string, n: number, word: ReactNode, dot: string) => (
         <span data-tally={id} className={`inline-flex items-center gap-1.5 ${n === 0 && id !== 'ready' ? 'text-[var(--fg-3)]' : 'text-[var(--fg-1)]'}`}>
             <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${n === 0 && id !== 'ready' ? 'bg-[var(--fg-4)]' : dot}`} />
             <b className="font-semibold">{n}</b><span>{word}</span>
         </span>
     );
     return (
-        <div data-toolchain-tallies="" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+        <div data-toolchain-tallies="" className="flex items-center gap-x-3 whitespace-nowrap text-xs">
             {item('ready', tally.ready, 'ready', 'bg-[var(--success)]')}
-            {item('updates', tally.updates, `${tally.updates === 1 ? 'update' : 'updates'}${tally.security > 0 ? ` · ${tally.security} security` : ''}`, 'bg-[var(--warning)]')}
+            {item('updates', tally.updates, <>{tally.updates === 1 ? 'update' : 'updates'}{tally.security > 0 ? <span className="hidden @min-[440px]:inline">{` · ${tally.security} security`}</span> : null}</>, 'bg-[var(--warning)]')}
             {item('need-you', tally.needYou, 'need you', 'bg-[var(--danger)]')}
         </div>
     );
@@ -1715,20 +1735,33 @@ function CardStatus({ card }: { card: ToolCard }) {
     );
 }
 
-/** The step, the elapsed time, and a bar, ON the card; the rest of the page goes on working. */
+/** The step, the elapsed time, and a bar, ON the card; the rest of the page goes on working. As high as a button in each of its states (Tynn #1522). */
 function CardProgress({ card, progress }: { card: ToolCard; progress: { step: string; elapsed: string | null; held?: AtWork | null } }) {
-    const held = progress.held ?? null, late = held !== null && (held.waits !== undefined || held.late === true);
+    const held = progress.held ?? null, waits = held?.waits !== undefined, late = held !== null && !waits && held.late === true;
     return (
-        <div data-card-progress={card.key} {...(card.tool ? { 'data-tool-updating': card.tool.tool } : card.systemTool ? { 'data-tool-updating': card.systemTool } : {})} className="mt-auto flex w-full flex-col gap-1.5">
-            {late ? <div data-card-held={card.key} role="status" className="flex items-center justify-between gap-2 text-[11px]"><HeldUp held={held!} /></div> : null}
-            <div className={`${held?.waits !== undefined ? 'hidden' : 'flex'} items-center justify-between gap-2 text-[11px] text-[var(--fg-2)]`}>
-                <span className="flex min-w-0 items-center gap-1.5"><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" /><span className="truncate">{progress.step}</span></span>
+        <div data-card-progress={card.key} {...(card.tool ? { 'data-tool-updating': card.tool.tool } : card.systemTool ? { 'data-tool-updating': card.systemTool } : {})}
+            className={`grid h-7 w-full min-w-0 grid-cols-[auto_minmax(0,1fr)] content-center items-center gap-x-2 text-[11px] leading-[13px] [&_button]:col-start-1 @min-[440px]:[&_button]:col-start-2 [&_button]:row-start-1 @min-[440px]:grid-cols-[minmax(0,1fr)_auto] ${late ? '[&_button]:row-span-2' : ''}`}>
+            <div className={`${waits ? 'hidden' : 'flex'} col-start-2 min-w-0 items-center justify-between gap-2 text-[var(--fg-2)] @min-[440px]:col-start-1`}>
+                <span title={progress.step} className="flex min-w-0 items-center gap-1.5"><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" /><span className="truncate">{progress.step}</span></span>
                 {progress.elapsed !== null ? <span data-card-elapsed="" className="ml-auto shrink-0 font-mono">{progress.elapsed}</span> : null}
-                {held !== null && !late ? <HeldUp held={held} /> : null}
             </div>
-            <Progress indeterminate size="sm" color="blue" aria-label={`${card.title}: ${progress.step}`} />
+            {waits || late ? <div data-card-held={card.key} role="status" title={waits ? `Waits for ${held!.waits}` : undefined} className="contents [&>span]:col-start-2 [&>span]:line-clamp-2 @min-[440px]:[&>span]:col-start-1"><HeldUp held={held!} /></div> : held !== null ? <HeldUp held={held} /> : null}
+            {/* On the card's lower edge, where it takes no room. */}
+            <div className="absolute inset-x-3 bottom-0.5 @min-[440px]:bottom-1"><Progress indeterminate size="sm" color="blue" aria-label={`${card.title}: ${progress.step}`} /></div>
         </div>
     );
+}
+
+/** A CARD IS AS HIGH WHILE ITS TOOL IS AT WORK AS IT WAS WITH ITS BUTTONS (Tynn #1522): what says how far it is stands in the room they had, so the cards below stay where they are. */
+function CardFoot({ progress, children }: { progress: ReactNode; children: ReactNode }) {
+    const foot = useRef<HTMLDivElement>(null), had = useRef<{ readonly minHeight: number; readonly flexBasis: number } | null>(null);
+    useLayoutEffect(() => {
+        const el = foot.current;
+        if (!progress && el && el.offsetHeight > 0) had.current = { minHeight: el.offsetHeight, flexBasis: el.offsetWidth };
+    });
+    return progress
+        ? <div data-card-foot="work" style={had.current ? { minHeight: had.current.minHeight, ['--had' as string]: `${had.current.flexBasis}px` } : undefined} className="flex min-h-7 min-w-0 grow-[99] basis-[var(--had,10rem)] items-center @min-[440px]:mt-auto @min-[440px]:grow-0 @min-[440px]:basis-auto">{progress}</div>
+        : <div ref={foot} data-card-foot="" data-card-actions="" className="ml-auto flex min-h-7 flex-wrap items-center gap-1.5 @min-[440px]:ml-0 @min-[440px]:mt-auto [&_.ml-auto]:ml-0">{children}</div>;
 }
 
 /**
@@ -1867,7 +1900,7 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
                     <InUse card={card} />
                 </span>
             </Button>
-            <CardStatus card={card} />
+            {check && check.state !== 'failed' && (card.state !== 'problem' || check.state === 'waiting' || check.state === 'checking') ? <CheckStateMark tool={t?.tool ?? card.key} check={check} corner /> : <CardStatus card={card} />}
             {others.length > 0 ? (
                 <span data-version-chips={card.key} className="hidden flex-wrap items-center gap-1 text-[11px] text-[var(--fg-3)] @min-[440px]:flex">
                     <span>Also</span>
@@ -1880,18 +1913,14 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
                 <span data-tool-copies={t.tool} title={`Used: ${t.copies!.path}\nOthers:\n${t.copies!.others.join('\n')}`} className="w-full text-[11px] text-[var(--fg-3)]">{copiesWords(t.copies)}</span>
             ) : null}
             {/* One that could not be checked says so above, and why below. */}
-            {check && !(check.state === 'failed' && (t?.unchecked || (card.looked && check.reason === COULD_NOT_LOOK))) ? <CheckStateMark tool={t?.tool ?? card.key} check={check} /> : null}
+            {check?.state === 'failed' && !(t?.unchecked || (card.looked && check.reason === COULD_NOT_LOOK)) ? <CheckStateMark tool={t?.tool ?? card.key} check={check} /> : null}
             {/* A SECURITY UPDATE is not a badge colour away from "update available" (PHP2Shell, 2026-10-22): the danger colour, and the advisory in words. */}
             {t?.tone === 'security-update' ? <span data-tool-security={t.tool} className="self-start rounded-md bg-[var(--danger)] px-1.5 py-0.5 text-xs font-medium text-white">{toneLabel(t.tone, t.noFixes)}</span> : null}
             {t?.advisory ? <span data-tool-advisory={t.tool} className="w-full text-xs text-[var(--danger)]">{t.advisory}</span> : null}
             {/* Tynn #698: an agent CLI the health check found cannot run says why; an Update cannot fix it (the repair is its own action). */}
             {t?.problem ? <span data-tool-problem={t.tool} className="w-full text-xs [overflow-wrap:anywhere] text-[var(--danger)]">{cliFix(t, install)?.why ?? t.problem}</span> : null}
             {t?.daemon && t.installed !== null ? <span data-docker-why={t.daemon} className="w-full text-xs text-[var(--warning)]">{DOCKER_DAEMON_WORDS[t.daemon].why}</span> : null}
-            {progress ? (
-                <CardProgress card={card} progress={progress} />
-            ) : (
-                <div data-card-actions="" className="ml-auto flex flex-wrap items-center gap-1.5 @min-[440px]:ml-0 @min-[440px]:mt-auto [&_.ml-auto]:ml-0">{actions}</div>
-            )}
+            <CardFoot progress={progress ? <CardProgress card={card} progress={progress} /> : null}>{actions}</CardFoot>
             {/* An update that failed on its own at a start (Tynn #1155): once, with why and Retry; a click's own refusal replaces it. */}
             {t?.updateFailed && !refusal && !progress && updating?.tool !== t.tool ? (
                 <span data-tool-update-failed={t.tool} title={t.updateFailed.reason} className="flex w-full flex-wrap items-start gap-2 text-xs text-[var(--danger)]">
@@ -1939,8 +1968,14 @@ function ToolPanel({ card, tc, busy, atWork, check, working, onAction, onClose }
                 <ToolLogo tool={card.key} size="lg" />
                 <div className="min-w-0">
                     <div className="flex flex-wrap items-baseline gap-x-2 text-base font-semibold">{card.title}<span className="font-mono text-sm font-normal text-[var(--fg-2)]">{card.version ?? ''}</span></div>
-                    {origin ? (
-                        <div data-panel-origin={card.inUse ?? 'none'} className="flex items-center gap-1 text-xs text-[var(--fg-3)]">
+                    {/* WHAT IS RUNNING NOW, in the panel the person is looking at (Tynn #1066: a click on "Install it (asks for administrator)"
+                        showed nothing while Windows waited for approval), in the place of where it comes from: nothing below it moves (Tynn #1522). */}
+                    {atWork ? (
+                        <p data-panel-busy={card.key} role="status" title={atWork} className="flex h-6 items-center gap-1.5 text-[11px] leading-3 text-[var(--fg-2)]">
+                            <Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" /><span className="line-clamp-2">{atWork}</span>
+                        </p>
+                    ) : origin ? (
+                        <div data-panel-origin={card.inUse ?? 'none'} className="flex min-h-6 items-center gap-1 text-xs text-[var(--fg-3)]">
                             <span>{origin}</span>
                             {dir ? (
                                 <Button type="button" size="xs" variant="ghost" data-copy-path="" aria-label="Copy the folder it is in" title={copied.state === 'copied' ? 'Copied' : copied.state === 'failed' ? 'Copy failed' : dir} className="size-6 p-0" onClick={() => { void copied.copy(dir); }}>
@@ -1949,16 +1984,9 @@ function ToolPanel({ card, tc, busy, atWork, check, working, onAction, onClose }
                             ) : null}
                             <CopyAnnounce state={copied.state} />
                         </div>
-                    ) : null}
+                    ) : <div className="h-6" />}
                 </div>
             </div>
-            {/* WHAT IS RUNNING NOW, in the panel the person is looking at (Tynn #1066: a click on "Install it (asks for
-                administrator)" showed nothing while Windows waited for approval). */}
-            {atWork ? (
-                <p data-panel-busy={card.key} role="status" className="flex items-center gap-2 border-b border-[var(--border-1)] px-5 py-2 text-xs text-[var(--fg-2)]">
-                    <Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" />{atWork}
-                </p>
-            ) : null}
             {card.lang && view ? (
                 <LanguagePanel lang={card.lang} view={view} kept={tc.kept ?? {}} current={current} busy={busy} check={check} working={working} onAction={onAction} refusals={(tc.refusals ?? []).filter((r) => r.tool === card.lang && r.version !== undefined)} />
             ) : card.key === 'playwright' && tc.playwright ? (
@@ -2009,9 +2037,10 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
                     const pinned = usedBy !== undefined && usedBy.length > 0;
                     const held = kept[`${lang}:${m.version}`];
                     return (
-                        <li key={m.version} {...attr('version', m.version)} {...(usedBy !== undefined ? attr('used', usedBy.length) : {})} data-default={isDefault ? 'true' : 'false'} className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border-1)] bg-[var(--bg-2)] px-2.5 py-2 text-sm">
+                        <li key={m.version} {...attr('version', m.version)} {...(usedBy !== undefined ? attr('used', usedBy.length) : {})} data-default={isDefault ? 'true' : 'false'} className="relative flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border-1)] bg-[var(--bg-2)] px-2.5 py-2 text-sm">
                             <DefaultMark lang={lang} version={m.version} current={current} busy={busy} onAction={onAction} />
                             <b className="font-semibold">{m.version}</b>
+                            <RowEnd asks={[{ kind: REMOVE_KIND[lang], version: m.version } as FeatureAction]}>
                             {advisory ? <Badge variant="soft" size="sm" color="red">{(m as { noFixes?: true }).noFixes ? 'no fixes' : 'security fix'}</Badge> : null}
                             <span className="flex-1" />
                             {/* "Used by 2 sites" (Tynn #1062: "2 sites · Remove" read as one thing). */}
@@ -2023,7 +2052,8 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
                             ) : null}
                             <RemoveVersion name={copy.name} version={m.version} working={working} what={`${lang}:${m.version}`}
                                 held={pinned ? { short: `Move ${usedBy!.length === 1 ? 'it' : 'them'} to another version first`, full: `Used by ${usedBy!.join(', ')}: move ${usedBy!.length === 1 ? 'it' : 'them'} to another version first` } : isDefault ? { short: 'Default: choose another first', full: `${copy.name} ${m.version} is the default: make another version the default first` } : null}
-                                busy={busy} ask={{ kind: REMOVE_KIND[lang], version: m.version } as FeatureAction} onRemove={() => onAction({ kind: REMOVE_KIND[lang], version: m.version } as FeatureAction)} />
+                                busy={busy} onRemove={() => onAction({ kind: REMOVE_KIND[lang], version: m.version } as FeatureAction)} />
+                            </RowEnd>
                             {advisory ? <span {...attr('advisory', m.version)} className="basis-full text-xs text-[var(--danger)]">{advisory}</span> : null}
                             {held !== undefined ? <span data-patch-kept={`${lang}:${m.version}`} className="basis-full text-xs text-[var(--fg-3)]">{`Still here: ${held.why}.`}</span> : null}
                             {held?.use !== undefined && isDefault ? <ActButton size="xs" type="button" data-patch-use={`${lang}:${held.use}`} disabled={busy} title={`Make ${copy.name} ${held.use} the default; ${m.version} stays`} ask={{ kind: 'toolchain.setDefault', lang, version: held.use! }} onAction={onAction}>{`Use ${held.use}`}</ActButton> : null}
@@ -2071,21 +2101,44 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
 }
 
 /**
+ * WHAT STANDS AFTER A VERSION'S NUMBER; and, while one of `asks` waits, what it waits for, with its Cancel, over all of that room (Tynn #1522).
+ * What it covers stays in the row, unseen, so the row is as high as before in every window and at every width. Cancel comes first, away
+ * from the buttons: the second press of a double click on one of them takes nothing back.
+ */
+function RowEnd({ asks, children }: { asks: readonly FeatureAction[]; children: ReactNode }) {
+    const heldUp = useHeldUp(), waits = asks.map((ask) => heldUp(pressOfFeature(ask))).find((held) => held !== null) ?? null;
+    const line = useRef<HTMLSpanElement>(null), waiting = waits !== null;
+    // From the number on, which is first in its row at any width: only its own length is asked for.
+    useLayoutEffect(() => {
+        const el = line.current, number = el?.previousElementSibling as HTMLElement | null | undefined;
+        if (el && number) { el.style.left = `${number.offsetLeft + number.offsetWidth + 8}px`; el.style.top = `${number.offsetTop + number.offsetHeight / 2 - 13}px`; }
+    }, [waiting]);
+    return (
+        <>
+            {waits !== null ? (
+                <span ref={line} data-remove-waits="" role="status" title={waits.waits !== undefined ? `Waits for ${waits.waits}` : undefined}
+                    className="absolute right-2.5 flex h-[26px] items-center gap-1.5 text-[11px] leading-3 [&>button]:order-first [&>span]:line-clamp-2"><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" /><HeldUp held={waits} /></span>
+            ) : null}
+            <div data-row-end="" className={waiting ? 'invisible contents' : 'contents'}>{children}</div>
+        </>
+    );
+}
+
+/**
  * REMOVE ONE VERSION (Tynn #1238; the owner: "I clicked remove but nothing happened visibly until it was done"). "Removing…" with
  * a spinner from the click until the host has answered, pressed once. Then the row is gone; or the host's refusal is above the
  * versions, or, when no answer came at all, the row says that. One that cannot be removed (`held`) says why beside its button.
  */
-function RemoveVersion({ name, version, what, ask, working, held, busy, onRemove }: { ask: FeatureAction; name: string; version: string; what: string; working: Working; held: { readonly short: string; readonly full: string } | null; busy: boolean; onRemove: () => unknown }) {
-    const key = `remove:${what}`, waits = useHeldUp()(pressOfFeature(ask));
+function RemoveVersion({ name, version, what, working, held, busy, onRemove }: { name: string; version: string; what: string; working: Working; held: { readonly short: string; readonly full: string } | null; busy: boolean; onRemove: () => unknown }) {
+    const key = `remove:${what}`;
     const on = working.on(key);
     const failed = working.failed(key);
     return (
         <>
             {held !== null && !on ? <span data-remove-held="" className="ml-auto text-xs text-[var(--fg-3)]">{held.short}</span> : null}
             <Button size="xs" type="button" variant="ghost" aria-label={`${on ? 'Removing' : 'Remove'} ${name} ${version}`} aria-busy={on} data-removing={on ? version : undefined} labelClassName="contents" className="gap-1" disabled={on || busy || held !== null} title={held?.full ?? `Remove ${name} ${version}`} onClick={() => { working.start(key, onRemove); }}>
-                {on ? <><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" />{waits?.waits !== undefined ? 'Waiting…' : 'Removing…'}</> : <><Icon name="trash-2" size="xs" />Remove</>}
+                {on ? <><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" />Removing…</> : <><Icon name="trash-2" size="xs" />Remove</>}
             </Button>
-            {waits !== null ? <span data-remove-waits="" role="status" className="flex basis-full items-center gap-2 text-xs"><HeldUp held={waits} /></span> : null}
             {failed !== null && !on ? <span data-remove-failed="" role="alert" className="basis-full text-xs text-[var(--danger)]">{`Not removed: ${failed}`}</span> : null}
         </>
     );
@@ -2580,9 +2633,19 @@ function Providers({ toolchain, providers, onAction, onNavigate }: { toolchain: 
     return <ProvidersBlock providers={providers} scan={scan} onCheck={(provider) => onAction({ kind: 'toolchain.checkUpdates', tool: PROVIDER_ROW[provider] ?? provider })} onNavigate={onNavigate} />;
 }
 
+/** A provider's row, the same height whatever stands in it: its button comes and goes. */
+const PROVIDER_LINE = 'flex min-h-[41px] flex-wrap items-center gap-3 py-2 text-sm';
+/** What stands in it while it is looked for. */
+const providerChecking = (provider: string) => <span data-provider-checking={provider} role="status" className="flex items-center gap-1.5 text-[var(--fg-2)]"><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" />checking</span>;
 const NO_SCAN: ToolScan = { state: 'waiting', failed: null, again: async () => ({ ok: false, reason: 'This page cannot ask for a check.' }) };
 
 export function ProvidersBlock({ providers, scan = NO_SCAN, onCheck, onNavigate }: { providers: readonly ProviderStatus[] | undefined; scan?: ToolScan | undefined; onCheck?: ((provider: string) => unknown) | undefined; onNavigate: SurfaceProps['onNavigate'] }) {
+    // The rows stand there from the start: what is below them would move under the pointer when the answer comes.
+    if (providers === undefined && (scan.state === 'waiting' || scan.state === 'asking')) return (
+        <ul data-tool-scan="checking" aria-label="Checking what is installed" className="divide-y divide-[var(--border-1)]">
+            {Object.keys(PROVIDER_ROW).map((provider) => <li key={provider} data-provider-row={provider} className={PROVIDER_LINE}><ProviderLogo provider={provider} size="md" className="text-[var(--fg-1)]" />{providerChecking(provider)}</li>)}
+        </ul>
+    );
     if (providers === undefined) return <NoToolScan scan={scan} />;
     return (
         <ul className="divide-y divide-[var(--border-1)]">
@@ -2590,13 +2653,12 @@ export function ProvidersBlock({ providers, scan = NO_SCAN, onCheck, onNavigate 
                 const out = p.signedOut;
                 const login = p.onLogin;
                 return (
-                    <li key={p.provider} data-provider={p.provider} className="flex flex-wrap items-center gap-3 py-2 text-sm">
+                    <li key={p.provider} data-provider={p.provider} data-provider-row={p.provider} className={PROVIDER_LINE}>
                         <ProviderLogo provider={p.provider} size="md" className="text-[var(--fg-1)]" />
                         {p.unchecked !== undefined ? (
                             <span data-provider-unchecked={p.provider} className="min-w-0 flex-1 basis-40 text-[var(--warning)]">could not check<span className="block text-xs [overflow-wrap:anywhere] text-[var(--fg-3)]">{p.unchecked}</span></span>
-                        ) : scan.state === 'asking' && p.installed !== true ? (
-                            <span data-provider-checking={p.provider} role="status" className="flex items-center gap-1.5 text-[var(--fg-2)]"><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" />checking</span>
-                        ) : p.installed === null ? <span className="text-[var(--fg-3)]">not checked yet</span> : p.installed ? <Badge variant="soft" size="sm">{p.version ?? 'installed'}</Badge> : <span className="text-[var(--warning)]">not installed</span>}
+                        ) : scan.state === 'asking' && p.installed !== true ? providerChecking(p.provider)
+                        : p.installed === null ? <span className="text-[var(--fg-3)]">not checked yet</span> : p.installed ? <Badge variant="soft" size="sm">{p.version ?? 'installed'}</Badge> : <span className="text-[var(--warning)]">not installed</span>}
                         {out ? <span data-provider-signed-out={p.provider} className="text-[var(--danger)]">signed out ({out.agentName})</span> : null}
                         <span className="ml-auto flex items-center gap-2">
                             {out && login ? <Button type="button" size="sm" data-action={`provider-login-${p.provider}`} onClick={() => login(out.agentId)}>Log in</Button> : null}

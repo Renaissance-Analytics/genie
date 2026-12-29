@@ -32,7 +32,11 @@ const sleep = (ms: number) => new Promise<void>((done) => { setTimeout(done, ms)
 
 let dir: string, gate: FilesTrust | null = null, stop: (() => void) | null = null;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'genie-1490-')); vi.spyOn(console, 'error').mockImplementation(() => {}); });
-afterEach(() => { stop?.(); gate?.close(); stop = null; gate = null; vi.restoreAllMocks(); rmSync(dir, { recursive: true, force: true }); });
+/** The writes under way. On Windows a file's rights are set by a program of its own: its folder is moved or removed once none runs. */
+const going = new Set<Promise<unknown>>();
+const counted = <T>(write: Promise<T>): Promise<T> => { going.add(write); const over = () => { going.delete(write); }; write.then(over, over); return write; };
+const quiet = async () => { while (going.size > 0) { await Promise.allSettled(going); await sleep(0); } };
+afterEach(async () => { stop?.(); await quiet(); gate?.close(); stop = null; gate = null; vi.restoreAllMocks(); rmSync(dir, { recursive: true, force: true }); });
 
 /** What genie-host has around the pass: its writers behind its gate, for these workspaces. `between`: after the gate's yes, before the first write. */
 function host(start: { id: string; path: string; asleep?: boolean }[], over: { folderThere?: (path: string) => Promise<boolean>; between?: (part: string, path: string) => void } = {}) {
@@ -44,7 +48,8 @@ function host(start: { id: string; path: string; asleep?: boolean }[], over: { f
     gate = made;
     const may = async (path: string, part: 'docs' | 'config') => { const yes = await made.may(path, part); if (yes) { wrote.push(`${part} ${path}`); over.between?.(part, path); } return yes; };
     const docs = featureWorkspaceFiles({ mayWriteInto: (path) => may(path, 'docs'), settings: { snapshot: () => ({}) } as never, health, tools: () => [], tracking: () => 'files' });
-    const config = async (path: string) => {
+    const config = (path: string) => counted(writeConfig(path));
+    const writeConfig = async (path: string) => {
         if (!await may(path, 'config')) return [];
         const results = await writeWorkspaceConfig({ workspacePath: path, flags: FLAGS, endpoint: ENDPOINT });
         if (results.some((r) => !r.ok)) await may(path, 'config');
@@ -56,11 +61,11 @@ function host(start: { id: string; path: string; asleep?: boolean }[], over: { f
         begin: () => { stop = syncWorkspaceFiles({ workspaces: () => workspaces, everyWorkspace: () => workspaces, removeEarlierHook: removeEarlierStopHook, tynnSignedIn: () => true, tynnProject: () => 'p1', log: () => {},
             onWorkspacesChanged: (l) => { registry.add(l); return () => { registry.delete(l); }; }, onTynnChanged: (l) => { tynn.add(l); return () => { tynn.delete(l); }; },
             onMcpServing: (l) => { serving.add(l); return () => { serving.delete(l); }; }, onMayWrite: (l) => made.onMayWrite(l),
-            syncAgentDocs: (path) => docs.syncAgentDocs(path), syncConfig: config }); },
+            syncAgentDocs: (path) => counted(docs.syncAgentDocs(path)), syncConfig: config }); },
         /** Everything else that starts a pass by itself. */
         again: () => { for (const l of [...serving, ...tynn, ...registry]) l(); },
         /** "Sync now". */
-        syncNow: async (path: string) => { await docs.syncAgentDocs(path, 'you'); await config(path); },
+        syncNow: async (path: string) => { await counted(docs.syncAgentDocs(path, 'you')); await config(path); },
         locate: (id: string, path: string) => { workspaces = workspaces.map((w) => (w.id === id ? { ...w, path } : w)); for (const l of registry) l(); },
         held: (path: string) => health.holds(path),
     };
@@ -120,6 +125,7 @@ describe('a workspace whose folder is not there', () => {
         h.begin();
         await soon(() => complete(path));
         await sleep(60);
+        await quiet();
         // One part after the other from here: nothing else has a file in it open while it goes.
         slips = true;
         await h.syncNow(path);
@@ -155,6 +161,7 @@ describe('a workspace whose folder is not there', () => {
         expect(await files.write('linked', 'one/two/three.txt', 'text', null)).toMatchObject({ ok: true });
         expect(readFileSync(join(real, 'one', 'two', 'three.txt'), 'utf8')).toBe('text');
 
+        await quiet();
         await moveFolder(real, join(dir, 'aside'));
         await h.syncNow(link);
         expect(h.held(link)).toBe('missing');

@@ -154,11 +154,11 @@ const WHO = {
 type Who = keyof typeof WHO;
 const LETTERS = Object.keys(WHO) as Who[];
 
-async function admitted(letter: Who, options: { drive?: boolean; companion?: string; thisRelease?: boolean } = {}) {
+async function admitted(letter: Who, options: { drive?: boolean; companion?: string; thisRelease?: boolean; profile?: 'mobile' } = {}) {
     const who = WHO[letter];
     if (letter === 'V') host.setMode(who.label, 'view');
     const c = connectRelay(who);
-    c.send({ kind: 'hello', auth: { kind: 'relay' }, label: who.label, ...(options.companion ? { companion: options.companion } : {}), ...(options.thisRelease ? remoteOffer('client') : {}) });
+    c.send({ kind: 'hello', auth: { kind: 'relay' }, label: who.label, ...(options.companion ? { companion: options.companion } : {}), ...(options.profile ? { profile: options.profile } : {}), ...(options.thisRelease ? remoteOffer('client') : {}) });
     let welcome = await c.next();
     while (welcome.kind === 'pairing') welcome = await c.next();
     expect(welcome).toMatchObject({ kind: 'welcome', isOwner: who.isOwner, workspaceId: who.workspaceId });
@@ -278,6 +278,59 @@ describe('what a person with Control of the workstation does', () => {
         const own = await pushed(o, 'features');
         expect(own).toMatchObject({ remote: { pin: { code: '771122' }, devices: [{ id: 'd1' }], connections: [{ id: 'c9' }] } });
         expect(JSON.stringify(own), 'Allow is pressed on this screen only, for the owner’s devices too').not.toContain('"p1"');
+    });
+
+    describe('what the Toolchain offers to change (Tynn #1522)', () => {
+        const toolchain = { tools: [{ tool: 'git', installed: null }], checkedAt: 7, installs: { git: { label: 'brew install git' } }, machinePath: { applied: false, where: ['/h/.profile'], entries: ['/h/tc/bin'], targets: ['/h/.profile'] } };
+        const offers = (value: unknown) => Object.keys((value as { toolchain: object }).toolchain).filter((k) => k === 'installs' || k === 'machinePath');
+        beforeEach(() => {
+            const plainInvoke = fake.api.invoke;
+            Object.assign(fake.api, { ownsFeatures: true, invoke: (async (...args: Parameters<typeof plainInvoke>) => (args[0] === 'features.snapshot' ? { ...features, toolchain } : plainInvoke(...args))) as typeof plainInvoke });
+        });
+        const read = async (c: ReturnType<typeof client>) => ((await c.call('features.snapshot')) as { value: unknown }).value;
+        /** The newest features sent to it, once there are more than `before`. */
+        const newest = async (c: ReturnType<typeof client>, before: number) => {
+            const sent = () => c.events.filter((e) => e.channel === 'features');
+            await vi.waitFor(() => expect(sent().length).toBeGreaterThan(before));
+            return sent().at(-1)!.payload;
+        };
+
+        it.each(['V', 'R'] as const)('%s may only look: the tools are sent, and neither how one is installed nor what stands in the person’s own files', async (letter) => {
+            const c = await admitted(letter);
+            fake.emit('features', { ...features, toolchain });
+            for (const got of [await read(c), await newest(c, 0)]) {
+                expect(got).toMatchObject({ toolchain: { tools: toolchain.tools, checkedAt: 7 } });
+                expect(offers(got)).toEqual([]);
+                expect(JSON.stringify(got)).not.toMatch(/profile|brew install/);
+            }
+        });
+
+        it.each(['O', 'C'] as const)('CONTROL: %s may change this machine and is sent both', async (letter) => {
+            const c = await admitted(letter);
+            fake.emit('features', { ...features, toolchain });
+            for (const got of [await read(c), await newest(c, 0)]) expect(offers(got)).toEqual(['installs', 'machinePath']);
+        });
+
+        it('a phone is sent no features at all', async () => {
+            const c = await admitted('C', { profile: 'mobile' });
+            fake.emit('features', { ...features, toolchain });
+            await caughtUp(c);
+            expect(c.events.filter((e) => e.channel === 'features')).toEqual([]);
+        });
+
+        it('the owner’s own device on View, or while changes are blocked, is sent neither, and both again afterwards, with no other word from the host', async () => {
+            const c = await admitted('O');
+            for (const [stop, go] of [[() => host.setMode(WHO.O.label, 'view'), () => host.setMode(WHO.O.label, 'control')], [() => host.lock(), () => host.unlock()]] as const) {
+                const count = () => c.events.filter((e) => e.channel === 'features').length;
+                let before = count();
+                stop();
+                expect(offers(await newest(c, before))).toEqual([]);
+                expect(offers(await read(c))).toEqual([]);
+                before = count();
+                go();
+                expect(offers(await newest(c, before))).toEqual(['installs', 'machinePath']);
+            }
+        });
     });
 
     it('browses the whole disk, as the owner does; on View or read-only, only the workspaces', async () => {
