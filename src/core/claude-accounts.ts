@@ -141,6 +141,10 @@ export interface ClaudeSignInView {
     readonly provider?: 'codex';
     /** Only while a code is asked for: what the code is sent back against. Never the code. */
     readonly requestId?: string;
+    /** An account on somebody's cloud (Tynn #752): who signs it in. Claude Code or Codex when absent. */
+    readonly by?: string;
+    /** That provider's page, opened by the window that presses, and the code to type there when it has one. */
+    readonly page?: { readonly url: string; readonly code?: string };
 }
 
 /**
@@ -156,4 +160,8 @@ export interface ClaudeSignInFailure {
     readonly label: string;
     readonly reason: string;
     readonly retry: import('./account-settings.js').AccountsAction;
+    /** Tynn #752: the program it needs is not on this machine: how it gets there. */
+    readonly install?: import('./cloud-accounts.js').CloudInstall;
+    /** It is being installed now; the sign-in goes on after. */
+    readonly installing?: true;
 }

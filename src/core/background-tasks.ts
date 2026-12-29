@@ -21,6 +21,8 @@ export interface BackgroundTask {
     description: string;
     /** Claude Code's own work (not the session's): shown, never counted. */
     ambient: boolean;
+    /** The helper that started it, by its task id (Tynn #1119). Absent = the agent itself. */
+    parentTaskId?: string;
 }
 
 export interface TaskEvent {
@@ -37,8 +39,10 @@ export interface TaskEvent {
     outputFile: string | null;
     /** `updated`: the patch's `endTime` (epoch ms). */
     endTime: number | null;
-    /** The task that started this one, when the provider said; absent = it did not. */
+    /** The task that started this one, a helper of the agent's, by its id; absent = the provider did not say one, and it is the agent's own (Tynn #1119). */
     parentTaskId?: string;
+    /** Whether it runs in the background: `false` is a command its helper waits on. Absent = the provider did not say. */
+    backgrounded?: boolean;
     /** `progress`: the tool it used last, by the provider's name. */
     lastTool?: string;
 }
@@ -56,7 +60,8 @@ export function backgroundTasksOf(meta: unknown): BackgroundTask[] | null {
         if (!isRecord(t)) continue;
         const taskId = str(t['taskId']);
         if (taskId === null) continue;
-        out.push({ taskId, taskType: str(t['taskType']) ?? 'unknown', description: str(t['description']) ?? '', ambient: t['ambient'] === true });
+        const parent = str(t['parentTaskId']);
+        out.push({ taskId, taskType: str(t['taskType']) ?? 'unknown', description: str(t['description']) ?? '', ambient: t['ambient'] === true, ...(parent === null ? {} : { parentTaskId: parent }) });
     }
     return out;
 }
@@ -74,6 +79,7 @@ export function taskEventOf(meta: unknown): TaskEvent | null {
     const rawEnd = patch['endTime'] ?? patch['end_time'];
     const parentTaskId = str(t['parentTaskId']), lastTool = str(t['lastToolName']);
     const endTime = typeof rawEnd === 'number' ? rawEnd : null;
+    const backgrounded = t['isBackgrounded'] ?? patch['isBackgrounded'];
     return {
         event,
         taskId,
@@ -86,6 +92,7 @@ export function taskEventOf(meta: unknown): TaskEvent | null {
         outputFile: str(t['outputFile']),
         endTime,
         ...(parentTaskId === null ? {} : { parentTaskId }),
+        ...(typeof backgrounded === 'boolean' ? { backgrounded } : {}),
         ...(lastTool === null ? {} : { lastTool }),
     };
 }
