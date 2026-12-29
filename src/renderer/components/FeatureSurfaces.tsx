@@ -1352,6 +1352,7 @@ export function ToolchainCheckBar({ tc, busy, onAction }: { tc: ToolchainData | 
  * renderer/toolchain-view.ts.
  */
 export function ToolchainSurface({ data, onAction: act, selected: initial }: SurfaceProps & { selected?: string | undefined }) {
+    const looking = useOnlyLook() !== null;
     const tc = data.toolchain;
     const busy = tc?.busy ?? null;
     // The click shows at once (genie#1306): an update's card says "Starting" until main's own step arrives, and is cleared
@@ -1393,7 +1394,9 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
     }, [running]);
     const scan = useToolScan(tc, onAction);
     const servicesWaiting = (data.services?.instances ?? []).filter((s) => s.status === 'docker-not-running').length;
-    const groups = tc ? toolchainCards(tc) : [];
+    // One that may only look is offered no install (Tynn #1522), also when an earlier host still sends how it would be done.
+    const installs = looking ? undefined : tc?.installs;
+    const groups = !tc ? [] : !looking ? toolchainCards(tc) : toolchainCards(tc).map((g) => ({ ...g, cards: g.cards.map((c) => (c.primary?.kind === 'install' ? { ...c, primary: undefined } : c)) }));
     const problems = tc ? toolchainProblems(tc, servicesWaiting) : [];
     const fixable = problems.flatMap((p) => (p.action ? [p.action] : []));
     // "FIX N PROBLEMS": the strip's actions one at a time, each after main has answered the last (toolchain-view nextFix).
@@ -1451,7 +1454,7 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
         return null;
     };
     const tally = toolchainTally(groups, problems);
-    const machinePath = tc?.machinePath ? <div className="mx-4 mt-3 overflow-hidden @min-[440px]:mx-6 rounded-xl border border-[var(--border-1)] bg-[var(--bg-1)]"><MachinePathCard mp={tc.machinePath} busy={busy !== null} onAction={onAction} refusal={refusals.find((r) => r.tool === 'machine-path')?.reason ?? null} /></div> : null;
+    const machinePath = tc?.machinePath && !looking ? <div className="mx-4 mt-3 overflow-hidden @min-[440px]:mx-6 rounded-xl border border-[var(--border-1)] bg-[var(--bg-1)]"><MachinePathCard mp={tc.machinePath} busy={busy !== null} onAction={onAction} refusal={refusals.find((r) => r.tool === 'machine-path')?.reason ?? null} /></div> : null;
     return (
         // ONE TITLE (Tynn #1062): Settings already heads this page "Toolchain"; the surface brings only its toolbar.
         <div ref={surface} data-surface="toolchain" className="@container flex h-full min-h-0 flex-1 flex-col">
@@ -1503,7 +1506,7 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
                                             updated={tc.updated ?? null}
                                             refusal={c.tool ? toolRefusal(c.tool.tool) : c.systemTool ? toolRefusal(c.systemTool) : null}
                                             check={c.tool ? checkRows[c.tool.tool] : undefined}
-                                            install={c.tool ? tc.installs?.[c.tool.tool] : c.systemTool ? tc.installs?.[c.systemTool] : undefined}
+                                            install={c.tool ? installs?.[c.tool.tool] : c.systemTool ? installs?.[c.systemTool] : undefined}
                                             progress={progressOf(c.key)}
                                             onSelect={() => setChosen(c.key)}
                                             onAction={onAction}
