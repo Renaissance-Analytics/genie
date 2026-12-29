@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { ToolStatus } from '../src/core/toolchain.js';
+import { stillChecking, type ToolStatus } from '../src/core/toolchain.js';
 import type { ToolchainActivity } from '../src/core/toolchain-risk.js';
 import type { RepairReport } from '../src/core/toolchain-repair.js';
 import { composeServices } from './helpers/compose-alone.js';
@@ -162,6 +162,14 @@ describe('Tynn #1067 — a CLI update with agents on it DRAINS them: stopped, up
         const p = ports();
         const snap = await handleFeatureAction(services, { kind: 'toolchain.update', tool: 'claude-code' }, scanned(), { toolchain: { ...p.toolchain!, cliDrain: drained([], { restarted: [], notRestarted: [{ name: 'atlas', reason: 'its workspace is asleep' }] }) } });
         expect(snap.toolchain!.result).toBe('Claude Code 1 → 2. Not started again: atlas (its workspace is asleep).');
+    });
+
+    it('its row is still being checked, so no version is known: the agents on it are stopped all the same (Tynn #1502)', async () => {
+        activity = { ...IDLE, sessions: [{ label: 'atlas', provider: 'claude' }] };
+        const calls: string[] = [];
+        const p = ports();
+        await handleFeatureAction(services, { kind: 'toolchain.update', tool: 'claude-code' }, { ...scanned(), toolStatuses: [stillChecking('claude-code')] }, { toolchain: { ...p.toolchain!, cliDrain: drained(calls) } });
+        expect(calls).toEqual(['drain claude Claude Code', 'restart']);
     });
 
     it('CONTROL: with no agent on it the drain is not asked; Codex’s update ignores a Claude session', async () => {
