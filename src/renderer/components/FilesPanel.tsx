@@ -1,5 +1,5 @@
 import { Button, ContextMenu, Dropdown, Icon, MultiSwitch, TreeNav, type TreeNodeData } from '@particle-academy/react-fancy';
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { fileMenuItems, type FileMenuAction, type FileMenuTarget } from '../../core/file-menu.js';
 import { CodeEditor, FileViewer, resolveFileKind } from '@particle-academy/fancy-code';
 import type { Activity, ChangedGroup, FileAttribution, TreeNode } from '../../core/files-panel.js';
@@ -12,6 +12,7 @@ import { EditorWand } from './EditorWand.js';
 import { EditorCursor, LanguageSync, PanelClickToEnd, WordWrapSync } from './EditorSync.js';
 import { COMPARE_MAX_CELLS, comparisonCells, leftOutWords } from '../../core/large-file.js';
 import { filesLanguage, PLAIN, useLeftOut, useOpening } from '../large-file.js';
+import { useWidth } from '../use-width.js';
 import { CopyAnnounce } from './CopyText.js';
 import { PreviewFullButton, PreviewFullFrame, usePreviewFull } from './PreviewFull.js';
 import type { CopyState } from './ChatProse.js';
@@ -162,10 +163,11 @@ function StatusBar({ path, text, activity, hunks = null, cursor = null }: { path
     const bar = statusBarFor(path, text, activity);
     // In conflict, the board's last segment: `conflict · 1 hunk`, counted from your buffer against the disk.
     const conflict = hunks === null ? '' : hunks === 'not counted' ? ' · conflict' : ` · conflict · ${hunks} ${hunks === 1 ? 'hunk' : 'hunks'}`;
+    const words = `${bar.language} · ${bar.eol} · ${bar.encoding} · ${bar.presence}${conflict}`;
     return (
         <div data-file-status={path} className="flex shrink-0 items-center gap-3 border-t border-[var(--border-1)] px-4 py-1 font-mono text-[11px] text-[var(--fg-4)]">
             {cursor}
-            <span className={cursor ? 'ml-auto' : ''}>{`${bar.language} · ${bar.eol} · ${bar.encoding} · ${bar.presence}${conflict}`}</span>
+            <span title={words} className={`min-w-0 truncate ${cursor ? 'ml-auto' : ''}`}>{words}</span>
         </div>
     );
 }
@@ -254,6 +256,9 @@ export function filesViewMenu(p: { readonly onPin?: (() => void) | undefined; re
     ];
 }
 
+/** Narrower than this, the tree and a file do not both have room (Tynn #1497). */
+const BOTH_FIT = 560;
+
 export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelect, onCloseTab, onPin, onClose, edit, onPopOut, onShowDiff, blindDiff, popped = false, paused = [], single, onOpenInPane, filter = 'all', onFilter, treeError = null, line = null, expanded, onExpandedChange, fileActions, active: activeProp, pluginTabs = [], held, prefs, onPrefs, baseline, theme, unsaved = [], git = {}, copied }: FilesPanelProps) {
     const rows = { unsaved: new Set(unsaved), git };
     // The open file filling the window (core/preview-full.ts; the owner, beta.65). Esc or the crumb's button restores it.
@@ -264,10 +269,20 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
     const ownLanguage = openKind?.kind === 'text' ? filesLanguage(openKind.language) : PLAIN;
     const out = useLeftOut(open?.ok ? open.path : null, open?.ok ? open.text : '', baseline, ownLanguage);
     const opening = useOpening(open?.ok && openKind?.kind === 'text' ? open.path : null, open?.ok ? open.text : '');
-    const treeHidden = prefs?.treeHidden === true;
     // The tab in front: the container's word when it gives one (a plugin tab has no `open`), else the open text file.
     const activePath = activeProp !== undefined ? activeProp : (open?.path ?? null);
+    // In a narrow page the tree folds away while a file is open, and comes over the file when it is asked for (Tynn #1497).
+    const page = useRef<HTMLElement | null>(null), width = useWidth(page), folds = !single && width !== null && width < BOTH_FIT && activePath !== null;
+    const [over, setOver] = useState(false);
+    const treeShown = folds ? over : prefs?.treeHidden !== true;
+    useEffect(() => { if (!folds) setOver(false); }, [folds]);
+    const bring = () => { if (folds) setOver(true); };
+    const pick = (path: string) => { setOver(false); onSelect(path); };
+    const tabList = useRef<HTMLDivElement | null>(null);
     const activePlugin = pluginTabs.find((p) => p.path === activePath) ?? null;
+    const maySave = activePlugin ? activePlugin.dirty === true : edit !== undefined && open?.ok === true && edit.dirty && !edit.conflict;
+    // The front file's tab is in view, also once Save takes some of the tabs' room.
+    useEffect(() => { [...(tabList.current?.querySelectorAll<HTMLElement>('[data-file-tab]') ?? [])].find((el) => el.dataset.fileTab === activePath)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); }, [activePath, maySave, width]);
     const tabDirty = (t: string) => (pluginTabs.find((p) => p.path === t)?.dirty ?? false) || (edit?.dirty === true && open?.path === t);
     // The row or tab right-clicked: the menu's items depend on what it is.
     const [menuFor, setMenuFor] = useState<{ path: string; target: FileMenuTarget } | null>(null);
@@ -284,7 +299,7 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
     return (
         // SIZED BY ITS CONTAINER, NOT ITS CONTENT (Tynn story #382): in the Files tab's flex row an unsized panel was as wide as
         // what it showed, so an image (fancy-code's FileViewer is intrinsically sized) shrank tabs, crumb and status bar to it.
-        <section data-files-panel={workspace.id} {...(single ? { 'data-single': single } : {})} className="flex h-full min-h-0 w-full min-w-0 flex-1 flex-col bg-[var(--bg-0)]"
+        <section ref={page} data-files-panel={workspace.id} {...(single ? { 'data-single': single } : {})} className="flex h-full min-h-0 w-full min-w-0 flex-1 flex-col bg-[var(--bg-0)]"
             onKeyDown={(e) => {
                 if (!isSaveShortcut(e)) return;
                 if (activePlugin) { e.preventDefault(); if (activePlugin.dirty) activePlugin.onSave?.(); return; }
@@ -297,22 +312,22 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                     // A react-fancy MultiSwitch: a radio group, the filter in use checked (the owner, 2026-11-01: a choice between
                     // views is not a pair of Buttons). `data-changes` while there ARE changes — the switch is the door the
                     // footer's fold used to be.
-                    <MultiSwitch<'all' | 'changed'> size="xs" data-files-filter="" {...(changed > 0 ? { 'data-changes': '' } : {})} aria-label="Show files" value={filter}
+                    <MultiSwitch<'all' | 'changed'> size="xs" className="shrink-0 whitespace-nowrap" data-files-filter="" {...(changed > 0 ? { 'data-changes': '' } : {})} aria-label="Show files" value={filter}
                         list={[{ value: 'all', label: 'All' }, { value: 'changed', label: changed > 0 ? `Changed ${changed}` : 'Changed' }]}
-                        onValueChange={(f) => onFilter?.(f)} />
+                        onValueChange={(f) => { bring(); onFilter?.(f); }} />
                 )}
                 <span className="truncate font-mono text-[11px] text-[var(--fg-4)]">{workspace.name ?? workspace.id} · {workspace.path}</span>
                 {prefs?.lockedRoot ? (
-                    <span data-locked-root={prefs.lockedRoot} title={`The tree is locked to ${prefs.lockedRoot}`} className="inline-flex items-center gap-1 rounded-md border border-[var(--border-1)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--fg-2)]">
-                        <Icon name="lock" size="xs" />{prefs.lockedRoot}
+                    <span data-locked-root={prefs.lockedRoot} title={`The tree is locked to ${prefs.lockedRoot}`} className="inline-flex min-w-0 items-center gap-1 rounded-md border border-[var(--border-1)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--fg-2)]">
+                        <Icon name="lock" size="xs" /><span className="truncate">{prefs.lockedRoot}</span>
                         {onPrefs ? <Button variant="ghost" size="xs" type="button" data-action="unlock-tree" title="Unlock: the whole workspace again" className="ml-1 text-[var(--fg-4)] hover:text-[var(--fg-1)]" onClick={() => onPrefs({ lockedRoot: null })}>Unlock</Button> : null}
                     </span>
                 ) : null}
                 <span className="ml-auto" />
+                {!single && (folds || (prefs && onPrefs)) ? <Button size="xs" labelClassName="contents" type="button" data-action="toggle-tree" aria-pressed={treeShown} className={button} title={treeShown ? 'Hide the file tree' : 'Show the file tree'} onClick={() => { if (folds) setOver(!over); else onPrefs?.({ treeHidden: treeShown }); }}><Icon name="folder-tree" size="xs" /></Button> : null}
                 {prefs && onPrefs ? (
                     <>
-                        {single ? null : <Button size="xs" labelClassName="contents" type="button" data-action="toggle-tree" aria-pressed={!treeHidden} className={button} title={treeHidden ? 'Show the file tree' : 'Hide the file tree'} onClick={() => onPrefs({ treeHidden: !treeHidden })}><Icon name="folder-tree" size="xs" /></Button>}
-                        {single ? null : <Button size="xs" labelClassName="contents" type="button" data-action="pin-tree" aria-pressed={prefs.treePinned} className={button} title={prefs.treePinned ? 'Tree pinned open — click to let it hide when a file opens' : 'Pin the tree open'} onClick={() => onPrefs({ treePinned: !prefs.treePinned, ...(prefs.treePinned ? {} : { treeHidden: false }) })}><Icon name="pin" size="xs" /></Button>}
+                        {single || folds ? null : <Button size="xs" labelClassName="contents" type="button" data-action="pin-tree" aria-pressed={prefs.treePinned} className={button} title={prefs.treePinned ? 'Tree pinned open — click to let it hide when a file opens' : 'Pin the tree open'} onClick={() => onPrefs({ treePinned: !prefs.treePinned, ...(prefs.treePinned ? {} : { treeHidden: false }) })}><Icon name="pin" size="xs" /></Button>}
                         <Button size="xs" labelClassName="contents" type="button" data-action="word-wrap" aria-pressed={wordWrap} className={`${button} ${wordWrap ? 'bg-[var(--bg-3)]' : ''}`} title={wordWrap ? 'Word wrap: on' : 'Word wrap: off'} onClick={() => onPrefs({ wordWrap: !wordWrap })}><Icon name="wrap-text" size="xs" /></Button>
                     </>
                 ) : null}
@@ -338,9 +353,9 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                     </Dropdown>
                 )}
             </header>
-            <div className="flex min-h-0 flex-1">
-                {single || treeHidden ? null : (
-                <aside data-files-tree="" className="w-[264px] shrink-0 overflow-auto border-r border-[var(--border-1)] py-1">
+            <div className="relative flex min-h-0 flex-1">
+                {single || !treeShown ? null : (
+                <aside data-files-tree="" {...(folds ? { 'data-over': 'true' } : {})} className={`w-[264px] shrink-0 overflow-auto border-r border-[var(--border-1)] py-1 ${folds ? 'absolute inset-y-0 left-0 z-20 max-w-full bg-[var(--bg-0)] shadow-2xl' : ''}`}>
                     {filter === 'changed' ? (
                         // THE CHANGED FILTER (§4.3): the files grouped by who changed them — you included, `?` for a change
                         // nobody reported — in the tree's place. A group header names the count; its dot is the agent's.
@@ -360,7 +375,7 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                                             const plus = d?.plus ?? null;
                                             const minus = d?.minus ?? null;
                                             return (
-                                            <Button variant="ghost" size="xs" labelClassName="contents" key={f} type="button" data-changed-file={f} onClick={() => onSelect(f)} className={`justify-start flex w-full items-center gap-1.5 px-3 py-0.5 text-left font-mono text-[11.5px] hover:bg-[var(--bg-2)] ${open?.ok && open.path === f ? 'bg-[var(--bg-3)] text-[var(--fg-1)]' : 'text-[var(--fg-2)]'}`}>
+                                            <Button variant="ghost" size="xs" labelClassName="contents" key={f} type="button" data-changed-file={f} onClick={() => pick(f)} className={`justify-start flex w-full items-center gap-1.5 px-3 py-0.5 text-left font-mono text-[11.5px] hover:bg-[var(--bg-2)] ${open?.ok && open.path === f ? 'bg-[var(--bg-3)] text-[var(--fg-1)]' : 'text-[var(--fg-2)]'}`}>
                                                 <span {...(at !== null ? { 'data-changed-at': at } : {})} className="w-10 shrink-0 text-[10px] text-[var(--fg-4)]">{at !== null ? hhmm(at) : ''}</span>
                                                 <span className="truncate">{f}</span>
                                                 {plus !== null ? <span data-plus={plus} className="shrink-0 text-[10px] text-[var(--success)]">+{plus}</span> : null}
@@ -387,14 +402,14 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                                 <ContextMenu.Trigger className="h-full">
                                     {/* Capture runs before the row's own handler: empty space targets the root (New file / New folder, Tynn #844), a row sets its own. */}
                                     <div data-file-menu="tree" className="h-full" onContextMenuCapture={() => setMenuFor({ path: '', target: 'tree-root' })} onClickCapture={folders.onClickCapture} onKeyDownCapture={folders.onKeyDownCapture}>
-                                        <TreeNav nodes={decorate(tree, marks, rows)} {...(activePath ? { selectedId: activePath } : {})} onSelect={(id, node) => { if (node.type !== 'folder') onSelect(id); }} expandedIds={folders.expandedIds} onExpandedChange={folders.onExpandedChange} onNodeContextMenu={(_e, node) => setMenuFor({ path: node.id, target: node.type === 'folder' ? 'tree-folder' : 'tree-file' })} virtualize height="100%" rowHeight={26} />
+                                        <TreeNav nodes={decorate(tree, marks, rows)} {...(activePath ? { selectedId: activePath } : {})} onSelect={(id, node) => { if (node.type !== 'folder') pick(id); }} expandedIds={folders.expandedIds} onExpandedChange={folders.onExpandedChange} onNodeContextMenu={(_e, node) => setMenuFor({ path: node.id, target: node.type === 'folder' ? 'tree-folder' : 'tree-file' })} virtualize height="100%" rowHeight={26} />
                                     </div>
                                 </ContextMenu.Trigger>
                                 {menuFor && menuFor.target !== 'tab' && (menuItems(menuFor.path, menuFor.target)?.length ?? 0) > 0 ? <ContextMenu.Content>{menuItems(menuFor.path, menuFor.target)}</ContextMenu.Content> : null}
                             </ContextMenu>
                         ) : (
                         <div data-files-tree="" className="h-full" onClickCapture={folders.onClickCapture} onKeyDownCapture={folders.onKeyDownCapture}>
-                            <TreeNav nodes={decorate(tree, marks, rows)} {...(activePath ? { selectedId: activePath } : {})} onSelect={(id, node) => { if (node.type !== 'folder') onSelect(id); }} expandedIds={folders.expandedIds} onExpandedChange={folders.onExpandedChange} virtualize height="100%" rowHeight={26} />
+                            <TreeNav nodes={decorate(tree, marks, rows)} {...(activePath ? { selectedId: activePath } : {})} onSelect={(id, node) => { if (node.type !== 'folder') pick(id); }} expandedIds={folders.expandedIds} onExpandedChange={folders.onExpandedChange} virtualize height="100%" rowHeight={26} />
                         </div>
                         )
                     )}
@@ -402,12 +417,14 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                 )}
                 <div className="flex min-w-0 flex-1 flex-col">
                     <div data-file-tabs className="flex h-8 shrink-0 items-stretch border-b border-[var(--border-1)] bg-[var(--bg-1)]">
+                        {/* The tabs scroll by themselves, by a wheel too; Save stands beside them and never moves (Tynn #1497). */}
+                        <div ref={tabList} data-file-tabs-scroll="" onWheel={(e) => { if (e.deltaX === 0) e.currentTarget.scrollLeft += e.deltaY; }} className="flex min-w-0 flex-1 items-stretch overflow-x-auto overflow-y-hidden [scrollbar-width:none]">
                         {shownTabs.map((t) => {
                             const active = activePath === t;
                             const mark = marks.get(t);
                             const plugin = pluginTabs.find((p) => p.path === t);
                             const tab = (
-                                <div key={t} data-file-tab={t} {...(fileActions ? { 'data-file-menu': 'tab' } : {})} {...(tabDirty(t) ? { 'data-dirty': 'true' } : {})} {...(plugin ? { 'data-plugin-tab': t } : {})} {...(paused.some((p) => p.path === t) ? { 'data-paused': 'true' } : {})} className={`flex items-center gap-1 border-r border-[var(--border-1)] px-3 text-xs ${active ? 'bg-[var(--bg-0)] text-[var(--fg-1)]' : 'text-[var(--fg-3)]'} ${mark?.tone === 'writing' ? 'shadow-[inset_0_-2px_0_var(--accent)]' : ''}`}>
+                                <div key={t} data-file-tab={t} {...(fileActions ? { 'data-file-menu': 'tab' } : {})} {...(tabDirty(t) ? { 'data-dirty': 'true' } : {})} {...(plugin ? { 'data-plugin-tab': t } : {})} {...(paused.some((p) => p.path === t) ? { 'data-paused': 'true' } : {})} className={`flex shrink-0 items-center gap-1 whitespace-nowrap border-r border-[var(--border-1)] px-3 text-xs ${active ? 'bg-[var(--bg-0)] text-[var(--fg-1)]' : 'text-[var(--fg-3)]'} ${mark?.tone === 'writing' ? 'shadow-[inset_0_-2px_0_var(--accent)]' : ''}`}>
                                     <Button variant="ghost" size="xs" type="button" onClick={() => onSelect(t)} className="font-mono">{t.split('/').pop()}</Button>
                                     {plugin ? <span data-plugin-name="" className="rounded bg-[var(--bg-2)] px-1 text-[10px] text-[var(--fg-3)]" title={`Open in the ${plugin.pluginName} plugin's editor`}>{plugin.pluginName}</span> : null}
                                     {tabDirty(t) ? <span data-dirty-dot="" title="Unsaved changes (Ctrl+S saves)" className="text-[var(--accent)]">●</span> : null}
@@ -417,15 +434,16 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                             );
                             return fileActions ? (
                                 <ContextMenu key={t}>
-                                    <ContextMenu.Trigger className="flex">{tab}</ContextMenu.Trigger>
+                                    <ContextMenu.Trigger className="flex shrink-0">{tab}</ContextMenu.Trigger>
                                     <ContextMenu.Content>{menuItems(t, 'tab')}</ContextMenu.Content>
                                 </ContextMenu>
                             ) : tab;
                         })}
-                        {activePlugin ? (
-                            activePlugin.dirty ? <Button size="xs" type="button" data-action="save-file" onClick={() => activePlugin.onSave?.()} className="ml-auto mr-2 my-1 rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">Save</Button> : null
-                        ) : edit && open?.ok && edit.dirty && !edit.conflict ? (
-                            <Button size="xs" type="button" data-action="save-file" onClick={edit.onSave} className="ml-auto mr-2 my-1 rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">Save</Button>
+                        </div>
+                        {!maySave ? null : activePlugin ? (
+                            <Button size="xs" type="button" data-action="save-file" onClick={() => activePlugin.onSave?.()} className="ml-2 mr-2 shrink-0 my-1 rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">Save</Button>
+                        ) : edit ? (
+                            <Button size="xs" type="button" data-action="save-file" onClick={edit.onSave} className="ml-2 mr-2 shrink-0 my-1 rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">Save</Button>
                         ) : null}
                     </div>
                     {fileActions || copied !== undefined ? <CopyAnnounce state={copied ?? 'idle'} /> : null}
@@ -575,7 +593,7 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                     ))}
                     {/* The count, and the door to the Changed filter (the board's header chip is the other door). */}
                     {touched.size > 0 ? (
-                        <Button variant="ghost" size="xs" type="button" data-action="show-changed" onClick={() => onFilter?.('changed')} className="ml-auto hover:text-[var(--fg-1)]">{touched.size} changed in this workspace ▸</Button>
+                        <Button variant="ghost" size="xs" type="button" data-action="show-changed" onClick={() => { bring(); onFilter?.('changed'); }} className="ml-auto hover:text-[var(--fg-1)]">{touched.size} changed in this workspace ▸</Button>
                     ) : null}
                 </footer>
             ) : null}
