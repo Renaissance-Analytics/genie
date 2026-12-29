@@ -32,13 +32,13 @@ export function hostSays(says: HostSays, at = ''): void { work.look(says, at); }
 type OnScreen = { readonly agent: { readonly id: string }; readonly session: LiveSession | null } | null;
 const NONE: readonly OnScreen[] = [];
 /** Passed on each time it changes, by what reads it: the window, its shell, the phone. `onScreen`: the agents shown, always as many. */
-export function useHostSays({ rows, flows, offers, accounts, atWork, mcp, update }: Omit<HostSays, 'sessions' | 'links'>, onScreen: readonly OnScreen[] = NONE, on?: string): void {
+export function useHostSays({ rows, flows, offers, accounts, atWork, featuresAtWork, mcp, update }: Omit<HostSays, 'sessions' | 'links'>, onScreen: readonly OnScreen[] = NONE, on?: string): void {
     const shown = useShownComputer(), at = on ?? shown, here = useReadHere(at);
     useEffect(() => {
-        const says: HostSays = { ...(onScreen.length > 0 ? { sessions: new Map(onScreen.flatMap((d) => (d ? [[d.agent.id, d.session] as const] : []))) } : {}), rows, flows, offers, accounts, atWork, mcp, update };
+        const says: HostSays = { ...(onScreen.length > 0 ? { sessions: new Map(onScreen.flatMap((d) => (d ? [[d.agent.id, d.session] as const] : []))) } : {}), rows, flows, offers, accounts, atWork, featuresAtWork, mcp, update };
         // Right after a switch the window still holds the lists of the computer before: they say nothing of this one.
         hostSays(Object.fromEntries(Object.entries(says).filter(([, said]) => said === null || typeof said !== 'object' || here(said))), at);
-    }, [here, rows, flows, offers, accounts, atWork, mcp, update, ...onScreen]);
+    }, [here, rows, flows, offers, accounts, atWork, featuresAtWork, mcp, update, ...onScreen]);
 }
 
 /** What a remote bridge answers for every call it was still waiting on when its connection went (remote-bridge.ts). */
@@ -63,7 +63,7 @@ export function useHostWork(action: HostActionName, of: string | undefined, duri
         clear: () => work.clear(key),
         heard: () => work.heard(key),
         /** Asks it; its answer is shown. */
-        start: (run: (theirs: Theirs) => unknown) => work.start(key, async (theirs) => { const answer = await run(theirs); return answer === false ? { ok: false, reason: 'It did not start. Try again.' } : answer; }, { again: HOST_ACTIONS[action].again, at, by: me, over: (before, now) => pressOver(action, of ?? '', before, now) }),
+        start: (run: (theirs: Theirs) => unknown) => work.start(key, async (theirs) => { const answer = await run(theirs); return answer === false ? { ok: false, reason: 'It did not start. Try again.' } : answer; }, { again: HOST_ACTIONS[action].again, at, by: me, work: { action, of: of ?? '' }, over: (before, now) => pressOver(action, of ?? '', before, now) }),
     };
 }
 
@@ -88,7 +88,7 @@ export function useMenuWork(asks: readonly HostAsk[]) {
     useLayoutEffect(() => { const gone = keys.map((key) => work.draw(key, me)); return () => { for (const go of gone) go(); }; }, [keys.join('|'), me]);
     const said = asks.find((ask) => work.says(keyOf(at, ask)) === me && work.failed(keyOf(at, ask)) !== null) ?? null;
     /** An entry's press, when the entry is gone with its menu. */
-    const start = (ask: HostAsk, run: (theirs: Theirs) => unknown) => work.start(keyOf(at, ask), run, { again: HOST_ACTIONS[ask.action].again, at, by: me, over: (before, now) => pressOver(ask.action, ask.of ?? '', before, now) });
+    const start = (ask: HostAsk, run: (theirs: Theirs) => unknown) => work.start(keyOf(at, ask), run, { again: HOST_ACTIONS[ask.action].again, at, by: me, work: { action: ask.action, of: ask.of ?? '' }, over: (before, now) => pressOver(ask.action, ask.of ?? '', before, now) });
     return { me, start, busy: asks.some((ask) => work.theirs(ask.action, ask.of ?? '', at)) || keys.some((key) => work.on(key) && !work.late(key)), late: asks.some((ask) => work.late(keyOf(at, ask)) && !work.theirs(ask.action, ask.of ?? '', at)), said, refused: said === null ? null : work.failed(keyOf(at, said)), clear: () => { if (said !== null) work.clear(keyOf(at, said)); } };
 }
 

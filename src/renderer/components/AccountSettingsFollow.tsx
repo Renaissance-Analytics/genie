@@ -60,7 +60,7 @@ export function AccountSettingsFollow({ provider, view, onAct }: { provider: str
                     <span className="text-sm font-medium">{known.title}</span>
                     <span className="text-[var(--fg-3)]">{`${words(view.mode, view.main, known.stays)}${brings} Agents use a change the next time they start.`}</span>
                 </div>
-                <HostChoice {...follow} value={view.mode as string} run={choose}>
+                <HostChoice {...follow} value={view.mode as string} run={(mode) => choose(mode)}>
                     {({ change }) => <MultiSwitch size="sm" list={MODES.map((m) => ({ value: m.value, label: m.label }))} value={view.mode} disabled={following} onValueChange={change} aria-label={`${known.title} when you switch accounts`} />}
                 </HostChoice>
             </div>

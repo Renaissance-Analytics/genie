@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { ToolCardView, ToolchainSurface } from '../src/renderer/components/FeatureSurfaces.js';
 import { toolchainCards } from '../src/renderer/toolchain-view.js';
 import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from '../src/renderer/features.js';
+import { pressElement } from './helpers/press-element.js';
 
 /**
  * Tynn #713 — Settings → Toolchain: a language Genie installs side by side (PHP, Node, Python, Java) is its own section —
@@ -94,7 +95,7 @@ describe('#713 — the section: chips, the default, a patch per installed versio
         const view = ToolCardView({ card, selected: false, busy: false, updating: null, updated: null, refusal: null, check: undefined, install: undefined, progress: null, onSelect: () => {}, onAction: (a: FeatureAction) => { sent.push(a); } });
         const button = elements(view).find((e) => e.props['data-card-primary'] === 'patch');
         expect(button).toBeDefined();
-        (button!.props['onClick'] as () => void)();
+        pressElement(button!);
         expect(sent).toEqual([{ kind: 'toolchain.installPhp', version: '8.4.27', consent: true, replaces: '8.4.24' }]);
     });
 

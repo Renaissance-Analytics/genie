@@ -1,7 +1,12 @@
 import { hasFullControl } from '../../core/full-control.js';
 import { SETTING_CONTROL, SETTING_ROW, SETTING_WORDS } from './setting-row.js';
 import { listWords, mainOffer, notLookedWords, type FeedLang } from '../../core/language-releases.js';
-import { HostButton } from './HostButton.js';
+import { pressOfFeature, pressOfSetting } from '../../core/feature-press.js';
+import type { Theirs } from '../working.js';
+import { ActButton, type AskFeature } from './ActButton.js';
+import { ActForm } from './ActForm.js';
+import { HostButton, useAtWork } from './HostButton.js';
+import { HostChoice, isNo, SAID } from './HostChoice.js';
 import { WhoHasAccess } from './WhoHasAccess.js';
 import type { WhoHasAccessApi } from '../../core/who-has-access.js';
 import { NoToolScan, useToolScan, type ToolScan } from './ToolScan.js';
@@ -63,7 +68,7 @@ import { useAddress, useSend } from '../typed.js';
 import { AddKnowledgeForm, AddProcessForm, AddServiceForm, AddSiteForm } from './AddForms.js';
 import { RowIconButton, RowMenu } from './RowMenu.js';
 import { siteReach, type SiteReach } from '../../core/site-reach.js';
-import { engineChoiceActions, engineName, processActions, scheduledActions, serviceActions, siteActions as siteRowActions, type RowAction, type SiteGuest } from './hosting-rows.js';
+import { engineChoiceActions, engineName, processActions, scheduledActions, sendAll, serviceActions, siteActions as siteRowActions, type RowAction, type SiteGuest } from './hosting-rows.js';
 import { workspaceLabel } from '../../core/workspace-label.js';
 import { flowReach } from '../../core/flow-reach.js';
 import { flowSummary } from '../../core/flow-canvas.js';
@@ -162,15 +167,16 @@ export function KnowledgeSurface({ data, onAction, workspaces = [] }: SurfacePro
     return (
         <div data-surface="knowledge" className="flex h-full min-h-0 flex-col">
             <Header title="Knowledge Graph">
-                <Acts><form
+                <Acts><ActForm
                     className="flex-1"
-                    onSubmit={(e) => { e.preventDefault(); onAction({ kind: 'knowledge.search', query: (new FormData(e.currentTarget).get('q') as string) ?? '' }); }}
+                    as="knowledge.search" onAction={onAction}
+                    ask={(form) => ({ kind: 'knowledge.search', query: (new FormData(form).get('q') as string) ?? '' })}
                 >
                     <Input name="q" type="search" defaultValue={query} placeholder="Search memories" leading={<Icon name="search" size="xs" />} />
-                </form>
-                <Button size="xs" type="button" className="rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px]" onClick={() => onAction({ kind: 'knowledge.openAdd' })}>
+                </ActForm>
+                <ActButton size="xs" type="button" className="rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px]" ask={{ kind: 'knowledge.openAdd' }} onAction={onAction}>
                     Add a memory
-                </Button></Acts>
+                </ActButton></Acts>
             </Header>
             {adding ? (
                 <LookOff><AddKnowledgeForm defaults={adding.defaults} problems={adding.problems} workspaces={workspaces} onSubmit={(form) => onAction({ kind: 'knowledge.create', form })} onCancel={() => onAction({ kind: 'knowledge.cancelForm' })} /></LookOff>
@@ -228,17 +234,17 @@ export function FlowRow({ flow: f, workspaces, now, confirming, onAction, onAsk 
     workspaces: readonly { id: string; path: string; name?: string | undefined }[];
     now: number;
     confirming: 'arm' | 'delete' | null;
-    onAction: (action: FeatureAction) => void;
+    onAction: AskFeature;
     onAsk: (kind: 'arm' | 'delete' | null) => void;
 }) {
     const runs = f.runs ?? [];
     const last = runs.at(-1);
     const summary = flowSummary(f.document, now);
-    const open = () => onAction({ kind: 'flows.openEditor', flowId: f.id });
+    const open: FeatureAction = { kind: 'flows.openEditor', flowId: f.id };
     return (
         <li data-flow={f.id} className="flex flex-wrap items-center gap-3 px-5 py-2">
             <span className={`h-2 w-2 rounded-full ${f.armed ? 'bg-[var(--success)]' : 'bg-[var(--fg-4)]'}`} />
-            <Acts instead={<span data-flow-name={f.id} className="text-sm font-medium">{f.name}</span>}><Button size="xs" type="button" data-flow-open={f.id} className="font-medium" title="Open on the canvas" onClick={open}>{f.name}</Button></Acts>
+            <Acts instead={<span data-flow-name={f.id} className="text-sm font-medium">{f.name}</span>}><ActButton size="xs" type="button" data-flow-open={f.id} className="font-medium" title="Open on the canvas" ask={open} onAction={onAction}>{f.name}</ActButton></Acts>
             <span className="font-mono text-xs text-[var(--fg-4)]">{workspaceLabel(workspaces, f.workspaceId)}</span>
             {f.refusals.length > 0 ? <Badge color="amber" variant="soft" size="sm">{f.refusals.length} refused</Badge> : null}
             {/* Held by its workspace's verdict (Tynn #364): armed or not, it fires nothing until the workspace is trusted. */}
@@ -252,21 +258,21 @@ export function FlowRow({ flow: f, workspaces, now, confirming, onAction, onAsk 
                 <span className="text-xs text-[var(--fg-4)]">not run yet</span>
             )}
             <Acts><span className="ml-auto flex gap-3">
-                {f.inFlight ? <Button size="xs" type="button" data-flow-stop={f.id} className="text-[13px] text-[var(--danger)]" title="Stop this run now" onClick={() => onAction({ kind: 'flows.stop', flowId: f.id })}>Stop</Button> : null}
-                <Button size="xs" type="button" className="text-[13px]" onClick={() => onAction({ kind: 'flows.runNow', flowId: f.id })}>Run now</Button>
+                {f.inFlight ? <HostButton action="flow.stop" of={f.id} size="xs" type="button" data-flow-stop={f.id} className="text-[13px] text-[var(--danger)]" title="Stop this run now" run={() => onAction({ kind: 'flows.stop', flowId: f.id })}>Stop</HostButton> : null}
+                <ActButton size="xs" type="button" className="text-[13px]" ask={{ kind: 'flows.runNow', flowId: f.id }} onAction={onAction}>Run now</ActButton>
                 {f.armed ? (
-                    <Button size="xs" type="button" className="text-[13px]" onClick={() => onAction({ kind: 'flows.disarm', flowId: f.id })}>Disarm</Button>
+                    <ActButton size="xs" type="button" className="text-[13px]" ask={{ kind: 'flows.disarm', flowId: f.id }} onAction={onAction}>Disarm</ActButton>
                 ) : (
                     <Button size="xs" type="button" className="text-[13px]" onClick={() => onAsk('arm')}>Arm</Button>
                 )}
-                <Button size="xs" type="button" className="text-[13px]" onClick={open}>Open</Button>
+                <ActButton size="xs" type="button" className="text-[13px]" ask={open} onAction={onAction}>Open</ActButton>
                 <Button size="xs" type="button" className="text-[13px] text-[var(--danger)]" onClick={() => onAsk('delete')}>Delete</Button>
             </span></Acts>
             {f.inFlight?.pause ? (
                 <span data-flow-paused={f.id} className="flex basis-full items-center gap-2 pl-5 text-xs">
                     <Badge color="amber" variant="soft" size="sm">{pausedWords(f.inFlight.pause.resumesAtMs, (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}</Badge>
                     <span className="text-[var(--fg-3)]">{f.inFlight.pause.agent} waits for its provider; the run keeps its place and goes on by itself.</span>
-                    <Acts><Button size="xs" type="button" className="text-[13px]" onClick={() => onAction({ kind: 'flows.resumeLimit', flowId: f.id })}>Resume now</Button>
+                    <Acts><ActButton size="xs" type="button" className="text-[13px]" ask={{ kind: 'flows.resumeLimit', flowId: f.id }} onAction={onAction}>Resume now</ActButton>
                     <Button size="xs" type="button" className="text-[13px]" disabled title="Switching the agent to another account comes with guided account switching">Switch account</Button></Acts>
                 </span>
             ) : null}
@@ -284,7 +290,7 @@ export function FlowRow({ flow: f, workspaces, now, confirming, onAction, onAsk 
                                 <Badge color={OUTCOME_COLOR[r.outcome]} variant="soft" size="sm">{outcomeLabel(r)}</Badge>
                                 <span className="text-[var(--fg-3)]">{new Date(r.at).toLocaleString()}</span>
                                 <span className="text-[var(--fg-4)]">{r.trigger === 'manual' ? 'run now' : r.trigger === 'file' ? `when ${r.file ?? 'a file'} was added` : r.trigger === 'mail' ? 'when an agent on another workstation wrote' : 'on schedule'}</span>
-                                <Acts><Button size="xs" type="button" data-flow-review={String(index)} className="text-[var(--fg-3)]" title="Open this run's review" onClick={() => onAction({ kind: 'flows.openEditor', flowId: f.id, run: index })}>Review</Button></Acts>
+                                <Acts><ActButton size="xs" type="button" data-flow-review={String(index)} className="text-[var(--fg-3)]" title="Open this run's review" ask={{ kind: 'flows.openEditor', flowId: f.id, run: index }} onAction={onAction}>Review</ActButton></Acts>
                                 {r.reason ? <span className="text-[var(--fg-2)]">{r.reason}</span> : null}
                                 {r.steps && r.steps.length > 0 ? <RunSteps steps={r.steps} /> : null}
                             </li>
@@ -319,7 +325,7 @@ export function FlowConfirm({ flow: f, kind, now, onAction, onCancel }: {
     flow: FlowRecordView;
     kind: 'arm' | 'delete';
     now: number;
-    onAction: (action: FeatureAction) => void;
+    onAction: AskFeature;
     onCancel: () => void;
 }) {
     const reach = flowReach(f.document, now);
@@ -345,7 +351,7 @@ export function FlowConfirm({ flow: f, kind, now, onAction, onCancel }: {
                 <p className="font-medium">Delete “{f.name}”? It and its run history are removed.</p>
             )}
             <span className="mt-2 flex gap-2">
-                <Button size="xs" type="button" className={`rounded-md border px-2 py-0.5 ${kind === 'delete' ? 'border-[var(--danger)] text-[var(--danger)]' : 'border-[var(--border-1)]'}`} onClick={() => onAction({ kind: kind === 'arm' ? 'flows.arm' : 'flows.remove', flowId: f.id })}>{kind === 'arm' ? 'Arm' : 'Delete'}</Button>
+                <ActButton size="xs" type="button" className={`rounded-md border px-2 py-0.5 ${kind === 'delete' ? 'border-[var(--danger)] text-[var(--danger)]' : 'border-[var(--border-1)]'}`} ask={{ kind: kind === 'arm' ? 'flows.arm' : 'flows.remove', flowId: f.id }} onAction={onAction}>{kind === 'arm' ? 'Arm' : 'Delete'}</ActButton>
                 <Button size="xs" type="button" className="rounded-md border border-[var(--border-1)] px-2 py-0.5" onClick={onCancel}>Cancel</Button>
             </span>
         </div>
@@ -365,15 +371,13 @@ export function FlowsSurface({ data, onAction, workspaces = [] }: SurfaceProps) 
     return (
         <div data-surface="flows" className="flex h-full min-h-0 flex-col">
             <Header title="Flows">
-                <Acts><form
-                    className="ml-auto flex items-center gap-2"
-                    onSubmit={(e) => { e.preventDefault(); const w = pickedWorkspace(e.currentTarget, workspaces, 'workspace'); if (w) onAction({ kind: 'flows.newFlow', workspaceId: w.id }); }}
+                <Acts><ActForm
+                    as="flows.newFlow" onAction={onAction} className="ml-auto flex items-center gap-2"
+                    ask={(form) => { const w = pickedWorkspace(form, workspaces, 'workspace'); return w ? { kind: 'flows.newFlow', workspaceId: w.id } : null; }}
+                    send={{ size: 'xs', disabled: workspaces.length === 0, className: 'rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px] disabled:opacity-50', children: 'Add a flow' }}
                 >
                     <WorkspacePick workspaces={workspaces} name="workspace" />
-                    <Button size="xs" type="submit" disabled={workspaces.length === 0} className="rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px] disabled:opacity-50">
-                        Add a flow
-                    </Button>
-                </form></Acts>
+                </ActForm></Acts>
             </Header>
             <OnlyLookLine className="border-b border-[var(--border-1)] px-5 py-2" />
             {flows === null ? (
@@ -382,9 +386,9 @@ export function FlowsSurface({ data, onAction, workspaces = [] }: SurfaceProps) 
                 <div className="flex flex-col items-start gap-2 p-5 text-sm text-[var(--fg-3)]">
                     <p>No flows yet. A flow is a workflow you draw: a trigger (a schedule, a file landing, or you), then the steps it runs.</p>
                     {workspaces.length > 0 ? (
-                        <Acts><Button size="xs" type="button" data-flow-new-empty className="rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px]" onClick={() => onAction({ kind: 'flows.newFlow', workspaceId: workspaces[0]!.id })}>
+                        <Acts><ActButton size="xs" type="button" data-flow-new-empty className="rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px]" ask={{ kind: 'flows.newFlow', workspaceId: workspaces[0]!.id }} onAction={onAction}>
                             Build a flow on the canvas
-                        </Button></Acts>
+                        </ActButton></Acts>
                     ) : null}
                 </div>
             ) : (
@@ -396,7 +400,7 @@ export function FlowsSurface({ data, onAction, workspaces = [] }: SurfaceProps) 
                             workspaces={workspaces}
                             now={Date.now()}
                             confirming={confirming?.flowId === f.id ? confirming.kind : null}
-                            onAction={(a) => { setConfirming(null); onAction(a); }}
+                            onAction={async (a) => { const answer = await onAction(a); if (!isNo(answer)) setConfirming(null); return answer ?? { ok: true }; }}
                             onAsk={(kind) => setConfirming(kind === null ? null : { flowId: f.id, kind })}
                         />
                     ))}
@@ -413,10 +417,13 @@ export function FlowsSurface({ data, onAction, workspaces = [] }: SurfaceProps) 
  */
 export function SiteList({ sites, editing, onAction, workspaces = [], frontDoor, guest }: { guest?: SiteGuest | undefined; sites: readonly HostedSite[]; editing: SiteEditing | null; onAction: SurfaceProps['onAction']; workspaces?: readonly { id: string; path: string; name?: string | undefined }[]; /** Tynn #1103: what each row says about the person's normal browser. */ frontDoor?: FrontDoorStatus | undefined }) {
     const siteActions = useSiteActions(onAction);
+    // What another window or another machine asked of a site is under way on its row here too (Tynn #1285).
+    const atWork = useAtWork(), asked = Object.entries(PENDING_ACTION) as [SitePending, 'hosting.startSite'][];
+    const pendingOf = (siteId: string) => siteActions.pending(siteId) ?? asked.find(([, kind]) => atWork(pressOfFeature({ kind, siteId })))?.[0] ?? null;
     return (
         <ul className="divide-y divide-[var(--border-1)]">
             {sites.map((s) => (
-                <SiteRow key={s.id} guest={guest} site={s} editing={editing?.siteId === s.id ? editing : null} pending={siteActions.pending(s.id)} refusal={siteActions.refusal(s.id)} onAction={(a) => { siteActions.click(a); }} {...(workspaces.length > 0 ? { workspace: workspaceLabel(workspaces, s.workspaceId) } : {})} {...(frontDoor ? { reach: siteReach(frontDoor, s.host) } : {})} />
+                <SiteRow key={s.id} guest={guest} site={s} editing={editing?.siteId === s.id ? editing : null} pending={pendingOf(s.id)} refusal={siteActions.refusal(s.id)} onAction={(a) => { siteActions.click(a); }} {...(workspaces.length > 0 ? { workspace: workspaceLabel(workspaces, s.workspaceId) } : {})} {...(frontDoor ? { reach: siteReach(frontDoor, s.host) } : {})} />
             ))}
         </ul>
     );
@@ -427,8 +434,9 @@ export type SiteRowStep = 'restarting' | 'stopping' | 'starting' | 'answering' |
 
 /** Which action a pending click sent: that control spins, the others are only disabled. */
 const PENDING_ACTION: Readonly<Record<SitePending, FeatureAction['kind']>> = {
-    restart: 'hosting.restartSite',
+    // First: a stop pressed during a start is what the row says.
     stop: 'hosting.stopSite',
+    restart: 'hosting.restartSite',
     start: 'hosting.startSite',
     open: 'hosting.openInYourBrowser',
 };
@@ -481,8 +489,10 @@ export function SiteRow({ site: s, editing, onAction, pending = null, refusal = 
     // Failed (no answer past the ceiling, or the supervisor gave up) or exited: Retry starts it again on fresh ports.
     const down = (s.state === 'failed' || s.state === 'exited') && s.processIds.length > 0;
     const rowActions = siteRowActions(s, { editing: editing !== null, reach, guest });
-    const run = (a: RowAction) => { for (const act of a.acts) onAction(act); };
+    const run = (a: RowAction) => sendAll(a.acts, onAction);
     // A click whose control waits in the menu (Restart) spins the menu's button: progress is never invisible.
+    // A Stop that waits in the menu can still be reached: then only the others in it are off.
+    const menu = busy && pending !== 'stop' && rowActions.menu.some((a) => a.id === 'stop') ? rowActions.menu.map((a) => (a.id === 'stop' ? a : { ...a, disabled: true })) : rowActions.menu;
     const menuInFlight = busy && !rowActions.primary.some((a) => a.acts.some((x) => x.kind === PENDING_ACTION[pending!])) && rowActions.menu.some((a) => a.acts.some((x) => x.kind === PENDING_ACTION[pending!]));
     const status = step !== null ? 'progress' : up ? 'running' : down ? 'failed' : s.state === 'unservable' ? 'unservable' : 'stopped';
     // Every control is react-fancy's Button (the owner, 2026-11-01): an icon-only circle named by its label. The one whose
@@ -497,7 +507,8 @@ export function SiteRow({ site: s, editing, onAction, pending = null, refusal = 
             data-site-action={action}
             aria-label={label}
             title={label}
-            disabled={busy || off}
+            // Stop is never kept off by the start or the restart it stops.
+            disabled={(busy && !(act.kind === 'hosting.stopSite' && pending !== 'stop')) || off}
             loading={busy && PENDING_ACTION[pending!] === act.kind && action !== 'retry-refused'}
             onClick={() => onAction(act)}
         />
@@ -544,7 +555,7 @@ export function SiteRow({ site: s, editing, onAction, pending = null, refusal = 
             {rowActions.primary.length + rowActions.menu.length === 0 ? null : (
                 <span className="ml-auto flex shrink-0 items-center gap-1.5">
                     {rowActions.primary.map((a) => control(a.id, a.label, a.icon, a.acts[0]!, undefined, a.disabled === true))}
-                    <RowMenu items={rowActions.menu} onRun={run} disabled={busy} loading={menuInFlight} />
+                    <RowMenu items={menu} onRun={run} disabled={busy && menu === rowActions.menu} loading={menuInFlight} />
                 </span>
             )}
             {/* It has not run on this machine: exactly what Start runs, whole, before anyone presses it. */}
@@ -604,15 +615,13 @@ export function HostingSurface({ data, onAction, onNavigate, adding: asked, onCl
     return (
         <div data-surface="hosting" className="flex h-full min-h-0 flex-col">
             <Header title="Hosting">
-                {guest === undefined ? <form
-                    className="ml-auto flex items-center gap-2"
-                    onSubmit={(e) => { e.preventDefault(); const w = pickedWorkspace(e.currentTarget, workspaces, 'workspace'); if (w) onAction({ kind: 'hosting.addSite', workspaceId: w.id, repoPath: w.path }); }}
+                {guest === undefined ? <ActForm
+                    as="hosting.addSite" onAction={onAction} className="ml-auto flex items-center gap-2"
+                    ask={(form) => { const w = pickedWorkspace(form, workspaces, 'workspace'); return w ? { kind: 'hosting.addSite', workspaceId: w.id, repoPath: w.path } : null; }}
+                    send={{ size: 'xs', disabled: workspaces.length === 0, className: 'rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px] disabled:opacity-50', children: 'Add a site' }}
                 >
                     <WorkspacePick workspaces={workspaces} name="workspace" />
-                    <Button size="xs" type="submit" disabled={workspaces.length === 0} className="rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px] disabled:opacity-50">
-                        Add a site
-                    </Button>
-                </form> : null}
+                </ActForm> : null}
             </Header>
             {adding?.kind === 'site' ? (
                 <AddSiteForm
@@ -693,7 +702,7 @@ function FrontDoorLines({ frontDoor, onAction }: { frontDoor: FrontDoorStatus; o
             return (
                 <div data-frontdoor-line="blocked" className="flex items-center gap-3 px-5 py-2 text-sm">
                     <span className="flex-1">{frontDoor.reason}</span>
-                    <Button size="xs" type="button" className={button} onClick={() => onAction({ kind: 'hosting.retryFrontDoor' })}>Try again</Button>
+                    <ActButton size="xs" type="button" className={button} ask={{ kind: 'hosting.retryFrontDoor' }} onAction={onAction}>Try again</ActButton>
                 </div>
             );
         }
@@ -717,7 +726,7 @@ function FrontDoorLines({ frontDoor, onAction }: { frontDoor: FrontDoorStatus; o
                         Your sites work in Genie’s browser. Set up lets them open in your own browser too: it trusts Genie’s certificate and lists your sites in the hosts file, and your computer asks for permission once.
                         {due.map((d) => <span key={d} data-setup-due className="block text-[var(--fg-3)]">{d}</span>)}
                     </span>
-                    <Button size="xs" type="button" icon="globe" className={button} title="Trust Genie’s certificate and add your sites to the hosts file, with one prompt" onClick={() => onAction({ kind: 'hosting.setUpReach' })}>Set up</Button>
+                    <ActButton size="xs" type="button" icon="globe" className={button} title="Trust Genie’s certificate and add your sites to the hosts file, with one prompt" ask={{ kind: 'hosting.setUpReach' }} onAction={onAction}>Set up</ActButton>
                 </div>
             ) : null}
             {frontDoor.certificateError ? (
@@ -744,7 +753,7 @@ function sentence(text: string): string {
  * and its summary is not a button, so the row's actions stay exactly the row's.
  */
 export function ProcessesPanel({ processes, workspaces, onAction, now, commandRun, processLog = null }: { processes: NonNullable<FeatureData['hosting']>['processes']; workspaces: readonly { id: string; path: string; name?: string | undefined }[]; onAction: SurfaceProps['onAction']; now?: number; commandRun?: { processId: string; workspaceId: string }; processLog?: ProcessLogOpen | null }) {
-    const run = (a: RowAction) => { for (const act of a.acts) onAction(act); };
+    const run = (a: RowAction) => sendAll(a.acts, onAction);
     const wsName = (id: string) => (workspaces.length > 0 ? workspaceLabel(workspaces, id) : null);
     // The Log the person opened (Tynn #860): shown while its process is still listed.
     const opened = processLog ? processes.find((p) => p.id === processLog.processId) ?? null : null;
@@ -809,7 +818,7 @@ export function ProcessesPanel({ processes, workspaces, onAction, now, commandRu
  */
 function logButton(processId: string, onAction: SurfaceProps['onAction']) {
     // Drawn in place (no component of its own): the row's buttons stay in the row's element tree, as scheduledRow's do.
-    return <Button type="button" variant="circle" size="sm" icon="file-text" aria-label="Log" title="Log" data-open-log={processId} onClick={() => onAction({ kind: 'hosting.openProcessLog', processId })} />;
+    return <ActButton type="button" variant="circle" size="sm" icon="file-text" aria-label="Log" title="Log" data-open-log={processId} ask={{ kind: 'hosting.openProcessLog', processId }} onAction={onAction} />;
 }
 
 const RUN_WORD: Record<string, string> = { ok: 'Ran', failed: 'Failed', skipped: 'Skipped' };
@@ -919,7 +928,7 @@ function scheduledRow({ p, up, now, onAction, workspace = null }: { p: NonNullab
     // Why the last run failed or was skipped, on the row (Tynn #860); its Log has every run.
     const failure = lastFailure(s);
     const acts = scheduledActions(p);
-    const run = (a: RowAction) => { for (const act of a.acts) onAction(act); };
+    const run = (a: RowAction) => sendAll(a.acts, onAction);
     return (
         <li data-process={p.id} data-process-scheduled={s.enabled ? 'enabled' : 'paused'} className="flex flex-wrap items-center gap-3 px-5 py-2">
             <span className="text-sm font-medium">{p.name}</span>
@@ -971,13 +980,13 @@ export function DeleteDataConfirm({ instance, workspaces, onAction, onCancel }: 
             {verdict.allowed ? (
                 <>
                     <span>Removes {instance.engine} {instance.version} and deletes {verdict.deletes}. This cannot be undone.</span>
-                    <Button size="xs" color="red"
+                    <ActButton size="xs" color="red"
                         type="button"
                         className="ml-auto rounded-lg px-2.5 py-1 text-[13px]"
-                        onClick={() => onAction({ kind: 'services.remove', serviceId: instance.id, deleteData: true, ...(holder ? { workspaceId: holder } : {}) })}
+                        ask={{ kind: 'services.remove', serviceId: instance.id, deleteData: true, ...(holder ? { workspaceId: holder } : {}) }} onAction={onAction}
                     >
                         Delete the data
-                    </Button>
+                    </ActButton>
                 </>
             ) : (
                 <span data-delete-refused>{verdict.reason}</span>
@@ -1015,7 +1024,7 @@ function DockerLine({ docker, onAction }: { docker: DockerView; onAction: Surfac
     return (
         <div data-services-docker={docker.why} className="flex items-center gap-2 border-b border-[var(--border-1)] px-5 py-2 text-sm text-[var(--warning)]">
             <span>{said}</span>
-            <Acts><Button type="button" size="xs" color="blue" className="ml-auto shrink-0" data-action="services-start-docker" onClick={() => onAction({ kind: 'services.startDocker' })}>Start Docker</Button></Acts>
+            <Acts><ActButton type="button" size="xs" color="blue" className="ml-auto shrink-0" data-action="services-start-docker" ask={{ kind: 'services.startDocker' }} onAction={onAction}>Start Docker</ActButton></Acts>
         </div>
     );
 }
@@ -1043,15 +1052,13 @@ function ServicesPanel({ services, workspaces, onAction, onNavigate }: { service
                     <Acts><Button type="button" size="xs" variant="ghost" className="ml-auto" data-action="services-open-docker" onClick={() => onNavigate('genie://settings/toolchain')}>Docker in Toolchain</Button></Acts>
                 </p>
             ) : null}
-            <Acts><form
-                className="flex items-center gap-2 px-5 py-2"
-                onSubmit={(e) => { e.preventDefault(); const w = pickedWorkspace(e.currentTarget, workspaces, 'workspace'); if (w) onAction({ kind: 'services.add', workspaceId: w.id }); }}
+            <Acts><ActForm
+                as="services.add" onAction={onAction} className="flex items-center gap-2 px-5 py-2"
+                ask={(form) => { const w = pickedWorkspace(form, workspaces, 'workspace'); return w ? { kind: 'services.add', workspaceId: w.id } : null; }}
+                send={{ size: 'xs', disabled: workspaces.length === 0, className: 'rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px] disabled:opacity-50', children: 'Add an engine' }}
             >
                 <WorkspacePick workspaces={workspaces} name="workspace" />
-                <Button size="xs" type="submit" disabled={workspaces.length === 0} className="rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px] disabled:opacity-50">
-                    Add an engine
-                </Button>
-            </form></Acts>
+            </ActForm></Acts>
             {services.instances.length === 0 ? (
                 <Empty>No service engines yet.<Acts> Add an engine — Postgres, MySQL, MariaDB, Redis, Mongo, Mailpit, Meilisearch, S3, or an image of your own — dedicated to a workspace or shared by the workstation.</Acts></Empty>
             ) : (
@@ -1065,9 +1072,9 @@ function ServicesPanel({ services, workspaces, onAction, onNavigate }: { service
                         const acts = serviceActions(i, status, { warning: warning !== null, logsOpen: myLog !== null });
                         // Navigate first (Open inbox shows Genie's browser), then send; "delete data" opens ITS OWN confirmation on the row.
                         const run = (a: RowAction) => {
-                            if (a.confirm === 'inline') { setConfirming(confirming === i.id ? null : i.id); return; }
+                            if (a.confirm === 'inline') { setConfirming(confirming === i.id ? null : i.id); return undefined; }
                             if (a.navigate) onNavigate(a.navigate);
-                            for (const act of a.acts) onAction(act);
+                            return sendAll(a.acts, onAction);
                         };
                         return (
                             <li key={i.id} data-service={i.id} data-service-status={status} data-active={i.active ? 'true' : 'false'} className="flex flex-col gap-1 px-5 py-2">
@@ -1091,8 +1098,8 @@ function ServicesPanel({ services, workspaces, onAction, onNavigate }: { service
                                         <p>{services.updating.note}</p>
                                         {services.updating.dependents.length > 0 ? <p className="text-[var(--warning)]">This interrupts: {services.updating.dependents.join('; ')}.</p> : null}
                                         <Acts><div className="flex gap-3">
-                                            <Button size="xs" type="button" onClick={() => onAction({ kind: 'services.update', serviceId: i.id, consent: true, confirmed: true })}>{services.updating.dependents.length > 0 ? 'Update and interrupt' : 'Pull and update'}</Button>
-                                            <Button size="xs" type="button" onClick={() => onAction({ kind: 'services.cancelUpdate' })}>Cancel</Button>
+                                            <ActButton size="xs" type="button" ask={{ kind: 'services.update', serviceId: i.id, consent: true, confirmed: true }} onAction={onAction}>{services.updating.dependents.length > 0 ? 'Update and interrupt' : 'Pull and update'}</ActButton>
+                                            <ActButton size="xs" type="button" ask={{ kind: 'services.cancelUpdate' }} onAction={onAction}>Cancel</ActButton>
                                         </div></Acts>
                                     </div>
                                 ) : null}
@@ -1100,7 +1107,7 @@ function ServicesPanel({ services, workspaces, onAction, onNavigate }: { service
                                     <div data-service-log={i.id} className="flex flex-col gap-1">
                                         <div className="flex items-center gap-3 text-xs text-[var(--fg-3)]">
                                             <span>Logs · the last {myLog.tail} lines Docker kept for this engine</span>
-                                            <Acts><Button size="xs" type="button" className="ml-auto text-[13px]" onClick={() => onAction({ kind: 'services.hideLogs' })}>Hide logs</Button></Acts>
+                                            <Acts><ActButton size="xs" type="button" className="ml-auto text-[13px]" ask={{ kind: 'services.hideLogs' }} onAction={onAction}>Hide logs</ActButton></Acts>
                                         </div>
                                         <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-md bg-[var(--bg-1)] p-2 font-mono text-xs">{myLog.text === '' ? 'The engine has written nothing yet.' : myLog.text}</pre>
                                     </div>
@@ -1130,7 +1137,7 @@ export function EngineChoices({ instances, workspaces, onAction }: { instances: 
             .map((c) => ({ workspace: w, choice: c }));
     });
     if (rows.length === 0) return null;
-    const run = (a: RowAction) => { for (const act of a.acts) onAction(act); };
+    const run = (a: RowAction) => sendAll(a.acts, onAction);
     return (
         <div data-engine-choices className="flex flex-col gap-1 border-t border-[var(--border-1)] px-5 py-3">
             <span className="text-sm font-medium">In use</span>
@@ -1187,9 +1194,9 @@ export function CliRepairAction({ t, install, busy, updating, onAction }: { t: T
     const fix = cliFix(t, install);
     if (!fix) return null;
     return (
-        <Button type="button" size="sm" color="red" className="ml-auto" disabled={busy || (updating ?? null) !== null} data-action={fix.action.kind === 'toolchain.install' ? 'toolchain-install' : 'toolchain-repair-cli'} onClick={() => onAction(fix.action)}>
+        <ActButton type="button" size="sm" color="red" className="ml-auto" disabled={busy || (updating ?? null) !== null} data-action={fix.action.kind === 'toolchain.install' ? 'toolchain-install' : 'toolchain-repair-cli'} ask={fix.action} onAction={onAction}>
             {fix.label}
-        </Button>
+        </ActButton>
     );
 }
 
@@ -1217,7 +1224,7 @@ const INSTALL_LINE: Readonly<Record<LineBoundTool, (version: string) => FeatureA
 
 export function ToolUpdateActions({ t, looked: unsaid, busy, updating, updated, refusal, onAction }: { t: ToolStatus; looked?: ToolCard['looked']; busy: boolean; updating?: ToolchainData['updating'] | null; updated?: ToolchainData['updated'] | null; refusal?: ToolchainRefusal | null; onAction: SurfaceProps['onAction'] }) {
     const unsure = t.installed !== null && (t.tone === 'unknown' || (t.tone === 'up-to-date' && unsaid !== undefined)), looked = unsaid ?? { at: t.notLooked?.at ?? null, failed: true };
-    const update = (version?: string) => onAction({ kind: 'toolchain.update', tool: t.tool, ...(version ? { version } : {}) });
+    const update = (version?: string): FeatureAction => ({ kind: 'toolchain.update', tool: t.tool, ...(version ? { version } : {}) });
     if (updating && updating.tool === t.tool) {
         return (
             <span data-tool-updating={t.tool} className="ml-auto flex items-center gap-2">
@@ -1242,26 +1249,26 @@ export function ToolUpdateActions({ t, looked: unsaid, busy, updating, updated, 
                 <span data-tool-updated={t.tool} className="rounded-md bg-[var(--success,#16a34a)] px-1.5 py-0.5 text-xs font-medium text-white">✓ {updated.version}</span>
             ) : null}
             {primary !== null ? (
-                <Button type="button" size="sm" color={t.tone === 'security-update' ? 'red' : 'blue'} className="ml-auto" disabled={off} data-action="toolchain-update" data-version={primary} onClick={() => update(primary)}>
+                <ActButton type="button" size="sm" color={t.tone === 'security-update' ? 'red' : 'blue'} className="ml-auto" disabled={off} data-action="toolchain-update" data-version={primary} ask={update(primary)} onAction={onAction}>
                     {t.product ? `Update ${t.product.name} to ${primary}` : `Update to ${primary}`}
-                </Button>
+                </ActButton>
             ) : t.tone === 'up-to-date' && !unsure ? <UpToDate tool={t.tool} /> : ahead !== null ? (
                 <span data-newest-ahead={t.tool} className="ml-auto text-xs text-[var(--fg-3)]">{`${ahead} is out; Genie cannot install it yet`}</span>
             ) : t.noSource ? (
                 <span data-no-source={t.tool} className="min-w-0 text-xs text-[var(--fg-3)]">Genie does not look for newer versions of this copy.</span>
             ) : unsure ? (
                 <NotLooked tool={t.tool} looked={looked} className="ml-auto">
-                    <Button type="button" size="xs" disabled={off} data-action="toolchain-check-tool" onClick={() => onAction({ kind: 'toolchain.checkUpdates', tool: t.tool })}>Check now</Button>
+                    <ActButton type="button" size="xs" disabled={off} data-action="toolchain-check-tool" ask={{ kind: 'toolchain.checkUpdates', tool: t.tool }} onAction={onAction}>Check now</ActButton>
                 </NotLooked>
             ) : null}
             {installLine && secondary !== undefined ? (
-                <Button type="button" size="sm" variant="ghost" disabled={off} data-action="toolchain-install-line" data-version={secondary} onClick={() => onAction(installLine)}>
+                <ActButton type="button" size="sm" variant="ghost" disabled={off} data-action="toolchain-install-line" data-version={secondary} ask={installLine} onAction={onAction}>
                     Install {secondary}
-                </Button>
+                </ActButton>
             ) : secondary !== undefined ? (
-                <Button type="button" size="sm" variant="ghost" disabled={off} data-action="toolchain-upgrade" data-version={secondary} onClick={() => update(secondary)}>
+                <ActButton type="button" size="sm" variant="ghost" disabled={off} data-action="toolchain-upgrade" data-version={secondary} ask={update(secondary)} onAction={onAction}>
                     {secondary}
-                </Button>
+                </ActButton>
             ) : null}
             {refusal?.systemUpdate ? (
                 <SystemUpdateNotice tool={t.tool} title={toolTitle(t.tool)} offer={refusal.systemUpdate} attrs={{ 'data-tool-refusal': t.tool }} className="basis-full" busy={off} onAction={onAction} />
@@ -1269,7 +1276,7 @@ export function ToolUpdateActions({ t, looked: unsaid, busy, updating, updated, 
                 <span data-tool-refusal={t.tool} className="flex basis-full items-center gap-2 text-xs text-[var(--danger)]">
                     <span>{refusal.reason}</span>
                     {refusal.retry !== undefined ? (
-                        <Button type="button" size="xs" disabled={off} data-action="toolchain-retry" data-version={refusal.retry} onClick={() => update(refusal.retry)}>Retry</Button>
+                        <ActButton type="button" size="xs" disabled={off} data-action="toolchain-retry" data-version={refusal.retry} ask={update(refusal.retry)} onAction={onAction}>Retry</ActButton>
                     ) : null}
                 </span>
             ) : null}
@@ -1283,7 +1290,7 @@ export function ToolUpdateActions({ t, looked: unsaid, busy, updating, updated, 
  */
 export function ToolchainUpdateWarning({ warning, busy, onAction }: { warning: NonNullable<ToolchainData['warning']>; busy: boolean; onAction: SurfaceProps['onAction'] }) {
     const label = ({ php: 'PHP', node: 'Node', python: 'Python', go: 'Go', docker: 'Docker' } as Record<string, string>)[warning.tool] ?? warning.tool;
-    const go = (restart: boolean) => onAction({ kind: 'toolchain.update', tool: warning.tool, ...(warning.version ? { version: warning.version } : {}), confirmed: true, restart });
+    const go = (restart: boolean): FeatureAction => ({ kind: 'toolchain.update', tool: warning.tool, ...(warning.version ? { version: warning.version } : {}), confirmed: true, restart });
     const n = warning.affected.length;
     return (
         <div data-toolchain-warning={warning.tool} className="flex flex-wrap items-center gap-3 border-b border-[var(--border-1)] px-5 py-2 text-sm">
@@ -1294,8 +1301,8 @@ export function ToolchainUpdateWarning({ warning, busy, onAction }: { warning: N
                 </ul>
             </details>
             <span className="ml-auto flex shrink-0 gap-2">
-                <Button type="button" size="sm" color="blue" disabled={busy} data-action="toolchain-update-restart" onClick={() => go(true)}>{warning.tool === 'docker' ? 'Update anyway' : 'Update and restart'}</Button>
-                {warning.tool === 'docker' ? null : <Button type="button" size="sm" variant="ghost" disabled={busy} data-action="toolchain-update-only" onClick={() => go(false)}>Update only</Button>}
+                <ActButton type="button" size="sm" color="blue" disabled={busy} data-action="toolchain-update-restart" ask={go(true)} onAction={onAction}>{warning.tool === 'docker' ? 'Update anyway' : 'Update and restart'}</ActButton>
+                {warning.tool === 'docker' ? null : <ActButton type="button" size="sm" variant="ghost" disabled={busy} data-action="toolchain-update-only" ask={go(false)} onAction={onAction}>Update only</ActButton>}
             </span>
         </div>
     );
@@ -1331,13 +1338,13 @@ export function ToolchainCheckBar({ tc, busy, onAction }: { tc: ToolchainData | 
                 {at === null ? 'Not checked yet' : `Checked ${agoText(at, Date.now())}`}
             </span>
             {running ? (
-                <Button size="xs" type="button" color="red" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap @min-[540px]:min-w-32" data-action="toolchain-check-stop" aria-label="Stop" title="Stop the check" onClick={() => onAction({ kind: 'toolchain.stopCheck' })}>
+                <ActButton size="xs" type="button" color="red" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap @min-[540px]:min-w-32" data-action="toolchain-check-stop" aria-label="Stop" title="Stop the check" ask={{ kind: 'toolchain.stopCheck' }} onAction={onAction}>
                     <Icon name="square" size="xs" /><span className="hidden @min-[540px]:inline">Stop</span>
-                </Button>
+                </ActButton>
             ) : (
-                <Button size="xs" type="button" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap @min-[540px]:min-w-32" data-action="toolchain-check-updates" aria-label="Check for updates" title={at === null ? 'Not checked yet' : `Checked ${agoText(at, Date.now())}`} disabled={busy} onClick={() => onAction({ kind: 'toolchain.checkUpdates' })}>
+                <ActButton size="xs" type="button" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap @min-[540px]:min-w-32" data-action="toolchain-check-updates" aria-label="Check for updates" title={at === null ? 'Not checked yet' : `Checked ${agoText(at, Date.now())}`} disabled={busy} ask={{ kind: 'toolchain.checkUpdates' }} onAction={onAction}>
                     <Icon name="refresh-cw" size="xs" /><span className="hidden @min-[540px]:inline">Check for updates</span>
-                </Button>
+                </ActButton>
             )}
         </>
     );
@@ -1471,9 +1478,9 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
                         </Button>
                     ) : null}
                     <ToolchainCheckBar tc={tc} busy={busy !== null} onAction={onAction} />
-                    <Button size="xs" type="button" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap @min-[540px]:min-w-32" aria-label="Check and repair" title="Check and repair" disabled={busy !== null} onClick={() => onAction({ kind: 'toolchain.repair' })}>
+                    <ActButton size="xs" type="button" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap @min-[540px]:min-w-32" aria-label="Check and repair" title="Check and repair" disabled={busy !== null} ask={{ kind: 'toolchain.repair' }} onAction={onAction}>
                         <Icon name="stethoscope" size="xs" /><span className="hidden @min-[540px]:inline">Check and repair</span>
-                    </Button>
+                    </ActButton>
                 </div>
             </div>
             {tc === null ? (
@@ -1486,7 +1493,7 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
                     <div data-toolchain-main="" className={`min-h-0 min-w-0 flex-1 overflow-y-auto pb-4 ${selectedCard ? 'hidden @min-[860px]:block' : ''}`}>
                         {tc.warning ? <ToolchainUpdateWarning warning={tc.warning} busy={running} onAction={onAction} /> : null}
                         {rowless.map((r) => (
-                            <RefusalLine key={r.tool} reason={r.reason} attrs={{ 'data-tool-refusal': r.tool }} className="mx-4 mt-3 @min-[440px]:mx-6" busy={running} {...(r.tool in INSTALL_KIND ? { onInstall: (version: string) => { void onAction({ kind: INSTALL_KIND[r.tool as LangKey], version, consent: true } as FeatureAction); } } : {})} />
+                            <RefusalLine key={r.tool} reason={r.reason} attrs={{ 'data-tool-refusal': r.tool }} className="mx-4 mt-3 @min-[440px]:mx-6" busy={running} onAction={onAction} {...(r.tool in INSTALL_KIND ? { install: (version: string) => ({ kind: INSTALL_KIND[r.tool as LangKey], version, consent: true }) as FeatureAction } : {})} />
                         ))}
                         {problems.length > 0 ? <ProblemsStrip problems={problems} busy={running} onAction={onAction} onOpen={setChosen} /> : null}
                         {machinePath}
@@ -1575,10 +1582,8 @@ export function ProblemsStrip({ problems, busy, onAction, onOpen }: { problems: 
                     </div>
                     <span className="ml-auto flex shrink-0 items-center gap-2">
                         {p.note ? <AsksPassword data-problem-note={p.key} /> : null}
-                        {p.action?.kind === 'toolchain.checkUpdates' ? (
-                            <HostButton type="button" size="sm" color="red" action="toolchain.check" of={p.key} data-problem-action={p.key} disabled={busy} run={() => onAction(p.action!)}>{p.label}</HostButton>
-                        ) : p.action ? (
-                            <Button type="button" size="sm" color="red" data-problem-action={p.key} disabled={busy} onClick={() => onAction(p.action!)}>{p.label}</Button>
+                        {p.action ? (
+                            <ActButton type="button" size="sm" color="red" data-problem-action={p.key} disabled={busy} ask={p.action!} onAction={onAction}>{p.label}</ActButton>
                         ) : (
                             <Button type="button" size="sm" variant="ghost" data-problem-action={p.key} onClick={() => onOpen(p.card)}>{p.label}</Button>
                         )}
@@ -1607,10 +1612,7 @@ function SystemUpdateNotice({ tool, title, offer, alternative = null, attrs, cla
     const n = offer.packages.length;
     const packages = `${n} package${n === 1 ? '' : 's'}`;
     const install = offer.verb === 'install';
-    const go = () => {
-        setConfirming(false);
-        void onAction(install ? { kind: 'toolchain.install', tool, consent: true, systemUpdate: true } : { kind: 'toolchain.update', tool, systemUpdate: true });
-    };
+    const go: FeatureAction = install ? { kind: 'toolchain.install', tool, consent: true, systemUpdate: true } : { kind: 'toolchain.update', tool, systemUpdate: true };
     return (
         <div {...attrs} data-tone="notice" className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--warning)] ${className}`}>
             <p data-system-update-why={tool} className="w-full">{`Your system is ${packages} behind Arch. ${install ? 'Installing' : 'Updating'} ${title} on its own could leave it unable to start.`}</p>
@@ -1622,7 +1624,7 @@ function SystemUpdateNotice({ tool, title, offer, alternative = null, attrs, cla
                     <p>{`Genie updates ${packages} on this computer, then ${install ? 'installs' : 'updates'} ${title}. It asks for your password once.`}</p>
                     {offer.kernel.length > 0 ? <p data-system-update-restart="" className="mt-1 text-[var(--warning)]">{`The kernel (${offer.kernel.join(', ')}) updates too: restart the computer afterwards to load it.`}</p> : null}
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                        <Button size="xs" type="button" color="blue" data-action="toolchain-system-update-confirm" disabled={busy} onClick={go}>{install ? 'Update and install' : 'Update everything'}</Button>
+                        <ActButton size="xs" type="button" color="blue" data-action="toolchain-system-update-confirm" disabled={busy} ask={go} onAction={async (a) => { const answer = await onAction(a); if (!isNo(answer)) setConfirming(false); return answer ?? { ok: true }; }}>{install ? 'Update and install' : 'Update everything'}</ActButton>
                         <AsksPassword data-system-update-note={tool} />
                         <Button size="xs" type="button" data-action="toolchain-system-update-cancel" onClick={() => setConfirming(false)}>Cancel</Button>
                     </div>
@@ -1638,18 +1640,18 @@ function SystemUpdateNotice({ tool, title, offer, alternative = null, attrs, cla
     );
 }
 
-function RefusalLine({ reason, attrs, className = '', busy = false, onInstall, onVcRuntime, systemUpdate }: { reason: string; attrs: Record<string, string>; className?: string; busy?: boolean; onInstall?: ((version: string) => void) | undefined; onVcRuntime?: (() => void) | undefined; systemUpdate?: { tool: string; title: string; offer: NonNullable<ToolchainRefusal['systemUpdate']>; alternative?: string | null; onAction: SurfaceProps['onAction'] } | undefined }) {
+function RefusalLine({ reason, attrs, className = '', busy = false, install, vcRuntime, onAction, systemUpdate }: { reason: string; attrs: Record<string, string>; className?: string; busy?: boolean; install?: ((version: string) => FeatureAction) | undefined; vcRuntime?: FeatureAction | undefined; onAction: SurfaceProps['onAction']; systemUpdate?: { tool: string; title: string; offer: NonNullable<ToolchainRefusal['systemUpdate']>; alternative?: string | null; onAction: SurfaceProps['onAction'] } | undefined }) {
     // Tynn #785: behind Arch is a notice with an offer, not a refusal in red.
     if (systemUpdate) return <SystemUpdateNotice {...systemUpdate} attrs={attrs} className={className} busy={busy} />;
     const r = plainRefusal(reason);
     return (
         <div {...attrs} className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--danger)] ${className}`}>
             {r.text}
-            {r.install && onInstall ? (
-                <Button size="xs" type="button" color="blue" data-refusal-install={r.install} disabled={busy} onClick={() => onInstall(r.install!)}>{`Install ${r.install}`}</Button>
+            {r.install && install ? (
+                <ActButton size="xs" type="button" color="blue" data-refusal-install={r.install} disabled={busy} ask={install(r.install)} onAction={onAction}>{`Install ${r.install}`}</ActButton>
             ) : null}
-            {r.vcRuntime && onVcRuntime ? (
-                <Button size="xs" type="button" color="blue" data-refusal-vcruntime="" disabled={busy} onClick={onVcRuntime}>Install it (asks for administrator)</Button>
+            {r.vcRuntime && vcRuntime ? (
+                <ActButton size="xs" type="button" color="blue" data-refusal-vcruntime="" disabled={busy} ask={vcRuntime} onAction={onAction}>Install it (asks for administrator)</ActButton>
             ) : null}
             {r.details ? (
                 <details className="w-full text-[var(--fg-3)]">
@@ -1750,7 +1752,7 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
     const sys = system && missing && install && 'label' in install ? system : null;
     const systemInstall = sys ? (
         <span className={WITH_LOCK}>
-            <Button type="button" size="sm" data-action="toolchain-install" data-install-system={sys} title={install && 'label' in install ? install.label : undefined} disabled={busy} onClick={() => onAction({ kind: 'toolchain.install', tool: sys, consent: true })}>{`Install system ${card.title}`}</Button>
+            <ActButton type="button" size="sm" data-action="toolchain-install" data-install-system={sys} title={install && 'label' in install ? install.label : undefined} disabled={busy} ask={{ kind: 'toolchain.install', tool: sys, consent: true }} onAction={onAction}>{`Install system ${card.title}`}</ActButton>
             {note ? <AsksPassword data-install-note={sys} /> : null}
         </span>
     ) : null;
@@ -1766,20 +1768,20 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
         actions = <span data-card-primary={t.missing ? 'install' : 'repair'} className="contents"><CliRepairAction t={t} install={install} busy={busy} updating={updating} onAction={onAction} /></span>;
     } else if (t && t.unanswered) {
         // `unchecked` (Tynn #1259): whether it is there is not known, so an install is never offered for it.
-        actions = <HostButton type="button" size="sm" color="blue" action="toolchain.check" of={card.key} data-card-primary="check" data-action="toolchain-check-again" disabled={busy} run={() => onAction(t.unchecked ? checkNow(t) : { kind: 'toolchain.check' })}>{t.unchecked ? 'Check now' : 'Check again'}</HostButton>;
+        actions = <ActButton type="button" size="sm" color="blue" data-card-primary="check" data-action="toolchain-check-again" disabled={busy} ask={t.unchecked ? checkNow(t) : { kind: 'toolchain.check' }} onAction={onAction}>{t.unchecked ? 'Check now' : 'Check again'}</ActButton>;
     } else if (t && t.installed !== null && t.daemon) {
         // Tynn #970: Docker installed and not usable says so, ahead of any version talk; Start is one password prompt.
         const words = DOCKER_DAEMON_WORDS[t.daemon];
         actions = (
             <>
-                {t.daemon === 'needs-login' ? null : <Button type="button" size="sm" color="blue" data-card-primary="start" data-action="toolchain-start-docker" disabled={busy} title="Enable and start Docker; asks for your password once" onClick={() => onAction({ kind: 'toolchain.startDocker' })}>Start</Button>}
+                {t.daemon === 'needs-login' ? null : <ActButton type="button" size="sm" color="blue" data-card-primary="start" data-action="toolchain-start-docker" disabled={busy} title="Enable and start Docker; asks for your password once" ask={{ kind: 'toolchain.startDocker' }} onAction={onAction}>Start</ActButton>}
                 <Badge variant="soft" size="sm" color="amber" data-docker-daemon={t.daemon}>{words.badge}</Badge>
             </>
         );
     } else if (t && t.signedOut) {
         actions = (
             <>
-                <Button type="button" size="sm" color="blue" data-card-primary="login" data-action="toolchain-login" disabled={busy} onClick={() => onAction({ kind: 'toolchain.login', tool: t.tool })}>Log in</Button>
+                <ActButton type="button" size="sm" color="blue" data-card-primary="login" data-action="toolchain-login" disabled={busy} ask={{ kind: 'toolchain.login', tool: t.tool }} onAction={onAction}>Log in</ActButton>
                 <Badge variant="soft" size="sm" color="amber" data-tool-signed-out={t.tool}>Not signed in</Badge>
             </>
         );
@@ -1794,7 +1796,7 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
     } else if (t && t.installed === null && card.primary?.kind !== 'install' && !(card.unread && !(install && 'label' in install))) {
         actions = install && 'label' in install ? (
             <span className={WITH_LOCK}>
-                <Button type="button" size="sm" color={card.key === 'docker' ? 'red' : 'blue'} data-card-primary="install" data-action="toolchain-install" disabled={busy} title={install.label} onClick={() => onAction({ kind: 'toolchain.install', tool: t.tool, consent: true })}>Install</Button>
+                <ActButton type="button" size="sm" color={card.key === 'docker' ? 'red' : 'blue'} data-card-primary="install" data-action="toolchain-install" disabled={busy} title={install.label} ask={{ kind: 'toolchain.install', tool: t.tool, consent: true }} onAction={onAction}>Install</ActButton>
                 {note ? <AsksPassword data-install-note={t.tool} /> : null}
             </span>
         ) : install ? (
@@ -1804,9 +1806,9 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
         const lang = card.lang!;
         actions = (
             <>
-                <Button type="button" size="sm" color="blue" data-card-primary="patch" data-version={card.primary.version} disabled={busy} title={`${card.title} ${card.primary.version} takes the place of ${card.primary.from}`} onClick={() => onAction({ kind: INSTALL_KIND[lang], version: (card.primary as { version: string }).version, consent: true, replaces: (card.primary as { from: string }).from } as FeatureAction)}>
+                <ActButton type="button" size="sm" color="blue" data-card-primary="patch" data-version={card.primary.version} disabled={busy} title={`${card.title} ${card.primary.version} takes the place of ${card.primary.from}`} ask={{ kind: INSTALL_KIND[lang], version: (card.primary as { version: string }).version, consent: true, replaces: (card.primary as { from: string }).from } as FeatureAction} onAction={onAction}>
                     {`Update to ${card.primary.version}`}
-                </Button>
+                </ActButton>
                 {versionsButton}
             </>
         );
@@ -1815,7 +1817,7 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
         const version = card.primary.version;
         actions = (
             <>
-                <Button type="button" size="sm" color="blue" data-card-primary="install" data-version={version} disabled={busy} onClick={() => onAction({ kind: INSTALL_KIND[lang], version, consent: true } as FeatureAction)}>{genies(card.primary.label)}</Button>
+                <ActButton type="button" size="sm" color="blue" data-card-primary="install" data-version={version} disabled={busy} ask={{ kind: INSTALL_KIND[lang], version, consent: true } as FeatureAction} onAction={onAction}>{genies(card.primary.label)}</ActButton>
                 {systemInstall}
             </>
         );
@@ -1823,7 +1825,7 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
         const lang = card.lang!;
         actions = (
             <>
-                <HostButton type="button" size="sm" color="blue" action="toolchain.read-versions" of={lang} data-card-primary="read-versions" disabled={busy} run={() => onAction({ kind: 'toolchain.readVersions', lang: lang as FeedLang })}>Try again</HostButton>
+                <ActButton type="button" size="sm" color="blue" data-card-primary="read-versions" disabled={busy} ask={{ kind: 'toolchain.readVersions', lang: lang as FeedLang }} onAction={onAction}>Try again</ActButton>
                 {systemInstall}
             </>
         );
@@ -1836,7 +1838,7 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
         actions = (
             <>
                 <NotLooked tool={card.key} looked={card.looked}>
-                    {lang !== null && card.looked.failed ? <HostButton type="button" size="xs" action="toolchain.read-versions" of={lang} data-card-read-versions={lang} disabled={busy} run={() => onAction({ kind: 'toolchain.readVersions', lang })}>Try again</HostButton> : null}
+                    {lang !== null && card.looked.failed ? <ActButton type="button" size="xs" data-card-read-versions={lang} disabled={busy} ask={{ kind: 'toolchain.readVersions', lang }} onAction={onAction}>Try again</ActButton> : null}
                 </NotLooked>
                 {versionsButton}
             </>
@@ -1889,11 +1891,11 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
             {t?.updateFailed && !refusal && !progress && updating?.tool !== t.tool ? (
                 <span data-tool-update-failed={t.tool} title={t.updateFailed.reason} className="flex w-full flex-wrap items-start gap-2 text-xs text-[var(--danger)]">
                     <span className="min-w-0 shrink grow basis-28 break-words">{`Update to ${t.updateFailed.version} failed: ${plainRefusal(t.updateFailed.reason).text}`}</span>
-                    <Button type="button" size="xs" disabled={busy} data-action="toolchain-retry" data-version={t.updateFailed.version} onClick={() => onAction({ kind: 'toolchain.update', tool: t.tool, version: t.updateFailed!.version })}>Retry</Button>
+                    <ActButton type="button" size="xs" disabled={busy} data-action="toolchain-retry" data-version={t.updateFailed.version} ask={{ kind: 'toolchain.update', tool: t.tool, version: t.updateFailed!.version }} onAction={onAction}>Retry</ActButton>
                 </span>
             ) : null}
-            {refusal && t && (t.installed === null || t.tone === 'broken' || t.daemon !== undefined) ? <RefusalLine reason={refusal.reason} attrs={{ 'data-tool-refusal': t.tool }} className="w-full" busy={busy} systemUpdate={refusal.systemUpdate ? { tool: t.tool, title: card.title, offer: refusal.systemUpdate, alternative: genieOwn, onAction } : undefined} /> : null}
-            {refusal && !t && card.systemTool ? <RefusalLine reason={refusal.reason} attrs={{ 'data-tool-refusal': card.systemTool }} className="w-full" busy={busy} systemUpdate={refusal.systemUpdate ? { tool: card.systemTool, title: card.title, offer: refusal.systemUpdate, alternative: genieOwn, onAction } : undefined} /> : null}
+            {refusal && t && (t.installed === null || t.tone === 'broken' || t.daemon !== undefined) ? <RefusalLine reason={refusal.reason} attrs={{ 'data-tool-refusal': t.tool }} className="w-full" busy={busy} onAction={onAction} systemUpdate={refusal.systemUpdate ? { tool: t.tool, title: card.title, offer: refusal.systemUpdate, alternative: genieOwn, onAction } : undefined} /> : null}
+            {refusal && !t && card.systemTool ? <RefusalLine reason={refusal.reason} attrs={{ 'data-tool-refusal': card.systemTool }} className="w-full" busy={busy} onAction={onAction} systemUpdate={refusal.systemUpdate ? { tool: card.systemTool, title: card.title, offer: refusal.systemUpdate, alternative: genieOwn, onAction } : undefined} /> : null}
         </li>
     );
 }
@@ -1991,7 +1993,7 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
                 {check ? <CheckStateMark tool={lang} check={check} /> : null}
             </h4>
             {refusals.map((r) => (
-                <RefusalLine key={r.version} reason={r.reason} attrs={attr('refusal', r.version ?? '')} busy={busy} onInstall={(version) => onAction({ kind: INSTALL_KIND[lang], version, consent: true, ...(r.replaces ? { replaces: r.replaces } : {}) } as FeatureAction)} {...(lang === 'php' && r.version ? { onVcRuntime: () => onAction({ kind: 'toolchain.installVcRuntime', version: r.version!, ...(r.replaces ? { replaces: r.replaces } : {}) }) } : {})} />
+                <RefusalLine key={r.version} reason={r.reason} attrs={attr('refusal', r.version ?? '')} busy={busy} onAction={onAction} install={(version) => ({ kind: INSTALL_KIND[lang], version, consent: true, ...(r.replaces ? { replaces: r.replaces } : {}) }) as FeatureAction} {...(lang === 'php' && r.version ? { vcRuntime: { kind: 'toolchain.installVcRuntime', version: r.version, ...(r.replaces ? { replaces: r.replaces } : {}) } } : {})} />
             ))}
             <ul role="radiogroup" aria-label={`${copy.name}: the default`} className="flex flex-col gap-1.5">
                 {view.managed.map((m) => {
@@ -2010,16 +2012,16 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
                             {/* "Used by 2 sites" (Tynn #1062: "2 sites · Remove" read as one thing). */}
                             {pinned ? <span data-used-by={usedBy!.length} title={usedBy!.join(', ')} className="rounded bg-[var(--bg-3)] px-1.5 text-[11px] text-[var(--fg-2)]">{`Used by ${usedBy!.length === 1 ? usedBy![0] : `${usedBy!.length} sites`}`}</span> : null}
                             {patch !== null ? (
-                                <Button size="xs" type="button" color={advisory ? 'red' : 'blue'} data-patch-update={`${lang}:${m.version}`} data-version={patch} disabled={busy} title={`${copy.name} ${patch} takes the place of ${m.version}`} onClick={() => onAction({ kind: INSTALL_KIND[lang], version: patch, consent: true, replaces: m.version } as FeatureAction)}>
+                                <ActButton size="xs" type="button" color={advisory ? 'red' : 'blue'} data-patch-update={`${lang}:${m.version}`} data-version={patch} disabled={busy} title={`${copy.name} ${patch} takes the place of ${m.version}`} ask={{ kind: INSTALL_KIND[lang], version: patch, consent: true, replaces: m.version } as FeatureAction} onAction={onAction}>
                                     {`Update to ${patch}`}
-                                </Button>
+                                </ActButton>
                             ) : null}
                             <RemoveVersion name={copy.name} version={m.version} working={working} what={`${lang}:${m.version}`}
                                 held={pinned ? { short: `Move ${usedBy!.length === 1 ? 'it' : 'them'} to another version first`, full: `Used by ${usedBy!.join(', ')}: move ${usedBy!.length === 1 ? 'it' : 'them'} to another version first` } : isDefault ? { short: 'Default: choose another first', full: `${copy.name} ${m.version} is the default: make another version the default first` } : null}
                                 busy={busy} onRemove={() => onAction({ kind: REMOVE_KIND[lang], version: m.version } as FeatureAction)} />
                             {advisory ? <span {...attr('advisory', m.version)} className="basis-full text-xs text-[var(--danger)]">{advisory}</span> : null}
                             {held !== undefined ? <span data-patch-kept={`${lang}:${m.version}`} className="basis-full text-xs text-[var(--fg-3)]">{`Still here: ${held.why}.`}</span> : null}
-                            {held?.use !== undefined && isDefault ? <Button size="xs" type="button" data-patch-use={`${lang}:${held.use}`} disabled={busy} title={`Make ${copy.name} ${held.use} the default; ${m.version} stays`} onClick={() => onAction({ kind: 'toolchain.setDefault', lang, version: held.use! })}>{`Use ${held.use}`}</Button> : null}
+                            {held?.use !== undefined && isDefault ? <ActButton size="xs" type="button" data-patch-use={`${lang}:${held.use}`} disabled={busy} title={`Make ${copy.name} ${held.use} the default; ${m.version} stays`} ask={{ kind: 'toolchain.setDefault', lang, version: held.use! }} onAction={onAction}>{`Use ${held.use}`}</ActButton> : null}
                         </li>
                     );
                 })}
@@ -2029,9 +2031,9 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
                     {current === null ? (
                         <span role="radio" aria-checked="true" data-system-default={lang} title="The default" className="grid size-4 shrink-0 place-items-center rounded-full border-2 border-[var(--primary)]"><span className="size-1.5 rounded-full bg-[var(--primary)]" /></span>
                     ) : (
-                        <Button size="xs" type="button" variant="ghost" role="radio" aria-checked="false" data-use-system={lang} disabled={busy} title="Use the system's copy instead" className="size-4 shrink-0 rounded-full border-2 border-[var(--border-1)] p-0" onClick={() => onAction({ kind: 'toolchain.setDefault', lang, version: null })}>
+                        <ActButton size="xs" type="button" variant="ghost" role="radio" aria-checked="false" data-use-system={lang} disabled={busy} title="Use the system's copy instead" className="size-4 shrink-0 rounded-full border-2 border-[var(--border-1)] p-0" ask={{ kind: 'toolchain.setDefault', lang, version: null }} onAction={onAction}>
                             <span className="sr-only">Use the system's copy instead</span>
-                        </Button>
+                        </ActButton>
                     )}
                     {view.system ? <b className="font-semibold">{view.system.version}</b> : null}
                     <Badge variant="soft" size="sm" color="zinc" className="inline-flex items-center gap-1"><Icon name="monitor" size="xs" />System</Badge>
@@ -2051,7 +2053,7 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
             {stands !== null ? (
                 <div data-list-stands={lang} role="status" className="flex flex-wrap items-center gap-2 text-xs text-[var(--warning)]">
                     <span className="min-w-0 flex-1 basis-48">{stands}</span>
-                    <HostButton type="button" size="sm" action="toolchain.read-versions" of={lang} data-read-versions={lang} disabled={busy} run={() => onAction({ kind: 'toolchain.readVersions', lang: lang as FeedLang })}>Try again</HostButton>
+                    <ActButton type="button" size="sm" data-read-versions={lang} disabled={busy} ask={{ kind: 'toolchain.readVersions', lang: lang as FeedLang }} onAction={onAction}>Try again</ActButton>
                 </div>
             ) : null}
             {view.installRefused ? (
@@ -2099,7 +2101,7 @@ function InstallAnother({ lang, addable, busy, onAction }: { lang: LangKey; adda
                 aria-label={`${copy.name} version to install`}
                 className="w-40"
             />
-            <Button size="sm" type="button" color="blue" {...{ [`data-${lang}-install`]: version }} disabled={busy} title={`From ${copy.source}`} onClick={() => onAction({ kind: INSTALL_KIND[lang], version, consent: true } as FeatureAction)}>Install</Button>
+            <ActButton size="sm" type="button" color="blue" {...{ [`data-${lang}-install`]: version }} disabled={busy} title={`From ${copy.source}`} ask={{ kind: INSTALL_KIND[lang], version, consent: true } as FeatureAction} onAction={onAction}>Install</ActButton>
             {note !== undefined ? <p data-version-note={version} className="basis-full text-xs text-[var(--fg-3)]">{note}</p> : null}
         </div>
     );
@@ -2174,21 +2176,21 @@ function PlaywrightBrowsers({ playwright, busy, onAction, refusals = [] }: { pla
                         {s.version === playwright.stable ? <span data-playwright-stable-set={s.version} className="rounded bg-[var(--bg-3)] px-1.5 text-[11px] text-[var(--fg-2)]">stable</span> : null}
                         <span className="text-xs text-[var(--fg-3)]">{s.browsers.join(', ')}</span>
                         {!s.ready ? (
-                            <Button size="xs" type="button" data-playwright-reinstall={s.version} disabled={busy} className="ml-auto shrink-0 text-[13px]" onClick={() => onAction({ kind: 'toolchain.installPlaywright', version: s.version, browsers: s.browsers, consent: true })}>Its browsers are gone: install again</Button>
+                            <ActButton size="xs" type="button" data-playwright-reinstall={s.version} disabled={busy} className="ml-auto shrink-0 text-[13px]" ask={{ kind: 'toolchain.installPlaywright', version: s.version, browsers: s.browsers, consent: true }} onAction={onAction}>Its browsers are gone: install again</ActButton>
                         ) : s.version === newest && outdated && playwright.latest !== null ? (
-                            <Button size="xs" type="button" data-playwright-update={playwright.latest} disabled={busy} className="ml-auto shrink-0 text-[13px]" onClick={() => onAction({ kind: 'toolchain.installPlaywright', version: playwright.latest, browsers: s.browsers, consent: true })}>Add {playwright.latest}</Button>
+                            <ActButton size="xs" type="button" data-playwright-update={playwright.latest} disabled={busy} className="ml-auto shrink-0 text-[13px]" ask={{ kind: 'toolchain.installPlaywright', version: playwright.latest, browsers: s.browsers, consent: true }} onAction={onAction}>Add {playwright.latest}</ActButton>
                         ) : null}
                     </li>
                 ))}
             </ul>
             <div className="flex flex-wrap items-center gap-2 px-5 py-2 text-sm">
                 {playwright.sets.length === 0 ? (
-                    <Button size="xs" type="button" data-playwright-install="stable" disabled={busy} className="rounded-lg border border-[var(--border-1)] px-2 py-0.5 text-[13px]" onClick={() => onAction({ kind: 'toolchain.installPlaywright', version: null, browsers: ['chromium'], consent: true })}>Install Chromium (Playwright {playwright.stable})</Button>
+                    <ActButton size="xs" type="button" data-playwright-install="stable" disabled={busy} className="rounded-lg border border-[var(--border-1)] px-2 py-0.5 text-[13px]" ask={{ kind: 'toolchain.installPlaywright', version: null, browsers: ['chromium'], consent: true }} onAction={onAction}>Install Chromium (Playwright {playwright.stable})</ActButton>
                 ) : null}
                 <input data-playwright-version-input="" value={chosen} onChange={(e) => setChosen(e.target.value)} placeholder="1.62.1" aria-label="Playwright version to install" className="w-24 rounded-lg border border-[var(--border-1)] bg-transparent px-2 py-0.5 font-mono text-[13px]" />
-                <Button size="xs" type="button" data-playwright-install-chosen="" disabled={busy || chosenAction === null} className="rounded-lg border border-[var(--border-1)] px-2 py-0.5 text-[13px]" onClick={() => { if (chosenAction) { onAction(chosenAction); setChosen(''); } }}>Install this version</Button>
+                <ActButton size="xs" type="button" data-playwright-install-chosen="" disabled={busy || chosenAction === null} className="rounded-lg border border-[var(--border-1)] px-2 py-0.5 text-[13px]" ask={chosenAction ?? { kind: 'toolchain.installPlaywright', version: null, consent: true }} onAction={async (a) => { const answer = await onAction(a); if (!isNo(answer)) setChosen(''); return answer ?? { ok: true }; }}>Install this version</ActButton>
                 {newest !== null ? playwright.optional.filter((b) => !(playwright.sets[0]?.browsers ?? []).includes(b)).map((b) => (
-                    <Button size="xs" key={b} type="button" data-playwright-add={b} disabled={busy} className="rounded-lg border border-[var(--border-1)] px-2 py-0.5 text-[13px]" onClick={() => onAction({ kind: 'toolchain.installPlaywright', version: newest, browsers: [b], consent: true })}>Add {b}</Button>
+                    <ActButton size="xs" key={b} type="button" data-playwright-add={b} disabled={busy} className="rounded-lg border border-[var(--border-1)] px-2 py-0.5 text-[13px]" ask={{ kind: 'toolchain.installPlaywright', version: newest, browsers: [b], consent: true }} onAction={onAction}>Add {b}</ActButton>
                 )) : null}
             </div>
         </section>
@@ -2209,9 +2211,9 @@ function ComposerPanel({ composer, busy, onAction }: { composer: NonNullable<Too
                     <>
                         <p className="text-[var(--fg-2)]">{composer.others.length > 0 ? 'This one is not Genie’s. Genie’s own comes beside it and is kept new.' : 'There is no Composer here yet.'}</p>
                         {composer.refused ? <p data-composer-refused="" className="text-xs text-[var(--warning)]">{`Genie could not install its own: ${composer.refused}.`}</p> : null}
-                        <HostButton type="button" size="sm" color="blue" action="toolchain.composer-install" className="mt-1" data-composer-install="" disabled={busy} run={() => onAction({ kind: 'toolchain.install', tool: 'composer', consent: true })}>
+                        <ActButton type="button" size="sm" color="blue" className="mt-1" data-composer-install="" disabled={busy} ask={{ kind: 'toolchain.install', tool: 'composer', consent: true }} onAction={onAction}>
                             {composer.others.length > 0 ? 'Use Genie’s instead' : 'Install'}
-                        </HostButton>
+                        </ActButton>
                     </>
                 )}
             </section>
@@ -2232,7 +2234,7 @@ function ComposerPanel({ composer, busy, onAction }: { composer: NonNullable<Too
                             {a.removable ? (
                                 <>
                                     <p className="text-xs text-[var(--fg-3)]">The file as it is now is kept as <span className="break-all font-mono">{a.copy}</span></p>
-                                    <HostButton type="button" size="sm" action="toolchain.composer-alias" of={`${a.file}:${a.line}`} data-composer-alias-remove={`${a.file}:${a.line}`} disabled={busy} run={() => onAction({ kind: 'toolchain.composerAlias', file: a.file, text: a.text, consent: true })}>Remove this line</HostButton>
+                                    <ActButton type="button" size="sm" data-composer-alias-remove={`${a.file}:${a.line}`} disabled={busy} ask={{ kind: 'toolchain.composerAlias', file: a.file, text: a.text, consent: true }} onAction={onAction}>Remove this line</ActButton>
                                 </>
                             ) : <p className="text-xs text-[var(--fg-3)]">This line does more than that, so it is yours to change.</p>}
                         </div>
@@ -2259,18 +2261,18 @@ function MachinePathCard({ mp, busy, onAction, refusal }: { mp: NonNullable<NonN
             </span>
             {/* Tynn #1396: turned on before Genie had a Composer of its own. Never added without this press. */}
             {mp.applied && mp.missing ? (
-                <HostButton size="sm" type="button" color="blue" action="toolchain.machine-path" of="add" data-machine-path-add="" disabled={busy} title={`Adds ${mp.missing.join(', ')} to the front of ${mp.where.join(', ')}; nothing else changes`} run={() => onAction({ kind: 'toolchain.machinePath', apply: true, consent: true })}>
+                <ActButton size="sm" type="button" color="blue" data-machine-path-add="" disabled={busy} title={`Adds ${mp.missing.join(', ')} to the front of ${mp.where.join(', ')}; nothing else changes`} ask={{ kind: 'toolchain.machinePath', apply: true, consent: true }} onAction={onAction}>
                     Add Composer
-                </HostButton>
+                </ActButton>
             ) : null}
             {mp.applied ? (
-                <Button size="sm" type="button" data-machine-path-undo="" disabled={busy} title={`Takes Genie's versions back out of ${mp.where.join(', ')}; nothing else changes`} onClick={() => onAction({ kind: 'toolchain.machinePath', apply: false })}>
+                <ActButton size="sm" type="button" data-machine-path-undo="" disabled={busy} title={`Takes Genie's versions back out of ${mp.where.join(', ')}; nothing else changes`} ask={{ kind: 'toolchain.machinePath', apply: false }} onAction={onAction}>
                     Stop using them outside Genie
-                </Button>
+                </ActButton>
             ) : (
-                <Button size="sm" type="button" color="blue" data-machine-path-apply="" disabled={busy} title={`Adds ${mp.entries.join(', ')} to the front of ${mp.targets.join(', ')}; nothing else changes, and you can turn it off again`} onClick={() => onAction({ kind: 'toolchain.machinePath', apply: true, consent: true })}>
+                <ActButton size="sm" type="button" color="blue" data-machine-path-apply="" disabled={busy} title={`Adds ${mp.entries.join(', ')} to the front of ${mp.targets.join(', ')}; nothing else changes, and you can turn it off again`} ask={{ kind: 'toolchain.machinePath', apply: true, consent: true }} onAction={onAction}>
                     Use them outside Genie too
-                </Button>
+                </ActButton>
             )}
             {refusal ? <p className="basis-full text-xs text-[var(--danger)]">{refusal}</p> : null}
         </section>
@@ -2288,9 +2290,9 @@ function DefaultMark({ lang, version, current, busy, onAction }: { lang: 'node' 
         );
     }
     return (
-        <Button size="xs" type="button" variant="ghost" role="radio" aria-checked="false" data-make-default={`${lang}:${version}`} disabled={busy} title={`Make ${version} the default`} className="size-4 shrink-0 rounded-full border-2 border-[var(--border-1)] p-0" onClick={() => onAction({ kind: 'toolchain.setDefault', lang, version })}>
+        <ActButton size="xs" type="button" variant="ghost" role="radio" aria-checked="false" data-make-default={`${lang}:${version}`} disabled={busy} title={`Make ${version} the default`} className="size-4 shrink-0 rounded-full border-2 border-[var(--border-1)] p-0" ask={{ kind: 'toolchain.setDefault', lang, version }} onAction={onAction}>
             <span className="sr-only">Make default</span>
-        </Button>
+        </ActButton>
     );
 }
 
@@ -2318,10 +2320,10 @@ export function formatSize(bytes: number): string {
  */
 function PrimaryWorkspaceRow({ value, onAction }: { value: string | null; onAction: SurfaceProps['onAction'] }) {
     const pickHostPath = useHostPathPicker();
-    const browse = () => {
-        void pickHostPath?.({ mode: 'directory', title: 'Choose primary workspace folder', ...(value ? { initialPath: value } : {}) }).then((p) => {
-            if (typeof p === 'string') onAction({ kind: 'settings.set', key: 'primary_workspace', value: p });
-        });
+    // The person's own time in the picker is no wait for the host.
+    const browse = async (theirs: Theirs) => {
+        const p = pickHostPath ? await theirs(pickHostPath({ mode: 'directory', title: 'Choose primary workspace folder', ...(value ? { initialPath: value } : {}) })) : null;
+        return typeof p === 'string' ? onAction({ kind: 'settings.set', key: 'primary_workspace', value: p }) : undefined;
     };
     return (
         <div data-primary-workspace="" className={`${SETTING_ROW} gap-x-4 py-2.5`}>
@@ -2331,7 +2333,7 @@ function PrimaryWorkspaceRow({ value, onAction }: { value: string | null; onActi
             </div>
             <div className="ml-auto flex max-w-full items-center gap-4">
             <input readOnly value={value ?? ''} placeholder="No primary workspace chosen" className="w-64 min-w-0 rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] px-2.5 py-1 font-mono text-xs" />
-            {pickHostPath ? <Button size="xs" type="button" data-action="browse-primary-workspace" onClick={browse} className="rounded-md border border-[var(--border-1)] px-2.5 py-1 text-xs hover:bg-[var(--bg-2)]">Browse</Button> : null}
+            {pickHostPath ? <HostButton {...pressOfSetting('primary_workspace')} size="xs" type="button" data-action="browse-primary-workspace" run={browse} className="rounded-md border border-[var(--border-1)] px-2.5 py-1 text-xs hover:bg-[var(--bg-2)]">Browse</HostButton> : null}
             </div>
         </div>
     );
@@ -2339,18 +2341,19 @@ function PrimaryWorkspaceRow({ value, onAction }: { value: string | null; onActi
 function SettingControl({ def, value, onAction, customPath }: { def: SettingDef; value: boolean | string | null; onAction: SurfaceProps['onAction']; customPath?: boolean | string | undefined }) {
     // Your own sound file (Tynn #766 B2), picked over the HOST's disk in the window (Tynn #835): sound files only.
     const pickHostPath = useHostPathPicker();
-    const pickSound = () => {
-        void pickHostPath?.({ mode: 'file', title: 'Choose a sound', extensions: SOUND_FILE_EXTENSIONS }).then((p) => {
-            if (typeof p === 'string') onAction({ kind: 'settings.setSoundFile', key: def.key, path: p });
-        });
+    const pickSound = async (theirs: Theirs) => {
+        const p = pickHostPath ? await theirs(pickHostPath({ mode: 'file', title: 'Choose a sound', extensions: SOUND_FILE_EXTENSIONS })) : null;
+        // None chosen: the row stays as it is.
+        return typeof p === 'string' ? onAction({ kind: 'settings.setSoundFile', key: def.key, path: p }) : SAID;
     };
+    const save = (to: boolean | string) => onAction({ kind: 'settings.set', key: def.key, value: to });
     if (value === null) return <Skeleton shape="text" width={80} />;
     if (def.type === 'boolean') {
-        return <Switch checked={value === true} onCheckedChange={(checked) => onAction({ kind: 'settings.set', key: def.key, value: checked })} aria-label={def.label} />;
+        return <HostChoice {...pressOfSetting(def.key)} value={value === true} run={(to) => save(to)}>{(at) => <Switch checked={value === true} disabled={at.busy} onCheckedChange={at.change} aria-label={def.label} />}</HostChoice>;
     }
     if (def.type === 'enum') {
         if (!isAlertSoundKey(def.key)) {
-            return <Select list={def.options.map((o) => ({ value: o, label: def.optionLabels?.[o] ?? o }))} value={String(value)} onValueChange={(v) => onAction({ kind: 'settings.set', key: def.key, value: v })} aria-label={def.label} />;
+            return <HostChoice {...pressOfSetting(def.key)} value={String(value)} run={(to) => save(to)}>{(at) => <Select list={def.options.map((o) => ({ value: o, label: def.optionLabels?.[o] ?? o }))} value={String(value)} disabled={at.busy} onValueChange={at.change} aria-label={def.label} />}</HostChoice>;
         }
         // An alert's sound (Tynn #711): a Button naming it opens a popover of the sounds in their groups, each with its own
         // play button that previews it WITHOUT choosing it. Custom file… opens the host's picker (Tynn #766 B2); the row
@@ -2360,18 +2363,19 @@ function SettingControl({ def, value, onAction, customPath }: { def: SettingDef;
         const file = value === 'custom' && hasCustom ? customPath.split(/[\\/]/).pop() : null;
         return (
             <span className="flex items-center gap-2">
-                <SoundPicker
+                <HostChoice {...pressOfSetting(def.key)} value={String(value)} run={(v, theirs) => (v === 'custom' ? pickSound(theirs) : save(v))}>{(at) => <SoundPicker
                     value={String(value)}
                     label={def.label}
-                    onSelect={(v) => { if (v === 'custom') pickSound(); else onAction({ kind: 'settings.set', key: def.key, value: v }); }}
+                    disabled={at.busy}
+                    onSelect={at.change}
                     onPreview={(v) => playPreviewSound(previewSound(kind, v, customPath), previewVolume(kind, clientSoundValues()))}
                     canPreview={(v) => v !== 'off' && (v !== 'custom' || hasCustom)}
-                />
+                />}</HostChoice>
                 {file ? (
                     <span data-sound-custom={def.key} title={String(customPath)} className="max-w-[160px] truncate text-xs text-[var(--fg-3)]">{file}</span>
                 ) : null}
                 {value === 'custom' ? (
-                    <Button type="button" size="sm" variant="ghost" data-action="sound-pick" onClick={pickSound}>Change…</Button>
+                    <HostButton {...pressOfSetting(def.key)} type="button" size="sm" variant="ghost" data-action="sound-pick" run={pickSound}>Change…</HostButton>
                 ) : null}
             </span>
         );
@@ -2599,7 +2603,7 @@ export function ProvidersBlock({ providers, scan = NO_SCAN, onCheck, onNavigate 
                         {out ? <span data-provider-signed-out={p.provider} className="text-[var(--danger)]">signed out ({out.agentName})</span> : null}
                         <span className="ml-auto flex items-center gap-2">
                             {out && login ? <Button type="button" size="sm" data-action={`provider-login-${p.provider}`} onClick={() => login(out.agentId)}>Log in</Button> : null}
-                            {p.unchecked !== undefined && onCheck ? <HostButton type="button" size="sm" action="toolchain.check" of={PROVIDER_ROW[p.provider] ?? p.provider} data-action={`provider-check-${p.provider}`} run={() => onCheck(p.provider)}>Check now</HostButton> : null}
+                            {p.unchecked !== undefined && onCheck ? <HostButton type="button" size="sm" {...pressOfFeature({ kind: 'toolchain.checkUpdates', tool: PROVIDER_ROW[p.provider] ?? p.provider })} data-action={`provider-check-${p.provider}`} run={() => onCheck(p.provider)}>Check now</HostButton> : null}
                             {p.installed === false && scan.state !== 'asking' ? <Button type="button" size="sm" variant="ghost" onClick={() => onNavigate('genie://settings/toolchain')}>Install in Toolchain</Button> : null}
                         </span>
                     </li>
@@ -2646,9 +2650,12 @@ function AlertSounds({ values, onAction }: { values: Readonly<Record<string, boo
  */
 function RateLimitAlerts({ raw, onAction }: { raw: boolean | string | undefined; onAction: SurfaceProps['onAction'] }) {
     const alerts = parseLimitAlerts(raw);
-    const save = (next: readonly RateLimitAlert[]): void => { void onAction({ kind: 'settings.set', key: LIMIT_ALERTS_SETTING, value: serializeLimitAlerts(next) }); };
+    const save = (next: readonly RateLimitAlert[]) => onAction({ kind: 'settings.set', key: LIMIT_ALERTS_SETTING, value: serializeLimitAlerts(next) });
+    // One list, written whole: one change at a time, and only what was pressed says it works.
+    const saving = pressOfSetting(LIMIT_ALERTS_SETTING), atWork = useAtWork();
+    const off = ['add', ...alerts.flatMap((a) => [`${a.id} pct`, `${a.id} window`, `${a.id} sound`, `${a.id} remove`])].some((during) => atWork({ ...saving, during }));
     // A new alert starts at 90% on any window with the Default chime; the person edits it in place.
-    const add = (): void => save(upsertLimitAlert(alerts, { id: newLimitAlertId(Date.now(), Math.random()), thresholdPct: 90, window: 'any', sound: 'synth' }));
+    const add = () => save(upsertLimitAlert(alerts, { id: newLimitAlertId(Date.now(), Math.random()), thresholdPct: 90, window: 'any', sound: 'synth' }));
     const canPreview = (v: string): boolean => v !== 'off' && v !== 'custom';
     return (
         <section data-rate-limit-alerts className="border-b border-[var(--border-1)] px-5 py-3">
@@ -2670,37 +2677,39 @@ function RateLimitAlerts({ raw, onAction }: { raw: boolean | string | undefined;
                                 className="w-20"
                                 onBlur={(e) => {
                                     const pct = Number(e.target.value);
-                                    if (Number.isInteger(pct) && pct >= 1 && pct <= 100) { if (pct !== alert.thresholdPct) save(upsertLimitAlert(alerts, { ...alert, thresholdPct: pct })); } else e.target.value = String(alert.thresholdPct);
+                                    if (Number.isInteger(pct) && pct >= 1 && pct <= 100) { if (pct !== alert.thresholdPct) void save(upsertLimitAlert(alerts, { ...alert, thresholdPct: pct })); } else e.target.value = String(alert.thresholdPct);
                                 }}
                             />
                             % used
                         </span>
                         <span data-limit-window={alert.id}>
-                            <Select
+                            <HostChoice {...saving} during={`${alert.id} window`} value={alert.window as string} run={(v) => save(upsertLimitAlert(alerts, { ...alert, window: v as LimitWindowChoice }))}>{(at) => <Select
                                 list={LIMIT_WINDOW_CHOICES.map((c) => ({ value: c.value, label: c.label }))}
                                 value={alert.window}
-                                onValueChange={(v) => save(upsertLimitAlert(alerts, { ...alert, window: v as LimitWindowChoice }))}
+                                disabled={off}
+                                onValueChange={at.change}
                                 aria-label="Window this alert watches"
-                            />
+                            />}</HostChoice>
                         </span>
                         <span className="flex-1" />
-                        <SoundPicker
+                        <HostChoice {...saving} during={`${alert.id} sound`} value={alert.sound as string} run={(v) => save(upsertLimitAlert(alerts, { ...alert, sound: v }))}>{(at) => <SoundPicker
                             value={alert.sound}
                             label={`Sound for the ${alert.thresholdPct}% rate-limit alert`}
-                            onSelect={(v) => { if (v !== 'custom') save(upsertLimitAlert(alerts, { ...alert, sound: v })); }}
+                            disabled={off}
+                            onSelect={(v) => { if (v !== 'custom') at.change(v); }}
                             onPreview={(v) => playPreviewSound(limitAlertSound(v, {}), previewVolume(null, clientSoundValues()))}
                             canPreview={canPreview}
-                        />
-                        <Button data-action="limit-alert-remove" type="button" size="sm" variant="ghost" className="justify-start" aria-label={`Remove the ${alert.thresholdPct}% rate-limit alert`} onClick={() => save(removeLimitAlert(alerts, alert.id))}>
+                        />}</HostChoice>
+                        <HostButton {...saving} during={`${alert.id} remove`} disabled={off} data-action="limit-alert-remove" type="button" size="sm" variant="ghost" className="justify-start" aria-label={`Remove the ${alert.thresholdPct}% rate-limit alert`} run={() => save(removeLimitAlert(alerts, alert.id))}>
                             <Icon name="trash-2" size="sm" />
-                        </Button>
+                        </HostButton>
                     </li>
                 ))}
             </ul>
-            <Button data-action="limit-alert-add" type="button" size="sm" className="mt-2 justify-start" onClick={add}>
+            <HostButton {...saving} during="add" disabled={off} data-action="limit-alert-add" type="button" size="sm" className="mt-2 justify-start" run={add}>
                 <Icon name="plus" size="sm" />
                 Add an alert
-            </Button>
+            </HostButton>
         </section>
     );
 }
@@ -2789,7 +2798,9 @@ function SavedPrompts({ raw, bindings, onAction }: { raw: boolean | string | und
     useEffect(() => { setPlatform(detectPlatform(browserPlatformHints()) === 'apple' ? 'darwin' : 'generic'); }, []);
     const [refused, setRefused] = useState<{ id: string; reason: string } | null>(null);
     const [draft, setDraft] = useState<{ label: string; text: string } | null>(null);
-    const save = (next: readonly SavedPrompt[]): void => { void onAction({ kind: 'settings.set', key: 'saved_prompts', value: serializePromptLibrary(next) }); };
+    const save = (next: readonly SavedPrompt[]) => onAction({ kind: 'settings.set', key: 'saved_prompts', value: serializePromptLibrary(next) });
+    const saving = pressOfSetting('saved_prompts'), atWork = useAtWork();
+    const off = ['add', ...prompts.map((p) => p.id)].some((during) => atWork({ ...saving, during }));
     const record = (prompt: SavedPrompt, e: React.KeyboardEvent<HTMLInputElement>): void => {
         if (e.key === 'Tab') return;
         e.preventDefault();
@@ -2797,7 +2808,7 @@ function SavedPrompts({ raw, bindings, onAction }: { raw: boolean | string | und
         if (bare && (e.key === 'Backspace' || e.key === 'Delete')) {
             const { hotkey: _cleared, ...rest } = prompt;
             setRefused(null);
-            save(upsertPrompt(prompts, rest));
+            void save(upsertPrompt(prompts, rest));
             return;
         }
         if (bare && e.key === 'Escape') { e.currentTarget.blur(); return; }
@@ -2806,7 +2817,7 @@ function SavedPrompts({ raw, bindings, onAction }: { raw: boolean | string | und
         const problem = hotkeyProblem(accelerator, prompts, prompt.id, platform, bindings);
         if (problem !== null) { setRefused({ id: prompt.id, reason: problem }); return; }
         setRefused(null);
-        save(upsertPrompt(prompts, { ...prompt, hotkey: accelerator }));
+        void save(upsertPrompt(prompts, { ...prompt, hotkey: accelerator }));
     };
     return (
         <section data-saved-prompts className="border-t border-[var(--border-1)] px-5 py-3">
@@ -2821,7 +2832,7 @@ function SavedPrompts({ raw, bindings, onAction }: { raw: boolean | string | und
                                 aria-label="Prompt name"
                                 defaultValue={prompt.label}
                                 className="flex-1"
-                                onBlur={(e) => { const label = e.target.value.trim(); if (label && label !== prompt.label) save(upsertPrompt(prompts, { ...prompt, label })); }}
+                                onBlur={(e) => { const label = e.target.value.trim(); if (label && label !== prompt.label) void save(upsertPrompt(prompts, { ...prompt, label })); }}
                             />
                             <Input
                                 data-prompt-hotkey={prompt.id}
@@ -2832,13 +2843,13 @@ function SavedPrompts({ raw, bindings, onAction }: { raw: boolean | string | und
                                 onKeyDown={(e) => record(prompt, e)}
                                 className="w-44"
                             />
-                            <Button data-action="prompt-remove" size="sm" variant="ghost" onClick={() => save(removePrompt(prompts, prompt.id))}>Remove</Button>
+                            <HostButton {...saving} during={prompt.id} disabled={off} data-action="prompt-remove" size="sm" variant="ghost" run={() => save(removePrompt(prompts, prompt.id))}>Remove</HostButton>
                         </div>
                         <Textarea
                             aria-label={`Text of ${prompt.label}`}
                             defaultValue={prompt.text}
                             rows={2}
-                            onBlur={(e) => { const text = e.target.value; if (text.trim() && text !== prompt.text) save(upsertPrompt(prompts, { ...prompt, text })); }}
+                            onBlur={(e) => { const text = e.target.value; if (text.trim() && text !== prompt.text) void save(upsertPrompt(prompts, { ...prompt, text })); }}
                         />
                         {refused?.id === prompt.id ? <div data-prompt-refused={prompt.id} className="text-xs text-[var(--danger,#dc2626)]">{refused.reason}</div> : null}
                     </li>
@@ -2848,14 +2859,16 @@ function SavedPrompts({ raw, bindings, onAction }: { raw: boolean | string | und
                         <Input aria-label="New prompt name" autoFocus placeholder="Name — what you search for" value={draft.label} onValueChange={(label) => setDraft({ ...draft, label })} />
                         <Textarea aria-label="New prompt text" placeholder="What the agent is sent" rows={2} value={draft.text} onValueChange={(text) => setDraft({ ...draft, text })} />
                         <div className="flex gap-2">
-                            <Button
+                            <HostButton
+                                {...saving}
+                                during="add"
                                 data-action="prompt-save"
                                 size="sm"
-                                disabled={!draft.label.trim() || !draft.text.trim()}
-                                onClick={() => { save([...prompts, { id: newPromptId(Date.now(), Math.random()), label: draft.label.trim(), text: draft.text }]); setDraft(null); }}
+                                disabled={off || !draft.label.trim() || !draft.text.trim()}
+                                run={async () => { const answer = await save([...prompts, { id: newPromptId(Date.now(), Math.random()), label: draft.label.trim(), text: draft.text }]); if (!isNo(answer)) setDraft(null); return answer; }}
                             >
                                 Save prompt
-                            </Button>
+                            </HostButton>
                             <Button size="sm" variant="ghost" onClick={() => setDraft(null)}>Cancel</Button>
                         </div>
                     </li>
@@ -3061,12 +3074,12 @@ function TynnSignIn({ tynn, onAction }: { tynn: NonNullable<FeatureData['integra
             ) : tynn.user ? (
                 <div className="flex items-center gap-2">
                     <span className="flex-1">Signed in as <strong>{tynn.user.name}</strong> <span className="text-[var(--fg-3)]">{tynn.user.email}</span></span>
-                    <Button type="button" data-action="tynn-sign-out" variant="ghost" size="sm" onClick={() => onAction({ kind: 'integrations.tynnSignOut' })}>Sign out</Button>
+                    <ActButton type="button" data-action="tynn-sign-out" variant="ghost" size="sm" ask={{ kind: 'integrations.tynnSignOut' }} onAction={onAction}>Sign out</ActButton>
                 </div>
             ) : (
                 <>
                     <span className="text-[var(--fg-3)]">Genie is fully usable signed out; Tynn adds identity and work-item sync. Rows that need it are listed below, annotated, never hidden.</span>
-                    <div><Button type="button" data-action="tynn-sign-in" size="sm" onClick={() => onAction({ kind: 'integrations.tynnSignIn' })}>Open Tynn in your browser</Button></div>
+                    <div><ActButton type="button" data-action="tynn-sign-in" size="sm" ask={{ kind: 'integrations.tynnSignIn' }} onAction={onAction}>Open Tynn in your browser</ActButton></div>
                     {tynn.signInUrl ? (
                         <div data-tynn-sign-in-url={tynn.signInUrl} className="flex flex-col gap-1.5 rounded-md border border-[var(--border-1)] p-2.5">
                             <span className="text-xs text-[var(--fg-3)]">No browser on this machine? Copy this link, open it on any device, sign in, then paste the code below.</span>
@@ -3077,10 +3090,10 @@ function TynnSignIn({ tynn, onAction }: { tynn: NonNullable<FeatureData['integra
                             </div>
                         </div>
                     ) : null}
-                    <form data-form="tynn-code" className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); const form = e.currentTarget; onAction({ kind: 'integrations.tynnCode', code: String(new FormData(form).get('code') ?? '') }); form.reset(); }}>
+                    <ActForm data-form="tynn-code" as="integrations.tynnCode" onAction={onAction} className="flex flex-wrap items-end gap-2" onDone={(form) => form.reset()}
+                        ask={(form) => ({ kind: 'integrations.tynnCode', code: String(new FormData(form).get('code') ?? '') })} send={{ size: 'sm', children: 'I have a code' }}>
                         <Input name="code" autoComplete="off" spellCheck={false} placeholder="Paste sign-in code from Tynn" aria-label="Sign-in code" />
-                        <Button type="submit" size="sm">I have a code</Button>
-                    </form>
+                    </ActForm>
                 </>
             )}
             {tynn.message ? <span data-tynn-message="" className="text-xs text-[var(--danger)]">{tynn.message}</span> : null}
@@ -3117,7 +3130,7 @@ function KeyringCard({ keyring, onAction }: { keyring: KeyringView; onAction: Su
             {keyring.state === 'not-installed' ? <span className="text-xs text-[var(--fg-3)]">Installs {keyring.packages}. Your system asks for your password.</span> : null}
             <div className="flex items-center gap-2">
                 <Button type="button" data-action="keyring-fix" size="sm" disabled={busy} loading={busy} onClick={() => onAction({ kind: 'keyring.fix' })}>{label}</Button>
-                {unlocking ? <Button type="button" data-action="keyring-cancel" variant="ghost" size="sm" onClick={() => onAction({ kind: 'keyring.cancel' })}>Cancel</Button> : null}
+                {unlocking ? <ActButton type="button" data-action="keyring-cancel" variant="ghost" size="sm" ask={{ kind: 'keyring.cancel' }} onAction={onAction}>Cancel</ActButton> : null}
             </div>
             {keyring.failure ? <span data-keyring-failure="" role="status" className="text-xs text-[var(--danger)]">{keyring.failure}</span> : null}
             {keyring.failure && keyring.manual ? (
@@ -3189,7 +3202,7 @@ function GithubBlock({ integrations, onAction }: { integrations: FeatureData['in
     if (integrations === null) return <div data-integrations=""><Skeletons rows={2} /></div>;
     const gh = integrations.github;
     const message = gh.message ? <p data-github-message="" className="text-xs text-[var(--danger)]">{gh.message}</p> : null;
-    const open = (target: Extract<FeatureAction, { kind: 'integrations.githubOpen' }>['target']) => onAction({ kind: 'integrations.githubOpen', target });
+    const page = (target: Extract<FeatureAction, { kind: 'integrations.githubOpen' }>['target']): FeatureAction => ({ kind: 'integrations.githubOpen', target });
 
     if (gh.status === 'signing-in' && gh.device) {
         const code = gh.device.userCode;
@@ -3202,11 +3215,11 @@ function GithubBlock({ integrations, onAction }: { integrations: FeatureData['in
                     <CopyAnnounce state={codeCopy.state} />
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                    <Button type="button" data-action="github-open-device" size="sm" onClick={() => open({ page: 'device' })}>Open GitHub again</Button>
+                    <ActButton type="button" data-action="github-open-device" size="sm" ask={page({ page: 'device' })} onAction={onAction}>Open GitHub again</ActButton>
                     <span className="font-mono text-xs text-[var(--fg-3)]">{gh.device.verificationUri}</span>
                 </div>
                 <p className="text-[var(--fg-3)]">Waiting for GitHub — this changes by itself once you approve Genie AOS there.</p>
-                <div><Button type="button" data-action="github-cancel" variant="ghost" size="sm" onClick={() => onAction({ kind: 'integrations.githubCancelSignIn' })}>Cancel</Button></div>
+                <div><ActButton type="button" data-action="github-cancel" variant="ghost" size="sm" ask={{ kind: 'integrations.githubCancelSignIn' }} onAction={onAction}>Cancel</ActButton></div>
                 {message}
             </div>
         );
@@ -3218,7 +3231,7 @@ function GithubBlock({ integrations, onAction }: { integrations: FeatureData['in
                 <p className="text-[var(--fg-3)]">One click: GitHub shows a code, you approve the Genie AOS app in your browser, and Genie reads where it is installed. No token to paste.</p>
                 {/* No keyring: nothing could keep the GitHub sign-in either — the same card, in its place. */}
                 {integrations.keyringNotice ? <p data-keyring-notice="" role="status" className="text-xs text-[var(--fg-2)]">{integrations.keyringNotice}</p> : null}
-                {integrations.keyring ? <KeyringCard keyring={integrations.keyring} onAction={onAction} /> : <div><Button type="button" data-action="github-sign-in" size="sm" onClick={() => onAction({ kind: 'integrations.githubSignIn' })}>Sign in with GitHub</Button></div>}
+                {integrations.keyring ? <KeyringCard keyring={integrations.keyring} onAction={onAction} /> : <div><ActButton type="button" data-action="github-sign-in" size="sm" ask={{ kind: 'integrations.githubSignIn' }} onAction={onAction}>Sign in with GitHub</ActButton></div>}
                 {message}
                 {githubCapabilityList(gh.capabilities)}
             </div>
@@ -3231,16 +3244,16 @@ function GithubBlock({ integrations, onAction }: { integrations: FeatureData['in
             <div className="flex items-center gap-2">
                 <Avatar size="sm" fallback={gh.user.login.slice(0, 2).toUpperCase()} alt={gh.user.login} />
                 <span className="flex-1">Signed in as <strong>{gh.user.login}</strong>{gh.user.name ? <span className="text-[var(--fg-3)]"> {gh.user.name}</span> : null}</span>
-                <Button type="button" data-action="github-refresh" variant="ghost" size="sm" disabled={gh.checking} onClick={() => onAction({ kind: 'integrations.githubRefresh' })}>{gh.checking ? 'Checking…' : 'Check again'}</Button>
-                <Button type="button" data-action="github-sign-out" variant="ghost" size="sm" onClick={() => onAction({ kind: 'integrations.githubSignOut' })}>Sign out</Button>
+                <ActButton type="button" data-action="github-refresh" variant="ghost" size="sm" disabled={gh.checking} ask={{ kind: 'integrations.githubRefresh' }} onAction={onAction}>{gh.checking ? 'Checking…' : 'Check again'}</ActButton>
+                <ActButton type="button" data-action="github-sign-out" variant="ghost" size="sm" ask={{ kind: 'integrations.githubSignOut' }} onAction={onAction}>Sign out</ActButton>
             </div>
             {message}
-            {expired ? <div><Button type="button" data-action="github-sign-in" size="sm" onClick={() => onAction({ kind: 'integrations.githubSignIn' })}>Sign in again</Button></div> : (
+            {expired ? <div><ActButton type="button" data-action="github-sign-in" size="sm" ask={{ kind: 'integrations.githubSignIn' }} onAction={onAction}>Sign in again</ActButton></div> : (
                 <>
                     <div className="flex flex-col gap-2">
                         <div className="flex items-center gap-2">
                             <h3 className="flex-1 text-xs font-semibold uppercase tracking-wide text-[var(--fg-4)]">Where the Genie AOS app is installed</h3>
-                            <Button type="button" data-action="github-install" size="sm" onClick={() => open({ page: 'install' })}>Install on more repositories</Button>
+                            <ActButton type="button" data-action="github-install" size="sm" ask={page({ page: 'install' })} onAction={onAction}>Install on more repositories</ActButton>
                         </div>
                         {gh.installations === null ? (
                             <div data-github-installations="reading"><Skeletons rows={2} /></div>
@@ -3253,7 +3266,7 @@ function GithubBlock({ integrations, onAction }: { integrations: FeatureData['in
                                         <div className="flex items-center gap-2">
                                             <strong className="flex-1">{i.account}</strong>
                                             <Badge variant="soft" size="sm" color="zinc">{i.isOrg ? 'Organization' : 'Personal'}</Badge>
-                                            <Button type="button" data-action={`github-configure-${i.id}`} variant="ghost" size="xs" onClick={() => open({ page: 'installation', installationId: i.id })}>Configure</Button>
+                                            <ActButton type="button" data-action={`github-configure-${i.id}`} variant="ghost" size="xs" ask={page({ page: 'installation', installationId: i.id })} onAction={onAction}>Configure</ActButton>
                                         </div>
                                         <span className="text-xs text-[var(--fg-3)]">{i.selection === 'all' ? `All repositories${i.repoCount !== null ? ` (${i.repoCount})` : ''}` : `${i.repoCount ?? i.repos?.length ?? 0} selected ${(i.repoCount ?? i.repos?.length ?? 0) === 1 ? 'repository' : 'repositories'}`}</span>
                                         {i.repos && i.repos.length > 0 ? <span className="font-mono text-xs">{i.repos.join(', ')}</span> : null}
@@ -3268,7 +3281,7 @@ function GithubBlock({ integrations, onAction }: { integrations: FeatureData['in
                         )}
                     </div>
                     {githubCapabilityList(gh.capabilities)}
-                    <p className="text-xs text-[var(--fg-3)]">Sign out forgets the sign-in on this machine. To revoke Genie AOS from your GitHub account entirely, <Button type="button" data-action="github-open-authorizations" variant="ghost" size="xs" onClick={() => open({ page: 'authorizations' })}>open GitHub’s authorized apps</Button>.</p>
+                    <p className="text-xs text-[var(--fg-3)]">Sign out forgets the sign-in on this machine. To revoke Genie AOS from your GitHub account entirely, <ActButton type="button" data-action="github-open-authorizations" variant="ghost" size="xs" ask={page({ page: 'authorizations' })} onAction={onAction}>open GitHub’s authorized apps</ActButton>.</p>
                 </>
             )}
         </div>
@@ -3335,7 +3348,7 @@ function TailscaleRow({ tailscale, outcome, browse, onAction, button }: { tailsc
                     <span className="text-[var(--fg-2)]">{tailscale.remedy?.message ?? (tailscale.state === 'needs-login' ? 'This machine is not on your tailnet yet.' : 'Tailscale is not ready.')}</span>
                     {tailscale.remedy?.command ? <code className="basis-full rounded-md bg-[var(--bg-2)] px-2 py-1 font-mono text-xs">{tailscale.remedy.command}</code> : null}
                     {tailscale.state === 'absent' ? <Button size="xs" type="button" data-action="tailscale-install" data-busy={installing ? 'true' : undefined} loading={installing} disabled={installing} className={button} onClick={() => onAction({ kind: 'tailscale.install' })}>Install Tailscale</Button> : null}
-                    {tailscale.state === 'needs-login' ? <Button size="xs" type="button" data-action="tailscale-up" className={button} onClick={() => onAction({ kind: 'tailscale.up' })}>Connect</Button> : null}
+                    {tailscale.state === 'needs-login' ? <ActButton size="xs" type="button" data-action="tailscale-up" className={button} ask={{ kind: 'tailscale.up' }} onAction={onAction}>Connect</ActButton> : null}
                 </>
             )}
             {outcome ? <span data-tailscale-outcome="" className="basis-full text-xs text-[var(--fg-3)]">{outcome}</span> : null}
@@ -3367,8 +3380,8 @@ function FirewallRow({ rule, enabled, outcome, onAction, button }: { rule: Firew
     const present = rule?.state === 'present' ? rule : null;
     const state = !present ? (rule?.state === 'absent' ? 'absent' : rule?.state === 'unknown' ? 'unknown' : 'unread')
         : present.covers === true ? 'allowed' : present.covers === false ? 'not-allowing' : 'present';
-    const allowButton = <Button size="xs" type="button" icon="shield-check" data-action="remote-firewall" className={button} onClick={() => onAction({ kind: 'remote.allowFirewall' })}>Allow through Windows Firewall</Button>;
-    const removeButton = <Button size="xs" type="button" icon="trash-2" data-action="remote-firewall-remove" className={button} onClick={() => onAction({ kind: 'remote.removeFirewall' })}>Remove</Button>;
+    const allowButton = <ActButton size="xs" type="button" icon="shield-check" data-action="remote-firewall" className={button} ask={{ kind: 'remote.allowFirewall' }} onAction={onAction}>Allow through Windows Firewall</ActButton>;
+    const removeButton = <ActButton size="xs" type="button" icon="trash-2" data-action="remote-firewall-remove" className={button} ask={{ kind: 'remote.removeFirewall' }} onAction={onAction}>Remove</ActButton>;
     const reported = (r: FirewallRuleFacts): string => [
         `${r.protocol ?? ''} ${r.localPort ?? ''}`.trim(),
         r.remoteIp ? `from ${r.remoteIp}` : '',
@@ -3481,12 +3494,12 @@ export function RemoteAccess({ remote, workspaces, onAction, onNavigate = () => 
                     {/* THE SWITCH (Tynn #820; the owner: "Off by default", as Genie 1 had it): off, nothing listens. It is ALSO what
                         makes this machine reachable through the Tynn relay (main.ts relayAfterSwitch), so it says Tynn first. */}
                     <div data-remote-enabled={remote.enabled ? 'true' : 'false'} className="flex flex-wrap items-center gap-3 text-sm">
-                        <Switch checked={remote.enabled} onCheckedChange={(checked) => onAction({ kind: 'settings.set', key: 'remote_access', value: checked })} aria-label="Let your other machines reach this Genie" />
+                        <HostChoice {...pressOfSetting('remote_access')} value={remote.enabled} run={(value) => onAction({ kind: 'settings.set', key: 'remote_access', value })}>{(at) => <Switch checked={remote.enabled} disabled={at.busy} onCheckedChange={at.change} aria-label="Let your other machines reach this Genie" />}</HostChoice>
                         <span>{remote.enabled && remote.machineLock ? `Remote access is on, but nothing can reach ${remote.host} while it is locked.` : remote.enabled
                             // Too old for Tynn (Tynn #1106): the relay is off until Genie is updated; the tailnet is not Tynn's.
                             ? tynnTooOld.tooOld ? `Remote access is on, but your other machines cannot reach ${remote.host} through Tynn until Genie is updated. Devices on your tailnet still can.` : `Your other machines can reach ${remote.host} through Tynn, and devices on your tailnet.`
                             : `Remote access is off: your other machines cannot reach ${remote.host} through Tynn or your tailnet.`}</span>
-                        {remote.enabled ? <Button size="xs" type="button" data-action="remote-restart" className={button} onClick={() => onAction({ kind: 'remote.restart' })}>Restart</Button> : null}
+                        {remote.enabled ? <ActButton size="xs" type="button" data-action="remote-restart" className={button} ask={{ kind: 'remote.restart' }} onAction={onAction}>Restart</ActButton> : null}
                     </div>
                     {/* WINDOWS FIREWALL (Tynn #685): whether Genie's rule is there, as Windows reports it; Remove when it is. */}
                     {remote.firewall ? <FirewallRow rule={remote.firewallRule ?? null} enabled={remote.enabled} outcome={remote.firewallOutcome ?? null} onAction={onAction} button={button} /> : null}
@@ -3527,7 +3540,7 @@ export function RemoteAccess({ remote, workspaces, onAction, onNavigate = () => 
                         <PairGuide remote={{ ...remote, url: remote.url }} pairUrl={pairUrl} now={now} onAction={onAction} button={button} />
                     )}
                     {remote.neverLocks && !remote.locked ? null : <div data-remote-lock="" className="flex items-center gap-3 text-sm">
-                        <Button size="xs" type="button" className={button} onClick={() => onAction({ kind: remote.locked ? 'remote.unlock' : 'remote.lock' })}>{remote.locked ? 'Allow changes' : 'Block changes'}</Button>
+                        <ActButton size="xs" type="button" className={button} ask={{ kind: remote.locked ? 'remote.unlock' : 'remote.lock' }} onAction={onAction}>{remote.locked ? 'Allow changes' : 'Block changes'}</ActButton>
                         <span className="text-xs text-[var(--fg-3)]">{remote.locked ? 'Changes from other machines are refused until you allow them again; they can still look.' : 'Refuses changes from other machines until you allow them again; they can still look.'}</span>
                     </div>}
                     <div>
@@ -3548,8 +3561,8 @@ export function RemoteAccess({ remote, workspaces, onAction, onNavigate = () => 
                                                 </Tooltip>
                                             ) : null}
                                             <span className="text-xs text-[var(--fg-4)]" title={`Paired ${new Date(d.pairedAt).toLocaleString()}, last seen ${new Date(d.lastSeenAt).toLocaleString()}`}>Paired {agoText(Date.parse(d.pairedAt), now)} · seen {agoText(Date.parse(d.lastSeenAt), now)}</span>
-                                            {soon ? <Button size="xs" type="button" data-action="repair-device" className={`ml-auto ${button}`} onClick={() => onAction({ kind: 'remote.issuePin', replaces: d.id })}>Re-pair</Button> : null}
-                                            <Button size="xs" type="button" className={`${soon ? '' : 'ml-auto '}${button}`} onClick={() => onAction({ kind: 'remote.revokeDevice', deviceId: d.id })}>Revoke</Button>
+                                            {soon ? <ActButton size="xs" type="button" data-action="repair-device" className={`ml-auto ${button}`} ask={{ kind: 'remote.issuePin', replaces: d.id }} onAction={onAction}>Re-pair</ActButton> : null}
+                                            <ActButton size="xs" type="button" className={`${soon ? '' : 'ml-auto '}${button}`} ask={{ kind: 'remote.revokeDevice', deviceId: d.id }} onAction={onAction}>Revoke</ActButton>
                                         </li>
                                     );
                                 })}
@@ -3611,15 +3624,15 @@ export function BrowserSurface({ data, onAction, onBrowserBounds }: SurfaceProps
     return (
         <div data-surface="browser" className="flex h-full min-h-0 flex-col">
             <div data-view-header="" className="flex h-14 shrink-0 items-center gap-1.5 border-b border-[var(--border-1)] px-5">
-                <Button size="xs" labelClassName="contents" type="button" data-browser-nav="back" aria-label="Back" title="Back" disabled={!canGoBack} onClick={() => onAction({ kind: 'browser.back' })} className={chromeButton}>
+                <ActButton size="xs" labelClassName="contents" type="button" data-browser-nav="back" aria-label="Back" title="Back" disabled={!canGoBack} ask={{ kind: 'browser.back' }} onAction={onAction} className={chromeButton}>
                     <Icon name="chevron-left" size="xs" />
-                </Button>
-                <Button size="xs" labelClassName="contents" type="button" data-browser-nav="forward" aria-label="Forward" title="Forward" disabled={!canGoForward} onClick={() => onAction({ kind: 'browser.forward' })} className={chromeButton}>
+                </ActButton>
+                <ActButton size="xs" labelClassName="contents" type="button" data-browser-nav="forward" aria-label="Forward" title="Forward" disabled={!canGoForward} ask={{ kind: 'browser.forward' }} onAction={onAction} className={chromeButton}>
                     <Icon name="chevron-right" size="xs" />
-                </Button>
-                <Button size="xs" labelClassName="contents" type="button" data-browser-nav="reload" aria-label="Reload" title="Reload" disabled={url === null} onClick={() => onAction({ kind: 'browser.reload' })} className={chromeButton}>
+                </ActButton>
+                <ActButton size="xs" labelClassName="contents" type="button" data-browser-nav="reload" aria-label="Reload" title="Reload" disabled={url === null} ask={{ kind: 'browser.reload' }} onAction={onAction} className={chromeButton}>
                     <Icon name="rotate-cw" size="xs" />
-                </Button>
+                </ActButton>
                 {/* It shows the page the view reports (a link, a redirect, back), and keeps what is being typed. */}
                 <BrowserAddress url={url ?? ''} site={nav?.kind === 'site'} onVisit={(address) => onAction({ kind: 'browser.navigate', url: address })} />
                 {nav?.kind === 'site' ? <Badge variant="soft" size="sm" color="emerald">{nav.host}</Badge> : null}
@@ -3632,16 +3645,16 @@ export function BrowserSurface({ data, onAction, onBrowserBounds }: SurfaceProps
             {routes.length > 0 ? (
                 <div data-browser-sites className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[var(--border-1)] px-5 py-1.5">
                     {routes.map((r) => (
-                        <Button size="xs"
+                        <ActButton size="xs"
                             key={r.host}
                             type="button"
                             data-browser-site={r.host}
                             aria-current={nav?.kind === 'site' && nav.host === r.host ? 'page' : undefined}
-                            onClick={() => onAction({ kind: 'browser.navigate', url: `https://${r.host}/` })}
+                            ask={{ kind: 'browser.navigate', url: `https://${r.host}/` }} onAction={onAction}
                             className={`rounded-md px-2 py-0.5 font-mono text-[12px] hover:bg-[var(--bg-1)] ${nav?.kind === 'site' && nav.host === r.host ? 'bg-[var(--bg-1)] text-[var(--fg-1)]' : 'text-[var(--fg-2)]'}`}
                         >
                             {r.host}
-                        </Button>
+                        </ActButton>
                     ))}
                 </div>
             ) : null}

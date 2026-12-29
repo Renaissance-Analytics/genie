@@ -29,7 +29,9 @@ describe('main wires the site row', () => {
 
     it('the Edit form’s state is kept between actions, as the Add form’s is — once', () => {
         const host = readFileSync('src/main/features-host.ts', 'utf8');
-        expect(host.match(/if \(caller\.live\) caller\.state = retained;/g) ?? []).toHaveLength(1);
+        // One that went first keeps only what it changed itself; every other one all of it (Tynn #1285).
+        expect(host.match(/if \(caller\.live\) caller\.state = goesFirst\(action\) \? \{ \.\.\.caller\.state, [^\n]+ \} : retained;/g) ?? []).toHaveLength(1);
+        expect(host.match(/caller\.state = (?!emptyState\(\))/g) ?? []).toHaveLength(1);
         const rules = readFileSync('src/main/feature-hosting.ts', 'utf8');
         expect(rules).toContain('next.siteEditing =');
         expect(rules).toContain('next.siteAdding =');
