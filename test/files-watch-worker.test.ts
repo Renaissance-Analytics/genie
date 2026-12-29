@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { nodeWatchSource, type WatchSource } from '../src/main/files-watch-hub.js';
 import { workerWatchSource } from '../src/main/files-watch-worker.js';
 
 /*
@@ -90,6 +91,45 @@ describe('workerWatchSource', () => {
         await new Promise((r) => setTimeout(r, 300));
         expect(seen).not.toContain('earlier.txt');
         handle.close();
+    });
+
+    it('A FOLDER THAT IS NOT THERE is no error in the host: it is said once, and watched once it is back (Tynn #1490)', async () => {
+        root = await mkdtemp(join(tmpdir(), 'genie-watch-worker-'));
+        const gone = join(root, 'gone'), log = vi.fn(), seen: string[] = [];
+        // The real watch on this thread, which throws for a folder that is not there.
+        const thrown: unknown[] = [];
+        const fallback: WatchSource = (r, onPath) => { try { return nodeWatchSource(r, onPath); } catch (error) { thrown.push(error); throw error; } };
+        const uncaught = vi.fn();
+        const before = process.listeners('uncaughtException');
+        process.removeAllListeners('uncaughtException');
+        process.on('uncaughtException', uncaught);
+        try {
+            const handle = workerWatchSource({ log, fallback, againMs: 50 })(gone, (rel) => seen.push(rel));
+            await vi.waitFor(() => expect(thrown.length).toBeGreaterThan(0), { timeout: 4_000, interval: 20 });
+            await new Promise((r) => setTimeout(r, 300));
+            expect(uncaught).not.toHaveBeenCalled();
+            expect(log.mock.calls.filter(([line]) => String(line).includes('is not there'))).toHaveLength(1);
+            await mkdir(gone);
+            let n = 0;
+            await vi.waitFor(async () => { await writeFile(join(gone, 'back.txt'), String(n++)); expect(seen).toContain('back.txt'); }, { timeout: 4_000, interval: 100 });
+            handle.close();
+        } finally {
+            process.removeListener('uncaughtException', uncaught);
+            for (const l of before) process.on('uncaughtException', l);
+        }
+    }, 12_000);
+
+    it('closed while the folder is not there: it is not looked for any more', async () => {
+        root = await mkdtemp(join(tmpdir(), 'genie-watch-worker-'));
+        const gone = join(root, 'gone'), seen: string[] = [];
+        const starts = vi.fn((): never => { throw new Error('no workers here'); });
+        const fallback: WatchSource = () => { throw Object.assign(new Error('ENOENT: no such file or directory'), { code: 'ENOENT' }); };
+        const handle = workerWatchSource({ fallback, startWorker: starts, againMs: 20 })(gone, (rel) => seen.push(rel));
+        expect(starts).toHaveBeenCalledOnce();
+        handle.close();
+        await mkdir(gone);
+        await new Promise((r) => setTimeout(r, 200));
+        expect(starts).toHaveBeenCalledOnce();
     });
 
     it('a worker that ends on its own leaves the watch on this thread in place, said once', async () => {
