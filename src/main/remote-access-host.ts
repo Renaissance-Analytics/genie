@@ -4,7 +4,7 @@ import { PairApprovals, type PairConfirm } from '../core/pair-confirm.js';
 import type { DriveMode } from '../core/connected-here.js';
 import type { MachineLockView } from '../core/machine-lock.js';
 import { Baton, PairingPins, type PinEnded } from '../core/remote.js';
-import { ACTIVITY_LOG_EVENT, COMPLIANCE_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, type CallContext, type RemoteMethod, type ServerTransport } from '../core/remote-protocol.js';
+import { ACCOUNTS_EVENT, ACTIVITY_LOG_EVENT, COMPLIANCE_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, type CallContext, type RemoteMethod, type ServerTransport } from '../core/remote-protocol.js';
 import type { LocalUploads } from './local-uploads.js';
 import { DeviceStore, type Device } from './remote-devices.js';
 import { GuestMailOff } from './guest-mail-off.js';
@@ -128,9 +128,12 @@ export function hostRemoteApi(ports: HostRemoteApiPorts): HostApi {
             let revision = 0;
             const offActivityLog = ports.activityLog?.onChange(() => { revision += 1; listener(ACTIVITY_LOG_EVENT, { revision }); listener(LOCAL_EVENTS.activityLog, { revision }); });
             const offCouncils = ports.councils?.onChange(() => { revision += 1; listener(COUNCILS_EVENT, { revision }); listener(LOCAL_EVENTS.councils, { revision }); });
+            // The accounts (Tynn #1285): to other machines' windows only, a counter of its own and nothing else.
+            let accountsRevision = 0;
+            const offAccounts = ports.accounts?.onChange(() => { accountsRevision += 1; listener(ACCOUNTS_EVENT, { revision: accountsRevision }); });
             // A review of a workspace (Tynn #520): which workspace, and nothing of what it found.
             const offCompliance = ports.complianceRuns?.onChange((workspaceId) => { listener(COMPLIANCE_EVENT, { workspaceId }); listener(LOCAL_EVENTS.compliance, { workspaceId }); });
-            return () => { offCouncils?.(); offReady?.(); offCompliance?.(); offAlone?.(); offRegistry?.(); offFrontDoor?.(); offSettings?.(); offSummary?.(); offRemote?.(); offActivityLog?.(); };
+            return () => { offCouncils?.(); offAccounts?.(); offReady?.(); offCompliance?.(); offAlone?.(); offRegistry?.(); offFrontDoor?.(); offSettings?.(); offSummary?.(); offRemote?.(); offActivityLog?.(); };
         },
         workspaceOfAgent: (agentId) => ports.workspaceOfAgent?.(agentId) ?? null,
         ...(ports.registry ? { registryRead: (method: string) => ports.registry!.read(method as import('./registry-protocol.js').RegistryRead), registryWatch: () => ports.registry!.watch.now() } : {}),
