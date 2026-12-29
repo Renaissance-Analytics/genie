@@ -350,13 +350,19 @@ export class HostFeatures {
         if (action.kind.startsWith('toolchain.')) this.#shared = { ...this.#shared, ...Object.fromEntries(SHARED_TOOLCHAIN.filter((k) => next[k] && next[k] !== state[k]).map((k) => [k, next[k]])) };
         if (own !== null) this.#came([own]);
         if (action.kind.startsWith('toolchain.')) await this.#readAgain(came);
-        const answer = await this.#snapshot(next, context);
-        this.#check(context);
         // These are replies to the action that requested them, never the next read or a broadcast.
         const { inboxThread: _thread, inboxSearch: _search, servedAttachment: _attachment,
             servedQuestion: _question, flowSaved: _saved, mailList: _mailList, mailDone: _mailDone, ...retained } = next;
         // A completed business operation may answer, but can never recreate a view released while it waited.
+        // Kept before the answer is built (Tynn #1494): a snapshot that begins meanwhile has the higher number, so the window shows that one.
         if (caller.live) caller.state = retained;
+        let answer: FeatureData;
+        try { answer = await this.#snapshot(next, context); } catch (error) {
+            // What the action came to is kept, and this answer does not bring it: the windows read again.
+            this.#changed();
+            throw error;
+        }
+        this.#check(context);
         // Knowledge and the file-health report have no store change signal. Other owned stores invalidate themselves.
         if (action.kind === 'knowledge.add' || action.kind === 'knowledge.create' || action.kind === 'workspace.syncAgentFiles' || action.kind === 'workspace.trust') this.#changed();
         return answer;
@@ -379,6 +385,8 @@ export class HostFeatures {
         const asked: Partial<GenieMailSection> = action.kind === 'mail.list' ? { list: await mail.list(typeof action.limit === 'number' && Number.isFinite(action.limit) ? action.limit : undefined, { setUp: full, show: mailShow(action.show) }) }
             : action.kind === 'mail.read' ? { message: await mail.read(action.id) }
             : action.kind === 'mail.pictures' ? { pictures: await mail.pictures(action.id, action.urls) }
+            : action.kind === 'mail.source' ? { source: await mail.source(action.id) }
+            : action.kind === 'mail.file' ? { file: await mail.file(action.id, action.part, action.from) }
             : { whose: await mail.whose() };
         this.#check(context);
         if (action.alone === true) return { seq: ++this.#seq, mail: { ...mail.section(), ...asked } } as FeatureData;

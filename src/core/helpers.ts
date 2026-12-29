@@ -100,6 +100,8 @@ export class Helpers {
     readonly #byCall = new Map<string, string>();
     readonly #calls = new Map<string, Call>();
     readonly #jobs = new Map<string, Job>();
+    /** Being brought back (Tynn #1119): what each had running for it was cut, so its finish is not told and not shown until it is known what becomes of it. */
+    #held: ReadonlySet<string> = new Set();
     #set: ReadonlySet<string> = new Set();
     #setSeen = false;
     #dirty = false;
@@ -110,6 +112,19 @@ export class Helpers {
             this.#helpers.set(m.id, { id: m.id, call: m.call, on: m.on, since: m.since, last: null, own: false, running: false, listed: false, ended: m.ended ? { ...m.ended } : null, stoppedAt: null, quietAt: 0, failedAt: m.failedAt ?? null });
             if (m.call !== null) this.#byCall.set(m.call, m.id);
         }
+    }
+
+    /** These waited for work of their own when the run before ended, and the agent is asked to start that again (core/bring-back.ts). */
+    hold(ids: ReadonlySet<string>): void {
+        this.#held = ids;
+        this.#changed(false);
+    }
+
+    /** The agent has had its turn for them: a finish they stay with is told, counted from now. */
+    release(at: number): void {
+        if (this.#held.size === 0) return;
+        for (const id of this.#held) { const h = this.#helpers.get(id); if (h) h.quietAt = at; }
+        this.hold(new Set());
     }
 
     /** One row of the agent's, as it arrives. */
@@ -269,6 +284,7 @@ export class Helpers {
         // A failure waits for nothing it left running.
         if (h.ended?.outcome === 'failed') return h.ended.at + FAILED_AFTER_MS;
         if (this.#jobOf(h.id)) return null;
+        if (this.#held.has(h.id)) return null;
         if (h.ended !== null) return Math.max(h.ended.at, h.quietAt) + FINISHED_AFTER_MS;
         return h.stoppedAt === null ? null : h.stoppedAt + STOPPED_SHOWN_MS;
     }
@@ -304,6 +320,7 @@ export class Helpers {
         const out: HelperView[] = [];
         for (const h of this.#helpers.values()) {
             const job = h.running ? undefined : this.#jobOf(h.id);
+            if (!h.running && !job && h.ended?.outcome === 'finished' && this.#held.has(h.id)) continue;
             // Told in the chat, it leaves the list with the same change; a failure told there is still said if it goes on.
             if (!h.running && !job && h.ended === null && h.stoppedAt === null) continue;
             const state = !alive ? 'stopped' : h.running ? 'working' : job ? 'waits' : 'stopped';

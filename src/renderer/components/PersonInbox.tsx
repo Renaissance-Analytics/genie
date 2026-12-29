@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Icon, Modal, Progress } from '@particle-academy/react-fancy';
 import { ago } from '../../core/inbox-threads.js';
-import type { GenieMailItem, GenieMailList, GenieMailMessage, GenieMailSetup, GenieMailStep } from '../../core/genie-mail-inbox.js';
+import type { GenieMailFile, GenieMailItem, GenieMailList, GenieMailMessage, GenieMailSetup, GenieMailSource, GenieMailStep } from '../../core/genie-mail-inbox.js';
 import { idsShown, NO_WORKSPACE, type GenieMailDone, type GenieMailGroup, type GenieMailWhose, type MailShow } from '../../core/genie-mail-keep.js';
 import type { FeatureData } from '../features.js';
-import { mailDocument } from '../mail-html.js';
 import { formatElapsed } from '../toolchain-view.js';
 import { HostButton } from './HostButton.js';
+import { FIRST_VIEW, MailPreview, type AskPictures, type MailAsks, type MailView } from './MailPreview.js';
 
 /**
  * THE SIDEBAR INBOX IS GENIE MAIL (Tynn #1135; the owner, 2026-12-18: "The fucking Inbox is for the genie hosted
@@ -15,9 +15,9 @@ import { HostButton } from './HostButton.js';
  *
  *  - a message opens beside the list or in its place, and the list's rows do not move (the unread mark keeps its slot when it goes); opening it reads
  *    it through the host, and Mailpit marks it read;
- *  - a mail with HTML opens as it looks (Tynn #1247), in a frame that runs no script and has no part in this page
- *    (renderer/mail-html.ts), with its text one press away; its remote pictures come when the person asks, each time anew, and a
- *    link opens in their browser;
+ *  - the open mail is for somebody who tests what an app sends (Tynn #498): as it looks, its text, HTML, source, headers and files
+ *    (MailPreview.tsx). Nothing of it runs (Tynn #1247); its remote pictures come when the person asks, each time anew, and a link
+ *    opens in their browser;
  *  - it is emptied one workspace at a time (Tynn #1431; the person's pick of 2026-12-28): a button for each workspace over the
  *    list, and what the header offers acts on what is shown. Only what was counted or has a tick on screen goes;
  *  - nothing here is the AgentInbox: no agent mail, and no Reply into it. An agent answers the person in its chat.
@@ -38,8 +38,11 @@ export interface GenieMailPageViewProps {
     messageProblem?: string | null | undefined;
     now: number;
     onOpen: (id: string | null) => void;
-    /** Fetch these remote pictures of a mail; answers those that came, as data. */
-    pictures?: AskPictures | undefined;
+    /** What the open mail asks for when it is looked at: its remote pictures, its source, its files. */
+    asks?: MailAsks | undefined;
+    /** Which view of it, at which width; absent = Preview, as wide as there is room. */
+    view?: MailView | undefined;
+    onView?: ((view: MailView) => void) | undefined;
     /** It has been read for LIST_WAIT_MS with no answer (Tynn #1447). */
     late?: boolean | undefined;
     /** Read the list again, when it could not be read and nothing says what would mend that. */
@@ -83,7 +86,6 @@ export interface MailTools {
     readonly onKeep: (value: string) => Promise<unknown>;
 }
 
-export type AskPictures = (id: string, urls: readonly string[]) => Promise<Readonly<Record<string, string>>>;
 
 const STEP_WORDS: Record<GenieMailStep, string> = { docker: 'Starting Docker', download: 'Downloading', start: 'Starting' };
 
@@ -157,84 +159,6 @@ function NoList({ reason, late, onAgain, busy }: { reason: string; late: boolean
     );
 }
 
-function sizeWords(bytes: number): string {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-/** A mail as it looks, with what is left out of it said over it. */
-function MailLook({ message, html, pictures }: { message: GenieMailMessage; html: string; pictures?: AskPictures | undefined }) {
-    const [came, setCame] = useState<Readonly<Record<string, string>>>({});
-    const [state, setState] = useState<'off' | 'asked' | 'answered'>('off');
-    const [problem, setProblem] = useState<string | null>(null);
-    const { doc, remote } = useMemo(() => mailDocument(html, { inline: message.inline, pictures: came }), [html, message.inline, came]);
-    const live = useRef(true);
-    useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
-    // Only https is ever fetched (main/mail-pictures.ts): asking for the others again could bring nothing.
-    const able = remote.filter((url) => /^https:/i.test(url));
-    const missing = state === 'answered' || able.length === 0;
-    const press = (): void => {
-        if (!pictures) return;
-        setState('asked');
-        setProblem(null);
-        pictures(message.id, able).then((got) => { if (live.current) setCame((c) => ({ ...c, ...got })); }, (error: unknown) => { if (live.current) setProblem(why(error)); })
-            .finally(() => { if (live.current) setState('answered'); });
-    };
-    return (
-        <>
-            {remote.length > 0 ? (
-                <div data-mail-pictures={state} className="flex flex-wrap items-center gap-2 text-[12px] text-[var(--fg-3)]">
-                    <Icon name="image-off" size="sm" className="shrink-0" />
-                    <span className="min-w-0 break-words">{problem ?? (missing ? `${remote.length === 1 ? '1 picture' : `${remote.length} pictures`} could not be loaded.` : 'Pictures from the internet are not loaded.')}</span>
-                    {pictures && able.length > 0 ? <Button type="button" size="xs" color="blue" icon={state === 'answered' ? 'rotate-cw' : 'image'} loading={state === 'asked'} disabled={state === 'asked'} data-action="mail-pictures" onClick={press}>{state === 'answered' ? 'Try again' : 'Show pictures'}</Button> : null}
-                </div>
-            ) : null}
-            {/* No script and no part in this page. `allow-popups` lets a link ask for a window, which main opens in the person's browser (main/external-links.ts). */}
-            <iframe data-mail-html="" title="The mail as it looks" sandbox="allow-popups" srcDoc={doc} className="block min-h-[16rem] w-full flex-1 rounded-sm border border-[var(--border-1)] bg-white" />
-        </>
-    );
-}
-
-function MessageBody({ id, message, problem, pictures }: { id: string; message: GenieMailMessage | null; problem?: string | null | undefined; pictures?: AskPictures | undefined }) {
-    const [asText, setAsText] = useState(false);
-    if (problem) return <p data-mail-problem={id} className="text-[13px] text-[var(--danger)]">{problem}</p>;
-    if (!message || message.id !== id) return <p data-mail-loading={id} className="text-[13px] text-[var(--fg-4)]">Opening…</p>;
-    const { html } = message;
-    const look = html !== undefined && !asText;
-    return (
-        <div data-mail-open={id} className="flex min-h-full flex-col gap-4">
-            <span className="flex flex-col gap-0.5 text-[12px] text-[var(--fg-3)]">
-                <span className="break-all">From {message.fromName ? `${message.fromName} <${message.from ?? ''}>` : message.from ?? 'no sender'}</span>
-                {message.to.length > 0 ? <span className="break-all">To {message.to.join(', ')}</span> : null}
-                {message.cc.length > 0 ? <span className="break-all">Cc {message.cc.join(', ')}</span> : null}
-            </span>
-            {html !== undefined && message.text.trim() !== '' ? (
-                <span className="flex gap-1">
-                    <Button type="button" size="xs" variant={look ? 'default' : 'ghost'} icon="mail" data-mail-as="look" aria-pressed={look} onClick={() => setAsText(false)}>Mail</Button>
-                    <Button type="button" size="xs" variant={look ? 'ghost' : 'default'} icon="file-text" data-mail-as="text" aria-pressed={!look} onClick={() => setAsText(true)}>Text</Button>
-                </span>
-            ) : null}
-            {look ? <MailLook message={message} html={html} pictures={pictures} /> : message.htmlOnly ? (
-                <p data-mail-html-only="" className="text-[13px] text-[var(--fg-3)]">{message.htmlTooLarge ? 'This mail is too large to show here.' : message.webInbox ? 'This message has only HTML. Genie shows mail as text, so it is not drawn here; Genie Mail’s web inbox (mail.gen) shows it.' : 'This mail has no text version.'}</p>
-            ) : (
-                <p data-mail-text="" className="whitespace-pre-wrap break-words text-[13px] text-[var(--fg-2)]">{message.text}</p>
-            )}
-            {message.attachmentFiles.length > 0 ? (
-                <ul className="flex flex-wrap gap-1.5">
-                    {message.attachmentFiles.map((a, i) => (
-                        <li key={`${a.name}-${i}`} data-mail-attachment={a.name} className="flex items-center gap-1 rounded-sm border border-[var(--border-1)] px-1.5 py-0.5 text-[11px] text-[var(--fg-3)]">
-                            <Icon name="paperclip" size="xs" />
-                            <span>{a.name}</span>
-                            <span className="text-[var(--fg-4)]">{sizeWords(a.size)}</span>
-                        </li>
-                    ))}
-                </ul>
-            ) : null}
-        </div>
-    );
-}
-
 const mails = (n: number): string => (n === 1 ? '1 mail' : `${n.toLocaleString('en-US')} mails`);
 
 /** `tick`: the row has a box, and a press on it is the box's. */
@@ -252,6 +176,7 @@ function Row({ item, open, now, tick, onOpen }: { item: GenieMailItem; open: boo
             labelClassName={`relative flex w-full flex-col gap-0.5 whitespace-normal ${tick === undefined ? '' : 'pl-[26px]'}`}
         >
             {tick === undefined ? null : <span aria-hidden="true" className={`absolute left-0 top-0.5 flex size-4 items-center justify-center rounded border ${tick ? 'border-transparent bg-[var(--blue-600,#2563eb)] text-white' : 'border-[var(--fg-4)]'}`}>{tick ? <Icon name="check" size="xs" /> : null}</span>}
+            {open ? <span data-mail-here="" aria-hidden="true" className="absolute -left-3 -bottom-2 -top-2 w-[3px] bg-[var(--primary)]" /> : null}
             <span className="flex items-center gap-2 text-[13px]">
                 {/* The unread mark keeps its slot when it goes: reading a message moves nothing. */}
                 <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${item.unread ? 'bg-[var(--warning)]' : 'bg-transparent'}`} />
@@ -286,24 +211,6 @@ function Shows({ all, groups, tools }: { all: number; groups: readonly GenieMail
             {chip(null, 'All', all)}
             {groups.map((g) => chip(g.id, g.name, g.count))}
         </div>
-    );
-}
-
-/** The open mail: what it is about, then what it says. */
-function Reading({ id, item, message, problem, now, onBack, pictures, onDelete }: { onDelete?: MailTools['onDelete'] | undefined; pictures?: AskPictures | undefined; id: string; item: GenieMailItem | null; message: GenieMailMessage | null; problem?: string | null | undefined; now: number; onBack: () => void }) {
-    const known = message?.id === id ? message : item;
-    return (
-        <>
-            <div className="flex shrink-0 items-start gap-2 px-5 pt-4">
-                <Button type="button" size="xs" variant="ghost" icon="arrow-left" data-mail-back="" aria-label="Back to the list" title="Back to the list" onClick={onBack} className="@[1020px]:hidden" />
-                <h2 className="min-w-0 flex-1 break-words text-[15px] font-semibold text-[var(--fg-1)]">{known ? known.subject || '(no subject)' : null}</h2>
-                {known && Number.isFinite(known.at) ? <span className="shrink-0 pt-0.5 font-mono text-[11px] text-[var(--fg-4)]">{ago(known.at, now)}</span> : null}
-                {onDelete ? <HostButton action="mail.delete" of={id} type="button" size="sm" variant="ghost" icon="trash-2" data-action="mail-delete-open" className="border border-[var(--border-2)]" run={() => onDelete([id])}>Delete</HostButton> : null}
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-3 pb-5">
-                <MessageBody id={id} message={message} problem={problem} pictures={pictures} />
-            </div>
-        </>
     );
 }
 
@@ -386,7 +293,7 @@ export function GenieMailPageView(p: GenieMailPageViewProps) {
                     <div key={p.openId ?? ''} data-mail-reading={p.openId ?? ''} className={`${p.openId === null ? 'hidden @[1020px]:flex' : 'flex'} min-h-0 min-w-0 flex-1 flex-col`}>
                         {p.openId === null
                             ? <p className="px-5 py-10 text-center text-[13px] text-[var(--fg-4)]">Choose a mail to read it.</p>
-                            : <Reading id={p.openId} item={items.find((i) => i.id === p.openId) ?? null} message={p.message} problem={p.messageProblem} now={p.now} onBack={() => p.onOpen(null)} pictures={p.pictures} onDelete={tools?.onDelete} />}
+                            : <MailPreview id={p.openId} item={items.find((i) => i.id === p.openId) ?? null} message={p.message} problem={p.messageProblem} now={p.now} onBack={() => p.onOpen(null)} view={p.view ?? FIRST_VIEW} onView={(v) => p.onView?.(v)} asks={p.asks ?? {}} onDelete={tools?.onDelete} />}
                     </div>
                 </div>
             )}
@@ -468,6 +375,9 @@ export interface GenieMailPageProps {
     read: (id: string) => Promise<GenieMailMessage>;
     /** The remote pictures of a mail, when the person asks for them. */
     pictures?: AskPictures | undefined;
+    /** The mail as it was sent, and a file of it, when they are looked at (Tynn #498). */
+    source?: ((id: string) => Promise<GenieMailSource>) | undefined;
+    file?: ((id: string, part: string | null, from: number) => Promise<GenieMailFile>) | undefined;
     /** How Genie Mail's set-up stands now, as the host pushes it (`features.mail.setup`). */
     setup?: GenieMailSetup | null | undefined;
     /** Do the one thing `setup` offers. Answers why it came to nothing, or null. */
@@ -491,6 +401,8 @@ function MailOfOne(p: GenieMailPageProps) {
     /** The person asked for the list again, and is not answered yet. */
     const [againBusy, setAgainBusy] = useState(false);
     const [late, setLate] = useState(false);
+    /** The next mail opens the same way (Tynn #498). */
+    const [view, setView] = useState(FIRST_VIEW);
     const [show, setShow] = useState<MailShow>(null);
     const [ticks, setTicks] = useState<ReadonlySet<string> | null>(null);
     const [emptying, setEmptying] = useState<Emptying | null>(null);
@@ -606,7 +518,7 @@ function MailOfOne(p: GenieMailPageProps) {
         <GenieMailPageView
             list={list} openId={openId} message={message} messageProblem={messageProblem} now={p.now ?? Date.now()} onOpen={p.onOpen}
             onAgain={() => { setAgainBusy(true); readList(); }} againBusy={againBusy} late={late}
-            pictures={p.pictures} setup={setup} onSetup={pressSetup} setupBusy={setupBusy} setupProblem={setupProblem}
+            asks={{ pictures: p.pictures, source: p.source, file: p.file }} view={view} onView={setView} setup={setup} onSetup={pressSetup} setupBusy={setupBusy} setupProblem={setupProblem}
             tools={tools} away={under.filter((a) => a.at === at && a.run !== emptying?.run)}
         />
         {emptying ? <EmptyQuestion what={emptying} onDelete={empty} onClose={() => setEmptying(null)} /> : null}

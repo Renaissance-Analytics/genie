@@ -97,6 +97,8 @@ export class UsageProbes {
     constructor(ports: UsageProbePorts) { this.#p = ports; }
 
     request(account: AccountRecord, options: UsageProbeAsk = {}): Promise<UsageProbeOutcome> {
+        // On somebody's cloud there are no limits to read (Tynn #752): a turn would cost, and say nothing.
+        if (account.cloud !== undefined) return Promise.resolve('skipped');
         const under = this.#running.get(account.id);
         // One under way when somebody signed in began with the sign-in that is gone: it is read again after that one (Tynn #1325).
         if (under && options.atOnce === true) return under.then(() => this.request(account, options));
@@ -121,7 +123,7 @@ export class UsageProbes {
     soon(account: AccountRecord, rests: () => Promise<void>): Promise<UsageProbeOutcome> {
         const { id } = account, found = this.#soon.get(id);
         if (found) return found;
-        if (this.#isRecent(id)) return Promise.resolve('skipped');
+        if (account.cloud !== undefined || this.#isRecent(id)) return Promise.resolve('skipped');
         const run = (async (): Promise<UsageProbeOutcome> => {
             if (await this.#isPaid(account)) return 'skipped';
             this.#waits.add(id);
