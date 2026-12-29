@@ -16,9 +16,63 @@
 
 import { remoteFromSearch } from './remote-window.js';
 import { launcherShowRoute } from './launcher-link.js';
-import { genieUrlIn } from './tynn-sign-in.js';
+import { genieUrlRoutes } from './tynn-sign-in.js';
 
 export const QUIT_ARG = '--quit';
+
+/**
+ * THE ADDRESS ON THE COMMAND LINE. A genie:// address is handed to the client as one positional argument, and a link is
+ * one address and brings nothing else. `protocolLinkIn` is that address: the first argument beginning with `genie:` (any
+ * case, whether or not it is a well-formed address) that is not the value of our own `--show` flag — the launcher asks
+ * for a page with `--show <genie:// page>`, which is ours, not an address a caller handed us. `null` when there is none.
+ */
+export function protocolLinkIn(argv: readonly string[]): string | null {
+    for (let i = 1; i < argv.length; i++) {
+        const a = argv[i]!;
+        if (/^genie:/i.test(a) && argv[i - 1] !== '--show') return a;
+    }
+    return null;
+}
+
+/** A well-formed address Genie can open: the `genie://` scheme and a host, whatever the host is. */
+export function wellFormedGenieUrl(link: string): boolean {
+    if (!/^genie:\/\//i.test(link)) return false;
+    try {
+        return new URL(link).hostname !== '';
+    } catch {
+        return false;
+    }
+}
+
+/** The launcher's own word when it starts the client for an address (native/launcher window_args: `--open-window <link>`);
+ *  contracts/link-routes.json holds it, and a test on each side reads that file. */
+export const LAUNCHER_WORDS: readonly string[] = ['--open-window'];
+
+/**
+ * What stands beside the address that is not ours, whole words only: ours are the `--` of the registered entry, the
+ * launcher's own word, and a development start's app path (`entry`).
+ */
+function extrasBesideLink(argv: readonly string[], link: string, entry: string | null): readonly string[] {
+    return argv.slice(1).filter((a) => a !== link && a !== '--' && a !== entry && !LAUNCHER_WORDS.includes(a));
+}
+
+/**
+ * Whether something stands beside an address, in a start with no launcher behind it: none of our own words belongs there.
+ * The entry adds a `--` before the address and nothing else, so a start that carries more opens nothing
+ * (native/launcher/src/forward.rs `more_than_a_link` reads it the same).
+ */
+export function moreThanAnAddress(argv: readonly string[]): boolean {
+    return protocolLinkIn(argv) !== null && argv.slice(1).filter((a) => a !== '--').length > 1;
+}
+
+/**
+ * What Genie is started again with (the tray's Restart): what it was started with, less the address, which was opened
+ * once and would otherwise stand beside the restart's own word.
+ */
+export function restartArgs(argv: readonly string[], hidden: string): string[] {
+    const link = protocolLinkIn(argv);
+    return [...argv.slice(1).filter((a) => a !== hidden && (link === null || (a !== link && a !== '--'))), hidden];
+}
 
 /** What a `--quit` launch hands the first instance beside its argv (`app.requestSingleInstanceLock(additionalData)`). */
 export const QUIT_DATA = { genie: 'quit' } as const;
@@ -38,9 +92,19 @@ export type LaunchDecision =
  * What this process does, decided before anything boots. `primary` = it got the single-instance lock.
  * A second instance never boots (the first one has its request); a `--quit` that found no Genie never boots either.
  */
-export function launchDecision(input: { readonly argv: readonly string[]; readonly primary: boolean }): LaunchDecision {
+export function launchDecision(input: { readonly argv: readonly string[]; readonly primary: boolean; readonly entry?: string | null }): LaunchDecision {
     const quit = asksToQuit(input.argv);
     if (!input.primary) return { kind: 'exit', reason: quit ? 'asked the running Genie to quit' : 'Genie is already running; its window is shown' };
+    // AN ADDRESS ON THE COMMAND LINE IS READ BEFORE ANYTHING COMES UP. A link is one address and brings nothing else, so an
+    // address that arrives with any word but our own opens nothing. The launcher's own word
+    // (`--open-window`) stands beside the address when the launcher starts the client, so a launcher start reads the same
+    // way and boots. A well-formed address with nothing but our words beside it boots — main opens it if it is one Genie
+    // routes, else the window simply comes up — while a made-up one opens nothing.
+    const link = protocolLinkIn(input.argv);
+    if (link !== null) {
+        if (extrasBesideLink(input.argv, link, input.entry ?? null).length > 0) return { kind: 'exit', reason: 'an address arrived with other arguments; it opens nothing' };
+        if (!wellFormedGenieUrl(link)) return { kind: 'exit', reason: 'that is not an address Genie opens' };
+    }
     if (quit) return { kind: 'exit', reason: 'no Genie is running; --quit has nothing to quit' };
     return { kind: 'boot' };
 }
@@ -72,7 +136,15 @@ export function hostAsked(argv: readonly string[]): string | null {
     return remoteFromSearch(`?${new URLSearchParams({ remote: address }).toString()}`) === address ? address : null;
 }
 
-export function secondInstanceAction(argv: readonly string[], additionalData: unknown): 'quit' | 'reveal' | 'ignore' {
+export function secondInstanceAction(argv: readonly string[], additionalData: unknown): 'quit' | 'reveal' | 'ignore' | 'open' {
+    // An address at an open window counts only the address; anything beside it is ignored, so a `--quit` that arrives with
+    // one does not quit. An address Genie routes opens; a well-formed one it does not route brings the window forward; a
+    // made-up one does nothing.
+    const link = protocolLinkIn(argv);
+    if (link !== null) {
+        if (genieUrlRoutes(link)) return 'open';
+        return wellFormedGenieUrl(link) ? 'reveal' : 'ignore';
+    }
     const data = additionalData !== null && typeof additionalData === 'object' ? (additionalData as { genie?: unknown }) : null;
     if (data?.genie === QUIT_DATA.genie || asksToQuit(argv)) return 'quit';
     return argv.slice(1).some((a) => SCRIPT_ARG.test(a)) ? 'ignore' : 'reveal';
@@ -91,28 +163,32 @@ export function answerSecondInstance(
     argv: readonly string[],
     additionalData: unknown,
     act: { readonly quit: () => void; readonly reveal: () => void; readonly defer: (run: () => void) => void; readonly open?: (url: string) => void; readonly openHost?: (address: string) => void; readonly show?: (route: string) => void },
-): 'quit' | 'reveal' | 'ignore' | 'open-host' {
+): 'quit' | 'reveal' | 'ignore' | 'open-host' | 'open' {
     const action = secondInstanceAction(argv, additionalData);
-    if (action === 'quit') act.defer(act.quit);
+    if (action === 'quit') { act.defer(act.quit); return 'quit'; }
+    // A routable address forwarded to the open window (the browser handing Tynn's sign-in back on Windows and Linux, a
+    // share link): reveal and open it after the handler returns, like the quit — the sign-in makes a network call. Only
+    // the address counts; any switches beside it were ignored by secondInstanceAction.
+    if (action === 'open') {
+        act.reveal();
+        const link = protocolLinkIn(argv)!;
+        const open = act.open;
+        if (open) act.defer(() => { open(link); });
+        return 'open';
+    }
+    if (action === 'ignore') return 'ignore';
     // ONE WINDOW PER HOST, ONE CLIENT PROCESS (Tynn #1058 L4): that host's window, focused or opened; not the main window.
-    else if (action === 'reveal' && hostAsked(argv) !== null && act.openHost) {
+    if (hostAsked(argv) !== null && act.openHost) {
         const address = hostAsked(argv)!;
         const openHost = act.openHost;
         act.defer(() => { openHost(address); });
         return 'open-host';
     }
-    else if (action === 'reveal') {
-        act.reveal();
-        // A genie:// URL (the browser handing Tynn's sign-in back, Windows and Linux): opened after the handler returns,
-        // like the quit — the sign-in makes a network call.
-        const url = genieUrlIn(argv);
-        const open = act.open;
-        if (url !== null && open) act.defer(() => { open(url); });
-        // THE LAUNCHER'S TRAY (Tynn #1058 L5): Needs you, Settings…, Task Manager… open Genie THERE (`--show <route>`, only a
-        // route the tray offers), after the handler returns, like the URL.
-        const route = launcherShowRoute(argv);
-        const show = act.show;
-        if (route !== null && show) act.defer(() => { show(route); });
-    }
-    return action;
+    act.reveal();
+    // THE LAUNCHER'S TRAY (Tynn #1058 L5): Needs you, Settings…, Task Manager… open Genie THERE (`--show <route>`, only a
+    // route the tray offers), after the handler returns.
+    const route = launcherShowRoute(argv);
+    const show = act.show;
+    if (route !== null && show) act.defer(() => { show(route); });
+    return 'reveal';
 }

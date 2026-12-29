@@ -1,7 +1,9 @@
-import { lstat, readFile, writeFile } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { lstat, open, readdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
 import { parse } from 'smol-toml';
 import { saidInWords } from './persons-file.js';
+import { isOwnerOnlyFile, temporaryCredentialName } from './private-credentials.js';
+import { leftByPrivateWrite, makePrivate, writeTextPrivate } from './store.js';
 
 /**
  * READING A FILE A PERSON OWNS TOO (Tynn #1230): the MCP files of a workspace hold their servers beside Genie's. A file Genie
@@ -60,8 +62,18 @@ export function tomlTable(body: string): Table {
     try { return parse(body, { integersAsBigInt: 'asNeeded' }) as Table; } catch { throw new ConfigFileError('invalid'); }
 }
 
-/** A missing file is `null`, told apart from one that cannot be opened. Neither the file nor its folder is followed when it is a link. */
-export function nodeConfigFs(workspacePath: string): { read(path: string): Promise<string | null>; write(path: string, text: string): Promise<void> } {
+/** A missing file is `null`, told apart from one that cannot be opened. Neither the file nor its folder is followed when it is a link. A new file is the person's only. */
+export interface ConfigFs {
+    read(path: string): Promise<string | null>;
+    write(path: string, text: string): Promise<void>;
+    /** The person's only from now on; one they made read-only stays read-only. */
+    tighten(path: string): Promise<void>;
+    /** For a text with a key in it: written as a new file of the person's, which then takes the name. Whether it is the person's only: a drive that keeps no permissions stops no write. */
+    replace(path: string, text: string): Promise<boolean>;
+    /** What `replace` left beside it when Genie was ended in the middle, by exactly its name. Only while nobody writes the file. */
+    clearLeft(path: string): Promise<void>;
+}
+export function nodeConfigFs(workspacePath: string): ConfigFs {
     const inspect = async (path: string, directory: boolean) => {
         try {
             const stat = await lstat(path);
@@ -73,12 +85,49 @@ export function nodeConfigFs(workspacePath: string): { read(path: string): Promi
         if (resolve(dirname(path)) !== resolve(workspacePath)) await inspect(dirname(path), true);
         await inspect(path, false);
     };
+    const tighten = async (path: string) => makePrivate(path, (await lstat(path)).mode & 0o600);
+    const inPlace = (path: string, text: string) => writeFile(path, text, { encoding: 'utf8', mode: 0o600 });
     return {
         read: (path) => configFile('read', path, async () => {
             await check(path);
             try { return await readFile(path, 'utf8'); }
             catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
         }),
-        write: (path, text) => configFile('written', path, async () => { await check(path); await writeFile(path, text, 'utf8'); }),
+        write: (path, text) => configFile('written', path, async () => { await check(path); await inPlace(path, text); }),
+        tighten: (path) => configFile('written', path, async () => { await check(path); await tighten(path); }),
+        replace: (path, text) => configFile('written', path, async () => {
+            await check(path);
+            const there = await lstat(path).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error; });
+            if (there !== null) {
+                // A person who made it read-only meant it: refused before anything about it changes. A rename would not ask.
+                await (await open(path, 'r+')).close();
+                if (there.nlink > 1) {
+                    await tighten(path);
+                    if (!await isOwnerOnlyFile(path)) throw new ConfigFileError('unavailable', 'could not be made yours only, so Genie left it as it is');
+                    await inPlace(path, text);
+                    return true;
+                }
+            }
+            let own = true;
+            // No folder is made for it: the workspace's own, gone meanwhile, would be made again (Tynn #1490).
+            await writeTextPrivate(path, text, { folderThere: true, onAnyDrive: true, notPrivate: () => { own = false; } });
+            // Windows was asked as the file was made. Elsewhere a drive takes the mode and does not keep it.
+            return own && (process.platform === 'win32' || await isOwnerOnlyFile(path));
+        }),
+        clearLeft: async (path) => {
+            const folder = dirname(path);
+            try {
+                if (resolve(folder) !== resolve(workspacePath)) await inspect(folder, true);
+                for (const name of await readdir(folder)) {
+                    if (!leftByPrivateWrite(name, basename(path)) && !temporaryCredentialName(name, basename(path))) continue;
+                    const left = join(folder, name);
+                    if ((await lstat(left)).isFile()) await unlink(left);
+                }
+            } catch (error) {
+                // No folder, or one that is a link: nothing of Genie's is in it. Anything else is said, and stops nothing.
+                if (error instanceof ConfigFileError || (error as NodeJS.ErrnoException).code === 'ENOENT') return;
+                console.error(`[genie] an unfinished ${basename(path)} was not removed: ${error instanceof Error ? error.message : String(error)}`);
+            }
+        },
     };
 }

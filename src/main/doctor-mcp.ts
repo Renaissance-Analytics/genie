@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { ToolDefinition, type McpToolResult } from '@particle-academy/prism-mcp';
 import type { OsaFacts } from '../core/osa-home.js';
 import type { AgentId } from '../core/identity.js';
@@ -5,6 +6,7 @@ import type { LiveSession } from '../core/roster.js';
 import type { TimedEvent } from '../core/stream-view.js';
 import { wholeReplies } from '../core/whole-replies.js';
 import type { Registration } from './mcp-tools.js';
+import { writeTextPrivate } from './store.js';
 
 /**
  * THE DOCTOR CHANNEL (the owner, 2026-10-12): in doctor mode Genie serves an MCP that Claude Code connects to, to talk
@@ -103,4 +105,11 @@ export function askAndWait(host: OsaHostLike, agentId: AgentId | string, text: s
         const off = host.subscribe((changed) => { if (changed === id) check(); });
         const timer = setTimeout(() => finish({ ok: false, reason: `${who} had not finished after ${Math.round(timeoutMs / 1000)} s; read the transcript` }), timeoutMs);
     });
+}
+
+/** Where Claude Code finds doctor's channel, in a file that is the person's only. One that cannot be written is said, and doctor goes on: the same words are on its console and in its window. */
+export async function keepDoctorEndpoint(dir: string, endpoint: { readonly url: string; readonly token: string }, connect: string, log: (line: string) => void): Promise<void> {
+    const text = `${JSON.stringify({ url: endpoint.url, token: endpoint.token, connect }, null, 2)}\n`;
+    await writeTextPrivate(join(dir, 'doctor-mcp.json'), text, { onAnyDrive: true })
+        .catch((error: unknown) => { log(`[doctor] doctor-mcp.json could not be written: ${error instanceof Error ? error.message : String(error)}`); });
 }

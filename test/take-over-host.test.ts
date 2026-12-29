@@ -60,6 +60,22 @@ describe('the MCP environment contract', () => {
         expect(host.callerFor('term_1')).toBeNull();
     });
 
+    it('the id is this window\'s: nobody\'s once the window has closed or its TUI has ended, and another window\'s stays', () => {
+        const pty = recordingPty();
+        const host = new TakeOverHost({ terminals: new TerminalHost(pty.port), openWindow: () => {}, clock: () => 0, mcp: () => ({ mcpUrl: 'http://127.0.0.1:4242/mcp', token: 'tok' }) });
+        const ids = ['kora', 'atlas', 'beacon'].map((name, i) => {
+            host.start(agentRecord({ id: mintAgentId(), workspaceId: 'tynn', provider: 'claude', name }), '/repos/tynn', 'claude');
+            return (pty.opened[i] as { env?: Record<string, string> }).env!.GENIE_TERMINAL_ID!;
+        });
+        const known = () => ids.map((id) => host.callerFor(id)?.agentName ?? null);
+        expect(known()).toEqual(['kora', 'atlas', 'beacon']);
+        host.windowClosed('term_1');
+        expect(known()).toEqual([null, 'atlas', 'beacon']);
+        pty.emitExit('term_2', 0);
+        expect(known()).toEqual([null, null, 'beacon']);
+        expect(Object.keys(host.callers())).toEqual([ids[2]]);
+    });
+
     it('without a server: NO environment — not a fake URL, not a stale one', () => {
         const s = setup();
         s.host.start(s.record, '/repos/tynn', 'claude');

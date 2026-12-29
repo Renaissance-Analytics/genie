@@ -70,7 +70,8 @@ async function onWhatIsThere(step: () => Promise<void>): Promise<void> {
 
 /** The same canonical file writers used by composition, guarded by the host's own trust verdict. */
 export function featureWorkspaceFiles(deps: { mayWriteInto(folder: string, source: SyncSource): Promise<boolean>; settings: Pick<SettingsStore, 'snapshot'>;
-    health: AgentFilesHealth; tools(): readonly { name: string; description: string }[]; tracking(): WorkTracking }) {
+    health: AgentFilesHealth; tools(): readonly { name: string; description: string }[]; tracking(): WorkTracking;
+    /** Of a workspace: the files Genie's entry could not be written into (host-workspace-files.ts configAgain). */ notWritten?(folder: string): readonly { readonly file: string; readonly why: string }[] }) {
     const { mayWriteInto, settings, health: agentFiles } = deps;
     return {
         /** One at a time for a workspace: opening it and "Sync now" rewrite the same files. */
@@ -85,7 +86,7 @@ export function featureWorkspaceFiles(deps: { mayWriteInto(folder: string, sourc
                 // made once, with its .gitignore lines, and never through a link. Not an agent file, so not behind the switch.
                 { step: 'dirty', run: (t) => ensureEnvelopeDirty({ workspacePath, fs: nodeDirtyFs(t) }) },
                 // The protocol files (.agents/_genie/), true for Genie 2, listing the tools Genie's MCP actually serves.
-                { step: 'protocol', run: (t) => writeAgentProtocol({ workspacePath, enabled: on, tools: deps.tools(), tracking: deps.tracking(), fs: nodeFs(workspacePath, t) }) },
+                { step: 'protocol', run: (t) => writeAgentProtocol({ workspacePath, enabled: on, tools: deps.tools(), tracking: deps.tracking(), notWritten: deps.notWritten?.(workspacePath) ?? [], fs: nodeFs(workspacePath, t) }) },
             ];
             if (on) {
                 // The routers and RULES.md after the protocol they import (Genie 1's repaired); then Genie 2's skills.

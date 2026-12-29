@@ -80,7 +80,7 @@ describe('the window sends genie-host nothing for its features (step 2e-2)', () 
 
     it('genie-host keeps the workspace agent files itself, once its MCP server has started', () => {
         const host = code('src/main/genie-host.ts');
-        expect(host).toMatch(/import \{ syncWorkspaceFiles \} from '\.\/host-workspace-files\.js';/);
+        expect(host).toMatch(/import \{ configAgain, syncWorkspaceFiles \} from '\.\/host-workspace-files\.js';/);
         expect(host).toMatch(/mcp\.ready\(\)\.then\(/);
         expect(host).toMatch(/syncWorkspaceFiles\(\{/);
         expect(host).toMatch(/syncAgentDocs: \(path\) => featureFiles\.syncAgentDocs\(path\)/);

@@ -1,10 +1,10 @@
-import { renameOver } from '../core/atomic-rename.js';
 import { unreadableFile, type MigrationSource, type OldRead } from './keychain-migration.js';
 import type { SecretName } from './keychain.js';
 import { gitAddSubmodule, gitClone, gitPushMain } from './git-ports.js';
 import type { TynnSecrets } from './tynn-account.js';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { basename, dirname } from 'node:path';
+import { writeTextPrivate } from './store.js';
+import { readFile } from 'node:fs/promises';
+import { basename } from 'node:path';
 import {
     GENIE_GITHUB_CLIENT_ID,
     GITHUB_AUTHORIZATIONS_URL,
@@ -100,12 +100,7 @@ export type GithubPage = { page: 'install' } | { page: 'device' } | { page: 'aut
  */
 export async function githubSealedSources(options: { file: string; cipher: { decrypt(bytes: Buffer): string }; v1Settings?: () => Readonly<Record<string, string>> | null }): Promise<MigrationSource[]> {
     const textOf = async (): Promise<string | null> => readFile(options.file, 'utf8').catch(() => null);
-    const write = async (value: unknown): Promise<void> => {
-        await mkdir(dirname(options.file), { recursive: true });
-        const tmp = `${options.file}.tmp`;
-        await writeFile(tmp, JSON.stringify(value, null, 2), { mode: 0o600 });
-        await renameOver(tmp, options.file);
-    };
+    const write = (value: unknown): Promise<void> => writeTextPrivate(options.file, JSON.stringify(value, null, 2), { onAnyDrive: true });
     const open = (blob: string): OldRead => {
         try {
             const value = options.cipher.decrypt(Buffer.from(blob, 'base64'));
@@ -289,10 +284,7 @@ export class GithubAccount implements GithubAccountPort {
     }
 
     async #save(file: StoredFile): Promise<void> {
-        await mkdir(dirname(this.#ports.file), { recursive: true });
-        const tmp = `${this.#ports.file}.tmp`;
-        await writeFile(tmp, JSON.stringify(file, null, 2), { mode: 0o600 });
-        await renameOver(tmp, this.#ports.file);
+        await writeTextPrivate(this.#ports.file, JSON.stringify(file, null, 2), { onAnyDrive: true });
     }
 
     async #restore(stored: SignedInFile): Promise<void> {

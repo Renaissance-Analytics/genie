@@ -43,9 +43,14 @@
 !endif
 
 !macro customInstall
-  ; Genie and Genie (doctor mode) in the Start menu, both the launcher (the owner, 2026-10-13: "two shortcuts, normal and
-  ; doctor"); electron-builder makes the first.
-  CreateShortCut "$SMPROGRAMS\${SHORTCUT_NAME} (doctor mode).lnk" "$appExe" "--doctor" "$appExe" 0 "" "" "Open Genie in doctor mode: only genie runs, to diagnose and repair this install"
+  ; Genie and Genie (doctor mode) in the Start menu (the owner, 2026-10-13: "two shortcuts, normal and doctor");
+  ; electron-builder makes the first. The doctor's starts a program of its own, a copy of the launcher (Tynn #1440,
+  ; native/launcher/src/doctor.rs): Windows may name a running program after a shortcut that starts it. Without the copy
+  ; there is no such shortcut, never one to Genie.exe.
+  CopyFiles /SILENT "$INSTDIR\Genie.exe" "$INSTDIR\Genie Doctor.exe"
+  ${if} ${FileExists} "$INSTDIR\Genie Doctor.exe"
+    CreateShortCut "$SMPROGRAMS\${SHORTCUT_NAME} (doctor mode).lnk" "$INSTDIR\Genie Doctor.exe" "--doctor" "$INSTDIR\Genie Doctor.exe" 0 "" "" "Open Genie in doctor mode: only genie runs, to diagnose and repair this install"
+  ${endif}
   ClearErrors
   ${if} ${Silent}
     DetailPrint "Installing Genie's programs ($GenieProfile)..."
@@ -71,4 +76,5 @@
     Pop $0
   ${endif}
   Delete "$SMPROGRAMS\${SHORTCUT_NAME} (doctor mode).lnk"
+  Delete "$INSTDIR\Genie Doctor.exe"
 !macroend

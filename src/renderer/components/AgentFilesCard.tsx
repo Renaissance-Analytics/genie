@@ -1,5 +1,5 @@
 import { Badge, Button, Icon } from '@particle-academy/react-fancy';
-import { FILES_HOLD_WORDS, agentFilesLine, agentFilesStepName, agentFilesWhen } from '../../core/agent-files-health.js';
+import { FILES_HOLD_WORDS, agentFilesLine, agentFilesNote, agentFilesStepName, agentFilesWhen } from '../../core/agent-files-health.js';
 import type { WorkspaceOpsProps } from './Workspace.js';
 
 /**
@@ -34,6 +34,7 @@ export function AgentFilesCard({ report, results, syncing, problem, onSync, held
                     <span className="text-[var(--fg-4)]">{report.held ? `Last tried ${agentFilesWhen(report, Date.now())}` : agentFilesWhen(report, Date.now())}</span>
                 </p>
             )}
+            {report?.notPrivate?.length ? <p data-agent-files-note="" className="mt-1 text-[var(--fg-2)]">{agentFilesNote(report.notPrivate)}</p> : null}
             {files.length > 0 ? (
                 <ul className="mt-1 divide-y divide-[var(--border-1)]">
                     {files.map((f) => (

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { syncWorkspaceFiles, type WorkspaceFilesSyncPorts } from '../src/main/host-workspace-files.js';
 
@@ -11,8 +12,10 @@ import { syncWorkspaceFiles, type WorkspaceFilesSyncPorts } from '../src/main/ho
 
 function rig(start: { id: string; path: string; project?: string }[], signedIn = false) {
     let workspaces = [...start];
+    const elsewhere: { id: string; path: string }[] = [];
     let tynn = signedIn;
     const calls: string[] = [];
+    const hooks: string[] = [];
     const lines: string[] = [];
     const registryListeners = new Set<() => void>();
     const tynnListeners = new Set<() => void>();
@@ -21,6 +24,8 @@ function rig(start: { id: string; path: string; project?: string }[], signedIn =
     const fail = new Set<string>();
     const ports: WorkspaceFilesSyncPorts = {
         workspaces: () => workspaces,
+        everyWorkspace: () => [...workspaces, ...elsewhere],
+        removeEarlierHook: async (path) => { hooks.push(path); if (fail.has(`hook ${path}`)) throw new Error('not JSON'); return path === '/w/asleep'; },
         onWorkspacesChanged: (listener) => { registryListeners.add(listener); return () => { registryListeners.delete(listener); }; },
         tynnSignedIn: () => tynn,
         onTynnChanged: (listener) => { tynnListeners.add(listener); return () => { tynnListeners.delete(listener); }; },
@@ -37,7 +42,7 @@ function rig(start: { id: string; path: string; project?: string }[], signedIn =
     };
     const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
     return {
-        ports, calls, lines, fail, settle,
+        ports, calls, hooks, elsewhere, lines, fail, settle,
         add: (w: { id: string; path: string; project?: string }) => { workspaces = [...workspaces, w]; for (const l of [...registryListeners]) l(); },
         touch: () => { for (const l of [...registryListeners]) l(); },
         tynn: (on: boolean) => { tynn = on; for (const l of [...tynnListeners]) l(); },
@@ -57,6 +62,20 @@ describe('genie-host keeps every workspace\'s agent files (step 2e-2)', () => {
         r.touch();
         await r.settle();
         expect(r.calls).toEqual([]);
+    });
+
+    it('an earlier Genie’s hook is looked for once in every workspace, also one Genie writes nothing into now', async () => {
+        const r = rig([{ id: 'tynn', path: '/w/tynn' }]);
+        r.elsewhere.push({ id: 'asleep', path: '/w/asleep' }, { id: 'broken', path: '/w/broken' });
+        r.fail.add('hook /w/broken');
+        syncWorkspaceFiles(r.ports);
+        await r.settle();
+        r.touch();
+        r.serving();
+        await r.settle();
+        expect(r.hooks.sort()).toEqual(['/w/asleep', '/w/broken', '/w/tynn']);
+        expect(r.calls.filter((c) => !c.endsWith('/w/tynn'))).toEqual([]);
+        expect(r.lines).toEqual(['[workspace-files] broken Stop hook: not JSON']);
     });
 
     it('a workspace added later is synced once, the moment the registry says so', async () => {
@@ -151,5 +170,13 @@ describe('genie-host keeps every workspace\'s agent files (step 2e-2)', () => {
         r.tynn(true);
         await r.settle();
         expect(r.calls).toEqual([]);
+    });
+});
+
+describe('in genie-host', () => {
+    it('an earlier hook is looked for in every workspace it has, asleep ones too, under the one writer’s lock', () => {
+        const host = readFileSync('src/main/genie-host.ts', 'utf8');
+        expect(host).toMatch(/everyWorkspace: \(\) => hostRegistry\.workspaceStates\(\)/);
+        expect(host).toMatch(/removeEarlierHook: \(path\) => withConfig\(path, \(\) => removeEarlierStopHook\(path\)\)/);
     });
 });

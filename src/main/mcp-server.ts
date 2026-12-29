@@ -41,9 +41,10 @@ export interface GenieMcpServerInput {
     readonly port?: number | undefined;
     /**
      * The endpoint remembered across launches (a private file in Genie's home). Reused when present, so the URLs and
-     * tokens config sync wrote stay valid; written when a new port or token had to be taken. Absent = random each time.
+     * tokens config sync wrote stay valid; written when a new port or token had to be taken. A port with no token gets a new one.
+     * Absent = random each time.
      */
-    readonly remember?: { read(): { port: number; token: string } | null; write(value: { port: number; token: string }): void } | undefined;
+    readonly remember?: { read(): { port: number; token?: string } | null; write(value: { port: number; token: string }): void } | undefined;
 }
 
 export type Verification = { ok: true; versions: readonly string[] } | { ok: false; reason: string; /** It only ran out of time: the host may have been too busy to answer itself. */ timedOut?: true };
@@ -130,7 +131,7 @@ export function genieMcpServer(input: GenieMcpServerInput): GenieMcpServer {
     const door = (options: { port: number; token?: string }): ServerTransport => input.transport ?? new LoopbackHttpTransport({ ...options, abortOnDisconnect: true });
     let current = serving(input.registrations);
     const answer = (request: Parameters<Server['handle']>[0]) => current.handle(request);
-    let kept = input.remember?.read() ?? null;
+    let kept: { port: number; token?: string } | null = input.remember?.read() ?? null;
     let token = kept?.token;
     let transport: ServerTransport | null = null;
     let endpoint: { url: string; token: string } | null = null;
@@ -155,7 +156,7 @@ export function genieMcpServer(input: GenieMcpServerInput): GenieMcpServer {
             transport = null;
             // The port it had; else a new one with the SAME token (so only the port in synced files changes); else both new.
             const doors: Array<{ port: number; token?: string }> = input.transport ? [{ port: 0 }] : [
-                ...(kept && !otherPort ? [{ port: kept.port, token: kept.token }] : []),
+                ...(kept && !otherPort ? [{ port: kept.port, ...(token === undefined ? {} : { token }) }] : []),
                 { port: kept || otherPort ? 0 : input.port ?? 0, ...(token === undefined ? {} : { token }) },
                 ...(token === undefined ? [] : [{ port: 0 }]),
             ];
@@ -176,7 +177,7 @@ export function genieMcpServer(input: GenieMcpServerInput): GenieMcpServer {
             endpoint = { url: listening.url, token: listening.token ?? '' };
             token = endpoint.token;
             const bound = Number(new URL(endpoint.url).port);
-            if (input.remember && (!kept || kept.port !== bound || kept.token !== token)) { kept = { port: bound, token }; input.remember.write(kept); }
+            if (input.remember && (!kept || kept.port !== bound || kept.token !== token)) { const now = { port: bound, token }; kept = now; input.remember.write(now); }
             return endpoint;
         },
         stop: async () => {

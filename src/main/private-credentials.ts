@@ -46,7 +46,7 @@ class SharedCredentialDirectoryError extends Error {
     constructor() { super('Private Tynn credential directory contains unrelated entries; refusing to change its permissions.'); }
 }
 
-function temporaryCredentialName(name: string, fileName: string): boolean {
+export function temporaryCredentialName(name: string, fileName: string): boolean {
     const normalize = (value: string) => process.platform === 'win32' ? value.toLowerCase() : value;
     const candidate = normalize(name);
     const prefix = `${normalize(fileName)}.`;
@@ -98,10 +98,13 @@ const OWNER_ONLY_READ_BACK = `        $rules=@($actual.GetAccessRules($true,$tru
         if ($rule.IsInherited -or $rule.IdentityReference.Value -ne $sid.Value -or $rule.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow -or $rule.FileSystemRights -ne [Security.AccessControl.FileSystemRights]::FullControl -or $rule.InheritanceFlags -ne $inheritance -or $rule.PropagationFlags -ne [Security.AccessControl.PropagationFlags]::None) { throw 'Unsafe rule' }
         if (([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Reparse point' }`;
 
-function windowsAcl(targets: readonly Target[]): string {
+const inScript = (path: string): string => `[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${Buffer.from(path, 'utf16le').toString('base64')}'))`;
+/** `given`: the paths are the script's `$given`, in this order, and not in its text, which then stays the same (windows-helper.ts). */
+function windowsAcl(targets: readonly Target[], given = false): string {
     // A fresh protected DACL replaces explicit foreign grants as well as inherited ones.
     // Never /reset an existing credential directory: that would temporarily restore parent grants.
-    const paths = targets.map((target) => `@{Path=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${Buffer.from(target.path, 'utf16le').toString('base64')}'));Directory=$${target.directory}}`).join(',');
+    // The owner is named only where it is not this user, by SID, or cannot be read: naming one takes a right of its own, which not every folder gives. The read-back asks for this user either way.
+    const paths = targets.map((target, at) => `@{Path=${given ? `$given[${at}]` : inScript(target.path)};Directory=$${target.directory}}`).join(',');
     return `
     $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
     foreach($target in @(${paths})) {
@@ -114,8 +117,10 @@ function windowsAcl(targets: readonly Target[]): string {
             $acl=[Security.AccessControl.DirectorySecurity]::new()
             $inheritance=[Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'
         } else { $acl=[Security.AccessControl.FileSecurity]::new() }
+        $mine=$false
+        try { $mine=$(if ($target.Directory) { [IO.Directory]::GetAccessControl($path,'Owner') } else { [IO.File]::GetAccessControl($path,'Owner') }).GetOwner([Security.Principal.SecurityIdentifier]).Value -eq $sid.Value } catch { $mine=$false }
         $acl.SetAccessRuleProtection($true,$false)
-        $acl.SetOwner($sid)
+        if (-not $mine) { $acl.SetOwner($sid) }
         $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,[Security.AccessControl.FileSystemRights]::FullControl,$inheritance,[Security.AccessControl.PropagationFlags]::None,[Security.AccessControl.AccessControlType]::Allow))
         if ($target.Directory) {
             [IO.Directory]::SetAccessControl($path,$acl)
@@ -133,12 +138,11 @@ ${OWNER_ONLY_READ_BACK}
  * The read-back alone, on one file: nothing is set. It answers in words on its output, so a file that is not owner-only is a no and never a failed script (which
  * would read as an ACL failure). A link, a directory or a file not there is a no.
  */
-const OWNER_ONLY = 'OWNER_ONLY';
-function windowsOwnerOnlyCheck(file: string): string {
-    return `
+const OWNER_ONLY = 'OWNER_ONLY', NOT_OWNER_ONLY = 'NOT_OWNER_ONLY';
+const WINDOWS_OWNER_ONLY_CHECK = `
     try {
     $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
-    $path=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${Buffer.from(file, 'utf16le').toString('base64')}'))
+    $path=$given[0]
     $attributes=[IO.File]::GetAttributes($path)
     if (($attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Reparse point' }
     if (($attributes -band [IO.FileAttributes]::Directory) -ne 0) { throw 'Wrong kind' }
@@ -146,9 +150,8 @@ function windowsOwnerOnlyCheck(file: string): string {
     $actual=[IO.File]::GetAccessControl($path)
 ${OWNER_ONLY_READ_BACK}
     '${OWNER_ONLY}'
-    } catch { 'NOT_OWNER_ONLY' }
+    } catch { '${NOT_OWNER_ONLY}' }
 `;
-}
 
 /**
  * WHAT ENDED WRITES LEFT, REMOVED (`ended` above), once the folder is its owner's only: each a plain file and no link, this account's, and with nobody writing it, seen on the opened file itself,
@@ -258,12 +261,12 @@ async function withHelperOrALaunch<T>(work: () => Promise<T>): Promise<T> {
     }
 }
 
-function startWindowsAcl(body: string): NativeAcl {
+function startWindowsAcl(body: string, given: readonly string[] = []): NativeAcl {
     const state = attempt.getStore();
     const through = state?.oneShot ? null : sharedWindowsHelper();
     if (through) {
         const began = performance.now();
-        const request = through.run(body);
+        const request = through.run(body, given);
         return {
             child: { stdin: request.stdin, stdout: request.stdout, kill: () => request.kill() } as unknown as ChildProcess,
             completed: request.completed.catch((error: unknown) => {
@@ -273,7 +276,8 @@ function startWindowsAcl(body: string): NativeAcl {
             }),
         };
     }
-    const script = windowsScript(body);
+    // A launch pays for its script anyway, and whoever traces one reads the path in it (scripts/artboard-main-trace.mjs).
+    const script = windowsScript(body.replace(/\$given\[(\d+)\]/g, (_, at) => inScript(given[Number(at)]!)));
     const env = { ...process.env };
     for (const key of Object.keys(env)) if (key.toUpperCase() === 'PSMODULEPATH') delete env[key];
     const began = performance.now();
@@ -304,7 +308,7 @@ async function restrict(targets: readonly Target[]): Promise<void> {
         }
         return;
     }
-    await startWindowsAcl(windowsAcl(targets)).completed;
+    await startWindowsAcl(windowsAcl(targets, true), targets.map((target) => target.path)).completed;
 }
 
 const PREPARED = 'PRIVATE_CREDENTIAL_PREPARED\n';
@@ -427,6 +431,58 @@ export async function restrictPrivateFile(file: string): Promise<void> {
     await withHelperOrALaunch(() => restrict([target]));
 }
 
+/** An empty new file that has the owner-only ACL from the moment it exists, and the same read-back, answered in words: a file that was not made fails the script. */
+const WINDOWS_NEW_FILE = `
+    $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
+    $path=$given[0]
+    $inheritance=[Security.AccessControl.InheritanceFlags]::None
+    $acl=[Security.AccessControl.FileSecurity]::new()
+    $acl.SetAccessRuleProtection($true,$false)
+    $acl.SetOwner($sid)
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,[Security.AccessControl.FileSystemRights]::FullControl,[Security.AccessControl.AccessControlType]::Allow))
+    $stream=[IO.FileStream]::new($path,[IO.FileMode]::CreateNew,[Security.AccessControl.FileSystemRights]::Modify,[IO.FileShare]::None,4096,[IO.FileOptions]::None,$acl)
+    $stream.Dispose()
+    try {
+    $actual=[IO.File]::GetAccessControl($path)
+${OWNER_ONLY_READ_BACK}
+    '${OWNER_ONLY}'
+    } catch { '${NOT_OWNER_ONLY}' }
+`;
+
+/**
+ * WHAT COMES OF MAKING ONE (Tynn #1397). A folder can give a new file other permissions than it was asked for (a network drive): only then the file, still empty, is restricted as one that is
+ * there already, with the same read-back, and that is said. One that was not made, or that cannot be restricted, is a refusal.
+ */
+export async function newPrivateFile(ports: { readonly create: () => Promise<string>; readonly restrict: () => Promise<void>; readonly said: () => void }): Promise<void> {
+    const made = (await ports.create()).trim();
+    if (made === OWNER_ONLY) return;
+    if (made !== NOT_OWNER_ONLY) throw new Error(REFUSED);
+    await ports.restrict();
+    ports.said();
+}
+let saidAfter = false;
+
+/**
+ * A NEW, EMPTY FILE THAT BELONGS TO THE PERSON WHO RUNS GENIE FROM ITS CREATION. The name must be the caller's alone (one with a random part): whatever is
+ * there is never taken over.
+ */
+export async function createPrivateFile(file: string): Promise<void> {
+    const path = resolve(file);
+    if (process.platform !== 'win32') { await (await open(path, 'wx', 0o600)).close(); return; }
+    let again = false;
+    await newPrivateFile({
+        create: () => withHelperOrALaunch(async () => {
+            // The helper was lost on the way: it may have made the file before.
+            if (again) await rm(path, { force: true });
+            again = true;
+            return (await startWindowsAcl(WINDOWS_NEW_FILE, [path]).completed).stdout.toString();
+        }),
+        restrict: () => withHelperOrALaunch(() => restrict([{ path, directory: false }])),
+        // Once in a process: some of these files are written often.
+        said: () => { if (!saidAfter) sayDiagnostic('PRIVATE_FILE_RESTRICTED_AFTER a folder gives new files other permissions than they are asked to have: each is made private while it is empty'); saidAfter = true; },
+    });
+}
+
 /**
  * IS THIS FILE ITS OWNER'S ONLY? Read, never changed: on Windows the same read-back a restricted file must pass (a protected ACL, this user the owner and the
  * one rule), on POSIX no group or other bit. For a file Genie is handed and must not repair, such as a key an operator provides. A file it cannot read the
@@ -438,7 +494,7 @@ export async function isOwnerOnlyFile(file: string): Promise<boolean> {
         try { const entry = await lstat(path); return entry.isFile() && (entry.mode & 0o077) === 0; } catch { return false; }
     }
     try {
-        const { stdout } = await withHelperOrALaunch(() => startWindowsAcl(windowsOwnerOnlyCheck(path)).completed);
+        const { stdout } = await withHelperOrALaunch(() => startWindowsAcl(WINDOWS_OWNER_ONLY_CHECK, [path]).completed);
         return stdout.toString().replace(/\r/g, '').trim() === OWNER_ONLY;
     } catch { return false; }
 }

@@ -12,7 +12,7 @@ import { doctorDataTools } from './doctor-data.js';
 import { DoctorRun } from './doctor-run.js';
 import { doctorPrompt } from './doctor-prompt.js';
 import { genieRunningNow } from './genie-running-file.js';
-import { askAndWait, doctorTools, type DoctorOsa } from './doctor-mcp.js';
+import { askAndWait, doctorTools, keepDoctorEndpoint, type DoctorOsa } from './doctor-mcp.js';
 import { genieMcpServer } from './mcp-server.js';
 import { genieRoot, installDir } from './paths.js';
 import { genieWindowIcon } from './app-identity.js';
@@ -106,7 +106,8 @@ export async function runDoctor(): Promise<void> {
     const server = genieMcpServer({ registrations: doctorTools(osa, facts), port: 0 });
     const endpoint = await server.start();
     const connect = `claude mcp add --transport http genie-doctor ${endpoint.url} --header "Authorization: Bearer ${endpoint.token}"`;
-    await writeFile(join(doctorDir, 'doctor-mcp.json'), `${JSON.stringify({ url: endpoint.url, token: endpoint.token, connect }, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+    // Not waited for: on Windows it can take a moment, and the window needs nothing of it.
+    void keepDoctorEndpoint(doctorDir, endpoint, connect, (line) => console.error(line));
     console.log(`[doctor] Genie doctor mode — genie ${started.ok ? 'is running' : 'did not start'} in ${osaDir}`);
     console.log(`[doctor] Connect Claude Code: ${connect}`);
 

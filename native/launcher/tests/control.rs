@@ -34,6 +34,8 @@ fn launcher_json_says_pid_endpoint_build_and_schema() {
     assert_eq!(rec["schema"], genie_launcher::LAUNCHER_SCHEMA);
     assert_eq!(rec["build"], genie_launcher::LAUNCHER_BUILD);
     assert!(rec["endpoint"].as_str().unwrap().len() > 4);
+    // Where it is, for a window opened past it (Tynn #1456).
+    assert_eq!(rec["exe"], env!("CARGO_BIN_EXE_genie"));
 }
 
 #[test]
@@ -311,6 +313,81 @@ fn genie_with_no_arguments_opens_genie_and_a_second_asks_the_first() {
     assert!(out.status.success(), "{}", text(&out));
     let args = lines_of(&r.data.join("client-args.txt"), 3);
     assert_eq!(args.lines().nth(2), Some("--doctor"), "{args}");
+}
+
+/// A launcher that cannot read its own path still starts: its record then says nothing of it.
+#[test]
+fn a_record_without_the_launchers_own_path_is_still_a_record() {
+    let rec = genie_launcher::control::record_of("p", Err("not readable".to_string()));
+    assert_eq!(rec["pid"], std::process::id());
+    assert_eq!(rec["endpoint"], "p");
+    assert!(rec.get("exe").is_none(), "{rec}");
+    assert_eq!(genie_launcher::control::record_of("p", Ok("/x/genie".to_string()))["exe"], "/x/genie");
+}
+
+/// ONE FILE, BOTH SIDES. The launcher and the client must agree on which genie:// hosts open from outside,
+/// and on the launcher's own word beside an address; contracts/link-routes.json holds both and a test on each side reads
+/// it, so they cannot drift. The client's half is test/link-strict-reading.test.ts.
+#[test]
+fn the_shared_file_matches_what_the_launcher_opens_and_builds() {
+    use genie_launcher::control::{routed_host, window_args, ROUTED_HOSTS};
+    let fixture = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../contracts/link-routes.json")).expect("the shared file");
+    let v: Value = serde_json::from_str(&fixture).unwrap();
+    let hosts: Vec<String> = v["hostsOpenedFromOutside"].as_array().unwrap().iter().map(|h| h.as_str().unwrap().to_string()).collect();
+    assert_eq!(ROUTED_HOSTS.to_vec(), hosts, "the launcher opens exactly the hosts the file names");
+    for h in &hosts {
+        assert!(routed_host(&format!("genie://{h}/open?id=1")), "{h} is opened from outside");
+    }
+    for other in ["genie://dashboard", "genie:x", "https://example.com/", "genie://oauthx/callback"] {
+        assert!(!routed_host(other), "{other} is not opened from outside");
+    }
+    // The launcher's own word beside an address: window_args for a routed url is that word and the url, nothing more.
+    let words: Vec<String> = v["launcherWordsBesideLink"].as_array().unwrap().iter().map(|w| w.as_str().unwrap().to_string()).collect();
+    let url = format!("genie://{}/open?id=1", hosts[1]);
+    let built = window_args(&json!({ "url": url })).expect("a routed url builds");
+    assert_eq!(built, [words.clone(), vec![url]].concat(), "the launcher builds its own word(s) and the url, nothing else");
+    assert_eq!(built[..words.len()].to_vec(), words, "the file names the launcher's own word(s)");
+}
+
+/// GENIE OPENED PAST THE LAUNCHER (Tynn #1456): what that window was asked for comes to the launcher and on to the client.
+#[test]
+fn genie_open_hands_on_a_link_a_host_and_a_page_and_nothing_else() {
+    let _one = one_at_a_time();
+    let (base, r, key) = setup("open-asked");
+    install_fakes(&r, &key, &base);
+    // With no launcher running: this one becomes it, starts the host, and the first window is told the link.
+    let err = std::fs::File::create(r.data.join("open-stderr.log")).unwrap();
+    let child = genie_in(&r, &key).args(["open", "--url", "genie://workstation/open?id=1"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(err).spawn().expect("the launcher starts");
+    let _l = Launcher { child, roots: r.clone() };
+    let file = r.data.join("client-args.txt");
+    assert_eq!(lines_of(&file, 1).lines().next(), Some("--open-window genie://workstation/open?id=1"));
+    let host = genie_launcher::host::read_record(&r).expect("the host was started first").pid;
+    // With one running: it is asked, and this one ends.
+    for (n, asked, told) in [
+        (2, ["open", "--url", "genie://oauth/callback?token=x"], "--open-window genie://oauth/callback?token=x"),
+        (3, ["open", "--show", "genie://settings"], "--open-window --show genie://settings"),
+        (4, ["open", "--host", "relay:abc"], "--host relay:abc"),
+    ] {
+        let out = run(genie_in(&r, &key).args(asked));
+        assert!(out.status.success(), "{asked:?}: {}", text(&out));
+        assert_eq!(lines_of(&file, n).lines().nth(n - 1), Some(told));
+    }
+    // An address as the Linux desktop entry gives it (`Exec=genie %u`): the address alone.
+    let out = run(genie_in(&r, &key).arg("genie://workstation/open?id=2"));
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(lines_of(&file, 5).lines().nth(4), Some("--open-window genie://workstation/open?id=2"));
+    assert!(pid_alive(host), "the host was left alone");
+    // One that Genie does not open from outside opens Genie, as the desktop entry gives it.
+    let out = run(genie_in(&r, &key).arg("genie://dashboard"));
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(lines_of(&file, 6).lines().nth(5), Some("--open-window"));
+    // With something beside it, nothing: refused before a client is started, so there is no start to count.
+    assert_eq!(run(genie_in(&r, &key).args(["genie://workstation/open?id=2", "--other"])).status.code(), Some(125));
+    for bad in [["open", "--url", "https://example.com"], ["open", "--url", "genie://dashboard"], ["open", "--url", "--doctor"], ["open", "--show", "genie://elsewhere"], ["open", "--host", "--doctor"], ["open", "--else", "x"]] {
+        assert_eq!(run(genie_in(&r, &key).args(bad)).status.code(), Some(125), "{bad:?}");
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(std::fs::read_to_string(&file).unwrap().lines().count(), 6, "nothing was started for what was refused");
 }
 
 #[test]

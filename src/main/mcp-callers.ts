@@ -52,6 +52,17 @@ export function sessionCallerOf(book: CallerBook, key: string, look: { find(id: 
 export const SESSION_HEADER = 'Mcp-Param-Genie-Session';
 
 /**
+ * The header Genie's own Stop hook marks its report with: a turn ended in a Take Over window. That is a reply, not a finish, so it is
+ * told apart from an `imDone` the agent calls itself. A handler reads it as `genie-turn-end`; no tool declares it, so no model sends it.
+ */
+export const TURN_END_HEADER = 'Mcp-Param-Genie-Turn-End';
+
+/** Whether this call is the Stop hook's report, with nothing handed over. */
+export function isTurnEndReport(args: Readonly<Record<string, unknown>>, headers: Readonly<Record<string, string>>): boolean {
+    return headers['genie-turn-end'] === '1' && args['handoff'] === undefined;
+}
+
+/**
  * Genie's server as a session's `mcpServers` entry (prism-acp 0.7.0): HTTP on the loopback, the endpoint's bearer
  * token, and the agent's caller key in `SESSION_HEADER`. No endpoint (the server is not up) = no entry.
  */

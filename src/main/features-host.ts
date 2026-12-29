@@ -338,7 +338,7 @@ export class HostFeatures {
         }
         this.#check(context);
         // A look that began before another window's update ended has read what was here before it: the newer row stays (Tynn #984).
-        const own = changedRow(action), came = this.#cameSince(cameBefore).filter((what) => what !== own);
+        const own = changedRow(action), since = this.#cameSince(cameBefore), came = since.filter((what) => what !== own);
         if (action.kind.startsWith('toolchain.') && next.toolStatuses !== null) {
             const shown = this.#toolFacts.toolStatuses;
             next.toolStatuses = next.toolStatuses.map((t) => (came.includes(`${TOOL}${t.tool}`) ? shown?.find((s) => s.tool === t.tool) ?? t : t));
@@ -349,6 +349,10 @@ export class HostFeatures {
         // A caller's own lists, just read, are the newest ones: every caller sees them from here (Tynn #1066, #1237).
         if (action.kind.startsWith('toolchain.')) this.#shared = { ...this.#shared, ...Object.fromEntries(SHARED_TOOLCHAIN.filter((k) => next[k] && next[k] !== state[k]).map((k) => [k, next[k]])) };
         if (own !== null) this.#came([own]);
+        // Its own row came while its look had already gone on without it, and that is told once: read again, and nobody waits for it (Tynn #984).
+        if (own !== null && since.includes(own) && next.toolStatuses?.some((t) => t.checking && `${TOOL}${t.tool}` === own)) {
+            void this.#reprobe([own.slice(TOOL.length)]);
+        }
         if (action.kind.startsWith('toolchain.')) await this.#readAgain(came);
         // These are replies to the action that requested them, never the next read or a broadcast.
         const { inboxThread: _thread, inboxSearch: _search, servedAttachment: _attachment,

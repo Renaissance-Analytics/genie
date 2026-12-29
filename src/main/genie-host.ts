@@ -18,7 +18,7 @@ import { RestoreStates } from '../core/restore-states.js';
 import { startProgress } from '../core/start-progress.js';
 import { PROVIDER_TOOL } from '../core/cli-repair.js';
 import { featureWorkspaceFiles } from './feature-workspace-files.js';
-import { syncWorkspaceFiles } from './host-workspace-files.js';
+import { configAgain, syncWorkspaceFiles } from './host-workspace-files.js';
 import { AgentFilesHealth } from '../core/agent-files-health.js';
 import { alertAgents } from '../core/alert-diff.js';
 import { filesTrust, trustWithoutHosting } from './agent-files-trust.js';
@@ -342,7 +342,7 @@ import { CAP_GUEST_MAIL } from '../core/guest-mail.js';
 import { stationLinkOver } from './cross-station-link.js';
 import { CAP_CROSS_STATION, CROSS_STATION_MAIL, sharedWorkspaceId } from '../core/cross-station.js';
 import { deviceSocket } from './device-socket.js';
-import { configWriter, writeWorkspaceConfig } from './workspace-config-sync.js';
+import { configWriter, removeEarlierStopHook, writeWorkspaceConfig } from './workspace-config-sync.js';
 import { deviceTokenStore } from './device-tokens.js';
 import { KeyringService, restartBrowserOnUnlock } from './keyring-service.js';
 import { hostTynnRecovery, wallClockJumps } from './host-tynn-recovery.js';
@@ -380,7 +380,7 @@ import { readV1Inbox } from './v1-inbox.js';
 import { SettingsStore } from './settings-store.js';
 import { ChatDraftStore } from './chat-draft-store.js';
 import { readV1Settings } from './v1-settings.js';
-import { PRIVATE_FILE, Store, writeJsonAtomic } from './store.js';
+import { PRIVATE_FILE, savesSettled, Store, writeJsonAtomic } from './store.js';
 import { HostRegistry } from './host-registry.js';
 import { HostCouncils, councilOwner } from './host-councils.js';
 import { ownerCheckHere } from './owner-check.js';
@@ -482,6 +482,9 @@ hostErrors.install(process, say);
 const toolCalls = new AgentToolCalls();
 
 const sleepFor = (ms: number): Promise<void> => (ms > 0 ? new Promise((done) => setTimeout(done, ms)) : Promise.resolve());
+
+/** Longer than a save whose Windows helper hangs (windows-helper.ts), shorter than the launcher's own limit for a step that stands still (native/launcher/src/host.rs StopBounds). */
+const SAVES_ON_STOP_MS = 30_000;
 
 async function main(): Promise<void> {
     // FTS5 FIRST (P10.1b): a Node whose node:sqlite has none (before 22.16) refuses here, in words, with nothing bound.
@@ -3221,7 +3224,8 @@ async function main(): Promise<void> {
     if (withoutHosting) workspacesListeners.add(() => withoutHosting.workspacesChanged());
     const agentFilesTrust = filesTrust({ workspaces: () => hostRegistry.workspaceStates(), trust: hostingStack?.trust ?? withoutHosting!.trust, hosting: hostingStack !== null, health: featureFilesHealth, folderThere: nodeIsDirectory });
     const featureFiles = featureWorkspaceFiles({ mayWriteInto: (folder, source) => agentFilesTrust.may(folder, 'docs', source), settings, health: featureFilesHealth,
-        tools: () => mcp?.status().tools ?? [], tracking: () => tynnAccountNow?.status().signedIn ? 'tynn' : 'files' });
+        tools: () => mcp?.status().tools ?? [], tracking: () => tynnAccountNow?.status().signedIn ? 'tynn' : 'files', notWritten: (folder) => filesAgain.notWritten(folder) });
+    const filesAgain = configAgain({ write: (path) => featureConfig(path), there: (path) => hostRegistry.workspaceStates().some((w) => w.path === path && !w.asleep), changed: (path) => { void featureFiles.syncAgentDocs(path); } });
     const featureConfig = async (workspacePath: string, source: import('../core/agent-files-health.js').SyncSource = 'start') => {
         if (!await agentFilesTrust.may(workspacePath, 'config', source)) return [];
         const endpoint = mcp?.endpoint();
@@ -3237,6 +3241,7 @@ async function main(): Promise<void> {
         } }));
         if (results.some((r) => !r.ok)) await agentFilesTrust.may(workspacePath, 'config', source); // Its folder went meanwhile: written when it is back.
         featureFilesHealth.config(workspacePath, [...results], Date.now(), source);
+        filesAgain.heard(workspacePath, results);
         return results;
     };
     const featureIssueWatch = new IssueWatchReplica();
@@ -4302,11 +4307,13 @@ async function main(): Promise<void> {
     {
         let stopWorkspaceFiles: (() => void) | null = null;
         let stopped = false;
-        clocks.push({ stop: () => { stopped = true; stopWorkspaceFiles?.(); agentFilesTrust.close(); void withoutHosting?.close(); } });
+        clocks.push({ stop: () => { stopped = true; stopWorkspaceFiles?.(); filesAgain.stop(); agentFilesTrust.close(); void withoutHosting?.close(); } });
         void mcp.ready().then(() => {
             if (stopped) return;
             stopWorkspaceFiles = syncWorkspaceFiles({
                 workspaces: () => phoneRegistry.listWorkspaces(),
+                everyWorkspace: () => hostRegistry.workspaceStates(),
+                removeEarlierHook: (path) => withConfig(path, () => removeEarlierStopHook(path)),
                 onWorkspacesChanged: (listener) => phoneRegistry.subscribe(() => listener()),
                 tynnSignedIn: () => tynnAccountNow?.status().signedIn === true,
                 onTynnChanged: (listener) => {
@@ -4498,6 +4505,10 @@ async function main(): Promise<void> {
             await takeOverFilesGone();
             // After every door mail comes in by, and before the next host may open it (Tynn #1257).
             await own.inbox.close();
+            // What is still being saved lands before this host ends itself (Tynn #1397): a phone's last connection, a renewed sign-in.
+            stopping.step('saves');
+            const unsaved = await savesSettled(SAVES_ON_STOP_MS);
+            if (unsaved > 0) lifecycleLog(`host shutdown: ${unsaved} file(s) were still being saved after ${SAVES_ON_STOP_MS / 1000} s`);
             // From here nobody can reach this host and the next one may start, which takes this one's saves for over (Tynn #1338):
             // so a record that cannot be removed does not stop it from ending.
             server.close();
