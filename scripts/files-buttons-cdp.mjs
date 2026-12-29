@@ -83,7 +83,7 @@ try {
     }, kind, words), 20_000);
     const mouse = async (s, button) => { if (!s) return false; for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await p.send('Input.dispatchMouseEvent', { type, x: s.x, y: s.y, button: type === 'mouseMoved' ? 'none' : button, clickCount: type === 'mouseMoved' ? 0 : 1 }); return true; };
     /** The tree goes away with the file it opens; it is brought back for the next. */
-    const tree = async () => (await p.evaluate(() => document.querySelector('[data-react-fancy-tree-node]') !== null)) || await click(p, TREE);
+    const tree = async () => (await has(p, '[data-files-tree]', 1_000) || await click(p, TREE)) && await has(p, '[data-react-fancy-tree-node]', 30_000);
     const pick = async (name) => await tree() && await mouse(await spot('row', name), 'left');
     const menu = async (name, entry) => await tree() && await mouse(await (name === null ? spot('empty', '') : spot('row', name)), 'right') && await mouse(await spot('entry', entry), 'left');
     const opened = async (name) => await pick(name) && Boolean(await until(async () => (await typed())?.includes(name.split('.')[0]) && await has(p, tab(name), 500), 20_000));
