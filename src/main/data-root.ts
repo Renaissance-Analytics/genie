@@ -169,6 +169,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     machine('runtime/mobile-tls/', 'this machine’s tailnet certificate', { names: ['cert.pem', 'key.pem'] }),
 
     // --- MACHINE: what is running, and what the last run left ---------------------------------------------------------
+    machine('runtime/meter/', 'Windows: the counter’s own copy of the launcher’s program (Tynn #1439)'),
     machine('runtime/children.json', 'the processes this host started'),
     machine('runtime/ptys.json', 'the terminals this host holds'),
     machine('runtime/safe-mode.json', 'whether the last run ended cleanly', { atStart: true }),

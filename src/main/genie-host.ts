@@ -102,6 +102,7 @@ import { setGitReadPolicy, trustAwarePolicy } from './git-read-policy.js';
 import { writeGenieInstructions } from './genie-instructions.js';
 import { SpawnLedger } from './spawn-ledger.js';
 import { startSpawnRelay, type SpawnRelay } from './spawn-relay.js';
+import { ComputerLoadHost, loadReaderHere, ptyOwnersOf, TerminalOpeners, toldAside } from './computer-load-host.js';
 import { routeExecThroughSpawnHost, SpawnHostClient } from './spawn-host-client.js';
 import { setGitExecRoute } from './git-exec.js';
 import { ProcessSupervisor, osPidAlive } from './process-supervisor.js';
@@ -1082,6 +1083,26 @@ async function main(): Promise<void> {
     // The book as the host's own `processes` tool reads and drives it: the service's list, its actions in place.
     const hostBook = new ProcessBookReplica((method, args) => processesService.call(method, args));
     processesService.onEvent((dump) => hostBook.rebase(dump));
+    // WHAT USES THIS COMPUTER, AND WHO STARTED IT (Tynn #1439): told of every program this host starts, before the first is.
+    const openers = new TerminalOpeners(() => terminalHost.list());
+    const workspaceNamed = (id: string): string | null => { const w = hostRegistry.workspace(id); return w ? workspaceNameFor(w.path) : null; };
+    const loadReader = loadReaderHere(join(runtime, 'meter'));
+    const computerLoad = loadReader === null ? null : new ComputerLoadHost({
+        reader: loadReader,
+        agent: (id) => { const record = hostRegistry.find(id as AgentId); return record === null ? null : { name: record.name, workspace: workspaceNamed(record.workspaceId) ?? record.workspaceId }; },
+        ptyOwners: () => {
+            const takenOver = new Map(Object.entries(takeOverHost.live()).map(([agentId, t]) => [t.terminalId, agentId]));
+            return ptyOwnersOf({
+                terminals: terminalHost.list(), supervised: processSupervisor.list(), kept: hostBook.list(),
+                openedBy: (id) => takenOver.get(id) ?? openers.of(id), workspace: workspaceNamed,
+            });
+        },
+        log: lifecycleLog,
+        later: (fn, ms) => { const t = setTimeout(fn, ms); t.unref(); return () => { clearTimeout(t); }; },
+    });
+    computerLoad?.start();
+    /** For the code that starts and ends agents and terminals: nothing that goes wrong in counting reaches it. */
+    const loadTold = toldAside(computerLoad, lifecycleLog);
     /** What tells the host summary (below) to read again: the relay host's role, and the Tynn account (Tynn #954, 2g-3a). */
     const summaryPokes = new Set<() => void>();
     const pokeSummary = (): void => { for (const l of [...summaryPokes]) l(); };
@@ -2650,11 +2671,13 @@ async function main(): Promise<void> {
                 spawnLedger.record({ kind: 'agent', ownerId: agentId, run, processes });
                 lifecycleLog(`spawn kind=agent owner=${agentId} run=${run} pids=${describeProcesses(processes)}`);
             },
+            launched: (agentId, run, pids) => { loadTold.agentStarted(agentId, run, pids); },
             phase: (agentId, run, phase) => { lifecycleLog(`agent start owner=${agentId} run=${run} phase=${phase}`); },
             // WHY each run started (Tynn #1085): one line per run, so a restart of every agent at once can be traced.
             starting: (agentId, run, why) => { lifecycleLog(agentRunLine(agentId, run, why)); },
             ended: (agentId, run, verdict) => {
                 hostingNow?.processEnded();
+                loadTold.agentEnded(agentId, run);
                 if (verdict.verified) {
                     spawnLedger.forget('agent', agentId, run);
                     lifecycleLog(`exit kind=agent owner=${agentId} run=${run} verified ended=${verdict.ended}`);
@@ -4055,6 +4078,9 @@ async function main(): Promise<void> {
         councils: councils.forAgents,
         // THE AGENTS' `compliance` (Tynn #512): each agent's own workspace, and nothing that lets a file through to git.
         compliance,
+        // `computerLoad` (Tynn #1439): the genie agent sees everybody's programs, any other its own.
+        ...(computerLoad ? { computerLoad } : {}),
+        openedBy: (terminalId, agentId) => { openers.opened(terminalId, agentId); },
         // THE AGENTS' `mail` (Genie Mail G6): the inbox book and the shared Mailpit, both this host's.
         ...(hostingStack?.mail ? { mail: hostingStack.mail } : {}),
         // THE AGENTS' `sites` AND `services` (Tynn #444): this host's own hosting (P5a) under its own supervisor — what the
@@ -4179,7 +4205,12 @@ async function main(): Promise<void> {
             if (profile !== 'processes') ownChildren[profile].linkDown(`the ${profile} spawn host exited`);
         },
         log: (line) => { say(line); lifecycleLog(line); },
-        onPtys: writePtys,
+        onPtys: (ptys) => {
+            writePtys(ptys);
+            loadTold.ptys(ptys);
+            openers.changed();
+        },
+        onChildStart: (profile, pid) => { loadTold.spawnHost(profile, pid); },
     });
 
     // This host's OWN endpoint (a local socket or pipe, token-checked): every window here is local — the only kind asked to
@@ -4310,6 +4341,7 @@ async function main(): Promise<void> {
             } catch (error) {
                 lifecycleLog(`host shutdown: its record could not be removed: ${error instanceof Error ? error.message : String(error)}`);
             }
+            loadTold.stop();
             stopping.step('exit');
             // THE CLEAN-EXIT MARKER, LAST (Tynn #386): everything above ended; its absence at the next boot is safe mode.
             safeMode.writeCleanExit(why);
