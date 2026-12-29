@@ -3,6 +3,7 @@ import { machineLabel } from '../../core/browser-machines.js';
 import { BrowserQuestionModal } from './BrowserQuestionModal.js';
 import { BrowserSitesRow } from './BrowserSitesRow.js';
 import type { CSSProperties, RefObject } from 'react';
+import { useAddress } from '../typed.js';
 import type { BrowserSnapshot } from '../../main/genie-browser-window.js';
 
 /**
@@ -117,23 +118,8 @@ export function GenieBrowserChrome(p: GenieBrowserChromeProps) {
                         <Select list={machines.map((m) => ({ value: m.key, label: machineLabel(m) }))} value={s.machine} onValueChange={p.onMachine} aria-label="Show the sites of" />
                     </div>
                 ) : null}
-                {/* Keyed by the page: the field shows where the view IS (a link, a redirect, back), never a stale entry. */}
-                <form
-                    key={`${s.machine ?? ''}:${active?.id ?? ''}:${active?.url ?? ''}`}
-                    className="flex-1"
-                    onSubmit={(e) => { e.preventDefault(); p.onNavigate(String(new FormData(e.currentTarget).get('address') ?? '')); }}
-                >
-                    <Input
-                        name="address"
-                        type="text"
-                        data-browser-address=""
-                        defaultValue={active?.url ?? ''}
-                        placeholder="site.gen or localhost:3000"
-                        spellCheck={false}
-                        autoComplete="off"
-                        leading={<span data-browser-lock="" className="text-[var(--success)]"><Icon name="lock" size="xs" /></span>}
-                    />
-                </form>
+                {/* One field for each tab: it shows where the view IS (a link, a redirect, back), and keeps what is being typed. */}
+                <AddressField key={`${s.machine ?? ''}:${active?.id ?? ''}`} url={active?.url ?? ''} onNavigate={p.onNavigate} />
                 {p.onOpenInYourBrowser && s.elsewhere !== true && onScreenHost && /\.gen$/i.test(onScreenHost) ? (
                     <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-browser-nav="open-in-your-browser" aria-label="Open in your browser" title={`Open ${onScreenHost} in your normal browser (Genie asks your computer once if it needs to)`} onClick={() => { void p.onOpenInYourBrowser!(onScreenHost); }} className={`${chromeButton} flex items-center gap-1 text-xs`}>
                         <Icon name="globe" size="xs" />
@@ -163,6 +149,24 @@ export function GenieBrowserChrome(p: GenieBrowserChromeProps) {
                 {active === null ? <Welcome sites={s.sites} labels={s.siteLabels ?? {}} elsewhere={s.elsewhere === true ? machines.find((m) => m.key === s.machine)?.name : undefined} onOpen={p.onOpen} /> : null}
             </div>
         </div>
+    );
+}
+
+function AddressField({ url, onNavigate }: { url: string; onNavigate: (address: string) => void }) {
+    const address = useAddress(url);
+    return (
+        <form className="flex-1" onSubmit={(e) => { e.preventDefault(); address.opened(); onNavigate(address.value); }}>
+            <Input
+                name="address"
+                type="text"
+                data-browser-address=""
+                {...address.props}
+                placeholder="site.gen or localhost:3000"
+                spellCheck={false}
+                autoComplete="off"
+                leading={<span data-browser-lock="" className="text-[var(--success)]"><Icon name="lock" size="xs" /></span>}
+            />
+        </form>
     );
 }
 

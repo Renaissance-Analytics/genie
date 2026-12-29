@@ -6,6 +6,7 @@ import type { BuiltinTool } from './builtin-tool.js';
 import { AGENT_TOOLS } from './mcp-tools-agents.js';
 import { ATTENTION_TOOLS } from './mcp-tools-attention.js';
 import { COMPLIANCE_TOOLS } from './mcp-tools-compliance.js';
+import { COMPUTER_LOAD_TOOLS } from './mcp-tools-computer-load.js';
 import { COUNCIL_TOOLS } from './mcp-tools-council.js';
 import { FLOWS_TOOLS } from './mcp-tools-flows.js';
 import { HOSTING_TOOLS } from './mcp-tools-hosting.js';
@@ -21,7 +22,7 @@ import { PERSON_ONLY_TOOLS } from '../core/gapp-grants.js';
 
 /**
  * GENIE'S OWN ELEMENTS IN THE CATALOG (ADF A2, Tynn #446; spec .ai/plans/specs/adf-sdk.md). Builtins go through the SAME
- * path as anyone's: the 17 builtin MCP tools (each module's compiled declarations) are one package, `ai.genie.core`, and
+ * path as anyone's: the 18 builtin MCP tools (each module's compiled declarations) are one package, `ai.genie.core`, and
  * each of the five official plugins is its own package, normalized from its manifest exactly as an installed plugin's
  * is — and every one of them passes A1's validator (core/catalog.ts) or the catalog does not start. `allGenieTools`
  * (main/mcp-registrations.ts) offers what this catalog holds.
@@ -30,10 +31,10 @@ import { PERSON_ONLY_TOOLS } from '../core/gapp-grants.js';
 export const BUILTIN_PACKAGE_ID = 'ai.genie.core';
 const BUILTIN_VERSION = '2.0.0';
 
-/** The builtin tools, in the order agents have always been offered them (`playwright`, Tynn #846, then `council`, Tynn #865, then `compliance`, Tynn #512, last). */
+/** The builtin tools, in the order agents have always been offered them (`playwright`, Tynn #846, then `council`, Tynn #865, then `compliance`, Tynn #512, then `computerLoad`, Tynn #1439, last). */
 export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
     ...GENIE_TOOLS, ...MORE_TOOLS, ...ATTENTION_TOOLS, ...HOSTING_TOOLS, ...PROCESS_TOOLS, ...FLOWS_TOOLS, ...MAIL_TOOLS,
-    ...AGENT_TOOLS, ...WORKSPACE_TABS_TOOLS, ...PAGES_TOOLS, ...PLAYWRIGHT_TOOLS, ...COUNCIL_TOOLS, ...COMPLIANCE_TOOLS,
+    ...AGENT_TOOLS, ...WORKSPACE_TABS_TOOLS, ...PAGES_TOOLS, ...PLAYWRIGHT_TOOLS, ...COUNCIL_TOOLS, ...COMPLIANCE_TOOLS, ...COMPUTER_LOAD_TOOLS,
 ];
 
 /** A package as it is handed to `Catalog.register`: plain data, validated there. */

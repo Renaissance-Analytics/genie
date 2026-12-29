@@ -1,0 +1,71 @@
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { refusalReason } from './site-actions.js';
+
+/**
+ * WHAT THE PERSON TYPED STAYS (Tynn #1287). Three small keepers for the fields and forms of the window; src/core/typed-text.ts
+ * names every field and what becomes of its words.
+ */
+
+/**
+ * A field over a value the host holds. Untouched it follows the host; typed in, it keeps what was typed until the host holds the
+ * same, or `put` sets it. So a change from elsewhere never takes the words away.
+ */
+export function useTyped<T>(now: T): { readonly value: T; readonly put: (value: T) => void } {
+    const [typed, setTyped] = useState<{ readonly value: T } | null>(null);
+    useEffect(() => { setTyped((t) => (t !== null && Object.is(t.value, now) ? null : t)); }, [now]);
+    return { value: typed === null ? now : typed.value, put: (value) => setTyped(Object.is(value, now) ? null : { value }) };
+}
+
+/**
+ * A browser's address field. It says where the page is, until the person types in it: then a page that moves by itself leaves it
+ * alone. Escape puts the page's address back. Once opened, or left behind for the page, it says where the page is again.
+ */
+export function useAddress(url: string) {
+    const [typed, setTyped] = useState<string | null>(null);
+    const field = useRef({ here: false, sent: false });
+    useEffect(() => { if (!field.current.here || field.current.sent) setTyped(null); field.current.sent = false; }, [url]);
+    return {
+        value: typed ?? url,
+        opened: () => { field.current.sent = true; },
+        props: {
+            value: typed ?? url,
+            onValueChange: (text: string) => { field.current.sent = false; setTyped(text); },
+            onFocus: () => { field.current.here = true; },
+            onBlur: () => { field.current.here = false; },
+            onKeyDown: (event: KeyboardEvent) => { if (event.key === 'Escape') setTyped(null); },
+        },
+    };
+}
+
+/** Why the host said no, or `null` for a yes. */
+export async function refusalOf(ask: () => unknown): Promise<string | null> {
+    try {
+        const answer = await ask();
+        if (answer === null || typeof answer !== 'object' || !('ok' in answer) || answer.ok !== false) return null;
+        return 'reason' in answer && typeof answer.reason === 'string' ? answer.reason : 'It was not saved, and nothing said why.';
+    } catch (error) { return refusalReason(error); }
+}
+
+/** A form's one question to the host: asked once at a time, `done` only after a yes, and a no kept until the next try. */
+export function useSend(): { readonly busy: boolean; readonly refused: string | null; readonly send: (ask: () => unknown, done: () => void) => Promise<void> } {
+    const [state, setState] = useState<{ busy: boolean; refused: string | null }>({ busy: false, refused: null });
+    const waits = useRef(false), shown = useRef(false);
+    useEffect(() => { shown.current = true; return () => { shown.current = false; }; }, []);
+    const send = async (ask: () => unknown, done: () => void): Promise<void> => {
+        if (waits.current) return;
+        waits.current = true;
+        setState({ busy: true, refused: null });
+        const refused = await refusalOf(ask);
+        waits.current = false;
+        // Closed by the person meanwhile: its answer is not the next form's.
+        if (!shown.current) return;
+        setState({ busy: false, refused });
+        if (refused === null) done();
+    };
+    return { ...state, send };
+}
+
+/** The no, beside the field it is about. */
+export function FormRefused({ reason }: { reason: string | null }) {
+    return reason === null ? null : <p role="alert" data-form-refused="" className="m-0 text-xs text-[var(--danger)]">{reason}</p>;
+}

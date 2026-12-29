@@ -117,6 +117,8 @@ export interface DeckItem {
     noteHint?: string | undefined;
     /** The folder one of its answers takes out of git, as its words name it, to say once it is done (Tynn #1207). */
     takesOut?: string | undefined;
+    /** The answer that came back because it would do more than was said: it is asked for anew, and is no retry (Tynn #1225). */
+    asksAnew?: string | undefined;
     /** The provider it is about (a rate-limit notice: `claude`), drawn as its logo — never an account name or address (Tynn issue #770). */
     provider?: string | undefined;
     /**
