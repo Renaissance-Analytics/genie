@@ -14,7 +14,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { NODE_LTS_DEFAULT, nodeBinaryRel, nodeNpmCliRel } from '../src/core/node-versions.js';
+import { nodeBinaryRel, nodeNpmCliRel } from '../src/core/node-versions.js';
+import { liveVersions } from './live-languages.js';
 import { installNodeVersion, listNodeVersions, removeNodeVersion, type NodeVersionsPorts } from '../src/main/node-versions.js';
 import { httpFetchOver, nodePhpVersionsFs } from '../src/main/php-versions.js';
 const liveFetch = httpFetchOver(fetch);
@@ -33,7 +34,7 @@ async function main(): Promise<void> {
         platform, arch: process.arch === 'arm64' ? 'arm64' : 'x64', root, fs: nodePhpVersionsFs(), run,
         fetchBytes: liveFetch.bytes, fetchText: liveFetch.text, progress: (s) => { if (s) console.log(`    … ${s}`); },
     };
-    const V = NODE_LTS_DEFAULT;
+    const V = (await liveVersions('node'))[0]!;
 
     console.log('1. a tampered SHASUMS256.txt');
     const tampered = await installNodeVersion(V, true, { ...ports, fetchText: async (u) => { const r = await liveFetch.text(u); return r.ok ? { ok: true, body: r.body.replace(/^[0-9a-f]{64}(?=\s+node-v)/gm, 'f'.repeat(64)) } : r; } });
