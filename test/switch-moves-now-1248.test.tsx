@@ -20,7 +20,8 @@ import { ChatFlyout } from '../src/renderer/components/ChatFlyout.js';
  * A SWITCH OF ACCOUNTS MOVES EVERY AGENT, BUSY ONES TOO (Tynn #1248; the owner: "Why does switching accounts not actually switch
  * the account?"). An agent moved only when all its work was over, so one that is always busy stayed on the old account for hours.
  *
- * Now each moves at the end of the tool call it is in, and after 30 seconds at the latest; its background agents, shells and
+ * Now each that works moves at the end of the tool call it is in, and after 30 seconds at the latest (one that does nothing goes with its
+ * next work: test/idle-waits-1480.test.ts); its background agents, shells and
  * scheduled jobs are handed to the new run; and the header and the chat say each step: switching, restarting, running, or why not.
  *
  * The clock is faked for setTimeout only; `clock` counts what it was stepped by. Fixtures name no person.
@@ -127,6 +128,8 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
         };
         // What genie-host does on a switch.
         const switchTo = (to: AccountRecord) => { active = to; host.accountChanged(provider); host.accountSwitched(provider, { account: to, headroom: null }); };
+        /** The same, and nobody waits for work: the person moves them now. */
+        const moveTo = (to: AccountRecord) => { switchTo(to); host.moveNow(provider); };
         const of = (id: AgentId) => runs.filter((r) => r.agent === id);
         const said = (run: Run | undefined) => (run?.prompts ?? []).map(textOf).join('\n');
         const account = (id: AgentId) => host.probe(id)?.account as Record<string, unknown> | undefined;
@@ -148,7 +151,7 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
             look();
             return { seen, look };
         };
-        return { A, B, host, runs, start, switchTo, of, said, account, thread, chat, watch };
+        return { A, B, host, runs, start, switchTo, moveTo, of, said, account, thread, chat, watch };
     }
 
     const fake = () => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); };
@@ -272,14 +275,14 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
         });
     });
 
-    it('one mid-turn, one with a background agent and one with a background shell are all on the new account within 30 seconds, on their conversations, and told what was stopped', async () => {
+    it('one mid-turn, one with a background agent and one mid-turn with a background shell are all on the new account within 30 seconds, on their conversations, and told what was stopped', async () => {
         fake();
         const w = world(), ids = [w.start('atlas'), w.start('wren'), w.start('kora')];
         for (const id of ids) w.host.prompt(id, 'work', 'you');
         w.of(ids[0]!)[0]!.events.onUpdate?.(build);
         w.of(ids[1]!)[0]!.events.onUpdate?.(subagent);
         for (const u of shell) w.of(ids[2]!)[0]!.events.onUpdate?.(u);
-        for (const id of ids.slice(1)) w.of(id)[0]!.events.onTurnEnd?.(REPLIED);
+        w.of(ids[1]!)[0]!.events.onTurnEnd?.(REPLIED);
         w.switchTo(w.B);
         const all = () => ids.every((id) => w.of(id).length === 2);
         await step(STEP_S * 1_000 + ids.length * GAP_MS, all);
@@ -292,9 +295,10 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
         expect(w.host.stillOn('claude')).toEqual([]);
     });
 
-    it('twenty agents switched at once do not start in the same second, and all move', async () => {
+    it('twenty agents at work, switched at once, do not start in the same second, and all move', async () => {
         fake();
         const w = world(), ids = Array.from({ length: 20 }, (_, i) => w.start(`agent${i}`));
+        for (const id of ids) { w.host.prompt(id, 'work', 'you'); w.of(id)[0]!.events.onUpdate?.(says('Looking')); }
         w.switchTo(w.B);
         await step(20 * GAP_MS + 2_000, () => w.runs.length === 40);
         const at = ids.map((id) => w.of(id)[1]?.at ?? -1).sort((a, b) => a - b);
@@ -432,7 +436,7 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
         it.each([['refused at once', false], ['ended while starting', true]] as const)('%s on the new account: it is back on the old one, and the chat and the header say why', async (_how, deferred) => {
             fake();
             const w = world(deferred ? { deferred } : { failOn: 'Account 2' }), id = w.start();
-            w.switchTo(w.B);
+            w.moveTo(w.B);
             await step(1_000, () => w.runs.length === 2);
             if (deferred) {
                 w.runs[1]!.events.onProtocolError?.('its command was not found', { recoverable: false });
@@ -490,7 +494,7 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
         it('a message typed before Claude has answered is held, and goes to the account it came back to when Claude quits', async () => {
             fake();
             const w = world({ deferred: true, initializes: true }), id = w.start();
-            w.switchTo(w.B);
+            w.moveTo(w.B);
             await comes(() => w.runs.length === 2);
             w.runs[1]!.ready(true);
             await step(1_000);
@@ -511,7 +515,7 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
         it('a message typed before Claude has answered reaches it once, as soon as it has', async () => {
             fake();
             const w = world({ deferred: true, initializes: true }), id = w.start();
-            w.switchTo(w.B);
+            w.moveTo(w.B);
             await comes(() => w.runs.length === 2);
             w.runs[1]!.ready(true);
             await step(1_000);
@@ -527,7 +531,7 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
         it('it runs and never answers: waited for 30 seconds, and then it is given what waits', async () => {
             fake();
             const w = world({ deferred: true, initializes: true }), id = w.start();
-            w.switchTo(w.B);
+            w.moveTo(w.B);
             await comes(() => w.runs.length === 2);
             w.runs[1]!.ready(true);
             await step(1_000);
@@ -542,7 +546,7 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
         it('it failed and its process does not end: it goes back all the same', async () => {
             fake();
             const w = world({ deferred: true, initializes: true }), id = w.start();
-            w.switchTo(w.B);
+            w.moveTo(w.B);
             await comes(() => w.runs.length === 2);
             w.runs[1]!.ready(true);
             await step(1_000);
@@ -557,7 +561,7 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
         it('switched back while it waits: it moves back once Claude has answered, and the message goes there', async () => {
             fake();
             const w = world({ deferred: true, initializes: true }), id = w.start();
-            w.switchTo(w.B);
+            w.moveTo(w.B);
             await comes(() => w.runs.length === 2);
             w.runs[1]!.ready(true);
             await step(1_000);
@@ -575,7 +579,7 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
             fake();
             const w = world(at === 'spawn' ? { failOn: 'Account 2' } : { deferred: true, initializes: at === 'answer' }), id = w.start();
             const { seen, look } = w.watch(id);
-            w.switchTo(w.B);
+            w.moveTo(w.B);
             await comes(() => w.runs.length >= 2);
             if (at !== 'spawn') {
                 const run = w.runs[1]!;
@@ -601,7 +605,7 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
             fake();
             const w = world({ failOn: 'Account 2' }), ids = [w.start('atlas'), w.start('vega'), w.start('lyra')];
             const { seen } = w.watch(...ids);
-            w.switchTo(w.B);
+            w.moveTo(w.B);
             await comes(() => w.host.failedMoves()[0]?.count === 3);
             const [one, ...more] = w.host.failedMoves();
             expect([one!.count, one!.from, one!.said.length, more]).toEqual([3, ['Account 1'], 1, []]);
@@ -611,7 +615,7 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
             await step(500);
             expect(w.host.failedMoves()).toEqual([]);
             await step(500);
-            w.switchTo(w.B);
+            w.moveTo(w.B);
             await comes(() => w.host.failedMoves()[0]?.count === 3);
             expect(w.host.failedMoves()[0]!.at).toBeGreaterThan(one!.at);
         });
@@ -620,7 +624,7 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
             fake();
             const w = world({ failOn: (_account, run) => run > 1 }), id = w.start();
             const { seen, look } = w.watch(id);
-            w.switchTo(w.B);
+            w.moveTo(w.B);
             await comes(() => w.runs.length === 3);
             await comes(() => { look(); return seen.states.at(-1) === 'broken'; });
             expect(seen.states.at(-1)).toBe('broken');
@@ -656,7 +660,7 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
         it('its old process could not be ended: the person is told, and no second one is started', async () => {
             fake();
             const w = world({ keepsRunning: true }), id = w.start();
-            w.switchTo(w.B);
+            w.moveTo(w.B);
             await step(60_000, () => w.host.refusals.has(id));
             expect(w.host.refusals.get(id)).toMatch(/still running/);
             expect(w.runs).toHaveLength(1);
@@ -665,7 +669,7 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
         it('an agent that stays says so in its chat, not only in its stream', async () => {
             fake();
             const w = world({ failOn: 'Account 2' }), id = w.start();
-            w.switchTo(w.B);
+            w.moveTo(w.B);
             await arrives(() => w.chat(id).join('\n'), 'keeps running on Account 1');
         });
     });

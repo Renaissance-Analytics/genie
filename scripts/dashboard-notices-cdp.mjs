@@ -193,6 +193,8 @@ const env = {
     LOCALAPPDATA: join(home, 'AppData', 'Local'),
     XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local', 'share'),
     GENIE2_CODEX_BINARY: stub, GENIE_PAGE_PROBE: '1',
+    // A test machine that cannot install a browser would add an ask of its own to every count here.
+    GENIE_PLAYWRIGHT_AUTO_INSTALL: '0',
     PATH: `${bin}${delimiter}${nodeDir}${delimiter}${process.env.PATH ?? ''}`,
 };
 const electron = createRequire(import.meta.url)('electron');
@@ -281,6 +283,8 @@ const toastCard = (id) => [(i) => {
     const t = document.querySelector(`[data-toast-column] [data-notice-toast="${CSS.escape(i)}"]`);
     return t ? { cls: t.getAttribute('data-notice-class'), needs: Boolean(t.querySelector('[data-notice-needs]')), text: t.textContent, buttons: [...t.querySelectorAll('button')].map((b) => (b.textContent ?? '').trim()).filter(Boolean) } : null;
 }, id];
+/** In a small page one card is open and the others are a line each (Tynn #1435): this one is opened, as a click on its line does. */
+const openCard = async (id) => { await ev([(i) => { document.querySelector(`[data-toast-column] [data-toast-line="${CSS.escape(i)}"]`)?.click(); return true; }, id]); await sleep(400); };
 const onBoard = (id) => [(i) => Boolean(document.querySelector(`[data-surface="dashboard"] [data-deck-item="${CSS.escape(i)}"]`)), id];
 
 /**
@@ -463,6 +467,8 @@ try {
     const after = await waitFor('the rail badge to rise', `${badge} === 'folded:2'`, 10_000) ? await ev(badge) : await ev(badge);
     proof.seen.badgeAfter = after;
     check('12. the rail’s Dashboard badge rose with it (by one: 1 before, 2 now)', before === 'folded:1' && after === 'folded:2', { before, after });
+    // The ask itself, its title plain words (Tynn #1435, genie#2263).
+    if (card !== null) await openCard(card.id);
     await shot('5-action-toast-terminal-1050');
     await sleep(15_000);
     check('13. an ACTION toast does not time out: still there after the INFO time and more', (await ev(reachCount)) > 0);
@@ -512,6 +518,24 @@ try {
     check('17b. the detail floats over the page (not inside the row), fully in view at 1050, with one heading', detail !== null && !detail.inRow && detail.inView && detail.heading === 'Security alert · 3 alerts', { inRow: detail?.inRow, inView: detail?.inView, heading: detail?.heading });
     check('18. and opening it cleared NOTHING: the row is still unseen', await ev([(s) => document.querySelector(s)?.getAttribute('data-cue-seen') === 'false', rowSel]));
     await shot('8-security-row-detail-1050');
+    // WITH A REAL MOUSE (Tynn #1285): a press, then its release. Either button closes the detail it opened, and it stays closed: the
+    // press is not first an outside press that closes and then a click that opens again.
+    const detailUp = () => ev(`document.querySelector('[data-cue-detail]') !== null`);
+    const press = async (sel) => {
+        const at = await ev([(s) => { const e = document.querySelector(s); const b = e?.getBoundingClientRect(); if (!b || b.width === 0) return null; const x = b.x + b.width / 2; const y = b.y + b.height / 2; const top = document.elementFromPoint(x, y); return top && e.contains(top) ? { x, y } : null; }, sel]);
+        if (!at) return false;
+        const mouse = (type, button, clickCount) => cdp.send('Input.dispatchMouseEvent', { type, ...at, button, clickCount });
+        await mouse('mouseMoved', 'none', 0); await mouse('mousePressed', 'left', 1); await sleep(80); await mouse('mouseReleased', 'left', 1);
+        await sleep(800);
+        return true;
+    };
+    for (const [n, name, act] of [['18a', 'Review', '[data-activity-act="review"]'], ['18b', 'Open', '[data-cue-open]']]) {
+        const sel = `${rowSel} ${act}`;
+        const was = await detailUp();
+        const first = await press(sel); const closed = !(await detailUp());
+        const second = await press(sel); const again = await detailUp();
+        check(`${n}. a real press on ${name} with the detail open closes it, and it stays closed; the next press opens it`, was && first && closed && second && again, { was, first, closed, second, again });
+    }
     await ev(`(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return true; })()`);
     // WHAT A CLEAR DOES (Tynn #1481): the row leaves the list. What it asks of the person is not over: its toast and the counts
     // beside it stay until it is handled (Tynn #1068), so the alert stops asking only when it is put away.
@@ -607,6 +631,7 @@ try {
     check('28. several alerts that need the person are exactly one toast, ACTION, saying how many, with Dismiss all', groupUp && groupToasts.length === 1 && groupSays?.cls === 'action' && groupSays.needs && groupSays.text.includes(`${SEVERAL.length} security alerts need you`) && groupSays.buttons.includes('Dismiss all'), { groupToasts, groupSays });
     const countIs = await counted();
     check('28a. counted once: Needs you and the rail say one for all of them, and one for each other ask', countIs.folded === null && countIs.chip === countIs.others + 1 && countIs.rail === `folded:${countIs.others + 1}`, countIs);
+    await openCard(SEC_GROUP);
     const wideRead = await ev(readLines(groupCard, '[data-deck-line]', false));
     proof.seen.severalAt1050 = wideRead;
     check('28b. at 1050 wide every title and reason is in view at once: none cut off, none covered', allRead(wideRead, inNotice), wideRead);
@@ -616,6 +641,7 @@ try {
 
     await size(760, 900);
     await sleep(600);
+    await openCard(SEC_GROUP);
     const narrowRead = await ev(readLines(groupCard, '[data-deck-line]', true));
     proof.seen.severalNarrow = narrowRead;
     check('29. in a narrow window every title and reason can be read: nothing wider than the card, none cut off, none covered', allRead(narrowRead, inNotice) && narrowRead.box.left >= 0 && narrowRead.box.right <= 760, narrowRead);
@@ -684,6 +710,7 @@ try {
     await tab('agents');
     await sleep(Math.max(0, appBegan + 100_000 - Date.now()));
     const quiet = await ev([(id) => window.genieTest.snapshot().then((s) => { const i = (s.deckItems ?? []).find((x) => x.id === id); return i ? { listed: i.listed ?? null, why: i.why ?? null } : null; }), secId(SEC_UNOFFERED)]);
+    await openCard(SEC_GROUP);
     const stillSeveral = await ev(readLines(groupCard, '[data-deck-line]', true));
     check('32. an alert no agent has, kept from before the start with Tynn not heard from, asks nobody: listed, and not in the notice', quiet?.listed === 'quiet' && stillSeveral?.lines.length === SEVERAL.length && !stillSeveral.lines.some((l) => l.text.includes(SEC_UNOFFERED.title)) && (await ev(securityToasts)).length === 1, { quiet, lines: stillSeveral?.lines.map((l) => l.text) });
 

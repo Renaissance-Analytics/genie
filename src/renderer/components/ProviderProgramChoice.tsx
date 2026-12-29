@@ -1,29 +1,18 @@
-import { Button } from '@particle-academy/react-fancy';
 import { useState } from 'react';
 import { isProviderProgramProblem, providerOfProgramProblem } from '../../core/provider-program-words.js';
+import { HostButton } from './HostButton.js';
 
 export type ProviderProgramChosen = { ok: true } | { ok: false; reason?: string };
 
 /** The picker for a provider's .exe, offered only when the reason is a batch file Genie found nothing behind (Tynn #577). */
 export function ProviderProgramChoice({ provider, reason, onChoose }: { provider: string; reason: string; onChoose: () => Promise<ProviderProgramChosen> }) {
-    const [busy, setBusy] = useState(false);
-    const [failed, setFailed] = useState<string | null>(null);
     const [chosen, setChosen] = useState(false);
     if (!isProviderProgramProblem(reason)) return null;
-    const choose = (): void => {
-        setBusy(true);
-        setFailed(null);
-        void onChoose().then(
-            (r) => { setBusy(false); if (r.ok) setChosen(true); else if (r.reason) setFailed(r.reason); },
-            (error: unknown) => { setBusy(false); setFailed(error instanceof Error ? error.message : String(error)); },
-        );
-    };
+    // Closed without choosing is no refusal: there is nothing to say.
+    const choose = async (): Promise<ProviderProgramChosen | undefined> => { const r = await onChoose(); if (r.ok) setChosen(true); return r.ok || r.reason ? r : undefined; };
     return (
         <>
-            <Button size="xs" type="button" data-action="provider-choose-program" disabled={busy} onClick={choose} className="ml-2">
-                {busy ? 'Choosing…' : `Choose ${provider}.exe`}
-            </Button>
-            {failed !== null ? <span data-provider-choose-failed className="ml-2">{failed}</span> : null}
+            <HostButton action="agent.choose-program" of={provider} size="xs" type="button" data-action="provider-choose-program" run={(theirs) => theirs(choose())} className="ml-2">{`Choose ${provider}.exe`}</HostButton>
             {chosen ? <span data-provider-chosen className="ml-2">Chosen. Try again.</span> : null}
         </>
     );

@@ -213,11 +213,12 @@ if (WIN) {
     says('docker', 'Docker version 29.9.3, build 0000000\n');
     says('winget', 'v1.9.25200\n');
     says('winget-Docker.DockerDesktop', 'Name Id Version Source\r\n----------------------\r\nDocker Desktop Docker.DockerDesktop 4.51.0 winget\r\n');
-    says('winget-Git.Git', 'No installed package found matching input criteria.\r\n');
+    says('winget-Git.Git', 'An unexpected error occurred while executing the command:\r\n0x80072ee7 : unknown error\r\n');
 } else {
     says('apt-get', 'apt 2.7.14 (amd64)\n');
-    says('apt-cache-git', 'git:\n  Installed: (none)\n  Candidate: 1:2.99.0-1\n');
 }
+// Until then the package manager gives no answer about Git: apt-cache fails, winget says an error. One that says it did not install
+// this Git is another card, with nothing to press (Tynn #984): toolchain-versions-cdp.mjs 4i looks at that one.
 const gitIsKnown = () => (WIN
     ? says('winget-Git.Git', 'Name Id Version Available Source\r\n--------------------------------\r\nGit Git.Git 2.56.0 2.99.0 winget\r\n')
     : says('apt-cache-git', 'git:\n  Installed: 1:2.56.0-1\n  Candidate: 1:2.99.0-1\n'));

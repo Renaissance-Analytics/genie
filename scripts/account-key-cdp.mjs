@@ -262,11 +262,20 @@ try {
     check(/Take Over does not open/.test(question ?? '') && /can read the key/.test(question ?? '') && book().active === null, '3-it-says-first-what-changes', question);
     await pictures('3-the-question', ASKS);
 
-    // 4. THE AGENT GOES ON THERE.
+    // 4. THE AGENT GOES ON THERE, with its next work: it does nothing now, so the switch starts nothing (Tynn #1480).
     let before = agentRuns().length;
     await click(`${ASKS} [data-action="per-use-confirm"]`);
+    check(await until(async () => book().active === id, 60_000), '4-the-account-is-in-use');
+    await sleep(8_000);
+    check(agentRuns().length === before, '4-an-agent-that-does-nothing-is-not-started-by-the-switch', JSON.stringify(agentRuns().slice(before).map(keyOf)));
+    await go(AGENT);
+    await has(p, BOX, 30_000);
+    await tell('Go on with the second item.');
     const moved = await runWith(before, '0001');
     check(moved?.args.includes('--resume') === true && book().active === id, '4-the-agent-goes-on-with-that-key-on-its-own-chat', (moved?.args ?? []).join(' '));
+    check(agentRuns().slice(before).every((run) => keyOf(run) === '0001'), '4-and-no-run-of-it-is-on-the-other-account', JSON.stringify(agentRuns().slice(before).map(keyOf)));
+    check(await reads(CHAT, /done[^]*Go on with the second item[.][^]*done/, 60_000), '4-and-its-work-is-done-there', await text(p, CHAT));
+    await go(SETTINGS);
     check(await has(p, `${row(id)}[data-active="true"] [data-account-key-badge]`) && !(await has(p, `${row(id)} [data-account-usage]`, 500)), '4-its-row-says-api-key-and-has-no-usage', await text(p, row(id)));
     await pictures('4-account-in-use', row(id));
 

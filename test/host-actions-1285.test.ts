@@ -1,59 +1,53 @@
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { HOST_ACTIONS } from '../src/core/host-actions.js';
 import { rendererSources, scanAsking } from './helpers/host-actions-scan.js';
 
 /**
- * EVERY BUTTON THAT ASKS THE HOST FOR SOMETHING SHOWS IT (Tynn #1285). The scan reads the whole renderer and finds each Button,
- * menu item and sidebar item whose press reaches the host, however many components hand the handler on. One is right when it is a
- * HostButton, named on src/core/host-actions.ts, or draws its own work with Fancy's `loading`.
+ * EVERYTHING THAT ASKS THE HOST FOR SOMETHING SHOWS IT (Tynn #1285). The scan reads the whole renderer and finds each Button,
+ * menu item and sidebar item whose press reaches the host, each form that is sent there, and each switch, checkbox and list that asks
+ * it when it is changed, however many components hand the handler on. One is right when it is a HostButton or a HostChoice, named on
+ * src/core/host-actions.ts, or draws its own work with Fancy's `loading`.
  *
- * NOT_YET names, by file, how many do neither. It may only go DOWN: a new button starts right, and one on the list is lowered
+ * NOT_YET names, by file, how many do neither. It may only go DOWN: a new one starts right, and one on the list is lowered
  * here when it is put right. Some only open a form first, and stay counted until somebody has looked at them.
  */
 const NOT_YET = new Map<string, number>([
     ['App.tsx', 1],
     ['DoctorApp.tsx', 1],
     ['Shell.tsx', 1],
-    ['components/AccountFailure.tsx', 2],
-    ['components/AccountSettingsFollow.tsx', 2],
-    ['components/AccountsChip.tsx', 2],
-    ['components/AccountsSettings.tsx', 3],
-    ['components/AddForms.tsx', 3],
+    ['components/AddForms.tsx', 6],
     ['components/AddWorkspaceModal.tsx', 1],
     ['components/AddWorkspaceWizard.tsx', 3],
     ['components/AgentFilesCard.tsx', 1],
-    ['components/AgentView.tsx', 11],
     ['components/AgiRemoteChoice.tsx', 1],
-    ['components/AppWakeCapControl.tsx', 1],
     ['components/ApprovalToasts.tsx', 2],
     ['components/BrowserQuestionModal.tsx', 1],
     ['components/BrowserSitesRow.tsx', 2],
-    ['components/ChatFlyout.tsx', 3],
-    ['components/ChatNotSaved.tsx', 1],
-    ['components/ChatQueueBar.tsx', 3],
-    ['components/ClaudeSignIn.tsx', 2],
+    ['components/CommandWindow.tsx', 1],
     ['components/CompliancePage.tsx', 1],
-    ['components/ComplianceReviews.tsx', 3],
-    ['components/ConnectedHereBanner.tsx', 2],
+    ['components/ComplianceReviews.tsx', 4],
+    ['components/ConnectedHereBanner.tsx', 4],
     ['components/Dashboard.tsx', 7],
     ['components/DeckRow.tsx', 5],
     ['components/DesignedTab.tsx', 4],
-    ['components/ElevationPrompt.tsx', 1],
-    ['components/FeatureSurfaces.tsx', 80],
-    ['components/FilesPanel.tsx', 9],
+    ['components/ElevationPrompt.tsx', 2],
+    ['components/FeatureSurfaces.tsx', 90],
+    ['components/FileOpModal.tsx', 1],
+    ['components/FilesPanel.tsx', 11],
     ['components/FlowEditorWindow.tsx', 3],
-    ['components/GenieBrowserChrome.tsx', 9],
+    ['components/GenieBrowserChrome.tsx', 11],
     ['components/GitReadProblem.tsx', 1],
     ['components/HostDirectoryScreen.tsx', 2],
-    ['components/HotkeyCapture.tsx', 1],
+    ['components/HotkeyCapture.tsx', 2],
+    ['components/ImportedAgents.tsx', 1],
     ['components/InboxFlyout.tsx', 9],
     ['components/Inspector.tsx', 1],
-    ['components/IssueWatchPanel.tsx', 1],
-    ['components/MarketplacePane.tsx', 6],
-    ['components/MoveFreshConfirm.tsx', 1],
+    ['components/IssueWatchPanel.tsx', 3],
+    ['components/MarketplacePane.tsx', 7],
+    ['components/MobileShell.tsx', 3],
     ['components/MoveWorkspaceCard.tsx', 4],
-    ['components/NewAgentModal.tsx', 1],
     ['components/NoticeToasts.tsx', 2],
     ['components/OffersDialog.tsx', 1],
     ['components/Onboarding.tsx', 2],
@@ -61,12 +55,9 @@ const NOT_YET = new Map<string, number>([
     ['components/PairPin.tsx', 1],
     ['components/PairPrompt.tsx', 3],
     ['components/PluginEditorBody.tsx', 1],
-    ['components/PluginsPage.tsx', 3],
-    ['components/ProviderProgramChoice.tsx', 1],
-    ['components/QuestionApp.tsx', 4],
-    ['components/QuestionForm.tsx', 6],
-    ['components/ImportedAgents.tsx', 1],
-    ['components/RemoveAgentForm.tsx', 1],
+    ['components/PluginsPage.tsx', 6],
+    ['components/QuestionApp.tsx', 5],
+    ['components/QuestionForm.tsx', 7],
     ['components/RendererNoticeBar.tsx', 1],
     ['components/RowMenu.tsx', 2],
     ['components/SafeModeBanner.tsx', 4],
@@ -74,18 +65,17 @@ const NOT_YET = new Map<string, number>([
     ['components/Sidebar.tsx', 7],
     ['components/SilentCall.tsx', 1],
     ['components/SingleSiteBar.tsx', 5],
-    ['components/SitePanel.tsx', 2],
+    ['components/SitePanel.tsx', 3],
     ['components/SoundPicker.tsx', 1],
-    ['components/StartFailureCard.tsx', 1],
     ['components/StoragePanel.tsx', 5],
     ['components/TerminalCell.tsx', 1],
     ['components/TitleBar.tsx', 1],
     ['components/TynnProjectLink.tsx', 1],
-    ['components/Workspace.tsx', 13],
-    ['components/WorkspaceColorPicker.tsx', 1],
+    ['components/Workspace.tsx', 18],
+    ['components/WorkspaceColorPicker.tsx', 2],
     ['components/WorkspaceDashboard.tsx', 2],
     ['components/WorkspaceRuntimeModal.tsx', 1],
-    ['components/WorkspaceTabs.tsx', 2],
+    ['components/WorkspaceTabs.tsx', 3],
 ]);
 
 const SOURCES = rendererSources(join(__dirname, '..', 'src', 'renderer'));
@@ -93,16 +83,17 @@ const found = scanAsking(SOURCES);
 const count = (file: string) => found.filter((a) => a.file === file && a.how === 'not-yet').length;
 
 describe('the whole renderer', () => {
-    it('no file has more buttons that do not show it than it is known for', () => {
+    it('no file has more that do not show it than it is known for', () => {
         const over = [...new Set(found.map((a) => a.file))].filter((f) => count(f) > (NOT_YET.get(f) ?? 0))
-            .flatMap((f) => found.filter((a) => a.file === f && a.how === 'not-yet').map((a) => `${a.file}:${a.line} ${a.label} asks ${a.asks}: use HostButton`));
+            .flatMap((f) => found.filter((a) => a.file === f && a.how === 'not-yet').map((a) => `${a.file}:${a.line} ${a.label} asks ${a.asks}: use ${a.kind === 'choice' ? 'HostChoice' : a.kind === 'form' ? 'a submit button with loading' : 'HostButton'}`));
         expect(over).toEqual([]);
     });
     it('the numbers go down with the work: a file that has fewer is lowered here', () => {
         expect([...NOT_YET].filter(([f, n]) => count(f) < n).map(([f, n]) => `${f}: ${n}, now ${count(f)}`)).toEqual([]);
     });
     it('every action on the list has a button', () => {
-        const all = [...SOURCES.values()].join(' ');
+        // An account's button takes its name from the action it sends (pressOf).
+        const all = [...SOURCES.values(), readFileSync(join(__dirname, '..', 'src', 'core', 'account-settings.ts'), 'utf8')].join(' ');
         // An update's step is named through updateAction, which gives one of these for each.
         const unused = Object.keys(HOST_ACTIONS).filter((name) => !name.startsWith('update.') && !all.includes(`'${name}'`) && !all.includes(`"${name}"`));
         expect(unused).toEqual([]);
@@ -116,6 +107,11 @@ describe('what the scan finds', () => {
         expect(kinds('function App() { return <Button onClick={() => { void bridge.stopAgent(1); }} />; }')).toEqual(['not-yet']);
         expect(kinds('function App() { const stops = useStops({ ask: (id) => bridge.stopAgent(id) }); return <Button onClick={() => stops.start(1)} />; }')).toEqual(['not-yet']);
         expect(kinds('function App() { const stop = () => { void go(); }; const go = async () => bridge.stopAgent(1); return <Button onClick={stop} />; }')).toEqual(['not-yet']);
+    });
+    it('by the name of a setter too: the bridge’s, and one of the component’s own, but not a state’s', () => {
+        expect(kinds('function App() { return <Button onClick={() => { void bridge.agents.setMode(1); }} />; }')).toEqual(['not-yet']);
+        expect(kinds('function App() { const setMode = (to) => { void bridge.agents.mode(to); }; return <Button onClick={() => setMode(1)} />; }')).toEqual(['not-yet']);
+        expect(kinds('function App() { const [mode, setMode] = useState(bridge.mode); return <Button onClick={() => setMode(1)} />; }')).toEqual([]);
     });
     it('one handed down through components, a spread, an object of handlers and a wrapper', () => {
         const body = 'const Row = stable(RowBody); function RowBody({ ops }) { return <Button onClick={() => ops.onStop(1)} />; } function List(props) { return <Row {...props} />; }';
@@ -136,6 +132,19 @@ describe('what the scan finds', () => {
     });
     it('right: a HostButton, and a Button that draws its own work', () => {
         expect(kinds('function App() { return <><HostButton action="agent.stop" run={() => bridge.stopAgent(1)} /><Button loading={busy} onClick={() => bridge.stopAgent(1)} /></>; }')).toEqual(['shown', 'loading']);
+    });
+    it('a form that is sent, also with Enter: right when a button in it draws the work', () => {
+        const form = (button: string) => scanAsking(new Map([['App.tsx', `function App() { return <form onSubmit={(e) => { e.preventDefault(); void bridge.addAgent(1); }}>${button}</form>; }`]])).map((a) => [a.kind, a.how]);
+        expect(form('<Button type="submit">Add</Button>')).toEqual([['form', 'not-yet']]);
+        expect(form('<Button type="submit" loading={busy}>Add</Button>')).toEqual([['form', 'loading']]);
+        expect(kinds('function App() { return <form onSubmit={() => setOpen(false)}><Button type="submit" /></form>; }')).toEqual([]);
+    });
+    it('a switch, a checkbox and a list that ask the host when changed, by whatever name the handler is handed down', () => {
+        const choices = (text: string) => scanAsking(new Map([['App.tsx', text]])).map((a) => [a.kind, a.how]);
+        const down = (tag: string) => `function Row({ onModeChange }) { return ${tag}; } function App() { return <Row onModeChange={(v) => bridge.setMode(v)} />; }`;
+        for (const tag of ['<Switch onCheckedChange={(on) => onModeChange(on)} />', '<Checkbox onCheckedChange={onModeChange} />', '<select onChange={(e) => onModeChange(e.target.value)} />', '<Select onValueChange={onModeChange} />']) expect(choices(down(tag)), tag).toEqual([['choice', 'not-yet']]);
+        expect(choices(down('<HostChoice action="agent.setting" run={onModeChange}>{(at) => <Switch onCheckedChange={at.change} />}</HostChoice>'))).toEqual([['choice', 'shown']]);
+        expect(choices('function App() { return <><Input onValueChange={setText} /><Dropdown onOpenChange={(open) => bridge.read(open)} /></>; }')).toEqual([]);
     });
     it('CONTROL: moving about in this window asks nothing', () => {
         expect(kinds('function App() { return <><Button onClick={() => navigate("/a")} /><Button onClick={() => setOpen(true)} /></>; }')).toEqual([]);

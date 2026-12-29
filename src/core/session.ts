@@ -2171,6 +2171,11 @@ export class AgentSession {
         this.#changed();
     }
 
+    /** It does not move after all (Tynn #1480): what it was to be told of the switch, if it was not told yet. */
+    accountStays(note: string): void {
+        if (this.#accountNote !== null) this.#accountNote = note;
+    }
+
     /** A word from Genie held for the next turn this session opens (`holdForNextWork`); `null` = none. */
     #heldForNextWork: string | null = null;
     #heldSent: (() => void) | null = null;
@@ -2793,8 +2798,8 @@ export class AgentSession {
 
     /** A warning Genie says about this agent, in its Stream (the plan keepalive's stop, core/plan-keepalive.ts). Not a prompt.
      * `chat`: also a line in the agent's chat (Tynn #1248), where the person looks; `level`: `info` when nothing is wrong. */
-    notice(message: string, how: { readonly level?: 'info' | 'warning'; readonly chat?: boolean; readonly switchedOff?: string; readonly helper?: HelperEnd } = {}): void {
-        void this.#emitRow({ kind: 'notice', level: how.level ?? 'warning', message, ...(how.helper === undefined ? {} : { helper: how.helper }), ...(how.chat === true ? { chat: true } : {}), ...(how.switchedOff === undefined ? {} : { switchedOff: how.switchedOff }) });
+    notice(message: string, how: { readonly level?: 'info' | 'warning' | 'debug'; readonly chat?: boolean; readonly switchedOff?: string; readonly helper?: HelperEnd; readonly tools?: { readonly state: 'missing' | 'back'; readonly names: readonly string[] } } = {}): void {
+        void this.#emitRow({ kind: 'notice', level: how.level ?? 'warning', message, ...(how.helper === undefined ? {} : { helper: how.helper }), ...(how.chat === true ? { chat: true } : {}), ...(how.switchedOff === undefined ? {} : { switchedOff: how.switchedOff }), ...(how.tools === undefined ? {} : { tools: how.tools }) });
         this.#changed();
     }
 

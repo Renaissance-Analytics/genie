@@ -2433,6 +2433,7 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
                         ))}
                     </Sidebar>
                 </div>
+                {/* The menu and the page each scroll by themselves, so each ends above the cards at the page's foot (toast-scrollers.ts; Tynn #1435). */}
                 <div className="min-w-0 flex-1 overflow-auto">
                     {/* One that may only look reads every value, and changes none (Tynn #1265); the menu and the search stay. */}
                     <OnlyLookLine className="px-6 pt-4" />
@@ -3579,10 +3580,10 @@ function BrowserBox({ url, onBounds }: { url: string | null; onBounds: (b: { x: 
 
 const chromeButton = 'shrink-0 rounded-md p-1.5 text-[var(--fg-2)] hover:bg-[var(--bg-1)] disabled:opacity-40 disabled:hover:bg-transparent';
 
-function BrowserAddress({ url, site, onNavigate }: { url: string; site: boolean; onNavigate: (address: string) => void }) {
+function BrowserAddress({ url, site, onVisit }: { url: string; site: boolean; onVisit: (address: string) => void }) {
     const address = useAddress(url);
     return (
-        <form className="ml-1.5 flex-1" onSubmit={(e) => { e.preventDefault(); address.opened(); onNavigate(address.value); }}>
+        <form className="ml-1.5 flex-1" onSubmit={(e) => { e.preventDefault(); address.opened(); onVisit(address.value); }}>
             <Input name="url" type="url" data-browser-address {...address.props} placeholder="site.gen or localhost:3000" leading={site ? <Icon name="lock" size="xs" /> : <Icon name="globe" size="xs" />} />
         </form>
     );
@@ -3606,7 +3607,7 @@ export function BrowserSurface({ data, onAction, onBrowserBounds }: SurfaceProps
                     <Icon name="rotate-cw" size="xs" />
                 </Button>
                 {/* It shows the page the view reports (a link, a redirect, back), and keeps what is being typed. */}
-                <BrowserAddress url={url ?? ''} site={nav?.kind === 'site'} onNavigate={(address) => onAction({ kind: 'browser.navigate', url: address })} />
+                <BrowserAddress url={url ?? ''} site={nav?.kind === 'site'} onVisit={(address) => onAction({ kind: 'browser.navigate', url: address })} />
                 {nav?.kind === 'site' ? <Badge variant="soft" size="sm" color="emerald">{nav.host}</Badge> : null}
                 {nav?.kind === 'no-site' ? <Badge variant="soft" size="sm" color="amber">no site at {nav.host}</Badge> : null}
                 {nav?.kind === 'refused' ? <Badge variant="soft" size="sm" color="red">{nav.reason}</Badge> : null}

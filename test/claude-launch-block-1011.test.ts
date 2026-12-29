@@ -136,10 +136,12 @@ describe('SessionHost: a launch a sign-in refused, and who runs in an account\'s
         expect(w.host.refusals.get(atlas.id)).toBeUndefined();
     });
 
-    it('an agent that waited to MOVE to the account that was signing in is asked again when the sign-in is over', async () => {
+    it('an agent at work that waited to MOVE to the account that was signing in is asked again when the sign-in is over', async () => {
         const w = world({ active: A });
         const atlas = w.agent('atlas');
         expect(w.host.start(atlas, dir)).toEqual({ ok: true });
+        w.host.prompt(atlas.id, 'work', 'you');
+        w.drivers[0]!.events.onUpdate?.({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Looking' } });
         w.signIn(B.configDir!);
         w.setActive(B);
         w.host.accountChanged('claude');

@@ -97,8 +97,10 @@ describe('every Start and Restart control in the window calls the ONE restart', 
         // left is NAVIGATION (opening an agent starts or reattaches it, and never restarts a Broken one you came to read).
         expect(app.match(/\.openAgent\(/g) ?? []).toHaveLength(1);
         expect(app).toMatch(/onOpenAgent=\{\(id\) => \{[\s\S]{0,600}?resolvedBridge\?\.openAgent\(id\);/);
-        expect(app).toMatch(/onStartAgent=\{\(agentId\) => \{ void restartOne\(agentId\)/);
-        expect(app).toMatch(/onRestartAgent=\{\(agentId\) => \{ void restartOne\(agentId\)/);
+        // Both answer the button that asked (Tynn #1285), so what they do has a name.
+        expect(app).toMatch(/const startSaid = \(agentId: string\): Promise<void> => restartOne\(agentId\)/);
+        expect(app).toContain('onStartAgent={startSaid}');
+        expect(app).toContain('onRestartAgent={startSaid}');
     });
     it('the graceful restart is asked for in one place, which every control goes through', () => {
         expect(app.match(/agents\.restart\([^)]*'graceful'\)/g) ?? []).toHaveLength(2); // the window's, and the phone's

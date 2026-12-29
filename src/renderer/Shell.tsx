@@ -40,11 +40,13 @@ import { useControlsInset, useOverlayColors } from './window-chrome.js';
 import { ApprovalToastStack, useApprovalToasts } from './components/ApprovalToasts.js';
 import { AlertToasts, type AlertToast } from './components/AlertToasts.js';
 import { ToastColumn } from './components/ToastColumn.js';
+import { useToastRoom } from './toast-fold.js';
 import { NoticeToastStack, useNoticeToasts } from './components/NoticeToasts.js';
 import type { OutsideExchange } from '../core/outside-comms.js';
 import { type SignalAction, earlierRuns, needsYouCount, type DeckItem } from '../core/deck.js';
 import { dismissedByTime } from '../core/genie-notices.js';
-import type { RefusedAnswer } from '../core/sent-answers.js';
+import { refusedOn, type RefusedAnswer } from '../core/sent-answers.js';
+import { TOAST_LIMIT } from '../core/approval-toasts.js';
 import type { LiveSession } from '../core/roster.js';
 import { turnNamed, turnStopOffered } from '../core/agent-view.js';
 import { railSurfacesFor, railWorkspaces, type Surface } from '../core/rail-view.js';
@@ -289,7 +291,7 @@ export interface ShellProps {
     /** The chat's `Restart` (or `Send now`) on an undelivered draft (§4.4, genie#1238). */
     onRestartAndSend?: ((draftId: string) => void) | undefined;
     /** Discard an undelivered chat draft, unsent. */
-    onDiscardDraft?: ((draftId: string) => void) | undefined;
+    onDiscardDraft?: ((draftId: string) => unknown) | undefined;
     /** Withdraw / Edit one of your queued messages in the open chat (Tynn #843): the host's `resolvePrompt`. */
     onResolveQueued?: import('../core/queued-withdraw.js').QueuedResolve | undefined;
     /** The host's councils (Tynn #867). */
@@ -370,7 +372,7 @@ export interface ShellProps {
     onOpenScratchTerminal?: ((workspaceId: string) => Promise<{ ok: true } | { ok: false; reason: string }>) | undefined;
     onChooseProviderProgram?: ((provider: string) => Promise<ProviderProgramChosen>) | undefined;
     /** A broken row's `Restart` (graceful) from the Dashboard — the same operation the Agent view's header offers. */
-    onRestartAgent?: ((agentId: string) => void) | undefined;
+    onRestartAgent?: ((agentId: string) => unknown) | undefined;
     /** "Stop agent" — END the agent's session (§6.2 stop): the Agent view's operations menu. Not the turn's Stop. */
     onStopAgent?: ((agentId: string) => unknown) | undefined;
     /** `Stop this turn` — the Agent view's header and the chat's context line: the turn ends, the agent keeps running. */
@@ -380,7 +382,7 @@ export interface ShellProps {
     onStopToolCall?: ((agentId: string, toolCallId: string) => void) | undefined;
     /** `Resume now` while the agent's provider login is held for its rate limit (Tynn #794). */
     onResumeLimit?: ((agentId: string) => unknown) | undefined;
-    onProviderLogin?: ((agentId: string) => void) | undefined;
+    onProviderLogin?: ((agentId: string) => unknown) | undefined;
     /** An entry of a .codex/config.toml that Genie switched off, put back (Tynn #1246); `entriesOff`: those of the chat's agent, off now. */
     onPutBackEntry?: ((agentId: string, id: string) => Promise<import('../core/codex-not-used.js').CodexPutBack>) | undefined;
     entriesOff?: string | undefined;
@@ -391,15 +393,15 @@ export interface ShellProps {
     /** Save now a chat that is not being saved (Tynn #1251). */
     onSaveChat?: ((agentId: string) => Promise<import('../core/not-saved.js').SaveAnswer>) | undefined;
     /** Tynn #1084: `Restart on <active> now` for an agent still on another account. */
-    onMoveNow?: ((agentId: string, options?: { readonly fresh?: boolean }) => void) | undefined;
+    onMoveNow?: ((agentId: string, options?: { readonly fresh?: boolean }) => unknown) | undefined;
     /** Tynn #1089: Send all with a result each, how far it is, and the active-out line's `Switch to`. */
-    onSendAllKept?: ((items: readonly import('../core/send-all.js').SendAllItem[]) => void) | undefined;
+    onSendAllKept?: ((items: readonly import('../core/send-all.js').SendAllItem[]) => unknown) | undefined;
     sendAll?: import('../core/send-all.js').SendAllState | null | undefined;
-    onSwitchToAccount?: ((accountId: string, way?: SwitchWay) => void) | undefined;
+    onSwitchToAccount?: ((accountId: string, way?: SwitchWay) => unknown) | undefined;
     /** This agent follows to the account Genie went back to, now (Tynn #1428). */
     onSwitchNow?: ((agentId: string) => Promise<AccountsActResult>) | undefined;
     /** Start an agent that is not running (the Agent view's Start). */
-    onStartAgent?: ((agentId: string) => void) | undefined;
+    onStartAgent?: ((agentId: string) => unknown) | undefined;
     /** The safe-mode banner's Start for an agent (Tynn #386): the one Restart, with its answer, so the banner says it. */
     onSafeModeStartAgent?: ((agentId: string) => Promise<{ ok: true } | { ok: false; reason: string }>) | undefined;
     onOpenPalette: () => void;
@@ -760,13 +762,23 @@ function ShellBody({
     const toastIds = useMemo(() => new Set(toasts.view.ids), [toasts.view.ids]);
     // Those with no card drawn: where the chat and the page say it is answered, they say it is behind "+N more" (Tynn #1342).
     const drawnIds = new Set(toasts.view.shown.map((i) => i.id));
-    const behind: ApprovalsBehind | null = scoped || toasts.view.more === 0 ? null : { ids: new Set(toasts.view.ids.filter((id) => !drawnIds.has(id))), more: toasts.view.more, show: () => toasts.expand(true) };
+    const showCard = useRef<(id: string) => void>(() => {});
+    const behind: ApprovalsBehind | null = scoped || toasts.view.more === 0 ? null : { ids: new Set(toasts.view.ids.filter((id) => !drawnIds.has(id))), more: toasts.view.more, show: (id) => { toasts.expand(true); if (id !== undefined) showCard.current(id); } };
     // ONE REQUEST, ONE NOTICE (Tynn #1316): the small one is not said while the page, the request's card or the open chat has it.
     const chatHas = !narrow.parts.chatFolded || over === 'chat' ? `approval:${chatThread?.agentId ?? ''}` : null;
     const cardAlerts = alertToasts?.filter((t) => t.deckId === undefined || !(onPage.has(t.deckId) || t.deckId === chatHas || (!scoped && toastIds.has(t.deckId))));
     const notices = useNoticeToasts(cardItems, onBoard, features.settings.values?.do_not_disturb === true, (item) => {
         if (!readOnly && dismissedByTime(item)) onAnswerDeckItem(item, 'dismiss');
     });
+    // IN A SMALL PAGE ONE CARD IS OPEN (Tynn #1435): of all of them, in the column's own order. An answer that came back, or a link to a
+    // notice, opens its card.
+    const itemIds = scoped ? [] : [...toasts.view.shown, ...notices.view.shown].map((i) => i.id), told = cardAlerts?.length ?? 0;
+    const cardIds = [...itemIds, ...(cardAlerts ?? []).map((t) => t.id).reverse()];
+    // "+N more" and "Show fewer" are lines as well.
+    const toastLines = itemIds.length + Math.min(told, TOAST_LIMIT + 1) + (scoped ? 0 : [toasts.view, notices.view].filter((v) => v.more > 0 || v.expanded).length) - 1;
+    const linked = parsed.surface === 'dashboard' ? parsed.item ?? null : null;
+    const { room: toastRoom, page: toastPage } = useToastRoom(cardIds, toasts.view.shown.find((i) => refusedOn(refusedAnswer, i).refusal !== undefined)?.id ?? cardIds.find((id) => id === linked) ?? null);
+    showCard.current = toastRoom.onOpen;
     const inToast = (agentId: string): boolean => !scoped && toastIds.has(`approval:${agentId}`);
     // The open workspace's agents' activity feeds, kept live by the host's pushes — its Dashboard's lanes.
     const activityFeeds = useActivityFeeds(activity, parsed.surface === 'workspace' ? parsed.workspaceId : null);
@@ -1191,11 +1203,10 @@ function ShellBody({
                 </>}
 
                 {/* THE PAGE COLUMN: the content beside the rail and BEFORE the chat dock - the approval toasts sit bottom-left inside it, so they are clear of the sidebar nav and can never reach the chat input (Tynn #730). */}
-                <div data-toast-region="" className="relative flex min-h-0 min-w-0 flex-1">
+                <div ref={toastPage} data-toast-region="" className="relative flex min-h-0 min-w-0 flex-1">
                 <OnPageContext.Provider value={tell}>
                 <KeptTabs keep={(id) => snapshot.workspaces === null || workspaceFor(id) !== null} draw={complianceOf}>
-                {/* What is typed in, focused or scrolled to comes to above the cards at the page's foot (ToastColumn.tsx; Tynn #1250). */}
-                <main className="min-w-0 flex-1 overflow-auto scroll-pb-[var(--toast-clear,0px)]">
+                <main className="min-w-0 flex-1 overflow-auto">
                     {/* THE LIST ITSELF COULD NOT BE READ (Tynn #1260): said, in place of loading for good; over a list that stands still, one line. */}
                     {listProblem ? (snapshot.workspaces === null ? (
                         <div data-surface="agents-unread" className="flex h-full flex-col items-center justify-center">
@@ -1432,7 +1443,7 @@ function ShellBody({
                                 onResumeLimit={readOnly ? undefined : onResumeLimit}
                                 onProviderLogin={scoped ? undefined : onProviderLogin}
                                 onReplaceKey={onReplaceKey}
-                                onFixStart={onFixStart} startInstead={startInstead(agentDetail.session?.failure?.start)}
+                                onFixStart={onFixStart} programAtWork={features.toolchain?.updating?.tool} startInstead={startInstead(agentDetail.session?.failure?.start)}
                                 onAccountRetry={scoped ? undefined : onAccountRetry}
                                 onSaveChat={scoped || readOnly ? undefined : onSaveChat}
                                 onMoveNow={scoped ? undefined : onMoveNow}
@@ -1575,7 +1586,7 @@ function ShellBody({
                 </main>
                 </KeptTabs>
                 </OnPageContext.Provider>
-                <ToastColumn leaveRoom={parsed.surface === 'councils' || parsed.surface === 'mail' || toasts.view.total > 0}>
+                <ToastColumn leaveRoom={parsed.surface === 'councils' || parsed.surface === 'mail' || toasts.view.total > 0} room={toastRoom} others={toastLines}>
                 {scoped ? null : <ErrorBoundary surface="Approvals">
                 <ApprovalToastStack
                     view={toasts.view}
@@ -1701,7 +1712,7 @@ function ShellBody({
                         onResumeLimit={chatThread && onResumeLimit && !readOnly && chatSession?.limit && chatSession.limit.state !== 'open' ? () => onResumeLimit(chatThread.agentId) : undefined}
                         onProviderLogin={chatThread && onProviderLogin && !scoped && chatSession?.signedOut && !chatSession.failure?.start ? { provider: snapshot.agents.find((a) => a.id === chatThread.agentId)?.provider ?? '', run: () => onProviderLogin(chatThread.agentId) } : undefined}
                         onReplaceKey={chatThread && onReplaceKey && chatSession?.keyRefused ? { account: chatSession.keyRefused, run: onReplaceKey } : undefined}
-                        onFixStart={onFixStart} startInstead={startInstead(chatSession?.failure?.start)}
+                        onFixStart={onFixStart} programAtWork={features.toolchain?.updating?.tool} startInstead={startInstead(chatSession?.failure?.start)}
                         entriesOff={entriesOff} onPutBackEntry={scoped || readOnly ? undefined : onPutBackEntry}
                         notSaved={chatSession?.notSaved ?? null}
                         onSaveChat={scoped || readOnly ? undefined : onSaveChat}

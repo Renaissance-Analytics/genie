@@ -151,6 +151,22 @@ describe('a message given to an agent whose run ends before it was read', { time
         expect(w.inChat('this is what I see')).toHaveLength(1);
     });
 
+    it('a restart for a tool server between two steps: a message sent while it was waited for arrives once, and the turn is carried on (Tynn #1483)', async () => {
+        const w = world();
+        await w.working();
+        const may = w.host.whenBetween(w.id, 0);
+        await w.host.promptWith(w.id, 'use the blue one', []);
+        await waiting(w.last().prompts.at(-1));
+        expect(await may).toBe(true);
+        expect(await w.again(w.id, 'mcp-recovery')).toEqual({ ok: true });
+        await vi.waitFor(() => { expect(w.given('use the blue one')).toBe(1); }, { timeout: 20_000 });
+        await w.host.deliverOwed(w.id);
+        // The run's own page of the chat is read from disk first.
+        await vi.waitFor(() => { expect(w.inChat('use the blue one')).not.toHaveLength(0); }, { timeout: 5_000 });
+        expect([w.given('use the blue one'), w.inChat('use the blue one').length]).toEqual([1, 1]);
+        expect(w.runs.slice(1).flatMap((r) => r.prompts).filter((p) => /from where you left off/.test(words(p)))).toHaveLength(1);
+    });
+
     describe.each(WAYS)('$way', ({ go, told }) => {
         it('sends again what was not read, once, with its picture; the chat shows it once', async () => {
             const w = world();

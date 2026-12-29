@@ -130,7 +130,7 @@ describe('the popover: live state, one-click switch, sign in, add', () => {
         expect(src).not.toMatch(/<button[\s>]/);
         expect(src).not.toMatch(/<(a|div|span|section|li)\b[^>]*onClick=/);
         // The positive control: the guard can see the Buttons that are there.
-        expect(src.match(/<Button\b/g)?.length ?? 0).toBeGreaterThan(5);
+        expect(src.match(/<(?:Host)?Button\b/g)?.length ?? 0).toBeGreaterThan(5);
     });
 });
 

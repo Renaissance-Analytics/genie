@@ -1,10 +1,11 @@
 import { Button, Popover } from '@particle-academy/react-fancy';
-import { Children, isValidElement, useEffect, useId, useLayoutEffect, useReducer, useState, type ComponentProps, type ReactNode } from 'react';
+import { Children, isValidElement, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { HOST_ACTIONS, type HostActionName } from '../../core/host-actions.js';
 import { pressOver, type HostSays } from '../../core/press-over.js';
 import type { LiveSession } from '../../core/roster.js';
 import { useReadHere, useShownComputer } from '../shown-computer.js';
 import { Working, type Theirs } from '../working.js';
+import { SaidAtButton } from './SaidAt.js';
 
 export { NO_ANSWER_MS } from '../working.js';
 
@@ -19,6 +20,8 @@ export interface HostButtonProps extends Omit<ComponentProps<typeof Button>, 'on
     run: (theirs: Theirs) => unknown;
     /** `shows: 'progress'`: the host says it is under way. */
     underWay?: boolean | undefined;
+    /** What it says while it is under way; its own words when absent. */
+    busyWords?: string | undefined;
 }
 
 /** Kept by the window, not by the button: a menu closed and opened again still shows what is at work. */
@@ -29,13 +32,13 @@ export function hostSays(says: HostSays, at = ''): void { work.look(says, at); }
 type OnScreen = { readonly agent: { readonly id: string }; readonly session: LiveSession | null } | null;
 const NONE: readonly OnScreen[] = [];
 /** Passed on each time it changes, by what reads it: the window, its shell, the phone. `onScreen`: the agents shown, always as many. */
-export function useHostSays({ rows, flows, offers, accounts, mcp, update }: Omit<HostSays, 'sessions' | 'links'>, onScreen: readonly OnScreen[] = NONE, on?: string): void {
+export function useHostSays({ rows, flows, offers, accounts, atWork, mcp, update }: Omit<HostSays, 'sessions' | 'links'>, onScreen: readonly OnScreen[] = NONE, on?: string): void {
     const shown = useShownComputer(), at = on ?? shown, here = useReadHere(at);
     useEffect(() => {
-        const says: HostSays = { ...(onScreen.length > 0 ? { sessions: new Map(onScreen.flatMap((d) => (d ? [[d.agent.id, d.session] as const] : []))) } : {}), rows, flows, offers, accounts, mcp, update };
+        const says: HostSays = { ...(onScreen.length > 0 ? { sessions: new Map(onScreen.flatMap((d) => (d ? [[d.agent.id, d.session] as const] : []))) } : {}), rows, flows, offers, accounts, atWork, mcp, update };
         // Right after a switch the window still holds the lists of the computer before: they say nothing of this one.
         hostSays(Object.fromEntries(Object.entries(says).filter(([, said]) => said === null || typeof said !== 'object' || here(said))), at);
-    }, [here, rows, flows, offers, accounts, mcp, update, ...onScreen]);
+    }, [here, rows, flows, offers, accounts, atWork, mcp, update, ...onScreen]);
 }
 
 /** What a remote bridge answers for every call it was still waiting on when its connection went (remote-bridge.ts). */
@@ -45,37 +48,87 @@ export const refusalWords = (reason: string): string => (reason === CLOSED ? 'Th
 /** Whether a button says anything: one with an icon alone has no room for a spinner beside it, nor for words in it. */
 const hasWords = (node: ReactNode): boolean => Children.toArray(node).some((child) => (isValidElement<{ children?: ReactNode }>(child) ? hasWords(child.props.children) : String(child).trim() !== ''));
 
+/** One piece of work with the host, as this control shows it: what HostButton and HostChoice have in common. */
+export function useHostWork(action: HostActionName, of: string | undefined, during?: string | number | null) {
+    const [, draw] = useReducer((n: number) => n + 1, 0);
+    // Before it is counted as on screen: that may make it the one that says why.
+    useLayoutEffect(() => work.subscribe(draw), []);
+    const at = useShownComputer(), key = keyOf(at, { action, of, during }), me = useId();
+    useLayoutEffect(() => work.draw(key, me), [key, me]);
+    return {
+        me, on: work.on(key), late: work.late(key),
+        /** The host is at it, whoever asked: in this window, in another, on another machine. */
+        theirs: work.theirs(action, of ?? '', at),
+        refused: work.says(key) === me ? work.failed(key) : null,
+        clear: () => work.clear(key),
+        heard: () => work.heard(key),
+        /** Asks it; its answer is shown. */
+        start: (run: (theirs: Theirs) => unknown) => work.start(key, async (theirs) => { const answer = await run(theirs); return answer === false ? { ok: false, reason: 'It did not start. Try again.' } : answer; }, { again: HOST_ACTIONS[action].again, at, by: me, over: (before, now) => pressOver(action, of ?? '', before, now) }),
+    };
+}
+
+/** One thing a menu can ask. */
+export interface HostAsk { readonly action: HostActionName; readonly of?: string | undefined; readonly during?: string | number | null | undefined }
+/** The same on another computer is another piece of work (Tynn #1438). */
+const keyOf = (at: string, { action, of, during }: HostAsk): string => `${at} ${action} ${of ?? ''} ${during ?? ''}`;
+
+/** Whether something is under way, asked for here or anywhere: for a control that has to wait for another one. */
+export function useAtWork(): (ask: HostAsk) => boolean {
+    const [, draw] = useReducer((n: number) => n + 1, 0);
+    useLayoutEffect(() => work.subscribe(draw), []);
+    const at = useShownComputer();
+    return (ask) => work.theirs(ask.action, ask.of ?? '', at) || (work.on(keyOf(at, ask)) && !work.late(keyOf(at, ask)));
+}
+
+/** What a menu's items asked, shown at the button that opens it: the menu closes with the press (HostMenu.tsx). */
+export function useMenuWork(asks: readonly HostAsk[]) {
+    const [, draw] = useReducer((n: number) => n + 1, 0);
+    useLayoutEffect(() => work.subscribe(draw), []);
+    const at = useShownComputer(), me = useId(), keys = asks.map((ask) => keyOf(at, ask));
+    useLayoutEffect(() => { const gone = keys.map((key) => work.draw(key, me)); return () => { for (const go of gone) go(); }; }, [keys.join('|'), me]);
+    const said = asks.find((ask) => work.says(keyOf(at, ask)) === me && work.failed(keyOf(at, ask)) !== null) ?? null;
+    /** An entry's press, when the entry is gone with its menu. */
+    const start = (ask: HostAsk, run: (theirs: Theirs) => unknown) => work.start(keyOf(at, ask), run, { again: HOST_ACTIONS[ask.action].again, at, by: me, over: (before, now) => pressOver(ask.action, ask.of ?? '', before, now) });
+    return { me, start, busy: asks.some((ask) => work.theirs(ask.action, ask.of ?? '', at)) || keys.some((key) => work.on(key) && !work.late(key)), late: asks.some((ask) => work.late(keyOf(at, ask)) && !work.theirs(ask.action, ask.of ?? '', at)), said, refused: said === null ? null : work.failed(keyOf(at, said)), clear: () => { if (said !== null) work.clear(keyOf(at, said)); } };
+}
+
+/** What is said at the control: why not, or that no answer came. Only its own button closes it. */
+export function HostSaid({ action, me, refused, onDismiss }: { action: HostActionName; me: string; refused: string | null; onDismiss: () => void }) {
+    return (
+        <Popover.Content {...(refused === null ? { 'data-action-waits': action, role: 'status' } : { 'data-action-refused': action, role: 'alert' })} className="flex max-w-80 items-start gap-2 px-2.5 py-1.5 text-xs">
+            <span id={`${me}why`} className={`min-w-0 break-words ${refused === null ? 'text-[var(--fg-2)]' : 'text-[var(--danger)]'}`}>{refused === null ? 'No answer yet' : refusalWords(refused)}</span>
+            <Button size="xs" type="button" variant="ghost" icon="x" data-action="refusal-dismiss" aria-label="Dismiss" onClick={(event) => { event.stopPropagation(); onDismiss(); }} />
+        </Popover.Content>
+    );
+}
+
 /**
  * A BUTTON THAT ASKS THE HOST (Tynn #1285; the owner: "ALL ACTIONS NEED FEEDBACK"). It works from the press, takes one press,
  * and ends in its result or in why not, said at the button until the next press or until it is put away. No answer for 30 s is
  * said as well; then only what is safe to repeat can be pressed again.
  */
-export function HostButton({ action, of, during, run, underWay = false, disabled, children, className, ...button }: HostButtonProps) {
-    const [, draw] = useReducer((n: number) => n + 1, 0);
-    // Before it is counted as on screen: that may make it the one that says why.
-    useLayoutEffect(() => work.subscribe(draw), []);
+export function HostButton({ action, of, during, run, underWay: said = false, busyWords, disabled, children, className, ref, ...button }: HostButtonProps) {
     const { again } = HOST_ACTIONS[action];
-    // The same button on another computer is another piece of work (Tynn #1438).
-    const at = useShownComputer(), key = `${at} ${action} ${of ?? ''} ${during ?? ''}`, me = useId();
-    useLayoutEffect(() => work.draw(key, me), [key, me]);
-    const late = !underWay && work.late(key), busy = (work.on(key) || underWay) && !late, refused = work.says(key) === me ? work.failed(key) : null;
+    const asked = useHostWork(action, of, during), { me, refused } = asked;
+    const underWay = said || asked.theirs;
+    const late = !underWay && asked.late, busy = (asked.on || underWay) && !late;
     const bare = !hasWords(children), label = button['aria-label'];
+    // No longer under way by the host's own word, and not answered yet: the wait starts from here.
+    const was = useRef(underWay);
+    useEffect(() => { if (was.current && !underWay) asked.heard(); was.current = underWay; }, [underWay]);
     const [away, putAway] = useState(false);
     useEffect(() => { if (!late) putAway(false); }, [late]);
     const waits = late && bare && !away;
     return (
         // Only its own button closes it: a refusal is not lost to a press somewhere else.
         <Popover open={refused !== null || waits} onOpenChange={() => {}} placement="bottom">
-            <Popover.Trigger className="inline-flex min-w-0 max-w-full shrink-0">
-                <Button {...button} {...(late && bare ? { icon: 'clock', ...(label ? { 'aria-label': `${label}. No answer yet` } : {}) } : {})} className={`${busy ? '[&>.animate-spin]:shrink-0 ' : ''}${className ?? ''}`} data-host-action={action} loading={busy} {...(refused === null ? {} : { 'aria-describedby': `${me}why` })} disabled={disabled === true || busy || (late && !again)} aria-busy={busy ? true : undefined}
-                    onClick={(event) => { event.stopPropagation(); if (!underWay) work.start(key, async (theirs) => { const answer = await run(theirs); return answer === false ? { ok: false, reason: 'It did not start. Try again.' } : answer; }, { again, at, by: me, over: (before, now) => pressOver(action, of ?? '', before, now) }); }}>
-                    {bare && (busy || late) ? null : late ? 'No answer yet' : children}
+            <SaidAtButton own={ref}>{(place) => (
+                <Button {...button} ref={place} {...(late && bare ? { icon: 'clock', ...(label ? { 'aria-label': `${label}. No answer yet` } : {}) } : {})} className={`inline-flex min-w-0 max-w-full shrink-0 ${busy ? '[&>.animate-spin]:shrink-0 ' : ''}${className ?? ''}`} data-host-action={action} loading={busy} {...(refused === null ? {} : { 'aria-describedby': `${me}why` })} disabled={disabled === true || busy || (late && !again)} aria-busy={busy ? true : undefined}
+                    onClick={(event) => { event.stopPropagation(); if (!underWay) asked.start(run); }}>
+                    {bare && (busy || late) ? null : late ? 'No answer yet' : busy && busyWords !== undefined ? busyWords : children}
                 </Button>
-            </Popover.Trigger>
-            <Popover.Content {...(refused === null ? { 'data-action-waits': action, role: 'status' } : { 'data-action-refused': action, role: 'alert' })} className="flex max-w-80 items-start gap-2 px-2.5 py-1.5 text-xs">
-                <span id={`${me}why`} className={`min-w-0 break-words ${refused === null ? 'text-[var(--fg-2)]' : 'text-[var(--danger)]'}`}>{refused === null ? 'No answer yet' : refusalWords(refused)}</span>
-                <Button size="xs" type="button" variant="ghost" icon="x" data-action="refusal-dismiss" aria-label="Dismiss" onClick={(event) => { event.stopPropagation(); if (refused === null) putAway(true); else work.clear(key); }} />
-            </Popover.Content>
+            )}</SaidAtButton>
+            <HostSaid action={action} me={me} refused={refused} onDismiss={() => { if (refused === null) putAway(true); else asked.clear(); }} />
         </Popover>
     );
 }

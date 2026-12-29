@@ -368,7 +368,7 @@ export function MailPreview({ id, item, message, problem, now, view, onView, ask
                 {item && Number.isFinite(item.at) ? <span className="shrink-0 pt-0.5 font-mono text-[11px] text-[var(--fg-4)]">{ago(item.at, now)}</span> : null}
                 {onDelete ? <HostButton action="mail.delete" of={id} type="button" size="sm" variant="ghost" icon="trash-2" data-action="mail-delete-open" className="border border-[var(--border-2)]" run={() => onDelete([id])}>Delete</HostButton> : null}
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-2 pb-[calc(1.25rem+var(--toast-clear,0px))]">
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-2 pb-5">
                 {problem ? <p data-mail-problem={id} className="text-[13px] text-[var(--danger)]">{problem}</p>
                     : read ? <Opened key={id} message={read} view={view} onView={onView} asks={asks} />
                     : <p data-mail-loading={id} className="text-[13px] text-[var(--fg-4)]">Opening…</p>}

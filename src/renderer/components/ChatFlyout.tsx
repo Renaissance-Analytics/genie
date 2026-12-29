@@ -90,7 +90,7 @@ export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'deli
 
 export interface ChatThread {
     /** Tynn #1084: the account the agent is really on, and the one it moves to (core/account-move.ts). */
-    account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly whenQuiet?: true; readonly restarting?: true; readonly stays?: string } | undefined;
+    account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly whenQuiet?: true; readonly withWork?: true; readonly restarting?: true; readonly stays?: string } | undefined;
     /** Tynn #1089: the active account ran out — the line, and under Ask me the account `Switch to` names. */
     activeOut?: { readonly words: string; readonly switchTo?: { readonly id: string; readonly label: string }; readonly back?: true; readonly failed?: true; readonly moveNow?: true } | undefined;
     agentId: string;
@@ -346,7 +346,7 @@ export interface ChatFlyoutProps {
      */
     onRestartAndSend?: ((draftId: string) => void) | undefined;
     /** Put an undelivered draft away, unsent (the owner, 2026-10-20: it was "stuck on my screen"). */
-    onDiscardDraft?: ((draftId: string) => void) | undefined;
+    onDiscardDraft?: ((draftId: string) => unknown) | undefined;
     /**
      * Take back one of your messages still QUEUED for the turn's end (Tynn #843), by its prompt id: the host's
      * `resolvePrompt(…, 'withdraw' | 'edit')`. Absent: queued messages offer no Withdraw / Edit.
@@ -365,13 +365,13 @@ export interface ChatFlyoutProps {
      * `Interrupt and send` on a message waiting behind a step (beta.33 item 21): end the current turn so what waits runs
      * next. Absent = this turn cannot be stopped from here; the waiting message still says why.
      */
-    onInterruptAndSend?: (() => void) | undefined;
+    onInterruptAndSend?: (() => unknown) | undefined;
     /** Read one image a sent message kept, from the host (Tynn #642): its pill's thumbnail on first hover. Absent: images are named only. */
     loadAttachment?: ((agentId: string, attachmentId: string) => Promise<AttachmentReply>) | undefined;
     /** Present = the agent's provider login is held for its rate limit: `Resume now` on the context line (Tynn #794). */
     onResumeLimit?: (() => unknown) | undefined;
     /** Signed out: `Log in` on the context line, with the provider's name. */
-    onProviderLogin?: { provider: string; run: () => void } | undefined;
+    onProviderLogin?: { provider: string; run: () => unknown } | undefined;
     /** Its API key was refused (Tynn #1452): `Replace key` on the context line, for its account. */
     onReplaceKey?: { readonly account: { readonly id: string; readonly label: string }; readonly run: (accountId: string) => void } | undefined;
     /** Claude Code did not start (Tynn #1218): the one button of its card. Absent = this window may not. */
@@ -383,15 +383,17 @@ export interface ChatFlyoutProps {
     startInstead?: string | undefined;
     /** Its account paused by the provider: `Try again` on the context line, for every agent on that login. */
     onAccountRetry?: (() => unknown) | undefined;
+    /** The program the host is updating or installing now (Tynn #1285): the start's own button says so. */
+    programAtWork?: string | undefined;
     /** Its chat is not being saved (Tynn #1251): said above the composer, with the button when this window may save it. */
     notSaved?: NotSaved | null | undefined;
     onSaveChat?: ((agentId: string) => Promise<SaveAnswer>) | undefined;
     /** Tynn #1089: `Switch to <account>` on the active-out line — the normal switch (`accounts.act` switch). */
-    onSwitchAccount?: ((accountId: string, way?: SwitchWay) => void) | undefined;
+    onSwitchAccount?: ((accountId: string, way?: SwitchWay) => unknown) | undefined;
     /** This agent follows to the account Genie went back to, now (Tynn #1428). */
     onSwitchNow?: (() => Promise<{ readonly ok: boolean; readonly reason?: string }>) | undefined;
     /** Tynn #1089: Send all, one message at a time with a result each (core/send-all.ts); `sending` is how far it is. */
-    onSendAllKept?: ((items: readonly import('../../core/send-all.js').SendAllItem[]) => void) | undefined;
+    onSendAllKept?: ((items: readonly import('../../core/send-all.js').SendAllItem[]) => unknown) | undefined;
     sending?: import('../../core/send-all.js').SendAllState | null | undefined;
     /** Where the width is remembered; absent = the window's localStorage (tests pass their own). */
     widthStorage?: Pick<Storage, 'getItem' | 'setItem'> | null | undefined;
@@ -504,7 +506,7 @@ export const ChatFlyout = stableView(ChatFlyoutBody, 'ChatFlyout');
 function ChatFlyoutBody({
     busy = false, agentRunning = false, startRefusal = null, onChooseProviderProgram,
     thread, onWindowLines, onRetryEarlier, readProblem, contextUsage = null, approval, approvalInToast = false, approvalKeys = true, commands, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace,
-    onSend, onClose, onOpenFile, onOpenAgent, onOpenWorkspace, refs: refsIn, onOpenMail, onRestartAndSend, onDiscardDraft, onResolveQueued, onStopTurn, turnStopping, turnName, onInterruptAndSend, loadAttachment, onResumeLimit, onProviderLogin, onReplaceKey, onFixStart, startInstead, entriesOff, onPutBackEntry, onAccountRetry, notSaved, onSaveChat, onSwitchAccount, onSwitchNow, onSendAllKept, sending, widthStorage, scope, dockWidth, onDockWidth, drafts, onTyping, peerTyping, insert, onInserted,
+    onSend, onClose, onOpenFile, onOpenAgent, onOpenWorkspace, refs: refsIn, onOpenMail, onRestartAndSend, onDiscardDraft, onResolveQueued, onStopTurn, turnStopping, turnName, onInterruptAndSend, loadAttachment, onResumeLimit, onProviderLogin, onReplaceKey, programAtWork, onFixStart, startInstead, entriesOff, onPutBackEntry, onAccountRetry, notSaved, onSaveChat, onSwitchAccount, onSwitchNow, onSendAllKept, sending, widthStorage, scope, dockWidth, onDockWidth, drafts, onTyping, peerTyping, insert, onInserted,
     dockKeep, place = 'docked', onInUse, helpers, onOpenHelper,
 }: ChatFlyoutProps) {
     countRender('ChatFlyout');
@@ -877,7 +879,7 @@ function ChatFlyoutBody({
                         <span className="flex min-w-0 items-baseline gap-2">
                             {contextWords}
                             {/* THE ACCOUNT IT IS REALLY ON (Tynn #1084), and each step of a move to another (Tynn #1248). */}
-                            <span data-chat-account="" className={`shrink-0 truncate ${thread.account.movesTo || thread.account.restarting || thread.account.stays ? 'text-[var(--warning-text)]' : 'text-[var(--fg-3)]'}`}
+                            <span data-chat-account="" className={`shrink-0 truncate ${accountLine(thread.account).warn || thread.account.stays ? 'text-[var(--warning-text)]' : 'text-[var(--fg-3)]'}`}
                                 title={thread.account.stays ? `It stays on ${thread.account.label}: ${thread.account.stays}` : accountLine(thread.account).title}>
                                 {thread.account.stays ? `· stays on ${thread.account.label}: ${thread.account.stays}` : `· ${accountLine(thread.account).words.replace(/^./, (c) => c.toLowerCase())}`}
                             </span>
@@ -885,16 +887,16 @@ function ChatFlyoutBody({
                     ) : contextWords}
                     {onStopTurn ? <TurnStop of={thread?.agentId ?? ''} turn={turnName} onStop={onStopTurn} stopping={turnStopping} agentName={thread?.name} className="ml-auto" /> : null}
                     {onProviderLogin ? (
-                        <Button size="xs" labelClassName="contents"
+                        <HostButton action="agent.sign-in" of={thread?.agentId ?? ''} size="xs" labelClassName="contents"
                             type="button"
                             data-action="provider-login"
                             title={`Open the ${providerName(onProviderLogin.provider)} login in a window of its own`}
-                            onClick={() => onProviderLogin.run()}
+                            run={() => onProviderLogin.run()}
                             className={`ml-auto flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20 ${WARNING_IN_DARK}`}
                         >
                             <ProviderLogo provider={onProviderLogin.provider} size="xs" className="text-[var(--fg-1)]" />
                             Log in
-                        </Button>
+                        </HostButton>
                     ) : null}
                     {onReplaceKey ? <span className="ml-auto flex shrink-0"><ReplaceKeyButton account={onReplaceKey.account} onReplaceKey={onReplaceKey.run} /></span> : null}
                     {onAccountRetry ? (
@@ -927,15 +929,15 @@ function ChatFlyoutBody({
                 <div data-chat-active-out="row" role="status" className={`flex shrink-0 items-center gap-2 border-b border-[var(--border-1)] px-4 py-1.5 text-[12px] ${(thread.activeOut.back && !thread.activeOut.failed) || thread.activeOut.moveNow ? 'bg-[var(--bg-2)] text-[var(--fg-2)]' : 'bg-[var(--warning)]/10 text-[var(--warning)]'}`}>
                     <span className="min-w-0 flex-1">{thread.activeOut.words}</span>
                     {thread.activeOut.switchTo && onSwitchAccount ? (
-                        <Button size="xs"
+                        <HostButton action="accounts.switch" of={thread.activeOut.switchTo.id} size="xs"
                             type="button"
                             data-action="switch-account"
                             title={`Make ${thread.activeOut.switchTo.label} the active account: every agent continues on it, on its own conversation`}
-                            onClick={() => onSwitchAccount(thread.activeOut!.switchTo!.id, ...(thread.activeOut!.back ? ['back' as const] : []))}
+                            run={() => onSwitchAccount(thread.activeOut!.switchTo!.id, ...(thread.activeOut!.back ? ['back' as const] : []))}
                             className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-0.5 text-xs text-[var(--fg-1)] ${thread.activeOut.back && !thread.activeOut.failed ? 'border-[var(--border-1)] hover:bg-[var(--bg-2)]' : `border-[var(--warning)] bg-[var(--warning)]/10 hover:bg-[var(--warning)]/20 ${WARNING_IN_DARK}`}`}
                         >
                             {thread.activeOut.back ? 'Switch back' : `Switch to ${thread.activeOut.switchTo.label}`}
-                        </Button>
+                        </HostButton>
                     ) : null}
                     {thread.activeOut.moveNow && onSwitchNow ? (
                         <HostButton action="accounts.move-now" of={thread.agentId} size="xs"
@@ -1047,6 +1049,9 @@ function ChatFlyoutBody({
                 <ChatHeldSendsLive held={grace.held(activeChat ?? '')} onUndo={undoSend} onSendNow={(id) => grace.sendNow(id)} />
                 {/* ONE QUEUE, ONE ACTION (Tynn #702): what waits and what was not delivered, counted, with one Send all now. */}
                 <ChatQueueBar
+                    agentId={thread?.agentId}
+                    turn={turnName}
+                    stopping={turnStopping}
                     agentName={thread?.name ?? 'the agent'}
                     waiting={queue.waiting}
                     undelivered={queue.undelivered.length}
@@ -1059,12 +1064,12 @@ function ChatFlyoutBody({
                         if (queue.sendable.some((m) => m.resend === 'send')) for (const m of queue.sendable) onRestartAndSend!(m.id);
                         else onRestartAndSend!(restartOn ?? queue.sendable.at(-1)!.id);
                     } : undefined}
-                    onDiscardAll={queue.undelivered.length > 0 && onDiscardDraft ? () => { for (const m of queue.undelivered) onDiscardDraft(m.id); } : undefined}
+                    onDiscardAll={queue.undelivered.length > 0 && onDiscardDraft ? () => Promise.all(queue.undelivered.map((m) => onDiscardDraft(m.id))).then(() => undefined) : undefined}
                 />
                 {/* The board's error rule: a broken session ends the transcript with the failure, in red. */}
                 {thread?.context?.start ? (
                     <div data-chat-error="" className="border-y border-[var(--danger)] py-2">
-                        <StartFailureCard key={thread.agentId} failure={thread.context.start} onFix={onFixStart ? (fix) => onFixStart(thread.agentId, fix) : undefined} instead={startInstead} />
+                        <StartFailureCard key={thread.agentId} agentId={thread.agentId} programAtWork={programAtWork} failure={thread.context.start} onFix={onFixStart ? (fix) => onFixStart(thread.agentId, fix) : undefined} instead={startInstead} />
                     </div>
                 ) : thread?.context?.tone === 'bad' ? (
                     <div data-chat-error="" className="flex items-start gap-2 border-y border-[var(--danger)] py-1.5 font-mono text-[11px] text-[var(--danger)]">
@@ -1105,7 +1110,7 @@ function ChatFlyoutBody({
 
             {thread && notSaved ? (
                 <div className="shrink-0 border-t border-[var(--danger)] px-3 py-2">
-                    <ChatNotSaved key={thread.agentId} state={notSaved} onSave={onSaveChat ? () => onSaveChat(thread.agentId) : undefined} />
+                    <ChatNotSaved key={thread.agentId} agentId={thread.agentId} state={notSaved} onSave={onSaveChat ? () => onSaveChat(thread.agentId) : undefined} />
                 </div>
             ) : null}
 
@@ -1279,8 +1284,8 @@ function PutBack({ from }: { from: string | undefined }) {
 }
 
 /** Takes one message of yours that was not sent, or may not have been read, out of the chat. */
-const RemoveMessage = ({ id, onRemove }: { id: string; onRemove: (id: string) => void }) => (
-    <Button size="xs" variant="ghost" type="button" data-action="remove-draft" data-draft={id} aria-label="Remove this message" title="Remove this message" onClick={() => onRemove(id)} className="h-auto px-1 py-0 text-[13px] leading-none text-[var(--fg-3)] hover:text-[var(--fg-1)]">×</Button>
+const RemoveMessage = ({ id, onRemove }: { id: string; onRemove: (id: string) => unknown }) => (
+    <HostButton action="queue.discard" of={id} size="xs" variant="ghost" type="button" icon="x" data-action="remove-draft" data-draft={id} aria-label="Remove this message" title="Remove this message" run={() => onRemove(id)} className="h-auto px-1 py-0 text-[13px] leading-none text-[var(--fg-3)] hover:text-[var(--fg-1)]" />
 );
 
 export interface ChatMessagesProps {
@@ -1292,7 +1297,7 @@ export interface ChatMessagesProps {
     /** An observed agent (a Take Over window): your mail shows whether it was read. */
     readonly mailOnly: boolean;
     readonly onOpenMail?: ((messageId: string) => void) | undefined;
-    readonly onDiscardDraft?: ((draftId: string) => void) | undefined;
+    readonly onDiscardDraft?: ((draftId: string) => unknown) | undefined;
     /** Send again, on your message that may not have been read (Tynn #1214). Absent: not offered. */
     readonly onSendAgain?: ((message: ChatThreadMessage) => void) | undefined;
     /** Kept messages are being sent now, and which of them by its own button. */

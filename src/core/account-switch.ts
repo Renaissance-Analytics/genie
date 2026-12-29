@@ -92,12 +92,16 @@ export function staysWhy(store: 'indeterminate' | 'folder', to: string): string 
     return 'Genie could not look for its chat on this computer';
 }
 
+/** The same for one that was told so and then could not move (Tynn #1480): that it moves is not true any more. */
+export const staysNoteFor = (input: { readonly to: string; readonly from: string; readonly why: string }): string =>
+    `The active account is ${input.to} now, but this agent stays on ${input.from}: ${input.why}. Rate-limit readings are ${input.from}'s.`;
+
 /**
  * WHAT AN AGENT IS TOLD ON A SWITCH (Tynn #1084, #1248). One on the new account hears the switch and its room. One still in the old
  * account's folder is told exactly that, and when it moves: "Account switched" to an agent that had not switched is what the
  * owner's coordinator was told on beta.66.1. It reads this only if it opens a turn before it has moved.
  */
-export function switchNoteFor(input: { readonly to: string; readonly from: string; readonly movesLater: boolean; /** On the way back it is not cut for it (Tynn #1428). */ readonly whenQuiet?: boolean; readonly headroom: Headroom | null; readonly nowMs: number }): string {
+export function switchNoteFor(input: { readonly to: string; readonly from: string; readonly movesLater: boolean; /** On the way back it is not cut for it (Tynn #1428). */ readonly whenQuiet?: boolean; /** It does nothing now (Tynn #1480). */ readonly withWork?: boolean; readonly headroom: Headroom | null; readonly nowMs: number }): string {
     if (!input.movesLater) return accountSwitchNote(input.to, input.headroom, input.nowMs);
-    return `The active account is ${input.to} now, but you are still running on ${input.from}. Genie moves you ${input.whenQuiet ? 'once your turn and what you run in the background are over' : 'at the end of the step you are in'}; then you continue on ${input.to}, on this same conversation. Rate-limit readings until then are ${input.from}'s.`;
+    return `The active account is ${input.to} now, but you are still running on ${input.from}. Genie moves you ${input.withWork ? 'with the next message you are given' : input.whenQuiet ? 'once your turn and what you run in the background are over' : 'at the end of the step you are in'}; then you continue on ${input.to}, on this same conversation. Rate-limit readings until then are ${input.from}'s.`;
 }
