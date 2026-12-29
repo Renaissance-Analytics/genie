@@ -381,6 +381,7 @@ try {
     network('held');
     await click(INSTALL);
     check(await reads(FAILED, /Installing the AWS CLI/, 5_000), '12-the-press-shows-at-once', await text(p, FAILED));
+    check(await gone(p, '[data-alert-toast-action]', 5_000), '12-the-notice-that-it-is-missing-is-gone', await text(p, '[data-alert-toasts]'));
     await pictures('12c-installing', FAILED);
     network('carries');
     const profile = await reads(FAILED, /no AWS profile named example-new/, 8 * 60_000);
