@@ -1,5 +1,5 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdir, readdir, rm } from 'node:fs/promises';
 import { createHash, createPrivateKey, createPublicKey, X509Certificate, type KeyObject } from 'node:crypto';
 import { basename, join } from 'node:path';
 import { renameOverSync } from '../core/atomic-rename.js';
@@ -78,6 +78,8 @@ export async function prepareKeys(dir: string, log: (line: string) => void): Pro
         await mkdir(dir, { recursive: true });
         await mkdir(folder, { recursive: true, mode: 0o700 });
         await restrictPrivateDirectories([folder]);
+        // The second names a Genie that was ended left (writePrivate).
+        for (const name of await readdir(folder)) if (/^(ca|leaf)[.]key[.][0-9]+$/.test(name)) await rm(join(folder, name), { force: true }).catch((error: unknown) => { log(`[gen-ca] ${name} stays until the next start: ${words(error)}`); });
         return folder;
     } catch (error) {
         log(`[gen-ca] the folder for new keys could not be made private, so they are written without it: ${words(error)}`);
@@ -85,9 +87,11 @@ export async function prepareKeys(dir: string, log: (line: string) => void): Pro
     }
 }
 
+let secondNames = 0;
 /**
  * A key: written in the folder prepareKeys made, so it is the person's only from its start, and moved to its place whole. Synchronous, as whoever asks for a certificate waits for it; its own
- * permissions, beside the ones it has from that folder, follow (`following`, which GenCa.settled waits for). Without the folder it is written in place: `mode` only applies when the file is created, so an existing file is chmod-ed too.
+ * permissions, beside the ones it has from that folder, follow (`following`, which GenCa.settled waits for), and go to this very file: they are set and read back by a second name of it in that
+ * folder, for the next key may take its place meanwhile. Without the folder it is written in place: `mode` only applies when the file is created, so an existing file is chmod-ed too.
  */
 function writePrivate(path: string, data: string | Buffer, options: GenCaOptions, following: Set<Promise<void>>): void {
     const { keyFolder: folder } = options;
@@ -108,7 +112,21 @@ function writePrivate(path: string, data: string | Buffer, options: GenCaOptions
         chmodSync(path, 0o600);
     }
     if (folder === undefined) return;
-    const own: Promise<void> = makePrivate(path).finally(() => { following.delete(own); });
+    let name = path;
+    if (folder) {
+        const second = join(folder, `${basename(path)}.${++secondNames}`);
+        try {
+            rmSync(second, { force: true });
+            linkSync(path, second);
+            name = second;
+        } catch (error) {
+            options.log?.(`[gen-ca] ${basename(path)} is made private by its own name: ${words(error)}`);
+        }
+    }
+    const own: Promise<void> = makePrivate(name)
+        .then(() => (name === path ? undefined : rm(name, { force: true })))
+        .catch((error: unknown) => { options.log?.(`[gen-ca] ${basename(name)} stays until the next start: ${words(error)}`); })
+        .finally(() => { following.delete(own); });
     following.add(own);
 }
 
