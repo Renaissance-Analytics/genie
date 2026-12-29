@@ -215,11 +215,11 @@ const WAITER_DIR = join(OUT, 'waiter');
 /** LAUNCHER_ROW_CLAUDE=real: that agent is the published Claude Code with a real model. By hand, on a machine whose job asked for the Claude API (claude=1). */
 const REAL_CLAUDE = ROW === 'host-update' && process.env.LAUNCHER_ROW_CLAUDE === 'real';
 if (REAL_CLAUDE) {
-    if (WIN || !existsSync(TOKEN_FILE)) { console.error('LAUNCHER_ROW_CLAUDE=real: a Linux test machine whose job asked for the Claude API (claude=1)'); process.exit(2); }
+    if (!existsSync(TOKEN_FILE)) { console.error('LAUNCHER_ROW_CLAUDE=real: a test machine whose job asked for the Claude API (claude=1)'); process.exit(2); }
     const dir = join(tmpdir(), `genie-row-claude-${process.pid}`);
     mkdirSync(dir, { recursive: true });
     const program = installClaude(join(dir, 'cli'));
-    console.log(`  the real Claude Code: ${spawnSync(program, ['--version'], { encoding: 'utf8', timeout: 60_000 }).stdout.trim()}`);
+    console.log(`  the real Claude Code: ${String(spawnSync(program, ['--version'], { encoding: 'utf8', timeout: 60_000, windowsHide: true }).stdout ?? '').trim()}`);
     process.env.GENIE2_CLAUDE_BINARY = writeRealClaude({ file: join(dir, 'claude'), program });
 } else if (ROW === 'host-update') {
     mkdirSync(WAITER_DIR, { recursive: true });
