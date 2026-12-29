@@ -166,6 +166,51 @@ describe('a helper that comes back', { timeout: 30_000 }, () => {
         expect(chat()).toHaveLength(1);
     });
 
+    it.each(['held', 'withdrawn'] as const)('a word of Genie’s about trust that is %s meanwhile does not take the place of it: the agent is told, and the finish too', async (how) => {
+        waitsForItsCommand();
+        await restart('start');
+        await vi.waitFor(() => { expect(host.probe(record.id)?.running).toBe(true); });
+        await new Promise((r) => { setTimeout(r, 50); });
+        expect(host.holdForNextWork(record.id, 'This workspace is trusted now.')).toBe(true);
+        if (how === 'withdrawn') { expect(host.withdrawHeld(record.id)).toBe(true); expect(host.withdrawHeld(record.id)).toBe(false); }
+        host.prompt(record.id, 'go on', 'you');
+        const words = await asked();
+        expect(words).toContain('h1');
+        expect(words.includes('This workspace is trusted now.')).toBe(how === 'held');
+        endTurn();
+        pass(FINISHED_AFTER_MS);
+        expect(chat()).toEqual(['Helper finished: Fix the links. All links work.']);
+    });
+
+    it('signed out while it was asked, and at work again in the same process: the finish is told', async () => {
+        waitsForItsCommand();
+        await restart();
+        await asked();
+        events.onTurnEnd?.({ stopReason: null, isError: true, raw: 'error_during_execution', failure: { kind: 'auth', reason: 'authentication_failed' } } as Parameters<NonNullable<DriverEvents['onTurnEnd']>>[0]);
+        expect(host.probe(record.id)?.signedOut).toBe(true);
+        pass(60 * MINUTE);
+        expect(chat()).toEqual([]);
+        host.prompt(record.id, 'go on', 'you');
+        await asked(2);
+        say(says('Yes.')); endTurn();
+        pass(FINISHED_AFTER_MS);
+        expect(chat()).toEqual(['Helper finished: Fix the links. All links work.']);
+    });
+
+    it('stopped while it is held, and the next start has nothing to ask for: the finish is told by that run', async () => {
+        waitsForItsCommand();
+        await restart();
+        await asked();
+        expect(list()).toEqual([]);
+        say(says('- c1: the build is over'));
+        await restart();
+        await vi.waitFor(() => { expect(host.probe(record.id)?.running).toBe(true); });
+        await new Promise((r) => { setTimeout(r, 50); });
+        expect(prompts).toEqual([]);
+        pass(FINISHED_AFTER_MS);
+        expect(chat()).toEqual(['Helper finished: Fix the links. All links work.']);
+    });
+
     it('CONTROL: a failure is told as ever, and so is a finish that waited for nothing', async () => {
         say(helper('h1', 'Fix the links'), command('c1', 'h1'), helper('h2', 'Read the log'), over('h1', 'failed'), over('h2')); endTurn();
         await restart();
