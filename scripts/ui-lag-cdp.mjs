@@ -21,7 +21,7 @@
  *   node scripts/ui-lag-cdp.mjs [--budget]     --budget: exit 1 when window main is late by more than 50 ms during the build
  */
 import { mainWindow } from './cdp-main-window.mjs';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { closeSync, copyFileSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs';
 import { SourceMap } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -31,6 +31,8 @@ import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { initFixtureRepo } from './fixture-git-repo.mjs';
 import { builtFramePath } from './built-frame-path.mjs';
+import { callFunction } from './cdp-call.mjs';
+import { onScreen, paneFor, placeStep, SPACER, UI_LAG_SIZES } from './perf-lag/ui-lag-size.mjs';
 import { installUiLagHostLaunch } from './perf-lag/ui-lag-host-launch.mjs';
 import { budgetVerdict, capVerdict, createGapGauge, floodEnded, heldVerdict, firstSampleWith, hostBudgetVerdict, hostGapCause, indexProfile, pagingVerdict, pushVerdict, sliceVerdict, summarize, throughputVerdict, traceSummary, windowProfile, worstGaps } from './perf-lag/ui-lag-analyze.mjs';
 
@@ -243,6 +245,81 @@ function sourceMapper() {
 }
 const isOwn = (frame) => /\bsrc\/(main|renderer|core)\/|dist\/main\//.test(frame);
 
+/** A fixed function in the page, its values as arguments (scripts/cdp-call.mjs). */
+const call = async (c, fn, ...args) => {
+    const frame = await callFunction(async (method, params) => { try { return { result: await c.request(method, params) }; } catch (e) { return { error: { message: e.message } }; } }, fn, args);
+    if (frame.error || frame.result?.exceptionDetails) throw new Error(frame.error?.message ?? frame.result.exceptionDetails.exception?.description ?? 'page exception');
+    return frame.result.result.value;
+};
+/** What the terminal on screen shows: its pane, its text's area, and that in columns and rows. */
+const seenTerminal = () => {
+    const px = (e) => { const r = e?.getBoundingClientRect(); return r ? [r.width, r.height] : [0, 0]; };
+    const one = document.querySelector('[data-terminal-pane] .xterm-char-measure-element'), screen = px(document.querySelector('[data-terminal-pane] .xterm-screen'));
+    const cols = one ? Math.round(screen[0] / (one.getBoundingClientRect().width / one.textContent.length)) : 0;
+    return { window: [innerWidth, innerHeight], pane: px(document.querySelector('[data-terminal-pane]')), screen, cols, rows: document.querySelectorAll('[data-terminal-pane] .xterm-rows > div').length };
+};
+/** A rule of the document's own, so it also holds for a terminal that is made again when its tab is shown. */
+const pinPane = (width, height) => {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync('[data-terminal-pane] { flex: none !important; width: ' + width + 'px !important; height: ' + height + 'px !important; }');
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    return true;
+};
+/** THE TERMINAL AT ITS ONE SIZE (Tynn #1507, perf-lag/ui-lag-size.mjs), printed in columns and rows. */
+async function sizeTerminal(c, which) {
+    const want = UI_LAG_SIZES[WIN ? 'win32' : 'linux'][which], own = await call(c, seenTerminal);
+    let seen = own;
+    // Again when a size between two cells gave one row more or less than asked.
+    for (let n = 0; n < 4 && (n === 0 || seen.cols !== want.cols || seen.rows !== want.rows); n += 1) {
+        const pane = paneFor(seen, want); await call(c, pinPane, pane.width, pane.height); await sleep(1500);
+        seen = await call(c, seenTerminal);
+    }
+    demand(seen.cols === want.cols && seen.rows === want.rows, `the ${which} terminal is ${want.cols} columns x ${want.rows} rows (it is ${seen.cols}x${seen.rows})`);
+    const size = { cols: seen.cols, rows: seen.rows, own: [own.cols, own.rows], pane: seen.pane.map(Math.round), window: seen.window };
+    (result.sizes ??= {})[which] = size;
+    console.log('UI_LAG_SIZE ' + which + ' ' + JSON.stringify(size));
+}
+/** An empty window of the row's own app: it only takes up room on a screen that is tiled. */
+const openSpacer = (title) => {
+    const { BrowserWindow } = process.getBuiltinModule('node:module').createRequire(process.execPath)('electron');
+    const w = new BrowserWindow({ title, width: 300, height: 200 });
+    w.on('page-title-updated', (event) => event.preventDefault());
+    void w.loadURL('about:blank');
+    (globalThis.__uiLagSpacers ??= []).push(w);
+    return true;
+};
+/** The row's window off the screen and on it again: the last window opened is the one that halves another. */
+const showAgain = (spacer) => {
+    const { BrowserWindow } = process.getBuiltinModule('node:module').createRequire(process.execPath)('electron');
+    const w = BrowserWindow.getAllWindows().find((x) => x.isVisible() && x.getTitle() !== spacer);
+    if (w) { w.hide(); setTimeout(() => w.show(), 700); }
+    return Boolean(w);
+};
+/** THE WINDOW'S ONE PLACE AMONG THE OTHERS (Tynn #1507), on a screen Hyprland tiles. Another screen is left as it is, and said. */
+async function placeWindow() {
+    const want = UI_LAG_SIZES[WIN ? 'win32' : 'linux'].tile;
+    const clients = () => { try { return JSON.parse(spawnSync('hyprctl', ['-i', '0', '-j', 'clients'], { encoding: 'utf8', timeout: 10000 }).stdout); } catch { return null; } };
+    // The windows of other programs, off the screen until the row ends (as guest-mail-cdp.mjs does it) and back after it.
+    const show = (addresses, workspace) => { for (const a of addresses) spawnSync('hyprctl', ['-i', '0', 'dispatch', `hl.dsp.window.move({ workspace = "${workspace}", follow = false, window = "address:${a}" })`], { timeout: 10000 }); };
+    if (!want || !clients()) { console.log(want ? 'UI_LAG_PLACE no Hyprland here' : 'UI_LAG_PLACE this screen is not tiled'); return; }
+    const others = onScreen(clients()).filter((c) => c.pid !== app.pid), here = others[0]?.workspace?.name ?? '1';
+    putBack = () => show(others.map((c) => c.address), here);
+    show(others.map((c) => c.address), 'special:away');
+    await sleep(1500);
+    const left = onScreen(clients() ?? []).filter((c) => c.pid !== app.pid);
+    demand(left.length === 0, `no other program's window is on the screen: ${left.map((c) => c.title).join(', ')}`);
+    for (const end = Date.now() + 40000; ;) {
+        const list = onScreen(clients() ?? []), step = placeStep(list, app.pid, want);
+        if (step.do === 'placed') { console.log(`UI_LAG_PLACE ${JSON.stringify(list.map((c) => [c.title, c.at, c.size]))} put away: ${others.length}`); break; }
+        demand(step.do !== 'stop' && Date.now() < end, `the row's window has its place on the screen: ${step.why}`);
+        if (step.do === 'spacer') await call(main, openSpacer, SPACER);
+        if (step.do === 'again') await call(main, showAgain, SPACER);
+        await sleep(2500);
+    }
+    await sleep(1000);
+}
+
+let putBack = () => {};
 let app, page, main, hostCdp, root, hostRecord, hostLaunch, failure = null, code = 1;
 const passes = [], savedProfiles = {}, result = { budget: null, controls: {}, limits: [] };
 try {
@@ -287,6 +364,7 @@ try {
     await until('ready page connection', () => page.evaluate('window.genieTest.localProtocol.state().phase === "ready"'), 60000);
     hostRecord ??= json(join(runtime, 'host.json'));
     hostCdp = await Cdp.connect((await until('owned genie-host inspector', async () => (await targets(HOST_INSPECT))[0], 30000)).webSocketDebuggerUrl);
+    await placeWindow();
     const box = await page.evaluate('({ width: innerWidth, height: innerHeight })');
     console.log(`UI_LAG_COMPOSITED ready ${JSON.stringify(await page.evaluate(`(${uiLagComposited.toString()})()`))}`.slice(0, 6000));
     /*
@@ -313,6 +391,8 @@ try {
     await sleep(1500);
     console.log(`UI_LAG_COMPOSITED terminal-placed ${JSON.stringify(await page.evaluate(`(${uiLagComposited.toString()})()`))}`.slice(0, 6000));
     const rowsText = `(document.querySelector('[data-terminal-pane] .xterm-rows')?.innerText ?? '')`;
+
+    await sizeTerminal(page, 'main');
 
     await main.evaluate(`(${installMainGauge.toString()})((${createGapGauge.toString()}))`);
     await hostCdp.evaluate(`(${installHostGauge.toString()})((${createGapGauge.toString()}))`);
@@ -475,6 +555,7 @@ try {
         await sleep(1500);
         await tk.request('Performance.enable', {});
         await tk.evaluate(`(${installPageGauge.toString()})((${createGapGauge.toString()}))`);
+        await sizeTerminal(tk, 'takeover');
         const tkBox = await tk.evaluate('({ width: innerWidth, height: innerHeight })');
         // The page's heap after a collection, before the flood and after it has all arrived (Tynn #544).
         const heap = async () => { try { await tk.request('HeapProfiler.collectGarbage', {}); return (await tk.request('Runtime.getHeapUsage', {})).usedSize; } catch { return Number.NaN; } };
@@ -689,6 +770,7 @@ try {
     else if (code) failure = `BUDGET: ${[...(mainBudget.ok ? [] : [`window main was late ${mainBudget.worstMs} ms during the build (${mainBudget.over} gaps over ${mainBudget.budgetMs} ms)`]), ...(hostBudget.over === 0 ? [] : [`genie-host was late ${hostBudget.worstMs} ms during the build (${hostBudget.over} gaps over ${hostBudget.budgetMs} ms)`]), ...(hostInfra ? [hostInfra] : []), ...pageBudget.reasons, ...throughput.reasons, ...capBudget.reasons, ...takeoverBudget.reasons.map((r) => `Take Over window: ${r}`), ...heldBudget.reasons.map((r) => `Take Over window: ${r}`), ...paging.reasons, ...pushes.reasons, ...hostSpawns.filter((h) => h.count > 0).map((h) => `${h.pass}: genie-host created ${h.count} processes on its own thread (${JSON.stringify(h.by)})`)].join('; ')}`;
 } catch (e) { failure = e.stack ?? String(e); console.error(failure); code = 1; }
 finally {
+    try { putBack(); } catch { /* the screen is the machine's */ }
     try { await hostCdp?.evaluate('globalThis.__uiLagHost?.stop(); true'); } catch {}
     try { await main?.evaluate('globalThis.__uiLag?.stop(); globalThis.__uiLagHostLaunch?.stop(); true'); } catch {}
     // Ended, not quit (Tynn #916): a quit asks first when anything runs, and that box blocks main until genie-host's hang watchdog starts a new window.
