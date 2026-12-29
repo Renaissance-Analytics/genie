@@ -14,7 +14,7 @@ import { openDurableStore } from '../src/core/thread-store.js';
 import { sayingFailedStart } from '../src/main/failed-start.js';
 import { realDriverFor, SessionHost, type DriverFor } from '../src/main/session-host.js';
 import { MobileAgent } from '../src/renderer/components/MobileShell.js';
-import { rmHomeSync } from './helpers/mail.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * TYNN #1192: what follows from a Claude Code that does not get through its start is the same under every tool setting. Through the real
@@ -33,7 +33,8 @@ const LISTS = { marketplaces: [], disabled: [], allowed: [], continueWithoutPoli
 const SLOW = { timeout: 30_000, interval: 50 };
 
 /**
- * The stand-in. In a folder of `quits.json` it writes that line and ends before it answers; with `silent` it does neither. Otherwise it
+ * The stand-in. In a folder of `quits.json` it writes that line and ends before it answers; with `silent` it does neither, and with
+ * `refuses` it answers the first request with an error. Otherwise it
  * answers, writes down what each turn was given, and replies.
  */
 const program = (dir: string) => `'use strict';
@@ -52,9 +53,10 @@ const ANSWERS = {
     get_settings: () => ({ effective: { disableSkillShellExecution: flags.disableSkillShellExecution === true, sandbox: flags.sandbox || {} } }),
 };
 if (line === 'silent') { process.stdin.resume(); setInterval(() => {}, 1000); }
-else if (line !== undefined) process.stderr.write(line + String.fromCharCode(10), () => process.exit(1));
+else if (line !== undefined && line !== 'refuses') process.stderr.write(line + String.fromCharCode(10), () => process.exit(1));
 else require('node:readline').createInterface({ input: process.stdin }).on('line', (text) => {
     const m = JSON.parse(text);
+    if (m.type === 'control_request' && line === 'refuses') { send({ type: 'control_response', response: { subtype: 'error', request_id: m.request_id, error: 'not now' } }); return; }
     if (m.type === 'control_request') { send({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: (ANSWERS[m.request.subtype] || (() => ({})))(m.request) } }); return; }
     if (m.type !== 'user') return;
     fs.appendFileSync(at('got.txt'), JSON.stringify(m.message.content) + String.fromCharCode(10));
@@ -75,10 +77,11 @@ describe.each([['“all tools”', { unasked: true }], ['a setting that asks', {
     });
     afterEach(async () => {
         for (const h of hosts.splice(0)) { h.stopAll(); await h.drained(0); await h.settled(); }
-        // None of them is left when Genie has stopped its agents, and none holds the folder that is removed now.
+        // None of them is left when Genie has stopped its agents.
         await vi.waitFor(() => { expect(linesOf('pids.txt').filter((pid) => alive(Number(pid)))).toEqual([]); }, SLOW);
         vi.unstubAllEnvs();
-        rmHomeSync(dir, { recursive: true, force: true, maxRetries: 40, retryDelay: 50 });
+        // On Windows the driver's own helper stands in that folder too, and ends a moment after the program it ran: this waits for it.
+        await rmHome(dir, { recursive: true, force: true, maxRetries: 40, retryDelay: 50 });
     }, 60_000);
 
     const quits = (of: Record<string, string>) => writeFileSync(join(dir, 'quits.json'), JSON.stringify(of));
@@ -137,6 +140,29 @@ describe.each([['“all tools”', { unasked: true }], ['a setting that asks', {
         expect([seen.signedOut, startFixOf(seen.failure!.start!).label]).toEqual([true, 'Sign in again']);
         expect(h.signedOutAgents('claude')).toEqual([record.id]);
     }, 60_000);
+
+    // The driver's own words for these two, and for a prompt whose session ended under it (the next test), are what Genie goes by: a driver that says them otherwise fails here.
+    it.each([
+        ['gives no answer in time', 'silent', 'did not finish starting in time'],
+        ['answers with an error', 'refuses', 'answered its start with an error'],
+    ])('it %s: it is ended, with that as the reason, and what it was given is kept', async (_which, line, words) => {
+        // The driver waits 30 seconds for that answer; here half a second.
+        const real = globalThis.setTimeout;
+        vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fire: () => void, ms?: number, ...rest: []) => real(fire, ms === 30_000 ? 500 : ms, ...rest)) as typeof setTimeout);
+        try {
+            quits({ all: line });
+            const h = hostOn(), record = agent();
+            h.start(record, join(dir, 'ws'));
+            h.prompt(record.id, 'count the files', 'you');
+            await vi.waitFor(() => { expect(h.probe(record.id)?.failure?.start?.words).toContain(words); }, { timeout: 45_000, interval: 50 });
+            await vi.waitFor(() => { expect(h.probe(record.id)?.running).toBe(false); }, SLOW);
+            await vi.waitFor(() => { expect(linesOf('pids.txt').filter((pid) => alive(Number(pid)))).toEqual([]); }, SLOW);
+            await h.settled();
+            expect(h.probe(record.id)!.failure!.start!.words).toContain(words);
+            expect(chat(h, record.id).filter((n) => n === NO_TOOL_RAN)).toHaveLength(1);
+            expect(linesOf('starts.txt')).toHaveLength(1);
+        } finally { vi.mocked(globalThis.setTimeout).mockRestore(); }
+    }, 90_000);
 
     it('the message it was given is kept, that is said once, and the next start brings it, once', async () => {
         quits({ all: SAID.tooOld });
