@@ -98,6 +98,8 @@ import { featureWindow } from './feature-window.js';
 import { QuestionWindow } from './question-window.js';
 import { QuestionDraftStore } from './question-draft-store.js';
 import { readQuestionDraft } from '../core/kept-question-draft.js';
+import { FormDraftStore } from './form-draft-store.js';
+import { readFormWords } from '../core/form-drafts.js';
 import { RemoteQuestions } from './remote-questions.js';
 import { electronQuestionWindow } from './question-window-electron.js';
 import { readV1Settings } from './v1-settings.js';
@@ -2008,6 +2010,16 @@ async function boot(): Promise<void> {
         if (typeof host !== 'string' || typeof id !== 'string') return;
         const draft = raw === null ? null : readQuestionDraft(id, raw);
         if (raw === null || draft) questionDrafts.save(`dashboard:${host}`, id, draft);
+    });
+    // What is typed in a form and not saved, on this device (Tynn #1287), written and ended as the questions' are.
+    const formDrafts = FormDraftStore.open(app.getPath('userData'));
+    process.on('exit', () => formDrafts.flush());
+    app.on('will-quit', () => formDrafts.flush());
+    ipcMain.handle('genie:form-drafts', () => formDrafts.all());
+    ipcMain.on('genie:form-draft', (_event, host: unknown, key: unknown, raw: unknown) => {
+        if (typeof host !== 'string' || typeof key !== 'string') return;
+        const words = raw === null ? null : readFormWords(raw);
+        if (raw === null || words) formDrafts.save(host, key, words);
     });
     let hostDeckKnown = false;
     questionWindow = new QuestionWindow({

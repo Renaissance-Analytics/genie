@@ -925,7 +925,7 @@ export class SessionEngineClient {
         await this.#value('engine.recordOwed', [agentId, text, by], false);
     }
 
-    deliverOwed(agentId: AgentId, then?: { text: string; by: string }): Promise<number> {
+    deliverOwed(agentId: AgentId, then?: { text: string; by: string; turn?: true }): Promise<number> {
         return this.#value('engine.deliverOwed', [agentId, then ?? null], 0);
     }
 
