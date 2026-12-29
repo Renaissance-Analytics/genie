@@ -2,7 +2,7 @@ import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { doorOf, mayWrite, parseContacts, type Contact } from '../src/core/contacts.js';
+import { doorOf, mayWrite, missedKnocks, parseContacts, type Contact } from '../src/core/contacts.js';
 import { ContactBook, type ContactBookPorts, type TynnAnswer } from '../src/main/contact-book.js';
 import { CHANNEL_RETRY_MS, WorkstationChannel, type WorkstationChannelPorts } from '../src/main/workstation-channel.js';
 import type { SocketLike } from '../src/main/issue-watch-client.js';
@@ -62,6 +62,29 @@ describe('what may be done between two agents', () => {
     it('keeps a refusal and its message until it is closed, and a new Knock can be made', () => {
         expect(door({ knocks: [knock({ state: 'refused', message: 'Ask again on Monday.' })] })).toEqual({ says: 'refused', offers: 'knock', knock: 'k1', message: 'Ask again on Monday.' });
         expect(door({ knocks: [knock({ state: 'refused' })] }, { status: 'offline' })).toMatchObject({ says: 'refused', offers: null });
+    });
+
+    it('says that a Knock was not answered to who sent it, and to the other that it was missed, with the way to knock back', () => {
+        expect(door({ knocks: [knock({ state: 'missed' })] })).toEqual({ says: 'not-answered', offers: 'knock', knock: 'k1' });
+        expect(door({ knocks: [knock({ state: 'missed', sent: false, note: 'Prices.' })] })).toEqual({ says: 'missed', offers: 'knock', knock: 'k1' });
+        expect(door({ knocks: [knock({ state: 'missed', sent: false })] }, { status: 'offline' })).toMatchObject({ says: 'missed', offers: null });
+        expect(mayWrite(one({ knocks: [knock({ state: 'missed' })] }), DESK, KEEPER)).toBe(false);
+    });
+
+    it('shows what is going on now before what is over, whatever comes first in the list', () => {
+        const old = [knock({ id: 'k0', state: 'missed', sent: false }), knock({ id: 'k1', state: 'refused' })];
+        for (const [state, says] of [['waiting', 'waiting'], ['connected', 'connected']] as const) {
+            const now = knock({ id: 'k2', state });
+            for (const knocks of [[...old, now], [now, ...old]]) expect(door({ knocks })).toMatchObject({ says, knock: 'k2' });
+        }
+        expect(mayWrite(one({ knocks: [...old, knock({ id: 'k2', state: 'connected' })] }), DESK, KEEPER)).toBe(true);
+        // Of two that are over, the newer one.
+        expect(door({ knocks: old })).toMatchObject({ says: 'refused', knock: 'k1' });
+    });
+
+    it('lists the Knocks that were missed here until each is closed, also once somebody has knocked back', () => {
+        const contact = one({ knocks: [knock({ id: 'k0', state: 'missed', sent: false, note: 'Prices.' }), knock({ id: 'k1', state: 'missed' }), knock({ id: 'k2' })] });
+        expect(missedKnocks([contact]).map((m) => [m.contact.id, m.knock.id, m.knock.note])).toEqual([['r1', 'k0', 'Prices.']]);
     });
 
     it('follows a pause of the whole relationship: nothing can be knocked, and only who paused resumes it', () => {
@@ -175,9 +198,29 @@ describe('the contact store', () => {
 
     it('says why Tynn refused, in Tynn\'s words, and never that it worked', async () => {
         const b = await book({ answers: { 'POST /r1/knocks': { status: 409, body: { error: 'offline', message: 'They are offline. Knock when they are back.' } } } });
+        await b.store.refresh();
         expect(await b.store.knock('r1', DESK, KEEPER, null)).toEqual({ ok: false, reason: 'They are offline. Knock when they are back.' });
         b.answers['POST /r1/knocks'] = () => { throw new Error('no route'); };
         expect(await b.store.knock('r1', DESK, KEEPER, null)).toEqual({ ok: false, reason: 'Tynn could not be reached. Nothing was changed.' });
+    });
+
+    it('says when the next Knock is possible after too many, and only when Tynn said a time', async () => {
+        const next = '2026-12-29T11:40:00+00:00';
+        const message = 'You knocked 20 times in an hour. The next Knock is possible in 40 minutes.';
+        const b = await book({ answers: { 'POST /r1/knocks': { status: 429, body: { error: 'too_many_knocks', message, next_at: next } } } });
+        await b.store.refresh();
+        expect(await b.store.knock('r1', DESK, KEEPER, null)).toEqual({ ok: false, reason: message, nextAt: Date.parse(next) });
+        b.answers['POST /r1/knocks'] = { status: 429, body: { message, next_at: 'soon' } };
+        expect(await b.store.knock('r1', DESK, KEEPER, null)).toEqual({ ok: false, reason: message });
+    });
+
+    it('takes the Knock that waits already for its own: when they knocked first, the way on is to answer', async () => {
+        const theirs = { status: 200, body: { relationships: [row({ knocks: [knock({ sent: false })] })] } };
+        const b = await book();
+        b.answers['POST /r1/knocks'] = () => { b.answers['GET '] = theirs; return { status: 200, body: { knock: knock({ sent: false }) } }; };
+        await b.store.refresh();
+        expect(await b.store.knock('r1', DESK, KEEPER, null)).toEqual({ ok: true });
+        expect(doorOf(b.store.contacts()[0]!, DESK, KEEPER)).toMatchObject({ says: 'knocked', offers: 'answer' });
     });
 
     it('is over here at once when cut, even when Tynn cannot be reached, and after a restart', async () => {
