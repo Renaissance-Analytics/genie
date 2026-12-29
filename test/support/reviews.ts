@@ -39,7 +39,7 @@ export interface ReviewsOver {
     readonly answers?: BuiltinFlowsDeps['answers'];
     /** The values of a workspace's env; none, when a test says nothing. */
     readonly env?: BuiltinFlowsDeps['env'];
-    /** A key of Genie; none, when a test says nothing. */
+    /** A key the host knows; none, when a test says nothing. */
     readonly genieKey?: BuiltinFlowsDeps['genieKey'];
 }
 

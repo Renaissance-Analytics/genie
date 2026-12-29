@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { claimsIn } from '../src/core/compliance/claims.js';
-import { resultWord } from '../src/core/compliance/report.js';
+import { NOT_LOOKED_AT, resultWord } from '../src/core/compliance/report.js';
 import type { LookUp } from '../src/core/compliance/review-steps.js';
-import { checkLines, checkRead, checkSaid, ENV_NOT_COMPARED, withoutSecrets, WORDS_LEFT_OUT } from '../src/core/compliance/report-check.js';
+import { checkLines, checkRead, checkSaid, ENV_NOT_COMPARED, leftOutWords, withoutSecrets, WORDS_LEFT_OUT } from '../src/core/compliance/report-check.js';
 import { reviews, TODAY, type Reviews, type ReviewsOver } from './support/reviews.js';
 
 /*
@@ -65,7 +65,8 @@ describe('a finding with a key in it', () => {
     it('the page and the mail say how many, and where', async () => {
         const g = await genie();
         await gaps(g, { gaps: [{ text: `It uses ${KEY}`, ...PAY }], seen: [{ ...REFUND, text: `It uses ${TOKEN}` }] }, 'agent');
-        expect((await report(g)).not_looked_at).toMatch(/^Not looked at: .* Genie left out the words of 2 findings, because they may hold a secret: src\/pay\.ts:1, src\/pay\.ts:2\.$/);
+        expect((await report(g)).left_out).toEqual({ says: 'Genie left out the words of 2 findings, because they may hold a secret', places: ['src/pay.ts:1', 'src/pay.ts:2'], more: 0 });
+        expect((await report(g)).not_looked_at).toBe(NOT_LOOKED_AT);
         await until('the mail', () => g.mails.length > 0);
         expect(g.mails.at(-1)!.text).toContain('Genie left out the words of 2 findings, because they may hold a secret: src/pay.ts:1, src/pay.ts:2.');
         expect(JSON.stringify(g.mails) + await everything()).not.toMatch(new RegExp(`${KEY}|${TOKEN}`));
@@ -90,7 +91,7 @@ describe('a finding with a key in it', () => {
         expect(await everything()).not.toContain(PASSWORD);
     });
 
-    it.each([['alone', OWN], ['in a header', `Bearer ${OWN}`]])('Genie\'s own key is left out too, %s', async (_how, words) => {
+    it.each([['alone', OWN], ['in a header', `Bearer ${OWN}`]])('a key the host knows is left out too, %s', async (_how, words) => {
         for (const env of [async () => [], async () => { throw new Error('not now'); }]) {
             const g = await genie({ env, genieKey: () => OWN });
             const end = await gaps(g, { gaps: [{ text: `It holds ${words}`, ...PAY }, REFUND] });
@@ -112,7 +113,7 @@ describe('a finding with a key in it', () => {
         expect(await readFile('src/main/genie-host.ts', 'utf8')).toContain('genieKey: () => mcp?.endpoint()?.token ?? null,');
     });
 
-    it('an env that cannot be read: the report says so, and is still checked for known kinds of keys', async () => {
+    it('an env that cannot be read: the report says so, and is still checked for keys', async () => {
         const g = await genie({ env: async () => { throw new Error(`cannot read ${PASSWORD}`); } });
         await gaps(g, { gaps: [{ text: `It uses ${KEY}`, ...PAY }] });
         expect((await readFile(at(GAP_REPORT), 'utf8')).split('\n## ')[0]!.split('\n')).toContain(ENV_NOT_COMPARED);
@@ -124,7 +125,8 @@ describe('a finding with a key in it', () => {
         const g = await genie();
         await gaps(g, { gaps: [REFUND] });
         expect(await readFile(at(GAP_REPORT), 'utf8')).not.toMatch(/may hold a secret|Not checked/);
-        expect((await report(g)).not_looked_at).toBe('Not looked at: files that git ignores, and what Genie writes for itself.');
+        expect(await report(g)).toMatchObject({ not_looked_at: NOT_LOOKED_AT });
+        expect(await report(g)).not.toHaveProperty('left_out');
     });
 
     it('only the top of the file says what was left out', async () => {
@@ -159,7 +161,7 @@ describe('a line of code in a finding', () => {
     const both = async (g: Reviews, line: string) => {
         await gaps(g, { gaps: [{ text: `It has ${line}`, ...PAY }, REFUND], seen: [{ text: 'The text has a line', where: 'README.md:1', line: 'Payments go through one file', quotes: line }] });
         const now = await app01(g);
-        return { gap: now.gaps[0]!, quote: now.ask.find((a) => a.includes('README.md:1')) ?? '', top: (await report(g)).not_looked_at ?? '', rest: now.gaps[1]! };
+        return { gap: now.gaps[0]!, quote: now.ask.find((a) => a.includes('README.md:1')) ?? '', top: leftOutWords((await report(g)).left_out), rest: now.gaps[1]! };
     };
 
     it.each(WITH_A_KEY)('with %s in it is not saved, and its place is said', async (_what, line, value) => {
@@ -192,13 +194,13 @@ describe('what somebody filled in', () => {
         expect(await g.host.runAsPerson('shop', ASKED, 'person', { questions: 'Do you encrypt?' })).toEqual({ ok: true });
     });
 
-    it('nor with Genie\'s own key in it', async () => {
+    it('nor with a key the host knows in it', async () => {
         const g = await genie({ genieKey: () => OWN });
         for (const by of ['person', 'guest'] as const) expect(await g.host.runAsPerson('shop', ASKED, by, { questions: `Do you know ${OWN}?` })).toMatchObject({ ok: false, reason: expect.stringMatching(/looks like a secret/) });
         expect(g.prompts).toEqual([]);
     });
 
-    it('a guest\'s words are checked for known kinds of keys', async () => {
+    it('a guest\'s words are checked for keys', async () => {
         const g = await genie({ env: async () => [['DB_PASSWORD', PASSWORD]] });
         expect(await g.host.runAsPerson('shop', ASKED, 'guest', { questions: `Is it ${PASSWORD}?` })).toEqual({ ok: true });
         await until('the step', () => g.prompts.length === 1);
@@ -265,13 +267,16 @@ describe('what a step answered', () => {
         expect(checkLines(check).filter((line) => line.startsWith('- '))).toEqual([1, 2, 3].map(() => '- Step look: a place that is not named here'));
     });
 
+    /** What the page has of it, in the words of the mail. */
+    const read = (top: readonly string[]) => { const { left_out, notes } = checkRead(top); return [...(left_out === null ? [] : [leftOutWords(left_out)]), ...notes]; };
+
     it('what Genie says of it is no result, is read back as its own, and has an end', () => {
         const many = { left: Array.from({ length: 60 }, () => ({ step: 'app', file: 'src/a.ts:1' })), env: false };
         for (const said of [WORDS_LEFT_OUT, ...checkSaid(many)]) expect([said, resultWord(said), claimsIn(said)]).toEqual([said, null, []]);
-        expect(checkRead(checkLines(many))).toEqual(checkSaid(many));
-        expect(checkRead([`${ENV_NOT_COMPARED} And more.`, 'Genie left out the words of all findings, because they may hold a secret.', '- Step app: src/a.ts:1'])).toEqual([]);
+        expect(read(checkLines(many))).toEqual(checkSaid(many));
+        expect(checkRead([`${ENV_NOT_COMPARED} And more.`, 'Genie left out the words of all findings, because they may hold a secret.', '- Step app: src/a.ts:1'])).toEqual({ left_out: null, notes: [] });
         const seven = { left: Array.from({ length: 7 }, (_, i) => ({ step: 'app', file: `src/a_${i}.ts:1` })), env: true };
-        expect([checkSaid(seven), checkRead(checkLines(seven))]).toEqual(Array(2).fill(['Genie left out the words of 7 findings, because they may hold a secret: src/a_0.ts:1, src/a_1.ts:1, src/a_2.ts:1, src/a_3.ts:1, src/a_4.ts:1 and 2 more.']));
+        expect([checkSaid(seven), read(checkLines(seven))]).toEqual(Array(2).fill(['Genie left out the words of 7 findings, because they may hold a secret: src/a_0.ts:1, src/a_1.ts:1, src/a_2.ts:1, src/a_3.ts:1, src/a_4.ts:1 and 2 more.']));
         expect(checkLines(many).filter((line) => line.startsWith('- '))).toHaveLength(51);
         expect(checkLines(many)).toContain('- And 10 more');
     });

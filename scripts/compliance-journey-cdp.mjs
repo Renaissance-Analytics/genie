@@ -317,7 +317,7 @@ try {
     check((await openReport(GAP)) === true && (await text('[data-finding="CTRL-TENANT-01"]'))?.includes('src/orders.ts:1') === true, '1h-its-report-opens-on-the-gap-with-its-place', await text('[data-report]'));
     claimsNothing('1i-the-gap-review-claims-nothing', 'shop', reports('shop').find((f) => f.includes('repo-gap-review')));
     await shot('03-the-gap-review');
-    const LEFT_OUT = '[data-finding="CTRL-APP-01"]', said = [await text('[data-report-not-looked]') ?? '', await text(LEFT_OUT) ?? ''];
+    const LEFT_OUT = '[data-finding="CTRL-APP-01"]', said = [await text('[data-report-left-out]') ?? '', await text(LEFT_OUT) ?? ''];
     const inFile = readFileSync(join(folders.shop, '.ai', 'compliance', 'reports', reports('shop').find((f) => f.includes('repo-gap-review'))), 'utf8');
     check(said[0].includes('Genie left out the words of one finding, because they may hold a secret: src/pay.ts:1.') && said[1].includes('because it may hold a secret (src/pay.ts:1)') && said[1].includes('This payment is started without a limit') && !`${said}${inFile}`.includes(MADE_UP), '1i2-a-key-is-not-saved-and-the-page-says-where', JSON.stringify(said));
     for (const width of [1440, 480]) for (const look of ['light', 'dark']) {
@@ -326,11 +326,15 @@ try {
         await sleep(500);
         await page((s) => document.querySelector(s)?.scrollIntoView({ block: 'end' }), LEFT_OUT);
         await shot(`03-a-key-was-left-out-${width}-${look}`);
-        await page((s) => document.querySelector(s)?.scrollIntoView({ block: 'center' }), '[data-report-not-looked]');
+        await page((s) => document.querySelector(s)?.scrollIntoView({ block: 'center' }), '[data-report-left-out]');
         await shot(`03-a-key-was-left-out-top-${width}-${look}`);
     }
     await page(() => { document.documentElement.classList.remove('dark'); document.documentElement.setAttribute('data-theme', 'light'); });
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+    await press('[data-report-left-out] [data-action="open-place"]');
+    check((await waitFor('[data-file-tab="src/pay.ts"]')) === true, '1i3-its-place-opens-the-file', await text('main'));
+    await shot('03-a-key-was-left-out-its-file');
+    await openTab('shop');
 
     let chosen = [];
     // The agent names an owner too: that is nobody's word, so it must not be in the plan.

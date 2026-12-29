@@ -54,7 +54,7 @@ beforeEach(async () => { started = []; dir = await mkdtemp(join(tmpdir(), 'genie
 afterEach(async () => { for (const g of started) await g.stop(); await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
 
 describe('a review that writes a field of its own', () => {
-    it.each([['a key', KEY], ['a value of the env', PASSWORD], ['Genie\'s own key', OWN]])('with %s in it: nothing is saved, and it says so', async (_what, secret) => {
+    it.each([['a key', KEY], ['a value of the env', PASSWORD], ['a key the host knows', OWN]])('with %s in it: nothing is saved, and it says so', async (_what, secret) => {
         const g = await genie({ env: async () => [['DB_PASSWORD', PASSWORD]], genieKey: () => OWN });
         expect(await run(g, G.report, { note: `it is ${secret}`, seen: FINE })).toEqual(ENDS);
         expect(existsSync(file())).toBe(false);
@@ -71,7 +71,7 @@ describe('a review that writes a field of its own', () => {
         expect(handed).toHaveLength(1);
     });
 
-    it('with an env that cannot be read is checked for known kinds of keys, and its report says so', async () => {
+    it('with an env that cannot be read is checked for keys, and its report says so', async () => {
         const g = await genie({ env: async () => { throw new Error('not now'); } });
         expect(await run(g, G.report, { note: KEY, seen: FINE })).toEqual(ENDS);
         expect(await run(g, G.report, { note: 'nothing', seen: FINE })).toMatchObject({ kind: 'report' });
