@@ -16,6 +16,7 @@
  *   await g.host.restart();                          its app and genie-host end and start again, on what they kept
  *   g.relay.hold('answers');                         the host hears the viewer, its answers wait; 'both': neither hears the other
  *   g.relay.release();                                what waited is carried, in order; g.relay.drop() loses it, and the link with it
+ *   g.relay.away();  g.relay.back();                the same, and no window is let in again until it is back
  *   g.revoke();                                       the grant is no longer active, and none is given
  *   tynn: (method, path, body, side) => [status, answer], 'drop' (no answer) or null, or a promise of one   what else the stand-in Tynn answers
  *   outside: async (host) => true                     that host of the real network is reached, when it answers so (a download, held until a row lets it)
@@ -125,7 +126,7 @@ async function startRelay() {
     const hosts = new Map(), sessions = new Map();
     let nextSid = 0;
     // A slow line and one that breaks (Tynn #1285): what is held is carried later, or lost.
-    const held = { way: null, frames: [] }, asked = { frames: 0 };
+    const held = { way: null, frames: [], away: false }, asked = { frames: 0 };
     const carry = (answer, send) => { if (held.way === 'both' || (held.way === 'answers' && answer)) held.frames.push(send); else send(); };
     const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
     const largest = { bytes: 0 };
@@ -155,6 +156,7 @@ async function startRelay() {
             if (path !== '/ws/member') { socket.close(); return; }
             if (sid === null) {
                 if (msg.type !== 'member-hello') { socket.close(); return; }
+                if (held.away) { socket.terminate(); return; }
                 const host = hosts.get(String(msg.workstationId));
                 if (!host) { socket.send(JSON.stringify({ type: 'error', code: 'no-host', reason: 'workstation not connected' })); socket.close(); return; }
                 sid = `sid_${++nextSid}`;
@@ -186,6 +188,8 @@ async function startRelay() {
         hold: (way) => { held.way = way; },
         release: () => { held.way = null; for (const send of held.frames.splice(0)) send(); },
         drop: () => { held.way = null; held.frames.length = 0; for (const s of [...sessions.values()]) s.member.terminate(); },
+        away: () => { held.away = true; held.way = null; held.frames.length = 0; for (const s of [...sessions.values()]) s.member.terminate(); },
+        back: () => { held.away = false; },
         close: () => { clearInterval(beat); for (const c of server.clients) c.terminate(); server.close(); } };
 }
 
@@ -232,9 +236,9 @@ if (process.env.STAND_IN_TAILSCALE) {
  * before it starts: `{ home, genieHome, runtime, temp, workspace }`. `codex`: another stand-in Codex than stub-codex.mjs; `null`: none is chosen, so PATH is searched. `agents`: rows for its agents.json (id, name, and more).
  * `second`: one more visitor, somebody else (`g.second`), with a `grant` of their own beside `seed` (Tynn #1293). `state.role`: what the host's machine is to Tynn.
  * `state.removed`: it was taken off Tynn, until it registers again. `state.local`: false = Tynn says it is a cloud machine; unset = it does not say (Tynn #1323).
- * `state.link = true` afterwards: the machine is a share link's, as Tynn lists it, and not at all once that is over. With `state.until` (a day, or
- * null for no end) as Tynn answers since its links last (#1319): `session_only` false, the link told by `share_origin`; without it as a Tynn before
- * that, for one visit. `state.over`: the code of a link that is over. `state.locked`: its owner locked it. `state.others`: more rows on the viewer's list.
+ * `state.link = true` afterwards: the machine is a share link's, as Tynn lists it since its links last (#1319), and not at all once that
+ * is over: `session_only` false, the link told by `share_origin`, and `state.until`, a day, or no end when it is not given.
+ * `state.over`: the code of a link that is over. `state.locked`: its owner locked it. `state.others`: more rows on the viewer's list.
  */
 export async function twoGenies({ out, host = {}, viewer = {}, second = null, grant = { cap: 'control', scope: [`workspace:${WORKSPACE}`] }, tynn: more = null, open = null, outside = null, say = console.log }) {
     if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') throw new Error('refused: this launches Electron and writes keychain entries; it runs only on CI or a test machine');
@@ -284,7 +288,7 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
             if (path === '/api/v1/workstations/me') return reply(200, { workstation: { id: person.workstation, ...(person.side === 'host' && state.local !== undefined ? { is_local: state.local } : {}) }, role: (person.side === 'host' ? state.role : null) ?? 'pilot', ...(person.side === 'host' && state.removed ? { removed: true } : {}) });
             if (path === '/api/v1/workstations/connectable') {
                 if (person.side === 'viewer' && state.link && !state.active) return reply(200, { workstations: state.others ?? [] });
-                return reply(200, { workstations: person.side !== 'host' ? [{ id: HOST_WORKSTATION, name: HOST_NAME, status: state.locked ? 'locked' : 'active', connectable: state.active && !state.locked, is_local: true, source: 'share', registered_by_you: false, online: relay.hosts.has(HOST_WORKSTATION), ...(state.link && person.side === 'viewer' ? (state.until === undefined ? { session_only: true } : { share_origin: 'link', session_only: false, access_until: state.until }) : {}) }, ...(person.side === 'viewer' ? state.others ?? [] : [])] : [] });
+                return reply(200, { workstations: person.side !== 'host' ? [{ id: HOST_WORKSTATION, name: HOST_NAME, status: state.locked ? 'locked' : 'active', connectable: state.active && !state.locked, is_local: true, source: 'share', registered_by_you: false, online: relay.hosts.has(HOST_WORKSTATION), ...(state.link && person.side === 'viewer' ? { share_origin: 'link', session_only: false, access_until: state.until ?? null } : {}) }, ...(person.side === 'viewer' ? state.others ?? [] : [])] : [] });
             }
             if (person.side !== 'host' && path === `/api/v1/workstations/${HOST_WORKSTATION}/connect-grant` && state.active) {
                 return reply(201, { token: mint(person, body.pop_jwk), relay_endpoint: relay.url, host_public_key: state.enrolled.get(HOST_WORKSTATION) ?? null });

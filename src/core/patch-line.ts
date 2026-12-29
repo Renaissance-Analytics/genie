@@ -14,14 +14,16 @@ export function patchLine(lang: DefaultLang, version: string): string {
     return lang === 'dotnet' ? `${line}.${Math.floor((Number.parseInt(parts[2] ?? '0', 10) || 0) / 100)}xx` : line;
 }
 
-/** Newest first; Java's build number (25.0.5+8) counts. */
+/** Newest first. Java's build (25.0.5+8) counts after the whole version: 25.0.5.1+2 is a respin of 25.0.5+8, and newer. */
 export function newestFirst(a: string, b: string): number {
-    const numbers = (v: string) => v.split(/[.+]/).map((n) => Number.parseInt(n, 10) || 0);
-    const pa = numbers(a);
-    const pb = numbers(b);
-    for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
-        const d = (pb[i] ?? 0) - (pa[i] ?? 0);
-        if (d !== 0) return d;
+    const numbers = (v: string) => v.split('.').map((n) => Number.parseInt(n, 10) || 0);
+    const [va, ba = '0'] = a.split('+', 2);
+    const [vb, bb = '0'] = b.split('+', 2);
+    for (const [pa, pb] of [[numbers(va!), numbers(vb!)], [numbers(ba), numbers(bb)]] as const) {
+        for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+            const d = (pb[i] ?? 0) - (pa[i] ?? 0);
+            if (d !== 0) return d;
+        }
     }
     return 0;
 }

@@ -1,7 +1,8 @@
+import { RUST_RECIPES } from './helpers/language-lists.js';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { RUST_RECIPES, parseRustcVersion, rustTriple, rustupInitUrl } from '../src/core/rust-versions.js';
+import { parseRustcVersion, rustTriple, rustupInitUrl } from '../src/core/rust-versions.js';
 import { installRustVersion, listRustVersions, managedRust, removeRustVersion, type RustVersionsPorts } from '../src/main/rust-versions.js';
 import type { Fetched, PhpVersionsFs } from '../src/main/php-versions.js';
 
@@ -79,7 +80,6 @@ function ports(opts: { platform?: 'linux' | 'darwin' | 'win32'; arch?: 'x64' | '
 
 describe('what Genie installs', () => {
     it('the supported stable lines, newest first; rustup-init from static.rust-lang.org for this machine', () => {
-        expect(RUST_RECIPES.map((r) => r.version)).toEqual(['1.99.1', '1.98.1']);
         expect(rustTriple('linux', 'x64')).toBe('x86_64-unknown-linux-gnu');
         expect(rustTriple('linux', 'arm64')).toBe('aarch64-unknown-linux-gnu');
         expect(rustTriple('darwin', 'arm64')).toBe('aarch64-apple-darwin');

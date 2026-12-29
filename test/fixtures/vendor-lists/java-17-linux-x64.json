@@ -1,0 +1,37 @@
+[
+    {
+        "binary": {
+            "architecture": "x64",
+            "download_count": 2964293,
+            "heap_size": "normal",
+            "image_type": "jdk",
+            "jvm_impl": "hotspot",
+            "os": "linux",
+            "package": {
+                "checksum": "0b0ac5eab6db6abaec68c9913bcddb31321e5da411c45073d520d9c125e6f7b4",
+                "checksum_link": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_x64_linux_hotspot_17.0.21.1_2.tar.gz.sha256.txt",
+                "download_count": 2964293,
+                "link": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_x64_linux_hotspot_17.0.21.1_2.tar.gz",
+                "metadata_link": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_x64_linux_hotspot_17.0.21.1_2.tar.gz.json",
+                "name": "OpenJDK17U-jdk_x64_linux_hotspot_17.0.21.1_2.tar.gz",
+                "signature_link": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_x64_linux_hotspot_17.0.21.1_2.tar.gz.sig",
+                "size": 193630735
+            },
+            "project": "jdk",
+            "scm_ref": "jdk-17.0.21.1+2_adopt",
+            "updated_at": "2026-11-18T20:39:23Z"
+        },
+        "release_link": "https://github.com/adoptium/temurin17-binaries/releases/tag/jdk-17.0.21.1%2B2",
+        "release_name": "jdk-17.0.21.1+2",
+        "vendor": "eclipse",
+        "version": {
+            "build": 2,
+            "major": 17,
+            "minor": 0,
+            "openjdk_version": "17.0.21.1+2",
+            "patch": 1,
+            "security": 21,
+            "semver": "17.0.21+100000002"
+        }
+    }
+]

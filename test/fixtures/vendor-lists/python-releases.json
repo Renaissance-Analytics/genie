@@ -1,0 +1,698 @@
+[
+ {
+  "name": "Python 3.10.10",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2023-02-08T09:59:01Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/778/"
+ },
+ {
+  "name": "Python 3.10.11",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2023-04-05T11:19:21Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/815/"
+ },
+ {
+  "name": "Python 3.10.12",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2023-06-06T22:46:42Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/822/"
+ },
+ {
+  "name": "Python 3.10.13",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2023-08-24T20:21:16Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/826/"
+ },
+ {
+  "name": "Python 3.10.14",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2024-03-19T22:44:19Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/877/"
+ },
+ {
+  "name": "Python 3.10.15",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2024-09-07T00:44:48Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/924/"
+ },
+ {
+  "name": "Python 3.10.16",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2024-12-03T18:12:06Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/932/"
+ },
+ {
+  "name": "Python 3.10.17",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2025-04-08T13:26:34Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1005/"
+ },
+ {
+  "name": "Python 3.10.18",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2025-06-03T19:00:54Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1016/"
+ },
+ {
+  "name": "Python 3.10.19",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2025-10-09T16:05:34Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1070/"
+ },
+ {
+  "name": "Python 3.10.20",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2026-03-03T01:10:39Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1096/"
+ },
+ {
+  "name": "Python 3.10.21",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2026-08-12T23:37:50Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1119/"
+ },
+ {
+  "name": "Python 3.10.22",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2026-10-01T01:19:11Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1128/"
+ },
+ {
+  "name": "Python 3.10.9",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2022-12-06T20:30:39Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/774/"
+ },
+ {
+  "name": "Python 3.11.10",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2024-09-07T01:32:54Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/925/"
+ },
+ {
+  "name": "Python 3.11.11",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2024-12-03T18:23:23Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/931/"
+ },
+ {
+  "name": "Python 3.11.12",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2025-04-08T15:05:29Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1009/"
+ },
+ {
+  "name": "Python 3.11.13",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2025-06-03T19:30:22Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1018/"
+ },
+ {
+  "name": "Python 3.11.14",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2025-10-09T17:08:22Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1071/"
+ },
+ {
+  "name": "Python 3.11.15",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2026-03-03T01:05:56Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1095/"
+ },
+ {
+  "name": "Python 3.11.16",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2026-08-12T23:38:19Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1120/"
+ },
+ {
+  "name": "Python 3.11.17",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2026-10-01T01:19:41Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1129/"
+ },
+ {
+  "name": "Python 3.11.18",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2026-10-25T21:02:29Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1172/"
+ },
+ {
+  "name": "Python 3.11.9",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2024-04-02T13:36:13Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/878/"
+ },
+ {
+  "name": "Python 3.12.10",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2025-04-08T14:08:52Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1007/"
+ },
+ {
+  "name": "Python 3.12.11",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2025-06-03T18:18:29Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1014/"
+ },
+ {
+  "name": "Python 3.12.12",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2025-10-09T11:11:14Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1068/"
+ },
+ {
+  "name": "Python 3.12.13",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2026-03-03T13:01:42Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1097/"
+ },
+ {
+  "name": "Python 3.12.14",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2026-08-12T15:23:33Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1118/"
+ },
+ {
+  "name": "Python 3.12.15",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2026-09-30T22:23:24Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1127/"
+ },
+ {
+  "name": "Python 3.12.16",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2026-10-25T18:35:25Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1168/"
+ },
+ {
+  "name": "Python 3.12.9",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2025-02-04T18:46:07Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/970/"
+ },
+ {
+  "name": "Python 3.13.10",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2025-12-02T15:35:27Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1078/"
+ },
+ {
+  "name": "Python 3.13.11",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2025-12-05T19:24:49Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1083/"
+ },
+ {
+  "name": "Python 3.13.12",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2026-02-03T21:17:10Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1091/"
+ },
+ {
+  "name": "Python 3.13.13",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2026-04-07T18:20:00Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1102/"
+ },
+ {
+  "name": "Python 3.13.14",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2026-06-10T16:00:00Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1111/"
+ },
+ {
+  "name": "Python 3.13.15",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2026-08-05T13:19:06Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1117/"
+ },
+ {
+  "name": "Python 3.13.16",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2026-09-30T21:05:15Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1125/"
+ },
+ {
+  "name": "Python 3.13.17",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2026-10-21T14:22:30Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1167/"
+ },
+ {
+  "name": "Python 3.13.18",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2026-10-25T19:09:44Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1169/"
+ },
+ {
+  "name": "Python 3.13.9",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2025-10-14T13:58:56Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1072/"
+ },
+ {
+  "name": "Python 3.14.0",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2025-10-07T14:13:54Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1066/"
+ },
+ {
+  "name": "Python 3.14.1",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2025-12-02T16:28:32Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1080/"
+ },
+ {
+  "name": "Python 3.14.10",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2026-10-25T04:15:45Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1171/"
+ },
+ {
+  "name": "Python 3.14.11",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2026-12-08T15:41:14Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1176/"
+ },
+ {
+  "name": "Python 3.14.2",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2025-12-05T19:54:40Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1084/"
+ },
+ {
+  "name": "Python 3.14.3",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2026-02-03T18:27:43Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1090/"
+ },
+ {
+  "name": "Python 3.14.4",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2026-04-07T17:34:41Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1101/"
+ },
+ {
+  "name": "Python 3.14.5",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2026-05-10T12:24:58Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1106/"
+ },
+ {
+  "name": "Python 3.14.6",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2026-06-10T13:13:18Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1110/"
+ },
+ {
+  "name": "Python 3.14.7",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2026-08-05T12:40:32Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1116/"
+ },
+ {
+  "name": "Python 3.14.8",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2026-09-30T21:32:03Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1126/"
+ },
+ {
+  "name": "Python 3.14.9",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2026-10-21T13:08:09Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1166/"
+ },
+ {
+  "name": "Python 3.15.0",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2026-10-09T13:54:59Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1162/"
+ },
+ {
+  "name": "Python 3.15.1",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2026-10-21T09:59:50Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1165/"
+ },
+ {
+  "name": "Python 3.15.2",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2026-10-25T04:15:38Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1170/"
+ },
+ {
+  "name": "Python 3.15.3",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2026-12-08T15:34:24Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1175/"
+ },
+ {
+  "name": "Python 3.8.10",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2021-05-03T12:53:48Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/617/"
+ },
+ {
+  "name": "Python 3.8.11",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2021-06-28T19:04:53Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/623/"
+ },
+ {
+  "name": "Python 3.8.12",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2021-08-30T17:12:49Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/628/"
+ },
+ {
+  "name": "Python 3.8.13",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2022-03-16T13:04:43Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/678/"
+ },
+ {
+  "name": "Python 3.8.14",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2022-09-06T21:43:49Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/727/"
+ },
+ {
+  "name": "Python 3.8.15",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2022-10-11T18:10:23Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/764/"
+ },
+ {
+  "name": "Python 3.8.16",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2022-12-06T19:30:16Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/769/"
+ },
+ {
+  "name": "Python 3.8.17",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2023-06-06T13:23:53Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/818/"
+ },
+ {
+  "name": "Python 3.8.18",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2023-08-24T18:24:03Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/829/"
+ },
+ {
+  "name": "Python 3.8.19",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2024-03-19T16:39:29Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/875/"
+ },
+ {
+  "name": "Python 3.8.20",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2024-09-06T19:37:28Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/921/"
+ },
+ {
+  "name": "Python 3.8.9",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2021-04-02T17:25:41Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/613/"
+ },
+ {
+  "name": "Python 3.9.10",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2022-01-14T21:58:12Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/674/"
+ },
+ {
+  "name": "Python 3.9.11",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2022-03-16T14:04:11Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/679/"
+ },
+ {
+  "name": "Python 3.9.12",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2022-03-23T23:32:04Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/713/"
+ },
+ {
+  "name": "Python 3.9.13",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2022-05-17T14:32:13Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/717/"
+ },
+ {
+  "name": "Python 3.9.14",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2022-09-06T21:34:10Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/726/"
+ },
+ {
+  "name": "Python 3.9.15",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2022-10-11T18:46:32Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/765/"
+ },
+ {
+  "name": "Python 3.9.16",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2022-12-06T20:03:20Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/770/"
+ },
+ {
+  "name": "Python 3.9.17",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2023-06-06T12:57:04Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/817/"
+ },
+ {
+  "name": "Python 3.9.18",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2023-08-24T19:24:03Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/828/"
+ },
+ {
+  "name": "Python 3.9.19",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2024-03-19T16:51:15Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/876/"
+ },
+ {
+  "name": "Python 3.9.20",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2024-09-06T20:05:36Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/920/"
+ },
+ {
+  "name": "Python 3.9.21",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2024-12-03T18:06:58Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/933/"
+ },
+ {
+  "name": "Python 3.9.22",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2025-04-08T16:15:57Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1010/"
+ },
+ {
+  "name": "Python 3.9.23",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2025-06-03T19:16:58Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1017/"
+ },
+ {
+  "name": "Python 3.9.24",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2025-10-09T12:36:24Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1069/"
+ },
+ {
+  "name": "Python 3.9.25",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2025-10-31T19:03:29Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/1075/"
+ },
+ {
+  "name": "Python 3.9.9",
+  "version": 3,
+  "is_published": true,
+  "pre_release": false,
+  "release_date": "2021-11-15T21:41:58Z",
+  "resource_uri": "https://www.python.org/api/v2/downloads/release/669/"
+ }
+]

@@ -62,6 +62,9 @@ export const FEATURE_PRESSES = {
     'mail.read': { ...quiet, lanes: NONE },
     'mail.pictures': { ...quiet, lanes: NONE },
     'mail.setUp': { long: true, lanes: on('genie-mail') },
+    'mail.whose': { ...quiet, lanes: NONE },
+    'mail.delete': { lanes: on('genie-mail') },
+    'mail.readAll': { lanes: on('genie-mail') },
     'issueWatch.refresh': { ...workspace, lanes: (a) => [`issues ${a.workspaceId}`] },
     'storage.measure': { ...workspace, lanes: (a) => [`storage ${a.workspaceId}`] },
     'storage.trash': { ids: (a) => [a.workspaceId, a.itemId], lanes: (a) => [`storage ${a.workspaceId}`] },
@@ -136,6 +139,7 @@ export const FEATURE_PRESSES = {
     'toolchain.check': { long: true, lanes: on('scan') },
     'toolchain.checkUpdates': { ids: (a) => [a.tool], long: true, lanes: NONE },
     'toolchain.stopCheck': { now: true, lanes: NONE },
+    'toolchain.readVersions': { ids: (a) => [a.lang], long: true, lanes: (a) => [`versions ${a.lang}`] },
     'toolchain.update': { ...once, ids: (a) => [a.tool, a.version], long: true, lanes: TOOLS },
     'toolchain.install': { ...once, ...tool, long: true, lanes: TOOLS },
     // The line itself says which one it is: a file can hold two. It writes a shell's startup file, as machinePath does.
@@ -275,7 +279,7 @@ export function sameFeature(action: FeatureAction): string | undefined {
 
 const LANE_WORDS: Readonly<Record<string, string>> = {
     sites: 'the last change of a site', site: 'this site’s last action', proc: 'this process’s last action', procs: 'the last new process', service: 'this engine’s last action', engines: 'the last change of the workspace’s engines',
-    flow: 'this flow’s last action', flows: 'the last new flow', setting: 'this setting’s last change', storage: 'the workspace’s last clean-up', scan: 'the tool scan', certificate: 'the certificate work', question: 'your last answer',
+    flow: 'this flow’s last action', flows: 'the last new flow', setting: 'this setting’s last change', storage: 'the workspace’s last clean-up', scan: 'the tool scan', versions: 'the last look for its versions', 'genie-mail': 'the last change of Genie Mail', certificate: 'the certificate work', question: 'your last answer',
     tynn: 'the Tynn sign-in', github: 'the GitHub sign-in', tailscale: 'Tailscale', firewall: 'the firewall change', remote: 'the last remote access change', plugin: 'this plugin’s last change', keyring: 'the keyring',
 };
 /** What it is, for whoever waits for it in that lane. */
