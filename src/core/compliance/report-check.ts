@@ -1,6 +1,6 @@
-import type { EnvValues } from '../secret-scan.js';
+import { secretIn, type EnvValues } from '../secret-scan.js';
 import { itemOf, oneLine, plain } from './report.js';
-import type { LookUp } from './review-steps.js';
+import { readReply, type LookUp } from './review-steps.js';
 
 /**
  * A REPORT IS CHECKED FOR KEYS BEFORE IT IS SAVED (Tynn #514), and so is what Genie says of it. A finding with a key or a password in
@@ -19,17 +19,76 @@ export interface SecretCheck {
     readonly env: boolean;
 }
 
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const GONE = Symbol('gone');
+
 /** What each step answered, without keys and passwords. `env` null: it could not be read. `own`: a key of Genie. An answer that is no JSON is no finding, and stays. */
-export async function withoutSecrets(outputs: Readonly<Record<string, unknown>>, _env: EnvValues | null, _look: LookUp, _own: EnvValues = []): Promise<{ readonly outputs: Readonly<Record<string, unknown>>; readonly check: SecretCheck }> {
-    // Not checked yet.
-    return { outputs, check: { left: [], env: true } };
+export async function withoutSecrets(outputs: Readonly<Record<string, unknown>>, env: EnvValues | null, look: LookUp, own: EnvValues = []): Promise<{ readonly outputs: Readonly<Record<string, unknown>>; readonly check: SecretCheck }> {
+    const left: { step: string; file: string | null }[] = [];
+    /** As it was written, and as a report writes it: a character that shows nothing can split a key. */
+    const holds = (said: unknown): boolean => {
+        const texts = (Array.isArray(said) ? said : [said]).filter((t) => typeof t === 'string');
+        return secretIn(texts.flatMap((t) => [t, oneLine(t), oneLine(t.normalize('NFKC'))]), [...own, ...(env ?? [])]) !== null;
+    };
+    const clean = async (value: unknown, step: string): Promise<unknown> => {
+        if (Array.isArray(value)) {
+            const kept: unknown[] = [];
+            for (const item of value) { const now = await clean(item, step); if (now !== GONE) kept.push(now); }
+            return kept;
+        }
+        if (!isRecord(value)) return value;
+        const now: Record<string, unknown> = {};
+        for (const [key, item] of Object.entries(value)) { const read = await clean(item, step); now[key] = read === GONE ? null : read; }
+        // What has no text is no finding, and no review writes it.
+        if (typeof value.text !== 'string') return now;
+        const { where } = value, named = holds(where);
+        if (!named && !holds(value.text) && !holds(value.quotes)) return now;
+        const there = named || typeof where !== 'string' ? null : (await look(where, typeof value.line === 'string' ? value.line : '').catch(() => null))?.where ?? null;
+        left.push({ step, file: there === null || holds(there) ? null : there });
+        // A quote stays one: a place that only a text speaks of is no place where it is done.
+        return named ? GONE : { ...now, text: WORDS_LEFT_OUT, ...(value.quotes === undefined ? {} : { quotes: '…' }) };
+    };
+    const all: Record<string, unknown> = {};
+    for (const [step, output] of Object.entries(outputs)) {
+        all[step] = output;
+        let said: unknown;
+        try { said = readReply((output as { reply: string }).reply); } catch { continue; }
+        const before = left.length, now = await clean(said, step);
+        if (left.length > before) all[step] = { ...(output as object), reply: JSON.stringify(now) };
+    }
+    return { outputs: all, check: { left, env: env !== null } };
 }
 
-/** Not checked yet. */
-export const stillHolds = async (_given: unknown, _env: EnvValues | null, _outputs: Readonly<Record<string, unknown>>, _again: (outputs: Readonly<Record<string, unknown>>) => unknown, _own: EnvValues = []): Promise<boolean> => false;
+/** Every string in it, as it is and as a report writes it; the names of its fields too. */
+const stringsIn = (value: unknown): string[] => (typeof value === 'string' ? [value, oneLine(value), oneLine(value.normalize('NFKC'))]
+    : Array.isArray(value) ? value.flatMap(stringsIn) : isRecord(value) ? Object.entries(value).flatMap(([key, item]) => [...stringsIn(key), ...stringsIn(item)]) : []);
+const X = 'x';
+/** The same, with each string that holds one gone. A field keeps its name: no review writes that. */
+const blank = (value: unknown, holds: (text: string) => boolean): unknown => (typeof value === 'string' ? (holds(value) ? X : value)
+    : Array.isArray(value) ? value.map((item) => blank(item, holds)) : isRecord(value) ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, blank(item, holds)])) : value);
+
+/**
+ * What is about to be saved, checked once more, whatever field it is in. `outputs`: the answers it was made of; `again` makes it of
+ * others. A value of the env can be a plain word that Genie's own sentences have, so it counts only where it came from the answers.
+ */
+export async function stillHolds(given: unknown, env: EnvValues | null, outputs: Readonly<Record<string, unknown>>, again: (outputs: Readonly<Record<string, unknown>>) => unknown, own: EnvValues = []): Promise<boolean> {
+    const all = stringsIn(given);
+    if (secretIn(all, own) !== null) return true;
+    const there = (env ?? []).filter((entry) => secretIn(all, [entry]) !== null);
+    if (there.length === 0) return false;
+    const holds = (text: string): boolean => text !== WORDS_LEFT_OUT && secretIn(stringsIn(text), there) !== null;
+    const bare = Object.fromEntries(Object.entries(outputs).map(([step, output]): [string, unknown] => {
+        if (!isRecord(output) || typeof output.reply !== 'string') return [step, blank(output, holds)];
+        let said: unknown;
+        try { said = readReply(output.reply); } catch { return [step, blank(output, holds)]; }
+        return [step, { ...(blank({ ...output, reply: '' }, holds) as object), reply: JSON.stringify(blank(said, holds)) }];
+    }));
+    const left = stringsIn(await again(bare));
+    return there.some((entry) => secretIn(left, [entry]) === null);
+}
 
 /** Whether what somebody filled in holds a key: it would stand in the report. */
-export const filledInSecret = (_given: unknown, _env: EnvValues | null, _own: EnvValues = []): boolean => false;
+export const filledInSecret = (given: unknown, env: EnvValues | null, own: EnvValues = []): boolean => given !== undefined && secretIn(given, [...own, ...(env ?? [])]) !== null;
 
 const SHOWN = 5;
 const countSaid = (n: number): string => `Genie left out the words of ${n === 1 ? 'one finding' : `${n} findings`}, because they may hold a secret.`;
