@@ -171,7 +171,7 @@ export const FEATURE_PRESSES = {
     'toolchain.installPlaywright': { ...once, long: true, ids: (a) => [a.version, ...(a.browsers ?? [])], lanes: TOOLS },
     'toolchain.removeJava': { ...removes, lanes: TOOLS },
     // The system's own is one of the choices: never the same as a version, nor as a press without one.
-    'toolchain.setDefault': { ids: (a) => (a.version === null ? [a.lang, 'the system', 'its own'] : [a.lang, a.version]), lanes: TOOLS },
+    'toolchain.setDefault': { ids: (a) => (a.version === null ? [a.lang, 'the system', 'its own'] : a.version === undefined ? [a.lang] : [a.lang, a.version]), lanes: TOOLS },
     'toolchain.machinePath': { ids: (a) => [a.apply ? 'on' : 'off'], lanes: TOOLS },
     'deck.answer': { ids: (a) => [a.item.id], lanes: (a) => [`question ${a.item.id}`] },
     'deck.answerForm': { ids: (a) => [a.item.id], lanes: (a) => [`question ${a.item.id}`] },
