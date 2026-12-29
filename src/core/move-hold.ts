@@ -11,17 +11,19 @@ import type { TimedEvent } from './stream-view.js';
  * - a HELPER that worked at the switch: until it is done, or has shown no step for {@link HOLD_MS} (it hangs);
  * - a COMMAND or a watch: {@link HOLD_MS} from the switch at the most. A server and a long wait look the same from here, so time is
  *   the only measure. That goes for the command a helper left running as well, though the helper itself is done;
- * - what was STARTED AFTER the switch: until {@link HOLD_MS} after it, or after the last helper from before it was done, whichever is
- *   later. A helper that was done and is continued is started then: one that is continued again and again holds nothing for ever.
+ * - a helper STARTED OR CONTINUED AFTER the switch: the same, and {@link HOLD_LATE_HELPER_MS} from the switch at the most. A coordinator
+ *   that continues its helpers all day keeps them, and moves in the first moment with none at work;
+ * - a command started after the switch: until {@link HOLD_MS} after it, or after the last helper from before it was done, whichever is later.
  *
  * Read from this run's own rows and the clock, nothing else.
  */
 export const HOLD_MS = 30 * 60_000;
+export const HOLD_LATE_HELPER_MS = 3 * 60 * 60_000;
 
 /** This much left in any window of the old account, or less, and the agent moves: its helpers would be refused next. */
 export const HOLD_LEFT_PCT = 3;
 
-/** What holds it. `until`: the latest it can; `null` while a helper from before the switch works, which has no such time. */
+/** What holds it. `until`: the latest it can, for one that works on; `null` while a helper from before the switch works, which has no such time. */
 export interface MoveHold { readonly helpers: number; readonly commands: number; readonly until: number | null }
 
 /** Whether the account's last readings leave it no room for that. A window past its reset has its room back. */
@@ -87,12 +89,14 @@ export function moveHold(rows: readonly TimedEvent[], switchedAt: number, now: n
 
     const shells = agentShells(rows);
     const helperIds = new Set([...shells.running, ...shells.ended].filter((s) => s.kind === 'subagent').map((s) => s.key));
+    const latest = switchedAt + HOLD_LATE_HELPER_MS;
     const lateUntil = ends.reduce((last, x) => (helperIds.has(x.id) ? Math.max(last, x.at) : last), switchedAt) + HOLD_MS;
     const failed = new Set(rows.flatMap(({ event: e }) => (e.kind === 'tool' && e.status === 'failed' ? [e.toolCallId] : [])));
     // A command waited for in the foreground is a step of whoever waits; a helper in the foreground is at work like any other.
     const live = [...shells.running.filter((s) => !s.ambient && (s.foreground !== true || s.kind === 'subagent')), ...shells.unreported.filter((s) => !failed.has(s.key))]
         .map((s) => { const seen = tasks.get(s.key), from = seen?.from ?? s.startedAt ?? 0, old = from <= switchedAt, isHelper = s.kind === 'subagent';
-            return { key: s.key, owner: s.owner ?? seen?.owner ?? null, isHelper, old, until: !old ? lateUntil : (isHelper ? seen?.step ?? from : switchedAt) + HOLD_MS }; })
+            const alive = (seen?.step ?? from) + HOLD_MS;
+            return { key: s.key, owner: s.owner ?? seen?.owner ?? null, isHelper, old, until: isHelper ? (old ? alive : Math.min(alive, latest)) : old ? switchedAt + HOLD_MS : lateUntil }; })
         .filter((s) => s.until > now);
     if (live.length === 0) return { hold: null, next: null };
     const helpers = live.filter((s) => s.isHelper), at = new Set(helpers.map((s) => s.key));
@@ -101,7 +105,7 @@ export function moveHold(rows: readonly TimedEvent[], switchedAt: number, now: n
             helpers: helpers.length,
             // One of a helper that is at work goes with that helper.
             commands: live.filter((s) => !s.isHelper && !(s.owner !== null && at.has(s.owner))).length,
-            until: helpers.some((s) => s.old) ? null : Math.max(...live.map((s) => s.until)),
+            until: helpers.some((s) => s.old) ? null : helpers.length > 0 ? latest : Math.max(...live.map((s) => s.until)),
         },
         next: Math.min(...live.map((s) => s.until)),
     };
