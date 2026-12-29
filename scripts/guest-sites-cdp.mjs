@@ -72,7 +72,14 @@ setTimeout(() => { check(false, 'the-16-min-cap'); void over(); }, 16 * 60_000).
 // ── A PERSON'S HANDS ──
 async function click(p, selector) {
     await closeWhatsNew((expression) => p.evaluate(expression));
-    const at = await until(() => p.evaluate((sel) => { const e = [...document.querySelectorAll(sel)].find((x) => x.getBoundingClientRect().width > 0 && !x.disabled); if (!e) return null; e.scrollIntoView({ block: 'center' }); const b = e.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; }, selector), 20_000);
+    // Pressed where it stands still: a page that is still filling moves its buttons down, and the press lands beside them.
+    let was = '';
+    const at = await until(async () => {
+        const now = await p.evaluate((sel) => { const e = [...document.querySelectorAll(sel)].find((x) => x.getBoundingClientRect().width > 0 && !x.disabled); if (!e) return null; e.scrollIntoView({ block: 'center' }); const b = e.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; }, selector);
+        const still = now !== null && was === `${now.x},${now.y}`;
+        was = now === null ? '' : `${now.x},${now.y}`;
+        return still ? now : null;
+    }, 20_000);
     if (!at) return false;
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await p.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
     return true;
@@ -340,7 +347,7 @@ try {
     g.state.grant = { cap: 'control', scope: ['host:all'] };
     const all = await g.dial(); await g.allow();
     await all.evaluate(() => { window.location.hash = '#genie://hosting'; return true; });
-    const both = await until(() => all.evaluate(() => { const r = [...document.querySelectorAll('[data-site]')]; return r.length >= 2 && r.every((x) => x.querySelector('[data-site-action="open"]')) ? r.map((x) => x.textContent) : null; }), 30_000);
+    const both = await until(() => all.evaluate(() => { const r = [...document.querySelectorAll('[data-site]')]; const said = r.map((x) => x.textContent); return r.length >= 2 && r.every((x) => x.querySelector('[data-site-action="open"]')) && ['sample-project', 'second-project'].every((n) => said.some((t) => t.includes(n))) ? said : null; }), 30_000);
     check(both !== null, '16-the-whole-workstation-shows-every-site-with-open', JSON.stringify(both));
     const payrollId = up?.find((s) => s.host === 'payroll.gen')?.id;
     await click(all, `[data-site="${payrollId}"] [data-site-action="open"]`);
