@@ -50,6 +50,14 @@ describe('while an install runs', () => {
         node(); go(); await Promise.all(both);
         expect((await f.snapshot()).toolchain?.running).toEqual([]);
     });
+    it('and for how long, the same to every window that asks', async () => {
+        const start = performance.now(), clock = vi.spyOn(performance, 'now').mockReturnValue(start);
+        const release = f.hold('node'), installing = f.act(f.install('node')); await vi.waitFor(() => { expect(f.calls).toHaveLength(1); });
+        const ran = async (caller?: CallContext) => (await f.snapshot(caller)).toolchain?.running?.map((r) => r.ran);
+        clock.mockReturnValue(start + 45_000);
+        expect([await ran(CALLER_A), await ran(CALLER_B)]).toEqual([[45_000], [45_000]]);
+        release(); await installing;
+    });
     it('a scan waits for nothing', async () => {
         const release = f.hold('node'), installing = f.act(f.install('node')); await vi.waitFor(() => { expect(f.calls).toHaveLength(1); });
         expect((await f.act({ kind: 'toolchain.check', force: true })).toolchain?.tools.length).toBeGreaterThan(0);
