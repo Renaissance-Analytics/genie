@@ -2041,6 +2041,7 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
                             <DefaultMark lang={lang} version={m.version} current={current} busy={busy} onAction={onAction} />
                             <b className="font-semibold">{m.version}</b>
                             {advisory ? <Badge variant="soft" size="sm" color="red">{(m as { noFixes?: true }).noFixes ? 'no fixes' : 'security fix'}</Badge> : null}
+                            <RowEnd asks={[{ kind: REMOVE_KIND[lang], version: m.version } as FeatureAction]}>
                             <span className="flex-1" />
                             {/* "Used by 2 sites" (Tynn #1062: "2 sites · Remove" read as one thing). */}
                             {pinned ? <span data-used-by={usedBy!.length} title={usedBy!.join(', ')} className="rounded bg-[var(--bg-3)] px-1.5 text-[11px] text-[var(--fg-2)]">{`Used by ${usedBy!.length === 1 ? usedBy![0] : `${usedBy!.length} sites`}`}</span> : null}
@@ -2051,7 +2052,8 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
                             ) : null}
                             <RemoveVersion name={copy.name} version={m.version} working={working} what={`${lang}:${m.version}`}
                                 held={pinned ? { short: `Move ${usedBy!.length === 1 ? 'it' : 'them'} to another version first`, full: `Used by ${usedBy!.join(', ')}: move ${usedBy!.length === 1 ? 'it' : 'them'} to another version first` } : isDefault ? { short: 'Default: choose another first', full: `${copy.name} ${m.version} is the default: make another version the default first` } : null}
-                                busy={busy} ask={{ kind: REMOVE_KIND[lang], version: m.version } as FeatureAction} onRemove={() => onAction({ kind: REMOVE_KIND[lang], version: m.version } as FeatureAction)} />
+                                busy={busy} onRemove={() => onAction({ kind: REMOVE_KIND[lang], version: m.version } as FeatureAction)} />
+                            </RowEnd>
                             {advisory ? <span {...attr('advisory', m.version)} className="basis-full text-xs text-[var(--danger)]">{advisory}</span> : null}
                             {held !== undefined ? <span data-patch-kept={`${lang}:${m.version}`} className="basis-full text-xs text-[var(--fg-3)]">{`Still here: ${held.why}.`}</span> : null}
                             {held?.use !== undefined && isDefault ? <ActButton size="xs" type="button" data-patch-use={`${lang}:${held.use}`} disabled={busy} title={`Make ${copy.name} ${held.use} the default; ${m.version} stays`} ask={{ kind: 'toolchain.setDefault', lang, version: held.use! }} onAction={onAction}>{`Use ${held.use}`}</ActButton> : null}
@@ -2099,21 +2101,43 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
 }
 
 /**
+ * WHAT STANDS AFTER A VERSION'S NUMBER; and, while one of `asks` waits, what it waits for, with its Cancel, in all of that room (Tynn #1522).
+ * As high as it was, in every window, so the versions below stay. Cancel comes first, away from the buttons: the second press of a double
+ * click on one of them takes nothing back.
+ */
+function RowEnd({ asks, children }: { asks: readonly FeatureAction[]; children: ReactNode }) {
+    const heldUp = useHeldUp(), waits = asks.map((ask) => heldUp(pressOfFeature(ask))).find((held) => held !== null) ?? null;
+    const end = useRef<HTMLDivElement>(null), had = useRef(0);
+    useLayoutEffect(() => {
+        const each = waits === null ? [...end.current?.children ?? []].map((e) => e.getBoundingClientRect()).filter((r) => r.height > 0) : [];
+        if (each.length > 0) had.current = Math.max(...each.map((r) => r.bottom)) - Math.min(...each.map((r) => r.top));
+    });
+    return (
+        <>
+            <div ref={end} data-row-end="" className={waits !== null ? 'hidden' : 'contents'}>{children}</div>
+            {waits !== null ? (
+                <span data-remove-waits="" role="status" title={waits.waits !== undefined ? `Waits for ${waits.waits}` : undefined} style={had.current > 0 ? { minHeight: had.current } : undefined}
+                    className="flex min-h-[26px] min-w-0 grow basis-0 items-center gap-1.5 text-[11px] leading-3 [&>button]:order-first [&>span]:line-clamp-2"><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" /><HeldUp held={waits} /></span>
+            ) : null}
+        </>
+    );
+}
+
+/**
  * REMOVE ONE VERSION (Tynn #1238; the owner: "I clicked remove but nothing happened visibly until it was done"). "Removing…" with
  * a spinner from the click until the host has answered, pressed once. Then the row is gone; or the host's refusal is above the
  * versions, or, when no answer came at all, the row says that. One that cannot be removed (`held`) says why beside its button.
  */
-function RemoveVersion({ name, version, what, ask, working, held, busy, onRemove }: { ask: FeatureAction; name: string; version: string; what: string; working: Working; held: { readonly short: string; readonly full: string } | null; busy: boolean; onRemove: () => unknown }) {
-    const key = `remove:${what}`, waits = useHeldUp()(pressOfFeature(ask));
+function RemoveVersion({ name, version, what, working, held, busy, onRemove }: { name: string; version: string; what: string; working: Working; held: { readonly short: string; readonly full: string } | null; busy: boolean; onRemove: () => unknown }) {
+    const key = `remove:${what}`;
     const on = working.on(key);
     const failed = working.failed(key);
     return (
         <>
             {held !== null && !on ? <span data-remove-held="" className="ml-auto text-xs text-[var(--fg-3)]">{held.short}</span> : null}
-            {/* What it waits for stands where its button was, as high as it: the versions below stay where they are (Tynn #1522). */}
-            {waits !== null ? <span data-remove-waits="" role="status" title={waits.waits !== undefined ? `Waits for ${waits.waits}` : undefined} className="flex h-[26px] min-w-0 flex-1 basis-32 items-center justify-end gap-1.5 text-[11px] leading-3 [&>span]:line-clamp-2"><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" /><HeldUp held={waits} /></span> : <Button size="xs" type="button" variant="ghost" aria-label={`${on ? 'Removing' : 'Remove'} ${name} ${version}`} aria-busy={on} data-removing={on ? version : undefined} labelClassName="contents" className="gap-1" disabled={on || busy || held !== null} title={held?.full ?? `Remove ${name} ${version}`} onClick={() => { working.start(key, onRemove); }}>
+            <Button size="xs" type="button" variant="ghost" aria-label={`${on ? 'Removing' : 'Remove'} ${name} ${version}`} aria-busy={on} data-removing={on ? version : undefined} labelClassName="contents" className="gap-1" disabled={on || busy || held !== null} title={held?.full ?? `Remove ${name} ${version}`} onClick={() => { working.start(key, onRemove); }}>
                 {on ? <><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" />Removing…</> : <><Icon name="trash-2" size="xs" />Remove</>}
-            </Button>}
+            </Button>
             {failed !== null && !on ? <span data-remove-failed="" role="alert" className="basis-full text-xs text-[var(--danger)]">{`Not removed: ${failed}`}</span> : null}
         </>
     );
