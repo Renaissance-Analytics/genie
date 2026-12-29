@@ -292,26 +292,26 @@ try {
         await until('the two that wait', async () => { const o = await over(); return o.cards.length + o.lines.length >= 2; }, 60_000);
         for (const [width, height] of [[1280, 800], [1440, 808], [480, 800]]) {
             await size(width, height); await go('genie://dashboard', 'dashboard'); await go('genie://settings/providers', 'settings'); await sleep(800);
-            await page.evaluate(() => {
-                const areas = [...document.querySelectorAll('main, main *')].filter((el) => /auto|scroll/.test(getComputedStyle(el).overflowY) && el.clientHeight > 100), el = areas.reduce((a, b) => (b.scrollHeight - b.clientHeight > a.scrollHeight - a.clientHeight ? b : a));
+            // The page itself, the widest: the list of pages beside it scrolls too.
+            const from = await page.evaluate(() => {
+                const areas = [...document.querySelectorAll('main, main *')].filter((el) => /auto|scroll/.test(getComputedStyle(el).overflowY) && el.clientHeight > 100 && !el.parentElement.closest('[data-toast-column]')), wide = Math.max(...areas.map((el) => el.clientWidth)), el = areas.filter((a) => a.clientWidth > wide * 0.7).at(-1), b = el.getBoundingClientRect();
                 const form = document.createElement('div'); form.id = 'low-1435'; form.setAttribute('style', 'padding:12px 24px;border-left:3px solid var(--danger);background:var(--bg-2)');
                 for (const name of ['Sign-in start address', 'Region of that sign-in', 'Account number', 'Role']) { const label = document.createElement('label'), input = document.createElement('input'); label.textContent = name; label.setAttribute('style', 'display:block;margin-bottom:12px'); input.setAttribute('style', 'display:block;width:260px;height:30px;border:1px solid var(--border-2)'); label.appendChild(input); form.appendChild(label); }
                 const button = document.createElement('button'); button.textContent = 'Set it up and sign in'; button.setAttribute('style', 'height:28px'); button.addEventListener('click', (e) => { button.dataset.pressed = String(e.isTrusted); });
-                form.appendChild(button); el.appendChild(form); return true;
+                form.appendChild(button); el.appendChild(form); return { x: b.right - 24, y: b.top + 60 };
             });
             // One that only tells beside the two that wait: it is there for 12 s.
             await fail(1); await sleep(1_200);
-            const from = await readArea('main, main *');
             await wheel(from, 9_000);
             const at = await page.evaluate(() => {
                 const form = document.getElementById('low-1435'), cards = document.querySelector('[data-toast-column]').getBoundingClientRect();
                 const hit = (el) => { const b = el.getBoundingClientRect(), h = document.elementFromPoint(b.left + 8, b.top + b.height / 2); return h === el; };
-                return { notices: document.querySelectorAll('[data-toast-column] [data-notice-toast], [data-toast-column] [data-alert-toast], [data-toast-column] [data-toast-line]').length, cardsTop: Math.round(cards.top), formBottom: Math.round(form.getBoundingClientRect().bottom), overIt: form.getBoundingClientRect().left < cards.right, free: [...form.querySelectorAll('input,button')].map(hit) };
+                return { notices: document.querySelectorAll('[data-toast-column] [data-notice-toast], [data-toast-column] [data-alert-toast], [data-toast-column] [data-toast-line]').length, cardsTop: Math.round(cards.top), formBottom: Math.round(form.getBoundingClientRect().bottom), wide: Math.round(form.getBoundingClientRect().width), overIt: form.getBoundingClientRect().left < cards.right, free: [...form.querySelectorAll('input,button')].map(hit) };
             });
             await shot(`24-low-settings-end-${width}`);
             if (at.free.at(-1)) await press('#low-1435 button');
             const pressed = await page.evaluate(() => document.querySelector('#low-1435 button').dataset.pressed ?? null);
-            check(`low-settings-end-${width}`, at.notices >= 2 && at.overIt && at.free.at(-1) && at.free.at(-2) && at.formBottom <= at.cardsTop && pressed === 'true', `Settings at ${width}x${height}, at its end: the last field and the button at the lower left are clear of the notices, and a real press reaches the button`, { ...at, pressed });
+            check(`low-settings-end-${width}`, at.notices >= 2 && at.wide > 250 && at.overIt && at.free.at(-1) && at.free.at(-2) && at.formBottom <= at.cardsTop && pressed === 'true', `Settings at ${width}x${height}, at its end: the last field and the button at the lower left are clear of the notices, and a real press reaches the button`, { ...at, pressed });
             await page.evaluate(() => { document.getElementById('low-1435').remove(); return true; });
         }
     };
