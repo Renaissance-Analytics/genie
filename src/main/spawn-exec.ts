@@ -32,7 +32,12 @@ export interface RunOptions {
     readonly input?: string;
     /** With `input`: the input ends when the child's output first matches this pattern (a regular expression's source). */
     readonly endInputOnOutput?: string;
+    /** Ends it, with what it started, and refuses with `ENDED` (Tynn #1369). Never crosses the spawn host's wire as itself. */
+    readonly signal?: AbortSignal;
 }
+
+/** What a command, or a download, that was ended says. */
+export const ended = (): Error => Object.assign(new Error('it was stopped'), { code: 'ABORT_ERR' });
 
 export const DEFAULT_TIMEOUT_MS = 20_000;
 
@@ -57,18 +62,20 @@ export interface RunResult {
 const ENDED_GRACE_MS = 15_000;
 
 export function execInProcess(binary: string, args: readonly string[], options: RunOptions = {}): Promise<RunResult> {
+    if (options.signal?.aborted) return Promise.reject(ended());
     return new Promise((resolve, reject) => {
         const limit = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
         let timedOut = false;
         let settled = false;
         let grace: NodeJS.Timeout | null = null;
-        const timedOutError = () => Object.assign(new Error(`${binary} did not answer within ${limit} ms`), { code: 'ETIMEDOUT' });
+        const timedOutError = () => (options.signal?.aborted ? ended() : Object.assign(new Error(`${binary} did not answer within ${limit} ms`), { code: 'ETIMEDOUT' }));
         const child = execFile(
             options.shell === true ? binary : resolveProgram(binary),
             [...args],
             { windowsHide: true, maxBuffer: 4 * 1024 * 1024, ...(options.cwd ? { cwd: options.cwd } : {}), ...(options.onlyEnv ? { env: { ...options.env } } : options.env ? { env: { ...process.env, ...options.env } } : {}), shell: options.shell === true },
             (error, stdout, stderr) => {
                 clearTimeout(timer);
+                options.signal?.removeEventListener('abort', cut);
                 if (grace) clearTimeout(grace);
                 if (settled) return;
                 settled = true;
@@ -97,7 +104,9 @@ export function execInProcess(binary: string, args: readonly string[], options: 
                 child.stdout?.on('data', (chunk: Buffer | string) => { seen = (seen + String(chunk)).slice(-65_536); if (reply.test(seen)) child.stdin?.end(); });
             }
         }
-        const timer = setTimeout(() => {
+        const cut = () => {
+            if (timedOut || settled) return;
+            clearTimeout(timer);
             timedOut = true;
             void endChildTrees([child], systemProcessTree).catch(() => { child.kill(); });
             grace = setTimeout(() => {
@@ -105,7 +114,9 @@ export function execInProcess(binary: string, args: readonly string[], options: 
                 settled = true;
                 reject(timedOutError());
             }, ENDED_GRACE_MS);
-        }, limit);
+        };
+        const timer = setTimeout(cut, limit);
+        options.signal?.addEventListener('abort', cut, { once: true });
     });
 }
 

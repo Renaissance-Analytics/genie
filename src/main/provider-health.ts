@@ -2,7 +2,7 @@ import { closeSync, openSync, readdirSync, readFileSync, readlinkSync, readSync,
 import { posix, win32 } from 'node:path';
 import { ACP_PROVIDERS } from '../core/engine.js';
 import { withoutSignIn, type ProviderAccountHome } from '../core/accounts.js';
-import { cliAnswers, couldNotCheck, judgeProviderHealth, type CommandAnswer, type ProgramFile, type ProviderHealth, type UncheckedProvider } from '../core/provider-health.js';
+import { cannotRunWords, cliAnswers, couldNotCheck, judgeProviderHealth, type CommandAnswer, type ProgramFile, type ProviderHealth, type UncheckedProvider } from '../core/provider-health.js';
 import { shownLine } from '../core/claude-start-failure.js';
 import { barredError, barredFile } from './barred-file.js';
 import { providerLogin } from '../core/provider-login.js';
@@ -179,7 +179,7 @@ export class ProviderHealthBook {
     /** Why a CLI that is there does not run, in words; `null` when it runs, is not there, or was not measured. */
     problem(provider: string): string | null {
         const health = this.#latest.get(provider);
-        return !health || health.installed || health.fault === 'missing' ? null : health.words;
+        return health ? cannotRunWords(health) : null;
     }
 
     signedIn(provider: string): boolean {

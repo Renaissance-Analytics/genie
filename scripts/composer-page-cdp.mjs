@@ -99,7 +99,14 @@ async function open() {
     await closeWhatsNew((e) => p.evaluate(e));
     await p.evaluate(`window.location.hash = '#genie://settings/toolchain'; true`);
     if (!(await has(p, CARD, 180_000))) throw new Error('the Toolchain never drew its Composer card');
-    await click(p, `${CARD} [data-select-tool="composer"]`);
+    // A card that comes in above moves this one between the look and the press, which then lands beside it: pressed again, but only
+    // until it has opened. From there on it has to stay open by itself.
+    for (let n = 0; n < 4; n += 1) {
+        await click(p, `${CARD} [data-select-tool="composer"]`);
+        if (await has(p, PANEL, 3_000)) return;
+        console.log('  the press opened nothing');
+    }
+    throw new Error('Composer did not open in 4 presses');
 }
 async function startAgain(more) {
     p.close();
