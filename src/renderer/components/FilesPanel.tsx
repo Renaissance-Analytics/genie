@@ -280,7 +280,7 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
     const bring = () => { if (folds) setOver(true); };
     const pick = (path: string) => { setOver(false); onSelect(path); };
     // Fancy's own Esc layers: a menu opened since takes Esc first, and nothing else of the window has the same press.
-    useEscapeKey(() => { setOver(false); page.current?.querySelector<HTMLElement>('[data-action="toggle-tree"]')?.focus(); }, folds && over);
+    useEscapeKey(() => { setOver(false); page.current?.querySelector<HTMLElement>('[data-action="toggle-tree"]')?.focus({ preventScroll: true }); }, folds && over);
     const tabList = useRef<HTMLDivElement | null>(null);
     const activePlugin = pluginTabs.find((p) => p.path === activePath) ?? null;
     const maySave = activePlugin ? activePlugin.dirty === true : edit !== undefined && open?.ok === true && edit.dirty && !edit.conflict;
