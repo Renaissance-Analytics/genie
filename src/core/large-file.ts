@@ -13,3 +13,36 @@ export const COMPARE_MAX_CELLS = 16_000_000;
 export const SLOW_ABOVE_CHARS = 2_000_000;
 /** What was left out comes back only below this part of its limit, so that typing at the limit does not switch it to and fro. */
 export const BACK_BELOW = 0.8;
+
+export interface LeftOut {
+    readonly colours: boolean;
+    readonly marks: boolean;
+    readonly slow: boolean;
+}
+
+export function lineCount(text: string): number {
+    let n = 1;
+    for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1)) n += 1;
+    return n;
+}
+
+/** What a comparison of these two costs: it fills a table of all old lines times all new lines, even for equal texts. */
+export const comparisonCells = (before: string, after: string): number => lineCount(before) * lineCount(after);
+
+const over = (was: boolean, n: number, max: number): boolean => n > (was ? max * BACK_BELOW : max);
+
+/** What is left out for a text of this size. `was` = what was left out for the SAME file until now, `null` = just opened. */
+export function leftOut(was: LeftOut | null, size: { readonly chars: number; readonly cells: number }): LeftOut {
+    return {
+        colours: over(was?.colours ?? false, size.chars, COLOURS_MAX_CHARS),
+        marks: over(was?.marks ?? false, size.cells, MARKS_MAX_CELLS),
+        slow: over(was?.slow ?? false, size.chars, SLOW_ABOVE_CHARS),
+    };
+}
+
+/** The line beside the file: only what this file would have had, and nothing about why. `null` = nothing is missing. */
+export function leftOutWords(out: LeftOut, file: { readonly hasColours: boolean; readonly hasMarks: boolean; readonly editable: boolean }): string | null {
+    const missing = [...(out.colours && file.hasColours ? ['colours'] : []), ...(out.marks && file.hasMarks ? ['change marks'] : [])];
+    const said = [...(missing.length > 0 ? [`Shown without ${missing.join(' and ')}.`] : []), ...(out.slow && file.editable ? ['Typing is slow in a file this large.'] : [])];
+    return said.length > 0 ? said.join(' ') : null;
+}

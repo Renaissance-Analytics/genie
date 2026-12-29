@@ -179,7 +179,8 @@ describe('a large file that changed on disk while it has unsaved text', () => {
 
 describe('unsaved text', () => {
     it('TYPED OVER THE LIMIT stays whole through another tab and back, and is what is saved', async () => {
-        const start = code(COLOURS_MAX_CHARS), write = vi.fn(async (_ws: string, path: string) => ({ ok: true as const, path, sha: 'b' }));
+        let saved = '';
+        const start = code(COLOURS_MAX_CHARS), write = vi.fn(async (_ws: string, path: string, text: string) => { saved = text; return { ok: true as const, path, sha: 'b' }; });
         const files = { ...NO_FILES, open: async (_ws: string, path: string) => ({ ok: true as const, path, text: path === 'big.ts' ? start : 'small', sha: 'a' }), write } as unknown as GenieBridge['files'];
         const host = document.createElement('div');
         document.body.appendChild(host);
@@ -197,6 +198,6 @@ describe('unsaved text', () => {
         expect(host.querySelector('[data-file-large]')?.textContent).toBe('Shown without colours.');
         await act(async () => { host.querySelector<HTMLElement>('[data-action="save-file"]')!.click(); await new Promise((r) => setTimeout(r, 0)); });
         expect(write).toHaveBeenCalledTimes(1);
-        expect((write.mock.calls[0] as unknown[]).some((a) => a === typed || JSON.stringify(a)?.includes('typed const a'))).toBe(true);
+        expect(saved === typed).toBe(true);
     });
 });
