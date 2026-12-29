@@ -2,6 +2,23 @@
  * THE TITLE BAR AS IT IS DRAWN (Tynn #1317), read in the page: what lies outside the window or under its own buttons, what is
  * cut, and what lies over something else. For scripts/title-bar-cdp.mjs and scripts/host-update-offer-cdp.mjs.
  */
+/**
+ * THE WINDOW'S OWN BUTTONS, AT EVERY WIDTH THE PAGE IS GIVEN. The page is made wider or narrower than its window, and the buttons
+ * stay where the window has them: in a page of 2560 they seem to take more than a thousand pixels, in one of 1280 almost none. So their
+ * real width is read once, in the window as it is, and said again at each width, as a window of that width would say it.
+ */
+export async function buttonsFollow(page) {
+    await page.send('Emulation.clearDeviceMetricsOverride'); await new Promise((r) => setTimeout(r, 1_000));
+    return page.evaluate(() => {
+        const api = navigator.windowControlsOverlay; if (!api?.visible) return null;
+        const at = api.getTitlebarAreaRect(), taken = Math.round(window.innerWidth - at.x - at.width);
+        api.getTitlebarAreaRect = () => new DOMRect(0, 0, window.innerWidth - taken, at.height);
+        return taken;
+    });
+}
+/** As the window says it again. */
+export const buttonsAsTheyAre = () => { delete navigator.windowControlsOverlay?.getTitlebarAreaRect; window.dispatchEvent(new Event('resize')); return true; };
+
 export const READ_TITLE_BAR = () => {
     const bar = document.querySelector('[data-title-bar]'), box = bar.getBoundingClientRect(), inset = Number(bar.getAttribute('data-controls-inset'));
     const drawn = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && getComputedStyle(el).visibility === 'visible'; };

@@ -21,7 +21,7 @@ import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync,
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
-import { READ_TITLE_BAR, titleBarWhole } from './title-bar-read.mjs';
+import { READ_TITLE_BAR, buttonsAsTheyAre, buttonsFollow, titleBarWhole } from './title-bar-read.mjs';
 
 const WIN = process.platform === 'win32', MODE = process.argv[2], OUT = resolve(process.argv[3] ?? 'ci-out/title-bar-1317'), PORT = 9551, INSPECT = 9552, started = Date.now(), sessions = [], checks = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -83,7 +83,8 @@ try {
     const args = ['.', `--remote-debugging-port=${PORT}`, `--inspect=${INSPECT}`, `--user-data-dir=${join(root, 'profile')}`]; if (!WIN) args.push('--no-sandbox');
     if (process.platform === 'linux' && ['wayland', 'x11'].includes(process.env.XDG_SESSION_TYPE)) args.push(`--ozone-platform=${process.env.XDG_SESSION_TYPE}`);
     const xvfb = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
-    app = spawn(xvfb ? 'xvfb-run' : electron, xvfb ? ['--auto-servernum', '--server-args=-screen 0 1440x900x24', electron, ...args] : args, { env, windowsHide: true, detached: !WIN, stdio: ['ignore', fd, fd] }); closeSync(fd); app.on('error', (e) => console.error(e.message));
+    // Not `windowsHide`: Windows would keep its first window hidden.
+    app = spawn(xvfb ? 'xvfb-run' : electron, xvfb ? ['--auto-servernum', '--server-args=-screen 0 1440x900x24', electron, ...args] : args, { env, detached: !WIN, stdio: ['ignore', fd, fd] }); closeSync(fd); app.on('error', (e) => console.error(e.message));
     const target = await until('the main window', async () => mainWindow(await targets(PORT)), 240_000);
     page = await Cdp.connect(target.webSocketDebuggerUrl);
     main = await Cdp.connect((await until('the main inspector', async () => (await targets(INSPECT))[0])).webSocketDebuggerUrl);
@@ -92,6 +93,8 @@ try {
     hostRecord = json(join(runtime, 'host.json'));
     await page.send('Page.enable');
     const size = async (width, height = 768) => { await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await sleep(1_200); };
+    const taken = await buttonsFollow(page);
+    demand(taken >= 60 && taken <= 200, `the window's own buttons are as wide as three buttons are: ${taken}`);
     await size(1440);
 
     await closeWhatsNew((expression) => page.evaluate(expression));
@@ -148,7 +151,7 @@ try {
         const seen = {};
         for (const width of [1440, 1280, 1024, 720, 480]) {
             await size(width, 820); const b = seen[width] = await page.evaluate(READ_TITLE_BAR);
-            check(`${width}-nothing-cut-or-pushed-out`, titleBarWhole(b), 'all inside the window, whole, none over another, the page under it', b);
+            check(`${width}-nothing-cut-or-pushed-out`, titleBarWhole(b) && b.inset === taken, 'all inside the window, whole, none over another, the page under it', b);
             check(`${width}-icons-names-and-pill-stay`, b.icons === seen[1440].icons && b.icons >= 7 && Boolean(b.workspace) && b.workspace === seen[1440].workspace && Boolean(b.machine) && b.machine === seen[1440].machine && b.pills.length === seen[1440].pills.length && b.pills.length > 0, 'as many as in a wide window', { icons: b.icons, workspace: b.workspace, machine: b.machine, pills: b.pills });
             check(`${width}-the-version-goes-first`, !(b.version && !b.address), 'no version where the address is gone', { version: b.version, address: b.address, second: b.second });
             await shot(`bar-${width}`);
@@ -156,7 +159,7 @@ try {
         check('one-row-while-it-fits', seen[1440].second === null && seen[1440].height === 36 && seen[480].second !== null && seen[480].height > 36 && seen[480].height <= 72, 'one at 1440, two at 480', { wide: [seen[1440].second, seen[1440].height], narrow: [seen[480].second, seen[480].height] });
 
         if (WIN) {
-            await page.send('Emulation.clearDeviceMetricsOverride');
+            await page.send('Emulation.clearDeviceMetricsOverride'); await page.evaluate(buttonsAsTheyAre);
             const win = async (narrow) => JSON.parse(await main.evaluate(`((narrow) => { const { BrowserWindow, screen } = process.getBuiltinModule('node:module').createRequire(process.execPath)('electron'); const w = BrowserWindow.getAllWindows().find((x) => x.isVisible()); if (narrow) { if (w.isMaximized()) w.unmaximize(); w.setMinimumSize(300, 300); w.setBounds({ x: 60, y: 60, width: 480, height: 600 }); w.focus(); } return JSON.stringify({ hwnd: w.getNativeWindowHandle().readBigUInt64LE(0).toString(), content: w.getContentBounds(), bounds: w.getBounds(), max: w.isMaximized(), scale: screen.getPrimaryDisplay().scaleFactor }); })(${narrow ? 'true' : 'false'})`));
             await win(true); await sleep(1_500);
             const real = await win(false), b = await page.evaluate(READ_TITLE_BAR);

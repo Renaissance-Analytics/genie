@@ -23,7 +23,7 @@
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
-import { READ_TITLE_BAR, titleBarWhole } from './title-bar-read.mjs';
+import { READ_TITLE_BAR, buttonsFollow, titleBarWhole } from './title-bar-read.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { endOwnRun } from './end-own-tree.mjs';
@@ -315,11 +315,12 @@ try {
     await sleep(400);
 
     // (2b) The title bar with the badge, in a window that gets narrower (Tynn #1317).
+    const taken = await buttonsFollow(win);
     for (const width of [1280, 720, 480]) {
         await win.send('Emulation.setDeviceMetricsOverride', { width, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
         await sleep(1_000);
         const bar = proof.seen[`bar${width}`] = await win.evaluate(READ_TITLE_BAR);
-        check(`2b-at-${width}-the-badge-is-whole-in-the-window`, titleBarWhole(bar) && (bar.badge ?? '').includes('studio') && bar.badge.includes('Update available'), bar);
+        check(`2b-at-${width}-the-badge-is-whole-in-the-window`, taken >= 60 && taken <= 200 && bar.inset === taken && titleBarWhole(bar) && (bar.badge ?? '').includes('studio') && bar.badge.includes('Update available'), bar);
         await shot(win, `2b-badge-${width}`);
     }
     await win.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
