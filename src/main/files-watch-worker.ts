@@ -1,7 +1,9 @@
+import { stat } from 'node:fs/promises';
 import { Worker } from 'node:worker_threads';
 import { confine, countsAsDiskChange } from '../core/files-panel.js';
 import { IGNORED_NAMES } from './files-host.js';
 import { nodeWatchSource, type WatchSource } from './files-watch-hub.js';
+import { MISSING_RECHECK_MS } from './missing-workspaces.js';
 
 /**
  * THE WATCHER OFF genie-host's THREAD (Tynn #524, UI lag L4). Measured in the real app during a write-heavy build on the
@@ -85,13 +87,39 @@ export const CATCH_UP_LIMIT = 100_000;
 export interface WorkerWatchOptions {
     /** Told once when the worker could not start and the watch runs on this thread instead. */
     readonly log?: (line: string) => void;
+    /** How often a folder that is not there is looked for again. Absent = MISSING_RECHECK_MS. */
+    readonly againMs?: number;
     /** For a test: the fallback when the worker cannot start. */
     readonly fallback?: WatchSource;
     /** For a test: how to start the worker. */
     readonly startWorker?: (source: string, workerData: unknown) => Pick<Worker, 'on' | 'postMessage' | 'terminate'>;
 }
 
+/**
+ * The watcher of a folder that may not be there (Tynn #1490): a workspace's own folder is not made any more just to be watched, so a
+ * view of a workspace whose folder is gone asks for a watch of nothing. That is said once, and the folder is watched when it is back.
+ */
 export function workerWatchSource(options: WorkerWatchOptions = {}): WatchSource {
+    return (root, onPath) => {
+        let closed = false, said = false, timer: NodeJS.Timeout | null = null, now: { close(): void } | null = null;
+        const later = () => { if (!closed) { timer = setTimeout(look, options.againMs ?? MISSING_RECHECK_MS); timer.unref?.(); } };
+        const look = () => { void stat(root).then((i) => i.isDirectory(), () => false).then((there) => { if (closed) return; if (there) begin(); else later(); }); };
+        const begin = () => {
+            now = watchOnce(options, (error) => {
+                const code = (error as { code?: unknown } | null)?.code;
+                if (code !== 'ENOENT' && code !== 'ENOTDIR') { options.log?.(`files watch: ${root} cannot be watched (${error instanceof Error ? error.message : String(error)})`); return; }
+                if (!said) options.log?.(`files watch: ${root} is not there; it is watched once it is back`);
+                said = true;
+                later();
+            })(root, onPath);
+        };
+        begin();
+        return { close: () => { closed = true; if (timer) clearTimeout(timer); now?.close(); } };
+    };
+}
+
+/** One watch, on a thread of its own or else on this one. `failed` = neither could watch it. */
+function watchOnce(options: WorkerWatchOptions, failed: (error: unknown) => void): WatchSource {
     return (root, onPath) => {
         // As nodeWatchSource: on macOS only what changes after this moment counts (FSEvents replays earlier writes).
         const since = process.platform === 'darwin' ? Date.now() : Number.NEGATIVE_INFINITY;
@@ -110,7 +138,8 @@ export function workerWatchSource(options: WorkerWatchOptions = {}): WatchSource
             if (closed || kept) return;
             kept = true;
             options.log?.(`files watch: the watcher's own thread ${why}; watching on genie-host's thread`);
-            here ??= onThisThread();
+            // Thrown from the worker's own event, this would be an error nobody catches.
+            try { here ??= onThisThread(); } catch (error) { failed(error); }
         };
         try {
             const start = options.startWorker ?? ((source, workerData) => new Worker(source, { eval: true, workerData }));
