@@ -169,6 +169,10 @@ try {
     const header = await maybe('its header', async () => { const t = await text('[data-agent-runs-on]'); return /next work/.test(t ?? '') ? t : null; }, 10_000);
     check('I2a', header === 'Switching to Main with its next work', "vega's header: with its next work", header ?? await text('[data-agent-runs-on]'));
     check('I2b', (await text(`${chatOf(vega)} [data-chat-account]`)) === '· switching to Main with its next work', 'and its chat', await text(`${chatOf(vega)} [data-chat-account]`));
+    // The line under the tab fades from one to the other: the picture is taken once it rests.
+    await sleep(1_000);
+    const underlined = await page.evaluate(() => [...document.querySelectorAll('[data-workspace-tab^="agent:"]')].filter((t) => !/^(rgba[(]0, 0, 0, 0[)]|transparent)$/.test(getComputedStyle(t).borderBottomColor)).map((t) => [t.getAttribute('data-workspace-tab'), t.getAttribute('aria-selected')]));
+    check('I2c', JSON.stringify(underlined) === JSON.stringify([[`agent:${vega.id}`, 'true']]), "only vega's tab has the line under it", underlined);
     await shot('02-header-and-chat');
 
     // I3: the old account is not removed under the one that works, and nobody is moved for the asking.
