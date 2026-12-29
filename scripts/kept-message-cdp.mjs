@@ -78,7 +78,7 @@ try {
     const CHAT = '[data-chat="pinned"]', BOX = `${CHAT} [data-chat-composer]`;
     const say = async (text) => { await press(`${BOX} textarea, ${BOX} [contenteditable="true"]`); await cdp.send('Input.insertText', { text }); await press(`${BOX} [data-react-fancy-prompt-input-send]`); };
     const messages = (who) => inPage((sel) => [...document.querySelectorAll(sel)].map((e) => e.innerText), `${CHAT} [data-chat-message][data-who="${who}"]`);
-    const answered = (words, ms) => until(async () => ((await messages('agent')).some((t) => t.includes(words)) ? true : null), ms);
+    const answered = (words, ms) => until(async () => ((await messages('agent')).some((t) => t.toLowerCase().includes(words)) ? true : null), ms);
     const idle = (id) => until(() => inPage((agent) => window.genieTest.agentDetail(agent).then((d) => (d?.session?.running === true && d.session.inTurn !== true && d.session.turnState === 'idle' ? true : null)), id), 180_000);
 
     step('1', 'a message while the agent is in a long command');
@@ -101,7 +101,8 @@ try {
     // The new run may begin that command again: it is not held up by it.
     await until(() => (holds('first-flag') ? null : true), 30_000, 100);
     letGo('first-flag');
-    check(await answered('391', 150_000) === true, '2a. the new run answers it', JSON.stringify(await messages('agent')).slice(-300));
+    // Not by the number: "391." at the start of a line is a list's number to Markdown, and that is no text of the page.
+    check(await answered('bluebird', 150_000) === true, '2a. the new run answers it', JSON.stringify(await messages('agent')).slice(-300));
     await idle(added.id);
     await sleep(2_000);
     check(read('bluebird') === 1, '2b. it was read once', `as a line ${asLine('bluebird')}, inside a turn ${inTurn('bluebird')}`);
