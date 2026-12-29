@@ -6,7 +6,7 @@ import { pressOfFeature, pressOfSetting } from '../../core/feature-press.js';
 import type { Theirs } from '../working.js';
 import { ActButton, type AskFeature } from './ActButton.js';
 import { ActForm } from './ActForm.js';
-import { HeldUp, HostButton, useAtWork, useHeldUp } from './HostButton.js';
+import { HeldLine, HeldUp, HostButton, useAtWork, useHeldUp, type HostAsk } from './HostButton.js';
 import { HostChoice, isNo, SAID } from './HostChoice.js';
 import { WhoHasAccess } from './WhoHasAccess.js';
 import type { WhoHasAccessApi } from '../../core/who-has-access.js';
@@ -2041,7 +2041,8 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
                             <DefaultMark lang={lang} version={m.version} current={current} busy={busy} onAction={onAction} />
                             <b className="font-semibold">{m.version}</b>
                             {advisory ? <Badge variant="soft" size="sm" color="red">{(m as { noFixes?: true }).noFixes ? 'no fixes' : 'security fix'}</Badge> : null}
-                            <span className="flex-1" />
+                            {/* The room between the version and its buttons: what "Make default" or an update waits for stands there, and no row moves. Remove says it where its button is. */}
+                            <HeldLine className="flex-1" asks={[{ kind: 'toolchain.setDefault', lang, version: m.version }, ...(patch !== null ? [{ kind: INSTALL_KIND[lang], version: patch, consent: true, replaces: m.version }] : [])].map((ask) => pressOfFeature(ask as FeatureAction) as HostAsk)} />
                             {/* "Used by 2 sites" (Tynn #1062: "2 sites · Remove" read as one thing). */}
                             {pinned ? <span data-used-by={usedBy!.length} title={usedBy!.join(', ')} className="rounded bg-[var(--bg-3)] px-1.5 text-[11px] text-[var(--fg-2)]">{`Used by ${usedBy!.length === 1 ? usedBy![0] : `${usedBy!.length} sites`}`}</span> : null}
                             {patch !== null ? (
@@ -2070,7 +2071,7 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
                     )}
                     {view.system ? <b className="font-semibold">{view.system.version}</b> : null}
                     <Badge variant="soft" size="sm" color="zinc" className="inline-flex items-center gap-1"><Icon name="monitor" size="xs" />System</Badge>
-                    {view.system ? null : <span className="text-[11px] text-[var(--fg-3)]">none on this machine</span>}
+                    <HeldLine className="flex-1 text-[11px] text-[var(--fg-3)]" asks={[pressOfFeature({ kind: 'toolchain.setDefault', lang, version: null }) as HostAsk]}>{view.system ? null : 'none on this machine'}</HeldLine>
                 </li>
                 ) : null}
             </ul>

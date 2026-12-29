@@ -35,6 +35,7 @@ export class Working {
     readonly #failed = new Map<string, Press & { reason: string }>();
     /** The buttons on screen, by key, in the order they came. */
     readonly #drawn = new Map<string, string[]>();
+    readonly #carried = new Map<string, number>();
     readonly #said = new Map<string, HostSays>();
     readonly #listeners = new Set<() => void>();
 
@@ -108,6 +109,12 @@ export class Working {
     theirs(action: string, of: string, at = ''): boolean { return this.listed(action, of, at) !== null; }
     /** The one button that says what the work waits for: the pressed one, or the first there is. */
     speaks(key: string): string | null { const by = this.#on.get(key)?.by, drawn = this.#drawn.get(key) ?? []; return by !== undefined && drawn.includes(by) ? by : drawn[0] ?? null; }
+    /** A line on screen says what this work waits for, until the returned call: its buttons then say nothing of it themselves. */
+    carry(key: string, held: () => boolean = () => false): () => void {
+        const count = (by: number) => { const was = this.carried(key), now = (this.#carried.get(key) ?? 0) + by; if (now > 0) this.#carried.set(key, now); else this.#carried.delete(key); if (this.carried(key) !== was && held()) this.#emit(); };
+        count(1); return () => { count(-1); };
+    }
+    carried(key: string): boolean { return this.#carried.has(key); }
     /** No answer came for NO_ANSWER_MS, and none has since. */
     late(key: string): boolean { return this.#on.get(key)?.late === true; }
     /** The person read why it failed and put it away. */

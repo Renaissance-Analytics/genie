@@ -64,6 +64,9 @@ const node = (p) => p.evaluate((row) => {
     return { step: document.querySelector('[data-tool-card="node"] [data-card-progress]')?.textContent ?? null, waits: wait?.textContent ?? null, way: wait?.querySelector('[data-work-let-go]')?.textContent ?? null,
         row: li?.textContent ?? null, here: [...document.querySelectorAll('[data-node-version]')].map((e) => e.getAttribute('data-node-version')), git: document.querySelector('[data-tool-card="git"] button[data-action]')?.disabled ?? null };
 }, ROW);
+let viewer = null;
+/** As rowsAt, in both windows: nothing moves in either when a wait begins or ends (Tynn #1285). */
+const still = async (name, was) => { const now = await Promise.all([rowsAt(live.host.page), rowsAt(viewer)]); check(was.every((one) => Object.keys(one).length > 1) && JSON.stringify(now) === JSON.stringify(was), name, words({ was, now })); };
 const nodeIs = (p, is, ms) => until(async () => { const s = await node(p); return is(s) ? s : null; }, ms, 150);
 const site = (p) => p.evaluate((host) => { const li = [...document.querySelectorAll('[data-site]')].find((e) => e.textContent.includes(host)); return li ? { id: li.getAttribute('data-site'), status: li.querySelector('[data-site-status]')?.getAttribute('data-site-status') ?? null, start: li.querySelector('[data-site-action="start"]') !== null } : null; }, SITE);
 const siteIs = (p, is, ms) => until(async () => { const s = await site(p); return s !== null && is(s) ? s : null; }, ms, 100);
@@ -109,7 +112,7 @@ try {
         mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, '', { mode: 0o755 });
     } } });
     await g.host.start(); await g.viewer.start();
-    const here = await g.connect(), there = g.host.page;
+    const here = viewer = await g.connect(), there = g.host.page;
     await go(there, 'genie://hosting');
     // Its server is this row's own, so it is up from the start: stopped first.
     const up = await siteIs(there, (s) => s.status === 'running', 90_000);
@@ -143,6 +146,7 @@ try {
     // THE REMOVAL OF THE OTHER NODE waits.
     await panel(there);
     await inView(there, ROW);
+    const was3 = [await rowsAt(there), await rowsAt(here)];
     check(await click(there, REMOVE), '3a-remove-pressed');
     const waits = await nodeIs(there, (s) => s.waits !== null, 10_000);
     check(waits !== null && /Waits for the Node install/.test(waits.waits) && waits.way === 'Cancel' && waits.step !== null, '3-it-waits-says-for-what-and-can-be-taken-back', words(waits ?? await node(there)));
@@ -153,6 +157,7 @@ try {
     await uncover(g.viewer, here);
     const same = await nodeIs(here, (s) => s.waits !== null, 10_000);
     check(same !== null && /Waits for the Node install/.test(same.waits) && same.way === 'Cancel', '4-and-so-in-the-window-of-another-machine', words(same ?? await node(here)));
+    await still('4a-no-row-moved-in-either-window-as-the-wait-began', was3);
     const times = await Promise.all([there, here].map((p) => p.evaluate(() => document.querySelector('[data-tool-card="node"] [data-card-elapsed]')?.textContent ?? null)));
     const [a, b] = times.map((t) => (t ?? '').split(':').reduce((sum, n) => sum * 60 + Number(n), 0));
     check(times.every(Boolean) && Math.min(a, b) >= 3 && Math.abs(a - b) <= 2, '4b-the-same-time-in-both-though-one-was-on-another-page', words(times));
@@ -161,6 +166,7 @@ try {
     check(await click(here, `${ROW} [data-work-let-go]`), '5a-cancel-pressed-there');
     const back = await nodeIs(there, (s) => s.waits === null && s.here.includes(OTHER) && !/Waiting|Removing|Not removed/.test(s.row ?? ''), 15_000);
     check(back !== null && back.step !== null && held, '5-taken-back-that-node-is-still-here-and-the-install-goes-on', words(back ?? await node(there)));
+    await still('5h-nor-as-it-ended', was3);
     await uncover(g.host); await inView(there, ROW);
     await there.shot(join(OUT, '5-taken-back.png'));
 
@@ -197,13 +203,16 @@ try {
                 const of = row.getBoundingClientRect();
                 return { points, over: [...under], inRow: row.contains(said) && r.left >= of.left && r.right <= of.right && r.bottom <= of.bottom };
             }, DEFAULT);
-            check(lies !== null && lies.points > 20 && lies.over.length === 0 && lies.inRow, `5h-${who}-${name}-it-stands-in-its-row-over-nothing-that-can-be-pressed`, words(lies));
-            await p.shot(join(OUT, `5h-${who}-${name}.png`));
+            check(lies !== null && lies.points > 20 && lies.over.length === 0 && lies.inRow, `5i-${who}-${name}-it-stands-in-its-row-over-nothing-that-can-be-pressed`, words(lies));
+            await p.shot(join(OUT, `5i-${who}-${name}.png`));
         }
         await p.size(...was); await until(() => p.evaluate((w) => window.innerWidth === w, was[0]), 5_000, 100);
     }
+    await still('5j-no-row-moved-in-either-window-as-this-wait-began', was3);
     check(await click(there, '[data-work-held] [data-work-let-go]'), '5f-cancel-pressed-in-it');
     check(await until(async () => (await said(there)).says.length === 0 && (await said(here)).says.length === 0 && await has(there, DEFAULT, 100), 10_000, 150) && held, '5g-taken-back-in-both-and-that-node-is-not-the-default', words([await said(there), await said(here)]));
+
+    await still('5k-nor-as-it-ended', was3);
 
     // LET GO: it ends as any install.
     free();
