@@ -76,6 +76,13 @@ describe('one small paid turn (Tynn #752)', () => {
         expect(r).toMatchObject({ ok: false });
         expect((r as { reason: string }).reason).toContain('no such model there');
     }, 30_000);
+    it('what the provider said is kept whole; one without end is cut, and ends in a sign that it was', async () => {
+        const said = `API Error: ${'not allowed here '.repeat(40)}Ask the administrator.`;
+        expect(((await tryIt(standIn({ error: 'model_not_found', text: said }).script, AWS)) as { reason: string }).reason).toContain(said);
+        const cut = ((await tryIt(standIn({ error: 'model_not_found', text: 'x'.repeat(100_000) }).script, AWS)) as { reason: string }).reason;
+        expect(cut.length).toBeLessThan(5_000);
+        expect(cut.endsWith('x…')).toBe(true);
+    }, 60_000);
 
     const tests = (test: (account: AccountRecord) => Promise<{ ok: true; model: string | null } | { ok: false; reason: string }>) => { const changed = vi.fn(); return { changed, t: new CloudTests({ turn: (run) => run({ signal: new AbortController().signal, gone: () => {} }), test, changed, now: () => 5 }) }; };
     it('is answered at once, shown while it runs, and two presses are one turn', async () => {
@@ -286,6 +293,21 @@ describe('on the page (Tynn #752)', () => {
         expect(button.textContent).toBe('Test: one small paid turn');
         await act(async () => { button.click(); });
         expect(onAct).toHaveBeenCalledWith({ kind: 'test-account', id: 'account_1' });
+    });
+    it('a long reason ends in a sign that it was cut, and Show all shows the rest', async () => {
+        const reason = `The test turn failed: ${'not allowed here '.repeat(40)}Ask the administrator.`;
+        const said = () => row().querySelector('[data-account-test="failed"]')!, whole = () => row().querySelector<HTMLButtonElement>('[data-action="account-test-whole"]');
+        draw({ tests: { account_1: { state: 'failed', reason, at: 1 } } });
+        expect(said().textContent!.length).toBeLessThan(310);
+        expect(said().textContent!.endsWith('…')).toBe(true);
+        expect(whole()!.textContent).toBe('Show all');
+        await act(async () => { whole()!.click(); });
+        expect(said().textContent).toBe(reason);
+        expect(whole()!.textContent).toBe('Show less');
+        // THE CONTROL: a short one is whole, with nothing to press.
+        draw({ tests: { account_1: { state: 'failed', reason: 'No such model there.', at: 2 } } });
+        expect(said().textContent).toBe('No such model there.');
+        expect(whole()).toBeNull();
     });
     it('shows it running, what answered, and why it failed', () => {
         draw({ tests: { account_1: { state: 'running' } } });
