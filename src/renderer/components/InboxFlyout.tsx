@@ -107,6 +107,8 @@ const recordHeader = (state: QuestionState | undefined): string | null => (state
 export interface InboxFlyoutViewProps {
     threads: readonly ThreadSummary[];
     peers: InboxSection['peers'];
+    /** Why the mail cannot be opened now (Tynn #1257). */
+    closed?: string | undefined;
     /** The thread on screen, as loaded; `null` = none open (or still loading, with `loading`). */
     thread: InboxThreadView | null;
     /** The open thread's key while it loads or when it has no mail yet (a new conversation). */
@@ -437,7 +439,7 @@ export function InboxFlyoutView(p: InboxFlyoutViewProps) {
                     <ul className="min-h-0 flex-1 overflow-y-auto">
                         {shown.length === 0 ? (
                             <li data-inbox-empty="" className="px-4 py-6 text-[13px] text-[var(--fg-3)]">
-                                {p.threads.length === 0 ? 'No mail yet. Agents and you write here; agent-to-agent threads show too.' : 'No thread matches.'}
+                                {p.closed ? `The agents’ mail cannot be opened now: ${p.closed}.` : p.threads.length === 0 ? 'No mail yet. Agents and you write here; agent-to-agent threads show too.' : 'No thread matches.'}
                             </li>
                         ) : shown.map((t) => (
                             <li key={t.key}>
@@ -664,11 +666,12 @@ export function InboxFlyout({ value, inbox, compose, loadThread, searchThread, l
             .finally(() => { if (mine === epoch.current) setLoading(false); });
     };
 
-    // Opening a thread (or a message in one): a fresh load.
+    // Opening a thread (or a message in one): a fresh load. And once the mail that could not be opened is.
+    const mailClosed = inbox?.closed !== undefined;
     useEffect(() => {
         if (target === null || target.kind === 'list') { epoch.current++; setWin(null); return; }
         fresh(target.kind === 'thread' ? { key: target.key } : { messageId: target.id }, null, 'reset');
-    }, [value]);
+    }, [value, mailClosed]);
 
     // A push moved the open thread: refresh what is on screen and take the new mail — merged, never rebuilt.
     useEffect(() => {
@@ -795,6 +798,7 @@ export function InboxFlyout({ value, inbox, compose, loadThread, searchThread, l
                 agentColors={colors.agents}
                 threads={threads}
                 peers={inbox?.peers ?? []}
+                closed={inbox?.closed}
                 thread={shownWin ? { key: shownWin.key, messages: shownWin.messages, more: shownWin.more, newer: shownWin.newer, limit: THREAD_PAGE, focus: shownWin.focus } : null}
                 openKey={openKey}
                 loading={loading}

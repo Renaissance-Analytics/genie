@@ -25,7 +25,7 @@ beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'genie-867-wire-')); let seq = 0;
     devices = await DeviceStore.open(dir, { now: Date.now, random: () => `w867-${++seq}` });
 });
-afterEach(async () => { for (const close of closes.splice(0)) close(); await tick(); endCouncilRigs(); await devices.flushed(); await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => { for (const close of closes.splice(0)) close(); await tick(); await endCouncilRigs(); await devices.flushed(); await rm(dir, { recursive: true, force: true }); });
 
 async function served() {
     const rig = await councilPageRig({ workflow: { rounds: 1, round_hours: [72] } });

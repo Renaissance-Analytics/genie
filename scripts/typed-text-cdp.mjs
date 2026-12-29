@@ -70,6 +70,8 @@ try {
     for (const name of ['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL', 'EMAIL']) delete env[name];
     const git = (...args) => execFileSync('git', args, { cwd: workspace, env, encoding: 'utf8', timeout: 15_000, windowsHide: true });
     git('init', '-q', '-b', 'main'); git('config', 'user.useConfigOnly', 'true');
+    // A machine can have a name for everybody's commits: an empty one here goes before it, and git refuses it.
+    git('config', 'user.name', ''); git('config', 'user.email', '');
     execFileSync(process.execPath, [resolve('scripts/smoke-seed.mjs')], { cwd: workspace, env, stdio: 'pipe', timeout: 15_000, windowsHide: true });
     const agents = json(join(runtime, 'agents.json')) ?? [], atlas = agents.find((a) => a.name === 'atlas'), wren = agents.find((a) => a.name === 'wren');
     demand(atlas && wren, 'the two seeded agents');

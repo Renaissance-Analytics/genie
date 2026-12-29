@@ -10,7 +10,7 @@ import type { AgentId } from '../core/identity.js';
 import { secretIn, type EnvValues } from '../core/secret-scan.js';
 import { flagsIn, heldBack, wordsIn, wordsOf } from './council-desk.js';
 import type { InboxStore } from './inbox-store.js';
-import type { CouncilRequests } from './council-requests.js';
+import type { AskedOfPerson } from './council-changes.js';
 import type { CouncilOwner, CouncilStore, News, Owed, SaidVote } from './council-store.js';
 
 /**
@@ -49,7 +49,7 @@ export interface CouncilNoticePorts {
     send(mail: CouncilMail & { readonly to: string; readonly key: string }): Promise<void>;
     remove(council: string, member: string): Promise<void>;
     /** The councils agents ask for (council-requests.ts): on the Deck, answered and looked at with the rest. */
-    readonly requests?: Pick<CouncilRequests, 'items' | 'owns' | 'answer' | 'tick' | 'onChange'>;
+    readonly requests?: AskedOfPerson;
     log(line: string): void;
     now?(): number;
 }
@@ -333,6 +333,9 @@ export class CouncilNotices {
     async #voteWords(v: SaidVote): Promise<Words> {
         return { who: this.#name(v.member), title: null, held: await this.#held(v.member, wordsIn(v)), flagged: false };
     }
+
+    /** Why an item that is not on the Deck cannot be answered, when what it asked is still asked in other words; else null. */
+    changed(itemId: string): string | null { return this.#p.requests?.changed?.(itemId) ?? null; }
 
     /** THE PERSON'S ANSWER, from their Deck (deck-answer.ts, the only caller). A refusal is thrown in words, and the item stays. */
     async answer(itemId: string, optionId: string, note: string): Promise<void> {

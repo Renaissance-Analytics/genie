@@ -6,12 +6,14 @@ import { CliUpdateFailures, recordedCliUpdate, withUpdateFailures } from './cli-
 import { cliVersion } from '../core/startup-updates.js';
 import { writeCliUpdateMark } from './cli-update-marks.js';
 import { execFileRunner, probeToolLive, probeToolsLive, execFileText } from './toolchain-runner.js';
-import { latestIndex, runUpdate, type CommandRunner, type LanguageUpdatePorts } from './toolchain-prober.js';
+import { latestIndex, probeInstalled, runUpdate, type CommandRunner, type LanguageUpdatePorts } from './toolchain-prober.js';
 import { pacmanDbPath, pacmanSync, withPacmanLatest } from './pacman.js';
 import type { SavedPath } from './saved-path.js';
-import { planInstall, withProviderHealth, type PackageManager, type Platform } from '../core/toolchain.js';
+import { HOST_TOOLS, planInstall, repairOutcome, withProviderHealth, type PackageManager, type Platform } from '../core/toolchain.js';
 import { applyPlaywrightEnv, checkAndRepair, detectPackageManager, rememberedPackageManager, ensurePhpCaBundle, installTool, nodeToolchainFs, phpCaBundleNow, phpWorkerEnv, preferGenieNode, processEnv, refreshPersistedPath, restoreToolchainEnv, toolchainPaths, type ToolchainOpsPorts } from './toolchain-ops.js';
-import { listDefaults, nodeLinkFs, restoreDefaultsEnv, setDefault } from './toolchain-defaults.js';
+import { GenieComposer, nodeComposerPorts } from './composer-tool.js';
+import { composerDirs } from '../core/php-composer.js';
+import { listDefaults, nodeLinkFs, restoreComposerPath, restoreDefaultsEnv, setDefault } from './toolchain-defaults.js';
 import { applyMachinePath, machinePathStatus, nodeMachinePathFs, removeMachinePath, type MachinePathPorts } from './machine-path.js';
 import { DEFAULT_LANGS, defaultPathEntries, LANG_LABEL, type DefaultLang } from '../core/toolchain-defaults.js';
 import { addedPackages, patchFailuresFile, patchMarksFile, PatchReplacer, type PatchRemoval, type PatchReplacePorts } from './patch-replace.js';
@@ -48,6 +50,8 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
     activity(): Promise<ToolchainActivity>; busy(step: string | null): void; download(url: string): Promise<Response>;
     /** Tynn #1067: genie-host's drain of a provider's running agents around its CLI's update. Absent = such an update is refused. */
     cliDrain?: NonNullable<FeaturePorts['toolchain']>['cliDrain'];
+    /** Genie's Composer came or moved by itself after a PHP became the default (Tynn #1396). Absent = it only comes at the next pass. */
+    composerChanged?(): void;
     /** Tynn #1163: a scan's own run of an agent CLI (`claude --version`) takes its turn with that CLI's updates. Absent = at once. */
     cliReading?: <T>(provider: string, read: () => Promise<T>) => Promise<T>;
     /** What is not found is looked for once more on the PATH Windows has saved (saved-path.ts). Absent = on Genie's own PATH alone. */
@@ -76,7 +80,23 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
     const packageManager = rememberedPackageManager(() => detectPackageManager(process.platform as Platform, execFileRunner));
     // Arch's sync databases, Genie's own copy (Tynn #968): one for the cards' "latest" and the installs' check.
     const pacman = pacmanSync({ run: (binary, args, options) => execFileRunner(binary, args, { timeoutMs: 120_000, ...(options?.env ? { env: options.env } : {}) }), dbPath: pacmanDbPath(toolchainDataDir()) });
-    const latestFor = withPacmanLatest(latestIndex({ run: execFileRunner, fetchJson: async url => (await deps.download(url)).json(), fetchText: async url => (await deps.download(url)).text(), platform: process.platform as Platform, packageManager }), { packageManager, sync: pacman });
+    const latestOf = withPacmanLatest(latestIndex({ run: execFileRunner, fetchJson: async url => (await deps.download(url)).json(), fetchText: async url => (await deps.download(url)).text(), platform: process.platform as Platform, packageManager }), { packageManager, sync: pacman });
+    // Composer's newest is the newest the PHP here can run (Tynn #1396).
+    const latestFor: typeof latestOf = async (tool, installed) => {
+        if (!composerIsGenies(tool)) return latestOf(tool, installed);
+        const version = await composer.newest();
+        return version === null ? null : { version, source: 'getcomposer.org' };
+    };
+    // GENIE'S OWN COMPOSER (Tynn #1396): installed, kept new, and first on Genie's PATH. macOS keeps the package manager's.
+    const composer = new GenieComposer({
+        platform: process.platform as Platform, toolchainDir: toolchainDataDir(), home: userHome(), ...nodeComposerPorts(userHome()),
+        path: () => process.env['PATH'] ?? '',
+        run: (binary, args, options) => execFileRunner(binary, args, options),
+        fetchText: httpFetch.text, fetchBytes: httpFetch.bytes,
+        phpByGenie: () => listDefaults(linkOf()).php !== null,
+        ...(deps.phpPatch?.log ? { log: deps.phpPatch.log } : {}),
+    });
+    const composerIsGenies = (tool: string): boolean => tool === 'composer' && process.platform !== 'darwin';
     const longRunner: CommandRunner = (binary, args, options) => execFileRunner(binary, args, { timeoutMs: options?.timeoutMs ?? 30 * 60_000, ...(options?.env ? { env: options.env } : {}) });
     const phpCaPorts = () => ({ platform: process.platform as Platform, fs: nodeToolchainFs(), dataDir: toolchainDataDir(), run: ((binary, args) => execFileRunner(binary, args, { timeoutMs: 120_000 })) as CommandRunner });
     const phpCa: PhpCaPort = { current: () => phpCaBundleNow(phpCaPorts()), ensure: () => ensurePhpCaBundle(phpCaPorts()) };
@@ -228,6 +248,8 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         const linkPorts = { platform, toolchainDir: toolchainDataDir(), fs: nodeLinkFs(platform) };
         const outcome = setDefault(lang, version, { ...linkPorts, managed: (l) => managedOf(l).map((m) => m.version) });
         if (outcome.kind !== 'refused') restoreDefaultsEnv({ ...linkPorts, env: processEnv });
+        // A machine's first PHP brings its Composer, and one that moved to another line the one that line can run (Tynn #1396).
+        if (outcome.kind !== 'refused' && lang === 'php' && deps.composerChanged) void composer.pass().then((r) => { if (r.changed) deps.composerChanged?.(); });
         return outcome;
     };
     const busyLine = (step: string | null) => deps.busy(step);
@@ -298,6 +320,15 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
         // A host that dies while it is replaced repairs it at its next start (Tynn #1153).
         mark: (p: string, on: boolean) => { try { writeCliUpdateMark(runtimeDir(deps.home), p, on); } catch { /* the update goes on; only the next start knows less */ } },
     });
+    /** Genie's own copy, at the newest this PHP can run, and first on Genie's PATH: judged by what `composer` answers after. */
+    const composerUpdate = async (row?: (step: string | null) => void) => {
+        const def = HOST_TOOLS.find((t) => t.name === 'composer')!;
+        const before = await probeInstalled(def, execFileRunner);
+        const outcome = await composer.install(true, (step) => { busyLine(step); if (step) row?.(step); });
+        if (outcome.kind === 'refused') return outcome;
+        if (outcome.kind === 'not-installed') return { kind: 'unchanged' as const, installed: before, reason: outcome.reason };
+        return repairOutcome({ tool: 'composer', wanted: null, before, after: await probeInstalled(def, execFileRunner), exitCode: 0 });
+    };
     // An agent CLI's row Update (Tynn #734) updates the program the agents run, read again from the same resolution.
     const AGENT_CLI_PROVIDER: Readonly<Record<string, string>> = { 'claude-code': 'claude', codex: 'codex' };
     const probeRunner: typeof execFileRunner = (binary, args, options) => {
@@ -325,7 +356,9 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
                 if (status === null) throw new Error('Genie does not manage this tool');
                 return (await agentRows([status]))[0]!;
             },
-            update: async (tool, version, progress, elevate, options) => AGENT_CLI_PROVIDER[tool] !== undefined
+            update: async (tool, version, progress, elevate, options) => composerIsGenies(tool)
+                ? composerUpdate(progress)
+                : AGENT_CLI_PROVIDER[tool] !== undefined
                 ? recordedCliUpdate(cliFailures, AGENT_CLI_PROVIDER[tool]!, cliVersion(providerHealth.latest(AGENT_CLI_PROVIDER[tool]!)?.version ?? null), version ?? null,
                     () => runCliUpdate(AGENT_CLI_PROVIDER[tool]!, cliPorts((step) => { busyLine(step); if (step) progress?.(step); }), version ?? null))
                 : runUpdate(tool, { platform: process.platform as Platform, packageManager: await packageManager(), pacman }, longRunner, version ?? null, languageUpdates(progress), elevate, { ...(options?.systemUpdate === true ? { systemUpdate: true } : {}), progress }),
@@ -338,6 +371,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
             ...(deps.cliDrain ? { cliDrain: deps.cliDrain } : {}),
             // Tynn #973: `elevate` is the host's, bound to the client that clicked (genie-host's effectsFor).
             install: async (tool, consent, elevate, options) => {
+                if (composerIsGenies(tool)) return composer.install(consent, busyLine);
                 const outcome = await installTool(tool, consent, { ...toolchainOps(), ...(elevate ? { elevate } : {}) }, options);
                 const provider = AGENT_CLI_PROVIDER[tool];
                 if (provider !== undefined && outcome.kind !== 'refused') providerHealth.outdated(provider);
@@ -346,6 +380,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
             // Tynn #970: Docker's Start, one elevated batch for the client that clicked, judged by `docker info` after.
             startDocker: (elevate) => startDocker({ platform: process.platform as Platform, run: execFileRunner, user: linuxUser(), elevate }),
             preview: async (tool) => {
+                if (composerIsGenies(tool)) return { label: 'Genie downloads it from getcomposer.org and checks it', elevated: false };
                 // Docker on Linux (Tynn #970): the preview names the group step the install would run, for this account.
                 const account = tool === 'docker' && process.platform === 'linux' ? await dockerAccount(execFileRunner, linuxUser()) : undefined;
                 const plan = planInstall({ tool, platform: process.platform as Platform, packageManager: await packageManager(), ...(account ? { account } : {}) });
@@ -413,9 +448,11 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
                 },
                 remove: (version) => { removing('Node', version); return removeNodeVersion(version, nodeVersionsPorts()); },
             },
+            ...(process.platform === 'darwin' ? {} : { composer: { view: () => composer.view(), removeAlias: (file: string, text: string, consent: boolean) => composer.removeAlias(file, text, consent), pass: () => composer.pass() } }),
             // The machine's own PATH (the owner's decision 3): the fixed `current` entries, once, with consent.
             machinePath: (() => {
-                const mpPorts = (): MachinePathPorts => ({ platform: process.platform as Platform, home: userHome(), entries: defaultPathEntries(toolchainDataDir(), process.platform as Platform), fs: nodeMachinePathFs(), run: longRunner });
+                const composerBin = (): string[] => (process.platform === 'darwin' ? [] : [composerDirs(toolchainDataDir(), process.platform).bin]);
+                const mpPorts = (): MachinePathPorts => ({ platform: process.platform as Platform, home: userHome(), entries: [...defaultPathEntries(toolchainDataDir(), process.platform as Platform), ...composerBin()], later: composerBin(), fs: nodeMachinePathFs(), run: longRunner });
                 const targets = (): string[] => process.platform === 'win32' ? ['the user PATH (HKCU\\Environment)'] : ['.profile', '.bash_profile', '.bashrc', '.zprofile', '.zshrc'].filter((f, i) => i === 0 || nodeMachinePathFs().exists(join(userHome(), f))).map((f) => join(userHome(), f));
                 return {
                     status: async () => ({ ...(await machinePathStatus(mpPorts())), entries: mpPorts().entries, targets: targets() }),
@@ -512,5 +549,6 @@ export function restoreHostEnvironment(home: string, target: NodeJS.ProcessEnv =
     const env = { get: (key: string) => target[key], set: (key: string, value: string) => { target[key] = value; }, unset: (key: string) => { delete target[key]; } };
     const dataDir = join(home, 'genie2-toolchain');
     restoreToolchainEnv({ platform, env, fs: nodeToolchainFs(), dataDir });
+    restoreComposerPath({ platform, env, toolchainDir: dataDir });
     restoreDefaultsEnv({ platform, env, fs: nodeLinkFs(platform), toolchainDir: dataDir });
 }
