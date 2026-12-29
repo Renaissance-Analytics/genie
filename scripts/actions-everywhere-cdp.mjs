@@ -153,6 +153,9 @@ try {
     // A CHOICE, over a line whose answers are held back.
     await part('a-choice', async () => {
         const CHOICE = '[data-switch-offer-windows]';
+        // What one window asks is done one after the other, and this page looks for what is installed when it opens: that comes first (#1369 lets them go side by side).
+        const looked = await until(() => here.evaluate(() => !document.body.textContent.includes('Checking what is installed')), 180_000, 500);
+        check(looked === true, '5-CONTROL-this-window-has-nothing-else-under-way');
         const choice = () => here.evaluate((sel) => { const b = document.querySelector(sel); return { saving: b?.querySelector('[data-choice-saving]')?.textContent ?? null, late: Boolean(b?.querySelector('[data-choice-late]')) }; }, CHOICE);
         await here.evaluate((sel) => { const b = [...document.querySelectorAll(`${sel} button, ${sel} [role="radio"], ${sel} label`)].find((e) => e.textContent.trim() === 'Weekly'); b?.setAttribute('data-row-pick', ''); return Boolean(b); }, CHOICE);
         const pick = await place(here, '[data-row-pick]');
@@ -169,7 +172,7 @@ try {
     // A START THAT IS REPAIRED: in the chat and on the agent's page at once.
     await part('a-start', async () => {
         await go(here, `genie://agent/${BIRCH}?tab=stream`);
-        await here.evaluate((id) => { void (window.genieTest ?? window.genie).agents.restart(id, 'graceful').catch(() => {}); return true; }, BIRCH);
+        await here.evaluate((id) => { void window.genieTestRemote.bridge.agents.restart(id, 'graceful').catch(() => {}); return true; }, BIRCH);
         const FIX = '[data-action="start-fix"]';
         const fixes = () => here.evaluate((sel) => [...document.querySelectorAll(sel)].map((b) => ({ text: b.textContent.trim(), busy: b.getAttribute('aria-busy') === 'true', disabled: b.disabled })), FIX);
         const cards = await until(async () => { const f = await fixes(); return f.length === 2 ? f : null; }, 60_000);
@@ -198,6 +201,8 @@ try {
         const switched = await waitRow(there, MAIN, (s) => s.active && !s.busy, 40_000), meanwhile = await rowOf(here, MAIN);
         check(switched !== null && meanwhile?.active !== true, '8a-switched-there-and-not-seen-here-while-the-line-is-away', words([switched, meanwhile]));
         g.relay.back();
+        // A guest is asked for again each time a line comes: the person there lets them in.
+        await g.allow();
         const after = await waitRow(here, MAIN, (s) => s.active && !s.busy, 120_000);
         check(after !== null, '8b-the-line-is-back-and-this-window-shows-it', words(after ?? await rowOf(here, MAIN)));
         await here.shot(join(OUT, '8-after-the-line-came-back.png'));
