@@ -79,9 +79,11 @@ describe('a form', () => {
     const FORMS: Record<string, [form: string, opened: ReactNode, closed: ReactNode, kind: FeatureAction['kind']]> = {
         'a memory': ['add-memory', <KnowledgeSurface workspaces={workspaces} onAction={onAction} onNavigate={() => {}} data={data({ knowledge: { ...EMPTY_FEATURES.knowledge, adding: { defaults: { title: 'one', body: 'words', class: 'knowledge', scope: { kind: 'system' } }, problems: [] } } })} />,
             <KnowledgeSurface workspaces={workspaces} onAction={onAction} onNavigate={() => {}} data={data({})} />, 'knowledge.create'],
-        'a site': ['add-site', <HostingSurface tab="sites" workspaces={workspaces} onAction={onAction} onNavigate={() => {}} data={data({ hosting: { ...none, adding: { workspaceId: 'w', repoPath: '/w', problems: [], defaults: { name: 'docs', mode: 'static', devServer: null, hostPort: null, hint: '' } } } })} />,
+        'a site': ['add-site', <HostingSurface tab="sites" workspaces={workspaces} onAction={onAction} onNavigate={() => {}} data={data({ hosting: none })}
+            adding={{ kind: 'site', workspaceId: 'w', repoPath: '/w', problems: [], defaults: { name: 'docs', mode: 'static', devServer: null, hostPort: null, hint: '' } } as never} />,
             <HostingSurface tab="sites" workspaces={workspaces} onAction={onAction} onNavigate={() => {}} data={data({ hosting: none })} />, 'hosting.createSite'],
-        'an engine': ['add-service', <HostingSurface tab="services" workspaces={workspaces} onAction={onAction} onNavigate={() => {}} data={data({ hosting: none, services: { instances: [], updating: null, docker: null, adding: { workspaceId: 'w', problems: [], consent: null, defaults: { workspaceId: 'w', engine: 'postgres', major: '17', scope: 'dedicated' } } } })} />,
+        'an engine': ['add-service', <HostingSurface tab="services" workspaces={workspaces} onAction={onAction} onNavigate={() => {}} data={data({ hosting: none, services: { instances: [], updating: null, docker: null, adding: null } })}
+            adding={{ kind: 'service', workspaceId: 'w', problems: [], consent: null, defaults: { workspaceId: 'w', engine: 'postgres', major: '17', scope: 'dedicated' } } as never} />,
             <HostingSurface tab="services" workspaces={workspaces} onAction={onAction} onNavigate={() => {}} data={data({ hosting: none, services: { instances: [], updating: null, docker: null, adding: null } })} />, 'services.create'],
     };
     const send = (form: string) => act(async () => { const el = host.querySelector<HTMLFormElement>(`form[data-form="${form}"]`); if (!el) throw new Error(`no form ${form}`); el.requestSubmit(); await settle(); });
