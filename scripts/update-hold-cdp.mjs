@@ -8,12 +8,13 @@
  *
  *   1  three agents: cedar idle; atlas, its reply over, with a helper at work; boreas in the middle of a command of its own
  *   2  Genie is told to quit. cedar hears nothing, atlas is stopped after 20 seconds at the most, only boreas is waited for, to its end
- *      and of two Node versions asked for just before, the second still waits for the first: it is not begun
- *   3  a message to atlas meanwhile is kept, and reaches it once after Genie is started again; the Node version that waited is named, until its Dismiss is clicked
+ *      and a Node install pressed meanwhile is held at its button, cancelled, and pressed again
+ *   3  a message to atlas meanwhile is kept, and reaches it once after Genie is started again; the Node install is named, until its Dismiss is clicked
  * Exit 0 all proven, 1 not, 2 not a machine for it.
  */
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { click, has } from './cdp-hands.mjs';
 import { callFunction } from './cdp-call.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { attach, check, cleanQuit, failures, gone, hostPid, killHard, launch, makeHome, readOr, sleep, step, until, whyOf } from './crash-cdp-lib.mjs';
@@ -80,17 +81,30 @@ try {
     await shot('01-before');
 
     step('2', 'Genie is told to quit');
-    const node = () => inPage(() => window.genieTest.features.act({ kind: 'toolchain.check', force: true }).then((d) => ({ have: d.toolchain.node.managed.map((v) => v.version), offered: d.toolchain.node.available.map((v) => v.version) })));
-    const versions = (await node()).offered.slice(0, 2);
-    check(versions.length === 2, '2. CONTROL: two Node versions can be installed here', versions.join());
+    // The Node panel of the Toolchain stands open under the cover the quit puts over this window.
+    const page = { evaluate: (e, ...args) => (typeof e === "string" ? cdp.evaluate(e) : inPage(e, ...args)), send: (method, params) => cdp.send(method, params) };
+    const node = () => inPage(() => window.genieTest.features.act({ kind: "toolchain.check", force: true }).then((d) => ({ have: d.toolchain.node.managed.map((v) => v.version), offered: d.toolchain.node.available.map((v) => v.version) })));
+    const none = await node();
+    check(none.have.length === 0 && none.offered.length > 0, "2. CONTROL: Genie has no Node of its own here and can install one", JSON.stringify(none).slice(0, 200));
+    await inPage(() => { window.location.hash = "#genie://settings/toolchain"; return true; });
+    check(await click(page, `[data-select-tool="node"]`, 60_000) && await has(page, `[data-node-install]`), "2. CONTROL: its Install button is there");
     const host = hostPid(h);
-    // Not waited for here: the first downloads, the second waits for it, and Genie is told to quit.
-    await inPage((both) => { for (const version of both) void window.genieTest.features.act({ kind: 'toolchain.installNode', version, consent: true }).catch(() => {}); return true; }, versions);
     const asked = Date.now();
     await cleanQuit(inspector);
     const first = await until(async () => { const w = await waitingNow(); return w.step === 'waiting' && w.names.length > 0 ? w : null; }, 20_000, 200);
     check(Boolean(first) && !first.names.includes('cedar') && first.names.includes('boreas'), '2a. boreas is waited for and cedar is not', JSON.stringify(first));
     await shot('02-waiting');
+    // A change of a tool pressed during the wait. In an update by the launcher this window has no cover; in a quit it has, so it is taken off for this.
+    const cover = (off) => inPage((hide) => { for (const e of document.querySelectorAll("[data-install-screen]")) e.style.display = hide ? "none" : ""; return true; }, off);
+    const heldNow = () => inPage(() => [...document.querySelectorAll("[data-work-held], [data-card-held]")].map((e) => e.textContent).join(" | "));
+    const isHeld = () => until(async () => ((await heldNow()).includes("Not started while Genie updates") ? true : null), 10_000, 100);
+    await cover(true);
+    check(await click(page, "[data-node-install]") && await isHeld() === true, "2j. Install, pressed now, is held and says so at the button", await heldNow());
+    await sleep(400);
+    await shot("02b-install-held");
+    check(await click(page, `[data-work-let-go="work.takeBack"]`) && await until(async () => (await heldNow() === "" ? true : null), 10_000, 100) === true, "2k. its Cancel takes it back", await heldNow());
+    check(await click(page, "[data-node-install]") && await isHeld() === true, "2l. pressed again it is held again", await heldNow());
+    await cover(false);
     const stopped = await until(() => (/atlas is ready for the shutdown and stopped now/.test(readOr(h.lifecycle)) ? Date.now() - asked : null), 40_000, 200);
     check(stopped !== null && stopped < 27_000, '2b. atlas is stopped, its helper\'s call given 20 seconds at the most', `${stopped} ms`);
     const said = await send(atlas, KEPT);
@@ -121,15 +135,14 @@ try {
     const item = '[data-deck-item="genie:not-started"]';
     const notice = await until(() => inPage((sel) => document.querySelector(sel)?.innerText ?? null, item), 20_000);
     const have = (await node()).have;
-    check(have.includes(versions[0]), '3d. CONTROL: the Node version that was being installed is there', have.join());
-    check(!have.includes(versions[1]), '3e. the one that waited was not begun', have.join());
-    check(String(notice).includes(`Not started: Install Node ${versions[1]}`), '3f. and Genie names it', String(notice).split(String.fromCharCode(10)).join(' | ').slice(0, 300));
+    check(have.length === 0, "3d. nothing of it was installed", have.join());
+    check(String(notice).includes("Not started: Install Node "), "3e. and Genie names it", String(notice).split(String.fromCharCode(10)).join(" | ").slice(0, 300));
     await inPage((sel) => { document.querySelector(sel)?.scrollIntoView({ block: 'center' }); return true; }, item);
     await shot('05-not-started');
-    const at = await inPage((sel) => { const b = [...(document.querySelector(sel)?.querySelectorAll('button') ?? [])].find((x) => x.textContent.trim() === 'Dismiss'); if (!b) return null; const q = b.getBoundingClientRect(); return { x: q.x + q.width / 2, y: q.y + q.height / 2 }; }, item);
-    if (at) for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, ...at, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
+    await inPage((sel) => { for (const b of document.querySelectorAll(`${sel} button`)) if (b.textContent.trim() === "Dismiss") b.setAttribute("data-row-dismiss", ""); return true; }, item);
+    const pressed = await click(page, `${item} [data-row-dismiss]`);
     const left = await until(() => inPage((sel) => (document.querySelector(sel) === null ? true : null), item), 10_000);
-    check(at !== null && left === true, '3g. its Dismiss, clicked, puts it away');
+    check(Boolean(pressed) && left === true, '3f. its Dismiss, clicked, puts it away');
     await shot('06-dismissed');
     check(kept === true, '3a. the message reached atlas, which did what it asks');
     check(after.atlas.given.filter((m) => m.by === 'you' && m.text === KEPT.slice(0, 120)).length === 1, '3b. once');
