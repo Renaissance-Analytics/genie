@@ -16,8 +16,12 @@ export const COLOURS_MAX_CHARS = 100_000;
  * it takes more when all do.
  */
 export const COMPARE_MAX_CELLS = 9_000_000;
-/** Above this many characters even plain text takes about a second for each key, and the line says so. */
-export const SLOW_ABOVE_CHARS = 1_800_000;
+/**
+ * Above this many characters one key takes about 0.3 s even in plain text, and the line says so. Measured on Linux with real keys
+ * (scripts/files-large-measure.mjs, fancy-code 0.17.1): 0.2 s at 300 KB, 0.6 s at 1 MB, 1.2 to 2.2 s at 2 MB, 1.7 s at 3 MB and 4.5 to 5 s at
+ * 8 MB. The time is the editor's own, so measure again and raise this when a new release of it is taken (Tynn #1528).
+ */
+export const SLOW_ABOVE_CHARS = 500_000;
 /** Above this many characters the editor holds the window long enough to notice, so "Opening…" is on the screen before it begins. */
 export const OPENING_ABOVE_CHARS = 50_000;
 /** What was left out comes back only below this part of its limit, so that typing at the limit does not switch it to and fro. */
