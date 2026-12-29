@@ -7,6 +7,7 @@
  *   1 Switch to Weekly pressed on that machine, its own window     2 the same moment here, in the window that shows it
  *   3 it is Weekly in both     4 a switch that is refused says why where it was pressed     5 a choice that is saving
  *   6 a start that is repaired, in the chat and on the agent's page     7 how that ended
+ *   8 that machine went over to Main while the line was away: this window, once the line is back
  * `### actions-everywhere <check>=PASS|FAIL`, then `### actions-everywhere=`.
  */
 import { spawnSync } from 'node:child_process';
@@ -35,7 +36,7 @@ const over = async () => {
     process.exit(failures.length ? 1 : 0);
 };
 if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { console.error('refused: this runs only on CI or a test machine'); process.exit(2); }
-setTimeout(() => { check(false, 'the-12-min-cap'); void over(); }, 12 * 60_000).unref();
+setTimeout(() => { check(false, 'the-15-min-cap'); void over(); }, 15 * 60_000).unref();
 mkdirSync(OUT, { recursive: true });
 
 /** The stand-in: it says who is signed in, as slowly as it is told to, and a session does not know an option it is given. */
@@ -118,7 +119,7 @@ try {
         try { await run(); } catch (error) {
             check(false, `${name}-ran-to-its-end`, `${error.stack ?? error}`);
             for (const s of [g.host, g.viewer]) await s.page?.shot(join(OUT, `at-the-failure-${name}-${s.name}.png`)).catch(() => {});
-        } finally { release(); g.relay.release(); }
+        } finally { release(); g.relay.back(); g.relay.release(); }
     };
 
     // A SWITCH, while Claude Code there takes its time to say who is signed in.
@@ -184,6 +185,22 @@ try {
             check(done !== null, '7-and-over-together', words(done ?? await fixes()));
             await here.shot(join(OUT, '7-how-it-ended.png'));
         }
+    });
+
+    // THE LINE IS AWAY while that machine goes over to the other account: the same window shows it as its line comes back.
+    await part('a-lost-line', async () => {
+        table[dirs[MAIN]] = { ...table[dirs[WEEKLY]], email: 'main@example.invalid', configDirectory: dirs[MAIN] }; status();
+        for (const p of [here, there]) await go(p, 'genie://settings/providers');
+        const before = await waitRow(there, WEEKLY, (s) => s.active && !s.busy, 30_000), same = await waitRow(here, WEEKLY, (s) => s.active && !s.busy, 30_000);
+        check(before !== null && same !== null, '8-CONTROL-both-show-the-same-account', words([before, same]));
+        g.relay.away();
+        await press(there, SWITCH(MAIN));
+        const switched = await waitRow(there, MAIN, (s) => s.active && !s.busy, 40_000), meanwhile = await rowOf(here, MAIN);
+        check(switched !== null && meanwhile?.active !== true, '8a-switched-there-and-not-seen-here-while-the-line-is-away', words([switched, meanwhile]));
+        g.relay.back();
+        const after = await waitRow(here, MAIN, (s) => s.active && !s.busy, 120_000);
+        check(after !== null, '8b-the-line-is-back-and-this-window-shows-it', words(after ?? await rowOf(here, MAIN)));
+        await here.shot(join(OUT, '8-after-the-line-came-back.png'));
     });
 } catch (error) {
     check(false, 'the-row-ran-to-its-end', `${error.stack ?? error}`);
