@@ -2017,7 +2017,7 @@ async function main(): Promise<void> {
     const cloudPrograms = new CloudPrograms({
         platform: process.platform, arch: process.arch, root: join(home, 'genie2-toolchain', 'cloud'), systemRoot: process.env['SystemRoot'] ?? 'C:/Windows', localAppData: process.env['LOCALAPPDATA'],
         fs: nodePhpVersionsFs(), run: (binary, args, options) => execFileRunner(binary, args, { timeoutMs: options?.timeoutMs ?? 30 * 60_000, ...(options?.env ? { env: options.env } : {}) }),
-        fetchBytes: cloudDownload.bytes, fetchText: cloudDownload.text, unzip, signature: readAuthenticode, progress: (step) => { hostFeatures?.busy(step); },
+        fetchBytes: cloudDownload.bytes, fetchText: cloudDownload.text, unzip, signature: readAuthenticode, progress: (step) => { hostFeatures?.busy(step); }, newestCame: (tool) => { hostFeatures?.toolFound(tool); },
     });
     /** One small paid turn on such an account, when the person asks. */
     const cloudTests = new CloudTests({

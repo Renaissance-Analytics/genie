@@ -271,6 +271,30 @@ describe('in the Toolchain (Tynn #752)', () => {
         m.serveAws('2.45.0');
         expect(await tc.probeTool!('aws-cli')).toMatchObject({ installed: '2.44.8', latest: '2.45.0', tone: 'update-available' });
     });
+    it('the page waits three seconds for what is newest and no more; its answer comes to the row later (Tynn #984)', async () => {
+        let ask: CloudProgramPorts['fetchText'] = async () => ({ ok: true, body: '2.44.8' });
+        const came = vi.fn(), m = machine({ newestCame: came, fetchText: (url) => ask(url) }); m.serveAws('2.44.8');
+        await m.programs.install('aws-cli', true);
+        let answer = (): void => {};
+        ask = () => new Promise((done) => { answer = () => done({ ok: true, body: '2.45.0' }); });
+        const tc = withCloudPrograms(rest(), m.programs);
+        vi.useFakeTimers();
+        try {
+            const drawn = vi.fn(), page = tc.probe().then(drawn);
+            await vi.advanceTimersByTimeAsync(2_900);
+            expect(drawn).not.toHaveBeenCalled();
+            await vi.advanceTimersByTimeAsync(200);
+            expect(drawn).toHaveBeenCalledWith([expect.objectContaining({ tool: 'aws-cli', installed: '2.44.8', latest: null, tone: 'unknown' })]);
+            await page;
+            expect(came).not.toHaveBeenCalled();
+            answer();
+            await vi.advanceTimersByTimeAsync(0);
+            expect(came.mock.calls).toEqual([['aws-cli']]);
+            // Read again then, as the page does: it is not asked a second time.
+            ask = () => Promise.reject(new Error('asked again'));
+            expect(await tc.probeTool!('aws-cli')).toMatchObject({ latest: '2.45.0', tone: 'update-available' });
+        } finally { vi.useRealTimers(); }
+    });
     it.each(TOOLS)('%s: Update puts the new one in, and only then takes the old one away', async (tool) => {
         const m = machine(); m.serveAws('2.44.8'); m.serveGoogle('596.0.2');
         const tc = withCloudPrograms(rest(), m.programs);
