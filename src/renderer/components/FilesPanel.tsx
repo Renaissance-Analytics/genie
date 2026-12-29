@@ -565,7 +565,7 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                                         const missing = leftOutWords(out, { hasColours: own !== PLAIN, hasMarks: baseline !== undefined, editable: edit !== undefined });
                                         return kind.kind === 'media' ? (
                                             // SEAMLESS (the owner, 2026-10-21: "they shouldn't have that stupid border"): no device frame, no rounded box.
-                                            <FileViewer filename={open.path} value={open.text} {...(open.src ? { src: open.src } : {})} mediaProps={SEAMLESS_MEDIA} theme="auto" className="min-h-0 w-full flex-1 [&_img]:object-scale-down" />
+                                            <FileViewer filename={open.path} value={open.text} {...(open.src ? { src: open.src } : {})} mediaProps={SEAMLESS_MEDIA} theme={theme ?? 'auto'} className="min-h-0 w-full flex-1 [&_img]:object-scale-down" />
                                         ) : (
                                             <div data-editor-theme={theme ?? 'auto'} className="flex h-full min-h-0 flex-col">
                                             <CodeEditor className="flex h-full min-h-0 flex-col" value={open.text} language={language} readOnly={!edit} wordWrap={wordWrap} {...(baseline !== undefined && !out.marks ? { diffBase: baseline } : {})} {...(edit ? { onChange: edit.onChange } : {})} {...(line ? { cursorLine: line, highlightLines: [line], ...onceMore(lineAsked) } : {})} theme={theme ?? 'auto'}>

@@ -276,6 +276,22 @@ try {
     await ask.send('Emulation.setFocusEmulationEnabled', { enabled: true });
     await waitOn(ask, 'the chips', `document.querySelectorAll('[data-question-file]').length >= 5`);
     await place(ask, 'question', (f) => `[data-question-drawer="${f.path}"]`, (f) => `[data-question-file="${f.path}"]`, 'mid');
+
+    // ONE LOOK IN ONE WINDOW (Tynn #1548): Genie's setting one way and the computer the other, changed while the window and its file are open.
+    await click(ask, `[data-question-file="${FILES.long.path}"]`);
+    await waitOn(ask, 'the file for its look', [(sel) => Boolean(document.querySelector(sel)?.querySelector('textarea')?.value), `[data-question-drawer="${FILES.long.path}"]`], 20_000);
+    for (const [look, computer] of [['light', 'dark'], ['dark', 'light']]) {
+        await ask.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: computer }] });
+        await main.evaluate((v) => window.genieTest.features.act({ kind: 'settings.set', key: 'theme', value: v }).then(() => true), look);
+        const both = () => ask.evaluate((sel) => {
+            const light = (e) => { for (; e; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor.match(/[\d.]+/g)?.map(Number) ?? []; if (c.length === 3 || c[3] > 0.5) return (c[0] + c[1] + c[2]) / 3 > 127 ? 'light' : 'dark'; } return null; };
+            return { computer: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light', window: light(document.querySelector('[data-question-file]')), file: light(document.querySelector(sel)?.querySelector('[data-fancy-code-panel]')) };
+        }, `[data-question-drawer="${FILES.long.path}"]`);
+        for (const until = Date.now() + 8_000; Date.now() < until;) { const at = await both(); if (at.window === look && at.file === look) break; await sleep(250); }
+        const at = await both();
+        check(`look: Genie ${look}, the computer ${computer}: the open window and the file in it are ${look}`, at.computer === computer && at.window === look && at.file === look, at);
+        await shot(ask, `look-genie-${look}-computer-${computer}`);
+    }
 } catch (error) {
     failed = true;
     say(`FAIL ${error?.stack ?? error}`);

@@ -7,6 +7,7 @@ import { DoctorApp, type DoctorBridge, type DoctorDetail } from './DoctorApp.js'
 import { registerAppIcons } from './icons.js';
 import { ApprovalHold, ApprovalHoldContext } from './approval-hold.js';
 import { useApprovalAnswers } from './use-approval-answers.js';
+import { followLook } from './window-look.js';
 import './styles.css';
 
 /**
@@ -45,6 +46,7 @@ function Doctor({ bridge }: { bridge: DoctorBridge }) {
 
 registerAppIcons();
 initTheme();
+followLook();
 const host = document.getElementById('root');
 if (!host) throw new Error('#root is missing from doctor.html');
 const bridge = window.genieDoctor;

@@ -4,6 +4,7 @@ import type { QuestionImageDraft } from '../../core/question-images.js';
 import { Button, ContentRenderer, Dropdown, Tabs } from '@particle-academy/react-fancy';
 import { genieClipboardWriter } from '../clipboard.js';
 import { CONTAINED_PROSE } from '../prose-contain.js';
+import { useWindowLook } from '../window-look.js';
 import { QUESTION_TABS_UNMEASURED, questionTabs, tabsThatFit } from '../../core/question-tabs.js';
 import { CodeEditor, FileViewer, resolveFileKind } from '@particle-academy/fancy-code';
 import { sizeLabel, type QuestionMedia } from '../../core/question-media.js';
@@ -111,6 +112,7 @@ function DrawerBody({ path, text, line }: { path: string; text: string; line: nu
     const [source, setSource] = useState(false);
     const prose = PROSE.test(path) && !source;
     const kind = resolveFileKind({ filename: path });
+    const look = useWindowLook();
     return (
         <div className="flex min-h-0 flex-1 flex-col">
             {PROSE.test(path) ? (
@@ -120,13 +122,13 @@ function DrawerBody({ path, text, line }: { path: string; text: string; line: nu
             ) : null}
             {prose || !line ? (
                 <div className="relative min-h-0 flex-1 overflow-auto px-3 pb-3">
-                    {prose ? <ContentRenderer clipboardWriter={genieClipboardWriter} value={text} format="markdown" lineSpacing={1.6} className={`text-[13px] ${CONTAINED_PROSE}`} /> : <FileViewer filename={path} value={text} readOnly theme="auto" />}
+                    {prose ? <ContentRenderer clipboardWriter={genieClipboardWriter} value={text} format="markdown" lineSpacing={1.6} className={`text-[13px] ${CONTAINED_PROSE}`} /> : <FileViewer filename={path} value={text} readOnly theme={look} />}
                 </div>
             ) : (
                 // The editor goes to its line by scrolling its own panel, so the panel fills the drawer and is what scrolls, as in Files
                 // (Tynn #1543). FileViewer gives its panel no height: all of the file stood in it, and nothing moved.
                 <div className="flex min-h-0 flex-1 flex-col px-3 pb-3">
-                    <CodeEditor className="flex min-h-0 flex-1 flex-col" value={text} language={'language' in kind ? kind.language : 'plaintext'} readOnly cursorLine={line} highlightLines={[line]} theme="auto" aria-label={path}>
+                    <CodeEditor className="flex min-h-0 flex-1 flex-col" value={text} language={'language' in kind ? kind.language : 'plaintext'} readOnly cursorLine={line} highlightLines={[line]} theme={look} aria-label={path}>
                         <CodeEditor.Panel className="min-h-0 flex-1" />
                     </CodeEditor>
                 </div>

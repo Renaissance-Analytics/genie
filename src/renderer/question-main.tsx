@@ -12,6 +12,7 @@ import { questionBridge, type QuestionBridge, type QuestionView } from './questi
 import { localTransport } from './local-transport.js';
 import { connectRemote } from './remote-bridge.js';
 import { registerAppIcons } from './icons.js';
+import { followLook } from './window-look.js';
 import './styles.css';
 
 /**
@@ -184,6 +185,7 @@ function Question({ bridge }: { bridge: QuestionBridge }) {
 
 registerAppIcons();
 initTheme();
+followLook();
 const host = document.getElementById('root');
 if (!host) throw new Error('#root is missing from question.html');
 const bridge = window.genieQuestion && window.genieLocalProtocol
