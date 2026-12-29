@@ -70,7 +70,7 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
         await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
     });
 
-    function world(options: { provider?: Provider; failOn?: string | ((account: string | undefined, run: number) => boolean); keepsRunning?: boolean; oneAtATime?: boolean } = {}) {
+    function world(options: { provider?: Provider; failOn?: string | ((account: string | undefined, run: number) => boolean); keepsRunning?: boolean; oneAtATime?: boolean; chat?: () => 'present' | 'indeterminate' } = {}) {
         const provider = options.provider ?? 'claude';
         const acct = (n: string): AccountRecord => ({
             id: `account_${n.repeat(32)}`, provider, label: `Account ${n}`, labelEdited: true, home: `/home/.${provider}`, legacy: false,
@@ -105,7 +105,7 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
             return driver;
         };
         const host: SessionHost = new SessionHost({
-            userData: dir, driverFor, processTree: tree, stopGraceMs: 0, activeAccount: () => active, threadInAccount: () => 'present',
+            userData: dir, driverFor, processTree: tree, stopGraceMs: 0, activeAccount: () => active, threadInAccount: options.chat ?? (() => 'present'),
         });
         hosts.push(host);
         const start = (name = 'atlas'): AgentId => {
@@ -356,6 +356,43 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
         w.host.promptWith(id, 'go on', [], 'you');
         await arrives(() => w.said(w.runs[1]), 'go on');
         expect([w.runs[1]!.account, times(w.said(w.runs[0]), 'go on')]).toEqual(['Account 2', 0]);
+    });
+
+    it('it cannot move: with its work it is told that it stays and why, and not that it moves', async () => {
+        fake();
+        const w = world({ chat: () => 'indeterminate' }), id = w.start();
+        await worked(w, id);
+        w.switchTo(w.B);
+        await step(5_000);
+        w.host.prompt(id, 'the next thing', 'you');
+        await arrives(() => w.said(w.runs[0]), 'the next thing');
+        expect(w.runs).toHaveLength(1);
+        expect(w.said(w.runs[0])).toContain('this agent stays on Account 1: Genie could not look for its chat on this computer.');
+        expect(w.said(w.runs[0])).not.toContain('Genie moves you');
+    });
+
+    it('it could not start there; switched away and there again, it moves with its next work', async () => {
+        fake();
+        let shut = true;
+        const w = world({ failOn: (account) => shut && account === 'Account 2' }), id = w.start();
+        await worked(w, id);
+        w.switchTo(w.B);
+        await step(1_000);
+        w.host.prompt(id, 'the next thing', 'you');
+        await comes(() => w.runs.length === 3 && w.said(w.runs[2]).includes('the next thing'));
+        w.runs[2]!.events.onTurnEnd?.(REPLIED);
+        await step(COOLED_MS);
+        expect(w.host.stillOn('claude')).toMatchObject([{ count: 1, stays: expect.stringContaining('could not start on Account 2') }]);
+        shut = false;
+        w.switchTo(w.A);
+        await step(1_000);
+        w.switchTo(w.B);
+        await step(1_000);
+        waits(w, id);
+        w.host.prompt(id, 'and one more', 'you');
+        await arrives(() => w.said(w.runs[3]), 'and one more');
+        expect(w.runs.map((r) => r.account)).toEqual(['Account 1', 'Account 2', 'Account 1', 'Account 2']);
+        expect(w.said(w.runs[2])).not.toContain('and one more');
     });
 
     describe('Stop with messages waiting, and then the switch', () => {
