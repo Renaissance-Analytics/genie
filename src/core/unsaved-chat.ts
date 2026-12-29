@@ -2,7 +2,7 @@ import { supportsAppendLog, Thread, type JsonObject, type SessionStore } from '@
 import { threadKeyFor, type AgentId } from './identity.js';
 import type { NotSaved, SaveAnswer } from './not-saved.js';
 import type { LockHeldWhy } from './thread-lock-guard.js';
-import { ThreadStore } from './thread-store.js';
+import { promptRowOf, readPromptRows, ThreadStore, type HistoryRow } from './thread-store.js';
 import { utf8Bytes } from './tool-row-bound.js';
 
 /**
@@ -66,6 +66,7 @@ export class UnsavedRows {
     /** How many of the first rows are being written now: never dropped for the bound. */
     #writing = 0;
     #lost = 0;
+    #written = 0;
     #state: NotSaved | null = null;
     #flushing: Promise<boolean> | null = null;
     #timer: ReturnType<typeof setTimeout> | null = null;
@@ -80,6 +81,10 @@ export class UnsavedRows {
     /** Rows not in the chat's file: the waiting ones, and the ones gone past the bound. */
     get unsaved(): number { return this.#rows.length + this.#lost; }
     get state(): NotSaved | null { return this.#state; }
+    /** What waits, in order. */
+    get rows(): readonly LateRow[] { return this.#rows; }
+    /** How many of these the chat's file has taken: it changed while the file was read, so that read may have missed some. */
+    get written(): number { return this.#written; }
     /** Who says it, one at a time: the agent's newest run. `null` = it is saved again, `lost` rows short. */
     listen(listener: (state: NotSaved | null, lost: number) => void): void { this.#listener = listener; }
 
@@ -115,6 +120,7 @@ export class UnsavedRows {
                 // A second is enough to meet the ordinary holder: what fails is tried again.
                 await recordLate(this.#store, this.#key, this.#rows.slice(0, end), 1);
                 this.#rows.splice(0, end);
+                this.#written += end;
                 this.#bytes -= bytes;
                 this.#writing = 0;
             }
@@ -162,6 +168,20 @@ export function unsavedRowsOf(store: SessionStore, agentId: AgentId): UnsavedRow
     let rows = agents.get(agentId);
     if (!rows) agents.set(agentId, rows = new UnsavedRows(store, agentId));
     return rows;
+}
+
+/**
+ * An agent's prompts as its chat's file has them, and behind them those that still wait to be written there (Tynn #1480): a message sent
+ * while the file could not be written is owed to the next run like any other. The waiting ones are always the newest: whatever comes
+ * after them waits behind them. One that is being written just then may stand in both, which says the same twice.
+ */
+export async function readOwedRows(store: SessionStore, agentId: AgentId): Promise<{ rows: HistoryRow[] }> {
+    const late = unsavedRowsOf(store, agentId);
+    for (;;) {
+        const written = late.written;
+        const { rows } = await readPromptRows(store, agentId);
+        if (late.written === written) return { rows: [...rows, ...late.rows.flatMap((row) => promptRowOf(row.message, row.at) ?? [])] };
+    }
 }
 
 /** Every chat in this store that is not being saved. */

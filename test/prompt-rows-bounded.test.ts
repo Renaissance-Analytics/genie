@@ -95,9 +95,14 @@ describe('the callers', () => {
     it('Send/Discard on a draft and a Restart’s owed prompts read the prompt rows, never the whole record', () => {
         const src = readFileSync('src/main/session-host.ts', 'utf8');
         const body = (name: string) => src.slice(src.indexOf(`    ${name}(`), src.indexOf('\n    }\n', src.indexOf(`    ${name}(`)));
-        for (const name of ['resolvePrompt', 'deliverOwed']) {
-            expect(body(name)).toMatch(/readPromptRows\(this\.#store\(\), agentId\)/);
+        for (const [name, reads] of [['resolvePrompt', /readPromptRows\(this\.#store\(\), agentId\)/], ['deliverOwed', /readOwedRows\(this\.#store\(\), agentId\)/]] as const) {
+            expect(body(name)).toMatch(reads);
             expect(body(name)).not.toMatch(/readHistory\(this\.#store\(\), agentId\)/);
         }
+        // What waits to be written comes from memory, behind the same bounded read (Tynn #1480).
+        const unsaved = readFileSync('src/core/unsaved-chat.ts', 'utf8'), at = unsaved.indexOf('export async function readOwedRows(');
+        const owed = unsaved.slice(at, unsaved.indexOf('\n}\n', at));
+        expect(owed).toMatch(/await readPromptRows\(store, agentId\)/);
+        expect(owed).not.toMatch(/readHistory|readWholeHistory|\.messages\(\)/);
     });
 });

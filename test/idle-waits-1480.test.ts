@@ -10,6 +10,7 @@ import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
 import type { DriverEvents, SessionDriver, TurnOutcomeLike } from '../src/core/session.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
 import type { AgentDetail } from '../src/renderer/bridge.js';
+import { besideTheDisk, disk, readLimitInRealTime, slowDisk } from './helpers/disk-and-clock.js';
 
 /**
  * AN AGENT THAT DOES NOTHING IS NOT RESTARTED FOR A SWITCH (Tynn #1480). A switch restarted every agent of the provider: with 25 idle ones and
@@ -57,15 +58,12 @@ const endHosts = async (hosts: SessionHost[]): Promise<void> => {
     await ended;
 };
 
-/** The machine's own time, whatever the clock says: what goes through the agent's record on disk takes as long as the disk does. */
-const realTimeout = setTimeout;
-const disk = (ms = 5) => new Promise((r) => { realTimeout(r, ms); });
-
 describe('an agent that does nothing when the account is switched', { timeout: 60_000 }, () => {
     let dir: string, clock = 0;
-    const hosts: SessionHost[] = [];
+    const hosts: SessionHost[] = [], slowed: { end(): void }[] = [];
     beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-1480-')); clock = 0; });
     afterEach(async () => {
+        for (const s of slowed.splice(0)) s.end();
         await endHosts(hosts);
         await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
     });
@@ -105,7 +103,7 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
             return driver;
         };
         const host: SessionHost = new SessionHost({
-            userData: dir, driverFor, processTree: tree, stopGraceMs: 0, activeAccount: () => active, threadInAccount: (_thread, configDir) => options.chat?.(configDir) ?? 'present',
+            userData: dir, driverFor, processTree: tree, stopGraceMs: 0, readLater: readLimitInRealTime, activeAccount: () => active, threadInAccount: (_thread, configDir) => options.chat?.(configDir) ?? 'present',
             launchWaits: (account) => (options.reads?.(account.label) === true ? 'Genie is reading its usage' : null),
             folderFree: async (account) => { while (options.reads?.(account.label) === true) await disk(); },
         });
@@ -135,8 +133,8 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
             await new Promise((r) => { setImmediate(r); });
         }
     };
-    /** Something with no time of its own to keep: the clock goes on beside the disk, 20 s at the most, and then only the disk. */
-    const comes = async (done: () => boolean) => { for (let i = 0, end = Date.now() + 10_000; !done() && Date.now() < end; i += 1) { if (i < 400) await step(50); await disk(); } };
+    /** Something with no time of its own to keep. */
+    const comes = (done: () => boolean) => besideTheDisk(step, done);
     const arrives = async (read: () => string, words: string) => { await comes(() => read().includes(words)); expect(read()).toContain(words); };
 
     type World = ReturnType<typeof world>;
@@ -154,8 +152,10 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
         expect(w.account(id)).toEqual({ id: w.A.id, label: 'Account 1', movesTo: { id: w.B.id, label: 'Account 2', withWork: true } });
     };
 
-    it('twenty-five that do nothing and one at work: only that one restarts; work for all of them at once then starts them one after another', async () => {
+    it.each([['', 0], [', on a disk that takes its time', 10]])('twenty-five that do nothing and one at work: only that one restarts; work for all of them at once then starts them one after another%s', async (_disk, slower) => {
         fake();
+        const slow = slower > 0 ? slowDisk(slower) : null;
+        if (slow) slowed.push(slow);
         const w = world(), idle = Array.from({ length: 25 }, (_, i) => w.start(`agent${i}`)), busy = w.start('busy');
         w.host.prompt(busy, 'work', 'you');
         w.of(busy)[0]!.events.onUpdate?.(build);
@@ -176,7 +176,9 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
 
         for (const id of idle) w.host.prompt(id, `for ${id}`, 'you');
         await step(25 * GAP_MS + 5_000, () => w.runs.length === 52);
-        await comes(() => idle.every((id) => w.said(w.of(id)[1]).includes(`for ${id}`)));
+        // Each in its turn: how long all of them take is the disk's affair, that one gets nothing is not.
+        for (const id of idle) await arrives(() => w.said(w.of(id)[1]), `for ${id}`);
+        if (slow) expect(slow.calls()).toBeGreaterThan(1_000);
         for (const id of idle) expect([w.of(id).map((r) => r.account), times(w.said(w.of(id)[0]), `for ${id}`), times(w.said(w.of(id)[1]), `for ${id}`)]).toEqual([['Account 1', 'Account 2'], 0, 1]);
         const at = idle.map((id) => w.of(id)[1]!.at).sort((a, b) => a - b), gaps = at.slice(1).map((t, i) => t - at[i]!);
         expect(Math.min(...gaps)).toBeGreaterThanOrEqual(GAP_MS - 100);
@@ -569,7 +571,7 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
             await worked(w, id);
             w.switchTo(w.B);
             await step(1_000);
-            realTimeout(() => { reads = false; }, 100);
+            void disk(100).then(() => { reads = false; });
             expect(await leave(w)).toEqual({ working: 0, stuck: [] });
             expect(w.of(id).map((r) => r.account)).toEqual(['Account 1', 'Account 2']);
         });
