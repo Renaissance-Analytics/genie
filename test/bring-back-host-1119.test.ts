@@ -8,6 +8,7 @@ import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity
 import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
 import { QUIET_MS, type DriverEvents, type SessionDriver, type SessionDriverFactory, type TurnOutcomeLike } from '../src/core/session.js';
 import type { StartWhy } from '../src/core/start-why.js';
+import { RESUME_AFTER_RESTART } from '../src/core/upgrade-drain.js';
 import { deferredDriverFactory } from '../src/main/deferred-driver.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
 
@@ -45,6 +46,9 @@ const textOf = (content: unknown): string => (Array.isArray(content) ? content.m
 describe('a new process and the background work of the one before (Tynn #1119)', { timeout: 30_000 }, () => {
     let dir: string;
     const hosts: SessionHost[] = [];
+    /** The agent has a question of its own open for the person. */
+    let question = false;
+    beforeEach(() => { question = false; });
     beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-1119b-')); });
     const end = async () => { for (const h of hosts.splice(0)) { h.stopAll(); await h.drained(0); await h.settled(); } };
     afterEach(async () => { await end(); await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
@@ -86,7 +90,7 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         const prepare = () => (answers === 'held' ? new Promise<SessionDriverFactory>((yes, no) => { gates.push((there) => { if (there) yes(made); else no(new Error('no connection')); }); }) : Promise.resolve(made));
         const driverFor: DriverFor = () => ((answers === 'prepared' || answers === 'held') && drivers.length > 0 ? deferredDriverFactory(prepare) : made);
         const readLater = (ms: number, fire: () => void) => { const t = { ms, fire }; timers.push(t); return () => { const at = timers.indexOf(t); if (at >= 0) timers.splice(at, 1); }; };
-        const host = new SessionHost({ userData: dir, driverFor, processTree: tree, stopGraceMs: 0, readLater });
+        const host = new SessionHost({ userData: dir, driverFor, processTree: tree, stopGraceMs: 0, readLater, asksPerson: () => question });
         hosts.push(host);
         const last = () => drivers.at(-1)!;
         return {
@@ -560,6 +564,137 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         w.host.start(record, dir, { why: 'boot-restore' });
         const words = await asked(w);
         for (const s of [H1, H2, 'wait for the build of the links', WAIT]) expect(words).toContain(s);
+    });
+
+    /**
+     * IT GOES ON WITH ITS WORK (Tynn #1537; the owner, 2026-12-29: "this should never happen"). An agent whose turn was over and that only
+     * waited for its background work was asked to start that again and nothing else. It answered that what it waited for was gone, and
+     * stood still with work open: nothing came after. Only one cut in the middle of a turn was told to continue.
+     */
+    describe('and then it goes on with its work (Tynn #1537)', () => {
+        const GO_ON = /Go on now with the work you had open before the restart/;
+        const GOES_ON = 'The agent goes on with its work.';
+        const told = (w: World) => w.last().prompts.filter((p) => GO_ON.test(p)).length;
+        /** What the agent answers when all it waited for is gone. */
+        const gone = [H1, H2, 'bwait', 'bnest'].map((id) => `- ${id}: what it waited for is gone`).join('\n');
+        const later = async () => { await new Promise((r) => { setTimeout(r, 50); }); };
+
+        it.each(['boot-restore', 'restart', 'cli-update'] as const)('%s: its wait is gone, so it starts nothing again: told to go on, once, with nobody writing to it', async (why) => {
+            let w = busy();
+            if (why === 'boot-restore') { await end(); w = world(); expect(w.host.start(record, dir, { why })).toEqual({ ok: true }); }
+            else await w.restart(why);
+            expect(await asked(w)).not.toMatch(GO_ON);
+            w.say(says(gone));
+            w.endTurn();
+            expect(await asked(w, 2)).toMatch(GO_ON);
+            expect(w.chat()).toHaveLength(1);
+            expect(w.chat()[0]).toContain('Wait for the build (what it waited for is gone)');
+            expect(w.chat()[0]!.endsWith(GOES_ON)).toBe(true);
+            w.say(says('I pushed it again.'));
+            w.endTurn();
+            await later();
+            expect(w.last().prompts).toHaveLength(2);
+        });
+
+        it('all of it runs again: told once too', async () => {
+            const w = busy();
+            await w.restart();
+            await asked(w);
+            all(w); w.say(nested('bnest2', H1, 'again')); w.endTurn();
+            expect(await asked(w, 2)).toMatch(GO_ON);
+            w.endTurn();
+            await later();
+            expect(w.last().prompts).toHaveLength(2);
+            expect(w.chat()).toEqual([`Started again after the restart: 2 helpers, 2 background commands. ${GOES_ON}`]);
+        });
+
+        it.each(['as Genie starts it', 'as a restart does'] as const)('one cut in the middle of a turn is told that, %s, and nothing more', async (how) => {
+            const w = busy();
+            await w.restart();
+            if (how === 'as Genie starts it') expect(w.host.prompt(record.id, RESUME_AFTER_RESTART, 'genie')).toBe(true);
+            else await w.host.deliverOwed(record.id, { text: RESUME_AFTER_RESTART, by: 'genie', turn: true });
+            await asked(w);
+            w.say(says(gone));
+            w.endTurn();
+            expect(await asked(w, 2)).toContain(RESUME_AFTER_RESTART);
+            w.endTurn();
+            await later();
+            expect(w.last().prompts).toHaveLength(2);
+            expect(told(w)).toBe(0);
+            expect(w.chat()[0]!.endsWith(GOES_ON)).toBe(true);
+        });
+
+        it('the same when that went into the first turn, because it took more than a minute', async () => {
+            const w = busy();
+            await w.restart();
+            await asked(w);
+            w.host.prompt(record.id, RESUME_AFTER_RESTART, 'genie');
+            w.minute();
+            expect(w.last().prompts).toHaveLength(2);
+            w.say(says(gone));
+            w.endTurn();
+            await vi.waitFor(() => expect(w.chat()).toHaveLength(1));
+            await later();
+            expect(told(w)).toBe(0);
+        });
+
+        it('a first turn of more than a minute, with nobody writing: told when it is over', async () => {
+            const w = busy();
+            await w.restart();
+            await asked(w);
+            w.minute();
+            w.say(says(gone));
+            w.endTurn();
+            expect(await asked(w, 2)).toMatch(GO_ON);
+        });
+
+        it.each([['the person', 'you', {}], ['a mail', 'genie', { retold: true }]] as const)('what waits from %s goes in the same turn, below it', async (_who, by, context) => {
+            const w = busy();
+            await w.restart();
+            await asked(w);
+            w.host.handOff(record.id, 'what is new?', by, context);
+            w.say(says(gone));
+            w.endTurn();
+            const next = await asked(w, 2);
+            expect(next).toMatch(GO_ON);
+            expect(next.endsWith('\n\nwhat is new?')).toBe(true);
+            w.endTurn();
+            await later();
+            expect(w.last().prompts).toHaveLength(2);
+        });
+
+        it('CONTROL: one that had nothing in the background is told nothing', async () => {
+            const w = busy();
+            w.say(over(H1), over(H2), over('bwait'), over('bnest'));
+            await w.restart();
+            await later();
+            expect(w.last().prompts).toEqual([]);
+        });
+
+        it('the person stopped it: not told, and not said', async () => {
+            const w = busy();
+            await w.restart();
+            await asked(w);
+            expect(w.host.cancel(record.id)).toEqual({ ok: true });
+            w.endTurn(CANCELLED);
+            await vi.waitFor(() => expect(w.chat()).toHaveLength(1));
+            await later();
+            expect(w.last().prompts).toHaveLength(1);
+            expect(w.chat()[0]).not.toContain(GOES_ON);
+        });
+
+        it('it waits for an answer of the person: not told, and not said', async () => {
+            question = true;
+            const w = busy();
+            await w.restart();
+            await asked(w);
+            w.say(says(gone));
+            w.endTurn();
+            await vi.waitFor(() => expect(w.chat()).toHaveLength(1));
+            await later();
+            expect(w.last().prompts).toHaveLength(1);
+            expect(w.chat()[0]).not.toContain(GOES_ON);
+        });
     });
 
     const HELPERS = ['a1', 'a2', 'a3'].map((x) => `${x}0000000000000ff`);
