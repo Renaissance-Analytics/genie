@@ -81,7 +81,8 @@ $Rows = @(
 # php-card-shots: a fresh machine installs PHP from the card, then every other supported line from the panel.
 # toolchain-patch (Tynn #1237): a new PHP patch takes the older one's place while its sites are asked ten times a second.
 # mail-html (Tynn #1247): Mailpit's own Windows build is downloaded, and a picture comes from the public internet.
-$OptInRows = @('php-live-shots', 'php-card-shots', 'toolchain-patch', 'mail-html')
+# composer-page (Tynn #1396): Composer installed, updated and brought back from the real getcomposer.org, on php.net's newest 8.4.
+$OptInRows = @('php-live-shots', 'php-card-shots', 'toolchain-patch', 'composer-page', 'mail-html')
 
 if ($List) { $Rows | ForEach-Object { Write-Output $_ }; exit 0 }
 
@@ -452,6 +453,17 @@ function Row-compliance-journey { Need-Build; Need-TestMachine; Run 'compliance-
 function Row-chat-long-lines { Need-Build; Need-TestMachine; Run 'chat-long-lines-cdp' { node scripts/chat-long-lines-cdp.mjs } }
 function Row-php-live-shots { Need-Build; Need-TestMachine; Run 'php-live-shots-cdp' { node scripts/php-live-shots-cdp.mjs } }
 function Row-toolchain-patch { Need-Build; Need-TestMachine; Run 'fetch-caddy' { npx tsx scripts/fetch-caddy.ts }; Run 'toolchain-patch-cdp' { node scripts/toolchain-patch-cdp.mjs } }
+# Composer in the Toolchain (Tynn #1396), against the real getcomposer.org, on a PHP Genie's own installer brings (see scripts/ci/test-php.ts).
+function Row-composer-page {
+    Need-Build; Need-TestMachine
+    $was = $env:CI; $env:CI = 'true'
+    try { Run 'build composer.exe' { node scripts/build-win-composer.mjs } } finally { $env:CI = $was }
+    $dir = Join-Path $env:TEMP "genie-ci-php-$PID"
+    $php = npx tsx scripts/ci/test-php.ts $dir
+    if ($LASTEXITCODE -ne 0) { throw 'no PHP to test Composer with (see test-php above)' }
+    $path = $env:PATH; $env:PATH = "$php;$path"
+    try { Run 'composer-page' { node scripts/ci/counted-row.mjs 'composer-page' node scripts/composer-page-cdp.mjs (Join-Path $Out 'composer-page') } } finally { $env:PATH = $path }
+}
 function Row-php-card-shots { Need-Build; Need-TestMachine; Run 'php-card-shots-cdp' { node scripts/php-live-shots-cdp.mjs --card } }
 function Row-ftq-survives-restart { Need-Build; Need-TestMachine; Run 'ftq-survives-restart-cdp' { node scripts/ftq-survives-restart-cdp.mjs } }
 function Row-trust-step { Need-Build; Need-TestMachine; Run 'trust-step-cdp' { node scripts/trust-step-cdp.mjs } }
@@ -826,7 +838,7 @@ function Ceiling([string]$name) {
         'chat-long-lines' { return 480 }
         'compliance-journey' { return 540 }
         'php-live-shots' { return 1200 }
-        'toolchain-patch' { return 1800 }
+        { $_ -in 'toolchain-patch', 'composer-page' } { return 1800 }
         'php-card-shots' { return 3000 }
         'claude-accounts' { return 300 }
         'codex-accounts' { return 540 }

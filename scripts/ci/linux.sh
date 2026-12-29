@@ -60,8 +60,8 @@ ROWS=(
     version-skew
 )
 
-# ROWS ASKED FOR BY NAME ONLY (--only; as windows.ps1's $OptInRows): in the gate they would be as green as php.net is reachable.
-OPT_IN_ROWS=(toolchain-patch)
+# ROWS ASKED FOR BY NAME ONLY (--only; as windows.ps1's $OptInRows): in the gate they would be as green as php.net and getcomposer.org are reachable.
+OPT_IN_ROWS=(toolchain-patch composer-page)
 
 # TRACKED RED ROWS (Tynn #967). An acceptance row that lands RED ahead of the stories that fix it, with the reasons it
 # may be red for, each with its story. The row prints `TRACK <check> PASS|RED|BLOCKED|FAIL <reason> <what a person
@@ -574,6 +574,16 @@ row_dashboard-table() { need_build && need_display && on_display timeout 600 nod
 row_toolchain-remove() { need_build && need_display && on_display timeout 1080 node scripts/toolchain-remove-cdp.mjs; }
 # Tynn #1237: a new PHP patch takes the older one's place while its sites are asked ten times a second; one that does not serve goes again.
 row_toolchain-patch() { need_build && need_display && npx tsx scripts/fetch-caddy.ts && on_display timeout 2400 node scripts/toolchain-patch-cdp.mjs; }
+# Tynn #1396, #1283: Composer in the Toolchain, against the real getcomposer.org, on a PHP Genie's own installer makes (php.net's source).
+row_composer-page() {
+    need_build && need_display || return 1
+    local dir php code=0
+    dir="$(mktemp -d /tmp/genie-ci-php-XXXXXX)"
+    php="$(timeout 1500 npx tsx scripts/ci/test-php.ts "$dir")" || { echo "no PHP to test Composer with (see test-php above)"; rm -rf "$dir"; return 1; }
+    PATH="$php:$PATH" on_display timeout 960 node scripts/ci/counted-row.mjs composer-page node scripts/composer-page-cdp.mjs "$OUT/composer-page" || code=$?
+    rm -rf "$dir"
+    return "$code"
+}
 # Tynn #1239, #1241: nothing older than the version in use is offered, and Update only with a newer version.
 row_toolchain-cli-found() { need_build && need_display && on_display timeout 900 node scripts/toolchain-cli-found-cdp.mjs; }
 row_toolchain-offers() { need_build && need_display && on_display timeout 480 node scripts/toolchain-offers-cdp.mjs; }
@@ -987,7 +997,7 @@ ceiling() {
         plan-popover|ftq-survives-restart) echo 480 ;;
         dashboard-table) echo 720 ;;
         toolchain-remove) echo 1200 ;;
-        toolchain-patch) echo 2700 ;;
+        toolchain-patch|composer-page) echo 2700 ;;
         toolchain-cli-found) echo 1020 ;;
         toolchain-offers) echo 600 ;;
         dashboard-notices) echo 600 ;;
@@ -1236,7 +1246,7 @@ run_rows() {
     for name in "${selected[@]}"; do
         echo "=== $name"
         machine_line "$name"
-        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch dashboard-notices connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon full-control shared-listed link-end-date who-has-access only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers actions-show agent-key-renew-guest mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew " in
+        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch composer-page dashboard-notices connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon full-control shared-listed link-end-date who-has-access only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers actions-show agent-key-renew-guest mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew " in
             *" $name "*) reap_leftovers "$name" ;;
         esac
         from="$(now_ms)"
