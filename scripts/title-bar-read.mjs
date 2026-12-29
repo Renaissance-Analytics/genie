@@ -43,5 +43,5 @@ export const READ_TITLE_BAR = () => {
         pageBegins: Math.round(document.querySelector('[data-toast-region]')?.getBoundingClientRect().top ?? -1), barEnds: Math.round(box.bottom),
     };
 };
-/** Whole: nothing outside, cut or over another, and the page begins under it. */
-export const titleBarWhole = (b) => b.outside.length === 0 && b.cut.length === 0 && b.over.length === 0 && b.sideways <= 0 && b.pageBegins >= b.barEnds - 1;
+/** Whole: nothing outside, cut or over another, the page begins under it, and it has a second row only where it says so. */
+export const titleBarWhole = (b) => (b.second !== null || b.height === 36) && b.outside.length === 0 && b.cut.length === 0 && b.over.length === 0 && b.sideways <= 0 && b.pageBegins >= b.barEnds - 1;

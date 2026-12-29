@@ -160,6 +160,15 @@ try {
         }
         check('one-row-while-it-fits', seen[1440].second === null && seen[1440].height === 36 && seen[480].second !== null && seen[480].height > 36 && seen[480].height <= 72, 'one at 1440, two at 480', { wide: [seen[1440].second, seen[1440].height], narrow: [seen[480].second, seen[480].height] });
 
+        // Between those sizes too: a wrong pixel in what the bar measures shows only in a few widths.
+        const wrong = []; let sizes = 0;
+        for (let width = 1440; width >= 480; width -= 8) {
+            await page.send('Emulation.setDeviceMetricsOverride', { width, height: 820, deviceScaleFactor: 1, mobile: false }); await sleep(150);
+            const b = await page.evaluate(READ_TITLE_BAR); sizes++;
+            if (b.width !== width || !titleBarWhole(b)) wrong.push(b);
+        }
+        check('every-width-between-them-too', sizes === 121 && wrong.length === 0, `whole, and on as many rows as it says, at ${sizes} widths`, wrong.slice(0, 4));
+
         if (WIN) {
             await page.send('Emulation.clearDeviceMetricsOverride'); await page.evaluate(buttonsAsTheyAre);
             const win = async (width) => JSON.parse(await main.evaluate((width) => { const { BrowserWindow, screen } = process.getBuiltinModule('node:module').createRequire(process.execPath)('electron'); const w = BrowserWindow.getAllWindows().find((x) => x.isVisible()); if (width) { if (w.isMaximized()) w.unmaximize(); w.setMinimumSize(300, 300); w.setBounds({ x: 60, y: 60, width, height: 600 }); w.focus(); } return JSON.stringify({ hwnd: w.getNativeWindowHandle().readBigUInt64LE(0).toString(), content: w.getContentBounds(), bounds: w.getBounds(), max: w.isMaximized(), scale: screen.getPrimaryDisplay().scaleFactor }); }, width));

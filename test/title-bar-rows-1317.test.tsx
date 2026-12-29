@@ -71,6 +71,19 @@ describe('one row or two', () => {
         expect(q('[data-workstation-health]').textContent).toBe('station');
     });
 
+    it('the room inside the mark’s own button counts too: a row that does not fit by those pixels is two', () => {
+        const css = document.head.appendChild(document.createElement('style'));
+        css.textContent = '[data-nav="genie://dashboard"] { padding-left: 8px; padding-right: 8px }';
+        try {
+            // As drawn in a real window: 10 + (8 + 18 + 8) + 12 + 51 + 232 + 12 + 80 + 12 + 1100 + 10, and one for each rounding.
+            Object.assign(words, { 'data-title-word': 36, 'data-title-workspace': 79, 'data-title-end': 1100 });
+            window_ = 1562; draw({ controlsInset: 0 });
+            expect(bar().hasAttribute('data-title-second')).toBe(false);
+            window_ = 1550; draw({ controlsInset: 0, route: 'genie://settings/2' });
+            expect(bar().getAttribute('data-title-second')).toBe('end');
+        } finally { css.remove(); }
+    });
+
     it.each([[700, 'end'], [480, 'place']])('at %i the second row begins under the window’s own buttons: the first is as tall as they are', (width, second) => {
         window_ = width; draw();
         expect(bar().getAttribute('data-title-second')).toBe(second);
