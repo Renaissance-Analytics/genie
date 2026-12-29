@@ -11,6 +11,7 @@
  *   3  the helper, its wait and the agent's wait run again, asked for once, the chat has the one line, and only then the message is answered
  *   4  the scheduled jobs are there once each, and Genie asked for none of them
  *   5  Genie is quit whole and started again: the same comes back, with nobody typing anything
+ *   6  a message sent while the agent answers Genie: it stands in the chat as the person's, says what it waits for, and is answered after it
  * Exit 0 all proven, 1 not, 2 not a machine for it.
  */
 import { spawnSync } from 'node:child_process';
@@ -39,6 +40,9 @@ const waits = (script, word) => readdirSync('/proc').filter((n) => /^[0-9]+$/.te
     const args = readOr(`/proc/${pid}/cmdline`).split(String.fromCharCode(0));
     return args[0] === 'bash' && args[1] === script && args[2] === word;
 }).map(Number);
+/** The processes of the Claude Code this run installed. */
+const claudes = () => readdirSync('/proc').filter((n) => /^[0-9]+$/.test(n)).filter((pid) => readOr(`/proc/${pid}/cmdline`).split(String.fromCharCode(0)).some((a) => a.startsWith(join(h.root, 'cli')))).map(Number);
+const signal = (pids, name) => { for (const pid of pids) try { process.kill(pid, name); } catch { /* it ended */ } };
 const MAIN = 'flag-of-the-agent', HELPER = 'flag-of-the-helper';
 
 let app = null, cdp = null, inspector = null, code = 1;
@@ -162,8 +166,13 @@ try {
     check(waits('wait-for.sh', MAIN).length === 0 && waits('wait-for.sh', HELPER).length === 0, '5a. CONTROL: nothing of it runs while Genie is not there', `${mainSecond} ${helperSecond}`);
     await open('second');
     await inPage((id) => { window.location.hash = `#genie://agent/${id}?tab=stream`; return true; }, added.id);
+    /** The helper this run started, as Claude Code itself reports it: it may look, find nothing left to do and be over before its processes are looked for. */
+    const helperBegan = () => inPage((id) => window.genieTest.agentDetail(id).then((d) => {
+        const rows = d?.rows ?? [], at = rows.findLastIndex((r) => r.event.kind === 'run');
+        return at < 0 ? [] : rows.slice(at).flatMap((r) => (r.event.task?.event === 'started' && r.event.task.taskType === 'local_agent' ? [r.event.task.taskId] : []));
+    }), added.id);
     const third = [await until(() => waits('wait-for.sh', MAIN)[0], 180_000), await until(() => waits('wait-for.sh', HELPER)[0], 90_000)];
-    check(Boolean(third[0]) && (Boolean(third[1]) || waits('steps.sh', 'helper.steps').length > 0), '5b. the wait and the helper run again, with nobody typing anything', `${third.join(' ')}, the helper's own steps ${waits('steps.sh', 'helper.steps')}`);
+    check(Boolean(third[0]) && (Boolean(third[1]) || (await helperBegan()).length === 1), '5b. the wait and the helper run again, with nobody typing anything', `${third.join(' ')}, helpers Claude Code began ${await helperBegan()}`);
     const second = await until(async () => { const all = await lines(); return all.length > saidBefore ? all.at(-1) : null; }, 150_000);
     check(says(second, HELPER), '5c. and the chat says so', String(second));
     check(await doubted() === 0, '5d. and it was asked once');
@@ -174,11 +183,16 @@ try {
     const askedBefore = (await requests()).length, linesBefore = (await lines()).length;
     await press('[data-action="restart"]');
     check(await until(async () => ((await requests()).length > askedBefore ? true : null), 60_000, 50) === true, '6a. Genie has asked it again');
+    // Its answer takes a few seconds: Claude Code is halted meanwhile, so the message is sent while it is still at it, on every machine.
+    const halted = claudes();
+    signal(halted, 'SIGSTOP');
+    check(halted.length > 0, '6a. CONTROL: Claude Code is halted at it', halted.join(' '));
     await say('What is 19 times 21? Answer with the number only, and use no tools.');
     const yours = () => inPage(() => [...document.querySelectorAll('[data-chat="pinned"] [data-chat-message][data-who="you"]')].some((e) => e.innerText.includes('19 times 21')));
     const stands = await until(async () => ((await yours()) ? true : null), 10_000, 50);
     const midway = await chat(), over = (await lines()).length > linesBefore;
     await shot('05-sent-while-it-answers-genie');
+    signal(halted, 'SIGCONT');
     check(stands === true && !(await requests()).some((r) => r.whole.includes('19 times 21')), '6b. it stands in the chat as the person’s, and not in the closed line', midway.slice(-300));
     check(!over && midway.includes('its background work is started again first'), '6c. CONTROL: the agent was still at what Genie asked, and the message says what it waits for', midway.slice(-300));
     check(await until(async () => ((await said()).some((t) => /(^|[^0-9])399([^0-9]|$)/.test(t)) ? true : null), 120_000) === true, '6d. then it is answered', JSON.stringify(await said()).slice(-300));
