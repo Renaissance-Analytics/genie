@@ -73,6 +73,39 @@ fn with_a_link_nothing_else_is_handed_on() {
         assert!(said(&["GENIE://x", beside[0], beside[1]]).is_empty(), "{beside:?}");
         assert!(said(&["genie:x", beside[0], beside[1]]).is_empty(), "{beside:?}");
     }
+    // The entry's own `--`; and an address Genie does not open from outside only opens Genie.
+    assert_eq!(said(&["--", link]), ["open", "--url", link]);
+    assert!(said(&["--", "genie://dashboard"]).is_empty());
+}
+
+#[test]
+fn a_link_is_one_address_and_one_with_more_opens_nothing() {
+    let more = |a: &[&str]| forward::more_than_a_link(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    let link = "genie://workstation/open?id=1";
+    for alone in [&[link][..], &["--", link], &[], &["-Embedding"], &["--open-window", "--show", "genie://settings"], &["--host", "relay:abc"]] {
+        assert!(!more(alone), "{alone:?}");
+    }
+    for with in [&[link, "--other"][..], &["--", link, "--other"], &["--other", link], &["--", link, "word"], &[link, link], &["genie:x", "--other"]] {
+        assert!(more(with), "{with:?}");
+    }
+}
+
+/// Started so, it starts no launcher and no client, and says why in the launcher's log.
+#[test]
+fn started_with_more_than_a_link_it_opens_nothing() {
+    let _one = one_at_a_time();
+    let (base, r, key) = setup("forward-more");
+    install_fakes(&r, &key, &base);
+    let at = placed(&r);
+    let _l = start(&r, &key);
+    assert!(run(&mut forwarder(&at, &r, &key).args(["--", "genie://workstation/open?id=1", "--other"])).status.success());
+    let log = std::fs::read_to_string(r.logs_dir().join("genie-launcher.log")).unwrap_or_default();
+    assert!(log.contains("a link came with something beside it"), "{log}");
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(!r.data.join("client-args.txt").exists(), "a client was started");
+    // CONTROL: the same start with the link alone reaches the client.
+    assert!(run(&mut forwarder(&at, &r, &key).args(["--", "genie://workstation/open?id=1"])).status.success());
+    wait_for("the client is told the address", 20, || std::fs::read_to_string(r.data.join("client-args.txt")).unwrap_or_default().contains("--open-window genie://workstation/open?id=1"));
 }
 
 #[test]
@@ -141,10 +174,10 @@ fn started_it_opens_genie_through_the_launcher_and_ends() {
     install_fakes(&r, &key, &base);
     let at = placed(&r);
     let _l = start(&r, &key);
-    let out = run(&mut forwarder(&at, &r, &key).arg("genie://dashboard"));
+    let out = run(&mut forwarder(&at, &r, &key).arg("genie://workstation/open?id=1"));
     assert!(out.status.success(), "{}", text(&out));
     let args = r.data.join("client-args.txt");
-    wait_for("the client is told the link", 20, || std::fs::read_to_string(&args).unwrap_or_default().lines().any(|l| l == "--open-window genie://dashboard"));
+    wait_for("the client is told the address", 20, || std::fs::read_to_string(&args).unwrap_or_default().lines().any(|l| l == "--open-window genie://workstation/open?id=1"));
     let log = r.runtime_dir().join("launcher.json");
     assert_eq!(launcher_pid(&r), Some(_l.child.id()), "the launcher in {} is still the first one", log.display());
 }

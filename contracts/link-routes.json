@@ -1,0 +1,7 @@
+{
+  "note": "What the client and the launcher must agree on about a genie:// launch. One test on each side reads this file so the two cannot drift apart.",
+  "hostsOpenedFromOutside": ["oauth", "workstation"],
+  "hostsNote": "The genie:// hosts Genie opens from OUTSIDE the app: the sign-in callback and the workstation open link, and nothing else. The client reads these in core/tynn-sign-in.ts (genieUrlRoutes) and the launcher in native/launcher/src/control.rs (ROUTED_HOSTS). In-app navigation between pages does not go through a genie:// launch and is not listed here.",
+  "launcherWordsBesideLink": ["--open-window"],
+  "launcherWordsNote": "The launcher's own word(s) that stand beside an address when it starts the client (native/launcher/src/control.rs window_args). The client allows exactly these by name beside an address (core/quit-flag.ts LAUNCHER_WORDS); anything else beside an address opens nothing."
+}

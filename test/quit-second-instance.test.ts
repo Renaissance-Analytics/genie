@@ -67,7 +67,7 @@ describe('answerSecondInstance — a genie:// URL is handed on', () => {
     it('reveals at once and opens the URL once the handler has returned', () => {
         const h = harness();
         const opened: string[] = [];
-        expect(answerSecondInstance([...SECOND, URL], undefined, { ...h.act, open: (u) => { opened.push(u); } })).toBe('reveal');
+        expect(answerSecondInstance([...SECOND, URL], undefined, { ...h.act, open: (u) => { opened.push(u); } })).toBe('open');
         expect(h.calls).toEqual(['reveal', 'defer']);
         expect(opened).toEqual([]);
         h.deferred[0]!();

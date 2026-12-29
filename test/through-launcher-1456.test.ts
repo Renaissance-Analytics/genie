@@ -124,16 +124,16 @@ describe('opening through it', () => {
         }
     });
 
-    it('hands the link over', async () => {
+    it('hands the address over', async () => {
         const r = run([0]);
-        expect(await openThroughLauncher(r.ports, [CLIENT, 'genie://dashboard'])).toBeNull();
-        expect(r.started).toEqual([[PLACE, 'open', '--url', 'genie://dashboard']]);
+        expect(await openThroughLauncher(r.ports, [CLIENT, 'genie://workstation/open?id=1'])).toBeNull();
+        expect(r.started).toEqual([[PLACE, 'open', '--url', 'genie://workstation/open?id=1']]);
     });
 
     it('an older launcher that does not know what it is asked still opens Genie', async () => {
         const r = run([125, 0]);
-        expect(await openThroughLauncher(r.ports, [CLIENT, 'genie://dashboard'])).toBeNull();
-        expect(r.started).toEqual([[PLACE, 'open', '--url', 'genie://dashboard'], [PLACE]]);
+        expect(await openThroughLauncher(r.ports, [CLIENT, 'genie://workstation/open?id=1'])).toBeNull();
+        expect(r.started).toEqual([[PLACE, 'open', '--url', 'genie://workstation/open?id=1'], [PLACE]]);
     });
 
     it('says so when it is not there, cannot start or ends with an error', async () => {

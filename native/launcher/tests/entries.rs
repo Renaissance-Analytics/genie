@@ -42,12 +42,14 @@ fn a_command_keeps_everything_but_its_program() {
     let r = roots(&temp_dir("entries command"));
     let (old, new) = (in_build(&r, BUILD).display().to_string(), forward::path(&r).display().to_string());
     let turned = |c: String| entries::turned(&r, &c);
-    assert_eq!(turned(format!("\"{old}\" \"%1\"")), Some(format!("\"{new}\" \"%1\"")));
+    // An older entry (`"<client>" "%1"`) gets the `--` the client writes.
+    assert_eq!(turned(format!("\"{old}\" \"%1\"")), Some(format!("\"{new}\" -- \"%1\"")));
+    // One that already separates with `--` keeps the one it has — no second `--`.
     assert_eq!(turned(format!("\"{old}\" --a -- \"%1\" b")), Some(format!("\"{new}\" --a -- \"%1\" b")));
     assert_eq!(turned(format!("\"{old}\"")), Some(format!("\"{new}\"")));
     // Without quotes, spaces in its folders and all.
     assert_eq!(turned(old.clone()), Some(format!("\"{new}\"")));
-    assert_eq!(turned(format!("{old} \"%1\"")), Some(format!("\"{new}\" \"%1\"")));
+    assert_eq!(turned(format!("{old} \"%1\"")), Some(format!("\"{new}\" -- \"%1\"")));
     for left in [
         format!("\"{new}\" \"%1\""),
         format!("\"{old}.bak\" \"%1\""),
@@ -157,7 +159,7 @@ mod on_windows {
         assert_eq!(key_says(&key), None);
         write_key(&key, &format!("\"{}\" \"%1\"", in_build(&r, BUILD).display()));
         assert_eq!(entries::command(&r, &key), Ok(true));
-        assert_eq!(key_says(&key), Some(format!("\"{}\" \"%1\"", forward::path(&r).display())));
+        assert_eq!(key_says(&key), Some(format!("\"{}\" -- \"%1\"", forward::path(&r).display())));
         assert_eq!(entries::command(&r, &key), Ok(false));
         remove_key(&test_run_key(&r));
     }
@@ -179,7 +181,7 @@ mod on_windows {
         std::fs::create_dir_all(r.code.join("client")).unwrap();
         std::fs::write(forward::path(&r), "the program above the builds").unwrap();
         entries::correct(&r);
-        assert_eq!(key_says(entries::LINK_KEY), Some(format!("\"{}\" \"%1\"", forward::path(&r).display())));
+        assert_eq!(key_says(entries::LINK_KEY), Some(format!("\"{}\" -- \"%1\"", forward::path(&r).display())));
         assert_eq!(read(&link).program, forward::path(&r).display().to_string());
     }
 
@@ -242,7 +244,7 @@ mod on_windows {
         let _entry = LinkEntry::set(&format!("\"{old}\" \"%1\""));
         host_and_staying_client(&r, &mut w);
         let above = format!("\"{}\"", forward::path(&r).display());
-        wait_for("the links name no build", 15, || key_says(entries::LINK_KEY) == Some(format!("{above} \"%1\"")));
+        wait_for("the links name no build", 15, || key_says(entries::LINK_KEY) == Some(format!("{above} -- \"%1\"")));
         wait_for("a pressed notice starts no build", 15, || key_says(&format!(r"{notice}\LocalServer32")).as_deref() == Some(above.as_str()));
     }
 
@@ -302,7 +304,7 @@ mod on_windows {
             window.end();
             wait_for(&format!("a pressed notice starts no build once {n} window has ended"), 15, || key_says(&notice).as_deref() == Some(above.as_str()));
         }
-        assert_eq!(key_says(entries::LINK_KEY), Some(format!("{above} \"%1\"")));
+        assert_eq!(key_says(entries::LINK_KEY), Some(format!("{above} -- \"%1\"")));
         assert_eq!(key_says(&other).as_deref(), Some(r"C:\Windows\System32\notepad.exe"), "what is not Genie's stays");
     }
 
@@ -316,7 +318,7 @@ mod on_windows {
         let of_test = Key(format!(r"{}\{}", entries::NOTICES_KEY, base.file_name().unwrap().to_string_lossy()));
         let notice = format!(r"{}\LocalServer32", of_test.0);
         let old = in_build(&r, BUILD).display().to_string();
-        let above = format!("\"{}\" \"%1\"", forward::path(&r).display());
+        let above = format!("\"{}\" -- \"%1\"", forward::path(&r).display());
         let link = format!("\"{old}\" \"%1\"");
         // The links' entry can be written, and is, each time before the notice's: it tells that one was tried.
         let _entry = LinkEntry::set(&link);
@@ -384,7 +386,7 @@ mod on_windows {
             assert_eq!(read(l).program, forward::path(&r).display().to_string(), "{}: {}", l.display(), log());
             assert!(std::fs::metadata(l).unwrap().modified().unwrap() <= at, "{} was corrected after the window opened", l.display());
         }
-        assert_eq!(key_says(entries::LINK_KEY), Some(format!("\"{}\" \"%1\"", forward::path(&r).display())), "{}", log());
+        assert_eq!(key_says(entries::LINK_KEY), Some(format!("\"{}\" -- \"%1\"", forward::path(&r).display())), "{}", log());
         assert_eq!(key_says(&format!(r"{notice}\LocalServer32")), Some(format!("\"{}\"", forward::path(&r).display())), "{}", log());
         assert_eq!(std::fs::read(&other).unwrap(), was, "a shortcut to something else is not written");
     }
