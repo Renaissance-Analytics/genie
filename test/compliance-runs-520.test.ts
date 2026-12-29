@@ -258,6 +258,8 @@ describe('the history has every run, by how it ended', () => {
         expect((await seen(g)).history.map((h) => h.end.kind)).toEqual(['report', 'no_report']);
         // Nobody was promised a mail about a person's run.
         expect(g.mails).toEqual([]);
+        // The first Genie has written its runs before the next one opens the file: two never have it at once.
+        await g.runs.flushed();
         const h = await genie(waiting);
         await run(h);
         h.reply('wren', findings('gap-review', { id: 'CTRL-GOV-02', state: 'seen', text: 'Another' }));
