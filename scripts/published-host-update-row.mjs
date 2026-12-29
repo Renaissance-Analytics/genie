@@ -42,6 +42,7 @@ import {
     OS, OwnPids, SYNC_MS, WIN, alive, check, commandLine, descends, executableOf, freePort, openClient, ownHome, parents, processesNamed,
     readJson, readOr, refuse, run, shot, since, sleep, step, testMachineOrRefuse, until, wireCall,
 } from './launcher-row-lib.mjs';
+import { newHostSince } from './host-record.mjs';
 import { callFunction } from './cdp-call.mjs';
 import { ARCH, PLATFORM, startFeed } from './ci/local-track-feed.mjs';
 import { startSlowDownloads } from './ci/slow-downloads.mjs';
@@ -326,7 +327,7 @@ async function installClis(id) {
 
 // ================================================================================================================ the update
 /** The launcher's phases as they pass, and the first moment a NEW host has answered, both from the click on. */
-function watchUpdate(oldPid, earlier) {
+function watchUpdate(oldHost, earlier) {
     const t0 = Date.now();
     const at = {};
     let last = null;
@@ -336,7 +337,7 @@ function watchUpdate(oldPid, earlier) {
     const loop = (async () => {
         while (!stopped) {
             const rec = hostRecord();
-            if (served === null && rec && rec.pid !== oldPid && alive(rec.pid)) { served = { at: secs(), pid: rec.pid, build: rec.build }; hostPids.add(rec.pid); console.log(`  [${since()}] host.json: ${JSON.stringify(served)}`); }
+            if (served === null && newHostSince(oldHost, rec, alive)) { served = { at: secs(), pid: rec.pid, build: rec.build }; hostPids.again(rec.pid); console.log(`  [${since()}] host.json: ${JSON.stringify(served)}`); }
             // The launcher keeps the update before this one until its first step: that word is not about this click.
             const word = (await updatesNow())?.hostUpdate;
             const u = word && JSON.stringify(word) === earlier ? null : word;
@@ -357,20 +358,21 @@ async function offer(id, dir, packages) {
 }
 /** The tray's "Update host", as a person chooses it, followed to its end. */
 async function updateHost(id, to) {
-    const before = { pid: hostRecord()?.pid ?? null, lifecycle: readOr(LIFECYCLE_LOG).length, launcher: readOr(LAUNCHER_LOG).length };
+    const was = hostRecord();
+    const before = { pid: was?.pid ?? null, host: was, lifecycle: readOr(LIFECYCLE_LOG).length, launcher: readOr(LAUNCHER_LOG).length };
     const old = (await processesNamed('app-server')) ?? [];
     const map = parents();
     const providers = old.filter((p) => descends(p.pid, before.pid, map));
     check(providers.length >= AGENTS, `${id}a. CONTROL: Codex's processes run under the host ${before.pid}`, `${providers.length}`);
     slow?.setRate(SLOW_BYTES_PER_S);
     step(id, `the tray's "Update host" to ${to}, the line now ${SLOW_BYTES_PER_S} bytes a second (≤ 540 s)`);
-    const watch = watchUpdate(before.pid, JSON.stringify((await updatesNow())?.hostUpdate));
+    const watch = watchUpdate(before.host, JSON.stringify((await updatesNow())?.hostUpdate));
     const clicked = await wireCall(RUNTIME, 'launcher.trayAct', [{ action: 'installHostUpdate' }], 15_000);
     check(clicked.ok, `${id}b. the tray's offer was chosen`, clicked.reason ?? '');
     await until(() => (watch.at.starting !== undefined || ['done', 'rolled-back', 'failed'].includes(watch.last()?.phase) ? true : null), 300_000, 300);
     shot(`${NAME}-${id}-updating-${OS}.png`);
     const ended = await until(() => (['done', 'rolled-back', 'failed'].includes(watch.last()?.phase) ? watch.last() : null), 540_000, 500);
-    await until(() => { const r = hostRecord(); return r && r.pid !== before.pid && alive(r.pid) ? true : null; }, 60_000);
+    await until(() => newHostSince(before.host, hostRecord(), alive), 60_000);
     await watch.stop();
     const rec = hostRecord();
     if (Number.isInteger(rec?.pid)) hostPids.add(rec.pid);
@@ -461,7 +463,7 @@ async function upgrade() {
     if (!check(row?.state === 'ready' && row?.offer?.build === NEW, `${id}1. the host ${NEW} is ready`, checked.reason ?? JSON.stringify(row))) return;
     const u = await updateHost(`${id}2`, NEW);
     check(u.ended?.phase === 'done', `${id}3. the update ended "done", with no rollback`, JSON.stringify({ at: u.at, said: u.ended?.said, steps: u.ended?.steps }));
-    check(u.rec?.build === NEW && alive(u.rec?.pid) && u.rec?.pid !== u.before.pid, `${id}4. the host ${NEW} serves`, JSON.stringify(u.rec));
+    check(u.rec?.build === NEW && newHostSince(u.before.host, u.rec, alive) !== null, `${id}4. the host ${NEW} serves`, JSON.stringify(u.rec));
     const waited = Math.round(((u.at.done ?? NaN) - (u.at.starting ?? NaN)) * 10) / 10;
     check(waited < 60, `${id}5. it served within the published launcher's minute`, `${waited} s in "starting"`);
     const st = state();
