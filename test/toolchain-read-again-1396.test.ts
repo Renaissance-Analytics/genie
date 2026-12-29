@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ComposerView } from '../src/core/php-composer.js';
 import type { ToolStatus } from '../src/core/toolchain.js';
 import { probeToolNamed } from '../src/main/toolchain-prober.js';
@@ -108,6 +108,45 @@ describe('what came while a look ran', () => {
         for (const data of seen) expect(row(data, 'codex')).toMatchObject({ installed: '0.2.0' });
         // What a window reads while the look's own rows are there and this one is read again.
         expect([...new Set(shown)]).toEqual(['0.2.0']);
+    });
+
+    const waitingStill: ToolStatus = { tool: 'codex', installed: null, latest: null, tone: 'unknown', source: null, unanswered: true, checking: true };
+    /** This window's own update of Codex, whose row was still being looked for; `after`: what the look after it answers for that row. */
+    async function updateWhileLooking(after: () => Promise<ToolStatus>): Promise<{ readonly answer: FeatureData; readonly asked: string[] }> {
+        const probeTool = f.toolchain.probeTool!, asked: string[] = [];
+        Object.assign(f.toolchain, { probe: async () => [waitingStill] });
+        expect(row(await act({ kind: 'toolchain.check', force: true }), 'codex')).toMatchObject({ checking: true });
+        Object.assign(f.toolchain, {
+            probe: async () => [await after()],
+            probeTool: async (name: string) => { asked.push(name); return probeTool(name); },
+            update: async () => { f.versions['codex'] = '0.2.0'; return { kind: 'repaired', from: '0.1.0', to: '0.2.0' }; },
+        });
+        return { answer: await act({ kind: 'toolchain.update', tool: 'codex', version: '0.2.0' }), asked };
+    }
+
+    it('an update of an agent CLI (Tynn #984): its own row came while the look after it ran, and does not stay "Still checking"', async () => {
+        await updateWhileLooking(async () => { f.service.toolFound('codex'); await f.settle(); return waitingStill; });
+        await vi.waitFor(async () => {
+            const codex = row(await read(), 'codex');
+            expect(codex).toMatchObject({ installed: '0.2.0' });
+            expect(codex?.checking).toBeUndefined();
+        }, 5_000);
+    });
+
+    it('the update is over while that row is read again: a program that does not answer holds nobody up', async () => {
+        const { answer } = await updateWhileLooking(async () => {
+            f.service.toolFound('codex'); await f.settle();
+            Object.assign(f.toolchain, { probeTool: () => new Promise<never>(() => {}) });
+            return waitingStill;
+        });
+        expect(answer.toolchain!.updated).toMatchObject({ tool: 'codex', version: '0.2.0' });
+    });
+
+    it('CONTROL: an update whose look has its row reads it no second time', async () => {
+        const { answer, asked } = await updateWhileLooking(async () => (await probeToolNamed('codex', f.run, async () => null, 'linux'))!);
+        expect(row(answer, 'codex')).toMatchObject({ installed: '0.2.0' });
+        await f.settle();
+        expect(asked).toEqual([]);
     });
 
     it('which Playwright is newest came late (Tynn #984): its card has it', async () => {
