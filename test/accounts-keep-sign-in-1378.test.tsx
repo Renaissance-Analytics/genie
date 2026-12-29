@@ -811,18 +811,18 @@ describe('a reading gives way to an agent that wants to start', () => {
         expect(await reading).toBe('read');
     });
 
-    it('an agent that was to move to that account moves once the folder is free, with no further change of account', async () => {
+    it('an agent that was to move to that account moves once the folder is free, with no further change of account, and its message waits for that', async () => {
         const dir = folder(), own = (x: string): AccountRecord => ({ ...studio, id: `account_${x.repeat(32)}`, configDir: `/accounts/${x}` });
         const from = own('1'), to = own('2'), THREAD = '8c2b9a52-3c8e-4f7a-9d61-1378aaaa0002';
         let active = from, processes: ProcessInfo[] = [{ pid: process.pid, ppid: 1, started: 1, name: 'genie-test' }];
         const tree: ProcessTree = { snapshot: () => [...processes], killTree: (all) => { const ids = new Set(all.map((x) => x.pid)); processes = processes.filter((x) => !ids.has(x.pid)); return { killed: all.length, refused: false }; } };
-        const runs: string[] = [];
+        const runs: string[] = [], heard: Array<[string, string]> = [];
         const driverFor: DriverFor = (_agent, _cwd, _resume, extras) => () => {
-            const pid = process.pid + 1_000_000 + runs.length + 1;
+            const pid = process.pid + 1_000_000 + runs.length + 1, on = extras!.account!.id;
             let running = false;
-            runs.push(extras!.account!.id);
+            runs.push(on);
             return {
-                start: () => { running = true; processes.push({ pid, ppid: process.pid, started: 3, name: 'claude-fixture' }); }, prompt: () => {}, cancel: () => Promise.resolve(),
+                start: () => { running = true; processes.push({ pid, ppid: process.pid, started: 3, name: 'claude-fixture' }); }, prompt: (content) => { heard.push([on, typeof content === 'string' ? content : JSON.stringify(content)]); }, cancel: () => Promise.resolve(),
                 kill: () => { running = false; processes = processes.filter((x) => x.pid !== pid); }, get running() { return running; }, get cliSessionId() { return THREAD; },
             };
         };
@@ -839,12 +839,15 @@ describe('a reading gives way to an agent that wants to start', () => {
         waits.mockClear();
         active = to;
         host.accountChanged('claude');
+        // It moves with its next work (Tynn #1480), and that is not done on the account it leaves.
+        host.prompt(atlas.id, 'the next thing', 'you');
         await vi.waitFor(() => expect(waits).toHaveBeenCalled());
         await host.moved();
-        expect([runs, h.open['one']!.signal.aborted]).toEqual([[from.id], true]);
+        expect([runs, h.open['one']!.signal.aborted, heard]).toEqual([[from.id], true, []]);
         h.open['one']!.answer('30%'); h.open['one']!.left();
         await reading;
         await vi.waitFor(() => expect(runs).toEqual([from.id, to.id]));
+        await vi.waitFor(() => expect(heard).toEqual([[to.id, expect.stringContaining('the next thing')]]));
         await host.moved();
         host.stopAll(); await host.drained(0); await host.settled();
     }, 20_000);

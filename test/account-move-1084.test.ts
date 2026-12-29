@@ -169,7 +169,8 @@ describe('an agent whose chat Genie could not look for', () => {
         // Its next work asks it to move, and the look for its chat gives no answer: the work is done where it is.
         w.switchTo(B);
         w.host.prompt(w.record.id, 'the next thing', 'you');
-        await vi.waitFor(() => expect(w.drivers[0]!.prompts).toEqual(['the next thing']));
+        // It is told that it stays, not that it moves with this message.
+        await vi.waitFor(() => expect(w.drivers[0]!.prompts).toEqual(["The active account is Account 2 now, but this agent stays on Account 1: Genie could not look for its chat on this computer. Rate-limit readings are Account 1's.\n\n---\n\nthe next thing"]));
         w.drivers[0]!.events.onTurnEnd?.({ stopReason: 'end_turn', isError: false, raw: 'end_turn' });
         await new Promise((r) => setTimeout(r, 20));
         return w;

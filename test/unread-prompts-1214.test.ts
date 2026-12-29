@@ -174,5 +174,5 @@ it('while it is looked up the chat has it as it was, never "Not delivered"', () 
         { kind: 'message', speaker: 'you', peerName: null, text: 'use the blue one', promptId: 'a' },
         { kind: 'prompt_delivery', id: 'a', status: 'unsettled' },
     ] satisfies StreamEvent[]).map((event, i) => ({ id: `r${i}`, at: i, event }));
-    expect(chatMessages({ agent, session: null, rows } satisfies ChatDetail)).toMatchObject([{ text: 'use the blue one', delivered: true }]);
+    expect(chatMessages({ agent: { ...agent, fidelity: 'declared' }, session: null, rows } satisfies ChatDetail)).toMatchObject([{ text: 'use the blue one', delivered: true }]);
 });

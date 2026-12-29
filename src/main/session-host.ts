@@ -40,7 +40,7 @@ import { CLAUDE_DRIVER_CAPABILITIES, CODEX_DRIVER_CAPABILITIES, ClaudeDriver, Co
 import { respawnDecision, stayedWords } from '../core/claude-accounts.js';
 import type { FailedMove } from '../core/account-stays.js';
 import { buildCarryOver, GENIE_RECORD, newChatWords, RECORD_CHARS, RECORD_TURNS } from '../core/carry-over.js';
-import { staysWhy, switchNoteFor } from '../core/account-switch.js';
+import { staysNoteFor, staysWhy, switchNoteFor } from '../core/account-switch.js';
 
 /**
  * Whether an agent can ask for approval — the DRIVER's published claim (`permissionRequests`), read from prism-acp's
@@ -727,6 +727,8 @@ interface Running {
     readingRecord?: boolean;
     /** Work waits here for a reading of its account's usage to leave (Tynn #1378): its message says so. */
     waitsForReading?: boolean;
+    /** The person moves it now, or its account is to go (Tynn #1480): it does not wait for work, and goes once nothing is in the way. */
+    moveAsked?: boolean;
     /** Work waits here while what the run before had in the background is looked up (Tynn #1119), which is this if it is known already. */
     readingCut?: { readonly known: CutBefore | undefined } | undefined;
     /** It starts that work again, ahead of everything else (core/bring-back.ts). */
@@ -1956,7 +1958,10 @@ export class SessionHost {
         const mayGo = (e: Running): boolean => { const when = this.#movesTo(e) === null ? null : this.#moveWhen(e); return when === 'work' || when === 'message'; };
         const working = there.filter(([, e]) => !mayGo(e)).length;
         if (working > 0) return { working, stuck: [] };
-        for (const [id, e] of there) if (this.#running.get(id) === e) { const move = this.#considerMove(id, true); this.#trackMove(move); await move.catch(() => undefined); }
+        // A reading of Genie's in the other account's folder leaves first.
+        const to = there[0] && this.#movesTo(there[0][1]);
+        if (to) await this.#folderFree?.(to);
+        for (const [id, e] of there) if (this.#running.get(id) === e) { e.moveAsked = true; const move = this.#considerMove(id, true); this.#trackMove(move); await move.catch(() => undefined); }
         const end = Date.now() + STARTS_WAIT_MS, up = (id: AgentId): boolean => { const e = this.#running.get(id); return !e || (!e.session.starting && e.sayRunning !== true); };
         const sleep = (ms: number): Promise<void> => new Promise((done) => { setTimeout(done, ms).unref?.(); });
         // One that does not come up on the new account goes back into this folder.
@@ -2069,6 +2074,7 @@ export class SessionHost {
             const stays = this.#staysWhy(entry) !== null;
             if (stays && options.fresh !== true) continue;
             this.#toldStayed.delete(id);
+            entry.moveAsked = true;
             this.#trackMove(this.#considerMove(id, true, stays));
             count += 1;
         }
@@ -2253,7 +2259,14 @@ export class SessionHost {
     accountChanged(provider: string): void {
         // Another account now: who went back from the one before is no news of this switch.
         if (this.#failedMove.get(provider)?.to.id !== this.#activeAccount?.(provider)?.id && this.#failedMove.delete(provider)) this.#movesChanged();
-        for (const [id, entry] of this.#running) if (entry.provider === provider) this.#scheduleMove(id);
+        const active = this.#activeAccount?.(provider)?.id;
+        for (const [id, entry] of this.#running) if (entry.provider === provider) {
+            // That it stayed was about the account before this one: switched there again, it is tried again.
+            if (this.#toldStayed.get(id) !== active) this.#toldStayed.delete(id);
+            if (this.#stayedWhy.get(id)?.to !== active) this.#stayedWhy.delete(id);
+            delete entry.moveAsked;
+            this.#scheduleMove(id);
+        }
     }
 
     /**
@@ -2334,7 +2347,7 @@ export class SessionHost {
         const { session } = entry;
         if (session.inTurn || session.starting || entry.sayRunning === true || entry.readingCut !== undefined || entry.bring?.holds === true) return false;
         if (session.turnState === 'failed' || session.signedOut || session.limitCutTurn) return false;
-        if (entry.heldForMove === true || session.workWaiting) return false;
+        if (entry.heldForMove === true || session.workWaiting || entry.moveAsked === true) return false;
         if (entry.provider !== 'codex' && session.cooling) return false;
         return !entry.background.kinds(entry.rows).includes('subagent');
     }
@@ -2447,9 +2460,10 @@ export class SessionHost {
             }
             const gap = this.#movesTo(entry) === null || this.#lastMoved === agentId ? null : this.#moveGap;
             if (gap === null) {
-                try { await this.#moveIfItCan(agentId, entry, fresh); }
+                let soon = false;
+                try { soon = await this.#moveIfItCan(agentId, entry, fresh) === 'soon'; }
                 // Still here: nothing waits for a move that does not come.
-                finally { this.#releaseFromMove(agentId, entry); }
+                finally { if (!soon) this.#releaseFromMove(agentId, entry); }
                 return;
             }
             // Another agent has just started moving: this one goes on working, and is looked at again when it is its turn.
@@ -2538,7 +2552,8 @@ export class SessionHost {
         this.#emit(agentId);
     }
 
-    async #moveIfItCan(agentId: AgentId, entry: Running, fresh: boolean): Promise<void> {
+    /** `soon`: a reading of Genie's is in the new account's folder and leaves now, in 15 seconds at the most. The move comes then (`launchUnblocked`), and what waits for it waits on. */
+    async #moveIfItCan(agentId: AgentId, entry: Running, fresh: boolean): Promise<void | 'soon'> {
         if (entry.account === undefined) return;
         const active = this.#activeAccount?.(entry.provider);
         if (!active || active.provider !== entry.provider) return;
@@ -2554,7 +2569,8 @@ export class SessionHost {
         const first = respawnDecision({ ...base, store: 'absent' });
         if (first.kind === 'stay' || first.kind === 'wait') return;
         // The new account's folder is signing in: the move waits for its end (the next change asks again).
-        if (this.#launchBlocked?.(active) != null || this.#launchHeld?.(active.provider) != null || this.#launchWaits?.(active) != null) return;
+        if (this.#launchBlocked?.(active) != null || this.#launchHeld?.(active.provider) != null) return;
+        if (this.#launchWaits?.(active) != null) return 'soon';
         // Its folder leads to the machine's chats, this agent's among them, before anything is asked of it (Tynn #1244).
         if (record !== null) this.#chatReady?.({ ...record, threadId }, active, this.#nothingIn(active));
         // Its folder is made ready before the store is asked through it (Tynn #1190: Codex's conversations are behind its links). One
@@ -2927,6 +2943,9 @@ export class SessionHost {
     }
 
     #tellStayed(agentId: AgentId, from: AccountRecord, to: AccountRecord, why: string, always = false, restart = false): void {
+        const entry = this.#running.get(agentId);
+        entry?.session.accountStays(staysNoteFor({ to: to.label, from: from.label, why }));
+        delete entry?.moveAsked;
         if (!always && this.#toldStayed.get(agentId) === to.id) return;
         this.#toldStayed.set(agentId, to.id);
         this.#running.get(agentId)?.session.notice(stayedWords({ from: from.label, to: to.label, why, provider: to.provider, restart }), { chat: true });
@@ -3660,7 +3679,7 @@ export class SessionHost {
      * provider alive, so the owner had agents they could not stop AND a capacity figure that
      * never came back down.
      */
-    stop(agentId: AgentId, options: { graceful?: boolean } = {}): boolean {
+    stop(agentId: AgentId, options: { graceful?: boolean; /** Genie ends: nothing is looked up or written behind it. */ ending?: boolean } = {}): boolean {
         const entry = this.#running.get(agentId);
         if (!entry) return this.#waitingStarts?.stop(agentId) ?? false;
 
@@ -3698,7 +3717,7 @@ export class SessionHost {
             });
         };
         // Once it has ended. Genie ending has no time for it: its next start does it (`deliverOwed`).
-        if (unread > 0 && !this.#shutdownPending) void this.#inOrder(agentId, async () => {
+        if (unread > 0 && options.ending !== true && !this.#shutdownPending) void this.#inOrder(agentId, async () => {
             await ending;
             const { rows } = await this.#inTime(async () => { await this.settled(agentId); return againWhenHeld(() => readPromptRows(this.#store(), agentId)); });
             await this.#settleUnread(agentId, rows);
@@ -4155,7 +4174,7 @@ export class SessionHost {
     stopAll(onLeft?: (left: number) => void): Promise<void> {
         this.#waitingStarts?.stopAll();
         const ids = [...this.#running.keys()];
-        for (const id of ids) this.stop(id, { graceful: false });
+        for (const id of ids) this.stop(id, { graceful: false, ending: true });
         /*
          * WHEN THEY HAVE ENDED (genie#1201). With Genie's asynchronous process tree a stop's reap and verification finish
          * after this returns — off main, so the window keeps answering — and restart-to-install says how many are still

@@ -326,7 +326,7 @@ describe('Sign out and remove never pulls a folder from under a running agent (r
             expect([w.calls, w.book.has(OWN.id)]).toEqual([[], true]);
         });
 
-        it.each([['nobody is there', { inUse: () => 0 }], ['a Take Over window is open on it', { inUse: () => 1, takeOversIn: () => 1 }]])('CONTROL: %s: nobody is asked to move', async (_what, over) => {
+        it.each<[string, Parameters<typeof world>[0]]>([['nobody is there', { inUse: () => 0 }], ['a Take Over window is open on it', { inUse: () => 1, takeOversIn: () => 1 }]])('CONTROL: %s: nobody is asked to move', async (_what, over) => {
             const moveOut = vi.fn(async () => ({ working: 0, stuck: [] }));
             await world({ ...over, moveOut }).s.signOut(OWN.id);
             expect(moveOut).not.toHaveBeenCalled();
