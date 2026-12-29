@@ -2966,6 +2966,7 @@ async function main(): Promise<void> {
         stopped: () => councilNotices.stoppedBy(), check: () => councilNotices.tick(), saveCopy: () => councils.saveCopy(), setAside: () => councils.setAside(),
         agent: (id) => hostRegistry.anyAgent(id), agents: () => hostRegistry.listAgents(),
         workspaces: () => [...hostRegistry.workspaceSlugs()].map(([id, slug]) => ({ id, slug })), env: (workspaceId) => councils.env(workspaceId),
+        weigh: (...args) => councilNotices.weigh(...args),
     });
     const councilsChanged = (): void => { for (const listener of [...councilChanges]) listener(); };
     councils.onChange(councilsChanged);

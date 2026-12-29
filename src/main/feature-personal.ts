@@ -5,7 +5,7 @@ import { MAX_SOUND_BYTES, soundFileMime } from '../core/custom-sound.js';
 import { canonicalKind, problemFromText, saveProblems, type FlowProblem } from '../core/flow-canvas.js';
 import { canonicalFlowDocument, flowNodes, formEditable } from '../core/flow-form.js';
 import { flowFormDefaults, knowledgeFormDefaults, validateFlowForm, validateKnowledgeForm, type Problem } from '../core/forms.js';
-import { HUMAN, UNNAMED_AGENT, type InboxMessage, type Resolution } from '../core/inbox.js';
+import { HUMAN, UNNAMED_AGENT, type Resolution } from '../core/inbox.js';
 import { readPeer } from '../core/cross-station.js';
 import { inboxThreads, pairOf, searchThread, threadKeyOfMessage, threadWindow, uncollected } from '../core/inbox-threads.js';
 import type { FeatureAction, FeatureData, FlowSaved, InboxSection } from '../renderer/features.js';
@@ -15,7 +15,7 @@ import { importFlowDocument } from './flow-kinds.js';
 import { flowToolDefinitions } from './flow-tools.js';
 import type { FlowsApi } from './flows-host.js';
 import type { AttentionStore } from './attention-store.js';
-import type { InboxStore } from './inbox-store.js';
+import type { InboxMessage, InboxStore } from './inbox-store.js';
 import type { KnowledgeStore } from './knowledge-store.js';
 import type { SettingsStore } from './settings-store.js';
 

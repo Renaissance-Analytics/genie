@@ -49,7 +49,7 @@ import { questionRead } from '../../core/question-drafts.js';
 import { keepAnswer, letAnswerGo, useKeptAnswer } from '../kept-answers.js';
 import { Stream } from './Stream.js';
 import { personLine } from '../../core/person-text.js';
-import { readsOnPage } from '../../core/council-deck.js';
+import { firstCouncilDeckId, readsOnPage } from '../../core/council-deck.js';
 import { councilRoute, isCouncilRoute } from '../../core/council-page.js';
 import { CouncilsSurface } from './CouncilsPage.js';
 import { headroomOf } from '../../core/headroom.js';
@@ -223,7 +223,7 @@ export function MobileShell({ host, locked, refusal, items: reportedItems, answe
                 ) : (
                     <ul data-mobile-items={shownItems.length} className="flex flex-col gap-3">
                         {shownItems.map((item) => (
-                            <li key={item.id} data-mobile-item={item.id} className="rounded-xl border border-[var(--border-1)] bg-[var(--bg-1)] p-3">
+                            <li key={firstCouncilDeckId(item.id)} data-mobile-item={item.id} className="rounded-xl border border-[var(--border-1)] bg-[var(--bg-1)] p-3">
                                 <NeedsYou item={item} onOpenCouncils={onOpenCouncils} host={host} answering={answering} refused={refusedAnswer} onAnswer={onAnswer} onAnswerForm={onAnswerForm} onTell={onTell} label={item.agentName ?? wsLabel(item.workspaceId)} workspace={wsLabel(item.workspaceId)} />
                             </li>
                         ))}
@@ -250,7 +250,7 @@ function NeedsYou({ item, onOpenCouncils, host, answering, refused, onAnswer, on
                 <span className="font-mono">{personLine(workspace)}</span>
             </div>
             {item.answer.kind === 'inline' ? (
-                <ApprovalCard key={item.request} keys={false} heldAs={heldAs(item)} compact={item.source === 'agent-question'} noNote={item.noNote} noteHint={item.noteHint} {...refusedOn(refused, item)} approval={{ question: item.title, options: item.answer.options, why: whyBesides(item, refused) }} lines={item.lines} answering={answering} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} />
+                <ApprovalCard key={item.request} keys={false} heldAs={heldAs(item)} compact={item.source === 'agent-question'} noNote={item.noNote} noteHint={item.noteHint} {...refusedOn(refused, item)} approval={{ question: item.title, options: item.answer.options, why: whyBesides(item, refused) }} lines={item.lines} weights={item.weights && { item: item.id, members: item.weights }} answering={answering} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} />
             ) : (
                 <p className="mt-1 text-[13px]">{personLine(read.title)}</p>
             )}
@@ -693,7 +693,7 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                 <section data-mobile-waiting className="flex max-h-[40dvh] shrink-0 flex-col gap-2 overflow-y-auto overscroll-contain border-t border-[var(--warning)]/40 bg-[var(--warning)]/5 px-4 py-3">
                     <h2 className="text-xs font-semibold text-[var(--warning)]">Waiting on you</h2>
                     {needs.map((item) => (
-                        <div key={item.id} data-mobile-item={item.id}>
+                        <div key={firstCouncilDeckId(item.id)} data-mobile-item={item.id}>
                             <NeedsYou item={item} host={detail.agent.name} answering={answering} refused={refusedAnswer} onAnswer={(i, o, n) => onAnswer?.(i, o, n)} onAnswerForm={onAnswerForm} onTell={onTell} label={null} workspace={null} />
                         </div>
                     ))}

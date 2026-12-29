@@ -108,6 +108,7 @@ import { ShareWorkspaceModal } from './components/ShareWorkspaceModal.js';
 import { renewKeyDoor, settleSyncDoor, shareDoor } from './share-door.js';
 import { onlyLook, onlyLookWords } from '../core/only-look.js';
 import { OnlyLookProvider, useOnlyLook } from './only-look.js';
+import { useWeighBy, WeighContext } from './request-weights.js';
 import { HostPathPicker, HostPathPickerContext, type PickHostPath } from './components/HostPathPicker.js';
 import { AddWorkspaceModal } from './components/AddWorkspaceModal.js';
 import { AddWorkspaceWizard, type SourceReadView } from './components/AddWorkspaceWizard.js';
@@ -1032,6 +1033,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     const attachment = useMemo(() => (bridge && agentId !== null ? (attachmentId: string) => bridge.agents.attachment(agentId, attachmentId) : undefined), [bridge, agentId]);
     const [sending, setSending] = useState(false);
     const [sendRefusal, setSendRefusal] = useState<string | null>(null);
+    const weigh = useWeighBy(bridge?.councils);
     // KEEP IT (Tynn #752): once, after a PIN pairing, unless the page already runs from the home screen.
     const [kept, setKept] = useState(() => { try { return window.localStorage.getItem(KEPT_KEY) === '1'; } catch { return false; } });
     const standalone = typeof window !== 'undefined' && (window.matchMedia?.('(display-mode: standalone)').matches === true || (navigator as { standalone?: boolean }).standalone === true);
@@ -1096,7 +1098,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
     // Back is the browser's back.
     if (agentId !== null) {
         return (
-            <OnlyLookProvider reason={lookWords}>
+            <OnlyLookProvider reason={lookWords}><WeighContext.Provider value={weigh}>
             <MobileAgent
                 key={agentId}
                 detail={detail}
@@ -1145,7 +1147,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 readOnly={look !== null}
                 onResumeLimit={() => bridge!.resumeLimit(agentId)}
             />
-            </OnlyLookProvider>
+            </WeighContext.Provider></OnlyLookProvider>
         );
     }
     if (view.kind === 'councils') {
@@ -1167,7 +1169,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
         return <OnlyLookProvider reason={lookWords}><MobileFilesScreen bridge={bridge} workspaceId={view.workspaceId} workspaceName={ws?.name ?? view.workspaceId} path={view.path} file={view.file === true} go={go} /></OnlyLookProvider>;
     }
     return (
-        <OnlyLookProvider reason={lookWords}>
+        <OnlyLookProvider reason={lookWords}><WeighContext.Provider value={weigh}>
         <MobileShell
             host={host}
             locked={remote.state?.locked ?? false}
@@ -1192,7 +1194,7 @@ function MobileApp({ entry }: { entry: Extract<MobileEntry, { kind: 'mobile' }> 
                 onOpen: agentList.onOpen,
             }}
         />
-        </OnlyLookProvider>
+        </WeighContext.Provider></OnlyLookProvider>
     );
 }
 
