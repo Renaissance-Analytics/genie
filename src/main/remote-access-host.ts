@@ -1,10 +1,11 @@
+import type { DeckItem } from '../core/deck.js';
 import type { HostUpdateAnswer } from '../core/protocol-version.js';
 import { randomBytes } from 'node:crypto';
 import { PairApprovals, type PairConfirm } from '../core/pair-confirm.js';
 import type { DriveMode } from '../core/connected-here.js';
 import type { MachineLockView } from '../core/machine-lock.js';
 import { Baton, PairingPins, type PinEnded } from '../core/remote.js';
-import { ACTIVITY_LOG_EVENT, COMPLIANCE_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, type CallContext, type RemoteMethod, type ServerTransport } from '../core/remote-protocol.js';
+import { ACCOUNTS_EVENT, ACTIVITY_LOG_EVENT, COMPLIANCE_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, type CallContext, type RemoteMethod, type ServerTransport } from '../core/remote-protocol.js';
 import type { LocalUploads } from './local-uploads.js';
 import { DeviceStore, type Device } from './remote-devices.js';
 import { GuestMailOff } from './guest-mail-off.js';
@@ -80,6 +81,8 @@ export interface HostRemoteApiPorts {
     readonly activityLog?: { onChange(listener: () => void): () => void };
     /** That something of the councils changed (Tynn #867): each client reads them again. */
     readonly councils?: { onChange(listener: () => void): () => void };
+    /** That the accounts changed (Tynn #1285): a window on another machine reads them again; this machine's windows hear it as an action. */
+    readonly accounts?: { onChange(listener: () => void): () => void };
     /** The reviews of this host's workspaces (Tynn #520): that one started, went on or ended, by its workspace, from the start too. */
     readonly complianceRuns?: { onChange(listener: (workspaceId: string) => void): () => void };
 }
@@ -126,9 +129,12 @@ export function hostRemoteApi(ports: HostRemoteApiPorts): HostApi {
             let revision = 0;
             const offActivityLog = ports.activityLog?.onChange(() => { revision += 1; listener(ACTIVITY_LOG_EVENT, { revision }); listener(LOCAL_EVENTS.activityLog, { revision }); });
             const offCouncils = ports.councils?.onChange(() => { revision += 1; listener(COUNCILS_EVENT, { revision }); listener(LOCAL_EVENTS.councils, { revision }); });
+            // The accounts (Tynn #1285): to other machines' windows only, a counter of its own and nothing else.
+            let accountsRevision = 0;
+            const offAccounts = ports.accounts?.onChange(() => { accountsRevision += 1; listener(ACCOUNTS_EVENT, { revision: accountsRevision }); });
             // A review of a workspace (Tynn #520): which workspace, and nothing of what it found.
             const offCompliance = ports.complianceRuns?.onChange((workspaceId) => { listener(COMPLIANCE_EVENT, { workspaceId }); listener(LOCAL_EVENTS.compliance, { workspaceId }); });
-            return () => { offCouncils?.(); offReady?.(); offCompliance?.(); offAlone?.(); offRegistry?.(); offFrontDoor?.(); offSettings?.(); offSummary?.(); offRemote?.(); offActivityLog?.(); };
+            return () => { offCouncils?.(); offAccounts?.(); offReady?.(); offCompliance?.(); offAlone?.(); offRegistry?.(); offFrontDoor?.(); offSettings?.(); offSummary?.(); offRemote?.(); offActivityLog?.(); };
         },
         workspaceOfAgent: (agentId) => ports.workspaceOfAgent?.(agentId) ?? null,
         ...(ports.registry ? { registryRead: (method: string) => ports.registry!.read(method as import('./registry-protocol.js').RegistryRead), registryWatch: () => ports.registry!.watch.now() } : {}),
@@ -188,6 +194,8 @@ export interface RemoteAccessHostOptions {
     readonly createLocalUploads?: () => LocalUploads | Promise<LocalUploads>;
     /** What one of this machine's windows adds to its own snapshot (its renderer notice); null = nothing. Never a remote connection's. */
     readonly localSnapshot?: (connectionId: string) => Readonly<Record<string, unknown>> | null;
+    /** What this host survived (Tynn #1362), as a window here or elsewhere is told it; RemoteHost asks who may see it. */
+    readonly hostErrors?: (here: boolean) => readonly DeckItem[];
     /** Mail between the owner's workstations (P9): given to the RemoteHost as it is made, so no call finds it missing. */
     readonly crossStation?: CrossStationPort;
     /** Mail from a share link's guests' agents (Tynn #1268), given as `crossStation` is. */
@@ -224,6 +232,7 @@ export class RemoteAccessHost {
             ...(options.requestUpdate ? { requestUpdate: options.requestUpdate } : {}),
             ...(options.createLocalUploads ? { createLocalUploads: options.createLocalUploads } : {}),
             ...(options.localSnapshot ? { localSnapshot: options.localSnapshot } : {}),
+            ...(options.hostErrors ? { hostErrors: options.hostErrors } : {}),
             ...(options.crossStation ? { crossStation: options.crossStation } : {}),
             ...(options.guestMail ? { guestMail: options.guestMail, guestMailOff: await GuestMailOff.open(options.home) } : {}),
         });

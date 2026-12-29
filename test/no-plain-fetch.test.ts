@@ -64,7 +64,7 @@ describe('wired through the owning process\'s network', () => {
     const native = readFileSync('src/main/feature-native-toolchain.ts', 'utf8');
     const host = readFileSync('src/main/genie-host.ts', 'utf8');
     it('every toolchain and PHP download', () => {
-        expect(native).toContain('httpFetchOver((url) => deps.download(url, lanes?.signal()));');
+        expect(native).toContain('const httpFetch = endable(httpFetchOver((url) => deps.download(url, theirSignal())));');
         expect(host).toContain("const downloadFeature = featureDownload({ proxyRoutes: url => (proxyMemoryNow?.routesFor(url) ?? [{ kind: 'direct' }]) });");
         expect(host).toContain('download: downloadFeature');
         const network = readFileSync('src/main/feature-download.ts', 'utf8');
@@ -73,7 +73,9 @@ describe('wired through the owning process\'s network', () => {
         expect(network).toContain('rejectUnauthorized: true');
     });
     it('the toolchain version index', () => {
-        expect(native).toContain('latestIndex({ run: execFileRunner, fetchJson: async url => (await deps.download(url)).json(), fetchText: async url => (await deps.download(url)).text(), platform: process.platform as Platform, packageManager })');
+        expect(native).toContain('latestIndex({ run: execFileRunner, fetchJson: async url => (await askNewest(url)).json(), fetchText: async url => (await askNewest(url)).text(), platform: process.platform as Platform, packageManager, languages: (lang, installed) => languageFeed.latest(lang, installed) })');
+        expect(native).toContain('const askNewest = (url: string) => deps.download(url, { timeoutMs: 10_000 });');
+        expect(native).toContain('fetch: (lang, url) => deps.download(url, { hosts: VENDOR_HOSTS[lang] }),');
     });
     it('the release notes are genie-host’s: the window no longer asks for them (Tynn #585)', () => {
         expect(main).not.toMatch(/api\.github\.com\/repos\/Renaissance-Analytics\/genie\/releases/);

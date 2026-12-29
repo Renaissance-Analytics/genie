@@ -189,10 +189,13 @@ try {
     await inView(there, INSTALL);
     check(await click(there, INSTALL) && await until(() => programs().length > 0, 60_000, 500), '9-the-same-install-begins-again');
     await uncover(g.viewer, here);
-    await cards(here);
+    check(await cards(here), '9a-every-card-is-shown-there');
     const seen = await playIs(here, (s) => s.stop === 'Stop', 15_000);
+    const now9 = { there: await play(there), here: await play(here), cards: await here.evaluate(() => document.querySelectorAll('[data-tool-card]').length) };
     await inView(here, PLAY);
-    check(seen !== null && await click(here, STOP) && await until(() => programs().length === 0, 20_000, 250), '9b-and-is-stopped-from-the-other-machine', words({ seen, programs: programs().length }));
+    await here.shot(join(OUT, '9b-seen-from-the-other-machine.png'));
+    check(seen !== null && await click(here, STOP) && await until(() => programs().length === 0, 20_000, 250), '9b-and-is-stopped-from-the-other-machine', words({ seen, now9, programs: programs().length }));
+    await here.shot(join(OUT, '9-stopped-from-the-other-machine.png'));
 } catch (error) {
     check(false, 'the-row-ran-to-its-end', `${error.stack ?? error}`);
     if (live) for (const s of [live.host, live.viewer]) await s.page?.shot(join(OUT, `at-the-failure-${s.name}.png`)).catch(() => {});

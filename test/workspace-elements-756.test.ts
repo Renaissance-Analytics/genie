@@ -8,6 +8,7 @@ import { planSave, type LiveModel } from '../src/core/workspace-save.js';
 import { SCHEMA_REVISION } from '../src/core/workspace-model.js';
 import { elementSourcesFor, liveModelWithElements } from '../src/main/workspace-save-sources.js';
 import { WorkspaceSave, type SaveFs, type SaveGit } from '../src/main/workspace-save-host.js';
+import { withProjectJson } from './helpers/project-json.js';
 
 /**
  * THE WRITERS (Tynn #756, PR3): a workspace's services, workspace settings and agents' IssueWatch as what a repo keeps of
@@ -285,7 +286,7 @@ describe('through Save to repo', () => {
         agents: [{ name: 'lift', issueWatch: { delivery: 'push', kinds: ['issue.new'] } }],
     });
     const saver = (files: Record<string, string>, writes: [string, string][]) => {
-        const fs: SaveFs = { async folderProblem() { return null; }, async makeFolder() {}, async readText(p) { return files[p] ?? null; }, async writeTextAtomic(p, t) { writes.push([p, t]); files[p] = t; } };
+        const fs: SaveFs = withProjectJson({ async folderProblem() { return null; }, async makeFolder() {}, async readText(p: string) { return files[p] ?? null; }, async writeTextAtomic(p: string, t: string) { writes.push([p, t]); files[p] = t; } });
         const git: SaveGit = { async fetchUpstream() { return { ok: true }; }, async upstream() { return null; }, async mergeBase() { return null; }, async show() { return null; } };
         return new WorkspaceSave({ fs, git, liveModel: liveModelWithElements(read(files), sources, WS) });
     };

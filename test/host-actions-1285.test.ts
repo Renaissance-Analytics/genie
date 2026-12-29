@@ -16,7 +16,7 @@ import { rendererSources, scanAsking } from './helpers/host-actions-scan.js';
 const NOT_YET = new Map<string, number>([
     ['App.tsx', 1],
     ['DoctorApp.tsx', 1],
-    ['components/AddForms.tsx', 7],
+    ['components/AddForms.tsx', 6],
     ['components/BrowserQuestionModal.tsx', 1],
     ['components/BrowserSitesRow.tsx', 2],
     ['components/CommandWindow.tsx', 1],
@@ -43,8 +43,6 @@ const NOT_YET = new Map<string, number>([
     ['components/TerminalCell.tsx', 1],
     ['components/TitleBar.tsx', 1],
     ['components/TynnProjectLink.tsx', 1],
-    // Its form to add a repo: with the other forms.
-    ['components/Workspace.tsx', 1],
 ]);
 
 /**

@@ -24,7 +24,7 @@ import { newlyLeftOut, type McpLeftOut } from '../core/codex-not-used.js';
 import { isOsAgent, OS_WORKSPACE, withOsAgentPolicy } from '../core/os-agent.js';
 import { folderName } from '../core/workspace-name.js';
 import { envFileName } from '../core/dotenv.js';
-import { slugsFor } from '../core/address.js';
+import { AwakeSlugs, slugsFor } from '../core/address.js';
 import { WorkspaceMailVisibility, hibernatedRecipientRefusal, resolveAddress as resolveMailAddress } from '../core/inbox.js';
 
 /**
@@ -981,8 +981,8 @@ export class Registry {
         return true;
     }
 
-    workspaceSlugs(): Map<string, string> {
-        return slugsFor(this.listWorkspaces().map((w) => ({ id: w.id, path: w.path, name: this.#namer(w.path) })));
+    workspaceSlugs(): AwakeSlugs {
+        return new AwakeSlugs(this.#named());
     }
 
     listWorkspaces(): readonly WorkspaceRecord[] {
@@ -1003,8 +1003,12 @@ export class Registry {
         const visible = this.listAgents().filter((r) => workspaceScope === undefined || r.workspaceId === workspaceScope);
         if (resolveMailAddress(text, visible, this.workspaceSlugs()).kind !== 'none') return null;
         const asleep = new Set(this.#workspaces.filter((w) => w.asleep === true).map((w) => w.id));
-        const slugs = slugsFor(this.#workspaces.map((w) => ({ id: w.id, path: w.path, name: w.asleep === true ? w.hibernatedName ?? folderName(w.path) : this.#namer(w.path) })));
-        return hibernatedRecipientRefusal(text, this.#agents, asleep, slugs, workspaceScope);
+        return hibernatedRecipientRefusal(text, this.#agents, asleep, slugsFor(this.#named()), workspaceScope);
+    }
+
+    /** Every workspace by the name its address is made of; a hibernated one by its last, for its folder is not read. */
+    #named(): { id: string; path: string; name: string; asleep: boolean }[] {
+        return this.#workspaces.map((w) => ({ id: w.id, path: w.path, asleep: w.asleep === true, name: w.asleep === true ? w.hibernatedName ?? folderName(w.path) : this.#namer(w.path) }));
     }
 
     /** Every agent record, for the same. */
@@ -1024,7 +1028,10 @@ export class Registry {
 
     #emit(): void {
         const snapshot = this.snapshot();
-        for (const listener of this.#listeners) listener(snapshot);
+        // Each is told, though one before it failed (a full disk, Tynn #1362); the first failure is still the caller's to hear.
+        let failed: { error: unknown } | null = null;
+        for (const listener of this.#listeners) { try { listener(snapshot); } catch (error) { failed ??= { error }; } }
+        if (failed) throw failed.error;
     }
 
     /** One agent's record changed: the estate snapshot, then that agent's own listeners. */

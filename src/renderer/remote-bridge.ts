@@ -1,6 +1,7 @@
 import type { ApprovalAnswered } from '../core/approval-answering.js';
 import type { AnswerReply, GuidesReply, RecordReply, ReportReply, ReviewsReply, RunReply, ScopeReply } from '../core/compliance-view.js';
 import type { ActivityFeed } from '../core/activity-feed.js';
+import type { ActivityCleared } from '../core/activity-log.js';
 import { SHARED_SITES_EVENT, type SharedSitesAnswer } from '../core/shared-sites.js';
 import { hasFullControl } from '../core/full-control.js';
 import { fillDeferredVisuals, type VisualPartAnswer, type VisualPostOnWire } from '../core/question-visual-parts.js';
@@ -11,7 +12,7 @@ import type { RepoListing } from '../core/github.js';
 import type { TynnWatchEvent, TynnWatchKind } from '../core/local-tynn-watch.js';
 import { LOCAL_FRAME_LIMIT_BYTES } from '../core/local-frame.js';
 import type { AgentPushPayload } from '../core/agent-push-wire.js';
-import { ACTIVITY_LOG_EVENT, BATON_EVENT, COMPANION_EVENT, COMPLIANCE_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, TYPING_EVENT, parseMessage, type BatonEvent, type ResultCode, type CompanionEvent, type ComplianceEvent, type AuthRequest, type ClientTransport, type ControlMethod, type RemoteMethod, type WireMessage } from '../core/remote-protocol.js';
+import { ACCOUNTS_EVENT, ACTIVITY_LOG_EVENT, BATON_EVENT, COMPANION_EVENT, COMPLIANCE_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, TYPING_EVENT, parseMessage, type BatonEvent, type ResultCode, type CompanionEvent, type ComplianceEvent, type AuthRequest, type ClientTransport, type ControlMethod, type RemoteMethod, type WireMessage } from '../core/remote-protocol.js';
 import { NO_FILES, type AgentDetail, type CloneOffersReply, type GenieBridge, type GenieSnapshot, type SignInResult, type UpdateState } from './bridge.js';
 import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from './features.js';
 import { FRAME_TOO_LARGE, isFeaturesRevision } from '../core/remote-frame.js';
@@ -23,6 +24,7 @@ import { bytesToBase64 } from '../core/mobile.js';
 import { BATON_REFUSAL } from '../core/remote.js';
 import { refusalSkew, shownBuild, welcomeSkew, type HostSkew } from '../core/host-version.js';
 import { CAP_AGENT_WINDOW, CAP_ANSWER_PARTS, capability, hostUpdate, negotiate, offerOf, remoteOffer, supports, type HostUpdateAnswer, type HostUpdateView, type Negotiated, type ProtocolOffer } from '../core/protocol-version.js';
+import { CAP_HOST_ERRORS } from '../core/host-errors.js';
 import { CAP_ELEVATION_PROMPT, ELEVATION_ANSWER_METHOD, ELEVATION_EVENT, elevationPromptEvent } from '../core/elevation.js';
 import { UPLOAD_CHUNK_BYTES, WindowReceiver, type WindowCursor, type WindowRows } from '../core/mobile-wire.js';
 import type { TimedEvent } from '../core/stream-view.js';
@@ -179,7 +181,8 @@ export interface RemoteOptions {
     /**
      * THIS CLIENT SHOWS GENIE'S PASSWORD PROMPT (Tynn #973): it says so in its hello (CAP_ELEVATION_PROMPT), and the host
      * asks it, and only it, for the administrator password of an elevated step it clicked. The main window and a window
-     * driving another machine; never a phone or the question window.
+     * driving another machine; never a phone or the question window. The same windows are shown the errors the host survived
+     * (CAP_HOST_ERRORS, Tynn #1362).
      */
     readonly elevationPrompt?: true;
 }
@@ -232,7 +235,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
     /** Which method each pending call asked: an older host's bare refusal names the method, never the id (Tynn #894). */
     const pendingMethods = new Map<number, string>();
     let nextId = 0;
-    const offer = options.protocol ?? remoteOffer('client', null, options.elevationPrompt ? [capability(CAP_ELEVATION_PROMPT, 1)] : []);
+    const offer = options.protocol ?? remoteOffer('client', null, options.elevationPrompt ? [capability(CAP_ELEVATION_PROMPT, 1), capability(CAP_HOST_ERRORS, 1)] : []);
     let closed = false;
     const events = new Map<string, Set<(payload: unknown) => void>>();
     const on = (channel: string, listener: (payload: unknown) => void): (() => void) => {
@@ -640,6 +643,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         // THE ACCOUNT CHIPS (Tynn #895): the host's account book, for every client. A host that cannot answer (an older one
         // says `unsupported`) is shown as nothing known, a refusal in its words, and an offer not dismissed.
         accounts: async () => { const r = await call('accounts.list'); return r.ok ? (r.value as AccountsSnapshot | null) : null; },
+        ...(local ? {} : { onAccountsChanged: (listener: () => void) => on(ACCOUNTS_EVENT, () => { listener(); }) }),
         accountsAct: (action: AccountsAction) => answer<AccountsActResult>('accounts.act', action),
         dismissSwitchOffer: async (id: string) => { const r = await call('accounts.dismissOffer', id); return r.ok && r.value === true; },
         // THE COUNCILS (Tynn #867): what the host answers this caller; a refusal is thrown in the host's words. The host says they changed.
@@ -668,11 +672,12 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
          * THE ACTIVITY HISTORY (Tynn #1139): genie-host's log, read whole as this person has it, and what this person saw,
          * posted. The host says it changed (this machine's windows on their own channel); the window reads it again, and
          * once as it binds, so a window that reconnected to a restarted host reads what that host kept. A host that cannot
-         * answer (an older one says `unsupported`) is no history, and nothing is seen.
+         * answer (an older one says `unsupported`) is no history, and nothing is seen; a clear is refused in words, and the rows stay.
          */
         activityLog: {
             list: async () => { const r = await call('activityLog.list'); return r.ok && Array.isArray(r.value) ? (r.value as SoundCues) : null; },
             see: async (what) => { const r = await call('activityLog.see', what); return r.ok && r.value === true; },
+            clear: (ids) => answer<ActivityCleared>('activityLog.clear', { ids }),
             subscribe: (onChange) => {
                 let live = true;
                 const off = on(local ? LOCAL_EVENTS.activityLog : ACTIVITY_LOG_EVENT, () => { if (live) onChange(); });

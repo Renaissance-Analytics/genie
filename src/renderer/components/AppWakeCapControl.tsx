@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
+import { useTyped } from '../typed.js';
 import { Input, Switch } from '@particle-academy/react-fancy';
 import { APP_LIMITS, parseAppWakeCap, type AppWakeCap } from '../../core/app-inbox.js';
 import { HostButton } from './HostButton.js';
@@ -25,16 +26,19 @@ export interface AppWakeCapControlProps {
 export function AppWakeCapControl({ agentId, agentName, cap, onSet, outcome }: AppWakeCapControlProps) {
     const unlimited = cap === 'unlimited';
     const shown = unlimited ? String(APP_LIMITS.wakeTurns) : String(cap);
-    const [draft, setDraft] = useState(shown);
-    // The host's answer replaces what was typed: a change made on another window is shown here too.
-    useEffect(() => { setDraft(shown); }, [shown]);
+    // A change made on another window is shown here too, unless a number is being typed (Tynn #1287).
+    const { value: draft, put: setDraft } = useTyped(shown);
 
     const text = draft.trim();
     const parsed = parseAppWakeCap(/^-?\d+(\.\d+)?$/.test(text) ? Number(text) : null);
     const changed = text !== shown;
     const refusal = !unlimited && changed && !parsed.ok ? parsed.reason : null;
     const row = useRef<HTMLDivElement>(null);
-    const send = (): unknown => (unlimited || !changed || !parsed.ok ? undefined : onSet(parsed.cap));
+    const send = (): unknown => {
+        if (unlimited || !changed || !parsed.ok) return undefined;
+        setDraft(String(parsed.cap));
+        return onSet(parsed.cap);
+    };
     const help = `How many times an hour mail from this workspace’s apps may start a turn for ${agentName}. Mail is kept either way.`;
 
     return (
@@ -45,7 +49,7 @@ export function AppWakeCapControl({ agentId, agentName, cap, onSet, outcome }: A
                 type="number"
                 min={1}
                 step={1}
-                value={draft}
+                value={unlimited ? shown : draft}
                 disabled={unlimited}
                 onValueChange={setDraft}
                 onKeyDown={(event) => { if (event.key === 'Enter') row.current?.querySelector<HTMLButtonElement>('[data-action="app-wake-cap-set"]')?.click(); }}
@@ -58,7 +62,7 @@ export function AppWakeCapControl({ agentId, agentName, cap, onSet, outcome }: A
                 Set
             </HostButton>
             <span className="flex items-center gap-1.5 text-[var(--fg-2)]">
-                <HostChoice action="agent.setting" of={`${agentId} app-wake-cap`} value={cap} run={onSet}>{({ change, busy }) => <Switch checked={unlimited} disabled={busy} onCheckedChange={(on) => change(on ? 'unlimited' : APP_LIMITS.wakeTurns)} aria-label={`No limit on app mail turns for ${agentName}`} />}</HostChoice>
+                <HostChoice action="agent.setting" of={`${agentId} app-wake-cap`} value={cap} run={(to) => onSet(to)}>{({ change, busy }) => <Switch checked={unlimited} disabled={busy} onCheckedChange={(on) => change(on ? 'unlimited' : APP_LIMITS.wakeTurns)} aria-label={`No limit on app mail turns for ${agentName}`} />}</HostChoice>
                 No limit
             </span>
             {refusal ? <span data-app-wake-cap-refusal="" className="text-[11px] text-[var(--warning)]">{refusal}</span> : null}

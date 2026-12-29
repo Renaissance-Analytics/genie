@@ -1,8 +1,9 @@
+import { DOTNET_RECIPES, PYTHON_RECIPES } from './language-lists.js';
 import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
-import { DOTNET_RECIPES, dotnetArchiveName, dotnetDownloadUrl, dotnetReleasesUrl } from '../../src/core/dotnet-versions.js';
+import { dotnetArchiveName, dotnetDownloadUrl, dotnetReleasesUrl } from '../../src/core/dotnet-versions.js';
 import { PHP_INI_EXTENSIONS, PHP_RECIPES, PHP_WINDOWS_RELEASES_JSON, phpBuildUrls, phpZipName } from '../../src/core/php-versions.js';
-import { PYTHON_PROOF_ARGS, PYTHON_RECIPES, PYTHON_WIN_INDEX, pythonArchiveName, pythonDownloadUrl } from '../../src/core/python-versions.js';
+import { PYTHON_PROOF_ARGS, PYTHON_WIN_INDEX, pythonArchiveName, pythonDownloadUrl } from '../../src/core/python-versions.js';
 import { currentLinkDir, type DefaultLang } from '../../src/core/toolchain-defaults.js';
 import { installDotnetVersion, listDotnetVersions, managedDotnet, removeDotnetVersion, type DotnetVersionsPorts } from '../../src/main/dotnet-versions.js';
 import { installPhpVersion, listPhpVersions, managedPhp, removePhpVersion, type PhpVersionsFs, type PhpVersionsPorts, type SitePin } from '../../src/main/php-versions.js';

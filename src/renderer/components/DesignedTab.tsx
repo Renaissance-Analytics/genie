@@ -51,14 +51,18 @@ export function DesignedTab({ tab, tabs, renderPanel, press, onSave, looking = f
     };
     const areas = areaNames(layout.areas);
     return (
-        <HostChoice {...press} during="design" value={tabs} run={save} open>{({ change, busy, says }) => {
+        <HostChoice {...press} during="design" value={tabs} run={(next) => save(next)} open>{({ change, busy, says }) => {
         const ask = (next: TabsState, after: (saved: boolean) => void = () => {}): void => { setNotice(null); then.current = after; change(next); };
         const onLayout = (to: LayoutId): void => {
             const { state, dropped } = setLayout(tabs, tab.id, to), one = dropped.length === 1;
             ask(state, (saved) => { if (saved && dropped.length > 0) setNotice(`${dropped.length} panel${one ? '' : 's'} did not fit the new grid and ${one ? 'was' : 'were'} removed`); });
         };
-        // One that was not saved is there again to be tried, by Enter alone: leaving the field does not ask it once more.
-        const rename = (name: string): void => { setNaming(null); ask(renameTab(tabs, tab.id, name), (saved) => { refused.current = saved ? null : name; if (!saved) setNaming(name); }); };
+        // The field stays with what was typed until it is saved (Tynn #1287). One that was not is tried again by Enter alone: leaving the field does not ask it once more.
+        const rename = (name: string): void => {
+            if (busy) return;
+            if (name.trim() === '' || name.trim() === tab.name) { setNaming(null); return; }
+            ask(renameTab(tabs, tab.id, name), (saved) => { refused.current = saved ? null : name; if (saved) setNaming(null); });
+        };
         return (
         <div data-designed-tab={tab.id} className="flex min-h-0 flex-1 flex-col">
             <div data-designer-bar="" className="flex h-9 shrink-0 items-center gap-2 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-3 text-[12px]">
@@ -71,6 +75,7 @@ export function DesignedTab({ tab, tabs, renderPanel, press, onSave, looking = f
                         value={naming}
                         onChange={(e) => setNaming(e.target.value)}
                         onKeyDown={(e) => { if (e.key === 'Enter') rename(naming); if (e.key === 'Escape') setNaming(null); }}
+                        aria-busy={busy || undefined}
                         onBlur={() => { if (naming !== refused.current) rename(naming); }}
                         className="rounded border border-[var(--border-1)] bg-transparent px-1.5 py-0.5"
                     />
