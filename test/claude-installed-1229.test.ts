@@ -130,7 +130,7 @@ describe('the copies other apps keep for themselves', () => {
         ['the same extension in Cursor', EXTENSION.replace('.vscode', '.cursor'), ['Cursor']],
         ['Claude desktop', DESKTOP, ['Claude desktop']],
         ['Claude desktop, installed as a Windows package', PACKAGED, ['Claude desktop']],
-        ['Claude desktop with its data in Claude-Data', `${LOCAL}\\Claude-Data\\${IN_BUILD}`, ['Claude desktop']],
+        ['Claude desktop as it is today, with its data in Claude-Data', `${LOCAL}\\Claude-Data\\claude_pzs8sxrjxfjjc\\${IN_BUILD}`, ['Claude desktop']],
         ['Claude desktop on a company\'s gateway', `${LOCAL}\\Claude-3p\\${IN_BUILD}`, ['Claude desktop']],
         ['the same, on Windows 10', `${PACKAGE}\\Local\\Claude-3p\\${IN_BUILD}`, ['Claude desktop']],
         ['the same, from an older version, in its package', `${PACKAGE}\\Roaming\\Claude-3p\\${IN_BUILD}`, ['Claude desktop']],
