@@ -101,12 +101,15 @@ describe('a start that is repaired', () => {
         expect([...box.querySelectorAll('[data-start-refused]')].map((r) => r.textContent)).toEqual(['No network.']);
     });
     it('is shown in a window that did not ask, for as long as the host updates the program it needs, and for no other program', async () => {
-        const at = (programAtWork: string | undefined) => draw(<StartFailureCard agentId={`a${n}`} failure={old} programAtWork={programAtWork} onFix={() => Promise.resolve({ ok: true })} />);
+        const at = (...programsAtWork: string[]) => draw(<StartFailureCard agentId={`a${n}`} failure={old} programsAtWork={programsAtWork} onFix={() => Promise.resolve({ ok: true })} />);
         await at('codex');
         expect(buttons()[0]!.disabled).toBe(false);
         await at('claude-code');
         expect([buttons()[0]!.disabled, buttons()[0]!.getAttribute('aria-busy')]).toEqual([true, 'true']);
-        await at(undefined);
+        // Beside another one, whichever began last (Tynn #1369).
+        await at('claude-code', 'php');
+        expect(buttons()[0]!.disabled).toBe(true);
+        await at();
         expect(buttons()[0]!.disabled).toBe(false);
     });
 });

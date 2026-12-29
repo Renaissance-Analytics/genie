@@ -2,12 +2,15 @@ import { Agent, request } from 'node:https';
 import { Readable } from 'node:stream';
 import type { ProxyRoute } from '../core/proxy-answer.js';
 import { rootsOfThisMachine } from './host-https-fetch.js';
+import { ended } from './spawn-exec.js';
 
 export interface DownloadLimits {
     /** The only hosts this may be asked of or sent on to (Tynn #984). Absent = any public one. */
     readonly hosts?: readonly string[];
     /** No answer by then is none: for a question a page waits on (Tynn #984). Absent = as long as a big installer may take. */
     readonly timeoutMs?: number;
+    /** Ends it, also while its bytes come in (Tynn #1369). */
+    readonly signal?: AbortSignal | undefined;
 }
 
 /** Public, checksum-verified installer downloads. Carries no cookies or account credentials across redirects. */
@@ -17,7 +20,8 @@ export function featureDownload(options: { proxyRoutes(url: string): readonly Pr
     const send = (url: string, agent: Agent, limits: DownloadLimits, hops = 0): Promise<Response> => new Promise((resolve, reject) => {
         let target: URL;
         try { target = publicDownloadTarget(url, limits); } catch (error) { reject(error); return; }
-        const ask = request(target, { method: 'GET', headers: { 'User-Agent': 'Genie installer', 'Accept-Encoding': 'identity' }, agent, rejectUnauthorized: true, signal: AbortSignal.timeout(limits.timeoutMs ?? 30 * 60_000) }, res => {
+        const { signal } = limits, late = AbortSignal.timeout(limits.timeoutMs ?? 30 * 60_000);
+        const ask = request(target, { method: 'GET', headers: { 'User-Agent': 'Genie installer', 'Accept-Encoding': 'identity' }, agent, rejectUnauthorized: true, signal: signal ? AbortSignal.any([signal, late]) : late }, res => {
             const status = res.statusCode ?? 0;
             if (status >= 300 && status < 400) {
                 const location = res.headers.location; res.destroy();
@@ -36,7 +40,7 @@ export function featureDownload(options: { proxyRoutes(url: string): readonly Pr
                 resolve(new Response(body, { status, headers }));
             } catch (error) { res.destroy(); reject(error); }
         });
-        ask.on('error', reject); ask.end();
+        ask.on('error', (error) => { reject(signal?.aborted ? ended() : error); }); ask.end();
     });
     const download = async (url: string, limits: DownloadLimits, hops = 0): Promise<Response> => {
         publicDownloadTarget(url, limits);
