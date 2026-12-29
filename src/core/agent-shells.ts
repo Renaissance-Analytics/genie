@@ -110,6 +110,8 @@ export function agentShells(rows: readonly TimedEvent[]): AgentShells {
 
         if (e.task) {
             reported = true;
+            // It works: no start, no end, and nothing the list shows (Tynn #1426).
+            if (e.task.event === 'progress') continue;
             const t = e.task;
             const shell = taskFor(t.taskId, t.toolUseId, at);
             if (t.taskType !== null) shell.kind = kindOf(t.taskType);

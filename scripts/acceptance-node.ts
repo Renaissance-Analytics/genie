@@ -17,7 +17,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, renameSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { NODE_LTS_DEFAULT } from '../src/core/node-versions.js';
+import { liveVersions } from './live-languages.js';
 import { installNodeVersion, managedNode, removeNodeVersion, type NodeVersionsPorts } from '../src/main/node-versions.js';
 import { httpFetchOver, nodePhpVersionsFs } from '../src/main/php-versions.js';
 const liveFetch = httpFetchOver(fetch);
@@ -38,7 +38,7 @@ async function main(): Promise<void> {
     const base = mkdtempSync(join(tmpdir(), 'genie-node-accept-'));
     const root = join(base, 'genie2-toolchain', 'node-versions');
     mkdirSync(root, { recursive: true });
-    const V = NODE_LTS_DEFAULT;
+    const V = (await liveVersions('node'))[0]!;
     const ports: NodeVersionsPorts = { platform: 'win32', root, fs: nodePhpVersionsFs(), run, fetchBytes: liveFetch.bytes, fetchText: liveFetch.text, progress: (s) => { if (s) console.log(`    … ${s}`); } };
 
     console.log(`1. a tampered SHASUMS256.txt`);

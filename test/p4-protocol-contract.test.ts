@@ -87,7 +87,7 @@ const ROWS: Partial<Record<RemoteMethod, readonly unknown[]>> = {
     // Client/host split step 2a (Tynn #895): the account chips, for every client.
     'accounts.list': [], 'accounts.act': [{ kind: 'rename', id: 'acct_1', label: 'Work' }], 'accounts.dismissOffer': ['offer_1'],
     // The activity history (Tynn #1139): this host keeps no log, and says so the same both ways.
-    'activityLog.list': [], 'activityLog.see': [{ ids: ['cue_1'] }], 'activityLog.probe': [{ action: { agentId: null, kind: 'ghci' } }],
+    'activityLog.list': [], 'activityLog.see': [{ ids: ['cue_1'] }], 'activityLog.clear': [{ ids: ['cue_1'] }], 'activityLog.probe': [{ action: { agentId: null, kind: 'ghci' } }],
     // The councils (Tynn #867): this host has none, and says so the same both ways.
     'councils.overview': [], 'councils.proposal': ['ui-kit', 'UI-0001'], 'councils.act': [{ kind: 'check' }],
     // Compliance (Tynn #510): this host does not answer it, and says so the same both ways.
@@ -130,6 +130,8 @@ Object.assign(ROWS, {
     'elevation.answer': ['prompt_none', null],
     // Tynn #1007 (2g-4e): this host has no registry files, and says so the same both ways.
     'registry.write': ['changeAgents', [{}]],
+    // Tynn #1370: this host writes no project.json, and says so the same both ways.
+    'projectJson.write': ['color', 'work', '#2563eb'],
 });
 type ResultFrame = Extract<WireMessage, { kind: 'result' }>;
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));

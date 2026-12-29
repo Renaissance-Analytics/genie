@@ -1,5 +1,6 @@
 import { join } from 'node:path';
-import { JAVA_ID, JAVA_RECIPES, compareJavaIdsDesc, javaArchiveName, javaDownloadUrl, javaIdOf, javaRelease, javaReleaseApiUrl, javaShaFromRelease, parseJavaVersion, type JavaArch } from '../core/java-versions.js';
+import { JAVA_ID, compareJavaIdsDesc, javaArchiveName, javaDownloadUrl, javaReleaseApiUrl, javaShaFromRelease, parseJavaVersion, type JavaArch } from '../core/java-versions.js';
+import { availableFrom, notOffered, offerOf, type AvailableVersion, type ListState } from '../core/language-releases.js';
 import { installArchive } from './archive-install.js';
 import type { Fetched, PhpVersionsFs } from './php-versions.js';
 import type { CommandRunner } from './toolchain-prober.js';
@@ -27,7 +28,9 @@ export interface JavaVersionsView {
     /** The java on PATH, or `null` when none answers. */
     readonly system: { readonly version: string } | null;
     /** Each LTS line's release for THIS OS. */
-    readonly available: ReadonlyArray<{ readonly version: string; readonly line: number; readonly installed: boolean }>;
+    readonly available: ReadonlyArray<AvailableVersion & { readonly line: number }>;
+    /** Who that list comes from and how old it is (Tynn #984). */
+    readonly list?: ListState;
     readonly installRefused?: string;
 }
 
@@ -65,21 +68,20 @@ export async function listJavaVersions(ports: JavaVersionsPorts): Promise<JavaVe
         // no java on PATH
     }
     if (ports.platform === 'darwin') return { managed, system, available: [], installRefused: NOT_HERE };
-    const os = ports.platform;
     const have = new Set(managed.map((m) => m.version));
-    return { managed, system, available: JAVA_RECIPES.map((r) => ({ version: javaIdOf(javaRelease(r, os)!), line: r.line, installed: have.has(javaIdOf(javaRelease(r, os)!)) })) };
+    return { managed, system, available: availableFrom('java', have) as Array<AvailableVersion & { readonly line: number }> };
 }
 
 export async function installJavaVersion(version: string, consent: boolean, ports: JavaVersionsPorts): Promise<JavaInstallOutcome> {
     if (consent !== true) return { kind: 'refused', reason: `Genie installs nothing without your go-ahead; Java ${version} was not installed` };
     if (ports.platform === 'darwin') return { kind: 'refused', reason: NOT_HERE };
     const os = ports.platform;
-    const recipe = JAVA_RECIPES.find((r) => javaRelease(r, os) === `jdk-${version}`);
-    if (!recipe) return { kind: 'refused', reason: `Genie has no installer for Java ${version} here; this release installs ${JAVA_RECIPES.map((r) => javaIdOf(javaRelease(r, os)!)).join(', ')}` };
+    const offer = offerOf('java', version);
+    if (offer === null) return { kind: 'refused', reason: notOffered('java', 'Java', version) };
     if (ports.fs.exists(binOf(join(ports.root, version), ports.platform, 'java'))) return { kind: 'already-installed', version };
     const release = `jdk-${version}`;
-    const file = javaArchiveName(recipe.line, release, os, ports.arch);
-    const url = javaDownloadUrl(recipe.line, release, os, ports.arch);
+    const file = javaArchiveName(Number(offer.line), release, os, ports.arch);
+    const url = javaDownloadUrl(Number(offer.line), release, os, ports.arch);
     return installArchive({
         label: `Java ${version}`, version, file, url, publisher: 'Adoptium', topFolder: release,
         expectedSha: async () => {

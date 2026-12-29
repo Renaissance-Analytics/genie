@@ -1,6 +1,7 @@
 import { join } from 'node:path';
-import { NODE_RECIPES, managedNodeVersions, nodeArchiveName, nodeBinaryRel, nodeDownloadSources, nodeNpmCliRel, nodeTopFolder, parseNodeVersion, type ManagedNode, type NodeArch, type NodePlatform } from '../core/node-versions.js';
+import { managedNodeVersions, nodeArchiveName, nodeBinaryRel, nodeDownloadSources, nodeNpmCliRel, nodeTopFolder, parseNodeVersion, type ManagedNode, type NodeArch, type NodePlatform } from '../core/node-versions.js';
 import { parseSha256Sums } from '../core/php-versions.js';
+import { availableFrom, notOffered, offerOf, type AvailableVersion, type ListState } from '../core/language-releases.js';
 import { installArchive } from './archive-install.js';
 import type { Fetched, PhpVersionsFs } from './php-versions.js';
 import type { CommandRunner } from './toolchain-prober.js';
@@ -31,8 +32,10 @@ export interface NodeVersionsView {
     readonly managed: ReadonlyArray<{ readonly version: string; readonly dir: string }>;
     /** The node on PATH, or `null` when none answers. */
     readonly system: { readonly version: string } | null;
-    /** What this release can install, and whether each is here already. */
-    readonly available: ReadonlyArray<{ readonly version: string; readonly installed: boolean }>;
+    /** What its vendor offers here now, and whether each is here already. */
+    readonly available: readonly AvailableVersion[];
+    /** Who that list comes from and how old it is (Tynn #984). */
+    readonly list?: ListState;
     /** Why nothing can be installed here, when that is so (no longer the case on any supported OS). */
     readonly installRefused?: string;
 }
@@ -66,7 +69,7 @@ export async function listNodeVersions(ports: NodeVersionsPorts): Promise<NodeVe
         // no node on PATH
     }
     const have = new Set(managed.map((m) => m.version));
-    return { managed, system, available: NODE_RECIPES.map((r) => ({ version: r.version, installed: have.has(r.version) })) };
+    return { managed, system, available: availableFrom('node', have) };
 }
 
 /**
@@ -76,7 +79,7 @@ export async function listNodeVersions(ports: NodeVersionsPorts): Promise<NodeVe
  */
 export async function installNodeVersion(version: string, consent: boolean, ports: NodeVersionsPorts): Promise<NodeInstallOutcome> {
     if (consent !== true) return { kind: 'refused', reason: `Genie installs nothing without your go-ahead; Node ${version} was not installed` };
-    if (!NODE_RECIPES.some((r) => r.version === version)) return { kind: 'refused', reason: `Genie has no installer for Node ${version}; this release installs ${NODE_RECIPES.map((r) => r.version).join(', ')}` };
+    if (offerOf('node', version) === null) return { kind: 'refused', reason: notOffered('node', 'Node', version) };
     const arch = ports.arch ?? 'x64';
     if (ports.fs.exists(join(ports.root, version, nodeBinaryRel(ports.platform)))) return { kind: 'already-installed', version };
     const file = nodeArchiveName(version, ports.platform, arch);

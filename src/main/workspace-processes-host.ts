@@ -41,7 +41,7 @@ export interface ProcessRestore {
 }
 
 /** The machine's: dropped, never applied. */
-const MACHINE_KEYS: ReadonlySet<string> = new Set(['id', 'workspaceId', 'cwd', 'wanted', 'changedAt', 'lastRunAt', 'lastRunStatus', 'pid', 'port']);
+const MACHINE_KEYS: ReadonlySet<string> = new Set(['id', 'workspaceId', 'cwd', 'wanted', 'changedAt', 'by', 'lastRunAt', 'lastRunStatus', 'pid', 'port']);
 const SCHEDULE_MACHINE_KEYS: ReadonlySet<string> = new Set(['lastRunAt', 'lastRunStatus']);
 const KNOWN_KEYS: ReadonlySet<string> = new Set(['$schema', 'command', 'folder', 'restart', 'schedule']);
 const SCHEDULE_KEYS: ReadonlySet<string> = new Set(['cron', 'kind', 'prompt', 'agent']);

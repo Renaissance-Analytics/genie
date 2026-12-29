@@ -5,6 +5,7 @@ import { scanForMachineState } from '../src/core/workspace-save-guard.js';
 import { planSave, type LiveModel, type SavePreview } from '../src/core/workspace-save.js';
 import { SaveToRepoView } from '../src/renderer/components/SaveToRepoDialog.js';
 import { workspaceSaveOps, type SaveFs, type SaveGit } from '../src/main/workspace-save-host.js';
+import { withProjectJson } from './helpers/project-json.js';
 
 /**
  * SITES, THROUGH SAVE TO REPO (Tynn #756, PR4): the rewrite happens on the way to the file, is told to the person (what became
@@ -21,7 +22,7 @@ const WORKSPACE = 'C:/_Projects/tynn.ai';
 function rig(project: Record<string, unknown>) {
     const disk: Record<string, string> = { [`${WORKSPACE}/project.json`]: `${JSON.stringify(project, null, 2)}\n` };
     const writes: [string, string][] = [];
-    const fs: SaveFs = { async folderProblem() { return null; }, async makeFolder() {}, async readText(p) { return disk[p] ?? null; }, async writeTextAtomic(p, t) { writes.push([p, t]); disk[p] = t; } };
+    const fs: SaveFs = withProjectJson({ async folderProblem() { return null; }, async makeFolder() {}, async readText(p: string) { return disk[p] ?? null; }, async writeTextAtomic(p: string, t: string) { writes.push([p, t]); disk[p] = t; } });
     const git: SaveGit = { async fetchUpstream() { return { ok: true }; }, async upstream() { return null; }, async mergeBase() { return null; }, async show() { return null; } };
     return { ops: workspaceSaveOps({ fs, git, pathOf: (id) => (id === 'tynn' ? WORKSPACE : null) }), writes };
 }

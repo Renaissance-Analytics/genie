@@ -10,7 +10,7 @@ export function CouncilChangeCard({ item, refused, onAnswer }: { item: DeckItem;
     if (item.answer.kind !== 'inline') return null;
     return (
         <div data-council-change={item.id} className="-m-3">
-            <ApprovalCard compact keys={false} heldAs={heldAs(item)} {...refusedOn(refused, item)} agentName={item.agentName ?? undefined} answering={null} lines={item.lines}
+            <ApprovalCard compact keys={false} heldAs={heldAs(item)} {...refusedOn(refused, item)} agentName={item.agentName ?? undefined} answering={null} lines={item.lines} weights={item.weights && { item: item.id, members: item.weights }}
                 approval={{ question: item.title, options: item.answer.options, why: whyBesides(item, refused) }} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} />
         </div>
     );

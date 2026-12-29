@@ -16,7 +16,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { RUST_RECIPES } from '../src/core/rust-versions.js';
+import { liveVersions } from './live-languages.js';
 import { httpFetchOver, nodePhpVersionsFs } from '../src/main/php-versions.js';
 const liveFetch = httpFetchOver(fetch);
 import { installRustVersion, listRustVersions, managedRust, removeRustVersion, type RustVersionsPorts } from '../src/main/rust-versions.js';
@@ -38,7 +38,7 @@ async function main(): Promise<void> {
         platform: 'win32', arch: 'x64', root, fs: nodePhpVersionsFs(), run,
         fetchBytes: liveFetch.bytes, fetchText: liveFetch.text, progress: (s) => { if (s) console.log(`    … ${s}`); },
     };
-    const V = RUST_RECIPES[0]!.version;
+    const V = (await liveVersions('rust'))[0]!;
     const pathBefore = userPath();
 
     console.log('1. a tampered sha256');
