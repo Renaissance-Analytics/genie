@@ -197,6 +197,16 @@ describe('the form (Tynn #752)', () => {
         act(() => { button('account-add-sign-in')!.click(); });
         expect(onAdd).toHaveBeenCalledWith({ kind: 'add-cloud', label: 'Work account', place: { ...AWS, models: { opus: 'example.opus-1' } }, activate: false });
     });
+    it('in a narrow window who pays is chosen from a list, for the names do not fit beside each other', () => {
+        draw('claude', true);
+        const list = box.querySelector<HTMLSelectElement>('select[data-add-account-paid-by]')!;
+        expect([...list.options].map((o) => o.textContent)).toEqual(['Subscription', 'Console', 'Cloud']);
+        act(() => { list.value = 'cloud'; list.dispatchEvent(new Event('change', { bubbles: true })); });
+        expect(field('profile')).not.toBeNull();
+        // One of the two is on the screen, never both.
+        expect(list.closest('[class~="sm:hidden"]')).not.toBeNull();
+        expect(cloud()!.closest('[class~="max-sm:hidden"]')).not.toBeNull();
+    });
     it('a name that cannot be one is said at its field, and nothing can be sent', () => {
         draw('claude', true);
         act(() => { cloud()!.click(); });
