@@ -1,6 +1,7 @@
 import { keyRefusedWords } from './account-key.js';
 import type { WaitingBadge } from './waiting.js';
 import { accountLine, type MoveAfter } from './account-move.js';
+import type { MoveHold } from './move-hold.js';
 import type { AccountPause } from './account-pause.js';
 import { minutesWords, type StalledTurn } from './hung-call.js';
 import { fullPlanView, type ChatPlanView } from './chat-plan.js';
@@ -87,7 +88,7 @@ export interface AgentRow {
     /** Its account is paused by the provider: said, with why. Absent/`null` = not paused. */
     accountPaused?: AccountPause | null | undefined;
     /** Tynn #1084: the account it is on, and the one it moves to (core/account-move.ts). Absent = not known. */
-    account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly whenQuiet?: true; readonly withWork?: true; readonly restarting?: true; readonly stays?: string } | undefined;
+    account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly whenQuiet?: true; readonly withWork?: true; readonly holds?: MoveHold; readonly restarting?: true; readonly stays?: string } | undefined;
     /** Background shells and tasks still running after its turn ended: it reads Working, not Idle. */
     background?: number | null | undefined;
     id: string;

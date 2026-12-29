@@ -2,7 +2,7 @@ import { HostButton, NO_ANSWER_MS, type HostAsk } from './HostButton.js';
 import { HostChoice, isNo } from './HostChoice.js';
 import { HostItem, HostMenu } from './HostMenu.js';
 import { RemoveAgentForm } from './RemoveAgentForm.js';
-import { accountLine } from '../../core/account-move.js';
+import { accountLine, MOVE_NOW_TITLE } from '../../core/account-move.js';
 import { formatRoute } from '../../core/route.js';
 import type { OutputStream } from '../../core/terminal-output-stream.js';
 import { outputViewObserver } from '../terminal-output-view.js';
@@ -645,7 +645,7 @@ function AgentViewBody({
 
     // THE ACCOUNT'S WORDS IN A NARROW BAR (Tynn #1297): at the top of the ⋯ menu, when they only tell. A move, a restart or an
     // account it stays on asks for the person's attention, and stays in the bar.
-    const accountSaid = session?.account ? accountLine({ label: session.account.label, movesTo: session.account.movesTo?.label, after: session.account.movesTo?.after, whenQuiet: session.account.movesTo?.whenQuiet, withWork: session.account.movesTo?.withWork, restarting: session.account.restarting }) : null;
+    const accountSaid = session?.account ? accountLine({ label: session.account.label, movesTo: session.account.movesTo?.label, after: session.account.movesTo?.after, whenQuiet: session.account.movesTo?.whenQuiet, withWork: session.account.movesTo?.withWork, holds: session.account.movesTo?.holds, restarting: session.account.restarting }) : null;
     const accountInMenu = barFolds(viewWidth) && menu.length > 0 && session?.account && !session.account.movesTo && !session.account.restarting && !session.account.stays ? accountSaid : null;
 
     // A tab the agent does not have falls back to its first one, rather than rendering an empty
@@ -918,6 +918,9 @@ function AgentViewBody({
                                     ? `Stays on ${session.account.label}: ${session.account.stays.why}`
                                     : accountSaid!.words}
                             </span>
+                        ) : null}
+                        {agent.fidelity === 'declared' && onMoveNow && session?.account?.movesTo?.holds && !session.account.stays ? (
+                            <HostButton action="accounts.move-now" of={agent.id} type="button" size="xs" className="shrink-0 whitespace-nowrap" data-action="move-held" title={MOVE_NOW_TITLE} run={() => onMoveNow(agent.id)}>Move now</HostButton>
                         ) : null}
                         {actions.moveNow && onMoveNow && session?.account?.stays ? (
                             // It does not move by itself: Restart starts it FRESH there, asked first (MoveFreshConfirm).

@@ -13,6 +13,7 @@ import type { SessionStore } from '@particle-academy/prism-harness';
 import { MESSAGE_WAIT_MS } from '../core/cli-readings.js';
 import { LiveReadings, planStepsOf } from '../core/live-readings.js';
 import { BackgroundCount, touchesBackground } from '../core/background-count.js';
+import { HoldReading, outOfRoom, type MoveHold } from '../core/move-hold.js';
 import { BLOCK_FAILED, CUT_TURN, permissionPromptsWith, RUN_FAILED, SETTING_CUT, SETTING_RESTARTED, ShellLinesGate, toolSettingOf, type ToolSetting } from '../core/shell-lines.js';
 import { helperEndWords, Helpers, type HelperMemo, type HelperView } from '../core/helpers.js';
 import { MOVE_BOUND_MS, MOVE_EDIT_MS, MOVE_GAP_MS, MOVE_SETTLE_MS, moveAfter, moveWhen, restartingWords, runningWords, type MoveAfter, type MoveWhen } from '../core/account-move.js';
@@ -22,7 +23,7 @@ import { askedLine, askWords, backIn, BringBack, lostWords, mergeCut, nothingToA
 import { cutWork, cutWorkWords, onlyTheTurn, type CutWork, type MoveCut, waitedFor } from '../core/cut-work.js';
 import { agentActionOf, type AgentActionKind } from '../core/agent-actions.js';
 import { RateLimitGate, type GateView, type LimitReading } from '../core/rate-limit-gate.js';
-import { resetsIn, type Headroom, type ReadingStamp } from '../core/headroom.js';
+import { resetsIn, type Headroom, type LimitWindow, type ReadingStamp } from '../core/headroom.js';
 import type { SaveNote } from '../core/save-note.js';
 import type { McpServerReport } from '../core/mcp-missing.js';
 import { codexConfigFiles, codexFileInvalid, codexFileProblem, codexGiven, codexLeftOutArgs, codexManagedFile, reportedAsGiven, type CodexGiven } from './codex-server-names.js';
@@ -775,6 +776,10 @@ interface Running {
     readings: LiveReadings;
     /** What it still has running in the background (core/background-count.ts), kept like the readings. */
     background: BackgroundCount;
+    /** What of it holds a move to another account (Tynn #1542, core/move-hold.ts), from which switch on, and when to look again. */
+    readonly holding: HoldReading;
+    switchSeen?: { readonly to: string; readonly at: number } | undefined;
+    holdLook?: { readonly at: number; readonly cancel: () => void } | undefined;
     /** Its helpers, folded from its rows as they arrive (Tynn #1426), and when the next of their ends is told. */
     readonly helpers: Helpers;
     helpersDue?: { readonly at: number; readonly cancel: () => void } | undefined;
@@ -1854,7 +1859,7 @@ export class SessionHost {
         const asksBack = record.provider === 'claude' && record.threadId !== null && (cutBefore === undefined ? hasThreadLog(this.#store(), record.id) : !nothingToAsk(cutBefore.cut));
         const startedAt = this.#clock();
         const runId = randomUUID();
-        const entry: Running = { session: null as unknown as AgentSession, provider: record.provider, rows, startedAt, runId, nextRowId: 0, sounded: new Set<string>(), mcp: mcpServers.map((s) => s.name), accepts: promptAcceptsFor(record.provider), resumed: Boolean(record.threadId), cancelDeclared: turnCancelFor(record.provider) === true, run: ++this.#runs, readings: new LiveReadings(), background: new BackgroundCount(), helpers: new Helpers(this.#helperLinks?.load(record.id) ?? []), marker: { id: `${record.id}:run`, event: { kind: 'run', resumed: Boolean(record.threadId), ...(how.quiet === true ? { quiet: true } : {}) }, at: startedAt }, numbered: null, ledger: null,
+        const entry: Running = { session: null as unknown as AgentSession, provider: record.provider, rows, startedAt, runId, nextRowId: 0, sounded: new Set<string>(), mcp: mcpServers.map((s) => s.name), accepts: promptAcceptsFor(record.provider), resumed: Boolean(record.threadId), cancelDeclared: turnCancelFor(record.provider) === true, run: ++this.#runs, readings: new LiveReadings(), background: new BackgroundCount(), holding: new HoldReading(), helpers: new Helpers(this.#helperLinks?.load(record.id) ?? []), marker: { id: `${record.id}:run`, event: { kind: 'run', resumed: Boolean(record.threadId), ...(how.quiet === true ? { quiet: true } : {}) }, at: startedAt }, numbered: null, ledger: null,
             ...(account ? { account, launchedConfigDir: accountLaunchDir(account) } : {}), ...(how.movedFrom ? { movedFrom: how.movedFrom } : {}),
             startRecord: record, cwd, ...(asksBack ? { readingCut: { known: cutBefore } } : {}), ...(lost || how.fromRecord !== undefined ? { readingRecord: true } : {}) };
 
@@ -1927,7 +1932,7 @@ export class SessionHost {
             // Its turns so far, known at start: the first turn after a relaunch numbers on at once (identity.ts lastTurn).
             ...(record.lastTurn !== undefined ? { turnsBefore: record.lastTurn } : {}),
             onRateLimit: (readings, message) => this.#limitReport(this.#runLogin(entry), readings, message),
-            ...(this.#onHeadroom ? { onHeadroom: (room: Headroom) => this.#onHeadroom!(record.provider, room, { ...this.#readingAccount(entry), runId }) } : {}),
+            onHeadroom: (room: Headroom) => { this.#onHeadroom?.(record.provider, room, { ...this.#readingAccount(entry), runId }); this.#roomRead(entry, room); },
             // Whose limit a rate-limit row is (Tynn #1084): the account this run is on when the reading comes.
             ...(entry.account ? { readingAccountLabel: () => this.#accountOn(entry)?.label ?? null } : {}),
             // Refused, it is not signed out: it needs another key (Tynn #1452).
@@ -2302,9 +2307,10 @@ export class SessionHost {
             const on = entry.account!;
             // One that cannot move is counted apart, with why it stays.
             const stays = this.#staysWhy(entry);
-            const when = stays === null ? this.#moveWhen(entry) : undefined, after = when && moveAfter(when), quiet = when === 'quiet', idle = when === 'work';
-            const key = `${on.id}|${stays ?? ''}|${quiet ? 'quiet' : idle ? 'work' : after ?? ''}`;
-            const seen = out.get(key) ?? { accountId: on.id, label: on.label, count: 0, ...(stays !== null ? { stays } : {}), ...(after ? { after } : {}), ...(quiet ? { whenQuiet: true as const } : {}), ...(idle ? { withWork: true as const } : {}) };
+            const when = stays === null ? this.#moveWhen(entry) : undefined, after = when && moveAfter(when), quiet = when === 'quiet', idle = when === 'work', holds = when === 'holds' ? this.#holds(entry) : null;
+            // Each that its own work holds is said by itself: what holds it, and until when.
+            const key = holds ? `holds|${entry.session.agentId}` : `${on.id}|${stays ?? ''}|${quiet ? 'quiet' : idle ? 'work' : after ?? ''}`;
+            const seen = out.get(key) ?? { accountId: on.id, label: on.label, count: 0, ...(stays !== null ? { stays } : {}), ...(after ? { after } : {}), ...(quiet ? { whenQuiet: true as const } : {}), ...(idle ? { withWork: true as const } : {}), ...(holds ? { holds, agentId: entry.session.agentId, name: this.#currentRecord?.(entry.session.agentId as AgentId)?.name ?? entry.startRecord?.name ?? entry.session.agentId } : {}) };
             seen.count += 1;
             out.set(key, seen);
         }
@@ -2420,7 +2426,7 @@ export class SessionHost {
         const when = to ? this.#moveWhen(entry) : undefined, after = when && moveAfter(when);
         // Moved here and not up yet, or moved back to where it was: each is said while it lasts (Tynn #1248).
         const restarting = entry.sayRunning === true;
-        return { account: { id: on.id, label: on.label, ...(to ? { movesTo: { id: to.id, label: to.label, ...(after ? { after } : {}), ...(when === 'quiet' ? { whenQuiet: true as const } : {}), ...(when === 'work' ? { withWork: true as const } : {}) } } : {}), ...(restarting ? { restarting: true as const } : {}) } };
+        return { account: { id: on.id, label: on.label, ...(to ? { movesTo: { id: to.id, label: to.label, ...(after ? { after } : {}), ...(when === 'quiet' ? { whenQuiet: true as const } : {}), ...(when === 'work' ? { withWork: true as const } : {}), ...(when === 'holds' ? { holds: this.#holds(entry)! } : {}) } } : {}), ...(restarting ? { restarting: true as const } : {}) } };
     }
 
     /** Tynn #1089: what the held agents on each provider's spent ACTIVE account are shown (core/active-out.ts); absent = nothing. */
@@ -2566,7 +2572,7 @@ export class SessionHost {
             // so its hold stays and what waited goes to the new process, never to the account that refuses it.
             const moves = entry.account !== undefined && entry.launchedConfigDir !== undefined && entry.launchedConfigDir !== accountLaunchDir(input.account);
             // Honest about where it is (Tynn #1084): until it has moved, it is still on the old account.
-            entry.session.accountSwitched(switchNoteFor({ to: input.account.label, from: entry.account?.label ?? input.account.label, movesLater: moves, whenQuiet: this.#goneBackFor(entry) !== null, withWork: moves && this.#moveWhen(entry) === 'work', headroom: input.headroom, nowMs: now }), input.headroom, !moves);
+            entry.session.accountSwitched(switchNoteFor({ to: input.account.label, from: entry.account?.label ?? input.account.label, movesLater: moves, whenQuiet: this.#goneBackFor(entry) !== null, withWork: moves && this.#moveWhen(entry) === 'work', holds: moves && this.#moveWhen(entry) === 'holds', headroom: input.headroom, nowMs: now }), input.headroom, !moves);
             if (moves) this.#scheduleMove(id);
             // Only a run on the new account can read the new account's room.
             else if (reader === null && entry.session.canReadRateLimits) reader = entry;
@@ -2864,7 +2870,41 @@ export class SessionHost {
             due: entry.moveWait?.due === true, last: entry.moveWait?.last === true,
             quiet: this.#goneBackFor(entry) === null ? undefined : this.#stillDoes(entry) === null,
             idle: this.#idles(entry),
+            holds: this.#holds(entry) !== null,
         });
+    }
+
+    /** The last figure of each limit window of an account, as its agents' own turns said it (Tynn #1542). */
+    readonly #windowsOf = new Map<string, Map<string, LimitWindow>>();
+
+    /** A run's reading: its account may have no room left for the helpers that hold its move. */
+    #roomRead(entry: Running, room: Headroom): void {
+        const id = this.#readingAccount(entry).accountId, windows = this.#windowsOf.get(id) ?? new Map<string, LimitWindow>();
+        for (const w of room.windows) windows.set(w.window, w);
+        this.#windowsOf.set(id, windows);
+        for (const [agentId, other] of this.#running) if (this.#elsewhere(other) !== null && this.#readingAccount(other).accountId === id) this.#scheduleMove(agentId);
+    }
+
+    /**
+     * ITS HELPERS AND COMMANDS HOLD THE MOVE (Tynn #1542), or `null`: nothing does, or the account it is on refuses it or is about to. Then it
+     * moves at once, and the new run starts them again (core/bring-back.ts).
+     */
+    #holds(entry: Running): MoveHold | null {
+        const to = this.#movesTo(entry);
+        if (to === null) { entry.switchSeen = undefined; return null; }
+        const now = this.#clock();
+        if (entry.switchSeen?.to !== to.id) entry.switchSeen = { to: to.id, at: now };
+        if (entry.session.signedOut || this.#gate.view(this.#runLogin(entry), now).state !== 'open') return null;
+        if (outOfRoom(this.#windowsOf.get(this.#readingAccount(entry).accountId)?.values() ?? [], now)) return null;
+        return entry.holding.at(entry.rows, entry.switchSeen.at, now).hold;
+    }
+
+    /** Time alone ends a hold: the move is looked at again then. */
+    #timeHold(agentId: AgentId, entry: Running): void {
+        const now = this.#clock(), at = this.#elsewhere(entry) === null || this.#holds(entry) === null ? null : entry.holding.at(entry.rows, entry.switchSeen!.at, now).next;
+        if (at === (entry.holdLook?.at ?? null)) return;
+        entry.holdLook?.cancel();
+        entry.holdLook = at === null ? undefined : { at, cancel: this.#schedule(at - now, () => { entry.holdLook = undefined; if (this.#running.get(agentId) === entry) { this.#scheduleMove(agentId, true); this.#emit(agentId); } }) };
     }
 
     /**
@@ -2887,7 +2927,7 @@ export class SessionHost {
      */
     #timeMove(agentId: AgentId, entry: Running): void {
         const when = this.#moveWhen(entry);
-        if (this.#elsewhere(entry) === null || when === 'quiet' || when === 'work' || moveAfter(when) !== undefined) {
+        if (this.#elsewhere(entry) === null || when === 'quiet' || when === 'holds' || when === 'work' || moveAfter(when) !== undefined) {
             clearTimeout(entry.moveWait?.timer);
             delete entry.moveWait;
             return;
@@ -2913,7 +2953,7 @@ export class SessionHost {
         const entry = this.#running.get(agentId);
         if (!entry || entry.releasing === true || !entry.session.running || entry.session.needsNewDriver || this.#elsewhere(entry) === null) return false;
         const when = this.#moveWhen(entry);
-        if (when === 'answer' || when === 'account' || when === 'quiet') return false;
+        if (when === 'answer' || when === 'account' || when === 'quiet' || when === 'holds') return false;
         if (entry.heldForMove !== true) { entry.heldForMove = true; this.#scheduleMove(agentId); }
         return true;
     }
@@ -2934,6 +2974,7 @@ export class SessionHost {
     #scheduleMove(agentId: AgentId, again = false): void {
         const entry = this.#running.get(agentId);
         if (!entry) return;
+        this.#timeHold(agentId, entry);
         this.#timeMove(agentId, entry);
         if (entry.moveLook) {
             if (!again) return;
@@ -2983,7 +3024,7 @@ export class SessionHost {
                 this.#sayFollows(entry);
                 if (when !== 'now') {
                     // Nothing waits here for a move that may be long in coming: what was held goes on in this run.
-                    if (when === 'answer' || when === 'account' || when === 'quiet') this.#releaseFromMove(agentId, entry);
+                    if (when === 'answer' || when === 'account' || when === 'quiet' || when === 'holds') this.#releaseFromMove(agentId, entry);
                     return;
                 }
             }
@@ -3004,7 +3045,8 @@ export class SessionHost {
 
     /** The Accounts chip names what each agent still does before it follows: it is told when that changed (Tynn #1428). */
     #sayFollows(entry: Running): void {
-        const does = this.#goneBackFor(entry) === null ? undefined : this.#stillDoes(entry) ?? undefined;
+        const hold = this.#goneBackFor(entry) === null && this.#moveWhen(entry) === 'holds' ? this.#holds(entry) : null;
+        const does = hold !== null ? `${hold.helpers}|${hold.commands}|${hold.until}` : this.#goneBackFor(entry) === null ? undefined : this.#stillDoes(entry) ?? undefined;
         if (entry.saidDoes === does) return;
         entry.saidDoes = does;
         this.#movesChanged();
@@ -4265,6 +4307,7 @@ export class SessionHost {
         this.#running.delete(agentId);
         // It was named as one that follows: it is not any more.
         if (entry.saidDoes !== undefined) this.#movesChanged();
+        entry.holdLook?.cancel();
         // Its process is in its account's folder until the stop is over (`runningIn`).
         if (entry.launchedConfigDir !== undefined) this.#stoppingIn.set(agentId, { provider: entry.provider, dir: entry.launchedConfigDir });
         // Its last rows (a cancelled approval, the reply the exit closes) are still on their way to the thread.
@@ -4799,6 +4842,7 @@ function rowAdded(entry: Running): void {
     const index = entry.rows.length - 1;
     entry.readings.added(entry.rows, index);
     entry.background.changed(entry.rows[index]!.event);
+    entry.holding.changed(entry.rows[index]!.event);
     if (entry.numbered !== null) {
         const state = { n: entry.numbered.n };
         entry.numbered.rows.push(numberRow(entry.rows[index]!, state));
@@ -4817,6 +4861,7 @@ function rowReplaced(entry: Running, before: StreamEvent): void {
     entry.readings.replaced(entry.rows, index, before);
     entry.background.changed(before);
     entry.background.changed(entry.rows[index]!.event);
+    entry.holding.changed(entry.rows[index]!.event);
     if (entry.numbered !== null) {
         // Only a turn, a stop or the earlier-rows marker carries or sets a number (core/turn-numbers.ts `numberRow`): a row
         // that was none of them and is none of them now (a reply growing, a tool call completing) keeps every number
