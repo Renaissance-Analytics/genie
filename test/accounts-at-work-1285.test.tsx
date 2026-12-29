@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
 import type { Root } from 'react-dom/client';
 import type { ComponentType } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -130,6 +131,16 @@ describe('what the host is doing with the accounts', () => {
         const place = { kind: 'bedrock', profile: 'example-work', region: 'us-west-2' } as const, cloud = pressOf({ kind: 'add-cloud', label: 'Studio', place }), program = (key: string) => pressOf({ kind: 'install-program', key });
         expect([cloud, /Studio|example|west/.test(JSON.stringify([cloud, program('cloud:Studio')]))]).toEqual([add('Studio'), false]);
         expect(program('cloud:Studio')).not.toEqual(program('cloud:Other'));
+    });
+});
+
+describe('what the host says of its accounts', () => {
+    it('has what is under way and, where an account on a cloud can be added, that it can (Tynn #752): on Linux and Windows, not on macOS', () => {
+        const source = readFileSync('src/main/genie-host.ts', 'utf8'), line = source.split('\n').find((l) => l.includes('const accountsSnapshot = '))!;
+        // The end of the host's own line, as it is, on each system.
+        const end = line.slice(line.lastIndexOf('...codexSignIns.failures()], ') + '...codexSignIns.failures()], '.length, line.lastIndexOf('});')).replaceAll(' as const', '');
+        const says = (platform: string): unknown => new Function('process', 'accountsAtWork', `return { ${end} };`)({ platform }, { list: () => ['under way'] });
+        expect(['linux', 'win32', 'darwin'].map(says)).toEqual([{ atWork: ['under way'], clouds: true }, { atWork: ['under way'], clouds: true }, { atWork: ['under way'] }]);
     });
 });
 
