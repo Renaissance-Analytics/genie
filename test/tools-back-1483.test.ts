@@ -1,10 +1,11 @@
 import { createServer, type Server } from 'node:http';
 import { createServer as createTlsServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { chatMessages } from '../src/core/chat-view.js';
 import { agentRecord, mintAgentId, type AgentId, type AgentRecord } from '../src/core/identity.js';
 import type { McpServerReport } from '../src/core/mcp-missing.js';
 import { HOLD_MAX_MS, REFUSED_GAP_MS, REFUSED_SPREAD_MS, REFUSED_WAIT_MAX_MS, REFUSED_WAIT_MIN_MS, REFUSED_WAIT_MS, refusedWaitMs, TOOLS_BACK_BOUND_MS } from '../src/core/mcp-wait.js';
@@ -463,6 +464,16 @@ describe('the moment it is restarted', { timeout: 30_000 }, () => {
         w.ask();
         await step(TOOLS_BACK_BOUND_MS + 600_000);
         expect(w.answers).toEqual([]);
+    });
+
+    it('what the person is told of it stands in the chat, not in the stream alone', async () => {
+        const w = world();
+        const shown = () => chatMessages({ agent: { ...w.record, fidelity: 'declared' }, session: w.host.probe(w.id), rows: w.host.rowsFor(w.id) }).map((m) => m.text);
+        w.host.notice(w.id, 'Only for the stream.');
+        w.host.notice(w.id, 'The tools of tynn are not there yet.', { chat: true });
+        expect(shown()).toEqual(['The tools of tynn are not there yet.']);
+        const host = await readFile(new URL('../src/main/genie-host.ts', import.meta.url), 'utf8');
+        expect(host.slice(host.indexOf('hostMcpRecovery({')).split('\n')[1]).toContain('host.notice(id as AgentId, text, { chat: true })');
     });
 
     it('its run ends meanwhile: no', async () => {
