@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { WORKSPACE_PALETTE } from '../src/core/workspace-color.js';
 import { WorkspaceColors } from '../src/main/workspace-color-host.js';
+import { withProjectJson } from './helpers/project-json.js';
 
 /**
  * WORKSPACE COLOURS IN MAIN (genie#1300): every workspace without a colour gets one, written into ITS project.json
@@ -14,11 +15,13 @@ const manifest = (name: string, extra: Record<string, unknown> = {}) => `${JSON.
 function rig(files: Record<string, string>) {
     const writes: string[] = [];
     let changed = 0;
-    const fs = {
+    const fs = withProjectJson({
         readText: async (path: string) => files[path] ?? null,
         writeTextAtomic: async (path: string, text: string) => { writes.push(path); files[path] = text; },
-    };
-    const colors = new WorkspaceColors({ fs, onChanged: () => { changed += 1; } });
+    });
+    // The window's pass, which asks genie-host's to write (Tynn #1370).
+    const host = new WorkspaceColors({ fs, change: fs.changeProjectJson, onChanged: () => {} });
+    const colors = new WorkspaceColors({ fs, change: fs.changeProjectJson, assign: (w, color) => host.keep(w.path, color), onChanged: () => { changed += 1; } });
     return { files, writes, colors, changed: () => changed };
 }
 

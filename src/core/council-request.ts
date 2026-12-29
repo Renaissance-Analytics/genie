@@ -1,9 +1,10 @@
 import { canonicalize, CouncilError, digest, PRESETS, type Preset } from './council/index.js';
-import { COUNCIL_APPROVE, COUNCIL_DECK_PREFIX, oneLine } from './council-deck.js';
+import { COUNCIL_APPROVE, COUNCIL_ASK_PREFIX, oneLine } from './council-deck.js';
+import { weightsSaid, type Chosen } from './council-weights.js';
 import { ruleLines, rulesFor, type CharterRules, type RuleLine, type StartRule, type WorkflowRules } from './council-page.js';
 import { charterEditOf } from './council-settings.js';
 import type { ApprovalOption } from './approval.js';
-import type { DeckItem } from './deck.js';
+import type { DeckItem, DeckLine } from './deck.js';
 
 /**
  * AN AGENT ASKS FOR A COUNCIL (Tynn #867 part 2). Pure: what it may ask, every rule that comes of it, and the one card the
@@ -96,16 +97,20 @@ export function unusualIn(ask: CouncilAsk, asker: string, { charter, workflow: w
     return said;
 }
 
-/** One request on the Deck, and nothing else's id starts so: a council's own items have its slug here, which holds no colon. */
-export const COUNCIL_ASK_PREFIX = `${COUNCIL_DECK_PREFIX}ask:`;
-export const isCouncilAsk = (id: string): boolean => id.startsWith(COUNCIL_ASK_PREFIX);
+export { isCouncilAsk } from './council-deck.js';
+/** It with the vote weights the person chose (Tynn #1288): what is approved, and made. */
+export const askWith = (ask: CouncilAsk, chosen: Chosen): CouncilAsk => ({ ...ask, members: ask.members.map((m) => ({ ...m, weight: chosen[m.id]?.to ?? m.weight })) });
+
 export const COUNCIL_DECLINE = 'decline';
 /** Genie stopped while it was making this one: the card is put away, and nothing is decided. */
 export const COUNCIL_CLOSE = 'close';
 
 export interface AskItemInput {
     readonly id: string;
+    /** As the agent asked it. */
     readonly ask: CouncilAsk;
+    /** The vote weights the person chose on the card instead. */
+    readonly chosen?: Chosen;
     readonly asker: { readonly id: string; readonly name: string };
     readonly face: (id: string) => AskFace;
     /** The person signed in; null: nobody it could belong to. */
@@ -123,11 +128,13 @@ export interface AskItemInput {
 
 /** The card: what is unusual, what the agent wrote, and every rule. */
 export function councilAskItem(input: AskItemInput): DeckItem {
-    const { ask, asker, face } = input, name = asker.name;
+    const { asker, face } = input, name = asker.name, ask = askWith(input.ask, input.chosen ?? {});
     const say = (label: string, text: string): RuleLine => ({ label, text }), wrote = (what: string, text: string) => say(`${name} wrote, ${what}`, oneLine(text));
     const rules = askedRules(ask, input.person ?? 'nobody'), usual = new Map(ruleLines(rulesFor(ask, input.person ?? 'nobody')!).map((l) => [l.label, l.text]));
     const default_ = rules.charter.default_weight;
-    const lines: RuleLine[] = [
+    const weights = ask.members.map((m, i) => ({ id: m.id, ...face(m.id), weight: m.weight ?? default_, asked: input.ask.members[i]!.weight ?? default_ }));
+    const lines: DeckLine[] = [
+        ...weightsSaid(weights),
         ...unusualIn(ask, asker.id, rules, face).map((text) => say('Unusual', text)),
         say('What you decide', input.stage === 'unfinished' ? `Nothing: this only puts the card away. Look at Councils for it first. ${name} is told that nobody knows how far it came.` : `Approve makes exactly this council, and it is yours. Don’t create ends the request. ${name} is told either way, with your note if you write one.`),
         ...(input.held !== null ? [say(name, `Not shown: ${input.held}`)] : [
@@ -135,7 +142,7 @@ export function councilAskItem(input: AskItemInput): DeckItem {
             wrote('name', ask.name), wrote('it decides', ask.domain), wrote('its proposals touch', ask.subjects.join(', ')), wrote('the kind it takes', ask.kind), ...(ask.why === null ? [] : [wrote('why', ask.why)]),
         ]),
         say('Project', ask.project),
-        say('Its members', ask.members.map((m) => `${face(m.id).name} (${face(m.id).workspace ?? 'gone'}, vote weight ${m.weight ?? default_})`).join(', ')),
+        { ...say('Its members', weights.map((m) => `${m.name} (${m.workspace ?? 'gone'}, vote weight ${m.weight})`).join(', ')), weights: true },
         ...(ask.steward === null ? [] : [say('Steward', face(ask.steward).name)]),
         ...ruleLines(rules).map((l) => (usual.get(l.label) === l.text ? l : say(l.label, `${l.text} (not the usual for ${ask.preset})`))),
     ];
@@ -146,6 +153,6 @@ export function councilAskItem(input: AskItemInput): DeckItem {
         id: `${COUNCIL_ASK_PREFIX}${input.id}:${shown}${input.failed ? `~${input.failed.n}` : ''}`,
         source: 'agent-question', agentId: asker.id, agentName: name, workspaceId: null,
         title: `${name} asks for a new council`, lines, blocking: true, priority: 'high', at: input.at,
-        answer: { kind: 'inline', options: input.stage === 'unfinished' ? [close] : input.stage === 'making' ? [] : input.cannot === null && input.held === null ? [approve, decline] : [decline] }, forwardedFrom: null, ...(why ? { why } : {}),
+        answer: { kind: 'inline', options: input.stage === 'unfinished' ? [close] : input.stage === 'making' ? [] : input.cannot === null && input.held === null ? [approve, decline] : [decline] }, forwardedFrom: null, ...(input.stage === 'waiting' ? { weights } : {}), ...(why ? { why } : {}),
     };
 }
