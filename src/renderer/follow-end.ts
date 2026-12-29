@@ -13,8 +13,8 @@ export interface FollowEnd {
 /**
  * A CHAT AT ITS END STAYS THERE (Tynn #1521). Watched is the layout itself, not the messages: a card below them, a queue, a line that
  * breaks anew in another width, less room for the chat. The end is put in view after the layout and before it is painted, so nothing is
- * seen to jump. It ends when the person scrolls up, and only then: an event that comes when the chat has grown meanwhile finds the
- * scroller away from the end too, where it was left.
+ * seen to jump. It ends when the person scrolls away, and only then: an event that comes when the chat has grown meanwhile finds
+ * the scroller away from the end too, but where it was left. At the very top it is the person: the page before is asked for there.
  */
 export function useFollowEnd(scroller: RefObject<HTMLElement | null>): FollowEnd {
     const on = useRef(true), left = useRef(0), watched = useRef<HTMLElement | null>(null), watch = useRef<ResizeObserver | null>(null);
@@ -22,7 +22,7 @@ export function useFollowEnd(scroller: RefObject<HTMLElement | null>): FollowEnd
     const toEnd = (): void => { on.current = true; if (scroller.current) put(scroller.current); };
     const scrolled = (el: HTMLElement): boolean => {
         const end = atThreadEnd(el.scrollTop, el.scrollHeight, el.clientHeight);
-        on.current = end || (on.current && el.scrollTop >= left.current - 1);
+        on.current = end || (on.current && el.scrollTop > 0 && Math.abs(el.scrollTop - left.current) <= 1);
         if (on.current && !end) put(el); else left.current = el.scrollTop;
         return on.current;
     };

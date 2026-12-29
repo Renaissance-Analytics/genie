@@ -118,7 +118,7 @@ describe('2 — the chat follows a reply as it grows', () => {
         // The one scroll effect: it follows to the end when the reader is there, keyed on followKey (and on the live
         // window's size, core/chat-window.ts, and what is first in it, so a page of history keeps the reader's place) —
         // never on a message count.
-        expect(src.match(/if \(followRef\.current\) \{ el\.scrollTop = el\.scrollHeight; return; \}[^}]*\}, \[followKey, lines, shown\[0\]\?\.id, [^\]]*\]\);/g) ?? []).toHaveLength(1);
+        expect(src.match(/if \(followRef\.current\) \{ toEnd\(\); return; \}[^}]*\}, \[followKey, lines, shown\[0\]\?\.id, [^\]]*\]\);/g) ?? []).toHaveLength(1);
         expect(src).not.toMatch(/\[thread\?\.agentId, messageCount\]/);
     });
 });
