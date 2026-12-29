@@ -130,8 +130,8 @@ describe('a press the host never answered ends when the host shows its outcome',
 
     it.each(Object.entries(ENDS) as [HostActionName, readonly [HostSays, HostSays]][])('%s: its outcome ends it; the same said again, another one’s, or nothing said, does not', (action, [before, now]) => {
         // An agent is mounted by its workspace and name: it has no id before.
-        // An account being added goes by the name it was given: it has no id before either (Tynn #1452).
-        const of = (id: string) => (action === 'agent.mount' ? `ws/${id}` : action === 'accounts.keep-key' ? `add ${id === 'a' ? 'One' : 'Other'}` : id);
+        // An account being added goes by a mark of the name it was given: it has no id before either (Tynn #1452).
+        const of = (id: string) => (action === 'agent.mount' ? `ws/${id}` : action === 'accounts.keep-key' ? askedOf({ kind: 'use-another', method: 'console', label: id === 'a' ? 'One' : 'Other' }) : id);
         expect(pressOver(action, of('a'), before, now)).toBe(true);
         expect(pressOver(action, of('a'), before, before)).toBe(false);
         // Pressed while it already read so: that is not this press's outcome.

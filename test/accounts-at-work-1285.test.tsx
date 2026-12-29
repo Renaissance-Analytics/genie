@@ -135,12 +135,14 @@ describe('what the host is doing with the accounts', () => {
 });
 
 describe('what the host says of its accounts', () => {
-    it('has what is under way and, where an account on a cloud can be added, that it can (Tynn #752): on Linux and Windows, not on macOS', () => {
+    it('has what is under way and, where an account on a cloud can be added, that it can (Tynn #752), its AWS profile set up too (Tynn #1462): on Linux and Windows, not on macOS; and that it keeps API keys, where it does (Tynn #1452)', () => {
         const source = readFileSync('src/main/genie-host.ts', 'utf8'), line = source.split('\n').find((l) => l.includes('const accountsSnapshot = '))!;
         // The end of the host's own line, as it is, on each system.
         const end = line.slice(line.lastIndexOf('...codexSignIns.failures()], ') + '...codexSignIns.failures()], '.length, line.lastIndexOf('});')).replaceAll(' as const', '');
-        const says = (platform: string): unknown => new Function('process', 'accountsAtWork', `return { ${end} };`)({ platform }, { list: () => ['under way'] });
-        expect(['linux', 'win32', 'darwin'].map(says)).toEqual([{ atWork: ['under way'], clouds: true }, { atWork: ['under way'], clouds: true }, { atWork: ['under way'] }]);
+        const says = (platform: string, keysKept: boolean): unknown => new Function('process', 'accountsAtWork', 'keysKept', `return { ${end} };`)({ platform }, { list: () => ['under way'] }, keysKept);
+        const all = { atWork: ['under way'], clouds: true, awsSetUp: true };
+        expect(['linux', 'win32', 'darwin'].map((p) => says(p, false))).toEqual([all, all, { atWork: ['under way'] }]);
+        expect(says('linux', true)).toEqual({ ...all, keys: true });
     });
 });
 
