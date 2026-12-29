@@ -172,6 +172,18 @@ describe('SessionHost: a launch a sign-in refused, and who runs in an account\'s
         expect(w.host.runningIn(B.configDir!)).toBe(0);
     });
 
+    it('runningIn: a run that ended by itself is in no folder, though its agent was not stopped and is not started again', async () => {
+        const w = world();
+        const atlas = w.agent('atlas');
+        w.host.start(atlas, dir);
+        // THE CONTROL: it was in there.
+        expect(w.host.runningIn(B.configDir!)).toBe(1);
+        w.exitAll();
+        w.drivers[0]!.events.onExit?.(null, 'SIGKILL');
+        await vi.waitFor(() => expect(w.host.probe(atlas.id)?.running).toBe(false));
+        expect(w.host.runningIn(B.configDir!)).toBe(0);
+    });
+
     it('runningIn counts a run a stop could not end: its process is still in the folder, until it has gone', async () => {
         const w = world({ graceMs: 20 });
         const atlas = w.agent('atlas');
