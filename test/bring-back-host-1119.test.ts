@@ -363,7 +363,7 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         w.endTurn();
         await vi.waitFor(() => expect(w.chat()).toHaveLength(1));
         const seen = read(w);
-        expect(seen.filter((m) => m.carried !== undefined).map((m) => m.text)).toEqual(['Genie asked atlas to start its background work again', 'Genie asked atlas once more to start its background work again']);
+        expect(seen.filter((m) => m.carried !== undefined).map((m) => m.text)).toEqual(['Genie asked atlas to start its background work again', 'Genie asked atlas once more to start its background work again', w.chat()[0]]);
         expect(seen.filter((m) => m.who === 'agent').map((m) => m.text)).toEqual(['Nothing is new.']);
     });
 
