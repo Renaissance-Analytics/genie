@@ -169,7 +169,7 @@ describe('the window and the host supply it', () => {
     const code = (file: string) => readFileSync(file, 'utf8');
     it('the window gives the workspace page its card', () => {
         const app = code('src/renderer/App.tsx');
-        expect(app).toMatch(/const agentFiles = useAgentFiles\(resolvedBridge \? shownHost : undefined, features, workspaceRow\);/);
+        expect(app).toMatch(/const agentFiles = useAgentFiles\(resolvedBridge \? shownHost : undefined, features, workspaceRow, shownAt\);/);
         const ops = app.slice(app.indexOf('const workspaceOps: WorkspaceOpsProps'), app.indexOf('const [opsView, setOpsView]'));
         expect(ops).toMatch(/^ {14}agentFiles,$/m);
     });

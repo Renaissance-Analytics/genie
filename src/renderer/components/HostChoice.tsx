@@ -3,6 +3,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import type { HostActionName } from '../../core/host-actions.js';
 import type { Theirs } from '../working.js';
 import { HostSaid, useHostWork } from './HostButton.js';
+import { useShownComputer } from '../shown-computer.js';
 import { SaidAt } from './SaidAt.js';
 
 export interface HostChoiceProps<V> {
@@ -45,14 +46,15 @@ export function HostChoice<V>({ action, of, during, value, run, className = '', 
         now.current = value;
         shown.current?.(); shown.current = null;
     }, [value]);
-    // Closed, there is nothing left to show it: opened again it reads what the host has.
-    useEffect(() => () => { shown.current?.(); shown.current = null; }, []);
+    const at = useShownComputer(), here = useRef<string | null>(at);
+    // Closed, or gone to another computer (Tynn #1438), nothing is left to show it: back again it reads what the host has.
+    useEffect(() => { here.current = at; return () => { here.current = null; shown.current?.(); shown.current = null; }; }, [at]);
     const change = (to: V) => {
         if (same(now.current, to)) return;
         const before = now.current;
         work.start(async (theirs) => {
             const answer = await run(to, theirs);
-            if (answer !== SAID && !isNo(answer) && same(now.current, before)) await new Promise<void>((done) => { shown.current = done; });
+            if (answer !== SAID && !isNo(answer) && here.current === at && same(now.current, before)) await new Promise<void>((done) => { shown.current = done; });
             return answer;
         });
     };
