@@ -321,10 +321,8 @@ describe('Settings under the cards', () => {
         const box = document.createElement('div');
         box.innerHTML = renderToStaticMarkup(<SettingsSurface data={EMPTY_FEATURES} onAction={() => {}} onNavigate={() => {}} section={section} />);
         for (const scroller of [box.querySelector('[data-settings-sidebar]')!, box.querySelector('[data-settings-page]')!.parentElement!.closest('.overflow-auto')!]) {
+            // Each scrolls by itself, so each is given the room (toast-scrollers-1435).
             expect(scroller.className).toMatch(/(^| )overflow-auto( |$)/);
-            // Room below its end, and what is brought into view by a key stops above them.
-            expect(scroller.className).toMatch(/(^| )pb-[[][^ ]*var[(]--toast-clear,0px[)]/);
-            expect(scroller.className).toContain('scroll-pb-[var(--toast-clear,0px)]');
         }
     });
 });

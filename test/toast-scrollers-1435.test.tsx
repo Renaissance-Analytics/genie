@@ -1,0 +1,223 @@
+// @vitest-environment happy-dom
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ToastColumn } from '../src/renderer/components/ToastColumn.js';
+
+/*
+ * NOTHING ON ANY PAGE STAYS UNDER THE CARDS (Tynn #1435): the card column marks what scrolls and reaches under it (`data-toast-room`),
+ * and one rule of the style sheet gives that the room at its end. A page of 800 px; the cards lie in its left corner. The layout is
+ * stated here, with the room counted in as the rule does; that the rule does it is measured in the app (scripts/notices-narrow-cdp.mjs --pages).
+ */
+const FOOT = 800, GAP = 16;
+interface Box { top: number; bottom: number; left?: number; right?: number }
+const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+let page: HTMLDivElement, root: Root, cards: number, resized: () => void, boxes: Map<Element, Box>, asked: number, watched: { on: number; off: number };
+
+beforeEach(() => {
+    g.IS_REACT_ACT_ENVIRONMENT = true;
+    cards = 0; asked = 0; boxes = new Map(); resized = () => {}; watched = { on: 0, off: 0 };
+    vi.stubGlobal('ResizeObserver', class { constructor(say: () => void) { resized = say; } observe() {} unobserve() {} disconnect() {} });
+    const Real = globalThis.MutationObserver;
+    vi.stubGlobal('MutationObserver', class extends Real { override observe(...of: Parameters<MutationObserver['observe']>) { watched.on++; super.observe(...of); } override disconnect() { watched.off++; super.disconnect(); } });
+    const column = (el: Element) => el.hasAttribute('data-toast-column');
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) { return column(this) ? cards : 0; });
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+        asked++;
+        const b = column(this) ? { top: FOOT - GAP - cards, bottom: FOOT - GAP, left: 16, right: 388 } : boxes.get(this) ?? { top: 0, bottom: 0, left: 0, right: 0 };
+        const left = b.left ?? 0, right = b.right ?? 700;
+        return { ...b, left, right, x: left, y: b.top, width: right - left, height: b.bottom - b.top, toJSON: () => ({}) } as DOMRect;
+    });
+    page = document.createElement('div'); document.body.appendChild(page);
+    const mount = document.createElement('div'); mount.style.display = 'contents'; page.appendChild(mount);
+    root = createRoot(mount);
+});
+afterEach(() => { act(() => root.unmount()); page.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+const region = () => page.querySelector('[data-toast-column]')!.parentElement!;
+const room = () => Number.parseInt(region()?.style.getPropertyValue('--toast-clear') || '0', 10);
+const marked = (el: Element) => el.getAttribute('data-toast-room');
+const frame = () => act(async () => { for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 20)); });
+const stand = async (height: number) => { await act(async () => { cards = height; resized(); }); await frame(); };
+const open = async (height = 0) => { cards = height; await act(async () => { root.render(<ToastColumn>card</ToastColumn>); }); await act(async () => resized()); };
+
+/** Something that scrolls: its box, and how high what it holds is. It never scrolls past its end, as in a browser. */
+function scroller(box: Box, content: number, over: { into?: Element; style?: string; grows?: boolean } = {}) {
+    const el = document.createElement('div'); el.setAttribute('style', `overflow-y:auto;${over.style ?? ''}`);
+    let top = 0, holds = content;
+    const added = () => (el.hasAttribute('data-toast-room') ? room() : 0), high = () => box.bottom - box.top + (over.grows ? added() : 0);
+    const end = () => Math.max(0, Math.max(high(), holds + added()) - high());
+    Object.defineProperties(el, {
+        clientHeight: { get: high }, scrollHeight: { get: () => Math.max(high(), holds + added()) },
+        scrollTop: { get: () => (top = Math.min(top, end())), set: (to: number) => { top = Math.max(0, Math.min(to, end())); } },
+    });
+    boxes.set(el, box); (over.into ?? region()).appendChild(el);
+    return Object.assign(el, { end, holds: (now: number) => { holds = now; } });
+}
+function words(into: Element, box: Box, tag = 'p') { const el = document.createElement(tag); el.textContent = 'words'; boxes.set(el, box); into.appendChild(el); return el; }
+const scrollTo = (el: HTMLElement, to: number) => { el.scrollTop = to; el.dispatchEvent(new Event('scroll')); };
+
+describe('what is marked', () => {
+    it('what scrolls and reaches under the cards, while they stand; not what ends above them or lies beside them', async () => {
+        await open();
+        const list = scroller({ top: 100, bottom: 800 }, 2000), above = scroller({ top: 0, bottom: 90 }, 2000), beside = scroller({ top: 100, bottom: 800, left: 400, right: 700 }, 2000);
+        await stand(200);
+        expect([marked(list), marked(above), marked(beside)]).toEqual(['end', null, null]);
+        expect(room()).toBe(232);
+        await stand(0);
+        expect([marked(list), room()]).toEqual([null, 0]);
+    });
+    it('a page that fits is marked only where some of it lies under the cards', async () => {
+        await open();
+        const short = scroller({ top: 0, bottom: 800 }, 800), low = scroller({ top: 0, bottom: 800 }, 800);
+        words(short, { top: 20, bottom: 40 }); words(low, { top: 760, bottom: 780 }, 'button');
+        await stand(200);
+        expect([marked(short), marked(low)]).toEqual([null, 'end']);
+    });
+    it('one room, never two: the list that fills a page has it, and not the page', async () => {
+        await open();
+        const main = scroller({ top: 0, bottom: 800 }, 800), list = scroller({ top: 100, bottom: 800 }, 2000, { into: main });
+        words(list, { top: 700, bottom: 720 });
+        await stand(200);
+        expect([marked(main), marked(list)]).toEqual([null, 'end']);
+    });
+    it('...and a page that scrolls itself has it, not the list in it: that comes free with the page', async () => {
+        await open();
+        const main = scroller({ top: 0, bottom: 800 }, 3000), list = scroller({ top: 500, bottom: 780 }, 2000, { into: main });
+        await stand(200);
+        expect([marked(main), marked(list)]).toEqual(['end', null]);
+    });
+    it('a page also has it for what stands beside its list', async () => {
+        await open();
+        const main = scroller({ top: 0, bottom: 800 }, 800); scroller({ top: 100, bottom: 700 }, 2000, { into: main });
+        words(main, { top: 750, bottom: 780 }, 'button');
+        await stand(200);
+        expect(marked(main)).toBe('end');
+    });
+    it('a list as high as what it holds would only push the page: the page has it', async () => {
+        await open();
+        const main = scroller({ top: 0, bottom: 800 }, 800), list = scroller({ top: 600, bottom: 780 }, 180, { into: main, grows: true });
+        words(list, { top: 700, bottom: 720 });
+        await stand(200);
+        expect([marked(main), marked(list)]).toEqual(['end', null]);
+    });
+    it('a terminal is left alone, and so is the page that holds nothing else', async () => {
+        await open();
+        const main = scroller({ top: 0, bottom: 800 }, 800), terminal = document.createElement('div'); terminal.className = 'xterm'; boxes.set(terminal, { top: 0, bottom: 800 }); main.appendChild(terminal);
+        const own = scroller({ top: 0, bottom: 800 }, 5000, { into: terminal }); words(own, { top: 700, bottom: 720 });
+        await stand(200);
+        expect([marked(main), marked(own)]).toEqual([null, null]);
+    });
+    it('in a row a block at the end would stand beside: the room goes under it', async () => {
+        await open();
+        const lanes = scroller({ top: 0, bottom: 800 }, 2000, { style: 'display:flex;padding-bottom:12px' });
+        await stand(200);
+        expect([marked(lanes), lanes.style.getPropertyValue('--toast-own')]).toEqual(['row', '12px']);
+        await stand(0);
+        expect([marked(lanes), lanes.style.getPropertyValue('--toast-own')]).toEqual([null, '']);
+    });
+});
+
+describe('it follows the page', () => {
+    it('an area that appears while cards stand, one that is opened, and another page', async () => {
+        await open(); await stand(200);
+        const first = scroller({ top: 0, bottom: 800 }, 2000); await frame();
+        expect(marked(first)).toBe('end');
+        const box = document.createElement('div'); region().appendChild(box);
+        const closed = scroller({ top: 0, bottom: 0 }, 0, { into: box }); await frame();
+        expect(marked(closed)).toBeNull();
+        boxes.get(closed)!.bottom = 800; closed.holds(2000);
+        box.className = 'open'; await frame();
+        expect(marked(closed)).toBe('end');
+        first.remove(); box.remove();
+        const next = scroller({ top: 0, bottom: 800 }, 2000); await frame();
+        expect(marked(next)).toBe('end');
+    });
+    it('a resize: what no longer reaches under them loses it, what does now has it', async () => {
+        await open();
+        const list = scroller({ top: 0, bottom: 800 }, 2000); await stand(200);
+        expect(marked(list)).toBe('end');
+        boxes.set(list, { top: 0, bottom: 800, left: 400, right: 700 }); await act(async () => resized());
+        expect(marked(list)).toBeNull();
+        boxes.set(list, { top: 0, bottom: 800 }); await act(async () => resized());
+        expect(marked(list)).toBe('end');
+    });
+    it('while no card stands nothing is watched and nothing is measured', async () => {
+        await open();
+        const list = scroller({ top: 0, bottom: 800 }, 2000); await frame();
+        expect(watched.on).toBe(0);
+        asked = 0;
+        scroller({ top: 0, bottom: 800 }, 2000); scrollTo(list, 300); await frame();
+        expect(asked).toBe(0);
+        // CONTROL: with a card it is.
+        await stand(200);
+        expect([watched.on > 0, asked > 0]).toEqual([true, true]);
+        scrollTo(list, 0); await stand(0);
+        expect(watched.off).toBeGreaterThan(0);
+        asked = 0;
+        scroller({ top: 0, bottom: 800 }, 2000); await frame();
+        expect(asked).toBe(0);
+    });
+});
+
+describe('what the person is reading does not move', () => {
+    it('scrolled up in a list: it stays where it is as cards come, grow and go', async () => {
+        await open();
+        const list = scroller({ top: 0, bottom: 800 }, 2000); scrollTo(list, 500);
+        for (const height of [200, 400, 100, 0]) { await stand(height); expect(list.scrollTop, `${height}`).toBe(500); }
+        expect([marked(list), room()]).toEqual([null, 0]);
+    });
+    it('at its start it stays at its start, also where all of it fits', async () => {
+        await open();
+        const list = scroller({ top: 0, bottom: 800 }, 800); words(list, { top: 760, bottom: 780 });
+        for (const height of [200, 400]) { await stand(height); expect([marked(list), list.scrollTop]).toEqual(['end', 0]); }
+    });
+    it('at its end it stays at its end, above the cards, also when they grow', async () => {
+        await open();
+        const list = scroller({ top: 0, bottom: 800 }, 2000); scrollTo(list, 9999);
+        expect(list.scrollTop).toBe(1200);
+        await stand(200); expect(list.scrollTop).toBe(1200 + 232);
+        await stand(400); expect(list.scrollTop).toBe(1200 + 432);
+    });
+    it('as they go, what rests on the room keeps it, and gives it back as the person scrolls up', async () => {
+        await open();
+        const list = scroller({ top: 0, bottom: 800 }, 2000); await stand(200); scrollTo(list, 1432);
+        await stand(0);
+        expect([list.scrollTop, room(), marked(list)]).toEqual([1432, 232, 'end']);
+        scrollTo(list, 1300); await frame();
+        expect([list.scrollTop, room()]).toEqual([1300, 100]);
+        scrollTo(list, 900); await frame();
+        expect([list.scrollTop, room(), marked(list)]).toEqual([900, 0, null]);
+    });
+    it('...and another page has nothing of it', async () => {
+        await open();
+        const list = scroller({ top: 0, bottom: 800 }, 2000); await stand(200); scrollTo(list, 1432); await stand(0);
+        list.remove(); await frame();
+        expect(room()).toBe(0);
+    });
+    it('a list that follows its end by itself (an agent’s stream) is made shorter, not scrolled, and rests on nothing', async () => {
+        await open();
+        const stream = scroller({ top: 0, bottom: 800 }, 2000);
+        stream.setAttribute('data-react-fancy-virtual-list', ''); stream.setAttribute('data-react-fancy-virtual-list-following', 'true'); scrollTo(stream, 9999);
+        await stand(200);
+        expect([marked(stream), stream.scrollTop]).toEqual(['list', 1200]);
+        await stand(0);
+        expect([marked(stream), room()]).toEqual([null, 0]);
+    });
+});
+
+describe('one place gives the room', () => {
+    const files = (dir: string): string[] => readdirSync(dir).flatMap((n) => { const p = join(dir, n); return statSync(p).isDirectory() ? files(p) : [p.split(String.fromCharCode(92)).join('/')]; });
+    it('the rule: a block at the end, a strip under a row, a shorter list; and a key stops above the cards', () => {
+        const css = readFileSync('src/renderer/styles.css', 'utf8').replace(/\s+/g, ' ');
+        expect(css).toContain('[data-toast-room] { scroll-padding-bottom: var(--toast-clear, 0px); }');
+        expect(css).toMatch(/\[data-toast-room='end'\]::after, \[data-toast-room='list'\]\[data-react-fancy-virtual-list-following='false'\]::after \{ content: ''; display: block; flex: none; grid-column: 1 \/ -1; height: var\(--toast-clear, 0px\); \}/);
+        expect(css).toContain("[data-toast-room='row'] { padding-bottom: calc(var(--toast-own, 0px) + var(--toast-clear, 0px)) !important; }");
+        expect(css).toContain("[data-toast-room='list'][data-react-fancy-virtual-list-following='true'] { height: calc(100% - var(--toast-clear, 0px)) !important; }");
+    });
+    it('no page adds room of its own: it would be there twice', () => {
+        expect(files('src').filter((f) => readFileSync(f, 'utf8').includes('--toast-clear')).sort()).toEqual(['src/renderer/styles.css', 'src/renderer/toast-scrollers.ts']);
+    });
+});

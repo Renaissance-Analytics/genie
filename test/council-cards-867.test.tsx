@@ -280,10 +280,12 @@ describe('the page can be scrolled clear of the cards', () => {
         const spy = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(() => height);
         try {
             const clear = () => host.style.getPropertyValue('--toast-clear'), room = () => Number.parseInt(clear() || '0', 10);
-            await act(async () => { root.render(<><main><div className="pb-[var(--toast-clear,0px)]">rows</div></main><ToastColumn>card</ToastColumn></>); });
+            await act(async () => { root.render(<><main style={{ overflowY: 'auto' }}><div>rows</div></main><ToastColumn>card</ToastColumn></>); });
             // A page of 1000 px and the room below it, seen through 400: scrolled to its end, over the cards.
-            const main = host.querySelector('main')!;
-            Object.defineProperties(main, { clientHeight: { get: () => 400 }, scrollHeight: { get: () => 1000 + room() } });
+            const main = host.querySelector('main')!, box = { top: 0, bottom: 400, left: 0, right: 400, width: 400, height: 400 } as DOMRect;
+            Object.defineProperties(main, { clientHeight: { get: () => 400 }, scrollHeight: { get: () => 1000 + (main.hasAttribute('data-toast-room') ? room() : 0) } });
+            main.getBoundingClientRect = () => box; host.querySelector('[data-toast-column]')!.getBoundingClientRect = () => box;
+            resized();
             const to = (top: number) => { main.scrollTop = top; main.dispatchEvent(new Event('scroll')); };
             to(1000 + 332 - 400);
             height = 120; resized();
@@ -303,11 +305,9 @@ describe('the page can be scrolled clear of the cards', () => {
         } finally { spy.mockRestore(); }
     });
 
-    it('the councils page leaves that much below its content, and there is always room above the cards', async () => {
+    it('the councils page scrolls, so it is given that much below its content (toast-scrollers-1435), and there is always room above the cards', async () => {
         await show([]);
-        const scroll = host.querySelector('[data-councils-scroll]')!;
-        expect(scroll.firstElementChild!.className).toContain('var(--toast-clear');
-        expect(scroll.className).toContain('scroll-pb-[var(--toast-clear');
+        expect(host.querySelector('[data-councils-scroll]')!.className).toMatch(/(^| )overflow-y-auto( |$)/);
         const column = (route: string, items = [START]) => window_(route, items).match(/<div[^>]*data-toast-column=""[^>]*>/)![0];
         expect(column('genie://councils/ui-kit')).toContain('max-h-[50%]');
         // On any page while an approval waits (Tynn #1255); a notice alone keeps the column's own height, which ends below the Dashboard's row of numbers (Tynn #1435).
