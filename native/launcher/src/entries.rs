@@ -48,22 +48,33 @@ pub fn turned(roots: &Roots, command: &str) -> Option<String> {
     if !(rest.is_empty() || rest.starts_with(' ')) || !names_a_build(roots, Path::new(program)) {
         return None;
     }
-    // `-- "%1"`, as the client writes it: what follows the `--` is the one address. An older entry has none and gets it; one
-    // that has it keeps it.
-    let rest = rest.trim_start();
-    let has_separator = rest.split(' ').any(|t| t == "--");
-    let body = if rest.is_empty() || has_separator { rest.to_string() } else { format!("-- {rest}") };
-    let program = forward::path(roots);
-    Some(if body.is_empty() { format!("\"{}\"", program.display()) } else { format!("\"{}\" {body}", program.display()) })
+    Some(format!("\"{}\"{rest}", forward::path(roots).display()))
+}
+
+/// The genie:// entry's command, `turned`, with a `--` before its address: what stands behind one is an address and nothing
+/// else. An entry that has it, bare or quoted as Electron quotes each argument, keeps the one it has.
+pub fn link_turned(roots: &Roots, command: &str) -> Option<String> {
+    let turned = turned(roots, command)?;
+    // The program is quoted by `turned`, and no path holds a quote.
+    let end = turned[1..].find('"')? + 2;
+    let (program, rest) = turned.split_at(end);
+    let separated = rest.split("\"%1\"").next().unwrap_or("").split(' ').any(|word| word == "--" || word == "\"--\"");
+    Some(if rest.is_empty() || separated { turned } else { format!("{program} --{rest}") })
 }
 
 /// The command in `key` corrected (its default value): `true` when it was, `false` when it needed nothing.
 #[cfg(windows)]
-pub fn command(roots: &Roots, key: &str) -> Result<bool, String> {
+fn command(roots: &Roots, key: &str, turned: fn(&Roots, &str) -> Option<String>) -> Result<bool, String> {
     match crate::logon::reg::read(key, "").and_then(|now| turned(roots, &now)) {
         Some(new) => crate::logon::reg::write(key, "", &new).map(|_| true),
         None => Ok(false),
     }
+}
+
+/// The genie:// entry in `key`, corrected.
+#[cfg(windows)]
+pub fn link(roots: &Roots, key: &str) -> Result<bool, String> {
+    command(roots, key, link_turned)
 }
 
 /// What Windows starts for a pressed notice when Genie is not running, corrected below `all`: how many were. Electron
@@ -74,7 +85,7 @@ pub fn notices(roots: &Roots, all: &str) -> Result<usize, String> {
     let mut corrected = 0;
     let mut refused = Vec::new();
     for id in crate::logon::reg::below(all) {
-        match command(roots, &format!(r"{all}\{id}\LocalServer32")) {
+        match command(roots, &format!(r"{all}\{id}\LocalServer32"), turned) {
             Ok(true) => corrected += 1,
             Ok(false) => {}
             Err(why) => refused.push(why),
@@ -104,7 +115,7 @@ pub fn registered(roots: &Roots) {
     if !forward::path(roots).is_file() {
         return;
     }
-    said("the genie:// links", command(roots, LINK_KEY));
+    said("the genie:// links", link(roots, LINK_KEY));
     said("a pressed notice", notices(roots, NOTICES_KEY).map(|n| n > 0));
 }
 
