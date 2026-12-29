@@ -63,7 +63,8 @@ async function panel(first: Over) {
         at, area, said, opened,
         show: async (next: Over) => { await act(async () => { set(next); }); if (!next.watching) await opened(); },
         type: async (whole: string, from: number, to = from) => { await act(async () => { const t = area(); t.value = whole; t.setSelectionRange(from, to); t.dispatchEvent(new Event('input', { bubbles: true })); }); },
-        colours: () => host.querySelectorAll('[data-fancy-code-panel] code span').length > 0,
+        /** The coloured pieces; the package also keeps empty spans there, which hold the room of what is not drawn. */
+        colours: () => host.querySelectorAll('[data-fancy-code-panel] code span[style*="color"]').length > 0,
         marks: () => host.querySelectorAll('[data-diff]').length,
         line: () => at('[data-file-large]')?.textContent ?? null,
     };

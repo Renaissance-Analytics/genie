@@ -16,7 +16,7 @@ function imported(entry: string): Set<string> {
     for (let file = left.pop(); file !== undefined; file = left.pop()) {
         if (seen.has(file)) continue;
         seen.add(file);
-        for (const [, name] of readFileSync(file, 'utf8').matchAll(/(?:^|\n)\s*(?:import|export)(?!\s+type\b)[^;'"]*['"]([^'"]+)['"]|\bimport\('([^']+)'\)/g).map((m) => [m[0], m[1] ?? m[2]!] as const)) {
+        for (const [, name] of [...readFileSync(file, 'utf8').matchAll(/(?:^|\n)\s*(?:import|export)(?!\s+type\b)[^;'"]*['"]([^'"]+)['"]|\bimport\('([^']+)'\)/g)].map((m) => [m[0], m[1] ?? m[2]!] as const)) {
             if (!name.startsWith('.')) { names.add(name); continue; }
             const base = join(dirname(file), name.replace(/\.js$/, ''));
             const found = [`${base}.tsx`, `${base}.ts`].find((path) => existsSync(path));
