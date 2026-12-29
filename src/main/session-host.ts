@@ -820,6 +820,8 @@ interface Running {
     restartAsk?: { due: boolean; timer: ReturnType<typeof setTimeout> | undefined; look: ReturnType<typeof setTimeout> | undefined; readonly done: (may: boolean) => void } | undefined;
     /** The servers it was given, as they were given: where one that failed is asked (Tynn #1483). Their headers hold keys. */
     servers?: readonly McpServer[];
+    /** Its minute is over (`#bringBack`), and something else still held what waited: that goes into the turn that runs, not after it. */
+    intoTurn?: boolean;
     /** What waited goes to this run after all, now: not held again for the same move. */
     releasing?: boolean;
     /** The record and folder this run was started with: what a move to another account starts again (Tynn #1011). */
@@ -2048,7 +2050,7 @@ export class SessionHost {
                     entry.midTurn = true;
                     // The fresh read covered the work that waited for it, which this turn now carries; the next work reads again.
                     const running = this.#running.get(record.id);
-                    if (running) { running.freshTrust = false; running.lookedAt = undefined; }
+                    if (running) { running.freshTrust = false; running.lookedAt = undefined; running.intoTurn = undefined; }
                     this.#onTurnNumbered?.(record.id, event.n);
                     // It works again: that it was not told to carry on is over.
                     if (this.refusals.get(record.id)?.startsWith(NOT_TOLD)) this.refusals.delete(record.id);
@@ -3270,7 +3272,7 @@ export class SessionHost {
                     ready: () => reported && session.promptable && !session.held && takesWork(),
                     ask: (words, again) => { const queued = session.prompt(words, 'genie', null, { foldedAs: askedLine(record.name, again) }); if (queued !== null) { session.discardPrompt(queued); throw new Error('it was not taken'); } },
                     release: (failed) => { session.releaseWork(); if (failed) void this.deliverOwed(record.id).catch(() => undefined); },
-                    releaseIntoTurn: () => { session.releaseIntoTurn(); },
+                    releaseIntoTurn: () => { entry.intoTurn = true; this.#releaseWork(entry); },
                     say: (words) => { session.notice(words, { level: 'info', chat: true }); },
                     letGo: () => { entry.helpers.release(this.#clock()); this.#helpersMoved(record.id, entry); },
                     keep: (open) => { session.noteCut(open); },
@@ -3302,7 +3304,10 @@ export class SessionHost {
     /** Something this run's work waited for is over: its background work goes first, then the rest. */
     #releaseWork(entry: Running, midTurn = false): void {
         entry.bring?.step();
-        entry.session.releaseWork(midTurn);
+        // Its minute is over (Tynn #1535): also what waited for a new read of the trust then does not wait for the turn's end.
+        if (entry.intoTurn === true && !midTurn) entry.session.releaseIntoTurn();
+        else entry.session.releaseWork(midTurn);
+        if (!entry.session.workWaiting) entry.intoTurn = undefined;
     }
 
     /** Words that go ahead of the next message, after any held for it already. */
