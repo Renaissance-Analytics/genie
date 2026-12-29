@@ -42,10 +42,10 @@ const state = (selector: string) => { const el = find(selector); return el === n
 const WORKS = [true, true], FREE = [false, false], OFF = [false, true];
 const refusal = () => document.querySelector('[data-action-refused] span')?.textContent ?? null;
 const saving = () => document.querySelectorAll('[data-choice-saving]').length;
-/** What was asked, and its answers, given when the test says so. */
+/** What was asked, and its answers, given when the test says so. Beside it a control says whose work it is: a function, not kept. */
 function held() {
     const asked: unknown[][] = [], answers: ((r: Answer) => void)[] = [];
-    return { asked, ask: (...what: unknown[]) => { asked.push(what); return new Promise<Answer>((ok) => { answers.push(ok); }); }, answer: (r?: Answer) => act(async () => { answers.shift()!(r); }) };
+    return { asked, ask: (...what: unknown[]) => { asked.push(what.filter((x) => typeof x !== 'function')); return new Promise<Answer>((ok) => { answers.push(ok); }); }, answer: (r?: Answer) => act(async () => { answers.shift()!(r); }) };
 }
 const opsOf = (over: Partial<WorkspaceOpsProps> = {}): WorkspaceOpsProps => ({
     asleep: false, agentCount: 2, removePreview: false, lastOutcome: null, onHibernate: noop, onWake: noop, onPreviewRemove: noop, onConfirmRemove: noop, onCancelRemove: noop, ...over,
@@ -194,7 +194,7 @@ describe('its settings', () => {
 
 describe('its colour', () => {
     const [ONE, TWO] = WORKSPACE_PALETTE as readonly [string, string], AT = (c: string) => `[data-ws-color-option="${c}"]`, OWN = '[data-ws-color-custom]';
-    const color = (h: ReturnType<typeof held>, current = ONE) => page({ color: { current, onSet: h.ask } });
+    const color = (h: ReturnType<typeof held>, current = ONE) => page({ ...settings({}, noop), color: { current, onSet: h.ask } });
     it('one is saved at a time, and shows when the workspace has it', async () => {
         const h = held(); await color(h);
         await click(AT(TWO));
@@ -359,6 +359,8 @@ describe('moving it', () => {
         expect([find(CHECK)?.textContent, state(CHECK)]).toEqual(['No answer yet', FREE]);
         await click(CHECK);
         expect([state(CHECK), h.asked.length]).toEqual([WORKS, 2]);
+        // Both answered: a check still under way would be so in the next test's window.
+        await h.answer(PREVIEW as never); await h.answer(PREVIEW as never);
     });
     it('what was found about one folder is not said of another typed since', async () => {
         const h = held(); await dialog({ preview: h.ask }); await type('/mnt/big'); await click(CHECK); await type('/mnt/small'); await h.answer(PREVIEW as never);
@@ -371,7 +373,8 @@ describe('moving it', () => {
         expect([state(MOVE), document.querySelector('[data-move-problem]')?.textContent]).toEqual([FREE, NO.reason]);
     });
     it('Cancel move says "Cancelling…" from its press, and is free again with a no', async () => {
-        const h = held(); await dialog({ status: async () => COPYING, cancel: h.ask }); await type('/mnt/big'); await click(CHECK); await click(MOVE);
+        const h = held(); await dialog({ status: async () => COPYING, cancel: h.ask });
+        // It is being copied already: the dialog opens on that.
         await act(async () => { await vi.waitFor(() => { if (!find(STOP)) throw new Error('not yet'); }); });
         await click(STOP);
         expect([state(STOP), find(STOP)?.textContent, h.asked.length]).toEqual([WORKS, 'Cancelling…', 1]);
