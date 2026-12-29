@@ -3136,7 +3136,7 @@ async function main(): Promise<void> {
         start: async (id, resume) => {
             const record = hostRegistry.find(id);
             if (!record) return { ok: false, reason: 'it is no longer registered here' };
-            const started = await startAgent(record, phoneCwd(record));
+            const started = await startAgent(record, phoneCwd(record), { why: 'cli-update' });
             if (!started.ok) return started;
             await host.deliverOwed(record.id, resume ? { text: resumeAfterCliUpdate(label), by: 'genie' } : undefined);
             return { ok: true };
@@ -3439,7 +3439,7 @@ async function main(): Promise<void> {
             start: async (id, resume) => {
                 const record = hostRegistry.find(id);
                 if (!record) return { ok: false, reason: 'it is no longer registered here, or its workspace is asleep' };
-                const started = await startAgent(record, phoneCwd(record));
+                const started = await startAgent(record, phoneCwd(record), { why: 'workspace-move' });
                 if (!started.ok) return started;
                 const move = workspaceMoves.status(record.workspaceId);
                 const text = !resume ? undefined
@@ -4266,7 +4266,7 @@ async function main(): Promise<void> {
                 await folderFree(accounts.activeFor(record.provider));
                 // Still on the list the shutdown wrote or kept: the next host starts it.
                 if (shuttingDown) throw new Error('Genie is shutting down');
-                const started = await startAgent(record, phoneCwd(record));
+                const started = await startAgent(record, phoneCwd(record), { why: 'boot-restore' });
                 if (!started.ok) {
                     restoreStates.failed(record.id, started.reason);
                     phoneRegistryNow?.touch();
