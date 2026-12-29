@@ -754,7 +754,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
     const shown = waiting && needsYou.on ? dashboardRows(needsYouRows(all, items), { sleeping: true, stopped: true }) : dashboardRows(all, filter);
     // A WORKSPACE'S OWN LINE: one without agents, and one whose folder is not there while a filter hides all its agents. What a person
     // must act on is never behind a filter (Tynn #1490); with an agent on the board, that row says it.
-    const lines = workspaces.map((workspace) => ({ workspace, empty: !rows.some((row) => row.workspaceId === workspace.id), missing: faults?.[workspace.id]?.kind === 'folder' }))
+    const lines = (workspaces ?? []).map((workspace) => ({ workspace, empty: !rows.some((row) => row.workspaceId === workspace.id), missing: faults?.[workspace.id]?.kind === 'folder' }))
         .filter((l) => l.empty || (l.missing && !shown.some((row) => row.workspaceId === l.workspace.id)));
     const groups = groupWaiting(items, new Set(shown.map((row) => row.id)));
     // Which rows are open: a click on a badge opens one; the item the reader was sent to is open; under "Needs you" all are.
