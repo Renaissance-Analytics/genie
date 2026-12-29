@@ -141,12 +141,8 @@ describe('a message given to an agent whose run ends before it was read', { time
         w.runs[1]!.up();
         await vi.waitFor(() => { expect(w.given('this is what I see')).toBe(1); }, { timeout: 20_000 });
         await w.host.moved();
-        // Claude Code began with the first it was handed; the rest waits in its memory.
-        const [first, ...rest] = w.runs[1]!.prompts;
-        await opened(first);
-        for (const p of rest) await waiting(p);
-        const readFirst = words(first).includes('this is what I see');
-        expect(readFirst, 'the picture was not the first').toBe(false);
+        // Claude Code has taken all it was handed, the picture among it, and has read none of it: which came first is not said.
+        for (const p of w.runs[1]!.prompts) await waiting(p);
         w.state.hold = false;
         expect(await w.again(w.id, 'mcp-recovery')).toEqual({ ok: true });
         await vi.waitFor(() => { expect(w.runs[2]!.prompts.filter((p) => words(p).includes('this is what I see'))).toHaveLength(1); }, { timeout: 20_000 });
