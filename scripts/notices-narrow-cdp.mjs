@@ -92,6 +92,13 @@ try {
         // Every session writes four times a second, as long as this run lives (scripts/stub-codex.mjs).
         writeFileSync(join(tmpdir(), 'genie-stub-codex-ticker'), String(process.pid));
     }
+    if (PAGES) {
+        // Pages as a person has them: several agents, and more files than the window is high.
+        const all = json(join(runtime, 'agents.json'));
+        for (let i = 1; i < 8; i++) all.push({ ...wren, id: `agent_${String(i).padStart(2, '0').repeat(16)}`, name: `helper-${i}`, threadId: null });
+        writeFileSync(join(runtime, 'agents.json'), JSON.stringify(all));
+        for (let i = 1; i <= 60; i++) writeFileSync(join(workspace, `page-${String(i).padStart(2, '0')}.md`), `page ${i}`);
+    }
     // TWO THAT NEED THE PERSON, as an earlier run of Genie left them: an update that was not installed, and a leaked secret.
     const home = join(root, '.genie'), LOG = join(home, 'logs', 'genie-updater.log'); mkdirSync(join(home, 'logs'), { recursive: true });
     writeFileSync(LOG, 'updater: the update was not installed');
@@ -255,16 +262,32 @@ try {
             await page.evaluate(() => { document.getElementById('sort-1435').remove(); return true; }); await sleep(300);
         }
     };
+    /** The first words in view of the longest area of the page, and where it is scrolled. */
+    const readArea = (sel) => page.evaluate((s) => {
+        const areas = [...document.querySelectorAll(s)].filter((el) => /auto|scroll/.test(getComputedStyle(el).overflowY) && el.clientHeight > 100), el = areas.reduce((a, b) => (b.scrollHeight - b.clientHeight > a.scrollHeight - a.clientHeight ? b : a)), box = el.getBoundingClientRect();
+        const words = [...el.querySelectorAll('*')].filter((x) => x.childElementCount === 0 && x.textContent.trim() && x.getBoundingClientRect().height > 0), first = words.find((x) => x.getBoundingClientRect().top >= box.top), cards = document.querySelector('[data-toast-column]').getBoundingClientRect();
+        const last = words.reduce((a, b) => (b.getBoundingClientRect().bottom > a.getBoundingClientRect().bottom ? b : a)).getBoundingClientRect();
+        return { x: box.right - 24, y: box.top + 60, top: Math.round(el.scrollTop), end: Math.round(el.scrollHeight - el.clientHeight - el.scrollTop), of: el.scrollHeight, words: first.textContent.trim().slice(0, 40), at: Math.round(first.getBoundingClientRect().top), lastBottom: Math.round(last.bottom), cardsTop: Math.round(cards.top), mark: el.getAttribute('data-toast-room'), follows: el.getAttribute('data-react-fancy-virtual-list-following') };
+    }, sel);
+    /** THE END OF THREE PAGES, reached with the wheel at their real length: a workspace's agents, its settings and its files. */
+    const ends = async (ws) => {
+        for (const [width, height] of [[1440, 900], [480, 800]]) {
+            await size(width, height);
+            for (const [name, route] of [['dashboard', ws], ['settings', `${ws}?view=settings`], ['files', `${ws}?panel=files`]]) {
+                await go(route, 'workspace'); await sleep(1_500);
+                const from = await readArea('main, main *');
+                await wheel(from, 9_000); await sleep(600);
+                const at = await readArea('main, main *');
+                const free = await page.evaluate(sweepUnderCards).then((s) => s.lost);
+                check(`end-of-${name}-${width}`, from.top === 0 && at.top > 0 && at.end <= 2 && at.lastBottom <= at.cardsTop && free.length === 0, 'its last line stands above the cards', { ...at, lost: free });
+                await shot(`23-end-of-${name}-${width}`);
+            }
+        }
+    };
     /** WHAT IS READ DOES NOT MOVE as a card comes (Genie says it recovered) and goes by itself after 12 s. */
     const still = async (agent) => {
         await size(1440, 900);
-        /** The first words in view of the longest area of the page, and where it is scrolled. */
-        const read = (sel) => page.evaluate((s) => {
-            const areas = [...document.querySelectorAll(s)].filter((el) => /auto|scroll/.test(getComputedStyle(el).overflowY) && el.clientHeight > 100), el = areas.reduce((a, b) => (b.scrollHeight - b.clientHeight > a.scrollHeight - a.clientHeight ? b : a)), box = el.getBoundingClientRect();
-            const words = [...el.querySelectorAll('*')].filter((x) => x.childElementCount === 0 && x.textContent.trim() && x.getBoundingClientRect().height > 0), first = words.find((x) => x.getBoundingClientRect().top >= box.top), cards = document.querySelector('[data-toast-column]').getBoundingClientRect();
-            const last = words.reduce((a, b) => (b.getBoundingClientRect().bottom > a.getBoundingClientRect().bottom ? b : a)).getBoundingClientRect();
-            return { x: box.right - 24, y: box.top + 60, top: Math.round(el.scrollTop), end: Math.round(el.scrollHeight - el.clientHeight - el.scrollTop), of: el.scrollHeight, words: first.textContent.trim().slice(0, 40), at: Math.round(first.getBoundingClientRect().top), lastBottom: Math.round(last.bottom), cardsTop: Math.round(cards.top), mark: el.getAttribute('data-toast-room'), follows: el.getAttribute('data-react-fancy-virtual-list-following') };
-        }, sel);
+        const read = readArea;
         const round = async (sel) => {
             const before = await read(sel); await fail(1);
             const came = await until('the third card', async () => { const r = await read(sel); return r.cardsTop < before.cardsTop - 20 ? r : null; }, 10_000).catch(() => read(sel));
@@ -389,7 +412,7 @@ try {
                 } catch (e) { check(id, false, 'the page opened', String(e.message).slice(0, 200)); await shot(`page-${id}`); }
             }
         }
-        await reached(agent); await sorts(); await still(agent);
+        await reached(agent); await sorts(); await ends(ws); await still(agent);
         for (const [area, where] of places) console.log(`PLACE ${area} :: ${where.length} ${where.join(' ')}`);
         console.log(`PLACES ${places.size}`);
     };
