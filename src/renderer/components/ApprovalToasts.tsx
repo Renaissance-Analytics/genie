@@ -1,7 +1,7 @@
 import { Button } from '@particle-academy/react-fancy';
 import { useEffect, useReducer } from 'react';
 import { personLine } from '../../core/person-text.js';
-import { readsOnPage } from '../../core/council-deck.js';
+import { firstCouncilDeckId, readsOnPage } from '../../core/council-deck.js';
 import { isCouncilRoute } from '../../core/council-page.js';
 import { heldAs, refusedOn, whyBesides, type RefusedAnswer } from '../../core/sent-answers.js';
 import { answeringFor, deckApproval, type ApprovalAnswering } from '../../core/approval-answering.js';
@@ -94,6 +94,7 @@ function ToastCard({ item, refusedAnswer: refused, answering, onAnswer, onOpenAg
                 approval={{ question: personLine(item.title), options, why: whyBesides(item, refused) }}
                 {...refusedOn(refused, item)}
                 lines={item.lines}
+                weights={item.weights && { item: item.id, members: item.weights }}
                 agentName={item.agentName ?? undefined}
                 // Pressed here, it leaves (core/sent-answers.ts); pressed in the chat or on the agent's page, it is off until it goes.
                 answering={item.id.startsWith('approval:') ? answeringFor(answering ?? null, item.agentId ?? '', deckApproval(item)) : null}
@@ -120,7 +121,8 @@ export function ApprovalToastStack({ view, refusedAnswer, answering, onAnswer, o
             className="pointer-events-none flex shrink-0 flex-col-reverse gap-2 has-[[data-toast-fold=card]]:-order-1"
         >
             {view.shown.map((item) => (
-                <ToastFold key={item.id} id={item.id} needs title={personLine(item.title)}>
+                // A council's request says something else after a vote weight was changed on it, and is still the same notice (Tynn #1288).
+                <ToastFold key={firstCouncilDeckId(item.id)} id={item.id} needs title={personLine(item.title)}>
                     <ToastCard item={item} refusedAnswer={refusedAnswer} answering={answering} onAnswer={onAnswer} onOpenAgent={onOpenAgent} onTrustWorkspace={onTrustWorkspace} workspaces={workspaces} agents={agents} />
                 </ToastFold>
             ))}

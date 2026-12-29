@@ -121,6 +121,7 @@ import type { GAppListing, GAppsApi } from '../core/gapps.js';
 import { dndHeader, dndToggleAction } from '../core/dnd-header.js';
 import { onlyLook, onlyLookWords, type OnlyLook } from '../core/only-look.js';
 import { OnlyLookLine, OnlyLookProvider, useOnlyLook } from './only-look.js';
+import { useWeighBy, WeighContext } from './request-weights.js';
 import { insteadOfButton } from './start-fix.js';
 import type { StartFailure } from '../core/claude-start-failure.js';
 
@@ -989,11 +990,13 @@ function ShellBody({
     } : { apps: [] as readonly GAppListing[] }), [gapps, pickGappFolder, gappList, refreshGapps, onScreenId, onScreenName]);
 
     const dndView = dndHeader(features.settings.values);
+    const weigh = useWeighBy(readOnly ? undefined : councils);
 
     return (
         <WorkspaceColorsContext.Provider value={colorMap}>
         <TynnTooOldContext.Provider value={tynnTooOld}>
         <ApprovalsBehindContext.Provider value={behind}>
+        <WeighContext.Provider value={weigh}>
         <div className="flex h-full flex-col bg-[var(--bg-0)] text-[var(--fg-1)]">
             <TitleBar
                 route={scoped ? route : address ?? route}
@@ -1690,6 +1693,7 @@ function ShellBody({
                 </div>
             </div>
         </div>
+        </WeighContext.Provider>
         </ApprovalsBehindContext.Provider>
         </TynnTooOldContext.Provider>
         </WorkspaceColorsContext.Provider>

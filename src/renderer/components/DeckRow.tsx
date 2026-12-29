@@ -212,7 +212,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                 <ApprovalMarker where="the toast at the bottom left" item={item.id} />
             ) : null}
             {onCard && item.answer.kind === 'inline' ? (
-                <ApprovalCard key={item.request} compact heldAs={heldAs(item)} noNote={item.noNote} noteHint={item.noteHint} {...refusedOn(refused, item)} approval={{ question: item.title, options: item.answer.options, why: whyBesides(item, refused) }} lines={item.lines} answering={answeringHere} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} onTrustWorkspace={onTrustWorkspace && item.workspaceId ? () => onTrustWorkspace(item.workspaceId!) : undefined} />
+                <ApprovalCard key={item.request} compact heldAs={heldAs(item)} noNote={item.noNote} noteHint={item.noteHint} {...refusedOn(refused, item)} approval={{ question: item.title, options: item.answer.options, why: whyBesides(item, refused) }} lines={item.lines} weights={item.weights && { item: item.id, members: item.weights }} answering={answeringHere} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} onTrustWorkspace={onTrustWorkspace && item.workspaceId ? () => onTrustWorkspace(item.workspaceId!) : undefined} />
             ) : null}
 
             {/*
