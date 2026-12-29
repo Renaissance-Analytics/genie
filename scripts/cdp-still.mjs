@@ -13,7 +13,7 @@ export const watchStill = (p, watched, around) => p.evaluate((what, box) => {
         const own = [...e.attributes].find((a) => a.name.startsWith('data-')) ?? [...e.firstElementChild?.attributes ?? []].find((a) => a.name.startsWith('data-'));
         return `${own ? `${own.name}${own.value ? `=${own.value}` : ''}` : e.tagName.toLowerCase()} ${Math.round(e.getBoundingClientRect().height)}`;
     });
-    let was = [];
+    let was = [], stood = 'none';
     const look = () => {
         if (!on) return;
         const now = Math.round(performance.now() - began), here = [], grew = [];
@@ -21,19 +21,19 @@ export const watchStill = (p, watched, around) => p.evaluate((what, box) => {
             const b = e.getBoundingClientRect();
             if (b.width === 0) continue;
             const key = `${name} ${e.getAttribute(by) ?? ''}`;
-            const h = Math.round(b.height), stood = high.get(key) ?? h;
-            if (Math.abs(h - stood) > 1) grew.push(`${key} ${stood} to ${h}`);
+            const h = Math.round(b.height), before = high.get(key) ?? h;
+            if (Math.abs(h - before) > 1) grew.push(`${key} ${before} to ${h}`);
             high.set(key, h);
-            const at = { x: Math.round(b.left), y: Math.round(b.top) }, before = seen.get(key);
-            if (!before) seen.set(key, { ...at, since: now });
-            else if (Math.abs(before.x - at.x) > 1 || Math.abs(before.y - at.y) > 1) {
-                here.push({ key, ms: now - before.since, x: at.x - before.x, y: at.y - before.y });
-                seen.set(key, { ...at, since: before.since });
+            const at = { x: Math.round(b.left), y: Math.round(b.top) }, last = seen.get(key);
+            if (!last) seen.set(key, { ...at, since: now });
+            else if (Math.abs(last.x - at.x) > 1 || Math.abs(last.y - at.y) > 1) {
+                here.push({ key, ms: now - last.since, x: at.x - last.x, y: at.y - last.y });
+                seen.set(key, { ...at, since: last.since });
             }
         }
-        const around = named();
-        if (here.length > 0) moves.push({ at: now, moved: here, grew, came: around.filter((n) => !was.includes(n)), went: was.filter((n) => !around.includes(n)) });
-        was = around;
+        const around = named(), page = document.querySelector('[data-surface]')?.getBoundingClientRect(), room = page ? `${Math.round(page.left)} to ${Math.round(page.right)}` : 'none';
+        if (here.length > 0) moves.push({ at: now, moved: here, grew, room: room === stood ? room : `${stood}, now ${room}`, came: around.filter((n) => !was.includes(n)), went: was.filter((n) => !around.includes(n)) });
+        was = around; stood = room;
     };
     // A window behind another one draws no frames on Windows: each change of the page is looked at too.
     const frame = () => { if (on) { look(); requestAnimationFrame(frame); } };
@@ -52,5 +52,5 @@ export const movesInWords = (moves, name = '') => moves.flatMap((m) => {
     const of = m.moved.filter((x) => x.key.startsWith(name));
     if (of.length === 0) return [];
     const far = of.reduce((a, b) => (Math.abs(b.y) + Math.abs(b.x) > Math.abs(a.y) + Math.abs(a.x) ? b : a));
-    return [`${of.length} moved ${far.ms} ms after their first drawing (${far.key}: ${far.x} px across, ${far.y} px down); came: ${m.came.join(', ') || 'nothing'}; went: ${m.went.join(', ') || 'nothing'}; other heights: ${m.grew.join(', ') || 'none'}`];
+    return [`${of.length} moved ${far.ms} ms after their first drawing (${far.key}: ${far.x} px across, ${far.y} px down); came: ${m.came.join(', ') || 'nothing'}; went: ${m.went.join(', ') || 'nothing'}; other heights: ${m.grew.join(', ') || 'none'}; the page from ${m.room}`];
 }).join(' | ');

@@ -1202,9 +1202,12 @@ export function CliRepairAction({ t, install, busy, updating, onAction }: { t: T
 
 /** Where "Up to date" would claim more than Genie knows (Tynn #984): the same words for every tool, then its buttons. */
 function NotLooked({ tool, looked, className = '', children }: { tool: string; looked: NonNullable<ToolCard['looked']>; className?: string; children?: React.ReactNode }) {
+    // A sign and what to press, as high as any other answer (Tynn #1522): its two lines of words went when the answer came, and the cards below moved.
+    // What was not looked for is named in words below the cards.
+    const words = looked.failed ? notLookedWords(looked.at, Date.now()) : 'Looking for newer versions';
     return (
-        <span data-newest-unknown={tool} className={`flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-[var(--fg-3)] ${className}`}>
-            <span className="min-w-0">{looked.failed ? notLookedWords(looked.at, Date.now()) : 'Looking for newer versions'}</span>
+        <span data-newest-unknown={tool} title={words} className={`relative flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-[var(--fg-3)] ${className}`}>
+            {looked.failed ? <><span className="sr-only">{words}</span><Icon name="circle-help" size="xs" className="shrink-0" /></> : <span className="min-w-0">{words}</span>}
             {children}
         </span>
     );
@@ -1346,12 +1349,12 @@ export function ToolchainCheckBar({ tc, busy, onAction }: { tc: ToolchainData | 
                 {at === null ? 'Not checked yet' : `Checked ${agoText(at, Date.now())}`}
             </span>
             {running ? (
-                <ActButton size="xs" type="button" color="red" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap @min-[540px]:min-w-36" data-action="toolchain-check-stop" aria-label="Stop" title="Stop the check" ask={{ kind: 'toolchain.stopCheck' }} onAction={onAction}>
-                    <Icon name="square" size="xs" /><span className="hidden @min-[540px]:inline">Stop</span>
+                <ActButton size="xs" type="button" color="red" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap @min-[540px]:min-w-36" icon="square" data-action="toolchain-check-stop" aria-label="Stop" title="Stop the check" ask={{ kind: 'toolchain.stopCheck' }} onAction={onAction}>
+                    <span className="hidden @min-[540px]:inline">Stop</span>
                 </ActButton>
             ) : (
-                <ActButton size="xs" type="button" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap @min-[540px]:min-w-36" data-action="toolchain-check-updates" aria-label="Check for updates" title={at === null ? 'Not checked yet' : `Checked ${agoText(at, Date.now())}`} disabled={busy} ask={{ kind: 'toolchain.checkUpdates' }} onAction={onAction}>
-                    <Icon name="refresh-cw" size="xs" /><span className="hidden @min-[540px]:inline">Check for updates</span>
+                <ActButton size="xs" type="button" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap @min-[540px]:min-w-36" icon="refresh-cw" data-action="toolchain-check-updates" aria-label="Check for updates" title={at === null ? 'Not checked yet' : `Checked ${agoText(at, Date.now())}`} disabled={busy} ask={{ kind: 'toolchain.checkUpdates' }} onAction={onAction}>
+                    <span className="hidden @min-[540px]:inline">Check for updates</span>
                 </ActButton>
             )}
         </>
@@ -1477,17 +1480,18 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
                 whichever of them there are now. What comes and goes, "Fix N problems", is the first of the group, so the others stay where they are. */}
             <div data-toolchain-toolbar="" className="grid shrink-0 grid-cols-1 grid-rows-[1.25rem_2rem] items-center gap-y-1.5 border-b border-[var(--border-1)] px-4 py-2.5 @min-[440px]:px-6 @min-[960px]:grid-cols-[minmax(0,1fr)_auto] @min-[960px]:grid-rows-[2rem] @min-[960px]:gap-x-3">
                 <div className="min-w-0 overflow-hidden">{tc !== null ? <ToolchainTallies tally={tally} /> : null}</div>
+                {/* Each icon is the button's own: its spinner then takes the icon's place, and no button grows as it is pressed. */}
                 {/* ONE GROUP, KEPT TOGETHER ON THE RIGHT (Tynn #1066): "Checked just now" growing into "Checked 8m ago" wrapped
                     "Fix 2 problems" under the counts on one page and not the next. The group never wraps inside itself. */}
                 <div data-toolchain-actions="" className="flex min-w-0 flex-nowrap items-center justify-end gap-x-2 @min-[440px]:gap-x-3">
                     {fixable.length > 0 ? (
-                        <Button size="sm" type="button" color="blue" labelClassName="contents" className="min-w-[8.75rem] shrink-0 gap-1.5 whitespace-nowrap" data-action="toolchain-fix-all" disabled={running || fix !== null} loading={fix !== null} title={`Fixes: ${problems.filter((p) => p.action !== null).map((p) => p.title).join('; ')}`} onClick={() => setFix({ queue: fixable, waiting: false, refusals: refusals.length })}>
-                            <Icon name="wrench" size="xs" />Fix {fixable.length} {fixable.length === 1 ? 'problem' : 'problems'}
+                        <Button size="sm" type="button" color="blue" labelClassName="contents" className="min-w-[8.75rem] shrink-0 gap-1.5 whitespace-nowrap" icon="wrench" data-action="toolchain-fix-all" disabled={running || fix !== null} loading={fix !== null} title={`Fixes: ${problems.filter((p) => p.action !== null).map((p) => p.title).join('; ')}`} onClick={() => setFix({ queue: fixable, waiting: false, refusals: refusals.length })}>
+                            Fix {fixable.length} {fixable.length === 1 ? 'problem' : 'problems'}
                         </Button>
                     ) : null}
                     <ToolchainCheckBar tc={tc} busy={busy !== null} onAction={onAction} />
-                    <ActButton size="xs" type="button" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap @min-[540px]:min-w-36" aria-label="Check and repair" title="Check and repair" disabled={busy !== null} ask={{ kind: 'toolchain.repair' }} onAction={onAction}>
-                        <Icon name="stethoscope" size="xs" /><span className="hidden @min-[540px]:inline">Check and repair</span>
+                    <ActButton size="xs" type="button" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap @min-[540px]:min-w-36" icon="stethoscope" aria-label="Check and repair" title="Check and repair" disabled={busy !== null} ask={{ kind: 'toolchain.repair' }} onAction={onAction}>
+                        <span className="hidden @min-[540px]:inline">Check and repair</span>
                     </ActButton>
                 </div>
             </div>
@@ -1894,7 +1898,7 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
             {progress ? (
                 <CardProgress card={card} progress={progress} />
             ) : (
-                <div data-card-actions="" className="ml-auto flex flex-wrap items-center gap-1.5 @min-[440px]:ml-0 @min-[440px]:mt-auto [&_.ml-auto]:ml-0">{actions}</div>
+                <div data-card-actions="" className="ml-auto flex min-h-7 flex-wrap items-center gap-1.5 @min-[440px]:ml-0 @min-[440px]:mt-auto [&_.ml-auto]:ml-0">{actions}</div>
             )}
             {/* An update that failed on its own at a start (Tynn #1155): once, with why and Retry; a click's own refusal replaces it. */}
             {t?.updateFailed && !refusal && !progress && updating?.tool !== t.tool ? (
