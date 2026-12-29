@@ -224,7 +224,7 @@ describe('opening a large file', () => {
 });
 
 describe('a large file that changed on disk while it has unsaved text', () => {
-    const side = 2_000, mine = `mine${NL}${lines(side)}`, theirs = `theirs${NL}${lines(side)}`;
+    const side = 3_000, mine = `mine${NL}${lines(side)}`, theirs = `theirs${NL}${lines(side)}`;
     const conflict = { path: 'a.txt', onDisk: theirs, sha: 'b', baseline: lines(side) };
 
     it('IS NOT COMPARED: the banner and the bar say there is a conflict, and Compare says why it shows nothing', async () => {

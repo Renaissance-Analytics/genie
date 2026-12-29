@@ -32,8 +32,8 @@ describe('the counts of a large edit', () => {
         expect(file(small, big, small)).toEqual([null, null]);
     });
 
-    it('OPENED, it says that it is too large, from 2,001 lines on each side', () => {
-        const n = 2_000;
+    it('OPENED, it says that it is too large, from 3,001 lines on each side', () => {
+        const n = 3_000;
         const event = (rawInput: unknown) => ({ kind: 'tool', toolKind: 'edit', status: 'completed', rawInput }) as unknown as Parameters<typeof inspectorFor>[0];
         expect(inspectorFor(event({ file_path: '/w/a.ts', old_string: lines(n), new_string: `b\n${lines(n)}` }))).toEqual({ kind: 'none', reason: DIFF_TOO_LARGE });
         expect(inspectorFor(event({ file_path: '/w/a.ts', old_string: lines(n), new_string: `b\n${lines(n - 1)}` })).kind).toBe('diff');
