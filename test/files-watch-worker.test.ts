@@ -1,4 +1,5 @@
 import { chmod, mkdir, mkdtemp, rename, rm, unlink, utimes, writeFile } from 'node:fs/promises';
+import { mkdirSync, rmdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
@@ -215,10 +216,11 @@ describe('workerWatchSource', () => {
         });
     });
 
-    it('ORDINARY WORK DIRECTLY IN THE FOLDER, over many looks, begins no new watch (Tynn #1490)', async () => {
+    it.each(['on a thread of its own', 'on this thread'])('ORDINARY WORK DIRECTLY IN THE FOLDER, over many looks, begins no new watch: %s (Tynn #1490)', async (where) => {
         root = await mkdtemp(join(tmpdir(), 'genie-watch-worker-'));
         const seen: string[] = [], whole = vi.fn(), log = vi.fn();
-        const starts = vi.fn((code: string, data: unknown) => new Worker(code, { eval: true, workerData: data }));
+        const own = where === 'on a thread of its own';
+        const starts = vi.fn((code: string, data: unknown) => { if (!own) throw new Error('no workers here'); return new Worker(code, { eval: true, workerData: data }); });
         const handle = workerWatchSource({ startWorker: starts, againMs: 50, log })(root, (rel) => seen.push(rel), whole);
         const until = Date.now() + 2_000;
         for (let n = 0; Date.now() < until; n += 1) {
@@ -226,6 +228,8 @@ describe('workerWatchSource', () => {
             await rename(join(root, `made-${n}.txt`), join(root, `named-${n}.txt`));
             await mkdir(join(root, `dir-${n}`));
             await rm(join(root, `dir-${n}`), { recursive: true });
+            // As a build does: folders that are gone again before anybody could look into them.
+            for (let k = 0; k < 20; k += 1) { mkdirSync(join(root, `short-${k}`)); await Promise.resolve(); rmdirSync(join(root, `short-${k}`)); }
             await unlink(join(root, `named-${n}.txt`));
             await chmod(root, n % 2 ? 0o755 : 0o700);
             await utimes(root, new Date(), new Date(Date.now() - n * 1_000));
@@ -233,7 +237,7 @@ describe('workerWatchSource', () => {
         }
         // CONTROL: the watch was up and reporting all along.
         expect(seen.length).toBeGreaterThan(5);
-        expect([starts.mock.calls.length, whole.mock.calls.length, log.mock.calls]).toEqual([1, 0, []]);
+        expect([starts.mock.calls.length, whole.mock.calls.length, log.mock.calls.length]).toEqual([1, 0, own ? 0 : 1]);
         handle.close();
     });
 

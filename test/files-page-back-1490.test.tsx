@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { act } from 'react';
@@ -64,6 +64,7 @@ describe('an open Files page', () => {
         // Moved there whole, as a drive that is plugged in again: its files are older than the watch.
         mkdirSync(join(dir, 'aside'));
         writeFileSync(join(dir, 'aside', 'kept.txt'), 'kept');
+        utimesSync(join(dir, 'aside', 'kept.txt'), new Date(Date.now() - 3_600_000), new Date(Date.now() - 3_600_000));
         renameSync(join(dir, 'aside'), place);
         await p.soon(() => expect(p.shows('kept.txt')).toBe(true));
     });
