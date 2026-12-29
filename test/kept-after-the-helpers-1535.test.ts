@@ -23,14 +23,15 @@ const says = (text: string) => ({ sessionUpdate: 'agent_message_chunk', content:
 let dir: string, record: AgentRecord, hosts: SessionHost[];
 /** `read`: the workspace is trusted by a read, as most are, not by the person's own yes: each turn needs a new one (Tynn #364). */
 function genie(read: boolean) {
+    const trust = { trusted: true, reads: 0 };
     const prompts: string[] = [], events: DriverEvents[] = [], timers: { ms: number; fire: () => void }[] = [];
-    const host = new SessionHost({ userData: dir, processTree: noTree, ...(read ? { untrustedFilesFor: async () => null, untrustedNow: () => false, verdictNow: { durable: () => false, read: async () => true } } : {}), driverFor: () => (options) => {
+    const host = new SessionHost({ userData: dir, processTree: noTree, ...(read ? { untrustedFilesFor: async () => null, untrustedNow: () => false, verdictNow: { durable: () => false, read: async () => { trust.reads += 1; return trust.trusted; } } } : {}), driverFor: () => (options) => {
         events.push(options.events);
         return { start: () => {}, prompt: (text) => { prompts.push(typeof text === 'string' ? text : JSON.stringify(text)); }, kill: () => {}, cancel: () => {}, cliSessionId: THREAD };
     }, readLater: (ms, fire) => { const t = { ms, fire }; timers.push(t); return () => { const at = timers.indexOf(t); if (at >= 0) timers.splice(at, 1); }; } });
     hosts.push(host);
     return {
-        host, prompts,
+        host, prompts, trust,
         say: (u: Record<string, unknown>) => events.at(-1)!.onUpdate?.(u),
         end: () => events.at(-1)!.onTurnEnd?.(END),
         minute: () => { for (const t of timers.filter((x) => x.ms === BRING_BACK_MS)) { timers.splice(timers.indexOf(t), 1); t.fire(); } },
@@ -107,5 +108,21 @@ describe('the person\'s message kept over an update, behind the request to start
         await showsAsWaiting(g);
         g.minute();
         await wentInOrder(g, 2);
+    });
+
+    it('a minute after the request nothing goes into the turn that runs when the new read says untrusted, nor when that turn ends', async () => {
+        const g = await updated(true);
+        g.say(says('On it.'));
+        await showsAsWaiting(g);
+        const before = g.trust.reads;
+        g.trust.trusted = false;
+        g.minute();
+        // CONTROL: the minute asked for a new read, and its answer is in.
+        await vi.waitFor(() => expect(g.trust.reads).toBeGreaterThan(before));
+        await g.host.settled(); await new Promise((r) => { setTimeout(r, 50); });
+        expect(g.prompts).toHaveLength(1);
+        g.end(); await g.host.settled(); await new Promise((r) => { setTimeout(r, 50); });
+        expect(g.prompts.filter((p) => p.includes(YOURS) || p.includes(THEIRS))).toEqual([]);
+        expect(g.host.workWaiting(record.id)).toBe(true);
     });
 });
