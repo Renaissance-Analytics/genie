@@ -180,7 +180,10 @@ describe('a form', () => {
     it('an engine half filled in is there again when a site was added in between', async () => {
         await show(opens('an engine', 'w')); await type('an engine', '16');
         await show(opens('a site', 'w')); expect([seen('add-service'), seen('add-site') === null]).toEqual([null, false]);
+        const offered = field('a site').value; await type('a site', 'made');
         await show(opens('an engine', 'w')); expect(field('an engine').value).toBe('16');
+        // The site's own is closed by then: it begins anew.
+        await show(opens('a site', 'w')); expect(field('a site').value).toBe(offered);
     });
     it('CONTROL: the no of a site is not said at an engine', async () => {
         refuses = 'docs.gen is taken';
