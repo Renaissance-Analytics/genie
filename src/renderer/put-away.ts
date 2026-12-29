@@ -1,5 +1,6 @@
-import { createContext } from 'react';
+import { createContext, useContext, useEffect } from 'react';
 import type { ToolchainRefusal } from './features.js';
+import { useAtComputer } from './shown-computer.js';
 
 /**
  * WHICH REFUSALS THE PERSON PUT AWAY (Tynn #1285). The host goes on saying why until the next press, so what was put away is known here,
@@ -12,6 +13,21 @@ type Told = { readonly refusals?: readonly ToolchainRefusal[] } | null | undefin
 export type PutAway = readonly [readonly string[], (next: (now: readonly string[]) => readonly string[]) => void];
 const NONE: readonly string[] = [];
 
-export function usePutAwayOf(_at: string, _toolchain: Told): PutAway { return [NONE, () => {}]; }
+export function usePutAwayOf(at: string, toolchain: Told): PutAway {
+    const state = useAtComputer(at, NONE), [, set] = state;
+    // Nothing read yet says nothing.
+    const told = toolchain ? JSON.stringify((toolchain.refusals ?? []).map(refusalKey)) : null;
+    useEffect(() => {
+        if (told === null) return;
+        const said = JSON.parse(told) as string[];
+        set((away) => (away.every((key) => said.includes(key)) ? away : away.filter((key) => said.includes(key))));
+    }, [told, set]);
+    return state;
+}
 
+/** The window's own; a page drawn without one keeps them itself. */
 export const PutAwayContext = createContext<PutAway | null>(null);
+export function usePutAway(toolchain: Told): PutAway {
+    const own = usePutAwayOf('', toolchain);
+    return useContext(PutAwayContext) ?? own;
+}

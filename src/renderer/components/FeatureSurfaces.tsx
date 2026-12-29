@@ -35,6 +35,7 @@ import { PairGuide } from './PairGuide.js';
 import { COULD_NOT_LOOK, isHere, toneLabel, updateTarget, type ToolStatus } from '../../core/toolchain.js';
 import { isLineBound, notBelow, type LineBoundTool } from '../../core/toolchain-update.js';
 import { DOCKER_DAEMON_WORDS } from '../../core/docker-engine.js';
+import { refusalKey, usePutAway } from '../put-away.js';
 import { INSTALL_KIND, REMOVE_KIND, cardKeyOfTool, liesOverPage, cardOfAction, cardsAtWork, checkNow, cliFix, copiesWords, formatElapsed, installNote, langView, plainRefusal, toolTitle, unpinnedSitesLine, nextFix, nextInFlight, noVersionWord, patchFor, toolchainActivity, toolchainCards, toolchainProblems, toolchainTally, type InFlight, type LangKey, type ToolCard, type ToolchainProblem } from '../toolchain-view.js';
 import { ToolLogo } from './ToolLogo.js';
 import { NAV_GROUPS, navGroupsFor, NEW_PROJECT_DEFAULTS, sectionOf, type SectionId } from '../../core/settings-nav.js';
@@ -1397,9 +1398,7 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
     // The action the host answered last, until its refusal is seen: in this snapshot, or in a later one where a push overtook the answer.
     const [answered, setAnswered] = useState<FeatureAction | null>(null);
     // Which of those over the page were put away, until the host says them no more.
-    const [putAway, setPutAway] = useState<readonly string[]>([]);
-    const toldNow = JSON.stringify((data.toolchain?.refusals ?? []).map(refusalKey));
-    useEffect(() => { const told = JSON.parse(toldNow) as string[]; setPutAway((away) => (away.every((key) => told.includes(key)) ? away : away.filter((key) => told.includes(key)))); }, [toldNow]);
+    const [putAway, setPutAway] = usePutAway(tc);
     useEffect(() => {
         const refusal = answered ? toolchainRefusalOf(answered, data) : null;
         // Over the page (Tynn #1285), whatever is open under it; refused once more, it is said once more.
@@ -2146,7 +2145,6 @@ function RowEnd({ asks, children }: { asks: readonly FeatureAction[]; children: 
 
 /** The key of a removal's work, by `node:22.1.0`. */
 const removalOf = (what: string): string => `remove:${what}`;
-const refusalKey = (r: ToolchainRefusal): string => `${r.tool} ${r.version ?? ''} ${r.reason}`;
 
 /**
  * WHY A VERSION WAS NOT REMOVED, OR NOT MADE THE DEFAULT, over the page as the Dashboard says its own (Tynn #1285, #1525): it names the

@@ -217,6 +217,8 @@ try {
     // THE REMOVAL OF THE OTHER NODE waits.
     await panel(there);
     await inView(there, ROW);
+    // The window was on another page since: what was put away stays away, and nothing lies over the rows.
+    check(!(await has(there, REFUSAL, 500)), '3z-what-was-put-away-did-not-come-back-with-the-page');
     const was3 = [await rowsAt(there), await rowsAt(here)];
     check(await click(there, REMOVE), '3a-remove-pressed');
     const waits = await nodeIs(there, (s) => s.waits !== null, 10_000);
