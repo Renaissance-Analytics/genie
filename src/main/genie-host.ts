@@ -3219,8 +3219,8 @@ async function main(): Promise<void> {
     // PHP STAYS ON THE NEWEST PATCH OF ITS LINE (Tynn #1066): php.net read and the security patches due applied a minute
     // after start (the sites are up by then, so they are restarted onto it), then every six hours. Never rejects.
     // Then every language's older patches that earlier updates left behind (Tynn #1237).
-    const phpPatchPass = () => {
-        void (async () => {
+    const phpPatchPass = (): Promise<void> => {
+        return (async () => {
             await featureNative.php?.applyDue?.(() => {});
             await hostFeatures?.refreshToolchain(langsOf(await featureNative.older?.tidy() ?? []));
             // Composer after the PHP it runs on: the first one, or a newer one (Tynn #1396).
@@ -3228,9 +3228,9 @@ async function main(): Promise<void> {
         })().catch((error: unknown) => { say(`toolchain pass: ${error instanceof Error ? error.message : String(error)}`); });
     };
     // GENIE_PHP_PATCH_FIRST_MS: a test row photographs the panel BEFORE the pass (php-live-shots); default a minute.
-    const phpPatchFirst = setTimeout(phpPatchPass, Number(process.env.GENIE_PHP_PATCH_FIRST_MS) > 0 ? Number(process.env.GENIE_PHP_PATCH_FIRST_MS) : 60_000);
+    const phpPatchFirst = setTimeout(() => { void phpPatchPass(); }, Number(process.env.GENIE_PHP_PATCH_FIRST_MS) > 0 ? Number(process.env.GENIE_PHP_PATCH_FIRST_MS) : 60_000);
     phpPatchFirst.unref();
-    const phpPatchEvery = setInterval(phpPatchPass, 6 * 3_600_000);
+    const phpPatchEvery = setInterval(() => { void phpPatchPass(); }, 6 * 3_600_000);
     phpPatchEvery.unref();
     // A WORKSPACE'S STORAGE (Tynn #697): measured off this thread (main/dir-size.ts), pushed when done; every Move, Restore
     // and Empty re-validated by the host module and followed by a fresh measure, so the tab shows what is on disk now.
@@ -3333,7 +3333,7 @@ async function main(): Promise<void> {
             agentWider: async (id, choice, token) => { const agent = hostRegistry.find(id); return agent ? settingsQueue.decide(agent, choice, token) : { ok: false, reason: 'That agent is no longer here.' }; },
             attach: attachHost,
             playwrightNotices: { retry: (id) => playwrightInstaller.retry(id), dismiss: (id) => playwrightInstaller.dismiss(id) },
-            phpPatchNotices: { dismiss: (id) => phpPatchNotices.dismiss(id) },
+            phpPatchNotices: { dismiss: (id) => phpPatchNotices.dismiss(id), installRuntime: (id) => phpPatchNotices.installRuntime(id, { runtime: (version) => featureNative.php!.installVcRuntime!(version), pass: phpPatchPass }) },
             securityNotices: { dismiss: (id) => securityNotices.dismiss(id) },
             hostErrors,
             saveChat: (agentId) => host.saveChat(agentId as AgentId),

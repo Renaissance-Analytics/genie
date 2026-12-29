@@ -437,7 +437,7 @@ export function withAnswer(current: FeatureData, answer: FeatureData): FeatureDa
     if ('settings' in answer) return newestSnapshot(current, answer);
     const { mail, seq } = answer as Pick<FeatureData, 'mail' | 'seq'>;
     if (!mail || (seq !== undefined && current.seq !== undefined && seq < current.seq)) return current;
-    const { list: _list, message: _message, pictures: _pictures, whose: _whose, ...section } = mail;
+    const { list: _list, message: _message, pictures: _pictures, source: _source, file: _file, whose: _whose, ...section } = mail;
     return { ...current, mail: section };
 }
 
@@ -503,6 +503,9 @@ export type FeatureAction =
     | { kind: 'mail.pictures'; id: string; urls: readonly string[]; alone?: true }
     /** Emptying it (Tynn #1431): every mail by workspace; delete exactly these, for good; mark read what is unread now of `show`'s. Answered in `mail.whose` / `mail.done`, with `show`'s list. */
     | { kind: 'mail.whose'; alone?: true }
+    /** A mail as it was sent, and one of its files or itself as a file, piece by piece (Tynn #498). */
+    | { kind: 'mail.source'; id: string; alone?: true }
+    | { kind: 'mail.file'; id: string; part: string | null; from: number; alone?: true }
     | { kind: 'mail.delete'; ids: readonly string[]; show?: MailShow }
     | { kind: 'mail.readAll'; show?: MailShow }
     /** The Inbox's own button (Tynn #1242): start a Genie Mail the person stopped, or try its set-up again. */

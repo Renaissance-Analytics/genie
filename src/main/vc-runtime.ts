@@ -80,9 +80,10 @@ const RESTART = new Set([3010, 1641]);
  * What came of it. `outcome` says which of the endings the card names (core/php-versions.ts vcRuntimeOutcomeText):
  * `declined` (the administrator prompt was refused), `no-answer` (no approval came: the run gave up waiting — a test VM's
  * consent.exe failed, 2026-11-26), `restart` (installed; Windows loads it after a restart), `failed` (with why),
- * `not-ready` (it could not even be fetched and checked).
+ * `not-ready` (it could not even be fetched and checked), `none-newer` (Microsoft's newest is older than `min` too, so it is
+ * never run: Tynn #1437).
  */
-export type VcRuntimeResult = { ok: true } | { ok: false; outcome: 'declined' | 'no-answer' | 'restart' | 'failed' | 'not-ready'; reason: string };
+export type VcRuntimeResult = { ok: true } | { ok: false; outcome: 'declined' | 'no-answer' | 'restart' | 'failed' | 'not-ready' | 'none-newer'; reason: string };
 
 export async function ensureVcRuntimeAtLeast(min: string, ports: VcRuntimePorts, options: { install: boolean }): Promise<VcRuntimeResult> {
     const before = await dllVersion(ports.run, ports.systemRoot);
@@ -90,6 +91,7 @@ export async function ensureVcRuntimeAtLeast(min: string, ports: VcRuntimePorts,
     const has = `this machine's vcruntime140.dll is ${before ?? 'not readable'}`;
     const ready = await prepare(ports);
     if (!ready.ok) return { ok: false, outcome: 'not-ready', reason: `${has}; ${ready.reason}` };
+    if (/^[0-9]+[.][0-9]+/.test(ready.version) && !vcRuntimeAtLeast(ready.version, min)) return { ok: false, outcome: 'none-newer', reason: `it needs the Microsoft Visual C++ runtime ${min} or newer, and the newest from Microsoft is ${ready.version.split('.').slice(0, 2).join('.')}` };
     if (!options.install) return { ok: false, outcome: 'not-ready', reason: `${has}; Microsoft's signed redistributable ${ready.version || ''} is ready to install`.replace(/ {2}/g, ' ') };
     ports.progress?.(`Waiting for administrator approval to install the Microsoft Visual C++ runtime ${ready.version}`.trim());
     let exit: number;

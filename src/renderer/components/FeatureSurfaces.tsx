@@ -47,6 +47,7 @@ import { clientSoundValues } from '../client-sound-settings.js';
 import { LIMIT_ALERTS_SETTING, LIMIT_WINDOW_CHOICES, limitAlertSound, newLimitAlertId, parseLimitAlerts, removeLimitAlert, serializeLimitAlerts, upsertLimitAlert, type LimitWindowChoice, type RateLimitAlert } from '../../core/limit-alerts.js';
 import type { GithubCapability } from '../../core/github.js';
 import type { ActOutcome, FeatureAction, FeatureData, InstallPreview, ProcessLogOpen, FirewallRuleFacts, FirewallRuleView, FrontDoorStatus, HostedSite, RemoteSection, SiteEditing, ToolCheckState, ToolchainRefusal } from '../features.js';
+import { toolchainRefusalOf } from '../features.js';
 import type { KeyringView } from '../../main/linux-keyring.js';
 import { useSiteActions, type SitePending, type SiteRefusal } from '../site-actions.js';
 import { useWorking, type Working } from '../working.js';
@@ -1368,6 +1369,15 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
     const [inFlight, setInFlight] = useState<InFlight | null>(null);
     // `undefined`: nothing chosen yet; `null`: the person closed the panel; a key: the tool they chose.
     const [chosen, setChosen] = useState<string | null | undefined>(initial ?? undefined);
+    // The action the host answered last, until its refusal is seen: in this snapshot, or in a later one where a push overtook the answer.
+    const [answered, setAnswered] = useState<FeatureAction | null>(null);
+    useEffect(() => {
+        const refusal = answered ? toolchainRefusalOf(answered, data) : null;
+        // Tynn #1437: said in that tool's panel and nowhere on its card, so the panel opens, also when it was closed or another's is open.
+        if (refusal?.version === undefined) return;
+        setChosen(cardKeyOfTool(refusal.tool));
+        setAnswered(null);
+    }, [answered, data]);
     const [now, setNow] = useState(() => Date.now());
     // A removal shows on its row from the click (Tynn #1238), and goes on showing if the panel is closed and opened again.
     const working = useWorking();
@@ -1375,7 +1385,9 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
         if (action.kind === 'toolchain.update') setPending({ tool: action.tool, ...(action.version ? { version: action.version } : {}) });
         const card = cardOfAction(action);
         if (card !== null && action.kind !== 'toolchain.setDefault' && action.kind !== 'toolchain.login') setInFlight({ card, at: Date.now(), started: false });
-        return act(action);
+        const answer = act(action);
+        void Promise.resolve(answer).then(() => setAnswered(action), () => { /* thrown: said by whoever asked */ });
+        return answer;
     };
     const updating = tc?.updating ?? (pending ? { ...pending, step: 'Starting' } : null);
     const running = busy !== null || updating !== null;
@@ -1408,7 +1420,7 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
     // The panel opens when the person chooses a tool, and only then (Tynn #1062): at the owner's window size a panel that
     // opened by itself took the cards' room before anything was asked of it.
     // One exception: a refused action on a language's version is said in that language's panel, so the panel opens for it
-    // (a "Fix N problems" run starts such an install from the strip, with no panel open) unless the person closed it.
+    // (a "Fix N problems" run starts such an install from the strip, with no panel open). Closed after that, it stays closed.
     const refusedCard = (tc?.refusals ?? []).map((r) => (r.version !== undefined ? cardKeyOfTool(r.tool) : null)).find((key) => key !== null && cards.some((c) => c.key === key)) ?? null;
     const selectedKey = typeof chosen === 'string' && cards.some((c) => c.key === chosen) ? chosen : chosen === undefined ? refusedCard : null;
     const selectedCard = cards.find((c) => c.key === selectedKey) ?? null;

@@ -59,8 +59,8 @@ describe('1. the page (renderer)', () => {
         expect(html).toContain('your code is 4821');
         expect(html).toContain('&lt;script&gt;');
         expect(html).not.toContain('<script');
-        expect(html).toContain('invoice.pdf');
         expect(html).not.toContain('data-person-reply');
+        expect(view({ openId: 'm4', message: OPENED, view: { tab: 'files', width: 'desktop' } })).toContain('invoice.pdf');
     });
 
     it('an open message still loading says so; with none open there is no body', () => {
@@ -71,12 +71,12 @@ describe('1. the page (renderer)', () => {
     it('an HTML-only message says it has only HTML, and shows none of it', () => {
         const html = view({ openId: 'm4', message: { ...OPENED, text: '', htmlOnly: true, webInbox: true } });
         expect(html).toContain('data-mail-html-only=""');
-        expect(html).toContain('This message has only HTML. Genie shows mail as text, so it is not drawn here; Genie Mail’s web inbox (mail.gen) shows it.</p>');
+        expect(html).toContain('This message has only HTML. Genie shows mail as text, so it is not drawn here; Genie Mail’s web inbox (mail.gen) shows it.</span>');
     });
 
     it('where mail.gen is another Mailpit’s (Genie 1’s), it says the mail has no text version, and names no way that does not work (Tynn #1242)', () => {
         const html = view({ openId: 'm4', message: { ...OPENED, text: '', htmlOnly: true } });
-        expect(html).toContain('>This mail has no text version.</p>');
+        expect(html).toContain('>This mail has no text version.</span>');
         expect(html).not.toMatch(/web inbox|[(]mail[.]gen[)]/);
     });
 

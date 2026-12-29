@@ -42,6 +42,8 @@ export const ICON_NAMES: readonly string[] = [
     'scale',
     // A mail's pictures from the internet, off until asked for, and its text (Tynn #1247).
     'image-off',
+    // How wide a mail is drawn (Tynn #498), beside 'monitor'.
+    'smartphone',
     // chrome
     'search', 'inbox', 'layout-list', 'sparkles',
     // The Tynn tab's board (genie#1295): each card's next step, delete, its claimant.
