@@ -21,10 +21,9 @@ export function answerDeckForm(features: Pick<GenieBridge['features'], 'act'>, i
 export type WaitingAnswered = { readonly state: 'done' } | { readonly state: 'gone' } | { readonly state: 'failed'; readonly why: string };
 
 /** A person's answer to one of the host's own items, awaited where they gave it (Tynn #519). */
-export async function answerWaiting(features: Pick<GenieBridge['features'], 'act'>, item: DeckItem, optionId: string, took?: (data: FeatureData) => void): Promise<WaitingAnswered> {
+export async function answerWaiting(features: Pick<GenieBridge['features'], 'act'>, item: DeckItem, optionId: string): Promise<WaitingAnswered> {
     try {
-        const data = await features.act({ kind: 'deck.answer', item, optionId });
-        took?.(data);
+        await features.act({ kind: 'deck.answer', item, optionId });
         return { state: 'done' };
     } catch (error) {
         // Electron wraps a handler's throw as "Error invoking remote method '<channel>': Error: <reason>".
