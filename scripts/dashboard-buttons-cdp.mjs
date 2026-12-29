@@ -101,6 +101,12 @@ try {
     await closeWhatsNew((e) => here.evaluate(e));
     await here.evaluate(() => { window.location.hash = '#genie://dashboard'; return true; });
 
+    // The folders of two workspaces are gone. OPEN FAULT: at its start Genie writes its agent files into a workspace whose folder is
+    // gone, and so makes the folder. Until that is cured they are taken away here, after it; then they are simply never made.
+    const theirs = [ORCHARD, MEADOW].map((name) => join(others, name));
+    await until(() => theirs.every((folder) => existsSync(join(folder, 'AGENTS.md'))), 30_000, 500); await new Promise((r) => setTimeout(r, 3_000));
+    for (const folder of theirs) rmSync(folder, { recursive: true, force: true });
+
     // A QUESTION, over a line whose answers are held back.
     const first = await asks(there, 'When should the import start?');
     const one = first ? await opened(here, first) : null;
@@ -168,6 +174,8 @@ try {
         check(seen.every(reads), `${step}d-it-can-be-read-and-hides-nothing-of-its-row`, words(seen));
         check(await click(here, `${NO} [data-action="refusal-dismiss"]`) && await gone(here, NO), `${step}e-put-away`);
     };
+    // Its agent is stopped, and those are listed on asking.
+    check(await click(here, '[data-dashboard-filter="stopped"]') && await has(here, ROW), '7-CONTROL-the-stopped-are-listed');
     await refused(ROW, '7', '7-refused-on-an-agents-row');
     await refused(EMPTY, '8', '8-refused-without-agents');
     const LOCATE = `${EMPTY} ${DOOR}`;
