@@ -26,6 +26,7 @@ import { useNarrowParts } from './use-narrow-parts.js';
 import { useViewportWidth } from './use-viewport-width.js';
 import { formatLanes, parseLanes } from '../core/lanes.js';
 import { formatRoute, parseRoute, routeWorkspace } from '../core/route.js';
+import { helperRoute } from '../core/helper-steps.js';
 import { WorkspaceColorsContext, workspaceColorMap } from './workspace-colors.js';
 import { folderName } from '../core/workspace-name.js';
 import { Button, Icon, useEscapeKey } from '@particle-academy/react-fancy';
@@ -88,7 +89,8 @@ import type { SiteGuest } from './components/hosting-rows.js';
 import type { SharedSitesView } from './shared-sites-view.js';
 import { BrowserSurface, FlowsSurface, HostingSurface, KnowledgeSurface, SettingsSurface, type RemoteConnectProps } from './components/FeatureSurfaces.js';
 import { InboxFlyout } from './components/InboxFlyout.js';
-import { GenieMailPage } from './components/PersonInbox.js';
+import { GenieMailPage, mailCame } from './components/PersonInbox.js';
+import { MAIL_KEPT_KEY } from '../core/genie-mail-keep.js';
 import { mailRoute } from '../core/person-inbox.js';
 import { EMPTY_FEATURES, type ActOutcome, type FeatureAction, type FeatureData } from './features.js';
 import { pressMailSetup } from './mail-setup.js';
@@ -238,6 +240,8 @@ export interface ShellProps {
      * send's refusal). Absent = no AgentInbox in this window.
      */
     featureAsk?: ((action: FeatureAction) => Promise<FeatureData>) | undefined;
+    /** The computer this window shows, for its Genie Mail (Tynn #1431): a window that opens no others shows another one in its place. */
+    mailAt?: string | undefined;
     /** The host's file picker for attachments (§6.4); absent = no Attach button. */
     pickFiles?: (() => Promise<string[]>) | undefined;
     /** The browser surface's box, for main to place the view over. */
@@ -557,6 +561,7 @@ function ShellBody({
     pickGappFolder,
     onFeature = () => {},
     featureAsk,
+    mailAt,
     pickFiles,
     onBrowserBounds,
     agentDetail: suppliedAgentDetail,
@@ -1301,12 +1306,17 @@ function ShellBody({
                     {canServe && parsed.surface === 'mail' && featureAsk ? (
                         <ErrorBoundary surface="Inbox" resetKeys={[parsed.message]}>
                             <GenieMailPage
+                                at={mailAt}
                                 changed={features.mail?.changed ?? 0}
                                 openId={parsed.message}
                                 onOpen={(id) => onNavigate(mailRoute(id))}
-                                list={() => featureAsk({ kind: 'mail.list' }).then((d) => d.mail?.list ?? { items: [], total: 0, problem: 'Genie Mail is not running here.' })}
+                                list={(show) => featureAsk({ kind: 'mail.list', show }).then((d) => d.mail?.list ?? { items: [], total: 0, problem: 'Genie Mail is not running here.' })}
                                 read={(id) => featureAsk({ kind: 'mail.read', id }).then((d) => { if (!d.mail?.message) throw new Error('Genie Mail did not answer with that message'); return d.mail.message; })}
                                 pictures={(id, urls) => featureAsk({ kind: 'mail.pictures', id, urls }).then((d) => { if (d.mail?.pictures?.id !== id) throw new Error('Genie Mail did not answer with its pictures'); return d.mail.pictures.pictures; })}
+                                whose={() => featureAsk({ kind: 'mail.whose' }).then((d) => { if (!d.mail?.whose) throw new Error('Genie Mail did not say what it has'); return d.mail.whose; })}
+                                remove={(ids, show) => featureAsk({ kind: 'mail.delete', ids, show }).then(mailCame)}
+                                readAll={(show) => featureAsk({ kind: 'mail.readAll', show }).then(mailCame)}
+                                keep={(value) => featureAsk({ kind: 'settings.set', key: MAIL_KEPT_KEY, value }).then(() => {})}
                                 setup={features.mail?.setup ?? null}
                                 onSetup={(setup) => pressMailSetup(setup, featureAsk, onNavigate)}
                             />
@@ -1374,6 +1384,7 @@ function ShellBody({
                                 readCommits={readCommits}
                                 loadToolOutput={loadToolOutput}
                                 at={parsed.at}
+                                helper={parsed.helper ?? null}
                                 layout={parsed.layout}
                                 selectedId={selectedRowId}
                                 turns={agentDetail.turns}
@@ -1664,6 +1675,9 @@ function ShellBody({
                         refs={chatRefs}
                         onOpenAgent={onOpenAgent}
                         onOpenWorkspace={(workspaceId: string) => onNavigate(`genie://workspace/${encodeURIComponent(workspaceId)}`)}
+                        // What its helpers are doing (Tynn #1426); one opens on its own report and steps in the Agent view.
+                        helpers={chatSession?.helpers}
+                        onOpenHelper={(agentId, helperId) => onNavigate(helperRoute(agentId, helperId))}
                         // A piece of mail the chat shows opens the AgentInbox, this chat kept beside it (beta.33 item 18).
                         {...(featureAsk && !scoped ? { onOpenMail: (messageId: string) => openInbox(messageId) } : {})}
                         onRestartAndSend={onRestartAndSend}

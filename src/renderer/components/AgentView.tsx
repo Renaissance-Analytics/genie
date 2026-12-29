@@ -39,6 +39,7 @@ import { agentChanges } from '../../core/agent-changes.js';
 import { IW_DELIVERIES, type IssueWatchPrefs, type IssueWatchSetting, type IwDelivery } from '../../core/issue-watch.js';
 import { agentShells } from '../../core/agent-shells.js';
 import { ShellsPanel } from './ShellsPanel.js';
+import { HelperWorkHead, useHelperWork } from './ChatHelpers.js';
 import { PlanColumn } from './PlanColumn.js';
 import type { GenieBridge } from '../bridge.js';
 import { FilePath } from './FilePath.js';
@@ -287,6 +288,8 @@ export interface AgentViewProps {
     tab: AgentTab;
     lanes: readonly StreamFilter[] | null;
     at: string | null;
+    /** The helper opened (Tynn #1426): its report and its own steps instead of all the work. */
+    helper?: string | null | undefined;
     selectedId: string | null;
     /** The stream cursor (`j`/`k`): a focus that is not a selection; Enter opens the Inspector on it. Given = its start. */
     cursor?: string | null | undefined;
@@ -462,7 +465,7 @@ function CopyLogButton({ text }: { text: string }) {
 export const AgentView = stableView(AgentViewBody, 'AgentView');
 
 function AgentViewBody({
-    agent, session, rows, tab, lanes, at, selectedId, cursor: cursorProp = null, turns, cost, onNavigate, chatRefs, onSelect, now,
+    agent, session, rows, tab, lanes, at, helper = null, selectedId, cursor: cursorProp = null, turns, cost, onNavigate, chatRefs, onSelect, now,
     chatSubject, approvalKeys = true, approvalInToast = false, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace, onLanes, range = null, onRange, onTakeOver, takingOver = false, strip, chatInView = false, ops,
     startRefusal, startHeld = false, heldRetry, coming: comingSaid = null, waiting = null, providerSignedOut, tynnKey, tynnSync, files, workspace, initialChanges, initialDiskChanges, readCommits, loadToolOutput, initialCommits, takeOver = null, terminals, terminalsReadOnly = false, onStop, onCancelTurn, onStopToolCall, onResumeLimit, onMoveNow, onProviderLogin, onReplaceKey, onFixStart, startInstead, onAccountRetry, onSaveChat, onStart, lanesOpen: lanesOpenProp, find: findProp, log = [], layout = 'ledger', personaText: personaTextProp, personaError: personaErrorProp = null, personaGit: personaGitProp, width: widthProp, indexStorage, planOpen = true, planStorage, onPlanCollapse, onDiscussStep, settingsSection: settingsSectionProp,
 }: AgentViewProps) {
@@ -667,7 +670,8 @@ function AgentViewBody({
     const drawerOpen = lanesOpenProp ?? ownLanesOpen;
     // THE `turns` LAYOUT (the board): the Stream folded into cards; the chips row goes, the index stays.
     const shownRows = layout === 'turns' ? findRows(rowsInRange(activity, range), findQuery) : [];
-    const cards = active === 'stream' && layout === 'turns' ? turnCards(shownRows, session, workspace?.path ?? null, calls) : null;
+    const helped = useHelperWork(rows, active === 'stream' ? helper : null, session?.helpers);
+    const cards = active === 'stream' && layout === 'turns' && helped === null ? turnCards(shownRows, session, workspace?.path ?? null, calls) : null;
 
     /**
      * Where a parked approval is ACTIONABLE — exactly one place.
@@ -1147,8 +1151,9 @@ function AgentViewBody({
                     {active === 'stream' ? (
                         <>
                             {/* The board's empty state draws no chips: counts over nothing are furniture. */}
-                            {layout === 'turns' || rows.length === 0 ? null : <ChipsRow chips={chips} selected={lanes} onChange={(next) => onLanes?.(next)} find={findQuery} onFind={setOwnFind} findRef={findRef} matches={findMatches} />}
-                            {drawerOpen ? <Lanes rows={activity} range={range} onRange={(next) => onRange?.(next)} /> : null}
+                            {helped && helper ? <HelperWorkHead id={helper} work={helped} onLeave={() => onNavigate(`genie://agent/${agent.id}?tab=stream`)} /> : null}
+                            {layout === 'turns' || rows.length === 0 || helped ? null : <ChipsRow chips={chips} selected={lanes} onChange={(next) => onLanes?.(next)} find={findQuery} onFind={setOwnFind} findRef={findRef} matches={findMatches} />}
+                            {drawerOpen && !helped ? <Lanes rows={activity} range={range} onRange={(next) => onRange?.(next)} /> : null}
 
                             <div className="min-h-0 flex-1">
                                 {cards ? (
@@ -1158,9 +1163,10 @@ function AgentViewBody({
                                     rows={rows}
                                     prepared={prepared}
                                     calls={calls}
-                                    range={range}
-                                    findQuery={findQuery}
-                                    lanes={lanes}
+                                    range={helped ? null : range}
+                                    findQuery={helped ? '' : findQuery}
+                                    lanes={helped ? null : lanes}
+                                    only={helped?.steps}
                                     at={at}
                                     selectedId={selectedId}
                                     cursorId={cursorId}

@@ -186,13 +186,15 @@ export interface ActivityBridge {
 
 /**
  * THE ACTIVITY HISTORY, GENIE-HOST'S (Tynn #1139): the Dashboard's Activity tab and every cue the window draws read this.
- * `list` is the host's log as this person has seen it; `see` marks rows seen for this person, on the host; `subscribe` hears
+ * `list` is the host's log as this person has seen it; `see` marks rows seen for this person, on the host; `clear` takes rows off
+ * this person's Activity list there, or says why it did not; `subscribe` hears
  * that the log changed (and once as it binds, after a reconnect too), and the window reads it again. Absent = no host to
  * ask: the window draws no history and claims none.
  */
 export interface ActivityLogBridge {
     list(): Promise<import('../core/sound-cues.js').SoundCues | null>;
     see(what: import('../core/activity-log.js').ActivitySee): Promise<boolean>;
+    clear(ids: readonly string[]): Promise<import('../core/activity-log.js').ActivityCleared>;
     subscribe(onChange: () => void): () => void;
     /** The test VMs' door (GENIE_PAGE_PROBE): an action or an alert handed to genie-host's recorder, as a real one is. */
     probe?(input: { readonly action: unknown } | { readonly alert: unknown }): Promise<boolean>;

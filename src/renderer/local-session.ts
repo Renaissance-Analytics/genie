@@ -358,6 +358,7 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
         activityLog: {
             list: async () => { const r = await requestBridge((bridge) => bridge.activityLog!.list()); return Array.isArray(r) ? r : null; },
             see: async (what) => (await requestBridge((bridge) => bridge.activityLog!.see(what))) === true,
+            clear: (ids) => requestBridge((bridge) => bridge.activityLog!.clear(ids)),
             subscribe: (listener) => subscribe((bridge) => bridge.activityLog!.subscribe(listener)),
             probe: async (input) => (await requestBridge((bridge) => bridge.activityLog!.probe?.(input) ?? Promise.resolve(false))) === true,
         },
