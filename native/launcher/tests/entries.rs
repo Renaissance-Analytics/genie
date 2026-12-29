@@ -42,14 +42,12 @@ fn a_command_keeps_everything_but_its_program() {
     let r = roots(&temp_dir("entries command"));
     let (old, new) = (in_build(&r, BUILD).display().to_string(), forward::path(&r).display().to_string());
     let turned = |c: String| entries::turned(&r, &c);
-    // An older entry (`"<client>" "%1"`) gets the `--` the client writes.
-    assert_eq!(turned(format!("\"{old}\" \"%1\"")), Some(format!("\"{new}\" -- \"%1\"")));
-    // One that already separates with `--` keeps the one it has — no second `--`.
-    assert_eq!(turned(format!("\"{old}\" --a -- \"%1\" b")), Some(format!("\"{new}\" --a -- \"%1\" b")));
+    assert_eq!(turned(format!("\"{old}\" \"%1\"")), Some(format!("\"{new}\" \"%1\"")));
+    assert_eq!(turned(format!("\"{old}\" --a \"%1\" b")), Some(format!("\"{new}\" --a \"%1\" b")));
     assert_eq!(turned(format!("\"{old}\"")), Some(format!("\"{new}\"")));
     // Without quotes, spaces in its folders and all.
     assert_eq!(turned(old.clone()), Some(format!("\"{new}\"")));
-    assert_eq!(turned(format!("{old} \"%1\"")), Some(format!("\"{new}\" -- \"%1\"")));
+    assert_eq!(turned(format!("{old} \"%1\"")), Some(format!("\"{new}\" \"%1\"")));
     for left in [
         format!("\"{new}\" \"%1\""),
         format!("\"{old}.bak\" \"%1\""),
@@ -61,6 +59,24 @@ fn a_command_keeps_everything_but_its_program() {
     ] {
         assert_eq!(turned(left.clone()), None, "{left}");
     }
+}
+
+/// The genie:// entry alone also gets the `--` its address stands behind, once, however it is written.
+#[test]
+fn the_links_entry_has_one_separator_before_its_address() {
+    let r = roots(&temp_dir("entries separator"));
+    let (old, new) = (in_build(&r, BUILD).display().to_string(), forward::path(&r).display().to_string());
+    let link = |c: String| entries::link_turned(&r, &c);
+    assert_eq!(link(format!("\"{old}\" \"%1\"")), Some(format!("\"{new}\" -- \"%1\"")));
+    assert_eq!(link(format!("{old} \"%1\"")), Some(format!("\"{new}\" -- \"%1\"")));
+    // Bare, and quoted as Electron quotes each argument.
+    for has in ["-- \"%1\"", "\"--\" \"%1\""] {
+        assert_eq!(link(format!("\"{old}\" {has}")), Some(format!("\"{new}\" {has}")));
+    }
+    // Behind the address it separates nothing.
+    assert_eq!(link(format!("\"{old}\" \"%1\" --")), Some(format!("\"{new}\" -- \"%1\" --")));
+    assert_eq!(link(format!("\"{old}\"")), Some(format!("\"{new}\"")));
+    assert_eq!(link(format!("\"{new}\" -- \"%1\"")), None);
 }
 
 #[cfg(windows)]
@@ -155,12 +171,12 @@ mod on_windows {
         let base = temp_dir("entries-key");
         let r = roots(&base);
         let key = format!(r"{}\command", test_run_key(&r));
-        assert_eq!(entries::command(&r, &key), Ok(false), "no entry, nothing made");
+        assert_eq!(entries::link(&r, &key), Ok(false), "no entry, nothing made");
         assert_eq!(key_says(&key), None);
         write_key(&key, &format!("\"{}\" \"%1\"", in_build(&r, BUILD).display()));
-        assert_eq!(entries::command(&r, &key), Ok(true));
+        assert_eq!(entries::link(&r, &key), Ok(true));
         assert_eq!(key_says(&key), Some(format!("\"{}\" -- \"%1\"", forward::path(&r).display())));
-        assert_eq!(entries::command(&r, &key), Ok(false));
+        assert_eq!(entries::link(&r, &key), Ok(false));
         remove_key(&test_run_key(&r));
     }
 
@@ -197,7 +213,9 @@ mod on_windows {
         write_key(&of("0a"), r"C:\Windows\System32\notepad.exe");
         write_key(&of("0b"), &in_build(&r, BUILD).display().to_string());
         write_key(&format!(r"{all}\0c"), "a number with no program");
-        assert_eq!(entries::notices(&r, &all), Ok(1));
+        write_key(&of("0d"), &format!("\"{}\" --a \"b c\"", in_build(&r, BUILD).display()));
+        assert_eq!(entries::notices(&r, &all), Ok(2));
+        assert_eq!(key_says(&of("0d")), Some(format!("\"{}\" --a \"b c\"", forward::path(&r).display())), "what stands behind the program stays");
         assert_eq!(key_says(&of("0b")), Some(format!("\"{}\"", forward::path(&r).display())));
         assert_eq!(key_says(&of("0a")).as_deref(), Some(r"C:\Windows\System32\notepad.exe"));
         assert_eq!(key_says(&of("0c")), None, "nothing is made");
