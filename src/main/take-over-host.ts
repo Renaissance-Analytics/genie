@@ -1,6 +1,7 @@
 import type { AccountRecord, ProviderAccountHome } from '../core/accounts.js';
 import type { AgentId, AgentRecord } from '../core/identity.js';
 import { choosesCloud, choosesProvider, cloudEnv, type CloudPlace } from '../core/cloud-accounts.js';
+import { pathOnCloud } from './cloud-launch.js';
 import { type Burst, type TakeOverProbe } from '../core/observed.js';
 import { randomUUID } from 'node:crypto';
 import { takeOverEnv } from '../core/take-over-env.js';
@@ -37,6 +38,8 @@ import type { TerminalsApi } from './terminals-host.js';
 export interface TakeOverOptions {
     /** The provider's active account, asked at each click: the TUI runs in its own folder (Tynn #1183), as its agents do. */
     accountFor?: (record: AgentRecord) => ProviderAccountHome | null;
+    /** The folder of the `az` Genie installed, for an account on Microsoft Foundry (Tynn #1460). */
+    azure?: (() => string | null) | undefined;
     /** Make the active account's own folder ready for a launch in it (Tynn #1182), as for its agents; words when it cannot be: nothing opens. */
     prepareAccount?: (record: AgentRecord, cwd: string) => string | null | void;
     /** The agent's chat is where the TUI looks for it (Tynn #1244), on every account. Never throws. */
@@ -87,6 +90,7 @@ function once(fn: (() => void) | undefined): () => void {
 export class TakeOverHost {
     readonly #terminals: TakeOverOptions['terminals'];
     readonly #accountFor: TakeOverOptions['accountFor'];
+    readonly #azure: TakeOverOptions['azure'];
     readonly #prepareAccount: TakeOverOptions['prepareAccount'];
     readonly #chatReady: TakeOverOptions['chatReady'];
     readonly #listeners = new Set<() => void>();
@@ -100,6 +104,7 @@ export class TakeOverHost {
     constructor(options: TakeOverOptions) {
         this.#terminals = options.terminals;
         this.#accountFor = options.accountFor;
+        this.#azure = options.azure;
         this.#prepareAccount = options.prepareAccount;
         this.#chatReady = options.chatReady;
         this.#openWindow = options.openWindow;
@@ -170,7 +175,7 @@ export class TakeOverHost {
             ...(configDir === undefined ? {} : { [record.provider === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR']: configDir }),
         };
         // On somebody's cloud (Tynn #752) it is that account's names alone that say who asks and who pays, as for its agents.
-        const paid = cloud === undefined ? {} : { env: { ...env, ...cloudEnv(cloud) }, without: Object.keys(process.env).filter((name) => (choosesProvider(name) || choosesCloud(name)) && !Object.hasOwn({ ...env, ...cloudEnv(cloud!) }, name)) };
+        const paid = cloud === undefined ? {} : { env: { ...env, ...pathOnCloud(cloud, process.env, this.#azure), ...cloudEnv(cloud) }, without: Object.keys(process.env).filter((name) => (choosesProvider(name) || choosesCloud(name)) && !Object.hasOwn({ ...env, ...cloudEnv(cloud!) }, name)) };
         // A WORKSPACE terminal. There is no agent parameter to pass, which is the point.
         let opened: { id: string };
         try { opened = this.#terminals.open({ workspaceId: record.workspaceId, cwd, command: tui, personal: true, limited: false, ...(env === undefined ? {} : { env }), ...paid }); }

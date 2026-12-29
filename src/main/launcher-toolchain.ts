@@ -53,7 +53,7 @@ export interface LauncherToolsAnswer {
 /** The names the Toolchain page uses for the rows a launcher shows (an unknown tool reads as its id). */
 const LABELS: Readonly<Record<string, string>> = {
     php: 'PHP', node: 'Node', python: 'Python', go: 'Go', dotnet: '.NET', rust: 'Rust', ruby: 'Ruby', java: 'Java',
-    'claude-code': 'Claude Code', codex: 'Codex', git: 'Git', docker: 'Docker', composer: 'Composer', npm: 'npm', cargo: 'Cargo', rustc: 'Rust', playwright: 'Playwright', 'aws-cli': 'AWS CLI', gcloud: 'Google Cloud CLI',
+    'claude-code': 'Claude Code', codex: 'Codex', git: 'Git', docker: 'Docker', composer: 'Composer', npm: 'npm', cargo: 'Cargo', rustc: 'Rust', playwright: 'Playwright', 'aws-cli': 'AWS CLI', gcloud: 'Google Cloud CLI', 'azure-cli': 'Azure CLI',
 };
 
 const HAS_UPDATE = (t: ToolStatus): t is ToolStatus & { tone: LauncherToolRow['tone'] } => t.tone === 'update-available' || t.tone === 'security-update';

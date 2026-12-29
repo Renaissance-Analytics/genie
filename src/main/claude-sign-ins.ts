@@ -3,7 +3,7 @@ import { claudeAccounts, claudeSignInUrl, type ClaudeAccountOptions } from '@par
 import type { AccountIdentity, AccountRecord } from '../core/accounts.js';
 import { forgetRefusal } from '../core/account-settings.js';
 import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
-import { cloudInstall, CLOUD_NAMES, type AwsSetUp, type BedrockPlace, type CloudInstall, type CloudPlace, type CloudTool } from '../core/cloud-accounts.js';
+import { cloudInstall, cloudToolOf, CLOUD_NAMES, type AwsSetUp, type BedrockPlace, type CloudInstall, type CloudPlace, type CloudTool } from '../core/cloud-accounts.js';
 import { perUseWords, type AccountPayment, type PerUseQuestion } from '../core/account-payment.js';
 import { isCodexSignInUrl } from '../core/codex-accounts.js';
 import { claudeEmailHint, isClaudeSignInUrl, type ClaudeSignInFailure, type ClaudeSignInView } from '../core/claude-accounts.js';
@@ -67,6 +67,8 @@ export interface ClaudeSignInPorts {
     readonly addCloud?: (input: { label: string; place: CloudPlace }) => Promise<AccountRecord>;
     /** The program its sign-in needs, through the Toolchain. */
     readonly installProgram?: (tool: CloudTool) => Promise<AccountsActResult>;
+    /** Why Genie cannot install that program on this machine (Tynn #1460); `null`: it can. */
+    readonly programNotHere?: (tool: CloudTool) => Promise<string | null>;
     readonly setActive: (id: string) => Promise<void>;
     /** An account became the active one: the agents move to it and are told their new room. */
     readonly activated: (provider: string, id: string) => void;
@@ -594,7 +596,9 @@ export class ClaudeSignIns {
         if (code === 'aborted' || code === 'cancelled' || running.abort.signal.aborted) { this.#say(`Signing in to ${account.label} was cancelled.${kept ? ` ${kept}` : ''}`); return; }
         const said = code === 'missing' || code === 'no-profile' || code === 'profile-taken' ? words(error) : code === 'timeout' ? `Signing in to ${account.label} took too long and was stopped. Sign in again when you are ready.`
             : `Signing in to ${account.label} did not finish: ${words(error)}`;
-        this.#sayFailed(running, how, `${said}${kept ? ` ${kept}` : ''}`, code === 'missing' && account.cloud ? cloudInstall(account.cloud.kind, this.#p.platform) : undefined, this.#profileOf(account, how, code));
+        const kind = code === 'missing' ? account.cloud?.kind : undefined;
+        const install = kind && cloudInstall(kind, this.#p.platform, await this.#p.programNotHere?.(cloudToolOf(kind)) ?? null);
+        this.#sayFailed(running, how, `${said}${kept ? ` ${kept}` : ''}`, install, this.#profileOf(account, how, code));
     }
 
     /** What can be done about its AWS profile (Tynn #1462): set it up, put a name right, or, where another is there, use that one. */
