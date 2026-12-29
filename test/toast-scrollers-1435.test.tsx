@@ -150,7 +150,8 @@ describe('a page whose content runs out of its own box', () => {
         await open();
         let high = 3000; const box = { top: 0, bottom: 800 };
         const main = scroller({ top: 0, bottom: 800 }, 3000), child = runsOut(main, box, () => high);
-        await stand(200); scrollTo(main, 500); box.top = -500; box.bottom = 300; await act(async () => resized());
+        // So far that its box has left the window at the top.
+        await stand(200); scrollTo(main, 1000); box.top = -1000; box.bottom = -200; await act(async () => resized());
         expect(over(main)).toBe('2200px');
         high = 1500; main.holds(1500); child.className = 'shorter'; await frame();
         expect(over(main)).toBe('700px');
