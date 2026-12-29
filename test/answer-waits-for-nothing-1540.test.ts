@@ -57,6 +57,8 @@ describe('a question answered while the tools are busy', () => {
             const reads = { count: 0 }, own = f.toolchain.probe;
             Object.assign(f.toolchain, { probe: async () => { const nth = ++reads.count; const tools = await own(); if (broken && nth === 1) throw new Error('fixture read failed'); return tools; } });
             const changes = f.changes(), work = f.invoke(update); await vi.waitFor(() => { expect(reads.count).toBe(1); });
+            // That something is at work is told a little later, and brings the tools along if they are there by then: what is told of the read comes after it.
+            await vi.waitFor(() => { expect(changes.snapshots.at(-1)?.atWork ?? []).not.toEqual([]); }); await f.settle();
             return { reads, changes, work };
         };
         it('until they are read a window hears that they are not, never that none is there', async () => {
