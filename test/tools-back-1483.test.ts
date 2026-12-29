@@ -519,6 +519,9 @@ describe('the moment it is restarted', { timeout: 30_000 }, () => {
         expect(shown(line('first'), run, back(false, 'genie'))).toEqual(['first']);
         expect(shown(run, back(false, 'genie', 'tynn'), other)).toEqual(['Another line.']);
         expect(shown(line('first', 'tynn'), run, line('second', 'genie'), run, back(false, 'genie', 'tynn'))).toEqual(['The tools of tynn and genie are there again.']);
+        // A case that is over stays over: it is not said again, and its servers are not looked for in the next one.
+        expect(shown(line('first'), back(true, 'tynn'), run, back(false, 'genie', 'tynn'))).toEqual([again]);
+        expect(shown(line('first', 'tynn'), back(true, 'tynn'), run, line('second', 'genie'), run, back(false, 'genie'))).toEqual([again, 'The tools of genie are there again.']);
         // The line before it is on a page of the chat that is not here.
         expect(shown(back(true, 'tynn'))).toEqual([again]);
     });
