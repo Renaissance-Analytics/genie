@@ -34,7 +34,7 @@ import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, 
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 
 const WIN = process.platform === 'win32', MAILPIT = process.env.MAIL_HTML_MAILPIT ?? '';
 // Ports of this row's own (test/ci-debug-ports-unique.test.ts: no other row's).
@@ -153,7 +153,7 @@ try {
     root = mkdtempSync(join(tmpdir(), 'genie-mail-html-1247-'));
     const workspace = join(root, 'workspace'), runtime = join(root, '.genie', 'runtime');
     mkdirSync(workspace); mkdirSync(OUT, { recursive: true });
-    const env = { ...process.env, HOME: root, USERPROFILE: root, GENIE_HOME: join(root, '.genie'), GENIE_PAGE_PROBE: '1' };
+    const env = { ...process.env, HOME: root, USERPROFILE: root, GENIE_HOME: join(root, '.genie'), GENIE_PAGE_PROBE: '1', MAIL_CHECK_SAVED: join(root, 'saved', sep) };
     execFileSync(process.execPath, [resolve('scripts/smoke-seed.mjs')], { cwd: workspace, env, stdio: 'pipe', timeout: 30_000 });
     if (WIN) {
         mailpit = spawn(MAILPIT, ['--listen', `127.0.0.1:${NATIVE_UI}`, '--smtp', `127.0.0.1:${NATIVE_SMTP}`, '--database', join(root, 'mailpit.db')], { stdio: 'ignore', windowsHide: true });
@@ -395,7 +395,7 @@ try {
 
     // What is saved, noted by a stand-in for the question where to.
     const SAVED = join(root, 'saved'); mkdirSync(SAVED);
-    await main.evaluate(`(() => { const { session } = process.getBuiltinModule('node:module').createRequire(process.execPath)('electron'); globalThis.__saved = []; const on = (s) => s.on('will-download', (_e, item) => { const at = ${JSON.stringify(SAVED + (WIN ? '\\' : '/'))} + item.getFilename(); item.setSavePath(at); item.once('done', (_d, state) => globalThis.__saved.push([item.getFilename(), state])); }); on(session.defaultSession); const { webContents } = process.getBuiltinModule('node:module').createRequire(process.execPath)('electron'); for (const w of webContents.getAllWebContents()) if (w.session !== session.defaultSession) on(w.session); return true; })()`);
+    await main.evaluate(`(() => { const { session } = process.getBuiltinModule('node:module').createRequire(process.execPath)('electron'); globalThis.__saved = []; const on = (s) => s.on('will-download', (_e, item) => { const at = process.env.MAIL_CHECK_SAVED + item.getFilename(); item.setSavePath(at); item.once('done', (_d, state) => globalThis.__saved.push([item.getFilename(), state])); }); on(session.defaultSession); const { webContents } = process.getBuiltinModule('node:module').createRequire(process.execPath)('electron'); for (const w of webContents.getAllWebContents()) if (w.session !== session.defaultSession) on(w.session); return true; })()`);
     const saved = async (n) => { await wait(async () => (await main.evaluate('globalThis.__saved')).length >= n, 20_000); return main.evaluate('globalThis.__saved'); };
     const same = (name, bytes) => { try { return readFileSync(join(SAVED, name)).equals(bytes); } catch { return false; } };
     await tab('raw'); await press('[data-action="mail-save"]');
