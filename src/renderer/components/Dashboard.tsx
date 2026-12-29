@@ -729,6 +729,18 @@ function useFlightPaths(shown: readonly AgentRow[], colorOf: (row: AgentRow) => 
 }
 
 
+/**
+ * THE HEADER HAS ONE HEIGHT AT EACH WIDTH (Tynn #1525), whatever is counted in it or waits to be dismissed: it wrapped, so one more state
+ * or a "Dismiss all" gave it a second line and moved every row under the pointer. With room it is one line, else always two: the title
+ * and what is counted, then the filters. What has no room shows its number and says the rest on hover.
+ */
+const CHIP_WORDS = { few: 'hidden @min-[540px]:inline @min-[880px]:hidden @min-[1060px]:inline', many: 'hidden @min-[680px]:inline @min-[880px]:hidden @min-[1400px]:inline' } as const;
+const CHIP_NUMBER = { few: '@min-[540px]:hidden @min-[880px]:inline @min-[1060px]:hidden', many: '@min-[680px]:hidden @min-[880px]:inline @min-[1400px]:hidden' } as const;
+/** "Dismiss all stale (3)", "× 3 stale", or "× 3": as much of it as there is room for. */
+function DismissWords({ words, count, what }: { words: string; count: number; what: string }) {
+    return <><span className="hidden @min-[1280px]:inline">{words}</span><span className="inline-flex items-center gap-1 tabular-nums @min-[1280px]:hidden">{' '}<Icon name="x" size="xs" />{count}<span className="hidden @min-[460px]:inline">{what}</span></span></>;
+}
+
 const HEADER_BUTTON = 'rounded-md border border-[var(--border-1)] px-2 py-1 text-xs text-[var(--fg-2)] hover:bg-[var(--bg-2)]';
 /** A tab: 38 px, a 2 px underline when it is the one shown (mockup A). Beside genie's chat the row is ~400 px: no icon then, so a signal fits. */
 const TAB_BUTTON = (on: boolean) => `-mb-px flex h-[38px] items-center gap-[7px] rounded-none border-b-2 px-2 text-[13px] shadow-none @lg:px-3 ${on ? 'border-[var(--accent)] font-medium text-[var(--fg-1)] dark:text-[var(--fg-1)]' : 'border-transparent font-normal text-[var(--fg-3)] dark:text-[var(--fg-3)]'}`;
@@ -784,6 +796,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
     const arcs = useFlightPaths(shown, (row) => workspaces?.find((workspace) => workspace.id === row.workspaceId)?.color);
     const arcHandlers = arcs.handlers;
     const [ownTray, setOwnTray] = useState<string | null>(null);
+    const [putAway, setPutAway] = useState<object | null>(null);
     // The table's own width (Tynn #769), measured: which columns fit. `null` until laid out (and in a server render).
     const [tableEl, setTableEl] = useState<HTMLDivElement | null>(null);
     const [tableWidth, setTableWidth] = useState<number | null>(null);
@@ -825,12 +838,15 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
     const olderItems = dismissableOlderThan(band, waiting?.now ?? Date.now(), DAY_MS);
     // One that may only look (Tynn #1265) has no AgentInbox to open.
     const strip = waiting ? signalStrip(waiting.signals).filter((s) => !looking || (s.kind !== 'mail' && s.action === undefined)) : [];
-    const chips = summaryChips(all);
+    const counted = summaryChips(all).filter((chip) => chip.state !== 'sleeping' && chip.state !== 'stopped');
     const workspaceOf = (row: AgentRow) => workspaces?.find((workspace) => workspace.id === row.workspaceId);
     const nameOf = (row: AgentRow) => {
         const workspace = workspaceOf(row);
         return row.id === genie?.id ? 'Genie' : workspace?.name ?? (workspace?.path ? workspace.path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? row.workspaceId : row.workspaceId);
     };
+    // "Dismiss all" refused (Tynn #600): said until it is put away. Its button may be gone by then, with the questions it was for.
+    const bulk = waiting?.formRefusal ?? null;
+    const refusal = bulk !== null && (bulk.itemId === 'deck:stale' || bulk.itemId === 'deck:older') && bulk !== putAway ? bulk : null;
     const legend = rows.some((row) => row.fidelity !== 'declared');
     // The columns this board draws (Tynn #769): only those some shown row fills; the windows column when any row opens windows.
     // And of those, the ones that FIT the table as measured (beside genie's chat the board is ~400 px): least needed dropped first.
@@ -891,30 +907,36 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
 
     return (
         <div ref={arcs.surface} data-surface="dashboard" className="relative flex min-h-0 flex-col">
-            <div data-view-header="" className="flex min-h-14 shrink-0 flex-wrap items-center gap-3 border-b border-[var(--border-1)] px-5 py-2">
-                <h1 className="text-lg font-semibold tracking-tight">Dashboard</h1>
-                <div className="flex items-center gap-3 text-xs text-[var(--fg-2)]">
-                    {chips.filter((chip) => chip.state !== 'sleeping' && chip.state !== 'stopped').map((chip) => (
-                        <span key={chip.state} data-chip={chip.state} style={stateStyle(chip.state)} className="flex items-center gap-1.5">
-                            <span className="size-2 shrink-0 rounded-full bg-[var(--agent-status)]" />{chip.label}
+            <div data-view-header="" className="@container shrink-0 border-b border-[var(--border-1)] px-5 py-2">
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] grid-rows-[2.5rem_1.75rem] items-center gap-x-3 @min-[880px]:flex @min-[880px]:h-10">
+                <div className="flex min-w-0 flex-1 items-center gap-3 overflow-hidden whitespace-nowrap">
+                <h1 className="shrink-0 text-lg font-semibold tracking-tight">Dashboard</h1>
+                <div className="flex shrink-0 items-center gap-3 text-xs text-[var(--fg-2)]">
+                    {counted.map((chip) => (
+                        <span key={chip.state} data-chip={chip.state} title={chip.label} style={stateStyle(chip.state)} className="flex items-center gap-1.5">
+                            <span className="size-2 shrink-0 rounded-full bg-[var(--agent-status)]" /><span className={CHIP_WORDS[counted.length > 3 ? 'many' : 'few']}>{chip.label}</span><span aria-hidden="true" className={`tabular-nums ${CHIP_NUMBER[counted.length > 3 ? 'many' : 'few']}`}>{chip.label.split(' ', 1)[0]}</span>
                         </span>
                     ))}
                 </div>
-                <span className="flex-1" />
+                </div>
+                <div data-dashboard-controls="" className="col-span-2 row-start-2 flex min-w-0 items-center gap-1.5 whitespace-nowrap @min-[460px]:gap-3">
                 {/* The table's own controls are the Agents tab's (Tynn #1134): the Activity tab has its own filters. */}
                 {tab === 'agents' ? <>
+                {/* They come and go at the free end of the line, so no filter moves: at its left with one line, else at its right. */}
+                {!looking && ((waiting?.onDismissStale && staleItems.length > 0) || (waiting?.onDismissOlder && olderItems.length > 0)) ? <span className="order-last ml-auto flex shrink-0 items-center gap-1.5 @min-[880px]:order-none @min-[880px]:ml-0">
                 {/* The questions nobody waits for any more: exactly the ones on screen, put aside in one go (the Deck's, kept). */}
                 {!looking && waiting?.onDismissStale && staleItems.length > 0 ? (
-                    <Button size="xs" type="button" data-action="deck-dismiss-stale" data-deck-stale={staleItems.length} onClick={() => waiting.onDismissStale?.(staleItems.map((i) => i.id))} title="Every question whose agent no longer waits; each agent is told" className={HEADER_BUTTON}>
-                        {`Dismiss all stale (${staleItems.length})`}
+                    <Button size="xs" type="button" data-action="deck-dismiss-stale" data-deck-stale={staleItems.length} onClick={() => waiting.onDismissStale?.(staleItems.map((i) => i.id))} title={`Dismiss all stale (${staleItems.length}): every question whose agent no longer waits; each agent is told`} aria-label={`Dismiss all stale (${staleItems.length})`} className={HEADER_BUTTON}>
+                        <DismissWords words={`Dismiss all stale (${staleItems.length})`} count={staleItems.length} what="stale" />
                     </Button>
                 ) : null}
                 {/* The questions nobody is going to answer: put aside in one go, each agent told. Only when there are such. */}
                 {!looking && waiting?.onDismissOlder && olderItems.length > 0 ? (
-                    <Button size="xs" type="button" data-action="deck-dismiss-older" data-deck-older={olderItems.length} onClick={() => waiting.onDismissOlder?.(DAY_MS)} title="Each agent is told its question was dismissed without an answer" className={HEADER_BUTTON}>
-                        {`Dismiss all older than 1 day (${olderItems.length})`}
+                    <Button size="xs" type="button" data-action="deck-dismiss-older" data-deck-older={olderItems.length} onClick={() => waiting.onDismissOlder?.(DAY_MS)} title={`Dismiss all older than 1 day (${olderItems.length}): each agent is told its question was dismissed without an answer`} aria-label={`Dismiss all older than 1 day (${olderItems.length})`} className={HEADER_BUTTON}>
+                        <DismissWords words={`Dismiss all older than 1 day (${olderItems.length})`} count={olderItems.length} what="old" />
                     </Button>
                 ) : null}
+                </span> : null}
                 {/* NEEDS YOU (Tynn #730): only the agents with something waiting, beside the status filters, in the same store. */}
                 {waiting ? (
                     <Button type="button" size="xs" icon="hand" data-dashboard-filter="needsYou" className={needsYou.on ? 'ring-1 ring-[var(--warning)]' : ''} aria-pressed={needsYou.on} onClick={needsYou.toggle}>
@@ -927,12 +949,14 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                         {kind === 'sleeping' ? 'Sleeping' : 'Stopped'} {all.filter((row) => shownState(row) === kind).length}
                     </Button>;
                 })}
-                <span data-key-hints="" className="flex items-center gap-1 text-[10px] text-[var(--fg-4)]" title="J / K move the cursor · ↵ opens the agent">
+                <span data-key-hints="" className="hidden items-center gap-1 @min-[560px]:flex text-[10px] text-[var(--fg-4)]" title="J / K move the cursor · ↵ opens the agent">
                     {['J', 'K', '↵'].map((key) => <kbd key={key} className="rounded border border-[var(--border-1)] px-1 font-mono">{key}</kbd>)}
                 </span>
                 </> : null}
+                </div>
                 {/* The account pills are in Genie's title bar, on every view (Tynn #949), not here. */}
-                <Button type="button" size="xs" icon="message-square" data-action="chat-genie" onClick={() => onChat?.()} title="Chat with genie">Chat <span className="ml-1.5 font-mono text-[11px] text-[var(--fg-4)]">⌘J</span></Button>
+                <Button type="button" size="xs" icon="message-square" data-action="chat-genie" className="col-start-2 row-start-1 shrink-0" onClick={() => onChat?.()} title="Chat with genie">Chat <span className="ml-1.5 font-mono text-[11px] text-[var(--fg-4)]">⌘J</span></Button>
+            </div>
             </div>
             {/*
              * THE TABS (Tynn #1134, mockup A; the owner, 2026-12-18: "Add an Activity tab to the dashboard that shows these with
@@ -974,16 +998,14 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                 </div>
             ) : null}
             </div>
-            {tab === 'activity' ? <ActivityTab rows={all} workspaces={workspaces} waiting={waiting} now={activityNow} initialFilter={activityFilter} width={boardWidth} /> : <>
-            {/* "Dismiss all stale" or "Dismiss all older" refused: said under the header (Tynn #600). */}
-            {waiting?.formRefusal && (waiting.formRefusal.itemId === 'deck:stale' || waiting.formRefusal.itemId === 'deck:older') ? (
-                <p data-deck-refusal={waiting.formRefusal.itemId} role="alert" className="px-7 pb-2 text-xs text-[var(--danger)]">{waiting.formRefusal.reason}</p>
-            ) : null}
-            {legend ? <div data-legend="" className="flex shrink-0 flex-wrap gap-5 border-b border-[var(--border-1)] px-7 py-2 text-xs text-[var(--fg-3)]">
-                <span className="flex items-center gap-1.5"><span className="size-[7px] rounded-full bg-[var(--fg-3)]" />Declared — reports plan, deliveries, comms, usage</span>
-                <span className="flex items-center gap-1.5"><span className="size-[7px] rounded-full border-[1.5px] border-[var(--fg-3)]" />Observed — terminal activity, commits and file writes only</span>
-                <span className="flex items-center gap-1.5"><span className="size-[7px] rounded-full border-[1.5px] border-dashed border-[var(--fg-3)]" />Remote — presence only</span>
+            {/* Over the page, where it is seen at once and moves nothing (Tynn #1525). */}
+            {refusal !== null ? <div className="relative z-20 h-0 shrink-0">
+                <div role="alert" className="absolute right-5 top-2 flex max-w-[min(28rem,calc(100%-2.5rem))] items-start gap-2 rounded-lg border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2 text-xs text-[var(--danger)] shadow-lg">
+                    <span data-deck-refusal={refusal.itemId} className="min-w-0 break-words">{refusal.reason}</span>
+                    <Button size="xs" type="button" variant="ghost" icon="x" data-action="deck-refusal-dismiss" aria-label="Dismiss" className="shrink-0" onClick={() => setPutAway(refusal)} />
+                </div>
             </div> : null}
+            {tab === 'activity' ? <ActivityTab rows={all} workspaces={workspaces} waiting={waiting} now={activityNow} initialFilter={activityFilter} width={boardWidth} /> : <>
             {/*
              * NO GENIE ROW (Tynn #1068; it was at the top since Tynn issue #770, and before that at the bottom): what belongs to no
              * agent, or to an agent with no row here, is a toast in the bottom-left column on every page (core/genie-notices.ts) -
@@ -1023,6 +1045,12 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                 {missing ? null
                     : faults?.[workspace.id] ? <><span data-workspace-fault={faults[workspace.id]!.repo} className="text-[var(--warning)]">{faults[workspace.id]!.text}</span><Acts><HostButton action="repo.locate" of={`${workspace.id}/${faults[workspace.id]!.repo}`} type="button" size="xs" variant="ghost" icon="triangle-alert" data-action="locate-repo" run={(theirs) => onLocateRepo?.(workspace.id, faults[workspace.id]!.repo, theirs)}>Locate repo</HostButton></Acts></> : null}
             </div>)}
+            {/* What the marks mean, under the rows (Tynn #1525): it comes with the first agent that needs it, and moved every row down. */}
+            {legend ? <div data-legend="" className="flex shrink-0 flex-wrap gap-5 border-t border-[var(--border-1)] px-7 py-2 text-xs text-[var(--fg-3)]">
+                <span className="flex items-center gap-1.5"><span className="size-[7px] rounded-full bg-[var(--fg-3)]" />Declared — reports plan, deliveries, comms, usage</span>
+                <span className="flex items-center gap-1.5"><span className="size-[7px] rounded-full border-[1.5px] border-[var(--fg-3)]" />Observed — terminal activity, commits and file writes only</span>
+                <span className="flex items-center gap-1.5"><span className="size-[7px] rounded-full border-[1.5px] border-dashed border-[var(--fg-3)]" />Remote — presence only</span>
+            </div> : null}
             <MailSignalLayer signals={mailSignals ?? []} />
             {arcs.paths ? <FlightPaths arcs={arcs.paths.arcs} size={arcs.paths.size} pointer={arcs.paths.pointer} reducedMotion={arcs.paths.reducedMotion} /> : null}
             </>}
