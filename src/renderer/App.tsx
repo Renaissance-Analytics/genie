@@ -1736,15 +1736,13 @@ function DesktopApp({ bridge }: AppProps) {
     };
     // "Locate folder" on a workspace whose own folder is not there (host split P7): the host's picker, then its registry is
     // told where the folder is. A refusal is said in the host's words.
-    const locateFolder = (workspaceId: string) => {
-        const workspace = snapshot.workspaces?.find((w) => w.id === workspaceId);
-        const name = workspace?.name ?? workspaceId;
-        const failed = (reason: string) => showAlert({ title: 'Could not locate folder', body: reason });
-        void pickFolder(`Where is ${name} now? Pick its folder`).then((path) => {
-            if (!path || !resolvedBridge) return;
-            const asked = resolvedBridge.workspaces.relocate?.(workspaceId, path);
-            if (!asked) { failed('this host cannot locate a workspace’s folder'); return; }
-            void asked.then((r) => { if (r.ok) setFaultsTick((t) => t + 1); else failed(r.reason); }, (error: unknown) => failed(error instanceof Error ? error.message : String(error)));
+    const locateFolder = (workspaceId: string, theirs: Theirs) => {
+        const name = snapshot.workspaces?.find((w) => w.id === workspaceId)?.name ?? workspaceId;
+        return theirs(pickFolder(`Where is ${name} now? Pick its folder`)).then(async (path) => {
+            if (!path || !resolvedBridge) return undefined;
+            const r = await (resolvedBridge.workspaces.relocate?.(workspaceId, path) ?? { ok: false as const, reason: 'This host cannot locate a workspace’s folder.' });
+            if (r.ok) setFaultsTick((t) => t + 1);
+            return r;
         });
     };
     // The workspace-scoped settings (§6.1) of the workspace on screen: its effective values and which it overrides.

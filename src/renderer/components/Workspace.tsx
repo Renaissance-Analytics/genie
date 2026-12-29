@@ -53,6 +53,8 @@ import { FilesPanelContainer } from './FilesPanelContainer.js';
 import { reattachWithState, type ReattachState } from '../reattach.js';
 import { ReattachBanner } from './ReattachBanner.js';
 import { PanelHostContext, PluginPane, type PluginPanelView } from './PluginPane.js';
+import { HostButton } from './HostButton.js';
+import type { Theirs } from '../working.js';
 import { ArtBoardPanel } from './ArtBoardPanel.js';
 import { useArtboardWaiting } from '../artboard-waiting.js';
 import type { AgentRow } from '../../core/dashboard-view.js';
@@ -181,7 +183,7 @@ export interface WorkspaceOpsProps {
 
 export interface WorkspaceProps {
     /** Its folder is not there (Tynn #1490): its Settings say so and offer only what needs no folder. No `onLocate` = only told. */
-    missing?: { readonly onLocate?: (() => void) | undefined } | null | undefined;
+    missing?: { readonly onLocate?: ((theirs: Theirs) => unknown) | undefined } | null | undefined;
     /** This workspace is waiting for the person's yes. */
     trustStep?: TrustStepView | null | undefined;
     onTrust?: (() => Promise<unknown>) | undefined;
@@ -778,7 +780,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
             {onScreen === 'settings' && missing ? (
                 <section data-ws-folder-missing="" className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-[var(--border-1)] px-6 py-5 text-sm">
                     <p className="min-w-0 flex-1 basis-60 text-[var(--fg-2)]">This workspace’s folder is not there. It was at <span className="break-all font-mono text-xs">{workspace.path}</span>.</p>
-                    {missing.onLocate && !looking ? <Button type="button" size="sm" icon="triangle-alert" data-action="locate-folder" className="shrink-0 whitespace-nowrap" onClick={missing.onLocate}>Locate folder</Button> : null}
+                    {missing.onLocate && !looking ? <HostButton action="workspace.locate" of={workspace.id} type="button" size="sm" icon="triangle-alert" data-action="locate-folder" className="shrink-0 whitespace-nowrap" run={missing.onLocate}>Locate folder</HostButton> : null}
                 </section>
             ) : null}
             {/* THE SETTINGS, READ AND OFF, for one that may only look (Tynn #1265); Hosting's doors stay: they open what can be read. */}
