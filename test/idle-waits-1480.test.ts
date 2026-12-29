@@ -107,6 +107,7 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
         const host: SessionHost = new SessionHost({
             userData: dir, driverFor, processTree: tree, stopGraceMs: 0, activeAccount: () => active, threadInAccount: options.chat ?? (() => 'present'),
             launchWaits: (account) => (options.reads?.(account.label) === true ? 'Genie is reading its usage' : null),
+            folderFree: async (account) => { while (options.reads?.(account.label) === true) await disk(); },
         });
         hosts.push(host);
         const start = (name = 'atlas'): AgentId => {
@@ -526,6 +527,18 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
             expect(await leave(w)).toEqual({ working: 0, stuck: [] });
             expect(w.host.runningIn(w.A.configDir!)).toBe(0);
             for (const id of ids) expect([w.of(id).map((r) => [r.account, r.resume]), w.of(id)[1]!.prompts]).toEqual([[['Account 1', THREAD], ['Account 2', THREAD]], []]);
+        });
+
+        it('Genie reads the usage of the other account just then: that is waited for, and they move', async () => {
+            fake();
+            let reads = true;
+            const w = world({ reads: (account) => reads && account === 'Account 2' }), id = w.start('atlas');
+            await worked(w, id);
+            w.switchTo(w.B);
+            await step(1_000);
+            realTimeout(() => { reads = false; }, 100);
+            expect(await leave(w)).toEqual({ working: 0, stuck: [] });
+            expect(w.of(id).map((r) => r.account)).toEqual(['Account 1', 'Account 2']);
         });
 
         it('while one works there nobody is moved for it, and the count is of those that work', async () => {
