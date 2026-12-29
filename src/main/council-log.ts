@@ -258,11 +258,12 @@ export class CouncilLog {
         return (this.#held = held);
     }
 
+    /** Only while the log is empty, so the button that was pressed makes a council, and pressing it again does so once the keychain keeps this. */
     async #keep(what: 'key' | 'head', value: string): Promise<void> {
         const name = `council/${what}/${this.#id}` as const;
         const kept = await this.#o.keychain.set(name, value);
         const why = kept.ok ? notReadBack(await this.#o.keychain.get(name), value) : kept.reason;
-        if (why !== null) throw new CouncilError(`This computer’s keychain did not keep the council key, so no council was changed: ${why}`);
+        if (why !== null) throw new CouncilError(`This computer’s keychain did not keep the council key, so no council was changed: ${why.replace(/[.]$/, '')}. Press the same button again.`);
     }
 
     /** What is wrong with the log or the tables beside it, or null. */

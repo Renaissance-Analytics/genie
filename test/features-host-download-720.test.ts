@@ -63,4 +63,14 @@ describe('the host installer download adapter (Tynn #720)', () => {
         await expect(featureDownload({ proxyRoutes: () => [{ kind: 'proxy', scheme: 'http', host: 'proxy.example.com', port: 8080 }, { kind: 'direct' }], env: {} })('https://downloads.example.com/file')).rejects.toThrow(/certificate refused/);
         expect(native.request).toHaveBeenCalledTimes(1);
     });
+    it('its signal ends it and it says it was stopped; the vendor’s hosts still count (Tynn #1369)', async () => {
+        native.request.mockImplementation((_url: URL, options: { signal: AbortSignal }) => { const request = new EventEmitter(); options.signal.addEventListener('abort', () => { request.emit('error', new Error('The operation was aborted')); }); return Object.assign(request, { end: () => {} }); });
+        const download = featureDownload({ proxyRoutes: () => [{ kind: 'direct' }], env: {} }), end = new AbortController(), hosts = ['downloads.example.com'];
+        const file = download('https://downloads.example.com/file', { hosts, signal: end.signal });
+        file.catch(() => undefined);
+        await vi.waitFor(() => { expect(native.request).toHaveBeenCalledTimes(1); });
+        end.abort();
+        await expect(file).rejects.toThrow('it was stopped');
+        await expect(download('https://elsewhere.example.com/file', { hosts, signal: new AbortController().signal })).rejects.toThrow('is not one of the hosts');
+    });
 });

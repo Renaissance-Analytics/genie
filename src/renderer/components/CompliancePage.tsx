@@ -31,7 +31,7 @@ export interface ComplianceBodyProps {
     /** The phone: targets a thumb can hit. */
     readonly touch?: boolean | undefined;
     /** Opens a file of the workspace in Genie's Files. */
-    readonly onOpenFile?: ((path: string) => void) | undefined;
+    readonly onOpenFile?: ((path: string, line?: number) => void) | undefined;
     /** The workspace's agent, and its chat with these words ready to send. */
     readonly ask?: { readonly name: string; readonly run: (text: string) => void } | undefined;
     /** What waits for a person before it is saved here (compliance-view.ts `waitingHere`). */

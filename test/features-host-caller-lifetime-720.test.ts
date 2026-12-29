@@ -101,9 +101,9 @@ describe('host feature caller state has an owned lifetime and bounded retention 
     it('a failed queued action keeps its reason and releases the next action in order', async () => {
         const held = holdSetting(true), order: string[] = [];
         const first = held.start().then(() => order.push('unexpected success'), error => { expect(error.message).toBe('fixture held write failed'); order.push('first refused'); });
-        await held.entered; const second = search('after failure').then(() => { order.push('second completed'); });
+        await held.entered; const second = f.act({ kind: 'settings.set', key: 'publisher_checks_off', value: true }).then(() => { order.push('second completed'); });
         await f.settle(); held.release(); await Promise.all([first, second]);
-        expect(order).toEqual(['first refused', 'second completed']); expect((await f.snapshot()).knowledge.query).toBe('after failure');
+        expect(order).toEqual(['first refused', 'second completed']); expect(f.settings.get('publisher_checks_off')).toBe(true);
     });
     it('the oldest disposable view falls out after the fixed caller retention bound', async () => {
         expect(HOST_FEATURE_CALLER_LIMIT).toBe(64);

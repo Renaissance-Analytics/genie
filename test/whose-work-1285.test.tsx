@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { HostButton, hostSays, useAtWork, useMenuWork, type HostAsk } from '../src/renderer/components/HostButton.js';
+import { readFileSync } from 'node:fs';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { HostButton, hostSays, NO_ANSWER_MS, useAtWork, useHeldUp, useHostSays, useMenuWork, type HostAsk } from '../src/renderer/components/HostButton.js';
 import { HostChoice } from '../src/renderer/components/HostChoice.js';
 import { ShownComputerContext } from '../src/renderer/shown-computer.js';
 
@@ -47,7 +48,47 @@ describe('what one computer is at', () => {
     });
 });
 
+describe('what waits on one computer', () => {
+    it('is not said on the other one: its Cancel or Stop would go to the computer that is shown', async () => {
+        const Probe = () => <i>{String(useHeldUp()({ action: 'accounts.remove', of: ACCOUNT })?.waits ?? null)}</i>;
+        const button = <HostButton action="accounts.remove" of={ACCOUNT} run={() => undefined}>Remove</HostButton>;
+        await act(async () => { hostSays({ atWork: [{ action: 'accounts.remove', of: ACCOUNT, waits: 'the PHP install', back: true }] }, 'desk'); });
+        await show('desk', <><Probe />{button}</>);
+        expect([box.querySelector('i')!.textContent, document.querySelector('[data-work-held]') !== null]).toEqual(['the PHP install', true]);
+        await show('studio', <><Probe />{button}</>);
+        expect([box.querySelector('i')!.textContent, document.querySelector('[data-work-held]') !== null]).toEqual(['null', false]);
+    });
+});
+
 describe('what was asked of one computer', () => {
+    it('is not over because the other one is at nothing: why it was refused is still said, however late', async () => {
+        vi.useFakeTimers();
+        try {
+            let end: (r: { ok: false; reason: string }) => void = () => {};
+            const button = <HostButton action="accounts.remove" of={ACCOUNT} run={() => new Promise((ok) => { end = ok; })}>Remove</HostButton>;
+            await show('desk', button);
+            await act(async () => { box.querySelector<HTMLButtonElement>('[data-host-action]')!.click(); });
+            await deskIsAtIt();
+            await act(async () => { hostSays({ atWork: [] }, 'studio'); });
+            await act(async () => { await vi.advanceTimersByTimeAsync(NO_ANSWER_MS + 100); });
+            await act(async () => { end({ ok: false, reason: 'It is in use.' }); });
+            expect(document.querySelector('[data-action-refused]')?.textContent).toContain('It is in use.');
+        } finally { vi.useRealTimers(); }
+    });
+    it('and an older computer, which lists nothing, has an empty list of its own at each answer', async () => {
+        const Says = ({ on, list }: { on: string; list: readonly [] }) => { useHostSays({ rows: undefined, flows: undefined, offers: undefined, accounts: undefined, mcp: undefined, update: undefined, featuresAtWork: list }, undefined, on); return <i>{String(useAtWork()(ask()))}</i>; };
+        await act(async () => { hostSays({ featuresAtWork: [{ action: 'accounts.remove', of: ACCOUNT }] }, 'studio'); });
+        const one: readonly [] = [];
+        await show('desk', <Says on="desk" list={one} />);
+        await show('studio', <Says on="studio" list={one} />);
+        // The same object: still the first one's, so it says nothing of this one.
+        expect(box.textContent).toBe('true');
+        await show('studio', <Says on="studio" list={[]} />);
+        expect(box.textContent).toBe('false');
+        const app = readFileSync('src/renderer/App.tsx', 'utf8');
+        expect(app).toContain('useMemo(() => features.atWork ?? [], [features])');
+        expect(app).toContain('useMemo(() => (accountsSnapshot ? accountsSnapshot.atWork ?? [] : undefined), [accountsSnapshot])');
+    });
     it('from a menu, is at work and refused at that one’s menu alone', async () => {
         let menu!: ReturnType<typeof useMenuWork>, end: (r: { ok: false; reason: string }) => void = () => {};
         const Probe = () => { menu = useMenuWork([ask()]); return null; };

@@ -19,6 +19,7 @@
  *   g.relay.away();  g.relay.back();                the same, and no window is let in again until it is back
  *   g.revoke();                                       the grant is no longer active, and none is given
  *   tynn: (method, path, body, side) => [status, answer], 'drop' (no answer) or null, or a promise of one   what else the stand-in Tynn answers
+ *   outside: async (host) => true                     that host of the real network is reached, when it answers so (a download, held until a row lets it)
  *   await g.end();                                    true when everything it started is gone
  *
  * ON WINDOWS it runs in the signed-in person's session. One Windows user has one Credential Manager, so each side's entries carry
@@ -232,14 +233,14 @@ if (process.env.STAND_IN_TAILSCALE) {
 
 /**
  * `host.app` / `viewer.app`: the folder of a built Genie (this one when not given). `seed(dirs)` writes into that side's home
- * before it starts: `{ home, genieHome, runtime, temp, workspace }`. `codex`: another stand-in Codex than stub-codex.mjs. `agents`: rows for its agents.json (id, name, and more).
+ * before it starts: `{ home, genieHome, runtime, temp, workspace }`. `codex`: another stand-in Codex than stub-codex.mjs; `null`: none is chosen, so PATH is searched. `agents`: rows for its agents.json (id, name, and more).
  * `second`: one more visitor, somebody else (`g.second`), with a `grant` of their own beside `seed` (Tynn #1293). `state.role`: what the host's machine is to Tynn.
  * `state.removed`: it was taken off Tynn, until it registers again. `state.local`: false = Tynn says it is a cloud machine; unset = it does not say (Tynn #1323).
  * `state.link = true` afterwards: the machine is a share link's, as Tynn lists it since its links last (#1319), and not at all once that
  * is over: `session_only` false, the link told by `share_origin`, and `state.until`, a day, or no end when it is not given.
  * `state.over`: the code of a link that is over. `state.locked`: its owner locked it. `state.others`: more rows on the viewer's list.
  */
-export async function twoGenies({ out, host = {}, viewer = {}, second = null, grant = { cap: 'control', scope: [`workspace:${WORKSPACE}`] }, tynn: more = null, say = console.log }) {
+export async function twoGenies({ out, host = {}, viewer = {}, second = null, grant = { cap: 'control', scope: [`workspace:${WORKSPACE}`] }, tynn: more = null, outside = null, say = console.log }) {
     if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') throw new Error('refused: this launches Electron and writes keychain entries; it runs only on CI or a test machine');
     if (!WIN && process.platform !== 'linux') throw new Error('refused: Linux and Windows test machines only');
     process.env.GENIE_PAGE_PROBE ??= '1';
@@ -310,10 +311,11 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
     const tynn = createHttpsServer({ key: leaf.keyPem, cert: leaf.certPem }, tynnAnswers);
     await new Promise((r) => tynn.listen(0, '127.0.0.1', r));
     const proxy = createHttpServer();
-    proxy.on('connect', (req, client, head) => {
+    proxy.on('connect', async (req, client, head) => {
         client.on('error', () => client.destroy());
-        if (!(req.url ?? '').startsWith('tynn.ai:')) { client.end('HTTP/1.1 502 Only Tynn Here\r\n\r\n'); return; }
-        const up = netConnect(tynn.address().port, '127.0.0.1', () => { client.write('HTTP/1.1 200 OK\r\n\r\n'); up.write(head); up.pipe(client); client.pipe(up); });
+        const [name, port] = String(req.url ?? '').split(':'), ours = name === 'tynn.ai';
+        if (!ours && !(port === '443' && outside !== null && await outside(name))) { client.end('HTTP/1.1 502 Only Tynn Here\r\n\r\n'); return; }
+        const up = netConnect(ours ? tynn.address().port : 443, ours ? '127.0.0.1' : name, () => { client.write('HTTP/1.1 200 OK\r\n\r\n'); up.write(head); up.pipe(client); client.pipe(up); });
         up.on('error', () => client.destroy());
         client.on('error', () => up.destroy());
     });
@@ -336,10 +338,10 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
         const dirs = { home, genieHome, runtime, temp, workspace };
         given.seed?.(dirs);
         const stub = given.codex ?? join(ROOT, 'scripts', 'stub-codex.mjs');
-        chmodSync(stub, 0o755);
+        if (given.codex !== null) chmodSync(stub, 0o755);
         const env = {
             ...process.env, HOME: home, GENIE_HOME: genieHome, XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local', 'share'),
-            GENIE2_CODEX_BINARY: stub, TMPDIR: temp, GENIE_PAGE_PROBE: '1', HTTPS_PROXY: `http://127.0.0.1:${proxy.address().port}`, SSL_CERT_FILE: caFile,
+            ...(given.codex === null ? {} : { GENIE2_CODEX_BINARY: stub }), TMPDIR: temp, GENIE_PAGE_PROBE: '1', HTTPS_PROXY: `http://127.0.0.1:${proxy.address().port}`, SSL_CERT_FILE: caFile,
             PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
         };
         if (WIN) {

@@ -474,7 +474,7 @@ describe.skipIf(process.arch !== 'x64' || process.platform === 'darwin')('instal
         const web = vendorWeb(), env = { ...process.env };
         try {
             const tc = toolchain(web);
-            expect(tc.defaults!.set('rust', '1.99.1').kind).toBe('set');
+            expect((await tc.defaults!.set('rust', '1.99.1')).kind).toBe('set');
             const outcome = await tc.update('rustc');
             expect(web.asked.some((url) => url.startsWith('https://static.rust-lang.org/rustup/'))).toBe(true);
             expect(outcome).toMatchObject({ kind: 'unchanged', reason: expect.stringMatching(/rustup-init/) });

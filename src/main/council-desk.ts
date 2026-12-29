@@ -104,7 +104,7 @@ export class CouncilDesk implements Omit<CouncilsForAgents, 'request' | 'request
         if (why === null) return key.public_key;
         // It may show up later: nobody votes with it.
         await this.#p.keychain.delete(name);
-        throw new CouncilError(`${NO_KEEP} ${so}: ${why}`);
+        throw new CouncilError(`${NO_KEEP} ${so}: ${why.replace(/[.]$/, '')}. Press the same button again.`);
     }
     /** A ballot key for each member of a council that is still to be made: all of them, or none and it throws (Tynn #1446). */
     async keysFor(count: number): Promise<string[]> {

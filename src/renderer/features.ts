@@ -343,6 +343,8 @@ export interface ToolchainSection {
     readonly warning?: { readonly tool: string; readonly version?: string; readonly reason: string; readonly affected: readonly string[] };
     /** An update running now (genie#1306): its row shows the step, and its buttons are off. */
     readonly updating?: { readonly tool: string; readonly version?: string; readonly step: string };
+    /** Every tool being worked on now, whoever asked (Tynn #1369): only its own card is off. Absent = an older Genie, which does one at a time. */
+    readonly running?: readonly { readonly tool: string; readonly version?: string; readonly step: string; /** The press it is, as `atWork` lists it. */ readonly work?: { readonly action: string; readonly of: string }; /** For how long, in ms, when the host said this: no time of day, so two computers need not agree on one. */ readonly ran?: number }[];
     /** The last update that took: its row says so, with the version now answering. */
     readonly updated?: { readonly tool: string; readonly version: string };
     readonly result?: string;
@@ -413,6 +415,8 @@ export interface FeatureData {
     readonly version?: string | null;
     /** GENIE MAIL, the sidebar Inbox (Tynn #1135): Mailpit's unread count; `list`/`message`/`pictures` answer `mail.list`/`mail.read`/`mail.pictures`. Absent/`null` = no Genie Mail here. */
     readonly mail?: GenieMailSection | null;
+    /** What the host is doing with all of this now, whoever asked (Tynn #1285). Absent = an older Genie, or a viewer who may not change it. */
+    readonly atWork?: readonly import('../core/at-work.js').AtWork[];
 }
 
 /**
@@ -453,7 +457,8 @@ export function forgetNumber(current: FeatureData): FeatureData {
  * picker opened before the new host's first snapshot started there.
  */
 export function forgetHost(current: FeatureData): FeatureData {
-    return { ...forgetNumber(current), settings: { values: null } };
+    const { atWork: _itsWork, ...rest } = forgetNumber(current);
+    return { ...rest, settings: { values: null } };
 }
 
 /** What a feature action came to, for a control that shows its progress (renderer/site-actions.ts). */
@@ -623,6 +628,9 @@ export type FeatureAction =
     /** Tynn #714: re-check every installed tool one at a time (installs nothing), or only `tool` (Tynn #1241, a row's Check now); and stop it after the tool in flight. */
     | { kind: 'toolchain.checkUpdates'; tool?: string }
     | { kind: 'toolchain.stopCheck' }
+    /** What waits for something else is not started (Tynn #1369), or what runs is ended: `action` and `of` as the host lists it (FeatureData.atWork). */
+    | { kind: 'work.takeBack'; action: string; of: string }
+    | { kind: 'work.end'; action: string; of: string }
     /** Tynn #984: which versions of this language there are, asked of its vendor again. */
     | { kind: 'toolchain.readVersions'; lang: 'php' | 'node' | 'go' | 'python' | 'dotnet' | 'rust' | 'ruby' | 'java' }
     /**
