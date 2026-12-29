@@ -336,6 +336,8 @@ try {
     check(await set('setAccessScope', 'all'), 'C1-another-change-goes-at-once');
     const clash = await stands('clash');
     check(clash?.lines.length === 1 && /model-of-mine.*model-of-theirs/.test(clash.lines[0]) && same(clash.buttons, ['Use mine', 'Use Tynn’s']), 'C2-both-values-and-a-button-for-each', clash);
+    // The two differ as soon as Genie has looked; what else changed is sent after that.
+    await waitFor('the other change to be in Tynn', () => remote().config.access_scope === 'all');
     check(remote().config.model === 'model-of-theirs' && record('atlas').model === 'model-of-mine' && remote().config.access_scope === 'all', 'C3-nothing-was-overwritten-and-the-rest-went', { tynn: remote().config, here: record('atlas').model });
     const wide = await bar();
     say(`the bar at ${WIDTH}: ${JSON.stringify(wide)}`);
@@ -353,6 +355,8 @@ try {
     await differ('setModel', 'model-of-mine', { model: 'model-of-theirs-2' });
     await set('setMode', 'manual');
     await stands('clash');
+    // Only the press is on its way below.
+    await waitFor('the mode to be in Tynn', () => remote().config.mode === 'manual');
     asked.slow = 4000;
     await press('sync-mine', 'model');
     await sleep(600);
