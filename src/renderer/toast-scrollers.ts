@@ -10,6 +10,9 @@ import { TOAST_GAP } from '../core/approval-toasts.js';
  * would only push its page, so there the page gets it. A terminal and a web page do not scroll for Genie: there the cards can be
  * put away.
  *
+ * AFTER THE CONTENT, NOT AFTER ITS BOX: a page as high as the window whose content runs out of it (a workspace's) would have the room
+ * under that content, where it is no use. What runs out is added to it (`--toast-over`).
+ *
  * NOTHING THAT IS READ MOVES (Tynn #1250): room is added after the end, so a list scrolled up stays; one that stood at its end is
  * at its end afterwards. The room stays as long as what is on the screen rests on it, and is given back as the person scrolls up. A
  * list that follows its end by itself is made shorter instead, as it would pull itself back under the cards.
@@ -25,6 +28,7 @@ const SEEN = 'button,a[href],input,select,textarea,img,[role="button"],[role="ta
 const LIST = 'data-react-fancy-virtual-list';
 const MARK = 'data-toast-room';
 
+interface Box { readonly left: number; readonly right: number; readonly top: number; readonly bottom: number }
 const follows = (el: Element): boolean => el.getAttribute(`${LIST}-following`) === 'true';
 const left = (el: HTMLElement): number => Math.max(0, el.scrollHeight - el.clientHeight - el.scrollTop);
 
@@ -36,7 +40,21 @@ export function toastRoom(page: HTMLElement, column: HTMLElement): () => void {
     /** How much of what it scrolls is the room. */
     const added = (el: HTMLElement): number => (marks.has(el) && !follows(el) ? given : 0);
 
-    const unmark = (el: HTMLElement): void => { marks.delete(el); sizes.unobserve(el); el.removeAttribute(MARK); el.style.removeProperty('--toast-own'); };
+    const unmark = (el: HTMLElement): void => { marks.delete(el); sizes.unobserve(el); el.removeAttribute(MARK); el.style.removeProperty('--toast-own'); el.style.removeProperty('--toast-over'); };
+    /** How far what it holds runs out of its own boxes. Not in a row, a column or a grid: there the boxes give way to the room. */
+    const reach = (el: HTMLElement): void => {
+        if (el.getAttribute(MARK) !== 'end' || /flex|grid/.test(getComputedStyle(el).display)) return;
+        const top = el.getBoundingClientRect().top - el.scrollTop;
+        let boxes = 0, content = 0;
+        for (const child of el.children) {
+            const b = child.getBoundingClientRect();
+            boxes = Math.max(boxes, b.bottom - top);
+            if (!/auto|scroll|hidden|clip/.test(getComputedStyle(child).overflowY)) content = Math.max(content, b.top - top + child.scrollHeight);
+        }
+        const over = Math.round(content - boxes), next = over > 1 ? `${over}px` : '';
+        // Written only when it is another one: every change of the page is looked at.
+        if (el.style.getPropertyValue('--toast-over') !== next) el.style.setProperty('--toast-over', next);
+    };
     /** False: it only grew by it. */
     const mark = (el: HTMLElement): boolean => {
         const style = getComputedStyle(el), high = el.clientHeight, atEnd = !el.hasAttribute(LIST) && el.scrollTop > 0 && left(el) <= 2;
@@ -45,6 +63,7 @@ export function toastRoom(page: HTMLElement, column: HTMLElement): () => void {
         el.setAttribute(MARK, el.hasAttribute(LIST) ? 'list' : row ? 'row' : 'end');
         marks.add(el);
         sizes.observe(el);
+        reach(el);
         if (el.clientHeight > high) { unmark(el); growing.add(el); return false; }
         if (atEnd) el.scrollTop = el.scrollHeight;
         return true;
@@ -53,8 +72,10 @@ export function toastRoom(page: HTMLElement, column: HTMLElement): () => void {
     /** The areas to mark, as the page stands now. */
     const wantedMarks = (): Set<HTMLElement> => {
         const c = column.getBoundingClientRect(), want = new Set<HTMLElement>();
-        const under = (b: DOMRect): boolean => b.left < c.right && b.right > c.left && b.top < c.bottom && b.bottom > c.top;
-        const areas = [...page.querySelectorAll<HTMLElement>(SCROLLS)].filter((el) => !column.contains(el) && !growing.has(el) && el.closest(NOT_OURS) === null && under(el.getBoundingClientRect()) && /auto|scroll/.test(getComputedStyle(el).overflowY));
+        const under = (b: Box): boolean => b.left < c.right && b.right > c.left && b.top < c.bottom && b.bottom > c.top;
+        /** A list made shorter counts as high as it would be without that. */
+        const box = (el: HTMLElement): Box => { const { left, right, top, bottom } = el.getBoundingClientRect(); return { left, right, top, bottom: marks.has(el) && follows(el) ? bottom + given : bottom }; };
+        const areas = [...page.querySelectorAll<HTMLElement>(SCROLLS)].filter((el) => !column.contains(el) && !growing.has(el) && el.closest(NOT_OURS) === null && under(box(el)) && /auto|scroll/.test(getComputedStyle(el).overflowY));
         const inside = new Map<HTMLElement | null, HTMLElement[]>();
         for (const el of areas) {
             let at = el.parentElement;
@@ -80,6 +101,7 @@ export function toastRoom(page: HTMLElement, column: HTMLElement): () => void {
         return want;
     };
     const markAll = (): void => {
+        for (const el of marks) reach(el);
         for (;;) {
             const want = wantedMarks();
             // What rests on its room keeps it: taking it would move what is read.
