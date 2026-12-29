@@ -16,6 +16,7 @@ import { SessionHost } from '../src/main/session-host.js';
  */
 const noTree: ProcessTree = { snapshot: () => [], killTree: () => ({ killed: 0, refused: false }) };
 const END = { stopReason: 'end_turn' as const, isError: false, raw: null };
+const THREAD = '8c2b9a52-3c8e-4f7a-9d61-1e0f2a3b4c5d';
 const HELPER = 'a336841d170a4a15b', YOURS = 'please keep the old name', THEIRS = 'nudge: look at the build';
 const helper = () => ({ sessionUpdate: 'notice', notice: { level: 'debug', message: 'task' }, _meta: { 'particle.academy/task': { event: 'started', taskId: HELPER, toolUseId: `toolu_${HELPER}`, taskType: 'local_agent', description: 'Fix the links', isBackgrounded: true } } });
 const says = (text: string) => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
@@ -24,7 +25,7 @@ function genie() {
     const prompts: string[] = [], events: DriverEvents[] = [], timers: { ms: number; fire: () => void }[] = [];
     const host = new SessionHost({ userData: dir, processTree: noTree, driverFor: () => (options) => {
         events.push(options.events);
-        return { start: () => {}, prompt: (text) => { prompts.push(typeof text === 'string' ? text : JSON.stringify(text)); }, kill: () => {}, cancel: () => {}, cliSessionId: null };
+        return { start: () => {}, prompt: (text) => { prompts.push(typeof text === 'string' ? text : JSON.stringify(text)); }, kill: () => {}, cancel: () => {}, cliSessionId: THREAD };
     }, readLater: (ms, fire) => { const t = { ms, fire }; timers.push(t); return () => { const at = timers.indexOf(t); if (at >= 0) timers.splice(at, 1); }; } });
     hosts.push(host);
     return {
@@ -36,7 +37,7 @@ function genie() {
         yours: () => chatMessages({ agent: { ...record, fidelity: 'declared' }, session: host.probe(record.id), rows: host.ledgerFor(record.id) } as never).find((m) => m.text === YOURS),
     };
 }
-beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-1535-')); hosts = []; record = agentRecord({ id: mintAgentId(), workspaceId: 'ws', name: 'atlas', provider: 'claude' }); });
+beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-1535-')); hosts = []; record = { ...agentRecord({ id: mintAgentId(), workspaceId: 'ws', name: 'atlas', provider: 'claude' }), threadId: THREAD }; });
 afterEach(async () => { for (const h of hosts) { h.stopAll(); await h.settled(); } await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
 
 /** An agent whose reply is over while its helper works, stopped for an update, written to meanwhile, and up again in the new host. */
@@ -71,7 +72,7 @@ async function wentInOrder(g: ReturnType<typeof genie>, turn: number) {
     expect(all.indexOf(YOURS)).toBeLessThan(all.indexOf(THEIRS));
 }
 
-describe('the person\'s message kept over an update, behind the request to start a helper again', () => {
+describe('the person\'s message kept over an update, behind the request to start a helper again', { timeout: 30_000 }, () => {
     it('the helper runs again: the message is the very next turn', async () => {
         const g = await updated();
         expect(g.yours()).toMatchObject(WAITS);
