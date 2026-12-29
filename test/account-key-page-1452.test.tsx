@@ -212,6 +212,13 @@ describe('its row (Tynn #1452)', () => {
         expect(Boolean(by('account-ask-key', row()))).toBe(replace);
         expect(Boolean(by('account-key-again', row()))).toBe(!replace);
     });
+    it('a key refused after a test that worked: the row does not say beside it that it works; why a test failed stays', () => {
+        const said = (key: object, test: object) => { draw(account({ key, test })); return row().querySelector('[data-account-test]')?.textContent ?? null; };
+        const refused = { state: 'refused', reason: 'Anthropic refused this key.' }, works = { state: 'works', model: 'example.model-1' };
+        expect(said(refused, works)).toBeNull();
+        expect(said(refused, { state: 'failed', reason: 'The turn was refused.' })).toBe('The turn was refused.');
+        expect(said({ state: 'kept' }, works)).toContain('It works.');
+    });
     it('CONTROL: another account has none of it', async () => {
         draw();
         const other = box.querySelector<HTMLElement>('[data-settings-account="account_2"]')!;
