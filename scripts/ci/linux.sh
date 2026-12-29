@@ -47,6 +47,8 @@ ROWS=(
     package package-fuse
     package-tracks packed-tree-client packed-tree-browser packed-tree-host track-manifest launcher-install client-no-host quit-keeps-host
     links
+    installer-over
+    installer-over-faults
     logon
     full-control shared-listed link-end-date who-has-access only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers account-key
     actions-show actions-everywhere agent-key-renew-guest mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start
@@ -958,6 +960,15 @@ row_migrate-single-install() {
 }
 # GENIE'S OWN ADDRESSES (genie://) through xdg-open, answered by the installed client, with and without a window open.
 row_links() { need_build && need_tracks && need_display && on_display timeout 1320 env LAUNCHER_ROW_OUT="$OUT/links" LAUNCHER_ROW_KEY_DIR="$SETUP" CDP_PORT=9439 LAUNCHER_ROW_DEADLINE_MS=1200000 node scripts/launcher-updates-row.mjs --row links; }
+# THE DOWNLOADED APPIMAGE OVER A GENIE THAT IS THERE (Tynn #1532; scripts/installer-over-running-row.mjs says what each case
+# proves): the published version before, installed by its own AppImage, and this tree's over it.
+over_row() {
+    need_build && need_tracks && need_rust && need_webkit && need_display || return 1
+    node scripts/ci/standin-launcher.mjs --commit ba98721912a1eae46e3db146af2e5a12b2a39a40 --build 2026.12.29-1 --key "$SETUP/THROWAWAY-manifest-public-key.txt" --out release/standin/genie || return 1
+    on_display timeout 2820 env OVER_ROW_OUT="$OUT/$1" LAUNCHER_ROW_KEY_DIR="$SETUP" CDP_PORT=9470 OVER_ROW_DEADLINE_MS=2700000 node scripts/installer-over-running-row.mjs --cases "$2"
+}
+row_installer-over() { over_row installer-over person,cancel,closed; }
+row_installer-over-faults() { over_row installer-over-faults older,foreign,swapped,killed; }
 row_version-skew() { need_build && need_tracks && need_display && on_display timeout 1500 env LAUNCHER_ROW_OUT="$OUT/version-skew" LAUNCHER_ROW_KEY_DIR="$SETUP" CDP_PORT=9419 LAUNCHER_ROW_DEADLINE_MS=1380000 node scripts/launcher-updates-row.mjs --row version-skew; }
 row_toolchain() {
     need_build && need_display || return 1
@@ -1059,6 +1070,7 @@ ceiling() {
         machine-lock) echo 1320 ;;
         phone-pages|phone-start) echo 960 ;;
         links) echo 1500 ;;
+        installer-over|installer-over-faults) echo 3300 ;;
         *) echo 600 ;;
     esac
 }

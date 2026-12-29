@@ -229,11 +229,10 @@ pub fn run_setup(roots: &Roots, options: InstallOptions, keys: Vec<VerifyingKey>
         }
     }
     let mut event_loop = EventLoopBuilder::<Resident>::with_user_event().build();
-    let window = WindowBuilder::new()
+    let window = of_one_size(WindowBuilder::new(), LogicalSize::new(520.0, 640.0))
         .with_title("Set up Genie")
-        .with_inner_size(LogicalSize::new(520.0, 640.0))
-        .with_resizable(false)
         .with_decorations(false)
+        .with_visible(cfg!(windows))
         .build(&event_loop)
         .map_err(|e| format!("the setup window could not be made: {e}"))?;
     let proxy = event_loop.create_proxy();
@@ -257,6 +256,11 @@ pub fn run_setup(roots: &Roots, options: InstallOptions, keys: Vec<VerifyingKey>
         let vbox = window.default_vbox().ok_or("the setup window has no GTK box for its webview")?;
         builder.build_gtk(vbox).map_err(|e| format!("the setup window's webview (WebKitGTK) could not start: {e}"))?
     };
+    #[cfg(unix)]
+    {
+        window.set_visible(true);
+        window.set_focus();
+    }
     // Each screen as it comes, on the launcher's output: the rows read it (WebKitGTK has no CDP), and so does a person's log.
     println!("setup: choose");
     let mut outcome = SetupOutcome::Closed;
@@ -329,6 +333,174 @@ pub fn run_setup(roots: &Roots, options: InstallOptions, keys: Vec<VerifyingKey>
     Ok(outcome)
 }
 
+// --- Tynn #1532: the downloaded installer over a Genie that is here ------------------------------------------------------
+
+pub fn over_html() -> String {
+    let css = format!("{}\n{}", include_str!("../ui/base.css"), include_str!("../ui/theme-c.css"));
+    include_str!("../ui/over.html").replace("/*GENIE_CSS*/", &css)
+}
+
+/// A window of one size. Hyprland gave the setup window the whole screen, its title bar under the desktop's own bar (measured:
+/// 1280x720 at 0,13): tao makes a window fixed only after the desktop has placed it. So its smallest and largest size are said
+/// as well, and on Linux it is to be made hidden and shown afterwards: a window shown while it is made is placed before either
+/// is known. Each of the two alone left it as it was.
+fn of_one_size(window: WindowBuilder, size: LogicalSize<f64>) -> WindowBuilder {
+    let window = window.with_inner_size(size).with_resizable(false);
+    #[cfg(unix)]
+    let window = window.with_min_inner_size(size).with_max_inner_size(size);
+    window
+}
+
+/// Script for the page: this screen.
+fn over_shows(v: &Value) -> String {
+    format!("window.genieOver && window.genieOver.show({v})")
+}
+
+/// THE UPDATE'S WINDOW, in the setup window's look: what is here and what comes, the question, that it works, and its end.
+/// The exit code (`over`). It is shown once its page is there, and cannot be closed while it works.
+pub fn run_over(run: &crate::over::Run) -> Result<u8, String> {
+    use crate::over::{self, Found};
+    #[cfg(unix)]
+    for (k, v) in [("WEBKIT_DISABLE_DMABUF_RENDERER", "1"), ("WEBKIT_DISABLE_COMPOSITING_MODE", "1")] {
+        if std::env::var_os(k).is_none() {
+            std::env::set_var(k, v);
+        }
+    }
+    #[cfg(unix)]
+    if std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("DISPLAY").is_none() {
+        return Err("no display".to_string());
+    }
+    let found = run.look();
+    let agents = over::host_runs(&run.roots);
+    let mut first = over::screen_of(&found, agents);
+    let mut code = match &found {
+        Found::NotHere => return Ok(over::NOT_HERE),
+        Found::Newer { .. } => over::CANCELLED,
+        Found::Same { .. } => over::DONE,
+        Found::Older { .. } | Found::Refused(_) => over::REFUSED,
+    };
+    if let Found::Refused(why) = &found {
+        run.log(&format!("refused: {why}"));
+    }
+    // The one thing this installer changes for the same version: what an earlier one took out of its folder is put back.
+    if run.damaged && matches!(found, Found::Same { .. }) {
+        if let Err(why) = run.mend() {
+            code = over::REFUSED;
+            first["note"] = json!(format!("Its folder could not be repaired: {why}"));
+        }
+    }
+    let mut event_loop = EventLoopBuilder::<Resident>::with_user_event().build();
+    let window = of_one_size(WindowBuilder::new(), LogicalSize::new(520.0, 560.0))
+        .with_title("Update Genie")
+        .with_decorations(false)
+        .with_visible(false)
+        .build(&event_loop)
+        .map_err(|e| format!("the window could not be made: {e}"))?;
+    if let Some(m) = window.current_monitor().or_else(|| window.primary_monitor()) {
+        let (ms, mp, ws) = (m.size(), m.position(), window.outer_size());
+        window.set_outer_position(tao::dpi::PhysicalPosition::new(mp.x + (ms.width.saturating_sub(ws.width) / 2) as i32, mp.y + (ms.height.saturating_sub(ws.height) / 2) as i32));
+    }
+    let proxy = event_loop.create_proxy();
+    let ipc = proxy.clone();
+    let mut context = WebContext::new(Some(run.roots.data.join("launcher").join("webview-over")));
+    let builder = WebViewBuilder::new_with_web_context(&mut context)
+        .with_html(over_html())
+        .with_background_color(CARD_BACKDROP)
+        .with_ipc_handler(move |req: wry::http::Request<String>| {
+            let _ = ipc.send_event(Resident::SetupIpc(req.body().clone()));
+        });
+    #[cfg(windows)]
+    let webview = builder.build(&window).map_err(|e| format!("WebView2 could not start: {e}"))?;
+    #[cfg(unix)]
+    let webview = {
+        use tao::platform::unix::WindowExtUnix;
+        use wry::WebViewBuilderExtUnix;
+        let vbox = window.default_vbox().ok_or("the window has no GTK box for its webview")?;
+        builder.build_gtk(vbox).map_err(|e| format!("WebKitGTK could not start: {e}"))?
+    };
+    let anyway = proxy.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(CARD_LOAD_WAIT);
+        let _ = anyway.send_event(Resident::CardShowAnyway);
+    });
+    let mut shown = false;
+    let mut working = false;
+    event_loop.run_return(|event, _, control_flow| {
+        *control_flow = ControlFlow::Wait;
+        match event {
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } if !working => *control_flow = ControlFlow::Exit,
+            Event::UserEvent(Resident::CardShowAnyway) if !shown => {
+                shown = true;
+                window.set_visible(true);
+                window.set_focus();
+            }
+            Event::UserEvent(Resident::SetupEval(js)) => {
+                let _ = webview.evaluate_script(&js);
+            }
+            Event::UserEvent(Resident::OverEnded(result)) => {
+                working = false;
+                code = if result.is_ok() { over::DONE } else { over::REFUSED };
+                let to = if let Found::Newer { from, to } = &found { to.beside(from) } else { String::new() };
+                let v = over::ended(&result, &to, agents);
+                run.log(&format!("screen {v}"));
+                let _ = webview.evaluate_script(&over_shows(&v));
+            }
+            Event::UserEvent(Resident::SetupIpc(body)) => {
+                let msg: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                match msg["kind"].as_str() {
+                    Some("loaded") => {
+                        run.log(&format!("screen {first}"));
+                        let _ = webview.evaluate_script(&over_shows(&first));
+                        if !shown {
+                            shown = true;
+                            window.set_visible(true);
+                            window.set_focus();
+                        }
+                    }
+                    Some("drag") => {
+                        let _ = window.drag_window();
+                    }
+                    Some("minimize") => window.set_minimized(true),
+                    Some("cancel" | "close") if !working => *control_flow = ControlFlow::Exit,
+                    Some("open") if !working => {
+                        if let Err(why) = over::open_genie(&run.roots, run.folder.as_deref()) {
+                            run.log(&why);
+                        }
+                        *control_flow = ControlFlow::Exit;
+                    }
+                    Some("update") if !working && code == over::CANCELLED => {
+                        working = true;
+                        let v = over::working(over::Step::Unpack(0), agents);
+                        run.log(&format!("screen {v}"));
+                        let _ = webview.evaluate_script(&over_shows(&v));
+                        let (run, proxy) = (run.clone(), proxy.clone());
+                        std::thread::spawn(move || {
+                            let mut last = None;
+                            let result = run.update(&mut |s| {
+                                let before = last.replace(s);
+                                if before.map(|b| std::mem::discriminant(&b)) != Some(std::mem::discriminant(&s)) {
+                                    run.log(&format!("screen {}", over::working(s, agents)));
+                                }
+                                if before != Some(s) {
+                                    let _ = proxy.send_event(Resident::SetupEval(over_shows(&over::working(s, agents))));
+                                }
+                            });
+                            let _ = proxy.send_event(Resident::OverEnded(result));
+                        });
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    });
+    drop(webview);
+    drop(window);
+    drop(context);
+    run.log(&format!("ended {code}"));
+    Ok(code)
+}
+
 // --- L5 (Tynn #1058): the launcher's questions ----------------------------------------------------------------------
 
 /// A question the launcher asks before it stops anything from the tray (tray.rs): Cancel is always the default.
@@ -376,6 +548,8 @@ enum Resident {
     SetupEval(String),
     /// The install finished: the profile installed, or why not.
     Installed(Result<Profile, String>),
+    /// The update by a downloaded installer ended (`run_over`), or why it did not happen.
+    OverEnded(Result<(), String>),
     /// The card's page has loaded: the window may be shown.
     CardLoaded,
     /// Not loaded within `CARD_LOAD_WAIT`: shown anyway, so a slow WebView2 never hides the card altogether.
