@@ -100,6 +100,7 @@ export const HOST_ACTIONS = {
     'mail.delete': check,
     'mail.read-all': check,
     'mail.keep': check,
+    'mail.save': check,
     'mcp.retry': progress,
     // One that is no longer waiting is not discarded twice.
     'queue.discard': check,

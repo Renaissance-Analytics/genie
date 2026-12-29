@@ -7,8 +7,11 @@ import { catalogLine, catalogVersions, currentPhpCatalog } from '../core/php-rel
 import {
     PHP_PIN,
     compareVersionsDesc,
-    vcRuntimeFor,
-    VC_RUNTIME_FOR_TOOLSET,
+    vcRuntimeAsked,
+    vcRuntimeForBuild,
+    vcRuntimeForVersion,
+    vcRuntimeOutcomeText,
+    type VcRuntimeNeeds,
     vcRuntimeAtLeast,
     managedCgiCommand,
     managedVersions,
@@ -38,6 +41,7 @@ import {
 import { buildFromSource } from './source-build.js';
 import { isAside, toolchainTrash, type TreeTrash } from './tree-trash.js';
 import type { CommandRunner } from './toolchain-prober.js';
+import type { VcRuntimeResult } from './vc-runtime.js';
 
 /**
  * MANAGED PHP VERSIONS (§6.6, ship line T4) — list, install, remove, and the php-cgi a site runs — with every effect
@@ -98,7 +102,7 @@ export interface PhpVersionsPorts {
      * `enginePrerequisites`, genie#209). Absent = nothing to ensure. `min` (Tynn #1066): the build's toolset needs at
      * least this runtime version (`14.50` for vs18) — an older one is updated, or the answer says why it could not be.
      */
-    readonly ensureVcRuntime?: (min?: string) => Promise<{ ok: true } | { ok: false; reason: string }>;
+    readonly ensureVcRuntime?: (min?: string) => Promise<{ ok: true } | { ok: false; reason: string; outcome?: string }>;
     readonly progress?: (step: string | null) => void;
     /** How many compile jobs a source build runs at once (Linux). */
     readonly cpus?: number;
@@ -111,6 +115,8 @@ export interface PhpVersionsPorts {
      * (8.6, vs18: 14.50) is offered after every line that runs here, so the card's Install is one that works.
      */
     readonly vcRuntimeVersion?: () => Promise<string | null>;
+    /** Windows (Tynn #1437): the runtime each build asked for itself when it did not start, kept on disk. Absent = its toolset's alone. */
+    readonly runtimeNeeds?: { read(): VcRuntimeNeeds; write(all: Record<string, string>): void };
 }
 
 export interface PhpVersionsView {
@@ -136,7 +142,8 @@ export type PhpInstallOutcome =
     | { readonly kind: 'refused'; readonly reason: string }
     | { readonly kind: 'already-installed'; readonly version: string }
     | { readonly kind: 'installed'; readonly version: string; readonly dir: string }
-    | { readonly kind: 'not-installed'; readonly reason: string };
+    /** `needsRuntime` (Tynn #1437): only because this machine's Visual C++ runtime is older than this version. */
+    | { readonly kind: 'not-installed'; readonly reason: string; readonly needsRuntime?: string; /** Microsoft has none new enough. */ readonly noneNewer?: true };
 
 export type PhpRemoveOutcome = { readonly kind: 'refused'; readonly reason: string } | { readonly kind: 'removed'; readonly version: string };
 
@@ -299,9 +306,8 @@ export async function listPhpVersions(ports: PhpVersionsPorts, pins: readonly Si
     const runtime = ports.platform === 'win32' && ports.vcRuntimeVersion ? await ports.vcRuntimeVersion().catch(() => null) : null;
     if (runtime !== null) {
         const runs = (v: string) => {
-            const toolset = catalogLine(catalog, v.split('.').slice(0, 2).join('.'))?.toolset;
-            const need = toolset ? VC_RUNTIME_FOR_TOOLSET[toolset] : undefined;
-            return need === undefined || vcRuntimeAtLeast(runtime, need);
+            const need = runtimeOf(v, ports);
+            return need === null || vcRuntimeAtLeast(runtime, need);
         };
         offer = [...offer.filter(runs), ...offer.filter((v) => !runs(v))];
     }
@@ -312,6 +318,27 @@ export async function listPhpVersions(ports: PhpVersionsPorts, pins: readonly Si
         ...(ports.platform !== 'darwin' ? {} : { installRefused: NOT_HERE }),
     };
 }
+
+/** The runtime PHP `version` needs, as far as Genie knows. */
+function runtimeOf(version: string, ports: Pick<PhpVersionsPorts, 'runtimeNeeds'>): string | null {
+    return vcRuntimeForVersion(version, catalogLine(currentPhpCatalog(), version.split('.').slice(0, 2).join('.'))?.toolset, ports.runtimeNeeds?.read() ?? {});
+}
+
+/** The version an install of `asked` installs: the newest patch of its line (Tynn #1066), or itself. */
+function installedFor(asked: string): string {
+    const newest = asked.split('.').length === 3 ? catalogLine(currentPhpCatalog(), asked.split('.').slice(0, 2).join('.'))?.newest ?? null : null;
+    return newest !== null && compareVersionsDesc(newest, asked) < 0 ? newest : asked;
+}
+
+/** THE RUNTIME BUTTON (Tynn #1066, #1437): the runtime the PHP that is installed for `asked` needs, through `ensure`. */
+export async function installPhpRuntime(asked: string, ports: Pick<PhpVersionsPorts, 'runtimeNeeds'>, ensure: (min: string) => Promise<VcRuntimeResult>): Promise<VcRuntimeResult> {
+    const min = runtimeOf(installedFor(asked), ports);
+    return min === null ? { ok: false, outcome: 'failed', reason: `Genie does not know which Visual C++ runtime PHP ${asked} needs` } : ensure(min);
+}
+
+/** The first words are the plain line the Toolchain shows (toolchain-view plainRefusal), with its button. */
+const runtimeRefusal = (version: string, min: string, file: string, why: string, after: string): PhpInstallOutcome =>
+    ({ kind: 'not-installed', needsRuntime: min, reason: `PHP ${version.split('.').slice(0, 2).join('.')} needs a newer Microsoft Visual C++ runtime (${min} or newer for ${file}; ${why}). ${after}` });
 
 /** A PowerShell single-quoted literal: `'` doubled (a profile folder like O'Brien is a real path). */
 const psQuote = (s: string) => `'${s.replace(/'/g, "''")}'`;
@@ -329,10 +356,8 @@ export async function installPhpVersion(asked: string, consent: boolean, ports: 
     // 8.5.12" and then refused it: windows.php.net publishes 8.5.13, and an archived build has no checksum. A patch is a
     // patch: asked for 8.5.12 (a card drawn before php.net moved on, a site pinned to it), Genie installs the newest 8.5
     // php.net publishes with a checksum — the same line, never another — and a pin to 8.5.12 runs it (pickPinned).
-    const askedLine = asked.split('.').slice(0, 2).join('.');
-    const lineNewest = asked.split('.').length === 3 ? catalogLine(currentPhpCatalog(), askedLine)?.newest ?? null : null;
-    const version = lineNewest !== null && compareVersionsDesc(lineNewest, asked) < 0 ? lineNewest : asked;
-    if (version !== asked) ports.progress?.(`PHP ${asked} is not php.net's newest ${askedLine}: installing PHP ${version}`);
+    const version = installedFor(asked);
+    if (version !== asked) ports.progress?.(`PHP ${asked} is not php.net's newest ${asked.split('.').slice(0, 2).join('.')}: installing PHP ${version}`);
     // THE FLOOR FIRST (PHP2Shell, 2026-10-22): a version under it is refused by name — the CVEs and the release to take
     // instead — before the recipe list is consulted and before a byte is fetched. "Genie has no installer for 8.4.24"
     // would be true and would hide the reason there is none.
@@ -363,13 +388,14 @@ export async function installPhpVersion(asked: string, consent: boolean, ports: 
         const file = build.file;
 
         // THE RUNTIME ITS TOOLSET LINKS (Tynn #1066): 8.6 is vs18, which needs VCRUNTIME140 14.50 — a fresh machine had
-        // 14.44 and php-cgi would not start. Brought up to it before the download, or stopped saying which it needs.
-        const vcMin = vcRuntimeFor(file);
+        // 14.44 and php-cgi would not start. Brought up to it before the download, or stopped saying which it needs. A build
+        // that asked for a newer one itself (Tynn #1437) is not downloaded again only to fail.
+        const vcMin = vcRuntimeForBuild(file, ports.runtimeNeeds?.read() ?? {});
         if (vcMin !== null && ports.ensureVcRuntime) {
             say(`PHP ${version}: making sure the Microsoft Visual C++ runtime is ${vcMin} or newer`);
             const vc = await ports.ensureVcRuntime(vcMin);
-            // The first words are the plain line the Toolchain shows (toolchain-view plainRefusal), with its button.
-            if (!vc.ok) return { kind: 'not-installed', reason: `PHP ${version.split('.').slice(0, 2).join('.')} needs a newer Microsoft Visual C++ runtime (${vcMin} or newer for ${file}; ${vc.reason}). Nothing was downloaded` };
+            if (!vc.ok && vc.outcome === 'none-newer') return { kind: 'not-installed', needsRuntime: vcMin, noneNewer: true, reason: vcRuntimeOutcomeText(version, { ok: false, outcome: vc.outcome, reason: vc.reason }) };
+            if (!vc.ok) return runtimeRefusal(version, vcMin, file, vc.reason, 'Nothing was downloaded');
         }
 
         say(`PHP ${version}: downloading ${file} from windows.php.net`);
@@ -443,6 +469,14 @@ async function putInPlace(a: { version: string; file: string; dir: string; zip: 
             banner = parsePhpBanner(r.stdout);
         } catch (error) {
             said = error instanceof Error ? error.message : String(error);
+        }
+        // Its runtime is too old (Tynn #1437): the version it asks for is kept for this build, and is what the button installs.
+        const needs = banner ? null : vcRuntimeAsked(said);
+        if (needs !== null) {
+            clean();
+            // Not written down, it is downloaded once more next time.
+            try { ports.runtimeNeeds?.write({ ...ports.runtimeNeeds.read(), [file]: needs }); } catch { /* the refusal below still says it */ }
+            return runtimeRefusal(version, needs, file, `it said: ${said.slice(0, 300)}`, 'Nothing was installed');
         }
         if (!banner) return fail(`PHP ${version} unpacked, but ${join(dir, 'php-cgi.exe')} did not run${said ? `: ${said.slice(0, 300)}` : ''}`);
         if (banner.version !== version) return fail(`PHP ${version} was asked for, but the binary reports ${banner.version}`);

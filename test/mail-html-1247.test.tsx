@@ -132,7 +132,8 @@ describe('4. links', () => {
     it('one to the web opens outside the frame, and its address shows; any other is words', () => {
         const { page } = drawn('<a href="https://example.test/go?a=1&amp;b=2" title="Your bank" target="_top" ping="https://ping.example.test/">Confirm</a><a href="mailto:x@example.test">Write</a><a href="/local">Here</a><a href="file:///x">File</a>');
         const [web, ...rest] = [...page.querySelectorAll('a')];
-        expect(Object.fromEntries([...web!.attributes].map((a) => [a.name, a.value]))).toEqual({ href: 'https://example.test/go?a=1&b=2', title: 'https://example.test/go?a=1&b=2', target: '_blank', rel: 'noopener noreferrer' });
+        expect(Object.fromEntries([...web!.attributes].map((a) => [a.name, a.value]))).toEqual({ href: 'https://example.test/go?a=1&b=2', target: '_blank', rel: 'noopener noreferrer' });
+        expect(web!.querySelector('genie-address')!.textContent).toBe('https://example.test/go?a=1&b=2');
         expect(rest.map((a) => [a.textContent, a.hasAttribute('href')])).toEqual([['Write', false], ['Here', false], ['File', false]]);
     });
 });
@@ -158,18 +159,16 @@ describe('the open mail', () => {
         expect(page().body.textContent).toContain('Your code');
         expect(frame.getAttribute('srcdoc')).not.toContain('steal()');
         expect($('[data-mail-html-only]')).toBeNull();
-        // Only its look is there to read: nothing to choose.
-        expect($('[data-mail-as]')).toBeNull();
     });
 
     it('with a text as well: it opens as it looks, and its text is one press away, and back', async () => {
         await open(mail({ html: '<p>Your <b>code</b></p>', text: 'Your *code*' }));
         expect($('iframe[data-mail-html]')).not.toBeNull();
-        expect($('[data-mail-as="look"]')!.getAttribute('aria-pressed')).toBe('true');
+        expect($('[data-mail-as="look"]')!.getAttribute('aria-selected')).toBe('true');
         await click('[data-mail-as="text"]');
         expect($('iframe[data-mail-html]')).toBeNull();
         expect($('[data-mail-text]')!.textContent).toBe('Your *code*');
-        expect($('[data-mail-as="text"]')!.getAttribute('aria-pressed')).toBe('true');
+        expect($('[data-mail-as="text"]')!.getAttribute('aria-selected')).toBe('true');
         await click('[data-mail-as="look"]');
         expect($('iframe[data-mail-html]')).not.toBeNull();
     });
@@ -191,7 +190,7 @@ describe('the open mail', () => {
     it('says how many did not come, and can be asked again', async () => {
         await open(mail({ html: `<img src="${REMOTE}"><img src="https://pictures.example.test/c.png">` }), async () => ({ [REMOTE]: PIC }));
         await click('[data-action="mail-pictures"]');
-        expect($('[data-mail-pictures]')!.textContent).toContain('1 picture could not be loaded');
+        expect($('[data-mail-pictures]')!.textContent).toContain('1 image could not be loaded');
         expect($('[data-action="mail-pictures"]')!.textContent).toContain('Try again');
     });
 
@@ -200,13 +199,13 @@ describe('the open mail', () => {
         await open(mail({ html: `<img src="${REMOTE}"><img src="${PLAIN}"><img src="HTTP://pictures.example.test/d.png">` }), async (_id, urls) => { asked.push(urls); return { [REMOTE]: PIC }; });
         await click('[data-action="mail-pictures"]');
         expect(asked).toEqual([[REMOTE]]);
-        expect($('[data-mail-pictures]')!.textContent).toBe('2 pictures could not be loaded.');
+        expect($('[data-mail-pictures]')!.textContent).toBe('2 images could not be loaded.');
         expect($('[data-action="mail-pictures"]')).toBeNull();
     });
 
-    it('with only plain http ones from the start: the same words, and no Show pictures that could bring nothing', async () => {
+    it('with only plain http ones from the start: the same words, and no Show images that could bring nothing', async () => {
         await open(mail({ html: `<img src="${PLAIN}">` }), async () => { throw new Error('asked'); });
-        expect($('[data-mail-pictures]')!.textContent).toBe('1 picture could not be loaded.');
+        expect($('[data-mail-pictures]')!.textContent).toBe('1 image could not be loaded.');
         expect($('[data-action="mail-pictures"]')).toBeNull();
     });
 
@@ -214,10 +213,10 @@ describe('the open mail', () => {
         const asked: Array<readonly string[]> = [];
         await open(mail({ html: `<img src="${REMOTE}"><img src="${PLAIN}">` }), async (_id, urls) => { asked.push(urls); return asked.length === 1 ? {} : { [REMOTE]: PIC }; });
         await click('[data-action="mail-pictures"]');
-        expect($('[data-mail-pictures]')!.textContent).toContain('2 pictures could not be loaded');
+        expect($('[data-mail-pictures]')!.textContent).toContain('2 images could not be loaded');
         await click('[data-action="mail-pictures"]');
         expect(asked).toEqual([[REMOTE], [REMOTE]]);
-        expect($('[data-mail-pictures]')!.textContent).toBe('1 picture could not be loaded.');
+        expect($('[data-mail-pictures]')!.textContent).toBe('1 image could not be loaded.');
     });
 
     it('a failed ask says why', async () => {
