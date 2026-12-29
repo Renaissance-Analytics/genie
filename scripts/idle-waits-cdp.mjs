@@ -125,6 +125,8 @@ try {
         await page.evaluate((id) => { window.location.hash = `#genie://agent/${id}?tab=stream`; }, a.id);
         await until(`${a.name} with its composer`, () => there(fieldOf(a)), 60_000);
     };
+    /** Whether its chat shows a turn. Its answer there is what was streamed ("working"), never the whole message at the end. */
+    const busy = (a) => page.evaluate((sel) => document.querySelector(sel)?.getAttribute('data-chat-busy') ?? null, chatOf(a));
     const say = async (a, words) => {
         await open(a);
         await until('the composer takes focus', () => page.evaluate((sel) => { const f = document.querySelector(sel); f?.focus({ preventScroll: true }); return Boolean(f) && document.activeElement === f; }, fieldOf(a)), 10_000);
@@ -145,12 +147,12 @@ try {
     for (const a of [vega, lyra, rigel, atlas]) {
         await say(a, `I1480 good morning, ${a.name}`);
         if (!(await maybe(`${a.name} started`, async () => runsOf(a).length > 0, 30_000))) await press('[data-action="start-agent"]');
-        await until(`${a.name} answered`, async () => saidTo(a).length === 1 && /turn 1 done/.test((await text(chatOf(a))) ?? ''), 60_000);
+        await until(`${a.name} answered`, async () => saidTo(a).length === 1 && (await busy(a)) === 'false' && /working/.test((await text(chatOf(a))) ?? ''), 60_000);
     }
     demand(agents.every((a) => runsOf(a).length === 1 && runsOf(a)[0] === auxDir), `each has one run, in the folder of Aux: ${JSON.stringify(agents.map(runsOf))}`);
     await sleep(18_000);
     await say(atlas, 'I1480 a long piece of work');
-    await until('atlas mid-turn', async () => saidTo(atlas).length === 2 && page.evaluate((sel) => document.querySelector(sel)?.getAttribute('data-chat-busy') === 'true', chatOf(atlas)), 30_000);
+    await until('atlas mid-turn', async () => saidTo(atlas).length === 2 && (await busy(atlas)) === 'true', 30_000);
     const sent = Object.fromEntries(agents.map((a) => [a.name, saidTo(a).length]));
 
     // I1: the switch.
@@ -205,7 +207,7 @@ try {
     await settings();
     check('I6a', await remove(), 'Sign out and remove takes a click');
     const stuck = await maybe('the refusal', () => text(`${ROW} [data-account-refused]`), 120_000);
-    check('I6b', /Aux was not removed: (lyra|rigel) could not move off it, because it did not start on the other account; (lyra|rigel) could not move off it, because it did not start on the other account\./.test(stuck ?? ''), 'Aux is kept, and both are named with why', stuck);
+    check('I6b', /Aux was not removed: (lyra|rigel) could not move off it, because it could not start on Main: [^;]+; (lyra|rigel) could not move off it, because it could not start on Main: [^;]+[.]$/.test(stuck ?? ''), 'Aux is kept, and both are named with why', stuck);
     check('I6c', existsSync(auxDir) && Boolean(json(statusFile)[auxDir]) && json(join(runtime, 'accounts.json')).accounts.some((a) => a.id === AUX), 'nobody was signed out, its folder and its account are there');
     await toRow(); await shot('06-who-could-not-leave');
 
