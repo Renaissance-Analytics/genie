@@ -73,7 +73,7 @@ try {
     root = mkdtempSync(join(tmpdir(), 'genie-notices-narrow-')); const workspace = join(root, 'workspace'), runtime = join(root, '.genie', 'runtime'); mkdirSync(workspace); mkdirSync(OUT, { recursive: true });
     const stub = join(root, 'stub-codex.mjs');
     copyFileSync(resolve('scripts/stub-codex.mjs'), stub); copyFileSync(resolve('scripts/provider-ticks.mjs'), join(root, 'provider-ticks.mjs')); chmodSync(stub, 0o755);
-    const env = { ...process.env, HOME: root, USERPROFILE: root, GENIE_HOME: join(root, '.genie'), GENIE_PAGE_PROBE: '1', GENIE2_CODEX_BINARY: stub };
+    const env = { ...process.env, HOME: root, USERPROFILE: root, GENIE_HOME: join(root, '.genie'), GENIE_PAGE_PROBE: '1', GENIE2_CODEX_BINARY: stub, GENIE_PLAYWRIGHT_AUTO_INSTALL: '0' };
     execFileSync(process.execPath, [resolve('scripts/smoke-seed.mjs')], { cwd: workspace, env, stdio: 'pipe', timeout: 15_000, windowsHide: true });
     const wren = (json(join(runtime, 'agents.json')) ?? []).find((a) => a.name === 'wren' && a.provider === 'codex');
     demand(wren, 'the seeded codex agent');
@@ -127,25 +127,34 @@ try {
         const region = document.querySelector('[data-toast-region]'), column = document.querySelector('[data-toast-column]'), r = region.getBoundingClientRect(), c = column.getBoundingClientRect();
         const inView = (el) => { const b = el.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2, hit = document.elementFromPoint(x, y); return b.width > 0 && y > 0 && y < innerHeight && Boolean(hit) && (hit === el || el.contains(hit)); };
         const cards = [...column.querySelectorAll('[data-approval-toast], [data-notice-toast], [data-alert-toast]')].filter((el) => el.getBoundingClientRect().height > 0);
+        // In the folded sidebar the count is a dot whose words say it ("2 waiting"), in the whole one a number (Tynn #1306).
+        const counted = () => {
+            const row = document.querySelector('[data-rail] [data-nav="genie://dashboard"]'), whole = row?.closest('[data-rail]')?.getAttribute('data-rail') === 'expanded';
+            const el = row?.querySelector(whole ? '[data-deck-badge]' : '[data-react-fancy-sidebar-dot]');
+            if (!el || el.getBoundingClientRect().width === 0) return 0;
+            return Number.parseInt((whole ? el : row.querySelector('[data-react-fancy-sidebar-dot-label]'))?.textContent?.trim() ?? '', 10) || 0;
+        };
         const header = document.querySelector('main [data-view-header]')?.getBoundingClientRect() ?? null;
         return {
             page: `${Math.round(r.width)}x${Math.round(r.height)}`, share: Math.round((c.height / r.height) * 100) / 100, column: box(column),
             cards: cards.map((el) => ({ id: el.getAttribute('data-approval-toast') ?? el.getAttribute('data-notice-toast') ?? el.getAttribute('data-alert-toast'), box: box(el), whole: el.scrollHeight <= el.clientHeight + 1, answers: [...el.querySelectorAll('[data-approval-option]')].map((b) => ({ name: b.innerText.trim(), inView: inView(b) })) })),
             lines: [...column.querySelectorAll('[data-toast-line]')].map((el) => ({ id: el.getAttribute('data-toast-line'), says: el.innerText.trim(), high: Math.round(el.getBoundingClientRect().height), inView: inView(el) })),
-            belowHeader: header === null || c.top >= header.bottom, badge: Number(document.querySelector('[data-nav="genie://dashboard"] [data-deck-badge]')?.getAttribute('data-deck-badge') ?? 0),
+            belowHeader: header === null || c.top >= header.bottom, badge: counted(),
         };
     });
     /** The page's own buttons that no scrolling brings out from under the cards. */
     const covered = () => page.evaluate(() => {
-        const lost = [], main = document.querySelector('main'), all = [...main.querySelectorAll('button, a[href], input')].filter((el) => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0 && !el.closest('[aria-hidden="true"]'); });
+        const lost = [], main = document.querySelector('main'), drawn = (el) => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0 && !el.closest('[aria-hidden="true"]'); };
+        // A page with nothing to press (the Councils page while nobody is signed in) is measured by its words.
+        const controls = [...main.querySelectorAll('button, a[href], input')].filter(drawn), all = controls.length > 0 ? controls : [...main.querySelectorAll('p, h1, h2, h3')].filter((el) => drawn(el) && el.innerText.trim());
         for (const el of all) {
             el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
             const b = el.getBoundingClientRect(), hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
-            if (hit?.closest('[data-toast-column]')) lost.push(el.getAttribute('data-action') ?? el.innerText.trim().slice(0, 40));
+            if (hit?.closest('[data-toast-column]')) lost.push(el.getAttribute('data-action') ?? el.getAttribute('data-settings-nav') ?? el.innerText.trim().slice(0, 40));
         }
         for (let el = main; el; el = el.parentElement) el.scrollTop = 0;
         for (const el of main.querySelectorAll('*')) if (el.scrollTop > 0) el.scrollTop = 0;
-        return { of: all.length, lost };
+        return { of: all.length, by: controls.length > 0 ? 'controls' : 'words', lost };
     });
     const one = (o) => o.cards.length === 1 && o.share <= 0.51 && o.belowHeader && o.lines.every((l) => l.high <= 32) && o.cards[0].answers.length > 0 && o.cards[0].answers.every((a) => a.inView);
     const fail = (what) => main.evaluate(what === 1 ? "setTimeout(() => { throw new Error('a list could not be read'); }, 0); true" : "setTimeout(() => { throw new Error('a picture could not be read'); }, 0); true");
@@ -264,7 +273,7 @@ try {
         await size(1024, 768);
         for (const [route, surface, name] of [['genie://councils', 'councils', '9-the-councils-page-1024'], ['genie://settings', 'settings', '10-settings-1024']]) {
             await go(route, surface); now = await over(); free = await covered();
-            check(`${surface}-free`, one(now) && free.of > 0 && free.lost.length === 0, 'every control of the page can be reached', { ...now, free });
+            check(`${surface}-free`, one(now) && free.of > 0 && free.lost.length === 0, 'every control of the page can be reached, or its words where it has none', { ...now, free });
             await shot(name);
         }
         await go('genie://dashboard', 'dashboard');

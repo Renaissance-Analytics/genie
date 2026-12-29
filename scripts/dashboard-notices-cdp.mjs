@@ -193,6 +193,8 @@ const env = {
     LOCALAPPDATA: join(home, 'AppData', 'Local'),
     XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local', 'share'),
     GENIE2_CODEX_BINARY: stub, GENIE_PAGE_PROBE: '1',
+    // A test machine that cannot install a browser would add an ask of its own to every count here.
+    GENIE_PLAYWRIGHT_AUTO_INSTALL: '0',
     PATH: `${bin}${delimiter}${nodeDir}${delimiter}${process.env.PATH ?? ''}`,
 };
 const electron = createRequire(import.meta.url)('electron');
