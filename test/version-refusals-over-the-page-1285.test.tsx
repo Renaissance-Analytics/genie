@@ -32,7 +32,7 @@ describe('a refusal about one version', () => {
         ['not made the default', notDefault, 'Node 22.1.0 was not made the default'],
         ['the system’s own not made the default', { tool: 'node-default', reason: 'the link is a folder' }, 'The system’s Node was not made the default'],
         ['not made the default, and its row is gone', { ...notDefault, version: '18.1.0' }, 'Node 18.1.0 was not made the default'],
-        ['not removed', notRemoved, 'Node 22.1.0'],
+        ['not removed', notRemoved, 'Node 22.1.0 was not removed'],
     ] as Array<[string, ToolchainRefusal, string]>)('%s: over the page, once, with its version, and the panel and the tools are drawn as without it', async (_what, refusal, names) => {
         await draw(tc()); const before = drawnOf(); expect(over()).toBeNull();
         await draw(tc(refusal));
@@ -47,9 +47,9 @@ describe('a refusal about one version', () => {
         expect(over()!.parentElement!.className.split(' ')).toContain('relative');
         expect(over()!.closest(`${PANEL}, ${MAIN}, [data-toolchain-aside]`)).toBeNull();
     });
-    it('that names its version itself is not given it twice', async () => {
+    it('a removal says first that nothing was removed, also when its reason names the version itself', async () => {
         await draw(tc({ ...notRemoved, reason: 'Node 22.1.0 is pinned by shop.gen' }));
-        expect(said()[0]!.split('22.1.0')).toHaveLength(2);
+        expect(said()[0]).toMatch(/^Node 22[.]1[.]0 was not removed/); expect(said()[0]).toContain('Node 22.1.0 is pinned by shop.gen');
     });
     it('no answer came to a removal: that too, until it is put away', async () => {
         answer = async () => { throw new Error('the connection to this machine was lost'); };
