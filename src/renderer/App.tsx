@@ -13,7 +13,7 @@ import { FTQ_NUDGE_TEXT, bindingsFrom, hotkeyAction } from '../core/hotkeys.js';
 import { sendKeyFrom } from '../core/send-key.js';
 import { setSendKey } from './send-key-store.js';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { goneKeys, withoutAbout } from './alert-list.js';
+import { goneKeys, waitingFailures, withoutAbout } from './alert-list.js';
 import { signedInNoticesOver } from '../core/signed-in-notice.js';
 import { useAlerts, useAlertToasts } from './use-alerts.js';
 import { TERMINAL_NEEDS_YOU, showTerminalRoute } from '../core/terminal-surface.js';
@@ -1512,7 +1512,7 @@ function DesktopApp({ bridge }: AppProps) {
     const failedSignIns = useRef<readonly string[]>([]);
     const signInFailures = accountsSnapshot?.signInFailures;
     useEffect(() => {
-        const now = (signInFailures ?? []).map((f) => f.key);
+        const now = waitingFailures(signInFailures);
         const gone = goneKeys(failedSignIns.current, now);
         failedSignIns.current = now;
         if (gone.length > 0) setAlertToasts((prev) => withoutAbout(prev, gone));

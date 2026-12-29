@@ -116,6 +116,7 @@ describe('what the host is doing with the accounts', () => {
             { kind: 'rename', id: A, label: 'x' }, { kind: 'forget', id: A }, { kind: 'set-active', id: A }, { kind: 'switch', id: A }, { kind: 'sign-in', id: A }, { kind: 'cancel-sign-in', id: A },
             { kind: 'submit-code', requestId: 'r', code: 'secret' }, { kind: 'sign-out', id: A }, { kind: 'use-another', method: 'console', label: 'New' }, { kind: 'read-usage', provider: 'claude', id: A, manual: true },
             { kind: 'move-now', provider: 'claude', fresh: true }, { kind: 'follow', provider: 'claude', mode: 'same' }, { kind: 'plugin-server', provider: 'codex', id: 'p@m/s', on: true }, { kind: 'dismiss-left', provider: 'claude', key: 'k' },
+            { kind: 'add-cloud', label: 'New', place: { kind: 'bedrock', profile: 'example-work', region: 'us-west-2' } }, { kind: 'open-sign-in', id: A }, { kind: 'install-program', key: 'cloud:New' }, { kind: 'test-account', id: A },
         ];
         for (const action of every) expect(HOST_ACTIONS[pressOf(action).action], action.kind).toBeDefined();
         expect(pressOf({ kind: 'set-active', id: B })).toEqual(pressOf({ kind: 'switch', id: B, perUse: true }));
@@ -125,6 +126,10 @@ describe('what the host is doing with the accounts', () => {
         // Nor is the name the person typed for a new one: which one it is, and no more.
         const add = (label: string) => pressOf({ kind: 'use-another', method: 'console', label });
         expect([JSON.stringify(add('Studio')).includes('Studio'), add('Studio').of === add('Studio').of, add('Studio').of === add('Other').of]).toEqual([false, true, false]);
+        // One on somebody's cloud the same (Tynn #752), its place included; and the program its sign-in did not find, by that failure's key.
+        const place = { kind: 'bedrock', profile: 'example-work', region: 'us-west-2' } as const, cloud = pressOf({ kind: 'add-cloud', label: 'Studio', place }), program = (key: string) => pressOf({ kind: 'install-program', key });
+        expect([cloud, /Studio|example|west/.test(JSON.stringify([cloud, program('cloud:Studio')]))]).toEqual([add('Studio'), false]);
+        expect(program('cloud:Studio')).not.toEqual(program('cloud:Other'));
     });
 });
 

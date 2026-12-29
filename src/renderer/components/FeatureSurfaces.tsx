@@ -1658,6 +1658,9 @@ function RefusalLine({ reason, attrs, className = '', busy = false, install, vcR
     );
 }
 
+/** A button and its lock, which no line breaks apart (Tynn #752). */
+const WITH_LOCK = 'inline-flex max-w-full shrink-0 items-center gap-1.5';
+
 /**
  * AN INSTALL THAT ASKS FOR THE PASSWORD: a lock, named for a screen reader and on hover (Tynn #1062: the words "asks
  * once" and "no password" beside every button were noise). Genie's own installs never ask, and show nothing.
@@ -1743,10 +1746,10 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
     const system = t ? ownFirst : card.systemTool;
     const sys = system && missing && install && 'label' in install ? system : null;
     const systemInstall = sys ? (
-        <>
+        <span className={WITH_LOCK}>
             <ActButton type="button" size="sm" data-action="toolchain-install" data-install-system={sys} title={install && 'label' in install ? install.label : undefined} disabled={busy} ask={{ kind: 'toolchain.install', tool: sys, consent: true }} onAction={onAction}>{`Install system ${card.title}`}</ActButton>
             {note ? <AsksPassword data-install-note={sys} /> : null}
-        </>
+        </span>
     ) : null;
     // The versions beside the one in use, said once each ("Also 8.3.26"); the one in use is on the line under the name.
     const others = card.chips.filter((c) => c.version !== card.version);
@@ -1787,10 +1790,10 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
         );
     } else if (t && t.installed === null && card.primary?.kind !== 'install' && !(card.unread && !(install && 'label' in install))) {
         actions = install && 'label' in install ? (
-            <>
+            <span className={WITH_LOCK}>
                 <ActButton type="button" size="sm" color={card.key === 'docker' ? 'red' : 'blue'} data-card-primary="install" data-action="toolchain-install" disabled={busy} title={install.label} ask={{ kind: 'toolchain.install', tool: t.tool, consent: true }} onAction={onAction}>Install</ActButton>
                 {note ? <AsksPassword data-install-note={t.tool} /> : null}
-            </>
+            </span>
         ) : install ? (
             <span data-install-refused={t.tool} className="text-xs text-[var(--fg-3)]">{install.refused}</span>
         ) : null;

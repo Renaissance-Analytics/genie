@@ -18,6 +18,11 @@ export function withoutAbout(list: readonly AlertToast[], gone: readonly string[
     return left.length === list.length ? list : left;
 }
 
+/** The failed sign-ins that still wait for the person: not one whose program is being installed (Tynn #752), which its card shows. */
+export function waitingFailures(failures: readonly { readonly key: string; readonly installing?: true }[] | undefined): string[] {
+    return (failures ?? []).filter((f) => f.installing !== true).map((f) => f.key);
+}
+
 /** What was there before and is there no more. */
 export function goneKeys(before: readonly string[], now: readonly string[]): string[] {
     return before.filter((k) => !now.includes(k));

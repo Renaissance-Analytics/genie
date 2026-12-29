@@ -61,25 +61,28 @@ export class ProviderModelCache {
     readonly #list: ListProviderModels;
     readonly #now: () => number;
     readonly #maxAgeMs: number;
-    readonly #asked = new Map<AcpProvider, { at: number; answer: Promise<ModelChoices> }>();
+    /** Whose list it is: another account's is not shown for this one. */
+    readonly #account: (provider: AcpProvider) => string;
+    readonly #asked = new Map<AcpProvider, { at: number; account: string; answer: Promise<ModelChoices> }>();
 
-    constructor(list: ListProviderModels, options: { now?: () => number; maxAgeMs?: number } = {}) {
+    constructor(list: ListProviderModels, options: { now?: () => number; maxAgeMs?: number; account?: (provider: AcpProvider) => string } = {}) {
         this.#list = list;
         this.#now = options.now ?? Date.now;
+        this.#account = options.account ?? (() => '');
         this.#maxAgeMs = options.maxAgeMs ?? MODEL_LIST_MAX_AGE_MS;
     }
 
     async get(provider: string, options: { refresh?: boolean } = {}): Promise<ModelChoices> {
         if (!isAcpProvider(provider)) return { ok: false, provider, reason: `Genie cannot run a "${provider}" agent, so it has no models to list` };
-        const kept = this.#asked.get(provider);
-        if (kept && options.refresh !== true) {
+        const account = this.#account(provider), kept = this.#asked.get(provider);
+        if (kept && kept.account === account && options.refresh !== true) {
             const answer = await kept.answer;
             // A list goes stale; a failure waits for Retry. An ask still running is shared, whatever its age.
             if (!answer.ok || this.#now() - kept.at < this.#maxAgeMs || this.#asked.get(provider) !== kept) return answer;
             if (this.#asked.get(provider) === kept) this.#asked.delete(provider);
             return this.get(provider);
         }
-        const asking = { at: this.#now(), answer: this.#ask(provider) };
+        const asking = { at: this.#now(), account, answer: this.#ask(provider) };
         this.#asked.set(provider, asking);
         return asking.answer;
     }
