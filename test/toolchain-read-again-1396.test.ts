@@ -3,6 +3,7 @@ import type { ComposerView } from '../src/core/php-composer.js';
 import type { ToolStatus } from '../src/core/toolchain.js';
 import { probeToolNamed } from '../src/main/toolchain-prober.js';
 import type { FeatureAction, FeatureData } from '../src/renderer/features.js';
+import { groupTwoContext } from './helpers/features-host-group2.js';
 import { groupThreeFixture, type GroupThreeFixture } from './helpers/features-host-group3.js';
 
 /**
@@ -89,6 +90,32 @@ describe('what came while a look ran', () => {
         delete f.versions['codex'];
         const seen = await lookWith(() => { f.versions['codex'] = '0.9.0'; f.service.toolFound('codex'); });
         for (const data of seen) expect(row(data, 'codex')).toMatchObject({ installed: '0.9.0' });
+    });
+
+    it('an agent CLI that another window updated (Tynn #984): its row never goes back to the old version', async () => {
+        const shown: Array<string | null | undefined> = [];
+        const seen = await lookWith(async () => {
+            // The update's own look at the tools is not the one that waits.
+            Object.assign(f.toolchain, {
+                probe: async () => Promise.all(['codex', 'git'].map((name) => f.toolchain.probeTool!(name))),
+                update: async () => { f.versions['codex'] = '0.2.0'; return { kind: 'repaired', from: '0.1.0', to: '0.2.0' }; },
+            });
+            const other = await f.api.invoke('features.act', [{ kind: 'toolchain.update', tool: 'codex', version: '0.2.0' }], { ...groupTwoContext, connectionId: 'another-window' }) as FeatureData;
+            expect(row(other, 'codex')).toMatchObject({ installed: '0.2.0' });
+            const probeTool = f.toolchain.probeTool!;
+            Object.assign(f.toolchain, { probeTool: async (name: string) => { shown.push(row(await read(), 'codex')?.installed); return probeTool(name); } });
+        });
+        for (const data of seen) expect(row(data, 'codex')).toMatchObject({ installed: '0.2.0' });
+        // What a window reads while the look's own rows are there and this one is read again.
+        expect([...new Set(shown)]).toEqual(['0.2.0']);
+    });
+
+    it('which Playwright is newest came late (Tynn #984): its card has it', async () => {
+        let latest: string | null = null;
+        const { list: _list, ...rest } = f.toolchain.playwright ?? {};
+        Object.assign(f.toolchain, { playwright: { ...rest, list: async () => ({ browsersPath: '/b', totalBytes: 0, sets: [], stable: '1.60.0', latest, optional: [] }) } });
+        const seen = await lookWith(() => { latest = '1.61.0'; f.service.toolFound('playwright'); });
+        for (const data of seen) expect(data.toolchain!.playwright).toMatchObject({ latest: '1.61.0' });
     });
 
     it('CONTROL: what came before a look is in it, and nothing is read a second time', async () => {
