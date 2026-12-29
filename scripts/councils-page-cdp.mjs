@@ -243,6 +243,8 @@ const press = async (selector) => {
     return true;
 };
 const onTop = async (...selectors) => { for (const s of selectors) if (typeof (await spot(s))?.x !== 'number') return false; return true; };
+/** Whether it is in the window where the page stands now: nothing is scrolled to see it. */
+const spotNow = (selector) => ev((sel) => { const r = document.querySelector(sel)?.getBoundingClientRect(); return Boolean(r) && r.height > 0 && document.querySelector(sel).contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }, selector);
 const CARD = '[data-approval-toast],[data-notice-toast],[data-alert-toast]';
 /** All of it is in the window where it stands now, and no card touches it. */
 const clearOfCards = (selector) => ev((sel, card) => {
@@ -253,8 +255,8 @@ const clearOfCards = (selector) => ev((sel, card) => {
 }, selector, CARD);
 const cardsOf = (part) => ev((p) => [...document.querySelectorAll('[data-approval-toast]')].filter((c) => c.getAttribute('data-approval-toast').includes(p)).length, part);
 const size = (width, height) => cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
-/** The same at a narrow window, then the window as it was. */
-const narrow = async (run) => { await size(900, 700); await sleep(600); try { await run(); } finally { await size(WIDTH, HEIGHT); await sleep(600); } };
+/** The same at a narrow window, then the window as it was. A chat in use then stands over the page: it is closed first, as a person would. */
+const narrow = async (run) => { await size(900, 700); await sleep(600); if (await has('[aria-label="Close chat"]')) await press('[aria-label="Close chat"]'); await sleep(200); try { await run(); } finally { await size(WIDTH, HEIGHT); await sleep(600); } };
 const off = (selector) => ev((sel) => document.querySelector(sel)?.disabled === true, selector);
 const fill = async (selector, value) => (await seen(selector)) && ev((sel, text) => {
     const el = document.querySelector(sel);
@@ -750,6 +752,7 @@ try {
     await press('[data-council-decision="reject"]');
     for (let i = 0; i < 5; i++) await answer(`${PASSWORD}-${i}`);
     check(Boolean(await says('[data-council-says="refused"]', 'Too many wrong passwords')), '10s-five-wrong-ones-are-the-end-of-it', await textOf('[data-council-says="refused"]'));
+    check((await spotNow('[data-council-says="refused"]')), '10s-and-it-is-in-view-though-the-button-is-further-down');
     await shot('28-too-many');
     const pressed = await press('[data-council-decision="reject"]');
     await sleep(1500);
