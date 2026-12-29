@@ -26,7 +26,7 @@ import { randomUUID } from 'node:crypto';
 import { SLEEPING_AFTER_IDLE_MS } from './agent-status.js';
 import { redockReorientation } from './redock.js';
 import { guardReportOf, NO_TOOL_RAN, TOOL_MAY_HAVE_RUN, type DriverStartFailure, type DroppedMarketplace, type GuardReport, type PluginProblem } from './plugin-guard.js';
-import { claudeStartFailure, cliNotInstalled, LAUNCH_FAILED, QUIT_AT_START, refusedStart, shownLine, startProblemWords, withoutConfigText, type InstallableCli, type StartFailure } from './claude-start-failure.js';
+import { claudeStartFailure, cliDoesNotRun, cliNotInstalled, LAUNCH_FAILED, QUIT_AT_START, refusedStart, shownLine, startProblemWords, startUnexplained, withoutConfigText, type InstallableCli, type StartFailure } from './claude-start-failure.js';
 import { explainProviderStop, providerStopNote, type ProviderStopState } from './provider-stops.js';
 import { tooLongOf, tooLongWords, type ShellLines, type ShellLinesGate } from './shell-lines.js';
 
@@ -740,6 +740,10 @@ export class AgentSession {
     #failure: string | null = null;
     /** Claude Code did not get through its start: why, its own last lines, how it ended (Tynn #1218). `null` = it did. */
     #startFailure: StartFailure | null = null;
+    /** What the start itself said, under the card that its CLI does not run (Tynn #1525). */
+    #asItSaid: { readonly card: StartFailure | null; readonly failure: string | null } = { card: null, failure: null };
+    /** A check made after this start found that its CLI does not run. */
+    #cliSeenBroken = false;
     /** Said under the reason (Tynn #1246). */
     #failureNote: string | null = null;
     /** Waiting for that reason: cancels the wait. */
@@ -1263,6 +1267,38 @@ export class AgentSession {
     /** Its CLI, not there at its start, is there now: nothing is wrong any more. It is stopped, and starts when the person says so. */
     cliFound(): void {
         if (this.#startFailure?.install === undefined) return;
+        this.#nothingWrong();
+    }
+
+    /** Whether this run failed at its start and nothing known explains it: only then is a check of its CLI worth asking for (Tynn #1525). */
+    get startUnexplained(): boolean {
+        return this.#exited && this.#turnState === 'failed' && startUnexplained(this.#failure, this.#startFailure);
+    }
+
+    /**
+     * WHAT A CHECK OF ITS CLI FOUND (Tynn #1525): `problem`, why it does not run at all, or `null`. A start nothing else explains then
+     * says so and offers Repair. `now`: checked after this start; the finding of an earlier check may be out of date, and is taken back.
+     */
+    cliRuns(tool: InstallableCli, problem: string | null, now: boolean): void {
+        if (problem !== null) {
+            if (this.startUnexplained) this.#asItSaid = { card: this.#startFailure, failure: this.#failure };
+            else if (this.#startFailure?.broken === undefined) return;
+            if (now) this.#cliSeenBroken = true;
+            this.#startFailure = cliDoesNotRun(tool, problem);
+            this.#failure = this.#startFailure.words;
+            this.#changed();
+            return;
+        }
+        if (this.#startFailure?.broken === undefined) return;
+        // It did not run after this start and does now: that was it, and it is put right.
+        if (this.#cliSeenBroken) { this.#nothingWrong(); return; }
+        this.#startFailure = this.#asItSaid.card;
+        this.#failure = this.#asItSaid.failure;
+        this.#changed();
+    }
+
+    /** What was wrong with its start is not any more: it is stopped, and starts when the person says so. */
+    #nothingWrong(): void {
         this.#startFailure = null;
         this.#failure = null;
         this.#failedAt = null;

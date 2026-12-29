@@ -7,7 +7,7 @@ import { askedWhy, codexDecisionFor, permissionDecisionFor } from '../core/agent
 import { PROGRAM_LOOKUP_VARIABLE } from '../core/program-lookup.js';
 import { listModels, type CodexConfig, type ListModelsOptions, type McpServer, type SessionModelState } from '@particle-academy/prism-acp';
 import { join } from 'node:path';
-import { QUIT_AT_START, type InstallableCli } from '../core/claude-start-failure.js';
+import { cliOf, QUIT_AT_START, type InstallableCli } from '../core/claude-start-failure.js';
 import type { ListProviderModels } from '../core/provider-models.js';
 import type { SessionStore } from '@particle-academy/prism-harness';
 import { MESSAGE_WAIT_MS } from '../core/cli-readings.js';
@@ -930,6 +930,7 @@ export class SessionHost {
     readonly #onMovesChanged: (() => void) | undefined;
     /** Tynn #1089: an agent's limit hold began or ended (what the active-out rule acts on). */
     readonly #onHeldChanged: ((provider: string) => void) | undefined;
+    readonly #startUnexplained: ((provider: string) => string | null) | undefined;
     readonly #onTurnSignIn: ((account: AccountRecord, signedIn: boolean, startedAt: number) => void) | undefined;
     readonly #accountKey: ((account: AccountRecord) => Promise<KeyForLaunch>) | undefined;
     readonly #keysRead: (() => Promise<boolean>) | undefined;
@@ -1181,6 +1182,8 @@ export class SessionHost {
         /** An agent turned out to stay on its account, or stopped staying (Tynn #1084): the Accounts panel's count changed. */
         onMovesChanged?: () => void;
         onHeldChanged?: (provider: string) => void;
+        /** A start failed and nothing explains it (Tynn #1525): ask for a check of that CLI, and say why the last one found it does not run, or `null`. */
+        startUnexplained?: (provider: string) => string | null;
         /** What a turn that ended said of its account's sign-in (Tynn #1462): it replied, or it ended signed out. `startedAt`: when its run began. */
         onTurnSignIn?: (account: AccountRecord, signedIn: boolean, startedAt: number) => void;
         /** The key of an account that works with one (Tynn #1452), read for one start. Without this such an account starts nothing. */
@@ -1264,6 +1267,7 @@ export class SessionHost {
         this.#onAccountUsed = options.onAccountUsed;
         this.#onMovesChanged = options.onMovesChanged;
         this.#onHeldChanged = options.onHeldChanged;
+        this.#startUnexplained = options.startUnexplained;
         this.#onTurnSignIn = options.onTurnSignIn;
         this.#accountKey = options.accountKey;
         this.#keysRead = options.keysRead;
@@ -1572,6 +1576,13 @@ export class SessionHost {
         for (const entry of failed) entry.session.cliFound();
     }
 
+    /** The same check, for the agents whose start nothing explained (Tynn #1525): `problem` says why that CLI does not run at all, `null` = it is not that. */
+    cliRuns(provider: string, problem: string | null): void {
+        const cli = cliOf(provider);
+        if (cli === null) return;
+        for (const entry of [...this.#running.values()]) if (entry.provider === provider) entry.session.cliRuns(cli, problem, true);
+    }
+
     subscribe(listener: (agentId: AgentId) => void): () => void {
         this.#listeners.add(listener);
         return () => this.#listeners.delete(listener);
@@ -1862,7 +1873,7 @@ export class SessionHost {
         if (record.plan && record.plan.length > 0) entry.readings.seedPlan(record.plan);
 
         let reportedTurns = record.lastTurn ?? 0;
-        let heldBefore = false, turnBefore = false;
+        let heldBefore = false, turnBefore = false, cliAsked = false;
         let numberedTurn = record.lastTurn ?? 0;
         // A Claude agent's tool setting, and whether a file's own shell lines run under it (Tynn #1192).
         const setting = (): ToolSetting => toolSettingOf((this.#currentRecord?.(record.id) ?? record).permissions, this.#approvalWhere(record).untrusted);
@@ -1970,6 +1981,12 @@ export class SessionHost {
                 // One it opened by itself: a reading beside it is asked to leave (Tynn #1378).
                 if (session.inTurn !== turnBefore) { turnBefore = session.inTurn; if (turnBefore && entry.account) this.#launchWaits?.(entry.account); }
                 if (record.threadId !== null && session.startFailure?.cause === 'no-conversation') this.#refusedChat.set(record.id, record.threadId);
+                // NOTHING SAYS WHY IT DID NOT START (Tynn #1525): its CLI may not run at all. Asked once a run; what is known already is said at once.
+                if (!cliAsked && session.startUnexplained) {
+                    cliAsked = true;
+                    const cli = cliOf(record.provider), problem = this.#startUnexplained?.(record.provider) ?? null;
+                    if (cli !== null && problem !== null) session.cliRuns(cli, problem, false);
+                }
                 // HELD, OR NOT ANY MORE (Tynn #1089): said once per change, after the gate has the reading that held it.
                 if (session.held !== heldBefore) {
                     heldBefore = session.held;
