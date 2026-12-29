@@ -1,0 +1,218 @@
+#!/usr/bin/env node
+// MEASUREMENT (Tynn #1526): DOES CLAUDE CODE GO ON WITHOUT THE FILES BESIDE A CHAT? A chat has a folder of its name with its helpers'
+// chats (`subagents`) and its long tool results (`tool-results`). Before Genie removes old ones, the real CLI is asked whether an agent
+// whose files are gone goes on, resumes, compacts and is started again without an error. On a test machine only, in homes made for it.
+//
+// No credential exists here: the CLI talks to a stand-in for the Messages API in this file, which asks for the tools the words name.
+//
+//   node scripts/probes/claude-beside-chat-probe.mjs <out-dir> <claude-program>
+//
+// Six runs, all with the same words: the files are kept (the control), gone, or half gone, and the process stays open or is started
+// again. `FACT` is something seen; `PASS`/`FAIL` is what the design hangs on. A run is judged against its control.
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { createServer } from 'node:http';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+const [outArg, claude] = process.argv.slice(2);
+if (process.env.GENIE_TEST_MACHINE !== '1') { console.log('REFUSED: only on a test machine'); process.exit(2); }
+if (!outArg || !claude) { console.error('usage: claude-beside-chat-probe.mjs <out-dir> <claude-program>'); process.exit(2); }
+const out = resolve(outArg);
+mkdirSync(out, { recursive: true });
+const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'beside-chat-')));
+const MODEL = 'claude-sonnet-4-5';
+const sleep = (ms) => new Promise((done) => { setTimeout(done, ms); });
+let failed = 0;
+const say = (line) => { console.log(line); appendFileSync(join(out, 'verdict.txt'), `${line}\n`); };
+const fact = (what, seen) => say(`FACT ${what}: ${seen}`);
+const check = (what, good) => { if (!good) failed++; say(`${good ? 'PASS' : 'FAIL'} ${what}`); };
+async function until(test, ms, every = 200) {
+    const end = Date.now() + ms;
+    while (Date.now() < end) { if (test()) return true; await sleep(every); }
+    return test();
+}
+const children = new Set();
+process.on('exit', () => { for (const c of children) try { c.kill('SIGKILL'); } catch { /* ended */ } });
+
+const textOf = (content) => (typeof content === 'string' ? content : (content ?? []).map((b) => (b.type === 'text' ? b.text : '')).join('\n'));
+
+/** What the stand-in answers: the tool the last words ask for, or a line of text. */
+function answer(body) {
+    const last = body.messages?.at(-1), names = (body.tools ?? []).map((t) => t.name);
+    const has = (...any) => any.find((n) => names.includes(n));
+    const words = last?.role === 'user' && !(Array.isArray(last.content) && last.content.some((b) => b.type === 'tool_result')) ? textOf(last.content) : '';
+    const asked = /DO_(HELPER|BACK|LONG|SEND|READ)<([^>]*)>/.exec(words);
+    const helper = has('Agent', 'Task'), shell = has('Bash', 'PowerShell');
+    if (asked) {
+        const [, what, arg] = asked;
+        if ((what === 'HELPER' || what === 'BACK') && helper) return { tool: helper, input: { description: `helper ${arg}`, prompt: `You are HELPERWORDS_${arg}`, subagent_type: 'general-purpose', run_in_background: what === 'BACK' } };
+        if (what === 'LONG' && shell) return { tool: shell, input: { command: `node -e "console.log('LONG_${arg} '.repeat(20000))"`, description: 'print much' } };
+        if (what === 'SEND' && has('SendMessage')) return { tool: 'SendMessage', input: { to: arg, summary: 'one more question', message: 'What did you find?' } };
+        if (what === 'READ' && has('Read')) return { tool: 'Read', input: { file_path: arg, limit: 5 } };
+        if (names.length > 0) return { text: `NO_TOOL_FOR ${what}` };
+    }
+    const mine = /HELPERWORDS_(\w+)/.exec(textOf(body.messages?.[0]?.content));
+    return { text: mine ? `HELPERSAID_${mine[1]}` : 'probe reply' };
+}
+
+function api(log) {
+    const server = createServer((req, res) => {
+        let raw = '';
+        req.on('data', (c) => { raw += c; });
+        req.on('end', () => {
+            let body = null;
+            try { body = JSON.parse(raw); } catch { /* not JSON */ }
+            if (req.method !== 'POST' || !req.url.startsWith('/v1/messages')) { res.writeHead(404, { 'content-type': 'application/json' }); res.end('{"type":"error","error":{"type":"not_found_error","message":"stand-in"}}'); return; }
+            if (req.url.includes('count_tokens')) { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"input_tokens":1}'); return; }
+            const a = answer(body);
+            log(body, a);
+            const block = a.tool ? { type: 'tool_use', id: `toolu_${randomUUID().replaceAll('-', '').slice(0, 24)}`, name: a.tool, input: a.input } : { type: 'text', text: a.text };
+            const stop = a.tool ? 'tool_use' : 'end_turn', id = `msg_${randomUUID().slice(0, 8)}`;
+            if (body.stream !== true) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ id, type: 'message', role: 'assistant', model: body.model, content: [block], stop_reason: stop, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 2 } })); return; }
+            res.writeHead(200, { 'content-type': 'text/event-stream' });
+            const send = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify({ type: event, ...data })}\n\n`);
+            send('message_start', { message: { id, type: 'message', role: 'assistant', model: body.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } });
+            send('content_block_start', { index: 0, content_block: a.tool ? { ...block, input: {} } : { type: 'text', text: '' } });
+            send('content_block_delta', { index: 0, delta: a.tool ? { type: 'input_json_delta', partial_json: JSON.stringify(a.input) } : { type: 'text_delta', text: a.text } });
+            send('content_block_stop', { index: 0 });
+            send('message_delta', { delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: 2 } });
+            send('message_stop', {});
+            res.end();
+        });
+    });
+    return new Promise((done) => { server.listen(0, '127.0.0.1', () => done(server)); });
+}
+
+/** The messages of a request in short, and what the real API would refuse: a tool call without its result, or an empty message. */
+function shape(body) {
+    const open = new Set(), wrong = [];
+    const rows = (body.messages ?? []).map((m) => {
+        const blocks = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content ?? [];
+        if (blocks.length === 0) wrong.push('an empty message');
+        if (m.role === 'user') { for (const b of blocks) if (b.type === 'tool_result' && !open.delete(b.tool_use_id)) wrong.push('a result without its call'); if (open.size > 0) { wrong.push('a call without its result'); open.clear(); } }
+        for (const b of blocks) if (b.type === 'tool_use') open.add(b.id);
+        return `${m.role}:${blocks.map((b) => b.type).join('+')}`;
+    });
+    return { rows, wrong };
+}
+
+const walk = (dir) => (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)])) : []);
+
+async function run(name, { files, restart }) {
+    const dir = join(root, name), work = join(dir, 'work'), config = join(dir, 'config');
+    mkdirSync(work, { recursive: true }); mkdirSync(config);
+    writeFileSync(join(config, 'settings.json'), JSON.stringify({ apiKeyHelper: 'echo sk-ant-probe' }));
+    writeFileSync(join(config, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, theme: 'dark', bypassPermissionsModeAccepted: true, projects: { [work]: { hasTrustDialogAccepted: true }, [work.replaceAll('\\', '/')]: { hasTrustDialogAccepted: true } } }));
+    let phase = 'start';
+    const requests = [];
+    const server = await api((body, a) => { requests.push({ phase, body, a }); appendFileSync(join(out, `${name}.requests.jsonl`), `${JSON.stringify({ phase, answer: a, body })}\n`); });
+    const env = { ...process.env };
+    for (const key of Object.keys(env)) if (/^(ANTHROPIC|CLAUDE)/.test(key)) delete env[key];
+    Object.assign(env, { CLAUDE_CONFIG_DIR: config, IS_SANDBOX: '1', ANTHROPIC_BASE_URL: `http://127.0.0.1:${server.address().port}`, DISABLE_TELEMETRY: '1', DISABLE_AUTOUPDATER: '1', DISABLE_ERROR_REPORTING: '1' });
+    const errors = [];
+    let session = null, p = null, text = '', ended = null;
+    const events = () => text.split('\n').flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
+    const start = () => {
+        ended = null; text = '';
+        p = spawn(claude, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--dangerously-skip-permissions', '--model', MODEL, ...(session ? ['--resume', session] : [])], { cwd: work, env, stdio: ['pipe', 'pipe', 'pipe'] });
+        children.add(p);
+        const mine = p;
+        p.stdout.on('data', (d) => { text += d; appendFileSync(join(out, `${name}.events.jsonl`), d); });
+        p.stderr.on('data', (d) => { errors.push(`${phase}: stderr ${String(d).trim().slice(0, 300)}`); });
+        p.stdin.on('error', () => { /* it ended first */ });
+        p.on('error', (e) => { errors.push(`${phase}: ${e.message}`); ended = 'error'; });
+        p.on('close', (code) => { if (p === mine) ended = code ?? 'killed'; });
+    };
+    const end = async () => { p.stdin.end(); if (!await until(() => ended !== null, 20_000)) { errors.push(`${phase}: did not end by itself`); p.kill('SIGKILL'); } else if (ended !== 0) errors.push(`${phase}: ended with ${ended}`); };
+    /** One turn; its own requests' tool results come back. */
+    const turn = async (label, words) => {
+        phase = label;
+        const from = requests.length, seen = () => events().filter((e) => e.type === 'result');
+        const before = seen().length;
+        p.stdin.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: words }] } })}\n`);
+        if (!await until(() => seen().length > before || ended !== null, 90_000)) errors.push(`${label}: no answer in 90 s`);
+        await sleep(2500);
+        for (const r of seen().slice(before)) if (r.is_error || r.subtype !== 'success') errors.push(`${label}: ${r.subtype} ${String(r.result ?? '').slice(0, 300)}`);
+        session = events().findLast((e) => e.session_id)?.session_id ?? session;
+        const results = requests.slice(from).flatMap((r) => { const m = r.body.messages?.at(-1); return m?.role === 'user' && Array.isArray(m.content) ? m.content.filter((b) => b.type === 'tool_result') : []; });
+        return results.map((b) => ({ error: b.is_error === true, text: textOf(b.content) }));
+    };
+
+    start();
+    await turn('make: helper', 'DO_HELPER<one>');
+    await turn('make: background helper', 'DO_BACK<two>');
+    const long = await turn('make: long result', 'DO_LONG<three>');
+    await turn('make: words', 'WORDS_KEPT_IN_THE_CHAT');
+    const chat = walk(join(config, 'projects')).find((f) => f.endsWith(`${session}.jsonl`));
+    const folder = chat?.slice(0, -'.jsonl'.length);
+    const made = folder ? walk(folder) : [];
+    const helpers = made.filter((f) => /agent-[^/\\]+\.jsonl$/.test(f)), kept = made.filter((f) => /tool-results/.test(f));
+    const helperId = (word) => { const f = helpers.find((h) => readFileSync(h, 'utf8').includes(`HELPERWORDS_${word}`)); return f ? /agent-([^/\\]+)\.jsonl$/.exec(f)[1] : 'none'; };
+    fact(`${name}: beside the chat`, made.map((f) => f.slice(folder.length + 1)).join(', ') || 'NOTHING');
+    check(`${name}: CONTROL: two helpers' chats and a long result were made`, helpers.length === 2 && kept.length === 1 && long.length === 1);
+    const one = helperId('one'), two = helperId('two');
+
+    phase = 'the files go';
+    if (restart) await end();
+    if (files === 'gone') { rmSync(join(folder, 'subagents'), { recursive: true }); rmSync(join(folder, 'tool-results'), { recursive: true }); }
+    // Stopped halfway: one helper's chat without its description, the other's description without its chat, and empty folders.
+    if (files === 'half') { for (const f of made) if (kept.includes(f) || f.endsWith(`agent-${one}.jsonl`) || f.endsWith(`agent-${two}.meta.json`)) rmSync(f); }
+    const before = chat ? readFileSync(chat) : Buffer.alloc(0);
+    if (restart) start();
+
+    const said = {};
+    said.on = await turn('goes on', 'GO_ON_ONE');
+    said['a word to the first helper'] = await turn('a word to the first helper', `DO_SEND<${one}>`);
+    said['a word to the background helper'] = await turn('a word to the background helper', `DO_SEND<${two}>`);
+    said['reads the long result'] = await turn('reads the long result', `DO_READ<${kept[0]}>`);
+    said['a new helper'] = await turn('a new helper', 'DO_HELPER<four>');
+    said['a new long result'] = await turn('a new long result', 'DO_LONG<five>');
+    phase = 'compacts';
+    const compacted = () => events().filter((e) => e.subtype === 'compact_boundary').length;
+    await turn('compacts', '/compact');
+    const did = compacted();
+    await turn('after compacting', 'GO_ON_TWO');
+    await end(); start();
+    await turn('started again', 'GO_ON_THREE');
+    await end();
+    server.close();
+
+    for (const [what, results] of Object.entries(said)) if (what !== 'on') fact(`${name}: ${what}`, results.map((r) => `${r.error ? 'ERROR ' : ''}${r.text.replaceAll(/\s+/g, ' ').slice(0, 260)}`).join(' || ') || 'no tool result');
+    const first = requests.find((r) => r.phase === 'goes on')?.body;
+    const wrong = requests.flatMap((r) => shape(r.body).wrong.map((w) => `${r.phase}: ${w}`));
+    check(`${name}: every turn was answered, no error, every process ended well`, errors.length === 0);
+    for (const e of errors) fact(`${name}: error`, e);
+    check(`${name}: every request is one the API takes`, wrong.length === 0);
+    for (const w of new Set(wrong)) fact(`${name}: request`, w);
+    const sent = JSON.stringify(first ?? {});
+    check(`${name}: it still knows its words, what both helpers said and the start of the long result`, ['WORDS_KEPT_IN_THE_CHAT', 'HELPERSAID_one', 'HELPERSAID_two', 'LONG_three'].every((w) => sent.includes(w)));
+    check(`${name}: it compacted`, did === 1);
+    check(`${name}: what the chat held before is unchanged in it`, chat !== undefined && readFileSync(chat).subarray(0, before.length).equals(before));
+    const now = folder ? walk(folder) : [];
+    check(`${name}: a new helper's chat is written`, now.some((f) => /agent-[^/\\]+\.jsonl$/.test(f) && readFileSync(f, 'utf8').includes('HELPERWORDS_four')));
+    check(`${name}: a new long result is written`, now.some((f) => /tool-results/.test(f) && readFileSync(f, 'utf8').includes('LONG_five')));
+    fact(`${name}: beside the chat at the end`, now.map((f) => f.slice(folder.length + 1)).join(', '));
+    return Object.fromEntries(['goes on', 'after compacting', 'started again'].map((at) => [at, shape(requests.find((r) => r.phase === at && (r.body.tools ?? []).length > 0)?.body ?? {}).rows.join(' ')]));
+}
+
+try {
+    const runs = {};
+    await Promise.all(['open', 'restarted'].flatMap((way) => ['kept', 'gone', 'half'].map(async (files) => {
+        const name = `${way}-${files}`;
+        try { runs[name] = await run(name, { files, restart: way === 'restarted' }); } catch (error) { check(`${name}: ${error instanceof Error ? error.stack : String(error)}`, false); }
+    })));
+    for (const way of ['open', 'restarted']) for (const files of ['gone', 'half']) for (const at of ['goes on', 'after compacting', 'started again']) {
+        const a = runs[`${way}-kept`]?.[at], b = runs[`${way}-${files}`]?.[at];
+        const same = a !== undefined && a !== '' && a === b;
+        check(`${way}-${files}: "${at}" sends the same messages as with every file kept`, same);
+        if (!same) { fact(`${way}-kept ${at}`, a); fact(`${way}-${files} ${at}`, b); }
+    }
+} finally {
+    for (const c of children) try { c.kill('SIGKILL'); } catch { /* ended */ }
+    await sleep(500);
+    try { rmSync(root, { recursive: true, force: true }); } catch { /* a test machine's own folder */ }
+}
+say(failed === 0 ? 'RESULT every check passed' : `RESULT ${failed} FAILED`);
+process.exit(failed === 0 ? 0 : 1);
