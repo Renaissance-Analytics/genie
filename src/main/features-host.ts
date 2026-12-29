@@ -344,10 +344,13 @@ export class HostFeatures {
             next.toolStatuses = next.toolStatuses.map((t) => (came.includes(`${TOOL}${t.tool}`) ? shown?.find((s) => s.tool === t.tool) ?? t : t));
             this.#toolFacts = { toolStatuses: next.toolStatuses, toolchainCheckedAt: next.toolchainCheckedAt ?? null };
             this.#toolsRead(next.toolStatuses);
-            this.#changed();
         }
         // A caller's own lists, just read, are the newest ones: every caller sees them from here (Tynn #1066, #1237).
-        if (action.kind.startsWith('toolchain.')) this.#shared = { ...this.#shared, ...Object.fromEntries(SHARED_TOOLCHAIN.filter((k) => next[k] && next[k] !== state[k]).map((k) => [k, next[k]])) };
+        if (action.kind.startsWith('toolchain.')) {
+            this.#shared = { ...this.#shared, ...Object.fromEntries(SHARED_TOOLCHAIN.filter((k) => next[k] && next[k] !== state[k]).map((k) => [k, next[k]])) };
+            // After them, so the rows and all that stands above them come in one picture (Tynn #1522).
+            if (next.toolStatuses !== null) this.#changed();
+        }
         if (own !== null) this.#came([own]);
         // Its own row came while its look had already gone on without it, and that is told once: read again, and nobody waits for it (Tynn #984).
         if (own !== null && since.includes(own) && next.toolStatuses?.some((t) => t.checking && `${TOOL}${t.tool}` === own)) {
@@ -628,7 +631,8 @@ export class HostFeatures {
         // A first repair can start before a scan. Read the owner's actual tools for its live row, never invent an empty scan.
         if ((this.#work.size > 0 || this.#busy.size > 0) && this.#toolFacts.toolStatuses === null && this.ports.machine?.effects.toolchain) {
             const tc = this.ports.machine.effects.toolchain;
-            this.#progressProbe ??= tc.probe().then(tools => {
+            this.#progressProbe ??= Promise.all([tc.probe(), tc.machinePath?.status()]).then(([tools, machinePath]) => {
+                if (machinePath && !this.#shared.toolchainMachinePath) this.#shared = { ...this.#shared, toolchainMachinePath: machinePath };
                 if (!this.#closed && this.#toolFacts.toolStatuses === null) { this.#toolFacts = { toolStatuses: tools, toolchainCheckedAt: tc.now() }; this.#toolsRead(tools); }
             }).finally(() => { this.#progressProbe = null; });
             await this.#progressProbe;
@@ -665,7 +669,9 @@ function needsPresentation(action: FeatureAction): boolean {
         || ((action.kind === 'deck.answer' || action.kind === 'deck.answerForm') && typeof action.item?.id === 'string' && action.item.id.startsWith(MAIN_ERROR_DECK_PREFIX));
 }
 
-const SHARED_TOOLCHAIN = ['toolchainPhp', 'toolchainNode', 'toolchainGo', 'toolchainPython', 'toolchainDotnet', 'toolchainRust', 'toolchainRuby', 'toolchainJava', 'toolchainDefaults', 'toolchainKept', 'toolchainComposer', 'toolchainPlaywright'] as const;
+const SHARED_TOOLCHAIN = ['toolchainPhp', 'toolchainNode', 'toolchainGo', 'toolchainPython', 'toolchainDotnet', 'toolchainRust', 'toolchainRuby', 'toolchainJava', 'toolchainDefaults', 'toolchainKept', 'toolchainComposer', 'toolchainPlaywright',
+    // Facts of the machine as well: missing from what is sent to every window, they went from the page at each word from the host and came back above its cards (Tynn #1522).
+    'toolchainMachinePath', 'toolchainInstalls'] as const;
 export type SharedToolchain = Partial<Pick<FeatureState, (typeof SHARED_TOOLCHAIN)[number]>>;
 
 /** A caller's state with the host's newest lists in place of its own, for each the host has one of (Tynn #1066, #1237). */
