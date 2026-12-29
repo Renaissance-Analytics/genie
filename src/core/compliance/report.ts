@@ -258,7 +258,8 @@ export function sinceThen(controls: ReadonlyMap<string, string>, earlier: Earlie
     return [`Compared with ${earlier.name}, by the controls' ids.`, '', ...changed, ...row('New', fresh), ...row('Not in this one', named), ...(gone.length > named.length ? ['- The last one also has controls that Genie does not have.'] : []), ...row('The same', same)];
 }
 
-export function reportText(input: ReportInput, on: IsoDate, earlier: EarlierReport, content: ComplianceContent): string {
+/** `notes`: what else its top says, as Markdown (report-check.ts). */
+export function reportText(input: ReportInput, on: IsoDate, earlier: EarlierReport, content: ComplianceContent, notes: readonly string[] = []): string {
     const records = new Map(content.controls.map((c) => [c.id, c]));
     return [
         REPORT_MARK,
@@ -266,6 +267,7 @@ export function reportText(input: ReportInput, on: IsoDate, earlier: EarlierRepo
         '',
         'What was found in this repo on that day. What was not found can be there under another name, or be done elsewhere. It does not say whether a law, a contract or a scheme is met; a person decides that.',
         ...(input.flow === LOOKS_UP ? ['', NOT_LOOKED_AT] : []),
+        ...notes,
         '',
         '## Since the last report',
         '',
