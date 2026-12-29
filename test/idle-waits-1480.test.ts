@@ -70,7 +70,7 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
         await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
     });
 
-    function world(options: { provider?: Provider; failOn?: string | ((account: string | undefined, run: number) => boolean); keepsRunning?: boolean; oneAtATime?: boolean; chat?: () => 'present' | 'indeterminate' } = {}) {
+    function world(options: { provider?: Provider; failOn?: string | ((account: string | undefined, run: number) => boolean); keepsRunning?: boolean; oneAtATime?: boolean; chat?: () => 'present' | 'indeterminate'; reads?: (account: string) => boolean } = {}) {
         const provider = options.provider ?? 'claude';
         const acct = (n: string): AccountRecord => ({
             id: `account_${n.repeat(32)}`, provider, label: `Account ${n}`, labelEdited: true, home: `/home/.${provider}`, legacy: false,
@@ -106,6 +106,7 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
         };
         const host: SessionHost = new SessionHost({
             userData: dir, driverFor, processTree: tree, stopGraceMs: 0, activeAccount: () => active, threadInAccount: options.chat ?? (() => 'present'),
+            launchWaits: (account) => (options.reads?.(account.label) === true ? 'Genie is reading its usage' : null),
         });
         hosts.push(host);
         const start = (name = 'atlas'): AgentId => {
@@ -356,6 +357,22 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
         w.host.promptWith(id, 'go on', [], 'you');
         await arrives(() => w.said(w.runs[1]), 'go on');
         expect([w.runs[1]!.account, times(w.said(w.runs[0]), 'go on')]).toEqual(['Account 2', 0]);
+    });
+
+    it('moved by the person at once while Genie reads the usage there: it moves as soon as that is over', async () => {
+        fake();
+        let reads = true;
+        const w = world({ reads: (account) => reads && account === 'Account 2' }), id = w.start();
+        await worked(w, id);
+        w.switchTo(w.B);
+        await step(1_000);
+        expect(w.host.moveNow('claude')).toBe(1);
+        await step(2_000);
+        expect(w.runs).toHaveLength(1);
+        reads = false;
+        w.host.launchUnblocked();
+        await comes(() => w.runs.length === 2);
+        expect([w.runs[1]?.account, w.runs[1]?.prompts]).toEqual(['Account 2', []]);
     });
 
     it('it cannot move: with its work it is told that it stays and why, and not that it moves', async () => {
