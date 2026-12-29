@@ -7,7 +7,8 @@
  * The built app and a stub agent that answers with links to files at a line, then asks a question that names the same files.
  * Each link and each chip is clicked with the mouse, and the line has to stand inside the part of the page a person sees: on the
  * first opening, when the file was scrolled away meanwhile, when another file is opened at the same number, when the file is
- * open in another tab, in a file of 1 MB, and at the end of a file that is shorter. Scrolled away, it stays away.
+ * open in another tab, in a large file, and at the end of a file that is shorter. Scrolled away, it stays away.
+ * A file then opened from its tab, with no line asked for, has none marked.
  *
  * Out: a picture of each, proof.json. Exit 0 all proven; 1 a check failed; 2 cannot run here.
  */
@@ -61,10 +62,13 @@ writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark' }, 
 // THE FILES: line n of a code file says its number, so a picture shows where it stands.
 mkdirSync(join(wsPath, 'notes'), { recursive: true });
 const code = (name, lines) => Array.from({ length: lines }, (_, i) => `export const ${name}${i + 1} = ${i + 1};`).join('\n');
-const FILES = { long: { path: 'notes/long.ts', line: 600 }, other: { path: 'notes/other.ts', line: 600 }, large: { path: 'notes/large.txt', line: 9000 }, short: { path: 'notes/short.ts', line: 5000, last: 300 } };
+const FILES = { long: { path: 'notes/long.ts', line: 600 }, other: { path: 'notes/other.ts', line: 600 }, large: { path: 'notes/large.txt', line: 9000 }, mid: { path: 'notes/mid.txt', line: 5000 }, short: { path: 'notes/short.ts', line: 5000, last: 300 } };
 writeFileSync(join(wsPath, FILES.long.path), code('part', 900));
 writeFileSync(join(wsPath, FILES.other.path), code('piece', 900));
-writeFileSync(join(wsPath, FILES.large.path), Array.from({ length: 12_000 }, (_, i) => `line ${i + 1} ${'abcdefghij'.repeat(8)}`).join('\n'));
+const plain = (lines) => Array.from({ length: lines }, (_, i) => `line ${i + 1} ${'abcdefghij'.repeat(8)}`).join('\n');
+writeFileSync(join(wsPath, FILES.large.path), plain(12_000));
+// A question shows files up to 512 KB (main/question-files.ts); this one is just under it.
+writeFileSync(join(wsPath, FILES.mid.path), plain(5_600));
 writeFileSync(join(wsPath, FILES.short.path), code('bit', FILES.short.last));
 const named = Object.values(FILES).map((f) => `${f.path}:${f.line}`);
 const REPLY = `Look at these: ${named.map((n) => `[file:${n}|${n}]`).join(', ')}.`;
@@ -196,7 +200,7 @@ function toTheTop(sel) {
     return true;
 }
 /** One place that shows files (`cdp`, the box of a file, what opens it): each of the four files at its line, and what moves it. */
-async function place(cdp, name, box, opener) {
+async function place(cdp, name, box, opener, large) {
     const reads = async (file, line) => { const at = await cdp.evaluate(lineAt, box(file), line); return at; };
     const opens = async (key, what) => {
         const f = FILES[key], line = f.last ?? f.line;
@@ -219,7 +223,7 @@ async function place(cdp, name, box, opener) {
     await opens('long', 'the same link after scrolling away');
     await opens('other', 'another file at the same number');
     await opens('long', 'back to the first file');
-    await opens('large', 'a large file');
+    await opens(large, 'a large file');
     await opens('short', 'a line past the end');
     await opens('long', 'the first file again');
     await away('long');
@@ -251,7 +255,13 @@ try {
     await main.evaluate((id) => window.genieTest.prompt(id, 'where is it?').then((r) => JSON.stringify(r)), AGENT.id);
     const link = (f) => `[data-chat-message][data-who="agent"] a[href*="${f.path.split('/').pop()}"]`;
     if (!check('1. the agent answered with a link to each file', await waitOn(main, 'the links', [(sels) => sels.every((sel) => document.querySelector(sel) !== null), Object.values(FILES).map(link)], 60_000))) throw new Error('no links in the chat');
-    await place(main, 'chat', (f) => `[data-file-column="${f.path}"]`, link);
+    await place(main, 'chat', (f) => `[data-file-column="${f.path}"]`, link, 'large');
+    const byHand = await click(main, `[data-file-tab="${FILES.other.path}"] button, [data-file-tab="${FILES.other.path}"]`);
+    await waitOn(main, 'the other file from its tab', [(sel) => Boolean(document.querySelector(sel)?.querySelector('textarea')?.value), `[data-file-column="${FILES.other.path}"]`], 20_000);
+    await sleep(500);
+    const plainly = await main.evaluate(lineAt, `[data-file-column="${FILES.other.path}"]`, 1);
+    check('chat: another file opened from its tab has no line marked', byHand && plainly.lines === 900 && plainly.marked === null, { byHand, ...plainly });
+    await shot(main, 'chat-a-file-from-its-tab');
 
     // THE QUESTION: it names the same files, and each is a chip.
     rmSync(REPLY_MARKER, { force: true });
@@ -264,8 +274,8 @@ try {
     await ask.send('Runtime.enable');
     await ask.send('Page.enable');
     await ask.send('Emulation.setFocusEmulationEnabled', { enabled: true });
-    await waitOn(ask, 'the chips', `document.querySelectorAll('[data-question-file]').length >= 4`);
-    await place(ask, 'question', (f) => `[data-question-drawer="${f.path}"]`, (f) => `[data-question-file="${f.path}"]`);
+    await waitOn(ask, 'the chips', `document.querySelectorAll('[data-question-file]').length >= 5`);
+    await place(ask, 'question', (f) => `[data-question-drawer="${f.path}"]`, (f) => `[data-question-file="${f.path}"]`, 'mid');
 } catch (error) {
     failed = true;
     say(`FAIL ${error?.stack ?? error}`);
