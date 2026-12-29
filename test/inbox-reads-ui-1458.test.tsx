@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { InboxMessage } from '../src/core/inbox.js';
+import type { InboxMessage } from '../src/main/inbox-store.js';
 import { inboxThreads, pairKey } from '../src/core/inbox-threads.js';
 import { App } from '../src/renderer/App.js';
 import { EMPTY_SNAPSHOT, NO_FEATURES, NO_FILES, NO_TERMINALS, NO_UPDATES, type GenieBridge, type GenieSnapshot } from '../src/renderer/bridge.js';
