@@ -207,7 +207,7 @@ try {
     await settings();
     check('I6a', await remove(), 'Sign out and remove takes a click');
     const stuck = await maybe('the refusal', () => text(`${ROW} [data-account-refused]`), 120_000);
-    check('I6b', /Aux was not removed: (lyra|rigel) could not move off it, because it could not start on Main: [^;]+; (lyra|rigel) could not move off it, because it could not start on Main: [^;]+[.]$/.test(stuck ?? ''), 'Aux is kept, and both are named with why', stuck);
+    check('I6b', /Aux was not removed: (lyra|rigel) could not move off it, because it could not start on Main: [^;]+; (lyra|rigel) could not move off it, because it could not start on Main: [^;]+[.][ ]*Retry[ ]*Dismiss$/.test(stuck ?? ''), 'Aux is kept, and both are named with why', stuck);
     check('I6c', existsSync(auxDir) && Boolean(json(statusFile)[auxDir]) && json(join(runtime, 'accounts.json')).accounts.some((a) => a.id === AUX), 'nobody was signed out, its folder and its account are there');
     await toRow(); await shot('06-who-could-not-leave');
 
