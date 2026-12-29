@@ -90,6 +90,50 @@ describe('the tabs of the open files', () => {
     });
 });
 
+describe('more tabs than fit', () => {
+    /** The tabs are this wide, their place is this wide, and this much is scrolled past; then the page is told. */
+    const moved = (p: Awaited<ReturnType<typeof panel>>, all: number, place: number, past: number) => act(async () => {
+        const list = p.at('[data-file-tabs-scroll]')!;
+        for (const [name, value] of Object.entries({ scrollWidth: all, clientWidth: place, scrollLeft: past })) Object.defineProperty(list, name, { configurable: true, writable: true, value });
+        list.dispatchEvent(new Event('scroll'));
+    });
+    const edges = (p: Awaited<ReturnType<typeof panel>>) => [...p.host.querySelectorAll<HTMLElement>('[data-more-tabs]')].map((e) => e.dataset.moreTabs);
+
+    it('A SOFT EDGE STANDS ON THE SIDE WHERE THEY GO ON, and goes when there is nothing more there', async () => {
+        const p = await panel();
+        await moved(p, 300, 300, 0);
+        expect(edges(p)).toEqual([]);
+        await moved(p, 900, 300, 0);
+        expect(edges(p)).toEqual(['right']);
+        await moved(p, 900, 300, 200);
+        expect(edges(p)).toEqual(['left', 'right']);
+        await moved(p, 900, 300, 600);
+        expect(edges(p)).toEqual(['left']);
+        await moved(p, 300, 300, 0);
+        expect(edges(p)).toEqual([]);
+    });
+
+    it('it follows when a file is closed, with nothing scrolled', async () => {
+        const p = await panel();
+        await moved(p, 900, 300, 0);
+        expect(edges(p)).toEqual(['right']);
+        Object.defineProperty(p.at('[data-file-tabs-scroll]')!, 'scrollWidth', { configurable: true, value: 300 });
+        await p.draw({ tabs: [TEN[9]!] });
+        expect(edges(p)).toEqual([]);
+    });
+
+    it('it takes no click, is not read out, and does not lie over Save', async () => {
+        const p = await panel();
+        await moved(p, 900, 300, 200);
+        const each = [...p.host.querySelectorAll<HTMLElement>('[data-more-tabs]')];
+        expect(each).toHaveLength(2);
+        for (const e of each) {
+            expect([e.className.includes('pointer-events-none'), e.getAttribute('aria-hidden')]).toEqual([true, 'true']);
+            expect([e.parentElement!.classList.contains('relative'), e.parentElement!.contains(p.at('[data-action="save-file"]'))]).toEqual([true, false]);
+        }
+    });
+});
+
 describe('the file tree where the page is narrow', () => {
     it('IT FOLDS AWAY WHILE A FILE IS OPEN and comes back with room, and what is kept of the page is not changed', async () => {
         const kept = vi.fn(), p = await panel({ prefs: DEFAULT_PANEL_PREFS, onPrefs: kept });
@@ -134,6 +178,71 @@ describe('the file tree where the page is narrow', () => {
         await p.press(`[data-changed-file="${TEN[0]}"]`);
         expect(p.picked).toEqual([TEN[0]]);
         expect(p.at('[data-files-tree]')).toBeNull();
+    });
+
+    const esc = () => act(async () => { (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+
+    it('ESC FOLDS IT, and the focus is on its button again', async () => {
+        const p = await panel();
+        await p.becomes(392);
+        await p.press('[data-action="toggle-tree"]');
+        const seen: boolean[] = [], other = (e: KeyboardEvent) => { seen.push(e.defaultPrevented); };
+        window.addEventListener('keydown', other);
+        await esc();
+        expect(p.at('[data-files-tree]')).toBeNull();
+        expect(document.activeElement).toBe(p.at('[data-action="toggle-tree"]'));
+        // Taken: nothing else of the window closes by the same press. The next one is not the tree's.
+        await esc();
+        window.removeEventListener('keydown', other);
+        expect(seen).toEqual([true, false]);
+    });
+
+    it('ESC CLOSES ONE THING: a menu over the tree first, then the tree', async () => {
+        const p = await panel({ fileActions: { onAction: () => {}, external: false, reveal: false, edit: true } as unknown as FilesPanelProps['fileActions'] });
+        await p.becomes(392);
+        await p.press('[data-action="toggle-tree"]');
+        const menu = () => document.querySelector('[data-react-fancy-context-menu]');
+        await act(async () => { p.at('[data-files-tree] [data-file-menu="tree"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 })); });
+        expect(menu()).not.toBeNull();
+        await esc();
+        await vi.waitFor(async () => { await act(async () => { await new Promise((r) => setTimeout(r, 5)); }); expect(menu()).toBeNull(); });
+        expect(p.at('[data-files-tree]')).not.toBeNull();
+        await esc();
+        expect(p.at('[data-files-tree]')).toBeNull();
+    });
+
+    it('nor with the preview that fills the window: that first, then the tree', async () => {
+        const p = await panel();
+        await p.becomes(392);
+        await p.press('[data-action="preview-full"]');
+        await p.press('[data-action="toggle-tree"]');
+        const full = () => p.at('[data-preview-full]')?.dataset.previewFull;
+        expect([full(), p.at('[data-files-tree]') !== null]).toEqual(['on', true]);
+        await esc();
+        expect([full(), p.at('[data-files-tree]') !== null]).toEqual(['off', true]);
+        await esc();
+        expect(p.at('[data-files-tree]')).toBeNull();
+    });
+
+    it('A CLICK IN THE FILE BESIDE IT folds it, and does what it was for', async () => {
+        const saved = vi.fn(), p = await panel({ edit: { dirty: true, conflict: null, onChange: () => {}, onSave: saved, onKeepMine: () => {}, onTakeTheirs: () => {} } });
+        await p.becomes(392);
+        await p.press('[data-action="toggle-tree"]');
+        expect(p.at('[data-files-tree]')).not.toBeNull();
+        await p.press('[data-file-column] textarea');
+        expect(p.at('[data-files-tree]')).toBeNull();
+        await p.press('[data-action="toggle-tree"]');
+        await p.press('[data-action="save-file"]');
+        expect([p.at('[data-files-tree]'), saved.mock.calls.length]).toEqual([null, 1]);
+    });
+
+    it('where both have room, neither Esc nor a click takes it away', async () => {
+        const kept = vi.fn(), p = await panel({ prefs: DEFAULT_PANEL_PREFS, onPrefs: kept });
+        await p.becomes(712);
+        await esc();
+        await p.press('[data-file-column] textarea');
+        expect(p.at('[data-files-tree]')).not.toBeNull();
+        expect(kept).not.toHaveBeenCalled();
     });
 
     it('asked for the changed files, it comes and shows them', async () => {
