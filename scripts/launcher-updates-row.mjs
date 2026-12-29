@@ -1566,7 +1566,7 @@ async function links() {
         const says = await until(() => linkEntry() || null, 30_000) ?? '';
         console.log(`  THE ENTRY, AS WRITTEN: ${says}`);
         const above = join(CODE_ROOT, 'client', 'genie-client.exe');
-        check([`"${above}" -- "%1"`, `"${above}" "--" "%1"`].some((want) => samePath(says, want)), '11b. the entry names the program above the builds, a `--`, and the address', says);
+        check(samePath(says, `"${above}" -- "%1"`), '11b. the entry names the program above the builds, a `--`, and the address', says);
     } else {
         const ask = () => String(spawnSync('xdg-mime', ['query', 'default', 'x-scheme-handler/genie'], { encoding: 'utf8', timeout: SYNC_MS }).stdout ?? '').trim();
         let says = ask();

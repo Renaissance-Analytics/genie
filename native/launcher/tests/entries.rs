@@ -69,7 +69,7 @@ fn the_links_entry_has_one_separator_before_its_address() {
     let link = |c: String| entries::link_turned(&r, &c);
     assert_eq!(link(format!("\"{old}\" \"%1\"")), Some(format!("\"{new}\" -- \"%1\"")));
     assert_eq!(link(format!("{old} \"%1\"")), Some(format!("\"{new}\" -- \"%1\"")));
-    // Bare, and quoted as Electron quotes each argument.
+    // Bare, as Genie writes it on Windows (the `links` row reads the entry back), and quoted.
     for has in ["-- \"%1\"", "\"--\" \"%1\""] {
         assert_eq!(link(format!("\"{old}\" {has}")), Some(format!("\"{new}\" {has}")));
     }

@@ -52,7 +52,7 @@ pub fn turned(roots: &Roots, command: &str) -> Option<String> {
 }
 
 /// The genie:// entry's command, `turned`, with a `--` before its address: what stands behind one is an address and nothing
-/// else. An entry that has it, bare or quoted as Electron quotes each argument, keeps the one it has.
+/// else. An entry that has it keeps the one it has: bare, as Genie writes it on Windows, or quoted.
 pub fn link_turned(roots: &Roots, command: &str) -> Option<String> {
     let turned = turned(roots, command)?;
     // The program is quoted by `turned`, and no path holds a quote.
