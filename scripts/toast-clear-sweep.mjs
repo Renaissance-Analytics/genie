@@ -6,7 +6,7 @@
  * scrolled to its end with everything around it, and what stands last in it must be free of every card.
  * `lost`: each control that is under a card however far its page is scrolled, with nothing made longer.
  */
-export function sweepUnderCards() {
+export async function sweepUnderCards() {
     const region = document.querySelector('[data-toast-region]'), column = region.querySelector('[data-toast-column]');
     const cards = [...column.querySelectorAll('[data-approval-toast], [data-notice-toast], [data-alert-toast], [data-toast-line]')].map((el) => el.getBoundingClientRect()).filter((b) => b.width > 0 && b.height > 0);
     const seen = (el) => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0 && !el.closest('[aria-hidden="true"]') && getComputedStyle(el).visibility !== 'hidden'; };
@@ -28,6 +28,8 @@ export function sweepUnderCards() {
     const tops = new Map(areas.map((el) => [el, el.scrollTop]));
     const back = () => { for (const [el, top] of tops) if (el.scrollTop !== top) el.scrollTop = top; };
     const toEnd = (list) => { for (let pass = 0; pass < 2; pass += 1) for (const el of list) el.scrollTop = el.scrollHeight; };
+    /** The page looks at itself ten times a second at most (src/renderer/toast-scrollers.ts): what was put into it has been seen after this. */
+    const looked = () => new Promise((done) => setTimeout(done, 300));
     const scrollers = [];
     for (const area of areas) {
         // Where a block at the top makes it longer: not in a row of columns.
@@ -35,6 +37,7 @@ export function sweepUnderCards() {
         for (let deep = 0; deep < 6; deep += 1) { const s = getComputedStyle(at); if (at.firstElementChild && ((s.display === 'flex' && !s.flexDirection.startsWith('column')) || s.display === 'grid')) at = at.firstElementChild; else break; }
         const long = document.createElement('div'); long.style.cssText = 'height:3000px;width:1px;flex:none';
         at.prepend(long);
+        await looked();
         toEnd(around(area));
         const b = area.getBoundingClientRect();
         const leaves = [...area.querySelectorAll('*')].filter((el) => el !== long && own(el) === area && seen(el) && (el.matches(CONTROL) || (el.childElementCount === 0 && el.textContent.trim() !== '')));
@@ -46,6 +49,7 @@ export function sweepUnderCards() {
         const grew = area.scrollHeight > area.clientHeight + 1000;
         if (reaches) scrollers.push({ area: name(area), grew, last: last ? words(last) : null, lastBottom: l ? Math.round(l.bottom) : null, end: Math.round(b.bottom), hidden: hidden.length, free: hidden.length === 0 });
         long.remove(); back();
+        await looked();
     }
     const lost = [];
     for (const el of all.filter((x) => x.matches(CONTROL) && seen(x))) {

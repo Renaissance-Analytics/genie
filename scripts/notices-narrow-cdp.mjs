@@ -282,8 +282,11 @@ try {
         // AN AGENT'S STREAM, which follows its end by itself.
         await go(agent, 'agent');
         const LIST = 'main [data-react-fancy-virtual-list]';
+        // Each turn answers and ends, so the next one goes.
+        const reply = join(tmpdir(), 'genie-stub-codex-reply');
+        writeFileSync(reply, JSON.stringify({ owner: process.pid, text: 'Done. The storefront is up to date.' }));
         for (let i = 0; i < 14; i++) { await page.evaluate((id, n) => window.genieTest.prompt(id, `hello ${n}`).then((r) => JSON.stringify(r)), wren.id, i); await sleep(1_200); }
-        const long = await until('a stream longer than its page', async () => { const r = await read(LIST); return r.of > 1_300 ? r : null; }, 90_000);
+        const long = await until('a stream longer than its page', async () => { const r = await read(LIST); return r.of > 1_300 ? r : null; }, 90_000).finally(() => rmSync(reply, { force: true }));
         await sleep(2_000);
         const live = await round(LIST);
         check('the-stream-follows-above-the-cards', live.before.follows === 'true' && live.came.follows === 'true' && live.before.lastBottom <= live.before.cardsTop && live.came.lastBottom <= live.came.cardsTop && live.came.end <= 2, 'an agent’s stream that follows: its last row stays above the cards, also when one comes', live);
