@@ -135,7 +135,7 @@ export function PluginsPage({ plugins, onAction, marketplace }: { plugins: Featu
                         Plugins live in <span className="font-mono">{plugins.dir}</span>. Signed by default: a plugin signed by a publisher key Genie holds is installed; anything else is listed with the reason.
                     </p>
                     <div data-publisher-checks className="flex items-center gap-3 text-sm">
-                        <HostChoice {...pressOfSetting('publisher_checks_off')} value={plugins.publisherChecksOff} run={setChecksOff}>{({ change, busy }) => <Switch
+                        <HostChoice {...pressOfSetting('publisher_checks_off')} value={plugins.publisherChecksOff} run={(off) => setChecksOff(off)}>{({ change, busy }) => <Switch
                             checked={plugins.publisherChecksOff}
                             disabled={busy}
                             // Off → on is the risk: asked first. On → off is the safe way: done at once.
