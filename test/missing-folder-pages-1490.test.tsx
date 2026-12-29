@@ -48,11 +48,25 @@ describe('Settings of a workspace whose folder is missing', () => {
     const render = (missing?: { onLocate?: () => void }) => renderToStaticMarkup(<Workspace workspace={{ id: 'shop', name: 'shop', path: '/w/shop' }} terminals={NO_TERMINALS} view="settings" ops={ops} {...(missing ? { missing } : {})} />);
     const body = (html: string) => html.slice(html.indexOf('data-view-body'));
 
-    it('ONLY THAT IT IS MISSING, WHERE IT WAS, AND LOCATE FOLDER', () => {
+    it('THAT IT IS MISSING, WHERE IT WAS, LOCATE FOLDER, AND THE WAY TO PUT IT AWAY; nothing else', () => {
         const html = body(render({ onLocate: noop }));
-        expect(markupText(html.slice(html.indexOf('>') + 1))).toBe('This workspace’s folder is not there. It was at /w/shop.Locate folder');
+        expect(markupText(html.slice(html.indexOf('>') + 1))).toMatch(/^This workspace’s folder is not there[.] It was at [/]w[/]shop[.]Locate folderHibernateAsk every agent.*Hibernate$/);
+        expect(control(html, 'data-action="hibernate"')).toMatchObject({ tag: 'button', text: 'Hibernate' });
+        expect([...html.matchAll(/data-ws-card="([^"]+)"/g)].map((m) => m[1])).toEqual(['hibernate']);
         expect(control(html, 'data-action="locate-folder"')).toMatchObject({ tag: 'button', fancy: true, text: 'Locate folder' });
         expect(html).not.toMatch(/project[.]json|convert|envelope/);
+    });
+
+    it('REMOVE FROM GENIE is in the bar above it, and its question is asked there', () => {
+        const html = renderToStaticMarkup(<Workspace workspace={{ id: 'shop', name: 'shop', path: '/w/shop' }} terminals={NO_TERMINALS} view="settings" ops={{ ...ops, removePreview: true }} missing={{ onLocate: noop }} />);
+        expect(control(html, 'data-action="remove-workspace"')).toMatchObject({ tag: 'button' });
+        expect(control(html, 'data-action="confirm-remove"')).toMatchObject({ tag: 'button', text: 'Remove from Genie' });
+    });
+
+    it('what the host says of its folder is not said a second time', () => {
+        const html = (lastOutcome: string) => renderToStaticMarkup(<Workspace workspace={{ id: 'shop', name: 'shop', path: '/w/shop' }} terminals={NO_TERMINALS} view="settings" ops={{ ...ops, lastOutcome }} missing={{ onLocate: noop }} />);
+        expect(html('folder not found: /w/shop')).not.toContain('data-ops-outcome');
+        expect(html('it could not be moved')).toContain('it could not be moved');
     });
 
     it('one that may only look is told, and offered nothing', () => {

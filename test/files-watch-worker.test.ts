@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rename, rm, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rename, rm, unlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
@@ -180,6 +180,58 @@ describe('workerWatchSource', () => {
         await vi.waitFor(() => expect(says).toHaveLength(2), { timeout: 2_000, interval: 20 });
         await new Promise((r) => setTimeout(r, 200));
         expect([says.length, whole.mock.calls.length]).toEqual([2, 1]);
+        handle.close();
+    });
+
+    describe('a folder whose own mark is not steady (a share, a mounted machine)', () => {
+        const folder = async (markOf: () => string | null) => {
+            root = await mkdtemp(join(tmpdir(), 'genie-watch-worker-'));
+            const whole = vi.fn(), log = vi.fn(), looks = vi.fn(markOf);
+            const startWorker = vi.fn(() => ({ on() { return this; }, postMessage() {}, terminate: async () => 0 }) as never);
+            const handle = workerWatchSource({ startWorker, againMs: 10, log, markOf: async () => looks() })(root, () => {}, whole);
+            await vi.waitFor(() => expect(looks.mock.calls.length).toBeGreaterThan(20), { timeout: 4_000, interval: 10 });
+            handle.close();
+            return { begun: startWorker.mock.calls.length, whole: whole.mock.calls.length, said: log.mock.calls.map(([l]) => String(l)) };
+        };
+        it('ANOTHER MARK AT EVERY LOOK: watched anew once, then the mark is not used, and that is said once (Tynn #1490)', async () => {
+            let n = 0;
+            const r = await folder(() => String(n += 1));
+            expect([r.begun, r.whole]).toEqual([2, 1]);
+            expect(r.said).toEqual([expect.stringContaining('mark')]);
+        });
+        it('ANOTHER MARK NOW AND THEN, not at two looks in a row: the same', async () => {
+            let n = 0;
+            const r = await folder(() => String(Math.floor((n += 1) / 3)));
+            expect([r.begun, r.whole]).toEqual([2, 1]);
+            expect(r.said).toHaveLength(1);
+        });
+        it('NO MARK AT ALL is no other folder, and one that went and came back is still seen', async () => {
+            expect(await folder(() => '')).toEqual({ begun: 1, whole: 0, said: [] });
+            let n = 0;
+            const r = await folder(() => ((n += 1) === 5 ? null : ''));
+            expect([r.begun, r.whole]).toEqual([2, 2]);
+        });
+    });
+
+    it('ORDINARY WORK DIRECTLY IN THE FOLDER, over many looks, begins no new watch (Tynn #1490)', async () => {
+        root = await mkdtemp(join(tmpdir(), 'genie-watch-worker-'));
+        const seen: string[] = [], whole = vi.fn(), log = vi.fn();
+        const starts = vi.fn((code: string, data: unknown) => new Worker(code, { eval: true, workerData: data }));
+        const handle = workerWatchSource({ startWorker: starts, againMs: 50, log })(root, (rel) => seen.push(rel), whole);
+        const until = Date.now() + 2_000;
+        for (let n = 0; Date.now() < until; n += 1) {
+            await writeFile(join(root, `made-${n}.txt`), 'a');
+            await rename(join(root, `made-${n}.txt`), join(root, `named-${n}.txt`));
+            await mkdir(join(root, `dir-${n}`));
+            await rm(join(root, `dir-${n}`), { recursive: true });
+            await unlink(join(root, `named-${n}.txt`));
+            await chmod(root, n % 2 ? 0o755 : 0o700);
+            await utimes(root, new Date(), new Date(Date.now() - n * 1_000));
+            await new Promise((r) => setTimeout(r, 40));
+        }
+        // CONTROL: the watch was up and reporting all along.
+        expect(seen.length).toBeGreaterThan(5);
+        expect([starts.mock.calls.length, whole.mock.calls.length, log.mock.calls]).toEqual([1, 0, []]);
         handle.close();
     });
 
