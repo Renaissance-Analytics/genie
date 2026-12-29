@@ -1,7 +1,6 @@
-import { Badge, Callout, Icon, Input } from '@particle-academy/react-fancy';
+import { Badge, Button, Callout, Icon, Input } from '@particle-academy/react-fancy';
 import { useState } from 'react';
 import { CopyAnnounce, copyWords, useCopyText } from './CopyText.js';
-import { HostButton } from './HostButton.js';
 import { Acts } from '../only-look.js';
 import { pressOf, type AccountsAction } from '../../core/account-settings.js';
 import { HostButton } from './HostButton.js';
