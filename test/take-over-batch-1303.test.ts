@@ -43,6 +43,9 @@ const started = async (provider: 'claude' | 'codex', configured: string | undefi
     return [program, ...args].map((word) => (word.startsWith(place) && existsSync(word) ? SETTINGS : word));
 };
 
+/** A Linux or macOS machine with these programs on its PATH. */
+const unix = (...programs: string[]): TakeOverLaunchPorts['lookup'] => ({ platform: 'linux', env: { PATH: '/usr/local/bin:/usr/bin' }, isFile: (path) => programs.includes(path), readText: () => '' });
+
 describe('what Take Over starts on Windows, and with what', () => {
     it('npm’s claude, an .exe behind the batch file: that .exe, with the settings, whatever the folder is called', async () => {
         const exe = `${NPM}\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe`;
@@ -69,7 +72,7 @@ describe('what Take Over starts on Windows, and with what', () => {
         expect(await started('claude', undefined, machine({ [`${NPM}\\claude.cmd`]: shim('node_modules\\@anthropic-ai\\claude-code\\cli.js'), [script]: '', 'C:\\node\\node.exe': '' }), { ownSettingsOnly: true })).toEqual(['C:\\node\\node.exe', script, ...ONLY]);
         // The list of servers takes every word after it: it stays last.
         expect(await started('claude', '/opt/my tools/claude', machine({}, 'linux'), { ownSettingsOnly: true, genie: () => 'http://127.0.0.1:9/mcp' })).toEqual(['/opt/my tools/claude', ...ONLY, '--mcp-config', SETTINGS]);
-        expect(await started('codex', undefined, machine({}, 'linux'), { ownSettingsOnly: true })).toEqual(['codex']);
+        expect(await started('codex', undefined, unix('/usr/bin/codex'), { ownSettingsOnly: true })).toEqual(['codex']);
     });
 
     it.each([
@@ -82,8 +85,6 @@ describe('what Take Over starts on Windows, and with what', () => {
         expect(await started('claude', undefined, machine(files))).toEqual(['claude', '--settings', SETTINGS]);
     });
 
-    /** A Linux or macOS machine with these programs on its PATH. */
-    const unix = (...programs: string[]): TakeOverLaunchPorts['lookup'] => ({ platform: 'linux', env: { PATH: '/usr/local/bin:/usr/bin' }, isFile: (path) => programs.includes(path), readText: () => '' });
     it('elsewhere there is no batch file: the name, or the path, as it is', async () => {
         expect(await started('codex', undefined, unix('/usr/bin/codex'))).toEqual(['codex']);
         expect(await started('codex', '/home/a person/bin/codex', machine({}, 'linux'))).toEqual(['/home/a person/bin/codex']);

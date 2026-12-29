@@ -460,6 +460,7 @@ describe.skipIf(root)('with a file that is really held, or really not permitted'
  */
 const LOOKED = 'only looked at', OWN = 'Genie\'s own', BOTH = 'some only looked at, some Genie\'s own', TOLD = 'whoever asked is told why, and nothing is written';
 const SWALLOWS: Readonly<Record<string, readonly [times: number, why: typeof LOOKED | typeof OWN | typeof BOTH | typeof TOLD]>> = {
+    'admin-policy.ts': [2, LOOKED],
     'agent-adoption-host.ts': [1, LOOKED],
     'agent-engine.ts': [1, LOOKED],
     'artboard-host.ts': [2, LOOKED],

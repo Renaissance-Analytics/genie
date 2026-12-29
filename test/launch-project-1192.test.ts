@@ -13,7 +13,7 @@ import { wireInboxPush } from '../src/main/inbox-push.js';
 import { CUT_BY_SETTING, CUT_BY_UNTRUST, LOOK_FAILED, MAY_BE_UNREAD, MAY_STILL_RUN, NOT_ENDED, notStartedAgain, OUTSIDE_MAY_RUN, STARTING_AGAIN, WORK_STOPPED } from '../src/core/plugin-words.js';
 import { AgentSession, type DriverEvents } from '../src/core/session.js';
 import { PluginGuardMemory, pluginGuardOption } from '../src/main/plugin-guard-memory.js';
-import { CUT_BACKGROUND, CUT_TURN, type ShellLines } from '../src/core/shell-lines.js';
+import { CUT_TURN, type ShellLines } from '../src/core/shell-lines.js';
 
 /**
  * TYNN #1192, WHICH SETTINGS A CLAUDE AGENT WORKS WITH. Under "ask before shell commands" and "edits only" an agent works without the
@@ -474,14 +474,18 @@ describe('a Claude agent in a project that brings a plugin', () => {
                 expect(notices()).toEqual([`${CUT_BY_SETTING} ${ENDED} ${STARTING_AGAIN}`]);
             }, 40_000);
 
-            it('with only work in the background left it is ended too, and the agent is told that', async () => {
+            it('with only work in the background left it is ended too, and the agent is asked once to start that again, with why it ended', async () => {
                 await working(); endTurn(0);
                 runs[0]!.events.onUpdate!({ sessionUpdate: 'notice', notice: { level: 'debug', message: 'background tasks' }, _meta: { 'particle.academy/background_tasks': [{ taskId: 'b1', taskType: 'local_bash', description: 'dev server' }] } });
                 await tick(50); order = [];
                 set('ask');
                 expect(order).toEqual(['kill']);
                 await second();
-                await vi.waitFor(() => { expect(times(1, CUT_BACKGROUND)).toBe(1); }, slow);
+                const WHY = 'Genie ended your session because what this agent may do without asking has changed, and started it again in a new Claude process.';
+                await vi.waitFor(() => { expect(times(1, WHY)).toBe(1); }, slow);
+                expect([times(1, '- b1: dev server'), times(1, 'still runs somewhere else. Check that first')]).toEqual([1, 1]);
+                // Nothing else is said of it once that turn is over: asked twice it would start it twice.
+                endTurn(1); await tick(300);
                 expect([got(1).includes(CUT_TURN), notices()]).toEqual([false, [`${CUT_BY_SETTING} ${ENDED} ${STARTING_AGAIN}`]]);
             }, 40_000);
 
@@ -524,7 +528,7 @@ describe('a Claude agent in a project that brings a plugin', () => {
             it('no sentence says that nothing is left, and the agent is told that what it did is not undone and to look first', () => {
                 for (const words of [WORK_STOPPED, MAY_STILL_RUN, NOT_ENDED]) expect(words).not.toMatch(/nothing (is|was) left|everything/i);
                 expect(OUTSIDE_MAY_RUN).toMatch(/can still be running/);
-                for (const words of [CUT_TURN, CUT_BACKGROUND]) { expect(words).toContain('is not undone'); expect(words).toContain('may still be running'); expect(words).toContain('Check that first'); }
+                for (const words of ['is not undone', 'may still be running', 'Check that first']) expect(CUT_TURN).toContain(words);
             });
 
             const call1 = (status: string, sessionUpdate = 'tool_call_update') => { runs[0]!.events.onUpdate!({ sessionUpdate, toolCallId: 't1', title: 'Bash: ls', kind: 'execute', status, rawInput: { command: 'ls' } }); };

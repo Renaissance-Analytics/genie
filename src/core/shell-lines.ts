@@ -203,9 +203,8 @@ export const RUN_FAILED = 'This agent is set to “all tools”, but its running
 export const SETTING_RESTARTED = 'The running session could not take the new tool setting and was ended, so Genie started this agent again on the same conversation, with the setting.';
 /** To the model, when that cut its turn. */
 export const SETTING_CUT = 'Genie started your session again because this agent’s tool setting changed. Your turn was cut mid-way. Check the state of anything you were changing, then carry on from where you left off.';
-/** The same for a session that was ended at once: its turn, or only what ran in the background. */
+/** The same for a session that was ended at once, in its turn. */
 export const CUT_TURN = 'Genie ended your session at once because what this agent may do without asking has changed, and started it again. Your turn was cut mid-way. What your commands had already done is not undone, and something you had started may still be running. Check that first, then carry on from where you left off.';
-export const CUT_BACKGROUND = 'Genie ended your session because what this agent may do without asking has changed, and started it again. What you had running in the background was ended with it. What it had already done is not undone, and some of it may still be running. Check that first, and start it again only if it is still needed.';
 /** On a question that would have been a yes at once. */
 export const SETTING_UNSURE = 'Genie is still switching this agent to its new tool setting, so it does not say yes to this by itself.';
 /** To the model, under "edits only", where nobody is asked. */

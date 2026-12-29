@@ -13,7 +13,7 @@ import type { SessionStore } from '@particle-academy/prism-harness';
 import { MESSAGE_WAIT_MS } from '../core/cli-readings.js';
 import { LiveReadings, planStepsOf } from '../core/live-readings.js';
 import { BackgroundCount, touchesBackground } from '../core/background-count.js';
-import { BLOCK_FAILED, CUT_BACKGROUND, CUT_TURN, permissionPromptsWith, RUN_FAILED, SETTING_CUT, SETTING_RESTARTED, ShellLinesGate, toolSettingOf, type ToolSetting } from '../core/shell-lines.js';
+import { BLOCK_FAILED, CUT_TURN, permissionPromptsWith, RUN_FAILED, SETTING_CUT, SETTING_RESTARTED, ShellLinesGate, toolSettingOf, type ToolSetting } from '../core/shell-lines.js';
 import { helperEndWords, Helpers, type HelperMemo, type HelperView } from '../core/helpers.js';
 import { MOVE_BOUND_MS, MOVE_EDIT_MS, MOVE_GAP_MS, MOVE_SETTLE_MS, moveAfter, moveWhen, restartingWords, runningWords, type MoveAfter, type MoveWhen } from '../core/account-move.js';
 import type { StillOnAccount } from '../core/accounts-view.js';
@@ -884,6 +884,7 @@ function endedWords(how: StartHow): string {
     if (how.why === 'account-move-back' && how.account) return `Genie could not move you to another account, so you run on ${how.account.label} again, in a new Claude process.`;
     if (how.why === 'boot-restore') return 'Genie was started again, and you with it, in a new Claude process.';
     if (how.why === 'cli-update') return 'Claude Code was updated, so Genie restarted you in a new process.';
+    if (how.why === 'settings') return 'Genie ended your session because what this agent may do without asking has changed, and started it again in a new Claude process.';
     return 'You were restarted, in a new Claude process.';
 }
 const NOT_TOLD = 'The agent was not told to carry on: ';
@@ -2564,24 +2565,25 @@ export class SessionHost {
     cutForSetting(agentId: AgentId): boolean {
         const entry = this.#running.get(agentId);
         if (!entry || entry.unasked !== true || !entry.session.running || entry.session.starting || !this.#settingAsks(entry)) return false;
-        const { session } = entry, inTurn = session.inTurn || session.runningCall !== null, busy = inTurn || entry.background.count(entry.rows) > 0;
+        const { session } = entry, inTurn = session.inTurn || session.runningCall !== null;
         const why = this.#approvalWhere(entry.startRecord!).untrusted ? CUT_BY_UNTRUST : CUT_BY_SETTING;
         const unseen = session.lastMessageUnseen;
         this.#cutting.add(agentId);
         session.carryToNextRun();
         this.stop(agentId, { graceful: false, now: true });
-        void this.#startAfterCut(agentId, entry, why, inTurn, busy, unseen).catch(() => { this.#cutting.delete(agentId); });
+        void this.#startAfterCut(agentId, entry, why, inTurn, unseen).catch(() => { this.#cutting.delete(agentId); });
         return true;
     }
 
-    async #startAfterCut(agentId: AgentId, { session, startRecord, cwd }: Running, why: string, inTurn: boolean, busy: boolean, unseen: boolean): Promise<void> {
+    async #startAfterCut(agentId: AgentId, { session, startRecord, cwd }: Running, why: string, inTurn: boolean, unseen: boolean): Promise<void> {
         const verdict = await this.ended(agentId).catch(() => null), commands = verdict?.verified === false && verdict.commandsOnly === true;
         // Stopped by the person meanwhile, or Genie quits, or the agent is gone.
         const record = this.#currentRecord ? this.#currentRecord(agentId) : startRecord, wanted = this.#cutting.delete(agentId);
         if (!wanted || !record || cwd === undefined) return;
         const last = unseen ? ` ${MAY_BE_UNREAD}` : '';
         if (!hasEnded(verdict)) { await this.#staysStopped(agentId, NOT_ENDED, `${NOT_ENDED}${last}`); return; }
-        const cut = busy ? { text: inTurn ? CUT_TURN : CUT_BACKGROUND, by: 'genie' } : undefined;
+        // What ran in the background the new run is asked to start again, with why it ended (#bringBack).
+        const cut = inTurn ? { text: CUT_TURN, by: 'genie' } : undefined;
         const did = `${why} ${commands ? MAY_STILL_RUN : verdict?.untracked ? `${WORK_STOPPED} ${OUTSIDE_MAY_RUN}` : WORK_STOPPED}`;
         const started = this.start({ ...record, threadId: record.threadId ?? session.cliSessionId ?? null }, cwd, { quiet: true, why: 'settings' });
         if (!started.ok) { await this.#didNotStart(agentId, started.reason, cut, `${did} `, last); return; }

@@ -60,7 +60,7 @@ describe('the entry made for one window names it', () => {
     });
 
     it('genie-host hands it on', () => {
-        expect(readFileSync('src/main/genie-host.ts', 'utf8')).toMatch(/launchFor: \(record, caller\) => takeOverLaunch\(record, \{\s*caller,/);
+        expect(readFileSync('src/main/genie-host.ts', 'utf8')).toMatch(/launchFor: \(record, caller, ownSettingsOnly\) => takeOverLaunch\(record, \{\s*caller,/);
     });
 });
 

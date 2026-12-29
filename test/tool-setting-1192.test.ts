@@ -433,7 +433,11 @@ describe('the lists of plugins, for a driver that has the guard', () => {
     it('every place in Genie that starts a Claude session is one of these, and gives them', () => {
         // The usage reading loads no settings at all, asks no permission prompts, and runs no tool.
         // Nor does a review's session (Tynn #514): no settings, only tools that read, and what would be asked is refused.
-        expect(places('new ClaudeDriver(').map(({ name }) => name).sort()).toEqual(['main/claude-usage-read.ts', 'main/review-session.ts', 'main/session-host.ts']);
+        expect(places('new ClaudeDriver(').map(({ name }) => name).sort()).toEqual(['main/claude-usage-read.ts', 'main/cloud-test.ts', 'main/review-session.ts', 'main/session-host.ts']);
+        // The test of an account (Tynn #1452) neither: no settings, no tool at all, one turn.
+        const tried = places('new ClaudeDriver(').find(({ name }) => name.includes('cloud-test'))!.after.slice(0, 700);
+        for (const words of ['settingSources: []', 'strictMcpConfig: true', "'--tools', ''"]) expect(tried).toContain(words);
+        expect(tried).not.toContain('permissionPrompts');
         const review = places('new ClaudeDriver(').find(({ name }) => name.includes('review'))!.after.slice(0, 400);
         for (const words of ["permissionMode: 'dontAsk'", 'settingSources: []', "'--tools', REVIEW_TOOLS.join(',')"]) expect(review).toContain(words);
         expect(review).not.toContain('permissionPrompts');
