@@ -3,6 +3,7 @@ import { browserPlatformHints, Button, detectPlatform, Icon, modifierKeyLabel, P
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { FEATURE_ICONS } from '../../core/rail-view.js';
 import { ALL_FITS, titleFit, type TitleFit } from '../../core/title-fit.js';
+import { TITLE_BAR_HEIGHT } from '../../core/window.js';
 import type { GAppListing } from '../../core/gapps.js';
 import { GAppStoreFlyout, type GAppStoreActions } from './GAppStore.js';
 import type { UpdateChip } from '../../core/update-chip.js';
@@ -346,7 +347,8 @@ export function TitleBar(props: TitleBarProps) {
              * string: four unexplained glyphs in the chrome is how a finished feature ships
              * and nobody ever finds it, which is exactly what happened to the Conversation UI.
              */}
-            <div data-title-icons="" className="flex h-[35px] shrink-0 items-center gap-0.5">
+            {/* With a second row the first is as tall as the window’s own buttons, so nothing of the second lies under them. */}
+            <div data-title-icons="" className="flex h-[35px] shrink-0 items-center gap-0.5" style={fit.second ? { minHeight: `${TITLE_BAR_HEIGHT}px` } : undefined}>
                 {/*
                  * THE COMMAND WINDOW, as a small search icon immediately left of GApps (the owner, beta.65: "get rid of the
                  * search box and just have a small icon button left of the Gapps menu"). A button rather than an input: the
