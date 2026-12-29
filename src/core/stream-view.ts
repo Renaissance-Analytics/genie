@@ -1,6 +1,7 @@
 import { headroomLine } from './headroom.js';
 import { computeDiff } from '@particle-academy/fancy-file-commons';
 import { DIFF_TOO_LARGE, editLabel } from './file-edits.js';
+import { comparisonCells, MARKS_MAX_CELLS } from './large-file.js';
 import { nameAt, pathFrom } from './files-panel.js';
 import type { StreamEvent, ToolKind } from './stream-event.js';
 import type { CommandRunRef } from './command-run.js';
@@ -183,8 +184,9 @@ export function editCountsFor(event: { readonly rawInput: unknown; readonly edit
     return editCountsOf(event.rawInput);
 }
 
-export function editLineCounts(rawInput: unknown): { plus: number; minus: number; newFile: boolean } | null {
-    if (typeof rawInput !== 'object' || rawInput === null) return null;
+/** The old and new texts an edit sent; none for a call that carried no before-and-after. */
+function editPairs(rawInput: unknown): { before: string; after: string }[] {
+    if (typeof rawInput !== 'object' || rawInput === null) return [];
     const input = rawInput as Record<string, unknown>;
     const pairs: { before: string; after: string }[] = [];
     const take = (o: Record<string, unknown>) => {
@@ -202,7 +204,17 @@ export function editLineCounts(rawInput: unknown): { plus: number; minus: number
     } else {
         take(input);
     }
-    if (pairs.length === 0) return null;
+    return pairs;
+}
+
+const tooLarge = (pairs: readonly { before: string; after: string }[]): boolean => pairs.reduce((n, p) => n + comparisonCells(p.before, p.after), 0) > MARKS_MAX_CELLS;
+
+/** An edit so large that comparing its old and new text would hold up everything else (Tynn #1488): it has no counts. */
+export const editTooLargeToCount = (rawInput: unknown): boolean => tooLarge(editPairs(rawInput));
+
+export function editLineCounts(rawInput: unknown): { plus: number; minus: number; newFile: boolean } | null {
+    const pairs = editPairs(rawInput);
+    if (pairs.length === 0 || tooLarge(pairs)) return null;
     // The kit's diff engine (`fancy-file-commons`), never a hand-rolled one: a line on the `after` side only was added,
     // on the `before` side only removed; `both` is unchanged.
     let plus = 0;

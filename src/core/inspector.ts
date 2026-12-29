@@ -1,5 +1,6 @@
 import type { StreamEvent } from './stream-event.js';
 import { DIFF_TOO_LARGE, editLabel, unifiedOf } from './file-edits.js';
+import { COMPARE_MAX_CELLS, comparisonCells } from './large-file.js';
 
 /**
  * WHAT THE INSPECTOR SHOWS FOR A TOOL CALL — and what it refuses to show.
@@ -159,6 +160,7 @@ export function inspectorFor(event: Extract<StreamEvent, { kind: 'tool' }>): Ins
 
             // An identical-sides diff renders an empty panel, which reads as a broken
             // inspector rather than as "nothing changed". Fall through to the content view.
+            if (before !== after && comparisonCells(before, after) > COMPARE_MAX_CELLS) return { kind: 'none', reason: DIFF_TOO_LARGE };
             if (before !== after) return { kind: 'diff', path, before, after };
         }
 
