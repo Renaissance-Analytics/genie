@@ -183,6 +183,8 @@ describe('the card a person is in', () => {
     it('a council’s request stays the open one, with its note, when it says something else (a vote weight changed on it, Tynn #1288)', () => {
         const asks = (says: string) => approval(2, { id: `${COUNCIL_CHANGE_PREFIX}req_1:${says}`, title: 'kai asks to change the council' });
         show([approval(1), asks('one')]);
+        // One approval is drawn; the rest at "+N more".
+        act(() => { q('[data-toast-more]')!.click(); });
         openLine(asks('one').id);
         expect(open()).toEqual([asks('one').id]);
         const card = q(`[data-approval-toast="${asks('one').id}"]`)!;
