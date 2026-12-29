@@ -166,8 +166,13 @@ try {
     check(waits('wait-for.sh', MAIN).length === 0 && waits('wait-for.sh', HELPER).length === 0, '5a. CONTROL: nothing of it runs while Genie is not there', `${mainSecond} ${helperSecond}`);
     await open('second');
     await inPage((id) => { window.location.hash = `#genie://agent/${id}?tab=stream`; return true; }, added.id);
+    /** The helper this run started, as Claude Code itself reports it: it may look, find nothing left to do and be over before its processes are looked for. */
+    const helperBegan = () => inPage((id) => window.genieTest.agentDetail(id).then((d) => {
+        const rows = d?.rows ?? [], at = rows.findLastIndex((r) => r.event.kind === 'run');
+        return at < 0 ? [] : rows.slice(at).flatMap((r) => (r.event.task?.event === 'started' && r.event.task.taskType === 'local_agent' ? [r.event.task.taskId] : []));
+    }), added.id);
     const third = [await until(() => waits('wait-for.sh', MAIN)[0], 180_000), await until(() => waits('wait-for.sh', HELPER)[0], 90_000)];
-    check(Boolean(third[0]) && (Boolean(third[1]) || waits('steps.sh', 'helper.steps').length > 0), '5b. the wait and the helper run again, with nobody typing anything', `${third.join(' ')}, the helper's own steps ${waits('steps.sh', 'helper.steps')}`);
+    check(Boolean(third[0]) && (Boolean(third[1]) || (await helperBegan()).length === 1), '5b. the wait and the helper run again, with nobody typing anything', `${third.join(' ')}, helpers Claude Code began ${await helperBegan()}`);
     const second = await until(async () => { const all = await lines(); return all.length > saidBefore ? all.at(-1) : null; }, 150_000);
     check(says(second, HELPER), '5c. and the chat says so', String(second));
     check(await doubted() === 0, '5d. and it was asked once');
