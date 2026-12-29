@@ -1,6 +1,6 @@
 import type { FileMenuAction, FileMenuTarget } from '../../core/file-menu.js';
 import { createIn, fileOpDialog, tabsAfterDelete, tabsAfterRename, targetOf, type FileOpAction, type FileOpDialog } from '../../core/file-ops.js';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { EMPTY_WORKBENCH, activeText, dirtyPaths, workbench, type Workbench, type WorkbenchAction } from '../../core/editor-workbench.js';
 import { editorFor } from '../../core/plugin-editors.js';
 import { unsavedDocuments, unsavedText } from '../../core/unsaved-files.js';
@@ -20,6 +20,7 @@ import type { GenieBridge } from '../bridge.js';
 import { FileOpModal } from './FileOpModal.js';
 import { useCopyText } from './CopyText.js';
 import { GitReadProblem } from './GitReadProblem.js';
+import { filesInFront, type FilesInFront } from '../files-in-front.js';
 import { FilesPanel, type FilesEdit, type FilesPanelState, type OpenFile, type PluginTabView } from './FilesPanel.js';
 
 /**
@@ -27,7 +28,7 @@ import { FilesPanel, type FilesEdit, type FilesPanelState, type OpenFile, type P
  * them when the host says the workspace changed (push, never a poll), keeps the open tabs. The pure
  * rendering is `FilesPanel`, which is what the tests render. One container per workspace surface.
  */
-export function FilesPanelContainer({ workspace, files, visible = true, pinned, onPin, onClose, popped, onPopOut, onPause, onResume, single, onOpenInPane, onDirtyChange, routeFile, routeFilter, onRouteChange, routeLine = null }: {
+export function FilesPanelContainer({ workspace, files, visible = true, pinned, onPin, onClose, popped, onPopOut, onPause, onResume, single, onOpenInPane, onDirtyChange, routeFile, routeFilter, onRouteChange, routeLine = null, front = filesInFront() }: {
     workspace: { id: string; name?: string | undefined; path: string };
     files: GenieBridge['files'];
     visible?: boolean | undefined;
@@ -57,6 +58,8 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
     routeLine?: number | null | undefined;
     routeFilter?: 'changed' | null | undefined;
     onRouteChange?: ((file: string | null, filter: 'changed' | null) => void) | undefined;
+    /** Which files are shown, and which wait after a crash (Tynn #1488); absent = this page's own. */
+    front?: FilesInFront | undefined;
 }) {
     const [eagerTree, setTree] = useState<readonly TreeNode[] | null>(null);
     /*
@@ -142,6 +145,14 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
     useEffect(() => { if (popped) unsaved?.hold(workspace.id, unsavedDocuments(benchRef.current)); }, [popped, unsaved, workspace.id, documentsKey]);
     const tabs = bench.tabs;
     const open: OpenFile | null = activeText(bench);
+    // A FILE THAT WAS OPEN WHEN THE WINDOW CRASHED waits to be opened again (Tynn #1488). What is shown is written down here, while
+    // drawing: an effect comes after the drawing that can end the page.
+    const slot = useId();
+    const [, setReleased] = useState(0);
+    const held = bench.active !== null && front.held(workspace.id, bench.active) ? bench.active : null;
+    const drawn = visible && held === null ? bench.active : null;
+    front.show(slot, workspace.id, drawn);
+    useEffect(() => { front.show(slot, workspace.id, drawn); return () => { front.show(slot, workspace.id, null); }; }, [front, slot, workspace.id, drawn]);
     // The board's `All | Changed N` filter (§4.3): Changed shows the files grouped by who changed them.
     const [filter, setFilter] = useState<'all' | 'changed'>(routeFilter === 'changed' ? 'changed' : 'all');
     // The path last asked for, before its read lands — so the route's echo of a click does not open it twice.
@@ -308,13 +319,14 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
         benchRef.current = after;
         setBench(after);
         pluginSaves.current.delete(path);
+        front.release(workspace.id, path);
         if (before.active === path) {
             setRequested(after.active);
             onRouteChange?.(after.active, filter === 'changed' ? 'changed' : null);
         }
-    }, [onRouteChange, filter]);
+    }, [onRouteChange, filter, front, workspace.id]);
 
-    const shown: OpenFile | null = open;
+    const shown: OpenFile | null = held === null ? open : null;
     // CLOSING WHAT YOU HAVE NOT SAVED ASKS FIRST (Genie 1 showPrompt): a dirty tab, "Close others / all", the panel itself.
     const [discard, setDiscard] = useState<{ paths: readonly string[]; then: () => void; leaving?: boolean; saving?: boolean } | null>(null);
     const askClose = (paths: readonly string[], then: () => void) => {
@@ -484,7 +496,7 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
     // PLUGIN TABS (item 14): each in its plugin's editor, keyed by its rev so a disk change under a clean one re-reads it.
     const pluginTabs: PluginTabView[] = tabs.flatMap((t) => {
         const p = bench.plugins[t];
-        if (!p) return [];
+        if (!p || front.held(workspace.id, t)) return [];
         return [{
             path: t,
             pluginName: p.editor.pluginName,
@@ -494,7 +506,7 @@ export function FilesPanelContainer({ workspace, files, visible = true, pinned, 
         }];
     });
     const gitProblemRow = gitProblem ? <GitReadProblem reason={gitProblem} onRetry={readGit} /> : null;
-    const panel = <FilesPanel active={bench.active} pluginTabs={pluginTabs} workspace={workspace} tree={tree} state={state} tabs={tabs} open={shown} pinned={pinned} onSelect={select} onCloseTab={(t) => closeTabs([t])} onPin={onPin} onClose={() => (popped ? move(onClose) : askClose(tabs, onClose))} prefs={prefs} onPrefs={changePrefs} theme={theme} unsaved={dirty} git={git} {...(open?.ok && bench.texts[open.path]?.ok ? { baseline: (bench.texts[open.path] as { text: string }).text } : {})} edit={edit} onShowDiff={onShowDiff} blindDiff={blindDiff} onPopOut={onPopOut ? () => move(() => onPopOut()) : undefined} popped={popped} paused={paused} single={single} onOpenInPane={onOpenInPane} fileActions={fileActions} copied={pathCopy.state} filter={filter} onFilter={pickFilter} treeError={treeError} {...(lazy ? { expanded, onExpandedChange: (ids: readonly string[]) => setExpanded(ids) } : {})} line={shown?.ok && shown.path === routeFile ? routeLine : null} />;
+    const panel = <FilesPanel {...(held === null ? {} : { held: { path: held, onOpen: () => { front.release(workspace.id, held); setReleased((n) => n + 1); } } })} active={bench.active} pluginTabs={pluginTabs} workspace={workspace} tree={tree} state={state} tabs={tabs} open={shown} pinned={pinned} onSelect={select} onCloseTab={(t) => closeTabs([t])} onPin={onPin} onClose={() => (popped ? move(onClose) : askClose(tabs, onClose))} prefs={prefs} onPrefs={changePrefs} theme={theme} unsaved={dirty} git={git} {...(open?.ok && bench.texts[open.path]?.ok ? { baseline: (bench.texts[open.path] as { text: string }).text } : {})} edit={edit} onShowDiff={onShowDiff} blindDiff={blindDiff} onPopOut={onPopOut ? () => move(() => onPopOut()) : undefined} popped={popped} paused={paused} single={single} onOpenInPane={onOpenInPane} fileActions={fileActions} copied={pathCopy.state} filter={filter} onFilter={pickFilter} treeError={treeError} {...(lazy ? { expanded, onExpandedChange: (ids: readonly string[]) => setExpanded(ids) } : {})} line={shown?.ok && shown.path === routeFile ? routeLine : null} />;
     return (
         <>
             {gitProblemRow}

@@ -14,6 +14,16 @@ export function WordWrapSync({ wrap }: { wrap: boolean }) {
     return null;
 }
 
+/**
+ * THE LANGUAGE, KEPT IN STEP (Tynn #1488). Like the wrap, the editor reads `language` once, on mount: another file in the same panel
+ * kept the first one's colours, and a file that grew too large for colours could not lose them. No remount, so nothing typed is lost.
+ */
+export function LanguageSync({ language: wanted }: { language: string }) {
+    const { language, setLanguage } = useCodeEditor();
+    useEffect(() => { if (language !== wanted) setLanguage(wanted); }, [wanted, language, setLanguage]);
+    return null;
+}
+
 /** Where the caret is (Genie 1 showed fancy-code's own `Ln, Col`), and how much is selected. A child of `<CodeEditor>`. */
 export function EditorCursor() {
     const { cursorPosition, selectionLength } = useCodeEditor();

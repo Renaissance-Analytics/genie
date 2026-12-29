@@ -2,7 +2,7 @@ import { execFile, fork, type ChildProcess, type ExecFileOptions } from 'node:ch
 import { EventEmitter } from 'node:events';
 import type { GitChild, GitExecCallback } from './git-exec.js';
 import { randomUUID } from 'node:crypto';
-import { parseSpawnFrame, type ListedPty, type SpawnFrame, type SpawnMethod } from './spawn-host-protocol.js';
+import { CANNOT_LEAVE_OUT, parseSpawnFrame, type ListedPty, type SpawnFrame, type SpawnMethod } from './spawn-host-protocol.js';
 import { execInProcess, streamInProcess, type LineStream, type RunOptions, type RunResult } from './spawn-exec.js';
 import type { PtyOpened, PtyPort, PtySpawnOptions } from './terminal-host.js';
 import { setExecRoute } from './toolchain-runner.js';
@@ -96,6 +96,8 @@ export class SpawnHostClient {
     readonly #log: (line: string) => void;
     #child: ChildProcess | null = null;
     #ready = false;
+    /** Whether the spawn host said that it takes away the variables a terminal goes without (Tynn #752). */
+    #leavesOut = false;
     #failedStarts = 0;
     #fallback = false;
     #stopping = false;
@@ -193,11 +195,21 @@ export class SpawnHostClient {
         this.#stopHeldTimer();
         for (const [id, held] of [...this.#held]) {
             this.#held.delete(id);
+            const [, spawn] = (held.frame as Extract<SpawnFrame, { kind: 'call' }>).args as [string, PtySpawnOptions];
+            if (this.#wouldKeep(spawn)) {
+                for (const l of this.#refused) l(id, CANNOT_LEAVE_OUT);
+                for (const l of this.#data) l(id, `[genie] ${CANNOT_LEAVE_OUT}\r\n`);
+                for (const l of this.#exit) l(id, -1);
+                continue;
+            }
             this.#ptys.set(id, { pid: null });
             this.#send(held.frame);
             for (const frame of held.after) this.#send(frame);
         }
     }
+
+    /** It names variables to go without, and this spawn host never said that it takes any away. */
+    #wouldKeep(spawn: PtySpawnOptions): boolean { return (spawn.without?.length ?? 0) > 0 && !this.#leavesOut; }
 
     #refuseHeld(): void {
         this.#stopHeldTimer();
@@ -211,6 +223,7 @@ export class SpawnHostClient {
     /** The link is down: calls in flight fail (ESPAWNHOST) and streams end; NOTHING is killed — the ptys run on. */
     linkDown(reason: string): void {
         this.#linkUp = false;
+        this.#leavesOut = false;
         this.#linkState = 'down';
         this.#refuseHeld();
         for (const [, p] of this.#pending) p.reject(Object.assign(new Error(`the spawn host is unreachable: ${reason}`), { code: 'ESPAWNHOST' }));
@@ -337,6 +350,7 @@ export class SpawnHostClient {
                     });
                     return { id, pid: 0, shell: spawn.command ?? '', scrollback: '' };
                 }
+                if (this.#wouldKeep(engineSpawn)) throw new Error(CANNOT_LEAVE_OUT);
                 this.#ptys.set(id, { pid: null });
                 this.#send(openFrame);
                 return { id, pid: 0, shell: spawn.command ?? '', scrollback: '' };
@@ -408,6 +422,7 @@ export class SpawnHostClient {
         }
         this.#child = child;
         this.#ready = false;
+        this.#leavesOut = false;
         this.#sentEnv = null;
         child.on('message', (m: unknown) => {
             const frame = parseSpawnFrame(m);
@@ -477,6 +492,7 @@ export class SpawnHostClient {
         switch (frame.channel) {
             case 'host.ready':
                 this.#ready = true;
+                this.#leavesOut = payload['without'] === true;
                 this.#failedStarts = 0;
                 this.#log(`spawn host ready pid=${this.#child?.pid ?? '?'}`);
                 return;
