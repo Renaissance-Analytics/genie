@@ -1,5 +1,8 @@
 import { useLayoutEffect, useState, type RefObject } from 'react';
 
+/** How far from the ends of its row a tab is brought: clear of the soft edges (32 px) where it fits so, and less before it is pushed out itself. */
+export const clearOfEdges = (place: number, tab: number): number => Math.max(0, Math.min(32, Math.floor((place - tab) / 2)));
+
 /** On which sides a row that scrolls sideways goes on past its place. `holds` is what stands in it: read again when it changes. */
 export function useMoreBeside(at: RefObject<HTMLElement | null>, holds: string): { readonly left: boolean; readonly right: boolean } {
     const [more, setMore] = useState({ left: false, right: false });

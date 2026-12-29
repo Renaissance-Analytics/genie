@@ -12,7 +12,7 @@ import { EditorWand } from './EditorWand.js';
 import { EditorCursor, LanguageSync, PanelClickToEnd, WordWrapSync } from './EditorSync.js';
 import { COMPARE_MAX_CELLS, comparisonCells, leftOutWords } from '../../core/large-file.js';
 import { filesLanguage, PLAIN, useLeftOut, useOpening } from '../large-file.js';
-import { useMoreBeside } from '../use-more-beside.js';
+import { clearOfEdges, useMoreBeside } from '../use-more-beside.js';
 import { useWidth } from '../use-width.js';
 import { CopyAnnounce } from './CopyText.js';
 import { PreviewFullButton, PreviewFullFrame, usePreviewFull } from './PreviewFull.js';
@@ -285,7 +285,12 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
     const activePlugin = pluginTabs.find((p) => p.path === activePath) ?? null;
     const maySave = activePlugin ? activePlugin.dirty === true : edit !== undefined && open?.ok === true && edit.dirty && !edit.conflict;
     // The front file's tab is in view, also once Save takes some of the tabs' room.
-    useEffect(() => { [...(tabList.current?.querySelectorAll<HTMLElement>('[data-file-tab]') ?? [])].find((el) => el.dataset.fileTab === activePath)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); }, [activePath, maySave, width]);
+    useEffect(() => {
+        const list = tabList.current, front = [...(list?.querySelectorAll<HTMLElement>('[data-file-tab]') ?? [])].find((el) => el.dataset.fileTab === activePath);
+        if (!list || !front) return;
+        list.style.setProperty('scroll-padding-inline', `${clearOfEdges(list.clientWidth, front.getBoundingClientRect().width)}px`);
+        front.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    }, [activePath, maySave, width]);
     const tabDirty = (t: string) => (pluginTabs.find((p) => p.path === t)?.dirty ?? false) || (edit?.dirty === true && open?.path === t);
     // The row or tab right-clicked: the menu's items depend on what it is.
     const [menuFor, setMenuFor] = useState<{ path: string; target: FileMenuTarget } | null>(null);
@@ -423,7 +428,7 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                     <div data-file-tabs className="flex h-8 shrink-0 items-stretch border-b border-[var(--border-1)] bg-[var(--bg-1)]">
                         {/* The tabs scroll by themselves, by a wheel too, with a soft edge where there are more; Save stands beside them and never moves (Tynn #1497). */}
                         <div className="relative flex min-w-0 flex-1">
-                        <div ref={tabList} data-file-tabs-scroll="" onWheel={(e) => { if (e.deltaX === 0) e.currentTarget.scrollLeft += e.deltaY; }} className="flex min-w-0 flex-1 items-stretch scroll-px-8 overflow-x-auto overflow-y-hidden [scrollbar-width:none]">
+                        <div ref={tabList} data-file-tabs-scroll="" onWheel={(e) => { if (e.deltaX === 0) e.currentTarget.scrollLeft += e.deltaY; }} className="flex min-w-0 flex-1 items-stretch overflow-x-auto overflow-y-hidden [scrollbar-width:none]!">
                         {shownTabs.map((t) => {
                             const active = activePath === t;
                             const mark = marks.get(t);
