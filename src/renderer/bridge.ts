@@ -351,6 +351,8 @@ export interface GenieBridge {
     switchAccount?(provider: string, choose?: string): Promise<SignInResult>;
     /** Every known account with its readings, and the standing switch offers (Tynn #483); `null` while the host cannot answer. */
     accounts?(): Promise<AccountsSnapshot | null>;
+    /** That the accounts changed on the other machine this window shows (Tynn #1285). Absent on this machine's own: it hears `onAction`. */
+    onAccountsChanged?(listener: () => void): () => void;
     /** Rename or forget a known account (Tynn #484); a refusal comes back as its reason. */
     accountsAct?(action: AccountsAction): Promise<AccountsActResult>;
     /** Not now on a switch offer (Tynn #481): it goes, and is not made again in that window. */

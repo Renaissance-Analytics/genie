@@ -365,6 +365,9 @@ export const ACTIVITY_LOG_EVENT = 'activity-log';
 /** That something of the councils changed (Tynn #867), to another machine's window or a phone: it reads them again. A signal, no rows. */
 export const COUNCILS_EVENT = 'councils';
 
+/** That the accounts of this host changed (Tynn #1285), to another machine's window that may read them now: it reads them again. A counter, and nothing of any account. */
+export const ACCOUNTS_EVENT = 'accounts';
+
 /** That a review of `workspaceId` started, went on or ended (Tynn #520), to another machine's window or a phone. A signal: what is so now is read. */
 export const COMPLIANCE_EVENT = 'compliance';
 export interface ComplianceEvent { readonly workspaceId: string }

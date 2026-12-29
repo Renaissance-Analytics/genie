@@ -80,6 +80,8 @@ export interface HostRemoteApiPorts {
     readonly activityLog?: { onChange(listener: () => void): () => void };
     /** That something of the councils changed (Tynn #867): each client reads them again. */
     readonly councils?: { onChange(listener: () => void): () => void };
+    /** That the accounts changed (Tynn #1285): a window on another machine reads them again; this machine's windows hear it as an action. */
+    readonly accounts?: { onChange(listener: () => void): () => void };
     /** The reviews of this host's workspaces (Tynn #520): that one started, went on or ended, by its workspace, from the start too. */
     readonly complianceRuns?: { onChange(listener: (workspaceId: string) => void): () => void };
 }
