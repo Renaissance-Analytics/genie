@@ -11,6 +11,7 @@ import type { FeatureAction, ToolchainRefusal } from '../src/renderer/features.j
 import { ToolCardView } from '../src/renderer/components/FeatureSurfaces.js';
 import { toolchainCards } from '../src/renderer/toolchain-view.js';
 import { applyStartupUpdates } from '../src/main/startup-updates-host.js';
+import { pressElement } from './helpers/press-element.js';
 
 /*
  * Tynn #1155: AN UPDATE THAT FAILED IS NOT RUN AGAIN AT EVERY START. The owner's host spent about 35 s of each start for
@@ -218,7 +219,7 @@ describe('the Toolchain row', () => {
             if (node.props?.['data-action'] === 'toolchain-retry') return node;
             return find(node.props?.children);
         };
-        find(tree).props.onClick();
+        pressElement(find(tree));
         expect(onAction).toHaveBeenCalledWith({ kind: 'toolchain.update', tool: 'codex', version: '0.179.0' });
     });
 

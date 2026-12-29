@@ -35,7 +35,8 @@ describe('from the change to what the host shows', () => {
         await draw('a', run);
         expect(saving()).toBeNull();
         await pick('b');
-        expect(run).toHaveBeenCalledExactlyOnceWith('b');
+        // Asked once, for that; beside it `run` is told whose work it is, which this one does not read.
+        expect(run.mock.calls.map(([to]: unknown[]) => to)).toEqual(['b']);
         expect([saving(), list().disabled, list().value]).toEqual(['Saving…', true, 'a']);
         await act(async () => { g.settle({ ok: true }); });
         expect([saving(), list().disabled]).toEqual(['Saving…', true]);

@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { ToolchainCheckBar, ToolchainSurface } from '../src/renderer/components/FeatureSurfaces.js';
 import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from '../src/renderer/features.js';
+import { pressElement } from './helpers/press-element.js';
 
 /**
  * Tynn #714 — a "Check for updates" button that re-checks every row ONE TOOL AT A TIME, each row showing its own state
@@ -29,7 +30,7 @@ const press = (tree: ReactNode, attr: string, value: string): void => {
     const button = elements(tree).find((e) => e.props[attr] === value);
     expect(button, `${attr}=${value}`).toBeDefined();
     expect(button!.props['disabled']).toBeFalsy();
-    (button!.props['onClick'] as () => void)();
+    pressElement(button!);
 };
 
 const running = { running: true, rows: { git: { state: 'up-to-date' }, composer: { state: 'update-available' }, npm: { state: 'checking' }, go: { state: 'waiting' }, rustc: { state: 'failed', reason: 'rustup did not answer within 20 s' } } };

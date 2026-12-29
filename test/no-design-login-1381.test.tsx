@@ -73,7 +73,7 @@ describe('an older Genie that asks for the window', () => {
         const context: CallContext = { connectionId: 'c1', origin: 'relay', profile: 'desktop', isOwner: true, workspaceId: null, readonly: false, label: 'laptop' };
         // Still a write of the host owner's, as that Genie knows it.
         expect(capabilityOf('logins.design')).toBe('write');
-        expect(await api.invoke('logins.design', [], context)).toEqual({ ok: false, reason: 'This Genie no longer opens the Claude Design login. Start Claude Code in a terminal on that agent’s machine and type /design-login there.' });
+        expect(await api.invoke('logins.design', [], context)).toEqual({ ok: false, reason: 'Claude Code no longer has this login, so Genie does not open it. Update this Genie: when Claude refuses a tool, its chat then says why.' });
     });
 });
 
