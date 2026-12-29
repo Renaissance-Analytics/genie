@@ -52,7 +52,7 @@ export type ReviewsReply = {
     /** Runs that left no report are missing from the history: what an earlier Genie kept cannot be read. */
     readonly lost: boolean;
 } | Refused;
-/** `table`: the rows of a report that is one (Tynn #517); `view` has no controls then. `not_looked_at`: what the report says Genie did not look at. */
+/** `table`: the rows of a report that is one (Tynn #517); `view` has no controls then. `not_looked_at`: what the report says Genie did not look at, and what it left out (Tynn #514). */
 export type ReportReply = { readonly ok: true; readonly view: ReportView; readonly table?: TableView; readonly not_looked_at?: string } | Refused;
 /** What a person filled in for a Flow that `needs` it. The host checks it, and says who gave it. */
 export type FlowGiven =
