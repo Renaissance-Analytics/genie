@@ -52,6 +52,14 @@ describe('a refusal about one version', () => {
         await draw(tc({ ...notRemoved, reason: 'Node 22.1.0 is pinned by shop.gen' }));
         expect(said()[0]).toMatch(/^Node 22[.]1[.]0 was not removed/); expect(said()[0]).toContain('Node 22.1.0 is pinned by shop.gen');
     });
+    it('one that is the default: what uses it and what to do first, in the page’s own words, and the row says so too', async () => {
+        const reason = 'Node 22.1.0 is the default; make another version the default (or use the system’s) first, then remove it'.replace('’', "'");
+        await draw({ ...tc({ ...notRemoved, reason }), defaults: { ...NONE, node: '22.1.0' } } as Tc);
+        expect(said()[0]).toContain('Node 22.1.0 was not removed');
+        expect(said()[0]).toContain('Genie’s terminals and agents use it. Choose another version first, then remove it.');
+        expect(box.querySelector('[data-node-version="22.1.0"]')!.getAttribute('data-default')).toBe('true');
+        expect(box.querySelector('[data-node-version="22.1.0"] [data-remove-held]')).not.toBeNull();
+    });
     it('no answer came to a removal: that too, until it is put away', async () => {
         answer = async () => { throw new Error('the connection to this machine was lost'); };
         await draw(tc()); const before = drawnOf();
