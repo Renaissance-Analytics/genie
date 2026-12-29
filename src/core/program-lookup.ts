@@ -1,6 +1,6 @@
 import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { win32 } from 'node:path';
+import { posix, win32 } from 'node:path';
 
 /**
  * HOW A PROGRAM IS FOUND ON WINDOWS. By a whole path, from Genie's own PATH, whatever the working folder is. Windows' own search also looks in a working folder and in whatever PATH a spawn was handed, so a program is resolved here first. `.\tool` and other names
@@ -143,6 +143,12 @@ export function findBatchFile(name: string, ports: LookupPorts = { platform: pro
     return onPath(/\.(cmd|bat)$/i.test(name) ? [name] : [`${name}.cmd`, `${name}.bat`], ports);
 }
 
+/** The first program or batch file by this name on PATH, whichever folder comes first: what a shell would start. Windows only. */
+export function findStartable(name: string, ports: LookupPorts = { platform: process.platform, env: process.env }): string | null {
+    if (ports.platform !== 'win32' || /[\\/]/.test(name)) return null;
+    return onPath([`${name}.com`, `${name}.exe`, `${name}.bat`, `${name}.cmd`], ports);
+}
+
 /**
  * Windows always runs a batch file through cmd, so an argument can be a command to it however it's quoted. The argument
  * that can't go to one, or `null`. fancy-pty refuses the same set, from 0.5.0.
@@ -182,6 +188,15 @@ export function isBatchRefusal(reason: string): boolean {
 
 export function resolveProgram(name: string, ports: LookupPorts = { platform: process.platform, env: process.env }): string {
     return findProgram(name, ports) ?? win32.join(systemRoot(ports.env), 'System32', `${name.replace(/\.(exe|com)$/i, '')}.exe`);
+}
+
+/**
+ * Whether a bare name would start on Linux or macOS, asked as `execvp` asks, which is what a terminal starts with: every place on the
+ * PATH in order, one named from the folder it starts in too, an empty one being that folder, past a file that may not be run. Nothing is
+ * kept: asked again, it looks again.
+ */
+export function startsByName(name: string, ports: { readonly env: Readonly<Record<string, string | undefined>>; readonly folder: string; readonly runs: (path: string) => boolean }): boolean {
+    return (ports.env['PATH'] ?? '/bin:/usr/bin').split(':').some((place) => ports.runs(posix.resolve(ports.folder, place, name)));
 }
 
 /** Why a name can't be started, in words. Names no path that isn't there. */

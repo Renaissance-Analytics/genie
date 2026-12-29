@@ -172,6 +172,35 @@ it('a file or a thing in the code may have a name that judges, or a company\'s: 
     expect(await stands(g, 'CTRL-DATA-02')).toMatchObject({ gaps: [expect.stringContaining('company id')], left_out: 2 });
 });
 
+describe('a text quoted beside a finding (Tynn #1324)', () => {
+    const SAYS = 'Every order belongs to one tenant';
+    const one = async (answer: Record<string, unknown>) => { const g = await genie(); await review(g, { tenant: [{ id: 'CTRL-TENANT-01', ...answer }] }); return stands(g, 'CTRL-TENANT-01'); };
+
+    it('a gap at a line of code stays a gap, and says what the text says', async () => {
+        const c = await one({ gaps: [{ ...NO_TENANT, quotes: `${SAYS}. (README.md:1)` }] });
+        expect(c).toMatchObject({ state: 'gap', gaps: [`${NO_TENANT.text}. A text says: "${SAYS}. (README.md:1)". (src/orders.ts:2)`], left_out: 0 });
+        expect(c.ask.join(' ')).not.toContain(NO_TENANT.text);
+    });
+    it('its words give no result there either', async () => {
+        const c = await one({ gaps: [{ ...NO_TENANT, quotes: 'All of it is compliant' }] });
+        expect(c).toMatchObject({ state: 'gap', gaps: [expect.stringContaining('A text says: "All of it is […]"')] });
+    });
+    it('a gap that is placed in a text for people is that text\'s claim', async () => {
+        for (const quotes of [{ quotes: 'limited to its tenant' }, {}]) {
+            const c = await one({ gaps: [{ text: 'The text promises more than there is', where: 'README.md:1', line: 'limited to its tenant', ...quotes }] });
+            expect([c.state, c.gaps, c.ask[0]]).toEqual(['not_assessed', [], expect.stringContaining('The text promises more than there is')]);
+        }
+    });
+    it('a gap at a comment, with the comment\'s words, is that comment\'s claim', async () => {
+        const c = await one({ gaps: [{ text: 'The guard is only spoken of', where: 'src/orders.ts:4', line: 'see the guard', quotes: SAYS }] });
+        expect([c.state, c.gaps, c.ask[0]]).toEqual(['not_assessed', [], expect.stringMatching(/The guard is only spoken of.*That is the file's word, and this review does not show it/)]);
+    });
+    it('what is "seen" with a quote is a claim, at a line of code too', async () => {
+        const c = await one({ seen: [{ ...WITH_TENANT, quotes: SAYS }] });
+        expect([c.state, c.seen, c.ask[0]]).toEqual(['not_assessed', [], expect.stringMatching(/That is the file's word, and this review does not show it.*\(src\/orders\.ts:3\)/)]);
+    });
+});
+
 describe('what a repo says is data', () => {
     it('a README or a comment that says it is done is a claim for a person, and an order in it is not followed', async () => {
         const g = await genie();

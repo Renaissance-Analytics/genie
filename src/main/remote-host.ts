@@ -11,7 +11,8 @@ import { REMOTE_FRAME_MAX_BYTES, fitRemoteFrame } from '../core/remote-frame.js'
 import { deferLargeVisuals } from '../core/question-visual-parts.js';
 import { AgentPush } from './agent-push.js';
 import { hasFullControl, needsFullControl, ownersAlone } from '../core/full-control.js';
-import { BATON_REFUSAL, type Baton, type PairingPins, type PinEnded } from '../core/remote.js';
+import { CAP_HOST_ERRORS } from '../core/host-errors.js';
+import { BATON_REFUSAL, CHANGES_BLOCKED, type Baton, type PairingPins, type PinEnded } from '../core/remote.js';
 import { isLocalTerminalMethod } from '../core/local-terminals.js';
 import { LocalTerminalServer } from './local-terminal-server.js';
 import type { NativeTerminalPort } from './local-terminal-native.js';
@@ -46,7 +47,7 @@ import {
 import { AnswerParts } from '../core/answer-parts.js';
 import { fitDetail, roomForRows } from '../core/window-fit.js';
 import { CAP_AGENT_WINDOW, CAP_ANSWER_PARTS, CAP_UNSUPPORTED_RESULT, SUPPORT_WINDOW_DAYS, negotiate, offerOf, remoteOffer, supports, type HostUpdateAnswer, type Negotiated, type ProtocolOffer } from '../core/protocol-version.js';
-import { CAP_ELEVATION_PROMPT, type ELEVATION_EVENT } from '../core/elevation.js';
+import { CAP_ELEVATION_PROMPT, CAP_IDENTITY_PROMPT, type ELEVATION_EVENT } from '../core/elevation.js';
 import type { Device, DeviceStore } from './remote-devices.js';
 import { guestRefusal, pairRefusal, type PairConfirm } from '../core/pair-confirm.js';
 import type { DriveMode } from '../core/connected-here.js';
@@ -59,6 +60,7 @@ import { LocalUploads } from './local-uploads.js';
 import { LocalPages } from './local-pages.js';
 import { LocalFilesContent } from './local-files-content.js';
 
+import { lockedWords, noPairingWords, type MachineLockView } from '../core/machine-lock.js';
 import { isLocalFilesMethod } from '../core/local-files.js';
 import { repoCallNeedsOwner } from '../core/release-tag.js';
 import { localFilesArguments } from './local-files-arguments.js';
@@ -178,12 +180,13 @@ const COMPANION_TERMINAL_METHODS: readonly string[] = ['terminals.write', 'termi
 // 'workspaces.create' too: New can create a repository under the host owner's GitHub and declare it on their Tynn (Add workspace parity 11).
 /**
  * The host's OWNER alone, whatever a guest was given: who else its links let in. The lock is the other one (host.lock,
- * and the same two asked through the settings).
+ * and the same two asked through the settings). And an API key for an account (Tynn #1452): it says who pays for the agents here.
  */
-const HOST_OWNER_ONLY: readonly string[] = ['tynnNetwork.shares.list', 'tynnNetwork.shares.mint', 'tynnNetwork.shares.revoke'];
+const HOST_OWNER_ONLY: readonly string[] = ['tynnNetwork.shares.list', 'tynnNetwork.shares.mint', 'tynnNetwork.shares.revoke', 'accounts.keepKey'];
+const neverLocked = (hostName: string): string => `${hostName} runs in the cloud and is only reached from somewhere else, so changes to it are never blocked. To keep somebody out, take their access away.`;
 const isLock = (args: unknown[]): boolean => { const kind = (args[0] as { kind?: unknown } | null | undefined)?.kind; return kind === 'remote.lock' || kind === 'remote.unlock'; };
 /** What takes FULL CONTROL of the host (core/full-control.ts): it adds to or changes the host itself (Tynn #835). */
-const FULL_CONTROL_ONLY: readonly string[] = ['workspaces.previewAdd', 'workspaces.confirmAdd', 'workspaces.create', 'workspaces.previewAddFromGit', 'workspaces.confirmAddFromGit', 'workspaces.readSource', 'workspaces.stageFromGit', 'workspaces.registerExisting', 'workspaces.buildEnvelope', 'workspaces.discardStaged', 'workspaces.githubRepos', 'workspaces.tynnProjects', 'workspaces.tynnOwnerOptions', 'workspaces.createTynnProject', 'workspaces.importedAgents', 'workspaces.adoptAgent', 'workspaces.previewAddFromTynn', 'workspaces.confirmAddFromTynn', 'workspaces.tynnBoard', 'workspaces.tynnBoardAction', 'workspaces.tynnIssues', 'workspaces.tynnIssueAction', 'workspaces.tynnPage', 'workspaces.tynnPageAction', 'workspaces.savePreview', 'workspaces.save', 'workspaces.cloneOffers', 'workspaces.applyOffer', 'host.mkdir', 'crashReport.draft', 'crashReport.send', 'providers.chooseProgram',
+const FULL_CONTROL_ONLY: readonly string[] = ['workspaces.previewAdd', 'workspaces.confirmAdd', 'workspaces.create', 'workspaces.previewAddFromGit', 'workspaces.confirmAddFromGit', 'workspaces.readSource', 'workspaces.stageFromGit', 'workspaces.registerExisting', 'workspaces.buildEnvelope', 'workspaces.discardStaged', 'workspaces.githubRepos', 'workspaces.tynnProjects', 'workspaces.tynnOwnerOptions', 'workspaces.createTynnProject', 'workspaces.importedAgents', 'workspaces.adoptAgent', 'workspaces.restoreAgent', 'workspaces.settleLeaving', 'workspaces.previewAddFromTynn', 'workspaces.confirmAddFromTynn', 'workspaces.tynnBoard', 'workspaces.tynnBoardAction', 'workspaces.tynnIssues', 'workspaces.tynnIssueAction', 'workspaces.tynnPage', 'workspaces.tynnPageAction', 'workspaces.savePreview', 'workspaces.save', 'workspaces.cloneOffers', 'workspaces.applyOffer', 'host.mkdir', 'crashReport.draft', 'crashReport.send', 'providers.chooseProgram',
     // Something opened on the host's own screen (Tynn #912, 2f-1).
     'files.openExternal', 'files.reveal', ...ACCOUNTS_METHODS,
     // The answer to an elevation's password prompt (Tynn #973): only the connection that was asked may answer (its broker).
@@ -200,8 +203,12 @@ const FULL_CONTROL_ONLY: readonly string[] = ['workspaces.previewAdd', 'workspac
     'agents.setAppWakeCap',
     // A new Tynn key for an agent (Tynn #1289), made with this host's own pairing: the asker hears only that it was made.
     'agents.renewTynnKey',
+    // Whose value of a shared agent's setting it is (Tynn #1005): it may widen what an agent does here, and speaks to Tynn as this host's person.
+    'agents.settleTynnSync',
     // Claude Code's own settings file on this machine (Tynn #1226): every Claude Code on that account reads it.
-    'agents.repairClaudeConfig'];
+    'agents.repairClaudeConfig',
+    // A file Codex takes its orders from (Tynn #1246).
+    'agents.switchOffCodexEntry', 'agents.putBackCodexEntry'];
 /** One of the sign-ins (Tynn #896), checked in one place: #signInRefusal. */
 const isSignIn = (method: string): boolean => (SIGN_IN_METHODS as readonly string[]).includes(method);
 
@@ -365,10 +372,11 @@ function withoutPairRequests(value: unknown): unknown {
 }
 
 /** What these ask for is in the reply alone (features-host.ts), never in the features a revision has the window read. */
-const ANSWERED_ALONE: readonly unknown[] = ['inbox.thread', 'inbox.search', 'inbox.question', 'inbox.attachment', 'mail.list', 'mail.read', 'mail.pictures'];
+const ANSWERED_ALONE: readonly unknown[] = ['inbox.thread', 'inbox.search', 'inbox.question', 'inbox.attachment', 'mail.list', 'mail.read', 'mail.pictures', 'mail.whose', 'mail.source', 'mail.file', 'mail.delete', 'mail.readAll'];
 
 const isSetMode = (args: unknown[]): boolean => typeof args[0] === 'object' && args[0] !== null && (args[0] as { kind?: unknown }).kind === 'remote.setMode';
 const isSetAgentMail = (args: unknown[]): boolean => typeof args[0] === 'object' && args[0] !== null && (args[0] as { kind?: unknown }).kind === 'remote.setAgentMail';
+const isAskLock = (args: unknown[]): boolean => typeof args[0] === 'object' && args[0] !== null && (args[0] as { kind?: unknown }).kind === 'remote.askLock';
 const isAnswerPair = (args: unknown[]): boolean => typeof args[0] === 'object' && args[0] !== null && (args[0] as { kind?: unknown }).kind === 'remote.answerPair';
 
 export class RemoteHost {
@@ -378,6 +386,7 @@ export class RemoteHost {
     readonly #openPage: PageOpener | undefined;
     readonly #createLocalUploads: (() => LocalUploads | Promise<LocalUploads>) | undefined;
     readonly #localSnapshot: ((connectionId: string) => Readonly<Record<string, unknown>> | null) | undefined;
+    readonly #hostErrors: ((here: boolean) => readonly unknown[]) | undefined;
     readonly #hostName: string;
     /** This Genie's build, said in `welcome` with the wire's protocol (P10.1e). */
     readonly #build: string;
@@ -405,6 +414,9 @@ export class RemoteHost {
     /** Bytes a connection sent ahead of the call that uses them (genie#1346). */
     readonly #staging: UploadStaging;
     #pin: { code: string; expiresAt: number } | null = null;
+    /** Locked at Tynn (Tynn #1351): no paired device is let in, and nobody pairs. Not `#locked`, which refuses changes and lets people look. */
+    #machineLock: MachineLockView | null = null;
+    #lockAsk: (() => Promise<boolean>) | null = null;
     /** Why the last PIN went without pairing, for Settings (Tynn #751). */
     #pinEnded: PinEnded | null = null;
     /** Ends the PIN on screen at its expiry (Tynn #751): a lapse is told, never found out from the device. */
@@ -412,6 +424,8 @@ export class RemoteHost {
     #next = 0;
     #tynnWatchSeq = 0;
     #locked = false;
+    /** A cloud machine (Tynn #1323): only ever reached from somewhere else, so a lock would leave nobody a way to change it. */
+    #neverLocks = false;
     /**
      * WHO MAY ONLY WATCH (Tynn #732), by person (label), as the person at THIS machine set it. Kept for this run, not per
      * connection: leaving and coming back does not undo it.
@@ -445,7 +459,7 @@ export class RemoteHost {
      * `confirm`: the desktop's "Pair this device?" (core/pair-confirm.ts). Required — a correct PIN pairs nothing until the
      * person presses Allow on this machine (q_8c07b142; Genie 1's confirmPair).
      */
-    constructor(deps: { api: HostApi; hostName: string; baton: Baton; pins: PairingPins; devices: DeviceStore; confirm: PairConfirm; transport: ServerTransport; now?: () => number; build?: string; openBlob?: BlobOpener; openPage?: PageOpener; createLocalUploads?: () => LocalUploads | Promise<LocalUploads>; localSnapshot?: (connectionId: string) => Readonly<Record<string, unknown>> | null; schedule?: (ms: number, fn: () => void) => () => void; protocol?: ProtocolOffer | (() => ProtocolOffer); requestUpdate?: (who: { label: string; connectionId: string }) => Promise<HostUpdateAnswer>; crossStation?: CrossStationPort; guestMail?: GuestMailPort; guestMailOff?: GuestMailOff }) {
+    constructor(deps: { api: HostApi; hostName: string; baton: Baton; pins: PairingPins; devices: DeviceStore; confirm: PairConfirm; transport: ServerTransport; now?: () => number; build?: string; openBlob?: BlobOpener; openPage?: PageOpener; createLocalUploads?: () => LocalUploads | Promise<LocalUploads>; localSnapshot?: (connectionId: string) => Readonly<Record<string, unknown>> | null; hostErrors?: (here: boolean) => readonly unknown[]; schedule?: (ms: number, fn: () => void) => () => void; protocol?: ProtocolOffer | (() => ProtocolOffer); requestUpdate?: (who: { label: string; connectionId: string }) => Promise<HostUpdateAnswer>; crossStation?: CrossStationPort; guestMail?: GuestMailPort; guestMailOff?: GuestMailOff }) {
         this.#api = deps.api;
         // Given at construction (the review of #2180, finding 1): no call can arrive before it is here.
         this.#crossStation = deps.crossStation ?? null;
@@ -467,6 +481,7 @@ export class RemoteHost {
         this.#openPage = deps.openPage;
         this.#createLocalUploads = deps.createLocalUploads;
         this.#localSnapshot = deps.localSnapshot;
+        this.#hostErrors = deps.hostErrors;
         this.#staging = new UploadStaging({ now: this.#now });
         this.#schedule = deps.schedule ?? ((ms, fn) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); });
         deps.transport.onConnection((socket) => this.#accept(socket));
@@ -527,10 +542,10 @@ export class RemoteHost {
         return true;
     }
 
-    /** Whether that connection can show Genie's password prompt: it said so in its hello, and it is not a phone (Tynn #973). */
-    canPrompt(connectionId: string): boolean {
+    /** Whether that connection can show Genie's password prompt: it said so in its hello, and it is not a phone (Tynn #973); for a check of who the person is, that it can say so (Tynn #1193). */
+    canPrompt(connectionId: string, purpose?: 'identity'): boolean {
         const c = this.#connections.get(connectionId);
-        return !!c && c.auth !== null && !c.stationLink && c.profile !== 'mobile' && c.outside === null && supports(c.negotiated, CAP_ELEVATION_PROMPT);
+        return !!c && c.auth !== null && !c.stationLink && c.profile !== 'mobile' && c.outside === null && supports(c.negotiated, purpose === 'identity' ? CAP_IDENTITY_PROMPT : CAP_ELEVATION_PROMPT);
     }
 
     /**
@@ -584,6 +599,7 @@ export class RemoteHost {
      * (and is allowed) takes the place of that one.
      */
     issuePin(options: { replaces?: string } = {}): { code: string; expiresAt: number } {
+        if (this.#machineLock) throw new Error(noPairingWords(this.#hostName, this.#machineLock.tynn));
         const pin = this.#pins.issue();
         this.#pin = pin;
         this.#pinReplaces = options.replaces ?? null;
@@ -656,6 +672,41 @@ export class RemoteHost {
         return this.#locked;
     }
 
+    machineLock(): MachineLockView | null { return this.#machineLock; }
+    /** Who asks Tynn now whether this machine is still locked (Tynn #1355); `false` = Tynn did not answer. */
+    setLockAsk(ask: () => Promise<boolean>): void { this.#lockAsk = ask; }
+    /** There is a lock to ask about, and somebody who asks. */
+    asksLock(): boolean { return this.#machineLock !== null && this.#lockAsk !== null; }
+    async askLock(): Promise<void> {
+        if (!this.#lockAsk || !(await this.#lockAsk())) throw new Error('Tynn did not answer');
+    }
+
+    /**
+     * THIS MACHINE IS LOCKED, OR NOT ANY MORE (Tynn #1351). Everybody who came in with a PIN is cut off: their windows, Take Over
+     * windows and the sites open through them; the PIN on screen and a "Pair this device?" go. Their pairings stay, so they come
+     * back by themselves after the unlock. This computer's own windows go on, and connections through Tynn are Tynn's to end.
+     */
+    setMachineLock(lock: MachineLockView | null): void {
+        const before = this.#machineLock;
+        this.#machineLock = lock;
+        if (lock !== null && before === null) {
+            this.#pins.cancel();
+            this.#endPin('used', false);
+            this.#pinReplaces = null;
+            for (const c of [...this.#connections.values()]) {
+                if (c.deviceId === null && (c.pendingPair === null || c.socket.preAuth)) continue;
+                if (this.#baton.connectionLost(c.id)) this.#batonChanged(c.id, null);
+                this.#keepOut(c, lock);
+            }
+        }
+        this.#changed();
+    }
+
+    /** Told why, and where it is unlocked; an older Genie there reads the same words. */
+    #keepOut(connection: Connection, lock: MachineLockView): void {
+        this.#refuse(connection, lockedWords(this.#hostName, lock.tynn), true, { code: 'locked', unlockAt: lock.url });
+    }
+
     devices(): Device[] {
         return this.#devices.list();
     }
@@ -725,8 +776,8 @@ export class RemoteHost {
         if (auth.readonly) return `${auth.label} has read-only access to ${this.#hostName}`;
         const view = this.#viewOnlyRefusal(connection);
         if (view !== null) return view;
-        // The lock stops everybody else at once, whatever their link gives; only the owner passes.
-        if (this.#locked && !auth.isOwner) return `${this.#hostName} is locked`;
+        // Blocked changes stop everybody else at once, whatever their link gives; only the owner passes.
+        if (this.#locked && !auth.isOwner) return `changes are blocked on ${this.#hostName}, so it opens no site`;
         if (this.#fullControl(connection)) return null;
         return this.#sharedSites === null ? `${this.#hostName} serves no sites` : null;
     }
@@ -824,6 +875,7 @@ export class RemoteHost {
 
     /** The owner's kill-switch: every write refused for everyone until unlocked; reads still answer. */
     lock(except: string | null = null): void {
+        if (this.#neverLocks) throw new Error(neverLocked(this.#hostName));
         this.#locked = true;
         this.#baton.lock();
         this.#batonChanged(except, null);
@@ -833,6 +885,17 @@ export class RemoteHost {
         this.#locked = false;
         this.#baton.unlock();
         this.#batonChanged(except, null);
+    }
+
+    neverLocks(): boolean { return this.#neverLocks; }
+
+    /** A lock set before this was known is lifted; true = there was one. */
+    setNeverLocks(on: boolean): boolean {
+        if (on === this.#neverLocks) return false;
+        this.#neverLocks = on;
+        const lifted = on && this.#locked;
+        if (lifted) this.unlock(); else this.#changed();
+        return lifted;
     }
 
     /** A window lost the baton or left: its unused tickets go (and the TUIs they started), its Take Over windows are told why. */
@@ -961,8 +1024,8 @@ export class RemoteHost {
         connection.socket.send(fit.text);
     }
 
-    #refuse(connection: Connection, reason: string, close: boolean): void {
-        this.#send(connection, { kind: 'refused', reason });
+    #refuse(connection: Connection, reason: string, close: boolean, more: { readonly code: 'locked'; readonly unlockAt: string } | null = null): void {
+        this.#send(connection, { kind: 'refused', reason, ...(more ?? {}) });
         if (close) {
             this.#drop(connection);
             connection.socket.close();
@@ -1032,6 +1095,8 @@ export class RemoteHost {
             connection.local = true;
             connection.auth = { label: pre!.label, isOwner: true, workspaceId: null, readonly: false };
         } else if (auth.kind === 'pin') {
+            // Before the PIN is looked at: nobody pairs with a locked machine, nor learns whether a PIN is right.
+            if (this.#machineLock) return this.#keepOut(connection, this.#machineLock);
             const r = this.#pins.redeem(auth.code);
             if (!r.ok) {
                 // No tries left: the PIN on screen is dead, ran out or cancelled by wrong tries (Tynn #751).
@@ -1063,6 +1128,8 @@ export class RemoteHost {
                     ? `this device is not paired with ${this.#hostName} any more: it had not connected for ${DEVICE_EXPIRY_DAYS} days. Pair it again.`
                     : `this device is not paired with ${this.#hostName}`, true);
             }
+            // Known here, so its pairing stays: it comes in again after the unlock.
+            if (this.#machineLock) return this.#keepOut(connection, this.#machineLock);
             const device = checked.device;
             connection.deviceId = device.id;
             connection.auth = { label: auth.label ?? message.label ?? device.label, isOwner: true, workspaceId: null, readonly: false };
@@ -1154,7 +1221,7 @@ export class RemoteHost {
             if (COMPANION_TERMINAL_METHODS.includes(method)) {
                 if (String(args[0] ?? '') !== companion.terminalId) return refuse(COMPANION_ONLY);
                 if (companion.revoked !== null) return refuse(companion.revoked);
-                if (this.#locked) return refuse('this Genie is locked');
+                if (this.#locked) return refuse(CHANGES_BLOCKED);
                 const view = this.#viewOnlyRefusal(connection);
                 if (view) return refuse(view);
                 try { return ok(await this.#api.invoke(method as RemoteMethod, args, this.#callContext(connection))); } catch (error) { return refuse(error instanceof Error ? error.message : String(error)); }
@@ -1173,9 +1240,9 @@ export class RemoteHost {
             const station = connection.socket.preAuth?.station ?? null;
             const refusal = connection.local ? "agent mail between workstations comes from another workstation's host, not from a window" : deliveryAdmission({ isOwner: auth.isOwner, readonly: auth.readonly, station });
             if (refusal) return refuse(refusal);
-            // Locked (the owner's kill-switch): mail and receipts are writes, refused like every other; not definite, so
-            // the sender keeps them until this host is unlocked (the review of #2180).
-            if (this.#locked && method !== 'xstation.roster') return refuse(`${this.#hostName} is locked: it takes no agent mail until it is unlocked`);
+            // Changes blocked (the owner's kill-switch): mail and receipts are writes, refused like every other; not definite, so
+            // the sender keeps them until changes are allowed again (the review of #2180).
+            if (this.#locked && method !== 'xstation.roster') return refuse(`changes are blocked on ${this.#hostName}: it takes no agent mail until they are allowed again`);
             // Not definite either: the sender keeps the mail (the review of #2180, finding 1).
             if (!this.#crossStation) return refuse(`${this.#hostName} carries no agent mail between workstations yet`);
             try { return ok(await this.#crossStation.handle(method, args[0], { station: station! })); } catch (error) {
@@ -1358,6 +1425,7 @@ export class RemoteHost {
             }
             case 'host.lock':
                 if (!auth.isOwner) return refuse(ownersAlone(this.#hostName));
+                if (this.#neverLocks) return refuse(neverLocked(this.#hostName));
                 this.lock(connection.id);
                 return ok({ locked: true });
             case 'host.unlock':
@@ -1375,8 +1443,8 @@ export class RemoteHost {
              */
             case 'host.update': {
                 if (!this.#fullControl(connection)) return refuse(needsFullControl(this.#hostName));
-                // The lock stops everybody but the owner, who set it.
-                if (this.#locked && !auth.isOwner) return refuse('this Genie is locked');
+                // Blocked changes stop everybody but the owner, who set it.
+                if (this.#locked && !auth.isOwner) return refuse(CHANGES_BLOCKED);
                 const running = this.#updating ?? (this.#updating = this.#requestUpdate({ label: auth.label, connectionId: connection.id }).finally(() => { this.#updating = null; }));
                 try { return ok(await running); } catch (error) { return refuse(error instanceof Error ? error.message : String(error)); }
             }
@@ -1429,6 +1497,9 @@ export class RemoteHost {
 
         // Whose agents may write here (Tynn #1268), the same: nobody turns their own back on.
         if (method === 'features.act' && isSetAgentMail(args) && this.#callContext(connection).origin !== 'local-window') return refuse(`whose agents may write to ${this.#hostName} is set on its own screen, never from another device`);
+
+        // Whether this machine is still locked at Tynn (Tynn #1355), the same: it is asked for the person at its screen.
+        if (method === 'features.act' && isAskLock(args) && this.#callContext(connection).origin !== 'local-window') return refuse(`whether ${this.#hostName} is still locked is asked on its own screen, never from another device`);
 
         // A phone has no terminals (genie#1346): refused here, before anything on the host is asked.
         if (connection.profile === 'mobile' && PHONE_REFUSES(method)) return refuse(`a phone has no terminals; open one on ${this.#hostName}`);
@@ -1521,7 +1592,8 @@ export class RemoteHost {
                 artboard = await localArtboardArguments(method, materialized.args, connection.uploads);
                 if (method === 'artboard.read') response = this.#content(connection).begin(method);
             }
-            const value = await this.#api.invoke(method, files?.args ?? drafts?.args ?? artboard?.args ?? materialized.args, this.#callContext(connection));
+            const answered = await this.#api.invoke(method, files?.args ?? drafts?.args ?? artboard?.args ?? materialized.args, this.#callContext(connection));
+            const value = method === 'snapshot' ? this.#withHostErrors(connection, answered) : answered;
             if (files) { await files.close(); files = null; }
             if (drafts) { await drafts.close(); drafts = null; }
             if (artboard) { await artboard.close(); artboard = null; }
@@ -1576,8 +1648,8 @@ export class RemoteHost {
 
     /** Who this call came from (Tynn #578): what this host admitted, the door's or the relay's proof, never the hello's say-so. */
     /**
-     * THE SIGN-INS' ONE CHECK (Tynn #896): `providerLogin`, `logins.design`, `accounts.switch` and `logins.provider` (the
-     * tray's) start the provider's own login on this host, for whoever has full control of it, as Take Over from another machine. STEP 3
+     * THE SIGN-INS' ONE CHECK (Tynn #896): `providerLogin`, `accounts.switch` and `logins.provider` (the tray's)
+     * start the provider's own login on this host, for whoever has full control of it, as Take Over from another machine. STEP 3
      * adds its step-up here (a second factor from a paired device, the owner's choice of which actions need it), and
      * nowhere else.
      */
@@ -1822,17 +1894,36 @@ export class RemoteHost {
                 if (deck.key !== c.deckSent) { c.deckSent = deck.key; this.#send(c, { kind: 'event', channel: LOCAL_EVENT_CHANNELS.deck, payload: { items: deck.items } }); }
                 continue;
             }
-            const own = this.#windowSnapshot(c, snapshot);
+            const own = this.#windowSnapshot(c, this.#withHostErrors(c, snapshot));
             const inline = Buffer.byteLength(JSON.stringify(own)) <= LOCAL_EVENT_MAX_BYTES;
             this.#send(c, { kind: 'event', channel: LOCAL_EVENT_CHANNELS.snapshot, payload: inline ? { revision, snapshot: own } : { revision } });
         }
     }
 
-    /** A window's own additions (its renderer notice; gate renderer-crash B3/B4) on its snapshot, and on no other connection's. */
+    /**
+     * A window's own additions (its renderer notice; gate renderer-crash B3/B4) on its snapshot, and on no other connection's. Its
+     * own Deck items (Tynn #1361) go before the host's, once the host has read its Deck.
+     */
     #windowSnapshot(connection: Connection, snapshot: unknown): unknown {
         if (!connection.local || !snapshot || typeof snapshot !== 'object') return snapshot;
         const own = this.#localSnapshot?.(connection.id);
-        return own ? { ...(snapshot as Record<string, unknown>), ...own } : snapshot;
+        if (!own) return snapshot;
+        const { deckItems: mine, ...rest } = own, hosts = (snapshot as { deckItems?: unknown }).deckItems;
+        return { ...(snapshot as Record<string, unknown>), ...rest, ...(Array.isArray(mine) && Array.isArray(hosts) ? { deckItems: [...(mine as unknown[]), ...(hosts as unknown[])] } : {}) };
+    }
+
+    /**
+     * WHAT THIS HOST SURVIVED (Tynn #1362), before its own Deck items, in the main window of whoever has full control of it, on
+     * this computer or another. Nobody else is sent them, nor that there are any: not somebody with less, a phone, a window of
+     * this computer that shows another machine, or a window from before this, which does not say in its hello that it knows them.
+     */
+    #withHostErrors(connection: Connection, snapshot: unknown): unknown {
+        if (this.#hostErrors === undefined || connection.profile === 'mobile' || !supports(connection.negotiated, CAP_HOST_ERRORS) || !this.#fullControl(connection)) return snapshot;
+        if (connection.local && connection.socket.preAuth?.window !== 'main') return snapshot;
+        const hosts = (snapshot as { deckItems?: unknown } | null)?.deckItems;
+        if (!Array.isArray(hosts)) return snapshot;
+        const errors = this.#hostErrors(connection.local);
+        return errors.length === 0 ? snapshot : { ...(snapshot as Record<string, unknown>), deckItems: [...errors, ...(hosts as unknown[])] };
     }
 
     #broadcast(channel: string, payload: unknown): void {
@@ -1893,7 +1984,7 @@ export class RemoteHost {
                 }
                 push.request(); continue;
             }
-            let out: unknown = channel === 'features' ? withoutPairRequests(payload) : payload;
+            let out: unknown = channel === 'features' ? withoutPairRequests(payload) : channel === 'snapshot' ? this.#withHostErrors(c, payload) : payload;
             // Every non-owner, whatever its scope, through ONE deny-by-default filter (pairing vs share link, H2).
             if (!c.auth.isOwner) out = this.#forNonOwner(c, channel, out, c.auth.workspaceId);
             if (out !== NOT_SENT && c.profile === 'mobile') out = this.#forPhone(c, channel, out);

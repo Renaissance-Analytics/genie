@@ -119,7 +119,7 @@ describe('once the CLI is there', () => {
 
     it('genie-host says so after every measurement of a CLI: a check for updates, an install, the page and a start', () => {
         const src = readFileSync(new URL('../src/main/genie-host.ts', import.meta.url), 'utf8');
-        expect(src).toMatch(/new ProviderHealthBook\(async \(provider, own\) => \{[^}]*await cliReadings\.run\(provider, measure\);[^}]*hostForNotes\?\.cliMeasured\(provider\);[^}]*return health;/);
+        expect(src).toMatch(/new ProviderHealthBook\(async \(provider, own\) => \{[^}]*await cliReadings\.run\(provider, measure, readingFolder\(accounts\.activeFor\(provider\)\)\);[^}]*hostForNotes\?\.cliMeasured\(provider\);[^}]*return health;/);
     });
 });
 
@@ -160,7 +160,7 @@ describe('what its button does', () => {
         const answer = async (word: string) => { did.push(word); return { ok: true as const }; };
         const a: StartFixActions = {
             restart: (id) => answer(`restart ${id}`), fresh: (id) => answer(`fresh ${id}`), signIn: (id) => answer(`sign in ${id}`),
-            repair: async () => ({ ok: true, done: true, put: null }),
+            repair: async () => ({ ok: true, done: true, put: null }), switchOff: async () => ({ ok: true, done: true, off: [] }),
             act: async (action) => { did.push(JSON.stringify(action)); return { toolchain: { refusals } } as unknown as FeatureData; },
         };
         return { did, a };
@@ -183,7 +183,7 @@ describe('what its button does', () => {
     it('from a phone: installed on the machine Genie runs on', async () => {
         const did: string[] = [];
         const bridge: PhoneBridge = {
-            agents: { restart: async (id, kind) => { did.push(`${kind} ${id}`); return { ok: true }; }, repairClaudeConfig: async () => ({ ok: true, done: true, put: null }) },
+            agents: { restart: async (id, kind) => { did.push(`${kind} ${id}`); return { ok: true }; }, repairClaudeConfig: async () => ({ ok: true, done: true, put: null }), switchOffCodexEntry: async (id) => { did.push(`switch off ${id}`); return { ok: true, done: true, off: [] }; } },
             features: { act: async (action) => { did.push(action.kind); return { toolchain: { refusals: [] } } as unknown as FeatureData; } },
         };
         expect(await fixStart('a1', 'install-codex', phoneStartFixes(bridge, 'studio'))).toEqual({ ok: true });

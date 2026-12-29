@@ -1,9 +1,12 @@
 import { claudeAccounts, type ClaudeAccountSelection, type ClaudeAccountStatus } from '@particle-academy/prism-acp';
 import { accountPayment, type PaymentFacts } from '../core/account-payment.js';
-import type { AccountIdentity, AccountRecord } from '../core/accounts.js';
-import { claudeLiveOf, type ClaudeAccountLive } from '../core/claude-accounts.js';
+import { withoutSignIn, type AccountIdentity, type AccountRecord } from '../core/accounts.js';
+import { claudeLiveOf, isClaudeLoginMethod, type ClaudeAccountLive } from '../core/claude-accounts.js';
 import { claudePlanName, MAX_UNSURE, planName, type ClaudePlanFacts } from '../core/plan-name.js';
+import { StillThere } from '../core/cli-readings.js';
+import { signedOutLive } from '../core/refused-sign-ins.js';
 import type { KnownAccount } from '../core/switch-offer.js';
+import { USAGE_FAILURE, type UsageFailure } from '../core/usage-failure.js';
 
 /**
  * EACH CLAUDE ACCOUNT'S LIVE STATE (Tynn #1011), asked of Claude Code itself with prism-acp's `describe` (`claude auth status
@@ -11,8 +14,8 @@ import type { KnownAccount } from '../core/switch-offer.js';
  * mismatch with typed differences). Nothing is read from a credential file; nothing the CLI said is parsed as text.
  *
  * An account with its own directory is described there. The default home is described once, and its status belongs only to the
- * default-home account whose email it reports: another default-home account is not signed in now, and is shown with no live
- * state rather than someone else's. A describe that fails says nothing.
+ * default-home account whose email it reports: another default-home account is shown as elsewhere (Tynn #1325), with nothing of
+ * someone else's state; nobody signed in there is signed out for each of them. A describe that fails says nothing.
  */
 export interface ClaudeAccountsLivePorts {
     readonly accounts: () => readonly AccountRecord[];
@@ -23,6 +26,7 @@ export interface ClaudeAccountsLivePorts {
     readonly recordIdentity: (id: string, identity: AccountIdentity) => Promise<void>;
     /** Something shown changed: windows re-read the accounts. */
     readonly changed: () => void;
+    readonly signedOut?: SignedOutBook;
 }
 
 const sameEmail = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
@@ -45,18 +49,41 @@ function codexHomeOwner(home: readonly AccountRecord[], status: CodexStatus): Ac
  * named yet, when it is no other default-home account's (the rule the book uses for who signed in, `recordSignedIn`).
  * `null` when Claude Code could not be asked: the caller says so and guesses nothing.
  */
-export async function claudeSignedInNow(account: AccountRecord, ports: Pick<ClaudeAccountsLivePorts, 'accounts' | 'defaultDir'> & { readonly describe: (configDir: string | null) => Promise<{ readonly signedIn: boolean; readonly email?: string | null }> }): Promise<boolean | null> {
+export async function claudeSignedInNow(account: AccountRecord, ports: WhoIsSignedIn): Promise<boolean | null> {
+    const whose = await whoseSignIn(account, ports);
+    return whose === null ? null : whose === 'its';
+}
+
+type WhoIsSignedIn = Pick<ClaudeAccountsLivePorts, 'accounts' | 'defaultDir'> & { readonly describe: (configDir: string | null) => Promise<{ readonly signedIn: boolean; readonly email?: string | null }> };
+
+/** The sign-in where this account is asked: its own, nobody's, or another account's (only the default home has those). `null`: not known. */
+async function whoseSignIn(account: AccountRecord, ports: WhoIsSignedIn): Promise<'its' | 'nobody' | 'other' | null> {
     try {
-        if (account.configDir !== undefined) return (await ports.describe(account.configDir)).signedIn;
-        const status = await ports.describe(ports.defaultDir());
-        if (!status.signedIn) return false;
+        const status = await ports.describe(account.configDir ?? ports.defaultDir());
+        if (!status.signedIn) return 'nobody';
+        if (account.configDir !== undefined) return 'its';
         const home = ports.accounts().filter((a) => a.provider === account.provider && a.configDir === undefined);
-        if (account.provider === 'codex') { const owner = codexHomeOwner(home, status); return owner === 'unknown' ? null : owner?.id === account.id; }
-        const owner = home.find((a) => sameEmail(a.identity.email, status.email)) ?? home.find((a) => a.identity.email === null);
-        return owner?.id === account.id;
+        const owner = account.provider === 'codex' ? codexHomeOwner(home, status) : home.find((a) => sameEmail(a.identity.email, status.email)) ?? home.find((a) => a.identity.email === null);
+        return owner === 'unknown' ? null : owner?.id === account.id ? 'its' : 'other';
     } catch {
         return null;
     }
+}
+
+/**
+ * Why an account's usage cannot be read here now, asked of its provider's CLI afresh; `null`: it can. Nobody signed in to the default home
+ * is signed out, for every account of it: only somebody else's sign-in there is "on another account" (Tynn #1325).
+ */
+export async function usageReadRefusal(account: AccountRecord, ports: WhoIsSignedIn): Promise<UsageFailure | null> {
+    const cli = account.provider === 'codex' ? 'Codex' : 'Claude Code';
+    // A Codex account of its own is asked there, and says itself when it is signed out (Tynn #1190); in the main home, only the one signed in.
+    if (account.provider === 'codex' && account.configDir !== undefined) return null;
+    const whose = await whoseSignIn(account, ports);
+    if (whose === 'its') return null;
+    if (whose === null) return { code: USAGE_FAILURE.whoUnknown, detail: `${cli} could not be asked who is signed in` };
+    return whose === 'other'
+        ? { code: USAGE_FAILURE.homeOtherAccount, detail: `${cli}'s default home is signed in to another account now` }
+        : { code: USAGE_FAILURE.signedOut, detail: `${cli} says nobody is signed in here` };
 }
 
 /**
@@ -70,27 +97,86 @@ export function claudeSignedInByView(account: Pick<AccountRecord, 'id' | 'provid
     return accounts.some((a) => a.provider === account.provider && a.configDir === undefined && view[a.id]?.signedIn === true) ? false : null;
 }
 
+/** How old the last answer of a folder may be when that folder is not free to ask again: a reading asks as it begins, and is over sooner than this. */
+export const SAID_LATELY_MS = 120_000;
+
+export interface WhoPorts<T> {
+    readonly ask: (dir: string | null) => Promise<T>;
+    /** A turn in that folder; it fails as `StillThere` when none came in `waitMs`. */
+    readonly turn: (dir: string | null, ask: () => Promise<T>, waitMs: number) => Promise<T>;
+    readonly log: (line: string) => void;
+}
+
+/**
+ * WHO IS SIGNED IN IN A FOLDER, ASKED IN TURN (Tynn #1378), and what was said last. The person's Switch waits a moment for a reading there
+ * to leave; when it stays, nothing is run beside it: the reading asked the same question as it began, and that answer counts.
+ */
+export class WhoSignedIn<T> {
+    readonly #p: WhoPorts<T>;
+    readonly #said = new Map<string | null, { readonly status: T; readonly at: number }>();
+    /** Counts the sign-ins and sign-outs: an answer from before one says nothing after it. */
+    #changes = 0;
+
+    constructor(ports: WhoPorts<T>) { this.#p = ports; }
+
+    /** Asked by what has its turn there already. */
+    async ask(dir: string | null): Promise<T> {
+        const changes = this.#changes, status = await this.#p.ask(dir);
+        if (changes === this.#changes) this.#said.set(dir, { status, at: Date.now() });
+        return status;
+    }
+
+    inTurn(dir: string | null, waitMs = Infinity): Promise<T> { return this.#p.turn(dir, () => this.ask(dir), waitMs); }
+
+    /** For the person's own press. Fails when the folder is not free and nothing was said there lately. */
+    async soon(dir: string | null, waitMs: number): Promise<T> {
+        try { return await this.inTurn(dir, waitMs); } catch (error) {
+            const said = error instanceof StillThere ? this.#said.get(dir) : undefined;
+            if (said === undefined || Date.now() - said.at > SAID_LATELY_MS) throw error;
+            this.#p.log(`accounts: a folder was not free in ${waitMs / 1000} s; who is signed in there is what was said ${Math.round((Date.now() - said.at) / 1000)} s ago`);
+            return said.status;
+        }
+    }
+
+    /** Somebody signs in or out: what was said before is over. */
+    forget(): void { this.#changes += 1; this.#said.clear(); }
+}
+
 /** What an offer of a switch needs of each account: only one the last read says is signed in is offered (Tynn #1160; Codex, issue #860), and paid by a subscription (Tynn #1205). */
 export function accountsToOffer(all: readonly AccountRecord[], views: Readonly<Partial<Record<string, Readonly<Record<string, NonNullable<PaymentFacts['live']> & { readonly signedIn: boolean }>>>>>): KnownAccount[] {
     return all.map((a) => ({ id: a.id, provider: a.provider, label: a.label, signedIn: claudeSignedInByView(a, all, views[a.provider] ?? {}), payment: accountPayment({ live: views[a.provider]?.[a.id], plan: a.identity.plan, method: a.method }), ...(a.identity.email === null && a.configDir === undefined && views[a.provider]?.[a.id] === undefined ? { nobody: true as const } : {}) }));
 }
 
+/** The accounts whose last read ended in signed out, and what a look at them says of that (Tynn #1325). */
+export interface SignedOutBook {
+    readonly mark: () => number;
+    readonly told: (id: string, signedIn: boolean, since: number) => void;
+    readonly replaced: (id: string, since: number) => void;
+    readonly over: (view: Readonly<Record<string, ClaudeAccountLive>>, ids: readonly string[]) => Readonly<Record<string, ClaudeAccountLive>>;
+}
+
 /** What a read of every account of one provider says, kept and read again (the class below); `read` never rejects for one account. */
 abstract class AccountsLive {
-    protected abstract read(): Promise<Record<string, ClaudeAccountLive>>;
+    /** `since`: when it began, for the book of signed-out ones. */
+    protected abstract read(since: number, only?: string): Promise<Record<string, ClaudeAccountLive>>;
+    /** Whether that account can be asked about without the others: it has a folder of its own. */
+    protected alone(_id: string): boolean { return false; }
+    protected abstract ids(): readonly string[];
+    readonly #out: SignedOutBook | undefined;
     readonly #changed: () => void;
     #view: Readonly<Record<string, ClaudeAccountLive>> = {};
     #running: Promise<void> | null = null;
     #at = 0;
 
-    constructor(changed: () => void) { this.#changed = changed; }
+    constructor(changed: () => void, out?: SignedOutBook) { this.#changed = changed; this.#out = out; }
 
-    view(): Readonly<Record<string, ClaudeAccountLive>> { return this.#view; }
+    /** One whose read ended in signed out is signed out here too, whatever the last look said (Tynn #1325). */
+    view(): Readonly<Record<string, ClaudeAccountLive>> { return this.#out ? this.#out.over(this.#view, this.ids()) : this.#view; }
 
     /** The view now, and a refresh behind it when it is older than `maxAgeMs`: a window reading the accounts is when to ask again. */
     current(maxAgeMs: number): Readonly<Record<string, ClaudeAccountLive>> {
         this.refreshIfOlder(maxAgeMs);
-        return this.#view;
+        return this.view();
     }
 
     /** Refresh when the last one is older than `maxAgeMs` (a window opening the popover asks for this). */
@@ -98,10 +184,32 @@ abstract class AccountsLive {
         if (this.#running === null && now - this.#at >= maxAgeMs) void this.refresh();
     }
 
-    /** The view, read again first unless that was done in the last `maxAgeMs` (0: always). What it costs is said before a switch (Tynn #1205). */
-    async upToDate(maxAgeMs: number, now = Date.now()): Promise<Readonly<Record<string, ClaudeAccountLive>>> {
-        if (this.#running !== null || now - this.#at >= maxAgeMs) await this.refresh();
-        return this.#view;
+    /**
+     * The view, read again first unless that was done in the last `maxAgeMs` (0: always). What it costs is said before a switch (Tynn
+     * #1205), which waits `waitMs` at most and then goes by the last look (Tynn #1378).
+     */
+    async upToDate(maxAgeMs: number, now = Date.now(), waitMs = Infinity): Promise<Readonly<Record<string, ClaudeAccountLive>>> {
+        if (this.#running !== null || now - this.#at >= maxAgeMs) {
+            const read = this.refresh();
+            let late: ReturnType<typeof setTimeout> | undefined;
+            if (waitMs === Infinity) await read;
+            else try { await Promise.race([read, new Promise<void>((go) => { late = setTimeout(go, waitMs); })]); } finally { clearTimeout(late); }
+        }
+        return this.view();
+    }
+
+    /** One account's state, asked now: its own folder alone where it has one, so a switch does not wait for every account's. */
+    async nowOf(id: string): Promise<ClaudeAccountLive | undefined> {
+        if (this.#running !== null || !this.alone(id)) return (await this.upToDate(0))[id];
+        const since = this.#out?.mark() ?? 0;
+        const live = (await this.read(since, id))[id];
+        if (live) {
+            const same = JSON.stringify(live) === JSON.stringify(this.#view[id]);
+            this.#view = { ...this.#view, [id]: live };
+            this.#out?.told(id, live.signedIn, since);
+            if (!same) this.#changed();
+        }
+        return this.view()[id];
     }
 
     /**
@@ -125,9 +233,11 @@ abstract class AccountsLive {
     #again: Promise<void> | null = null;
 
     async #refresh(): Promise<void> {
-        const next = await this.read();
+        const since = this.#out?.mark() ?? 0;
+        const next = await this.read(since);
         const before = JSON.stringify(this.#view);
         this.#view = next;
+        for (const [id, live] of Object.entries(next)) { if (live.elsewhere) this.#out?.replaced(id, since); else this.#out?.told(id, live.signedIn, since); }
         if (JSON.stringify(next) !== before) this.#changed();
     }
 }
@@ -135,16 +245,20 @@ abstract class AccountsLive {
 export class ClaudeAccountsLive extends AccountsLive {
     readonly #p: ClaudeAccountsLivePorts;
 
-    constructor(ports: ClaudeAccountsLivePorts) { super(ports.changed); this.#p = ports; }
+    constructor(ports: ClaudeAccountsLivePorts) { super(ports.changed, ports.signedOut); this.#p = ports; }
+    protected ids(): readonly string[] { return this.#p.accounts().filter((a) => a.provider === 'claude').map((a) => a.id); }
 
-    protected async read(): Promise<Record<string, ClaudeAccountLive>> {
-        const claude = this.#p.accounts().filter((a) => a.provider === 'claude');
+    protected override alone(id: string): boolean { return this.#p.accounts().some((a) => a.id === id && a.provider === 'claude' && a.configDir !== undefined); }
+
+    protected async read(since: number, only?: string): Promise<Record<string, ClaudeAccountLive>> {
+        // Nobody signs in to Claude on a cloud account (Tynn #752) or with an API key (Tynn #1452): Claude Code has nothing to say of it.
+        const claude = this.#p.accounts().filter((a) => a.provider === 'claude' && !withoutSignIn(a));
         const next: Record<string, ClaudeAccountLive> = {};
         const tell = async (account: AccountRecord, status: ClaudeAccountStatus & ClaudePlanFacts, configDir: string | null) => {
             const selection: ClaudeAccountSelection = {
                 configDir,
                 // What the person chose; a default-home account never chose, so the CLI's own answer is what it expects.
-                method: account.method ?? (status.method === 'console' ? 'console' : 'subscription'),
+                method: isClaudeLoginMethod(account.method) ? account.method : (status.method === 'console' ? 'console' : 'subscription'),
                 ...(account.identity.email ? { email: account.identity.email } : {}),
             };
             next[account.id] = claudeLiveOf(status, claudeAccounts.compare(selection, status));
@@ -155,16 +269,22 @@ export class ClaudeAccountsLive extends AccountsLive {
             const plan = same && told === MAX_UNSURE && (earlier === 'Ultra' || earlier === 'Max') ? earlier : told;
             if (status.email && !(same && plan === had)) await this.#p.recordIdentity(account.id, { name: same ? account.identity.name : null, email: status.email, plan }).catch(() => undefined);
         };
-        await Promise.all(claude.filter((a) => a.configDir !== undefined).map(async (account) => {
-            try { await tell(account, await this.#p.describe(account.configDir!), account.configDir!); } catch { /* says nothing */ }
-        }));
-        const home = claude.filter((a) => a.configDir === undefined);
+        // One after another (Tynn #1378): each is a start of Claude Code in an account's folder.
+        for (const account of claude) {
+            if (account.configDir === undefined || (only !== undefined && account.id !== only)) continue;
+            try { await tell(account, await this.#p.describe(account.configDir), account.configDir); } catch { /* says nothing */ }
+        }
+        const home = only === undefined ? claude.filter((a) => a.configDir === undefined) : [];
         if (home.length > 0) {
             const dir = this.#p.defaultDir();
             try {
                 const status = await this.#p.describe(dir);
                 const owner = home.find((a) => sameEmail(a.identity.email, status.email));
                 if (owner) await tell(owner, status, dir);
+                // Nobody at all: every account of the main folder is signed out (Tynn #1325). One nobody has named yet never was signed in.
+                if (!status.signedIn) for (const a of home) { this.#p.signedOut?.told(a.id, false, since); if (a.identity.email !== null) await tell(a, status, dir); }
+                // Somebody else: each account it is not says so; of one nobody has named yet, what was said before is over.
+                else for (const a of home) if (a !== owner) { if (a.identity.email !== null) next[a.id] = signedOutLive(undefined, true); else this.#p.signedOut?.replaced(a.id, since); }
             } catch { /* says nothing */ }
         }
         return next;
@@ -177,6 +297,7 @@ export interface CodexAccountsLivePorts {
     readonly describe: (configDir: string | null) => Promise<CodexStatus>;
     readonly recordIdentity: (id: string, identity: AccountIdentity) => Promise<void>;
     readonly changed: () => void;
+    readonly signedOut?: SignedOutBook;
 }
 interface CodexStatus { readonly signedIn: boolean; readonly email?: string | null; readonly subscriptionType?: string }
 
@@ -190,7 +311,7 @@ const codexLive = (status: CodexStatus): ClaudeAccountLive => ({
  * EACH CODEX ACCOUNT'S STATE (Tynn #1190), asked of Codex in its own folder, and once in the main home. That one holds ONE sign-in, so
  * every other account listed there from an earlier switch IS signed out and says so, with Sign in as its one action.
  */
-export async function codexAccountStates(ports: Omit<CodexAccountsLivePorts, 'changed'>): Promise<Record<string, ClaudeAccountLive>> {
+export async function codexAccountStates(ports: Omit<CodexAccountsLivePorts, 'changed' | 'signedOut'>): Promise<Record<string, ClaudeAccountLive>> {
     const codex = ports.accounts().filter((a) => a.provider === 'codex');
     const next: Record<string, ClaudeAccountLive> = {};
     const home = codex.filter((a) => a.configDir === undefined);
@@ -210,7 +331,7 @@ export async function codexAccountStates(ports: Omit<CodexAccountsLivePorts, 'ch
                 const status = await ports.describe(null);
                 const owner = codexHomeOwner(home, status);
                 if (owner === 'unknown') return;
-                for (const account of home) next[account.id] = codexLive(account.id === owner?.id ? status : { signedIn: false });
+                for (const account of home) next[account.id] = account.id === owner?.id ? codexLive(status) : signedOutLive(undefined, status.signedIn);
             } catch { /* says nothing */ }
         })(),
     ]);
@@ -219,6 +340,7 @@ export async function codexAccountStates(ports: Omit<CodexAccountsLivePorts, 'ch
 
 export class CodexAccountsLive extends AccountsLive {
     readonly #p: CodexAccountsLivePorts;
-    constructor(ports: CodexAccountsLivePorts) { super(ports.changed); this.#p = ports; }
+    constructor(ports: CodexAccountsLivePorts) { super(ports.changed, ports.signedOut); this.#p = ports; }
+    protected ids(): readonly string[] { return this.#p.accounts().filter((a) => a.provider === 'codex').map((a) => a.id); }
     protected read(): Promise<Record<string, ClaudeAccountLive>> { return codexAccountStates(this.#p); }
 }

@@ -1,3 +1,4 @@
+import type { ApprovalAnswered } from '../core/approval-answering.js';
 import type { StreamEvent } from '../core/stream-event.js';
 import type { ToolOutputReply } from '../core/tool-row-bound.js';
 import type { StartRefused } from '../core/start-refused.js';
@@ -54,7 +55,7 @@ import type { HostMcp, WindowView } from './host-mcp.js';
 import type { McpToolResult } from '@particle-academy/prism-mcp';
 import { UpdatesReplica } from './updates-replica.js';
 import type { UpdateState } from './updater.js';
-import type { UpdateFailedRecord } from './updates-host.js';
+import type { UpdateFailedRecord } from '../core/update-failed.js';
 import type { SafeModeView } from '../core/safe-mode.js';
 import type { CrashStateView, WindowBeatPayload } from '../core/crash-record.js';
 import { toWireAttachment } from './engine-wire.js';
@@ -136,7 +137,7 @@ interface Replica {
 }
 
 const EMPTY_VIEW: EngineAgentView = { probe: null, runOf: null, promptable: null, lastTurnEnd: null, turns: 0, turnsEndedThisRun: 0, recentStderr: [], refusal: null, unusableThreadId: null, models: { state: false, switch: false }, deliverable: null, inTurn: false, queued: [] };
-const EMPTY_GLOBAL: EngineGlobalView = { startedIds: [], heldLogins: [], signedOutProviders: [], pausedProviders: [], pausedAgents: {}, signedOutAgents: {}, designLoginAgents: [] };
+const EMPTY_GLOBAL: EngineGlobalView = { startedIds: [], heldLogins: [], signedOutProviders: [], pausedProviders: [], pausedAgents: {}, signedOutAgents: {} };
 const NO_ROWS: readonly TimedEvent[] = [];
 
 export class SessionEngineClient {
@@ -374,6 +375,9 @@ export class SessionEngineClient {
                 return;
             case 'updates.failed':
                 this.updates().failedInstall(payload as UpdateFailedRecord);
+                return;
+            case 'updates.noneFailed':
+                this.updates().failedInstall(null);
                 return;
             case 'takeOver.event':
                 this.takeOvers().deliver(payload as TakeOverView);
@@ -763,14 +767,6 @@ export class SessionEngineClient {
         return [...(this.#global.signedOutAgents[provider] ?? [])] as AgentId[];
     }
 
-    designLoginAgents(): AgentId[] {
-        return [...this.#global.designLoginAgents] as AgentId[];
-    }
-
-    clearDesignLogin(agentId: string): void {
-        void this.call('engine.clearDesignLogin', [agentId]);
-    }
-
     resumeLimit(provider: string, accountId?: string): void {
         void this.call('engine.resumeLimit', accountId === undefined ? [provider] : [provider, accountId]);
     }
@@ -905,8 +901,8 @@ export class SessionEngineClient {
         return this.#value('engine.deliver', [agentId, text, by], false);
     }
 
-    answerApproval(agentId: AgentId, optionId: string, note = ''): Promise<{ ok: true } | { ok: false; reason: string }> {
-        return this.#value('engine.answerApproval', [agentId, optionId, note], { ok: false, reason: NOT_CONNECTED });
+    answerApproval(agentId: AgentId, optionId: string, note = '', request?: string | null): Promise<ApprovalAnswered> {
+        return this.#value('engine.answerApproval', [agentId, optionId, note, ...(request ? [request] : [])], { ok: false, reason: NOT_CONNECTED });
     }
 
     settleParked(agentId: AgentId, decision: 'allow' | 'deny'): Promise<boolean> {

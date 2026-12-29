@@ -1,6 +1,7 @@
 import { Button, Icon, Tabs, Tooltip } from '@particle-academy/react-fancy';
 import type { ReactNode } from 'react';
 import { tabStrip, type TabsState } from '../../core/workspace-tabs.js';
+import { HiddenTabs, STATE_DOT, type StripTab } from './HiddenTabs.js';
 import { TynnLogo } from './TynnLogo.js';
 import { wsStyle } from '../workspace-colors.js';
 import { BAR_ACTION, TopBar } from './TopBar.js';
@@ -74,22 +75,20 @@ export const BUILT_IN_TAB: Readonly<Record<'home' | 'files' | 'artboard' | 'tynn
  * THE SELECTED TAB STAYS IN VIEW (scripts/one-bar-proof.mjs, 1600px with the chat pinned: the agent's own tab was scrolled
  * out of the strip). A marker inside the selected tab; React calls this when the marker is attached, i.e. when the
  * selection moves, never on a re-render, so it never fights a person scrolling the strip themselves; and when the strip's
- * own width changes (Tynn #1297): drawn before the bar's right end took its room, the name was scrolled out again.
+ * own width changes (Tynn #1297): drawn before the bar's right end took its room, the name was scrolled out again. It is the
+ * whole tab that is shown (Tynn #1306): the marker is at its end, and coming from the right only that end was.
  */
 const SHOW_SELECTED = (el: HTMLSpanElement | null): (() => void) | undefined => {
-    const show = () => el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    const tab = el?.closest('[role="tab"]');
+    const show = () => tab?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     show();
     const strip = el?.closest('[data-bar-tabs]');
     if (!strip || typeof ResizeObserver === 'undefined') return undefined;
     const sized = new ResizeObserver(show);
     sized.observe(strip);
+    const list = el?.closest('[role="tablist"]');
+    if (list) sized.observe(list);
     return () => sized.disconnect();
-};
-
-const STATE_DOT: Record<string, string> = {
-    working: 'bg-[var(--accent)]',
-    waiting: 'bg-[var(--warning)]',
-    broken: 'bg-[var(--danger)]',
 };
 
 export function WorkspaceTabs({ designed, agents, current, canDesign, hasSettings, github = false, tynn = false, storage = false, artboardWaiting = 0, onView, onAdd, onOpenAgent, planToggle, color = null, onShare, trailing, path = null }: WorkspaceTabsProps) {
@@ -100,6 +99,15 @@ export function WorkspaceTabs({ designed, agents, current, canDesign, hasSetting
     // moves between tabs with the arrow keys; the route stays the source of truth, so a pick navigates and nothing else.
     const selected = current.kind === 'agent' ? `agent:${current.id}` : current.view;
     const tab = (on: boolean) => `border-b-2 px-3 py-0 text-[12px] font-normal ${on ? `${underline} text-[var(--fg-1)] dark:text-[var(--fg-1)]` : 'border-transparent text-[var(--fg-3)] hover:border-transparent hover:text-[var(--fg-1)] dark:text-[var(--fg-3)] dark:hover:text-[var(--fg-1)]'}`;
+    const strip = tabStrip(designed, agents, { github, tynn, storage }).filter((t) => (t.kind === 'add' ? canDesign : t.kind === 'settings' ? hasSettings : true));
+    /** The same tabs by name, for the menu of those out of view. */
+    const named = strip.map((t): StripTab => {
+        if (t.kind === 'add') return { value: 'add', name: 'New tab', icon: 'plus' };
+        if (t.kind === 'agent') return { value: `agent:${t.id}`, name: t.name, state: agents.find((a) => a.id === t.id)?.state ?? 'idle' };
+        if (t.kind === 'designed') return { value: `tab:${t.id}`, name: t.name };
+        const value = t.kind === 'dashboard' ? 'home' : t.kind;
+        return { value, name: value === 'artboard' && artboardWaiting > 0 ? `ArtBoard · ${artboardWaiting} waiting` : BUILT_IN_TAB[value].label, icon: BUILT_IN_TAB[value].icon };
+    });
     const tail = (
         <>
             {trailing}
@@ -119,12 +127,12 @@ export function WorkspaceTabs({ designed, agents, current, canDesign, hasSetting
         <TopBar color={color} style={wsStyle(color)} attrs={{ 'data-workspace-tabs': '', ...(color ? { 'data-workspace-color': color } : {}) }} trailing={trailing || onShare || planToggle ? tail : null}>
             {/* TABS, NOT BUTTONS (the owner, 2026-11-01: "those should not be buttons, it's a menu"). The + stays a Button: it
                 is an action, sitting where the owner put it (just before Settings); the arrow keys skip it. */}
-            <Tabs activeTab={selected} onTabChange={(v) => (v.startsWith('agent:') ? onOpenAgent(v.slice('agent:'.length)) : onView(v))} className="flex min-w-0 items-stretch">
-            <Tabs.List className="items-stretch border-b-0">
-            {tabStrip(designed, agents, { github, tynn, storage }).filter((t) => (t.kind === 'add' ? canDesign : t.kind === 'settings' ? hasSettings : true)).map((t) => {
+            <Tabs activeTab={selected} onTabChange={(v) => { if (v.startsWith('agent:')) onOpenAgent(v.slice('agent:'.length)); else onView(v); }} className="flex min-w-0 items-stretch">
+            <Tabs.List className="min-w-0 items-stretch overflow-x-auto overflow-y-hidden border-b-0">
+            {strip.map((t) => {
                 if (t.kind === 'add') {
                     return (
-                        <Button variant="ghost" size="xs" labelClassName="contents" key="add" type="button" data-workspace-tab="add" aria-label="New tab" title="New tab — design it with panels" onClick={onAdd} className="flex items-center border-b-2 border-transparent px-2 text-[var(--fg-3)] hover:text-[var(--fg-1)]">
+                        <Button variant="ghost" size="xs" labelClassName="contents" key="add" type="button" data-workspace-tab="add" aria-label="New tab" title="New tab — design it with panels" onClick={onAdd} className="flex shrink-0 items-center border-b-2 border-transparent px-2 text-[var(--fg-3)] hover:text-[var(--fg-1)]">
                             <Icon name="plus" size="xs" />
                         </Button>
                     );
@@ -135,7 +143,7 @@ export function WorkspaceTabs({ designed, agents, current, canDesign, hasSetting
                     return (
                         <Tabs.Tab key={`agent:${t.id}`} value={`agent:${t.id}`} data-workspace-tab={`agent:${t.id}`} title={on ? `${t.name} · ${state}${path ? ` · ${path}` : ''}` : `${t.name} · ${state}`} className={`flex shrink-0 items-center gap-1.5 ${tab(on)}`}>
                             <span data-agent-state={state} className={`size-1.5 rounded-full ${STATE_DOT[state] ?? 'bg-[var(--fg-4)]'}`} />
-                            <span data-tab-name="" className="@max-[640px]:max-w-40 @max-[640px]:truncate">{t.name}</span>
+                            <span data-tab-name="" className="@max-[820px]:max-w-40 @max-[820px]:truncate @max-[640px]:max-w-24">{t.name}</span>
                             {on ? <span ref={SHOW_SELECTED} aria-hidden="true" /> : null}
                         </Tabs.Tab>
                     );
@@ -169,6 +177,7 @@ export function WorkspaceTabs({ designed, agents, current, canDesign, hasSetting
             })}
             </Tabs.List>
             </Tabs>
+            <HiddenTabs tabs={named} />
         </TopBar>
     );
 }

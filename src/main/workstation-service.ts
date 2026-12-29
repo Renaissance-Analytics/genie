@@ -1,4 +1,4 @@
-import { ensureWorkstation, identityFrom, registerWorkstationAgain, type RegisterAgainResult, type EnsureWorkstationPorts, type EnsureWorkstationResult, type IdentityStore, type LegacyIdentity, type WorkstationIdentity } from './workstation-identity.js';
+import { addWorkstationAgain, buildWorkstationAuthHeader, ensureWorkstation, identityFrom, REMOVED_FROM_TYNN, registerWorkstationAgain, type RegisterAgainResult, type EnsureWorkstationPorts, type EnsureWorkstationResult, type IdentityStore, type LegacyIdentity, type WorkstationIdentity } from './workstation-identity.js';
 
 /**
  * THIS MACHINE'S KEY, AND WHAT IT SIGNS, ARE THE HOST'S (P3.4; plan §13). The relay lives in the window until P5, so a window asks the host to sign. No method returns the key, and an
@@ -14,6 +14,8 @@ export interface WorkstationServiceOptions {
     readonly now?: () => number;
     /** What each registration sent and what Tynn answered, for the lifecycle log (beta.61.1). */
     readonly log?: (line: string) => void;
+    /** Whether Tynn says, to a call signed with this header, that the machine was removed (Tynn #1293). No answer, and any other one, is `false`. */
+    readonly removedAtTynn?: (host: string, workstationId: string, authHeader: string) => Promise<boolean>;
 }
 
 /** The answers a window, or a window's own engine, reads. */
@@ -23,6 +25,9 @@ export interface WorkstationPort {
     authHeader(host: string): Promise<string>;
     ensure(options: { readonly host: string; readonly legacy?: LegacyIdentity | null }): Promise<EnsureWorkstationResult>;
     legacyDone(host: string): Promise<string | null>;
+    /** Tynn said that this machine, as it was known there, is removed (Tynn #1293): kept until it is added again. */
+    markRemoved?(host: string, workstationId: string): Promise<void>;
+    addAgain?(host: string): Promise<EnsureWorkstationResult>;
 }
 
 export class WorkstationService implements WorkstationPort {
@@ -70,7 +75,25 @@ export class WorkstationService implements WorkstationPort {
         return run;
     }
 
-    #ensureOne(options: { readonly host: string; readonly legacy?: LegacyIdentity | null }): Promise<EnsureWorkstationResult> {
+    /** What was removed and could not be written down is still not put back while this host runs. */
+    readonly #removed = new Set<string>();
+    async #isRemoved(host: string): Promise<boolean> { return this.#removed.has(host) || (await this.#options.store.removed?.(host)) === true; }
+    async #keepRemoved(host: string, workstationId: string): Promise<void> {
+        if ((await this.#options.store.recorded?.(host)) !== workstationId) return;
+        this.#removed.add(host);
+        this.#options.log?.(`tynn registration: Tynn says workstation ${workstationId} was removed; it stays off until it is added again`);
+        await this.#options.store.markRemoved?.(host, workstationId).catch((error: unknown) => this.#options.log?.(`tynn registration: that could not be written down: ${error instanceof Error ? error.message : String(error)}`));
+    }
+
+    async #ensureOne(options: { readonly host: string; readonly legacy?: LegacyIdentity | null }): Promise<EnsureWorkstationResult> {
+        // Off Tynn until somebody adds it again (Tynn #1293): not asked, not registered.
+        if (await this.#isRemoved(options.host)) return { ok: false, removed: true, reason: REMOVED_FROM_TYNN };
+        const result = await ensureWorkstation(this.#ports(options));
+        if (!result.ok && result.removed) await this.#keepRemoved(options.host, (await this.#options.store.recorded?.(options.host)) ?? '');
+        return result;
+    }
+
+    #ports(options: { readonly host: string; readonly legacy?: LegacyIdentity | null }): EnsureWorkstationPorts {
         const legacy = options.legacy ?? null;
         const clock = this.#options.now ?? Date.now;
         const request: EnsureWorkstationPorts['request'] = async (path, init) => {
@@ -95,25 +118,45 @@ export class WorkstationService implements WorkstationPort {
                 throw error;
             }
         };
-        return ensureWorkstation({
+        return {
             host: () => options.host,
             hostname: this.#options.hostname,
             request,
             store: this.#options.store,
             machineKey: this.#options.machineKey,
             legacy: async () => legacy,
+            removedAtTynn: async (identity) => (await this.#options.removedAtTynn?.(options.host, identity.workstationId, buildWorkstationAuthHeader(identity.privateKeyPem, identity.workstationId, clock())).catch(() => false)) === true,
             // Each proof's second is later than the last one's, so no two proofs are the same signature.
             now: () => {
                 const second = Math.max(Math.floor(clock() / 1000), this.#lastProofSecond + 1);
                 this.#lastProofSecond = second;
                 return second * 1000;
             },
+        };
+    }
+
+    markRemoved(host: string, workstationId: string): Promise<void> {
+        const run = this.#registering.then(() => this.#keepRemoved(host, workstationId));
+        this.#registering = run.catch(() => {});
+        return run;
+    }
+
+    addAgain(host: string): Promise<EnsureWorkstationResult> {
+        const run = this.#registering.then(async (): Promise<EnsureWorkstationResult> => {
+            // Pressed twice, or added elsewhere meanwhile: it is there.
+            const there = (await this.#isRemoved(host)) ? null : await this.recorded(host);
+            if (there !== null) return { ok: true, status: 'exists', workstationId: there };
+            const result = await addWorkstationAgain(this.#ports({ host }));
+            if (result.ok) this.#removed.delete(host);
+            return result;
         });
+        this.#registering = run.catch(() => {});
+        return run;
     }
 
     /** This machine registered again with a new key, its old one gone (workstation-identity.ts `registerWorkstationAgain`); one registration at a time, as `ensure`. */
     registerAgain(host: string): Promise<RegisterAgainResult> {
-        const run = this.#registering.then(() => registerWorkstationAgain({
+        const run = this.#registering.then(async (): Promise<RegisterAgainResult> => (await this.#isRemoved(host)) ? { ok: false, reason: `${REMOVED_FROM_TYNN}.` } : registerWorkstationAgain({
             host: () => host,
             hostname: this.#options.hostname,
             request: async (path, init) => {

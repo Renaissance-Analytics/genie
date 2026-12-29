@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -9,6 +9,7 @@ import { HUMAN } from '../src/core/inbox.js';
 import { V1_UNREAD_WINDOW_MS, planV1InboxImport, sequenceV1Mail, type V1Inbox } from '../src/core/v1-inbox.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import { readV1Inbox } from '../src/main/v1-inbox.js';
+import { rmHomeSync } from './helpers/mail.js';
 
 /**
  * IMPORTING GENIE 1's AGENTINBOX. The planner and the sequencer are pure; the reader opens a database built here
@@ -40,7 +41,7 @@ const inbox = (over: Partial<V1Inbox> = {}): V1Inbox => ({
 describe('readV1Inbox', () => {
     let dir: string;
     beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'genie2-v1-inbox-')); });
-    afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
+    afterEach(() => { rmHomeSync(dir, { recursive: true, force: true }); });
 
     it("reads messages, cursors, attachment metadata, who each inbox id is (the row's own id, or its terminal's meta.agent_id), and the bytes from v1's store — without writing the database", () => {
         const file = join(dir, 'genie.db');
@@ -142,7 +143,7 @@ describe('sequenceV1Mail', () => {
 describe('InboxStore.importFromV1', () => {
     let dir: string;
     beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'genie2-v1-inbox-store-')); });
-    afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
+    afterEach(() => { rmHomeSync(dir, { recursive: true, force: true }); });
 
     it('bytes that do not match their hash are not stored: the attachment is left off and noted', async () => {
         const store = await InboxStore.open(dir);

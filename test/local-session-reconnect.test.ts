@@ -64,6 +64,24 @@ async function connected() {
 
 afterEach(() => { vi.useRealTimers(); });
 
+describe('an API key while the link is down (Tynn #1452)', () => {
+    it('is refused at once and never sent later, when the form it was typed in may be long closed', async () => {
+        const { d, session } = await connected();
+        const said: unknown[] = [], KEY = 'made-up-key-one-1452', keep = () => { void session.keepAccountKey!({ kind: 'add', label: 'Work key' }, KEY).then((r) => { said.push(r); }); };
+        // CONTROL: with the link up it goes.
+        d.reply(() => ({ ok: true, id: 'account_9' }));
+        keep(); await tick();
+        expect(said).toEqual([{ ok: true, id: 'account_9' }]);
+        d.drop();
+        keep(); await tick();
+        expect(said[1]).toEqual({ ok: false, reason: expect.any(String) });
+        await tick(20_000);
+        expect(session.control.state().phase).toBe('ready');
+        expect(d.calls.filter((c) => c.method === 'accounts.keepKey')).toHaveLength(1);
+        expect(JSON.stringify(said)).not.toContain(KEY);
+    });
+});
+
 describe('a dropped link comes back by itself', () => {
     it('it is never failed: it reconnects, and what was read is read again', async () => {
         const { d, session } = await connected();

@@ -1,7 +1,9 @@
+import type { DeckItem } from '../core/deck.js';
 import type { HostUpdateAnswer } from '../core/protocol-version.js';
 import { randomBytes } from 'node:crypto';
 import { PairApprovals, type PairConfirm } from '../core/pair-confirm.js';
 import type { DriveMode } from '../core/connected-here.js';
+import type { MachineLockView } from '../core/machine-lock.js';
 import { Baton, PairingPins, type PinEnded } from '../core/remote.js';
 import { ACTIVITY_LOG_EVENT, COMPLIANCE_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, type CallContext, type RemoteMethod, type ServerTransport } from '../core/remote-protocol.js';
 import type { LocalUploads } from './local-uploads.js';
@@ -152,6 +154,12 @@ export interface RemoteAccessStatus {
     readonly url: string | null;
     readonly unavailable: string | null;
     readonly locked: boolean;
+    /** A cloud machine, which is never locked (Tynn #1323); absent = it can be. */
+    readonly neverLocks?: boolean;
+    /** This machine is locked at Tynn (Tynn #1351): no paired device is let in. Absent = it is not. */
+    readonly machineLock?: MachineLockView;
+    /** Said with a lock: this genie-host can ask Tynn about it at once (Tynn #1355). */
+    readonly asksLock?: boolean;
     readonly pin: { code: string; expiresAt: number } | null;
     /** Why the last PIN went without pairing (Tynn #751); absent from an older host = not said. */
     readonly pinEnded?: PinEnded | null;
@@ -181,6 +189,8 @@ export interface RemoteAccessHostOptions {
     readonly createLocalUploads?: () => LocalUploads | Promise<LocalUploads>;
     /** What one of this machine's windows adds to its own snapshot (its renderer notice); null = nothing. Never a remote connection's. */
     readonly localSnapshot?: (connectionId: string) => Readonly<Record<string, unknown>> | null;
+    /** What this host survived (Tynn #1362), as a window here or elsewhere is told it; RemoteHost asks who may see it. */
+    readonly hostErrors?: (here: boolean) => readonly DeckItem[];
     /** Mail between the owner's workstations (P9): given to the RemoteHost as it is made, so no call finds it missing. */
     readonly crossStation?: CrossStationPort;
     /** Mail from a share link's guests' agents (Tynn #1268), given as `crossStation` is. */
@@ -217,6 +227,7 @@ export class RemoteAccessHost {
             ...(options.requestUpdate ? { requestUpdate: options.requestUpdate } : {}),
             ...(options.createLocalUploads ? { createLocalUploads: options.createLocalUploads } : {}),
             ...(options.localSnapshot ? { localSnapshot: options.localSnapshot } : {}),
+            ...(options.hostErrors ? { hostErrors: options.hostErrors } : {}),
             ...(options.crossStation ? { crossStation: options.crossStation } : {}),
             ...(options.guestMail ? { guestMail: options.guestMail, guestMailOff: await GuestMailOff.open(options.home) } : {}),
         });
@@ -225,7 +236,7 @@ export class RemoteAccessHost {
 
     status(): RemoteAccessStatus {
         const r = this.remote;
-        return { host: r.hostName, url: r.url(), unavailable: r.unavailable(), locked: r.locked(), pin: r.activePin(), pinEnded: r.pinEnded(), devices: r.devices(), connections: r.connections(), pairRequests: this.pairing.requests() };
+        return { host: r.hostName, url: r.url(), unavailable: r.unavailable(), locked: r.locked(), ...(r.neverLocks() ? { neverLocks: true } : {}), ...(r.machineLock() ? { machineLock: r.machineLock()! } : {}), ...(r.asksLock() ? { asksLock: true } : {}), pin: r.activePin(), pinEnded: r.pinEnded(), devices: r.devices(), connections: r.connections(), pairRequests: this.pairing.requests() };
     }
 
     issuePin(options: { replaces?: string } = {}): { code: string; expiresAt: number } {
@@ -268,6 +279,12 @@ export class RemoteAccessHost {
     async close(): Promise<void> {
         await this.#devices.flushed();
     }
+}
+
+/** Tynn's word on whether this is a cloud machine, given to the lock (Tynn #1323). Not known (`null`) lifts nothing and refuses nothing. */
+export function cloudNeverLocks(access: RemoteAccessHost, cloud: boolean | null, log: (message: string) => void): void {
+    if (cloud === null) return;
+    if (access.remote.setNeverLocks(cloud)) log(`remote: changes are allowed on ${access.remote.hostName} again: Tynn says it is a cloud machine, where they are never blocked`);
 }
 
 /** What genie-host tells its local windows about remote access. */
@@ -316,6 +333,7 @@ export class RemoteAccessService {
             case 'revokeDevice': return a.revokeDevice(String(args[0]));
             case 'lock': a.lock(); return true;
             case 'unlock': a.unlock(); return true;
+            case 'askLock': await a.remote.askLock(); return true;
             case 'setMode': {
                 const [label, mode] = args;
                 if (typeof label !== 'string' || (mode !== 'view' && mode !== 'control')) throw new Error('setMode names a person and view or control');

@@ -32,7 +32,7 @@ function fakes() {
             cancel: (id, intent) => { calls.push(`cancel:${id}:${intent ?? '-'}`); return { ok: true }; },
             resumeLimit: (provider) => { calls.push(`resume-limit:${provider}`); },
             prompt: (id, text) => { calls.push(`prompt:${id}:${text}`); return true; },
-            answerApproval: (id, opt, note) => { calls.push(`approve:${id}:${opt}${note ? `:${note}` : ''}`); return { ok: true as const }; },
+            answerApproval: (id, opt, note, request) => { calls.push(`approve:${id}:${opt}${note ? `:${note}` : ''}${request ? ` for ${request}` : ''}`); return { ok: true as const }; },
             subscribe: (cb) => { listeners.agent.add(cb); return () => listeners.agent.delete(cb); },
         },
         registerAgent: async (workspaceId, input) => { calls.push(`register:${workspaceId}:${input.name}:${input.provider}`); return { ok: true, id: 'agent_new', name: input.name }; },
@@ -69,6 +69,8 @@ function fakes() {
         agentOps: {
             restart: async (id, kind) => { calls.push(`agent-restart:${id}:${kind}`); return { ok: true, kind }; },
             repairClaudeConfig: async (id, agreed) => { calls.push(`agent-repair:${id}:${String(agreed)}`); return { ok: true, done: true, put: null }; },
+            switchOffCodexEntry: async (id, agreed) => { calls.push(`agent-switch-off:${id}:${String(agreed)}`); return { ok: true, done: true, off: [] }; },
+            putBackCodexEntry: async (id, entry) => { calls.push(`agent-put-back:${id}:${entry}`); return { ok: true, words: '' }; },
             previewDelete: async () => ({ ok: true, plan: { outcome: 'unmount', removes: [], keeps: [], external: [] } }),
             delete: async (id, outcome) => { calls.push(`agent-delete:${id}:${outcome}`); return { ok: true, plan: { outcome, removes: [], keeps: [], external: [] } }; },
             switchDriver: async (id, to) => { calls.push(`agent-switch:${id}:${to}`); return { ok: true, from: 'claude', to }; },
@@ -78,6 +80,7 @@ function fakes() {
             setAccessAgents: async (id, ids) => { calls.push(`agent-chosen:${id}:${ids === null ? 'off' : ids.join(',')}`); return { ok: true }; },
             models: async (id, refresh) => { calls.push(`agent-models:${id}:${refresh}`); return { ok: true }; },
             renewTynnKey: async (id, revokeUnused) => { calls.push(`agent-renew-tynn-key:${id}:${String(revokeUnused)}`); return { ok: true, made: true }; },
+            settleTynnSync: async (...asked) => { calls.push(`agent-sync:${JSON.stringify(asked)}`); return { ok: true }; },
             setAutoApprove: async (id, on) => { calls.push(`agent-auto:${id}:${on}`); return { ok: true }; },
             setManageTabs: async (id, on) => { calls.push(`agent-tabs:${id}:${on}`); return { ok: true }; },
             setDrivePages: async (id, on) => { calls.push(`agent-pages:${id}:${on}`); return { ok: true }; },
@@ -119,9 +122,11 @@ describe('invoke', () => {
         expect(await api.invoke('answerApproval', ['agent_a', 'allow'])).toEqual({ ok: true });
         // An approval's note crosses the wire too (beta.33 item 16): a remote window's rejection reaches the agent.
         expect(await api.invoke('answerApproval', ['agent_a', 'deny', 'not that file'])).toEqual({ ok: true });
+        // And the request it was shown for (Tynn #1332).
+        expect(await api.invoke('answerApproval', ['agent_a', 'allow', '', 'req_1'])).toEqual({ ok: true });
         expect(await api.invoke('addAgent', ['tynn', { name: 'scout', purpose: 'Triage', provider: 'codex' }])).toEqual({ ok: true, id: 'agent_new' });
         // Opening starts nothing any more (q_04ce323c): no `start:` before the stop.
-        expect(f.calls).toEqual(['stop:agent_a', 'prompt:agent_a:hi', 'approve:agent_a:allow', 'approve:agent_a:deny:not that file', 'register:tynn:scout:codex']);
+        expect(f.calls).toEqual(['stop:agent_a', 'prompt:agent_a:hi', 'approve:agent_a:allow', 'approve:agent_a:deny:not that file', 'approve:agent_a:allow for req_1', 'register:tynn:scout:codex']);
         expect(api.workspaceOfAgent('agent_a')).toBe('tynn');
         expect(api.workspaceOfAgent('nope')).toBeNull();
     });
@@ -180,6 +185,20 @@ describe('invoke', () => {
         expect(await api.invoke('agents.setBudget', ['agent_a', null])).toMatchObject({ ok: true });
         expect(await api.invoke('agents.diagnose', ['agent_a'])).toMatchObject({ ok: true, diagnosis: { state: 'healthy' } });
         expect(f.calls).toEqual(['agent-restart:agent_a:fresh', 'agent-delete:agent_a:delete', 'agent-switch:agent_a:codex', 'agent-budget:agent_a:null']);
+    });
+
+    it('agents.settleTynnSync takes a known setting, whose value, and what was shown, and nothing else (Tynn #1005)', async () => {
+        const f = fakes();
+        const api = buildHostApi(f.deps);
+        for (const bad of [[], ['mine'], ['mine', 'model'], ['theirs', 'model', 'opus'], ['mine', 'threadId', 'opus'], ['tynn', 'model', 7], ['tynn', ['model'], 'opus'], ['allow'], ['allow', null, ''], ['keep', null, 7]]) {
+            expect(await api.invoke('agents.settleTynnSync', ['agent_a', ...bad])).toMatchObject({ ok: false });
+        }
+        expect(f.calls).toEqual([]);
+        await api.invoke('agents.settleTynnSync', ['agent_a', 'tynn', 'model', 'opus']);
+        await api.invoke('agents.settleTynnSync', ['agent_a', 'anew']);
+        // The word on somebody else's change, by the line it was said on (Tynn #1277).
+        await api.invoke('agents.settleTynnSync', ['agent_a', 'keep', null, 'token-1']);
+        expect(f.calls).toEqual(['agent-sync:["agent_a","tynn","model","opus"]', 'agent-sync:["agent_a","anew",null,""]', 'agent-sync:["agent_a","keep",null,"token-1"]']);
     });
 
     it('agents.renewTynnKey revokes an unused key only for an explicit true (Tynn #1289)', async () => {

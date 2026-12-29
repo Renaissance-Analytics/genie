@@ -19,8 +19,9 @@ import { SessionHost, type DriverFor } from '../src/main/session-host.js';
  * `local_agent` task running; the new process reported it `stopped` ("didn't finish before the previous session ended"),
  * and nobody told the agent unless something else happened to prompt it.
  *
- * Now: a move (which does not wait for them since Tynn #1248) hands the new run the exact list of what it cut, asks it to resume each background agent with
- * SendMessage and recreate each scheduled job, and then reports which background agents came back.
+ * Now: a move (which does not wait for them since Tynn #1248) asks the new run, before anything else, to resume each background agent with
+ * SendMessage, and then reports which came back (core/bring-back.ts; bring-back-host-1119.test.ts has the other restarts). A scheduled job
+ * is not asked for: Claude Code brings its session-only jobs back itself on the same conversation (measured with 2.1.358).
  *
  * Fixtures name no person.
  */
@@ -33,6 +34,7 @@ const acct = (suffix: string, configDir: string): AccountRecord => ({
 const A = acct('1', '/genie/accounts/claude/a');
 const B = acct('2', '/genie/accounts/claude/b');
 const MIN = 60_000;
+const says = (text: string) => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
 const REPLIED: TurnOutcomeLike = { stopReason: 'end_turn', isError: false, raw: 'end_turn' };
 
 /** Claude's task notices as prism-acp carries them (the shapes recorded in the owner's ledgers, 2026-12-16). */
@@ -40,6 +42,9 @@ const task = (payload: Record<string, unknown>) => ({ sessionUpdate: 'notice', n
 const agentStarted = (id: string, toolUseId: string, description: string) =>
     task({ event: 'started', taskId: id, toolUseId, taskType: 'local_agent', description, ambient: false });
 const agentEnded = (id: string) => task({ event: 'ended', taskId: id, toolUseId: null, taskType: 'local_agent', description: null, ambient: false, status: 'completed', summary: 'done' });
+/** What a resumed Claude says at once of each background agent the process before it lost (measured with 2.1.358): over, never started. */
+const agentLost = (id: string, description: string) =>
+    task({ event: 'ended', taskId: id, taskType: 'local_agent', status: 'stopped', reason: 'unfinished_at_resume', summary: `Background agent "${description}" didn't finish before the previous session ended` });
 /** A tool call as prism-acp sends it: the name first, the input on an update, then the answer. */
 const toolCall = (id: string, name: string, input: Record<string, unknown>, output: string) => [
     { sessionUpdate: 'tool_call', toolCallId: id, name, title: name, status: 'pending' },
@@ -57,7 +62,6 @@ const listed = (text: string): string[] => text.split('\n').filter((l) => l.star
 const EXPECTED_LIST = [
     `- ${SUB1.id}: ${SUB1.description}`,
     `- ${SUB2.id}: ${SUB2.description}`,
-    `- 7c1d2e3f, recurring, cron "*/10 * * * *": ${CRON_PROMPT}`,
 ];
 
 interface Driver { prompts: unknown[]; events: DriverEvents; account: AccountRecord | undefined; killed: boolean }
@@ -135,7 +139,7 @@ describe('an account move with background agents and a scheduled job (Tynn #1119
     /** Steps the faked clock until `done`, letting what each timer starts run (the move awaits a stop, then starts). */
     const stepUntil = async (done: () => boolean, maxMs: number) => { for (let t = 0; t < maxMs && !done(); t += 50) await vi.advanceTimersByTimeAsync(50); };
 
-    it('a switch does not wait for two background agents (Tynn #1248): Cooling over, it moves and hands both over, with the job', async () => {
+    it('a switch does not wait for two background agents (Tynn #1248): Cooling over, it moves and hands both over', async () => {
         try {
             const w = await idleWithBackground(true);
             w.switchTo(B);
@@ -151,7 +155,7 @@ describe('an account move with background agents and a scheduled job (Tynn #1119
         } finally { vi.useRealTimers(); }
     });
 
-    it('background agents that ended before it moved are not named: only the scheduled job, which died with the old process', async () => {
+    it('background agents that ended before it moved are not named, and a scheduled job alone asks nothing of it', async () => {
         try {
             const w = await idleWithBackground(true);
             w.switchTo(B);
@@ -162,10 +166,10 @@ describe('an account move with background agents and a scheduled job (Tynn #1119
             await stepUntil(() => w.drivers.length === 2, COOLING_MS + 5_000);
             expect(w.drivers).toHaveLength(2);
             vi.useRealTimers();
-            await vi.waitFor(() => expect(w.said(1)).toMatch(/CronCreate/), { timeout: 5_000 });
+            await vi.waitFor(() => expect(w.host.rowsFor(w.record.id).some((r) => r.event.kind === 'notice' && r.event.chat === true)).toBe(true), { timeout: 5_000 });
+            await w.host.deliverOwed(w.record.id);
             expect(w.drivers[1]!.account?.id).toBe(B.id);
-            // Exactly the job: the two background agents finished, so they are not in the list.
-            expect(listed(w.said(1))).toEqual([EXPECTED_LIST[2]]);
+            expect(w.drivers[1]!.prompts).toEqual([]);
         } finally { vi.useRealTimers(); }
     });
 
@@ -183,7 +187,7 @@ describe('an account move with background agents and a scheduled job (Tynn #1119
         } finally { vi.useRealTimers(); }
     });
 
-    it('"Restart on <new> now" goes ahead anyway, and the new run gets the EXACT list: both background agents and the job', async () => {
+    it('"Restart on <new> now" goes ahead anyway, and the new run gets the EXACT list of both background agents, the job left to Claude Code', async () => {
         const w = await idleWithBackground();
         w.switchTo(B);
         await flush();
@@ -194,26 +198,33 @@ describe('an account move with background agents and a scheduled job (Tynn #1119
         const told = w.said(1);
         expect(listed(told)).toEqual(EXPECTED_LIST);
         expect(told).toMatch(/SendMessage/);
-        expect(told).toMatch(/CronCreate/);
+        expect(told).toMatch(/scheduled jobs come back by themselves/i);
+        expect(told).not.toMatch(/CronCreate/);
         expect(told).toMatch(/Account 1/);
         expect(told).toMatch(/Account 2/);
     });
 
-    it('Genie reports which background agents came back after the resume turn', async () => {
+    it.each([['one that runs again', false], ['one that started again and is over', true]] as const)('Genie reports which came back: %s has, one Claude only reports as stopped has not', async (_what, isOver) => {
         const w = await idleWithBackground();
         w.switchTo(B);
         await flush();
         w.host.moveNow('claude');
         await vi.waitFor(() => expect(w.said(1)).toMatch(/SendMessage/));
         const ev = w.drivers[1]!.events;
+        for (const lost of [SUB1, SUB2]) ev.onUpdate?.(agentLost(lost.id, lost.description));
         // The agent resumes ONE of them with SendMessage: Claude reports it started again under the same task id.
-        ev.onUpdate?.(agentStarted(SUB1.id, 'toolu_resume1', SUB1.description));
-        ev.onTurnEnd?.({ stopReason: 'end_turn', isError: false, raw: null });
+        ev.onUpdate?.(agentStarted(SUB2.id, 'toolu_resume2', SUB2.description));
+        if (isOver) ev.onUpdate?.(agentEnded(SUB2.id));
+        ev.onUpdate?.(says('One runs again.'));
+        ev.onTurnEnd?.(REPLIED);
+        // Asked once more, for the one that is missing.
+        await vi.waitFor(() => expect(w.drivers[1]!.prompts).toHaveLength(2));
+        expect(listed(textOf(w.drivers[1]!.prompts[1]))).toEqual([EXPECTED_LIST[0]]);
+        ev.onUpdate?.(says('It is not needed.'));
+        ev.onTurnEnd?.(REPLIED);
         await vi.waitFor(() => {
-            const notes = w.host.rowsFor(w.record.id).flatMap((r) => (r.event.kind === 'notice' && /came back/.test(r.event.message) ? [r.event.message] : []));
-            expect(notes).toHaveLength(1);
-            expect(notes[0]).toContain(`1 of 2 background agents came back after the account move: ${SUB1.id}`);
-            expect(notes[0]).toContain(`not resumed: ${SUB2.id}`);
+            const notes = w.host.rowsFor(w.record.id).flatMap((r) => (r.event.kind === 'notice' && r.event.chat === true && /started again/i.test(r.event.message) ? [r.event.message] : []));
+            expect(notes).toEqual([`Started again after the restart: 1 of 2 helpers. Not started again: ${SUB1.description} (the agent did not say why).`]);
         });
     });
 

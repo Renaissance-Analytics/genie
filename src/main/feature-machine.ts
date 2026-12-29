@@ -67,6 +67,9 @@ export function machineFeatureSnapshot(services: MachineFeatureServices, state: 
             url: services.remote.url(),
             unavailable: services.remote.unavailable(),
             locked: services.remote.locked(),
+            ...(services.remote.neverLocks?.() ? { neverLocks: true } : {}),
+            ...(services.remote.machineLock?.() ? { machineLock: services.remote.machineLock()! } : {}),
+            ...(services.remote.asksLock?.() ? { asksLock: true } : {}),
             pin: services.remote.activePin(),
             pinEnded: services.remote.pinEnded?.() ?? null,
             devices: services.remote.devices(),
@@ -123,6 +126,9 @@ export async function applyMachineFeatureAction(services: MachineFeatureServices
             break;
         case 'remote.unlock':
             await services.remote.unlock();
+            break;
+        case 'remote.askLock':
+            await services.remote.askLock?.();
             break;
         case 'remote.setMode':
             // The banner's switch (Tynn #732), from this machine's own window (a remote connection is refused upstream).

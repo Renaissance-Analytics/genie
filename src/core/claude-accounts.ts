@@ -27,6 +27,8 @@ export function claudeConfigDirOf(account: Pick<AccountRecord, 'configDir'>): st
 /** What the popover shows of an account, as the CLI reported it now. A field it did not report is `null`, never guessed. */
 export interface ClaudeAccountLive {
     readonly signedIn: boolean;
+    /** Somebody else is signed in where this account was, in the provider's main folder (Tynn #1325); then `signedIn` is false. */
+    readonly elsewhere?: true;
     readonly method: ClaudeAccountMethod;
     readonly billing: ClaudeBilling;
     readonly email: string | null;
@@ -139,6 +141,12 @@ export interface ClaudeSignInView {
     readonly provider?: 'codex';
     /** Only while a code is asked for: what the code is sent back against. Never the code. */
     readonly requestId?: string;
+    /** An account on somebody's cloud (Tynn #752): who signs it in. Claude Code or Codex when absent. */
+    readonly by?: string;
+    /** Tynn #1462: the AWS profile being set up for it now, before it can begin. */
+    readonly settingUp?: string;
+    /** That provider's page, opened by the window that presses, and the code to type there when it has one. */
+    readonly page?: { readonly url: string; readonly code?: string };
 }
 
 /**
@@ -154,4 +162,10 @@ export interface ClaudeSignInFailure {
     readonly label: string;
     readonly reason: string;
     readonly retry: import('./account-settings.js').AccountsAction;
+    /** Tynn #752: the program it needs is not on this machine: how it gets there. */
+    readonly install?: import('./cloud-accounts.js').CloudInstall;
+    /** It is being installed now; the sign-in goes on after. */
+    readonly installing?: true;
+    /** Tynn #1462: its AWS profile. `names`: it can be set up here, from the names (`typed`: those of the last try). `other`: one of that name is there and says something else. */
+    readonly setUp?: { readonly profile: string; readonly state: 'names' | 'other'; readonly typed?: import('./cloud-accounts.js').AwsSetUp };
 }

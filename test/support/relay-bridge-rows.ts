@@ -48,8 +48,13 @@ export const FAMILIES: Record<string, readonly Row[]> = {
         row('agents.setAppWakeCap', 'refuse', [A, 12]),
         // A new Tynn key (Tynn #1289) is made with the host's own pairing: full control of the workstation, not one workspace's link.
         row('agents.renewTynnKey', 'refuse', [A]),
+        // So is a choice about a shared agent's setting (Tynn #1005): it can widen what the agent does on this machine.
+        row('agents.settleTynnSync', 'refuse', [A, 'tynn', 'access_scope', 'every workspace']),
         // Claude Code's own settings file is of the whole machine (Tynn #1226).
         row('agents.repairClaudeConfig', 'refuse', [A, null]),
+        // A file Codex takes its orders from (Tynn #1246).
+        row('agents.switchOffCodexEntry', 'refuse', [A, null]),
+        row('agents.putBackCodexEntry', 'refuse', [A, 'entry']),
         row('agents.setMcpServer', 'allow', [A, 'genie', false], [[B, 'genie', false]]),
         row('agents.setSkill', 'allow', [A, 'deploy', false], [[B, 'deploy', false]]),
         row('agents.setIssueWatch', 'allow', [A, {}], [[B, {}]]),
@@ -81,6 +86,8 @@ export const FAMILIES: Record<string, readonly Row[]> = {
         row('workspaces.createTynnProject', 'refuse', [{}]),
         row('workspaces.importedAgents', 'refuse', ['tynn']),
         row('workspaces.adoptAgent', 'refuse', ['tynn', 'x']),
+        row('workspaces.restoreAgent', 'refuse', ['tynn', 'x']),
+        row('workspaces.settleLeaving', 'refuse', ['tynn', 'x', 'keep']),
         row('workspaces.previewAddFromTynn', 'refuse', ['p', '/w']),
         row('workspaces.confirmAddFromTynn', 'refuse', ['/w', 'p']),
         // Hibernating, waking or removing a workspace changes the workstation's roster: its own workspace included.
@@ -134,7 +141,8 @@ export const FAMILIES: Record<string, readonly Row[]> = {
         row('accounts.list', 'refuse'),
         row('accounts.act', 'refuse', [{ kind: 'rename', id: 'acct_1', label: 'Work' }]),
         row('accounts.dismissOffer', 'refuse', ['offer_1']),
-        // The design sign-in and a switch of account (Tynn #896): the provider's own login, the host owner's.
+        row('accounts.keepKey', 'refuse', [{ kind: 'add', label: 'Work key' }, 'made-up-key-1452']),
+        // The design sign-in an older Genie asks for (Tynn #1381), and a switch of account (Tynn #896): the host owner's.
         row('logins.design', 'refuse'),
         row('accounts.switch', 'refuse', ['claude']),
         // The tray's Log in by provider (Tynn #896, 2b-2b): the host owner's too.
@@ -193,6 +201,7 @@ export const FAMILIES: Record<string, readonly Row[]> = {
     'the activity history': [
         row('activityLog.list', 'allow'),
         row('activityLog.see', 'allow', [{ all: true }]),
+        row('activityLog.clear', 'allow', [{ ids: ['cue_1'] }]),
     ],
     // The councils (Tynn #867) hold what agents of other workspaces proposed and voted.
     'the councils': [

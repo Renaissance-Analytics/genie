@@ -55,7 +55,10 @@ export type DeckAnswer =
     | { kind: 'elsewhere'; host: string };
 
 /** A line said under an item's title, with its label in bold ("May not"). */
-export interface DeckLine { readonly label?: string | undefined; readonly text: string; /** The page its label opens (Tynn #1195). */ readonly link?: string | undefined }
+export interface DeckLine { readonly label?: string | undefined; readonly text: string; /** The page its label opens (Tynn #1195). */ readonly link?: string | undefined; /** One of the changes it asks for (Tynn #1394): nobody approves before each was on screen. */ readonly change?: true | undefined; /** The members with their vote weights: `DeckItem.weights` says it in fields where a window draws them (Tynn #1288). */ readonly weights?: true | undefined }
+
+/** A member of a council that is asked for, and the vote weight it would get (Tynn #1288). */
+export interface RequestWeight { readonly id: string; readonly name: string; /** The workspace it is in; null when it is not in Genie any more. */ readonly workspace: string | null; readonly weight: number; /** What its agent asked for. */ readonly asked: number }
 
 export interface DeckItem {
     id: string;
@@ -64,6 +67,8 @@ export interface DeckItem {
     agentName: string | null;
     workspaceId: string | null;
     title: string;
+    /** The request an agent's own approval is about (Approval.request): its answer names it (Tynn #1332). */
+    request?: string | undefined;
     /** An agent has STOPPED and is waiting. The single most important bit on the item. */
     blocking: boolean;
     priority: Priority;
@@ -98,16 +103,22 @@ export interface DeckItem {
     stale?: StaleReason | undefined;
     /** Why this was asked although its agent is Autonomous (Tynn #439), in words. Absent = nothing to explain. */
     why?: string | undefined;
-    /** The technical detail (an error, its paths): drawn once, folded with the rest of the item, never in its title (Tynn #693). */
+    /** The rest of what there is to know: drawn once, folded with the rest of the item, never in its title (Tynn #693). */
     detail?: string | undefined;
+    /** The detail is technical output (an error, lines for a file), drawn as it was written; absent = sentences (Tynn #1363). */
+    detailAs?: 'output' | undefined;
     /** What an approval says before its answer, a line each (Tynn #1184: what a new agent may and may not do, and why). */
     lines?: readonly DeckLine[] | undefined;
+    /** The vote weights the person may change before approving (Tynn #1288); each that is changed makes another thing to approve. */
+    weights?: readonly RequestWeight[] | undefined;
     /** Nobody would read a note with its answer, so its card offers none (Tynn #866: a council member that is gone). */
     noNote?: boolean | undefined;
     /** What its note field says before anything is typed, when more than the asking agent reads the note (Tynn #1199). */
     noteHint?: string | undefined;
     /** The folder one of its answers takes out of git, as its words name it, to say once it is done (Tynn #1207). */
     takesOut?: string | undefined;
+    /** The answer that came back because it would do more than was said: it is asked for anew, and is no retry (Tynn #1225). */
+    asksAnew?: string | undefined;
     /** The provider it is about (a rate-limit notice: `claude`), drawn as its logo — never an account name or address (Tynn issue #770). */
     provider?: string | undefined;
     /**

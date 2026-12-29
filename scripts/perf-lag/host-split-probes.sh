@@ -211,7 +211,7 @@ probe "a-failed-chmod-refuses-the-write" src/main/private-credentials.ts \
     test/private-credentials-refuses.test.ts "on the staged file: refused, the secret nowhere"
 
 probe "a-refused-write-leaves-nothing-staged" src/main/private-credentials.ts \
-    "        if (created) await rm(temp, { force: true }).then(() => { created = false; }, () => {});" "" \
+    "        if (created) await rm(temp, { force: true }).then(() => { created = false; }, () => { writesEnded([temp]); });" "" \
     test/private-credentials-refuses.test.ts "on the staged file: refused, the secret nowhere"
 
 probe "the-acl-guard-sees-the-line" test/helpers/acl-guard.ts \
@@ -407,7 +407,7 @@ probe "the-vault-is-read-afresh" src/main/tynn-agent-identities.ts \
     test/host-prepares-agents.test.ts "THE VAULT IS READ AFRESH"
 
 probe "moved-secrets-name-who-could-not-find-a-key" src/main/agent-tynn-prep.ts \
-    "            if (!(signedIn && SIGN_IN_CURES.has(code)) && !(asked.secretsMoved && code === 'storage')) continue;" "            if (!(signedIn && SIGN_IN_CURES.has(code))) continue;" \
+    "            if (!(signedIn && signInCures(code)) && !(asked.secretsMoved && code === 'storage')) continue;" "            if (!(signedIn && signInCures(code))) continue;" \
     test/host-prepares-agents.test.ts "after the one-time move"
 
 
@@ -699,7 +699,7 @@ probe "a-hostile-path-is-refused" src/main/login-host.ts \
     test/shell-line-callers.test.ts "a quote that closes them"
 
 probe "a-hostile-provider-is-refused" src/main/login-host.ts \
-    "        if (!design && !PLAIN_NAME.test(provider)) return" "        if (false) return" \
+    "        if (!PLAIN_NAME.test(provider)) return" "        if (false) return" \
     test/shell-line-callers.test.ts "refused, and no terminal opens"
 
 echo "=== restored: every probed test file (green expected)"

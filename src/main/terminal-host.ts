@@ -56,6 +56,8 @@ export interface PtySpawnOptions {
      * the engine. Absent for a plain shell.
      */
     env?: Readonly<Record<string, string>> | undefined;
+    /** Variables of Genie's own environment it is not given (Tynn #752): taken away, not emptied. */
+    without?: readonly string[] | undefined;
     /**
      * What this pty is to the window (the host split, P2.1): kept by a spawn host that outlives the window, so the next
      * window takes it back. Not the engine's: a port that runs the pty in this process ignores it.
@@ -86,6 +88,11 @@ export interface PtyPort {
     write(id: string, data: string): boolean;
     resize(id: string, cols: number, rows: number): boolean;
     kill(id: string): boolean;
+    /**
+     * Every pty `kill` still waits for has ended (terminal-closing.ts), what it waits for getting at most `withinMs` more: asked
+     * before the process that holds them ends. Optional: a port whose `kill` ends a pty at once has nothing to wait for.
+     */
+    settled?(withinMs: number): Promise<void>;
     scrollback(id: string): string | undefined;
     /** Producer-authoritative position, when this port has one. A legacy/adopted producer may remain unknown. */
     position?(id: string): TerminalPosition | null;
@@ -129,6 +136,8 @@ export interface TerminalOptions {
     rows?: number | undefined;
     /** Extra environment: the Take Over contract (GENIE_MCP_URL / GENIE_TERMINAL_ID / GENIE_MCP_TOKEN) or a site's service env. */
     env?: Readonly<Record<string, string>> | undefined;
+    /** Variables of Genie's own environment it is not given (Tynn #752). */
+    without?: readonly string[] | undefined;
     /** Run `command` through the platform's shell (an agent's `manageTerminals create`). */
     shell?: boolean | undefined;
     /** A person's own terminal, not Genie's or an agent's: it finds programs as Windows does for anyone (core/program-lookup.ts). */
@@ -301,6 +310,7 @@ export class TerminalHost {
             ...(options.cols === undefined ? {} : { cols: options.cols }),
             ...(options.rows === undefined ? {} : { rows: options.rows }),
             ...(options.env === undefined ? {} : { env: options.env }),
+            ...(options.without === undefined ? {} : { without: options.without }),
             // What it is to the window: the NEXT window adopts it by this (the host split, P2.1) — never a disposable one.
             tag: { kind: 'terminal', workspaceId: options.workspaceId, shell: options.command ?? '', ...(options.disposable ? { disposable: true as const } : {}) },
         });

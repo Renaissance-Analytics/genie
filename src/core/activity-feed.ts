@@ -1,5 +1,6 @@
 import { callsNow, lastTurnAt, openCallState, type OpenCallState } from './call-state.js';
 import type { LiveSession } from './roster.js';
+import { mayBeNoReply, unaskedNothingFrom } from './no-reply.js';
 import { wholeReplies } from './whole-replies.js';
 import { editCountsFor, editLineCounts, joinToolCalls, ledgerRow, type TimedEvent } from './stream-view.js';
 
@@ -193,14 +194,17 @@ export function activityFeed(input: { agentId: string; rows: readonly TimedEvent
             const e = r.event;
             if (e.kind === 'tool' && e.toolCallId !== '') {
                 if (!seenCalls.has(e.toolCallId)) { seenCalls.add(e.toolCallId); itemRows += 1; }
-            } else if (itemOf(r, undefined) !== null) itemRows += 1;
+            } else if (itemOf(r, undefined) !== null && !mayBeNoReply(e)) itemRows += 1;
         } else if (minute !== null && minute < cutoff) break;
     }
 
     const items: FeedItem[] = [];
     const calls = callsNow(input.session), turnAt = lastTurnAt(rows);
+    // An answer that answers nobody is left out here as in the chat (Tynn #1425).
+    const nothing = unaskedNothingFrom(rows, start, input.session?.turnState === 'working');
     const joined = joinToolCalls(wholeReplies(rows.slice(start)));
     for (let i = joined.length - 1; i >= 0 && items.length < FEED_ITEMS; i -= 1) {
+        if (nothing.has(joined[i]!.id)) continue;
         const item = itemOf(joined[i]!, openCallState(joined[i]!, calls, turnAt));
         if (item) items.push(item);
     }

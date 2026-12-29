@@ -37,6 +37,8 @@ export interface AddressContext {
     /** This window's workstation — the machine it is connected to (a remote host's window: that host's name). */
     readonly workstation: string;
     readonly workspaces: readonly AddressWorkspace[];
+    /** Those of them that are hibernated: they keep their number (`addressed`), and have no page. */
+    readonly asleep?: ReadonlySet<string> | undefined;
     readonly agents: readonly AddressAgent[];
     /** A workspace's designed tabs (its `workspace_tabs` setting), when known. */
     readonly tabsOf?: ((workspaceId: string) => ReadonlyArray<{ id: string; name: string }> | undefined) | undefined;
@@ -72,6 +74,18 @@ export function slugify(name: string): string {
 
 const folderOf = (path: string): string => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
+/**
+ * EVERY WORKSPACE THAT HAS AN ADDRESS, in the order its number is given by (`web`, `web-2`): the host's own, which only grows at its
+ * end. The hibernated ones are listed apart in a snapshot, each with its `place` in that order.
+ */
+export function addressed({ workspaces, hibernatedWorkspaces }: { readonly workspaces: readonly AddressWorkspace[]; readonly hibernatedWorkspaces?: readonly (AddressWorkspace & { readonly place?: number | undefined })[] | undefined }): AddressWorkspace[] {
+    const all = [...workspaces], asleep = (hibernatedWorkspaces ?? []).filter((h) => !workspaces.some((w) => w.id === h.id));
+    // From the first place on, each lands where it stands. An older host says none: after the others.
+    const placeOf = (w: { readonly place?: number | undefined }): number => w.place ?? Number.MAX_SAFE_INTEGER;
+    for (const w of [...asleep].sort((a, b) => placeOf(a) - placeOf(b))) all.splice(placeOf(w), 0, w);
+    return all;
+}
+
 /** A unique slug per workspace, in list order: never a page word, a repeat gets -2, -3… */
 export function slugsFor(workspaces: readonly AddressWorkspace[]): Map<string, string> {
     const taken = new Set<string>(PAGES);
@@ -85,6 +99,24 @@ export function slugsFor(workspaces: readonly AddressWorkspace[]): Map<string, s
     }
     return out;
 }
+
+/**
+ * THE NAMES IN AGENTS' ADDRESSES (`kestrel@web-2`), with the hibernated workspaces counted: one that sleeps keeps its name, so nobody
+ * else's changes and its mail is not taken for another's (Tynn #1372). The map lists the awake ones alone, for a hibernated one is in no
+ * list; `taken` is what `resolveAddress` (core/inbox.ts) asks so that nobody else answers to its name.
+ */
+export class AwakeSlugs extends Map<string, string> {
+    readonly taken: ReadonlySet<string>;
+    /** `workspaces`: every one, in the registry's own order. */
+    constructor(workspaces: readonly (AddressWorkspace & { readonly asleep: boolean })[]) {
+        const all = slugsFor(workspaces), asleep = new Set(workspaces.filter((w) => w.asleep).map((w) => w.id));
+        super([...all].filter(([id]) => !asleep.has(id)));
+        this.taken = new Set([...all].filter(([id]) => asleep.has(id)).map(([, slug]) => slug));
+    }
+}
+
+/** A workspace's slug, when it has a page here. */
+const slugIn = (ctx: AddressContext, workspaceId: string): string | undefined => (ctx.asleep?.has(workspaceId) ? undefined : slugsFor(ctx.workspaces).get(workspaceId));
 
 /** A workspace's designed tabs by slug (unique, never a tab word or an agent's name there). */
 function tabSlugs(ctx: AddressContext, workspaceId: string): Map<string, string> {
@@ -132,7 +164,7 @@ function addressOfPage(r: Route, internal: string, ctx: AddressContext): string 
     const params = new URLSearchParams();
     switch (r.surface) {
         case 'workspace': {
-            const slug = slugsFor(ctx.workspaces).get(r.workspaceId);
+            const slug = slugIn(ctx, r.workspaceId);
             if (!slug) return internal;
             let tab = 'dashboard';
             if (VIEW_WORDS.includes(r.view)) tab = r.view;
@@ -151,7 +183,7 @@ function addressOfPage(r: Route, internal: string, ctx: AddressContext): string 
             return withQuery(`${ws}/${slug}/${tab}`, params);
         }
         case 'files': {
-            const slug = slugsFor(ctx.workspaces).get(r.workspaceId);
+            const slug = slugIn(ctx, r.workspaceId);
             return slug ? `genie://${ws}/${slug}/files` : internal;
         }
         case 'agent': {
@@ -162,9 +194,10 @@ function addressOfPage(r: Route, internal: string, ctx: AddressContext): string 
             if (range) params.set('range', range);
             if (r.at) params.set('at', r.at);
             if (r.layout === 'turns') params.set('layout', 'turns');
+            if (r.helper) params.set('helper', r.helper);
             const sub = r.tab === 'stream' ? '' : `/${r.tab}`;
             if (agent.workspaceId === OS_WORKSPACE) return withQuery(`${ws}/genie${sub}`, params);
-            const slug = slugsFor(ctx.workspaces).get(agent.workspaceId);
+            const slug = slugIn(ctx, agent.workspaceId);
             if (!slug) return internal;
             return withQuery(`${ws}/${slug}/${agentSegment(ctx, agent)}${sub}`, params);
         }
@@ -191,7 +224,6 @@ function addressOfPage(r: Route, internal: string, ctx: AddressContext): string 
             if (r.login) params.set('login', r.login);
             if (r.login && r.switching) params.set('switch', '1');
             if (r.login && r.switching && r.choose) params.set('choose', r.choose);
-            if (r.login && r.account) params.set('account', r.account);
             if (r.noTynn) params.set('tynn', r.noTynn);
             return withQuery(`${ws}/takeover/${r.terminalId}`, params);
         // The flow editor window keeps its route as it is (genie#1302): it is a window's identity, never a page in the
@@ -235,7 +267,7 @@ function routeOfPage(address: string, ctx: AddressContext): string | null {
     const agentRoute = (agent: AddressAgent, tab: string | undefined): string | null => {
         if (tab !== undefined && !AGENT_TABS.includes(tab)) return null;
         const p = new URLSearchParams({ tab: tab ?? 'stream' });
-        for (const n of ['lane', 'range', 'at', 'layout']) { const v = params.get(n); if (v !== null) p.set(n, v); }
+        for (const n of ['lane', 'range', 'at', 'layout', 'helper']) { const v = params.get(n); if (v !== null) p.set(n, v); }
         return `genie://agent/${agent.id}?${p.toString()}`;
     };
     if (second === undefined) return null;
@@ -248,7 +280,7 @@ function routeOfPage(address: string, ctx: AddressContext): string | null {
         case 'compliance': return params.get('workspace') ? `genie://workspace/${params.get('workspace')}?view=compliance` : 'genie://compliance';
         case 'settings': return third ? `genie://settings/${third}` : 'genie://settings';
         case 'browser': return `genie://browser${q(keep(['url']))}`;
-        case 'takeover': return third ? `genie://takeover/${third}${q(keep(['login', 'switch', 'choose', 'account', 'tynn']))}` : null;
+        case 'takeover': return third ? `genie://takeover/${third}${q(keep(['login', 'switch', 'choose', 'tynn']))}` : null;
         case 'knowledge': case 'flows': return `genie://${second}`;
         case 'mail': case 'councils': return `genie://${segs.slice(1).join('/')}`;
         // The old Toolchain page is a Settings section now (beta.33 item 20): its address lands there.
@@ -261,7 +293,7 @@ function routeOfPage(address: string, ctx: AddressContext): string | null {
         }
     }
     const workspaceId = [...slugsFor(ctx.workspaces)].find(([, slug]) => slug === second)?.[0];
-    if (!workspaceId) return null;
+    if (!workspaceId || ctx.asleep?.has(workspaceId)) return null;
     const wsQuery = q(keep(['files', 'filter', 'line']));
     if (third === undefined || third === 'dashboard') return `genie://workspace/${workspaceId}${wsQuery}`;
     if (VIEW_WORDS.includes(third)) {
@@ -282,6 +314,32 @@ function routeOfPage(address: string, ctx: AddressContext): string | null {
     // Its designed tabs not read yet: the workspace, until they are (the same address then resolves to the tab).
     if (!third.startsWith('@') && fourth === undefined && ctx.tabsOf?.(workspaceId) === undefined) return `genie://workspace/${workspaceId}`;
     return null;
+}
+
+/** WHICH WORKSPACE AN ADDRESS WAS READ AS (Tynn #1371): kept beside the address, for a name can pass to another workspace and an id cannot. */
+export interface AddressPlace {
+    readonly address: string;
+    readonly workstation: string;
+    readonly workspaceId: string;
+    /** What it was called, for the words once it is gone. */
+    readonly name: string;
+}
+
+/** The workspace this address names now; `null` when it is no page of one here. */
+export function placeOf(address: string, ctx: AddressContext): AddressPlace | null {
+    const m = /^genie:\/\/([^/?]+)\/([^/?]+)/.exec(address);
+    if (!m || m[1]!.toLowerCase() !== ctx.workstation.toLowerCase()) return null;
+    const workspaceId = [...slugsFor(ctx.workspaces)].find(([id, slug]) => slug === m[2] && !ctx.asleep?.has(id))?.[0];
+    const found = ctx.workspaces.find((w) => w.id === workspaceId);
+    return found ? { address, workstation: ctx.workstation, workspaceId: found.id, name: found.name ?? folderOf(found.path) } : null;
+}
+
+/** That address with the name its workspace has now; `null` when the workspace has no page here any more. */
+export function addressAtPlace(place: AddressPlace, ctx: AddressContext): string | null {
+    // Another machine's list says nothing about this one's workspaces: it is read there by its name (rehomeAddress).
+    if (place.workstation.toLowerCase() !== ctx.workstation.toLowerCase()) return place.address;
+    const slug = slugIn(ctx, place.workspaceId);
+    return slug === undefined ? null : place.address.replace(/^(genie:\/\/[^/?]+\/)[^/?]+/, (_all, before: string) => `${before}${slug}`);
 }
 
 /**

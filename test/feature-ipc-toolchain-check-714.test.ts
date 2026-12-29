@@ -138,7 +138,7 @@ describe('#714 — the check, one tool at a time', () => {
         const snap = await act({ kind: 'toolchain.checkUpdates' } as FeatureAction);
         const row = (snap.toolchain as unknown as { checkRun: { rows: Record<string, { state: string; reason?: string }> } }).checkRun.rows['npm']!;
         expect(row.state).toBe('failed');
-        expect(row.reason).toMatch(/newest version/);
+        expect(row.reason).toBe('it could not look for newer versions');
     });
 });
 
@@ -158,7 +158,7 @@ describe('the page opens within six hours of a scan', () => {
         expect(looksOnOpen(tc(known().slice(0, 3), 9_000), 9_000)).toBe(false);
         expect(looksOnOpen(tc(known().slice(0, 3), 9_000), 9_000 + 6 * 3_600_000)).toBe(true);
         expect(looksOnOpen(null, 9_000)).toBe(true);
-        expect(readFileSync('src/renderer/components/FeatureSurfaces.tsx', 'utf8')).toMatch(/!asked\.current && looksOnOpen\(tc, Date\.now\(\)\)/);
+        expect(readFileSync('src/renderer/components/ToolScan.tsx', 'utf8')).toMatch(/!asked\.current && looksOnOpen\(tc, Date\.now\(\)\)/);
     });
 });
 

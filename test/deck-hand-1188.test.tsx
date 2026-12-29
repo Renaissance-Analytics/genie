@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { activityView } from '../src/core/activity.js';
 import type { DeckItem } from '../src/core/deck.js';
 import { latestUnseen, type SoundCue } from '../src/core/sound-cues.js';
 import { ACTIVITY_LOG_FILE, ActivityLogStore, ActivityRecorder } from '../src/main/activity-log-host.js';
@@ -63,6 +64,23 @@ describe('an item that leaves the Deck takes its hand with it', () => {
         expect(h.hand()).toEqual(both(null));
         expect(h.hand('guest:pat')).toEqual(both(null));
         expect(h.cues()).toEqual([expect.objectContaining({ deckId: id, kind, seen: true, detail: `ask ${id}` })]);
+    });
+
+    it('a new permission request is on the Activity list and has its hand, though an earlier one of that agent was cleared (Tynn #1481)', async () => {
+        const h = await host();
+        const list = () => activityView(h.cues(), { kind: 'all', workspace: 'all' }, { now: NOW, waiting: null }).items.flatMap((i) => (i.type === 'event' ? [i.newest.detail] : []));
+        h.deck();
+        h.deck(item('approval:a1', { title: 'Run the tests?' }));
+        expect(list()).toEqual(['Run the tests?']);
+        expect(await h.store.clear('owner', h.cues().map((c) => c.id))).toEqual({ ok: true });
+        expect(list()).toEqual([]);
+        // The same request, still waiting, does not come back onto the list.
+        h.deck(item('approval:a1', { title: 'Run the tests?' }), item('q_1'));
+        expect(list()).toEqual(['ask q_1']);
+        h.deck();
+        h.deck(item('approval:a1', { title: 'Push the branch?' }));
+        expect(list()).toEqual(['Push the branch?', 'ask q_1']);
+        expect(h.hand()).toEqual(both('approval'));
     });
 
     it('a second item of the same agent keeps the hand until it is answered too', async () => {

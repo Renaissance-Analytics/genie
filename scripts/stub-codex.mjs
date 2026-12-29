@@ -107,10 +107,11 @@ function planScript() {
 /**
  * COMMAND MODE (scripts/council-notices-cdp.mjs --cards, Tynn #1255): while `<tmpdir>/genie-stub-codex-command` holds
  * `{ owner, command }` with a live owner pid, the next turn asks for approval of exactly that command. The file is taken
- * away by the turn that reads it, so one agent asks, once. Without the file nothing below changes.
+ * away by the turn that reads it, so one agent asks, once. Without the file nothing below changes. The same in
+ * `<that file>-next` is asked as soon as an approval has its answer (scripts/approval-request-cdp.mjs, Tynn #1332).
  */
-function commandScript() {
-    const marker = join(tmpdir(), 'genie-stub-codex-command');
+function commandScript(which = '') {
+    const marker = join(tmpdir(), `genie-stub-codex-command${which}`);
     if (!existsSync(marker)) return null;
     try {
         const script = JSON.parse(readFileSync(marker, 'utf8'));
@@ -132,6 +133,20 @@ function replyScript() {
         const script = JSON.parse(readFileSync(marker, 'utf8'));
         process.kill(script.owner, 0);
         return typeof script.text === 'string' ? script : null;
+    } catch { return null; }
+}
+/**
+ * LIMITS MODE (scripts/notices-letters-cdp.mjs, Tynn #1342): while `<tmpdir>/genie-stub-codex-limits` holds `{ owner, usedPercent,
+ * resetsAt }` with a live owner pid, a turn first says that much of the 5-hour window is used, as Codex does. Read at each turn.
+ * Without the file nothing below changes.
+ */
+function limitsScript() {
+    const marker = join(tmpdir(), 'genie-stub-codex-limits');
+    if (!existsSync(marker)) return null;
+    try {
+        const script = JSON.parse(readFileSync(marker, 'utf8'));
+        process.kill(script.owner, 0);
+        return typeof script.usedPercent === 'number' && typeof script.resetsAt === 'number' ? script : null;
     } catch { return null; }
 }
 /** The `genie` MCP server this provider was given (thread/start or thread/resume): `{ url, headers }`, or null. */
@@ -384,6 +399,8 @@ function handle(frame) {
     // when the smoke reports.
     if (method === undefined && id !== undefined) {
         note(`approval answered: ${JSON.stringify(result ?? error)}`);
+        const next = commandScript('-next');
+        if (next !== null) { setTimeout(() => askForApproval(next), 50); return; }
         // Then a REPLY in Genie's chat markup (genie#1263), so the smoke can see react-fancy's copy buttons in a real
         // window: one code block, one table, one <result>. STREAMED, as Codex's App Server sends one (`streamReply`), so the
         // smoke also sees the <result> card while its body is still arriving.
@@ -453,6 +470,8 @@ function handle(frame) {
             const command = commandScript();
             const quiet = command === null && !existsSync(RECORD_SERVERS) && askScript() === null && quietAfterAsk();
             respond(id, { turn: { id: TURN_ID } });
+            const limits = limitsScript();
+            if (limits) send({ jsonrpc: '2.0', method: 'account/rateLimits/updated', params: { rateLimits: { primary: { usedPercent: limits.usedPercent, windowDurationMins: 300, resetsAt: limits.resetsAt }, secondary: null } } });
 
             if (command !== null) {
                 setTimeout(() => askForApproval(command), 50);

@@ -148,6 +148,16 @@ describe('A READING THAT FAILS: nothing started goes unrecorded', () => {
 });
 
 describe('a start on the real tree: no synchronous reading; the spawn’s own processes, exactly', () => {
+    it('says the process it made before anything of the machine is read (Tynn #1439)', () => {
+        const t = asyncTable(), launched: Array<readonly number[]> = [];
+        const dir = mkdtempSync(join(tmpdir(), 'genie-spawn-async-'));
+        dirs.push(dir);
+        const s = new AgentSession({ agentId: mintAgentId(), cwd: dir, store: openDurableStore(dir), driverFactory: claudeLike(t, 930_000, []).factory, processTree: t.tree, onLaunched: (pids) => { launched.push([...pids]); } });
+        s.start();
+        expect(launched).toEqual([[930_000]]);
+        expect(t.syncReads() + t.asyncReads()).toBe(0);
+    });
+
     it('start reads nothing on the loop; the reading after names the spawn’s child and its tree, and not a sibling started just after', async () => {
         const t = asyncTable();
         const log: string[] = [];

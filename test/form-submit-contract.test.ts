@@ -6,6 +6,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { parseAst } from 'vite';
 import { describe, expect, it } from 'vitest';
+import { HostButton } from '../src/renderer/components/HostButton.js';
 
 /**
  * EVERY FORM STILL SUBMITS (react-fancy 6.0.0, 2026-11-01: `<Button>` now defaults to type="button").
@@ -40,7 +41,7 @@ const attrs = (o: N): Map<string, string | null> => {
 };
 
 const isSubmit = (name: string, a: Map<string, string | null>) =>
-    ((name === 'Button' || name === 'button') && a.get('type') === 'submit') || (name === 'button' && !a.has('type')) || (name === 'input' && a.get('type') === 'submit');
+    ((name === 'Button' || name === 'button' || name === 'HostButton') && a.get('type') === 'submit') || (name === 'button' && !a.has('type')) || (name === 'input' && a.get('type') === 'submit');
 
 /** A module's function components by name, and what it imports by name from a relative module (local name -> where, what). */
 function moduleOf(source: string, file: string) {
@@ -132,6 +133,14 @@ describe('react-fancy Button types, the contract the forms below rely on (6.0.0)
         const html = renderToStaticMarkup(createElement(Button, { type: 'submit' }, 'Save'));
         expect(tag(html)).toMatch(/\stype="submit"/);
         expect(tag(html)).not.toMatch(/\stype="button"/);
+    });
+    it('a HostButton is the Button it draws: with type="submit" it submits, without a type it does not (Tynn #1452)', () => {
+        const drawn = (type?: 'submit') => tag(renderToStaticMarkup(createElement(HostButton, { action: 'accounts.keep-key', run: () => undefined, children: 'Save', ...(type ? { type } : {}) })));
+        expect(drawn('submit')).toMatch(/\stype="submit"/);
+        expect(drawn()).toMatch(/\stype="button"/);
+        const read = (type: string) => problems(formsIn(`const A = () => <form onSubmit={s}><textarea /><HostButton action="a"${type}>Save</HostButton></form>;`, 'x.tsx'));
+        expect(read(' type="submit"')).toEqual([]);
+        expect(read('')).toHaveLength(1);
     });
 });
 

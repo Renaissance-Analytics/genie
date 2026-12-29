@@ -1,10 +1,11 @@
 import { observedRowFor, type TakeOverProbe } from '../core/observed.js';
 import { ACP_PROVIDERS, isAcpProvider, type AcpProvider } from '../core/engine.js';
 import type { CarryOver } from '../core/carry-over.js';
-import { OS_AGENT_NAME, agentRecord, mintAgentId, type AgentRecord, type AgentId, type AgentPermissions, type PlanStepRecord, threadIdIsResumable } from '../core/identity.js';
+import { OS_AGENT_NAME, agentRecord, mintAgentId, type AgentRecord, type AgentId, type AgentPermissions, type PlanStepRecord, planStepsKept, threadIdIsResumable } from '../core/identity.js';
 import type { IssueWatchSetting } from '../core/issue-watch.js';
 import { agentRowFor, type LiveSession } from '../core/roster.js';
 import type { ComingAgent } from '../core/restore-states.js';
+import type { LeavingAgent } from '../core/agent-archive.js';
 import type { AgentRow } from '../core/dashboard-view.js';
 import type { DeckItem, SignalState } from '../core/deck.js';
 import type { GenieSnapshot } from '../renderer/bridge.js';
@@ -19,10 +20,11 @@ import { Store, type RecordChange, type RecordPatch, type WorkspaceRecord } from
 export type RegistryStore = Pick<Store, 'readWorkspaces' | 'readAgents' | 'readRunningAtQuit' | 'readInterruptedAtQuit' | 'beginRestore' | 'restoreStarted' | 'changeWorkspaces' | 'changeAgents' | 'writeRunningAtQuit' | 'writeInterruptedAtQuit' | 'dropped'>;
 import { WIDER_KEYS, isWider, splitShared, type WiderKey, type WiderSettings } from '../core/shared-agent-settings.js';
 import { withMcpSeen, withWorkspaceMcpServer } from '../core/agent-mcp.js';
+import { newlyLeftOut, type McpLeftOut } from '../core/codex-not-used.js';
 import { isOsAgent, OS_WORKSPACE, withOsAgentPolicy } from '../core/os-agent.js';
 import { folderName } from '../core/workspace-name.js';
 import { envFileName } from '../core/dotenv.js';
-import { slugsFor } from '../core/address.js';
+import { AwakeSlugs, slugsFor } from '../core/address.js';
 import { WorkspaceMailVisibility, hibernatedRecipientRefusal, resolveAddress as resolveMailAddress } from '../core/inbox.js';
 
 /**
@@ -68,6 +70,9 @@ export class Registry {
     #probe: SessionProbe = () => null;
     #observed: (id: AgentId) => TakeOverProbe | null = () => null;
     #coming: (id: AgentId) => ComingAgent | null = () => null;
+    #waiting: (id: AgentId) => string | null = () => null;
+    #tynnMissing: (id: AgentId) => string | null = () => null;
+    #leaving: (workspaceId: string) => readonly LeavingAgent[] = () => [];
     #handoff: (id: AgentId) => { text: string; at: number } | null = () => null;
     #listeners = new Set<(snapshot: GenieSnapshot) => void>();
     #recordListeners = new Set<(agentId: AgentId) => void>();
@@ -287,9 +292,23 @@ export class Registry {
         this.#coming = coming;
     }
 
+    /** What an agent is missing of Tynn here, in words (Tynn #1016): part of its row, so a window draws it again when only that changed. */
+    setTynnMissing(missing: (id: AgentId) => string | null): void {
+        this.#tynnMissing = missing;
+    }
+
+    /** The agents of a workspace deleted here and not archived in Tynn yet (Tynn #1275): part of its row. */
+    setLeaving(leaving: (workspaceId: string) => readonly LeavingAgent[]): void {
+        this.#leaving = leaving;
+    }
+
+    /** What an agent waits for, in words (Tynn #1377): beside its row, for the Active Plan column. */
+    setWaiting(waiting: (id: AgentId) => string | null): void { this.#waiting = waiting; }
+
     #withComing(row: AgentRow): AgentRow {
         const coming = row.state === 'stopped' ? this.#coming(row.id as AgentId) : null;
-        return coming ? { ...row, coming } : row;
+        const waiting = row.state === 'stopped' ? null : this.#waiting(row.id as AgentId);
+        return coming || waiting ? { ...row, ...(coming ? { coming } : {}), ...(waiting ? { waiting } : {}) } : row;
     }
 
     /** An agent's last finished turn's handoff (the attention store's record), for the workspace dashboard (q_09d1f4a0). */
@@ -344,7 +363,8 @@ export class Registry {
                 .map((record) => {
                     const observed = this.#observed(record.id);
                     const row = observed ? observedRowFor(record, observed, now()) : this.#withComing(agentRowFor(record, this.#probe(record.id), now));
-                    return { ...row, handoff: this.#handoff(record.id) };
+                    const tynnMissing = this.#tynnMissing(record.id);
+                    return { ...row, handoff: this.#handoff(record.id), ...(tynnMissing === null ? {} : { tynnMissing }) };
                 }),
             // GENIE'S OWN ROW, beside the workspace agents (the design mockup's `genie · default agent · not in a workspace`
             // group): the Dashboard draws it in a group of its own, so the census that counts it has its row.
@@ -361,10 +381,11 @@ export class Registry {
             // are none" are different claims, and the Dashboard gives them different surfaces.
             workspaces: this.#loaded
                 // `governs` / `governedBy` appear only when they carry something: every other workspace literal stays exact.
-                ? this.listWorkspaces().map((w) => ({ id: w.id, path: w.path, name: this.#namer(w.path), agentsKnown: true, asleep: false, ...(w.governs && w.governs.length > 0 ? { governs: w.governs.filter((id) => !this.#isHibernated(id)) } : {}), ...(this.governorOf(w.id) ? { governedBy: this.governorOf(w.id) } : {}), ...(w.defaultAgentId ? { defaultAgentId: w.defaultAgentId } : {}), ...(w.mcpOff && w.mcpOff.length > 0 ? { mcpOff: w.mcpOff } : {}), ...(this.#workspaceMcpSeen(w.id).length > 0 ? { mcpSeen: this.#workspaceMcpSeen(w.id) } : {}), ...this.#colorOf(w.path), ...(this.#missing(w.id) ? { missing: true as const } : {}) }))
+                ? this.listWorkspaces().map((w) => ({ id: w.id, path: w.path, name: this.#namer(w.path), agentsKnown: true, asleep: false, ...(w.governs && w.governs.length > 0 ? { governs: w.governs.filter((id) => !this.#isHibernated(id)) } : {}), ...(this.governorOf(w.id) ? { governedBy: this.governorOf(w.id) } : {}), ...(w.defaultAgentId ? { defaultAgentId: w.defaultAgentId } : {}), ...(w.mcpOff && w.mcpOff.length > 0 ? { mcpOff: w.mcpOff } : {}), ...(this.#workspaceMcpSeen(w.id).length > 0 ? { mcpSeen: this.#workspaceMcpSeen(w.id) } : {}), ...this.#colorOf(w.path), ...(this.#leaving(w.id).length > 0 ? { leaving: this.#leaving(w.id) } : {}), ...(this.#missing(w.id) ? { missing: true as const } : {}) }))
                 : null,
             ...(this.#loaded && this.#workspaces.some((workspace) => workspace.asleep) ? {
-                hibernatedWorkspaces: this.#workspaces.filter((workspace) => workspace.asleep).map((workspace) => ({ id: workspace.id, path: workspace.path, name: workspace.hibernatedName ?? folderName(workspace.path), asleep: true as const })),
+                // `place`: where it stands among all of them. This order only grows at its end, so an address's number stays (Tynn #1285).
+                hibernatedWorkspaces: this.#workspaces.flatMap((workspace, place) => (workspace.asleep ? [{ id: workspace.id, path: workspace.path, name: workspace.hibernatedName ?? folderName(workspace.path), asleep: true as const, place }] : [])),
             } : {}),
             /*
              * The attention band.
@@ -415,6 +436,7 @@ export class Registry {
                 agentName: record.name,
                 workspaceId: record.workspaceId,
                 title: approval.question,
+                ...(approval.request ? { request: approval.request } : {}),
                 blocking: true,
                 // The protocol carries no priority for a permission request, so this is NOT a
                 // guess dressed as one: `normal` is the absence of a claim, and `blocking`
@@ -711,13 +733,16 @@ export class Registry {
     /** Unmount or delete (§6.2): the record goes; the persona folder is the caller's decision. */
     async forget(agentId: AgentId): Promise<boolean> {
         if (!this.#agents.some((a) => a.id === agentId)) return false;
-        await this.#commitAgents(dropChosen(this.#agents.filter((a) => a.id !== agentId), new Set([agentId])));
+        // Persisted first: one whose write failed is still on the list here, as it is on disk (Tynn #1275).
+        await this.#commitAgents(dropChosen(this.#agents.filter((a) => a.id !== agentId), new Set([agentId])), { persistFirst: true });
         // A designation never points at nothing: the forgotten default's workspace takes its first agent left,
         // automatically (Tynn #1015), or none when it has no agents left.
         const owning = this.#workspaces.find((w) => w.defaultAgentId === agentId);
         if (owning) {
             const first = this.#agents.find((a) => a.workspaceId === owning.id);
-            await this.#commitWorkspaces(this.#withDefault(this.#workspaces, owning.id, first?.id ?? null, true));
+            // It is off the list whatever becomes of this, and every window hears that.
+            try { await this.#commitWorkspaces(this.#withDefault(this.#workspaces, owning.id, first?.id ?? null, true)); }
+            catch (error) { this.#emit(); throw error; }
         }
         this.#emit();
         return true;
@@ -834,9 +859,17 @@ export class Registry {
         return this.#update(agentId, (a) => withMcpSeen(a, names) ?? a);
     }
 
+    /** The entries of Codex's files it was started without (Tynn #1246). Back come those that were not known, or were others. */
+    async noteMcpLeftOut(agentId: AgentId, left: readonly McpLeftOut[]): Promise<readonly McpLeftOut[]> {
+        const before = this.#agents.find((a) => a.id === agentId)?.mcpLeftOut ?? [];
+        const fresh = newlyLeftOut(before, left);
+        if (fresh.length > 0 || before.length !== left.length) await this.#update(agentId, ({ mcpLeftOut: _old, ...rest }) => (left.length === 0 ? rest : { ...rest, mcpLeftOut: [...left] }));
+        return fresh;
+    }
+
     /** What it hears from IssueWatch (Tynn #806); kept on the record like every other setting of the agent. */
-    async setIssueWatch(agentId: AgentId, issueWatch: IssueWatchSetting): Promise<AgentRecord | null> {
-        return this.#update(agentId, (a) => ({ ...a, issueWatch }), ['issueWatch']);
+    async setIssueWatch(agentId: AgentId, issueWatch: IssueWatchSetting | null): Promise<AgentRecord | null> {
+        return this.#update(agentId, ({ issueWatch: _old, ...rest }) => (issueWatch === null ? rest : { ...rest, issueWatch }), ['issueWatch']);
     }
 
     /** Chosen agents (Tynn #526); `null` turns the choice off. */
@@ -918,7 +951,7 @@ export class Registry {
 
     /** The agent's latest plan (identity.ts `plan`): what its next run shows at once, and what the `plan` tool reads back. */
     async setPlan(agentId: AgentId, plan: readonly PlanStepRecord[]): Promise<AgentRecord | null> {
-        const steps = plan.map((s) => ({ content: s.content, status: s.status }));
+        const steps = planStepsKept(plan);
         return this.#update(agentId, (a) => (JSON.stringify(a.plan ?? null) === JSON.stringify(steps) ? a : { ...a, plan: steps }));
     }
 
@@ -948,8 +981,8 @@ export class Registry {
         return true;
     }
 
-    workspaceSlugs(): Map<string, string> {
-        return slugsFor(this.listWorkspaces().map((w) => ({ id: w.id, path: w.path, name: this.#namer(w.path) })));
+    workspaceSlugs(): AwakeSlugs {
+        return new AwakeSlugs(this.#named());
     }
 
     listWorkspaces(): readonly WorkspaceRecord[] {
@@ -970,8 +1003,12 @@ export class Registry {
         const visible = this.listAgents().filter((r) => workspaceScope === undefined || r.workspaceId === workspaceScope);
         if (resolveMailAddress(text, visible, this.workspaceSlugs()).kind !== 'none') return null;
         const asleep = new Set(this.#workspaces.filter((w) => w.asleep === true).map((w) => w.id));
-        const slugs = slugsFor(this.#workspaces.map((w) => ({ id: w.id, path: w.path, name: w.asleep === true ? w.hibernatedName ?? folderName(w.path) : this.#namer(w.path) })));
-        return hibernatedRecipientRefusal(text, this.#agents, asleep, slugs, workspaceScope);
+        return hibernatedRecipientRefusal(text, this.#agents, asleep, slugsFor(this.#named()), workspaceScope);
+    }
+
+    /** Every workspace by the name its address is made of; a hibernated one by its last, for its folder is not read. */
+    #named(): { id: string; path: string; name: string; asleep: boolean }[] {
+        return this.#workspaces.map((w) => ({ id: w.id, path: w.path, asleep: w.asleep === true, name: w.asleep === true ? w.hibernatedName ?? folderName(w.path) : this.#namer(w.path) }));
     }
 
     /** Every agent record, for the same. */
@@ -991,7 +1028,10 @@ export class Registry {
 
     #emit(): void {
         const snapshot = this.snapshot();
-        for (const listener of this.#listeners) listener(snapshot);
+        // Each is told, though one before it failed (a full disk, Tynn #1362); the first failure is still the caller's to hear.
+        let failed: { error: unknown } | null = null;
+        for (const listener of this.#listeners) { try { listener(snapshot); } catch (error) { failed ??= { error }; } }
+        if (failed) throw failed.error;
     }
 
     /** One agent's record changed: the estate snapshot, then that agent's own listeners. */

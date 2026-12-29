@@ -10,7 +10,7 @@
  * file turns those answers into a status, a plan, and an outcome.
  */
 
-import { findBatchFile, type LookupPorts } from './program-lookup.js';
+import { findBatchFile, findStartable, type LookupPorts } from './program-lookup.js';
 import { phpAdvisoryText, phpGetsNoFixes } from './php-advisories.js';
 import type { ElevatedStep } from './elevation.js';
 import { dockerServiceSteps, type DockerAccount, type DockerDaemon } from './docker-engine.js';
@@ -36,7 +36,7 @@ export interface HostTool {
 
 export const HOST_TOOLS: readonly HostTool[] = [
     { name: 'php', probe: { binary: 'php', args: ['--version'] }, packages: { winget: 'PHP.PHP.8.4', brew: 'php', apt: 'php', dnf: 'php', pacman: 'php' } },
-    { name: 'composer', probe: { binary: 'composer', args: ['--version'] }, packages: { winget: 'Composer.Composer', brew: 'composer', apt: 'composer', dnf: 'composer', pacman: 'composer' }, ownUpdater: { manager: 'composer', command: 'composer self-update' } },
+    { name: 'composer', probe: { binary: 'composer', args: ['--version'] }, packages: { winget: 'Composer.Composer', brew: 'composer', apt: 'composer', dnf: 'composer', pacman: 'composer' }, /* macOS alone: elsewhere Genie installs and updates its own (main/composer-tool.ts, Tynn #1396) */ ownUpdater: { manager: 'composer', command: 'composer self-update' } },
     { name: 'node', probe: { binary: 'node', args: ['--version'] }, packages: { winget: 'OpenJS.NodeJS.LTS', brew: 'node', apt: 'nodejs', dnf: 'nodejs', pacman: 'nodejs' } },
     { name: 'npm', probe: { binary: 'npm', args: ['--version'] }, packages: {}, ownUpdater: { manager: 'npm', command: 'npm install -g npm@latest' } },
     { name: 'python', probe: { binary: 'python', args: ['--version'] }, packages: { winget: 'Python.Python.3.13', brew: 'python', apt: 'python3', dnf: 'python3', pacman: 'python' } },
@@ -90,10 +90,13 @@ export function vcRuntimeFiles(systemRoot: string): string[] {
  * was, and `npm install -g …` never ran. They go through `cmd.exe /d /s /c` — with arguments that are Genie's own
  * constants (`--version`, a package id from the tables above), never a person's or an agent's text.
  */
-const WINDOWS_SHIMS: ReadonlySet<string> = new Set(['npm', 'npx', 'composer', 'claude', 'codex']);
+const WINDOWS_SHIMS: ReadonlySet<string> = new Set(['npm', 'npx', 'composer', 'claude', 'codex', 'gcloud', 'az']);
 
 export function platformArgv(binary: string, args: readonly string[], platform: Platform, lookup: LookupPorts = { platform, env: process.env }): [string, string[]] {
     if (platform === 'win32' && WINDOWS_SHIMS.has(binary)) {
+        // Genie's own Composer is a program (Tynn #1396), and a batch file further on is another copy.
+        const program = binary === 'composer' ? findStartable(binary, lookup) : null;
+        if (program !== null && /[.](?:exe|com)$/i.test(program)) return [program, [...args]];
         // cmd's own search would look in its working folder first. `call` first, because /s strips a line's outer quotes when it starts with one.
         const whole = findBatchFile(binary, lookup);
         return ['cmd.exe', ['/d', '/s', '/c', ...(whole ? ['call', whole] : [binary]), ...args]];
@@ -146,11 +149,15 @@ export interface ToolProbe {
      * another line (core/toolchain-update.ts updateChoices). Absent for every other tool.
      */
     readonly choices?: { readonly patch: string | null; readonly upgrade: string | null };
+    /** It was asked and ran out of time: why, in words. It is not known to be missing (Tynn #1259). */
+    readonly silent?: string;
     /**
      * What `latest` is compared with, when its source says what is installed itself (a package manager's own row), and the product
      * it counts when that is not the tool's own number: Docker Desktop 4.x, whose engine answers 29.x (Tynn #1241).
      */
     readonly measured?: { readonly installed: string; readonly product?: string };
+    /** Nobody is asked for a newer version of this copy ({@link ToolStatus.noSource}). */
+    readonly noSource?: true;
 }
 
 export type Tone = 'security-update' | 'update-available' | 'up-to-date' | 'unknown' | 'not-installed' | 'broken';
@@ -178,8 +185,19 @@ export interface ToolStatus {
     readonly product?: { readonly name: string; readonly installed: string };
     /** `broken` only (Tynn #698): what the health check found, in words. */
     readonly problem?: string;
-    /** An agent CLI that is there and did not answer in time (Tynn #1229): no version is known, and Check again is offered. */
+    /** It was asked and did not answer in time (Tynn #1229): no version is known, and Check again is offered. */
     readonly unanswered?: true;
+    /**
+     * An agent CLI that Genie could not check (Tynn #1259): nothing is known of it, least of all that it is not there. `problem` has
+     * why. Sent beside `unanswered`, so that a window of an older Genie offers Check again and never an install.
+     */
+    readonly unchecked?: true;
+    /** It has not answered yet and is still being asked; whatever else is here is what was known before (Tynn #984). Never found by `probeTool`. */
+    readonly checking?: true;
+    /** `unknown` only: its vendor's list could not be read. `at`: when it last could, `null`: never (Tynn #984). */
+    readonly notLooked?: { readonly at: number | null };
+    /** `unknown` only: this copy has no source of newer versions, so none is ever looked for: a Git its package manager did not install (Tynn #984). */
+    readonly noSource?: true;
     /** `broken` only: the health check found no such program. Absent = it is there and does not run. The one source for which of the two is said. */
     readonly missing?: true;
     /** `missing` only: the apps here that keep a copy of their own (Tynn #1229). */
@@ -197,8 +215,23 @@ export interface ToolStatus {
     readonly daemon?: Exclude<DockerDaemon, 'running'>;
 }
 
+/** A row that is not there yet. `unanswered` beside it: a window of an older Genie offers Check again and never an install. */
+export const stillChecking = (tool: string): ToolStatus => ({ tool, installed: null, latest: null, tone: 'unknown', source: null, unanswered: true, checking: true });
+
+/** Why a check of a tool failed whose source did not answer. Its card says that by itself, so the page does not say it twice. */
+export const COULD_NOT_LOOK = 'it could not look for newer versions';
+
+/** "Up to date" by a list that could not be read again is not known (Tynn #984). An update an older list names is still one. */
+export function byItsList(status: ToolStatus, list: { readonly at: number | null; readonly problem?: unknown } | null): ToolStatus {
+    if (list === null || list.problem === undefined || status.installed === null || (status.tone !== 'up-to-date' && status.tone !== 'unknown') || status.unanswered || status.noSource) return status;
+    return { ...status, tone: 'unknown', notLooked: { at: list.at } };
+}
+
 /** Whether the tool is on this machine, its version known or not: an agent CLI can be there and not run, or not answer (Tynn #1229). */
 export const isHere = (t: Pick<ToolStatus, 'installed' | 'tone' | 'missing' | 'unanswered'>): boolean => t.installed !== null || t.unanswered === true || (t.tone === 'broken' && t.missing !== true);
+
+/** The fault of a check that did not come to an answer (provider-health.ts `couldNotCheck`). */
+export const NOT_CHECKED = 'not-checked';
 
 /** The Toolchain row each agent provider's CLI is. */
 const PROVIDER_TOOL: Readonly<Record<string, string>> = { claude: 'claude-code', codex: 'codex' };
@@ -213,8 +246,12 @@ export function withProviderHealth<T extends ToolStatus>(statuses: readonly T[],
         const found = health.find((h) => h !== null && PROVIDER_TOOL[h.provider] === plain.tool) ?? null;
         if (found === null) return plain;
         const { copy } = found;
-        const status: T = copy && copy.others.length > 0 ? { ...plain, copies: { using: copy.using, path: copy.path, others: copy.others } } : plain;
+        // The health check's answer is the one that counts: that the plain call ran out of time says nothing beside it.
+        const { unanswered: _silent, problem: _why, ...told } = plain;
+        const own = (plain.unanswered && (found.version || !found.installed) ? { ...told, tone: 'unknown' } : plain) as T;
+        const status: T = copy && copy.others.length > 0 ? { ...own, copies: { using: copy.using, path: copy.path, others: copy.others } } : own;
         const problem = found.words ? { problem: found.words } : {};
+        if (found.fault === NOT_CHECKED) return { ...plain, tone: 'unknown', unanswered: true, unchecked: true, ...problem };
         if (found.fault === 'no-answer') return { ...status, installed: null, tone: 'unknown', unanswered: true, ...problem };
         if (found.installed) {
             // The version of the program the AGENTS run (Tynn #734), not of whichever `claude` cmd.exe found first: with two copies
@@ -258,7 +295,8 @@ export function toolStatus(p: ToolProbe): ToolStatus {
     else if (p.choices?.patch) tone = 'update-available';
     else if (latest === null) tone = 'unknown';
     else tone = compareVersions(latest, measured?.installed ?? p.installed) > 0 ? 'update-available' : 'up-to-date';
-    return { tool: p.tool, installed: p.installed, latest, tone, source, ...choices };
+    if (p.installed === null && p.silent !== undefined) return { tool: p.tool, installed: null, latest, tone: 'unknown', source, unanswered: true, problem: p.silent };
+    return { tool: p.tool, installed: p.installed, latest, tone, source, ...choices, ...(tone === 'unknown' && p.noSource ? { noSource: true as const } : {}) };
 }
 
 /**

@@ -86,8 +86,8 @@ const PROVEN: Readonly<Record<string, readonly [file: string, literal: string]>>
     GENIE_TERMINAL_ID: ['src/main/config-sync-targets.ts', 'GENIE_TERMINAL_ID'],
     GENIE_INBOX_URL: ['src/main/app-inbox-service.ts', 'GENIE_INBOX_URL: input.url'],
     GENIE_INBOX_TOKEN: ['src/main/app-inbox-service.ts', 'GENIE_INBOX_TOKEN: input.token'],
-    CLAUDE_CONFIG_DIR: ['src/main/session-host.ts', '!/^(CLAUDE_CONFIG_DIR|CODEX_HOME)$/i.test(key)'],
-    CODEX_HOME: ['src/main/session-host.ts', '!/^(CLAUDE_CONFIG_DIR|CODEX_HOME)$/i.test(key)'],
+    CLAUDE_CONFIG_DIR: ['src/core/cloud-accounts.ts', '/^(ANTHROPIC_|CLAUDE_|CODEX_HOME$)/i.test(name)'],
+    CODEX_HOME: ['src/core/cloud-accounts.ts', '/^(ANTHROPIC_|CLAUDE_|CODEX_HOME$)/i.test(name)'],
     // The Fancy Dev Kit's MCP server, by the id its tools carry.
     'fancy-ui': ['src/core/genie-protocol.ts', 'no \\`fancy-ui\\` tools are in your list'],
     // The app inbox's door (an API for apps, not an MCP tool).
@@ -116,6 +116,8 @@ const PROVEN: Readonly<Record<string, readonly [file: string, literal: string]>>
     stands: ['src/main/mcp-tools-council.ts', 'because: fault }), stands,'],
     state: ['src/main/mcp-tools-council.ts', 'stands, state: ruling.state'],
     approved: ['src/core/council/types.ts', "readonly state: 'approved' | 'rejected' | 'revoked';"],
+    // In the mail about a card the person changed.
+    weights_changed: ['src/core/council-weights.ts', '{ weights_changed: changed.map('],
     'proposal.digest': ['src/main/council-store.ts', '{ digest: approachDigest(proposal.approach) }'],
     // Flows: what the `flows` tool's own description does not spell out.
     waitForReply: ['src/core/flow-canvas.ts', "key: 'waitForReply'"],

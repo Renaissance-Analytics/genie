@@ -2,16 +2,19 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { ClaudeDriver, CodexDriver } from '@particle-academy/prism-acp';
-import type { AccountRecord } from '../core/accounts.js';
+import { coverKey } from '../core/account-key.js';
+import { paysThrough, type AccountRecord } from '../core/accounts.js';
 import type { CliReading } from '../core/cli-readings.js';
 import { codexServerNames, reviewPrompt, reviewRefusal, REVIEW_TOOLS } from '../core/compliance/review-rules.js';
 import type { AgentRecord } from '../core/identity.js';
 import { processTreesOf } from '../core/leftover-providers.js';
 import { mcpReportsFromMeta } from '../core/mcp-missing.js';
 import type { SessionDriver, SessionDriverFactory } from '../core/session.js';
+import { USAGE_END_MS } from './claude-usage-read.js';
+import { cloudLaunchOptions } from './cloud-launch.js';
 import { systemSweepIoAsync, type SweepIoAsync } from './leftover-sweep.js';
 import { userHome } from './paths.js';
-import { claudeDriverAccountOptions, codexTrustOptions, driverEvents, providerBinary, providerLaunchOptions, providerStartProblem } from './session-host.js';
+import { claudeDriverAccountOptions, codexTrustOptions, driverEvents, gracefulEndFor, onCloud, providerBinary, providerLaunchOptions, providerStartProblem } from './session-host.js';
 import { writeJsonAtomic } from './store.js';
 
 /**
@@ -28,27 +31,31 @@ import { writeJsonAtomic } from './store.js';
  * It is no agent (no record, no thread, no row), is never resumed, and ends with its run: at the run's end, on a failure, when a
  * step takes too long, when the person stops it, when its CLI is replaced, and with Genie. For a Genie that was killed, each
  * session's id is in a file and on its command line, and the next start ends whatever still runs with it.
+ *
+ * IT LEAVES AS A READING OF AN ACCOUNT DOES (Tynn #1378, claude-usage-read.ts): Claude Code may be renewing the account's sign-in. So its
+ * turn is cancelled, its input is closed, and it is ended by force only when it is still there after a minute. The run is over at
+ * once: nobody waits for that. Codex is not known to end by itself, so it is ended at once.
  */
 
 /** How long one step may take. */
 export const REVIEW_STEP_MS = 20 * 60_000;
-const END_MS = 10_000;
 const MAX_REPLY = 1_000_000;
 
-export interface ReviewExtras { readonly account?: AccountRecord | undefined; readonly serversOff?: readonly string[] }
+export interface ReviewExtras { readonly account?: AccountRecord | undefined; /** The key of an account that works with one (Tynn #1452). */ readonly accountKey?: (() => string) | undefined; readonly serversOff?: readonly string[] }
 
 /** The real launch, by provider. `id` is on its command line, for `sweep`. */
 export function reviewDriverFor(record: Pick<AgentRecord, 'provider' | 'model'>, cwd: string, id: string, extras: ReviewExtras = {}): SessionDriverFactory {
     const problem = providerStartProblem(record.provider);
     if (problem !== null) throw new Error(problem);
     const { binaryArgs = [], ...launch } = providerLaunchOptions(providerBinary(record.provider), {}, { execPath: process.execPath, electron: Boolean(process.versions.electron) });
-    const model = record.model ? { model: record.model } : {};
+    const chosen = onCloud(record, extras.account).model, model = chosen ? { model: chosen } : {};
     if (record.provider === 'claude') {
+        const key = extras.account?.method === 'key' ? extras.accountKey?.() : undefined;
         return ({ events }) => new ClaudeDriver({
-            cwd, ...model, ...launch, ...claudeDriverAccountOptions(extras.account),
+            cwd, ...model, ...cloudLaunchOptions(paysThrough(extras.account), launch), ...claudeDriverAccountOptions(extras.account, process.env, key),
             permissionMode: 'dontAsk', settingSources: [], strictMcpConfig: true,
             binaryArgs: [...binaryArgs, '--tools', REVIEW_TOOLS.join(','), '--no-session-persistence', '--session-id', id],
-        }, driverEvents(events));
+        }, key === undefined ? driverEvents(events) : coverKey(key, driverEvents(events)));
     }
     if (record.provider !== 'codex') throw new Error('There is no review with this provider.');
     return ({ events }) => new CodexDriver({
@@ -105,7 +112,7 @@ export class ReviewSessions {
     readonly #ports: ReviewSessionsPorts;
     /** One in a workspace. */
     readonly #going = new Map<string, Going>();
-    /** Ids of sessions that may still run although their review is over. */
+    /** Ids of sessions whose review is over and that have not left yet. */
     #kept: string[] = [];
     #writing: Promise<unknown> = Promise.resolve();
     #swept: Promise<void> | null = null;
@@ -177,17 +184,17 @@ export class ReviewSessions {
         } finally { clearTimeout(timer); going.turn = null; }
     }
 
-    /** Ends the run's session, if it has one: resolved once its processes have left, or after a bounded wait. */
+    /** Ends the run's session, if it has one. Its processes leave after that: until they have, its id stays on disk for the next start. */
     async end(workspaceId: string): Promise<void> {
         const going = this.#going.get(workspaceId);
         if (!going) return;
         this.#over(going, 'The review ended.');
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const left = await Promise.race([(going.left ?? Promise.resolve()).then(() => true, () => false), new Promise<false>((r) => { timer = setTimeout(() => r(false), END_MS); })]);
-        clearTimeout(timer);
-        if (this.#going.get(workspaceId) === going) this.#going.delete(workspaceId);
-        // One that may still be there keeps its id on disk, so the next start looks for it.
-        if (!left) { this.#kept.push(going.id); this.#ports.log?.(`review session ${going.id}: did not end in ${END_MS / 1000} s`); }
+        this.#going.delete(workspaceId);
+        if (going.left !== null) {
+            this.#kept.push(going.id);
+            going.left.then(() => { this.#kept = this.#kept.filter((id) => id !== going.id); return this.#save().catch(() => undefined); },
+                () => { this.#ports.log?.(`review session ${going.id}: could not be ended; the next start looks for it`); });
+        }
         await this.#save().catch(() => undefined);
     }
 
@@ -218,7 +225,7 @@ export class ReviewSessions {
         return {
             onUpdate: (update) => {
                 const servers = mcpReportsFromMeta((update['_meta'] ?? {}) as Record<string, unknown>)?.filter((s) => s.status !== 'disabled') ?? [];
-                if (servers.length > 0) { this.#over(going, `Its session came up with an MCP server (${servers.map((s) => s.name).join(', ')}), so it could do more than read.`); return; }
+                if (servers.length > 0) { this.#over(going, `Its session came up with an MCP server (${servers.map((s) => s.name).join(', ')}), so it could do more than read.`, true); return; }
                 if (going.turn === null) return;
                 const content = update['content'] as { text?: unknown } | undefined;
                 // What it says before a call is about the call.
@@ -241,13 +248,16 @@ export class ReviewSessions {
 
     #whenOver(going: Going, tell: (error: Error) => void): void { if (going.over !== null) tell(going.over); else going.onOver.add(tell); }
 
-    /** It is over, now: its process is ended here, whoever still waits for it. The first reason stays. */
-    #over(going: Going, reason: string): void {
+    /** It is over, now: its process is told to leave here, whoever still waits for it. `atOnce`: it could do harm. The first reason stays. */
+    #over(going: Going, reason: string, atOnce = false): void {
         if (going.over !== null) return;
         const error = going.over = new Error(reason);
         const { driver } = going;
         if (driver !== null) {
-            try { going.left = driver.stop ? driver.stop({ graceMs: 0 }) : (driver.kill('SIGKILL'), Promise.resolve()); } catch (e) { going.left = Promise.reject(e); }
+            const graceMs = !atOnce && gracefulEndFor(going.provider) ? USAGE_END_MS : 0;
+            // Cancelled first: it asks nothing more, and costs nothing more. One that cannot be is ended all the same.
+            if (graceMs > 0) void (async () => { await driver.cancel?.(); })().catch(() => undefined);
+            try { going.left = driver.stop ? driver.stop({ graceMs }) : (driver.kill('SIGKILL'), Promise.resolve()); } catch (e) { going.left = Promise.reject(e); }
             going.left.catch(() => undefined);
         }
         going.turn?.failed(error);

@@ -101,11 +101,12 @@ describe('what is open on the page', () => {
 
     it('BOTH PAGES keep their own item out of the stacks, and no other: a council’s proposal, and compliance files that wait', async () => {
         await open('genie://dashboard', both, both);
-        expect(over()).toEqual([[START.id], [FILES.id], ids(both)]);
+        // What has its approval card gets no small notice as well (Tynn #1316).
+        expect(over()).toEqual([[START.id], [FILES.id], [FILES.id]]);
         await open(PAGE, both, both);
         expect(over()).toEqual([[], [FILES.id], [FILES.id]]);
         await open(FILES_PAGE, both, both);
-        expect(over()).toEqual([[START.id], [], [START.id]]);
+        expect(over()).toEqual([[START.id], [], []]);
     });
 });
 

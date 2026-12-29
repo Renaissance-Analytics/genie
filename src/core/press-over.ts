@@ -8,15 +8,17 @@ export interface HostSays {
     /** The agents on screen, by id. */
     readonly sessions?: ReadonlyMap<string, LiveSession | null> | undefined;
     /** Every agent's row: what holds it. */
-    readonly rows?: readonly { readonly id: string; readonly limit?: { readonly state: string } | null | undefined; readonly accountPaused?: unknown }[] | undefined;
+    readonly rows?: readonly { readonly id: string; readonly name?: string | undefined; readonly workspaceId?: string | undefined; readonly limit?: { readonly state: string } | null | undefined; readonly accountPaused?: unknown }[] | undefined;
     /** The runs under way: when each started tells one from the next. `null` = not known. */
     readonly flows?: readonly { readonly flowId: string; readonly at: string }[] | null | undefined;
     /** The switch offers standing. `null` = not known. */
     readonly offers?: readonly { readonly id: string }[] | null | undefined;
     /** The accounts known. A press on one being added is named by `askedOf` (account-settings.ts): it has no id yet. */
-    readonly accounts?: readonly { readonly id: string; readonly label: string; readonly active: boolean; readonly usage?: { readonly state: string } | undefined }[] | undefined;
+    readonly accounts?: readonly { readonly id: string; readonly label: string; readonly active: boolean; readonly usage?: { readonly state: string } | undefined; readonly test?: { readonly state: string } | undefined }[] | undefined;
     /** Why Genie's own tools do not serve. `null` = they do; absent = not known. */
     readonly mcp?: { readonly trying: boolean } | null | undefined;
+    /** The share links listed, and where: a workspace's own list is not the machine's. */
+    readonly links?: { readonly of: string; readonly ids: readonly string[] } | undefined;
     readonly update?: { readonly phase: string; readonly installing?: { readonly step: string } | undefined } | null | undefined;
 }
 
@@ -24,6 +26,9 @@ export interface HostSays {
 function outcome(action: HostActionName, of: string, now: HostSays): boolean | null {
     const session = now.sessions?.get(of), row = now.rows?.find((r) => r.id === of), update = now.update;
     switch (action) {
+        // Named by its workspace and its name: it has no id until it is on the list.
+        case 'agent.mount': return now.rows !== undefined && now.rows.some((r) => `${r.workspaceId}/${r.name}` === of);
+        case 'agent.unmount': case 'agent.delete': return now.rows !== undefined && row === undefined;
         case 'agent.start': return session?.running === true;
         case 'agent.stop': return session !== undefined && session?.running !== true;
         case 'agent.stop-turn': return session !== undefined && !turnStopOffered(session);
@@ -31,7 +36,9 @@ function outcome(action: HostActionName, of: string, now: HostSays): boolean | n
         case 'agent.account-retry': return row !== undefined && row.accountPaused == null;
         case 'accounts.dismiss-offer': return now.offers != null && !now.offers.some((o) => o.id === of);
         case 'accounts.switch': return now.accounts !== undefined && now.accounts.some((a) => (a.id === of ? a.active : askedOf({ kind: 'use-another', method: 'console', label: a.label }) === of));
+        case 'accounts.keep-key': return now.accounts !== undefined && now.accounts.some((a) => askedOf({ kind: 'use-another', method: 'console', label: a.label }) === of);
         case 'accounts.read-usage': return now.accounts !== undefined && now.accounts.some((a) => a.id === of && a.usage?.state === 'reading');
+        case 'accounts.test': return now.accounts !== undefined && now.accounts.some((a) => a.id === of && a.test?.state === 'running');
         case 'mcp.retry': return now.mcp === null;
         case 'update.download': return update != null && update.phase !== 'available';
         case 'update.install': return update != null && update.phase === 'installing';
@@ -50,6 +57,11 @@ export function pressOver(action: HostActionName, of: string, before: HostSays |
     if (action === 'flow.stop') {
         const was = before?.flows?.find((f) => f.flowId === of);
         return was !== undefined && now.flows != null && !now.flows.some((f) => f.flowId === of && f.at === was.at);
+    }
+    // The link that was asked for is in the list it was asked from.
+    if (action === 'access.new-link') {
+        const was = before?.links, is = now.links;
+        return was?.of === of && is?.of === of && is.ids.some((id) => !was.ids.includes(id));
     }
     return outcome(action, of, now) === true && (before === null || outcome(action, of, before) !== true);
 }

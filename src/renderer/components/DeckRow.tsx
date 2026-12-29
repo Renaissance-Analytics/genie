@@ -7,7 +7,7 @@ import { keepAnswer, letAnswerGo, useKeptAnswer } from '../kept-answers.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { useOnlyLook } from '../only-look.js';
 import { personText } from '../../core/person-text.js';
-import { answeringFor, type ApprovalAnswering } from '../../core/approval-answering.js';
+import { answeringFor, deckApproval, type ApprovalAnswering } from '../../core/approval-answering.js';
 import {
     ageLabel,
     deckBody,
@@ -17,7 +17,7 @@ import {
     staleLabel,
     type DeckItem,
 } from '../../core/deck.js';
-import { refusedOn, whyBesides, type RefusedAnswer } from '../../core/sent-answers.js';
+import { heldAs, refusedOn, whyBesides, type RefusedAnswer } from '../../core/sent-answers.js';
 import { ApprovalCard, ApprovalMarker } from './ApprovalCard.js';
 import { MaximizeButton, usePreviewFull } from './PreviewFull.js';
 import { previewFullClass } from '../../core/preview-full.js';
@@ -45,7 +45,7 @@ import { previewFullClass } from '../../core/preview-full.js';
  */
 
 export interface RowProps {
-    answering: ApprovalAnswering | null;
+    answering: readonly ApprovalAnswering[] | null;
     /** `note`: the person's words with an approval's answer (beta.33 item 16); absent = none. */
     onAnswer: (item: DeckItem, optionId: string, note?: string) => void;
     onOpenItem: (item: DeckItem) => void;
@@ -93,11 +93,13 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
     const showForm = !looking && item.answer.kind === 'form' && questions !== null && (stale === undefined || opened || draftHeld(draft));
     // THE QUESTION MAXIMIZED (Tynn #1019): it fills the window below the title bar; Esc (taken first) or its button restores it.
     const max = usePreviewFull();
-    // This row's own flight: an agent parks one approval at a time, so the agent is the identity (core/approval-answering.ts).
+    // This row's own flight: by its request, or by its agent when the host gives none (core/approval-answering.ts).
     // Any other row stays live — one answer used to grey every row in the window for good.
-    const answeringHere = answeringFor(answering, item.agentId ?? '', null);
+    const answeringHere = answeringFor(answering, item.agentId ?? '', deckApproval(item));
     // The title as the person reads it (Tynn #696): no internal id. An approval's own card still shows its command whole.
     const title = personText(read.title);
+    // Its card says what an approval asks, so the row does not say it above as well (Tynn #1332).
+    const onCard = item.answer.kind === 'inline' && item.source === 'agent-question' && (looking || !toastIds?.has(item.id));
     return (
         <div
             ref={focused ? focusRef : undefined}
@@ -124,7 +126,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
 
                 {/* An agent's question is titled by its header — short, plain — and set like a title. */}
                 {/* Anything else (a to-do, a message) is its own text: it wraps, read whole — the row is where it is read. */}
-                {questions ? (
+                {onCard ? <span className="flex-1" /> : questions ? (
                     <span data-deck-title={item.id} className="min-w-0 flex-1 truncate font-semibold text-[var(--fg-1)]">{title}</span>
                 ) : (() => {
                     // A short bold title (Tynn #602): the item's first line, and all the closed row shows.
@@ -135,7 +137,8 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
                     return (
                         <span data-deck-title={item.id} className="flex min-w-0 flex-1 items-baseline gap-2">
                             {expanded ? <span className="min-w-0 break-words font-semibold text-[var(--fg-1)]">{deckBody(title).title}</span> : (
-                                <Button size="xs" type="button" data-deck-preview={item.id} onClick={() => setExpanded(true)} className="min-w-0 truncate text-left font-semibold text-[var(--fg-1)] justify-start">{preview}</Button>
+                                // A pop-up is narrow: its title goes on in a second line (Tynn #1363). A Deck row is one line.
+                                <Button size="xs" type="button" data-deck-preview={item.id} onClick={() => setExpanded(true)} className={`min-w-0 text-left font-semibold text-[var(--fg-1)] justify-start ${stacked ? 'h-auto' : 'truncate'}`} {...(stacked ? { labelClassName: 'line-clamp-2 [overflow-wrap:anywhere]' } : {})}>{preview}</Button>
                             )}
                             <Button size="xs" type="button" data-action="deck-expand" aria-expanded={expanded} onClick={() => setExpanded((e) => !e)} className="shrink-0 text-[12px] text-[var(--accent)]">{expanded ? 'Show less' : 'Show all'}</Button>
                         </span>
@@ -191,7 +194,7 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
             ) : null}
 
             {/* The whole text, opened (its line breaks kept): instructions read step by step, not as one run-on line. */}
-            {expanded && !questions ? <DeckItemBody item={item} /> : null}
+            {expanded && !questions && !onCard ? <DeckItemBody item={item} /> : null}
 
             {/* Answered WHERE IT IS READ. Navigating away is what the acceptance test forbids. */}
             {/*
@@ -200,10 +203,10 @@ export function DeckRow({ item, answering, onAnswer, onOpenItem, onAnswerForm, o
              * never its text again in a monospace box.
              */}
             {item.answer.kind === 'inline' && item.source === 'agent-question' && toastIds?.has(item.id) && !looking ? (
-                <ApprovalMarker where="the toast at the bottom left" />
+                <ApprovalMarker where="the toast at the bottom left" item={item.id} />
             ) : null}
-            {item.answer.kind === 'inline' && item.source === 'agent-question' && (looking || !toastIds?.has(item.id)) ? (
-                <ApprovalCard compact noNote={item.noNote} noteHint={item.noteHint} {...refusedOn(refused, item)} approval={{ question: item.title, options: item.answer.options, why: whyBesides(item, refused) }} lines={item.lines} answering={answeringHere} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} onTrustWorkspace={onTrustWorkspace && item.workspaceId ? () => onTrustWorkspace(item.workspaceId!) : undefined} />
+            {onCard && item.answer.kind === 'inline' ? (
+                <ApprovalCard key={item.request} compact heldAs={heldAs(item)} noNote={item.noNote} noteHint={item.noteHint} {...refusedOn(refused, item)} approval={{ question: item.title, options: item.answer.options, why: whyBesides(item, refused) }} lines={item.lines} weights={item.weights && { item: item.id, members: item.weights }} answering={answeringHere} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} onTrustWorkspace={onTrustWorkspace && item.workspaceId ? () => onTrustWorkspace(item.workspaceId!) : undefined} />
             ) : null}
 
             {/*
@@ -298,8 +301,11 @@ function DeckItemBody({ item }: { item: DeckItem }) {
                     {body.steps.map((step, i) => <li key={i} data-deck-step={i + 1}>{linked(step)}</li>)}
                 </ol>
             ) : null}
-            {/* The technical detail (an error, its paths): once, here, as it was written. */}
-            {item.detail ? <pre data-deck-detail={item.id} className="overflow-x-auto whitespace-pre-wrap break-all rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] p-2 font-mono text-[12px] text-[var(--fg-3)]">{item.detail}</pre> : null}
+            {/* The detail: once, here. Sentences as sentences, technical output (an error, lines for a file) as it was written; a
+                word is cut only when it is longer than a line (Tynn #1363). */}
+            {!item.detail ? null : item.detailAs === 'output'
+                ? <pre data-deck-detail={item.id} className="overflow-x-auto whitespace-pre-wrap rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] p-2 font-mono text-[12px] text-[var(--fg-3)] [overflow-wrap:anywhere]">{item.detail}</pre>
+                : <p data-deck-detail={item.id} className="whitespace-pre-wrap [overflow-wrap:anywhere]">{item.detail}</p>}
         </div>
     );
 }

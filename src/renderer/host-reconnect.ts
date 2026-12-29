@@ -14,10 +14,11 @@ import { reconnectDelay } from '../core/mobile.js';
  *   capped at 5 min) because each dial asks Tynn for a way in: every 20 s, a window left open was ~4,300 Tynn calls a day.
  * - `retryNow()`: the person pressed Retry. One dial now, the backoff started over; its outcome decides as above.
  *
- * `dial` says how a dial went: `connected`, `skew` (an older host), or `failed`. One run at a time; `stop()` ends it.
+ * `dial` says how a dial went: `connected`, `skew` (an older host), `failed`, or `over` (Tynn #1320: Tynn says the way in is
+ * gone, a share link cancelled or expired; the hold lifts at once and the window shows that, with Retry). One run at a time; `stop()` ends it.
  */
 export type HostHold = 'restarting' | 'skew' | null;
-export type DialOutcome = 'connected' | 'skew' | 'failed';
+export type DialOutcome = 'connected' | 'skew' | 'failed' | 'over';
 
 export interface HostReconnect {
     dropped(): void;
@@ -64,7 +65,7 @@ export function hostReconnect(input: {
 
     const settle = (mine: number, outcome: DialOutcome): void => {
         if (stopped || mine !== run) return;
-        if (outcome === 'connected') { end(); setHold(null); return; }
+        if (outcome === 'connected' || outcome === 'over') { end(); setHold(null); return; }
         if (outcome === 'skew') {
             if (hold !== 'skew') { setHold('skew'); skewAttempt = 0; } else skewAttempt += 1;
             later(mine, skewWait(skewAttempt));

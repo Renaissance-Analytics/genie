@@ -1,3 +1,4 @@
+import { keyRefusedWords } from './account-key.js';
 import { lastTurnAt, openCallState, type CallsNow } from './call-state.js';
 import { isSleeping } from './agent-status.js';
 import { stalledWords } from './hung-call.js';
@@ -130,6 +131,7 @@ export function statePill(session: LiveSession | null, now: () => number, ctx: P
     // SIGNED OUT of its provider (the owner, 2026-10-18): what to do, never Broken — the header's `Log in` fixes it.
     if (session.accountPaused) return { word: `Account paused · ${session.accountPaused.words}`, elapsed: null, tone: 'bad' };
     if (session.signedOut) return { word: 'Signed out · log in to continue', elapsed: null, tone: 'warn' };
+    if (session.keyRefused) return { word: 'API key refused', elapsed: null, tone: 'warn', title: keyRefusedWords(session.keyRefused.label) };
     // ENDED AS STALLED (Tynn #855): said for what it is, never Working and never a quiet Idle.
     if (session.stalled && session.turnState !== 'working') return { word: stalledWords(session.stalled), elapsed: null, tone: 'bad' };
     if (session.failure !== null) {
@@ -140,8 +142,6 @@ export function statePill(session: LiveSession | null, now: () => number, ctx: P
     // COMING UP (q_04ce323c: start on first message, and the person sees it start): no turn, no timer, no Stop.
     if ((session.running || session.account?.restarting === true) && session.starting === true && session.turnState !== 'working') return { word: 'Starting', elapsed: null, tone: 'muted' };
     const running = session.running && session.turnState === 'working';
-    // WAITING ON THE CLAUDE DESIGN LOGIN (#1081): once its turn is over; a turn still running reads as running.
-    if (!running && session.designLogin) return { word: 'Claude Design login needed', elapsed: null, tone: 'warn' };
     // ITS TURN ENDED, ITS WORK DID NOT (the owner, 2026-10-21): what it started in the background still runs.
     if (!running && session.running && (session.background ?? 0) > 0) return { word: `Working · ${session.background} in the background`, elapsed: null, tone: 'ok' };
     // COOLING (core/session.ts COOLING_MS): the 15 s after a turn that replied.
@@ -200,10 +200,10 @@ export interface HeaderActions {
     resumeLimit: boolean;
     /** Signed out of its provider: `Log in to <provider>` opens the provider's own login in a window of its own. */
     login: boolean;
+    /** Its API key was refused (Tynn #1452): `Replace key`, for whoever may keep one on that host. */
+    replaceKey: boolean;
     /** Its account was paused by the provider: `Try again` brings every agent on that login back once it is put right. */
     retryAccount: boolean;
-    /** A tool was refused for want of `/design-login` (#1081): `Log in to Claude Design` opens it in a window of its own. */
-    designLogin: boolean;
     /** Tynn #1084: it stays on another account than the active one: `Restart on <active> now`. One that moves does so by itself (Tynn #1248). */
     moveNow: boolean;
     /** A declared agent with no live session (stopped, its run ended, never started): `Start` — the same one restart. */
@@ -226,10 +226,10 @@ export function headerActions(session: LiveSession | null, fidelity: Fidelity, p
     const restart = fidelity === 'declared' && !start;
     const held = managed && session.limit !== undefined && session.limit.state !== 'open';
     const login = (managed && session.signedOut === true) || (start && providerSignedOut);
+    const replaceKey = managed && session.keyRefused !== undefined;
     const retryAccount = managed && session.accountPaused != null;
-    const designLogin = managed && session.designLogin === true;
     const moveNow = managed && session.account?.stays !== undefined;
-    return { stop: managed && turnStopOffered(session), restart, openTerminal: broken, resumeLimit: held, login, retryAccount, designLogin, moveNow, start, takeOver: true, chat: true };
+    return { stop: managed && turnStopOffered(session), restart, openTerminal: broken, resumeLimit: held, login, replaceKey, retryAccount, moveNow, start, takeOver: true, chat: true };
 }
 
 export interface PlanPanel {

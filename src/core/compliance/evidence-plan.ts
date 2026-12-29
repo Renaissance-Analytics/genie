@@ -2,7 +2,7 @@ import { CONTROLS } from './content/controls.js';
 import { answersBy, leftOut, placesOf, UNREAD, type Answer } from './gap-review.js';
 import type { AnsweredBy } from './profile.js';
 import { oneLine, resultWord } from './report.js';
-import type { LookUp, ReviewStep } from './review-steps.js';
+import { NOT_LOOKED_UP, type LookUp, type ReviewStep } from './review-steps.js';
 import { withPlace, type TableInput, type TableRow } from './tables.js';
 import type { Control } from './types.js';
 
@@ -57,6 +57,8 @@ Each of "seen" is one place:
 - "quotes": only for what a comment or a text claims, in its own words.
 
 At most 15 places for one control, those that matter most. When you find nothing, leave the list empty. Do not guess, do not name an owner, and collect or run nothing.
+
+${NOT_LOOKED_UP}
 
 Answer with JSON and nothing else:
 {"controls": [{"id": "CTRL-ID", "seen": [{"text": "What is there", "where": "src/file.ts:12", "line": "words of line 12"}]}]}

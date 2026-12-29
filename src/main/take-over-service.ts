@@ -37,6 +37,8 @@ export interface TakeOverServicePorts {
     untrustedNow(record: AgentRecord): boolean;
     /** Why its provider's CLI may not start now (it is being replaced, Tynn #1153), or `null`. */
     heldNow?(record: AgentRecord): string | null;
+    /** Resolves once nothing of Genie's reads in its account's folder (Tynn #1378), or it waited long enough. */
+    folderFree?(record: AgentRecord): Promise<void>;
     /** Why the terminal just opened was not started, or `null` once it was (`TerminalHost.startRefusal`). */
     startRefusal?(terminalId: string): Promise<string | null>;
     /** A plugin the project brings that its TUI is not to load (Tynn #1192), or `null`. Absent = nobody looks. */
@@ -44,6 +46,8 @@ export interface TakeOverServicePorts {
     /** Into the agent's chat. */
     say?(record: AgentRecord, words: string): void;
     onChange(view: TakeOverView): void;
+    /** A new one is being opened: a session's start that still waits does not follow it (Tynn #1277). */
+    opening?(record: AgentRecord): void;
     readonly schedule?: (ms: number, fn: () => void) => () => void;
     readonly now?: () => number;
 }
@@ -80,9 +84,11 @@ export class TakeOverService {
         let seen: PluginSeen | null;
         try { seen = await this.#ports.projectPlugin?.(asked.record, asked.path) ?? null; }
         catch { return { ok: false, reason: 'Genie could not read the project’s Claude settings, so it opened nothing. Try again.' }; }
+        this.#ports.opening?.(asked.record);
         const caller = `takeover_${randomUUID()}`;
         const launch = await this.#ports.launchFor(asked.record, caller, seen !== null);
         if (!launch.ok) return launch;
+        await this.#ports.folderFree?.(asked.record);
         // Asked again: trust, the account or the workspace may have changed while the key was read.
         const now = this.#mayStart(agentId);
         let started: TakeOverStart;

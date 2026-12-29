@@ -1,4 +1,6 @@
+import type { HelperEnd } from './helpers.js';
 import { backgroundTasksOf, taskEventOf, type BackgroundTask, type TaskEvent } from './background-tasks.js';
+import type { CutWork } from './cut-work.js';
 import { RATE_LIMIT_META, headroomFromMeta, type Headroom } from './headroom.js';
 import type { ToolStatus } from '@particle-academy/prism-acp';
 import type { PromptBlock } from './prompt-content.js';
@@ -66,7 +68,7 @@ export type StreamEvent =
      * message). Its text is the WHOLE reply so far, and it takes the place of the agent's message before it in the turn:
      * `core/whole-replies.ts`. Set only by the session that joined them.
      */
-    | { kind: 'message'; speaker: 'agent' | 'you' | 'peer'; peerName: string | null; text: string; attachments?: readonly string[]; attachmentRefs?: readonly AttachmentRef[]; mail?: readonly NoticeMail[]; pending?: { id: string; content: readonly PromptBlock[] | null }; continues?: true; /** Put back from that provider's own file of the conversation (core/put-back.ts, Tynn #1251). */ recoveredFrom?: 'claude' | 'codex' }
+    | { kind: 'message'; speaker: 'agent' | 'you' | 'peer'; peerName: string | null; text: string; attachments?: readonly string[]; attachmentRefs?: readonly AttachmentRef[]; mail?: readonly NoticeMail[]; pending?: { id: string; content: readonly PromptBlock[] | null }; continues?: true; /** Put back from that provider's own file of the conversation (core/put-back.ts, Tynn #1251). */ recoveredFrom?: 'claude' | 'codex'; /** Genie's words for the agent alone: the chat shows this line, and the text in it (Tynn #1119). */ foldedAs?: string }
     /**
      * A queued message's receipt. Separate rows preserve the original message, time and append-only wire. `unconfirmed`:
      * steered into a running turn with an uncertain outcome (Codex, Tynn #440) — maybe delivered, so never sent again.
@@ -206,6 +208,8 @@ export type StreamEvent =
           commandRun?: CommandRunRef;
           /** Said in the agent's chat too, as a line of its own (Tynn #1248): the steps of an account move. Absent = the Stream only. */
           chat?: true;
+          /** The entry of a .codex/config.toml that this line says Genie switched off (Tynn #1246): what its Put it back asks for. */
+          switchedOff?: string;
           /** The provider's rate-limit headroom when the notice carried it (`core/headroom.ts`); `null` otherwise. */
           headroom?: Headroom | null;
           /** The account the run was on when that reading came (Tynn #1084): whose limit it is. Absent = not known. */
@@ -218,11 +222,15 @@ export type StreamEvent =
           tasks?: BackgroundTask[];
           /** One background task's event — started, updated, ended; absent when the notice is not one. */
           task?: TaskEvent;
+          /** Genie's own note of the background work a process ended with (Tynn #1119): `open` = to be started again, `null` = done with. */
+          cutWork?: { open: CutWork | null; paused?: true };
           /**
            * A PROVIDER SWITCH'S CARRY-OVER went with this turn (Tynn story #380, core/carry-over.ts): where it came from, how
            * many turns, and the exact text sent. Minted by the session, never read off the wire, never carried again.
            */
           carried?: { from: string; turns: number; text: string };
+          /** A HELPER'S END, told once (Tynn #1426, core/helpers.ts). Minted by the host, never read off the wire. The chat shows the newest of each helper's between two messages of the person. */
+          helper?: HelperEnd;
       }
     /**
      * A DECISION on a permission request — minted by the session when the human answers (or the session stops with

@@ -86,7 +86,7 @@ export function deviceLinkProtocol(ports: DeviceLinkProtocolPorts): DeviceLinkPr
                     const opened = await ports.link.openRelay(owner, String(args[0] ?? ''));
                     if (opened.ok || !('refusal' in opened)) return opened;
                     // Where it failed (core/relay-connect.ts): Tynn's way in, in Tynn's words.
-                    return { ok: false, reason: opened.refusal.reason, stage: 'tynn' };
+                    return { ok: false, reason: opened.refusal.reason, stage: 'tynn', ...(opened.refusal.accessEnded ? { over: true } : {}) };
                 }
                 case 'send': {
                     const channel = String(args[0] ?? '');

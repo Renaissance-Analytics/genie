@@ -1,5 +1,5 @@
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -16,6 +16,7 @@ import { openRelayMember, PopKeypair } from '../src/main/relay-member.js';
 import { buildTicketHostHello } from '../src/main/relay-wire.js';
 import { hostRemoteApi, RemoteAccessHost } from '../src/main/remote-access-host.js';
 import { fakeRelay } from './relay-fake.js';
+import { rmHome } from './helpers/mail.js';
 
 /*
  * AGENT MAIL FROM A SHARE LINK'S GUEST, AS THE MACHINE THAT RECEIVES IT DECIDES IT (Tynn #1268): a real member over the
@@ -117,7 +118,7 @@ afterEach(async () => {
     mail.stop();
     link.close();
     await host.close();
-    await rm(home, { recursive: true, force: true });
+    await rmHome(home, { recursive: true, force: true });
 });
 
 /** Each message's id its own, as a Genie's are: one of the same person's other window is not a repeat. */
@@ -272,10 +273,10 @@ describe('who sends none, and sees no agent', () => {
         expect((await v.write('open@garden')).ok).toBe(true);
     });
 
-    it('any guest while this machine is locked', async () => {
+    it('any guest while changes are blocked here', async () => {
         const v = await visitor(WHOLE);
         host.remote.lock();
-        await refusedBoth(v, 'studio is locked: it takes no agent mail');
+        await refusedBoth(v, 'changes are blocked on studio, so it takes no agent mail');
     });
 
     it('a guest nobody has let in yet', async () => {

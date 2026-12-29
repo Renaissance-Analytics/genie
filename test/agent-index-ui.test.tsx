@@ -31,7 +31,7 @@ describe('the index column', () => {
         expect(html).toContain('Turn 2 · now');
         expect(html).toMatch(/data-index-item="turn:1"[^>]*data-nav="genie:\/\/agent\/a1\?tab=stream&amp;at=a1:0"/);
         expect(html).toContain('1 edit · +1');
-        expect(html).toContain('src/A.php');
+        expect(html).toContain('title="src/A.php"');
     });
 
     it('absent when the rows carry no turn markers — nothing is drawn as one long turn', () => {

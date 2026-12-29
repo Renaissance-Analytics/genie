@@ -20,8 +20,12 @@
  *   U9 (Tynn #1131) at 1000 and 760 px wide the header's account line and its buttons stay inside the page (shots 10)
  *   U8 Restart on Aux now asks first: a new chat (shot 08); Confirm starts atlas fresh on Aux, no --resume, with what Genie
  *      recorded of the earlier one (shot 09)
+ *   U12 (Tynn #1404) before those two switches and after them: the Stream draws each row once, and follows its newest one
+ *       (09-fresh-on-aux.png before, 11-own-chat-on-aux.png after);
  *   U10 (Tynn #1244) with the file gone, to Main and back to Aux: atlas goes on with its OWN chat on both, and Aux's folder leads
  *      to the machine's chats again (shot 11)
+ *   U11 (Tynn #1381) a tool Claude refuses for want of the Claude Design login fails with Claude's own words; Genie adds none and
+ *      offers nothing (shot 12)
  * Aux's folder starts with chats of its own (its CLI ran there while the link was missing): the host joins it to the machine's chats
  * as it starts, and sets those aside whole (U1c).
  */
@@ -162,8 +166,15 @@ try {
     await until('the popover', () => page.evaluate(`Boolean(document.querySelector(${q(POP)}))`), 10_000);
     const mainLive = await maybe('Main signed in (live)', () => page.evaluate(`Boolean(document.querySelector(${q(`${POP} [data-account="${MAIN}"] [data-action="account-switch"]`)}))`), 30_000);
     check('U2a', mainLive, 'Main offers Switch (Claude Code says the default home is signed in to it)');
+    // Main is being read when it is pressed (the panel asked): the press shows at once, and waits for that reading a few seconds at most.
+    const pressed = Date.now();
     check('U2a2', await press(`${POP} [data-account="${MAIN}"] [data-action="account-switch"]`), 'Switch on Main takes a click');
+    const shows = await maybe('the press shown', () => page.evaluate(`(() => { const s = document.querySelector(${q(`${POP} [data-account="${MAIN}"]`)}); if (s?.getAttribute('data-active') === 'true') return 'active'; return s?.querySelector('[data-action="account-switch"]')?.getAttribute('aria-busy') === 'true' ? 'working' : null; })()`), 1_000);
+    check('U2a3', Boolean(shows), 'from the press on, Main shows that it is being switched to', shows);
+    if (shows === 'working') await shot('00-switching-to-main');
     await maybe('Main active', () => page.evaluate(`Boolean(document.querySelector(${q(`${POP} [data-accounts-pane="active"] [data-account="${MAIN}"]`)}))`), 10_000);
+    const took = Date.now() - pressed;
+    check('U2a4', took < 7_000, 'Main is the active one within a few seconds, though it is being read', `${took} ms`);
     const reading = await maybe('Main active, being read', () => page.evaluate(`(() => { const s = document.querySelector(${q(`${POP} [data-accounts-pane="active"] [data-account="${MAIN}"]`)}); return s && s.querySelector('[data-account-usage-reading]') ? s.textContent : null; })()`), 6_000);
     check('U2b', Boolean(reading), 'right after the switch, Main (now active) says "Reading usage…"', reading);
     const stillOn = await maybe('the still-on banner', () => text(`${POP} [data-accounts-still-on]`), 10_000);
@@ -276,6 +287,25 @@ try {
     check('U8g', await chatSays('Context carried from Genie\'s record'), 'its first message carried what Genie recorded');
     await shot('09-fresh-on-aux');
 
+    // U12 (Tynn #1404): the Stream draws each row once, as many as it counts, and where it says Following live its newest row is in view.
+    const drawnRows = () => {
+        const list = document.querySelector('[data-stream="rows"] [data-react-fancy-virtual-list]');
+        if (!list) return null;
+        const drawn = [...list.querySelectorAll('[data-react-fancy-virtual-row-id]')], ids = drawn.map((row) => row.getAttribute('data-react-fancy-virtual-row-id'));
+        const rows = Number(list.getAttribute('data-react-fancy-virtual-list-rows')), start = Number(list.querySelector('[data-react-fancy-virtual-list-start]')?.getAttribute('data-react-fancy-virtual-list-start'));
+        const newest = drawn.at(-1)?.getBoundingClientRect().bottom ?? 0, box = list.getBoundingClientRect();
+        return {
+            rows, start, drawn: drawn.length, twice: ids.filter((id, i) => ids.indexOf(id) !== i), all: Number((document.querySelector('[data-chips] [data-chip="all"]')?.textContent ?? '').replace(/[^0-9]/g, '')),
+            following: document.querySelector('[data-stream-status] [data-follow="live"]') !== null, inView: newest > box.top && newest <= box.bottom + 1,
+        };
+    };
+    const eachOnce = async (id, when) => {
+        const good = (s) => s !== null && s.rows > 0 && s.twice.length === 0 && s.rows === s.all && s.following && s.start + s.drawn === s.rows && s.inView;
+        const seen = await maybe('the rows', async () => { const s = await call(drawnRows); return good(s) ? s : null; }, 10_000);
+        check(id, seen !== null, `${when}: each row is drawn once, as many as are counted, and Following live shows the newest one`, seen ?? await call(drawnRows));
+    };
+    await eachOnce('U12a', 'before the switches');
+
     // U10 (Tynn #1244): the file is gone. To Main and back to Aux, on its own chat each time: the machine's, not an account's.
     unlinkSync(auxChats);
     const launches = () => calls().filter((c) => !c.probe && c.args.includes('--print'));
@@ -301,8 +331,57 @@ try {
     check('U10c', await switchTo(AUX), 'and back to Aux by itself: it does not stay');
     await say('U1244 on Aux');
     check('U10d', await resumedIn(from, auxDir), 'on its own chat there too (--resume), in Aux\'s folder', launches().slice(from).map((c) => [c.dir, c.args.slice(0, 6).join(' ')]));
+    await eachOnce('U12b', 'after the switches');
     check('U10e', linked(), 'whose folder leads to the machine\'s chats again');
     await shot('11-own-chat-on-aux');
+
+    // U11 (Tynn #1381): Claude refuses a tool for want of its Design login, in its own words. Genie adds none, and opens nothing for it.
+    await say('U1333 ask Claude Design');
+    const refused = (id) => window.genieTest.agentDetail(id).then((d) => ({ row: JSON.stringify(d?.rows ?? []).includes('/design-login cannot run in this non-interactive session'), over: d?.session?.turnState !== 'working' }));
+    check('U11a', await maybe('the refused call', async () => { const r = await call(refused, atlas.id); return r.row && r.over; }, 30_000), 'the failed call holds Claude\'s own words, and the turn is over');
+    await sleep(1_500);
+    const offered = () => document.querySelectorAll('[data-action="design-login"]').length + (/Claude Design login needed|Log in to Claude Design/.test(document.body.textContent ?? '') ? 1 : 0);
+    check('U11b', await call(offered) === 0, 'nothing on the page says that a login is needed, or offers one');
+    // The chat at its end, then the failed call on the agent's page.
+    await click(`${CHAT} [data-chat-jump]`); await sleep(400);
+    await shot('12-design-refused');
+    await click('[data-chips] [data-facet="errors"]'); await sleep(600);
+    // The failed call's row, found and opened as a person does: the wheel over the list (from its end up), then a click on the row.
+    const LIST = '[data-stream="rows"] [data-react-fancy-virtual-list]', WORDS = '/design-login cannot run in this non-interactive session';
+    const mouse = (type, at, more = {}) => page.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, ...more });
+    const list = await call((sel) => { const r = document.querySelector(sel)?.getBoundingClientRect(); return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2, h: r.height } : null; }, LIST);
+    demand(list, 'the Stream has its list on the page');
+    const wheel = async (deltaY) => { await mouse('mouseWheel', list, { deltaX: 0, deltaY }); await sleep(200); };
+    /** The middle of the failed call's row once it is wholly in the list's view, or null. */
+    const rowAt = () => call((sel) => {
+        const box = document.querySelector(sel).getBoundingClientRect();
+        const row = [...document.querySelectorAll(`${sel} [data-stream-row][data-expandable]`)].find((el) => { const r = el.getBoundingClientRect(); return el.textContent.includes('DesignSync') && r.top >= box.top && r.bottom <= box.bottom; });
+        if (!row) return null;
+        const r = row.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }, LIST);
+    /** Claude's words, every line of them in the list's view with nothing over it: 0 = so, 1 or -1 = turn the wheel down or up, null = not on the page. */
+    const wordsOff = () => call((sel, words) => {
+        const out = document.querySelector(`${sel} [data-tool-output]`), text = out?.firstChild, from = text?.nodeType === Node.TEXT_NODE ? text.data.indexOf(words) : -1;
+        if (from < 0) return null;
+        const range = document.createRange(); range.setStart(text, from); range.setEnd(text, from + words.length);
+        const box = document.querySelector(sel).getBoundingClientRect(), lines = [...range.getClientRects()];
+        if (lines.length === 0) return null;
+        if (lines.some((r) => r.top < Math.max(0, box.top))) return -1;
+        if (lines.some((r) => r.bottom > Math.min(innerHeight, box.bottom))) return 1;
+        return lines.every((r) => r.left >= 0 && r.right <= innerWidth && out.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))) ? 0 : null;
+    }, LIST, WORDS);
+    await wheel(100_000);
+    let row = await rowAt();
+    for (let i = 0; !row && i < 80; i += 1) { await wheel(-Math.round(list.h / 2)); row = await rowAt(); }
+    // CONTROL: while the row is closed its words are not there, and this says so.
+    const closed = await wordsOff();
+    if (row) for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await mouse(type, row, { button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
+    await sleep(800);
+    let off = row ? await wordsOff() : null;
+    for (let i = 0; (off === 1 || off === -1) && i < 20; i += 1) { await wheel(off * 60); off = await wordsOff(); }
+    await shot('13-design-refused-row');
+    check('U11c', closed === null && off === 0, "and the failed call's row, opened, shows Claude's own words on the screen", { row: row !== null, closed, off });
     code = checks.every((c) => c.ok) ? 0 : 1;
 } catch (error) {
     failure = error instanceof Error ? error.message : String(error);

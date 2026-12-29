@@ -51,6 +51,8 @@ export interface StreamProps {
     range?: TimeRange | null | undefined;
     /** `null` = not filtering, which is a different state from filtering to nothing. */
     lanes: readonly StreamFilter[] | null;
+    /** Only these calls (Tynn #1426: one helper's own steps); `null`/absent = everything. Keep it stable. */
+    only?: ReadonlySet<string> | null | undefined;
     /** The `?at=` anchor from the route. */
     at: string | null;
     selectedId: string | null;
@@ -59,6 +61,8 @@ export interface StreamProps {
     diffs?: ReadonlyMap<string, { plus: number; minus: number; newFile: boolean }> | undefined;
     /** The agent's name, for its message rows' speaker label. */
     agentName?: string | undefined;
+    /** The workspace's folder: an edited file in it is said by its path from there (Tynn #1306). */
+    root?: string | undefined;
     /** The agent's account is on a subscription plan (its ledger holds a plan's limit reading): costs read as API prices (Tynn #747). */
     onPlan?: boolean | undefined;
     /** The empty state's actions (the board): `Message <agent> ⌘J` and `Edit <persona>`; absent = no button. */
@@ -101,7 +105,7 @@ export function initialFollowTail(at: string | null): boolean {
     return at === null;
 }
 
-export function Stream({ rows, prepared: given, range = null, lanes, at, selectedId, onSelect, diffs, agentName, onPlan = false, persona = null, onChat, onEditPersona, findQuery = '', live = false, calls, parked = null, cursorId = null, markup, loadToolOutput, silentCall = null }: StreamProps) {
+export function Stream({ rows, prepared: given, range = null, lanes, only = null, at, selectedId, onSelect, diffs, agentName, root, onPlan = false, persona = null, onChat, onEditPersona, findQuery = '', live = false, calls, parked = null, cursorId = null, markup, loadToolOutput, silentCall = null }: StreamProps) {
     countRender('Stream');
     const [following, setFollowing] = useState(() => initialFollowTail(at));
     const [unseen, setUnseen] = useState(0);
@@ -140,7 +144,8 @@ export function Stream({ rows, prepared: given, range = null, lanes, at, selecte
         // the updates fold into their call), and each compaction's summarised turns over the WHOLE stream — as a fold.
         // The range, the find and the lanes pick among the FOLDED rows: a call that began in the range shows how it ended.
         const { rows: withTokens, durations, summarised } = stream;
-        const all = visibleRows(findRows(rowsInRange(withTokens, range), findQuery), lanes);
+        const mine = only === null ? withTokens : withTokens.filter((r) => r.event.kind === 'tool' && only.has(r.event.toolCallId));
+        const all = visibleRows(findRows(rowsInRange(mine, range), findQuery), lanes);
         // Following Live: the last STREAM_LIVE_ROWS (+ pages asked for). Parked: where it was. A deep link: everything.
         const liveStart = Math.max(0, all.length - STREAM_LIVE_ROWS - extra);
         const start = at !== null ? 0 : following ? liveStart : Math.min(parkedStart.current ??= liveStart, liveStart);
@@ -156,6 +161,7 @@ export function Stream({ rows, prepared: given, range = null, lanes, at, selecte
                           // edit). Never estimated.
                           diff: diffs?.get(row.id),
                           agentName,
+                          root,
                           open: calls ? openCallState(row, calls, turnAt) : undefined,
                       }
                     : row.event.kind === 'divider'
@@ -166,7 +172,7 @@ export function Stream({ rows, prepared: given, range = null, lanes, at, selecte
             return rowCache.current!.row(row, context);
         });
         return { rows: mapped, behind: start, toolRows: visible };
-    }, [stream, range, findQuery, lanes, diffs, agentName, onPlan, calls, at, following, extra]);
+    }, [stream, range, findQuery, lanes, only, diffs, agentName, root, onPlan, calls, at, following, extra]);
     const prepared = view.rows;
     // THE SILENT CALL'S OWN ENTRY (Tynn #950): the shown row that is that call (its updates are folded into one row).
     const silentId = silentCall?.call.toolCallId ?? null;
@@ -206,7 +212,7 @@ export function Stream({ rows, prepared: given, range = null, lanes, at, selecte
         if (filtered) {
             return (
                 <div data-stream="empty" className="flex h-full items-center justify-center px-8 text-center text-[13px] text-[var(--fg-3)]">
-                    No events in the selected lanes. Clear the filter to see the whole turn.
+                    {only === null ? 'No events in the selected lanes. Clear the filter to see the whole turn.' : 'No steps of this helper are here.'}
                 </div>
             );
         }
@@ -216,16 +222,16 @@ export function Stream({ rows, prepared: given, range = null, lanes, at, selecte
                 <div className="text-[15px] font-semibold text-[var(--fg-1)]">No events yet</div>
                 <p className="max-w-[420px] leading-normal">Nothing has happened in this session. Send {agentName ?? 'the agent'} a message and the ledger fills in, one line per event.</p>
                 {onChat || (persona && onEditPersona) ? (
-                    <div className="mt-1 flex items-center gap-2">
+                    <div data-empty-actions="" className="mt-1 flex w-full flex-wrap items-center gap-2">
                         {onChat ? (
-                            <Button size="xs" labelClassName="contents" type="button" data-action="chat" onClick={onChat} className="flex items-center gap-1.5 rounded-lg border border-[var(--primary-hover)] bg-[var(--primary)] px-3 py-1 text-[12px] font-medium text-white hover:bg-[var(--primary-hover)]">
+                            <Button size="xs" color="blue" labelClassName="contents" type="button" data-action="chat" onClick={onChat} className="flex items-center gap-1.5 rounded-lg px-3 py-1 text-[12px] font-medium">
                                 Message {agentName ?? 'the agent'}
                                 <span className="font-mono text-[10px] opacity-80">⌘J</span>
                             </Button>
                         ) : null}
                         {persona && onEditPersona ? (
-                            <Button size="xs" labelClassName="contents" type="button" data-action="edit-persona" onClick={onEditPersona} className="rounded-lg border border-[var(--border-1)] px-3 py-1 text-[12px] text-[var(--fg-1)] hover:bg-[var(--bg-2)]">
-                                Edit <span className="font-mono">{persona}</span>
+                            <Button size="xs" labelClassName="contents" type="button" data-action="edit-persona" title={`Edit ${persona}`} onClick={onEditPersona} className="flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-[var(--border-1)] px-3 py-1 text-[12px] text-[var(--fg-1)] hover:bg-[var(--bg-2)]">
+                                Edit <span className="truncate font-mono">{persona}</span>
                             </Button>
                         ) : null}
                     </div>

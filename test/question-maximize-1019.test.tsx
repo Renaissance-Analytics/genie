@@ -219,7 +219,7 @@ describe('the Deck', () => {
         act(() => b().click());
         expect(frame().getAttribute('data-maximized')).toBe('on');
         expect(frame().className).toMatch(/\bfixed\b/);
-        expect(frame().className).toContain('top-9');
+        expect(frame().className).toContain('top-[var(--title-bar-height,2.25rem)]');
         expect(frame().className).toContain('overflow-y-auto');
         expect(b().getAttribute('title')).toBe('Restore (Esc)');
         expect(frame().querySelector('[data-deck-form]')).toBe(form);

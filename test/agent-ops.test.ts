@@ -31,12 +31,26 @@ describe('restart — Restart (the one action) and Restart fresh', () => {
 });
 
 describe('delete — two named outcomes', () => {
-    it('unmount keeps every .agents/* file and only forgets the record; delete removes the folder too; both say exactly what they touch', () => {
+    it('unmount keeps every .agents/* file and only forgets the record; delete moves the folder to .trash; both say exactly what they touch', () => {
         const unmount = deletePlan({ outcome: 'unmount', agentName: 'atlas', personaDir: '.agents/atlas', linkedSystems: [] });
         expect(unmount).toEqual({ outcome: 'unmount', removes: ['the agent record in Genie', 'its inbox registration'], keeps: ['.agents/atlas/ (every file)', 'its thread history on the provider'], external: [] });
         const real = deletePlan({ outcome: 'delete', agentName: 'atlas', personaDir: '.agents/atlas', linkedSystems: [] });
-        expect(real.removes).toEqual(['the agent record in Genie', 'its inbox registration', '.agents/atlas/ (every file)', 'its stored handoff']);
+        expect(real.removes).toEqual(['the agent record in Genie', 'its inbox registration', '.agents/atlas/ (every file), to this workspace’s .trash', 'its stored handoff, to .trash']);
+        expect(real, 'on this computer alone').not.toHaveProperty('everyone');
         expect(real.keeps).toEqual(['its thread history on the provider']);
+    });
+
+    it('a delete says that everyone loses it, or why only this computer does, and when it waits (Tynn #1275)', () => {
+        const plan = (outlook: 'archives' | 'signed-out' | 'no-answer' | 'cannot-restore' | 'not-allowed' | null, outcome: 'delete' | 'unmount' = 'delete') => deletePlan({ outcome, agentName: 'atlas', personaDir: '.agents/atlas', linkedSystems: [], outlook });
+        for (const outlook of ['archives', 'signed-out', 'no-answer', 'cannot-restore'] as const) {
+            expect(plan(outlook).everyone).toBe(true);
+            expect(plan(outlook).removes[0]).toBe('the agent in Tynn, archived for everyone');
+            expect(/waits/.test(plan(outlook).note!), outlook).toBe(outlook !== 'archives');
+        }
+        expect(plan('not-allowed')).toMatchObject({ note: expect.stringMatching(/^It is deleted on this computer only[.] Tynn has no such project for your account, or/) });
+        expect(plan('not-allowed')).not.toHaveProperty('everyone');
+        expect(plan(null)).not.toHaveProperty('note');
+        expect(plan('archives', 'unmount'), 'an unmount never').not.toHaveProperty('everyone');
     });
 
     it('cross-system removal happens only with the explicit opt-in INSIDE the same prompt — by default linked systems are listed, not touched', () => {

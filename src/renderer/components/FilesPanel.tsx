@@ -9,7 +9,9 @@ import { conflictBody, conflictHunks, conflictWords, takeLabel } from '../../cor
 import type { Pause } from '../../core/files-popout.js';
 import type { PanelPrefs } from '../../core/files-panel-prefs.js';
 import { EditorWand } from './EditorWand.js';
-import { EditorCursor, PanelClickToEnd, WordWrapSync } from './EditorSync.js';
+import { EditorCursor, LanguageSync, PanelClickToEnd, WordWrapSync } from './EditorSync.js';
+import { COMPARE_MAX_CELLS, comparisonCells, leftOutWords } from '../../core/large-file.js';
+import { filesLanguage, PLAIN, useLeftOut, useOpening } from '../large-file.js';
 import { CopyAnnounce } from './CopyText.js';
 import { PreviewFullButton, PreviewFullFrame, usePreviewFull } from './PreviewFull.js';
 import type { CopyState } from './ChatProse.js';
@@ -105,6 +107,8 @@ export interface FilesPanelProps {
      * hidden when another tab is in front — because its model, unsaved edits included, lives inside it.
      */
     readonly pluginTabs?: readonly PluginTabView[] | undefined;
+    /** The tab in front was open when the window crashed (Tynn #1488): it is not opened until `onOpen`. */
+    readonly held?: { readonly path: string; readonly onOpen: () => void } | undefined;
     /**
      * WHAT THE PANEL REMEMBERS (beta.33 item 15; Genie 1's view meta): word wrap, the tree hidden / pinned, the folder it is
      * locked to. With `onPrefs`, the header carries the toggles. Absent = none of them (a test, an older embedding).
@@ -140,15 +144,24 @@ function changedCount(state: FilesPanelState | null): number {
     return state?.changed?.reduce((n, g) => n + g.files.length, 0) ?? 0;
 }
 
+/** A comparison somebody asked for, unless it is so large that it could end the window, with what is typed in it (Tynn #1488). */
+function Compared({ before, after }: { before: string; after: string }) {
+    return !canCompare(before, after)
+        ? <p data-too-large-to-compare="" className="px-4 py-2 text-xs text-[var(--fg-3)]">This file is too large to compare here.</p>
+        : <FancyDiff source={{ before, after }} variant="compare" mode="inline" />;
+}
+/** Whether two texts are small enough to be compared. */
+const canCompare = (before: string, after: string): boolean => comparisonCells(before, after) <= COMPARE_MAX_CELLS;
+
 type Tone = 'writing' | 'changed' | 'unreported';
 
 /** `14:08`, in the viewer's locale — the changed row's time column. */
 const hhmm = (at: number) => new Date(at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false });
 
-function StatusBar({ path, text, activity, hunks = null, cursor = null }: { path: string; text: string; activity: readonly Activity[]; hunks?: number | null; cursor?: ReactNode }) {
+function StatusBar({ path, text, activity, hunks = null, cursor = null }: { path: string; text: string; activity: readonly Activity[]; hunks?: number | 'not counted' | null; cursor?: ReactNode }) {
     const bar = statusBarFor(path, text, activity);
     // In conflict, the board's last segment: `conflict · 1 hunk`, counted from your buffer against the disk.
-    const conflict = hunks === null ? '' : ` · conflict · ${hunks} ${hunks === 1 ? 'hunk' : 'hunks'}`;
+    const conflict = hunks === null ? '' : hunks === 'not counted' ? ' · conflict' : ` · conflict · ${hunks} ${hunks === 1 ? 'hunk' : 'hunks'}`;
     return (
         <div data-file-status={path} className="flex shrink-0 items-center gap-3 border-t border-[var(--border-1)] px-4 py-1 font-mono text-[11px] text-[var(--fg-4)]">
             {cursor}
@@ -241,11 +254,16 @@ export function filesViewMenu(p: { readonly onPin?: (() => void) | undefined; re
     ];
 }
 
-export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelect, onCloseTab, onPin, onClose, edit, onPopOut, onShowDiff, blindDiff, popped = false, paused = [], single, onOpenInPane, filter = 'all', onFilter, treeError = null, line = null, expanded, onExpandedChange, fileActions, active: activeProp, pluginTabs = [], prefs, onPrefs, baseline, theme, unsaved = [], git = {}, copied }: FilesPanelProps) {
+export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelect, onCloseTab, onPin, onClose, edit, onPopOut, onShowDiff, blindDiff, popped = false, paused = [], single, onOpenInPane, filter = 'all', onFilter, treeError = null, line = null, expanded, onExpandedChange, fileActions, active: activeProp, pluginTabs = [], held, prefs, onPrefs, baseline, theme, unsaved = [], git = {}, copied }: FilesPanelProps) {
     const rows = { unsaved: new Set(unsaved), git };
     // The open file filling the window (core/preview-full.ts; the owner, beta.65). Esc or the crumb's button restores it.
     const previewFull = usePreviewFull();
     const wordWrap = prefs?.wordWrap === true;
+    // A large file is shown without what makes each key slow (Tynn #1488).
+    const openKind = open?.ok ? resolveFileKind({ filename: open.path }) : null;
+    const ownLanguage = openKind?.kind === 'text' ? filesLanguage(openKind.language) : PLAIN;
+    const out = useLeftOut(open?.ok ? open.path : null, open?.ok ? open.text : '', baseline, ownLanguage);
+    const opening = useOpening(open?.ok && openKind?.kind === 'text' ? open.path : null, open?.ok ? open.text : '');
     const treeHidden = prefs?.treeHidden === true;
     // The tab in front: the container's word when it gives one (a plugin tab has no `open`), else the open text file.
     const activePath = activeProp !== undefined ? activeProp : (open?.path ?? null);
@@ -298,9 +316,9 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                         <Button size="xs" labelClassName="contents" type="button" data-action="word-wrap" aria-pressed={wordWrap} className={`${button} ${wordWrap ? 'bg-[var(--bg-3)]' : ''}`} title={wordWrap ? 'Word wrap: on' : 'Word wrap: off'} onClick={() => onPrefs({ wordWrap: !wordWrap })}><Icon name="wrap-text" size="xs" /></Button>
                     </>
                 ) : null}
-                {single ? null : <span className="text-[11px] text-[var(--fg-4)]">one per workspace</span>}
+                {single ? null : <span className="truncate text-[11px] text-[var(--fg-4)]">one per workspace</span>}
                 {popped ? (
-                    <Button size="xs" type="button" data-action="bring-back-files" className={button} title="Dock the panel back into the main window" onClick={onClose}>Dock it back</Button>
+                    <Button size="xs" type="button" data-action="bring-back-files" className={`${button} shrink-0 whitespace-nowrap`} title="Dock the panel back into the main window" onClick={onClose}>Dock it back</Button>
                 ) : (
                     // ONE VIEW MENU, NOT THREE WORDS (Tynn #945; the owner, 2026-11-20, on "Pop out" and "Close" in the header):
                     // Pin, Pop out and Close are its items. The trigger carries the pin lamp, so the dock's state still shows.
@@ -423,14 +441,14 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                             <span data-conflict-icon="git-merge" className="mt-0.5 text-[var(--danger)]"><Icon name="git-merge" size="sm" /></span>
                             <div className="min-w-0 flex-1">
                             {/* THE BOARD'S WORDS: which lines they changed and which you did, from a real diff against the text as opened; the author only when an agent is writing this file. */}
-                            {edit.conflict.baseline !== undefined && open?.ok ? (
+                            {edit.conflict.baseline !== undefined && open?.ok && canCompare(edit.conflict.baseline, open.text) && canCompare(edit.conflict.baseline, edit.conflict.onDisk) ? (
                                 <p data-conflict-words="" className="font-medium">{conflictWords(edit.conflict.baseline, open.text, edit.conflict.onDisk, state?.activity.find((a) => a.verb === 'writing' && a.path === edit.conflict!.path)?.agent ?? null)}</p>
                             ) : (
                                 <p className="font-medium">{edit.conflict.path} changed on disk while you were editing it.</p>
                             )}
                             <p className="mt-1 text-[var(--fg-3)]">{conflictBody(edit.told ?? null)}</p>
                             <div className="mt-2 flex gap-2">
-                                <Button size="xs" type="button" data-action="compare" aria-pressed={edit.comparing === true} onClick={() => edit.onCompare?.()} className="rounded-md border border-[var(--primary)] bg-[var(--primary)] px-2 py-0.5 text-xs text-white hover:opacity-90">Compare</Button>
+                                <Button size="xs" color="blue" type="button" data-action="compare" aria-pressed={edit.comparing === true} onClick={() => edit.onCompare?.()} className="rounded-md px-2 py-0.5 text-xs">Compare</Button>
                                 <Button size="xs" type="button" data-action="keep-mine" onClick={edit.onKeepMine} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">Keep mine</Button>
                                 <Button size="xs" type="button" data-action="take-theirs" onClick={edit.onTakeTheirs} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">{takeLabel(state?.activity.find((a) => a.verb === 'writing' && a.path === edit.conflict!.path)?.agent ?? null)}</Button>
                             </div>
@@ -439,7 +457,7 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                             {/* Compare: your buffer (before) against the disk (after), in the kit's diff — read-only, nothing is written. */}
                             {edit.comparing && open?.ok ? (
                                 <div data-conflict-compare={edit.conflict.path} className="mt-2 max-h-80 overflow-auto rounded border border-[var(--border-1)]">
-                                    <FancyDiff source={{ before: open.text, after: edit.conflict.onDisk }} variant="compare" mode="inline" />
+                                    <Compared before={open.text} after={edit.conflict.onDisk} />
                                 </div>
                             ) : null}
                         </div>
@@ -460,7 +478,7 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                             ) : (
                                 <div data-blind-diff={open.path} className="max-h-80 shrink-0 overflow-auto border-b border-[var(--border-1)]">
                                     <p className="px-4 py-1 text-[11px] text-[var(--fg-4)]">Against the last commit</p>
-                                    <FancyDiff source={{ before: blindDiff.before, after: open.text }} variant="compare" mode="inline" />
+                                    <Compared before={blindDiff.before} after={open.text} />
                                 </div>
                             )
                         ) : null}
@@ -472,9 +490,14 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                         ))}
                         {/* The open file NEVER waits for the tree: the tree is the workspace's whole walk (single mode never
                             even draws it), and gating the body on it left a file that HAD been read as a blank pane. */}
-                        {activePlugin ? null : open === null ? (
-                            single ? (
-                                <p data-file-opening={single} className="p-4 text-sm text-[var(--fg-3)]">Opening {single}…</p>
+                        {held ? (
+                            <div data-file-held={held.path} className="flex flex-col items-start gap-3 p-4 text-sm">
+                                <p>Genie’s window crashed while this file was open, so Genie did not open it again.</p>
+                                <Button type="button" size="sm" icon="rotate-ccw" data-action="open-file-again" onClick={held.onOpen}>Open again</Button>
+                            </div>
+                        ) : activePlugin ? null : open === null || opening ? (
+                            activePath !== null || single ? (
+                                <p data-file-opening={activePath ?? single} role="status" className="p-4 text-sm text-[var(--fg-3)]">Opening {(activePath ?? single)!.split('/').pop()}…</p>
                             ) : tree === null ? null : (
                                 <p className="p-4 text-sm text-[var(--fg-3)]">No file open. Pick one in the tree.</p>
                             )
@@ -499,17 +522,22 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                                         const kind = resolveFileKind({ filename: open.path });
                                         // fancy-code 0.13+: an Office file is binary, never text. Unclaimed (its plugin off), it is said, not shown as bytes.
                                         if (kind.kind === 'office') return <p data-office-unclaimed={open.path} className="p-4 text-sm text-[var(--fg-3)]">No enabled plugin opens .{kind.officeKind} files here. Turn one on in Settings → Plugins.</p>;
+                                        const own = ownLanguage, language = out.colours ? PLAIN : own;
+                                        const missing = leftOutWords(out, { hasColours: own !== PLAIN, hasMarks: baseline !== undefined, editable: edit !== undefined });
                                         return kind.kind === 'media' ? (
                                             // SEAMLESS (the owner, 2026-10-21: "they shouldn't have that stupid border"): no device frame, no rounded box.
                                             <FileViewer filename={open.path} value={open.text} {...(open.src ? { src: open.src } : {})} mediaProps={SEAMLESS_MEDIA} theme="auto" className="min-h-0 w-full flex-1 [&_img]:object-scale-down" />
                                         ) : (
                                             <div data-editor-theme={theme ?? 'auto'} className="flex h-full min-h-0 flex-col">
-                                            <CodeEditor className="flex h-full min-h-0 flex-col" value={open.text} language={kind.language} readOnly={!edit} wordWrap={wordWrap} {...(baseline !== undefined ? { diffBase: baseline } : {})} {...(edit ? { onChange: edit.onChange } : {})} {...(line ? { cursorLine: line, highlightLines: [line] } : {})} theme={theme ?? 'auto'}>
+                                            <CodeEditor className="flex h-full min-h-0 flex-col" value={open.text} language={language} readOnly={!edit} wordWrap={wordWrap} {...(baseline !== undefined && !out.marks ? { diffBase: baseline } : {})} {...(edit ? { onChange: edit.onChange } : {})} {...(line ? { cursorLine: line, highlightLines: [line] } : {})} theme={theme ?? 'auto'}>
                                                 <PanelClickToEnd className="flex min-h-0 flex-1 flex-col">
                                                     <CodeEditor.Panel className="min-h-0 flex-1" />
                                                 </PanelClickToEnd>
-                                                <StatusBar path={open.path} text={open.text} activity={state?.activity ?? []} hunks={edit?.conflict && edit.conflict.path === open.path ? conflictHunks(open.text, edit.conflict.onDisk) : null} cursor={<EditorCursor />} />
+                                                {/* Under the text, so that nothing above the cursor moves when it comes while somebody types. */}
+                                                {missing ? <p data-file-large={open.path} role="status" className="shrink-0 border-t border-[var(--border-1)] bg-[var(--bg-1)] px-4 py-1.5 text-xs text-[var(--fg-2)]">{missing}</p> : null}
+                                                <StatusBar path={open.path} text={open.text} activity={state?.activity ?? []} hunks={edit?.conflict && edit.conflict.path === open.path ? (canCompare(open.text, edit.conflict.onDisk) ? conflictHunks(open.text, edit.conflict.onDisk) : 'not counted') : null} cursor={<EditorCursor />} />
                                                 <WordWrapSync wrap={wordWrap} />
+                                                <LanguageSync language={language} />
                                                 {edit ? <EditorWand /> : null}
                                             </CodeEditor>
                                             </div>

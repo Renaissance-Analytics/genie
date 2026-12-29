@@ -11,18 +11,17 @@ import { planName } from '../../core/plan-name.js';
 import { rankSwitchNext } from '../../core/switch-next.js';
 import { AccountFailure } from './AccountFailure.js';
 import { SettingsLeftBehind } from './AccountSettingsFollow.js';
+import { AccountKeyBadge, AccountKeyTry, type OnKeepKey } from './AccountKey.js';
 import { AddAccountForm } from './AddAccountForm.js';
 import { LiveBadge, SignInPending, signInWords } from './ClaudeSignIn.js';
-import { DesignAuthRow } from './DesignAuthRow.js';
 import { PANEL_RECHECK_MS } from '../../core/usage-probe.js';
 import { MoveFreshConfirm } from './MoveFreshConfirm.js';
-import { PaidUsageRead, PerUseBadge, PerUseConfirm, perUseName, usageReadPaid } from './PerUseConfirm.js';
+import { CloudAccountTry, PaidUsageRead, PerUseBadge, PerUseConfirm, perUseName, usageReadPaid } from './PerUseConfirm.js';
 import { askedOf, confirmedAction, isYes, type AccountsAction, type AccountsActResult } from '../../core/account-settings.js';
 import type { ClaudeSignInFailure, ClaudeSignInView } from '../../core/claude-accounts.js';
-import type { DesignAuthView } from '../../core/design-auth.js';
 import { ProviderLogo, providerName } from './ProviderLogo.js';
 import { Acts } from '../only-look.js';
-import { UsageFailureNote } from './UsageFailureNote.js';
+import { UsageFailureNote, UsageReadAgain } from './UsageFailureNote.js';
 
 /**
  * THE PROVIDER'S ACCOUNT CHIP (Tynn #483, Accounts S10). The chip names the account signed in on the host, which every agent
@@ -39,15 +38,19 @@ export interface AccountsChipProps {
     readonly now: number;
     readonly onSwitch?: ((provider: string, choose?: string) => void) | undefined;
     readonly onDismissOffer?: ((id: string) => unknown) | undefined;
-    /** Claude Design's authorization on the active account (Tynn #480): shown in Claude's popover. */
-    readonly design?: DesignAuthView | undefined;
-    readonly onDesignSignIn?: (() => void) | undefined;
     /** Tynn #1011: add a Claude account of its own, or make one active (one click, no terminal). */
     readonly onAccountsAct?: ((action: AccountsAction) => Promise<AccountsActResult> | void) | undefined;
     /** Tynn #1011: the sign-ins running now, both providers' (in the browser, or waiting for a code the CLI asked for). */
     readonly signIns?: readonly ClaudeSignInView[] | undefined;
     /** Tynn #1160: the sign-ins that did not finish, both providers', each with its reason and its Retry. */
     readonly signInFailures?: readonly ClaudeSignInFailure[] | undefined;
+    /** This host can add an account on somebody's cloud (Tynn #752). */
+    readonly clouds?: boolean | undefined;
+    /** And set up the AWS profile one needs (Tynn #1462). */
+    readonly awsSetUp?: boolean | undefined;
+    /** It keeps API keys for accounts in its computer's keychain (Tynn #1452), and the call one goes in. */
+    readonly keys?: boolean | undefined;
+    readonly onKeepKey?: OnKeepKey | undefined;
     /** Tynn #1182: Settings → Providers, where what follows a switch is chosen. */
     readonly onOpenSettings?: (() => void) | undefined;
 }
@@ -71,7 +74,9 @@ function tightest(account: AccountView): LiveWindow | null {
     return live.reduce((a, b) => ((b.over ? -1 : b.leftPct) < (a.over ? -1 : a.leftPct) ? b : a));
 }
 
-export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, design, onDesignSignIn, onAccountsAct: perform, signIns, signInFailures, onOpenSettings }: AccountsChipProps) {
+export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAccountsAct: perform, signIns, signInFailures, clouds, awsSetUp, keys, onKeepKey: keep, onOpenSettings }: AccountsChipProps) {
+    // Only the owner of a host that keeps keys is told so (Tynn #1452).
+    const onKeepKey = keys ? keep : undefined;
     const [open, setOpen] = useState(false);
     // Tynn #1084: the fresh restart of agents that cannot move is asked first.
     const [askFresh, setAskFresh] = useState(false);
@@ -91,6 +96,10 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
         return () => clearInterval(timer);
     }, [open, view.provider]);
     const active = activeAccountOf(view);
+    /** What the line beside the chip says of the way back (Tynn #1428): everything it says that is not that the active account ran out. */
+    const wayBack = view.activeOut && (view.activeOut.back || view.activeOut.moveNow || view.activeOut.calm) ? view.activeOut : null;
+    // Those that follow are named there already.
+    const stillOn = (view.stillOn ?? []).filter((s) => !(wayBack?.moveNow && s.whenQuiet));
     // A REFUSAL IS SHOWN, WITH RETRY (Tynn #1160): every action of the popover goes through here. It stays until the next action,
     // Dismiss, or another account being the active one (what was refused was about the old one).
     const [refused, setRefused] = useState<{ kind: AccountsAction['kind']; retry: AccountsAction | null; reason: string } | null>(null);
@@ -132,26 +141,27 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
      * folder, or the main home it is signed in to now) becomes the active account with one click: no terminal, no login. Any
      * other offers Sign in: the provider's page in the browser (the owner: "I should not see any terminals").
      */
-    const choose = (a: AccountView): { kind: 'switch' | 'sign-in'; run: () => void } => {
-        if (a.live?.signedIn === true) return { kind: 'switch', run: () => { void onAccountsAct?.({ kind: 'set-active', id: a.id }); } };
+    const choose = (a: AccountView): { kind: 'switch' | 'sign-in'; run: () => unknown } => {
+        if (a.live?.signedIn === true) return { kind: 'switch', run: () => onAccountsAct?.({ kind: 'set-active', id: a.id }) };
         // Sign in only for an account its provider SAID is signed out (the review of #2139).
         if (onAccountsAct && a.live?.signedIn === false) return { kind: 'sign-in', run: () => { void onAccountsAct({ kind: 'sign-in', id: a.id }); } };
         // Its state is not known yet (not read, or the read failed): Switch, by id, and the host asks the provider itself,
         // makes it active when it is signed in and signs it in only when it is not.
-        if (onAccountsAct) return { kind: 'switch', run: () => { void onAccountsAct({ kind: 'switch', id: a.id }); } };
+        if (onAccountsAct) return { kind: 'switch', run: () => onAccountsAct({ kind: 'switch', id: a.id }) };
         return { kind: 'switch', run: () => switchTo(chooseWords(a)) };
     };
     /** One list for both providers; without a name it is Claude's. */
     const mine = (x: { readonly provider?: 'codex' }): boolean => (x.provider ?? 'claude') === provider;
     const signingIn = (id: string): boolean => (signIns ?? []).some((x) => x.accountId === id);
     // The offer's Switch: the account it suggests BY ID (two accounts may share an email).
-    const switchToOffer = () => {
-        if (onAccountsAct && firstTarget) void onAccountsAct({ kind: 'switch', id: firstTarget.accountId });
-        else switchTo(offerChoose);
-    };
-    const other = (a: AccountView, rank?: number) => <OtherAccount key={a.id} account={a} rank={rank} now={now} action={choose(a)} signingIn={signingIn(a.id)} onCheck={onAccountsAct ? () => onAccountsAct({ kind: 'read-usage', provider, id: a.id, manual: true }) : undefined} />;
+    const switchToOffer = (): unknown => (onAccountsAct && firstTarget ? onAccountsAct({ kind: 'switch', id: firstTarget.accountId }) : switchTo(offerChoose));
+    /** One on somebody's cloud, or with an API key, has no usage to read; it is tried instead (Tynn #752, #1452). */
+    const ask = (a: AccountView): AccountsAction => (a.cloud || a.method === 'key' ? { kind: 'test-account', id: a.id } : { kind: 'read-usage', provider, id: a.id, manual: true });
+    /** Its answer is the button's to show. */
+    const checkKey = (a: AccountView): (() => unknown) | undefined => (perform ? () => perform({ kind: 'check-key', id: a.id }) : undefined);
+    const other = (a: AccountView, rank?: number) => <OtherAccount key={a.id} account={a} rank={rank} now={now} action={choose(a)} signingIn={signingIn(a.id)} onCheck={onAccountsAct ? () => onAccountsAct(ask(a)) : undefined} onKeepKey={onKeepKey} onCheckKey={checkKey(a)} />;
     return (
-        <span data-accounts-chip-wrap="" className="flex min-w-0 items-center gap-2">
+        <span data-accounts-chip-wrap="" className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-2 gap-y-1">
         <Popover placement="bottom-end" open={open} onOpenChange={setOpen}>
             <Popover.Trigger>
                 <Button
@@ -190,7 +200,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
                         <span className="text-[var(--fg-3)]">{name}</span>
                     </div>
                     {adding && onAccountsAct ? (
-                        <AddAccountForm provider={provider} onCancel={() => setAdding(false)} onAdd={(action) => { setAdding(false); void onAccountsAct(action); }} />
+                        <AddAccountForm provider={provider} clouds={clouds} awsSetUp={awsSetUp} keys={keys} onKeepKey={onKeepKey} onCancel={() => setAdding(false)} onAdd={(action) => { setAdding(false); void onAccountsAct(action); }} />
                     ) : <>
                     {offer ? (
                         <Callout color="amber" icon={<Icon name="arrow-right-left" size="sm" />} data-switch-offer={offer.id}>
@@ -199,7 +209,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
                                 ? <p className="text-[var(--fg-3)]">Room: {offer.targets.map(targetWords).join(', ')}</p>
                                 : <p className="text-[var(--fg-3)]">No other signed-in {name} {noneWords(apart)} has room.</p>}
                             <Acts><div className="mt-1.5 flex gap-1.5">
-                                {offer.targets.length > 0 ? <Button type="button" size="xs" icon="arrow-right-left" data-action="switch-offer-switch" onClick={switchToOffer}>Switch</Button> : null}
+                                {firstTarget ? <HostButton action="accounts.switch" of={firstTarget.accountId} type="button" size="xs" icon="arrow-right-left" data-action="switch-offer-switch" run={switchToOffer}>Switch</HostButton> : null}
                                 <HostButton action="accounts.dismiss-offer" of={offer.id} type="button" size="xs" variant="ghost" data-action="switch-offer-dismiss" run={() => onDismissOffer?.(offer.id)}>Not now</HostButton>
                             </div></Acts>
                         </Callout>
@@ -209,22 +219,26 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
                         <AccountFailure reason={refused.reason} onRetry={refused.retry && onAccountsAct ? () => { void onAccountsAct?.(refused.retry!); } : undefined} onDismiss={() => setRefused(null)} mark={{ 'data-account-refused': refused.kind }} />
                     ) : null}
                     {onAccountsAct ? (signInFailures ?? []).filter(mine).map((f) => (
-                        <AccountFailure key={f.accountId} reason={f.reason} onRetry={() => { void onAccountsAct(f.retry); }} onDismiss={() => { void onAccountsAct({ kind: 'cancel-sign-in', id: f.accountId }); }} mark={{ 'data-sign-in-failed': f.accountId }} />
+                        <AccountFailure key={f.accountId} reason={f.reason} of={f.key} install={f.install} installing={f.installing} onInstall={() => onAccountsAct({ kind: 'install-program', key: f.key })} setUp={f.setUp} onSetUp={(names) => onAccountsAct({ kind: 'set-up-profile', key: f.key, setUp: names })} onRetry={() => { void onAccountsAct(f.retry); }} onDismiss={() => { void onAccountsAct({ kind: 'cancel-sign-in', id: f.accountId }); }} mark={{ 'data-sign-in-failed': f.accountId }} />
                     )) : null}
                     {(signIns ?? []).filter(mine).map((s) => <SignInPending key={s.accountId} signIn={s} onAct={onAccountsAct} />)}
                     {view.follow?.left && onAccountsAct ? (
                         <SettingsLeftBehind provider={provider} left={view.follow.left} onAct={(action) => { void onAccountsAct(action); }} onChoose={onOpenSettings ? () => { setOpen(false); onOpenSettings(); } : undefined} />
                     ) : null}
-                    {view.stillOn && view.stillOn.length > 0 ? (
+                    {wayBack ? (
+                        // Whole here (Tynn #1428): beside the chip it may be cut short. A warning only when it failed, in all three places.
+                        <Callout color={wayBack.failed ? 'amber' : 'blue'} icon={<Icon name="info" size="sm" />} data-accounts-way-back="">{wayBack.words}</Callout>
+                    ) : null}
+                    {stillOn.length > 0 ? (
                         /*
                          * AGENTS NOT YET ON THE ACTIVE ACCOUNT (Tynn #1084). One that moves does so by itself, within moments (Tynn #1248):
                          * said, with nothing to press. One whose chat Genie could not look for STAYS, and says why; its Restart starts it fresh
                          * on the active account, a new chat, asked first.
                          */
                         <Callout color="amber" icon={<Icon name="info" size="sm" />} data-accounts-still-on="">
-                            {[undefined, 'answer', 'message', 'account'].map((after) => { const n = view.stillOn!.filter((s) => s.stays === undefined && s.after === after).reduce((sum, s) => sum + s.count, 0); return n > 0 ? <p key={`moves|${after ?? ''}`}>{switchingWords(n, active.label, after as MoveAfter | undefined)}</p> : null; })}
-                            {view.stillOn.filter((s) => s.stays !== undefined).map((s) => <p key={`${s.accountId}|${s.stays}`}>{`${s.count} ${s.count === 1 ? 'agent stays' : 'agents stay'} on ${s.label}: ${s.stays}`}</p>)}
-                            {onAccountsAct && view.stillOn.some((s) => s.stays !== undefined) ? (
+                            {[undefined, 'answer', 'message', 'account'].map((after) => { const n = stillOn.filter((s) => s.stays === undefined && !s.whenQuiet && s.after === after).reduce((sum, s) => sum + s.count, 0); return n > 0 ? <p key={`moves|${after ?? ''}`}>{switchingWords(n, active.label, after as MoveAfter | undefined)}</p> : null; })}
+                            {stillOn.filter((s) => s.stays !== undefined).map((s) => <p key={`${s.accountId}|${s.stays}`}>{`${s.count} ${s.count === 1 ? 'agent stays' : 'agents stay'} on ${s.label}: ${s.stays}`}</p>)}
+                            {onAccountsAct && stillOn.some((s) => s.stays !== undefined) ? (
                                 <div className="mt-1.5 flex flex-wrap gap-1.5">
                                     <Button type="button" size="xs" icon="rotate-cw" data-action="move-now" data-fresh="true" onClick={() => setAskFresh(true)}>{`Restart on ${active.label} now`}</Button>
                                 </div>
@@ -236,8 +250,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
                             ) : null}
                         </Callout>
                     ) : null}
-                    <ActiveAccount account={active} now={now} onCheck={onAccountsAct ? () => onAccountsAct({ kind: 'read-usage', provider, id: active.id, manual: true }) : undefined} onSignIn={onAccountsAct && canSignIn(active) && !signingIn(active.id) ? () => { void onAccountsAct({ kind: 'sign-in', id: active.id }); } : undefined} />
-                    {design && provider === 'claude' ? <DesignAuthRow design={design} account={active.label} onSignIn={onDesignSignIn} /> : null}
+                    <ActiveAccount account={active} now={now} onKeepKey={onKeepKey} onCheckKey={checkKey(active)} onCheck={onAccountsAct ? () => onAccountsAct(ask(active)) : undefined} onSignIn={onAccountsAct && canSignIn(active) && !signingIn(active.id) ? () => { void onAccountsAct({ kind: 'sign-in', id: active.id }); } : undefined} />
                     </>}
                 </div>
                 <div data-accounts-pane="others" className="flex w-60 shrink-0 flex-col border-l border-[var(--border-1)] bg-[var(--bg-1)]">
@@ -266,15 +279,23 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
             </Popover.Content>
         </Popover>
         {view.activeOut ? (
-            // THE ACTIVE ACCOUNT RAN OUT (Tynn #1089): said beside the chip, open or not; under Ask me, one click to switch.
-            <span data-accounts-active-out="" role="status" className="flex min-w-0 items-center gap-1.5 text-[11px] text-[var(--warning)]">
+            // THE ACTIVE ACCOUNT RAN OUT (Tynn #1089): said beside the chip, open or not; under Ask me, one click to switch. The way back to
+            // the account that was left is said in the same place (Tynn #1428), and is a warning only when it failed.
+            <span data-accounts-active-out="" role="status" className={`flex min-w-0 items-center gap-1.5 text-[11px] ${wayBack && !wayBack.failed ? 'text-[var(--fg-2)]' : 'text-[var(--warning)]'}`}>
                 <span className="max-w-[26rem] truncate" title={view.activeOut.words}>{view.activeOut.words}</span>
                 {view.activeOut.switchTo && onAccountsAct ? (
-                    <Button type="button" size="xs" icon="arrow-right-left" data-action="switch-account"
+                    <HostButton action="accounts.switch" of={view.activeOut.switchTo.id} type="button" size="xs" icon="arrow-right-left" data-action="switch-account"
                         title={`Make ${view.activeOut.switchTo.label} the active account: every agent continues on it, on its own conversation`}
-                        onClick={() => { void onAccountsAct({ kind: 'switch', id: view.activeOut!.switchTo!.id }); }}>
-                        {`Switch to ${view.activeOut.switchTo.label}`}
-                    </Button>
+                        run={() => onAccountsAct({ kind: 'switch', id: view.activeOut!.switchTo!.id, ...(view.activeOut!.back ? { way: 'back' as const } : {}) })}>
+                        {view.activeOut.back ? 'Switch back' : `Switch to ${view.activeOut.switchTo.label}`}
+                    </HostButton>
+                ) : null}
+                {view.activeOut.moveNow && onAccountsAct ? (
+                    <HostButton action="accounts.move-now" of={provider} type="button" size="xs" icon="rotate-cw" data-action="switch-now"
+                        title={`Restart them on ${active.label} now: what they run is stopped, and each is told what was cut`}
+                        run={() => onAccountsAct({ kind: 'move-now', provider })}>
+                        Switch now
+                    </HostButton>
                 ) : null}
             </span>
         ) : null}
@@ -283,10 +304,10 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, desig
 }
 
 /**
- * WHETHER THE ACTIVE ACCOUNT CAN SIGN IN HERE: one with a folder of its own that is not signed in, and Codex's main one once Codex says
- * it is signed out. While it may be signed in nothing is offered: a new folder would take its place.
+ * WHETHER THE ACTIVE ACCOUNT CAN SIGN IN HERE: one with a folder of its own that is not signed in, and the main one once it is known to
+ * be signed out (Codex says so; Claude refused it, Tynn #1325). While it may be signed in nothing is offered: a new folder would take its place.
  */
-const canSignIn = (a: AccountView): boolean => (a.ownDirectory === true ? a.live?.signedIn !== true : a.provider === 'codex' && a.live?.signedIn === false);
+const canSignIn = (a: AccountView): boolean => a.method !== 'key' && (a.ownDirectory === true ? a.live?.signedIn !== true : a.live?.signedIn === false);
 
 /** The plan chip, only when the plan is known (Tynn #988: a chip reading "unknown" told the person nothing). */
 export function PlanChip({ plan }: { plan: string | null }) {
@@ -295,8 +316,11 @@ export function PlanChip({ plan }: { plan: string | null }) {
     return name ? <Badge size="sm" variant="soft" color="violet" data-account-plan="">{name}</Badge> : null;
 }
 
+/** What the card of an account with an API key asks of the host (Tynn #1452). */
+interface KeyCalls { readonly onKeepKey?: OnKeepKey | undefined; readonly onCheckKey?: (() => unknown) | undefined }
+
 /** THE LEFT PANE: the account the chip names, large, with who it is and every window it reported. */
-function ActiveAccount({ account, now, onSignIn, onCheck }: { account: AccountView; now: number; onSignIn?: (() => void) | undefined; onCheck?: (() => unknown) | undefined }) {
+function ActiveAccount({ account, now, onSignIn, onCheck, ...key }: KeyCalls & { account: AccountView; now: number; onSignIn?: (() => void) | undefined; onCheck?: (() => unknown) | undefined }) {
     return (
         <section data-account={account.id} data-active={account.active ? 'true' : 'false'} className="flex min-w-0 flex-col gap-3">
             <div className="flex items-center gap-3">
@@ -306,13 +330,8 @@ function ActiveAccount({ account, now, onSignIn, onCheck }: { account: AccountVi
                     {account.email && account.email !== account.label ? <span data-account-email="" className="truncate text-[var(--fg-3)]">{account.email}</span> : null}
                     <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
                         <PlanChip plan={account.plan} />
-                        {/* With a live state (Tynn #1011) that is the one pill: this pane IS the active account, so "Active" beside
-                            "Signed in" said the same thing twice. Without one, the book's own state stands. */}
-                        {account.live
-                            ? <LiveBadge live={account.live} />
-                            : account.active
-                                ? <Badge size="sm" variant="outline" color="green" dot data-account-active="">Signed in</Badge>
-                                : <Badge size="sm" variant="outline" color="zinc" data-account-active-unknown="">Not signed in</Badge>}
+                        {/* Only what its provider said of THIS account (Tynn #1325); this pane is the active one, so no "Active" beside it. */}
+                        {account.live ? <LiveBadge live={account.live} /> : null}
                         <BillingChip account={account} />
                     </div>
                     {account.live?.org ? <span data-account-org="" className="truncate text-[var(--fg-3)]">{account.live.org}</span> : null}
@@ -321,7 +340,7 @@ function ActiveAccount({ account, now, onSignIn, onCheck }: { account: AccountVi
             </div>
             {onSignIn ? <Button type="button" size="sm" icon="log-in" data-action="account-sign-in" className="self-start" onClick={onSignIn}>{signInWords(account)}</Button> : null}
             <div className="flex min-w-0 flex-col gap-2.5 border-t border-[var(--border-1)] pt-3">
-                <UsageState account={account} onCheck={onCheck} />
+                <UsageState account={account} onCheck={onCheck} {...key} />
                 {account.windows.map((w) => <WindowRow key={w.window} w={w} now={now} unavailable={account.usage?.state === 'failed'} />)}
             </div>
         </section>
@@ -329,7 +348,7 @@ function ActiveAccount({ account, now, onSignIn, onCheck }: { account: AccountVi
 }
 
 /** THE RIGHT COLUMN: another account, compact: its name, plan, a line per window and its Switch. */
-function OtherAccount({ account, rank, now, action, signingIn, onCheck }: { account: AccountView; rank?: number | undefined; now: number; signingIn: boolean; action: { kind: 'switch' | 'sign-in'; run: () => void }; onCheck?: (() => unknown) | undefined }) {
+function OtherAccount({ account, rank, now, action, signingIn, onCheck, ...key }: KeyCalls & { account: AccountView; rank?: number | undefined; now: number; signingIn: boolean; action: { kind: 'switch' | 'sign-in'; run: () => unknown }; onCheck?: (() => unknown) | undefined }) {
     return (
         <section data-account={account.id} data-active="false" {...(rank !== undefined ? { 'data-switch-rank': rank } : {})} className="flex min-w-0 flex-col gap-1.5 rounded-md border border-[var(--border-1)] bg-[var(--surface-raised)] p-2">
             <div className="flex items-center gap-1.5">
@@ -338,12 +357,12 @@ function OtherAccount({ account, rank, now, action, signingIn, onCheck }: { acco
                 <PlanChip plan={account.plan} />
             </div>
             {account.live || account.perUse ? <div className="flex flex-wrap gap-1">{account.live ? <LiveBadge live={account.live} /> : null}<BillingChip account={account} /></div> : null}
-            <UsageState account={account} onCheck={onCheck} />
+            <UsageState account={account} onCheck={onCheck} {...key} />
             {account.windows.map((w) => <CompactWindow key={w.window} w={w} now={now} unavailable={account.usage?.state === 'failed'} />)}
             {signingIn
                 ? <span data-account-signing-in="" className="self-end text-[11px] text-[var(--fg-3)]">Signing in…</span>
                 : <Acts>{action.kind === 'switch'
-                ? <Button type="button" size="xs" icon="arrow-right-left" data-action="account-switch" aria-label={`Switch to ${account.label}`} className="self-end" onClick={action.run}>Switch</Button>
+                ? <span className="self-end"><HostButton action="accounts.switch" of={account.id} type="button" size="xs" icon="arrow-right-left" data-action="account-switch" aria-label={`Switch to ${account.label}`} run={action.run}>Switch</HostButton></span>
                 : <Button type="button" size="xs" icon="log-in" data-action="account-sign-in" aria-label={`${signInWords(account)} to ${account.label}`} className="self-end" onClick={action.run}>{signInWords(account)}</Button>}</Acts>}
         </section>
     );
@@ -351,7 +370,7 @@ function OtherAccount({ account, rank, now, action, signingIn, onCheck }: { acco
 
 /** Who pays: the subscription the CLI reports, or per use (Tynn #1205). */
 function BillingChip({ account }: { account: AccountView }) {
-    if (account.perUse) return <PerUseBadge perUse={account.perUse} />;
+    if (account.perUse) return <>{account.method === 'key' ? <AccountKeyBadge /> : null}<PerUseBadge perUse={account.perUse} /></>;
     return account.live?.billing === 'subscription' ? <Badge size="sm" variant="soft" color="zinc" data-account-billing="">Subscription</Badge> : null;
 }
 
@@ -359,9 +378,12 @@ function BillingChip({ account }: { account: AccountView }) {
  * AN ACCOUNT'S USAGE READ (Tynn #1084): being read now ("Reading usage…"), why the last read failed, or never read; and, on
  * every card, "Check usage now", which reads THAT account at once. One whose read is paid for by use says so instead (Tynn #1205).
  */
-function UsageState({ account, onCheck }: { account: AccountView; onCheck?: (() => unknown) | undefined }) {
+function UsageState({ account, onCheck, onKeepKey, onCheckKey }: KeyCalls & { account: AccountView; onCheck?: (() => unknown) | undefined }) {
+    const [replacing, setReplacing] = useState(false);
     const reading = account.usage?.state === 'reading', paid = usageReadPaid(account);
     const ask = paid && account.live?.signedIn === false ? undefined : onCheck;
+    if (account.method === 'key') return <AccountKeyTry account={account} replacing={replacing} onReplacing={setReplacing} onKeepKey={onKeepKey} onTest={ask} onCheck={onCheckKey} />;
+    if (account.cloud) return <CloudAccountTry account={account} onTest={ask} />;
     // The button draws the work; the line does only where there is no button.
     // Being read replaces "not read yet"; a read that failed says why, under "Usage unknown" when the account was never read.
     return (
@@ -370,6 +392,7 @@ function UsageState({ account, onCheck }: { account: AccountView; onCheck?: (() 
                 // Never read: still "unknown" (#1070), and being read now.
                 ? <div data-account-usage-reading="" {...(account.read === false ? { 'data-account-usage-unknown': '' } : {})} className="flex items-center gap-2 text-[11px] text-[var(--fg-3)]">{ask ? null : <Icon name="loader" size="xs" className="animate-spin" />}<span>{account.read === false ? 'Usage unknown · Reading usage…' : 'Reading usage…'}</span></div>
                 : account.read === false && !paid ? <UsageUnknown /> : null}
+            {account.usage?.state === 'again' ? <UsageReadAgain /> : null}
             {!reading && account.usage?.state === 'failed'
                 ? <UsageFailureNote code={account.usage.code} reason={account.usage.reason} provider={account.provider} />
                 : null}

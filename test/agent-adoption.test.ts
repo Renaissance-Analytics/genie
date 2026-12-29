@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { adoptionRefusal, importedAgents, importedAgentsOffer, RESERVED_AGENT_NAMES, sacredNameOf } from '../src/core/agent-adoption.js';
 import { adoptAgent, readImportedAgents, type AgentAdoptionPorts } from '../src/main/agent-adoption-host.js';
+import { withProjectJson } from './helpers/project-json.js';
 
 /**
  * "IT CAME WITH AGENTS" (Add workspace parity item 6; Genie 1 genie#459 — AddWorkspaceModal.tsx :161-174, :629-660,
@@ -68,9 +69,9 @@ describe('which agents a workspace brought (pure)', () => {
     it('the offer: only when something is unregistered; Genie 1’s headline counts them', () => {
         expect(importedAgentsOffer([])).toEqual({ offer: false, headline: '' });
         const one = importedAgents({ files: [{ folder: 'atlas' }], registered: [] });
-        expect(importedAgentsOffer(one).headline).toBe('1 agent already belongs to this project and is not registered on this machine.');
+        expect(importedAgentsOffer(one).headline).toBe('1 agent already belongs to this project and is not on this computer yet.');
         const two = importedAgents({ files: [{ folder: 'atlas' }, { folder: 'bolt' }], registered: [] });
-        expect(importedAgentsOffer(two)).toEqual({ offer: true, headline: '2 agents already belong to this project and are not registered on this machine.' });
+        expect(importedAgentsOffer(two)).toEqual({ offer: true, headline: '2 agents already belong to this project and are not on this computer yet.' });
     });
 
     it('the sacred grant is Tynn’s, from the linked project’s row; nothing else grants it', () => {
@@ -99,8 +100,7 @@ function fakes(over: { files?: Record<string, string>; dirs?: string[]; register
         workspace: (id) => (id === 'acme' ? { id, path: root } : null),
         agentsOf: (id) => agents.filter((a) => a.workspaceId === id),
         listDirs: async (p) => { if (key(p) !== `${root}/.agents`) throw new Error('ENOENT'); return dirs; },
-        readText: async (p) => files[key(p)] ?? null,
-        writeTextAtomic: async (p, text) => { files[key(p)] = text; },
+        ...withProjectJson({ readText: async (p) => files[key(p)] ?? null, writeTextAtomic: async (p, text) => { files[key(p)] = text; } }),
         register: async (input) => {
             // A tick between the check and the write, as the real store's disk write has.
             await new Promise((r) => setTimeout(r, 1));

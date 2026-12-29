@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -9,6 +9,7 @@ import { mintAgentId } from '../src/core/identity.js';
 import { AttentionStore } from '../src/main/attention-store.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import { QuestionWindow, type QuestionView } from '../src/main/question-window.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * AN AGENT ASKING AGAIN IS AN ASK. A repeat of a pending question is rejoined to it (same id — attention-store.ts), and
@@ -35,7 +36,7 @@ describe('a re-ask brings a put-off question back to the window', () => {
         const inbox = await InboxStore.open(dir, now);
         store = await AttentionStore.open(dir, inbox, now);
     });
-    afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+    afterEach(async () => { await rmHome(dir, { recursive: true, force: true }); });
 
     function wire(dnd: { on: boolean }) {
         const log: string[] = [];
@@ -126,7 +127,7 @@ describe('a re-asked question stays live (Tynn #1085: a later run never makes it
             expect(judge().stale).toBeUndefined();
             expect(judge().at).toBe(firstAt);
         } finally {
-            await rm(dir, { recursive: true, force: true });
+            await rmHome(dir, { recursive: true, force: true });
         }
     });
 });

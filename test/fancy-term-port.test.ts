@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fancyTermPort, type HostBackend } from '../src/main/fancy-term-port.js';
 import { TerminalHost } from '../src/main/terminal-host.js';
 
@@ -253,6 +253,9 @@ describe('a spawn the engine could not make', () => {
 });
 
 describe('environment for a supervised process', () => {
+    beforeEach(() => { vi.stubEnv('CODEX_EXEC_SERVER_URL', undefined); });
+    afterEach(() => { vi.unstubAllEnvs(); });
+
     it('passes an env map through to the engine, and passes NOTHING when none is given', () => {
         // A background process or a site's server needs the service env (§6.6); a plain shell
         // must not get an empty env object that the engine could read as "replace the user's".
@@ -261,8 +264,8 @@ describe('environment for a supervised process', () => {
         port.open({ cwd: '/repo', command: 'php artisan queue:work', env: { APP_ENV: 'local' } });
         port.open({ cwd: '/repo' });
         expect(f.created[0]).toMatchObject({ env: { APP_ENV: 'local' } });
-        // Every terminal carries GENIE_TERMINAL_ID (§6.9); a plain shell gets THAT and nothing else — the engine merges it over the user's environment.
-        expect(f.created[1]!.env).toEqual({ GENIE_TERMINAL_ID: (f.created[1] as { id: string }).id });
+        // Every terminal carries GENIE_TERMINAL_ID (§6.9) and Codex's blank variable (terminal-env-contract.test.ts); a plain shell gets THOSE and nothing else — the engine merges them over the user's environment.
+        expect(f.created[1]!.env).toEqual({ GENIE_TERMINAL_ID: (f.created[1] as { id: string }).id, CODEX_EXEC_SERVER_URL: ' ' });
     });
 });
 
@@ -324,6 +327,33 @@ describe('a batch file on Windows: an npm site', () => {
  * its 'cwd' event; the adapter never passed that on, so TerminalHost kept each terminal at the folder it opened in. A moved
  * workspace then reopened a terminal that had `cd src` in the workspace's root instead (the move row's M6a, both OSes).
  */
+describe('a terminal opened without some of Genie\u2019s own variables (Tynn #752)', () => {
+    it('has them taken away, not emptied; a CONTROL terminal has nothing taken', () => {
+        const f = streamProducer(), host = new TerminalHost(f.port);
+        host.open({ workspaceId: 'work', cwd: '/synthetic', env: { A: '1' }, without: ['MADE_UP_KEY'] });
+        host.open({ workspaceId: 'work', cwd: '/synthetic', env: { A: '1' } });
+        const [taken, control] = f.created.map((c) => c.env as Record<string, string | undefined>);
+        expect(taken).toMatchObject({ A: '1' });
+        expect(Object.hasOwn(taken!, 'MADE_UP_KEY')).toBe(true);
+        expect(taken!['MADE_UP_KEY']).toBeUndefined();
+        expect(Object.hasOwn(control!, 'MADE_UP_KEY')).toBe(false);
+        host.closeAll();
+    });
+    it('on Windows under the name this process has it by, however that is written', () => {
+        process.env['Made_Up_Key'] = 'made-up';
+        try {
+            const f = fakeBackend(), file = 'c:\\sys\\tool.exe';
+            const port = fancyTermPort(f.backend, { defaultShell: () => ({ command: file, args: [] }), platform: 'win32', lookup: { platform: 'win32', env: { PATH: 'C:\\sys', SystemRoot: 'C:\\Windows' }, isFile: (p) => p.toLowerCase() === file } });
+            port.open({ cwd: '/synthetic', command: 'tool', without: ['MADE_UP_KEY'] });
+            port.open({ cwd: '/synthetic', command: 'tool' });
+            const [taken, control] = f.created.map((c) => c['env'] as Record<string, string | undefined>);
+            expect(Object.hasOwn(taken!, 'Made_Up_Key')).toBe(true);
+            expect(taken!['Made_Up_Key']).toBeUndefined();
+            expect(Object.hasOwn(control!, 'Made_Up_Key')).toBe(false);
+        } finally { delete process.env['Made_Up_Key']; }
+    });
+});
+
 describe('the engine\u2019s OSC-7 cwd reaches the host (Tynn #1140)', () => {
     it('one engine subscription; each listener hears (id, cwd); an unsubscribed one does not', () => {
         const f = streamProducer();

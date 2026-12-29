@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { chmod, copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
+import { readHostIdentity } from './host-identity.js';
+import { WIN_LAUNCHER } from './win-launcher.js';
 
 /**
  * THE HOST RUNS FROM A COPY (the host split, P6; Genie 1's beta.174 and .181: an installer kills a process that holds a file
@@ -97,15 +99,27 @@ async function copyTree(from: string, to: string, ports: CopyPorts): Promise<voi
 const SUPERVISOR = ['node_modules', '@particle-academy', 'prism-acp', 'native'] as const;
 const sha256 = async (file: string): Promise<string | null> => readFile(file).then((bytes) => createHash('sha256').update(bytes).digest('hex'), () => null);
 
+/** genie-launch.exe in the install (electron-builder.yml, extraResources). */
+const windowsProgram = (input: HostRuntimeInput): string => join(dirname(input.unpackedRoot), 'bin', WIN_LAUNCHER);
+
 /**
  * WHAT THE HOST'S COPY MUST HOLD, checked before its marker is written and again at every start (so a bad copy is never
- * made permanent by its marker): the host's entry, and on Windows prism-acp's supervisor for THIS architecture, byte for
- * byte the install's. Its pinned digest is prism-acp's own check at every use (an Authenticode hash: a signed build's file
+ * made permanent by its marker): the host's entry, every built file the install's identity names (Tynn #1318), and on
+ * Windows prism-acp's supervisor for THIS architecture, byte for byte the install's. Its pinned digest is prism-acp's own check at every use (an Authenticode hash: a signed build's file
  * is not the manifest's raw bytes), so it is not repeated here. `null` = good; otherwise why not, in words.
  */
 async function appProblem(app: string, input: HostRuntimeInput): Promise<string | null> {
     if (!(await exists(join(app, 'dist', 'main', 'host.js')))) return 'the host’s entry (dist/main/host.js) is not in it';
+    const install = readHostIdentity(join(input.appRoot, 'dist', 'main', 'host.js'));
+    if (!('problem' in install)) {
+        const copy = readHostIdentity(join(app, 'dist', 'main', 'host.js'));
+        if ('problem' in copy) return copy.problem;
+        if (copy.hash !== install.hash) return `it is another host (${copy.hash}, the install's is ${install.hash})`;
+    }
     if (input.platform !== 'win32') return null;
+    // Genie's own Windows program (win-launcher.ts, ownLauncherPath). Only that it is there: each release signs it again, and
+    // a host that runs from this copy would hold it.
+    if (!(await exists(join(app, WIN_LAUNCHER))) && (await exists(windowsProgram(input)))) return `Genie’s own Windows program (${WIN_LAUNCHER}) is not in it`;
     const rel = [...SUPERVISOR, `win32-${input.arch ?? process.arch}`, 'prism-acp-supervisor.exe'];
     const shipped = await sha256(join(input.unpackedRoot, ...rel));
     if (shipped === null) return `the install has no process supervisor for this machine (${rel.slice(-2).join('/')})`;
@@ -169,6 +183,7 @@ export async function materializeHostRuntime(input: HostRuntimeInput): Promise<H
         const copiedApp = await committed(app, async () => {
             await copyTree(join(input.appRoot, 'dist'), join(app, 'dist'), ports);
             await copyTree(join(input.appRoot, 'package.json'), join(app, 'package.json'), ports);
+            if (input.platform === 'win32' && (await exists(windowsProgram(input)))) await copyTree(windowsProgram(input), join(app, WIN_LAUNCHER), ports);
             // EVERY package the install ships (Tynn #597): the main build is ssr, so all of its dependencies stay external, and a
             // hand list fell behind (fancy-file-commons, prism-acp). The unpacked side after the packed one: a native file wins,
             // and an asar holds only a stub of it.

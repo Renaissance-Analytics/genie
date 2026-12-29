@@ -1,7 +1,7 @@
 import { formatRoute, parseRoute } from './route.js';
 import type { FileEditFact, ToolKind } from './stream-event.js';
 import { editedPaths } from './file-edits.js';
-import { editLineCounts, joinToolCalls, type TimedEvent } from './stream-view.js';
+import { editLineCounts, editTooLargeToCount, joinToolCalls, type TimedEvent } from './stream-view.js';
 
 /**
  * THE WORKSPACE FILE PANEL'S MODEL (§4.3) — pure. One panel per workspace. Attribution comes from
@@ -99,6 +99,20 @@ export function routeFileToOpen(routeFile: string | null, openPath: string | nul
 export function confine(root: string, path: string): string | null {
     return confiner(root)(path);
 }
+
+/** A path as a person reads it: from the root when it lies in it, with its own slashes; whole when it does not (Tynn #1306). */
+export function pathFrom(root: string | undefined, path: string): string {
+    const inside = root === undefined ? null : confine(root, path);
+    if (!inside) return path;
+    const tail = path.slice(-inside.length);
+    return tail.replaceAll('\\', '/') === inside ? tail : inside;
+}
+
+/** Where the file's name begins in a path, whichever slashes it has. */
+export const nameAt = (path: string): number => Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1;
+
+/** {@link pathFrom} for an edit's words as they were put together elsewhere: a file, one `and 2 more files`, a move `from → to`. */
+export const editFrom = (root: string | undefined, words: string): string => words.split(' → ').map((path) => pathFrom(root, path)).join(' → ');
 
 /** {@link confine} for one root and many paths: the root is normalised once. */
 function confiner(root: string): (path: string) => string | null {
@@ -204,7 +218,7 @@ export function attributionFrom(events: readonly FileEvent[], root: string): Map
     }
     // The time and the counts, over EVERY edit row on a file this session (not only the latest per agent): the time
     // is the latest reported edit's; the counts sum the completed calls that carried a real before-and-after.
-    const detail = new Map<string, { changedAt: number | null; plus: number | null; minus: number | null }>();
+    const detail = new Map<string, { changedAt: number | null; plus: number | null; minus: number | null; uncounted?: boolean }>();
     for (const e of events) {
         if (e.toolKind !== 'edit' || (e.status !== 'in_progress' && e.status !== 'completed')) continue;
         const paths = pathsOf(e, root);
@@ -215,13 +229,15 @@ export function attributionFrom(events: readonly FileEvent[], root: string): Map
             // A native edit counts per file; any other edit names one file.
             const native = e.edits?.find((x) => confine(root, x.movePath ?? x.path) === path);
             const counts = e.status !== 'completed' ? null : native !== undefined ? { plus: native.plus, minus: native.minus } : editLineCounts(e.rawInput);
+            // One edit too large to count: the file has no sum, because a sum without that edit would be wrong.
+            if (e.status === 'completed' && native === undefined && counts === null && editTooLargeToCount(e.rawInput)) d.uncounted = true;
             if (counts) { d.plus = (d.plus ?? 0) + counts.plus; d.minus = (d.minus ?? 0) + counts.minus; }
             detail.set(path, d);
         }
     }
     return new Map([...out.entries()].map(([k, v]) => {
-        const d = detail.get(k) ?? { changedAt: null, plus: null, minus: null };
-        return [k, { path: v.path, agents: v.agents, count: v.agents.length, inFlight: v.inFlight, changedAt: d.changedAt, plus: d.plus, minus: d.minus }];
+        const d = detail.get(k) ?? { changedAt: null, plus: null, minus: null, uncounted: false };
+        return [k, { path: v.path, agents: v.agents, count: v.agents.length, inFlight: v.inFlight, changedAt: d.changedAt, plus: d.uncounted ? null : d.plus, minus: d.uncounted ? null : d.minus }];
     }));
 }
 

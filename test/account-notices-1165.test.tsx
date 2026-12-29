@@ -1,19 +1,20 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { forgetRefusal, type AccountsAction, type AccountsActResult } from '../src/core/account-settings.js';
 import type { AccountRecord } from '../src/core/accounts.js';
 import { accountsView, type AccountsSnapshot } from '../src/core/accounts-view.js';
+import { signedInNotice, signedInNoticesOver } from '../src/core/signed-in-notice.js';
 import { ClaudeSignIns } from '../src/main/claude-sign-ins.js';
 import type { AlertToast } from '../src/renderer/components/AlertToasts.js';
 import { AccountsSettings } from '../src/renderer/components/AccountsSettings.js';
-import { DesignAuthRow } from '../src/renderer/components/DesignAuthRow.js';
 
 /**
  * WHAT DID NOT HAPPEN IS SAID ONCE, AND CAN BE TRIED AGAIN WHERE IT IS SAID (Tynn #1165). A refusal in Settings had no Retry; a
  * sign-in that failed again added a second notice beside the first; Dismiss in the Accounts popover left the notice on screen.
- * And the Claude Design row claimed one sign-in per machine, which nobody has measured.
  *
  * Fixtures name no person.
  */
@@ -56,6 +57,21 @@ describe('on screen', () => {
         expect(asked(onAct)).toHaveLength(1);
     });
 
+    it('Show on a notice brings the card of that sign-in into view, once, as soon as the page has it (Tynn #1452)', () => {
+        const seen: (string | undefined)[] = [], shown = vi.fn(), real = Element.prototype.scrollIntoView;
+        Element.prototype.scrollIntoView = function scrolled(this: Element) { seen.push((this as HTMLElement).dataset['signInFailed']); };
+        try {
+            const failure = (key: string, accountId: string) => ({ key, accountId, label: key, reason: 'No such profile.', retry: { kind: 'sign-in', id: accountId } });
+            const draw = (failures: unknown[], of: string | null) => act(() => root.render(<AccountsSettings snapshot={{ ...snap(A), signInFailures: failures } as never} offerWindows="both" onSetOfferWindows={() => {}} onAct={async () => ({ ok: true })} showFailureOf={of} onFailureShown={shown} now={NOW} />));
+            draw([failure('one', B)], 'two');
+            expect([seen, shown.mock.calls.length]).toEqual([[], 0]);
+            draw([failure('one', B), failure('two', 'account_gone')], 'two');
+            expect([seen, shown.mock.calls.length]).toEqual([['account_gone'], 1]);
+            draw([failure('one', B), failure('two', 'account_gone')], null);
+            expect(seen).toHaveLength(1);
+        } finally { Element.prototype.scrollIntoView = real; }
+    });
+
     it('Forget refused for the active account: Retry looks again, so after a switch away it forgets', async () => {
         const onAct = vi.fn<Act>(async () => ({ ok: true }));
         settings(onAct, A);
@@ -67,14 +83,6 @@ describe('on screen', () => {
         settings(onAct, B);
         await click(A, '[data-account-refused] [data-action="account-retry"]');
         expect(asked(onAct)).toEqual([{ kind: 'forget', id: A }]);
-    });
-
-    it('the Claude Design row claims nothing about one sign-in for the machine', () => {
-        act(() => root.render(<DesignAuthRow design={{ state: 'unknown', authorized: false, words: 'Not checked yet' } as never} account="Account 1" />));
-        expect(host.textContent).not.toMatch(/machine/i);
-        // CONTROL: the row is there, with what it does know.
-        expect(host.textContent).toContain('Not checked yet');
-        expect(host.textContent).toContain('Opens with Account 1');
     });
 });
 
@@ -113,6 +121,24 @@ describe('one notice for one sign-in that failed', () => {
         // CONTROL: one about nothing in particular replaces nothing.
         expect(withAlert(list, toast('5')).map((t) => t.id)).toEqual(['1', '2', '3', '5']);
     });
+    it('its button: Show where only the card can help, Retry where the same again can, none where there is neither (Tynn #1452)', async () => {
+        const { failureButton } = await import('../src/renderer/alert-list.js');
+        const did: string[] = [], show = (key: string) => { did.push(`show ${key}`); }, retry = () => { did.push('retry'); };
+        const card = failureButton({ about: 'x', card: true }, show, retry), again = failureButton({ about: 'x' }, show, retry);
+        expect([card?.label, again?.label]).toEqual(['Show', 'Retry']);
+        card!.run(); again!.run();
+        expect(did).toEqual(['show x', 'retry']);
+        expect(failureButton({ about: 'x', card: true }, show, undefined)?.label).toBe('Show');
+        // One without a name leads nowhere: Retry stays.
+        expect(failureButton({ card: true }, show, retry)?.label).toBe('Retry');
+        expect(failureButton({ about: 'x' }, show, undefined)).toBeUndefined();
+    });
+    it('what the host says of the card reaches the window (Tynn #1452)', () => {
+        const source = (file: string) => readFileSync(join(__dirname, '..', file), 'utf8');
+        expect(source('src/main/genie-host.ts')).toMatch(/tell: [(]words, retry, about, card[)].*card [?] [{] card: true [}]/);
+        expect(source('src/main/main.ts')).toMatch(/kind: 'account-notice'.*card: [(]raw as [{] card[?]: unknown [}][)][.]card === true/);
+        expect(source('src/renderer/App.tsx')).toMatch(/failureButton[(]action, /);
+    });
     it('a failure put away, or tried again, takes its notice with it and no other', async () => {
         const { goneKeys, withoutAbout } = await import('../src/renderer/alert-list.js');
         const list = [toast('1', 'x'), toast('2', 'y'), toast('3')];
@@ -121,5 +147,48 @@ describe('one notice for one sign-in that failed', () => {
         // Nothing to take away: the same list, so nothing is drawn again.
         expect(withoutAbout(list, ['z'])).toBe(list);
         expect(goneKeys([], ['x'])).toEqual([]);
+    });
+    it('Install pressed for the program it needs takes its notice away, which said that the program is missing; one that is not being installed keeps it (Tynn #752)', async () => {
+        const { waitingFailures } = await import('../src/renderer/alert-list.js');
+        expect(waitingFailures([{ key: 'x', installing: true }, { key: 'y' }])).toEqual(['y']);
+        expect(waitingFailures(undefined)).toEqual([]);
+        expect(readFileSync(join(__dirname, '..', 'src/renderer/App.tsx'), 'utf8')).toContain('const now = waitingFailures(signInFailures);');
+    });
+});
+
+describe('"is signed in" is not left beside an account its provider has refused (Tynn #1333)', () => {
+    const KNOWN = [A, B].map((id, i) => ({ id, provider: 'claude', label: `Account ${i + 1}`, identity: { email: `a${i + 1}@example.invalid`, plan: null } }));
+    const live = (signedIn: boolean) => ({ signedIn, method: 'none', billing: 'unknown', email: null, org: null, plan: null, loginExpiresAt: null, directoryMatched: true, check: { state: signedIn ? 'ready' : 'signedOut', differences: [] } }) as never;
+    const failed = { state: 'failed', code: 'authentication_failed', reason: 'refused', at: 1 } as const;
+    const accounts = (signedIn: boolean, usage?: typeof failed | { state: 'reading' }): AccountsSnapshot => ({ providers: accountsView(KNOWN, [], { claude: A }, { [A]: live(true), [B]: live(signedIn) }, usage ? { usage: { [B]: usage } } : {}), offers: [] });
+
+    it('a sign-in that worked says which account its notice is about', async () => {
+        const account: AccountRecord = { id: B, provider: 'claude', label: 'Account 2', labelEdited: true, home: '/h/.claude', legacy: false, identity: { name: null, email: null, plan: null }, createdAt: '2026-12-01T00:00:00Z', configDir: `/g/${B}`, method: 'subscription' };
+        const said: unknown[][] = [];
+        const s = new ClaudeSignIns({
+            get: (id) => (id === B ? account : null), activeId: () => A, addClaude: async () => account, setActive: async () => {}, activated: () => {}, recordIdentity: async () => {}, forget: async () => {}, removeDir: () => ({ ok: true }),
+            open: async () => {}, changed: () => {}, tell: (...words: unknown[]) => { said.push(words); }, platform: 'linux', login: async () => ({ signedIn: true, email: 'a2@example.invalid' }),
+            logout: async () => {}, describe: async () => ({ signedIn: true }), inUse: () => 0, payment: async () => ({ payment: 'subscription', billedTo: null }), agents: () => 0, signedInNow: async () => false,
+            prepare: () => {}, ended: () => {}, signedInActive: () => {}, signedIn: () => {},
+        });
+        await s.signIn(B);
+        await vi.waitFor(() => expect(said).toHaveLength(1));
+        expect(said[0]).toEqual(['Account 2 is signed in.', undefined, signedInNotice(B)]);
+    });
+
+    it('it goes once a read of that account ended in signed out, and only that account\'s', () => {
+        expect(signedInNoticesOver(accounts(false, failed))).toEqual([signedInNotice(B)]);
+    });
+
+    it('CONTROL: a look from before the sign-in, one being read, a read that failed for another reason, and no accounts: it stays', () => {
+        expect(signedInNoticesOver(accounts(false))).toEqual([]);
+        expect(signedInNoticesOver(accounts(false, { state: 'reading' }))).toEqual([]);
+        expect(signedInNoticesOver(accounts(true, failed))).toEqual([]);
+        expect(signedInNoticesOver(undefined)).toEqual([]);
+    });
+
+    it('the window takes them away each time it has read the accounts', () => {
+        const app = readFileSync(join(__dirname, '..', 'src/renderer/App.tsx'), 'utf8');
+        expect(app).toMatch(/useEffect\(\(\) => \{ setAlertToasts\(\(prev\) => withoutAbout\(prev, signedInNoticesOver\(accountsSnapshot\)\)\); \}, \[accountsSnapshot\]\);/);
     });
 });

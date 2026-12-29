@@ -1,6 +1,7 @@
 import { Badge, Button, Card, Chart, Icon } from '@particle-academy/react-fancy';
 import type { KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import type { FeedKind } from '../../core/activity-feed.js';
+import { editFrom } from '../../core/files-panel.js';
 import type { DashLane, WorkspaceDashboardView } from '../../core/workspace-dashboard.js';
 import { FidelityDot } from './Dashboard.js';
 import { ProviderLogo } from './ProviderLogo.js';
@@ -63,6 +64,8 @@ export interface WorkspaceDashboardProps {
     /** The workspace's display name, for the sentences. */
     name: string;
     workspaceId: string;
+    /** Its folder: an edited file in it is said by its path from there (Tynn #1306). */
+    root?: string | undefined;
     view: WorkspaceDashboardView;
     onOpenAgent: (agentId: string) => void;
     /** Opens an item on the Dashboard. Absent = this window has none (one workspace's, Tynn #1264): Open goes to its agent. */
@@ -82,7 +85,7 @@ export interface WorkspaceDashboardProps {
 /** A control inside a lane does its own thing; it does not also open the agent. */
 const own = (fn: () => void) => (event: MouseEvent) => { event.stopPropagation(); fn(); };
 
-function Lane({ lane, onOpenAgent, onOpenDeckItem, onStartAgent }: { lane: DashLane } & Pick<WorkspaceDashboardProps, 'onOpenAgent' | 'onOpenDeckItem' | 'onStartAgent'>) {
+function Lane({ lane, root, onOpenAgent, onOpenDeckItem, onStartAgent }: { lane: DashLane } & Pick<WorkspaceDashboardProps, 'root' | 'onOpenAgent' | 'onOpenDeckItem' | 'onStartAgent'>) {
     const open = (): void => onOpenAgent(lane.id);
     const onKey = (event: KeyboardEvent): void => {
         if (event.target !== event.currentTarget) return;
@@ -163,7 +166,7 @@ function Lane({ lane, onOpenAgent, onOpenDeckItem, onStartAgent }: { lane: DashL
                         <span className="w-10 shrink-0 text-right font-mono text-[10px] text-[var(--fg-4)]">{item.age}</span>
                         <span className={`shrink-0 ${FEED_TONE[item.kind]}`}><Icon name={FEED_ICON[item.kind]} size="xs" /></span>
                         {item.by ? <span className="shrink-0 text-[11px] text-[var(--fg-3)]">{item.by}</span> : null}
-                        <span className={`min-w-0 flex-1 truncate ${MONO.has(item.kind) ? 'font-mono' : ''} ${item.kind === 'reply' || item.kind === 'prompt' ? 'text-[var(--fg-1)]' : 'text-[var(--fg-2)]'}`}>{item.text}</span>
+                        <span {...(item.kind === 'edit' ? { title: item.text } : {})} className={`min-w-0 flex-1 truncate ${MONO.has(item.kind) ? 'font-mono' : ''} ${item.kind === 'reply' || item.kind === 'prompt' ? 'text-[var(--fg-1)]' : 'text-[var(--fg-2)]'}`}>{item.kind === 'edit' ? editFrom(root, item.text) : item.text}</span>
                         {item.plus !== null ? <span className="shrink-0 font-mono text-[11px] text-[var(--success)]">+{item.plus}</span> : null}
                         {item.minus !== null ? <span className="shrink-0 font-mono text-[11px] text-[var(--danger)]">−{item.minus}</span> : null}
                         {item.status === 'running' ? <Badge size="sm" color="amber" variant="soft">running</Badge> : null}
@@ -177,7 +180,7 @@ function Lane({ lane, onOpenAgent, onOpenDeckItem, onStartAgent }: { lane: DashL
     );
 }
 
-export function WorkspaceDashboard({ name, workspaceId, view: whole, questions, onOpenAgent, onOpenDeckItem, onAddAgent, onSaveToRepo, offers, onStartAgent }: WorkspaceDashboardProps) {
+export function WorkspaceDashboard({ name, workspaceId, root, view: whole, questions, onOpenAgent, onOpenDeckItem, onAddAgent, onSaveToRepo, offers, onStartAgent }: WorkspaceDashboardProps) {
     const named = (w: { id: string }): boolean => questions?.ids.has(w.id) !== true;
     const view = questions ? { ...whole, waiting: whole.waiting.filter(named), lanes: whole.lanes.map((lane) => ({ ...lane, waiting: lane.waiting.filter(named) })) } : whole;
     return (
@@ -205,7 +208,7 @@ export function WorkspaceDashboard({ name, workspaceId, view: whole, questions, 
                     <p>No agents in {name}.</p>
                 </div>
             ) : (
-                view.lanes.map((lane) => <Lane key={lane.id} lane={lane} onOpenAgent={onOpenAgent} onOpenDeckItem={onOpenDeckItem} onStartAgent={onStartAgent} />)
+                view.lanes.map((lane) => <Lane key={lane.id} lane={lane} root={root} onOpenAgent={onOpenAgent} onOpenDeckItem={onOpenDeckItem} onStartAgent={onStartAgent} />)
             )}
         </div>
     );

@@ -36,10 +36,10 @@
   --sky-400:#38bdf8; --sky-500:#0ea5e9; --sky-600:#0284c7; --sky-700:#0369a1;
 
   --emerald-50:#ecfdf5; --emerald-100:#d1fae5; --emerald-400:#34d399;
-  --emerald-500:#10b981; --emerald-600:#059669; --emerald-700:#047857;
+  --emerald-500:#10b981; --emerald-600:#059669; --emerald-700:#047857; --emerald-800:#065f46;
 
   --amber-50:#fffbeb; --amber-100:#fef3c7; --amber-300:#fcd34d;
-  --amber-500:#f59e0b; --amber-600:#d97706; --amber-700:#b45309;
+  --amber-500:#f59e0b; --amber-600:#d97706; --amber-700:#b45309; --amber-800:#92400e;
 
   --rose-50:#fff1f2; --rose-300:#fda4af; --rose-500:#f43f5e; --rose-600:#e11d48;
 
@@ -88,6 +88,11 @@
   --warning: var(--amber-500);
   --danger:  var(--red-500);
   --info:    var(--sky-500);
+
+  /* The same colours as TEXT on their own tint (Tynn #1379): at least 4.5 to 1 where it stands, the mouse on it too. */
+  --accent-text:  var(--violet-700);
+  --success-text: var(--emerald-800);
+  --warning-text: var(--amber-800);
 
   --ring:       rgba(59, 130, 246, .35);  /* focus ring (blue-500/35) */
   --ring-dark:  rgba(96, 165, 250, .15);  /* dark-mode focus ring (blue-400/15) */
@@ -197,6 +202,10 @@
 
   --accent:        var(--violet-400);
   --accent-hover:  var(--violet-300);
+
+  --accent-text:  var(--accent);
+  --success-text: var(--success);
+  --warning-text: var(--warning);
 
   --ring: rgba(96, 165, 250, .15);
 }

@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { JsonObject } from '@particle-academy/prism-mcp';
@@ -8,6 +8,7 @@ import { reachable, resolveAddress } from '../src/core/inbox.js';
 import { AttentionStore } from '../src/main/attention-store.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import { genieTools, type Caller, type GenieToolsDeps, type Registration } from '../src/main/mcp-tools.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * AGENTINBOX IS TWO-WAY — whoever wrote to you can be answered, at the address their mail came from.
@@ -74,7 +75,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-    await rm(dir, { recursive: true, force: true });
+    await rmHome(dir, { recursive: true, force: true });
 });
 
 describe('the reported case: moic mails tynn, tynn answers', () => {

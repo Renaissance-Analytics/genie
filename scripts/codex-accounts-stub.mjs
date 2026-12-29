@@ -4,7 +4,8 @@
  *
  * It answers as `codex app-server`, `codex logout` and `codex` alone (Take Over), each for the CODEX_HOME it was started with (none: the
  * main one, `~/.codex`), so a run in the wrong folder answers for the wrong account. It reaches no network. Beside this file:
- *   homes/<hash>.json   what one home holds: { home, account, limits }
+ *   homes/<hash>.json   what one home holds: { home, account, limits }; `refused`: its saved sign-in is no longer accepted; `offline`: nothing
+ *                       can be asked (both as measured on 0.180.0 for Tynn #1325)
  *   finish-login.json   { email, plan }: the person finished in the browser; the sign-in that waits is done, in its own home
  *   calls.jsonl         every start and every question that matters: { home, main, args | method, threadId }
  * A conversation is a file in that home's `sessions`, named as Codex names it. One that is not there is refused, as Codex refuses it.
@@ -48,7 +49,7 @@ function rollout(threadId, dir = join(home, 'sessions')) {
 
 function serve() {
     const send = (message) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
-    let threadId = null, turn = 0, waiting = null;
+    let threadId = null, turn = 0, waiting = null, asked = 0;
     createInterface({ input: process.stdin }).on('line', (line) => {
         let frame; try { frame = JSON.parse(line); } catch { return; }
         const { id, method, params } = frame;
@@ -57,6 +58,11 @@ function serve() {
         if (method === undefined || id === undefined) return;
         if (method === 'initialize') return answer({ serverInfo: { name: 'codex-accounts-stub', version: '0.0.0' }, capabilities: {} });
         if (method === 'config/read') return answer({ config: { mcp_servers: {}, shell_environment_policy: {} } });
+        if (method === 'account/read' && state().offline) return send({ id, error: { code: -32603, message: 'workspace routing discovery failed' } });
+        // The first question of a process ends in an error; from then on it knows that nobody is signed in.
+        if (method === 'account/read' && state().refused) {
+            return ++asked === 1 ? send({ id, error: { code: -32603, message: 'Your access token could not be refreshed. Please log out and sign in again.' } }) : answer({ account: null, requiresOpenaiAuth: true });
+        }
         if (method === 'account/read') return answer({ account: state().account, requiresOpenaiAuth: true });
         if (method === 'account/rateLimits/read') return answer({ rateLimits: state().limits ?? { primary: null, secondary: null } });
         if (method === 'model/list') return answer({ data: [{ id: 'gpt-6.1-sol', model: 'gpt-6.1-sol', displayName: 'GPT-6.1 Sol', isDefault: true }], nextCursor: null });

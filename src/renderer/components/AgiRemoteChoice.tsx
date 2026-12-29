@@ -3,6 +3,7 @@ import { Button, Icon, Select } from '@particle-academy/react-fancy';
 import { defaultRemoteChoice, githubOwnerOptions, remotePlanText, type Published, type PublishStep, type RemoteChoice } from '../../core/agi-remote.js';
 import type { GithubView } from '../../core/github.js';
 import { LookOff } from '../only-look.js';
+import { CHOSEN_IN_DARK } from './button-tints.js';
 
 /**
  * WHERE THE NEW WORKSPACE IS KEPT (Add workspace parity items 10 + 11) — on New and on the wizard's Workspace step.
@@ -26,7 +27,7 @@ import { LookOff } from '../only-look.js';
  */
 export type GithubAsk = 'sign-in' | 'install' | 'refresh' | { readonly approve: number };
 
-const chip = (on: boolean) => `rounded-md border px-2.5 py-1 text-xs disabled:opacity-50 ${on ? 'border-[var(--violet-400)] bg-[var(--violet-500)]/15 text-[var(--fg-1)]' : 'border-[var(--border-1)] text-[var(--fg-3)] hover:bg-[var(--bg-2)]'}`;
+const chip = (on: boolean) => `rounded-md border px-2.5 py-1 text-xs disabled:opacity-50 ${on ? `border-[var(--violet-400)] bg-[var(--violet-500)]/15 text-[var(--fg-1)] dark:border-[var(--violet-400)] ${CHOSEN_IN_DARK}` : 'border-[var(--border-1)] text-[var(--fg-3)] hover:bg-[var(--bg-2)]'}`;
 const muted = 'text-xs text-[var(--fg-3)]';
 const link = 'text-xs text-[var(--violet-400)] underline-offset-2 hover:underline';
 const button = 'rounded-md border border-[var(--border-1)] px-2.5 py-1 text-xs hover:bg-[var(--bg-2)]';
@@ -166,7 +167,7 @@ export function PublishedView({ name, path, published, onOpen, onGithub }: Publi
             <div className="flex items-center justify-end gap-2">
                 {notInstalled ? <LookOff><HostButton action="github.open" of="github-install" size="xs" type="button" data-action="github-install" run={() => onGithub('install')} className={button}>Install Genie on {notInstalled.account}…</HostButton></LookOff> : null}
                 {needsApproval ? <LookOff><HostButton action="github.open" of="github-approve" size="xs" type="button" data-action="github-approve" run={() => onGithub({ approve: needsApproval.installationId })} className={button}>Approve on GitHub…</HostButton></LookOff> : null}
-                <Button size="xs" labelClassName="contents" type="button" data-action="open-workspace" onClick={onOpen} className="flex items-center gap-1.5 rounded-md bg-[var(--violet-500)] px-3 py-1 text-xs font-medium text-white hover:bg-[var(--violet-400)]"><Icon name="check" size="xs" />Open workspace</Button>
+                <Button size="xs" color="violet" labelClassName="contents" type="button" data-action="open-workspace" onClick={onOpen} className="flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium"><Icon name="check" size="xs" />Open workspace</Button>
             </div>
         </div>
     );

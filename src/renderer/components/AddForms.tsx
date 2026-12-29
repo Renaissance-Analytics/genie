@@ -5,6 +5,7 @@ import { workspaceLabel } from '../../core/workspace-label.js';
 import type { KnowledgeForm, Problem, ServiceForm, SiteFormDefaults, SiteMode } from '../../core/forms.js';
 import { exactPin, isExactPin, pickPinned, pinWords } from '../../core/php-versions.js';
 import type { FeatureAction } from '../features.js';
+import { FormRefused } from '../typed.js';
 import { PROCESS_SCHEDULE_PRESETS } from '../../core/scheduled-task.js';
 import { CUSTOM_KINDS, DEFAULT_CUSTOM_NAME, parseEnvLines, SERVICE_CATALOG } from '../../core/services.js';
 
@@ -116,7 +117,7 @@ export function AddSiteForm({ defaults, problems, onSubmit, onCancel, phpVersion
                 Single-page app — serve index.html for unknown paths
             </label>
             <div className="flex gap-2">
-                <Button size="xs" type="submit" className="rounded-lg bg-[var(--primary)] px-3 py-1.5 text-sm text-white">{submitLabel}</Button>
+                <Button size="xs" color="blue" type="submit" className="rounded-lg px-3 py-1.5 text-sm">{submitLabel}</Button>
                 <Button size="xs" type="button" onClick={onCancel} className="rounded-lg border border-[var(--border-1)] px-3 py-1.5 text-sm">Cancel</Button>
             </div>
         </form>
@@ -255,13 +256,13 @@ export function AddServiceForm({ defaults, problems, consent, workspaceName, onS
             {consent ? (
                 <div data-consent className="rounded-xl border border-[var(--warning)] p-3 text-sm">
                     <p>{consent.note}</p>
-                    <Button size="xs" type="submit" name="consent" value="pull" className="mt-2 rounded-lg bg-[var(--primary)] px-3 py-1.5 text-sm text-white">
+                    <Button size="xs" color="blue" type="submit" name="consent" value="pull" className="mt-2 rounded-lg px-3 py-1.5 text-sm">
                         Pull {consent.image} and add
                     </Button>
                 </div>
             ) : null}
             <div className="flex gap-2">
-                <Button size="xs" type="submit" value="add" className="rounded-lg bg-[var(--primary)] px-3 py-1.5 text-sm text-white">Add engine</Button>
+                <Button size="xs" color="blue" type="submit" value="add" className="rounded-lg px-3 py-1.5 text-sm">Add engine</Button>
                 <Button size="xs" type="button" onClick={onCancel} className="rounded-lg border border-[var(--border-1)] px-3 py-1.5 text-sm">Cancel</Button>
             </div>
         </form>
@@ -324,7 +325,7 @@ export function AddKnowledgeForm({ defaults, problems, workspaces, onSubmit, onC
                 </select>
             </Row>
             <div className="flex gap-2">
-                <Button size="xs" type="submit" className="rounded-lg bg-[var(--primary)] px-3 py-1.5 text-sm text-white">Add memory</Button>
+                <Button size="xs" color="blue" type="submit" className="rounded-lg px-3 py-1.5 text-sm">Add memory</Button>
                 <Button size="xs" type="button" onClick={onCancel} className="rounded-lg border border-[var(--border-1)] px-3 py-1.5 text-sm">Cancel</Button>
             </div>
         </form>
@@ -337,10 +338,14 @@ type CreateProcess = Extract<FeatureAction, { kind: 'hosting.createProcess' }>;
  * "Add process" — a process Genie keeps running, or runs on a schedule (Tynn #708). A form of labelled fields, opened from
  * the Processes tab's Add process button in a modal. It reads its values from the DOM on submit, like the other forms here.
  */
-export function AddProcessForm({ workspaces, onSubmit, onCancel }: {
+export function AddProcessForm({ workspaces, onSubmit, onCancel, busy = false, refused = null }: {
     readonly workspaces: readonly { id: string; path: string; name?: string | undefined }[];
     readonly onSubmit: (action: CreateProcess) => void;
     readonly onCancel: () => void;
+    /** The host is asked. */
+    readonly busy?: boolean;
+    /** Why the host said no. */
+    readonly refused?: string | null;
 }) {
     const field = 'rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] px-2 py-1 text-sm';
     return (
@@ -400,9 +405,10 @@ export function AddProcessForm({ workspaces, onSubmit, onCancel }: {
                 </select>
             </Row>
             <Row label="Custom schedule (cron, when Schedule is custom)"><Input name="scheduleCustom" placeholder="0 3 * * *" /></Row>
+            <FormRefused reason={refused} />
             <div className="flex justify-end gap-2">
                 <Button type="button" onClick={onCancel}>Cancel</Button>
-                <Button type="submit" color="blue" disabled={workspaces.length === 0}>Add process</Button>
+                <Button type="submit" color="blue" loading={busy} disabled={busy || workspaces.length === 0}>Add process</Button>
             </div>
         </form>
     );

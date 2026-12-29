@@ -1,4 +1,6 @@
+import { waitingWords } from '../../core/unsaved-files.js';
 import type { ActivityFeed } from '../../core/activity-feed.js';
+import { SETTING_CONTROL, SETTING_ROW, SETTING_WORDS } from './setting-row.js';
 import type { McpRow } from '../../core/agent-mcp.js';
 import { pluginPaneState } from '../../core/catalog-projections.js';
 import { flushSync } from 'react-dom';
@@ -13,6 +15,7 @@ import type { TynnTabHost } from '../../core/tynn-pages.js';
 import type { TynnUpdateControls } from '../../core/tynn-update-notice.js';
 import type { TynnIssuesHost } from '../../core/tynn-issues.js';
 import type { IssueWatchPanelView } from '../../core/issue-watch.js';
+import { FormRefused, useSend } from '../typed.js';
 import { useCallback, useContext, useEffect, useRef, useState, type ComponentType, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { DesignedTab } from './DesignedTab.js';
 import { WorkspaceTabs } from './WorkspaceTabs.js';
@@ -109,7 +112,7 @@ export interface WorkspaceOpsProps {
         readonly list: readonly RepoEntry[] | null;
         /** "Remove stale lock" on a red repo chip (the board's fix). */
         readonly onRemoveLock?: ((slug: string) => void) | undefined;
-        readonly onAdd: (input: { name: string; path: string }) => void;
+        readonly onAdd: (input: { name: string; path: string }) => unknown;
         readonly onRemove: (slug: string) => void;
         readonly onOpen: (path: string) => void;
     } | undefined;
@@ -147,7 +150,7 @@ export interface WorkspaceOpsProps {
         readonly values: Readonly<Record<string, boolean | string>> | null;
         /** Keys this workspace overrides (the workstation value differs). */
         readonly overridden: readonly string[];
-        readonly onSet: (key: string, value: boolean | string) => void;
+        readonly onSet: (key: string, value: boolean | string) => unknown;
         readonly onReset: (key: string) => void;
     } | undefined;
     /**
@@ -239,6 +242,8 @@ export interface WorkspaceProps {
     onPinFiles?: (() => void) | undefined;
     /** The panel is in its own window (§4.3): not inline either — a bar brings it back. */
     filesPopped?: boolean | undefined;
+    /** What its files window has unsaved and waits for the person about (Tynn #1312). */
+    filesWaiting?: readonly string[] | undefined;
     onPopOutFiles?: (() => void) | undefined;
     onBringBackFiles?: (() => void) | undefined;
     onPauseAgent?: ((agent: string, path: string) => void) | undefined;
@@ -284,12 +289,28 @@ export interface WorkspaceProps {
 }
 
 
+/** A repo to add to the project: its name and its folder. */
+export function AddRepoForm({ root, onAdd }: { root: string; onAdd: (input: { name: string; path: string }) => unknown }) {
+    const { busy, refused, send } = useSend();
+    return (
+        <>
+        <form data-form="add-repo" className="mt-2 flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); const form = e.currentTarget, d = new FormData(form); void send(() => onAdd({ name: String(d.get('name') ?? ''), path: String(d.get('path') ?? '') }), () => form.reset()); }}>
+            <input name="name" placeholder="Name" className="min-w-0 rounded-md border border-[var(--border-1)] bg-transparent px-2 py-0.5" />
+            <input name="path" placeholder="repos/<folder>" className="min-w-0 rounded-md border border-[var(--border-1)] bg-transparent px-2 py-0.5 font-mono" />
+            <PathBrowse name="path" root={root} />
+            <Button size="xs" type="submit" loading={busy} disabled={busy} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Add repo</Button>
+        </form>
+        <FormRefused reason={refused} />
+        </>
+    );
+}
+
 /** `1.2 kB`, `340 B` — how much output a suspended terminal held back. */
 function formatHeld(bytes: number): string {
     return bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} kB` : `${bytes} B`;
 }
 
-export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace, terminals, ops, onOpenRuntime, sitesOnly = false, initialState, files, sitePanels, onOpenSiteInYourBrowser, feeds, onStartAgent, panel, onTogglePanel, onOpenScratchTerminal, filesFile, filesLine = null, filesFilter, onFilesRoute, filesPinned, onPinFiles, filesPopped, onPopOutFiles, onBringBackFiles, onPauseAgent, onResumeAgent, pluginPanels = [], artboardItem = null, pluginEntries, issueWatch = null, onRefreshIssueWatch, onSetIssueWatchRepo, storage = null, onStorageAction, tynnBoard, tynnUpdates, tynnIssues, view = 'home', rows = [], deckItems = [], onOpenDeckItem, questions, onOpenAgent, onAddAgent, onSaveToRepo, offers, onViewChange, agentTabs = [], onOpenFile, terminalPane, readOnly = false }: WorkspaceProps) {
+export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace, terminals, ops, onOpenRuntime, sitesOnly = false, initialState, files, sitePanels, onOpenSiteInYourBrowser, feeds, onStartAgent, panel, onTogglePanel, onOpenScratchTerminal, filesFile, filesLine = null, filesFilter, onFilesRoute, filesPinned, onPinFiles, filesPopped, filesWaiting, onPopOutFiles, onBringBackFiles, onPauseAgent, onResumeAgent, pluginPanels = [], artboardItem = null, pluginEntries, issueWatch = null, onRefreshIssueWatch, onSetIssueWatchRepo, storage = null, onStorageAction, tynnBoard, tynnUpdates, tynnIssues, view = 'home', rows = [], deckItems = [], onOpenDeckItem, questions, onOpenAgent, onAddAgent, onSaveToRepo, offers, onViewChange, agentTabs = [], onOpenFile, terminalPane, readOnly = false }: WorkspaceProps) {
     const [state, setState] = useState<WorkspaceState>(() => initialState ?? emptyWorkspace());
     const [terminalError, setTerminalError] = useState<string | null>(null);
     // Its colour (genie#1300): the tab strip's edge and the underline of the tab on screen.
@@ -301,7 +322,7 @@ export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace
     const tabsRaw = ops?.settings?.values?.['workspace_tabs'];
     const designed = parseTabs(typeof tabsRaw === 'string' ? tabsRaw : '{"tabs":[]}');
     const canDesign = !looking && Boolean(ops?.settings && ops.settings.values !== null);
-    const saveTabs = (next: TabsState): void => { ops?.settings?.onSet('workspace_tabs', serializeTabs(next)); };
+    const saveTabs = (next: TabsState): unknown => ops?.settings?.onSet('workspace_tabs', serializeTabs(next));
     // A terminal panel's new terminal, placed in its cell. Two panels starting at once each build on the other's placement
     // (the setting's round trip has not come back yet), never on the same stale tabs.
     // A panel no longer in these tabs closes its page; the layer keeps the rest, on screen or not.
@@ -789,23 +810,23 @@ export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace
                                 </li>
                             ) : null}
                             {ops.color ? (
-                                <li data-ws-color="" className="flex items-center gap-3 py-1.5">
-                                    <div className="min-w-0 flex-1">
+                                <li data-ws-color="" className={`${SETTING_ROW} gap-x-3 py-1.5`}>
+                                    <div className={SETTING_WORDS}>
                                         <div className="font-medium">Colour</div>
                                         <div className="text-[var(--fg-3)]">Marks this workspace and its agents everywhere. Saved in project.json.</div>
                                     </div>
-                                    <div data-setting-control="" className="flex shrink-0 items-center justify-end gap-2">
+                                    <div data-setting-control="" className="ml-auto flex max-w-full shrink-0 items-center justify-end gap-2">
                                         <WorkspaceColorPicker current={ops.color.current} onSet={ops.color.onSet} />
                                     </div>
                                 </li>
                             ) : null}
                             {ops.defaultAgent ? (
-                                <li data-ws-default-agent="" className="flex items-center gap-3 py-1.5">
-                                    <div className="min-w-0 flex-1">
+                                <li data-ws-default-agent="" className={`${SETTING_ROW} gap-x-3 py-1.5`}>
+                                    <div className={SETTING_WORDS}>
                                         <div className="font-medium">Default agent</div>
                                         <div className="text-[var(--fg-3)]">The agent here that an action uses when it names none, and the one that hears GitHub by default.</div>
                                     </div>
-                                    <div data-setting-control="" className="flex w-64 shrink-0 items-center justify-end gap-2">
+                                    <div data-setting-control="" className={SETTING_CONTROL}>
                                         {/* The first or only agent IS the default (Tynn #1015): one of the agents, never "None" while there are any. */}
                                         <Select data-default-agent="" aria-label="Default agent" list={ops.defaultAgent.agents.length > 0 ? ops.defaultAgent.agents.map((a) => ({ value: a.id, label: a.name })) : [{ value: '', label: 'None' }]} value={ops.defaultAgent.current ?? ops.defaultAgent.agents[0]?.id ?? ''} onValueChange={(v) => ops.defaultAgent!.onSet(v === '' ? null : v)} />
                                     </div>
@@ -816,12 +837,12 @@ export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace
                                 const value = values[def.key] ?? def.default;
                                 const overridden = ops.settings!.overridden.includes(def.key);
                                 return (
-                                    <li key={def.key} data-ws-setting={def.key} {...(overridden ? { 'data-ws-overridden': def.key } : {})} className="flex items-center gap-3 py-1.5">
-                                        <div className="min-w-0 flex-1">
+                                    <li key={def.key} data-ws-setting={def.key} {...(overridden ? { 'data-ws-overridden': def.key } : {})} className={`${SETTING_ROW} gap-x-3 py-1.5`}>
+                                        <div className={SETTING_WORDS}>
                                             <div className="font-medium">{def.label}</div>
                                             <div className="text-[var(--fg-3)]">{def.description}</div>
                                         </div>
-                                        <div data-setting-control="" className="flex w-64 shrink-0 items-center justify-end gap-2">
+                                        <div data-setting-control="" className={SETTING_CONTROL}>
                                         {def.type === 'boolean' ? (
                                             <Switch checked={value === true} onCheckedChange={(checked) => ops.settings!.onSet(def.key, checked)} aria-label={def.label} />
                                         ) : def.type === 'enum' ? (
@@ -842,7 +863,7 @@ export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace
                 <section data-ws-card="agents" className="flex flex-col gap-2 border-b border-[var(--border-1)] px-6 py-4 text-sm">
                     <div className="flex items-center gap-3">
                         <h2 className="text-sm font-semibold">Agents</h2>
-                        <span className="text-[var(--fg-4)]">the agents registered in {workspace.name ?? workspace.id}, and the agent files here Genie has none for</span>
+                        <span className="text-[var(--fg-4)]">Mount one to have it on this computer.</span>
                     </div>
                     <AgentRosterView {...ops.agentRoster} {...(onAddAgent ? { onAddAgent } : {})} />
                 </section>
@@ -884,23 +905,19 @@ export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace
                     ) : (
                         <ul className="mt-1 divide-y divide-[var(--border-1)]">
                             {ops.repos.list.map((r) => (
-                                <li key={r.slug} data-repo={r.slug} {...(r.host ? { 'data-repo-host': '' } : {})} className="flex items-center gap-3 py-1">
+                                <li key={r.slug} data-repo={r.slug} {...(r.host ? { 'data-repo-host': '' } : {})} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1">
                                     <span className="font-medium">{r.slug}</span>
-                                    <span className="font-mono text-[11px] text-[var(--fg-4)]">{r.path}</span>
+                                    <span className="min-w-0 break-all font-mono text-[11px] text-[var(--fg-4)]">{r.path}</span>
                                     {r.host ? <span className="rounded bg-[var(--bg-2)] px-1 text-[10px] uppercase tracking-wide text-[var(--fg-3)]">host</span> : null}
-                                    <span className="ml-auto" />
-                                    <Button size="xs" type="button" data-action="open-repo" onClick={() => ops.repos!.onOpen(r.path)} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Open</Button>
-                                    {!r.host ? <Button size="xs" type="button" data-action="remove-repo" data-repo-slug={r.slug} onClick={() => ops.repos!.onRemove(r.slug)} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Remove</Button> : null}
+                                    <span className="ml-auto flex shrink-0 items-center gap-3">
+                                        <Button size="xs" type="button" data-action="open-repo" onClick={() => ops.repos!.onOpen(r.path)} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Open</Button>
+                                        {!r.host ? <Button size="xs" type="button" data-action="remove-repo" data-repo-slug={r.slug} onClick={() => ops.repos!.onRemove(r.slug)} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Remove</Button> : null}
+                                    </span>
                                 </li>
                             ))}
                         </ul>
                     )}
-                    <form data-form="add-repo" className="mt-2 flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); const d = new FormData(e.currentTarget); ops.repos!.onAdd({ name: String(d.get('name') ?? ''), path: String(d.get('path') ?? '') }); e.currentTarget.reset(); }}>
-                        <input name="name" placeholder="Name" className="rounded-md border border-[var(--border-1)] bg-transparent px-2 py-0.5" />
-                        <input name="path" placeholder="repos/<folder>" className="rounded-md border border-[var(--border-1)] bg-transparent px-2 py-0.5 font-mono" />
-                        <PathBrowse name="path" root={workspace.path} />
-                        <Button size="xs" type="submit" className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Add repo</Button>
-                    </form>
+                    <AddRepoForm root={workspace.path} onAdd={ops.repos.onAdd} />
                 </section>
             ) : null}
             {onScreen === 'settings' && ops ? <HibernateCard asleep={ops.asleep} onHibernate={ops.onHibernate} onWake={ops.onWake} /> : null}
@@ -939,7 +956,7 @@ export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace
                 <div data-files-popped={workspace.id} className="flex shrink-0 items-center gap-3 border-b border-[var(--border-1)] px-3 py-2 text-xs text-[var(--fg-3)]">
                     {/* THE POPPED-OUT BAR (the board): `external-link` · "<name> files are open in their own window." · the window's route in mono · `Bring back` (primary). */}
                     <Icon name="external-link" size="xs" />
-                    <span>{workspace.name} files are open in their own window.</span>
+                    {filesWaiting ? <span data-files-waiting="" role="status" className="text-[var(--warning)]">{waitingWords(filesWaiting)}</span> : <span>{workspace.name} files are open in their own window.</span>}
                     <span data-files-window-route="" className="font-mono text-[11px] text-[var(--fg-4)]">{`genie://files/${workspace.id}`}</span>
                     {/* A second pop-out of a window already open FOCUSES it (`FilesWindows.popOut` re-opens the route): that is the board's `Focus window`. */}
                     {onPopOutFiles ? <Button size="xs" type="button" data-action="focus-files-window" onClick={() => onPopOutFiles()} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Focus window</Button> : null}
@@ -956,7 +973,7 @@ export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace
             {/* HOME — the workspace dashboard. */}
             {onScreen === 'home' ? (
                 <div data-workspace-body="home" className="flex min-h-0 flex-1">
-                    <ErrorBoundary surface="Workspace dashboard" resetKeys={[workspace.id]}><WorkspaceDashboard name={label} workspaceId={workspace.id} view={dashboard} onOpenAgent={(id) => onOpenAgent?.(id)} onOpenDeckItem={onOpenDeckItem} questions={questions} onAddAgent={looking ? undefined : () => onAddAgent?.()} {...(onSaveToRepo ? { onSaveToRepo } : {})} offers={offers} onStartAgent={onStartAgent} /></ErrorBoundary>
+                    <ErrorBoundary surface="Workspace dashboard" resetKeys={[workspace.id]}><WorkspaceDashboard name={label} workspaceId={workspace.id} root={workspace.path} view={dashboard} onOpenAgent={(id) => onOpenAgent?.(id)} onOpenDeckItem={onOpenDeckItem} questions={questions} onAddAgent={looking ? undefined : () => onAddAgent?.()} {...(onSaveToRepo ? { onSaveToRepo } : {})} offers={offers} onStartAgent={onStartAgent} /></ErrorBoundary>
                 </div>
             ) : null}
             {/* THE ARTBOARD — ITS OWN TAB, BESIDE FILES (Tynn #739): what agents made, every version and verdict kept; a link opens it on one item. */}
@@ -1022,7 +1039,7 @@ export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace
                                 );
                             }
                             if (p.kind === 'files') return files ? <FilesPanelContainer workspace={workspace} files={files} pinned={false} onPin={onPinFiles} onClose={() => {}} onPause={onPauseAgent} onResume={onResumeAgent} /> : <p className="p-4 text-[12px] text-[var(--fg-3)]">This window has no file host.</p>;
-                            if (p.kind === 'widget') return <WorkspaceDashboard name={label} workspaceId={workspace.id} view={dashboard} onOpenAgent={(id) => onOpenAgent?.(id)} onOpenDeckItem={onOpenDeckItem} questions={questions} onAddAgent={looking ? undefined : () => onAddAgent?.()} {...(onSaveToRepo ? { onSaveToRepo } : {})} offers={offers} onStartAgent={onStartAgent} />;
+                            if (p.kind === 'widget') return <WorkspaceDashboard name={label} workspaceId={workspace.id} root={workspace.path} view={dashboard} onOpenAgent={(id) => onOpenAgent?.(id)} onOpenDeckItem={onOpenDeckItem} questions={questions} onAddAgent={looking ? undefined : () => onAddAgent?.()} {...(onSaveToRepo ? { onSaveToRepo } : {})} offers={offers} onStartAgent={onStartAgent} />;
                             if (p.kind === 'artboard') {
                                 const board = pluginPanels.find((pp) => pp.pluginId.includes('artboard'));
                                 return board ? <PluginPane panel={board} workspace={workspace} /> : <p className="p-4 text-[12px] text-[var(--fg-3)]">The ArtBoard plugin is not enabled in this workspace.</p>;

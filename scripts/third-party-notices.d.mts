@@ -34,6 +34,7 @@ export interface Bundle { packages: string[]; helpers: string[]; unknown: string
 export const THIRD_PARTY_FILE: string;
 export const APP_NOTICES: string;
 export const LAUNCHER_NOTICES: string;
+export const BIN_NOTICES: string;
 export const BROWSER_NOTICES: string;
 export const APP_ALSO: string;
 export const LAUNCHER_ALSO: string;

@@ -98,13 +98,19 @@ describe('a press the host never answered ends when the host shows its outcome',
     // Every action that is not safe to repeat: what the host said before, and what it says when the press is over.
     const row = (r: object): HostSays => ({ rows: [{ id: 'a', ...r }] });
     const ENDS: Partial<Record<HostActionName, readonly [HostSays, HostSays]>> = {
+        'agent.mount': [{ rows: [] }, { rows: [{ id: 'agent_1', workspaceId: 'ws', name: 'a' }] }],
+        'agent.unmount': [row({}), { rows: [] }],
+        'agent.delete': [row({}), { rows: [] }],
         'agent.start': [agentSays('a', null), agentSays('a', session({}))],
         'agent.stop': [agentSays('a', session({})), agentSays('a', session({ running: false }))],
         'agent.stop-turn': [agentSays('a', session({})), agentSays('a', session({ turnState: 'idle' }))],
         'agent.resume-limit': [row({ limit: { state: 'needs-person' } }), row({ limit: { state: 'open' } })],
         'agent.account-retry': [row({ accountPaused: { reason: 'billing_error' } }), row({ accountPaused: null })],
+        'access.new-link': [{ links: { of: 'a', ids: ['1'] } }, { links: { of: 'a', ids: ['1', '2'] } }],
         'accounts.switch': [{ accounts: [{ id: 'a', label: 'One', active: false }] }, { accounts: [{ id: 'a', label: 'One', active: true }] }],
         'accounts.read-usage': [{ accounts: [{ id: 'a', label: 'One', active: false }] }, { accounts: [{ id: 'a', label: 'One', active: false, usage: { state: 'reading' } }] }],
+        'accounts.test': [{ accounts: [{ id: 'a', label: 'One', active: false }] }, { accounts: [{ id: 'a', label: 'One', active: false, test: { state: 'running' } }] }],
+        'accounts.keep-key': [{ accounts: [] }, { accounts: [{ id: 'x', label: 'One', active: false }] }],
         'accounts.dismiss-offer': [{ offers: [{ id: 'a' }] }, { offers: [] }],
         'flow.stop': [{ flows: [{ flowId: 'a', at: '1' }] }, { flows: [{ flowId: 'a', at: '2' }] }],
         'mcp.retry': [{ mcp: { trying: true } }, { mcp: { trying: false } }],
@@ -118,12 +124,15 @@ describe('a press the host never answered ends when the host shows its outcome',
     });
 
     it.each(Object.entries(ENDS) as [HostActionName, readonly [HostSays, HostSays]][])('%s: its outcome ends it; the same said again, another one’s, or nothing said, does not', (action, [before, now]) => {
-        expect(pressOver(action, 'a', before, now)).toBe(true);
-        expect(pressOver(action, 'a', before, before)).toBe(false);
+        // An agent is mounted by its workspace and name: it has no id before.
+        // An account being added goes by the name it was given: it has no id before either (Tynn #1452).
+        const of = (id: string) => (action === 'agent.mount' ? `ws/${id}` : action === 'accounts.keep-key' ? `add ${id === 'a' ? 'One' : 'Other'}` : id);
+        expect(pressOver(action, of('a'), before, now)).toBe(true);
+        expect(pressOver(action, of('a'), before, before)).toBe(false);
         // Pressed while it already read so: that is not this press's outcome.
-        expect(pressOver(action, 'a', now, now)).toBe(false);
-        expect(pressOver(action, 'a', before, {})).toBe(false);
-        if (!action.startsWith('update.') && action !== 'mcp.retry') expect(pressOver(action, 'b', before, now)).toBe(false);
+        expect(pressOver(action, of('a'), now, now)).toBe(false);
+        expect(pressOver(action, of('a'), before, {})).toBe(false);
+        if (!action.startsWith('update.') && action !== 'mcp.retry') expect(pressOver(action, of('b'), before, now)).toBe(false);
     });
 
     it('what one part of the window passes on leaves what another said as it was', async () => {
@@ -138,6 +147,14 @@ describe('a press the host never answered ends when the host shows its outcome',
         await says({ rows: [{ id: `t${n}`, limit: { state: 'paused' } }] });
         await says(open);
         expect(button().disabled).toBe(false);
+    });
+
+    it('a new link is told from what another list has, and from one that ended (Tynn #1292)', () => {
+        const links = (of: string, ...ids: string[]): HostSays => ({ links: { of, ids } });
+        expect(pressOver('access.new-link', 'a', links('a', '1'), links('b', '1', '2'))).toBe(false);
+        expect(pressOver('access.new-link', 'a', links('b', '1'), links('a', '1', '2'))).toBe(false);
+        expect(pressOver('access.new-link', 'a', links('a', '1', '2'), links('a', '1'))).toBe(false);
+        expect(pressOver('access.new-link', 'a', links('a'), links('a', '1'))).toBe(true);
     });
 
     it('an account that was added is there: the yes to it is over (Tynn #1205)', () => {

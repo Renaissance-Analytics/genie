@@ -23,11 +23,15 @@ export interface AgentCreatePorts extends AgentConfigFs {
     exists(path: string): Promise<boolean>;
     mkdirp(dir: string): Promise<void>;
     register(input: { workspaceId: string; provider: AcpProvider; name: string; instructions: string }): Promise<{ id: string; name: string }>;
+    /** The mount's Tynn half (agent-tynn-prep.ts `mount`, Tynn #1016): what is still missing, in words, or null. */
+    mountInTynn?(agentId: string): Promise<string | null>;
+    /** See AgentAdoptionPorts.usedAgain (Tynn #1275). */
+    usedAgain?(workspaceId: string, name: string): Promise<void>;
     /** The workspace's sacred grant from its linked Tynn project; a failure grants nothing. */
     sacredName?(workspaceId: string): Promise<string | null>;
 }
 
-export type AgentCreateResult = { ok: true; id: string; name: string } | { ok: false; reason: string };
+export type AgentCreateResult = { ok: true; id: string; name: string; note?: string } | { ok: false; reason: string };
 
 /** Creates in flight, by workspace and name: two presses (or two windows) create the agent once. */
 const inFlight = new Set<string>();
@@ -50,22 +54,19 @@ export async function createAgent(
         if (refusal !== null) return { ok: false, reason: refusal };
 
         await moveAgentFrontmatter(ports, workspace.path);
-        const manifestPath = join(workspace.path, 'project.json');
         const purpose = input.purpose.replace(/\s+/g, ' ').trim();
-        const config = agentConfigWrite(await ports.readText(manifestPath), { [name]: { purpose, provider: input.provider } });
+        const config = await ports.changeProjectJson(workspace.path, (text) => agentConfigWrite(text, { [name]: { purpose, provider: input.provider } }));
         if (!config.ok) return { ok: false, reason: `the agent was not created: ${config.reason}` };
-        if (config.changed) {
-            if (config.backup) await ports.writeTextAtomic(join(workspace.path, config.backup.name), config.backup.text);
-            await ports.writeTextAtomic(manifestPath, config.text);
-        }
         const dir = join(workspace.path, '.agents', name);
         const file = join(dir, 'AGENT.md');
         if (!(await ports.exists(file))) {
             await ports.mkdirp(dir);
             await ports.writeTextAtomic(file, agentFileText({ name, purpose }));
         }
+        await ports.usedAgain?.(workspaceId, name);
         const record = await ports.register({ workspaceId, provider: input.provider as AcpProvider, name, instructions: `.agents/${name}/AGENT.md` });
-        return { ok: true, id: record.id, name: record.name };
+        const note = (await ports.mountInTynn?.(record.id).catch(() => null)) ?? null;
+        return { ok: true, id: record.id, name: record.name, ...(note === null ? {} : { note }) };
     } catch (error) {
         return { ok: false, reason: `the agent was not created: ${error instanceof Error ? error.message : String(error)}` };
     } finally {

@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { JsonObject } from '@particle-academy/prism-mcp';
@@ -16,6 +16,7 @@ import { KnowledgeStore } from '../src/main/knowledge-store.js';
 import { AGENTINBOX_TOOL, genieTools, type Caller, type GenieToolsDeps, type Registration } from '../src/main/mcp-tools.js';
 import { SettingsStore } from '../src/main/settings-store.js';
 import { fullMessage, fakeMailpit, INBOXES, NAMES, settle, SUMMARIES, summary, who } from './inbox-genie-mail-1135.fixtures.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * THE SIDEBAR INBOX IS GENIE MAIL (Tynn #1135). The owner, 2026-12-18: "The fucking Inbox is for the genie hosted
@@ -48,7 +49,7 @@ describe('1. a message as the Inbox shows it (host)', () => {
     it('an opened message’s text is Mailpit’s, and no markup is in it', () => {
         const message = mailMessageOf(fullMessage('m2'), INBOXES, { id: 'shared', sendApiClosed: true }, (id) => NAMES[id] ?? null);
         expect(message).toMatchObject({ id: 'm2', subject: 'Welcome aboard', text: expect.stringContaining('your code is 4821'), htmlOnly: false, inboxes: ['app@orbit.mail.gen'], unread: false });
-        expect(message.attachmentFiles).toEqual([{ name: 'invoice.pdf', size: 2048 }]);
+        expect(message.attachmentFiles).toEqual([{ name: 'invoice.pdf', size: 2048, type: 'application/pdf', part: '2' }]);
         const wire = JSON.stringify(message);
         expect(wire).not.toContain('<p>');
         expect(wire).not.toContain('<b>');
@@ -151,7 +152,7 @@ describe('1+2. through the host’s feature service, as the window asks it', () 
         return service;
     };
     beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-mail-1135-')); });
-    afterEach(async () => { service?.close(); service = null; knowledge?.close(); await rm(dir, { recursive: true, force: true }); });
+    afterEach(async () => { service?.close(); service = null; knowledge?.close(); await rmHome(dir, { recursive: true, force: true }); });
 
     it('`mail.list` answers the caught mail; `mail.read` answers one message, its HTML in `html` alone; the snapshot carries Mailpit’s count', async () => {
         const f = fakeMailpit({ unread: 2 });
@@ -212,7 +213,7 @@ describe('3. an agent cannot mail the person', () => {
             userActive: () => true, glow: () => true, thumbsUp: () => {},
         } as GenieToolsDeps);
     });
-    afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+    afterEach(async () => { await rmHome(dir, { recursive: true, force: true }); });
 
     for (const to of ['human', 'you']) {
         it(`send to "${to}" is refused, saying to answer in the chat or ask with ForceTheQuestion; nothing is stored`, async () => {

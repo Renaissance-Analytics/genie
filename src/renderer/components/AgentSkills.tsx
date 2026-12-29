@@ -1,6 +1,8 @@
 import { Button, Switch } from '@particle-academy/react-fancy';
 import { useState } from 'react';
+import { HostButton } from './HostButton.js';
 import { MCP_WORDS, type McpRow } from '../../core/agent-mcp.js';
+import { notUsedWhy, PUT_IT_BACK, type CodexNotUsed, type CodexPutBack } from '../../core/codex-not-used.js';
 import { commandGroups, type ProviderExtensions } from '../../core/provider-commands.js';
 import { SKILL_WORDS, skillRows } from '../../core/agent-skill-switches.js';
 
@@ -12,7 +14,9 @@ import { SKILL_WORDS, skillRows } from '../../core/agent-skill-switches.js';
  * `workspace`: the same list as a workspace's default for its agents (its name in `agentName`). On an agent's row, an off
  * it inherits from its workspace says so, and so does an on that overrides it; the switch is the override.
  */
-export function McpServerSwitches({ rows, agentName, workspace = false, onSet, initialBusy, initialOutcome }: { rows: readonly McpRow[]; agentName: string; workspace?: boolean | undefined; onSet?: ((name: string, on: boolean) => Promise<{ ok: true } | { ok: false; reason: string }>) | undefined; initialBusy?: string | undefined; initialOutcome?: { name: string; ok: boolean; text: string } | undefined }) {
+export function McpServerSwitches({ rows: all, notUsed = [], onPutBack, agentName, workspace = false, onSet, initialBusy, initialOutcome }: { rows: readonly McpRow[]; /** What the agent goes without of Codex's own files (Tynn #1246). */ notUsed?: readonly CodexNotUsed[] | undefined; /** Absent = this window may not. */ onPutBack?: ((id: string) => Promise<CodexPutBack>) | undefined; agentName: string; workspace?: boolean | undefined; onSet?: ((name: string, on: boolean) => Promise<{ ok: true } | { ok: false; reason: string }>) | undefined; initialBusy?: string | undefined; initialOutcome?: { name: string; ok: boolean; text: string } | undefined }) {
+    // A server a session once reported, and that is not used now, is one row: the one that says why.
+    const rows = all.filter((row) => row.required || row.builtIn || !notUsed.some((one) => one.name === row.name && !(one.kind === 'switched-off' && one.setting)));
     const [busy, setBusy] = useState<string | null>(initialBusy ?? null);
     const [outcome, setOutcome] = useState<{ name: string; ok: boolean; text: string } | null>(initialOutcome ?? null);
     const set = (name: string, on: boolean) => {
@@ -51,8 +55,27 @@ export function McpServerSwitches({ rows, agentName, workspace = false, onSet, i
                     </li>
                 ))}
             </ul>
+            {notUsed.length > 0 ? (
+                <ul data-codex-not-used={notUsed.length} className="flex flex-col">
+                    {notUsed.map((row) => (
+                        <li key={row.kind === 'left-out' ? `${row.name} in ${row.file}` : row.id} data-codex-entry={row.name} data-codex-state={row.kind} className="flex min-w-0 flex-col items-start gap-1 border-b border-[var(--border-1)]/50 py-1.5 text-[12px]">
+                            <span className="flex min-w-0 max-w-full flex-wrap items-center gap-x-3 gap-y-1">
+                                <span className="min-w-0 break-all font-mono text-[var(--fg-1)]">{row.name}</span>
+                                <span data-codex-why="" className="min-w-0 text-[11px] text-[var(--fg-3)]">{notUsedWhy(row)}</span>
+                                {row.kind === 'switched-off' && onPutBack ? <PutBackEntry id={row.id} onPutBack={onPutBack} /> : null}
+                            </span>
+                            <span data-codex-file="" className="min-w-0 max-w-full break-all font-mono text-[11px] text-[var(--fg-4)]">{row.file}</span>
+                        </li>
+                    ))}
+                </ul>
+            ) : null}
         </section>
     );
+}
+
+/** The entry Genie switched off, put back as it was (Tynn #1246): the same button in the settings and on the chat's line. */
+export function PutBackEntry({ id, onPutBack }: { id: string; onPutBack: (id: string) => Promise<CodexPutBack> }) {
+    return <HostButton action="codex.put-back" of={id} type="button" size="xs" data-action="put-back-entry" data-entry={id} run={() => onPutBack(id)}>{PUT_IT_BACK}</HostButton>;
 }
 
 /**

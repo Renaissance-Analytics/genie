@@ -7,7 +7,8 @@ import type { AccountRecord } from '../src/core/accounts.js';
 import { isCodexSignInUrl } from '../src/core/codex-accounts.js';
 import { tomlStatements, withOwnStores, withTrustedFolder } from '../src/core/codex-config.js';
 import { agentRecord, mintAgentId } from '../src/core/identity.js';
-import { sameProcess, subtreeOf, systemProcessTree, type ProcessInfo, type ProcessTree } from '../src/core/process-tree.js';
+import { type ProcessInfo, type ProcessTree } from '../src/core/process-tree.js';
+import { ownTree } from './helpers/own-tree.js';
 import { AccountsHost, type AccountsOptions } from '../src/main/accounts-host.js';
 import { ClaudeSignIns, CODEX_SIGN_IN, type ClaudeLoginOptions } from '../src/main/claude-sign-ins.js';
 import { claudeSignedInNow } from '../src/main/claude-accounts-live.js';
@@ -279,21 +280,6 @@ describe('the book', () => {
     });
 });
 
-/**
- * The machine's processes, but only this worker's own: a stop here can neither see nor end what another worker started. One seen under
- * this worker once stays its own, so one whose parent ended first is not lost sight of.
- */
-function ownTree(): ProcessTree {
-    let seen: ProcessInfo[] = [];
-    const own = (table: readonly ProcessInfo[] | null): readonly ProcessInfo[] | null => {
-        if (table === null) return null;
-        const self = table.filter((p) => p.pid === process.pid);
-        seen = subtreeOf(table, [...self, ...seen.filter((s) => table.some((p) => sameProcess(p, s)))]);
-        return seen;
-    };
-    return { ...systemProcessTree, snapshot: () => own(systemProcessTree.snapshot()), read: async () => own(await systemProcessTree.read!()) };
-}
-
 describe('what runs on the account runs in its folder', () => {
     const account = (over: Partial<AccountRecord> = {}): AccountRecord => ({ id: `account_${'1'.repeat(32)}`, provider: 'codex', label: 'Second', labelEdited: true, home: main, legacy: false, identity: { name: null, email: null, plan: null }, createdAt: '2026-12-22T00:00:00Z', configDir: own, ...over });
     const homes = (env: Readonly<Record<string, string | undefined>> | undefined) => Object.entries(env ?? {}).filter(([k]) => /^codex_home$/i.test(k));
@@ -480,6 +466,29 @@ describe('asked in its own folder', () => {
         await expect(readCodexUsage(own, CLI)).rejects.toMatchObject({ code: 'no-reading' });
     }, 60_000);
 
+    it('a saved sign-in Codex was refused is signed out, for who is there and for the limits (Tynn #1325)', async () => {
+        standin('account', { type: 'chatgpt', email: 'second@example.invalid', planType: 'plus' });
+        standin('refused', 'at-once');
+        expect(await describeCodexAccount(own, CLI)).toEqual({ signedIn: false });
+        await expect(readCodexUsage(own, CLI)).rejects.toMatchObject({ code: 'signed-out' });
+        expect(asked()).not.toContain('REFRESH');
+        // Refused only when its limits are asked for.
+        standin('refused', 'at-limits');
+        expect(await describeCodexAccount(own, CLI)).toMatchObject({ signedIn: true });
+        await expect(readCodexUsage(own, CLI)).rejects.toMatchObject({ code: 'signed-out' });
+    }, 60_000);
+
+    it('with no network it is not known, never signed out (Tynn #1325)', async () => {
+        standin('account', { type: 'chatgpt', email: 'second@example.invalid', planType: 'plus' });
+        standin('offline', true);
+        await expect(describeCodexAccount(own, CLI)).rejects.toMatchObject({ code: 'failed', message: 'workspace routing discovery failed' });
+        await expect(readCodexUsage(own, CLI)).rejects.toMatchObject({ code: 'failed' });
+        rmSync(join(own, 'standin-offline.json'));
+        // Signed in, and only its limits are an error: that is what is said, and it stays signed in.
+        const why = await readCodexUsage(own, CLI).catch((error: unknown) => error);
+        expect(why).toMatchObject({ code: 'failed', message: 'no limits here' });
+    }, 60_000);
+
     it('sign in: Codex\'s own page is handed on, and it answers with who came in', async () => {
         standin('login', { end: 'success' });
         const urls: string[] = [];
@@ -487,6 +496,21 @@ describe('asked in its own folder', () => {
         expect(urls).toEqual(['https://auth.openai.com/oauth/authorize?client_id=standin']);
         standin('login', { end: 'success', together: true });
         expect(await signInCodexAccount(own, { onUrl: () => {} }, CLI)).toMatchObject({ signedIn: true });
+    }, 60_000);
+
+    it('Codex is not cut off once it answered: its input is closed and it ends by itself; a sign-in the person cancels ends at once (Tynn #1378)', async () => {
+        standin('account', { type: 'chatgpt', email: 'second@example.invalid', planType: 'plus' });
+        standin('saves', true);
+        const saved = () => asked().filter((l) => l === 'saved').length;
+        expect(await describeCodexAccount(own, CLI)).toMatchObject({ signedIn: true });
+        expect(saved()).toBe(1);
+        standin('login', { end: 'success' });
+        expect(await signInCodexAccount(own, { onUrl: () => {} }, CLI)).toMatchObject({ signedIn: true });
+        expect(saved()).toBe(2);
+        standin('login', {});
+        const stop = new AbortController();
+        await expect(signInCodexAccount(own, { onUrl: () => { stop.abort(); }, signal: stop.signal }, CLI)).rejects.toMatchObject({ code: 'aborted' });
+        expect(saved()).toBe(2);
     }, 60_000);
 
     it('sign in refused, cancelled, too long, or on a page that is not OpenAI\'s: said, and nobody is signed in', async () => {

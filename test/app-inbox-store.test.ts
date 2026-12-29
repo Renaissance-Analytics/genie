@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -6,6 +6,7 @@ import { appSenderId, type AppMessageMeta } from '../src/core/app-inbox.js';
 import { mintAgentId } from '../src/core/identity.js';
 import { HUMAN } from '../src/core/inbox.js';
 import { InboxStore } from '../src/main/inbox-store.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * AN APP'S MAIL IN THE DURABLE INBOX (genie#1345). It is ordinary mail to the agent — durable, receipted, read only by its
@@ -24,7 +25,7 @@ beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'genie2-app-inbox-store-'));
     store = await InboxStore.open(dir);
 });
-afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => { await rmHome(dir, { recursive: true, force: true }); });
 
 describe('an app message', () => {
     it('is stored with its sender’s facts, delivered to the agent, and survives a restart', async () => {

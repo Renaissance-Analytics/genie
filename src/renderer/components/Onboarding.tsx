@@ -35,20 +35,23 @@ export function Onboarding({ state, onAddWorkspace, onAddWorkspaceFromGit, onAdd
             <h2 className="text-lg font-semibold tracking-tight">Two steps to a working agent</h2>
             <ol className="flex flex-col gap-2">
                 {steps.map((s, i) => (
-                    <li key={s.id} data-step={s.id} data-active={s.active ? 'true' : 'false'} data-done={s.done ? 'true' : 'false'} className={`flex items-center gap-3 rounded-xl border border-[var(--border-1)] px-4 py-3 ${s.active ? 'bg-[var(--bg-1)]' : 'opacity-70'}`}>
+                    <li key={s.id} data-step={s.id} data-active={s.active ? 'true' : 'false'} data-done={s.done ? 'true' : 'false'} className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-[var(--border-1)] px-4 py-3 ${s.active ? 'bg-[var(--bg-1)]' : 'opacity-70'}`}>
                         <span className="font-mono text-xs text-[var(--fg-4)]">{i + 1}</span>
-                        <span className="flex-1 text-sm">{s.label}</span>
+                        {/* It keeps room for its words: where the buttons would leave less, they go under it together (Tynn #1306). */}
+                        <span className="min-w-0 flex-1 basis-40 text-sm">{s.label}</span>
+                        <span className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-x-3 gap-y-2">
                         {s.done ? <Icon name="check" size="xs" /> : looking ? null : (
-                            <Button size="xs" type="button" disabled={!s.active} onClick={s.action} className="rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px] disabled:opacity-50">
+                            <Button size="xs" type="button" disabled={!s.active} onClick={s.action} className="whitespace-nowrap rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px] disabled:opacity-50">
                                 {s.button}
                             </Button>
                         )}
                         {s.id === 'pick-folder' && !s.done && !looking && onAddWorkspaceFromTynn && state.tynnSignedIn === true ? (
-                            <Button size="xs" type="button" data-action="add-from-tynn" onClick={onAddWorkspaceFromTynn} className="rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px]">From Tynn</Button>
+                            <Button size="xs" type="button" data-action="add-from-tynn" onClick={onAddWorkspaceFromTynn} className="whitespace-nowrap rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px]">From Tynn</Button>
                         ) : null}
                         {s.id === 'pick-folder' && !s.done && !looking && onAddWorkspaceFromGit ? (
-                            <Button size="xs" type="button" data-action="add-from-git" onClick={onAddWorkspaceFromGit} className="rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px]">From a git URL</Button>
+                            <Button size="xs" type="button" data-action="add-from-git" onClick={onAddWorkspaceFromGit} className="whitespace-nowrap rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[13px]">From a git URL</Button>
                         ) : null}
+                        </span>
                     </li>
                 ))}
             </ol>

@@ -28,6 +28,8 @@
 //!                                 the VM rows' screenshots)
 //!   genie version                 this launcher's build
 //!   genie detach|job|pipe-owner-only ...   genie-launch.exe's modes (Windows), same contracts
+//!   genie owner-check ...         Windows Hello, asked for the host (Windows; src/owner_check.rs)
+//!   genie meter                   what every program Genie started costs, as JSON lines (Windows, Tynn #1439; src/meter.rs)
 
 use genie_launcher::{control, host, install, keys, layout::Roots, secure, LAUNCHER_BUILD, LAUNCH_FAILED};
 use std::ffi::OsString;
@@ -49,7 +51,7 @@ fn main() -> ExitCode {
     }
     console_probe();
     match first {
-        "detach" | "job" | "pipe-owner-only" => return code(compat(first, &args)),
+        "detach" | "job" | "pipe-owner-only" | "owner-check" | "meter" => return code(compat(first, &args)),
         _ => {}
     }
     let text: Vec<String> = match args.iter().skip(1).map(|a| a.to_str().map(str::to_owned)).collect::<Option<Vec<_>>>() {
@@ -69,7 +71,7 @@ fn main() -> ExitCode {
         // `--updated`: what electron-updater's NSIS run starts the installed app with (L9: the bridge's installer
         // starts the launcher so), and Genie opens.
         None | Some("--updated") => cmd_open(roots),
-        Some("--doctor") => match genie_launcher::components::component("client").ok_or_else(|| "no client component".to_string()).and_then(|c| control::start_component(&roots, c, vec!["--doctor".to_string()])) {
+        Some("--doctor") => match control::start_doctor(&roots) {
             Ok(_) => ExitCode::SUCCESS,
             Err(why) => fail(&why),
         },
@@ -307,7 +309,8 @@ fn cmd_logon(roots: Roots) -> ExitCode {
         logon::apply_here(&roots);
         return ExitCode::SUCCESS;
     }
-    let served = control::serve_then(roots, None, move |roots| {
+    let served = control::serve_then(roots, None, move |ctx| {
+        let roots = &ctx.roots;
         let has_host = genie_launcher::state::read(&roots.state_file()).ok().and_then(|s| s.track("host").and_then(|t| t.current.clone())).is_some();
         if plan.start_host && has_host {
             if let Err(why) = host::ensure_host(roots, &keys::trusted_keys(roots)) {
@@ -315,7 +318,7 @@ fn cmd_logon(roots: Roots) -> ExitCode {
             }
         }
         if plan.open_window {
-            if let Err(why) = genie_launcher::components::component("client").ok_or_else(|| "no client component".to_string()).and_then(|c| control::start_component(roots, c, vec!["--open-window".to_string()])) {
+            if let Err(why) = control::start_watched(ctx, "client", vec!["--open-window".to_string()]) {
                 eprintln!("genie: {why}");
             }
         }
@@ -344,7 +347,8 @@ fn cmd_open(roots: Roots) -> ExitCode {
     if let Err(why) = private_code_root(&roots) {
         return fail(&why);
     }
-    let opened = control::serve_then(roots, None, |roots| {
+    let opened = control::serve_then(roots, None, |ctx| {
+        let roots = &ctx.roots;
         control::opened(roots);
         let has_host = genie_launcher::state::read(&roots.state_file()).ok().and_then(|s| s.track("host").and_then(|t| t.current.clone())).is_some();
         if has_host {
@@ -352,7 +356,7 @@ fn cmd_open(roots: Roots) -> ExitCode {
                 eprintln!("genie: {why}");
             }
         }
-        if let Err(why) = genie_launcher::components::component("client").ok_or_else(|| "no client component".to_string()).and_then(|c| control::start_component(roots, c, vec!["--open-window".to_string()])) {
+        if let Err(why) = control::start_watched(ctx, "client", vec!["--open-window".to_string()]) {
             eprintln!("genie: {why}");
         }
     });
@@ -617,6 +621,8 @@ fn compat(mode: &str, args: &[OsString]) -> i32 {
     match mode {
         "detach" => genie_launcher::win::detach_main(args),
         "job" => genie_launcher::win::job_main(args),
+        "owner-check" => genie_launcher::owner_check::owner_check_main(args),
+        "meter" => genie_launcher::meter::main(),
         _ => genie_launcher::win::pipe_owner_only_main(args),
     }
 }

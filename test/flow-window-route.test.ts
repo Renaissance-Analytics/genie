@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { addressOf, isInternalRoute, routeOfAddress, type AddressContext } from '../src/core/address.js';
+import { addressOf, type AddressContext } from '../src/core/address.js';
 import { DEFAULT_ROUTE, parseRoute, type Route } from '../src/core/route.js';
 import { windowLabelOf } from '../src/core/window-activation.js';
 import type { AgentRecord } from '../src/core/identity.js';
@@ -11,6 +11,7 @@ import { composeServices } from './helpers/compose-alone.js';
 import { type ComposedServices } from '../src/main/compose.js';
 import { handleFeatureAction } from '../src/main/feature-ipc.js';
 import type { PtyPort } from '../src/main/terminal-host.js';
+import { rewrittenAddress, routeFor } from '../src/renderer/window-address.js';
 
 /**
  * OPENING A FLOW OPENS THE CANVAS, NOT A SECOND MAIN WINDOW (genie#1302; beta.49, the owner: Open on a flow showed the
@@ -34,17 +35,14 @@ const ctx: AddressContext = {
     tabsOf: () => [],
 };
 
-/** The route App.tsx renders for a window's hash: exactly its expression (DesktopApp's `route`). */
+/** The route App.tsx renders for a window's hash, by App's own function. */
 function windowRoute(hash: string, context: AddressContext | null): Route {
-    const route = context ? routeOfAddress(hash, context) ?? DEFAULT_ROUTE : isInternalRoute(hash) ? hash : DEFAULT_ROUTE;
-    return parseRoute(route);
+    return parseRoute(routeFor(hash, context));
 }
 
 /** What App.tsx writes back into the hash once the snapshot names the place (its address-rewrite effect). */
 function rewrittenHash(hash: string, context: AddressContext): string {
-    const route = routeOfAddress(hash, context) ?? DEFAULT_ROUTE;
-    const shown = addressOf(route, context);
-    return shown === hash || !isInternalRoute(hash) ? hash : shown;
+    return rewrittenAddress(hash, context) ?? hash;
 }
 
 const pty: PtyPort = {
@@ -145,17 +143,14 @@ describe('the wiring these steps stand for', () => {
     const app = readFileSync(new URL('../src/renderer/App.tsx', import.meta.url), 'utf8');
     const main = readFileSync(new URL('../src/main/main.ts', import.meta.url), 'utf8');
 
-    // The expression moved, unchanged, into window-address.ts `routeFor` (Tynn #529 part A, pair run check 3): App calls it.
-    it('App.tsx resolves its hash with exactly the expression windowRoute() mirrors, and renders FlowEditorWindow for `flow`', () => {
+    it('App.tsx resolves its hash with the function windowRoute() calls, and renders FlowEditorWindow for `flow`', () => {
         expect(app).toMatch(/const askedRoute = routeFor\(address, addressContext\);/);
         expect(app).toMatch(/const route = routeInScope\(askedRoute, windowScope, snapshot\.agents\);/);
-        const helper = readFileSync(new URL('../src/renderer/window-address.ts', import.meta.url), 'utf8');
-        expect(helper).toMatch(/return ctx \? routeOfAddress\(address, ctx\) \?\? DEFAULT_ROUTE : isInternalRoute\(address\) \? address : DEFAULT_ROUTE;/);
         expect(app).toMatch(/if \(parsed\.surface === 'flow'\) \{\s*return \(\s*<OnlyLookProvider reason=\{lookWords\}><FlowEditorWindow/);
     });
 
     it('main loads the flow editor window on the renderer’s index.html with the route as its hash', () => {
-        const fn = main.slice(main.indexOf('function openFlowEditorWindow('), main.indexOf('function closeWindowAt('));
+        const fn = main.slice(main.indexOf('function openFlowEditorWindow('), main.indexOf('function showToPerson('));
         expect(fn).toMatch(/loadWindowPage\(win\.webContents, 'index', \{ hash: route \}\)/);
     });
 });

@@ -1,4 +1,5 @@
 import { HostButton } from './HostButton.js';
+import { RemoveAgentForm } from './RemoveAgentForm.js';
 import { accountLine } from '../../core/account-move.js';
 import { formatRoute } from '../../core/route.js';
 import type { OutputStream } from '../../core/terminal-output-stream.js';
@@ -8,7 +9,7 @@ import { countRender } from '../render-count.js';
 import { stableView } from '../stable-view.js';
 import { providerLogin } from '../../core/provider-login.js';
 import { headroomLine, headroomTitle, headroomOf } from '../../core/headroom.js';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { MoveFreshConfirm } from './MoveFreshConfirm.js';
 import type { ToolOutputReply } from '../../core/tool-row-bound.js';
 import { activityBars, outputHistogram, outputTotalLabel, activityLedger, lastOutputLabel, type TakeOverProbe } from '../../core/observed.js';
@@ -17,6 +18,7 @@ import { agentIndex, type IndexLive } from '../../core/agent-index.js';
 import { agentColumns, barFolds } from '../../core/agent-columns.js';
 import { readIndexCollapsed, turnNumbers, writeIndexCollapsed } from '../../core/index-column.js';
 import type { McpRow } from '../../core/agent-mcp.js';
+import type { CodexNotUsed, CodexPutBack } from '../../core/codex-not-used.js';
 import { McpServerSwitches, SkillsAndCommands } from './AgentSkills.js';
 import { AppWakeCapControl } from './AppWakeCapControl.js';
 import { FidelityDot } from './Dashboard.js';
@@ -37,8 +39,10 @@ import { agentChanges } from '../../core/agent-changes.js';
 import { IW_DELIVERIES, type IssueWatchPrefs, type IssueWatchSetting, type IwDelivery } from '../../core/issue-watch.js';
 import { agentShells } from '../../core/agent-shells.js';
 import { ShellsPanel } from './ShellsPanel.js';
+import { HelperWorkHead, useHelperWork } from './ChatHelpers.js';
 import { PlanColumn } from './PlanColumn.js';
 import type { GenieBridge } from '../bridge.js';
+import { FilePath } from './FilePath.js';
 import { FilesPanelContainer } from './FilesPanelContainer.js';
 import { agentOpsMenu } from '../../core/agent-ops-menu.js';
 import { controlOutcome, issueWatchGroups, removeControls, runControls, settingsSectionShown, settingsSections, type SettingsControl, type SettingsSection } from '../../core/agent-settings-view.js';
@@ -67,13 +71,14 @@ import { nextEditAfter, rowsInRange, type TimeRange } from '../../core/lanes.js'
 import { findRows, ledgerRow, visibleRows } from '../../core/stream-view.js';
 import { revertToolEdit, toolEditPathIn } from '../../core/revert-edit.js';
 import type { RepoCommit } from '../../core/commits.js';
+import { ApprovalHoldContext } from '../approval-hold.js';
 import { agentViewAction, approvalChoice, inspectorOnEnter, isTypingTarget, stepRow, toggleThoughts } from '../../core/keys.js';
 import { useStreamPrep } from '../use-stream-prep.js';
 import { useCallsNow } from '../use-calls-now.js';
 import { Stream } from './Stream.js';
 import type { StreamMarkup } from './StreamRow.js';
 import type { ChatRefs } from '../../core/chat-markup.js';
-import { openFileRoute } from '../../core/files-panel.js';
+import { nameAt, openFileRoute } from '../../core/files-panel.js';
 import { TurnCards } from './TurnCards.js';
 import { CopyAnnounce, copyWords, useCopyText } from './CopyText.js';
 import { turnCards } from '../../core/turn-cards.js';
@@ -83,9 +88,13 @@ import { ProviderQuote } from './ProviderQuote.js';
 import { ChatNotSaved } from './ChatNotSaved.js';
 import { StartFailureCard, type StartFixAnswer } from './StartFailureCard.js';
 import { TynnKeyStrip } from './TynnKeyStrip.js';
+import { TynnSyncMark, TynnSyncStrip, type SettleSync } from './TynnSync.js';
+import type { AgentSyncView } from '../../core/agent-sync-state.js';
 import type { RenewTynnKeyAnswer, TynnKeyState } from '../../core/tynn-key-state.js';
 import type { SaveAnswer } from '../../core/not-saved.js';
 import type { StartFix } from '../../core/claude-start-failure.js';
+import { ReplaceKeyButton } from './AccountKey.js';
+import { DANGER_IN_DARK, WARNING_IN_DARK } from './button-tints.js';
 
 /**
  * THE AGENT VIEW — the most important screen.
@@ -186,6 +195,8 @@ export interface AgentOpsProps {
     readonly onSetMode: (mode: 'automated' | 'manual') => void;
     /** "Make a new key" (Tynn #1289). Absent = an older host. */
     readonly onRenewTynnKey?: ((revokeUnused: boolean) => Promise<RenewTynnKeyAnswer>) | undefined;
+    /** Whose value of a setting is used, its own or Tynn's (Tynn #1005). Absent = this window may not say. */
+    readonly onSettleSync?: SettleSync | undefined;
     /** Its app wake cap (Tynn #1053): turns an hour an app's mail may give it, or no limit. Absent setter = no row. */
     readonly appWakeCap?: number | 'unlimited';
     readonly onSetAppWakeCap?: (cap: number | 'unlimited') => void;
@@ -208,6 +219,9 @@ export interface AgentOpsProps {
     /** Its MCP servers (Tynn #628): the rows, and the switch. Absent rows = no list; absent setter = a list with no switch. */
     readonly mcp?: readonly McpRow[];
     readonly onSetMcpServer?: (name: string, on: boolean) => Promise<{ ok: true } | { ok: false; reason: string }>;
+    /** What it does not use of Codex's own files, and Put it back (Tynn #1246); absent = this window may not. */
+    readonly codexNotUsed?: readonly CodexNotUsed[];
+    readonly onPutBackEntry?: ((id: string) => Promise<CodexPutBack>) | undefined;
     /** Its skills switched off (Tynn #1114), and the switch; absent = the list alone. */
     readonly skillsOff?: readonly string[];
     readonly onSetSkill?: (name: string, on: boolean) => Promise<{ ok: true } | { ok: false; reason: string }>;
@@ -235,7 +249,7 @@ export interface AgentOpsProps {
     readonly onDiagnose: () => void;
     readonly onPreviewDelete: (outcome: 'unmount' | 'delete') => void;
     /** `handoff`: ask the running agent for a handoff before it is stopped (Genie 1's AgentDeleteModal). */
-    readonly onConfirmDelete: (outcome: 'unmount' | 'delete', alsoRemoveFrom: string[], handoff: boolean) => void;
+    readonly onConfirmDelete: (outcome: 'unmount' | 'delete', alsoRemoveFrom: string[], handoff: boolean) => unknown;
     readonly onCancelDelete: () => void;
     readonly onSetBudget: (dailyLimitUsd: number | null) => void;
 }
@@ -274,6 +288,8 @@ export interface AgentViewProps {
     tab: AgentTab;
     lanes: readonly StreamFilter[] | null;
     at: string | null;
+    /** The helper opened (Tynn #1426): its report and its own steps instead of all the work. */
+    helper?: string | null | undefined;
     selectedId: string | null;
     /** The stream cursor (`j`/`k`): a focus that is not a selection; Enter opens the Inspector on it. Given = its start. */
     cursor?: string | null | undefined;
@@ -284,6 +300,8 @@ export interface AgentViewProps {
     chatSubject?: string | null | undefined;
     /** A toast carries this agent's approval (Tynn #730): it is answered THERE, and the stream shows a marker (`approvalPlacement`). */
     approvalInToast?: boolean | undefined;
+    /** Whether A and D answer this agent's request here; not while another agent's stands in the chat, which they answer. */
+    approvalKeys?: boolean | undefined;
     /** The option id in flight for THIS agent's parked approval (core/approval-answering.ts); `null` = none. */
     answeringApproval?: string | null | undefined;
     /** The host's refusal of the last answer to THIS approval, in words, for the card. */
@@ -360,10 +378,10 @@ export interface AgentViewProps {
     onMoveNow?: ((agentId: string, options?: { readonly fresh?: boolean }) => void) | undefined;
     /** `Log in to <provider>` for a signed-out agent (the owner, 2026-10-18). */
     onProviderLogin?: ((agentId: string) => void) | undefined;
+    /** `Replace key` for an agent whose API key was refused (Tynn #1452), with its account. Absent = this window may not. */
+    onReplaceKey?: ((accountId: string) => void) | undefined;
     /** `Try again` for an agent whose ACCOUNT the provider paused (the owner, 2026-10-21): every agent on that login comes back. */
     onAccountRetry?: ((agentId: string) => unknown) | undefined;
-    /** `Log in to Claude Design` for an agent a tool refused for want of `/design-login` (#1081). */
-    onDesignLogin?: ((agentId: string) => void) | undefined;
     /** Save now a chat that is not being saved (Tynn #1251). Absent = this window may not. */
     onSaveChat?: ((agentId: string) => Promise<SaveAnswer>) | undefined;
     /** `Start` for a declared agent that is not running: start it (it reattaches rather than starting a second). */
@@ -380,10 +398,14 @@ export interface AgentViewProps {
     heldRetry?: HeldRetry | undefined;
     /** What the host will do with it while it does not run, from its row (Tynn #1164): the header says it, as the Dashboard does. */
     coming?: ComingAgent | null | undefined;
+    /** What it waits for, from its row (Tynn #1377): said in the Active Plan column. */
+    waiting?: string | null | undefined;
     /** Its provider's CLI says it is signed out (Tynn #698): Log in is offered beside Start. */
     providerSignedOut?: boolean | undefined;
     /** What is the matter with its Tynn key here (`AgentDetail.tynnKey`). */
     tynnKey?: TynnKeyState | undefined;
+    /** How its settings stand with Tynn (`AgentDetail.tynnSync`). */
+    tynnSync?: AgentSyncView | undefined;
     /** The Settings tab's sub-tab — controlled, for tests that render server-side; otherwise the view keeps its own (General first). */
     settingsSection?: SettingsSection | undefined;
 }
@@ -443,9 +465,9 @@ function CopyLogButton({ text }: { text: string }) {
 export const AgentView = stableView(AgentViewBody, 'AgentView');
 
 function AgentViewBody({
-    agent, session, rows, tab, lanes, at, selectedId, cursor: cursorProp = null, turns, cost, onNavigate, chatRefs, onSelect, now,
-    chatSubject, approvalInToast = false, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace, onLanes, range = null, onRange, onTakeOver, takingOver = false, strip, chatInView = false, ops,
-    startRefusal, startHeld = false, heldRetry, coming: comingSaid = null, providerSignedOut, tynnKey, files, workspace, initialChanges, initialDiskChanges, readCommits, loadToolOutput, initialCommits, takeOver = null, terminals, terminalsReadOnly = false, onStop, onCancelTurn, onStopToolCall, onResumeLimit, onMoveNow, onProviderLogin, onFixStart, startInstead, onAccountRetry, onDesignLogin, onSaveChat, onStart, lanesOpen: lanesOpenProp, find: findProp, log = [], layout = 'ledger', personaText: personaTextProp, personaError: personaErrorProp = null, personaGit: personaGitProp, width: widthProp, indexStorage, planOpen = true, planStorage, onPlanCollapse, onDiscussStep, settingsSection: settingsSectionProp,
+    agent, session, rows, tab, lanes, at, helper = null, selectedId, cursor: cursorProp = null, turns, cost, onNavigate, chatRefs, onSelect, now,
+    chatSubject, approvalKeys = true, approvalInToast = false, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace, onLanes, range = null, onRange, onTakeOver, takingOver = false, strip, chatInView = false, ops,
+    startRefusal, startHeld = false, heldRetry, coming: comingSaid = null, waiting = null, providerSignedOut, tynnKey, tynnSync, files, workspace, initialChanges, initialDiskChanges, readCommits, loadToolOutput, initialCommits, takeOver = null, terminals, terminalsReadOnly = false, onStop, onCancelTurn, onStopToolCall, onResumeLimit, onMoveNow, onProviderLogin, onReplaceKey, onFixStart, startInstead, onAccountRetry, onSaveChat, onStart, lanesOpen: lanesOpenProp, find: findProp, log = [], layout = 'ledger', personaText: personaTextProp, personaError: personaErrorProp = null, personaGit: personaGitProp, width: widthProp, indexStorage, planOpen = true, planStorage, onPlanCollapse, onDiscussStep, settingsSection: settingsSectionProp,
 }: AgentViewProps) {
     countRender('AgentView');
     // Tynn #1084: the fresh restart of an agent that cannot move is asked first.
@@ -555,7 +577,7 @@ function AgentViewBody({
     // After a restart the plan is the KEPT one (the session's `planSteps`) until this run reports its own — the rows may
     // hold no plan row at all (the owner, 2026-10-21: "The plan loaded in genie should survive a restart").
     const keptSteps = session?.planSteps ?? null;
-    const steps = useMemo(() => (keptSteps && keptSteps.length > 0 ? keptSteps.map((s) => ({ content: s.content, status: s.status, current: s.status === 'in_progress' })) : rowSteps), [keptSteps, rowSteps]);
+    const steps = useMemo(() => (keptSteps && keptSteps.length > 0 ? keptSteps.map((s) => ({ content: s.content, status: s.status, current: s.status === 'in_progress', waits: s.waits })) : rowSteps), [keptSteps, rowSteps]);
     const budget = budgetFor(session, cost, turns);
     // The provider's headroom (the board's rail row): the latest rate-limit reading in the ledger; none, no row.
     const headroom = useMemo(() => headroomOf(rows), [rows]);
@@ -609,7 +631,7 @@ function AgentViewBody({
 
     // THE ACCOUNT'S WORDS IN A NARROW BAR (Tynn #1297): at the top of the ⋯ menu, when they only tell. A move, a restart or an
     // account it stays on asks for the person's attention, and stays in the bar.
-    const accountSaid = session?.account ? accountLine({ label: session.account.label, movesTo: session.account.movesTo?.label, after: session.account.movesTo?.after, restarting: session.account.restarting }) : null;
+    const accountSaid = session?.account ? accountLine({ label: session.account.label, movesTo: session.account.movesTo?.label, after: session.account.movesTo?.after, whenQuiet: session.account.movesTo?.whenQuiet, restarting: session.account.restarting }) : null;
     const accountInMenu = barFolds(viewWidth) && menu.length > 0 && session?.account && !session.account.movesTo && !session.account.restarting && !session.account.stays ? accountSaid : null;
 
     // A tab the agent does not have falls back to its first one, rather than rendering an empty
@@ -648,7 +670,8 @@ function AgentViewBody({
     const drawerOpen = lanesOpenProp ?? ownLanesOpen;
     // THE `turns` LAYOUT (the board): the Stream folded into cards; the chips row goes, the index stays.
     const shownRows = layout === 'turns' ? findRows(rowsInRange(activity, range), findQuery) : [];
-    const cards = active === 'stream' && layout === 'turns' ? turnCards(shownRows, session, workspace?.path ?? null, calls) : null;
+    const helped = useHelperWork(rows, active === 'stream' ? helper : null, session?.helpers);
+    const cards = active === 'stream' && layout === 'turns' && helped === null ? turnCards(shownRows, session, workspace?.path ?? null, calls) : null;
 
     /**
      * Where a parked approval is ACTIONABLE — exactly one place.
@@ -659,6 +682,7 @@ function AgentViewBody({
      */
 
     const approval = session?.pendingApproval ?? null;
+    const hold = useContext(ApprovalHoldContext);
     const placement = approvalPlacement(agent.id, chatSubject ?? null, approvalInToast);
 
     /*
@@ -668,6 +692,8 @@ function AgentViewBody({
      */
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
+            // Esc that closed a menu, a dialog or a part over the page did what it was pressed for (Tynn #1306).
+            if (e.key === 'Escape' && e.defaultPrevented) return;
             const target = e.target instanceof HTMLElement ? e.target : null;
             const typing = isTypingTarget(target);
             const action = agentViewAction({ key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, shiftKey: e.shiftKey, typing });
@@ -732,10 +758,13 @@ function AgentViewBody({
                     // Only when the approval is ACTIONABLE here. With the chat pinned to this
                     // agent the composer owns the decision and the stream shows a marker; a
                     // letter here would be a second set of buttons for one decision.
-                    if (placement !== 'stream') return;
+                    if (placement !== 'stream' || !approvalKeys) return;
                     const optionId = approvalChoice(approval, action);
                     if (!optionId) return;
                     e.preventDefault();
+                    // One that has just come up is not what the person saw (approval-hold.ts).
+                    if (hold && approval && !hold.answers(approval)) return;
+                    hold?.pressed();
                     onAnswerApproval?.(optionId);
                     return;
                 }
@@ -753,7 +782,7 @@ function AgentViewBody({
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-    }, [prepared, range, lanes, selectedId, cursorId, onSelect, onNavigate, onLanes, approval, placement, onAnswerApproval, onTakeOver, agent.id, findQuery]);
+    }, [prepared, range, lanes, selectedId, cursorId, onSelect, onNavigate, onLanes, approval, placement, approvalKeys, hold, onAnswerApproval, onTakeOver, agent.id, findQuery]);
 
     const selectedRow = selectedId === null ? null : activity.find((r) => r.id === selectedId);
     const inspector =
@@ -826,14 +855,16 @@ function AgentViewBody({
                         </span>
                         {/* THE ACTIONS MAY SHRINK AND WRAP (Tynn #1131): with the account line among them, a shrink-0 group ran past the edge. */}
                         <span data-bar-actions="" className="flex min-w-0 max-w-full flex-wrap items-center justify-end">
-                            {actions.start && onStart ? (
+                            {/* Its start is under way (Tynn #1277): nothing to press, and the icons beside it stay where they are. */}
+                            {actions.start && onStart ? (coming?.now ? <span aria-hidden="true" data-start-slot="" className="size-6 shrink-0" /> : (
                                 <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="start" aria-label="Start" title="Start: the agent's session begins; its conversation resumes when it has one" onClick={() => onStart(agent.id)} className={BAR_ACTION}>
                                     <Icon name="play" size="xs" />
                                 </Button>
-                            ) : null}
+                            )) : null}
                             {/* STOP THIS TURN: the TURN ends, the agent keeps running ("Stop agent" is in More). Its slot is kept while
-                                nothing runs, so the icons beside it do not move as turns start and end. */}
-                            {onCancelTurn ? (actions.stop ? <TurnStop iconOnly of={agent.id} turn={turnNamed(session)} onStop={() => onCancelTurn(agent.id)} stopping={session?.stopAsked} agentName={agent.name} /> : <span aria-hidden="true" data-stop-slot="" className="size-6 shrink-0" />) : null}
+                                nothing runs, so the icons beside it do not move as turns start and end. An agent that offers Start runs none: Start
+                                stands in that place, and the bar of one never started stays on one line at 1280px with the chat open. */}
+                            {onCancelTurn ? (actions.stop ? <TurnStop iconOnly of={agent.id} turn={turnNamed(session)} onStop={() => onCancelTurn(agent.id)} stopping={session?.stopAsked} agentName={agent.name} /> : actions.start && onStart ? null : <span aria-hidden="true" data-stop-slot="" className="size-6 shrink-0" />) : null}
                     {/* SIGNED OUT (the owner, 2026-10-18): the provider's own login, in a window of its own, with what to do. */}
                     {actions.login && onProviderLogin ? (
                         <Button size="xs" labelClassName="contents"
@@ -841,12 +872,13 @@ function AgentViewBody({
                             data-action="provider-login"
                             title={`Open the ${providerLogin(agent.provider)?.name ?? agent.provider} login in a window of its own; your agents come back once you are signed in`}
                             onClick={() => onProviderLogin(agent.id)}
-                            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20"
+                            className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20 ${WARNING_IN_DARK}`}
                         >
                             <ProviderLogo provider={agent.provider} size="xs" className="text-[var(--fg-1)]" />
                             Log in
                         </Button>
                     ) : null}
+                    {actions.replaceKey && session?.keyRefused && onReplaceKey ? <ReplaceKeyButton account={session.keyRefused} onReplaceKey={onReplaceKey} /> : null}
                     {/* ACCOUNT PAUSED (the owner, 2026-10-21: a payment failure): put the account right with the provider, then this. */}
                     {actions.retryAccount && onAccountRetry ? (
                         <HostButton action="agent.account-retry" of={agent.id} size="xs"
@@ -854,22 +886,10 @@ function AgentViewBody({
                             data-action="account-retry"
                             title={`Once the ${providerLogin(agent.provider)?.name ?? agent.provider} account is put right: every agent it stopped comes back`}
                             run={() => onAccountRetry(agent.id)}
-                            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--danger)] bg-[var(--danger)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--danger)]/20"
+                            className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--danger)] bg-[var(--danger)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--danger)]/20 ${DANGER_IN_DARK}`}
                         >
                             Try again
                         </HostButton>
-                    ) : null}
-                    {/* CLAUDE DESIGN'S LOGIN (#1081): a tool was refused for want of /design-login; one click opens it. */}
-                    {actions.designLogin && onDesignLogin ? (
-                        <Button size="xs"
-                            type="button"
-                            data-action="design-login"
-                            title="Open Claude Code in a window of its own to run /design-login; the agents waiting on it are told to retry once it has run"
-                            onClick={() => onDesignLogin(agent.id)}
-                            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20"
-                        >
-                            Log in to Claude Design
-                        </Button>
                     ) : null}
                     {session?.account || (actions.resumeLimit && onResumeLimit) ? (
                         // THE ACCOUNT LINE (Tynn #1131): its words and its buttons, a group that may shrink and wrap. The words
@@ -896,7 +916,7 @@ function AgentViewBody({
                                     data-fresh="true"
                                     title={`Start it on ${session.account.stays.label} with a new chat (asked first)`}
                                     onClick={() => setAskFresh(true)}
-                                    className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20"
+                                    className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--warning)] bg-[var(--warning)]/10 px-2 py-0.5 text-xs text-[var(--fg-1)] hover:bg-[var(--warning)]/20 ${WARNING_IN_DARK}`}
                                 >
                                     {`Restart on ${session.account.stays.label} now`}
                                 </Button>
@@ -920,6 +940,7 @@ function AgentViewBody({
                         ) : null}
                         </span>
                     ) : null}
+                            <TynnSyncMark sync={tynnSync} />
                             {/* CHAT: the way to talk to this agent (the flyout); its destination rides data-nav. Not drawn when the chat is on the page. */}
                             {chatInView ? null : (
                                 <Button variant="ghost" size="xs" labelClassName="contents" type="button" data-action="chat" data-nav={chatRoute} onClick={() => onNavigate(chatRoute)} aria-label="Chat" title="Chat (⌘J)" className={BAR_ACTION}>
@@ -996,6 +1017,7 @@ function AgentViewBody({
             {/* EVERYTHING UNDER THE BAR is the page's body: notices, then the content. */}
             <div data-view-body="" className="flex min-h-0 flex-1 flex-col">
             <TynnKeyStrip key={agent.id} state={tynnKey} onRenew={ops?.onRenewTynnKey} />
+            <TynnSyncStrip key={`${agent.id} sync`} agentId={agent.id} sync={tynnSync} onSettle={ops?.onSettleSync} />
             {ops?.lastOutcome ? (
                 <p data-ops-outcome className="shrink-0 border-b border-[var(--border-1)] px-5 py-2 text-xs text-[var(--fg-2)]">{ops.lastOutcome}</p>
             ) : null}
@@ -1007,64 +1029,15 @@ function AgentViewBody({
                 </p>
             ) : null}
             {ops?.deletePreview && !looking ? (
-                <form
-                    data-delete-confirm={ops.deletePreview.outcome}
-                    className="shrink-0 border-b border-[var(--warning)] bg-[var(--bg-1)] px-5 py-3 text-xs"
-                    onSubmit={(e) => {
-                        e.preventDefault();
-                        const data = new FormData(e.currentTarget);
-                        const also = ops.deletePreview!.external.filter((x) => x.action === 'kept' && data.get(`also-${x.system}`) === 'on').map((x) => x.system);
-                        ops.onConfirmDelete(ops.deletePreview!.outcome, also, data.get('handoff') === 'on');
-                    }}
-                >
-                    <p className="font-semibold">{ops.deletePreview.outcome === 'delete' ? `Delete ${agent.name} — this removes files` : `Unmount ${agent.name} from Genie`}</p>
-                    <div className="mt-2 grid grid-cols-2 gap-4">
-                        <div>
-                            <p className="text-[11px] uppercase tracking-wide text-[var(--fg-4)]">Goes</p>
-                            <ul className="list-disc pl-4">{ops.deletePreview.removes.map((r) => <li key={r}>{r}</li>)}</ul>
-                        </div>
-                        <div>
-                            <p className="text-[11px] uppercase tracking-wide text-[var(--fg-4)]">Stays</p>
-                            <ul className="list-disc pl-4">{ops.deletePreview.keeps.map((k) => <li key={k}>{k}</li>)}</ul>
-                        </div>
-                    </div>
-                    {ops.deletePreview.external.length > 0 ? (
-                        <div className="mt-2 flex flex-col gap-1">
-                            {ops.deletePreview.external.map((x) =>
-                                x.action === 'kept' ? (
-                                    <label key={x.system} className="flex items-center gap-2">
-                                        <input type="checkbox" name={`also-${x.system}`} />
-                                        <span>also remove from {x.system} <span className="font-mono text-[var(--fg-4)]">({x.optIn})</span></span>
-                                    </label>
-                                ) : (
-                                    <span key={x.system}>removed from {x.system}</span>
-                                ),
-                            )}
-                        </div>
-                    ) : null}
-                    {/* ASK FOR A HANDOFF FIRST (Genie 1's AgentDeleteModal, its words): ticked by default for a running agent;
-                        a stopped one is told why there is nothing to ask rather than shown a mute greyed box. The one confirm
-                        card both ways in reach it: the overflow menu and General's "Remove from workspace". */}
-                    {session?.running === true ? (
-                        <label className="mt-2 flex items-start gap-2">
-                            <input type="checkbox" name="handoff" defaultChecked />
-                            <span>
-                                Ask for a handoff first
-                                <span className="block text-[var(--fg-4)]">
-                                    {ops.deletePreview.outcome === 'delete'
-                                        ? 'It writes what it was doing to .ai/handoff/ before stopping. That note survives even though its .agents/ files do not. Without one, whatever it had in flight is lost.'
-                                        : 'It writes what it was doing to .ai/handoff/ before stopping, so the next run picks up where it left off. Without one, whatever it had in flight is lost.'}
-                                </span>
-                            </span>
-                        </label>
-                    ) : (
-                        <p className="mt-2 text-[var(--fg-4)]">{agent.name} is not running, so there is nothing to ask for a handoff.</p>
-                    )}
-                    <div className="mt-3 flex gap-2">
-                        <Button size="xs" type="submit" data-action="confirm-delete" className="rounded-lg bg-[var(--danger)] px-3 py-1.5 text-xs text-white">{ops.deletePreview.outcome === 'delete' ? 'Delete' : 'Unmount'} {agent.name}</Button>
-                        <Button size="xs" type="button" onClick={ops.onCancelDelete} className="rounded-lg border border-[var(--border-1)] px-3 py-1.5 text-xs">Cancel</Button>
-                    </div>
-                </form>
+                <RemoveAgentForm
+                    agentId={agent.id}
+                    agentName={agent.name}
+                    running={session?.running === true}
+                    plan={ops.deletePreview}
+                    onConfirm={(also, handoff) => ops.onConfirmDelete(ops.deletePreview!.outcome, also, handoff)}
+                    onCancel={ops.onCancelDelete}
+                    className="shrink-0 border-b border-[var(--warning)] bg-[var(--bg-1)] px-5 py-3"
+                />
             ) : null}
 
             {/* As wide as the page: the stream between its two columns can be a few letters wide (Tynn #1251). */}
@@ -1087,12 +1060,14 @@ function AgentViewBody({
                         </div>
                     ) : session?.failure ? (
                         <div data-stream-error="" className="mx-3 my-2 shrink-0 rounded-[10px] border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2 text-[12px]">
-                            <div className="flex items-center gap-2 font-mono text-[12px] text-[var(--danger)]">
-                                <Icon name="circle-alert" size="xs" />
+                            <div className="flex items-start gap-2 font-mono text-[12px] text-[var(--danger)]">
+                                <Icon name="circle-alert" size="xs" className="mt-0.5 shrink-0" />
                                 <span>{session.failure.reason}</span>
                                 {session.providerStop?.code === session.failure.reason && session.providerStop.count > 1 ? <span data-stream-stop-count="">{session.providerStop.count} times</span> : null}
                             </div>
-                            <p className="mt-1 text-[var(--fg-3)]">{session.providerStop?.code === session.failure.reason ? session.providerStop.words : 'The turn did not finish. The last tool call has no result.'}</p>
+                            {session.failure.note ? <p data-failure-note="" className="mt-1 text-[13px] text-[var(--fg-1)] [overflow-wrap:anywhere]">{session.failure.note}</p> : null}
+                            {/* No turn had begun where the start itself failed (Tynn #1246): nothing is said of one. */}
+                            {session.providerStop?.code === session.failure.reason ? <p className="mt-1 text-[var(--fg-3)]">{session.providerStop.words}</p> : session.failure.atStart ? null : <p className="mt-1 text-[var(--fg-3)]">The turn did not finish. The last tool call has no result.</p>}
                             {session.providerStop?.code === session.failure.reason ? <ProviderQuote message={session.providerStop.providerMessage} details={session.providerStop.providerDetails} /> : null}
                         </div>
                     ) : null}
@@ -1100,17 +1075,19 @@ function AgentViewBody({
                     {/* The question it stopped at. The bar does not scroll with the ledger, so it is never parked out of sight. */}
                     {approval && placement === 'stream' ? (
                         <ApprovalCard
+                            key={approval.request}
                             approval={approval}
                             answering={answeringApproval ?? null}
                             refusal={approvalRefusal ?? null}
                             onAnswer={(id, note) => onAnswerApproval?.(id, note)}
+                            keys={approvalKeys}
                             agentName={agent.name}
                             onTrustWorkspace={onTrustWorkspace}
                         />
                     ) : null}
 
                     {approval && placement === 'chat' ? <ApprovalMarker where="the chat" /> : null}
-                    {approval && placement === 'toast' ? <ApprovalMarker where="the toast at the bottom left" /> : null}
+                    {approval && placement === 'toast' ? <ApprovalMarker where="the toast at the bottom left" item={`approval:${agent.id}`} /> : null}
                 </div>
             ) : null}
 
@@ -1157,7 +1134,9 @@ function AgentViewBody({
                                         >
                                             <span className="flex w-full items-center gap-1.5 text-[12px] text-[var(--fg-1)]">
                                                 {item.live ? <span className={`size-1.5 shrink-0 animate-pulse rounded-full ${INDEX_LIVE[item.live]}`} /> : null}
-                                                <span className={`truncate ${item.mono ? 'font-mono' : ''}`}>{item.label}</span>
+                                                {item.id.startsWith('file:')
+                                                    ? <span title={item.label} className="flex min-w-0 flex-1 font-mono"><FilePath text={item.label} nameAt={nameAt(item.label)} /></span>
+                                                    : <span className={`truncate ${item.mono ? 'font-mono' : ''}`}>{item.label}</span>}
                                             </span>
                                             {item.meta ? <span className="w-full truncate font-mono text-[10px] text-[var(--fg-4)]">{item.meta}</span> : null}
                                         </Button>
@@ -1172,25 +1151,28 @@ function AgentViewBody({
                     {active === 'stream' ? (
                         <>
                             {/* The board's empty state draws no chips: counts over nothing are furniture. */}
-                            {layout === 'turns' || rows.length === 0 ? null : <ChipsRow chips={chips} selected={lanes} onChange={(next) => onLanes?.(next)} find={findQuery} onFind={setOwnFind} findRef={findRef} matches={findMatches} />}
-                            {drawerOpen ? <Lanes rows={activity} range={range} onRange={(next) => onRange?.(next)} /> : null}
+                            {helped && helper ? <HelperWorkHead id={helper} work={helped} onLeave={() => onNavigate(`genie://agent/${agent.id}?tab=stream`)} /> : null}
+                            {layout === 'turns' || rows.length === 0 || helped ? null : <ChipsRow chips={chips} selected={lanes} onChange={(next) => onLanes?.(next)} find={findQuery} onFind={setOwnFind} findRef={findRef} matches={findMatches} />}
+                            {drawerOpen && !helped ? <Lanes rows={activity} range={range} onRange={(next) => onRange?.(next)} /> : null}
 
                             <div className="min-h-0 flex-1">
                                 {cards ? (
-                                    <TurnCards cards={cards} rows={shownRows} durations={prepared.durations} calls={calls} activity={activity} agentName={agent.name} onPlan={onPlan} selectedId={selectedId} onSelect={onSelect} />
+                                    <TurnCards cards={cards} rows={shownRows} durations={prepared.durations} calls={calls} activity={activity} agentName={agent.name} root={workspace?.path} onPlan={onPlan} selectedId={selectedId} onSelect={onSelect} />
                                 ) : (
                                 <Stream
                                     rows={rows}
                                     prepared={prepared}
                                     calls={calls}
-                                    range={range}
-                                    findQuery={findQuery}
-                                    lanes={lanes}
+                                    range={helped ? null : range}
+                                    findQuery={helped ? '' : findQuery}
+                                    lanes={helped ? null : lanes}
+                                    only={helped?.steps}
                                     at={at}
                                     selectedId={selectedId}
                                     cursorId={cursorId}
                                     onSelect={onSelect}
                                     agentName={agent.name}
+                                    root={workspace?.path}
                                     onPlan={onPlan}
                                     live={session?.running === true && session.turnState === 'working'}
                                     parked={parkedDivider(session, now ?? (() => Date.now()))}
@@ -1599,7 +1581,7 @@ function AgentViewBody({
                                             {/* ── SKILLS: what the agent's OWN CLI can run (the owner, 2026-10-14), read-only; run one from the chat's `/` menu. */}
                                             {/* ── MCP SERVERS: one switch each, kept on the agent, applied at its next session start (Tynn #628); its own tab (Tynn #1062). */}
                                             {ops?.mcp && has.has('mcp') ? (
-                                                <McpServerSwitches rows={ops.mcp} agentName={agent.name} onSet={ops.onSetMcpServer} />
+                                                <McpServerSwitches rows={ops.mcp} notUsed={ops.codexNotUsed} onPutBack={ops.onPutBackEntry} agentName={agent.name} onSet={ops.onSetMcpServer} />
                                             ) : null}
                                             {/* A skill switched off stays listed while no session has reported the list, so it can be switched back on (Tynn #1114). */}
                                             {(session?.extensions || (ops?.skillsOff?.length ?? 0) > 0) && has.has('skills') ? (
@@ -1791,7 +1773,7 @@ function AgentViewBody({
                     260 of them, leaving the agent's own settings about 60. Below 520 px of the view's width it yields. */}
                 {planShown ? (
                     <div data-plan-fold="" className="hidden min-h-0 @min-[520px]:flex">
-                        <PlanColumn name={agent.name} plan={plan} steps={steps} storage={planStorage} onCollapse={onPlanCollapse} onDiscuss={onDiscussStep} room={columns.planRoom} />
+                        <PlanColumn name={agent.name} plan={plan} steps={steps} waiting={waiting} storage={planStorage} onCollapse={onPlanCollapse} onDiscuss={onDiscussStep} room={columns.planRoom} />
                     </div>
                 ) : null}
             </div>

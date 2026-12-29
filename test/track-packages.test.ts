@@ -8,7 +8,7 @@ import {
     COMPONENT_TRACKS, bridgeConfig, clientBuilderConfig, launcherInstallerConfig, launcherNotices, layoutBrowser, layoutHost, layoutLauncher, layoutWindowApp, licencePaths, programName, trackTreeProblems,
 } from '../scripts/track-packages.mjs';
 import { packTrack } from '../scripts/pack-track.mjs';
-import { APP_NOTICES, BROWSER_NOTICES, LAUNCHER_NOTICES } from '../scripts/third-party-notices.mjs';
+import { APP_NOTICES, BIN_NOTICES, BROWSER_NOTICES, LAUNCHER_NOTICES } from '../scripts/third-party-notices.mjs';
 import { packagePlan } from '../scripts/win-sign-plan.mjs';
 import { runtimeFiles } from '../src/main/host-runtime.js';
 
@@ -27,7 +27,7 @@ const yaml = (file: string) => require('js-yaml').load(readFileSync(file, 'utf8'
 let dir: string;
 /** Where the packages take Genie's licence and the notices from (Tynn #1202): the repository's root. */
 let root: string;
-beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-l3-')); root = join(dir, 'root'); await put(root, { LICENSE: 'the licence', NOTICE: 'the notices', [APP_NOTICES]: 'the parts of the app', [LAUNCHER_NOTICES]: 'the parts of the launcher' }); });
+beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-l3-')); root = join(dir, 'root'); await put(root, { LICENSE: 'the licence', NOTICE: 'the notices', [BIN_NOTICES]: 'the parts of composer.exe', [APP_NOTICES]: 'the parts of the app', [LAUNCHER_NOTICES]: 'the parts of the launcher' }); });
 afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 
 async function put(root: string, files: Record<string, string>): Promise<void> {
@@ -120,6 +120,7 @@ describe('the client and the browser packages', () => {
         'resources/app.asar': 'asar',
         'resources/app.asar.unpacked/node_modules/node-pty/lib/index.js': 'pty',
         'resources/bin/genie-launch.exe': 'old launcher',
+        'resources/bin/composer.exe': 'composer',
         'resources/runtime/caddy.exe': 'caddy',
         'resources/runtime/caddy': 'caddy',
         'resources/icon.png': 'icon',
@@ -143,7 +144,7 @@ describe('the client and the browser packages', () => {
         expect(files).toContain('resources/app.asar');
         expect(files).toContain('resources/icon.png');
         for (const f of licencePaths('client')) expect(files).toContain(f);
-        expect(files.filter((f) => /genie-launch|caddy/.test(f))).toEqual([]);
+        expect(files.filter((f) => /genie-launch|caddy|composer/.test(f))).toEqual([]);
     });
 
     it('the browser is its own track with NO second copy of the app: browser.json, and its manifest names the client it runs on', async () => {
@@ -171,6 +172,7 @@ describe('the host package: P6-1\'s copy, made at build time', () => {
             'icudtl.dat': 'icu', 'v8_context_snapshot.bin': 'v8', 'libffmpeg.so': 'ffmpeg', 'ffmpeg.dll': 'ffmpeg', 'resources.pak': 'pak',
             'LICENSE.electron.txt': 'the licence of Electron', 'LICENSES.chromium.html': 'the credits of Chromium',
             'resources/app.asar': 'asar',
+            ...(platform === 'win32' ? { 'resources/bin/composer.exe': 'composer' } : {}),
             'resources/app.asar.unpacked/node_modules/@napi-rs/keyring-own/keyring.node': 'native keyring',
         });
         // The asar's contents, extracted (scripts/build-track-packages.mjs does it with @electron/asar).
@@ -204,6 +206,7 @@ describe('the host package: P6-1\'s copy, made at build time', () => {
             'app/node_modules/@napi-rs/keyring-own/index.js',
             'app/package.json',
             `resources/runtime/${platform === 'win32' ? 'caddy.exe' : 'caddy'}`,
+            ...(platform === 'win32' ? ['resources/bin/composer.exe', 'resources/bin/THIRD-PARTY-NOTICES'] : []),
         ].sort();
         expect(files).toEqual(expected);
         expect(await readFile(join(out, programName('host', platform)), 'utf8')).toBe('electron binary');
@@ -211,6 +214,8 @@ describe('the host package: P6-1\'s copy, made at build time', () => {
         expect(await readFile(join(out, 'LICENSES.chromium.html'), 'utf8')).toBe('the credits of Chromium');
         expect(await readFile(join(out, 'resources/runtime/LICENSE.caddy.txt'), 'utf8')).toBe('Apache');
         expect(await readFile(join(out, 'THIRD-PARTY-NOTICES'), 'utf8')).toBe('the parts of the app');
+        // composer.exe holds Rust's own parts, and the list of them goes with it (Tynn #1202, #1396).
+        if (platform === 'win32') expect(await readFile(join(out, 'resources/bin/THIRD-PARTY-NOTICES'), 'utf8')).toBe('the parts of composer.exe');
         // A native file is the unpacked one: the asar holds only a stub of it.
         expect(await readFile(join(out, 'app/node_modules/@napi-rs/keyring-own/keyring.node'), 'utf8')).toBe('native keyring');
         // The bundle is the build's dist, host.js and all (the client's asar has none).
@@ -233,7 +238,7 @@ describe('the host package: P6-1\'s copy, made at build time', () => {
 describe('what each package must hold, and must not', () => {
     const winHostRequired = [
         'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES', 'LICENSE.electron.txt', 'LICENSES.chromium.html', 'resources/runtime/LICENSE.caddy.txt',
-        'genie-host.exe', 'icudtl.dat', 'v8_context_snapshot.bin', 'app/dist/main/host.js', 'app/package.json', 'resources/runtime/caddy.exe',
+        'genie-host.exe', 'icudtl.dat', 'v8_context_snapshot.bin', 'app/dist/main/host.js', 'app/dist/main/host-identity.json', 'app/package.json', 'resources/runtime/caddy.exe', 'resources/bin/composer.exe', 'resources/bin/THIRD-PARTY-NOTICES',
         'app/node_modules/@particle-academy/fancy-pty/bin/win32-x64/fancy-pty-helper.exe',
         'app/node_modules/@napi-rs/keyring-win32-x64-msvc/keyring.win32-x64-msvc.node',
         'app/node_modules/@particle-academy/prism-acp/native/win32-x64/prism-acp-supervisor.exe',
@@ -246,6 +251,8 @@ describe('what each package must hold, and must not', () => {
             .toEqual([expect.objectContaining({ file: 'resources/app.asar', why: expect.stringMatching(/app\.asar/) })]);
         expect(trackTreeProblems({ track: 'host', platform: 'win32', arch: 'x64', files: winHostRequired.filter((f) => f !== 'app/dist/main/host.js') }))
             .toEqual([expect.objectContaining({ file: 'app/dist/main/host.js', why: 'missing' })]);
+        expect(trackTreeProblems({ track: 'host', platform: 'win32', arch: 'x64', files: winHostRequired.filter((f) => f !== 'app/dist/main/host-identity.json') }))
+            .toEqual([expect.objectContaining({ file: 'app/dist/main/host-identity.json', why: 'missing' })]);
     });
 
     it('a host package holds no other platform\'s binaries and no build leftovers (Tynn #437\'s rule, under app/)', () => {
@@ -294,7 +301,7 @@ describe('every package carries Genie\'s licence and the notices (Tynn #1202)', 
         const missing = trackTreeProblems({ track, platform: 'win32', arch: 'x64', files: [] }).filter((p) => p.why === 'missing').map((p) => p.file);
         const own = ['LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES'];
         const electron = ['LICENSE.electron.txt', 'LICENSES.chromium.html'];
-        const need = { client: [...own.map((f) => `resources/${f}`), ...electron], browser: own, launcher: own, host: [...own, ...electron, 'resources/runtime/LICENSE.caddy.txt'] }[track];
+        const need = { client: [...own.map((f) => `resources/${f}`), ...electron], browser: own, launcher: own, host: [...own, ...electron, 'resources/runtime/LICENSE.caddy.txt', 'resources/bin/THIRD-PARTY-NOTICES'] }[track];
         expect(missing.filter((f) => /LICENSE|NOTICE/.test(f)).sort()).toEqual([...need].sort());
     });
 

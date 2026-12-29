@@ -2,10 +2,10 @@ import type { IssueWatchSummary } from '../core/issue-watch.js';
 import type { DrivablePage, PageAction } from './mcp-tools-pages.js';
 import { PLAYWRIGHT_INSTALL_ACTION, type PlaywrightToolPort } from './mcp-tools-playwright.js';
 import type { Liveness } from '../core/liveness.js';
-import { agentAddress } from '../core/inbox.js';
+import { agentAddress, reachable, resolveAddress } from '../core/inbox.js';
 import { CREATE_AGENT_ACTION, type AgentToolsDeps } from './mcp-tools-agents.js';
 import { WORKSPACE_TABS_ACTION } from './mcp-tools-workspace-tabs.js';
-import type { AgentRecord } from '../core/identity.js';
+import type { AgentRecord, PlanStepRecord } from '../core/identity.js';
 import type { AttentionStore } from './attention-store.js';
 import type { HostingServices, OpenInBrowser } from './hosting-actions.js';
 import type { HostingApproval, ServiceExec } from './mcp-tools-hosting.js';
@@ -57,9 +57,9 @@ export interface GenieToolParts {
     /** openFileForUser (genie#922): the caller's workspace and the path relative to it — main opens Genie's file panel there. */
     readonly openFile: (target: { workspaceId: string; path: string; absolutePath: string; line: number | null }) => Promise<{ ok: true } | { ok: false; reason: string }>;
     /** The `plan` tool: the caller's plan into its own session (`SessionHost.reportPlan`); `false` = no running session. */
-    readonly reportPlan?: (agentId: string, steps: readonly { content: string; status: string }[]) => boolean | Promise<boolean>;
+    readonly reportPlan?: (agentId: string, steps: readonly PlanStepRecord[]) => boolean | Promise<boolean>;
     /** The `plan` tool's read: the caller's kept plan (the record's `plan`); `null` = none. */
-    readonly readPlan?: (agentId: string) => readonly { content: string; status: string }[] | null;
+    readonly readPlan?: (agentId: string) => readonly PlanStepRecord[] | null;
     readonly terminals: TerminalsPort;
     /** The env a terminal in a workspace gets — the Terminals tab's own (genie-host.ts `shellEnv`). Absent = none. */
     readonly terminalEnv?: (workspaceId: string) => Readonly<Record<string, string>>;
@@ -94,6 +94,10 @@ export interface GenieToolParts {
     readonly councils?: import('./council-desk.js').CouncilsForAgents;
     /** `compliance` (Tynn #512): what an agent may ask and answer of its own workspace. Absent = no such tool (the window, doctor mode). */
     readonly compliance?: import('./mcp-tools-compliance.js').ComplianceForAgents;
+    /** `computerLoad` (Tynn #1439): what uses this computer. Absent = no such tool (the window, doctor mode). */
+    readonly computerLoad?: import('./mcp-tools-computer-load.js').ComputerLoadPort;
+    /** An agent opened that terminal (Tynn #1439). */
+    readonly openedBy?: (terminalId: string, agentId: string) => void;
     readonly log?: (line: string) => void;
 }
 
@@ -106,6 +110,16 @@ export interface GenieToolParts {
 export function toolRoster(registry: { listAgents(): readonly AgentRecord[] }): readonly AgentRecord[] {
     return registry.listAgents();
 }
+
+/** The agent a plan's step waits for (Tynn #1377): found and permitted as mail to it is, or why not, in words. */
+export const findAgentFor = (p: Pick<GenieToolParts, 'roster' | 'workspaceSlugs' | 'refusalForRecipient' | 'inbox'>) => (name: string, callerId: string): { id: string; name: string } | string => {
+    const roster = p.roster(), target = resolveAddress(name, roster, p.workspaceSlugs?.()), me = roster.find((r) => r.id === callerId);
+    if (target.kind === 'ambiguous') return `${name} names more than one agent — use one of: ${target.forms.join(', ')}`;
+    const record = target.kind === 'one' ? roster.find((r) => r.id === target.id) : undefined;
+    if (!record) return p.refusalForRecipient?.(name) ?? `nobody at ${name}`;
+    if (!me || !reachable(me, record, { wroteTo: (writer, reader) => p.inbox.hasWritten(writer, reader) })) return `${name} is not reachable from here`;
+    return { id: record.id, name: record.name };
+};
 
 export function genieToolDeps(p: GenieToolParts): AllToolsDeps {
     const values = () => p.settings.snapshot();
@@ -129,6 +143,7 @@ export function genieToolDeps(p: GenieToolParts): AllToolsDeps {
         more: {
             knowledge: p.knowledge,
             terminals: p.terminals,
+            ...(p.openedBy ? { openedBy: p.openedBy } : {}),
             approve: (caller, action, detail, call) => p.approve(caller, action, detail, call),
             resolveCaller: p.resolveCaller,
             ...(p.terminalEnv ? { envFor: p.terminalEnv } : {}),
@@ -149,7 +164,7 @@ export function genieToolDeps(p: GenieToolParts): AllToolsDeps {
         },
         flows: { resolveCaller: p.resolveCaller, flows: p.flows ?? null },
         mail: { resolveCaller: p.resolveCaller, mail: p.mail ?? null },
-        attention: { resolveCaller: p.resolveCaller, openFile: p.openFile, ...(p.reportPlan ? { reportPlan: p.reportPlan } : {}), ...(p.readPlan ? { readPlan: p.readPlan } : {}) },
+        attention: { resolveCaller: p.resolveCaller, openFile: p.openFile, ...(p.reportPlan ? { reportPlan: p.reportPlan } : {}), ...(p.readPlan ? { readPlan: p.readPlan } : {}), findAgent: findAgentFor(p) },
         plugins: {
             plugins: { tools: () => p.plugins.tools(), guard: (id) => p.plugins.guard(id) },
             run: p.plugins.run,
@@ -189,6 +204,7 @@ export function genieToolDeps(p: GenieToolParts): AllToolsDeps {
             },
         } : {}),
         ...(p.councils ? { council: { resolveCaller: p.resolveCaller, councils: p.councils, ...(p.log ? { log: p.log } : {}) } } : {}),
+        ...(p.computerLoad ? { computerLoad: { resolveCaller: p.resolveCaller, load: p.computerLoad } } : {}),
         ...(p.compliance ? { compliance: { resolveCaller: p.resolveCaller, compliance: p.compliance, ...(p.log ? { log: p.log } : {}) } } : {}),
         ...(p.playwright ? {
             playwright: {

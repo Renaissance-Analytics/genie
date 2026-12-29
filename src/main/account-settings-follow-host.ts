@@ -1,9 +1,11 @@
 import type { AccountRecord } from '../core/accounts.js';
 import {
-    ACCOUNT_SETTINGS_FOLLOW_SETTING, ACCOUNT_SETTINGS_LEFT_SETTING, followChoiceOf, followProvider, foundWords, leftBehind, leftSeen, missingStops, ownKept, stayedBehind, withFollowChoice, withLeftSeen,
+    ACCOUNT_PLUGIN_SERVERS_SETTING, ACCOUNT_SETTINGS_FOLLOW_SETTING, ACCOUNT_SETTINGS_LEFT_SETTING, followChoiceOf, followProvider, foundWords, leftBehind, leftSeen, missingStops, ownKept, pluginServerId,
+    pluginServersOn, stayedBehind, uncheckedWords, withFollowChoice, withLeftSeen, withPluginServer,
     type AccountSettingsFollowView, type FollowFound, type FollowMode, type FollowOwn, type FollowPartId,
 } from '../core/account-settings-follow.js';
 import { applyClaudeFollow, findClaudeSettings, ownInClaudeFolder } from './claude-settings-follow.js';
+import { applyCodexFollow, findCodexSettings } from './codex-settings-follow.js';
 
 /**
  * THE PERSON'S SETTINGS, FOLLOWING A SWITCH (Tynn #1182): the choice kept, the accounts' folders made to match it, and what the
@@ -13,12 +15,16 @@ import { applyClaudeFollow, findClaudeSettings, ownInClaudeFolder } from './clau
  * added here and in core/account-settings-follow.ts, and nothing else changes.
  */
 export interface SettingsFollower {
-    readonly apply: (input: { readonly main: string; readonly dir: string; readonly parts: readonly FollowPartId[] }) => { problems: string[] };
+    readonly apply: (input: { readonly main: string; readonly dir: string; readonly parts: readonly FollowPartId[]; /** The plugins' MCP servers the person turned on. */ readonly servers: readonly string[] }) => { problems: string[] };
     readonly find: (main: string) => FollowFound;
     /** What the account in `dir` has its own of, so that the main one's does not follow there. */
     readonly own: (main: string, dir: string) => FollowOwn;
 }
-export const SETTINGS_FOLLOWERS: Readonly<Record<string, SettingsFollower>> = { claude: { apply: applyClaudeFollow, find: findClaudeSettings, own: ownInClaudeFolder } };
+export const SETTINGS_FOLLOWERS: Readonly<Record<string, SettingsFollower>> = {
+    claude: { apply: applyClaudeFollow, find: findClaudeSettings, own: ownInClaudeFolder },
+    // No hook and no status line follows on Codex, so an account's own never stand in the way of any.
+    codex: { apply: applyCodexFollow, find: findCodexSettings, own: () => ({ hooks: false, statusLine: false }) },
+};
 
 export interface SettingsFollowPorts {
     readonly followers?: Readonly<Record<string, SettingsFollower>>;
@@ -53,7 +59,7 @@ export class SettingsFollow {
         const it = account.configDir !== undefined ? this.#of(account.provider) : null;
         if (it === null) return;
         try {
-            const { problems } = it.follower.apply({ main: it.main, dir: account.configDir!, parts: followChoiceOf(this.#p.setting(ACCOUNT_SETTINGS_FOLLOW_SETTING), account.provider).parts });
+            const { problems } = it.follower.apply({ main: it.main, dir: account.configDir!, parts: followChoiceOf(this.#p.setting(ACCOUNT_SETTINGS_FOLLOW_SETTING), account.provider).parts, servers: pluginServersOn(this.#p.setting(ACCOUNT_PLUGIN_SERVERS_SETTING), account.provider) });
             // Said once for each account until it changes: a launch asks every time.
             const words = problems.join('; ');
             if (words !== (this.#said.get(account.id) ?? '')) { this.#said.set(account.id, words); if (words) this.#p.log(`[accounts] settings that follow ${account.id}: ${words}`); }
@@ -69,6 +75,12 @@ export class SettingsFollow {
 
     async choose(provider: string, mode: FollowMode, parts?: readonly FollowPartId[]): Promise<void> {
         await this.#p.save(ACCOUNT_SETTINGS_FOLLOW_SETTING, withFollowChoice(this.#p.setting(ACCOUNT_SETTINGS_FOLLOW_SETTING), provider, { mode, parts }));
+        this.prepareAll(provider);
+    }
+
+    /** An MCP server that comes with a plugin, on or off on every account but the main one (Tynn #1187). */
+    async pluginServer(provider: string, id: string, on: boolean): Promise<void> {
+        await this.#p.save(ACCOUNT_PLUGIN_SERVERS_SETTING, withPluginServer(this.#p.setting(ACCOUNT_PLUGIN_SERVERS_SETTING), provider, id, on));
         this.prepareAll(provider);
     }
 
@@ -88,10 +100,12 @@ export class SettingsFollow {
         const active = accounts.find((a) => a.id === this.#p.activeId(provider));
         const left = active?.configDir !== undefined ? leftBehind({ choice, found, main, on: active.label }) : null;
         const others = { choice, found, main, on: 'your other accounts' };
-        const missing = missingStops(others), stayed = stayedBehind(others);
+        const missing = missingStops(others), stayed = [stayedBehind(others), uncheckedWords({ choice, found, main })].filter((x) => x !== null).join(' ');
         const kept = ownKept({ choice, main, accounts: accounts.flatMap((a) => { const has = own.get(a.id); return has ? [{ label: a.label, ...has }] : []; }) });
+        const on = pluginServersOn(this.#p.setting(ACCOUNT_PLUGIN_SERVERS_SETTING), provider);
+        const servers = choice.parts.includes('plugins') ? (found.servers ?? []).map((s) => ({ id: pluginServerId(s.plugin, s.server), ...s, on: on.includes(pluginServerId(s.plugin, s.server)) })) : [];
         return {
-            mode: choice.mode, main, ...(missing !== null ? { missing } : {}), ...(stayed !== null ? { stayed } : {}), ...(kept !== null ? { own: kept } : {}),
+            mode: choice.mode, main, ...(missing !== null ? { missing } : {}), ...(stayed !== '' ? { stayed } : {}), ...(kept !== null ? { own: kept } : {}), ...(servers.length > 0 ? { servers } : {}),
             parts: known.parts.map((p) => ({ id: p.id, on: choice.parts.includes(p.id), found: foundWords(p.id, found) })),
             ...(left !== null && left.key !== leftSeen(this.#p.setting(ACCOUNT_SETTINGS_LEFT_SETTING), provider) ? { left } : {}),
         };

@@ -1,5 +1,7 @@
 import type { AccountRecord, ProviderAccountHome } from '../core/accounts.js';
 import type { AgentId, AgentRecord } from '../core/identity.js';
+import { choosesCloud, choosesProvider, cloudEnv, type CloudPlace } from '../core/cloud-accounts.js';
+import { pathOnCloud } from './cloud-launch.js';
 import { type Burst, type TakeOverProbe } from '../core/observed.js';
 import { randomUUID } from 'node:crypto';
 import { takeOverEnv } from '../core/take-over-env.js';
@@ -36,6 +38,8 @@ import type { TerminalsApi } from './terminals-host.js';
 export interface TakeOverOptions {
     /** The provider's active account, asked at each click: the TUI runs in its own folder (Tynn #1183), as its agents do. */
     accountFor?: (record: AgentRecord) => ProviderAccountHome | null;
+    /** The folder of the `az` Genie installed, for an account on Microsoft Foundry (Tynn #1460). */
+    azure?: (() => string | null) | undefined;
     /** Make the active account's own folder ready for a launch in it (Tynn #1182), as for its agents; words when it cannot be: nothing opens. */
     prepareAccount?: (record: AgentRecord, cwd: string) => string | null | void;
     /** The agent's chat is where the TUI looks for it (Tynn #1244), on every account. Never throws. */
@@ -62,6 +66,7 @@ export const takeOverRefused = (reason: string): string => `Take Over did not op
 
 interface Live {
     terminalId: string;
+    provider: string;
     /** The account's own folder it runs in; absent for the CLI's default one. */
     configDir?: string;
     startedAt: number;
@@ -85,6 +90,7 @@ function once(fn: (() => void) | undefined): () => void {
 export class TakeOverHost {
     readonly #terminals: TakeOverOptions['terminals'];
     readonly #accountFor: TakeOverOptions['accountFor'];
+    readonly #azure: TakeOverOptions['azure'];
     readonly #prepareAccount: TakeOverOptions['prepareAccount'];
     readonly #chatReady: TakeOverOptions['chatReady'];
     readonly #listeners = new Set<() => void>();
@@ -98,6 +104,7 @@ export class TakeOverHost {
     constructor(options: TakeOverOptions) {
         this.#terminals = options.terminals;
         this.#accountFor = options.accountFor;
+        this.#azure = options.azure;
         this.#prepareAccount = options.prepareAccount;
         this.#chatReady = options.chatReady;
         this.#openWindow = options.openWindow;
@@ -151,12 +158,15 @@ export class TakeOverHost {
         // different key and stays the terminal host's. This host is the one place that maps the two.
         const mcp = this.#mcp();
         const callerId = options.caller ?? `takeover_${randomUUID()}`;
-        let configDir: string | undefined;
+        let configDir: string | undefined, cloud: CloudPlace | undefined;
         if (this.#accountFor) {
             const account = this.#accountFor(record);
             if (!account || account.provider !== record.provider) return { ok: false, reason: 'The agent’s provider account is unavailable; repair its account before Take Over.' };
+            // Not with an API key (Tynn #1452): Genie gives a key only to the agents it runs itself.
+            if (account.method === 'key') return { ok: false, reason: `${account.label ?? 'This account'} works with an API key, and Take Over does not open on such an account. Switch to another account first.` };
             // An account Genie added has a folder of its own (Tynn #1011, Codex #1190); the provider's main one names none (Tynn #753).
             configDir = account.configDir;
+            cloud = account.cloud;
             this.#chatReady?.(record);
             const refused = configDir !== undefined ? this.#prepareAccount?.(record, cwd) : null;
             if (typeof refused === 'string') return { ok: false, reason: refused };
@@ -166,12 +176,14 @@ export class TakeOverHost {
             ...(mcp === null ? {} : takeOverEnv({ mcpUrl: mcp.mcpUrl, token: mcp.token, terminalId: callerId })),
             ...(configDir === undefined ? {} : { [record.provider === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR']: configDir }),
         };
+        // On somebody's cloud (Tynn #752) it is that account's names alone that say who asks and who pays, as for its agents.
+        const paid = cloud === undefined ? {} : { env: { ...env, ...pathOnCloud(cloud, process.env, this.#azure), ...cloudEnv(cloud) }, without: Object.keys(process.env).filter((name) => (choosesProvider(name) || choosesCloud(name)) && !Object.hasOwn({ ...env, ...cloudEnv(cloud!) }, name)) };
         // A WORKSPACE terminal. There is no agent parameter to pass, which is the point.
         let opened: { id: string };
-        try { opened = this.#terminals.open({ workspaceId: record.workspaceId, cwd, command: tui, personal: true, limited: false, ...(env === undefined ? {} : { env }) }); }
+        try { opened = this.#terminals.open({ workspaceId: record.workspaceId, cwd, command: tui, personal: true, limited: false, ...(env === undefined ? {} : { env }), ...paid }); }
         catch (error) { return { ok: false, reason: takeOverRefused(error instanceof Error ? error.message : String(error)) }; }
         if (mcp !== null) this.#callers.set(callerId, { agentId: record.id, agentName: record.name, workspaceId: record.workspaceId, workspacePath: cwd });
-        this.#live.set(record.id, { terminalId: opened.id, ...(configDir === undefined ? {} : { configDir }), startedAt: this.#clock(), lastOutputAt: null, bursts: [], noTynn: options.noTynn, ended: once(options.ended) });
+        this.#live.set(record.id, { terminalId: opened.id, provider: record.provider, ...(configDir === undefined ? {} : { configDir }), startedAt: this.#clock(), lastOutputAt: null, bursts: [], noTynn: options.noTynn, ended: once(options.ended) });
         this.#changed();
         if (!window) return { ok: true, terminalId: opened.id, started: true, ...(options.noTynn ? { noTynn: options.noTynn } : {}) };
         this.#openWindow(`genie://takeover/${opened.id}`);
@@ -214,6 +226,11 @@ export class TakeOverHost {
     /** How many TUIs run in this account's folder (Tynn #1183): the folder stays while there is one. */
     openIn(configDir: string): number {
         return [...this.#live.values()].filter((entry) => entry.configDir === configDir).length;
+    }
+
+    /** Whether one of the provider's TUIs runs in that account's folder, its default one included (Tynn #1378). */
+    runsIn(account: { readonly provider: string; readonly configDir?: string }): boolean {
+        return [...this.#live.values()].some((entry) => entry.provider === account.provider && entry.configDir === account.configDir);
     }
 
     /** Every open TUI, as {@link probe} reads each. */

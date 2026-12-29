@@ -8,6 +8,7 @@
  * link says (main/relay-grant.ts principalOf). A link can be revoked.
  */
 
+import { linkIsOver, linkOf } from '../core/who-has-access.js';
 import { TYNN_ROLE_RESTRICTED, type TynnRole } from '../core/tynn-role.js';
 
 type SessionRequest = (path: string, init: { method: 'GET' | 'POST' | 'DELETE'; body?: unknown }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
@@ -21,8 +22,11 @@ export interface ShareLink {
     readonly whole: boolean;
     readonly workspaceIds: readonly string[];
     readonly expiresAt: string | null;
-    /** Someone has redeemed it and its one session can still be used (tynn.ai #394): revoking it ends that session. */
+    /** Someone has opened it and it can still be used: ending it ends that connection too. */
     readonly claimed: boolean;
+    /** On a Tynn whose links work until they expire or are cancelled (Tynn #1319): who has it, and whether it is in use now. Absent: a
+     *  Tynn from before, where an opened link is good for one visit. */
+    readonly lasts?: { readonly holder: string | null; readonly inUse: boolean };
 }
 
 export const NOT_REGISTERED = 'This machine is not registered with Tynn yet, so there is nothing to share it on: sign in to Tynn in Genie and it registers itself';
@@ -38,7 +42,8 @@ export function normalizeExpiryDays(raw: unknown): number {
 function linkFrom(raw: unknown): ShareLink | null {
     if (!raw || typeof raw !== 'object') return null;
     const l = raw as Record<string, unknown>;
-    if (typeof l.id !== 'string') return null;
+    if (typeof l.id !== 'string' || linkIsOver(l.state)) return null;
+    const now = linkOf(raw);
     return {
         id: l.id,
         url: typeof l.url === 'string' && l.url !== '' ? l.url : null,
@@ -46,7 +51,8 @@ function linkFrom(raw: unknown): ShareLink | null {
         whole: l.all_workspaces === true,
         workspaceIds: Array.isArray(l.workspace_ids) ? l.workspace_ids.filter((w): w is string => typeof w === 'string') : [],
         expiresAt: typeof l.expires_at === 'string' ? l.expires_at : null,
-        claimed: l.claimed === true,
+        claimed: typeof l.state === 'string' ? now !== null && now.state !== 'unopened' : l.claimed === true,
+        ...(typeof l.state === 'string' ? { lasts: { holder: now?.holder ?? null, inUse: now?.state === 'in-use' } } : {}),
     };
 }
 

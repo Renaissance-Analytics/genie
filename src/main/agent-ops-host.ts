@@ -1,9 +1,11 @@
 import { withSkill } from '../core/agent-skill-switches.js';
 import type { RenewTynnKeyAnswer } from '../core/tynn-key-state.js';
+import type { SyncAnswer, SyncChoice, SyncedHere, SyncKey, WaitChoice } from '../core/agent-sync-state.js';
 import { permissionDecisionFor } from '../core/agent-ops.js';
 import { isOsAgent } from '../core/os-agent.js';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { applyWhen, budgetDecision, deletePlan, restartPlan, RESUME_AFTER_USER_RESTART, switchDriverDecision, type ApplyWhen, type BudgetDecision, type DeletePlan, type SwitchDecision } from '../core/agent-ops.js';
+import type { ArchiveOutlook } from '../core/agent-archive.js';
+import { applyWhen, budgetDecision, deletePlan, KEY_HERE, STORED_HANDOFF, restartPlan, RESUME_AFTER_USER_RESTART, switchDriverDecision, type ApplyWhen, type BudgetDecision, type DeletePlan, type SwitchDecision } from '../core/agent-ops.js';
 import { ACCOUNT_BACK, providerLogin } from '../core/provider-login.js';
 import { ACP_PROVIDERS, isAcpProvider, type AcpProvider } from '../core/engine.js';
 import { buildCarryOver, type CarryOver } from '../core/carry-over.js';
@@ -12,12 +14,14 @@ import { withMcpServer } from '../core/agent-mcp.js';
 import { appWakeCapOf, parseAppWakeCap, type AppWakeCap } from '../core/app-inbox.js';
 import type { AgentPermissions, AgentRecord } from '../core/identity.js';
 import { repairedNotice, type ClaudeConfigRepair } from '../core/claude-config-repair.js';
+import { switchedOffNotice, type CodexPutBack, type CodexSwitchOff } from '../core/codex-not-used.js';
 import type { StartRefused } from '../core/start-refused.js';
 import type { StartWhy } from '../core/start-why.js';
 import { parseIssueWatchSetting, type IssueWatchSetting } from '../core/issue-watch.js';
 import type { LiveSession } from '../core/roster.js';
 import type { StopVerdict } from '../core/session.js';
 import { switchTiming, type ModelChoices, type SessionModelState } from '../core/provider-models.js';
+import { agentFiles, type Trashed } from './agent-files.js';
 import { diagnoseAgent, type Diagnosis } from '../core/workspace-model.js';
 
 /**
@@ -51,7 +55,8 @@ export interface AgentOpsPorts {
         setSkillsOff(id: AgentRecord['id'], skillsOff: readonly string[]): Promise<AgentRecord | null>;
         /** What its workspace has off by default. Absent = a registry with no workspace defaults. */
         workspaceMcpOff?(workspaceId: string): readonly string[];
-        setIssueWatch(id: AgentRecord['id'], setting: IssueWatchSetting): Promise<AgentRecord | null>;
+        /** `null` = none of its own. */
+        setIssueWatch(id: AgentRecord['id'], setting: IssueWatchSetting | null): Promise<AgentRecord | null>;
         setPermissions(id: AgentRecord['id'], permissions: AgentPermissions): Promise<AgentRecord | null>;
         setModel(id: AgentRecord['id'], model: string | null): Promise<AgentRecord | null>;
     };
@@ -95,10 +100,20 @@ export interface AgentOpsPorts {
      * new provider (Tynn story #380). Absent = nothing is carried.
      */
     history?(record: AgentRecord): Promise<readonly { readonly event: StreamEvent; readonly at: number | null }[]>;
-    removeDir(path: string): Promise<void>;
+    /** An agent's files, workspace-relative, to the workspace's .trash (agent-trash.ts, Tynn #1275): all of them or none. */
+    toTrash(record: AgentRecord, rels: readonly string[]): Promise<Trashed>;
+    /** A deleted agent is archived in Tynn for everyone (agent-archive.ts, Tynn #1275). Absent = only here. */
+    archive?: {
+        outlook(agentId: string): Promise<ArchiveOutlook>;
+        /** Written down, before it leaves the list. Throws when it could not be. */
+        begin(record: AgentRecord): Promise<{ done(): void; undo(): Promise<void> }>;
+    };
     /** Where `path` really is on disk, symlinks followed (`fs.realpath`); `null` when nothing is there. */
     realPath(path: string): Promise<string | null>;
-    removeHandoff(record: AgentRecord): Promise<void>;
+    /** Their Tynn keys on this computer are taken back (Tynn #1016). Throws when that could not be written down. Absent = none here. */
+    leaveTynn?(ids: readonly string[]): Promise<LeftTynn | void>;
+    /** Has it a Tynn key on this computer? Throws when that cannot be read. Absent = none here. */
+    hasTynnKey?(id: string): Promise<boolean>;
     /**
      * Asking a running agent for a handoff before it is unmounted or deleted (Genie 1's AgentDeleteModal): the ask is a
      * prompt; `landedSince` is whether its `imDone` handoff arrived at or after `sinceMs`; the wait is bounded by `waitMs`.
@@ -123,10 +138,24 @@ export interface AgentOpsPorts {
     applyOnStart?(id: AgentRecord['id']): ApplyWhen;
     /** A new Tynn key for this agent, for this machine's person (Tynn #1289): the click on its page, and nothing else. `revokeUnused`: the button that says it. */
     renewTynnKey?(record: AgentRecord, revokeUnused: boolean): Promise<RenewTynnKeyAnswer>;
+    /** The choice between this machine's value of a setting and Tynn's (Tynn #1005, agent-sync-queue.ts). Absent = nothing is sent from here. */
+    tynnSync?: {
+        resolve(record: AgentRecord, key: SyncKey, choice: SyncChoice, seen: string, apply: (settings: SyncedHere) => Promise<SyncAnswer>): Promise<SyncAnswer>;
+        /** The person's word on what somebody else changed (Tynn #1277); `token` names the line they read. */
+        decide?(record: AgentRecord, choice: WaitChoice, token: string): Promise<SyncAnswer>;
+        startAnew(): Promise<SyncAnswer>;
+    };
+    /** Write what an agent is for to its workspace's project.json. */
+    setPurpose?(record: AgentRecord, purpose: string): Promise<SyncAnswer>;
     /** Claude Code's .claude.json of the account in use (Tynn #1226): the plan, or the repair once `agreed` to. Absent = refused. */
     repairClaudeConfig?(agreed: string | null): Promise<ClaudeConfigRepair>;
     /** One line of Genie's in the agent's chat. Absent = nothing is said there. */
-    chatNotice?(id: AgentRecord['id'], words: string): void;
+    chatNotice?(id: AgentRecord['id'], words: string, switchedOff?: string): void;
+    /** The damaged entry of its workspace's .codex/config.toml (Tynn #1246, codex-config-off.ts). Absent = refused. */
+    codexEntries?: {
+        switchOff(record: AgentRecord, agreed: string | null): Promise<CodexSwitchOff>;
+        putBack(record: AgentRecord, id: string): Promise<CodexPutBack>;
+    };
     /** The host's lifecycle log: a changed setting is one line (Tynn #1053). Absent = nothing is logged; it is never why a write fails. */
     log?(line: string): void;
 }
@@ -221,9 +250,43 @@ export async function repairClaudeConfigFor(ports: Pick<AgentOpsPorts, 'log' | '
     return answer;
 }
 
-function planFor(ports: AgentOpsPorts, record: AgentRecord, outcome: 'unmount' | 'delete', alsoRemoveFrom: readonly string[]): { ok: true; plan: DeletePlan } | Refusal {
+/** The same of a Codex agent's: the damaged entry of its workspace's .codex/config.toml, off after a yes (Tynn #1246). One line in the chat for each, with its Put it back. */
+export async function switchOffCodexEntryFor(ports: Pick<AgentOpsPorts, 'log' | 'codexEntries' | 'chatNotice'> & { registry: Pick<AgentOpsPorts['registry'], 'find'> }, agentId: string, agreed: string | null): Promise<CodexSwitchOff> {
+    const record = ports.registry.find(agentId);
+    if (!record) return UNKNOWN;
+    if (record.provider !== 'codex') return { ok: false, reason: `${record.name} does not run on Codex.` };
+    if (!ports.codexEntries) return { ok: false, reason: 'This Genie cannot do that.' };
+    const answer = await ports.codexEntries.switchOff(record, agreed);
+    if (answer.ok && answer.done) {
+        for (const entry of answer.off) {
+            ports.log?.(`codex entry switched off agent=${record.id} ${entry.setting ? 'setting' : 'server'}=${entry.name}`);
+            ports.chatNotice?.(record.id, switchedOffNotice(entry, entry.file), entry.id);
+        }
+    }
+    return answer;
+}
+
+/** Any agent of the workspace may be the one it is asked on: the file is theirs together. */
+export async function putBackCodexEntryFor(ports: Pick<AgentOpsPorts, 'log' | 'codexEntries' | 'chatNotice'> & { registry: Pick<AgentOpsPorts['registry'], 'find'> }, agentId: string, id: string): Promise<CodexPutBack> {
+    const record = ports.registry.find(agentId);
+    if (!record) return UNKNOWN;
+    if (!ports.codexEntries) return { ok: false, reason: 'This Genie cannot do that.' };
+    const answer = await ports.codexEntries.putBack(record, id);
+    if (answer.ok) {
+        ports.log?.(`codex entry put back agent=${record.id}`);
+        ports.chatNotice?.(record.id, answer.words);
+    }
+    return answer;
+}
+
+async function planFor(ports: AgentOpsPorts, record: AgentRecord, outcome: 'unmount' | 'delete', alsoRemoveFrom: readonly string[]): Promise<{ ok: true; plan: DeletePlan } | Refusal> {
+    let tynnKey: boolean, outlook: ArchiveOutlook = null;
+    // What cannot be read cannot be given back either: said before anything is stopped.
+    try { tynnKey = await ports.hasTynnKey?.(record.id) ?? false; } catch (error) { return { ok: false, reason: notLeft(record.name, error) }; }
+    // Tynn's word on it is for the question: a delete goes on without it, and what is owed waits.
+    if (outcome === 'delete') outlook = await ports.archive?.outlook(record.id).catch(() => 'no-answer' as const) ?? null;
     try {
-        return { ok: true, plan: deletePlan({ outcome, agentName: record.name, personaDir: `.agents/${record.name}`, linkedSystems: ports.linkedSystems(record), alsoRemoveFrom }) };
+        return { ok: true, plan: deletePlan({ outcome, agentName: record.name, personaDir: `.agents/${record.name}`, linkedSystems: ports.linkedSystems(record), alsoRemoveFrom, tynnKey, outlook }) };
     } catch (error) {
         return { ok: false, reason: error instanceof Error ? error.message : String(error) };
     }
@@ -236,7 +299,7 @@ function strictlyInside(root: string, candidate: string): boolean {
 }
 
 /**
- * THE FOLDER A DELETE MAY REMOVE (Genie 1's `resolveAgentDeletion`, main/agents/deletion.ts). Delete is `rm -rf`, so
+ * THE FOLDER A DELETE MAY TAKE AWAY (Genie 1's `resolveAgentDeletion`, main/agents/deletion.ts). It is moved to .trash whole, so
  * the persona folder must be strictly inside the workspace's `.agents/` — by its name (`..`, `.`, an empty name would
  * be the workspace or every agent's files) AND where it really is on disk (a symlinked folder is judged at its
  * target). Anything else is REFUSED before the agent is stopped or forgotten, so a refused delete has changed nothing.
@@ -291,34 +354,72 @@ async function askForHandoff(ports: AgentOpsPorts, record: AgentRecord, outcome:
     return 'landed';
 }
 
+/** Agents were taken off this computer: `done` once they are off its list (agent-tynn-prep.ts `leave`, Tynn #1016). */
+export interface LeftTynn { done(): void }
+export const notLeft = (name: string, error: unknown, keys = 'its Tynn key is'): string => `${name} stays here: Genie could not write down that ${keys} to be taken back. ${error instanceof Error ? error.message : String(error)}`;
+
+/** Why a stopped agent cannot leave yet: something of it still runs. It then stays listed, and keeps its key. */
+export async function stillRunning(host: Pick<AgentOpsPorts['host'], 'ended'>, record: Pick<AgentRecord, 'id' | 'name'>): Promise<string | null> {
+    const verdict = await host.ended(record.id);
+    return verdict && !verdict.verified && verdict.survivors.length > 0 ? `${record.name} did not stop, so it stays here: ${verdict.reason}` : null;
+}
+
+/**
+ * UNMOUNT AND DELETE. An unmount takes the agent off this computer. A delete moves its files to the workspace's .trash first: when
+ * that fails (a file in use on Windows) nothing is deleted or archived, and the person reads why. Then what Tynn is owed is written
+ * down, its key here and its archive for everyone (Tynn #1275), and only then it leaves the list.
+ */
 export async function deleteAgent(ports: AgentOpsPorts, agentId: string, outcome: 'unmount' | 'delete', alsoRemoveFrom: readonly string[], options: { handoff?: boolean } = {}): Promise<{ ok: true; plan: DeletePlan; handoff: HandoffAsk } | Refusal> {
     const record = ports.registry.find(agentId);
     if (!record) return UNKNOWN;
-    const planned = planFor(ports, record, outcome, alsoRemoveFrom);
+    const planned = await planFor(ports, record, outcome, alsoRemoveFrom);
     if (!planned.ok) return planned;
     // Checked BEFORE the stop: a refused delete leaves the agent running and registered, exactly as it was.
     const folder = outcome === 'delete' ? await personaFolderToRemove(ports, record) : ({ ok: true, folder: null } as const);
     if (!folder.ok) return folder;
     const handoff = options.handoff === true ? await askForHandoff(ports, record, outcome) : 'not-asked';
     ports.host.stop(record.id);
-    // Nothing of it stands in for its history again (Tynn #647): the host drops what its ledger last showed.
-    await ports.host.forgetShown?.(record.id);
-    await ports.registry.forget(record.id);
+    const alive = await stillRunning(ports.host, record);
+    if (alive !== null) return { ok: false, reason: alive };
     // A handoff asked for and written is the one thing a delete keeps: Genie 1's "that note survives even though its
     // .agents/ files do not". Without a fresh one, an old note goes with the agent as before.
     const keepNote = handoff === 'landed';
-    if (outcome === 'delete') {
-        if (folder.folder) await ports.removeDir(folder.folder);
-        if (!keepNote) await ports.removeHandoff(record);
+    const trashed: Trashed = outcome === 'delete' && folder.folder !== null
+        ? await ports.toTrash(record, agentFiles(record.name).slice(0, keepNote ? 1 : undefined))
+        : { ok: true, undo: async () => {} };
+    if (!trashed.ok) return { ok: false, reason: `${record.name} is stopped but was not deleted. ${trashed.reason}` };
+    /** It stays after all: its files are put back where they were. */
+    const stays = async (reason: string): Promise<Refusal> => {
+        try { await trashed.undo(); return { ok: false, reason }; }
+        catch (error) { return { ok: false, reason: `${reason} Its files are in the workspace’s .trash: ${error instanceof Error ? error.message : String(error)}` }; }
+    };
+    let archived: { done(): void; undo(): Promise<void> } | undefined;
+    try { if (outcome === 'delete') archived = await ports.archive?.begin(record); }
+    catch (error) { return stays(`${record.name} stays here: Genie could not write down that it is to be archived in Tynn. ${error instanceof Error ? error.message : String(error)}`); }
+    // Its Tynn key here is owed before it is off the list (Tynn #1016): a crash between the two loses neither.
+    let left: LeftTynn | void;
+    try { left = await ports.leaveTynn?.([record.id]); }
+    catch (error) { await archived?.undo().catch(() => {}); return stays(notLeft(record.name, error)); }
+    try { await ports.registry.forget(record.id); }
+    catch (error) {
+        // Off the list already, and only something after that failed: it is gone, as asked.
+        if (ports.registry.find(record.id)) {
+            await archived?.undo().catch(() => {});
+            // Its key is owed to Tynn by now and is taken back; an agent on the list gets another one when it starts.
+            left?.done();
+            const key = left && planned.plan.removes.includes(KEY_HERE) ? ' Its Tynn key here is taken back, and it gets a new one at its next start.' : '';
+            return stays(`${record.name} stays here: Genie could not take it off this computer’s list. ${error instanceof Error ? error.message : String(error)}${key}`);
+        }
     }
+    // Its key first: Tynn then lists none of this computer's among those that still work.
+    left?.done(); archived?.done();
+    // Nothing of it stands in for its history again (Tynn #647): the host drops what its ledger last showed.
+    await ports.host.forgetShown?.(record.id);
     const plan = keepNote && outcome === 'delete'
-        ? { ...planned.plan, removes: planned.plan.removes.filter((r) => r !== STORED_HANDOFF), keeps: [...planned.plan.keeps, STORED_HANDOFF] }
+        ? { ...planned.plan, removes: planned.plan.removes.filter((r) => r !== STORED_HANDOFF), keeps: [...planned.plan.keeps, 'its stored handoff'] }
         : planned.plan;
     return { ok: true, plan, handoff };
 }
-
-/** The delete plan's own words for the handoff note (core/agent-ops `deletePlan`). */
-const STORED_HANDOFF = 'its stored handoff';
 
 export async function switchDriver(ports: AgentOpsPorts, agentId: string, to: string): Promise<SwitchDecision> {
     const record = ports.registry.find(agentId);
@@ -628,6 +729,44 @@ export async function renewTynnKey(ports: AgentOpsPorts, agentId: string, revoke
     const answer = await ports.renewTynnKey(record, revokeUnused);
     // The asker may be on another machine: only this crosses, never the key.
     return answer.ok ? { ok: true, made: answer.made } : { ok: false, reason: answer.reason, ...(answer.state ? { state: answer.state } : {}) };
+}
+
+/**
+ * TWO PEOPLE CHOSE DIFFERENTLY, AND THE PERSON SAYS WHICH (Tynn #1005): the buttons on the agent's page. What is taken from Tynn
+ * goes through the same doors as the agent's own settings, so a provider that is not set up here refuses with its reason.
+ * `anew`: Genie's list could not be read, and is begun again.
+ */
+export async function settleTynnSync(ports: AgentOpsPorts, agentId: string, choice: SyncChoice | WaitChoice | 'anew', key: SyncKey | null, seen: string): Promise<SyncAnswer> {
+    const record = ports.registry.find(agentId);
+    if (!record) return UNKNOWN;
+    if (!ports.tynnSync) return { ok: false, reason: 'This Genie sends no agent settings to Tynn.' };
+    if (choice === 'anew') return ports.tynnSync.startAnew();
+    if (choice === 'allow' || choice === 'keep') return ports.tynnSync.decide?.(record, choice, seen) ?? { ok: false, reason: 'This Genie takes no agent settings from Tynn.' };
+    if (key === null) return { ok: false, reason: 'Say which setting.' };
+    return ports.tynnSync.resolve(record, key, choice, seen, (settings) => putSettings(ports, record.id, settings));
+}
+
+/** Settings put on an agent one after another; the first that is refused ends it, with its reason. */
+export async function putSettings(ports: AgentOpsPorts, agentId: AgentRecord['id'], put: SyncedHere): Promise<SyncAnswer> {
+    const steps: Array<() => Promise<{ ok: boolean; reason?: string }>> = [];
+    const kept = async (written: Promise<AgentRecord | null>) => ((await written) ? { ok: true } : UNKNOWN);
+    if (put.provider !== undefined) steps.push(() => switchDriver(ports, agentId, put.provider!));
+    if (put.model !== undefined) steps.push(() => setModel(ports, agentId, put.model!));
+    if (put.permissions !== undefined) steps.push(() => setPermissions(ports, agentId, put.permissions!));
+    if (put.mode !== undefined) steps.push(async () => (put.mode === 'automated' || put.mode === 'manual' ? setMode(ports, agentId, put.mode) : { ok: false, reason: 'This Genie does not know that mode.' }));
+    if (put.autoApprove !== undefined) steps.push(() => setAutoApprove(ports, agentId, put.autoApprove!));
+    if (put.accessScope !== undefined) steps.push(() => setAccessScope(ports, agentId, put.accessScope!));
+    if (put.skillsOff !== undefined) steps.push(() => kept(ports.registry.setSkillsOff(agentId, put.skillsOff!)));
+    // One this machine has switched on against its workspace is off now, as Tynn has it.
+    if (put.mcpOff !== undefined) steps.push(() => kept(ports.registry.setMcpOff(agentId, put.mcpOff!, (ports.registry.find(agentId)?.mcpOn ?? []).filter((name) => !put.mcpOff!.includes(name)))));
+    if (put.issueWatch !== undefined) steps.push(() => (put.issueWatch === null ? kept(ports.registry.setIssueWatch(agentId, null)) : setIssueWatch(ports, agentId, put.issueWatch)));
+    if (put.purpose !== undefined) steps.push(async () => { const record = ports.registry.find(agentId); return record && ports.setPurpose ? ports.setPurpose(record, put.purpose!) : UNKNOWN; });
+    if (steps.length === 0) return { ok: false, reason: 'This Genie does not know that value.' };
+    for (const step of steps) {
+        const done = await step();
+        if (!done.ok) return { ok: false, reason: done.reason ?? 'It was not changed.' };
+    }
+    return { ok: true };
 }
 
 export async function setAccessScope(ports: AgentOpsPorts, agentId: string, scope: AgentRecord['accessScope']): Promise<{ ok: true; record: AgentRecord } | Refusal> {

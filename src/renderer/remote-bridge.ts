@@ -1,5 +1,7 @@
+import type { ApprovalAnswered } from '../core/approval-answering.js';
 import type { AnswerReply, GuidesReply, RecordReply, ReportReply, ReviewsReply, RunReply, ScopeReply } from '../core/compliance-view.js';
 import type { ActivityFeed } from '../core/activity-feed.js';
+import type { ActivityCleared } from '../core/activity-log.js';
 import { SHARED_SITES_EVENT, type SharedSitesAnswer } from '../core/shared-sites.js';
 import { hasFullControl } from '../core/full-control.js';
 import { fillDeferredVisuals, type VisualPartAnswer, type VisualPostOnWire } from '../core/question-visual-parts.js';
@@ -22,7 +24,8 @@ import { bytesToBase64 } from '../core/mobile.js';
 import { BATON_REFUSAL } from '../core/remote.js';
 import { refusalSkew, shownBuild, welcomeSkew, type HostSkew } from '../core/host-version.js';
 import { CAP_AGENT_WINDOW, CAP_ANSWER_PARTS, capability, hostUpdate, negotiate, offerOf, remoteOffer, supports, type HostUpdateAnswer, type HostUpdateView, type Negotiated, type ProtocolOffer } from '../core/protocol-version.js';
-import { CAP_ELEVATION_PROMPT, ELEVATION_ANSWER_METHOD, ELEVATION_EVENT, elevationPromptEvent } from '../core/elevation.js';
+import { CAP_HOST_ERRORS } from '../core/host-errors.js';
+import { CAP_ELEVATION_PROMPT, CAP_IDENTITY_PROMPT, ELEVATION_ANSWER_METHOD, ELEVATION_EVENT, elevationPromptEvent } from '../core/elevation.js';
 import { UPLOAD_CHUNK_BYTES, WindowReceiver, type WindowCursor, type WindowRows } from '../core/mobile-wire.js';
 import type { TimedEvent } from '../core/stream-view.js';
 import type { BlobClient, BlobInfo, BlobChunk } from '../core/local-blobs.js';
@@ -41,6 +44,8 @@ import type { QuestionMedia } from '../core/question-media.js';
 import type { SavePreview, SaveResult } from '../core/workspace-save.js';
 import { readTypingEvent } from '../core/typing-mirror.js';
 import { onlyLook } from '../core/only-look.js';
+import type { LockedOut } from '../core/machine-lock.js';
+import type { AccountKeyRequest, KeepKeyResult } from '../core/account-key.js';
 import type { AccountsSnapshot } from '../core/accounts-view.js';
 import type { CouncilAnswer, CouncilsView, ProposalView } from '../core/council-page.js';
 import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
@@ -69,6 +74,8 @@ export interface RemoteState {
     readonly driving: boolean;
     readonly locked: boolean;
     readonly lastRefusal: string | null;
+    /** The machine is locked and lets this device in again once it is unlocked (Tynn #1351); said with why, and where. */
+    readonly lockedOut?: LockedOut | null;
     /** The last refusal was for lack of the baton: the window offers Take control beside it (Tynn #529). */
     readonly needsBaton?: boolean;
     /** Who took control from this window, until it drives again (Tynn #529); `null` otherwise. */
@@ -175,7 +182,8 @@ export interface RemoteOptions {
     /**
      * THIS CLIENT SHOWS GENIE'S PASSWORD PROMPT (Tynn #973): it says so in its hello (CAP_ELEVATION_PROMPT), and the host
      * asks it, and only it, for the administrator password of an elevated step it clicked. The main window and a window
-     * driving another machine; never a phone or the question window.
+     * driving another machine; never a phone or the question window. The same windows are shown the errors the host survived
+     * (CAP_HOST_ERRORS, Tynn #1362).
      */
     readonly elevationPrompt?: true;
 }
@@ -228,7 +236,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
     /** Which method each pending call asked: an older host's bare refusal names the method, never the id (Tynn #894). */
     const pendingMethods = new Map<number, string>();
     let nextId = 0;
-    const offer = options.protocol ?? remoteOffer('client', null, options.elevationPrompt ? [capability(CAP_ELEVATION_PROMPT, 1)] : []);
+    const offer = options.protocol ?? remoteOffer('client', null, options.elevationPrompt ? [capability(CAP_ELEVATION_PROMPT, 1), capability(CAP_IDENTITY_PROMPT, 1), capability(CAP_HOST_ERRORS, 1)] : []);
     let closed = false;
     const events = new Map<string, Set<(payload: unknown) => void>>();
     const on = (channel: string, listener: (payload: unknown) => void): (() => void) => {
@@ -280,6 +288,9 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
                     void call('baton.watch');
                     // On view only (Tynn #732) the host refuses the baton: it is not asked for.
                     if (m.viewOnly !== true) void control('baton.take');
+                } else if (phone && options.companion === undefined) {
+                    // A phone does not drive by itself, and is told all the same, so what it shows of blocked changes is so now (Tynn #1355).
+                    void call('baton.watch').then(refreshBaton);
                 }
                 return;
             }
@@ -307,6 +318,8 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
                     return;
                 }
                 if (state.pairing) setState({ pairing: null });
+                // Only a device that is paired comes in again by itself: one that typed a PIN is told the words, and stays at the form.
+                if (m.code === 'locked' && (state.connected || auth.kind !== 'pin')) setState({ lockedOut: { reason: m.reason, url: m.unlockAt ?? null } });
                 if (!state.connected) resolveReady({ ok: false, reason: m.reason });
                 else setState({ lastRefusal: m.reason });
                 return;
@@ -632,8 +645,19 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         // says `unsupported`) is shown as nothing known, a refusal in its words, and an offer not dismissed.
         accounts: async () => { const r = await call('accounts.list'); return r.ok ? (r.value as AccountsSnapshot | null) : null; },
         accountsAct: (action: AccountsAction) => answer<AccountsActResult>('accounts.act', action),
+        keepAccountKey: (request: AccountKeyRequest, key: string) => answer<KeepKeyResult>('accounts.keepKey', request, key),
         dismissSwitchOffer: async (id: string) => { const r = await call('accounts.dismissOffer', id); return r.ok && r.value === true; },
         // THE COUNCILS (Tynn #867): what the host answers this caller; a refusal is thrown in the host's words. The host says they changed.
+        ...(local ? { access: {
+            read: () => read('access.read'),
+            newLink: (input) => answer('access.newLink', { workspaceId: input.workspaceId, capability: input.capability, expiresInDays: input.expiresInDays }),
+            endLink: (id) => answer('access.endLink', id),
+            takeAway: (person) => answer('access.takeAway', { id: person.id, by: person.by }),
+            lock: () => answer('access.lockMachine'),
+            letFewerIn: (code) => answer('access.letIn', code),
+            remove: () => answer('access.remove'),
+            addAgain: () => answer('access.addAgain'),
+        } } : {}),
         councils: {
             overview: async (more) => { const r = await call('councils.overview', ...(more ? [more] : [])); if (!r.ok) throw new Error(r.reason); return r.value as CouncilsView | null; },
             proposal: async (council, ref) => { const r = await call('councils.proposal', council, ref); if (!r.ok) throw new Error(r.reason); return r.value as ProposalView | null; },
@@ -649,11 +673,12 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
          * THE ACTIVITY HISTORY (Tynn #1139): genie-host's log, read whole as this person has it, and what this person saw,
          * posted. The host says it changed (this machine's windows on their own channel); the window reads it again, and
          * once as it binds, so a window that reconnected to a restarted host reads what that host kept. A host that cannot
-         * answer (an older one says `unsupported`) is no history, and nothing is seen.
+         * answer (an older one says `unsupported`) is no history, and nothing is seen; a clear is refused in words, and the rows stay.
          */
         activityLog: {
             list: async () => { const r = await call('activityLog.list'); return r.ok && Array.isArray(r.value) ? (r.value as SoundCues) : null; },
             see: async (what) => { const r = await call('activityLog.see', what); return r.ok && r.value === true; },
+            clear: (ids) => answer<ActivityCleared>('activityLog.clear', { ids }),
             subscribe: (onChange) => {
                 let live = true;
                 const off = on(local ? LOCAL_EVENTS.activityLog : ACTIVITY_LOG_EVENT, () => { if (live) onChange(); });
@@ -714,9 +739,6 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         resumeLimit: (agentId) => answer<{ ok: true } | { ok: false; reason: string }>('resumeLimit', agentId),
         // SIGN-INS (Tynn #896): the provider's own login, started on the host; the host's owner only.
         providerLogin: (agentId) => answer<SignInResult>('providerLogin', agentId),
-        // The design sign-in is the machine's one (Tynn #480): the agent that offered it names nothing more.
-        designLogin: () => answer<SignInResult>('logins.design'),
-        designSignIn: () => answer<SignInResult>('logins.design'),
         switchAccount: (provider, choose) => answer<SignInResult>('accounts.switch', provider, choose ?? null),
         // The banner's crash report (Tynn #897, 2c-2): genie-host's, for its owner, from any machine.
         crashReport: {
@@ -746,12 +768,13 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             // on the host (genie#1356 refuses those): the host hands them to the composer's own attach path.
             ? promptWithFiles(agentId, text, attachments)
             : call('prompt', agentId, text).then((r) => {
-            if (!r.ok) { setState({ lastRefusal: r.reason }); return { ok: false }; }
-            return { ok: (r.value as { ok?: boolean } | null)?.ok === true };
+            // With why, or a phone says that the agent is not running (Tynn #1351).
+            if (!r.ok) { setState({ lastRefusal: r.reason }); return { ok: false, reason: r.reason }; }
+            return promptAnswer(r.value);
         }),
         resolvePrompt: (agentId, promptId, action) => answer<{ ok: true }>('resolvePrompt', agentId, promptId, action),
         // The host's reply ends the answer's flight and a refusal is said on the card (core/approval-answering.ts).
-        answerApproval: (agentId, optionId, note) => answer<{ ok: true }>('answerApproval', agentId, optionId, note ?? ''),
+        answerApproval: (agentId, optionId, note, request) => answer<ApprovalAnswered>('answerApproval', agentId, optionId, note, ...(request ? [request] : [])),
         addAgent: (workspaceId, input) => answer<{ ok: true; id: string }>('addAgent', workspaceId, input),
         // A Take over the host refused is said to the person, never dropped (Tynn #529).
         takeOver: async (agentId) => {
@@ -776,6 +799,8 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             tynnOwnerOptions: () => answer('workspaces.tynnOwnerOptions'),
             createTynnProject: (input) => answer('workspaces.createTynnProject', input),
             importedAgents: (workspaceId) => answer('workspaces.importedAgents', workspaceId),
+            restoreAgent: (workspaceId, remoteId) => answer('workspaces.restoreAgent', workspaceId, remoteId),
+            settleLeaving: (workspaceId, id, choice) => answer('workspaces.settleLeaving', workspaceId, id, choice),
             adoptAgent: (workspaceId, name, accepted) => answer('workspaces.adoptAgent', workspaceId, name, ...(accepted ? [accepted] : [])),
             previewAddFromTynn: (projectId, parent) => answer('workspaces.previewAddFromTynn', projectId, parent),
             confirmAddFromTynn: (parent, projectId) => answer('workspaces.confirmAddFromTynn', parent, projectId),
@@ -811,6 +836,8 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
             restart: (agentId, kind) => answer('agents.restart', agentId, kind),
             previewDelete: (agentId, outcome, also) => answer('agents.previewDelete', agentId, outcome, [...also]),
             repairClaudeConfig: (agentId, agreed) => answer('agents.repairClaudeConfig', agentId, agreed),
+            switchOffCodexEntry: (agentId, agreed) => answer('agents.switchOffCodexEntry', agentId, agreed),
+            putBackCodexEntry: (agentId, id) => answer('agents.putBackCodexEntry', agentId, id),
             delete: (agentId, outcome, also, handoff) => answer('agents.delete', agentId, outcome, [...also], handoff === true),
             switchDriver: (agentId, to) => answer('agents.switchDriver', agentId, to),
             setBudget: (agentId, usd) => {
@@ -833,6 +860,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
                 ? Promise.resolve({ ok: false, reason: 'a model is a name, or null for the provider default' })
                 : answer('agents.setModel', agentId, model),
             renewTynnKey: (agentId, revokeUnused) => answer('agents.renewTynnKey', agentId, revokeUnused === true),
+            settleTynnSync: (agentId, choice, key, seen) => answer('agents.settleTynnSync', agentId, choice, key, seen),
             models: (agentId, refresh) => answer('agents.models', agentId, refresh === true),
             diagnose: (agentId) => answer('agents.diagnose', agentId),
             toolOutput: (agentId, toolCallId) => answer('agents.toolOutput', agentId, toolCallId),
@@ -949,7 +977,11 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         }
         const r = await call('prompt', agentId, text, refs);
         if (!r.ok) { unstage(refs.map((x) => x.staged)); setState({ lastRefusal: r.reason }); return { ok: false, reason: r.reason }; }
-        const v = r.value as { ok?: boolean; reason?: string; held?: true } | null;
+        return promptAnswer(r.value);
+    }
+    /** What became of a message there: its reason when it did not go, and whether that is a wait. */
+    function promptAnswer(value: unknown): { ok: boolean; reason?: string; held?: true } {
+        const v = value as { ok?: boolean; reason?: string; held?: true } | null;
         return v?.ok === true ? { ok: true } : { ok: false, ...(v?.reason ? { reason: v.reason } : {}), ...(v?.held ? { held: true } : {}) };
     }
 

@@ -72,7 +72,7 @@ export function reachDeckItems(input: ReachInput): DeckItem[] {
         },
         forwardedFrom: null,
         why: `Your computer asks once for administrator permission: Genie ${what}. Until then the site works in Genie’s browser.`,
-        ...(hosts ? { detail: hosts.manualBlock } : {}),
+        ...(hosts ? { detail: hosts.manualBlock, detailAs: 'output' as const } : {}),
     }];
 }
 

@@ -1,5 +1,6 @@
 import { appWakeCapOf } from '../core/app-inbox.js';
 import { chatCommsOf } from '../core/chat-view.js';
+import type { CodexNotUsed } from '../core/codex-not-used.js';
 import type { AgentId, AgentRecord } from '../core/identity.js';
 import type { InboxMessage } from './inbox-store.js';
 import { issueWatchPrefsFor } from '../core/issue-watch.js';
@@ -7,6 +8,7 @@ import type { TakeOverProbe } from '../core/observed.js';
 import { sessionCostOf } from '../core/stream-view.js';
 import { lastNumberedTurn } from '../core/turn-numbers.js';
 import type { TynnKeyState } from '../core/tynn-key-state.js';
+import type { AgentSyncView } from '../core/agent-sync-state.js';
 import type { AgentDetail } from '../renderer/bridge.js';
 import type { AgentEngine } from './agent-engine.js';
 import { raisesApprovals } from './session-host.js';
@@ -34,6 +36,10 @@ export interface AgentDetailPorts {
     readonly providerSignedIn?: (provider: string) => boolean;
     /** What is the matter with its Tynn key on this machine (Tynn #1289); null or absent = nothing known to be. */
     readonly tynnKeyState?: (agentId: string) => TynnKeyState | null;
+    /** The entries of its workspace's .codex/config.toml that Genie switched off (Tynn #1246). */
+    readonly codexSwitchedOff?: (record: AgentRecord) => readonly CodexNotUsed[];
+    /** How its settings stand with Tynn (Tynn #1005); null or absent = nothing to say. */
+    readonly tynnSync?: (agentId: string) => AgentSyncView | null;
 }
 
 export function agentDetailFor(ports: AgentDetailPorts, agentId: AgentId): AgentDetail | null {
@@ -46,6 +52,9 @@ export function agentDetailFor(ports: AgentDetailPorts, agentId: AgentId): Agent
     // Read FIRST: the first read is what asks the engine for the ledger, and what it then says of it is about this read.
     const rows = host.ledgerFor(record.id);
     const tynnKey = ports.tynnKeyState?.(record.id) ?? null;
+    const tynnSync = ports.tynnSync?.(record.id) ?? null;
+    // Of Codex's own files, which only a Codex agent reads.
+    const notUsed: readonly CodexNotUsed[] = record.provider !== 'codex' ? [] : [...(ports.codexSwitchedOff?.(record) ?? []), ...(record.mcpLeftOut ?? []).map(({ name, file }) => ({ kind: 'left-out' as const, name, file }))];
     return {
         agent: {
             id: record.id,
@@ -71,6 +80,7 @@ export function agentDetailFor(ports: AgentDetailPorts, agentId: AgentId): Agent
             ...(record.skillsOff && record.skillsOff.length > 0 ? { skillsOff: record.skillsOff } : {}),
             ...(record.mcpSeen && record.mcpSeen.length > 0 ? { mcpSeen: record.mcpSeen } : {}),
             ...(record.mcpOn && record.mcpOn.length > 0 ? { mcpOn: record.mcpOn } : {}),
+            ...(notUsed.length > 0 ? { codexNotUsed: notUsed } : {}),
             // What its workspace has off by default, which it inherits where it made no choice.
             ...((ports.registry.workspaceMcpOff?.(record.workspaceId) ?? []).length > 0 ? { workspaceMcpOff: ports.registry.workspaceMcpOff!(record.workspaceId) } : {}),
             // What it hears from IssueWatch now: its own setting, or the default its place in the workspace gives it (Tynn #806).
@@ -102,6 +112,7 @@ export function agentDetailFor(ports: AgentDetailPorts, agentId: AgentId): Agent
         // Its provider's CLI is signed out (Tynn #698): the Agent view offers Log in beside Start.
         ...(ports.providerSignedIn && !ports.providerSignedIn(record.provider) ? { providerSignedOut: true } : {}),
         ...(tynnKey ? { tynnKey } : {}),
+        ...(tynnSync ? { tynnSync } : {}),
         takeOver,
         // Its AgentInbox mail — with other agents AND the person (an FTQ answer is the person's) — for the mail rows in its
         // chat (core/chat-view.ts `chatCommsOf`).

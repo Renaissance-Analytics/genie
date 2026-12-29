@@ -89,7 +89,7 @@ function fakes(defaultEnvFile?: () => string) {
             setAsleep: async () => true,
             forgetWorkspace: async () => null,
         },
-        host: { probe: () => null, prompt: () => true, stop: () => true },
+        host: { probe: () => null, prompt: () => true, stop: () => true, ended: async () => null },
         attention: { finished: () => [] },
         terminals: { list: () => [], close: () => true },
         supervisor: { list: () => [], stop: () => true },

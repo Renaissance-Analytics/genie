@@ -54,16 +54,15 @@ describe('repo changes', () => {
     });
 });
 
-describe('adopting and reattaching agents', () => {
-    const agents = importedAgents({ files: [{ folder: 'atlas' }], configs: {}, registered: [] });
-    it('the adopt notice is not a line on the page', () => {
-        const html = renderToStaticMarkup(<ImportedAgentsView workspaceName="Acme" path="/w/acme" agents={agents} busy={null} notice="atlas is registered." error={null} onAdopt={noop} onOpen={noop} />);
-        expect(html).not.toContain('atlas is registered.');
-        expect(html).not.toContain('data-imported-agents-notice');
-    });
-    it('the reattach notice is not a line on the page', () => {
-        const html = renderToStaticMarkup(<AgentRosterView registered={[]} onDisk={agents} busy={null} notice="atlas is registered." error={null} onReattach={noop} />);
-        expect(html).not.toContain('atlas is registered.');
+describe('mounting agents (Tynn #1016)', () => {
+    it('a row stays in its place when its agent is mounted: nothing is put in above it', () => {
+        const agents = importedAgents({ files: [{ folder: 'atlas' }, { folder: 'bolt' }], configs: {}, registered: [] });
+        const order = (html: string) => [...html.matchAll(/data-agent-row="([^"]+)"/g)].map((m) => m[1]);
+        const before = renderToStaticMarkup(<AgentRosterView workspaceId="acme" registered={[]} onDisk={agents} error={null} onMount={noop} />);
+        const after = renderToStaticMarkup(<AgentRosterView workspaceId="acme" registered={[{ id: 'b', name: 'bolt', provider: 'claude' }]} onDisk={agents} error={null} onMount={noop} onUnmount={noop} />);
+        expect(order(before)).toEqual(['atlas', 'bolt']);
+        expect(order(after)).toEqual(['atlas', 'bolt']);
+        expect(order(renderToStaticMarkup(<ImportedAgentsView workspaceId="acme" workspaceName="Acme" path="/w/acme" agents={agents} mounted={{ atlas: '' }} onMount={noop} onOpen={noop} />))).toEqual(['atlas', 'bolt']);
     });
 });
 

@@ -1,8 +1,9 @@
 import { updateAction } from '../../core/host-actions.js';
+import { editFrom } from '../../core/files-panel.js';
 import { HostButton } from './HostButton.js';
 import { trayOf } from '../../core/row-tray.js';
 import type { QuestionImageDraft } from '../../core/question-images.js';
-import { ageLabel, revealOf, type Reveal } from '../../core/reveal.js';
+import { revealOf, type Reveal } from '../../core/reveal.js';
 import { ARC_WINDOW_SECONDS, arcsFor, type Point, type Rect } from '../../core/flight-arcs.js';
 import { FlightPaths } from './FlightPaths.js';
 import { ActivityLight, Button, Dropdown, Icon, Popover, Tabs } from '@particle-academy/react-fancy';
@@ -19,6 +20,7 @@ import { useSoundCues } from '../sound-cues-context.js';
 import { AccountsChip } from './AccountsChip.js';
 import type { AccountsSnapshot } from '../../core/accounts-view.js';
 import type { AccountsAction, AccountsActResult } from '../../core/account-settings.js';
+import type { OnKeepKey } from './AccountKey.js';
 import type { Theirs } from '../working.js';
 import { offerWords, type SwitchOffer } from '../../core/switch-offer.js';
 import { WORKSPACE_PULSE } from './Sidebar.js';
@@ -29,6 +31,7 @@ import { useDashboardFilter, useNeedsYouFilter } from '../dashboard-filter.js';
 import { DAY_MS, deckBand, dismissableOlderThan, dismissableStale, signalStrip, type DeckItem, type SignalAction, type SignalKind, type SignalState } from '../../core/deck.js';
 import type { ApprovalAnswering } from '../../core/approval-answering.js';
 import { groupWaiting, needsYouChipCount, needsYouRows, waitingBadges, withoutGone, type WaitingBadge, type WaitingKind } from '../../core/waiting.js';
+import { firstCouncilDeckId } from '../../core/council-deck.js';
 import { DeckRow, type RowProps } from './DeckRow.js';
 import type { RefusedAnswer } from '../../core/sent-answers.js';
 import { activityTabCounts, type ActivityFilter } from '../../core/activity.js';
@@ -40,7 +43,7 @@ import {
     contextOf,
     dashboardColumns,
     dashboardGridTemplate,
-    fitColumns,
+    fitBoard,
     type DashboardColumn,
     fixRoute,
     dashboardRows,
@@ -113,6 +116,8 @@ const NO_ITEMS: readonly DeckItem[] = [];
  * columns this board has), not a styling choice a class could name.
  */
 const SUBGRID = 'col-span-full grid grid-cols-subgrid';
+/** What opens under a row is as wide as the board and says nothing of how wide the columns are: a long command made the page scroll sideways (Tynn #1337). */
+const OPENED = 'col-span-full contain-inline-size';
 const ROW_EDGE = 'border-l-2 pl-7 pr-5';
 
 /** Dot colour carries STATE. Shape (below) carries what Genie can see. */
@@ -165,7 +170,7 @@ const DELIVERY_ICON: Record<Delivery['kind'], string> = {
  * counts appear only when they came from a real diff, which is why they are nullable rather
  * than defaulted to zero.
  */
-function DeliveryCell({ delivery }: { delivery: Delivery | null }) {
+function DeliveryCell({ delivery, root }: { delivery: Delivery | null; root?: string | undefined }) {
     // No delivery renders an EMPTY cell — not a dash, not "none", not a synthesised
     // timestamp. The agent has produced nothing yet, and every one of those alternatives
     // would be an invention the reader would believe.
@@ -175,7 +180,7 @@ function DeliveryCell({ delivery }: { delivery: Delivery | null }) {
     return (
         <div data-delivery={delivery.kind} title={delivery.sub ? `${delivery.main} · ${delivery.sub}` : delivery.main} className="flex min-w-0 items-center gap-2">
             <Icon name={DELIVERY_ICON[delivery.kind]} size="sm" className="shrink-0 text-[var(--fg-3)]" />
-            <span className={`truncate text-xs ${mono ? 'font-mono' : ''}`}>{delivery.main}</span>
+            <span className={`truncate text-xs ${mono ? 'font-mono' : ''}`}>{delivery.kind === 'file' ? editFrom(root, delivery.main) : delivery.main}</span>
             {delivery.sub ? (
                 <span className="min-w-0 flex-1 truncate text-xs text-[var(--fg-3)]">{delivery.sub}</span>
             ) : null}
@@ -193,9 +198,9 @@ function DeliveryCell({ delivery }: { delivery: Delivery | null }) {
 /** The 32px agent row. */
 /** The badges' colours: an approval blocks an agent (amber), a question is the person's to answer (violet), the rest are quiet. */
 const BADGE_TONE: Record<WaitingKind, string> = {
-    approval: 'border-[var(--warning)]/50 bg-[var(--warning)]/10 text-[var(--warning)]',
-    question: 'border-[var(--accent)]/50 bg-[var(--accent)]/10 text-[var(--accent)]',
-    mail: 'border-[var(--success)]/40 bg-[var(--success)]/10 text-[var(--success)]',
+    approval: 'border-[var(--warning)]/50 bg-[var(--warning)]/10 text-[var(--warning-text)] dark:border-[var(--warning)]/50 dark:bg-[var(--warning)]/10 dark:text-[var(--warning-text)] dark:hover:bg-[var(--warning)]/15',
+    question: 'border-[var(--accent)]/50 bg-[var(--accent)]/10 text-[var(--accent-text)] dark:border-[var(--accent)]/50 dark:bg-[var(--accent)]/10 dark:text-[var(--accent-text)] dark:hover:bg-[var(--accent)]/15',
+    mail: 'border-[var(--success)]/40 bg-[var(--success)]/10 text-[var(--success-text)] dark:border-[var(--success)]/40 dark:bg-[var(--success)]/10 dark:text-[var(--success-text)] dark:hover:bg-[var(--success)]/15',
     todo: 'border-[var(--border-2)] text-[var(--fg-2)]',
     genie: 'border-[var(--border-2)] text-[var(--fg-2)]',
     stale: 'border-[var(--border-2)] text-[var(--fg-3)]',
@@ -206,7 +211,7 @@ const BADGE_TONE: Record<WaitingKind, string> = {
  * the items under the row - one click to see them, one to answer, no page change. The row's own click opens the chat, so
  * these stop it.
  */
-function WaitingBadges({ owner, badges, open, onToggle }: { owner: string; badges: readonly WaitingBadge[]; open: boolean; onToggle: () => void }) {
+function WaitingBadges({ owner, badges, open, short, onToggle }: { owner: string; badges: readonly WaitingBadge[]; open: boolean; short: boolean; onToggle: () => void }) {
     return (
         <span data-waiting-badges={owner} className="flex shrink-0 items-center gap-1">
             {badges.map((badge) => (
@@ -216,11 +221,13 @@ function WaitingBadges({ owner, badges, open, onToggle }: { owner: string; badge
                     size="xs"
                     data-waiting-badge={badge.kind}
                     aria-expanded={open}
-                    title={open ? 'Hide what is waiting' : 'Show what is waiting'}
+                    title={`${short ? `${badge.label}. ` : ''}${open ? 'Hide what is waiting' : 'Show what is waiting'}`}
+                    // Its count alone where the board has no room for the words (Tynn #1337): the name stays whole.
+                    {...(short ? { 'aria-label': badge.label } : {})}
                     onClick={(event) => { event.stopPropagation(); onToggle(); }}
                     className={`rounded-full border px-2 py-0 text-[11px] ${BADGE_TONE[badge.kind]}`}
                 >
-                    {badge.label}
+                    {short ? badge.count : badge.label}
                 </Button>
             ))}
         </span>
@@ -230,9 +237,9 @@ function WaitingBadges({ owner, badges, open, onToggle }: { owner: string; badge
 /** An agent's items (or the Genie row's), opened under its row: the Deck's own rows, with their own actions. */
 function WaitingItems({ owner, items, row }: { owner: string; items: readonly DeckItem[]; row: RowProps }) {
     return (
-        <div data-waiting-items={owner} className="col-span-full border-b border-[var(--border-1)] bg-[var(--bg-1)]">
+        <div data-waiting-items={owner} className={`${OPENED} border-b border-[var(--border-1)] bg-[var(--bg-1)]`}>
             <div className="ml-5 border-l-2 border-[var(--accent)]/50">
-                {items.map((item) => <DeckRow key={item.id} item={item} {...row} />)}
+                {items.map((item) => <DeckRow key={firstCouncilDeckId(item.id)} item={item} {...row} />)}
             </div>
         </div>
     );
@@ -242,13 +249,13 @@ function WaitingItems({ owner, items, row }: { owner: string; items: readonly De
  * THE ROW TRAY (§4.1 `Space`): under its row, read-only plus three doors. Sections the row did not measure are not
  * drawn. Nothing here approves, denies or composes — the Deck resolves; the Dashboard shows.
  */
-function RowTrayView({ row, onNavigate, onTerminal }: { row: AgentRow; onNavigate: (route: string) => void; onTerminal?: (() => void | Promise<WindowOpened>) | undefined }) {
+function RowTrayView({ row, root, onNavigate, onTerminal }: { row: AgentRow; root?: string | undefined; onNavigate: (route: string) => void; onTerminal?: (() => void | Promise<WindowOpened>) | undefined }) {
     const tray = trayOf(row);
     // `Terminal →` (Tynn #857) opens a shell in the workspace through the row's terminal opener; absent = disabled, never a page.
     const terminal = useTerminalOpener(onTerminal);
     const k = (n: number) => `${Math.round(n / 1000)}k`;
     return (
-        <div data-row-tray={row.id} className="col-span-full flex flex-col gap-3 border-b border-[var(--border-1)] bg-[var(--bg-1)] py-3 pl-7 pr-5 text-[12px]">
+        <div data-row-tray={row.id} className={`${OPENED} flex flex-col gap-3 border-b border-[var(--border-1)] bg-[var(--bg-1)] py-3 pl-7 pr-5 text-[12px]`}>
             {tray.target ? (
                 <div data-tray-section="target" className="flex flex-col gap-0.5">
                     <span className="text-[11px] font-semibold uppercase tracking-[.04em] text-[var(--fg-4)]">Target</span>
@@ -258,7 +265,7 @@ function RowTrayView({ row, onNavigate, onTerminal }: { row: AgentRow; onNavigat
             {tray.delivered ? (
                 <div data-tray-section="delivered" className="flex flex-col gap-0.5">
                     <span className="text-[11px] font-semibold uppercase tracking-[.04em] text-[var(--fg-4)]">Delivered</span>
-                    <DeliveryCell delivery={row.delivery} />
+                    <DeliveryCell delivery={row.delivery} root={root} />
                 </div>
             ) : null}
             {tray.context ? (
@@ -300,7 +307,7 @@ function useTerminalOpener(onTerminal: (() => void | Promise<WindowOpened>) | un
     return { failed, open };
 }
 
-function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFault, workspacePulsed = false, onLocateRepo, onLocateFolder, onOpenWorkspace, onOpen, onFix, focused = false, reveal = null, onReveal, onArc, emoji, windows, waiting, switchOffer }: {
+function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFault, workspacePulsed = false, onLocateRepo, onLocateFolder, onOpenWorkspace, onOpen, onFix, focused = false, reveal = null, onReveal, onArc, emoji, windows, waiting, root, switchOffer }: {
     row: AgentRow;
     /** The columns this board draws (core/dashboard-view.ts `dashboardColumns`): a cell is drawn for each, and only those. */
     columns: readonly DashboardColumn[];
@@ -322,14 +329,15 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
     /** The same hover draws the flight paths (Tynn #750): enter and move carry the pointer. */
     onArc?: { enter: (id: string, event: ReactMouseEvent) => void; move: (event: ReactMouseEvent) => void; leave: () => void } | undefined;
     /** What waits on this agent: its badges, and whether its items are open under the row. Absent = nothing waits (or no Deck). */
-    waiting?: { badges: readonly WaitingBadge[]; open: boolean; onToggle: () => void } | undefined;
+    waiting?: { badges: readonly WaitingBadge[]; open: boolean; short: boolean; onToggle: () => void } | undefined;
     /** The windows column (Tynn #706): absent = this row has none (Genie's own, or a workspace this window may not open). */
     windows?: { onTerminal?: (() => void | Promise<WindowOpened>) | undefined; onFiles?: (() => void) | undefined } | undefined;
+    /** Its workspace's folder: an edited file in it is said by its path from there (Tynn #1306). */
+    root?: string | undefined;
     /** Its provider's standing switch offer (Tynn #483): one click starts the switch. Absent = none. */
     switchOffer?: { offer: SwitchOffer; onSwitch: (provider: string, choose?: string) => void } | undefined;
 }) {
     const role = reveal ? (reveal.focus === row.id ? 'focus' : reveal.peers[row.id] ? 'peer' : 'dim') : null;
-    const peerLink = role === 'peer' ? reveal!.peers[row.id]! : null;
     const status = statusOf(row);
     const target = targetOf(row);
     const comms = commsOf(row);
@@ -386,8 +394,9 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
             </div> : null}
             <div data-column="status" className="flex min-w-0 items-center gap-1.5">
                 <span className={`shrink-0 font-medium ${STATUS_TONE[status.tone]}`}>{status.word}</span>
-                {waiting ? <WaitingBadges owner={row.id} badges={waiting.badges} open={waiting.open} onToggle={waiting.onToggle} /> : null}
-                {status.detail ? <span className="truncate text-xs text-[var(--fg-3)]" title={status.title ?? status.detail}>{status.detail}</span> : null}
+                {waiting ? <WaitingBadges owner={row.id} badges={waiting.badges} open={waiting.open} short={waiting.short} onToggle={waiting.onToggle} /> : null}
+                {/* It takes what is left and asks for none: the column is as wide as the word and the badges (Tynn #1337). */}
+                {status.detail ? <span className="w-0 grow truncate text-xs text-[var(--fg-3)]" title={status.title ?? status.detail}>{status.detail}</span> : null}
             </div>
 
             {has('target') ? <div data-column="target" className="flex min-w-0 items-center gap-2">
@@ -435,7 +444,7 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
                 ) : null}
             </div> : null}
 
-            {has('delivery') ? <div data-column="delivery" className="min-w-0"><DeliveryCell delivery={row.delivery} /></div> : null}
+            {has('delivery') ? <div data-column="delivery" className="min-w-0"><DeliveryCell delivery={row.delivery} root={root} /></div> : null}
 
             {/*
              * Comms. Absent for observed and remote agents, and absent when the count could
@@ -452,10 +461,7 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
                 className="flex items-center gap-1.5 text-xs text-[var(--fg-2)]"
                 {...(comms && comms.count > 0 && onReveal ? { onMouseEnter: (event: ReactMouseEvent) => { onReveal(row.id); onArc?.enter(row.id, event); }, onMouseMove: (event: ReactMouseEvent) => onArc?.move(event), onMouseLeave: () => { onReveal(null); onArc?.leave(); } } : {})}
             >
-                {peerLink ? (
-                    // A peer in the reveal: its link to the focused row — messages · age of the newest.
-                    <span data-peer-link={row.id} className="font-mono text-[11px] text-[var(--violet-400)]">{`↔ ${peerLink.count} · ${ageLabel(peerLink.ageSeconds)}`}</span>
-                ) : comms ? (
+                {comms ? (
                     <>
                         <Icon name="users" size="sm" className="shrink-0 text-[var(--fg-4)]" />
                         <span className="font-mono tabular-nums">{comms.count}</span>
@@ -598,7 +604,7 @@ export interface DashboardWaiting {
     items: readonly DeckItem[];
     signals: SignalState;
     /** The answer in flight, if any - which agent's (core/approval-answering.ts): only THAT agent's row refuses a second press. */
-    answering: ApprovalAnswering | null;
+    answering: readonly ApprovalAnswering[] | null;
     /** `note`: the person's words with an approval's answer; absent = none. */
     onAnswer: (item: DeckItem, optionId: string, note?: string) => void;
     /** Open the item's agent (its chat). */
@@ -824,7 +830,8 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
     const legend = rows.some((row) => row.fidelity !== 'declared');
     // The columns this board draws (Tynn #769): only those some shown row fills; the windows column when any row opens windows.
     // And of those, the ones that FIT the table as measured (beside genie's chat the board is ~400 px): least needed dropped first.
-    const columns = fitColumns(dashboardColumns(shown, { windows: shown.some(opensWindows) }), { width: boardWidth ?? tableWidth, names: shown.map((row) => row.name) });
+    const badgesOf = (row: AgentRow) => waitingBadges(groups.byAgent.get(row.id) ?? []);
+    const { columns, short } = fitBoard(dashboardColumns(shown, { windows: shown.some(opensWindows) }), { width: boardWidth ?? tableWidth, names: shown.map((row) => row.name), status: shown.map((row) => ({ word: statusOf(row).word, badges: badgesOf(row) })) });
 
     if (workspaces === null) {
         return (
@@ -987,8 +994,8 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
             </div>
             <div data-dashboard-list="" className={SUBGRID}>
                 {shown.map((row) => <Fragment key={row.id}>
-                    <AgentRowView columns={columns} waiting={groups.byAgent.has(row.id) ? { badges: waitingBadges(groups.byAgent.get(row.id)!), open: isOpen(row.id), onToggle: () => toggleOpen(row.id) } : undefined} row={row} workspaceName={nameOf(row)} workspaceColor={workspaceOf(row)?.color} workspaceFault={faults?.[row.workspaceId]} workspacePulsed={pulsing?.has(row.workspaceId)} onLocateRepo={onLocateRepo} onLocateFolder={onLocateFolder} onOpenWorkspace={row.id === genie?.id ? undefined : onOpenWorkspace} emoji={rowEmoji?.[row.id]} switchOffer={(() => { const offer = onSwitchAccount ? accounts?.offers.find((o) => o.provider === row.provider) : undefined; return offer && offer.targets.length > 0 && onSwitchAccount ? { offer, onSwitch: onSwitchAccount } : undefined; })()} onOpen={onOpenAgent} onFix={onFix} focused={row.id === focused} reveal={reveal} onReveal={setOwnReveal} onArc={arcHandlers} windows={opensWindows(row) ? { onTerminal: terminalOpenerFor(row), onFiles: !isGenieRow(row) && onOpenFilesWindow ? () => onOpenFilesWindow(row.workspaceId) : undefined } : undefined} />
-                    {openTray === row.id ? <RowTrayView row={row} onNavigate={go} onTerminal={terminalOpenerFor(row)} /> : null}
+                    <AgentRowView columns={columns} waiting={groups.byAgent.has(row.id) ? { badges: badgesOf(row), short, open: isOpen(row.id), onToggle: () => toggleOpen(row.id) } : undefined} row={row} workspaceName={nameOf(row)} root={workspaceOf(row)?.path} workspaceColor={workspaceOf(row)?.color} workspaceFault={faults?.[row.workspaceId]} workspacePulsed={pulsing?.has(row.workspaceId)} onLocateRepo={onLocateRepo} onLocateFolder={onLocateFolder} onOpenWorkspace={row.id === genie?.id ? undefined : onOpenWorkspace} emoji={rowEmoji?.[row.id]} switchOffer={(() => { const offer = onSwitchAccount ? accounts?.offers.find((o) => o.provider === row.provider) : undefined; return offer && offer.targets.length > 0 && onSwitchAccount ? { offer, onSwitch: onSwitchAccount } : undefined; })()} onOpen={onOpenAgent} onFix={onFix} focused={row.id === focused} reveal={reveal} onReveal={setOwnReveal} onArc={arcHandlers} windows={opensWindows(row) ? { onTerminal: terminalOpenerFor(row), onFiles: !isGenieRow(row) && onOpenFilesWindow ? () => onOpenFilesWindow(row.workspaceId) : undefined } : undefined} />
+                    {openTray === row.id ? <RowTrayView row={row} root={workspaceOf(row)?.path} onNavigate={go} onTerminal={terminalOpenerFor(row)} /> : null}
                     {rowProps && groups.byAgent.has(row.id) && isOpen(row.id) ? <WaitingItems owner={row.id} items={groups.byAgent.get(row.id)!} row={rowProps} /> : null}
                 </Fragment>)}
             </div>
@@ -1030,24 +1037,25 @@ export interface RateLimitPillsProps {
     accounts?: AccountsSnapshot | undefined;
     onSwitchAccount?: ((provider: string, choose?: string) => void) | undefined;
     onDismissSwitchOffer?: ((id: string) => unknown) | undefined;
-    onDesignSignIn?: (() => void) | undefined;
     /** Tynn #1182: open Settings → Providers. */
     onOpenSettings?: (() => void) | undefined;
     /** Tynn #1011: add a Claude account of its own, or make one active. */
     onAccountsAct?: ((action: AccountsAction) => Promise<AccountsActResult>) | undefined;
+    /** An API key for an account (Tynn #1452). */
+    onKeepAccountKey?: OnKeepKey | undefined;
 }
 
-export function RateLimitPills({ limits, now: pinned, accounts, onSwitchAccount, onDismissSwitchOffer, onDesignSignIn, onAccountsAct, onOpenSettings }: RateLimitPillsProps) {
+export function RateLimitPills({ limits, now: pinned, accounts, onSwitchAccount, onDismissSwitchOffer, onAccountsAct, onKeepAccountKey, onOpenSettings }: RateLimitPillsProps) {
     // Re-read twice a minute: a window that resets while the header is open turns Refreshed without a new reading.
     const now = useNow(true, pinned, 30_000);
     const viewOf = (p: string) => accounts?.providers.find((v) => v.provider === p) ?? null;
     const providers = [...new Set([...Object.keys(limits), ...(accounts?.providers.map((v) => v.provider) ?? [])])].sort();
     if (providers.length === 0) return null;
     return (
-        <div data-rate-limits="" className="flex items-center gap-1.5">
+        <div data-rate-limits="" className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-1.5 gap-y-1">
             {providers.map((p) => {
                 const view = viewOf(p);
-                if (view) return <AccountsChip key={p} view={view} offer={accounts?.offers.find((o) => o.provider === p) ?? null} now={now} onSwitch={onSwitchAccount} onDismissOffer={onDismissSwitchOffer} design={accounts?.design} onDesignSignIn={onDesignSignIn} onAccountsAct={onAccountsAct} signIns={accounts?.signIns} signInFailures={accounts?.signInFailures} onOpenSettings={onOpenSettings} />;
+                if (view) return <AccountsChip key={p} view={view} offer={accounts?.offers.find((o) => o.provider === p) ?? null} now={now} onSwitch={onSwitchAccount} onDismissOffer={onDismissSwitchOffer} onAccountsAct={onAccountsAct} signIns={accounts?.signIns} signInFailures={accounts?.signInFailures} clouds={accounts?.clouds} awsSetUp={accounts?.awsSetUp} keys={accounts?.keys} onKeepKey={onKeepAccountKey} onOpenSettings={onOpenSettings} />;
                 return limits[p] ? <RateLimitPill key={p} provider={p} limit={limits[p]!} now={now} /> : null;
             })}
         </div>
