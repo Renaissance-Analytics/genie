@@ -93,6 +93,8 @@ export interface QuestionFormProps {
     readonly onDraft?: ((draft: QuestionDraft) => void) | undefined;
     /** The answer button's words: "Answer anyway" for a question whose agent no longer waits (Tynn #1085). */
     readonly submitLabel?: string;
+    /** In a card that scrolls (Tynn #1435): the buttons, and why an answer was refused, stay at its lower edge, over the questions. */
+    readonly pinned?: boolean;
 }
 
 const NO_DRAFT: QuestionDraft = { selections: [], notes: [] };
@@ -100,7 +102,7 @@ const startFrom = (initial: QuestionDraft | undefined, item: DeckItem): Question
 /** A line above the questions about the question itself; the first one stays in view while the form scrolls. */
 const NOTICE = 'm-0 rounded-md border border-[var(--border-2)] bg-[var(--bg-2)] px-3 py-2 text-[12px] text-[var(--fg-2)]';
 
-export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel = 'Cancel', cancelKey, onDismiss, refusal = null, initial, showHeaders = true, files, onDraft, onTell, onLetGo, wide = false, fill = false, submitLabel = 'Answer' }: QuestionFormProps) {
+export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel = 'Cancel', cancelKey, onDismiss, refusal = null, initial, showHeaders = true, files, onDraft, onTell, onLetGo, wide = false, fill = false, submitLabel = 'Answer', pinned = false }: QuestionFormProps) {
     // What the person has written, with the version of the question they wrote it on (core/question-drafts.ts). A draft kept
     // for another version, without that version, has only its places to go by.
     const [draft, setDraft] = useState<QuestionDraft>(() => startFrom(initial, item));
@@ -343,6 +345,8 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
                     </div>
                 </fieldset>
             ))}
+            {/* Out to the edges of the box it is in (DeckRow: px-4, pr-10), so nothing shows beside it. */}
+            <div data-question-foot="" className={pinned ? 'sticky bottom-0 z-[5] -ml-4 -mr-10 flex flex-col gap-2 border-t border-[var(--border-1)] bg-[var(--bg-1)] px-4 py-2' : 'contents'}>
             {leftOver ? (
                 <div data-question-left-actions="" className="flex flex-wrap items-center gap-2">
                     {onTell ? <Button size="xs" color="blue" type="button" icon="message-square" data-action="question-tell" loading={sending} disabled={sending || !draftWritten(draft)} onClick={() => { setTelling(true); onTell(draftMessage(item, written.current)); }} title={`${who} gets what you wrote as a message${images.length > 0 ? '; the images stay here' : ''}`} className="rounded-lg px-3 py-1 text-[12px] font-medium disabled:opacity-60">{`Send to ${who}`}</Button> : null}
@@ -362,6 +366,7 @@ export function QuestionForm({ item, answering, onSubmit, onCancel, cancelLabel 
                 ) : null}
             </div>}
             {refusal ? <p role="alert" data-question-refusal="" className="rounded-md border border-[var(--danger)] px-2 py-1 text-[12px] text-[var(--danger)]">{refusal}</p> : null}
+            </div>
         </form>
     );
 }

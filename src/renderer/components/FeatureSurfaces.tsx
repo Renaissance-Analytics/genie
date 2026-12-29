@@ -2433,6 +2433,7 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
                         ))}
                     </Sidebar>
                 </div>
+                {/* The menu and the page each scroll by themselves, so each ends above the cards at the page's foot (toast-scrollers.ts; Tynn #1435). */}
                 <div className="min-w-0 flex-1 overflow-auto">
                     {/* One that may only look reads every value, and changes none (Tynn #1265); the menu and the search stay. */}
                     <OnlyLookLine className="px-6 pt-4" />

@@ -82,11 +82,11 @@ describe('approvals and alerts share one column', () => {
     });
 
     // The owner's own case (Tynn #1250): the last question's Answer, and the note being typed in, lay under "Asks: Cache".
-    it('the Dashboard scrolls clear of them: their height is left below its last row, and what is typed in comes to above them', () => {
+    it('the Dashboard scrolls clear of them: it scrolls with the page, which is given their height below its last row (toast-scrollers-1435)', () => {
         const html = render(2, 2);
         expect(html).toContain('data-dashboard-filter='); // CONTROL: the board itself, not its loading or first-run page
-        expect(html.match(/<div[^>]*data-surface="dashboard"[^>]*>/)![0]).toContain('pb-[var(--toast-clear,0px)]');
-        expect(html.match(/<main[^>]*>/)![0]).toContain('scroll-pb-[var(--toast-clear,0px)]');
+        expect(html.match(/<main[^>]*>/)![0]).toMatch(/[ "]overflow-auto[ "]/);
+        expect(html.match(/<div[^>]*data-surface="dashboard"[^>]*>/)![0]).not.toMatch(/overflow/);
     });
 });
 

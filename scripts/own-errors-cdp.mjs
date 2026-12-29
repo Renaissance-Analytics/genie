@@ -142,13 +142,13 @@ try {
         return { cut, longer, past: el.scrollWidth - el.clientWidth, sameFont: getComputedStyle(el).fontFamily === getComputedStyle(document.body).fontFamily };
     });
     const readable = (read) => read !== null && read.cut.length === 0 && read.past <= 0 && read.sameFont;
-    /** Whether the folded title is read whole: nothing of it past its own edges, its button's or the notice's; and on how many lines. */
+    /** Whether the folded title is read whole: nothing of it past its own edges, or the notice's; and on how many lines. */
     const title = () => page.evaluate(() => {
-        const button = document.querySelector('[data-notice-toast] [data-deck-preview]'), label = button?.querySelector('[data-react-fancy-button-label]');
+        const label = document.querySelector('[data-notice-toast] [data-deck-preview]');
         if (!label) return null;
         const range = document.createRange();
         range.selectNodeContents(label);
-        const lines = [...range.getClientRects()].filter((r) => r.width > 0), within = [button, button.closest('[data-notice-toast]')].map((el) => el.getBoundingClientRect());
+        const lines = [...range.getClientRects()].filter((r) => r.width > 0), within = [label, label.closest('[data-notice-toast]')].map((el) => el.getBoundingClientRect());
         const out = lines.filter((r) => within.some((w) => r.left < w.left - 1 || r.right > w.right + 1 || r.top < w.top - 1 || r.bottom > w.bottom + 1)).length;
         return { text: label.textContent, lines: new Set(lines.map((r) => Math.round(r.top))).size, out, over: label.scrollHeight > label.clientHeight + 1 || label.scrollWidth > label.clientWidth + 1 };
     });

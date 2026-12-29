@@ -73,7 +73,7 @@ export interface ApprovalCardProps {
     noteHint?: string | undefined;
     /**
      * SHORT (Tynn #1255): on a page or over one. What is asked is folded when it is long, with all of it one press away, and
-     * the note opens on a press; the card never scrolls in itself, since what it is on does. In a chat it is not `compact`:
+     * the note opens on a press; the card scrolls in itself only where its height is set (`bounded`). In a chat it is not `compact`:
      * there the text scrolls inside a bounded height, beside the composer.
      */
     compact?: boolean | undefined;
@@ -86,6 +86,11 @@ export interface ApprovalCardProps {
      * chat's on its composer and a notice on the window's edge, grows upwards: there it is said above the buttons. Elsewhere below.
      */
     growsUp?: boolean | undefined;
+    /**
+     * IN A CARD OF A SET HEIGHT (Tynn #1435; a notice over the page): what is asked takes what is left of it and scrolls, so the
+     * answers are always in view.
+     */
+    bounded?: boolean | undefined;
     /** Whether A and D answer this one. Its letters stand only on the two buttons they press. */
     keys?: boolean | undefined;
 }
@@ -136,7 +141,7 @@ export function ApprovalText({ text, parts }: { text: string; parts?: readonly A
     return <>{(parts ?? visibleApprovalText(text)).map((part, i) => (part.named ? <span key={i} data-approval-named="" className="rounded bg-[var(--warning)]/15 px-0.5 font-semibold text-[var(--warning)]">{part.text}</span> : part.text))}</>;
 }
 
-export function ApprovalCardView({ approval, lines: given, fields = null, mayWeigh = false, answering, refusal = null, onAnswer, agentName, note, onNote, onTrustWorkspace, trust = 'idle', onTrust, flat = false, noNote = false, noteHint, compact = false, read, growsUp = false, keys = !flat && !compact, off = false, noteOpen = false, onOpenNote, whole = false, onWhole, seenAll = whole }: ApprovalCardProps & { fields?: WeightFields | null; mayWeigh?: boolean; /** All of it was on screen once. */ seenAll?: boolean; off?: boolean; note: string; onNote: (note: string) => void; trust?: CardTrustPhase; onTrust?: () => void; noteOpen?: boolean; onOpenNote?: () => void; whole?: boolean; onWhole?: (whole: boolean) => void }) {
+export function ApprovalCardView({ approval, lines: given, fields = null, mayWeigh = false, answering, refusal = null, onAnswer, agentName, note, onNote, onTrustWorkspace, trust = 'idle', onTrust, flat = false, noNote = false, noteHint, compact = false, read, growsUp = false, bounded = false, keys = !flat && !compact, off = false, noteOpen = false, onOpenNote, whole = false, onWhole, seenAll = whole }: ApprovalCardProps & { fields?: WeightFields | null; mayWeigh?: boolean; /** All of it was on screen once. */ seenAll?: boolean; off?: boolean; note: string; onNote: (note: string) => void; trust?: CardTrustPhase; onTrust?: () => void; noteOpen?: boolean; onOpenNote?: () => void; whole?: boolean; onWhole?: (whole: boolean) => void }) {
     const command = approval.command && approval.command !== approval.question ? approval.command : null;
     // Said in the fields, so not in a line as well.
     const lines = fields ? given?.filter((l) => !l.weights) : given;
@@ -180,7 +185,7 @@ export function ApprovalCardView({ approval, lines: given, fields = null, mayWei
         <div
             data-approval
             {...(flat ? { 'data-approval-flat': '' } : {})}
-            className={flat ? 'text-[13px]' : 'm-3 rounded-lg border border-[var(--warning)]/40 bg-[var(--warning)]/5 p-3 text-[13px]'}
+            className={flat ? `text-[13px]${bounded ? ' flex min-h-0 flex-col' : ''}` : 'm-3 rounded-lg border border-[var(--warning)]/40 bg-[var(--warning)]/5 p-3 text-[13px]'}
         >
             {heading ? (
                 <div className="mb-1 flex items-center gap-2">
@@ -193,7 +198,7 @@ export function ApprovalCardView({ approval, lines: given, fields = null, mayWei
               * Deny off the bottom of the card. The question and the command read whole inside a bounded height, and
               * everything after this block (why, the note, the options) stays in view.
               */}
-            <div data-approval-body="" className={compact ? 'mb-2' : 'mb-2 max-h-[40vh] min-h-0 overflow-y-auto'}>
+            <div data-approval-body="" className={bounded ? 'mb-2 min-h-0 overflow-y-auto' : compact ? 'mb-2' : 'mb-2 max-h-[40vh] min-h-0 overflow-y-auto'}>
                 <div className="flex items-start gap-2">
                     <Icon name="circle-help" size="sm" className="mt-0.5 shrink-0 text-[var(--warning)]" />
                     <span data-approval-question className="min-w-0 flex-1 whitespace-pre-wrap font-mono text-xs text-[var(--fg-1)] [overflow-wrap:anywhere]">
@@ -305,7 +310,7 @@ export function ApprovalMarker({ where, item }: { where: string; item?: string |
             {looking ? 'This agent is waiting on a decision.' : behind ? (
                 <>
                     <span className="min-w-0 flex-1">{`This agent is waiting on a decision. It is behind “+${behind.more} more” at the bottom left.`}</span>
-                    <Button type="button" size="xs" data-action="approval-show" onClick={behind.show} className="shrink-0">Show it</Button>
+                    <Button type="button" size="xs" data-action="approval-show" onClick={() => behind.show(item)} className="shrink-0">Show it</Button>
                 </>
             ) : `This agent is waiting on a decision — answer it in ${where}.`}
         </div>
