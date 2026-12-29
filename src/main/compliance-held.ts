@@ -50,6 +50,7 @@ interface Asking extends Hold {
     readonly n: number;
     readonly at: number;
     readonly failed: string | null;
+    readonly more: boolean;
 }
 
 export interface ComplianceHeldPorts {
@@ -97,7 +98,7 @@ export class ComplianceHeld {
             const waiting = this.#waiting.get(workspaceId) ?? [];
             const workspaceName = this.#ports.workspaceName(workspaceId);
             if (waiting.length === 0 || workspaceName === null) return [];
-            const asked: Asked = { id: idOf(workspaceId, a), workspaceId, workspaceName, told: a.told, line: a.line, tracked: a.tracked, at: a.at, failed: a.failed, waiting: [...new Set(waiting.map((w) => w.what))] };
+            const asked: Asked = { id: idOf(workspaceId, a), workspaceId, workspaceName, told: a.told, line: a.line, tracked: a.tracked, at: a.at, failed: a.failed, more: a.more, waiting: [...new Set(waiting.map((w) => w.what))] };
             return [consentItem(asked)];
         });
     }
@@ -145,14 +146,14 @@ export class ComplianceHeld {
         const line = why.line ?? (waiting.length > 0 ? was?.line ?? null : null);
         const tracked = why.tracked || (waiting.length > 0 && was ? was.tracked : false);
         this.#waiting.set(workspaceId, [...waiting, write]);
-        if (!was || was.told !== why.told || was.repo !== why.repo || was.line !== line || !sameOut(was.tracked, tracked)) this.#asking.set(workspaceId, { ...why, line, tracked, n: ++this.#n, at: this.#now(), failed: null });
+        if (!was || was.told !== why.told || was.repo !== why.repo || was.line !== line || !sameOut(was.tracked, tracked)) this.#asking.set(workspaceId, { ...why, line, tracked, n: ++this.#n, at: this.#now(), failed: null, more: false });
         this.#changed();
     }
 
     /** An answer did not do it: the question stays, says why, and can be answered again. `again`: the same answer may do it yet. `tracked`: what goes with it now, where that is not what was said. */
     failed(workspaceId: string, why: string, again: boolean, tracked?: TakenOut): void {
         const was = this.#asking.get(workspaceId);
-        if (was) this.#asking.set(workspaceId, { ...was, ...(again ? { tracked: tracked ?? was.tracked } : { line: null, tracked: false }), failed: why, n: ++this.#n });
+        if (was) this.#asking.set(workspaceId, { ...was, ...(again ? { tracked: tracked ?? was.tracked } : { line: null, tracked: false }), failed: why, more: tracked !== undefined, n: ++this.#n });
         this.#changed();
     }
 
