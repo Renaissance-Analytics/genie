@@ -294,21 +294,25 @@ function inboxNotice(event: StreamEvent): boolean {
  */
 function toolLines(rows: readonly TimedEvent[]): ReadonlyMap<string, string | null> {
     const out = new Map<string, string | null>();
-    let open: { id: string; readonly names: Set<string> } | null = null;
+    /** The line that stands for the open case, and every server that was missing in it. */
+    let open: string | null = null;
+    const missing = new Set<string>();
     for (const { id, event: e } of rows) {
         if (e.kind !== 'notice' || e.tools === undefined) continue;
         const { state, names } = e.tools;
         if (state === 'missing') {
-            if (open !== null) out.set(open.id, null);
-            open = { id, names: new Set([...open?.names ?? [], ...names]) };
+            if (open !== null) out.set(open, null);
+            open = id;
+            for (const name of names) missing.add(name);
             out.set(id, e.message);
             continue;
         }
-        if (e.level === 'debug' && (open === null || ![...open.names].every((name) => names.includes(name)))) { out.set(id, null); continue; }
-        if (open !== null) out.set(open.id, null);
+        if (e.level === 'debug' && (open === null || ![...missing].every((name) => names.includes(name)))) { out.set(id, null); continue; }
+        if (open !== null) out.set(open, null);
         // What the host said names what it looked at; the other is read here, against what was missing.
-        out.set(id, open === null || e.level !== 'debug' ? e.message : toolsBackWords([...open.names]));
+        out.set(id, open === null || e.level !== 'debug' ? e.message : toolsBackWords([...missing]));
         open = null;
+        missing.clear();
     }
     return out;
 }
