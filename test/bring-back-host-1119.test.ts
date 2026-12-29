@@ -804,17 +804,22 @@ describe('a new process and the background work of the one before (Tynn #1119)',
             expect(w.chat()[0]).not.toContain(GOES_ON);
         });
 
-        it('it waits for an answer of the person: not told, and not said', async () => {
+        it('it has a question open with the person: told once all the same, to go on with what does not depend on the answer, and not to ask it again', async () => {
             question = true;
             const w = busy();
             await w.restart();
             await asked(w);
             w.say(says(gone));
             w.endTurn();
-            await vi.waitFor(() => expect(w.chat()).toHaveLength(1));
+            const next = await asked(w, 2);
+            expect(next).toMatch(GO_ON);
+            expect(next).toMatch(/A question you have open with the person stays open: do not ask it again, and go on with what does not depend on the answer/);
+            w.say(says('Done.'));
+            w.endTurn();
             await later();
-            expect(w.last().prompts).toHaveLength(1);
-            expect(w.chat()[0]).not.toContain(GOES_ON);
+            expect(told(w)).toBe(1);
+            await vi.waitFor(() => expect(w.chat()).toHaveLength(1));
+            expect(w.chat()[0]).toContain(GOES_ON);
         });
     });
 
