@@ -111,6 +111,14 @@ describe('the host says so', () => {
         expect(heard).toBe(1);
     });
 
+    it.each(['control', 'view'] as const)('the owner’s own phone, on %s, is not told, though it is the owner’s; a window of the owner is, at the same time', async (mode) => {
+        const phone = await client({ isOwner: true, label: 'Phone' }, { profile: 'mobile' }), other = await client({ isOwner: true });
+        host.setMode('Phone', mode); await settle();
+        await changed();
+        expect(other.told()).toHaveLength(1);
+        expect(phone.told()).toEqual([]);
+    });
+
     it('a phone, which shows no accounts, is not told; this machine’s own window hears what it heard before, and no more', async () => {
         const phone = await client({ isOwner: true, label: 'Phone' }, { profile: 'mobile' }), own = await client({ kind: 'local', label: 'local', isOwner: true } as Partial<PreAuth>), other = await client({ isOwner: true });
         const before = own.events().length;
