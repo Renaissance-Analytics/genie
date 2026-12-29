@@ -105,6 +105,9 @@ export function cutWork(rows: readonly TimedEvent[], nowMs: number): CutWork {
     };
 }
 
+/** The helpers whose own work was cut: a command each waited for, or a helper of its own. */
+export const waitedFor = (cut: CutWork): ReadonlySet<string> => new Set([...cut.subagents, ...cut.tasks].flatMap((x) => (x.owner === undefined ? [] : [x.owner])));
+
 /** The most of a command's own text, and of a description, that is kept with the chat and compared. */
 export const TEXT_KEPT = 2_000;
 

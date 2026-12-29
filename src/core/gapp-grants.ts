@@ -49,7 +49,7 @@ export type CatalogLookup = (id: string) => ElementDefinition | null;
  * terminal, a service, a site, a background process, a page). `plan`, `flows`, `mail` and `thumbsUp` too: an agent's own
  * records and voice, held back the same way until the owner rules otherwise. `playwright` (Tynn #846): its install can
  * wait on the person's approval (another browser, a seventh set). `council` (Tynn #865): a vote is a member agent's own. `compliance` (Tynn #512): it tells a repo's weak spots, and its answers are an
- * agent's. `grantable: false` in Genie's catalog
+ * agent's. `computerLoad` (Tynn #1439): what others run on this computer. `grantable: false` in Genie's catalog
  * (main/genie-catalog.ts).
  */
 export const PERSON_ONLY_TOOLS: ReadonlySet<string> = new Set([
@@ -59,6 +59,7 @@ export const PERSON_ONLY_TOOLS: ReadonlySet<string> = new Set([
     'playwright',
     'council',
     'compliance',
+    'computerLoad',
 ]);
 
 /** Why an app may never be granted this element, or null: `grantable: false`, or gated by the person's approval. */

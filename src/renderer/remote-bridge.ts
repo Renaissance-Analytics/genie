@@ -1,6 +1,7 @@
 import type { ApprovalAnswered } from '../core/approval-answering.js';
 import type { AnswerReply, GuidesReply, RecordReply, ReportReply, ReviewsReply, RunReply, ScopeReply } from '../core/compliance-view.js';
 import type { ActivityFeed } from '../core/activity-feed.js';
+import type { ActivityCleared } from '../core/activity-log.js';
 import { SHARED_SITES_EVENT, type SharedSitesAnswer } from '../core/shared-sites.js';
 import { hasFullControl } from '../core/full-control.js';
 import { fillDeferredVisuals, type VisualPartAnswer, type VisualPostOnWire } from '../core/question-visual-parts.js';
@@ -23,6 +24,7 @@ import { bytesToBase64 } from '../core/mobile.js';
 import { BATON_REFUSAL } from '../core/remote.js';
 import { refusalSkew, shownBuild, welcomeSkew, type HostSkew } from '../core/host-version.js';
 import { CAP_AGENT_WINDOW, CAP_ANSWER_PARTS, capability, hostUpdate, negotiate, offerOf, remoteOffer, supports, type HostUpdateAnswer, type HostUpdateView, type Negotiated, type ProtocolOffer } from '../core/protocol-version.js';
+import { CAP_HOST_ERRORS } from '../core/host-errors.js';
 import { CAP_ELEVATION_PROMPT, ELEVATION_ANSWER_METHOD, ELEVATION_EVENT, elevationPromptEvent } from '../core/elevation.js';
 import { UPLOAD_CHUNK_BYTES, WindowReceiver, type WindowCursor, type WindowRows } from '../core/mobile-wire.js';
 import type { TimedEvent } from '../core/stream-view.js';
@@ -179,7 +181,8 @@ export interface RemoteOptions {
     /**
      * THIS CLIENT SHOWS GENIE'S PASSWORD PROMPT (Tynn #973): it says so in its hello (CAP_ELEVATION_PROMPT), and the host
      * asks it, and only it, for the administrator password of an elevated step it clicked. The main window and a window
-     * driving another machine; never a phone or the question window.
+     * driving another machine; never a phone or the question window. The same windows are shown the errors the host survived
+     * (CAP_HOST_ERRORS, Tynn #1362).
      */
     readonly elevationPrompt?: true;
 }
@@ -232,7 +235,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
     /** Which method each pending call asked: an older host's bare refusal names the method, never the id (Tynn #894). */
     const pendingMethods = new Map<number, string>();
     let nextId = 0;
-    const offer = options.protocol ?? remoteOffer('client', null, options.elevationPrompt ? [capability(CAP_ELEVATION_PROMPT, 1)] : []);
+    const offer = options.protocol ?? remoteOffer('client', null, options.elevationPrompt ? [capability(CAP_ELEVATION_PROMPT, 1), capability(CAP_HOST_ERRORS, 1)] : []);
     let closed = false;
     const events = new Map<string, Set<(payload: unknown) => void>>();
     const on = (channel: string, listener: (payload: unknown) => void): (() => void) => {
@@ -668,11 +671,12 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
          * THE ACTIVITY HISTORY (Tynn #1139): genie-host's log, read whole as this person has it, and what this person saw,
          * posted. The host says it changed (this machine's windows on their own channel); the window reads it again, and
          * once as it binds, so a window that reconnected to a restarted host reads what that host kept. A host that cannot
-         * answer (an older one says `unsupported`) is no history, and nothing is seen.
+         * answer (an older one says `unsupported`) is no history, and nothing is seen; a clear is refused in words, and the rows stay.
          */
         activityLog: {
             list: async () => { const r = await call('activityLog.list'); return r.ok && Array.isArray(r.value) ? (r.value as SoundCues) : null; },
             see: async (what) => { const r = await call('activityLog.see', what); return r.ok && r.value === true; },
+            clear: (ids) => answer<ActivityCleared>('activityLog.clear', { ids }),
             subscribe: (onChange) => {
                 let live = true;
                 const off = on(local ? LOCAL_EVENTS.activityLog : ACTIVITY_LOG_EVENT, () => { if (live) onChange(); });

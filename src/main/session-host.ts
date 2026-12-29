@@ -12,14 +12,16 @@ import type { SessionStore } from '@particle-academy/prism-harness';
 import { MESSAGE_WAIT_MS } from '../core/cli-readings.js';
 import { LiveReadings, planStepsOf } from '../core/live-readings.js';
 import { BackgroundCount, touchesBackground } from '../core/background-count.js';
+import { helperEndWords, Helpers, type HelperMemo, type HelperView } from '../core/helpers.js';
 import { MOVE_BOUND_MS, MOVE_EDIT_MS, MOVE_GAP_MS, MOVE_SETTLE_MS, moveAfter, moveWhen, restartingWords, runningWords, type MoveAfter, type MoveWhen } from '../core/account-move.js';
 import type { StillOnAccount } from '../core/accounts-view.js';
 import { followsWords, type Follower } from '../core/switch-back.js';
 import { askedLine, askWords, backIn, BringBack, lostWords, mergeCut, nothingToAsk } from '../core/bring-back.js';
-import { cutWork, cutWorkWords, onlyTheTurn, type CutWork, type MoveCut } from '../core/cut-work.js';
+import { cutWork, cutWorkWords, onlyTheTurn, type CutWork, type MoveCut, waitedFor } from '../core/cut-work.js';
 import { agentActionOf, type AgentActionKind } from '../core/agent-actions.js';
 import { RateLimitGate, type GateView, type LimitReading } from '../core/rate-limit-gate.js';
 import { resetsIn, type Headroom, type ReadingStamp } from '../core/headroom.js';
+import type { SaveNote } from '../core/save-note.js';
 import type { McpServerReport } from '../core/mcp-missing.js';
 import { codexConfigFiles, codexFileInvalid, codexFileProblem, codexGiven, codexLeftOutArgs, codexManagedFile, reportedAsGiven, type CodexGiven } from './codex-server-names.js';
 import { leftOutWords, type CodexSwitchOffered, type McpLeftOut } from '../core/codex-not-used.js';
@@ -101,6 +103,8 @@ export const STOP_GRACE_MS = 3_000;
  */
 export interface SessionLifecycle {
     spawned(agentId: AgentId, run: number, processes: readonly ProcessInfo[]): void;
+    /** Its process was created this moment (Tynn #1439), before anything is read of the machine. */
+    launched?(agentId: AgentId, run: number, pids: readonly number[]): void;
     ended(agentId: AgentId, run: number, verdict: StopVerdict): void;
     straggler(agentId: AgentId, run: number): void;
     /** The machine could not be read after this run's spawn: its pids are recorded with no start time. */
@@ -143,7 +147,7 @@ const START_EXIT_MS = 5_000;
 const MOVE_ANSWER_MS = 30_000;
 
 /** An agent between the two processes of a move: it comes up by itself. */
-const BETWEEN_RUNS = { running: false, starting: true, turnState: 'idle', inTurn: false, cooling: false, pendingApproval: null, failure: null, signedOut: false, background: 0 } as const;
+const BETWEEN_RUNS = { running: false, starting: true, turnState: 'idle', inTurn: false, cooling: false, pendingApproval: null, failure: null, signedOut: false, background: 0, helpers: undefined } as const;
 
 /** The most recent recorded rows the Agent view loads; older ones are counted, not shown. */
 export const HISTORY_LIMIT = 3000;
@@ -710,6 +714,9 @@ interface Running {
     readings: LiveReadings;
     /** What it still has running in the background (core/background-count.ts), kept like the readings. */
     background: BackgroundCount;
+    /** Its helpers, folded from its rows as they arrive (Tynn #1426), and when the next of their ends is told. */
+    readonly helpers: Helpers;
+    helpersDue?: { readonly at: number; readonly cancel: () => void } | undefined;
     /** The row that says where this run begins, made once: the same object on every read, so the window's patch keeps it. */
     marker: TimedEvent;
     /** This run's rows numbered on from the history's turns (`base`), kept as they arrive; `null` until needed. */
@@ -734,6 +741,10 @@ interface Running {
     /** What it is told of it with its next message instead, and all that is held for that message. */
     heldCut?: CutWork | undefined;
     heldWords?: readonly string[] | undefined;
+    /** Genie's own word for that message: of trust, or its instructions. A newer one takes its place. */
+    heldGenie?: HeldWord | undefined;
+    /** The one line the chat shows of `heldWords`. */
+    heldShownAs?: string | undefined;
     /** How long this move has been waited for (Tynn #1248): `due` after MOVE_BOUND_MS, `last` after MOVE_EDIT_MS more. */
     moveWait?: { due: boolean; last: boolean; timer: ReturnType<typeof setTimeout> | undefined };
     /** The next look at whether it moves, one at a time. */
@@ -754,6 +765,15 @@ interface Running {
     freshTrust?: boolean;
     /** The read of the verdict in flight for this run, if any: one at a time. */
     readingVerdict?: boolean;
+}
+
+/** `shownAs`: the line the chat shows in its place. */
+interface HeldWord { readonly text: string; readonly shownAs?: string; readonly sent?: () => void }
+
+/** Where the links to agents' helpers are kept. */
+export interface HelperKeep {
+    load(agentId: string): readonly HelperMemo[];
+    save(agentId: string, memos: readonly HelperMemo[]): Promise<void>;
 }
 
 /** The workspace's verdict read now (Tynn #364): the person's own yes as it is, or a fresh read of everything else. */
@@ -806,6 +826,7 @@ export class SessionHost {
     readonly #onMovesChanged: (() => void) | undefined;
     /** Tynn #1089: an agent's limit hold began or ended (what the active-out rule acts on). */
     readonly #onHeldChanged: ((provider: string) => void) | undefined;
+    readonly #saveNote: ((provider: string, accountId: string, room: Headroom | null) => SaveNote) | undefined;
     /** Starts a sign-in in their account's folder refused (Tynn #1011), as they were asked: started when the sign-in is over (`launchUnblocked`). */
     readonly #blockedStarts = new Map<AgentId, { readonly record: AgentRecord; readonly cwd: string; readonly how: StartHow; readonly reason: string; readonly held: boolean }>();
     /** The Claude folder of each run that is stopping, or that a stop could not end: its process is in that folder until it has ended. */
@@ -849,6 +870,7 @@ export class SessionHost {
     readonly #prepareMcpServers: ((record: AgentRecord, cwd: string, signal: AbortSignal) => Promise<readonly McpServer[]>) | undefined;
     readonly #builtInMcpServers: readonly McpServer[];
     readonly #onTurnNumbered: ((agentId: AgentId, n: number) => void) | undefined;
+    readonly #helperLinks: HelperKeep | undefined;
     readonly #onPlan: ((agentId: AgentId, steps: readonly { content: string; status: string }[]) => void) | undefined;
     readonly #onAction: ((agentId: AgentId, kind: AgentActionKind | 'started' | 'replied' | 'limited' | 'resumed') => void) | undefined;
     readonly #onTurnEnd: ((agentId: AgentId, cause: 'interrupted' | 'restarted') => void) | undefined;
@@ -992,6 +1014,8 @@ export class SessionHost {
          * restart, how else will agents know what to pick up on."
          */
         onPlan?: (agentId: AgentId, steps: readonly { content: string; status: string }[]) => void;
+        /** What is kept of its helpers across a restart (Tynn #1426, main/helper-links.ts). Absent = nothing is. */
+        helperLinks?: HelperKeep;
         /**
          * WHAT AN AGENT DID (Tynn #766 row C): each action once — started, a reply ended, a tool call by its provider's
          * category, its plan (once a turn), being stopped — and for a whole login, its rate limit and the resume. Main
@@ -1024,6 +1048,8 @@ export class SessionHost {
         /** An agent turned out to stay on its account, or stopped staying (Tynn #1084): the Accounts panel's count changed. */
         onMovesChanged?: () => void;
         onHeldChanged?: (provider: string) => void;
+        /** Whether an agent on this account is told to save its limit, asked as each prompt goes (Tynn #1441; core/save-note.ts). */
+        saveNote?: (provider: string, accountId: string, room: Headroom | null) => SaveNote;
         /** The person wrote to an agent (a message of their own starts a turn): the plan keepalive's count starts again. */
         onPersonTurn?: (agentId: AgentId) => void;
         /** Each agent's headroom reading, with its provider: the Dashboard header's one-per-provider indicator (main buffers). */
@@ -1099,6 +1125,7 @@ export class SessionHost {
         this.#onAccountUsed = options.onAccountUsed;
         this.#onMovesChanged = options.onMovesChanged;
         this.#onHeldChanged = options.onHeldChanged;
+        this.#saveNote = options.saveNote;
         this.#mcpServersFor = options.mcpServersFor;
         this.#untrustedFilesFor = options.untrustedFilesFor;
         this.#endToolCalls = options.endToolCalls;
@@ -1110,6 +1137,7 @@ export class SessionHost {
         this.#builtInMcpServers = options.builtInMcpServers ?? [];
         this.#onTurnNumbered = options.onTurnNumbered;
         this.#onPlan = options.onPlan;
+        this.#helperLinks = options.helperLinks;
         this.#onAction = options.onAction;
         this.#onTurnEnd = options.onTurnEnd;
         this.#onPersonTurn = options.onPersonTurn;
@@ -1544,7 +1572,10 @@ export class SessionHost {
                 // A prompt file does not reach a resumed thread (measured): one that began without Genie's words is given them with its next work, once.
                 if (untrusted) {
                     if (record.provider === 'claude' && record.threadId === null) this.#markGenieWords?.(record.id);
-                    else if ((this.#currentRecord?.(record.id) ?? record).genieWordsInThread !== true) current.session.holdForNextWork(record.provider === 'codex' ? untrusted.codexPromptText ?? untrusted.promptText : untrusted.promptText, () => this.#markGenieWords?.(record.id), INSTRUCTIONS_SENT);
+                    else if ((this.#currentRecord?.(record.id) ?? record).genieWordsInThread !== true) {
+                        current.heldGenie = { text: record.provider === 'codex' ? untrusted.codexPromptText ?? untrusted.promptText : untrusted.promptText, shownAs: INSTRUCTIONS_SENT, sent: () => this.#markGenieWords?.(record.id) };
+                        this.#holdAll(current);
+                    }
                 }
                 this.#emit(record.id);
             }
@@ -1621,7 +1652,7 @@ export class SessionHost {
         const asksBack = record.provider === 'claude' && record.threadId !== null && (cutBefore === undefined ? hasThreadLog(this.#store(), record.id) : !nothingToAsk(cutBefore.cut));
         const startedAt = this.#clock();
         const runId = randomUUID();
-        const entry: Running = { session: null as unknown as AgentSession, provider: record.provider, rows, startedAt, runId, nextRowId: 0, sounded: new Set<string>(), mcp: mcpServers.map((s) => s.name), accepts: promptAcceptsFor(record.provider), resumed: Boolean(record.threadId), cancelDeclared: turnCancelFor(record.provider) === true, run: ++this.#runs, readings: new LiveReadings(), background: new BackgroundCount(), marker: { id: `${record.id}:run`, event: { kind: 'run', resumed: Boolean(record.threadId), ...(how.quiet === true ? { quiet: true } : {}) }, at: startedAt }, numbered: null, ledger: null,
+        const entry: Running = { session: null as unknown as AgentSession, provider: record.provider, rows, startedAt, runId, nextRowId: 0, sounded: new Set<string>(), mcp: mcpServers.map((s) => s.name), accepts: promptAcceptsFor(record.provider), resumed: Boolean(record.threadId), cancelDeclared: turnCancelFor(record.provider) === true, run: ++this.#runs, readings: new LiveReadings(), background: new BackgroundCount(), helpers: new Helpers(this.#helperLinks?.load(record.id) ?? []), marker: { id: `${record.id}:run`, event: { kind: 'run', resumed: Boolean(record.threadId), ...(how.quiet === true ? { quiet: true } : {}) }, at: startedAt }, numbered: null, ledger: null,
             ...(account ? { account, launchedConfigDir: accountLaunchDir(account) } : {}), ...(how.movedFrom ? { movedFrom: how.movedFrom } : {}),
             startRecord: record, cwd, ...(asksBack ? { readingCut: { known: cutBefore } } : {}), ...(lost || how.fromRecord !== undefined ? { readingRecord: true } : {}) };
 
@@ -1658,9 +1689,12 @@ export class SessionHost {
             ...(record.redockAt ? { redockAt: record.redockAt, onRedockSent: (at: string) => this.#onRedockSent?.(record.id, at) } : {}),
             ...(this.#processTree ? { processTree: this.#processTree } : {}),
             onSpawned: (processes) => this.#lifecycle?.spawned(record.id, entry.run, processes),
+            onLaunched: (pids) => this.#lifecycle?.launched?.(record.id, entry.run, pids),
             onStartSettled: (ok) => {
                 if (startReport !== null) clearTimeout(startReport);
                 if (this.#running.get(record.id)?.session === session) startPhase(ok ? 'ready' : 'failed');
+                // What was not told before the last run ended is told by this one.
+                if (ok && this.#running.get(record.id) === entry) this.#helpersMoved(record.id, entry);
                 if (ok && record.provider === 'codex') void this.#sayLeftOut(record.id, given?.left ?? [], session);
                 if (ok && entry.sayRunning === true && this.#running.get(record.id)?.session === session) this.#trackMove(this.#moveIsUp(record.id, entry));
                 // A move to a new account that did not come up goes back to the account it came from, same thread (Tynn #1011).
@@ -1674,6 +1708,7 @@ export class SessionHost {
             ...(this.#onHeadroom ? { onHeadroom: (room: Headroom) => this.#onHeadroom!(record.provider, room, { ...this.#readingAccount(entry), runId }) } : {}),
             // Whose limit a rate-limit row is (Tynn #1084): the account this run is on when the reading comes.
             ...(entry.account ? { readingAccountLabel: () => this.#accountOn(entry)?.label ?? null } : {}),
+            ...(this.#saveNote ? { saveNote: (room: Headroom | null) => this.#saveNote!(record.provider, this.#readingAccount(entry).accountId, room) } : {}),
             onMcpServers: (reports) => this.#onMcpServers?.(record.id, reportedAsGiven(reports, given)),
             onRestartForQueue: () => this.#restartForQueue(record, cwd),
             // An overloaded agent that exited during the wait (Tynn #1060): reloaded on the same conversation, the failed prompt resent.
@@ -1790,6 +1825,8 @@ export class SessionHost {
                 } else {
                     rows.push({ id: `${record.id}:${entry.nextRowId++}`, event, at: this.#clock() });
                     rowAdded(entry);
+                    entry.helpers.take(event, rows.at(-1)!.at!);
+                    this.#helpersMoved(record.id, entry);
                 }
                 // THE END OF A CALL, or the turn's first sign of life, is when a waiting move goes (Tynn #1248), and neither is a
                 // change of the session's state. Cheap: `#elsewhere` is null for every agent on the active account.
@@ -2622,6 +2659,7 @@ export class SessionHost {
         else session.notice(`Genie could not read this chat (${unread instanceof Error ? unread.message : String(unread)}), so it does not know whether something ran in the background before. Ask the agent.`, { chat: true });
         if (found !== null && !nothingToAsk(found.cut)) {
             const why = endedWords(how);
+            entry.helpers.hold(waitedFor(found.cut));
             // Whichever way it is told, the process first says for itself what it lost.
             let reported = false;
             entry.readingCut = { known: found };
@@ -2634,6 +2672,7 @@ export class SessionHost {
                     release: (failed) => { session.releaseWork(); if (failed) void this.deliverOwed(record.id).catch(() => undefined); },
                     releaseIntoTurn: () => { session.releaseIntoTurn(); },
                     say: (words) => { session.notice(words, { level: 'info', chat: true }); },
+                    letGo: () => { entry.helpers.release(this.#clock()); this.#helpersMoved(record.id, entry); },
                     keep: (open) => { session.noteCut(open); },
                     rows: () => entry.rows,
                     turnsEnded: () => session.turnsEndedThisRun,
@@ -2655,6 +2694,7 @@ export class SessionHost {
             }
         }
         entry.readingCut = undefined;
+        this.#helpersMoved(record.id, entry);
         this.#releaseWork(entry);
         this.#emit(record.id);
     }
@@ -2668,10 +2708,20 @@ export class SessionHost {
     /** Words that go ahead of the next message, after any held for it already. */
     #holdForNext(entry: Running, words: string, shownAs: string): void {
         entry.heldWords = [...entry.heldWords ?? [], words];
-        entry.session.holdForNextWork(entry.heldWords.join('\n\n'), () => {
+        entry.heldShownAs = shownAs;
+        this.#holdAll(entry);
+    }
+
+    /** All that goes ahead of the next message, as one text: Genie's own word first. */
+    #holdAll(entry: Running): void {
+        const own = entry.heldGenie, all = [...(own ? [own.text] : []), ...entry.heldWords ?? []];
+        if (all.length === 0) { entry.session.withdrawHeld(); return; }
+        entry.session.holdForNextWork(all.join('\n\n'), () => {
+            entry.heldGenie = undefined;
             entry.heldWords = undefined;
-            if (entry.heldCut !== undefined) { entry.heldCut = undefined; entry.session.noteCut(null); }
-        }, shownAs);
+            own?.sent?.();
+            if (entry.heldCut !== undefined) { entry.heldCut = undefined; entry.helpers.release(this.#clock()); entry.session.noteCut(null); }
+        }, (entry.heldWords === undefined ? undefined : entry.heldShownAs) ?? own?.shownAs ?? null);
     }
 
     /** A move that did not come up: the agent runs again on the account it came from, on its thread, and is told. */
@@ -3217,13 +3267,18 @@ export class SessionHost {
     holdForNextWork(agentId: AgentId, text: string): boolean {
         const entry = this.#running.get(agentId);
         if (!entry || !entry.session.running) return false;
-        entry.session.holdForNextWork(text);
+        entry.heldGenie = { text };
+        this.#holdAll(entry);
         return true;
     }
 
     /** True = it was still held, and now it is not. */
     withdrawHeld(agentId: AgentId): boolean {
-        return this.#running.get(agentId)?.session.withdrawHeld() ?? false;
+        const entry = this.#running.get(agentId);
+        if (entry?.heldGenie === undefined) return false;
+        entry.heldGenie = undefined;
+        this.#holdAll(entry);
+        return true;
     }
 
     /** Work this run is holding (`AgentSession.workWaiting`); `false` when the agent has no session. */
@@ -3962,6 +4017,7 @@ export class SessionHost {
             overloadRetry: entry.session.overloadRetry,
             // Its turn may have ended while what it started runs on: the header, the Dashboard and the chat say so.
             background: entry.background.count(rows),
+            ...helpersOf(entry.helpers.view(session.running)),
             accountPaused: entry.session.accountPaused,
             // Its chat is not being saved (Tynn #1251): the chat says why, with the one button.
             notSaved: entry.session.notSaved,
@@ -4046,6 +4102,27 @@ export class SessionHost {
         })).then(() => {});
     }
 
+    /** Its helpers may have changed (Tynn #1426): what is kept of them is kept, and one timer stands for the next end to tell. */
+    #helpersMoved(agentId: AgentId, entry: Running): void {
+        const memos = entry.helpers.takeMemo();
+        if (memos !== null) void this.#helperLinks?.save(agentId, memos);
+        // Not before it is known what of theirs is started again (Tynn #1119).
+        const at = entry.readingCut === undefined ? entry.helpers.nextDue() : null;
+        if (at === (entry.helpersDue?.at ?? null)) return;
+        entry.helpersDue?.cancel();
+        entry.helpersDue = at === null ? undefined : { at, cancel: this.#schedule(at - this.#clock(), () => { entry.helpersDue = undefined; this.#tellHelpers(agentId, entry); }) };
+    }
+
+    /** The ends that stood, each told once. One whose agent does not run is kept for its next run. */
+    #tellHelpers(agentId: AgentId, entry: Running): void {
+        if (this.#running.get(agentId) !== entry || !entry.session.running) return;
+        const ends = entry.helpers.settle(this.#clock());
+        // Kept as told before it is said: stopped between the two, it is not said again.
+        this.#helpersMoved(agentId, entry);
+        for (const end of ends) entry.session.notice(helperEndWords(end), { level: 'info', helper: end });
+        this.#emit(agentId);
+    }
+
     #emit(agentId: AgentId): void {
         for (const listener of this.#listeners) listener(agentId);
     }
@@ -4093,6 +4170,11 @@ function rowReplaced(entry: Running, before: StreamEvent): void {
     // replaced, which is what lets the push find the change without comparing the rows).
     if (entry.ledger.history !== null && entry.numbered === null) { entry.ledger = null; return; }
     entry.ledger.rows[entry.ledger.rows.length - 1] = row;
+}
+
+/** The session's list of helpers; absent while there are none, so nothing is claimed for a provider that reports none. */
+function helpersOf(view: readonly HelperView[]): Pick<LiveSession, 'helpers'> {
+    return view.length === 0 ? {} : { helpers: view };
 }
 
 /** A measured comms reading as the row fields; `null` (not measured) leaves all three `null`, never `0`. */

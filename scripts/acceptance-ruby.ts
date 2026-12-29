@@ -14,7 +14,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { RUBY_RECIPES } from '../src/core/ruby-versions.js';
+import { liveVersions } from './live-languages.js';
 import { httpFetchOver, nodePhpVersionsFs } from '../src/main/php-versions.js';
 const liveFetch = httpFetchOver(fetch);
 import { installRubyVersion, listRubyVersions, managedRuby, removeRubyVersion, type RubyVersionsPorts } from '../src/main/ruby-versions.js';
@@ -34,7 +34,7 @@ async function main(): Promise<void> {
         platform: 'linux', arch: process.arch === 'arm64' ? 'arm64' : 'x64', root, fs: nodePhpVersionsFs(), run, cpus: availableParallelism(),
         fetchBytes: liveFetch.bytes, fetchText: liveFetch.text, progress: (s) => { if (s) console.log(`    … ${s}`); },
     };
-    const V = RUBY_RECIPES[0]!.version;
+    const V = (await liveVersions('ruby'))[0]!;
 
     console.log('1. a tampered index');
     const tampered = await installRubyVersion(V, true, { ...ports, fetchText: async (u) => { const r = await liveFetch.text(u); return r.ok ? { ok: true, body: r.body.split('\n').map((l) => { const c = l.split('\t'); if (c.length >= 4 && /^[0-9a-f]{64}$/.test(c[3]!)) c[3] = 'f'.repeat(64); return c.join('\t'); }).join('\n') } : r; } });

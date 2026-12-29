@@ -1,3 +1,4 @@
+import type { DeckItem } from '../core/deck.js';
 import type { HostUpdateAnswer } from '../core/protocol-version.js';
 import { randomBytes } from 'node:crypto';
 import { PairApprovals, type PairConfirm } from '../core/pair-confirm.js';
@@ -188,6 +189,8 @@ export interface RemoteAccessHostOptions {
     readonly createLocalUploads?: () => LocalUploads | Promise<LocalUploads>;
     /** What one of this machine's windows adds to its own snapshot (its renderer notice); null = nothing. Never a remote connection's. */
     readonly localSnapshot?: (connectionId: string) => Readonly<Record<string, unknown>> | null;
+    /** What this host survived (Tynn #1362), as a window here or elsewhere is told it; RemoteHost asks who may see it. */
+    readonly hostErrors?: (here: boolean) => readonly DeckItem[];
     /** Mail between the owner's workstations (P9): given to the RemoteHost as it is made, so no call finds it missing. */
     readonly crossStation?: CrossStationPort;
     /** Mail from a share link's guests' agents (Tynn #1268), given as `crossStation` is. */
@@ -224,6 +227,7 @@ export class RemoteAccessHost {
             ...(options.requestUpdate ? { requestUpdate: options.requestUpdate } : {}),
             ...(options.createLocalUploads ? { createLocalUploads: options.createLocalUploads } : {}),
             ...(options.localSnapshot ? { localSnapshot: options.localSnapshot } : {}),
+            ...(options.hostErrors ? { hostErrors: options.hostErrors } : {}),
             ...(options.crossStation ? { crossStation: options.crossStation } : {}),
             ...(options.guestMail ? { guestMail: options.guestMail, guestMailOff: await GuestMailOff.open(options.home) } : {}),
         });

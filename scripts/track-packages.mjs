@@ -24,7 +24,7 @@ import { chmod, copyFile, mkdir, readdir, rm, stat, writeFile } from 'node:fs/pr
 import { dirname, join } from 'node:path';
 import { asarTopProblems, leftovers } from './packed-tree-check.mjs';
 import { readArchive } from './pack-track.mjs';
-import { APP_NOTICES, BROWSER_NOTICES, LAUNCHER_NOTICES, THIRD_PARTY_FILE } from './third-party-notices.mjs';
+import { APP_NOTICES, BIN_NOTICES, BROWSER_NOTICES, LAUNCHER_NOTICES, THIRD_PARTY_FILE } from './third-party-notices.mjs';
 
 /** The tracks packed from the app build, each its own package and manifest. GApps join as tracks of their own later. */
 export const COMPONENT_TRACKS = ['client', 'browser', 'host'];
@@ -51,6 +51,9 @@ const HOST_NAMED = 'app/dist/main/host-identity.json';
 const CADDY = ['caddy', 'caddy.exe'];
 /** Caddy's own licence, beside it (scripts/caddy-licence.ts), and its NOTICE should it ever have one. */
 export const CADDY_LICENCE = 'LICENSE.caddy.txt';
+/** Genie's Composer starter on Windows (Tynn #1396): the host's, which installs Composer. Built and signed with the client's build, as Caddy is. */
+const COMPOSER_EXE = 'resources/bin/composer.exe';
+const COMPOSER_PARTS = `resources/bin/${THIRD_PARTY_FILE}`;
 const WITH_CADDY = [...CADDY, CADDY_LICENCE, 'NOTICE.caddy.txt'];
 /** Electron's licence and Chromium's credits, which go wherever Electron's program does. electron-builder unpacks them with it. */
 export const ELECTRON_LICENCES = ['LICENSE.electron.txt', 'LICENSES.chromium.html'];
@@ -191,7 +194,7 @@ export async function layoutWindowApp({ from, out, track, platform }) {
     if (!all.includes(built)) throw new Error(`${built} is not in ${from}: the client build names its program genie-client`);
     await rm(out, { recursive: true, force: true });
     for (const f of all) {
-        if (f === 'resources/bin/genie-launch.exe') continue;
+        if (f === 'resources/bin/genie-launch.exe' || f === COMPOSER_EXE) continue;
         if (WITH_CADDY.some((c) => f === `resources/runtime/${c}`)) continue;
         await copyInto(join(from, f), join(out, f === built ? programName(track, platform) : f));
     }
@@ -234,6 +237,7 @@ export async function layoutHost({ unpackedApp, asarDir, dist, runtimeDir, root,
         const at = join(runtimeDir, c);
         if (await stat(at).then((s) => s.isFile(), () => false)) planned.set(`resources/runtime/${c}`, at);
     }
+    if (platform === 'win32' && have.includes(COMPOSER_EXE)) planned.set(COMPOSER_EXE, join(unpackedApp, COMPOSER_EXE)).set(COMPOSER_PARTS, join(root, BIN_NOTICES));
     for (const f of LICENCE_FILES) planned.set(f, join(root, f));
     planned.set(THIRD_PARTY_FILE, join(root, APP_NOTICES));
     for (const f of ELECTRON_LICENCES) planned.set(f, join(unpackedApp, f));
@@ -296,6 +300,8 @@ function programsOf(track, platform, arch) {
     if (platform !== 'win32') return [...base, helper];
     return [
         ...base,
+        COMPOSER_EXE,
+        COMPOSER_PARTS,
         helper,
         `app/node_modules/@napi-rs/keyring-${own}-msvc/keyring.${own}-msvc.node`,
         // Both architectures whatever this build's (Tynn #575): prism-acp picks by the machine.
@@ -330,6 +336,7 @@ export function trackTreeProblems({ track, platform, arch = 'x64', files: list, 
         }
         for (const f of list) {
             if (f === 'resources/bin/genie-launch.exe') problems.push({ file: f, why: 'a copy of the launcher: the launcher is its own program' });
+            if (f === COMPOSER_EXE) problems.push({ file: f, why: 'the Composer starter is the host\'s' });
             if (WITH_CADDY.some((c) => f === `resources/runtime/${c}`)) problems.push({ file: f, why: 'Caddy is the host\'s' });
         }
         if (platform === 'win32') problems.push(...leftovers(list, { platform, arch }));

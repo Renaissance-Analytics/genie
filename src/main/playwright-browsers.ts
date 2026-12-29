@@ -84,10 +84,11 @@ export function readyOnDisk(ports: { readonly toolchainDir: string; readonly fs:
 
 const VERSION = /^\d+\.\d+\.\d+$/;
 
-async function latestPlaywright(ports: PlaywrightBrowsersPorts): Promise<string | null> {
+export async function latestPlaywright(ports: PlaywrightBrowsersPorts): Promise<string | null> {
     try {
         const [binary, args] = platformArgv('npm', ['view', 'playwright', 'version'], ports.platform);
-        const r = await ports.run(binary, args);
+        // The Toolchain waits for this: npm alone asks a dead line for many minutes (Tynn #984).
+        const r = await ports.run(binary, args, { timeoutMs: 10_000 });
         const v = r.stdout.trim().split(/\r?\n/).pop()?.trim() ?? '';
         return r.exitCode === 0 && VERSION.test(v) ? v : null;
     } catch {
@@ -95,12 +96,12 @@ async function latestPlaywright(ports: PlaywrightBrowsersPorts): Promise<string 
     }
 }
 
-export async function listPlaywrightBrowsers(ports: PlaywrightBrowsersPorts): Promise<PlaywrightBrowsersView> {
+export async function listPlaywrightBrowsers(ports: PlaywrightBrowsersPorts, newest: () => Promise<string | null> = () => latestPlaywright(ports)): Promise<PlaywrightBrowsersView> {
     const dirs = playwrightDirs(ports.toolchainDir);
     const manifest = readManifest(ports);
     const ready = readyOnDisk(ports);
     const sets = Object.keys(manifest).sort((a, b) => b.localeCompare(a, undefined, { numeric: true })).map((version) => ({ version, browsers: manifest[version]!, ready: ready.includes(version) }));
-    return { browsersPath: dirs.browsers, totalBytes: ports.fs.size(dirs.browsers), sets, stable: PLAYWRIGHT_STABLE, latest: await latestPlaywright(ports), optional: OPTIONAL_BROWSERS };
+    return { browsersPath: dirs.browsers, totalBytes: ports.fs.size(dirs.browsers), sets, stable: PLAYWRIGHT_STABLE, latest: await newest(), optional: OPTIONAL_BROWSERS };
 }
 
 /** The versions Genie has browsers for: recorded AND really in the folder (Tynn #846). */
