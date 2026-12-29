@@ -28,6 +28,7 @@ import { timeLeftWords } from '../../core/pair-confirm.js';
 import { useNow } from '../use-now.js';
 import { ApprovalCard } from './ApprovalCard.js';
 import { MobileKeep, type MobileKeepProps } from './MobileKeep.js';
+import { ChatActivityLine } from './ChatActivityLine.js';
 import { ChatEarlier, ChatMessages, ComposerSendError } from './ChatFlyout.js';
 import { messagesInView, movedBy, type Place } from '../reader-place.js';
 import type { PhoneOlder } from '../older-chat.js';

@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { ChatActivityLine } from '../src/renderer/components/ChatActivityLine.js';
 import { ChatMessages } from '../src/renderer/components/ChatFlyout.js';
+import { NO_REFS } from '../src/core/chat-markup.js';
 import type { ChatMessage } from '../src/core/chat-view.js';
 
 /** THE END OF THE CHAT (Tynn #1549): its line has its room with and without words, so nothing above it moves. */
@@ -24,7 +25,7 @@ describe('the line at the end of the chat', () => {
 });
 
 it('a compaction that runs moves and counts in its own line, and stands still when it is done', () => {
-    const line = (m: Partial<ChatMessage>) => renderToStaticMarkup(<ChatMessages messages={[{ id: 'c', who: 'system', from: '', text: 'Compacting the conversation', delivered: true, at: 1, ...m }]} thread={null} refs={undefined} mailOnly={false} />);
+    const line = (m: Partial<ChatMessage>) => renderToStaticMarkup(<ChatMessages messages={[{ id: 'c', who: 'system', from: '', text: 'Compacting the conversation', delivered: true, at: 1, ...m }]} thread={null} refs={NO_REFS} mailOnly={false} />);
     const runs = line({ runsSince: Date.now() - 9_000 });
     expect(runs).toContain('animate-spin');
     expect(runs).toMatch(/data-chat-elapsed[^>]*>0:(09|10|11)</);

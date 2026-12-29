@@ -30,7 +30,7 @@ import { ApprovalCard, ApprovalMarker } from './ApprovalCard.js';
 import type { Fidelity } from '../../core/dashboard-view.js';
 import { CHAT_LIVE_LINES, chatWindowStart } from '../../core/chat-window.js';
 import { personLine } from '../../core/person-text.js';
-import { chatFollowKey, mailSubject, overloadRetryWords, waitingStepLabel, type ChatContext, type ChatMessage, type ChatWaitingOn } from '../../core/chat-view.js';
+import { chatFollowKey, mailSubject, overloadRetryWords, waitingStepLabel, type ChatActivity, type ChatContext, type ChatMessage, type ChatWaitingOn } from '../../core/chat-view.js';
 import { toolIcon } from '../../core/stream-view.js';
 import { AgentReadLine, AgentReadState, type AgentReadProblem } from './AgentReadState.js';
 import { ago } from '../../core/inbox-threads.js';
@@ -88,7 +88,7 @@ import { DANGER_IN_DARK, WARNING_IN_DARK } from './button-tints.js';
  */
 
 /** One message as the chat draws it (`core/chat-view.ts`'s `ChatMessage`, its optional parts optional). */
-export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'delivered'> & Partial<Pick<ChatMessage, 'who' | 'at' | 'read' | 'attachments' | 'reason' | 'resend' | 'mailId' | 'mail' | 'waiting' | 'queued' | 'queuedForProvider' | 'queuedForStart' | 'queuedForReading' | 'queuedForBackground' | 'silentSince' | 'attachmentRefs' | 'promptId' | 'draftProblem' | 'draftHeld' | 'carried' | 'withdrawn' | 'unsure' | 'movingTo' | 'queuedForReturn' | 'putBackFrom' | 'switchedOff' | 'helper'>>;
+export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'delivered'> & Partial<Pick<ChatMessage, 'who' | 'at' | 'read' | 'attachments' | 'reason' | 'resend' | 'mailId' | 'mail' | 'waiting' | 'queued' | 'queuedForProvider' | 'queuedForStart' | 'queuedForReading' | 'queuedForBackground' | 'silentSince' | 'attachmentRefs' | 'promptId' | 'draftProblem' | 'draftHeld' | 'carried' | 'withdrawn' | 'unsure' | 'movingTo' | 'queuedForReturn' | 'putBackFrom' | 'switchedOff' | 'helper' | 'runsSince'>>;
 
 export interface ChatThread {
     /** Tynn #1084: the account the agent is really on, and the one it moves to (core/account-move.ts). */
@@ -116,6 +116,8 @@ export interface ChatThread {
     beginning?: boolean | undefined;
     /** The message still arriving (`core/chat-view.ts` arrivingMessageId): drawn progressively. Absent = all finished. */
     arriving?: string | null | undefined;
+    /** What the agent is doing, for the chat's end (Tynn #1549, `core/chat-view.ts`). Absent = not said. */
+    activity?: ChatActivity | null | undefined;
 }
 
 const CONTEXT_TONE = { ok: 'text-[var(--success)]', warn: 'text-[var(--warning)]', bad: 'text-[var(--danger)]', muted: 'text-[var(--fg-3)]', cool: 'text-[var(--sky-400)]' } as const;

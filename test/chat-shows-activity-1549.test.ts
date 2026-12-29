@@ -216,7 +216,7 @@ describe('the Stream', () => {
     const drawn = (rows: Row[]) => prepareStream(rows).rows.map((r) => ledgerRow(r)).filter((r) => r.kind === 'compacted').map((r) => [r.id, r.main]);
     it('has it from its beginning, and the same row says that it is done', () => {
         expect(drawn(rowsUpTo(5))).toEqual([['r4', 'compacting the context']]);
-        expect(drawn(rowsUpTo(7))).toEqual([['r4', 'context compacted · 366,000 → 18,000']]);
+        expect(drawn(rowsUpTo(7))).toEqual([['r4', 'context compacted · 366k → 18k']]);
     });
 
     it.each([['failed', 'the context could not be compacted'], ['cancelled', 'compacting was stopped']])('%s: the same row says so', (status, words) => {
