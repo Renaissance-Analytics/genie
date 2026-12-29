@@ -21,17 +21,21 @@ export const readLimitInRealTime = (ms: number, fire: () => void): (() => void) 
 /** The machine's own time, whatever the clock says. */
 export const disk = (ms = 5): Promise<void> => new Promise((r) => { realTimeout(r, ms); });
 
+const LOOK_MS = 250;
+
 /**
  * Waits for something with no time of its own to keep, `within` real milliseconds at the most. The clock goes 20 s ahead beside the disk, and
- * from then on it goes with real time: a wait that only begins after that, such as a write tried again, still ends.
+ * from then on it goes with real time: a wait that only begins after that, such as a write tried again, still ends. One look counts for
+ * `LOOK_MS` at the most: a test machine that stood still for 20 s took all of a wait with it before the disk had been asked once more.
  */
 export async function besideTheDisk(step: (ms: number) => Promise<void>, done: () => boolean, within = 10_000): Promise<void> {
-    let last = Date.now(), owed = 0;
-    for (let i = 0, end = last + within; !done() && Date.now() < end; i += 1) {
-        const now = Date.now();
-        if (i < 400) await step(50);
-        else for (owed += now - last; owed >= 50 && !done(); owed -= 50) await step(50);
+    let last = performance.now(), owed = 0;
+    for (let i = 0, left = within; !done() && left > 0; i += 1) {
+        const now = performance.now(), passed = Math.min(now - last, LOOK_MS);
+        left -= passed;
         last = now;
+        if (i < 400) await step(50);
+        else for (owed += passed; owed >= 50 && !done(); owed -= 50) await step(50);
         await disk();
     }
 }
