@@ -398,11 +398,13 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
         case 'toolchain.checkUpdates': {
             const tc = ports.toolchain;
             if (!tc?.probeTool) throw new Error('no per-tool check is wired into this Genie; the check cannot run');
+            // Never read yet: read first. An empty list would say that nothing is installed (Tynn #1540).
+            const known = state.toolStatuses ?? (checkControl.running ? [] : await tc.probe());
             if (checkControl.running) break;
             checkControl.running = true;
             checkControl.stop = false;
             const rows: CheckRows = {};
-            let statuses = [...(state.toolStatuses ?? [])];
+            let statuses = [...known];
             const targets = statuses.filter((t) => t.installed !== null && (action.tool === undefined || t.tool === action.tool)).map((t) => t.tool);
             for (const tool of targets) rows[tool] = { state: 'waiting' };
             const publish = (running: boolean) => {

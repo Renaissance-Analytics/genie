@@ -179,7 +179,7 @@ export class HostFeatures {
     /** What changed in the background, and when: an action that began before it read the lists too early (Tynn #1396). */
     readonly #cameByItself = new Map<Came, number>();
     #cameCount = 0;
-    #progressProbe: Promise<void> | null = null;
+    #firstLook: 'not yet' | 'under way' | 'over' = 'not yet';
     #seq = 0;
     #closed = false;
     readonly #busy = new Map<symbol, string>();
@@ -729,6 +729,26 @@ export class HostFeatures {
         return ui;
     }
 
+    /**
+     * The tools, never read yet, are read once while one is at work; every window then reads again, also when it came to nothing. Until then
+     * they are not known (`toolchain: null`), which is not that none is there. One that failed is tried again with the next work, not before.
+     */
+    #lookOnce(): void {
+        const tc = this.ports.machine?.effects.toolchain, atWork = this.#work.size > 0 || this.#busy.size > 0;
+        if (!atWork && this.#firstLook === 'over') this.#firstLook = 'not yet';
+        if (!tc || !atWork || this.#toolFacts.toolStatuses !== null || this.#firstLook !== 'not yet') return;
+        this.#firstLook = 'under way';
+        void (async () => {
+            try {
+                const tools = await tc.probe();
+                if (this.#closed || this.#toolFacts.toolStatuses !== null) return;
+                this.#toolFacts = { toolStatuses: tools, toolchainCheckedAt: tc.now() }; this.#toolsRead(tools);
+            } catch (error) { this.ports.lifecycleLog?.(`the tools were not read: ${error instanceof Error ? error.message : String(error)}`); } finally {
+                this.#firstLook = 'over'; if (!this.#closed) this.#changed();
+            }
+        })();
+    }
+
     async #snapshot(state: FeatureState, context?: CallContext): Promise<FeatureData> {
         const seq = ++this.#seq;
         const measured = async <T>(part: string, work: () => T | Promise<T>): Promise<T> => {
@@ -741,15 +761,8 @@ export class HostFeatures {
             : { hosting: null, services: null, browser: { url: null, routes: [], canGoBack: false, canGoForward: false } };
         const machine = this.#machine ? machineFeatureSnapshot(this.#machine, state, this.ports.machine!.effects)
             : { remote: null, integrations: null, plugins: null, issueWatch: null };
-        // A first repair can start before a scan. Read the owner's actual tools for its live row, never invent an empty scan.
-        if ((this.#work.size > 0 || this.#busy.size > 0) && this.#toolFacts.toolStatuses === null && this.ports.machine?.effects.toolchain) {
-            const tc = this.ports.machine.effects.toolchain;
-            this.#progressProbe ??= Promise.all([tc.probe(), tc.machinePath?.status()]).then(([tools, machinePath]) => {
-                if (machinePath && !this.#shared.toolchainMachinePath) this.#shared = { ...this.#shared, toolchainMachinePath: machinePath };
-                if (!this.#closed && this.#toolFacts.toolStatuses === null) { this.#toolFacts = { toolStatuses: tools, toolchainCheckedAt: tc.now() }; this.#toolsRead(tools); }
-            }).finally(() => { this.#progressProbe = null; });
-            await this.#progressProbe;
-        }
+        // A first repair can start before a scan: the tools are read for its live row, and no answer waits for that (Tynn #1540).
+        this.#lookOnce();
         const toolchain = toolchainSection({ ...withSharedToolchain(state, this.#shared), toolchainBusy: [...this.#busy.values()].at(-1) ?? state.toolchainBusy ?? null, toolStatuses: this.#toolFacts.toolStatuses ?? state.toolStatuses,
             toolchainCheckedAt: this.#toolFacts.toolchainCheckedAt ?? state.toolchainCheckedAt ?? null,
             toolchainUpdating: [...this.#work.values()].at(-1) ?? null, toolchainRunning: this.#running(),
