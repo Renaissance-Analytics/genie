@@ -44,11 +44,13 @@ mkdirSync(OUT, { recursive: true });
 // THE LINE TO nodejs.org, and to the browsers' download: open, or held from the press until it is let. npm's registry is open: its small
 // package brings the program that downloads. Every other place outside is refused, as in every row.
 const HELD = ['nodejs.org', 'cdn.playwright.dev'];
+// Which Node versions there are is read from the second one as well (Tynn #984): without it there is none to install.
+const OPEN = ['registry.npmjs.org', 'raw.githubusercontent.com'];
 process.env.GENIE_PLAYWRIGHT_AUTO_INSTALL = '0';
 let held = false, waiting = 0, free = () => {};
 let gate = Promise.resolve();
 const hold = () => { held = true; gate = new Promise((done) => { free = () => { held = false; done(); }; }); };
-const outside = async (host) => { if (host === 'registry.npmjs.org') return true; if (!HELD.includes(host)) return false; if (held) { waiting += 1; await gate; } return true; };
+const outside = async (host) => { if (OPEN.includes(host)) return true; if (!HELD.includes(host)) return false; if (held) { waiting += 1; await gate; } return true; };
 
 const server = createServer((_req, res) => { res.setHeader('content-type', 'text/html'); res.end('<!doctype html><title>tracker</title><p>tracker</p>'); });
 await new Promise((r) => server.listen(0, '127.0.0.1', r)); server.unref();
