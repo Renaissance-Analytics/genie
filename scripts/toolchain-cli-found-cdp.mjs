@@ -518,7 +518,7 @@ try {
         const copy = join(home, '.local', 'share', 'claude', 'versions', INSTALLED), good = join(root, 'claude-good');
         copyFileSync(copy, good);
         writeFileSync(copy, BROKEN_SCRIPT);
-        program(broken, 'curl', `process.stdout.write(${JSON.stringify(`sleep 4; cp "${good}" "${copy}"`)});`);
+        program(broken, 'curl', `require('node:fs').writeFileSync(process.argv[process.argv.indexOf('-o') + 1], ${JSON.stringify(`sleep 4; cp "${good}" "${copy}"`)});`);
         await goTo(`#genie://agent/${AGENT}?tab=stream`);
         await agentUntil((s) => s.canStart, 30_000);
         check(await pressStart(), '7a-restarted-with-a-damaged-cli');
