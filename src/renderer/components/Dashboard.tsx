@@ -939,8 +939,8 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                 </span> : null}
                 {/* NEEDS YOU (Tynn #730): only the agents with something waiting, beside the status filters, in the same store. */}
                 {waiting ? (
-                    <Button type="button" size="xs" icon="hand" data-dashboard-filter="needsYou" className={`[&_svg]:hidden @min-[460px]:[&_svg]:block ${needsYou.on ? 'ring-1 ring-[var(--warning)]' : ''}`} aria-pressed={needsYou.on} onClick={needsYou.toggle}>
-                        {`Needs you ${needsYouChipCount(items)}`}
+                    <Button type="button" size="xs" icon="hand" data-dashboard-filter="needsYou" className={needsYou.on ? 'ring-1 ring-[var(--warning)]' : ''} title="Needs you" aria-label={`Needs you ${needsYouChipCount(items)}`} aria-pressed={needsYou.on} onClick={needsYou.toggle}>
+                        <span className="@min-[460px]:hidden">{needsYouChipCount(items)}</span><span className="hidden @min-[460px]:inline">{`Needs you ${needsYouChipCount(items)}`}</span>
                     </Button>
                 ) : null}
                 {(['sleeping', 'stopped'] as const).map((kind) => {
