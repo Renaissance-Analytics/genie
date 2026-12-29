@@ -15,7 +15,7 @@
  *   path, main's `genie:action` path; GENIE_PAGE_PROBE's door) → each workspace row's slot is the icon of its newest
  *   unseen event, no folder; each agent row has its own; the Dashboard row has the machine's → no strip over the Agents
  *   table, the Dashboard's Activity tab lists every one as a row (Tynn #1134) → a workspace dashboard lists its own and the
- *   machine's, seen ones dimmed and a new one not → "Clear all" sees every row and clears the slots → mail from another
+ *   machine's, seen ones dimmed and a new one not → "Clear all" empties the list and clears the slots → mail from another
  *   workstation (Tynn #1111): the title bar's right side at 1280, 1920 and 900, its Activity rows, its sound row, its flow
  *   trigger, and gone a minute after the last message. Pictures at 1280x800: ci-out/sound-cues-1057-*-<platform>.png.
  */
@@ -272,9 +272,9 @@ try {
         await sleep(500);
         check(await cdp.evaluate(`document.querySelector('[data-activity-row][data-cue-kind="flowdone"]')?.getAttribute('data-cue-seen') === 'true'`), 'F9. back on the Activity tab, that row of forty is seen (arriving at the workspace saw them), and kept');
         await shot(cdp, 'after-open');
-        check(await click(cdp, '[data-cue-see-all]'), 'F10. "Clear all" takes a click');
+        check(await click(cdp, '[data-activity-clear-all]'), 'F10. "Clear all" takes a click');
         await sleep(800);
-        check(await cdp.evaluate(`[...document.querySelectorAll('[data-activity-row]')].every((r) => r.getAttribute('data-cue-seen') === 'true') && !document.querySelector('[data-dashboard-tab="activity"] [data-activity-new]')`), 'F11. every row is seen, and the tab counts none new');
+        check(await cdp.evaluate(`Boolean(document.querySelector('[data-activity-empty]')) && !document.querySelector('[data-activity-row]') && !document.querySelector('[data-dashboard-tab="activity"] [data-activity-new]')`), 'F11. the list is empty (Tynn #1481), and the tab counts none new');
     } else if (BASE) {
         // A tree from before #1057: what the owner sees today. Its rows draw a folder; there is no probe's door to raise events.
         check(before.folders === 3, 'B1. (before #1057) every workspace row draws a folder icon', JSON.stringify(before));
@@ -346,15 +346,15 @@ try {
         await sleep(8000);
         await shot(cdp, 'workspace-dashboard');
 
-        // ALL SEEN: one click on the Dashboard's Activity tab, and every row and every slot are seen.
+        // ALL CLEARED: one click on the Dashboard's Activity tab, and the list and every slot are empty (Tynn #1481).
         await go(cdp, 'genie://dashboard');
         if (!(await cdp.evaluate(`Boolean(document.querySelector('[data-activity]'))`))) await click(cdp, '[data-dashboard-tab="activity"]');
         await sleep(500);
-        check(await click(cdp, '[data-cue-see-all]'), '17. "Clear all" takes a click');
+        check(await click(cdp, '[data-activity-clear-all]'), '17. "Clear all" takes a click');
         await sleep(800);
         const cleared = JSON.parse(await cdp.evaluate(ROWS));
-        check(await cdp.evaluate(`[...document.querySelectorAll('[data-activity-row]')].length > 0 && [...document.querySelectorAll('[data-activity-row]')].every((r) => r.getAttribute('data-cue-seen') === 'true')`) && Object.values(cleared.slots).every((s) => s === ''), '18. seen: every Activity row is seen (kept, dimmed) and every slot is empty again', JSON.stringify(cleared.slots));
-        await shot(cdp, 'all-seen');
+        check(await cdp.evaluate(`Boolean(document.querySelector('[data-activity-empty]')) && !document.querySelector('[data-activity-row]')`) && Object.values(cleared.slots).every((s) => s === ''), '18. cleared: no Activity row is left, and every slot is empty again', JSON.stringify(cleared.slots));
+        await shot(cdp, 'all-cleared');
 
         // OUTSIDE COMMUNICATIONS (Tynn #1111): mail from an agent on another workstation, raised through main's `genie:action`
         // path (the probe's door, which also hands it to genie-host's recorder) as genie-host says it: on its recipient, naming

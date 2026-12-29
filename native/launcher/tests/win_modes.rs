@@ -24,7 +24,7 @@ fn the_modes_are_windows_only_elsewhere() {
     if cfg!(windows) {
         return;
     }
-    for mode in ["detach", "job", "pipe-owner-only"] {
+    for mode in ["detach", "job", "pipe-owner-only", "meter"] {
         let out = common::genie().arg(mode).output().unwrap();
         assert_eq!(out.status.code(), Some(125), "{mode}");
         assert!(String::from_utf8_lossy(&out.stderr).contains("Windows"), "{mode}");

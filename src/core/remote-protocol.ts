@@ -50,7 +50,7 @@ export type AccountsMethod = (typeof ACCOUNTS_METHODS)[number];
  * only, so it is a read like `list` (it changes nothing of the host but what this person has looked at, and a view-only
  * or read-only person may clear their own history). `probe` is the test VMs' door (GENIE_PAGE_PROBE): local only.
  */
-export const ACTIVITY_LOG_METHODS = ['activityLog.list', 'activityLog.see', 'activityLog.probe'] as const;
+export const ACTIVITY_LOG_METHODS = ['activityLog.list', 'activityLog.see', 'activityLog.clear', 'activityLog.probe'] as const;
 export type ActivityLogMethod = (typeof ACTIVITY_LOG_METHODS)[number];
 
 /**
@@ -596,6 +596,7 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'councils.act': 'write',
     'activityLog.list': 'read',
     'activityLog.see': 'read',
+    'activityLog.clear': 'read',
     'activityLog.probe': 'local',
     // Compliance (Tynn #510): reading what concerns a workspace is a read, answering its questions a write; workspace-scoped.
     'compliance.scope': 'read',
