@@ -3,14 +3,22 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::{Mutex, MutexGuard};
 
 const PHP: &str = if cfg!(windows) { "php.exe" } else { "php" };
 
+/// One test at a time. Each copies programs and starts them, and Linux starts no program while a file of it is open for writing. A
+/// program that another test starts in that moment holds that file open too, until it runs.
+static ONE: Mutex<()> = Mutex::new(());
+
 struct Rig {
     root: PathBuf,
+    _alone: MutexGuard<'static, ()>,
 }
 impl Rig {
     fn new(name: &str) -> Rig {
+        // A test that failed leaves nothing the next one uses.
+        let alone = ONE.lock().unwrap_or_else(|failed| failed.into_inner());
         let root = std::env::temp_dir().join(format!("composer-1396-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for d in ["bin", "php one", "repo"] {
@@ -18,7 +26,7 @@ impl Rig {
         }
         std::fs::copy(env!("CARGO_BIN_EXE_composer"), root.join("bin").join(exe())).unwrap();
         std::fs::write(root.join("bin").join("composer.php"), "<?php").unwrap();
-        Rig { root: plain(root.canonicalize().unwrap()) }
+        Rig { root: plain(root.canonicalize().unwrap()), _alone: alone }
     }
     fn php(&self, dir: &str) {
         std::fs::copy(env!("CARGO_BIN_EXE_stand-in-php"), self.root.join(dir).join(PHP)).unwrap();
@@ -49,7 +57,9 @@ fn exe() -> &'static str {
 fn plain(p: PathBuf) -> PathBuf {
     PathBuf::from(p.to_string_lossy().trim_start_matches(r"\\?\").to_string())
 }
+/// What the stand-in PHP said of itself under this name. With nothing said it never ran, and then the starter's own words tell why.
 fn lines(o: &Output, key: &str) -> Vec<String> {
+    assert!(!o.stdout.is_empty(), "no PHP ran: {}, {}", o.status, String::from_utf8_lossy(&o.stderr));
     String::from_utf8_lossy(&o.stdout).lines().filter_map(|l| l.strip_prefix(key).map(str::to_string)).collect()
 }
 
@@ -80,7 +90,7 @@ fn a_php_planted_in_the_current_folder_is_never_started() {
     r.php("repo");
     // On the PATH only by names that mean the folder it runs in.
     let o = r.run(&[Path::new("."), Path::new(""), Path::new("sub")], &["install"], "0");
-    assert!(lines(&o, "me=").is_empty(), "the planted PHP ran");
+    assert!(o.stdout.is_empty(), "the planted PHP ran");
     assert_eq!(o.status.code(), Some(127));
     assert!(String::from_utf8_lossy(&o.stderr).contains("no PHP"), "{}", String::from_utf8_lossy(&o.stderr));
     // And the real one, further on, is what runs.
