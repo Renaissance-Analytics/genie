@@ -1113,7 +1113,7 @@ if (!approvalEnabled) {
     const deep = 'src/renderer/components/FilesPanel.tsx';
     await cdp.evaluate(`window.location.hash = '#genie://workspace/tynn?files=' + encodeURIComponent(${JSON.stringify(deep)}); true`);
     // Where the page is narrow the tree folds away once a file is open (Tynn #1497): its own button brings it over the file.
-    await waitFor(cdp, `Boolean(document.querySelector('[data-file-tab=${JSON.stringify(deep)}]'))`, 'the routed file’s tab');
+    await waitFor(cdp, `Boolean(document.querySelector('[data-file-tab$="/FilesPanel.tsx"]'))`, 'the routed file’s tab');
     await cdp.evaluate(`document.querySelector('[data-files-tree]') || document.querySelector('[data-files-panel] [data-action="toggle-tree"]')?.click(); true`);
     // The tree is windowed, so the file's own row may sit below the fold: its FOLDER's row (revealed) and its open tab are the evidence.
     const revealed = await waitFor(cdp, `${rowIds}.includes('src/renderer/components') && Boolean(document.querySelector('[data-file-tab=${JSON.stringify(deep)}]'))`, 'the routed file revealed and open');

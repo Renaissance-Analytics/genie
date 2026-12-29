@@ -365,7 +365,8 @@ try {
             const at = (sel) => { const el = bar.querySelector(sel); if (!el) return null; const b = el.getBoundingClientRect(); return { left: Math.round(b.left), right: Math.round(b.right), width: Math.round(b.width) }; };
             const chip = bar.querySelector('[data-title-outside]'); const all = [...bar.querySelectorAll('*')];
             const off = [...bar.children].filter((c) => getComputedStyle(c).position !== 'absolute' && c.getBoundingClientRect().width > 0 && c.getBoundingClientRect().right > inner + 1).map((c) => c.outerHTML.slice(0, 80));
-            const base = { inner: Math.round(inner), off, machine: at('[data-workstation-health]'), logo: at('[data-nav="genie://dashboard"]'), inbox: at('[data-system-icon="AgentInbox"]') };
+            const first = Math.max(0, ...[...bar.children].map((c) => [getComputedStyle(c).position, c.getBoundingClientRect()]).filter(([p, b]) => p !== 'absolute' && b.width > 0 && b.height > 0 && b.top - box.top < 30).map(([, b]) => Math.round(b.right)));
+            const base = { inner: Math.round(inner), first, second: bar.getAttribute('data-title-second'), off, machine: at('[data-workstation-health]'), logo: at('[data-nav="genie://dashboard"]'), inbox: at('[data-system-icon="AgentInbox"]') };
             if (!chip) return { ...base, chip: null };
             const text = (sel) => chip.querySelector(sel)?.textContent ?? '';
             return { ...base, chip: at('[data-title-outside]'), n: chip.getAttribute('data-title-outside'), whole: (() => { const t = chip.querySelector('[data-title-outside-to]'); return t.scrollWidth <= t.clientWidth && t.getBoundingClientRect().right <= chip.getBoundingClientRect().right; })(), from: text('[data-title-outside-from]'), to: text('[data-title-outside-to]'), more: text('[data-title-outside-more]'), afterSpacer: all.indexOf(chip) > all.indexOf(bar.querySelector('[data-title-spacer]')), beforeMachine: all.indexOf(chip) < all.indexOf(bar.querySelector('[data-workstation-health]')) };
@@ -414,10 +415,14 @@ try {
             await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
             await cdp.evaluate(`window.dispatchEvent(new Event('resize')); true`);
             await sleep(800);
-            const at = await cdp.evaluate(`(() => { const bar = document.querySelector('[data-title-bar]'); return JSON.stringify([window.innerWidth, Math.round(bar.getBoundingClientRect().right - parseFloat(getComputedStyle(bar).paddingRight))]); })()`);
-            const [inner, edge] = JSON.parse(at);
-            check(inner === width && Math.abs(width - edge - buttons - 10) <= 1, `the window is ${width} px wide, its bar as wide less its buttons`, at);
+            // On one row the bar ends at the buttons. What does not fit goes to a second row under them, which has the whole width
+            // (Tynn #1317, core/title-fit.ts); the first row's parts still end at the buttons.
+            const at = await cdp.evaluate(`(() => { const bar = document.querySelector('[data-title-bar]'); return JSON.stringify([window.innerWidth, Math.round(bar.getBoundingClientRect().right - parseFloat(getComputedStyle(bar).paddingRight)), bar.hasAttribute('data-title-second')]); })()`);
+            const [inner, edge, twoRows] = JSON.parse(at);
+            check(inner === width && Math.abs(width - edge - (twoRows ? 0 : buttons) - 10) <= 1, `the window is ${width} px wide, its bar as wide ${twoRows ? '(two rows)' : 'less its buttons'}`, at);
+            clearOfButtons(await title(), width);
         };
+        const clearOfButtons = (seen, width) => check(seen.first > 0 && seen.first <= width - buttons, `at ${width} nothing of the first row lies under the window's buttons`, JSON.stringify([seen.first, width - buttons, seen.second]));
         await go(cdp, 'genie://dashboard');
         await size(1280, 800);
         const none = await title();
@@ -460,7 +465,9 @@ try {
         await sleep(1000);
         const long = await title();
         check(long.whole === true, '25b. and the recipient’s name is still read whole', JSON.stringify(long.chip));
-        check(long.chip !== null && long.off.length === 0 && long.machine.right === tight.machine.right && long.machine.width === tight.machine.width, '25. at 900 with the longest names it truncates; nothing beside it leaves the bar', JSON.stringify({ tight, long }));
+        // The machine's name ends its row, whichever row that is: with these names it goes to the second one (Tynn #1317).
+        check(long.chip !== null && long.off.length === 0 && long.machine.right === long.inner && tight.machine.right === tight.inner && long.machine.width === tight.machine.width, '25. at 900 with the longest names it truncates; nothing beside it leaves the bar', JSON.stringify({ tight, long }));
+        clearOfButtons(long, 900);
         await shot(cdp, 'outside-1111-900-title', '[data-title-bar]', 2);
         await size(1280, 800);
 
