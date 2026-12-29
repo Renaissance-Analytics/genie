@@ -18,6 +18,7 @@ import { runOfficialTool } from '../src/main/official-tools.js';
 import { writePersonsJson } from '../src/main/persons-json.js';
 import { writeWorkspaceConfig } from '../src/main/workspace-config-sync.js';
 import { nodeWorkspaceFs } from '../src/main/workspace-fs.js';
+import { moveFolder } from './helpers/move-folder.js';
 
 /**
  * A WORKSPACE WHOSE FOLDER IS GONE KEEPS "LOCATE FOLDER" (Tynn #1490). Genie's start wrote the agent files and the config into
@@ -27,8 +28,6 @@ import { nodeWorkspaceFs } from '../src/main/workspace-fs.js';
 const FLAGS = { mcp_sync_claude: true, mcp_sync_cursor: true, mcp_sync_codex: true, mcp_sync_hooks: true };
 const ENDPOINT = { url: 'http://127.0.0.1:1/mcp', token: 'made-up' };
 const soon = (check: () => void) => vi.waitFor(check, { timeout: 4_000, interval: 10 });
-/** Windows refuses to move a folder while anybody has something in it open, a virus scanner too. It is let go of soon; one held for good still fails here. */
-const move = (from: string, to: string) => vi.waitFor(() => { renameSync(from, to); }, { timeout: 4_000, interval: 50 });
 const sleep = (ms: number) => new Promise<void>((done) => { setTimeout(done, ms); });
 
 let dir: string, gate: FilesTrust | null = null, stop: (() => void) | null = null;
@@ -128,7 +127,7 @@ describe('a workspace whose folder is not there', () => {
         expect(h.health.heldParts(path).sort()).toEqual(['config', 'docs']);
         await sleep(80);
         expect(existsSync(path)).toBe(false);
-        await move(aside, path);
+        await moveFolder(aside, path);
         await soon(() => complete(path));
         await soon(() => { expect(h.held(path)).toBeNull(); });
     });
@@ -156,11 +155,11 @@ describe('a workspace whose folder is not there', () => {
         expect(await files.write('linked', 'one/two/three.txt', 'text', null)).toMatchObject({ ok: true });
         expect(readFileSync(join(real, 'one', 'two', 'three.txt'), 'utf8')).toBe('text');
 
-        await move(real, join(dir, 'aside'));
+        await moveFolder(real, join(dir, 'aside'));
         await h.syncNow(link);
         expect(h.held(link)).toBe('missing');
         expect(existsSync(real)).toBe(false);
-        await move(join(dir, 'aside'), real);
+        await moveFolder(join(dir, 'aside'), real);
         await soon(() => { expect(h.held(link)).toBeNull(); });
         complete(real);
     });

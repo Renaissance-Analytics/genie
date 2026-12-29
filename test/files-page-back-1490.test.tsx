@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { act } from 'react';
@@ -14,6 +14,7 @@ import { NO_FILES, type GenieBridge } from '../src/renderer/bridge.js';
 import { FilesPanelContainer } from '../src/renderer/components/FilesPanelContainer.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
 import { localFilesWatchClient } from '../src/renderer/local-files-watch-client.js';
+import { moveFolder } from './helpers/move-folder.js';
 
 /**
  * AN OPEN FILES PAGE SHOWS A FOLDER THAT IS BACK BY ITSELF (Tynn #1490). The files in it were there before it was watched, so none of
@@ -24,9 +25,6 @@ const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
 let dir = '', end: (() => void)[] = [];
 beforeEach(() => { g.IS_REACT_ACT_ENVIRONMENT = true; window.localStorage.clear(); dir = mkdtempSync(join(tmpdir(), 'genie-page-back-')); });
 afterEach(() => { for (const f of end.splice(0).reverse()) f(); document.body.innerHTML = ''; rmSync(dir, { recursive: true, force: true }); });
-
-/** Windows refuses to move a folder while anybody has something in it open, a virus scanner too. It is let go of soon; one held for good still fails here. */
-const move = (from: string, to: string) => vi.waitFor(() => { renameSync(from, to); }, { timeout: 4_000, interval: 50 });
 
 async function page(at: string, routeFile?: string) {
     let path = at;
@@ -68,7 +66,7 @@ describe('an open Files page', () => {
         mkdirSync(join(dir, 'aside'));
         writeFileSync(join(dir, 'aside', 'kept.txt'), 'kept');
         utimesSync(join(dir, 'aside', 'kept.txt'), new Date(Date.now() - 3_600_000), new Date(Date.now() - 3_600_000));
-        await move(join(dir, 'aside'), place);
+        await moveFolder(join(dir, 'aside'), place);
         await p.soon(() => expect(p.shows('kept.txt')).toBe(true));
     });
 
@@ -79,11 +77,11 @@ describe('an open Files page', () => {
         const p = await page(place, 'kept.txt');
         await p.soon(() => { expect(p.shows('kept.txt')).toBe(true); expect(p.text()).toBe('before'); });
         await new Promise((r) => setTimeout(r, 300));
-        await move(place, aside);
+        await moveFolder(place, aside);
         await p.soon(() => expect(p.text()).toBeNull());
         writeFileSync(join(aside, 'kept.txt'), 'changed elsewhere');
         writeFileSync(join(aside, 'more.txt'), 'new');
-        await move(aside, place);
+        await moveFolder(aside, place);
         await p.soon(() => { expect(p.shows('more.txt')).toBe(true); expect(p.text()).toBe('changed elsewhere'); });
     });
 
