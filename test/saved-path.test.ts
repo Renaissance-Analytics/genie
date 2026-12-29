@@ -164,7 +164,9 @@ describe('an agent that starts', () => {
         expect(src).toMatch(/void providerHealth\.refresh\(provider\);\s+hostFeatures\?\.toolFound\(/);
         expect(src).toMatch(/nativeFeatureToolchain\(\{[^}]*providerHealth, savedPath,/);
         const native = readFileSync(new URL('../src/main/feature-native-toolchain.ts', import.meta.url), 'utf8');
-        expect(native.match(/onSavedPath\(\(\) => probeTool/g)).toHaveLength(2);
+        // One reader of a row, for a look at all of them and for one tool (Tynn #984).
+        expect(native.match(/onSavedPath\(\(\) => probeTool/g)).toHaveLength(1);
+        expect(native.match(/rowOf\(name, newest\.(?:soon|fully)\)/g)).toHaveLength(2);
     });
 });
 

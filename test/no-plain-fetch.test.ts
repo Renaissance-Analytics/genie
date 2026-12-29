@@ -73,7 +73,9 @@ describe('wired through the owning process\'s network', () => {
         expect(network).toContain('rejectUnauthorized: true');
     });
     it('the toolchain version index', () => {
-        expect(native).toContain('latestIndex({ run: execFileRunner, fetchJson: async url => (await deps.download(url)).json(), fetchText: async url => (await deps.download(url)).text(), platform: process.platform as Platform, packageManager })');
+        expect(native).toContain('latestIndex({ run: execFileRunner, fetchJson: async url => (await askNewest(url)).json(), fetchText: async url => (await askNewest(url)).text(), platform: process.platform as Platform, packageManager, languages: (lang, installed) => languageFeed.latest(lang, installed) })');
+        expect(native).toContain('const askNewest = (url: string) => deps.download(url, { timeoutMs: 10_000 });');
+        expect(native).toContain('fetch: (lang, url) => deps.download(url, { hosts: VENDOR_HOSTS[lang] }),');
     });
     it('the release notes are genie-host’s: the window no longer asks for them (Tynn #585)', () => {
         expect(main).not.toMatch(/api\.github\.com\/repos\/Renaissance-Analytics\/genie\/releases/);

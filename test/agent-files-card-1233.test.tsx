@@ -8,7 +8,7 @@ import { signedOutGithubView } from '../src/core/github.js';
 import type { SyncResult } from '../src/core/integrations.js';
 import { NO_TERMINALS } from '../src/renderer/bridge.js';
 import { Workspace, type WorkspaceOpsProps } from '../src/renderer/components/Workspace.js';
-import { EMPTY_FEATURES, type FeatureAction, type FeatureData, type TrustStepView } from '../src/renderer/features.js';
+import { EMPTY_FEATURES, type FeatureAction, type FeatureData, type TrustStepView, withAnswer } from '../src/renderer/features.js';
 import { useAgentFiles } from '../src/renderer/use-agent-files.js';
 
 /**
@@ -40,7 +40,9 @@ const BASE: WorkspaceOpsProps = { asleep: false, agentCount: 1, removePreview: f
 function Page({ first, id, path, asleep, trustStep }: { first: FeatureData; id: string; path: string; asleep?: boolean; trustStep?: TrustStepView }) {
     const [features, setFeatures] = useState(first);
     push = setFeatures;
-    const agentFiles = useAgentFiles(host, features, setFeatures, { id, path });
+    // The window's own way to ask: what is answered is taken when it is the newest (use-features.ts).
+    const [asked] = useState(() => ({ act: async (action: FeatureAction) => { const answer = await host.act(action); setFeatures((cur) => withAnswer(cur, answer)); return answer; } }));
+    const agentFiles = useAgentFiles(asked, features, { id, path });
     return <Workspace view="settings" workspace={{ id, name: id, path }} terminals={NO_TERMINALS} ops={{ ...BASE, asleep: asleep === true, agentFiles }}
         {...(trustStep ? { trustStep, onTrust: async () => ({ ok: true as const }) } : {})} />;
 }
@@ -154,7 +156,7 @@ describe('the window and the host supply it', () => {
     const code = (file: string) => readFileSync(file, 'utf8');
     it('the window gives the workspace page its card', () => {
         const app = code('src/renderer/App.tsx');
-        expect(app).toMatch(/const agentFiles = useAgentFiles\(resolvedBridge\?\.features, features, setFeatures, workspaceRow\);/);
+        expect(app).toMatch(/const agentFiles = useAgentFiles\(resolvedBridge \? shownHost : undefined, features, workspaceRow, shownAt\);/);
         const ops = app.slice(app.indexOf('const workspaceOps: WorkspaceOpsProps'), app.indexOf('const [opsView, setOpsView]'));
         expect(ops).toMatch(/^ {14}agentFiles,$/m);
     });

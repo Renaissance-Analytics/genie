@@ -18,6 +18,7 @@ import type { ToolStatus } from '../core/toolchain.js';
 import { PREREQUISITES, updateTarget } from '../core/toolchain.js';
 import { DOCKER_DAEMON_WORDS } from '../core/docker-engine.js';
 import { shouldCheckUpdates } from '../core/toolchain-indexes.js';
+import { mainOffer, type ListState } from '../core/language-releases.js';
 import { newerOnLine, patchWithinLine } from '../core/toolchain-update.js';
 import type { FeatureAction, InstallPreview, ToolchainSection } from './features.js';
 
@@ -70,6 +71,10 @@ export interface ToolCard {
     readonly state: CardState;
     /** A side-by-side language card's primary: the default's patch (installed beside it), or its first install. */
     readonly primary?: { readonly kind: 'patch'; readonly from: string; readonly version: string } | { readonly kind: 'install'; readonly version: string; readonly label: string } | undefined;
+    /** `quiet` only: Genie could not look for newer versions (Tynn #984). `at`: when it last could; `failed` false: it is being asked for the first time. */
+    readonly looked?: { readonly at: number | null; readonly failed: boolean } | undefined;
+    /** Its vendor's list was never read, so there is nothing to install yet: the card's button asks again (Tynn #984). */
+    readonly unread?: true;
     /** Why a language cannot be installed here (macOS/Linux for some), said on its card instead of a button. */
     readonly refused?: string | undefined;
     /**
@@ -79,23 +84,27 @@ export interface ToolCard {
     readonly systemTool?: string | undefined;
 }
 
-type View = { readonly managed: ReadonlyArray<{ readonly version: string; readonly advisory?: string; readonly noFixes?: true; readonly usedBy?: readonly string[] }>; readonly system: { readonly version: string; readonly advisory?: string; readonly noFixes?: true } | null; readonly available: ReadonlyArray<{ readonly version: string; readonly installed: boolean; readonly line?: number }>; readonly installRefused?: string };
+type View = { readonly managed: ReadonlyArray<{ readonly version: string; readonly advisory?: string; readonly noFixes?: true; readonly usedBy?: readonly string[] }>; readonly system: { readonly version: string; readonly advisory?: string; readonly noFixes?: true } | null; readonly available: ReadonlyArray<{ readonly version: string; readonly installed: boolean; readonly line?: number; readonly note?: string }>; readonly list?: ListState; readonly installRefused?: string };
 
 export function langView(tc: ToolchainSection, lang: LangKey): View | undefined {
     return tc[lang] as View | undefined;
 }
 
-/** A side-by-side language's patch for one installed version: the newest build on its own line, never another line. */
+/** The patch for one installed version: the newest build on its own line, never another line. */
 export function patchFor(lang: LangKey, version: string, view: View): string | null {
-    return (SIDE_BY_SIDE_LANGS as readonly string[]).includes(lang) ? patchWithinLine(lang as 'php' | 'node' | 'python' | 'java', version, view.available) : null;
+    return patchWithinLine(lang, version, view.available);
 }
 
 const stateOfTool = (t: ToolStatus): CardState =>
-    t.tone === 'broken' || t.unanswered === true || t.tone === 'security-update' || t.signedOut === true || t.daemon !== undefined ? 'problem'
+    t.checking ? 'quiet'
+    : t.tone === 'broken' || t.unanswered === true || t.tone === 'security-update' || t.signedOut === true || t.daemon !== undefined ? 'problem'
     : t.tone === 'not-installed' ? 'missing'
     : updateTarget(t) !== null ? 'update'
     : t.tone === 'up-to-date' ? 'ok'
     : 'quiet';
+
+/** What a row says of its newest: `undefined` where it knows it. */
+const lookedBy = (t: ToolStatus): ToolCard['looked'] => (t.tone === 'unknown' && t.installed !== null && !t.unanswered && !t.checking && !t.noSource ? { at: t.notLooked?.at ?? null, failed: true } : undefined);
 
 /** Java's lines are named by number ("25 LTS"); every other language by its version. */
 const installLabel = (lang: LangKey, a: { readonly version: string; readonly line?: number }): string => (lang === 'java' && a.line !== undefined ? `Install ${a.line} LTS` : `Install ${a.version}`);
@@ -111,22 +120,27 @@ function langCard(tc: ToolchainSection, lang: LangKey, view: View, tool: ToolSta
     const order = [...view.managed].sort((a, b) => (a.version === current ? -1 : b.version === current ? 1 : 0));
     const patched = sideBySide ? order.map((m) => ({ from: m.version, version: patchFor(lang, m.version, view) })).find((p) => p.version !== null) : undefined;
     const addable = view.available.filter((a) => !a.installed);
-    // Java: the newest LTS line; the others: what main lists first (its newest).
-    const first = lang === 'java' ? [...addable].sort((a, b) => (b.line ?? 0) - (a.line ?? 0))[0] : addable[0];
+    const first = mainOffer(lang, addable);
     const missing = view.managed.length === 0 && view.system === null && (tool === null || tool.installed === null);
-    // Beside the system's copy only what is newer on its line is a button (Tynn #1239); anything else of Genie's is in the panel.
-    const overSystem = sideBySide && view.managed.length === 0 && view.system !== null && !view.installRefused ? newerOnLine(lang, view.system.version, view.available) : null;
-    const primary = !sideBySide ? undefined
+    // Beside the copy in use only what is newer on its line is a button (Tynn #1239); anything else of Genie's is in the panel. A .NET
+    // SDK of another band is one: it stands beside the one in use, and takes no other's place.
+    const inUse = current ?? view.managed[0]?.version ?? view.system?.version;
+    const beside = sideBySide && !patched?.version && inUse !== undefined && !view.installRefused ? newerOnLine(lang, inUse, view.available) : null;
+    // A language Genie installs itself and its scan row does not find: Genie's own, where the row knows no way.
+    const primary = !sideBySide ? (missing && !view.installRefused && first ? { kind: 'install' as const, version: first.version, label: installLabel(lang, first) } : undefined)
         : patched?.version ? { kind: 'patch' as const, from: patched.from, version: patched.version }
-        : overSystem !== null ? { kind: 'install' as const, version: overSystem, label: `Install ${overSystem}` }
+        : beside !== null ? { kind: 'install' as const, version: beside, label: `Install ${beside}` }
         : view.managed.length === 0 && view.system === null && !view.installRefused && first ? { kind: 'install' as const, version: first.version, label: installLabel(lang, first) }
         : undefined;
-    const state: CardState = tool !== null && stateOfTool(tool) === 'problem' ? 'problem'
+    const list = view.list, unsure = list && (list.at === null || list.problem) ? { at: list.at, failed: list.problem !== undefined } : undefined;
+    const by: CardState = tool !== null && stateOfTool(tool) === 'problem' ? 'problem'
         : advisory ? 'problem'
         : missing ? 'missing'
-        : patched?.version || overSystem !== null ? 'update'
+        : patched?.version || beside !== null ? 'update'
         : tool !== null ? stateOfTool(tool)
         : 'ok';
+    // A version that is here, by a list that was not read (again): nobody knows that it is the newest.
+    const state: CardState = by === 'ok' && unsure ? 'quiet' : by, looked = state === 'quiet' && !tool?.checking ? unsure ?? (tool ? lookedBy(tool) : undefined) : undefined;
     return {
         key: lang,
         title: toolTitle(lang),
@@ -136,7 +150,8 @@ function langCard(tc: ToolchainSection, lang: LangKey, view: View, tool: ToolSta
         inUse: current !== null && view.managed.some((m) => m.version === current) ? 'default' : current === null && view.system !== null ? 'system' : null,
         chips,
         state,
-        ...(primary ? { primary } : {}),
+        ...(looked ? { looked } : {}),
+        ...(primary ? { primary } : missing && view.list?.at === null ? { unread: true as const } : {}),
         ...(sideBySide && view.managed.length === 0 && view.installRefused ? { refused: view.installRefused } : {}),
         ...(sideBySide && view.managed.length === 0 && row !== null ? { systemTool: row.tool } : {}),
     };
@@ -156,7 +171,7 @@ export function toolchainCards(tc: ToolchainSection): Array<{ group: CardGroupId
         if (lang && view) {
             cards.push(langCard(tc, lang, view, (SIDE_BY_SIDE_LANGS as readonly string[]).includes(lang) ? null : t, t));
         } else {
-            cards.push({ key, title: toolTitle(key), tool: t, lang: null, version: t.installed, inUse: null, chips: [], state: stateOfTool(t) });
+            cards.push({ key, title: toolTitle(key), tool: t, lang: null, version: t.installed, inUse: null, chips: [], state: stateOfTool(t), looked: stateOfTool(t) === 'quiet' ? lookedBy(t) : undefined });
         }
     }
     // A language Genie keeps versions of that the scan has no row for (Java, .NET, Ruby): its card comes from its view.
@@ -173,7 +188,8 @@ export function toolchainCards(tc: ToolchainSection): Array<{ group: CardGroupId
             key: 'playwright', title: 'Playwright', tool: null, lang: null, inUse: null,
             version: ready.find((s) => s.version === pw.stable)?.version ?? ready[0]?.version ?? null,
             chips: pw.sets.map((s) => ({ version: s.version, isDefault: s.version === pw.stable })),
-            state: pw.sets.length === 0 ? 'missing' : pw.sets.some((s) => !s.ready) ? 'update' : 'ok',
+            state: pw.sets.length === 0 ? 'missing' : pw.sets.some((s) => !s.ready) ? 'update' : pw.latest === null ? 'quiet' : 'ok',
+            ...(ready.length > 0 && ready.length === pw.sets.length && pw.latest === null ? { looked: { at: null, failed: true } } : {}),
         });
     }
     const groupOf = (key: string): CardGroupId => CARD_GROUPS.find((g) => g.keys.includes(key))?.group ?? 'other';
@@ -207,6 +223,8 @@ export function plainRefusal(reason: string): { text: string; install?: string; 
     if (reason.startsWith('The Microsoft Visual C++ runtime was not installed:')) {
         return reason.length <= 120 ? { text: reason, vcRuntime: true } : { text: `${reason.split(/;\s|\s\(/)[0]!.replace(/[.\s]+$/, '')}.`, vcRuntime: true, details: reason };
     }
+    // Nothing to press and nothing more to say (Tynn #1437).
+    if (/^PHP [\d.]+ cannot run here yet: /.test(reason)) return { text: reason };
     const stale = /current (\w[\w.]*) [\d.]+ build is ([\d.]+), not ([\d.]+)/i.exec(reason);
     if (stale) return { text: `${stale[1]} ${stale[3]} isn't available any more.`, install: stale[2]!, details: reason };
     const missing = /^(\w[\w.]*) ([\d.]+) is not a version Genie manages here/i.exec(reason);
@@ -273,7 +291,7 @@ export function cliFix(t: ToolStatus, plan: InstallPreview | undefined): { reado
 export const checkNow = (t: ToolStatus): FeatureAction => ({ kind: 'toolchain.checkUpdates', tool: t.tool });
 
 /** What stands where a version would: "Not installed", or that it is there and does not run, or did not answer. */
-export const noVersionWord = (card: ToolCard): string => (card.tool?.unchecked ? 'Could not check' : card.tool?.unanswered ? 'Version not known' : card.tool ? cliFix(card.tool, undefined)?.word : undefined) ?? 'Not installed';
+export const noVersionWord = (card: ToolCard): string => (card.tool?.checking ? 'Version not known yet' : card.tool?.unchecked ? 'Could not check' : card.tool?.unanswered ? 'Version not known' : card.tool ? cliFix(card.tool, undefined)?.word : undefined) ?? 'Not installed';
 
 /**
  * WHAT NEEDS THE PERSON, each with its one fix, most urgent first: a security fix (a tool's, or an installed version's),
@@ -310,7 +328,7 @@ export function toolchainProblems(tc: ToolchainSection, servicesWaiting = 0): To
         }
     }
     for (const c of cards.values()) {
-        if (!c.tool) continue;
+        if (!c.tool || c.tool.checking) continue;
         if (c.tool.unchecked) out.push({ key: c.key, card: c.key, title: `Genie could not check ${c.title}`, why: c.tool.problem ?? null, label: 'Check now', action: checkNow(c.tool) });
         else if (c.tool.unanswered) out.push({ key: c.key, card: c.key, title: `${c.title} did not answer`, why: c.tool.problem ?? null, label: 'Check again', action: { kind: 'toolchain.check' } });
         const fix = cliFix(c.tool, tc.installs?.[c.tool.tool]);
@@ -357,13 +375,14 @@ export const REMOVE_KIND: Readonly<Record<LangKey, 'toolchain.removePhp' | 'tool
 };
 
 /** The three tiles: installed and fine; with an update (and how many of those are security fixes); needing the person. */
-export function toolchainTally(groups: ReadonlyArray<{ readonly cards: readonly ToolCard[] }>, problems: readonly ToolchainProblem[]): { ready: number; updates: number; security: number; needYou: number } {
+export function toolchainTally(groups: ReadonlyArray<{ readonly cards: readonly ToolCard[] }>, problems: readonly ToolchainProblem[]): { ready: number; updates: number; security: number; needYou: number; notLooked: readonly string[] } {
     const cards = groups.flatMap((g) => g.cards);
     return {
-        ready: cards.filter((c) => c.state === 'ok' || c.state === 'quiet').length,
+        ready: cards.filter((c) => c.state === 'ok' || (c.state === 'quiet' && !(c.tool?.checking && c.tool.installed === null))).length,
         updates: cards.filter((c) => c.state === 'update').length,
         security: problems.filter((p) => p.securityFix).length,
         needYou: problems.length,
+        notLooked: cards.filter((c) => c.looked?.failed).map((c) => c.title),
     };
 }
 

@@ -8,6 +8,8 @@ import { providerOfProgramProblem } from '../../core/provider-program-words.js';
 import { ProviderProgramChoice, type ProviderProgramChosen } from './ProviderProgramChoice.js';
 import { ChatQueueBar } from './ChatQueueBar.js';
 import { ChatPlanLine } from './ChatPlanLine.js';
+import { ChatHelperEnd, ChatHelpers } from './ChatHelpers.js';
+import type { HelperView } from '../../core/helpers.js';
 import { Button, Icon, PromptInput, Toast, browserPlatformHints, detectPlatform } from '@particle-academy/react-fancy';
 import { ComposerFileLimit } from './ComposerFileLimit.js';
 import { toHotkey, fancyPlatform } from '../hotkey-strings.js';
@@ -83,7 +85,7 @@ import { DANGER_IN_DARK, WARNING_IN_DARK } from './button-tints.js';
  */
 
 /** One message as the chat draws it (`core/chat-view.ts`'s `ChatMessage`, its optional parts optional). */
-export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'delivered'> & Partial<Pick<ChatMessage, 'who' | 'at' | 'read' | 'attachments' | 'reason' | 'resend' | 'mailId' | 'mail' | 'waiting' | 'queued' | 'queuedForProvider' | 'queuedForStart' | 'queuedForReading' | 'silentSince' | 'attachmentRefs' | 'promptId' | 'draftProblem' | 'draftHeld' | 'carried' | 'withdrawn' | 'movingTo' | 'queuedForReturn' | 'putBackFrom' | 'switchedOff'>>;
+export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'delivered'> & Partial<Pick<ChatMessage, 'who' | 'at' | 'read' | 'attachments' | 'reason' | 'resend' | 'mailId' | 'mail' | 'waiting' | 'queued' | 'queuedForProvider' | 'queuedForStart' | 'queuedForReading' | 'silentSince' | 'attachmentRefs' | 'promptId' | 'draftProblem' | 'draftHeld' | 'carried' | 'withdrawn' | 'movingTo' | 'queuedForReturn' | 'putBackFrom' | 'switchedOff' | 'helper'>>;
 
 export interface ChatThread {
     /** Tynn #1084: the account the agent is really on, and the one it moves to (core/account-move.ts). */
@@ -316,6 +318,10 @@ export interface ChatFlyoutProps {
     refs?: { agents: ChatRefs['agents']; workspaces: ChatRefs['workspaces'] } | undefined;
     /** Open a piece of AgentInbox mail the chat shows, by its inbox id. Absent = nowhere to open it; the rows stay text. */
     onOpenMail?: ((messageId: string) => void) | undefined;
+    /** What the chat agent's helpers are doing (Tynn #1426); absent or empty = nothing is drawn. Keep the list the session's own. */
+    helpers?: readonly HelperView[] | undefined;
+    /** Open one helper's report and steps in the Agent view. Absent = its line is words. */
+    onOpenHelper?: ((agentId: string, helperId: string) => void) | undefined;
     /** The agent's own commands and skills (core/provider-commands.ts), offered in the composer's `/` menu. */
     commands?: readonly ProviderCommand[] | null | undefined;
     /** The option id in flight for THIS chat's parked approval (core/approval-answering.ts); `null` = none. */
@@ -496,7 +502,7 @@ function ChatFlyoutBody({
     busy = false, agentRunning = false, startRefusal = null, onChooseProviderProgram,
     thread, onWindowLines, onRetryEarlier, readProblem, contextUsage = null, approval, approvalInToast = false, approvalKeys = true, commands, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace,
     onSend, onClose, onOpenFile, onOpenAgent, onOpenWorkspace, refs: refsIn, onOpenMail, onRestartAndSend, onDiscardDraft, onResolveQueued, onStopTurn, turnStopping, turnName, onInterruptAndSend, loadAttachment, onResumeLimit, onProviderLogin, onFixStart, startInstead, entriesOff, onPutBackEntry, onAccountRetry, notSaved, onSaveChat, onSwitchAccount, onSwitchNow, onSendAllKept, sending, widthStorage, scope, dockWidth, onDockWidth, drafts, onTyping, peerTyping, insert, onInserted,
-    dockKeep, place = 'docked', onInUse,
+    dockKeep, place = 'docked', onInUse, helpers, onOpenHelper,
 }: ChatFlyoutProps) {
     countRender('ChatFlyout');
     const keeper = drafts === 'loading' ? undefined : drafts;
@@ -664,6 +670,7 @@ function ChatFlyoutBody({
      * the way back to Following Live — the live 500 lines, the end of the thread, following on.
      */
     const [atEnd, setAtEnd] = useState(true);
+    const openHelper = onOpenHelper && threadAgentId !== null ? (id: string) => onOpenHelper(threadAgentId, id) : undefined;
     const jumpToLatest = () => {
         placeRef.current = [];
         followRef.current = true;
@@ -1022,6 +1029,7 @@ function ChatFlyoutBody({
                     queuedProblems={queuedProblems}
                     entriesOff={entriesOff}
                     onPutBackEntry={onPutBackEntry}
+                    onOpenHelper={openHelper}
                     loadAttachment={threadAttachment}
                     readProblem={readProblem}
                 />
@@ -1079,6 +1087,11 @@ function ChatFlyoutBody({
                 </div>
             )}
             </div>
+
+            {/* What its helpers are doing (Tynn #1426), always in view; a chat read at its end stays there as the panel grows. */}
+            {thread ? (
+                <ChatHelpers agentId={thread.agentId} helpers={helpers} onOpen={openHelper} onDrawn={() => { const el = scrollRef.current; if (el && followRef.current) el.scrollTop = el.scrollHeight; }} />
+            ) : null}
 
             {thread && notSaved ? (
                 <div className="shrink-0 border-t border-[var(--danger)] px-3 py-2">
@@ -1274,6 +1287,8 @@ export interface ChatMessagesProps {
     /** As the chat's own (ChatFlyoutProps). */
     readonly entriesOff?: string | undefined;
     readonly onPutBackEntry?: ((agentId: string, id: string) => Promise<CodexPutBack>) | undefined;
+    /** Open the report of a helper that finished or failed (Tynn #1426). Absent = its row is words. */
+    readonly onOpenHelper?: ((helperId: string) => void) | undefined;
     /** Read one image a sent message kept, for THIS thread's agent (Tynn #642): the pill's thumbnail. Absent: images are named only. */
     readonly loadAttachment?: ((attachmentId: string) => Promise<AttachmentReply>) | undefined;
 }
@@ -1327,7 +1342,7 @@ export function ChatEarlier({ thread, undrawn, behind, onShow, onRetry, touch = 
  * same rows as here, never a phone summary). The scroller, the history window, the queue bar and the composer are the
  * surface's own.
  */
-export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, mailOnly, onOpenMail, onDiscardDraft, onQueuedAction, queuedBusy, queuedProblems, loadAttachment, entriesOff, onPutBackEntry }: ChatMessagesProps) {
+export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, mailOnly, onOpenMail, onDiscardDraft, onQueuedAction, queuedBusy, queuedProblems, loadAttachment, entriesOff, onPutBackEntry, onOpenHelper }: ChatMessagesProps) {
     return (
         <>
             {/*
@@ -1374,6 +1389,7 @@ export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, m
                 }
                 if (who === 'mail') return <ChatMailRow key={m.id} m={m} onOpenMail={onOpenMail} />;
                 if (who === 'delivery') return <ChatDeliveryRow key={m.id} m={m} onOpenMail={onOpenMail} />;
+                if (who === 'system' && m.helper !== undefined) return <ChatHelperEnd key={m.id} id={m.id} end={m.helper} stamp={stamp} onOpen={onOpenHelper} />;
                 if (who === 'system' && m.carried !== undefined) return <ChatCarriedRow key={m.id} m={m} />;
                 if (who === 'system' && m.switchedOff !== undefined && onPutBackEntry && thread && entriesOff?.split(' ').includes(m.switchedOff)) {
                     return (

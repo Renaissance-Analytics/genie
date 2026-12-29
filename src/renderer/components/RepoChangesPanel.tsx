@@ -39,7 +39,8 @@ export interface RepoChangesActions {
     readonly push?: () => void;
     readonly pull?: () => void;
     readonly refresh?: () => void;
-    readonly branch?: (name: string) => void;
+    /** Whether git made it: its name stays in the field when it did not. */
+    readonly branch?: (name: string) => void | Promise<boolean>;
     readonly tagOpen?: () => void;
     readonly tag?: (tag: string, versionId: string | null) => void;
     readonly tagCancel?: () => void;
@@ -63,6 +64,7 @@ export interface RepoChangesViewProps {
 /** The panel as drawn — pure, so it is rendered in a test. */
 export function RepoChangesView({ repos, repoRel, status, selected, diff, busy, error, notice, draft, tagging, on }: RepoChangesViewProps) {
     const [newBranch, setNewBranch] = useState('');
+    const makeBranch = (): void => { const name = newBranch.trim(); void Promise.resolve(on.branch?.(name)).then((made) => { if (made !== false) setNewBranch((now) => (now.trim() === name ? '' : now)); }); };
     const wt = status ? workingTreeStatusFrom(status) : null;
     return (
         <section data-repo-panel={repoRel} className="flex h-full min-h-0 flex-col text-[13px]">
@@ -82,8 +84,8 @@ export function RepoChangesView({ repos, repoRel, status, selected, diff, busy, 
             </header>
             {tagging !== undefined ? <TagReleaseForm options={tagging} busy={busy} onTag={(tag, versionId) => on.tag?.(tag, versionId)} onCancel={() => on.tagCancel?.()} /> : null}
             <div className="flex shrink-0 items-center gap-2 border-b border-[var(--border-1)] px-3 py-1.5">
-                <Input size="sm" aria-label="New branch name" placeholder="New branch name…" value={newBranch} onValueChange={setNewBranch} onKeyDown={(e) => { if (e.key === 'Enter' && newBranch.trim()) { on.branch?.(newBranch.trim()); setNewBranch(''); } }} />
-                <Button size="sm" variant="ghost" data-action="repo-branch" disabled={busy || !newBranch.trim()} onClick={() => { on.branch?.(newBranch.trim()); setNewBranch(''); }}>Create branch</Button>
+                <Input size="sm" aria-label="New branch name" placeholder="New branch name…" value={newBranch} onValueChange={setNewBranch} onKeyDown={(e) => { if (e.key === 'Enter' && newBranch.trim()) { makeBranch(); } }} />
+                <Button size="sm" variant="ghost" data-action="repo-branch" disabled={busy || !newBranch.trim()} onClick={() => { makeBranch(); }}>Create branch</Button>
             </div>
             {error ? <p role="alert" data-repo-error="" className="m-2 rounded-md border border-[var(--danger)] p-2 font-mono text-xs">{error}</p> : null}
             {/* What an action did is a Flash, never a line that pushes the panel (the owner, 2026-11-16). */}
@@ -157,6 +159,8 @@ export function RepoChangesPanel({ workspaceId, repo, files }: { workspaceId: st
     const [diff, setDiff] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    /** Why the last thing asked for was refused: it stays until the next one, whatever the status says when it is read again (Tynn #1287). */
+    const [refused, setRefused] = useState<string | null>(null);
     const [notice, setNotice] = useState<string | null>(null);
     const [draft, setDraft] = useState<{ message: string; description?: string }>({ message: '' });
     const [tagging, setTagging] = useState<TagOptions | null | undefined>(undefined);
@@ -205,36 +209,36 @@ export function RepoChangesPanel({ workspaceId, repo, files }: { workspaceId: st
     }, [repo, workspaceId, repoRel, selected, changes]);
 
     const run = async (label: string, op: () => Promise<{ ok: true; value: unknown } | { ok: false; error: string }>): Promise<boolean> => {
-        setBusy(true); setError(null); setNotice(null);
+        setBusy(true); setRefused(null); setNotice(null);
         let done = false;
-        try { const r = await op(); done = r.ok; if (r.ok) setNotice(label); else setError(r.error); } finally { setBusy(false); await refresh(); }
+        try { const r = await op(); done = r.ok; if (r.ok) setNotice(label); else setRefused(r.error); } finally { setBusy(false); await refresh(); }
         return done;
     };
 
     if (!repo) return <p className="p-4 text-[13px] text-[var(--fg-3)]">This window has no repository host — the repository lives on the machine that holds the workspace.</p>;
     return (
         <RepoChangesView
-            repos={repos} repoRel={repoRel} status={status} selected={selected} diff={diff} busy={busy} error={error} notice={notice} draft={draft} tagging={tagging}
+            repos={repos} repoRel={repoRel} status={status} selected={selected} diff={diff} busy={busy} error={refused ?? error} notice={notice} draft={draft} tagging={tagging}
             on={{
-                pickRepo: (rel) => { setRepoRel(rel); setSelected([]); setTagging(undefined); },
+                pickRepo: (rel) => { setRefused(null); setRepoRel(rel); setSelected([]); setTagging(undefined); },
                 select: setSelected,
                 stage: (paths) => void run('Staged', () => repo.call('stage', workspaceId, repoRel, paths)),
                 unstage: (paths) => void run('Unstaged', () => repo.call('unstage', workspaceId, repoRel, paths)),
                 draft: setDraft,
                 commit: () => {
                     const message = draft.message.trim();
-                    if (!message) { setError('A commit message is required.'); return; }
+                    if (!message) { setRefused('A commit message is required.'); return; }
                     const full = draft.description?.trim() ? `${message}\n\n${draft.description.trim()}` : message;
-                    void run('Committed', () => repo.call('commit', workspaceId, repoRel, full)).then(() => setDraft({ message: '' }));
+                    void run('Committed', () => repo.call('commit', workspaceId, repoRel, full)).then((done) => { if (done) setDraft((now) => (now === draft ? { message: '' } : now)); });
                 },
                 push: () => void run('Pushed', () => repo.call('push', workspaceId, repoRel)),
                 pull: () => void run('Pulled', () => repo.call('pull', workspaceId, repoRel)),
-                refresh: () => void refresh(),
-                branch: (name) => void run(`Switched to ${name}`, () => repo.call('branch', workspaceId, repoRel, name)),
+                refresh: () => { setRefused(null); void refresh(); },
+                branch: (name) => run(`Switched to ${name}`, () => repo.call('branch', workspaceId, repoRel, name)),
                 tagOpen: () => {
-                    setTagging(null); setError(null);
+                    setTagging(null); setRefused(null);
                     void repo.call('tagOptions', workspaceId, repoRel).then((r) => {
-                        if (r.ok) setTagging(r.value as TagOptions); else { setTagging(undefined); setError(r.error); }
+                        if (r.ok) setTagging(r.value as TagOptions); else { setTagging(undefined); setRefused(r.error); }
                     });
                 },
                 // Refused (Tynn's reason, in the alert): the form stays, so the person can pick another version or fix the name.

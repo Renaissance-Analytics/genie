@@ -244,7 +244,7 @@ describe('how it is laid out', () => {
         const reading = el.querySelector('[data-mail-reading]')!;
         expect(reading.querySelector('h2')?.textContent).toBe('Confirm your address');
         expect(reading.textContent).toContain('your code is 4821');
-        expect(reading.textContent).toContain('invoice.pdf');
+        expect(reading.querySelector('[data-mail-as="files"]')?.textContent).toBe('Attachments1');
         expect(reading.querySelector('script')).toBeNull();
         expect(el.querySelector('[data-mail-list] [data-mail-open]')).toBeNull();
     });

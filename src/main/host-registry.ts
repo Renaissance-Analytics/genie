@@ -89,6 +89,9 @@ export class HostRegistry {
         return this.#agents.filter((record) => this.workspace(record.workspaceId)?.asleep !== true);
     }
 
+    /** Every agent there is, those in a hibernated workspace too (Tynn #1286). */
+    everyAgent(): readonly AgentRecord[] { return this.#agents; }
+
     /** An agent by its id, in a hibernated workspace too: `find` knows only the awake ones. */
     anyAgent(id: string): AgentRecord | null { return this.#agents.find((a) => a.id === id) ?? null; }
 
@@ -98,6 +101,11 @@ export class HostRegistry {
 
     /** Whether Genie has this agent at all: one asleep in a hibernated workspace is still registered (Tynn #864). Null: it has an entry it cannot read (#866). */
     registered(id: string): boolean | null { return this.#agents.some((a) => a.id === id) || (this.#unread.has(id) ? null : false); }
+
+    /** Off this computer's list for good: its id comes back to no agent. Said only of a list that was read whole; one asleep is on it. */
+    goneForGood(id: string): boolean {
+        return this.#unreadList === null && this.#damaged.length === 0 && this.#unread.size === 0 && !this.#agents.some((a) => a.id === id);
+    }
 
     listWorkspaces(): readonly WorkspaceRecord[] {
         return this.#workspaces.filter((workspace) => workspace.asleep !== true);

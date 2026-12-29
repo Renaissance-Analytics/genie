@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
+import { useTyped } from '../typed.js';
 import { Button, Input, Switch } from '@particle-academy/react-fancy';
 import { APP_LIMITS, parseAppWakeCap, type AppWakeCap } from '../../core/app-inbox.js';
 
@@ -21,9 +22,8 @@ export interface AppWakeCapControlProps {
 export function AppWakeCapControl({ agentName, cap, onSet, outcome }: AppWakeCapControlProps) {
     const unlimited = cap === 'unlimited';
     const shown = unlimited ? String(APP_LIMITS.wakeTurns) : String(cap);
-    const [draft, setDraft] = useState(shown);
-    // The host's answer replaces what was typed: a change made on another window is shown here too.
-    useEffect(() => { setDraft(shown); }, [shown]);
+    // A change made on another window is shown here too, unless a number is being typed (Tynn #1287).
+    const { value: draft, put: setDraft } = useTyped(shown);
 
     const text = draft.trim();
     const parsed = parseAppWakeCap(/^-?\d+(\.\d+)?$/.test(text) ? Number(text) : null);
@@ -31,6 +31,7 @@ export function AppWakeCapControl({ agentName, cap, onSet, outcome }: AppWakeCap
     const refusal = !unlimited && changed && !parsed.ok ? parsed.reason : null;
     const send = (): void => {
         if (unlimited || !changed || !parsed.ok) return;
+        setDraft(String(parsed.cap));
         onSet(parsed.cap);
     };
     const help = `How many times an hour mail from this workspace’s apps may start a turn for ${agentName}. Mail is kept either way.`;
@@ -43,7 +44,7 @@ export function AppWakeCapControl({ agentName, cap, onSet, outcome }: AppWakeCap
                 type="number"
                 min={1}
                 step={1}
-                value={draft}
+                value={unlimited ? shown : draft}
                 disabled={unlimited}
                 onValueChange={setDraft}
                 onKeyDown={(event) => { if (event.key === 'Enter') send(); }}

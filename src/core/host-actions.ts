@@ -35,6 +35,8 @@ export const HOST_ACTIONS = {
     // Asked again it is "settled already": safe.
     'agent.tynn-setting': check,
     'agent.take-over': opening,
+    // Cleared again it is off the list already: safe (Tynn #1481).
+    'activity.clear': check,
     'access.read': check,
     'access.new-link': answer,
     // Asked again it is gone at Tynn already, and the list says so: safe.
@@ -60,6 +62,12 @@ export const HOST_ACTIONS = {
     'flow.stop': answer,
     'github.open': check,
     'github.refresh': check,
+    // Asked again it names the same mail, or counts it again (Tynn #1431).
+    'mail.whose': check,
+    'mail.delete': check,
+    'mail.read-all': check,
+    'mail.keep': check,
+    'mail.save': check,
     'mcp.retry': progress,
     'repo.locate': check,
     // Asked again with the same folder it is there already: safe.
@@ -69,6 +77,7 @@ export const HOST_ACTIONS = {
     'toolchain.composer-alias': check,
     'toolchain.composer-install': check,
     'toolchain.machine-path': check,
+    'toolchain.read-versions': check,
     'tynn.recheck': check,
     'update.check': check,
     'update.download': progress,

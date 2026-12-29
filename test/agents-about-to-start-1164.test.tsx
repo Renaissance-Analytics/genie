@@ -309,7 +309,7 @@ describe('its chat’s status line, and its dot in the activity list, say the sa
         const dot = (r: AgentRow) => {
             const cue = { id: 'c1', kind: 'replied', workspaceId: 'docs', agentId: r.id, who: r.name, detail: 'Replied', at: Date.now() - 60_000, seen: false } as never;
             const box = document.createElement('div');
-            box.innerHTML = renderToStaticMarkup(<SoundCuesContext.Provider value={{ cues: [cue], osAgentId: null, onSee: () => {}, onSeeAll: () => {} }}><ActivityTab rows={[r]} /></SoundCuesContext.Provider>);
+            box.innerHTML = renderToStaticMarkup(<SoundCuesContext.Provider value={{ cues: [cue], osAgentId: null, onSee: () => {} }}><ActivityTab rows={[r]} /></SoundCuesContext.Provider>);
             return box.querySelector('[data-activity-state]')?.getAttribute('data-activity-state');
         };
         expect(dot(starting('atlas'))).toBe('starting');

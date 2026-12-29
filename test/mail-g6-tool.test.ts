@@ -58,6 +58,7 @@ function fixture() {
         },
         headers: async (id) => { asked.push(`headers:${id}`); return { Subject: [`subject ${id}`], 'Message-Id': [`<${id}@x>`] }; },
         remove: async (ids) => { asked.push(`remove:${ids.join(',')}`); removed.push([...ids]); },
+        markRead: async (ids) => { asked.push(`markRead:${ids.join(',')}`); },
     };
     const port: MailPort = {
         inboxes: (ws) => inboxes.filter((i) => i.workspaceId === ws),

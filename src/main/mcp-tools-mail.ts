@@ -5,7 +5,7 @@ import { routeMessage } from '../core/mail-routing.js';
 import { callerFrom } from './mcp-callers.js';
 import { MIRRORED_TERMINAL_ID, type Caller, type Registration } from './mcp-tools.js';
 import { MailpitEvents, type MailEventsSource, type SocketFactory } from './mailpit-events.js';
-import { mailpitReader, type MailpitReader, type MailpitSummary } from './mailpit-reader.js';
+import { mailpitReader, summaries, type MailpitReader, type MailpitSummary } from './mailpit-reader.js';
 import type { MailService } from './mail-service.js';
 
 /**
@@ -95,8 +95,6 @@ const NOT_HERE = 'this Genie has no Genie Mail (doctor mode runs none); nothing 
 const NO_MAIL = 'this workspace has no Genie Mail: its mail is not the shared Mailpit. Add one with `services add` (engine mailpit), then call mail again. Nothing was done';
 const NO_MAILPIT = 'Genie Mail is not set up on this workstation yet, so there is no mail to read. `services add` (engine mailpit) sets it up for this workspace. Nothing was read';
 const PAGE = 200;
-/** How far back a lookup reads: past every inbox's cap (500 each, decision 5), never the whole store unbounded. */
-const SCAN_LIMIT = 20_000;
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 200;
 const ONCE = 'The password is shown once: Genie keeps only its hash. `rotate` gives a new one.';
@@ -115,15 +113,6 @@ function summaryView(s: MailpitSummary, inboxes: readonly string[]): Record<stri
 
 function inboxView(i: Inbox): Record<string, unknown> {
     return { id: i.id, name: i.name, address: i.address, default: i.name === DEFAULT_INBOX, createdAt: new Date(i.createdAt).toISOString() };
-}
-
-/** Summaries newest first, page by page, as far back as SCAN_LIMIT. */
-async function* summaries(reader: MailpitReader, search?: string): AsyncGenerator<MailpitSummary> {
-    for (let start = 0; start < SCAN_LIMIT; start += PAGE) {
-        const page = await reader.page({ start, limit: PAGE, ...(search ? { search } : {}) });
-        yield* page.messages;
-        if (page.messages.length < PAGE) return;
-    }
 }
 
 export function mailTools(deps: MailToolsDeps): Registration[] {
