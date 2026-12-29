@@ -1,3 +1,6 @@
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentRow, WorkspaceFault } from '../src/core/dashboard-view.js';
@@ -52,7 +55,7 @@ describe('Settings of a workspace whose folder is missing', () => {
         color: { current: null, onSet: noop },
         settings: { values: {}, overridden: [], onSet: noop, onReset: noop },
     } as unknown as WorkspaceOpsProps;
-    const render = (missing?: { onLocate?: () => void }) => renderToStaticMarkup(<Workspace workspace={{ id: 'shop', name: 'shop', path: '/w/shop' }} terminals={NO_TERMINALS} view="settings" ops={ops} {...(missing ? { missing } : {})} />);
+    const render = (missing?: { onLocate?: () => unknown }) => renderToStaticMarkup(<Workspace workspace={{ id: 'shop', name: 'shop', path: '/w/shop' }} terminals={NO_TERMINALS} view="settings" ops={ops} {...(missing ? { missing } : {})} />);
     const body = (html: string) => html.slice(html.indexOf('data-view-body'));
 
     it('THAT IT IS MISSING, WHERE IT WAS, LOCATE FOLDER, AND THE WAY TO PUT IT AWAY; nothing else', () => {
@@ -74,6 +77,26 @@ describe('Settings of a workspace whose folder is missing', () => {
         const html = (lastOutcome: string) => renderToStaticMarkup(<Workspace workspace={{ id: 'shop', name: 'shop', path: '/w/shop' }} terminals={NO_TERMINALS} view="settings" ops={{ ...ops, lastOutcome }} missing={{ onLocate: noop }} />);
         expect(html('folder not found: /w/shop')).not.toContain('data-ops-outcome');
         expect(html('it could not be moved')).toContain('it could not be moved');
+    });
+
+    it('LOCATE FOLDER WORKS FROM THE PRESS, and why the host refused is said at the button', async () => {
+        (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        const root = createRoot(host);
+        let answer: (value: unknown) => void = noop;
+        const onLocate = vi.fn(() => new Promise((r) => { answer = r; }));
+        await act(async () => { root.render(<Workspace workspace={{ id: 'shop', name: 'shop', path: '/w/shop' }} terminals={NO_TERMINALS} view="settings" ops={ops} missing={{ onLocate }} />); });
+        try {
+            const button = () => host.querySelector<HTMLButtonElement>('[data-ws-folder-missing] [data-action="locate-folder"]')!;
+            await act(async () => { button().click(); });
+            await act(async () => { button().click(); });
+            expect(onLocate).toHaveBeenCalledExactlyOnceWith(expect.any(Function));
+            expect(button().querySelector('.animate-spin')).not.toBeNull();
+            await act(async () => { answer({ ok: false, reason: 'that is not a folder' }); });
+            expect(document.querySelector('[data-action-refused="workspace.locate"]')?.textContent).toContain('that is not a folder');
+            expect(button().querySelector('.animate-spin')).toBeNull();
+        } finally { await act(async () => { root.unmount(); }); host.remove(); }
     });
 
     it('one that may only look is told, and offered nothing', () => {

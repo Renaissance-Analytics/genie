@@ -221,7 +221,7 @@ describe('clicking Locate folder', () => {
             const button = m.host.querySelector<HTMLButtonElement>('[data-action="locate-folder"]');
             expect(button).not.toBeNull();
             act(() => { button!.click(); });
-            expect(onLocateFolder).toHaveBeenCalledExactlyOnceWith('moic');
+            expect(onLocateFolder).toHaveBeenCalledExactlyOnceWith('moic', expect.any(Function));
             expect(onLocateRepo).not.toHaveBeenCalled();
             expect(onOpenAgent).not.toHaveBeenCalled();
         } finally { m.done(); }
@@ -237,7 +237,7 @@ describe('clicking Locate folder', () => {
             const button = line!.querySelector<HTMLButtonElement>('[data-action="locate-folder"]');
             expect(button).not.toBeNull();
             act(() => { button!.click(); });
-            expect(onLocateFolder).toHaveBeenCalledExactlyOnceWith('moic');
+            expect(onLocateFolder).toHaveBeenCalledExactlyOnceWith('moic', expect.any(Function));
             expect(onLocateRepo).not.toHaveBeenCalled();
         } finally { m.done(); }
     });
@@ -265,14 +265,15 @@ describe('the window wires it (read from the source: App is not mounted in a uni
         expect(app).toMatch(/const faultKey = [^\n]*w\.path[^\n]*w\.missing === true/);
     });
 
-    it('App\'s handler opens the window\'s folder picker, calls the bridge, and shows a refusal\'s reason', () => {
+    it('App opens the window’s folder picker, asks the host, and gives the button its answer', () => {
         const app = source('src/renderer/App.tsx');
         const handler = app.slice(app.indexOf('const locateFolder = '), app.indexOf('const [wsSettings, setWsSettings]'));
-        expect(handler).toContain('const locateFolder = (workspaceId: string) =>');
-        expect(handler).toMatch(/pickFolder\(/);
-        expect(handler).toMatch(/workspaces\.relocate\?\.\(workspaceId, path\)/);
-        expect(handler).toMatch(/showAlert\(\{ title: 'Could not locate folder', body: reason \}\)/);
-        expect(handler).toMatch(/else failed\(r\.reason\)/);
+        expect(handler).toContain('const locateFolder = (workspaceId: string, theirs: Theirs) =>');
+        expect(handler).toContain('return theirs(pickFolder(');
+        expect(handler).toContain('workspaces.relocate?.(workspaceId, path)');
+        // The button says a refusal (HostButton), so it is not said a second time.
+        expect(handler).toContain('return r;');
+        expect(handler).not.toContain('showAlert');
         expect(app).toContain('onLocateFolder={locateFolder}');
     });
 
