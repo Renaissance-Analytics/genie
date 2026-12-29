@@ -24,7 +24,7 @@ import { nodeWorkspaceFs } from '../src/main/workspace-fs.js';
  */
 const FLAGS = { mcp_sync_claude: true, mcp_sync_cursor: true, mcp_sync_codex: true, mcp_sync_hooks: true };
 const ENDPOINT = { url: 'http://127.0.0.1:1/mcp', token: 'made-up' };
-const soon = (check: () => void) => vi.waitFor(check, { timeout: 10_000, interval: 10 });
+const soon = (check: () => void) => vi.waitFor(check, { timeout: 4_000, interval: 10 });
 const sleep = (ms: number) => new Promise<void>((done) => { setTimeout(done, ms); });
 
 let dir: string, gate: FilesTrust | null = null, stop: (() => void) | null = null;
