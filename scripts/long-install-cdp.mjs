@@ -231,6 +231,8 @@ try {
                 return { points, over: [...under], inRow: row.contains(said) && r.left >= of.left && r.right <= of.right && r.bottom <= of.bottom };
             }, DEFAULT);
             check(lies !== null && lies.points > 20 && lies.over.length === 0 && lies.inRow, `5i-${who}-${name}-it-stands-in-its-row-over-nothing-that-can-be-pressed`, words(lies));
+            const cards = await p.evaluate(() => [...document.querySelectorAll('[data-machine-path]')].filter((card) => card.getClientRects().length > 0).length);
+            check(cards === 1, `5i-${who}-${name}-one-card-of-the-path-is-visible`, words(cards));
             await p.shot(join(OUT, `5i-${who}-${name}.png`));
         }
         await p.size(...was); await until(() => p.evaluate((w) => window.innerWidth === w, was[0]), 5_000, 100);
