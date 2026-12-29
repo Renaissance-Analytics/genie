@@ -70,7 +70,7 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
         await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
     });
 
-    function world(options: { provider?: Provider; failOn?: string | ((account: string | undefined, run: number) => boolean); keepsRunning?: boolean; oneAtATime?: boolean; chat?: () => 'present' | 'absent' | 'indeterminate'; reads?: (account: string) => boolean } = {}) {
+    function world(options: { provider?: Provider; failOn?: string | ((account: string | undefined, run: number) => boolean); keepsRunning?: boolean; oneAtATime?: boolean; chat?: (configDir: string | null) => 'present' | 'absent' | 'indeterminate'; reads?: (account: string) => boolean } = {}) {
         const provider = options.provider ?? 'claude';
         const acct = (n: string): AccountRecord => ({
             id: `account_${n.repeat(32)}`, provider, label: `Account ${n}`, labelEdited: true, home: `/home/.${provider}`, legacy: false,
@@ -105,7 +105,7 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
             return driver;
         };
         const host: SessionHost = new SessionHost({
-            userData: dir, driverFor, processTree: tree, stopGraceMs: 0, activeAccount: () => active, threadInAccount: options.chat ?? (() => 'present'),
+            userData: dir, driverFor, processTree: tree, stopGraceMs: 0, activeAccount: () => active, threadInAccount: (_thread, configDir) => options.chat?.(configDir) ?? 'present',
             launchWaits: (account) => (options.reads?.(account.label) === true ? 'Genie is reading its usage' : null),
             folderFree: async (account) => { while (options.reads?.(account.label) === true) await disk(); },
         });
@@ -239,7 +239,8 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
 
     it('its chat is not on the other account: it starts a new one there, and what cannot go on is told with the work, in the same turn', async () => {
         fake();
-        const w = world({ chat: () => 'absent' }), id = w.start();
+        // Only there: an agent whose chat is nowhere waits at its own start for what Genie recorded of it.
+        const w = world({ chat: (configDir) => (configDir?.endsWith('/2') === true ? 'absent' : 'present') }), id = w.start();
         await worked(w, id, ...shell);
         w.switchTo(w.B);
         await step(LONG_MS);
