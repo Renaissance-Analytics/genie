@@ -7,8 +7,10 @@ import { MOVE_BOUND_MS } from './account-move.js';
  * project, a resource) and what its models are called there. Never a key, a token or the path of a key file.
  */
 export type CloudKind = 'bedrock' | 'vertex' | 'foundry';
-export const MODEL_FAMILIES = ['opus', 'sonnet', 'haiku'] as const;
-export type ModelFamily = (typeof MODEL_FAMILIES)[number];
+/** Claude Code's own variables for what a family of models is called at the provider. */
+const FAMILY_VARIABLES = { opus: 'ANTHROPIC_DEFAULT_OPUS_MODEL', sonnet: 'ANTHROPIC_DEFAULT_SONNET_MODEL', haiku: 'ANTHROPIC_DEFAULT_HAIKU_MODEL' } as const;
+export type ModelFamily = keyof typeof FAMILY_VARIABLES;
+export const MODEL_FAMILIES = Object.keys(FAMILY_VARIABLES) as readonly ModelFamily[];
 
 export type CloudPlace = (
     | { readonly kind: 'bedrock'; readonly profile: string; readonly region: string }
@@ -96,7 +98,7 @@ export function profileSetUpRefusal(profile: string): string | null {
 
 /** What Claude Code is started with on it. The first makes it ignore any other choice of provider in a settings file. */
 export function cloudEnv(place: CloudPlace): Record<string, string> {
-    const models = Object.fromEntries(MODEL_FAMILIES.flatMap((f) => { const name = place.models?.[f]; return name === undefined ? [] : [[`ANTHROPIC_DEFAULT_${f.toUpperCase()}_MODEL`, name]]; }));
+    const models = Object.fromEntries(MODEL_FAMILIES.flatMap((f) => { const name = place.models?.[f]; return name === undefined ? [] : [[FAMILY_VARIABLES[f], name]]; }));
     return {
         CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: '1',
         // A model that is refused there is said to be: Claude Code would go on with another one by itself.

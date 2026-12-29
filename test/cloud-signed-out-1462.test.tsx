@@ -96,7 +96,7 @@ describe('on the card (Tynn #1462)', () => {
     afterEach(() => { box.remove(); });
     it('Settings says "Sign in again" for it, and one press signs that account in', () => {
         const { refused } = book(), onAct = vi.fn(async () => ({ ok: true as const })), root = createRoot(box);
-        const draw = () => act(() => root.render(<AccountsSettings snapshot={{ providers: view(refused), offers: [], clouds: true }} onAct={onAct} />));
+        const draw = () => act(() => root.render(<AccountsSettings snapshot={{ providers: view(refused), offers: [], clouds: true }} offerWindows="both" onSetOfferWindows={() => {}} onAct={onAct} />));
         const row = () => box.querySelector(`[data-settings-account="${A}"]`)!;
         draw();
         expect(row().querySelector('[data-account-signed-out]')).toBeNull();

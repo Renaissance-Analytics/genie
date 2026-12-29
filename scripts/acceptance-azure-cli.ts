@@ -118,15 +118,17 @@ async function main(): Promise<void> {
     check(await first.cancel() === 'cancelled' && await until(() => runningFrom(old).length === 0, 20_000), 'Cancel ends it with all it started', runningFrom(old).join(' | '));
 
     console.log('updated while a sign-in waits');
-    const second = await signIn(), waits = runningFrom(old).length;
-    check(second.page !== null && waits > 0, 'CONTROL: one waits');
+    const second = await signIn(), waits = runningFrom(old);
+    check(second.page !== null && waits.length > 0, 'CONTROL: one waits');
     const row = await programs.status('azure-cli');
     check(row?.installed === older && row.latest === newer && row.tone === 'update-available', 'its row says there is an update', JSON.stringify(row));
     const updated = await programs.update('azure-cli');
     check(updated.kind === 'repaired' && updated.from === older && updated.to === newer, 'updated to the newest', JSON.stringify(updated));
     check(programs.own('az')?.[0]?.startsWith(join(root, `azure-cli-${newer}`)) === true && azureForAgents(root) === join(root, `azure-cli-${newer}`, 'bin'), 'the next sign-in and the next agent get the new one');
     const late = spawnSync('az version --output json', { cwd: repo, env: agents, shell: true, encoding: 'utf8', timeout: 180_000, windowsHide: true });
-    check(runningFrom(old).length === waits && late.status === 0 && late.stdout.includes(older), 'the one that waits goes on, and an agent that has the old one still gets an answer', `${runningFrom(old).length} of ${waits} run, exit ${String(late.status)}`);
+    // Those that waited, by their own numbers: az may leave a helper of its own behind for a moment.
+    const now = runningFrom(old), gone = waits.filter((l) => !now.includes(l)), others = now.filter((l) => !waits.includes(l));
+    check(gone.length === 0 && late.status === 0 && late.stdout.includes(older), 'the one that waits goes on, and an agent that has the old one still gets an answer', `gone: ${gone.length} of ${waits.length}, exit ${String(late.status)}, also there: ${others.join(' | ') || 'none'}`);
     await second.cancel();
     await until(() => runningFrom(old).length === 0, 20_000);
     programs.sweep();

@@ -45,9 +45,9 @@ export function CloudAccountTry({ account, onTest }: { readonly account: Pick<Ac
     const { test } = account;
     return (
         <div data-account-cloud="" className="flex min-w-0 flex-col items-start gap-1 text-[11px] text-[var(--fg-3)]">
-            {account.cloud ? <span className="break-words">{account.cloud}</span> : null}
-            {test?.state === 'works' ? <span data-account-test="works" role="status" className="break-words text-[var(--success)]">{`It works${test.model === null ? '.' : `. Claude Code started on ${test.model}.`}`}</span> : null}
-            {test?.state === 'failed' ? <span data-account-test="failed" role="alert" className="break-words text-[var(--danger)]">{test.reason}</span> : null}
+            {account.cloud ? <span className="max-w-full [overflow-wrap:anywhere]">{account.cloud}</span> : null}
+            {test?.state === 'works' ? <span data-account-test="works" role="status" className="max-w-full text-[var(--success)] [overflow-wrap:anywhere]">{`It works${test.model === null ? '.' : `. Claude Code started on ${test.model}.`}`}</span> : null}
+            {test?.state === 'failed' ? <span data-account-test="failed" role="alert" className="max-w-full text-[var(--danger)] [overflow-wrap:anywhere]">{test.reason}</span> : null}
             {onTest ? (
                 <HostButton action="accounts.test" of={account.id} underWay={test?.state === 'running'} type="button" size="xs" variant="ghost" icon="circle-play" data-action="account-test" run={onTest}
                     title="Asks for one word on this account. It is billed like any other turn.">

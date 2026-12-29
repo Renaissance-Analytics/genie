@@ -65,6 +65,7 @@ export function AddAccountForm({ provider, clouds = false, awsSetUp = false, key
         return <Input key={f} size="sm" label={called} value={typed[f] ?? ''} onValueChange={(v) => setTyped((now) => ({ ...now, [f]: v }))} placeholder={example} autoComplete="off" spellCheck={false} data-cloud-field={f}
             {...(said(f) !== '' && !cloudFieldFits(f, said(f)) ? { error: wrong } : f === 'profile' && noSuchName !== null ? { error: noSuchName } : {})} />;
     };
+    const ways = choices.map((c) => ({ value: c.value, label: c.label })), choose = (v: string) => { setMethod(choices.find((c) => c.value === v)?.value ?? 'subscription'); setKey(''); };
     return (
         <form data-add-account="" className="flex max-w-md flex-col gap-3 text-xs" onSubmit={(e) => {
             e.preventDefault();
@@ -81,7 +82,9 @@ export function AddAccountForm({ provider, clouds = false, awsSetUp = false, key
             </div>
             {codex ? null : <div data-add-account-method="" className="flex flex-col items-start gap-1">
                 <span className="font-medium">Paid by</span>
-                <MultiSwitch size="sm" list={choices.map((c) => ({ value: c.value, label: c.label }))} value={method} onValueChange={(v) => { setMethod(choices.find((c) => c.value === v)?.value ?? 'subscription'); setKey(''); }} aria-label="Paid by" />
+                {/* More than two do not fit beside each other in a narrow window: a list there. */}
+                <div className={choices !== PAID_BY ? 'max-sm:hidden' : 'contents'}><MultiSwitch size="sm" list={ways} value={method} onValueChange={choose} aria-label="Paid by" /></div>
+                {choices !== PAID_BY ? <div className="w-full sm:hidden"><Select size="sm" list={ways} value={method} onValueChange={choose} aria-label="Paid by" data-add-account-paid-by="" /></div> : null}
                 {offersKey ? DIFFERENCE.map((line) => <span key={line} data-add-account-difference="" className="text-[var(--fg-3)]">{line}</span>) : null}
                 {choices !== PAID_BY && method !== 'subscription' ? <span data-add-account-billed="" className="text-[var(--fg-3)]">{cloud ? `Paid per use, to ${CLOUD_NAMES[kind]}.` : 'Paid per use, to Anthropic.'}</span> : null}
             </div>}

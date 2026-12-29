@@ -62,7 +62,7 @@ describe('one small paid turn (Tynn #752)', () => {
         const s = standIn();
         expect(await tryIt(s.script, { ...AWS, models: { opus: 'example.opus-1', haiku: 'example.haiku-1' } }, { ANTHROPIC_API_KEY: 'made-up', AWS_ACCESS_KEY_ID: 'made-up' })).toEqual({ ok: true, model: 'example.haiku-1' });
         expect(s.starts()).toHaveLength(1);
-        const [{ args, env }] = s.starts() as [{ args: string[]; env: Record<string, string> }];
+        const { args, env } = s.starts()[0]!;
         expect(env).toMatchObject({ CLAUDE_CODE_USE_BEDROCK: '1', AWS_PROFILE: 'example-work', AWS_REGION: 'us-west-2' });
         expect([env['ANTHROPIC_API_KEY'], env['AWS_ACCESS_KEY_ID']]).toEqual([undefined, undefined]);
         expect(args[args.indexOf('--tools') + 1]).toBe('');
@@ -289,7 +289,7 @@ afterEach(() => { act(() => root.unmount()); box.remove(); });
 describe('on the page (Tynn #752)', () => {
     const view = (extras: Parameters<typeof accountsView>[4] = {}) => accountsView([cloudAccount(), cloudAccount({ id: 'account_2', label: 'Main', cloud: undefined as never, method: 'subscription' })], [], { claude: 'account_2' }, {}, extras);
     const row = () => box.querySelector<HTMLElement>('[data-settings-account="account_1"]')!;
-    const draw = (extras: Parameters<typeof accountsView>[4] = {}) => { const onAct = vi.fn(async () => ({ ok: true as const })); act(() => root.render(<AccountsSettings snapshot={{ providers: view(extras), offers: [], clouds: true }} onAct={onAct} />)); return onAct; };
+    const draw = (extras: Parameters<typeof accountsView>[4] = {}) => { const onAct = vi.fn(async () => ({ ok: true as const })); act(() => root.render(<AccountsSettings snapshot={{ providers: view(extras), offers: [], clouds: true }} offerWindows="both" onSetOfferWindows={() => {}} onAct={onAct} />)); return onAct; };
 
     it('says where it is and that it is paid per use, with no usage and no way to read it', () => {
         const account = view()[0]!.accounts.find((a) => a.id === 'account_1') as AccountView;
