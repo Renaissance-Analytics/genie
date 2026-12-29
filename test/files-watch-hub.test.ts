@@ -16,9 +16,10 @@ import type { RepoStatus } from '../src/main/repo-model.js';
 const WS = { id: 'tynn', path: '/w/tynn' };
 
 function rig(opts: { git?: boolean } = {}) {
-    const watchers: Array<{ root: string; emit: (rel: string) => void; closed: boolean }> = [];
-    const source: WatchSource = (root, onPath) => {
-        const w = { root, emit: onPath, closed: false };
+    const watchers: Array<{ root: string; emit: (rel: string) => void; whole: () => void; closed: boolean }> = [];
+    let path = WS.path;
+    const source: WatchSource = (root, onPath, onWhole) => {
+        const w = { root, emit: onPath, whole: () => onWhole?.(), closed: false };
         watchers.push(w);
         return { close: () => { w.closed = true; } };
     };
@@ -33,6 +34,7 @@ function rig(opts: { git?: boolean } = {}) {
         source,
         send: (owner, event) => sent.push({ owner, event }),
         now: () => now,
+        workspacePath: () => path,
         schedule: (fn) => { const t = { fn, cancelled: false }; timers.push(t); return () => { t.cancelled = true; }; },
         ...(opts.git === false ? {} : {
             gitTree: async () => {
@@ -54,6 +56,7 @@ function rig(opts: { git?: boolean } = {}) {
         gitRuns: () => gitRuns, repoRuns: () => repoRuns,
         hold: () => { holdGit = true; }, release: () => { holdGit = false; releaseGit?.(); releaseGit = null; },
         at: (t: number) => { now = t; },
+        moveTo: (to: string) => { path = to; },
         pendingTimers: () => timers.filter((t) => !t.cancelled).length,
     };
 }
@@ -177,5 +180,34 @@ describe('git once per batch, however many views want it', () => {
         expect(r.sent.filter((s) => s.event.kind === 'git').map((s) => s.event)).toEqual([
             { kind: 'git', workspaceId: 'tynn', repos: { 'repos/genie': { ok: true, value: { branch: 'repos/genie', changes: [] } } } },
         ]);
+    });
+});
+
+// Said as a change that names no path.
+describe('everything may be different (Tynn #1490)', () => {
+    it('A FOLDER THAT IS BACK: every connection is told at once, and git runs again', async () => {
+        const r = rig();
+        r.hub.subscribe('one', 'v', WS, { git: true });
+        r.watchers[0]!.emit('half.ts');
+        r.watchers[0]!.whole();
+        await r.settle();
+        expect(r.sent[0]).toEqual({ owner: 'one', event: { kind: 'changed', workspaceId: 'tynn', changes: [] } });
+        expect(r.gitRuns()).toBe(1);
+        // What was waiting to be sent is part of it: no batch of its own after it.
+        r.flush();
+        expect(r.sent.filter((s) => s.event.kind === 'changed')).toHaveLength(1);
+    });
+
+    it('A WORKSPACE THAT IS SOMEWHERE ELSE NOW is watched there, and its views are told', () => {
+        const r = rig({ git: false });
+        r.hub.subscribe('one', 'v', WS, {});
+        r.hub.visibilityChanged();
+        expect([r.watchers.length, r.sent.length]).toEqual([1, 0]);
+        r.moveTo('/w/elsewhere');
+        r.hub.visibilityChanged();
+        expect(r.watchers.map((w) => [w.root, w.closed])).toEqual([['/w/tynn', true], ['/w/elsewhere', false]]);
+        expect(r.sent.map((s) => s.event)).toEqual([{ kind: 'changed', workspaceId: 'tynn', changes: [] }]);
+        r.hub.unsubscribe('one', 'v');
+        expect(r.watchers[1]!.closed).toBe(true);
     });
 });

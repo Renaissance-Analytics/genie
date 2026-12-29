@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
@@ -130,6 +130,54 @@ describe('workerWatchSource', () => {
         await mkdir(gone);
         await new Promise((r) => setTimeout(r, 200));
         expect(starts).toHaveBeenCalledOnce();
+    });
+
+    /** The real watch, already reporting: what it says, and how often it said that everything may be different. */
+    const watching = async (place: string) => {
+        const seen: string[] = [], whole = vi.fn(), log = vi.fn();
+        const handle = workerWatchSource({ log, againMs: 50 })(place, (rel) => seen.push(rel), whole);
+        let n = 0;
+        const sees = (name: string) => vi.waitFor(async () => { await writeFile(join(place, name), String(n++)); expect(seen).toContain(name); }, { timeout: 4_000, interval: 100 });
+        await sees('first.txt');
+        expect(whole).not.toHaveBeenCalled();
+        return { handle, whole, log, sees };
+    };
+
+    it('A WATCHED FOLDER THAT IS MOVED AWAY AND BACK is watched again, and it says that everything may be different (Tynn #1490)', async () => {
+        root = await mkdtemp(join(tmpdir(), 'genie-watch-worker-'));
+        const place = join(root, 'work');
+        await mkdir(place);
+        const w = await watching(place);
+        await rename(place, join(root, 'aside'));
+        await vi.waitFor(() => expect(w.log.mock.calls.filter(([line]) => String(line).includes('is not there'))).toHaveLength(1), { timeout: 4_000, interval: 20 });
+        const before = w.whole.mock.calls.length;
+        await rename(join(root, 'aside'), place);
+        await vi.waitFor(() => expect(w.whole.mock.calls.length).toBeGreaterThan(before), { timeout: 4_000, interval: 20 });
+        await w.sees('after.txt');
+        w.handle.close();
+    }, 20_000);
+
+    it('ANOTHER FOLDER UNDER THE SAME NAME is the one that is watched, however quickly it came (Tynn #1490)', async () => {
+        root = await mkdtemp(join(tmpdir(), 'genie-watch-worker-'));
+        const place = join(root, 'work');
+        await mkdir(place);
+        await mkdir(join(root, 'other'));
+        const w = await watching(place);
+        await rename(place, join(root, 'aside'));
+        await rename(join(root, 'other'), place);
+        await vi.waitFor(() => expect(w.whole).toHaveBeenCalled(), { timeout: 4_000, interval: 20 });
+        await w.sees('after.txt');
+        w.handle.close();
+    }, 20_000);
+
+    it('CONTROL: a folder that stays is watched once, and nothing says that everything may be different', async () => {
+        root = await mkdtemp(join(tmpdir(), 'genie-watch-worker-'));
+        const starts = vi.fn((code: string, data: unknown) => new Worker(code, { eval: true, workerData: data })), whole = vi.fn();
+        const handle = workerWatchSource({ startWorker: starts, againMs: 30 })(root, () => {}, whole);
+        await writeFile(join(root, 'a.txt'), 'a');
+        await new Promise((r) => setTimeout(r, 600));
+        expect([starts.mock.calls.length, whole.mock.calls.length]).toEqual([1, 0]);
+        handle.close();
     });
 
     it('a worker that ends on its own leaves the watch on this thread in place, said once', async () => {
