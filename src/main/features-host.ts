@@ -1,6 +1,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { AgentRecord } from '../core/identity.js';
 import { agentAddress } from '../core/inbox.js';
+import { WorkBook } from '../core/at-work.js';
+import { goesFirst, isStart, listedFeature, thingOf } from '../core/feature-press.js';
+import { StopMarks, stoppedFirst } from './stop-marks.js';
 import { LatestPush } from '../core/latest-push.js';
 import type { Resolution } from '../core/inbox.js';
 import { hasFullControl } from '../core/full-control.js';
@@ -169,6 +172,11 @@ export class HostFeatures {
     #seq = 0;
     #closed = false;
     readonly #busy = new Map<symbol, string>();
+    /** What is under way, for the buttons of every window (Tynn #1285). */
+    readonly #atWork = new WorkBook(() => this.#changed(), (line, work) => { this.ports.lifecycleLog?.(work ? `${line} (${work.of.split(' ')[0]})` : line); }, WORK_SHOWN_AFTER_MS);
+    /** The Stops under way, by what they stop, and which came since a start was asked (Tynn #1285). */
+    readonly #stopping = new Map<string, Set<Promise<unknown>>>();
+    readonly #stops = new StopMarks();
     readonly #activeWork = new Set<symbol>();
     readonly #progressContext = new AsyncLocalStorage<symbol>();
     /** The sidebar Inbox's Genie Mail (Tynn #1135); null = no Genie Mail here. Watched while a window listens. */
@@ -236,10 +244,16 @@ export class HostFeatures {
             // Nor does reading the AgentInbox (Tynn #1458).
             if (isInboxRead(action)) try { return await this.#readInbox(action, context, caller); } finally { caller.pending--; }
             // Same-caller actions see the last committed view, including after a refusal. Other callers never wait here.
-            // A Stop cannot queue behind the run it stops: it is answered at once, outside the caller's queue.
-            if (action.kind === 'toolchain.stopCheck') try { return await this.#act(action, context, caller); } finally { caller.pending--; }
+            // A Stop cannot queue behind what it stops, nor behind anything else: it is answered at once, outside the caller's queue.
+            const thing = thingOf(action);
+            if (goesFirst(action)) { try { return await this.#stop(thing, () => this.#act(action, context, caller)); } finally { caller.pending--; } }
+            // What is asked of the same thing after a Stop waits for that Stop, whichever window pressed it, and before it takes its turn: nothing else waits.
+            const overtaken = thing !== null && isStart(action) ? this.#stops.since(thing) : () => false;
+            if (thing !== null && this.#stopping.has(thing)) await this.#stopped(thing);
             return await caller.queue.run(action.kind, async () => {
                 try {
+                    if (thing !== null) await this.#stopped(thing);
+                    if (overtaken()) throw new Error(stoppedFirst('It'));
                     this.#check(context);
                     if (!caller.live) throw new Error('this feature caller disconnected before its action began');
                     return await this.#act(action, context, caller);
@@ -249,6 +263,20 @@ export class HostFeatures {
             if (action.kind.startsWith('deck.')) this.ports.lifecycleLog?.(deckRefusalLine(action, error));
             throw error;
         }
+    }
+
+    /** A Stop, known of while it lasts. */
+    async #stop<T>(thing: string | null, run: () => Promise<T>): Promise<T> {
+        if (thing === null) return run();
+        this.#stops.stopped(thing);
+        const all = this.#stopping.get(thing) ?? new Set<Promise<unknown>>(), one = run();
+        all.add(one); this.#stopping.set(thing, all);
+        try { return await one; } finally { all.delete(one); if (all.size === 0) this.#stopping.delete(thing); }
+    }
+
+    /** Until no Stop of it is under way. One that failed holds nothing. */
+    async #stopped(thing: string): Promise<void> {
+        for (let all = this.#stopping.get(thing); all !== undefined; all = this.#stopping.get(thing)) await Promise.allSettled([...all]);
     }
 
     #act(action: FeatureAction, context: CallContext, caller: FeatureCaller): Promise<FeatureData> {
@@ -308,7 +336,7 @@ export class HostFeatures {
             },
         } } : {}) };
         const deck = this.ports.deck;
-        try {
+        const work = async (): Promise<void> => { try {
             const handled = await this.#applyMail(action, next, context) || await applyPersonalFeatureAction(this.#services, action, state, next,
                 { remoteAccess: { apply: () => this.ports.applyRemote() }, ...(ui?.openFlowEditor ? { openFlowEditor: route => ui.openFlowEditor!(route) } : {}) },
                 featureOriginOf(context, caller.picks))
@@ -335,7 +363,10 @@ export class HostFeatures {
             const changedRun = this.#checkRuns.delete(token);
             const changed = changedWork || changedRun;
             if (this.#busy.delete(token) || changed) this.#changed();
-        }
+        } };
+        // Listed while it is done, and no longer in its own answer (Tynn #1285).
+        const listed = listedFeature(action);
+        await (listed ? this.#atWork.during(listed.work, work, listed.most) : work());
         this.#check(context);
         // A look that began before another window's update ended has read what was here before it: the newer row stays (Tynn #984).
         const own = changedRow(action), since = this.#cameSince(cameBefore), came = since.filter((what) => what !== own);
@@ -359,7 +390,8 @@ export class HostFeatures {
             servedQuestion: _question, flowSaved: _saved, mailList: _mailList, mailDone: _mailDone, ...retained } = next;
         // A completed business operation may answer, but can never recreate a view released while it waited.
         // Kept before the answer is built (Tynn #1494): a snapshot that begins meanwhile has the higher number, so the window shows that one.
-        if (caller.live) caller.state = retained;
+        // One that went first changes what it changed itself, and nothing a queued one did meanwhile (Tynn #1285).
+        if (caller.live) caller.state = goesFirst(action) ? { ...caller.state, ...Object.fromEntries(Object.entries(retained).filter(([part, value]) => value !== state[part as keyof FeatureState])) } : retained;
         let answer: FeatureData;
         try { answer = await this.#snapshot(next, context); } catch (error) {
             // What the action came to is kept, and this answer does not bring it: the windows read again.
@@ -639,9 +671,14 @@ export class HostFeatures {
             toolchainCheckRun: [...this.#checkRuns.values()].at(-1) ?? state.toolchainCheckRun ?? null });
         const browser = context ? this.#presentation(context)?.browser?.snapshot() : undefined;
         const mail = this.#mail ? { ...this.#mail.section(), ...(state.mailList ? { list: state.mailList } : {}), ...(state.mailDone ? { done: state.mailDone } : {}) } : null;
-        return { seq, ...personal, ...hosting, ...machine, ...(browser ? { browser: { ...hosting.browser, ...browser } } : {}), toolchain, mail };
+        // To whoever may change these things, and to nobody else: a guest of one workspace, or one who only looks, gets no list (Tynn #1285).
+        const atWork = context === undefined || hasFullControl(context) ? { atWork: this.#atWork.list() } : {};
+        return { seq, ...atWork, ...personal, ...hosting, ...machine, ...(browser ? { browser: { ...hosting.browser, ...browser } } : {}), toolchain, mail };
     }
 }
+
+/** An action over sooner than this is shown in its own window alone: nothing flashes in the others, and nothing more is sent (Tynn #1285). */
+export const WORK_SHOWN_AFTER_MS = 250;
 
 const MAIL_NOT_YOURS = 'only someone with full control of this machine deletes Genie Mail or marks it all read';
 /** What Genie changes by itself: a language's versions, its Composer, or one program's row. */

@@ -1,3 +1,4 @@
+import { pressOfFeature } from '../../core/feature-press.js';
 import { HostButton } from './HostButton.js';
 import { Button, Icon, Select } from '@particle-academy/react-fancy';
 import { defaultRemoteChoice, githubOwnerOptions, remotePlanText, type Published, type PublishStep, type RemoteChoice } from '../../core/agi-remote.js';
@@ -97,7 +98,7 @@ function GithubOwner({ choice, github, onChoice, onGithub }: { choice: Extract<R
             <span className={muted}>
                 Don&apos;t see an account?{' '}
                 <HostButton action="github.open" of="github-install-other" size="xs" type="button" data-action="github-install-other" run={() => onGithub('install')} className={link}>Install Genie on another account/org…</HostButton>{' '}
-                <HostButton action="github.refresh" of="github-refresh" size="xs" type="button" data-action="github-refresh" run={() => onGithub('refresh')} className={link}>Check again</HostButton>
+                <HostButton {...pressOfFeature({ kind: 'integrations.githubRefresh' })} size="xs" type="button" data-action="github-refresh" run={() => onGithub('refresh')} className={link}>Check again</HostButton>
             </span>
         </div>
     );

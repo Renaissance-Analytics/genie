@@ -33,7 +33,7 @@ export function refusalReason(error: unknown): string {
 
 export class SiteActions {
     readonly #send: (action: FeatureAction) => void | Promise<ActOutcome | unknown>;
-    readonly #pending = new Map<string, SitePending>();
+    readonly #pending = new Map<string, { readonly kind: SitePending }>();
     readonly #refusals = new Map<string, SiteRefusal>();
     readonly #listeners = new Set<() => void>();
 
@@ -41,7 +41,10 @@ export class SiteActions {
         this.#send = send;
     }
 
-    /** Send `action`; false when it was ignored because this site already has one in flight. */
+    /**
+     * Send `action`; false when it was ignored because this site already has one in flight. A Stop goes past a start or a restart,
+     * which is what it is for (Tynn #1285), and is what the row says from then on.
+     */
     click(action: FeatureAction): boolean {
         const kind = PENDING_OF[action.kind];
         const siteId = 'siteId' in action ? action.siteId : undefined;
@@ -51,8 +54,10 @@ export class SiteActions {
             void this.#send(action);
             return true;
         }
-        if (this.#pending.has(siteId)) return false;
-        this.#pending.set(siteId, kind);
+        const before = this.#pending.get(siteId);
+        if (before !== undefined && (kind !== 'stop' || before.kind === 'stop')) return false;
+        const mine = { kind };
+        this.#pending.set(siteId, mine);
         this.#refusals.delete(siteId);
         this.#emit();
         let answer: void | Promise<unknown>;
@@ -64,13 +69,15 @@ export class SiteActions {
         Promise.resolve(answer)
             .then(
                 (outcome) => {
-                    if (outcome && typeof outcome === 'object' && 'ok' in outcome && (outcome as ActOutcome).ok === false) {
+                    if (this.#pending.get(siteId) === mine && outcome && typeof outcome === 'object' && 'ok' in outcome && (outcome as ActOutcome).ok === false) {
                         this.#refusals.set(siteId, { action, reason: (outcome as unknown as { reason: string }).reason });
                     }
                 },
-                (error: unknown) => { this.#refusals.set(siteId, { action, reason: refusalReason(error) }); },
+                (error: unknown) => { if (this.#pending.get(siteId) === mine) this.#refusals.set(siteId, { action, reason: refusalReason(error) }); },
             )
             .finally(() => {
+                // The answer of a start that a Stop went past ends nothing.
+                if (this.#pending.get(siteId) !== mine) return;
                 this.#pending.delete(siteId);
                 this.#emit();
             });
@@ -86,7 +93,7 @@ export class SiteActions {
     }
 
     pending(siteId: string): SitePending | null {
-        return this.#pending.get(siteId) ?? null;
+        return this.#pending.get(siteId)?.kind ?? null;
     }
 
     refusal(siteId: string): SiteRefusal | null {

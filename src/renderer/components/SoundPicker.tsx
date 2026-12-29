@@ -20,10 +20,12 @@ import { SOUND_CHOICES, soundPickerList } from '../../core/alerts.js';
 const INVERTED = 'bg-[var(--selected-bg)] text-[var(--selected-fg)]';
 const INVERTED_BUTTON = `${INVERTED} hover:bg-[var(--selected-bg-hover)] dark:text-[var(--selected-fg)] dark:hover:bg-[var(--selected-bg-hover)]`;
 
-export function SoundPicker({ value, label, onSelect, onPreview, canPreview }: {
+export function SoundPicker({ value, label, disabled = false, onSelect, onPreview, canPreview }: {
     value: string;
     /** The setting's name, for assistive tech. */
     label: string;
+    /** Off while a change of it is being saved. */
+    disabled?: boolean | undefined;
     onSelect: (value: string) => void;
     onPreview: (value: string) => void;
     /** Whether a sound has anything to play (None does not, Custom file only once a file is chosen). Default: all but None. */
@@ -69,6 +71,7 @@ export function SoundPicker({ value, label, onSelect, onPreview, canPreview }: {
                     size="sm"
                     variant="ghost"
                     data-sound-picker=""
+                    disabled={disabled}
                     aria-haspopup="dialog"
                     aria-expanded={open}
                     aria-label={`${label}: ${current}`}
