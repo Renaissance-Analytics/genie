@@ -265,7 +265,9 @@ describe('in genie-host (Tynn #752)', () => {
         expect(source.match(/await cloudTests\.forget\(/g)).toHaveLength(2);
         expect(source).toContain('endTest: (id) => cloudTests.end(id),');
         // None begins in a folder that is being signed in to, or taken away.
-        expect(source.slice(source.indexOf("action.kind === 'test-account'"), source.indexOf("action.kind === 'read-usage'"))).toContain('claudeSignIns.busy(');
+        const begins = source.indexOf("else if (action.kind === 'test-account')");
+        expect(begins).toBeGreaterThan(-1);
+        expect(source.slice(begins, source.indexOf("else if (action.kind === 'read-usage')", begins))).toContain('claudeSignIns.busy(');
     });
 });
 
