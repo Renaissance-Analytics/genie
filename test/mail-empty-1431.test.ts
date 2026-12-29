@@ -17,6 +17,7 @@ import { mailpitReader, type MailpitSummary } from '../src/main/mailpit-reader.j
 import { mailTools, type MailPort } from '../src/main/mcp-tools-mail.js';
 import type { Caller } from '../src/main/mcp-tools.js';
 import { SettingsStore } from '../src/main/settings-store.js';
+import { rmHome } from './helpers/mail.js';
 import { fakeMailpit, INBOXES, NAMES, settle, summary, who } from './inbox-genie-mail-1135.fixtures.js';
 
 /**
@@ -265,7 +266,7 @@ describe('3. a delete that stops half way', () => {
     it('a Mailpit that says yes and deletes nothing is not asked for ever', async () => {
         const f = fakeMailpit({ messages: many(5, orbit, 'o') });
         let calls = 0;
-        f.reader.remove = async () => { calls += 1; };
+        f.reader.remove = async () => { calls += 1; if (calls > 20) throw new Error('asked for ever'); };
         const done = await new PersonMail(f.port, () => {}).remove(['o0', 'o1']);
         expect(done).toMatchObject({ left: 2, problem: expect.stringMatching(/still/) });
         expect(calls).toBe(1);
@@ -438,6 +439,17 @@ describe('4. how long mail is kept', () => {
         mail.close();
     });
 
+    it('after the end of the host nothing is looked at and nothing is chosen, though it is empty by then', async () => {
+        const f = fakeMailpit({ messages: [orbit('o1')] });
+        const k = keeping(null);
+        const mail = new PersonMail({ ...f.port, keep: k.keep }, () => {});
+        await vi.advanceTimersByTimeAsync(60_000);
+        mail.close();
+        f.pool.length = 0;
+        await vi.advanceTimersByTimeAsync(24 * HOUR);
+        expect(k.value()).toBeNull();
+    });
+
     it('…but not one that does not answer, and not one that is not there: that is no empty one', async () => {
         const f = fakeMailpit({ messages: [] });
         f.reader.page = async () => { throw new Error('connect ECONNREFUSED'); };
@@ -542,7 +554,7 @@ describe('5. who may, through the window’s own actions', () => {
         return service;
     };
     beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-mail-1431-')); });
-    afterEach(async () => { service?.close(); service = null; knowledge?.close(); await rm(dir, { recursive: true, force: true }); });
+    afterEach(async () => { service?.close(); service = null; knowledge?.close(); await rmHome(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
 
     it.each([['a link to one workspace, with Control', oneWorkspace], ['somebody who may only look', looks]])('%s: refused in words, and Mailpit is not asked', async (_who, context) => {
         const f = fakeMailpit();

@@ -36,6 +36,7 @@ const demand = (ok, reason) => { if (!ok) throw new Error(reason); };
 const json = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
 const checks = [];
 function check(id, ok, label, detail) {
+    if (typeof label === 'object') return check(id, ok, '', label);
     checks.push({ id, ok: Boolean(ok), label, detail });
     console.log(`${ok ? 'PASS' : 'FAIL'} ${id} ${label}${detail === undefined ? '' : ` :: ${JSON.stringify(detail)}`}`);
 }
