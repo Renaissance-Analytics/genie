@@ -16,6 +16,7 @@ import { ToolchainSurface, ToolUpdateActions } from '../src/renderer/components/
 import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from '../src/renderer/features.js';
 import { toolchainProblems } from '../src/renderer/toolchain-view.js';
 import { markupText } from './helpers/markup-text.js';
+import { pressElement } from './helpers/press-element.js';
 
 /**
  * Tynn #1241: UPDATE IS SHOWN ONLY WITH A NEWER VERSION TO GO TO. Composer 2.11.3, npm 11.19.1, Cargo 1.97.0, Git 2.56.0 and
@@ -211,7 +212,7 @@ describe('#1241: what a card says', () => {
         const sent: FeatureAction[] = [];
         const button = drawn(ToolUpdateActions({ t: t('git', '2.56.0', 'unknown'), busy: false, onAction: (a) => { sent.push(a); } })).find((e) => e.props['data-action'] === 'toolchain-check-tool');
         expect(button).toBeDefined();
-        (button!.props['onClick'] as () => void)();
+        pressElement(button!);
         expect(sent).toEqual([{ kind: 'toolchain.checkUpdates', tool: 'git' }]);
     });
 

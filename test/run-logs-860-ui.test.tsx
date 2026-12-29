@@ -1,4 +1,4 @@
-import { Button, Modal } from '@particle-academy/react-fancy';
+import { Modal } from '@particle-academy/react-fancy';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -9,6 +9,7 @@ import { FlowEditorWindow } from '../src/renderer/components/FlowEditorWindow.js
 import { FlowRow, ProcessLogView, ProcessesPanel } from '../src/renderer/components/FeatureSurfaces.js';
 import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from '../src/renderer/features.js';
 import { control } from './helpers/control-markup.js';
+import { isButton, pressElement } from './helpers/press-element.js';
 
 /**
  * THE LOG, ONE CLICK AWAY (Tynn #860). Every process row, running or stopped, and every scheduled task has a Log button
@@ -58,7 +59,7 @@ describe('a Log button on every process (Tynn #860)', () => {
         const tree = ProcessesPanel({ processes: [watch, stoppedByRestart, running], workspaces, onAction: (a) => { sent.push(a); }, now: NOW });
         for (const el of elements(tree)) {
             const p = el.props as Record<string, unknown>;
-            if (el.type === Button && typeof p['data-open-log'] === 'string') (p.onClick as () => void)();
+            if (isButton(el) && typeof p['data-open-log'] === 'string') pressElement(el);
         }
         expect(sent).toEqual(['p1', 'p2', 'p3'].map((processId) => ({ kind: 'hosting.openProcessLog', processId })));
     });
@@ -117,7 +118,7 @@ describe('a flow run opens in its run review (Tynn #860)', () => {
         const tree = FlowRow({ flow: flow as never, workspaces, now: NOW, confirming: null, onAction: (a) => { sent.push(a); }, onAsk: () => {} });
         for (const el of elements(tree)) {
             const p = el.props as Record<string, unknown>;
-            if (el.type === Button && typeof p['data-flow-review'] === 'string') (p.onClick as () => void)();
+            if (isButton(el) && typeof p['data-flow-review'] === 'string') pressElement(el);
         }
         // Newest first, as the list shows them.
         expect(sent).toEqual([{ kind: 'flows.openEditor', flowId: 'flow_a', run: 1 }, { kind: 'flows.openEditor', flowId: 'flow_a', run: 0 }]);

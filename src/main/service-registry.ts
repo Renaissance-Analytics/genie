@@ -8,6 +8,7 @@ import { chooseEngines, containerNameOf, CUSTOM_KINDS, dataVolumeOf, engineKindO
 import { renderSockudoConfig, websocketAppOf } from '../core/websockets.js';
 import { workspaceDnsName, workspaceSqlIdentifier } from '../core/v1-services.js';
 import { runtimeDir } from './paths.js';
+import { StopMarks, stoppedFirst } from './stop-marks.js';
 import type { ContainerState, LeftoverMail, ServiceDriver } from './service-driver.js';
 import { makePrivate, PRIVATE_FILE, readJson, writeJsonAtomic } from './store.js';
 
@@ -162,6 +163,9 @@ export class ServiceRegistry {
     readonly #deps: RegistryDeps;
     #data: RegistryFile;
     readonly #listeners = new Set<() => void>();
+    /** Which were stopped while they were being started (Tynn #1285). */
+    readonly #stopMarks = new StopMarks();
+    readonly #newestStart = new Map<string, symbol>();
     readonly #startedListeners = new Set<(id: string) => void>();
     /** Slices are made one at a time: two at once for one workspace would race two passwords onto one role. */
     #slicing: Promise<unknown> = Promise.resolve();
@@ -758,15 +762,25 @@ export class ServiceRegistry {
 
     /** Started, and a new shared Redis's workspace users put back (they do not survive a restart of the engine). */
     async start(id: string): Promise<void> {
+        const stopped = this.#stopMarks.since(id), i = this.#find(id), late = () => new Error(stoppedFirst(`${i.engine} ${i.version}`)), mine = Symbol('start');
+        this.#newestStart.set(id, mine);
         // A WebSocket engine's config first, so it starts on the registry's apps (written only if it differs; no restart).
         if (sliceIsDroppable(this.#find(id).engine)) await this.#applyApps(this.#find(id), { restart: false });
+        if (stopped()) throw late();
         await this.#driver.start(this.#nameOf(id));
+        // Docker had nothing to stop yet when the Stop came (Tynn #1285): it is stopped now that it runs, unless it was started again since.
+        if (stopped()) {
+            if (this.#newestStart.get(id) === mine) await this.#driver.stop(this.#nameOf(id));
+            this.#changed();
+            throw late();
+        }
         this.#changed();
         await this.restoreSlices(id);
         for (const l of this.#startedListeners) l(id);
     }
 
     async stop(id: string): Promise<void> {
+        this.#stopMarks.stopped(id);
         await this.#driver.stop(this.#nameOf(id));
         this.#changed();
     }

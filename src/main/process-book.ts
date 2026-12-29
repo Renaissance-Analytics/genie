@@ -4,6 +4,7 @@ import { isAbsolute, join, normalize } from 'node:path';
 import { confinePathSync, OutsideWorkspaceError } from './workspace-confine.js';
 import { ROW_LOG_LINES, type ProcessLog } from '../core/output-tail.js';
 import { runtimeDir } from './paths.js';
+import { StopMarks, stoppedFirst } from './stop-marks.js';
 import type { ProcessStatus, ProcessSupervisor, RestartPolicy } from './process-supervisor.js';
 import { readJson, writeJsonAtomic } from './store.js';
 import { planV1ProcessImport } from '../core/v1-processes.js';
@@ -187,6 +188,8 @@ export class ProcessBook {
     #data: BookFile;
     /** Rows held back by the restore, with why. Cleared when the row next starts. */
     readonly #heldBack = new Map<string, string>();
+    /** Which were stopped while they were being started (Tynn #1285). */
+    readonly #stopMarks = new StopMarks();
     /** Told after every write — the process scheduler re-plans (genie#1204). */
     readonly #listeners = new Set<() => void>();
     /** Wanted processes the workspace's verdict held (Tynn #364): what starts again once it says trusted. */
@@ -593,7 +596,7 @@ export class ProcessBook {
         if (p.schedule) throw new Error(`${p.name} is a scheduled task: it runs on its schedule (Run now runs it once)`);
         if (this.#deps.asleep(p.workspaceId)) throw new Error(`cannot start ${p.name}: ${ASLEEP_REASON}`);
         this.#refuseUntrusted(p.workspaceId, 'start', p.name);
-        const wanted = await this.#setWanted(id, true);
+        const wanted = await this.#toStart(id);
         return this.#run(wanted);
     }
 
@@ -603,7 +606,7 @@ export class ProcessBook {
         if (p.schedule) throw new Error(`${p.name} is a scheduled task: it runs on its schedule (Run now runs it once)`);
         if (this.#deps.asleep(p.workspaceId)) throw new Error(`cannot restart ${p.name}: ${ASLEEP_REASON}`);
         this.#refuseUntrusted(p.workspaceId, 'restart', p.name);
-        const wanted = await this.#setWanted(id, true);
+        const wanted = await this.#toStart(id);
         this.#deps.supervisor.stop(id);
         return this.#run(wanted);
     }
@@ -635,6 +638,7 @@ export class ProcessBook {
 
     /** The person's stop: written down first, so it holds through a restart even if the kill is the last thing that happens. */
     async stop(id: string): Promise<void> {
+        this.#stopMarks.stopped(id);
         await this.#setWanted(id, false);
         this.#heldBack.delete(id);
         this.#deps.supervisor.stop(id);
@@ -680,6 +684,13 @@ export class ProcessBook {
         const p = this.#data.processes.find((x) => x.id === id);
         if (!p) throw new Error(`no background process ${id}`);
         return p;
+    }
+
+    /** Wanted, and written down. A stop that came while it was written is the later word: nothing is started. */
+    async #toStart(id: string): Promise<KeptProcess> {
+        const stopped = this.#stopMarks.since(id), wanted = await this.#setWanted(id, true);
+        if (stopped()) throw new Error(stoppedFirst(wanted.name));
+        return wanted;
     }
 
     async #setWanted(id: string, wanted: boolean): Promise<KeptProcess> {

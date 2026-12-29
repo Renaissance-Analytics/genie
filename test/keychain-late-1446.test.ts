@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { CouncilDesk } from '../src/main/council-desk.js';
 import { Keychain, type KeyringModule } from '../src/main/keychain.js';
 import { MailService, type MailServicePorts } from '../src/main/mail-service.js';
 import { POD_KEY_SECRET, ProofOfDone } from '../src/main/proof-of-done.js';
@@ -207,7 +208,7 @@ describe('a council is never made without its members', () => {
         let ballots = 0;
         const r = await councilPageRig({ empty: true, keeps: (name) => !name.startsWith('council/ballot/') || ++ballots !== 2 });
         const answer = await r.page.act(caller(), create);
-        expect(answer).toMatchObject({ ok: false, reason: expect.stringMatching(/keychain did not keep .*nothing was made.*not there when it is read back/i) });
+        expect(answer).toMatchObject({ ok: false, reason: expect.stringMatching(/keychain did not keep .*nothing was made.*not there when it is read back[.] Press the same button again[.]$/i) });
         expect(answer).not.toHaveProperty('council');
         expect(r.store().councils()).toEqual([]);
         expect([...r.kept.keys()].filter((name) => name.startsWith('council/ballot/')), 'no key is left over').toEqual([]);
@@ -216,6 +217,26 @@ describe('a council is never made without its members', () => {
         const [council] = r.store().councils();
         expect(r.store().members(council!.id).map((m) => m.member)).toEqual(['agent-a', 'agent-b']);
         expect([...r.kept.keys()].filter((name) => name.startsWith('council/ballot/'))).toHaveLength(2);
+    });
+
+    // What the person can do is said, and doing it works (Tynn #1529).
+    it('a member that is added later: its key is not kept, the answer says what to press, and that press admits it', async () => {
+        const kept = new Map<string, string>(), admitted: string[] = [];
+        let keeps = false;
+        const desk = new CouncilDesk({
+            keychain: {
+                set: async (name: string, value: string) => { if (!keeps) return { ok: false, reason: 'The keychain is locked.' }; kept.set(name, value); return { ok: true }; },
+                get: async (name: string) => (kept.has(name) ? { kind: 'value', value: kept.get(name)! } : { kind: 'missing' }),
+                delete: async (name: string) => { kept.delete(name); return { ok: true }; },
+            },
+            store: () => ({ admit: async (_council: string, member: { ballot_key: string }) => { admitted.push(member.ballot_key); return member; }, members: () => admitted.map((key) => ({ state: 'active', admission: { ballot_key: key } })) }),
+        } as unknown as ConstructorParameters<typeof CouncilDesk>[0]);
+        const add = () => desk.admit('council', { agent: 'agent-c', subjects: {} });
+        await expect(add()).rejects.toThrow('This computer’s keychain did not keep the member’s ballot key, so it was not admitted: The keychain is locked. Press the same button again.');
+        expect([admitted, [...kept.keys()]]).toEqual([[], []]);
+        keeps = true;
+        await add();
+        expect([admitted.length, kept.size]).toEqual([1, 1]);
     });
 
     it('and no key is left when the council itself is not made', async () => {

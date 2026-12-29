@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { ToolStatus } from '../src/core/toolchain.js';
 import { ToolUpdateActions } from '../src/renderer/components/FeatureSurfaces.js';
 import type { FeatureAction } from '../src/renderer/features.js';
+import { pressElement } from './helpers/press-element.js';
 
 /**
  * TOOL UPDATES STAY ON THE INSTALLED LINE (Tynn #1130), on the Toolchain row: the patch is the row's Update; another line
@@ -38,7 +39,7 @@ describe('#1130 — another line is an Install beside the row, never an update',
 
     it('pressing 8.6.0 installs it side by side (consented), and no button sends an update to another line', () => {
         const sent: FeatureAction[] = [];
-        for (const b of buttons(PHP, sent)) (b.props['onClick'] as () => void)();
+        for (const b of buttons(PHP, sent)) pressElement(b);
         expect(sent).toContainEqual({ kind: 'toolchain.update', tool: 'php', version: '8.4.29' });
         expect(sent).toContainEqual({ kind: 'toolchain.installPhp', version: '8.6.0', consent: true });
         expect(sent.filter((a) => a.kind === 'toolchain.update' && a.version !== '8.4.29')).toEqual([]);
@@ -47,7 +48,7 @@ describe('#1130 — another line is an Install beside the row, never an update',
     it('PHP 8.4.29 with only 8.6.0 newer: no update button at all; the Install is still there', () => {
         const only: ToolStatus = { tool: 'php', installed: '8.4.29', latest: '8.4.29', tone: 'up-to-date', source: 'php.net releases', upgrade: '8.6.0' };
         const sent: FeatureAction[] = [];
-        for (const b of buttons(only, sent)) (b.props['onClick'] as () => void)();
+        for (const b of buttons(only, sent)) pressElement(b);
         expect(sent).toEqual([{ kind: 'toolchain.installPhp', version: '8.6.0', consent: true }]);
     });
 
@@ -55,7 +56,7 @@ describe('#1130 — another line is an Install beside the row, never an update',
         const sent: FeatureAction[] = [];
         const node: ToolStatus = { tool: 'node', installed: '22.20.0', latest: '22.21.1', tone: 'update-available', source: 'genie', patch: '22.21.1', upgrade: '24.12.0' };
         const python: ToolStatus = { tool: 'python', installed: '3.13.15', latest: null, tone: 'update-available', source: null, patch: '3.13.17', upgrade: '3.15.1' };
-        for (const b of [...buttons(node, sent), ...buttons(python, sent)]) (b.props['onClick'] as () => void)();
+        for (const b of [...buttons(node, sent), ...buttons(python, sent)]) pressElement(b);
         expect(sent).toContainEqual({ kind: 'toolchain.installNode', version: '24.12.0', consent: true });
         expect(sent).toContainEqual({ kind: 'toolchain.installPython', version: '3.15.1', consent: true });
         expect(sent.filter((a) => a.kind === 'toolchain.update' && (a.version === '24.12.0' || a.version === '3.15.1'))).toEqual([]);

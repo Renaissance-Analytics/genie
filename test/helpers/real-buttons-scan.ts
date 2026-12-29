@@ -24,15 +24,17 @@ import { parseAst } from 'vite';
  *                            an intrinsic element given role="menu"/"menubar"/"listbox" (react-fancy's Dropdown sets those
  *                            itself), or a `<details>` whose body is a positioned popup (`absolute`) — use react-fancy's
  *                            Dropdown (Dropdown.Trigger + Dropdown.Items + Dropdown.Item)
+ *   choice-by-name           a HostChoice whose `run` is handed on by name: it is called with a second argument, which then
+ *                            reaches a callback that never asked for one. Write `run={(to) => save(to)}`
  * AUDIT-ONLY rules (reported in the audit; too heuristic to gate on):
  *   link-styled-static       `underline` text on an element with no handler that is not a link or button
  *   button-styled-static     a bordered, rounded, padded div/span with no handler (looks like a button, is not one)
  */
 
-export type GuardedRule = 'raw-button' | 'raw-anchor' | 'click-on-non-interactive' | 'role-button' | 'pointer-without-handler' | 'menu-as-button' | 'hand-built-menu';
+export type GuardedRule = 'raw-button' | 'raw-anchor' | 'click-on-non-interactive' | 'role-button' | 'pointer-without-handler' | 'menu-as-button' | 'hand-built-menu' | 'choice-by-name';
 export type AuditRule = 'link-styled-static' | 'button-styled-static';
 export type Rule = GuardedRule | AuditRule;
-export const GUARDED_RULES: readonly GuardedRule[] = ['raw-button', 'raw-anchor', 'click-on-non-interactive', 'role-button', 'pointer-without-handler', 'menu-as-button', 'hand-built-menu'];
+export const GUARDED_RULES: readonly GuardedRule[] = ['raw-button', 'raw-anchor', 'click-on-non-interactive', 'role-button', 'pointer-without-handler', 'menu-as-button', 'hand-built-menu', 'choice-by-name'];
 
 export interface Finding {
     /** Path relative to the scanned root, always with `/`. */
@@ -243,8 +245,8 @@ export function scanSource(source: string, file: string): Finding[] {
         const className = cls.strings.join(' ');
         const classes = new Set(className.split(/\s+/).filter(Boolean));
         const hasClick = [...CLICK_ATTRS].some((a) => attrs.has(a));
-        // HostButton takes its press as `run` and always hands it to the Button inside (its props leave no room for an onClick).
-        const hasPointerHandler = [...POINTER_HANDLERS].some((a) => attrs.has(a)) || (tag === 'HostButton' && attrs.has('run'));
+        // HostButton takes its press as `run`, ActButton as `ask`, and always hands it to the Button inside (their props leave no room for an onClick).
+        const hasPointerHandler = [...POINTER_HANDLERS].some((a) => attrs.has(a)) || (tag === 'HostButton' && attrs.has('run')) || (tag === 'ActButton' && attrs.has('ask'));
         const label = textOf(el) || literal(attrs.get('aria-label')) || literal(attrs.get('title'));
         const base = {
             file,
@@ -260,7 +262,9 @@ export function scanSource(source: string, file: string): Finding[] {
         };
         const add = (rule: Rule) => out.push({ ...base, rule });
         const MENU_ROLES = new Set(['tab', 'menuitem', 'menuitemradio', 'menuitemcheckbox']);
-        if ((tag === 'Button' || tag === 'button') && (attrs.has('aria-current') || attrs.has('data-current') || MENU_ROLES.has(literal(attrs.get('role'))))) add('menu-as-button');
+        // HostButton and ActButton draw a Button: one of them made into a menu item is the same thing.
+        if (['Button', 'button', 'HostButton', 'ActButton'].includes(tag) && (attrs.has('aria-current') || attrs.has('data-current') || MENU_ROLES.has(literal(attrs.get('role'))))) add('menu-as-button');
+        if (tag === 'HostChoice' && (attrs.get('run')?.expression as Node | undefined)?.type !== 'ArrowFunctionExpression') add('choice-by-name');
         if (!intrinsic) {
             // A component with cursor-pointer and no handler still looks clickable and is not.
             if (classes.has('cursor-pointer') && !hasPointerHandler) add('pointer-without-handler');
