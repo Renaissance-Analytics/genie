@@ -6,6 +6,7 @@ import { DOCKER_DAEMON_WORDS } from '../core/docker-engine.js';
 import type { FeatureAction, ToolchainRefusal, ToolchainSection } from '../renderer/features.js';
 import type { FeaturePorts, FeatureState } from './feature-ipc.js';
 import { sitePins, type HostingFeatureServices } from './feature-hosting.js';
+import { TakenBack } from './work-lanes.js';
 import type { SitePin } from './php-versions.js';
 import { vcRuntimeOutcomeText } from '../core/php-versions.js';
 import { shouldCheckUpdates } from '../core/toolchain-indexes.js';
@@ -27,6 +28,7 @@ export function toolchainSection(state: FeatureState): ToolchainSection | null {
         ...(typeof state.toolchainRepairedAt === 'number' ? { repairedAt: state.toolchainRepairedAt } : {}),
         ...(state.toolchainWarning ? { warning: state.toolchainWarning } : {}),
         ...(state.toolchainUpdating ? { updating: state.toolchainUpdating } : {}),
+        ...(state.toolchainRunning ? { running: state.toolchainRunning } : {}),
         ...(state.toolchainUpdated ? { updated: state.toolchainUpdated } : {}),
         ...(state.toolchainResult ? { result: state.toolchainResult } : {}),
         ...(state.toolchainCheckRun ? { checkRun: state.toolchainCheckRun } : {}),
@@ -57,6 +59,7 @@ export function toolchainStateFrom(section: ToolchainSection | null): Partial<Fe
         toolchainRepairedAt: section?.repairedAt ?? null,
         toolchainWarning: section?.warning ?? null,
         toolchainUpdating: null,
+        toolchainRunning: null,
         toolchainUpdated: section?.updated ?? null,
         toolchainResult: section?.result ?? null,
         toolchainCheckRun: section?.checkRun ?? null,
@@ -84,10 +87,12 @@ type ToolchainPort = NonNullable<FeaturePorts['toolchain']>;
  * panel still chose "System · none on this machine" and said sites could not start. When there is no default and no
  * system PHP, the version just installed becomes what `php` means; a person's own PHP on PATH is never taken over.
  */
-async function phpDefaultWhenNone(next: FeatureState, tc: ToolchainPort, version: string): Promise<void> {
+async function phpDefaultWhenNone(next: FeatureState, tc: ToolchainPort, version: string, scan = false): Promise<void> {
     if (!tc.defaults || next.toolchainPhp?.system !== null) return;
     if ((tc.defaults.list()['php'] ?? null) !== null) return;
-    const set = tc.defaults.set('php', version);
+    // A scan waits for nobody (Tynn #1369): an install under way sets it itself.
+    if (scan && tc.defaults.free?.('php') === false) return;
+    const set = await tc.defaults.set('php', version);
     if (set.kind !== 'refused') next.toolchainDefaults = tc.defaults.list();
 }
 
@@ -101,7 +106,7 @@ export async function rescanToolchain(next: FeatureState, tc: ToolchainPort, pin
     // Genie's PHPs on disk and no default (a seeded machine, an older Genie's installs): the newest is the default —
     // the first-install rule (Tynn #1066), so a listed PHP is never "not installed" to the sites.
     const newest = tc.php ? next.toolchainPhp?.managed[0]?.version : undefined;
-    if (newest) await phpDefaultWhenNone(next, tc, newest);
+    if (newest) await phpDefaultWhenNone(next, tc, newest, true);
     if (tc.defaults) next.toolchainDefaults = tc.defaults.list();
     if (tc.older) next.toolchainKept = tc.older.kept();
     if (tc.machinePath) next.toolchainMachinePath = await tc.machinePath.status();
@@ -188,6 +193,21 @@ export async function reprobeRows(next: FeatureState, tc: ToolchainPort | undefi
             next.toolStatuses = next.toolStatuses.map((t) => (t.tool === tool ? fresh : t));
         } catch {
             // That tool's row keeps its last reading; the next scan reads it.
+        }
+    }
+}
+
+/** Which tool, and which version of it, a piece of work is about. `null`: none, or it is over at once. */
+export function toolOfAction(action: FeatureAction): { tool: string; version?: string } | null {
+    switch (action.kind) {
+        case 'toolchain.update': return { tool: action.tool, ...(action.version ? { version: action.version } : {}) };
+        case 'toolchain.install': case 'toolchain.repairCli': return { tool: action.tool };
+        case 'toolchain.startDocker': return { tool: 'docker' };
+        case 'toolchain.installPlaywright': return { tool: 'playwright', version: action.version ?? 'latest' };
+        case 'toolchain.installVcRuntime': return { tool: 'php', version: action.version };
+        default: {
+            const lang = /^toolchain\.(?:install|remove)(\w+)$/.exec(action.kind)?.[1];
+            return lang !== undefined && 'version' in action && typeof action.version === 'string' ? { tool: lang.toLowerCase(), version: action.version } : null;
         }
     }
 }
@@ -343,6 +363,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                 if (outcome.kind === 'repaired') next.toolchainResult = outcome.words;
                 else refuse(next, action.tool, outcome.reason);
             } catch (error) {
+                if (error instanceof TakenBack) throw error;
                 refuse(next, action.tool, `The repair stopped: ${error instanceof Error ? error.message : String(error)}`);
             } finally {
                 tc.updating?.(null);
@@ -554,6 +575,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                 tc.updating?.({ tool: 'docker', step: 'Starting Docker' });
                 outcome = await tc.startDocker();
             } catch (error) {
+                if (error instanceof TakenBack) throw error;
                 outcome = { kind: 'not-started', reason: `Docker was not started: ${error instanceof Error ? error.message : String(error)}` };
             } finally {
                 tc.updating?.(null);
@@ -642,7 +664,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                 refuse(next, `${lang}-default`, `no default switch is wired into this Genie; ${label}'s default was not changed`);
                 break;
             }
-            const outcome = tc.defaults.set(lang, action.version);
+            const outcome = await tc.defaults.set(lang, action.version);
             if (outcome.kind === 'refused') refuse(next, `${lang}-default`, outcome.reason);
             else next.toolchainResult = outcome.kind === 'set'
                 ? `${label} ${outcome.version} is now the default — what \`${lang}\` means for Genie's terminals, processes and agents.`
@@ -693,7 +715,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                 refuse(next, 'node', 'no Node version manager is wired into this Genie; nothing was removed', action.version);
                 break;
             }
-            const outcome = tc.node.remove(action.version);
+            const outcome = await tc.node.remove(action.version);
             if (outcome.kind === 'refused') refuse(next, 'node', outcome.reason, action.version);
             else next.toolchainResult = `Node ${outcome.version} was removed.`;
             next.toolchainNode = await tc.node.list();
@@ -738,7 +760,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                 refuse(next, 'go', 'no Go version manager is wired into this Genie; nothing was removed', action.version);
                 break;
             }
-            const outcome = tc.go.remove(action.version);
+            const outcome = await tc.go.remove(action.version);
             if (outcome.kind === 'refused') refuse(next, 'go', outcome.reason, action.version);
             else next.toolchainResult = `Go ${outcome.version} was removed.`;
             next.toolchainGo = await tc.go.list();
@@ -810,7 +832,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                 refuse(next, 'php', 'no PHP version manager is wired into this Genie; nothing was removed', action.version);
                 break;
             }
-            const outcome = tc.php.remove(action.version, sitePins(services));
+            const outcome = await tc.php.remove(action.version, () => sitePins(services));
             if (outcome.kind === 'refused') {
                 refuse(next, 'php', outcome.reason, action.version);
                 break;
@@ -858,7 +880,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                 refuse(next, 'python', 'no Python version manager is wired into this Genie; nothing was removed', action.version);
                 break;
             }
-            const outcome = tc.python.remove(action.version);
+            const outcome = await tc.python.remove(action.version);
             if (outcome.kind === 'refused') refuse(next, 'python', outcome.reason, action.version);
             else next.toolchainResult = `Python ${outcome.version} was removed.`;
             next.toolchainPython = await tc.python.list();
@@ -948,7 +970,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                 refuse(next, 'rust', 'no Rust version manager is wired into this Genie; nothing was removed', action.version);
                 break;
             }
-            const outcome = tc.rust.remove(action.version);
+            const outcome = await tc.rust.remove(action.version);
             if (outcome.kind === 'refused') refuse(next, 'rust', outcome.reason, action.version);
             else next.toolchainResult = `Rust ${outcome.version} was removed.`;
             next.toolchainRust = await tc.rust.list();
@@ -993,7 +1015,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                 refuse(next, 'ruby', 'no Ruby version manager is wired into this Genie; nothing was removed', action.version);
                 break;
             }
-            const outcome = tc.ruby.remove(action.version);
+            const outcome = await tc.ruby.remove(action.version);
             if (outcome.kind === 'refused') refuse(next, 'ruby', outcome.reason, action.version);
             else next.toolchainResult = `Ruby ${outcome.version} was removed.`;
             next.toolchainRuby = await tc.ruby.list();
@@ -1060,7 +1082,7 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                 refuse(next, 'java', 'no Java version manager is wired into this Genie; nothing was removed', action.version);
                 break;
             }
-            const outcome = tc.java.remove(action.version);
+            const outcome = await tc.java.remove(action.version);
             if (outcome.kind === 'refused') refuse(next, 'java', outcome.reason, action.version);
             else next.toolchainResult = `Java ${outcome.version} was removed.`;
             next.toolchainJava = await tc.java.list();

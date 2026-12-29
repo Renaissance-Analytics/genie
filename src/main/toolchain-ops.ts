@@ -1,3 +1,4 @@
+import { DEFAULT_LANGS, type DefaultLang } from '../core/toolchain-defaults.js';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { putOnPath } from './cli-repair.js';
 import { join } from 'node:path';
@@ -75,6 +76,8 @@ export interface ToolchainOpsPorts {
     /** What is happening now (`null` = done) — the surface's progress line. */
     readonly progress?: (step: string | null) => void;
     readonly now?: () => number;
+    /** Check and repair's turn on one language, for what it changes of it (Tynn #1369). Absent = at once. */
+    readonly turn?: <T>(lang: DefaultLang, run: () => Promise<T>) => Promise<T>;
     /**
      * Genie's own Node — the newest version it manages (main/node-versions.ts), `null` when it manages none. Present =
      * Check and repair makes it the node and npm Genie runs, and the generic node shadow check stands aside (it would
@@ -385,22 +388,21 @@ export async function checkAndRepair(ports: ToolchainOpsPorts): Promise<RepairRe
             const shadow = findShadow(await copiesOf(t, ports));
             if (!shadow) continue;
             const dir = dirOf(shadow.newer.path);
-            ports.env.set('PATH', pathWithFirst(ports.env.get('PATH') ?? '', dir, ports.platform));
-            const nowFirst = (await locate(t.binary, ports))[0] ?? null;
-            let result: FindingResult;
-            if (nowFirst !== null && samePath(nowFirst, shadow.newer.path, ports.platform)) {
+            const move = async (): Promise<FindingResult> => {
+                ports.env.set('PATH', pathWithFirst(ports.env.get('PATH') ?? '', dir, ports.platform));
+                const nowFirst = (await locate(t.binary, ports))[0] ?? null;
+                if (nowFirst === null || !samePath(nowFirst, shadow.newer.path, ports.platform)) return { kind: 'unchanged', reason: `moved ${dir} to the front, but ${t.binary} still resolves to ${nowFirst ?? 'nothing'}` };
                 moved.push(dir);
-                result = { kind: 'repaired', detail: `Genie now runs ${t.tool} ${shadow.newer.version} from ${shadow.newer.path}, ahead of ${shadow.first.version} at ${shadow.first.path}. Your own PATH is unchanged; terminals and sites pick this up when Genie next starts.` };
-            } else {
-                result = { kind: 'unchanged', reason: `moved ${dir} to the front, but ${t.binary} still resolves to ${nowFirst ?? 'nothing'}` };
-            }
+                return { kind: 'repaired', detail: `Genie now runs ${t.tool} ${shadow.newer.version} from ${shadow.newer.path}, ahead of ${shadow.first.version} at ${shadow.first.path}. Your own PATH is unchanged; terminals and sites pick this up when Genie next starts.` };
+            };
+            const lang = DEFAULT_LANGS.find((l) => l === t.tool), result = lang !== undefined && ports.turn ? await ports.turn(lang, move) : await move();
             findings.push({ kind: 'path-shadow', tool: t.tool, first: shadow.first, newer: shadow.newer, result });
         }
         remember(ports, moved);
 
         if (genieOwnsNode) {
             ports.progress?.('Checking that Genie runs its own Node');
-            const finding = await checkGenieNode(ports);
+            const finding = await (ports.turn ? ports.turn('node', () => checkGenieNode(ports)) : checkGenieNode(ports));
             if (finding) findings.push(finding);
         }
 
@@ -409,7 +411,7 @@ export async function checkAndRepair(ports: ToolchainOpsPorts): Promise<RepairRe
         const problem = tls === null ? null : phpTlsProblem(tls, ports.platform, (p) => ports.fs.exists(p));
         if (problem !== null) {
             ports.progress?.("Exporting this machine's root certificates for PHP");
-            findings.push({ kind: 'php-ca', problem, result: await repairPhpCa(ports) });
+            findings.push({ kind: 'php-ca', problem, result: await (ports.turn ? ports.turn('php', () => repairPhpCa(ports)) : repairPhpCa(ports)) });
         }
 
         const missing = missingVcRuntime(ports.platform, vcRuntimeFiles(ports.systemRoot), (p) => ports.fs.exists(p));

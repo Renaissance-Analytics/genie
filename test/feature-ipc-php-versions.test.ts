@@ -40,7 +40,8 @@ const ports = (): FeaturePorts => ({
         php: {
             list: async (pins) => view(pins),
             install: async (version, consent): Promise<PhpInstallOutcome> => { installs.push([version, consent]); managed = [version, ...managed]; return { kind: 'installed', version, dir: `C:\\x\\${version}` }; },
-            remove: (version, pins) => {
+            remove: (version, pinned) => {
+                const pins = typeof pinned === 'function' ? pinned() : pinned;
                 removals.push([version, pins]);
                 const by = pins.filter((p) => version.startsWith(p.pin)).map((p) => p.host);
                 if (by.length > 0) return { kind: 'refused', reason: `PHP ${version} is pinned by ${by.join(', ')}` };

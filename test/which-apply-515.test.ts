@@ -67,7 +67,7 @@ async function until(what: string, is: () => boolean | Promise<boolean>): Promis
 const settled = () => new Promise((r) => setTimeout(r, 80));
 
 /** One run of the host. A second one in the same test is Genie started again. */
-async function host(over: { files?: Partial<ComplianceFilePorts> } = {}) {
+async function host(over: { files?: Partial<ComplianceFilePorts>; env?: () => Promise<readonly (readonly [string, string])[]> } = {}) {
     const home = join(dir, 'home');
     const mails: string[] = [];
     const inbox = await InboxStore.open(home), attention = await AttentionStore.open(home, inbox);
@@ -93,7 +93,7 @@ async function host(over: { files?: Partial<ComplianceFilePorts> } = {}) {
         resolve: () => ({ kind: 'none' }), agent: (id) => (id === AGENT ? { name: 'atlas', workspaceId: 'shop' } : null),
         supervisor: { start: () => undefined, status: () => null, onChange: () => () => {}, readLog: () => null, stop: () => null } as never,
         envFor: () => ({}), addKnowledge: async () => ({ id: 'k' }), attention, trust: () => 'trusted',
-        builtins: { report: (ws, given, by, settled) => compliance.writeReport(ws, given, by, settled), answers: asking, look: () => async () => null, mail, runs, review, trust: () => 'trusted' },
+        builtins: { report: (ws, given, by, settled, check) => compliance.writeReport(ws, given, by, settled, check), env: over.env ?? (async () => []), genieKey: () => null, answers: asking, look: () => async () => null, mail, runs, review, trust: () => 'trusted' },
     });
     closes.push(() => engine.stop());
     service.attach({ store, scheduler: engine.scheduler, ...(engine.builtins ? { builtins: engine.builtins } : {}) });
@@ -211,6 +211,18 @@ describe('what a repo says is data', () => {
         expect(await g.look('I had a look.')).toMatch(/not a list of findings. Nothing was saved/);
         expect(await g.look('{"found": "all of them"}')).toMatch(/not a list of findings. Nothing was saved, and nobody was asked/);
         expect([g.attention.pending(), await saved()]).toEqual([[], {}]);
+    });
+
+    it('a card is checked for keys too: the finding loses its words, and its place still counts (Tynn #514)', async () => {
+        const KEY = ['AK', 'IA', 'ABCDEFGHIJKLMNOP'].join(''), g = await host({ env: async () => { throw new Error('not now'); } });
+        const mail = await g.look([{ ...STRIPE, seen: [{ text: `Stripe is called with ${KEY}`, where: 'src/pay.ts:2' }] }, { ...NO_HEALTH, seen: [{ text: `Only ${KEY} is stored`, where: 'src/schema.ts:1' }] }]);
+        expect((await saved())[CARD]).toMatchObject({ answer: 'yes', seen_in: ['src/pay.ts:2'] });
+        const asked = JSON.stringify(g.attention.pending());
+        expect(asked).toContain('Genie left out what the review wrote about this place');
+        expect(mail).toMatch(/Genie left out the words of 2 findings, because they may hold a secret\. Not checked: whether a value of the workspace's env/);
+        expect(asked + mail + await readFile(join(g.home, 'questions.json'), 'utf8')).not.toContain(KEY);
+        await g.attention.dismiss(g.card().id);
+        await settled();
     });
 
     it('its text is shown as it is: no link, no picture, no heading of its own', () => {
@@ -383,7 +395,10 @@ describe('the person is asked the rest', () => {
         const g = await host();
         await g.look([NO_HEALTH]);
         const kept = await readFile(join(g.home, 'questions.json'), 'utf8');
+        const first = g.card().id;
         await g.answer((id) => (id === PHI ? 'No' : 'Not sure'));
+        // The next card is there before the answered one is put away: that write comes last, and would take back the next line's.
+        await until('the answered card is put away', async () => !(await readFile(join(g.home, 'questions.json'), 'utf8').catch(() => first)).includes(first));
         // As it was on disk when Genie went away under that answer.
         await rm(shop(PROFILE)); await writeFile(join(g.home, 'questions.json'), kept);
         const rest = g.idsOn(g.card()).length;

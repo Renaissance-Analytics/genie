@@ -61,6 +61,7 @@ import { NOT_SAVED_DECK_PREFIX, SAVE_CHAT_OPTION } from '../core/not-saved.js';
 import { WorkInHand } from './work-in-hand.js';
 import { fixStart, phoneStartFixes } from './start-fix.js';
 import { switchedOffIds, type CodexPutBack } from '../core/codex-not-used.js';
+import { useRunningHeard } from './use-running-heard.js';
 import { isReadAlone } from '../core/mail-reads.js';
 import { toolchainRefusalOf, type ActOutcome, type FeatureAction } from './features.js';
 import { useFeatures } from './use-features.js';
@@ -93,7 +94,7 @@ import { useApprovalAnswers } from './use-approval-answers.js';
 import { useSentAnswers } from './use-sent-answers.js';
 import { useAccounts } from './use-accounts.js';
 import { pushed, useSnapshot } from './use-snapshot.js';
-import { useHostSays } from './components/HostButton.js';
+import { useHostSays, useLetGo } from './components/HostButton.js';
 import type { Theirs } from './working.js';
 import type { AuthRequest } from '../core/remote-protocol.js';
 import type { DeckItem } from '../core/deck.js';
@@ -813,7 +814,6 @@ interface RemoteHostUpdate {
     readonly dismiss: () => void;
 }
 
-/** An older Genie does not say what it is at. */
 /** Where the chat's remembered tabs are kept between launches. */
 const THREADS_KEY = 'genie.chat.threads';
 
@@ -1423,6 +1423,7 @@ function DesktopApp({ bridge }: AppProps) {
     // Leaving a remote host: the same page, on this machine.
     useAddressBack(address, { connected: remote.state?.connected === true, host: remote.state?.host ?? null, bound: Boolean(remote.bound) }, snapshot.workstation?.name ?? null);
     const [features, shownHost] = useFeatures(resolvedBridge, localRevision);
+    useRunningHeard(features.toolchain?.running);
     // The sites a one-workspace link shares (Tynn #1261): its guest has no feature data to read them from.
     const sharedSites = useSharedSites(resolvedBridge?.sharedSites, remote.state?.connected === true && windowScope.kind === 'workspace', `${remote.state?.viewOnly === true}:${remote.state?.locked === true}`);
     // The editors of the plugins enabled on the host (beta.33 item 14): the file panel routes claimed files to them.
@@ -1646,6 +1647,8 @@ function DesktopApp({ bridge }: AppProps) {
     const accountsAtWork = useMemo(() => (accountsSnapshot ? accountsSnapshot.atWork ?? [] : undefined), [accountsSnapshot]);
     const featuresAtWork = useMemo(() => features.atWork ?? [], [features]);
     useHostSays({ rows: snapshot.agents, flows: snapshot.signals.flowsLive, offers: accountsSnapshot?.offers, accounts: knownAccounts, atWork: accountsAtWork, featuresAtWork, mcp: features.integrations ? features.integrations.mcp.problem ?? null : undefined }, [detail, chatDetail], shownAt);
+
+    useLetGo((kind, { action, of }) => shownHost.act({ kind, action, of }).then(() => {}));
 
     // The selected stream row — the Inspector's subject. Deliberately NOT in the URL: the
     // design says the Inspector is closed on arrival and does not remember being open across
