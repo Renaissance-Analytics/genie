@@ -198,10 +198,13 @@ function useTitleFit(controls: number): [RefObject<HTMLDivElement | null>, Title
             const at = el.querySelector(`[${part}]`), cut = at?.querySelector('.truncate');
             return at && at.scrollWidth > 0 ? at.scrollWidth + (cut ? cut.scrollWidth - cut.clientWidth : 0) + 1 : 0;
         };
+        // The mark stands in a button with room of its own at both sides.
+        const button = el.querySelector('[data-title-mark]')?.closest('button'), its = button ? getComputedStyle(button) : null;
+        const beside = its ? [its.paddingLeft, its.paddingRight, its.borderLeftWidth, its.borderRightWidth].reduce((sum, w) => sum + (parseFloat(w) || 0), 0) : 0;
         const and = (width: number, more: number): number => (width > 0 ? width + more : 0);
         const name = whole('data-title-workspace'), flows = wide('data-flow-pills');
         const next = titleFit({
-            bar: Math.floor(el.getBoundingClientRect().width), controls, mark: wide('data-title-mark'), icons: wide('data-title-icons'),
+            bar: Math.floor(el.getBoundingClientRect().width), controls, mark: Math.ceil(wide('data-title-mark') + beside), icons: wide('data-title-icons'),
             // With the room inside its button and the gap beside it; the version with the gap before it.
             word: and(whole('data-title-word'), 14), version: and(whole('data-running-version'), 8),
             place: name > 0 && flows > 0 ? name + 12 + flows : name + flows, address: whole('data-route'), end: wide('data-title-end'),
