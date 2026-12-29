@@ -213,6 +213,8 @@ export type StreamEvent =
           chat?: true;
           /** The entry of a .codex/config.toml that this line says Genie switched off (Tynn #1246): what its Put it back asks for. */
           switchedOff?: string;
+          /** Tools of an agent's servers that are not there, or are again (Tynn #1483): of one case the last line stands in the chat. `back` at level debug: what a run has, said to nobody; the chat reads it beside a line that still says missing. */
+          tools?: { readonly state: 'missing' | 'back'; readonly names: readonly string[] };
           /** The provider's rate-limit headroom when the notice carried it (`core/headroom.ts`); `null` otherwise. */
           headroom?: Headroom | null;
           /** The account the run was on when that reading came (Tynn #1084): whose limit it is. Absent = not known. */

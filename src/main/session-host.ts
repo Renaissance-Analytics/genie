@@ -778,6 +778,10 @@ interface Running {
     saidDoes?: string | undefined;
     /** This run is a move's: its chat is told once it is up. */
     sayRunning?: boolean;
+    /** Genie wants to start it again to reconnect a tool server (`whenBetween`, Tynn #1483): it waits for a moment that cuts nothing. */
+    restartAsk?: { due: boolean; timer: ReturnType<typeof setTimeout> | undefined; look: ReturnType<typeof setTimeout> | undefined; readonly done: (may: boolean) => void } | undefined;
+    /** The servers it was given, as they were given: where one that failed is asked (Tynn #1483). Their headers hold keys. */
+    servers?: readonly McpServer[];
     /** What waited goes to this run after all, now: not held again for the same move. */
     releasing?: boolean;
     /** The record and folder this run was started with: what a move to another account starts again (Tynn #1011). */
@@ -1626,6 +1630,7 @@ export class SessionHost {
             const current = this.#running.get(record.id);
             if (current) {
                 current.mcp = prepared.map((server) => server.name);
+                current.servers = prepared;
                 current.launchedUntrusted = untrusted !== null;
                 // A prompt file does not reach a resumed thread (measured): one that began without Genie's words is given them with its next work, once.
                 if (untrusted) {
@@ -1829,6 +1834,7 @@ export class SessionHost {
                 }
                 // If the active account changed under it, this may be the moment it moves (`#considerMove`).
                 if (this.#elsewhere(entry) !== null) this.#scheduleMove(record.id);
+                this.#lookBetween(record.id, entry);
                 if (this.#running.get(record.id) === entry) entry.bring?.step();
                 this.#emit(record.id);
             },
@@ -1895,6 +1901,7 @@ export class SessionHost {
                 // THE END OF A CALL, or the turn's first sign of life, is when a waiting move goes (Tynn #1248), and neither is a
                 // change of the session's state. Cheap: `#elsewhere` is null for every agent on the active account.
                 if (this.#elsewhere(entry) !== null) this.#scheduleMove(record.id, event.kind === 'tool' && (event.status === 'completed' || event.status === 'failed'));
+                this.#lookBetween(record.id, entry);
                 if (touchesBackground(event)) entry.bring?.taskChanged();
                 this.#emit(record.id);
             },
@@ -1967,6 +1974,7 @@ export class SessionHost {
             }
         } catch (error) {
             this.#running.delete(record.id);
+            entry.restartAsk?.done(false);
 
             const configured = providerBinary(record.provider);
             const reason = [
@@ -3395,6 +3403,54 @@ export class SessionHost {
         return this.#running.get(agentId)?.session.inTurn ?? false;
     }
 
+    /** A tool server as this agent's run was given it; `null` when it was not, or is no server on the network. Its headers hold a key. */
+    toolServerOf(agentId: AgentId, name: string): { readonly url: string; readonly headers: Readonly<Record<string, string>> } | null {
+        const server = this.#running.get(agentId)?.servers?.find((s) => s.name === name);
+        return server && 'url' in server ? { url: server.url, headers: Object.fromEntries(server.headers.map((h) => [h.name, h.value])) } : null;
+    }
+
+    /**
+     * WHEN GENIE MAY START IT AGAIN BY ITSELF (Tynn #1483): resolves true once its run is in no turn, or, `afterMs` from now on, between two steps
+     * of one. Never in a call, an edit or a question, nor while a background agent of its own works. False: that run has ended.
+     */
+    whenBetween(agentId: AgentId, afterMs: number): Promise<boolean> {
+        const entry = this.#running.get(agentId);
+        if (!entry) return Promise.resolve(false);
+        entry.restartAsk?.done(false);
+        return new Promise((resolve) => {
+            const ask: NonNullable<Running['restartAsk']> = { due: afterMs <= 0, timer: undefined, look: undefined, done: (may) => {
+                clearTimeout(ask.timer); clearTimeout(ask.look);
+                if (entry.restartAsk === ask) entry.restartAsk = undefined;
+                resolve(may);
+            } };
+            entry.restartAsk = ask;
+            if (!ask.due) { ask.timer = setTimeout(() => { ask.due = true; this.#lookBetween(agentId, entry); }, afterMs); ask.timer.unref?.(); }
+            this.#lookBetween(agentId, entry);
+        });
+    }
+
+    #lookBetween(agentId: AgentId, entry: Running): void {
+        const ask = entry.restartAsk;
+        if (!ask) return;
+        if (this.#running.get(agentId) !== entry || (!entry.session.running && !entry.session.starting)) { ask.done(false); return; }
+        if (ask.look || !this.#between(agentId, entry, ask.due)) return;
+        if (!entry.session.inTurn) { ask.done(true); return; }
+        // The provider writes the call's result to its conversation first, as before a move.
+        ask.look = setTimeout(() => { ask.look = undefined; if (this.#between(agentId, entry, ask.due)) ask.done(true); }, MOVE_SETTLE_MS);
+        ask.look.unref?.();
+    }
+
+    #between(agentId: AgentId, entry: Running, due: boolean): boolean {
+        const { session } = entry;
+        if (this.#moving.has(agentId) || entry.sayRunning === true || entry.readingCut !== undefined || entry.bring?.holds === true) return false;
+        if ((session.inTurn && !due) || entry.background.kinds(entry.rows).includes('subagent')) return false;
+        return moveWhen({
+            usable: true, approval: session.pendingApproval !== null, accountBusy: false, limitIdle: session.limitIdle, editing: session.editing, starting: session.starting,
+            inTurn: session.inTurn, inCall: session.openCalls.length > 0 || session.stopAskedByYou, begun: session.turnBegun,
+            cooling: entry.provider !== 'codex' && session.cooling, failedIdle: false, due: false, last: false,
+        }) === 'now';
+    }
+
     /** Ending its run now would cut a turn that is to go on: not one the person is stopping. */
     cutsTurn(agentId: AgentId): boolean {
         const session = this.#running.get(agentId)?.session;
@@ -3482,10 +3538,10 @@ export class SessionHost {
     }
 
     /** A warning in the agent's chat (`AgentSession.notice`); `false` when it has no session. */
-    notice(agentId: AgentId, message: string): boolean {
+    notice(agentId: AgentId, message: string, how: Parameters<AgentSession['notice']>[1] = {}): boolean {
         const entry = this.#running.get(agentId);
         if (!entry) return false;
-        entry.session.notice(message);
+        entry.session.notice(message, how);
         this.#emit(agentId);
         return true;
     }
@@ -3768,6 +3824,7 @@ export class SessionHost {
         if (!this.#moving.has(agentId) && !this.#wayBack.has(agentId)) this.#commandAfterMove.delete(agentId);
         this.#neverBegan.delete(agentId);
         const unread = entry.session.noteUnread(entry.provider, entry.startRecord?.threadId ?? null);
+        entry.restartAsk?.done(false);
         const ending = entry.session.stop('SIGTERM', { graceMs });
         this.#running.delete(agentId);
         // It was named as one that follows: it is not any more.
