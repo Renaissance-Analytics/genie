@@ -201,7 +201,8 @@ describe('a switch while helpers are at work', { timeout: 60_000 }, () => {
         const w = world(), id = await with_(w, subagent);
         w.switchTo(w.B);
         w.host.prompt(id, 'what is new?', 'you');
-        await arrives(() => w.said(w.runs[0]), 'what is new?');
+        // At once: it does not wait for a move that may be long in coming.
+        expect(w.said(w.runs[0])).toContain('what is new?');
         w.runs[0]!.events.onUpdate?.(build);
         await step(2 * MIN);
         w.runs[0]!.events.onUpdate?.(called('build'));
@@ -302,8 +303,34 @@ describe('a switch while helpers are at work', { timeout: 60_000 }, () => {
         expect(w.runs).toHaveLength(1);
         w.host.prompt(id, 'go on', 'you');
         await arrives(() => w.said(w.runs[0]), 'go on');
-        w.runs[0]!.events.onUpdate?.(spent);
         w.runs[0]!.events.onTurnEnd?.(byLimit);
+        await step(3_000, () => w.runs.length === 2);
+        expect(w.runs[1]?.account).toBe('Account 2');
+        await arrives(() => w.said(w.runs[1]), SUB.id);
+    });
+
+    it('another agent on the old account is refused once, with no figure of it: that one moves, and the helpers of this one are not cut', async () => {
+        fake();
+        const w = world(), id = await with_(w, subagent), other = w.start('boreas');
+        w.host.prompt(other, 'work', 'you');
+        w.switchTo(w.B);
+        w.of(other)[0]!.events.onUpdate?.(build);
+        w.of(other)[0]!.events.onTurnEnd?.(byLimit);
+        w.of(id)[0]!.events.onUpdate?.(room(40));
+        await step(MIN);
+        expect(w.of(other).at(-1)?.account).toBe('Account 2');
+        expect([w.of(id).length, w.of(id)[0]!.killed]).toEqual([1, false]);
+        expect(goes(w, id)).toMatchObject({ helpers: 1 });
+    });
+
+    it('the old account is signed out while its helper works: nothing can go on there, so it moves at once', async () => {
+        fake();
+        const w = world(), id = await with_(w, subagent);
+        w.switchTo(w.B);
+        await step(MIN);
+        w.host.prompt(id, 'go on', 'you');
+        await arrives(() => w.said(w.runs[0]), 'go on');
+        w.runs[0]!.events.onTurnEnd?.({ stopReason: null, isError: true, raw: 'error', failure: { kind: 'auth', reason: 'authentication_failed' } } as TurnOutcomeLike);
         await step(3_000, () => w.runs.length === 2);
         expect(w.runs[1]?.account).toBe('Account 2');
         await arrives(() => w.said(w.runs[1]), SUB.id);
