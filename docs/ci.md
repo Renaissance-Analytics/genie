@@ -49,6 +49,9 @@ A run with `--only`/`--from` (`-Only`/`-From`) first runs the setup its rows sta
   alive), the `UNIT` and `DOCKER` lines, and a `CLOCK` line (wall clock against uptime over the run).
 - Windows only: a final `ROWS n of n reported: …` line; a row with no result fails the run.
 - The last line: `CI LINUX PASS|FAIL` or `CI WINDOWS PASS|FAIL`; the exit code is non-zero on any failure.
+- A row that joins two real Genies (`scripts/*-cdp.mjs` that use `two-genies-relay.mjs`) and a phone row also print
+  `CHECKS <row> <n> ran, <f> failed`, and the number is on the ROW line: `ROW full-control PASS 45 (22 checks)`. A row in which no
+  check ran fails (`scripts/ci/counted-row.mjs`). A new script of this kind has to be a row on both systems.
 - Every row's whole output is in `ci-out/<row>.log`; what the setup wrote is in `ci-out/setup/`; the row scripts' own
   app logs and results are in `smoke-out/`.
 
