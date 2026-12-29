@@ -25,10 +25,12 @@ import { describe, expect, it } from 'vitest';
 // P2.1), which is what takes process creation out of the window entirely.
 // `spawn-host.ts` is the spawn host itself: since Tynn #532 it creates genie-host's git there.
 // `linux-elevation.ts` runs in genie-host only (Tynn #973): the sudo of an elevated step the person allowed; main never imports it.
+// `cloud-sign-in.ts` runs in genie-host only (Tynn #752): a cloud provider's own sign-in program, which is typed to while it runs and
+// ended with what it started. That genie-host alone starts it is held below.
 // `legacy-host-start.ts` is engine-launch.ts's own host start, moved there by Tynn #1058 L4 (the single-app install's, until
 // the bridge, L9, deletes it): the same one detached spawn of genie-host, through genie-launch.exe on Windows.
 // `windows-meter.ts` runs in genie-host only (Tynn #1439): the launcher's counter, one child for the host's whole life; main never imports it.
-const SPAWN_HOST = new Set(['src/main/windows-meter.ts', 'src/main/spawn-exec.ts', 'src/main/spawn-host-client.ts', 'src/main/engine-launch.ts', 'src/main/legacy-host-start.ts', 'src/main/spawn-relay.ts', 'src/main/spawn-host.ts', 'src/main/linux-elevation.ts']);
+const SPAWN_HOST = new Set(['src/main/windows-meter.ts', 'src/main/spawn-exec.ts', 'src/main/spawn-host-client.ts', 'src/main/engine-launch.ts', 'src/main/legacy-host-start.ts', 'src/main/spawn-relay.ts', 'src/main/spawn-host.ts', 'src/main/linux-elevation.ts', 'src/main/cloud-sign-in.ts']);
 
 /** Still spawning on main, by name. Remove a line when its module moves; never add one. */
 const KNOWN: Readonly<Record<string, string>> = {
@@ -63,6 +65,11 @@ describe('no process is created on Electron main (genie#1397)', () => {
     it('only the spawn host and the KNOWN list import node:child_process', () => {
         const unexpected = spawning.filter((f) => !SPAWN_HOST.has(f) && !(f in KNOWN));
         expect(unexpected, 'spawn through execFileRunner or the spawn host instead').toEqual([]);
+    });
+
+    it('a cloud provider’s sign-in program is started by genie-host alone (Tynn #752)', () => {
+        const users = [...files('src/main'), ...files('src/core')].filter((f) => /^import (?!type ).*[/]cloud-sign-in[.]js'/m.test(readFileSync(f, 'utf8')));
+        expect(users).toEqual(['src/main/genie-host.ts']);
     });
 
     it('Electron main itself and the runner every Docker call goes through spawn nothing', () => {

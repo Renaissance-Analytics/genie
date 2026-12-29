@@ -29,6 +29,13 @@ const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 const localProof: PreAuth = { kind: 'local', label: 'local', isOwner: true, workspaceId: null, readonly: false };
 const SNAPSHOT: AccountsSnapshot = { providers: [], offers: [{ id: 'offer_1' } as never] };
 const RENAME: AccountsAction = { kind: 'rename', id: 'acct_1', label: 'Work' };
+/** A new account, a new one on somebody's cloud, a program installed for one, and a turn on one, which is paid for (Tynn #752): one rule for all four. */
+const ADDS: AccountsAction[] = [
+    { kind: 'use-another', method: 'subscription', label: 'Work' },
+    { kind: 'add-cloud', label: 'Work', place: { kind: 'bedrock', profile: 'example-work', region: 'us-west-2' } },
+    { kind: 'install-program', key: 'cloud:Work' },
+    { kind: 'test-account', id: 'acct_1' },
+];
 const METHODS = ['accounts.list', 'accounts.act', 'accounts.dismissOffer'] as const;
 const CHANNELS = ['genie:accounts', 'genie:accounts-act', 'genie:switch-offer-dismiss'] as const;
 
@@ -141,6 +148,11 @@ describe('the accounts family is on the remote wire, for every client', () => {
         expect(await guest.hello()).toMatchObject({ kind: 'welcome' });
         if (label === 'host guest on View') source.host.setMode(label, 'view');
         for (const method of METHODS) expect(await guest.call(method, method === 'accounts.act' ? RENAME : 'offer_1')).toMatchObject({ kind: 'result', ok: false, reason: expect.any(String) });
+        // Refused in the same words, whatever is added (the ids of the calls apart).
+        const refusals: Array<{ ok: boolean; reason: string }> = [];
+        for (const action of ADDS) { const { reason, ok } = await guest.call('accounts.act', action) as { ok: boolean; reason: string }; refusals.push({ ok, reason }); }
+        expect(refusals[0]!.reason).toEqual(expect.any(String));
+        expect(refusals).toEqual(ADDS.map(() => ({ ok: false, reason: refusals[0]!.reason })));
         expect(accounts.list).not.toHaveBeenCalled(); expect(accounts.act).not.toHaveBeenCalled(); expect(accounts.dismissOffer).not.toHaveBeenCalled();
     });
 
@@ -152,6 +164,8 @@ describe('the accounts family is on the remote wire, for every client', () => {
         expect(await guest.call('accounts.list')).toMatchObject({ kind: 'result', ok: true, value: SNAPSHOT });
         expect(await guest.call('accounts.act', RENAME)).toMatchObject({ kind: 'result', ok: true, value: { ok: true } });
         expect(await guest.call('accounts.dismissOffer', 'offer_1')).toMatchObject({ kind: 'result', ok: true, value: true });
+        for (const action of ADDS) expect(await guest.call('accounts.act', action)).toMatchObject({ kind: 'result', ok: true, value: { ok: true } });
+        expect(accounts.act.mock.calls.slice(1).map((c: unknown[]) => c[0])).toEqual(ADDS);
     });
 
     it.each([undefined, null, 42, 'rename', {}, { kind: 'rename', id: 'acct_1' }, { kind: 'forget', id: '' }, { kind: 'wipe', id: 'acct_1' }].map((raw) => [raw]))(

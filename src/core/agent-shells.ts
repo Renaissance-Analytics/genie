@@ -30,6 +30,12 @@ export interface AgentShell {
     endedAt: number | null;
     summary: string | null;
     outputFile: string | null;
+    /** The helper that started it, by its key (Tynn #1119). Absent = the agent itself. */
+    owner?: string;
+    /** A command its helper waits on: it is not in the background. */
+    foreground?: true;
+    /** A Monitor watch. */
+    watch?: true;
 }
 
 export interface AgentShells {
@@ -55,6 +61,8 @@ export function agentShells(rows: readonly TimedEvent[]): AgentShells {
     const byKey = new Map<string, AgentShell>();
     /** Tool-use id → the background command it started, before (or without) a task naming it. */
     const commands = new Map<string, AgentShell>();
+    /** Tool-use id → what a Monitor call watches: its task names neither the tool nor the command. */
+    const watches = new Map<string, { command: string; description: string | null }>();
     const terminals: AgentShells['terminals'] = [];
     /** A tool's name rides its first `tool_call`; its input the later `tool_call_update`, which has none (prism-acp). */
     const names = new Map<string, string>();
@@ -97,6 +105,9 @@ export function agentShells(rows: readonly TimedEvent[]): AgentShells {
             if (said !== '' && e.toolCallId !== '' && !names.has(e.toolCallId)) names.set(e.toolCallId, said);
             const input = isRecord(e.rawInput) ? e.rawInput : null;
             if (!input) continue;
+            if (names.get(e.toolCallId)?.split(' ')[0] === 'Monitor' && typeof input['command'] === 'string') {
+                watches.set(e.toolCallId, { command: input['command'], description: typeof input['description'] === 'string' ? input['description'] : null });
+            }
             if (input['run_in_background'] === true && typeof input['command'] === 'string' && !commands.has(e.toolCallId)) {
                 const description = typeof input['description'] === 'string' ? input['description'] : null;
                 commands.set(e.toolCallId, { key: e.toolCallId, kind: 'shell', command: input['command'], description, state: 'unreported', ambient: false, startedAt: at, endedAt: null, summary: null, outputFile: null });
@@ -117,6 +128,15 @@ export function agentShells(rows: readonly TimedEvent[]): AgentShells {
             if (t.taskType !== null) shell.kind = kindOf(t.taskType);
             if (t.description !== null && shell.description === null) shell.description = t.description;
             if (t.ambient) shell.ambient = true;
+            if (t.parentTaskId !== undefined) shell.owner = t.parentTaskId;
+            if (t.backgrounded === false) shell.foreground = true;
+            else if (t.backgrounded === true) delete shell.foreground;
+            const watched = t.toolUseId === null ? undefined : watches.get(t.toolUseId);
+            if (watched) {
+                shell.watch = true;
+                shell.command ??= watched.command;
+                shell.description ??= watched.description;
+            }
             if (t.event === 'started') {
                 shell.state = 'running';
                 shell.startedAt ??= at;
@@ -141,6 +161,9 @@ export function agentShells(rows: readonly TimedEvent[]): AgentShells {
                 shell.kind = kindOf(t.taskType);
                 if (shell.description === null && t.description !== '') shell.description = t.description;
                 shell.ambient = t.ambient;
+                if (t.parentTaskId !== undefined) shell.owner = t.parentTaskId;
+                // The live set is the background's: one that was in the foreground is not any more.
+                delete shell.foreground;
                 shell.state = 'running';
                 shell.endedAt = null;
             }
