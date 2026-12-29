@@ -3,8 +3,9 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToolchainSurface } from '../src/renderer/components/FeatureSurfaces.js';
+import { pressOfFeature } from '../src/core/feature-press.js';
 import { hostSays } from '../src/renderer/components/HostButton.js';
-import { EMPTY_FEATURES, type FeatureData } from '../src/renderer/features.js';
+import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from '../src/renderer/features.js';
 
 /**
  * NOTHING ON THE TOOLCHAIN PAGE MOVES BECAUSE A TOOL IS AT WORK (Tynn #1522): its card is as high as it was with its buttons, and its panel
@@ -37,6 +38,19 @@ describe('a tool at work', () => {
         await draw({ running });
         expect(card().querySelectorAll('[data-card-progress]')).toHaveLength(1);
         expect(card().querySelector('[data-card-progress]')!.classList.contains('h-7')).toBe(true);
+    });
+    it('a version whose removal waits says so, with Cancel, in the whole room after its number, in a window where nobody pressed; Cancel stands before the words, never where Remove was', async () => {
+        const node = { managed: [{ version: '24.1.0', dir: '/t/24.1.0' }, { version: '22.1.0', dir: '/t/22.1.0' }], available: [], system: null };
+        await draw({ node });
+        await act(async () => { box.querySelector<HTMLButtonElement>('[data-select-tool="node"]')!.click(); });
+        const row = () => box.querySelector<HTMLElement>('[data-node-version="22.1.0"]')!;
+        expect(row().querySelector('[data-row-end]')!.className).toBe('contents');
+        await act(async () => { hostSays({ featuresAtWork: [{ ...pressOfFeature({ kind: 'toolchain.removeNode', version: '22.1.0' } as FeatureAction)!, waits: 'the Node install', back: true }] }); });
+        const line = row().querySelector<HTMLElement>('[data-remove-waits]')!;
+        expect([line.textContent, line.title, row().querySelector('[data-row-end]')!.className]).toEqual(['Waits for the Node installCancel', 'Waits for the Node install', 'hidden']);
+        expect(line.className.split(' ')).toEqual(expect.arrayContaining(['basis-0', 'grow', 'min-w-0', '[&>button]:order-first']));
+        await act(async () => { hostSays({ featuresAtWork: [] }); });
+        expect([row().querySelector('[data-remove-waits]'), row().querySelector('[data-row-end]')!.className]).toEqual([null, 'contents']);
     });
     it('its panel says so in the place of where it comes from, with no line more', async () => {
         await draw();

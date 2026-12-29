@@ -18,7 +18,6 @@ const engines = (status: string, docker: object | null) => hosting('services', {
 const front = { running: true, caddyfile: '/c', hostsPath: '/etc/hosts', resolves: [], hosts: { changed: false, elevated: false }, authority: { source: 'created', thumbprint: 'AB' }, trusted: false, trustError: null, certificateError: null };
 
 const ROWS: Record<string, [draw: () => string, row: string, action: object]> = {
-    'a version, made the default': [page('node', node), '[data-node-version="22.1.0"]', { kind: 'toolchain.setDefault', lang: 'node', version: '22.1.0' }],
     'the system’s own': [page('node', node), '[data-node-system-row]', { kind: 'toolchain.setDefault', lang: 'node', version: null }],
     'browsers that are gone': [page('playwright', { playwright: playwright(false, null) }), '[data-playwright-version]', { kind: 'toolchain.installPlaywright', version: '1.61.0', browsers: ['chromium'], consent: true }],
     'newer browsers': [page('playwright', { playwright: playwright(true, '1.62.1') }), '[data-playwright-version]', { kind: 'toolchain.installPlaywright', version: '1.62.1', browsers: ['chromium'], consent: true }],
@@ -44,5 +43,21 @@ describe.each(Object.keys(ROWS))('%s', (name) => {
         const line = said[0]!.parentElement!, index = [...now.querySelectorAll('[data-held-line]')].indexOf(line);
         expect(line.querySelector('.invisible')!.innerHTML).toBe(before.querySelectorAll('[data-held-line]')[index]!.innerHTML);
         expect(now.querySelector('[data-held-own-line]')).toBeNull();
+    });
+});
+
+describe('a version', () => {
+    const update = { managed: [{ version: '24.1.0', dir: '/t/24.1.0' }, { version: '22.1.0', dir: '/t/22.1.0' }], system: null, available: [{ version: '24.1.1', installed: false }, { version: '22.1.1', installed: false }] };
+    const row = '[data-node-version="22.1.0"]', draw = page('node', { node: update, defaults: { node: '24.1.0' } });
+    it.each([
+        ['made the default', { kind: 'toolchain.setDefault', lang: 'node', version: '22.1.0' }],
+        ['updated', { kind: 'toolchain.installNode', version: '22.1.1', consent: true, replaces: '22.1.0' }],
+        ['removed', { kind: 'toolchain.removeNode', version: '22.1.0' }],
+    ])('%s: its words take the room of all that stands after the number, once', (_name, action) => {
+        const before = drawn(draw()); expect(before.querySelector(`${row} [data-row-end]`)!.className).toBe('contents');
+        hostSays({ featuresAtWork: [{ ...pressOfFeature(action as FeatureAction), waits: 'the Node install', back: true }] });
+        const now = drawn(draw()), said = [...now.querySelectorAll('[data-work-held]')];
+        expect(said.map((one) => [one.textContent, one.closest(row) !== null])).toEqual([['Waits for the Node install', true]]);
+        expect(now.querySelector(`${row} [data-row-end]`)!.className).toBe('hidden');
     });
 });

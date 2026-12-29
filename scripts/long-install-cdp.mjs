@@ -102,6 +102,24 @@ const highs = async (p, name) => {
     await p.size(...was); await until(() => p.evaluate((x) => window.innerWidth === x, was[0]), 5_000, 100);
     return all;
 };
+/** The row of that version at each width: how high it is, where Remove is, and, while it waits, whether the words and Cancel are whole and inside it. */
+const waitRow = async (p, name) => {
+    const was = await p.evaluate(() => [window.innerWidth, window.innerHeight]), all = {};
+    for (const [w, h] of WIDTHS) {
+        await p.size(w, h); await until(() => p.evaluate((x) => window.innerWidth === x, w), 5_000, 100); await inView(p, ROW);
+        all[w] = await p.evaluate((row, remove) => {
+            const li = document.querySelector(row), of = li?.getBoundingClientRect(); if (!of || of.height === 0) return null;
+            const at = (e) => { const r = e?.getBoundingClientRect(); return r && r.width > 0 ? [r.left - of.left, r.top - of.top, r.right - of.left, r.bottom - of.top].map(Math.round) : null; };
+            const line = li.querySelector('[data-remove-waits]'), says = line && [...line.querySelectorAll('span')].find((e) => /^Waits for/.test(e.textContent));
+            return { high: Math.round(of.height), wide: Math.round(of.width), remove: at(document.querySelector(remove)), cancel: at(line?.querySelector('[data-work-let-go]')), words: at(says), whole: says ? says.scrollHeight <= says.clientHeight && says.scrollWidth <= says.clientWidth : null };
+        }, ROW, REMOVE);
+        if (name) await p.shot(join(OUT, `${name}-${w}.png`));
+    }
+    await p.size(...was); await until(() => p.evaluate((x) => window.innerWidth === x, was[0]), 5_000, 100);
+    return all;
+};
+/** As high as before, words and Cancel whole and in it, and Cancel not where Remove was: a second press of a double click must not take it back. */
+const roomIn = (was, now) => WIDTHS.every(([w]) => { const a = was[w], b = now[w], inside = (r) => r !== null && r[0] >= 0 && r[1] >= 0 && r[2] <= b.wide && r[3] <= b.high; return a?.remove && b && a.high === b.high && inside(b.cancel) && inside(b.words) && b.whole === true && (b.cancel[2] <= a.remove[0] || b.cancel[0] >= a.remove[2]); });
 const inView = (p, selector) => p.evaluate(async (sel) => { document.querySelector(sel)?.scrollIntoView({ block: 'center' }); await new Promise((r) => setTimeout(r, 300)); return true; }, selector);
 
 try {
@@ -125,6 +143,7 @@ try {
 
     // THE INSTALL, from the panel; its download is held on the line.
     const stood = await rowsAt(there);
+    const rowWas = await waitRow(there); await uncover(g.viewer, here); const rowWasHere = await waitRow(here);
     hold();
     await uncover(g.host);
     check(await click(there, '[data-node-install]'), '1a-install-pressed');
@@ -154,6 +173,8 @@ try {
     await there.shot(join(OUT, '3-the-removal-waits.png'));
     const waitsAt = await rowsAt(there);
     check(words(waitsAt) === words(stood), '3b-nor-does-anything-when-one-waits', words({ before: stood, now: waitsAt }));
+    const rowNow = await waitRow(there, '3-waits');
+    check(roomIn(rowWas, rowNow), '3c-room-for-the-words-and-cancel-at-every-width', words({ was: rowWas, now: rowNow }));
     await uncover(g.viewer, here);
     const same = await nodeIs(here, (s) => s.waits !== null, 10_000);
     check(same !== null && /Waits for the Node install/.test(same.waits) && same.way === 'Cancel', '4-and-so-in-the-window-of-another-machine', words(same ?? await node(here)));
@@ -163,6 +184,9 @@ try {
     check(times.every(Boolean) && Math.min(a, b) >= 3 && Math.abs(a - b) <= 2, '4b-the-same-time-in-both-though-one-was-on-another-page', words(times));
     await inView(here, ROW);
     await here.shot(join(OUT, '4-seen-from-another-machine.png'));
+    const rowHere = await waitRow(here, '4-waits-there');
+    check(roomIn(rowWasHere, rowHere), '4c-and-so-where-nobody-pressed', words({ was: rowWasHere, now: rowHere }));
+    await inView(here, ROW);
     check(await click(here, `${ROW} [data-work-let-go]`), '5a-cancel-pressed-there');
     const back = await nodeIs(there, (s) => s.waits === null && s.here.includes(OTHER) && !/Waiting|Removing|Not removed/.test(s.row ?? ''), 15_000);
     check(back !== null && back.step !== null && held, '5-taken-back-that-node-is-still-here-and-the-install-goes-on', words(back ?? await node(there)));
@@ -189,8 +213,8 @@ try {
     // It stands in its row: at no width, on neither machine, does it lie over anything that can be pressed.
     for (const [who, p] of [['this-machine', there], ['another-machine', here]]) {
         const was = await p.evaluate(() => [window.innerWidth, window.innerHeight]);
-        for (const [name, width, height] of [['wide', ...was], ['narrow', 1024, 768]]) {
-            if (name === 'narrow') await p.size(width, height);
+        for (const [name, width, height] of [['wide', ...was], ['narrow', 1024, 768], ['slim', 480, 900]]) {
+            if (name !== 'wide') await p.size(width, height);
             await until(() => p.evaluate((w) => window.innerWidth === w, width), 5_000, 100); await inView(p, DEFAULT);
             const lies = await p.evaluate((button) => {
                 const said = document.querySelector('[data-work-held]'), row = document.querySelector(button)?.closest('li');

@@ -133,17 +133,19 @@ export function HostSaid({ action, me, refused, held = null, onDismiss }: { acti
     );
 }
 
+/** This part of the row says what these wait for, so their buttons do not. */
+export function useCarried(asks: readonly HostAsk[]): void {
+    const at = useShownComputer(), keys = asks.map((ask) => keyOf(at, ask));
+    useLayoutEffect(() => { const gone = asks.map((ask, i) => work.carry(keys[i]!, () => heldUp(work.listed(ask.action, ask.of ?? '', at)) !== null)); return () => { for (const go of gone) go(); }; }, [keys.join('|')]);
+}
+
 /**
  * A LINE OF A ROW THAT SAYS WHAT ITS BUTTONS WAIT FOR, IN PLACE OF WHAT STANDS THERE (Tynn #1285): the row is as high as before, so
  * nothing below it moves in any window (Tynn #1522). `asks`: the work of the row's buttons. `children`: what it says otherwise.
  */
 export function HeldLine({ asks, className = '', children }: { asks: readonly HostAsk[]; className?: string; children?: ReactNode }) {
-    const [, draw] = useReducer((n: number) => n + 1, 0);
-    useLayoutEffect(() => work.subscribe(draw), []);
-    const at = useShownComputer(), keys = asks.map((ask) => keyOf(at, ask));
-    const listed = (ask: HostAsk) => heldUp(work.listed(ask.action, ask.of ?? '', at));
-    useLayoutEffect(() => { const gone = asks.map((ask, i) => work.carry(keys[i]!, () => listed(ask) !== null)); return () => { for (const go of gone) go(); }; }, [keys.join('|')]);
-    const held = asks.flatMap((ask) => listed(ask) ?? [])[0] ?? null;
+    useCarried(asks);
+    const listed = useHeldUp(), held = asks.flatMap((ask) => listed({ action: ask.action, of: ask.of ?? '' }) ?? [])[0] ?? null;
     if (held === null) return <span data-held-line="" className={`relative ${className}`}>{children}</span>;
     // What stood there keeps its room, unseen: neither the height nor the width of the line changes, however long either text is.
     return (
