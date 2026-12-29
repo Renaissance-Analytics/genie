@@ -114,6 +114,10 @@ describe('how long a tool has been at work', () => {
         expect(shown()).toBe('0:45');
         await later(2_000); expect(shown()).toBe('0:47');
     });
+    it('said while another page was open: it is counted from when it was said', async () => {
+        const said: Running = [{ tool: 'git', step: 'Downloading', ran: 2_000 }];
+        await draw(said, false); await later(40_000); await draw(said, true); expect(shown()).toBe('0:42');
+    });
     it('a window opened later shows the same time as the first', async () => {
         await draw([{ tool: 'git', step: 'Downloading', ran: 45_300 }], true);
         expect(shown()).toBe('0:45');
