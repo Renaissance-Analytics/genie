@@ -61,7 +61,8 @@ async function updated() {
     expect(request).not.toContain(YOURS);
     return next;
 }
-const WAITS = { queued: true, queuedForBackground: true };
+/** The chat's rows of the run before are read as it opens, so it is looked at until they are there. */
+const showsAsWaiting = (g: ReturnType<typeof genie>) => vi.waitFor(() => { expect(g.yours()).toMatchObject({ queued: true, queuedForBackground: true }); });
 /** The person's went, once, and before the other's, which went once too. */
 async function wentInOrder(g: ReturnType<typeof genie>, turn: number) {
     expect(await g.asked(turn)).toContain(YOURS);
@@ -75,7 +76,7 @@ async function wentInOrder(g: ReturnType<typeof genie>, turn: number) {
 describe('the person\'s message kept over an update, behind the request to start a helper again', { timeout: 30_000 }, () => {
     it('the helper runs again: the message is the very next turn', async () => {
         const g = await updated();
-        expect(g.yours()).toMatchObject(WAITS);
+        await showsAsWaiting(g);
         g.say(helper()); g.end();
         await wentInOrder(g, 2);
     });
@@ -85,7 +86,7 @@ describe('the person\'s message kept over an update, behind the request to start
         g.say(says('On it.')); g.end();
         expect(await g.asked(2)).toContain(HELPER);
         expect(g.prompts.join()).not.toContain(YOURS);
-        expect(g.yours(), 'still shown as waiting').toMatchObject(WAITS);
+        await showsAsWaiting(g);
         g.say(says('Yes.')); g.end();
         await wentInOrder(g, 3);
     });
@@ -95,14 +96,14 @@ describe('the person\'s message kept over an update, behind the request to start
         g.say(says('On it.')); g.end();
         await g.asked(2);
         g.say(says('Still on it.'));
-        expect(g.yours()).toMatchObject(WAITS);
+        await showsAsWaiting(g);
         g.minute();
         await wentInOrder(g, 3);
     });
 
     it('a minute after the request it goes, also when the agent does nothing at all', async () => {
         const g = await updated();
-        expect(g.yours()).toMatchObject(WAITS);
+        await showsAsWaiting(g);
         g.minute();
         await wentInOrder(g, 2);
     });
