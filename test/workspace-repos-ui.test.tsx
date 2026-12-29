@@ -49,7 +49,7 @@ describe('repos on the Workspace surface', () => {
     });
 
     it('its rows go on a second line where the column is narrow, so the page has no sideways scrolling (Tynn #1317)', () => {
-        const html = render({ ...ops, color: { current: null, onSet: () => {} } });
+        const html = render({ ...ops, settings: { values: {}, overridden: [], onSet: () => {}, onReset: () => {} }, color: { current: null, onSet: () => {} } });
         const row = html.match(/<li data-repo="genie2"[^>]*class="([^"]*)"/)![1]!.split(' ');
         expect(row).toContain('flex-wrap');
         // A long folder breaks inside its row.

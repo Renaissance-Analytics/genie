@@ -94,7 +94,8 @@ try {
     await page.send('Page.enable');
     const size = async (width, height = 768) => { await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await sleep(1_200); };
     const taken = await buttonsFollow(page);
-    demand(taken >= 60 && taken <= 200, `the window's own buttons are as wide as three buttons are: ${taken}`);
+    // Windows draws three. On Linux the desktop's own setting says which are there: 39 px on the test machine, one button's width.
+    demand(taken >= (WIN ? 60 : 30) && taken <= 200, `the window's own buttons are as wide as ${WIN ? 'three buttons are' : 'one to three buttons are'}: ${taken}`);
     await size(1440);
 
     await closeWhatsNew((expression) => page.evaluate(expression));

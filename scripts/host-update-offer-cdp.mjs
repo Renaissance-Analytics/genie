@@ -315,12 +315,13 @@ try {
     await sleep(400);
 
     // (2b) The title bar with the badge, in a window that gets narrower (Tynn #1317).
-    const taken = await buttonsFollow(win);
+    // Windows draws three buttons; on Linux the desktop's own setting says which are there (39 px on the test machine, one button's width).
+    const taken = await buttonsFollow(win), least = process.platform === 'win32' ? 60 : 30;
     for (const width of [1280, 720, 480]) {
         await win.send('Emulation.setDeviceMetricsOverride', { width, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
         await sleep(1_000);
         const bar = proof.seen[`bar${width}`] = await win.evaluate(READ_TITLE_BAR);
-        check(`2b-at-${width}-the-badge-is-whole-in-the-window`, taken >= 60 && taken <= 200 && bar.inset === taken && titleBarWhole(bar) && (bar.badge ?? '').includes('studio') && bar.badge.includes('Update available'), bar);
+        check(`2b-at-${width}-the-badge-is-whole-in-the-window`, taken >= least && taken <= 200 && bar.inset === taken && titleBarWhole(bar) && (bar.badge ?? '').includes('studio') && bar.badge.includes('Update available'), bar);
         await shot(win, `2b-badge-${width}`);
     }
     await win.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
