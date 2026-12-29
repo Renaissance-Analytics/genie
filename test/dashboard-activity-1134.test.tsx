@@ -287,7 +287,7 @@ describe('the Activity tab, used', () => {
         expect(calls.onSee).not.toHaveBeenCalled();
         // Either of the two opens it and closes it, and no button stands around them (Tynn #1285).
         const row = () => host.querySelector('[data-activity-row="s1"] [data-activity-col="actions"]')!;
-        expect([...row().querySelectorAll('button')].map((b) => b.getAttribute('data-activity-act') ?? b.getAttribute('data-activity-open'))).toEqual(['review', 's1']);
+        expect([...row().querySelectorAll('button')].map((b) => b.getAttribute('data-activity-act') ?? b.getAttribute('data-activity-open') ?? (b.hasAttribute('data-activity-clear') ? 'clear' : null))).toEqual(['review', 's1', 'clear']);
         click(row().querySelector('[data-activity-open]'));
         expect(document.querySelector('[data-cue-detail="s1"]')).toBeNull();
         click(row().querySelector('[data-activity-open]'));
