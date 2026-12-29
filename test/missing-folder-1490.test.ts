@@ -125,6 +125,7 @@ describe('a workspace whose folder is not there', () => {
         h.begin();
         await soon(() => complete(path));
         await sleep(60);
+        await quiet();
         // One part after the other from here: nothing else has a file in it open while it goes.
         slips = true;
         await h.syncNow(path);
