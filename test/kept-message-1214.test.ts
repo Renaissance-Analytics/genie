@@ -161,6 +161,8 @@ describe('a message given to an agent whose run ends before it was read', { time
         expect(await w.again(w.id, 'mcp-recovery')).toEqual({ ok: true });
         await vi.waitFor(() => { expect(w.given('use the blue one')).toBe(1); }, { timeout: 20_000 });
         await w.host.deliverOwed(w.id);
+        // The run's own page of the chat is read from disk first.
+        await vi.waitFor(() => { expect(w.inChat('use the blue one')).not.toHaveLength(0); }, { timeout: 5_000 });
         expect([w.given('use the blue one'), w.inChat('use the blue one').length]).toEqual([1, 1]);
         expect(w.runs.slice(1).flatMap((r) => r.prompts).filter((p) => /from where you left off/.test(words(p)))).toHaveLength(1);
     });
