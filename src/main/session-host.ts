@@ -3414,10 +3414,10 @@ export class SessionHost {
     }
 
     /** A warning in the agent's chat (`AgentSession.notice`); `false` when it has no session. */
-    notice(agentId: AgentId, message: string): boolean {
+    notice(agentId: AgentId, message: string, how: { readonly chat?: boolean } = {}): boolean {
         const entry = this.#running.get(agentId);
         if (!entry) return false;
-        entry.session.notice(message);
+        entry.session.notice(message, how);
         this.#emit(agentId);
         return true;
     }

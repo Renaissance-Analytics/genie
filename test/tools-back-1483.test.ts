@@ -399,7 +399,7 @@ describe('the moment it is restarted', { timeout: 30_000 }, () => {
         expect(host.start(record, dir)).toEqual({ ok: true });
         const answers: boolean[] = [];
         const ask = (afterMs = TOOLS_BACK_BOUND_MS) => { void host.whenBetween(id, afterMs).then((may) => { answers.push(may); }); };
-        return { host, id, runs, answers, ask, on: () => runs.at(-1)!.events };
+        return { host, id, record, runs, answers, ask, on: () => runs.at(-1)!.events };
     }
     const fake = () => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); };
     const step = async (ms: number) => { await vi.advanceTimersByTimeAsync(ms); };
