@@ -66,6 +66,8 @@ describe('a helper that comes back', { timeout: 30_000 }, () => {
     const chat = () => host.rowsFor(record.id).flatMap((r) => (r.event.kind === 'notice' && (r.event.chat === true || r.event.helper) ? [r.event.message] : []));
     const restart = async (why: StartWhy = 'restart') => { host.stop(record.id, { graceful: false }); await host.ended(record.id); expect(host.start(record, dir, { why })).toEqual({ ok: true }); };
     const asked = async (n = 1) => { await vi.waitFor(() => { expect(prompts).toHaveLength(n); }, { timeout: 10_000 }); return prompts[n - 1]!; };
+    /** The agent's own turn for it: with nothing of the agent's in it, it is one the process took by itself, and the answer is still to come. */
+    const answers = (...updates: Record<string, unknown>[]) => { say(says('On it.'), ...updates); endTurn(); };
     /** It reported, and its own command has run for an hour since. */
     const waitsForItsCommand = () => { say(helper('h1', 'Fix the links'), command('c1', 'h1'), over('h1')); endTurn(); pass(60 * MINUTE); expect(list()).toEqual(['Fix the links: waits, finished']); };
 
@@ -76,7 +78,7 @@ describe('a helper that comes back', { timeout: 30_000 }, () => {
         say(over('h1', 'stopped'), over('h2', 'stopped'));
         expect(await asked()).toContain('h1');
         expect(list()).toEqual([]);
-        say(helper('h1', 'Fix the links'), helper('h2', 'Read the log')); endTurn();
+        answers(helper('h1', 'Fix the links'), helper('h2', 'Read the log'));
         expect(list()).toEqual(['Fix the links: working', 'Read the log: working']);
         pass(60 * MINUTE);
         expect(chat()).toEqual(['Started again after the restart: 2 helpers.']);
@@ -94,7 +96,7 @@ describe('a helper that comes back', { timeout: 30_000 }, () => {
         pass(MINUTE / 2);
         expect(chat()).toEqual([]);
         expect(list()).toEqual([]);
-        say(helper('h1', 'Fix the links'), command('c2', 'h1')); endTurn();
+        answers(helper('h1', 'Fix the links'), command('c2', 'h1'));
         expect(list()).toEqual(['Fix the links: working']);
         say(over('h1'));
         pass(60 * MINUTE);
@@ -110,7 +112,7 @@ describe('a helper that comes back', { timeout: 30_000 }, () => {
         pass(60 * MINUTE);
         await restart();
         expect(await asked()).toContain('n1');
-        say(helper('n1', 'Read the log', 'h1')); endTurn();
+        answers(helper('n1', 'Read the log', 'h1'));
         pass(60 * MINUTE);
         expect(list()).toEqual(['Fix the links: waits, finished']);
         expect(chat()).toEqual(['Started again after the restart: 1 helper.']);
@@ -207,6 +209,8 @@ describe('a helper that comes back', { timeout: 30_000 }, () => {
         await vi.waitFor(() => { expect(host.probe(record.id)?.running).toBe(true); });
         await new Promise((r) => { setTimeout(r, 50); });
         expect(prompts).toEqual([]);
+        // This stand-in process does not say that it is up: its first word does.
+        say(begins);
         pass(FINISHED_AFTER_MS);
         expect(chat()).toEqual(['Helper finished: Fix the links. All links work.']);
     });
