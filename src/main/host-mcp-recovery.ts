@@ -19,7 +19,7 @@ import type { ServerWaits, ToolServer } from './mcp-server-waits.js';
 export interface HostMcpRecoveryPorts {
     /** A line in the agent's chat, in the place of the one before it about the same case. */
     readonly notice: (agentId: string, text: string, names: readonly string[]) => void;
-    /** These tools are there. `told`: the chat was told that they were not, and that case is over; else what the first good report of it since Genie started has. */
+    /** These tools are there. `told`: the chat was told that they were not, and that case is over; else what it has since Genie started, each time that is more than was said before. */
     readonly back: (agentId: string, names: readonly string[], told: boolean) => void;
     /** The graceful restart: stop, the old run ended, the same conversation started again. */
     readonly restart: (agentId: string) => Promise<unknown>;
@@ -55,7 +55,8 @@ export function hostMcpRecovery(ports: HostMcpRecoveryPorts): HostMcpRecovery {
     const refusedRounds = new Map<string, number>();
     /** Whose chat was told of which servers, and they have not all been there since. */
     const told = new Map<string, Set<string>>();
-    const noted = new Set<string>();
+    /** What was said to be there of whom, each time: the chat looks for a case in ONE of them, so what comes later is said together with the rest. */
+    const noted = new Map<string, ReadonlyArray<readonly string[]>>();
     const tell = (agentId: string, text: string): void => {
         const names = told.get(agentId) ?? new Set<string>();
         for (const m of missingNow(agentId)) names.add(m.name);
@@ -64,9 +65,10 @@ export function hostMcpRecovery(ports: HostMcpRecoveryPorts): HostMcpRecovery {
     };
     /** Said only of what is really there: a server still on its way, or not given to this run, is not. */
     const there = (agentId: string, reports: readonly McpServerReport[]): void => {
-        const up = reports.filter((r) => r.status === 'connected' && r.toolCount !== 0).map((r) => r.name), mine = told.get(agentId);
-        if (mine ? ![...mine].every((name) => up.includes(name)) : noted.has(agentId) || up.length === 0) return;
-        noted.add(agentId);
+        const up = reports.filter((r) => GENIE_MANAGED_MCP.includes(r.name) && r.status === 'connected' && r.toolCount !== 0).map((r) => r.name);
+        const mine = told.get(agentId), before = noted.get(agentId) ?? [];
+        if (mine ? ![...mine].every((name) => up.includes(name)) : up.length === 0 || before.some((names) => up.every((name) => names.includes(name)))) return;
+        noted.set(agentId, [...before, up]);
         told.delete(agentId);
         ports.back(agentId, mine ? [...mine] : up, mine !== undefined);
     };
