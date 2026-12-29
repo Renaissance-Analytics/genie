@@ -58,7 +58,7 @@ const endWords = (end: RunEnd): string | null => {
     }
 };
 
-export function ComplianceRunsTab({ bridge, workspaceId, touch, after, readOnly, onReport }: Shared & { readonly readOnly: boolean; readonly onReport: (id: string) => void }) {
+export function ComplianceRunsTab({ bridge, workspaceId, touch, after, readOnly, onReport, onNavigate }: Shared & { readonly readOnly: boolean; readonly onReport: (id: string) => void; readonly onNavigate?: ((route: string) => void) | undefined }) {
     const reviews = useReviews(bridge, workspaceId, after);
     if (reviews.read.state !== 'ready') return <Panel id="runs"><NotRead reviews={reviews} touch={touch} /></Panel>;
     const { value } = reviews.read;
@@ -68,7 +68,7 @@ export function ComplianceRunsTab({ bridge, workspaceId, touch, after, readOnly,
             {value.reviews.length > 0 && value.agent === null && !readOnly ? (
                 <p data-reviews-no-agent="" className="flex items-center gap-2 text-[13px] text-[var(--fg-2)]"><Icon name="bot" size="sm" />An agent does a review, and this workspace has no agent yet.</p>
             ) : null}
-            {value.reviews.map((r) => <Review key={r.id} review={r} reviews={reviews} agent={readOnly ? null : value.agent} canStop={!readOnly} touch={touch} onReport={onReport} form={{ bridge, workspaceId }} />)}
+            {value.reviews.map((r) => <Review key={r.id} review={r} reviews={reviews} agent={readOnly ? null : value.agent} canStop={!readOnly} touch={touch} onReport={onReport} onNavigate={onNavigate} form={{ bridge, workspaceId }} />)}
             {value.unread !== null ? <p data-reports-unread="" className="flex items-center gap-2 text-[13px] text-[var(--warning)]"><Icon name="circle-alert" size="sm" />{`Reports are missing here. ${value.unread}`}</p> : null}
             {value.history.length > 0 ? (
                 <section className="flex flex-col gap-3">
@@ -89,7 +89,7 @@ const ReportButton = ({ id, on, touch, onReport }: { id: string; on: string; tou
 );
 
 /** One review: Run, how far it is, or how the last one ended. `agent`: who would do it; null offers no Run. */
-function Review({ review, reviews, agent, canStop, touch, onReport, form }: { review: SeenReview; reviews: Reviews; agent: string | null; canStop: boolean; touch: boolean; onReport: (id: string) => void; form: { bridge: ComplianceBridge | undefined; workspaceId: string } }) {
+function Review({ review, reviews, agent, canStop, touch, onReport, onNavigate, form }: { review: SeenReview; reviews: Reviews; agent: string | null; canStop: boolean; touch: boolean; onReport: (id: string) => void; onNavigate: ((route: string) => void) | undefined; form: { bridge: ComplianceBridge | undefined; workspaceId: string } }) {
     const { id, running, last, report, needs } = review;
     /** What it needs is being filled in. It closes once it runs, and what was typed stays for the next time. */
     const [filling, setFilling] = useState(false);
@@ -129,6 +129,9 @@ function Review({ review, reviews, agent, canStop, touch, onReport, form }: { re
                     <p data-review-ended={ended.kind} role="status" className={`flex items-start gap-2 text-[13px] ${toneOf(ended) === 'waits' ? 'text-[var(--warning)]' : 'text-[var(--fg-2)]'}`}>
                         <Icon name={iconOf(ended)} size="sm" className="mt-0.5 shrink-0" /><span className="min-w-0 break-words">{endWords(ended)}</span>
                     </p>
+                ) : null}
+                {ended?.kind === 'no_report' && ended.fix === 'toolchain' && onNavigate ? (
+                    <div><Button size={size} type="button" icon="wrench" data-action="open-toolchain" onClick={() => onNavigate('genie://settings/toolchain')} className={thumb(touch)}>Open Toolchain</Button></div>
                 ) : null}
                 {no !== null ? <p data-review-refused="" role={tooLate ? 'status' : 'alert'} className={`flex items-start gap-2 text-[13px] ${tooLate ? 'text-[var(--fg-2)]' : 'text-[var(--danger)]'}`}><Icon name={tooLate ? 'info' : 'circle-alert'} size="sm" className="mt-0.5 shrink-0" /><span>{no.reason}</span></p> : null}
                 {report !== null ? <div><ReportButton id={report.id} on={report.on} touch={touch} onReport={onReport} /></div> : null}
