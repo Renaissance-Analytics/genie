@@ -37,7 +37,8 @@ async function page(over: Props = {}, front = new FilesInFront(shelf)) {
         press: async (sel: string) => { await act(async () => { at(sel)!.click(); }); await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); },
         /** What a crash is: nothing is unmounted and nothing is said; the document is just gone. */
         crash: () => { roots.splice(roots.indexOf(root), 1); host.remove(); },
-        goodbye: () => { front.goodbye(); roots.splice(roots.indexOf(root), 1); act(() => root.unmount()); },
+        /** A page that is reloaded says goodbye and is gone: nothing of it is unmounted either, so the goodbye alone must do it. */
+        goodbye: () => { front.goodbye(); roots.splice(roots.indexOf(root), 1); host.remove(); },
     };
 }
 const HELD = '[data-file-held]', AGAIN = '[data-action="open-file-again"]';
@@ -88,7 +89,10 @@ describe('after the window crashed', () => {
 
     it('a crash while it waits to be opened again: the page after that holds it still', async () => {
         (await page({ routeFile: 'big.txt' })).crash();
-        (await page({ routeFile: 'big.txt' })).crash();
+        const second = await page({ routeFile: 'big.txt' });
+        // Another file is looked at meanwhile, so what is written down is written anew.
+        await second.draw({ routeFile: 'small.txt' });
+        second.crash();
         const third = await page({ routeFile: 'big.txt' });
         expect([third.text(), third.at(HELD) !== null]).toEqual([null, true]);
     });
