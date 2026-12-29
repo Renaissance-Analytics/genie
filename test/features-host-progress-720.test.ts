@@ -46,8 +46,7 @@ describe('host feature work has one shared progress owner (Tynn #720)', () => {
             expect((await f.snapshot(CALLER_B)).toolchain?.updating).toMatchObject({ tool: 'claude-code' });
         } finally { f.cli.finish.resolve(); await Promise.allSettled([first, second]); }
         for (const data of [await first, await second]) expect(data.toolchain?.result).toBe('Claude Code 2.1.0 is installed and answers.');
-        const both = f.cli.calls; await f.answer({ kind: 'toolchain.repairCli', tool: 'claude-code' });
-        expect(f.cli.calls, 'the two together took the steps of one').toBe(2 * both);
+        expect(f.cli.calls, 'the two together took one step').toBe(1);
     });
     it('existing Update callbacks reach both callers and the generic source while the updater is held', async () => {
         await f.answer({ kind: 'toolchain.check', force: true });
