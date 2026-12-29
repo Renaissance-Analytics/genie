@@ -14,9 +14,11 @@ import { TOAST_GAP } from '../core/approval-toasts.js';
  * at its end afterwards. The room stays as long as what is on the screen rests on it, and is given back as the person scrolls up. A
  * list that follows its end by itself is made shorter instead, as it would pull itself back under the cards.
  *
- * Nothing polls: it looks when the cards, the page or an area change size and when the page changes, once a frame at most, and at
- * nothing while no card stands and no room is left.
+ * Nothing polls: it looks when the cards, the page or an area change size, and when the page changes, ten times a second at most, as
+ * a page may change in every frame for hours. A terminal that writes and a web page start no look. While no card stands and no
+ * room is left it looks at nothing.
  */
+const EVERY_MS = 100;
 const SCROLLS = '[class*="overflow-auto"],[class*="overflow-y-auto"],[class*="overflow-scroll"],[class*="overflow-y-scroll"],[style*="overflow"]';
 const NOT_OURS = '.xterm,webview,iframe';
 const SEEN = 'button,a[href],input,select,textarea,img,[role="button"],[role="tab"],[role="switch"]';
@@ -27,7 +29,7 @@ const follows = (el: Element): boolean => el.getAttribute(`${LIST}-following`) =
 const left = (el: HTMLElement): number => Math.max(0, el.scrollHeight - el.clientHeight - el.scrollTop);
 
 export function toastRoom(page: HTMLElement, column: HTMLElement): () => void {
-    let given = 0, wanted = 0, frame = 0, watching = false;
+    let given = 0, wanted = 0, frame = 0, timer = 0, looked = -EVERY_MS, watching = false;
     const marks = new Set<HTMLElement>();
     /** Areas as high as what they hold. */
     let growing = new WeakSet<Element>();
@@ -104,10 +106,15 @@ export function toastRoom(page: HTMLElement, column: HTMLElement): () => void {
         if (wanted > 0) { watch(); markAll(); } else if (given === 0) rest();
     };
 
-    const soon = (): void => { if (frame === 0) frame = requestAnimationFrame(() => { frame = 0; look(); }); };
+    const next = (): void => { timer = 0; frame = requestAnimationFrame(() => { frame = 0; looked = performance.now(); look(); }); };
+    const soon = (): void => {
+        if (frame !== 0 || timer !== 0) return;
+        const wait = looked + EVERY_MS - performance.now();
+        if (wait <= 0) next(); else timer = window.setTimeout(next, wait);
+    };
     const onScroll = (): void => { if (wanted < given) look(); };
     const sizes = new ResizeObserver(look);
-    const changes = new MutationObserver((all) => { if (all.some(({ target, type }) => (target !== page || type === 'childList') && !column.contains(target))) soon(); });
+    const changes = new MutationObserver((all) => { if (all.some(({ target, type }) => (target !== page || type === 'childList') && !column.contains(target) && (target as Element).closest(NOT_OURS) === null)) soon(); });
     const watch = (): void => {
         if (watching) return;
         watching = true;
@@ -119,6 +126,7 @@ export function toastRoom(page: HTMLElement, column: HTMLElement): () => void {
         for (const el of [...marks]) unmark(el);
         growing = new WeakSet();
         cancelAnimationFrame(frame); frame = 0;
+        window.clearTimeout(timer); timer = 0;
         if (!watching) return;
         watching = false;
         sizes.unobserve(page);
