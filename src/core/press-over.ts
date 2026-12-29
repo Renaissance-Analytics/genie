@@ -18,7 +18,7 @@ export interface HostSays {
     /** The switch offers standing. `null` = not known. */
     readonly offers?: readonly { readonly id: string }[] | null | undefined;
     /** The accounts known. A press on one being added is named by `askedOf` (account-settings.ts): it has no id yet. */
-    readonly accounts?: readonly { readonly id: string; readonly label: string; readonly active: boolean; readonly usage?: { readonly state: string } | undefined }[] | undefined;
+    readonly accounts?: readonly { readonly id: string; readonly label: string; readonly active: boolean; readonly usage?: { readonly state: string } | undefined; readonly test?: { readonly state: string } | undefined }[] | undefined;
     /** Why Genie's own tools do not serve. `null` = they do; absent = not known. */
     readonly mcp?: { readonly trying: boolean } | null | undefined;
     /** The share links listed, and where: a workspace's own list is not the machine's. */
@@ -47,6 +47,7 @@ function outcome(action: HostActionName, of: string, now: HostSays): boolean | n
         case 'accounts.read-usage': return now.accounts !== undefined && now.accounts.some((a) => a.id === of && a.usage?.state === 'reading');
         case 'workspace.hibernate': return now.workspaces !== undefined && now.workspaces.some((w) => w.asleep === true && workspacePress(action, w.id).of === of);
         case 'workspace.remove': return now.workspaces !== undefined && !now.workspaces.some((w) => workspacePress(action, w.id).of === of);
+        case 'accounts.test': return now.accounts !== undefined && now.accounts.some((a) => a.id === of && a.test?.state === 'running');
         case 'mcp.retry': return now.mcp === null;
         case 'update.download': return update != null && update.phase !== 'available';
         case 'update.install': return update != null && update.phase === 'installing';

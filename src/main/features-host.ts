@@ -317,7 +317,12 @@ export class HostFeatures {
     }
 
     async #answer(caller: FeatureCaller, context: CallContext, change?: FeatureChange): Promise<FeatureData> {
-        const answer = await this.#snapshot({ ...caller.state, ...(change ? answerOf(change) : {}) }, context);
+        let answer: FeatureData;
+        try { answer = await this.#snapshot({ ...caller.state, ...(change ? answerOf(change) : {}) }, context); } catch (error) {
+            // What the action came to is kept, and this answer does not bring it: the windows read again (Tynn #1494).
+            if (change) this.#changed();
+            throw error;
+        }
         this.#check(context);
         return answer;
     }

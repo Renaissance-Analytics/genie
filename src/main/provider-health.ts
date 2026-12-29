@@ -142,7 +142,8 @@ async function measure(provider: string, ports: ProviderHealthPorts, program: Lo
     const version = await answer(ports, ...argvFor(provider, program, ['--version'], ports), VERSION_TIMEOUT_MS);
     const ran = judgeProviderHealth({ ...base, program, version, status: null });
     if (!cliAnswers(ran)) return ran;
-    const statusArgs = providerLogin(provider)?.status.split(/\s+/).slice(1) ?? null;
+    // On a cloud account (Tynn #752) nobody signs in to the provider itself: its status would say signed out.
+    const statusArgs = account?.cloud ? null : providerLogin(provider)?.status.split(/\s+/).slice(1) ?? null;
     const own = account?.configDir !== undefined ? { [provider === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR']: account.configDir } : undefined;
     const status = statusArgs === null ? null : await answer(ports, ...argvFor(provider, program, statusArgs, ports), STATUS_TIMEOUT_MS, own);
     return judgeProviderHealth({ ...base, program, version, status });

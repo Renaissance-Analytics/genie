@@ -3,7 +3,7 @@ import type { ListedPty, PtyTag, SpawnChannel, SpawnFrame } from './spawn-host-p
 import type { LineStream, RunOptions, RunResult } from './spawn-exec.js';
 import type { ExecFileOptions, GitChild, GitExecCallback } from './git-exec.js';
 import { randomUUID } from 'node:crypto';
-import { SPAWN_PROTOCOL } from './spawn-host-protocol.js';
+import { LEAVES_OUT, SPAWN_PROTOCOL } from './spawn-host-protocol.js';
 import { splitTerminalText, TerminalOutputCounter } from '../core/terminal-stream.js';
 
 /**
@@ -259,6 +259,6 @@ export function serveSpawnHost(channel: SpawnChannel, impl: SpawnHostImpl): { ki
             }
         }
     });
-    event('host.ready', { pid: process.pid, protocol: SPAWN_PROTOCOL });
+    event('host.ready', { pid: process.pid, protocol: SPAWN_PROTOCOL, ...LEAVES_OUT });
     return { killAll };
 }

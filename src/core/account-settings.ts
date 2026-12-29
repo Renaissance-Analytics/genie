@@ -2,6 +2,7 @@ import { followProvider, isFollowMode, knownParts, type FollowMode, type FollowP
 import type { PerUseQuestion } from './account-payment.js';
 import type { AccountView } from './accounts-view.js';
 import { markOf } from './at-work.js';
+import { cloudPlaceOf, type CloudPlace } from './cloud-accounts.js';
 import type { HostActionName } from './host-actions.js';
 
 /** A switch pressed on the way back (Tynn #1428): no agent is cut for it. Absent: a switch like any other. */
@@ -25,6 +26,8 @@ export type AccountsAction =
     | { readonly kind: 'switch'; readonly id: string; readonly perUse?: true; readonly way?: SwitchWay }
     /** Tynn #1011: sign in in the browser (prism-acp login()); never a terminal. */
     | { readonly kind: 'sign-in'; readonly id: string }
+    /** The page of a cloud account's sign-in (Tynn #752), opened in the browser of the window that pressed. */
+    | { readonly kind: 'open-sign-in'; readonly id: string }
     /** Stop it, or put away one that already failed (Tynn #1160). */
     | { readonly kind: 'cancel-sign-in'; readonly id: string }
     /** The code the CLI asked for, straight back to it; Genie keeps it nowhere. */
@@ -36,6 +39,12 @@ export type AccountsAction =
      * account as it is with `activate: false`; without that it becomes the active one once it is signed in.
      */
     | { readonly kind: 'use-another'; readonly method: 'subscription' | 'console'; /** Absent: Claude (Tynn #1190). */ readonly provider?: 'codex'; readonly label?: string; readonly activate?: false; readonly perUse?: true }
+    /** Tynn #752: a Claude account on somebody's cloud, by the names of the place alone; signed in by that provider's own program. */
+    | { readonly kind: 'add-cloud'; readonly label: string; readonly place: CloudPlace; readonly activate?: false; readonly perUse?: true }
+    /** Tynn #752: the program a sign-in did not find, through the Toolchain; the sign-in goes on once it is there. By that failure's key. */
+    | { readonly kind: 'install-program'; readonly key: string }
+    /** Tynn #752: one small paid turn on a cloud account, to see that it works. */
+    | { readonly kind: 'test-account'; readonly id: string }
     /**
      * Tynn #1084: read the provider's accounts' usage. From the panel opening (and every 5 min while open): each account under
      * the probe's 15-min rules. With an id and `manual` ("Check usage now"): that account, at once.
@@ -55,7 +64,7 @@ export type AccountsActResult = { readonly ok: true } | { readonly ok: false; re
 
 /** The same action, with the person's yes to who is billed (Tynn #1205). */
 export function confirmedAction(action: AccountsAction): AccountsAction {
-    return action.kind === 'switch' || action.kind === 'set-active' || action.kind === 'use-another' ? { ...action, perUse: true } : action;
+    return action.kind === 'switch' || action.kind === 'set-active' || action.kind === 'use-another' || action.kind === 'add-cloud' ? { ...action, perUse: true } : action;
 }
 
 /** Which account an action is about: its id, or a mark of the name of the one it adds (never the name: the host lists it). */
@@ -65,14 +74,18 @@ export function askedOf(action: AccountsAction): string {
 /** Which press an action is, by its name on the list and what it is about: the same one, wherever its button is (Tynn #1285). */
 export function pressOf(action: AccountsAction): { readonly action: HostActionName; readonly of: string } {
     switch (action.kind) {
-        case 'switch': case 'set-active': case 'use-another': return { action: 'accounts.switch', of: askedOf(action) };
+        case 'switch': case 'set-active': case 'use-another': case 'add-cloud': return { action: 'accounts.switch', of: askedOf(action) };
         case 'sign-in': return { action: 'accounts.sign-in', of: action.id };
+        case 'open-sign-in': return { action: 'accounts.open-sign-in', of: action.id };
+        // The key of what failed has the account's name in it.
+        case 'install-program': return { action: 'accounts.install-program', of: markOf(action.key) };
         case 'cancel-sign-in': return { action: 'accounts.cancel-sign-in', of: action.id };
         // Which question the code answers; never the code.
         case 'submit-code': return { action: 'accounts.send-code', of: action.requestId };
         case 'rename': return { action: 'accounts.rename', of: action.id };
         case 'forget': case 'sign-out': return { action: 'accounts.remove', of: action.id };
         case 'read-usage': return { action: 'accounts.read-usage', of: action.id ?? action.provider };
+        case 'test-account': return { action: 'accounts.test', of: action.id };
         case 'move-now': return { action: 'accounts.move-now', of: action.agentId ?? action.provider };
         case 'follow': return { action: 'accounts.setting', of: `follow ${action.provider}` };
         case 'plugin-server': return { action: 'accounts.setting', of: `server ${action.id}` };
@@ -86,7 +99,7 @@ export function isYes(action: AccountsAction, asked?: AccountsAction): boolean {
 
 /** The offer-window choice (`switch_offer_windows`, S8), as the MultiSwitch shows it. */
 export const SWITCH_OFFER_WINDOW_CHOICES: ReadonlyArray<{ value: '5h' | 'weekly' | 'both'; label: string }> = [
-    { value: '5h', label: '5 h' },
+    { value: '5h', label: '5\u00a0h' },
     { value: 'weekly', label: 'Weekly' },
     { value: 'both', label: 'Both' },
 ];
@@ -106,6 +119,11 @@ export function accountsActionOf(value: unknown): AccountsAction | null {
         const label = typeof v['label'] === 'string' ? v['label'].trim() : '';
         return { kind: 'use-another', method: v['method'] === 'console' ? 'console' : 'subscription', ...(v['provider'] === 'codex' ? { provider: 'codex' as const } : {}), ...(label !== '' ? { label } : {}), ...(v['activate'] === false ? { activate: false as const } : {}), ...yes };
     }
+    if (v['kind'] === 'add-cloud') {
+        const label = typeof v['label'] === 'string' ? v['label'].trim() : '', place = cloudPlaceOf(v['place']);
+        return label === '' || place === null ? null : { kind: 'add-cloud', label, place, ...(v['activate'] === false ? { activate: false as const } : {}), ...yes };
+    }
+    if (v['kind'] === 'install-program') return typeof v['key'] === 'string' && v['key'] !== '' ? { kind: 'install-program', key: v['key'] } : null;
     if (v['kind'] === 'submit-code') {
         // A code is one short line: anything else is not a code, and is never handed on.
         const code = typeof v['code'] === 'string' ? v['code'].trim() : '';
@@ -134,7 +152,7 @@ export function accountsActionOf(value: unknown): AccountsAction | null {
         return { kind: 'read-usage', provider: v['provider'], ...id, ...('id' in id && v['manual'] === true ? { manual: true as const } : {}) };
     }
     if (typeof v['id'] !== 'string' || v['id'] === '') return null;
-    if (v['kind'] === 'sign-in' || v['kind'] === 'cancel-sign-in' || v['kind'] === 'sign-out') return { kind: v['kind'], id: v['id'] };
+    if (v['kind'] === 'sign-in' || v['kind'] === 'open-sign-in' || v['kind'] === 'cancel-sign-in' || v['kind'] === 'sign-out' || v['kind'] === 'test-account') return { kind: v['kind'], id: v['id'] };
     if (v['kind'] === 'set-active') return { kind: 'set-active', id: v['id'], ...yes };
     if (v['kind'] === 'switch') return { kind: 'switch', id: v['id'], ...yes, ...(v['way'] === 'back' ? { way: 'back' as const } : {}) };
     if (v['kind'] === 'forget') return { kind: 'forget', id: v['id'] };
