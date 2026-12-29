@@ -489,6 +489,15 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
         await arrives(() => w.said(w.runs[2]), 'the next thing');
         await step(5_000);
         expect(w.runs.map((r) => [r.account, r.commands])).toEqual([['Account 1', []], ['Account 2', ['compact']], ['Account 1', []]]);
+        // Nor does one that comes with nothing to do, where a command would run at once.
+        w.runs[2]!.events.onTurnEnd?.(REPLIED);
+        await step(COOLED_MS);
+        w.switchTo(w.B);
+        await step(5_000);
+        expect(w.host.moveNow('codex')).toBe(1);
+        await comes(() => w.runs.length === 4);
+        await step(5_000);
+        expect(w.runs.slice(2).map((r) => [r.account, r.commands])).toEqual([['Account 1', []], ['Account 2', []]]);
     });
 
     it('the way back: its turn is not cut, and once that is over it waits for work like any other', async () => {
