@@ -26,6 +26,8 @@ import { PHP_RECIPES, compareVersionsDesc, type PhpPlatform } from './php-versio
 
 /** A PHP security patch Genie installed, or could not (main/php-patch-keeper.ts): `genie:php-patch:<line>`. */
 export const PHP_PATCH_DECK_PREFIX = 'genie:php-patch:';
+/** Its button that installs the Visual C++ runtime it needs (Tynn #1437). */
+export const PHP_PATCH_RUNTIME_OPTION = 'runtime';
 
 export const PHP_NET_SUPPORTED_JSON = 'https://www.php.net/releases/index.php?json&version=8';
 

@@ -101,7 +101,14 @@ async function place(p, selector, ms = 20_000) {
 async function press(p, selector) {
     const at = await place(p, selector);
     if (!at) throw new Error(`${selector} is not where it can be pressed`);
+    // What moves between the look and the press leaves the press on something else: that is said here, not taken for a button that does nothing.
+    await p.evaluate((sel) => {
+        window.pressedOn = null;
+        document.addEventListener('pointerdown', (e) => { const t = e.target; window.pressedOn = { it: Boolean(t.closest?.(sel)), on: `${t.tagName} ${(t.textContent ?? '').slice(0, 60)}` }; }, { capture: true, once: true });
+    }, selector);
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await p.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
+    const on = await p.evaluate(() => window.pressedOn);
+    if (on?.it !== true) throw new Error(`the press meant for ${selector} landed on ${on?.on ?? 'nothing'}`);
 }
 const go = (p, route) => p.evaluate((r) => { window.location.hash = r; return true; }, `#${route}`);
 
@@ -111,6 +118,8 @@ try {
     await g.host.start(); await g.viewer.start();
     const here = await g.connect(), there = g.host.page;
     for (const p of [here, there]) { await closeWhatsNew((e) => p.evaluate(e)); await go(p, 'genie://settings/providers'); }
+    // The list above the accounts is one line while it is checked, and two rows after: what is below it moves.
+    for (const p of [here, there]) if (!await until(() => p.evaluate(() => document.querySelector('[data-settings-account]') !== null && document.querySelector('[data-tool-scan="checking"]') === null), 90_000)) throw new Error('what is installed was still being checked after 90 s');
     const rest = [await waitRow(there, WEEKLY, (s) => s.disabled === false, 90_000), await waitRow(here, WEEKLY, (s) => s.disabled === false, 90_000)];
     check(rest.every((s) => s !== null && !s.busy && !s.active), '0-CONTROL-at-rest-in-both', words(rest));
 
