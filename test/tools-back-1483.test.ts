@@ -273,7 +273,8 @@ describe('Genie brings the tools back', () => {
         w.recovery.heard('a', [{ ...up(), status: 'pending' }]);
         expect(w.backs).toEqual([]);
         w.recovery.heard('a', [up('genie'), up(), up('other')]); w.recovery.heard('a', [up('genie'), up()]);
-        expect(w.backs).toEqual([['a', ['genie', 'tynn', 'other'], false]]);
+        // Of the servers Genie gives it: the chat is never told of another.
+        expect(w.backs).toEqual([['a', ['genie', 'tynn'], false]]);
         w.recovery.heard('b', []);
         expect(w.backs).toHaveLength(1);
     });
@@ -520,6 +521,33 @@ describe('the moment it is restarted', { timeout: 30_000 }, () => {
         expect(shown(line('first', 'tynn'), run, line('second', 'genie'), run, back(false, 'genie', 'tynn'))).toEqual(['The tools of tynn and genie are there again.']);
         // The line before it is on a page of the chat that is not here.
         expect(shown(back(true, 'tynn'))).toEqual([again]);
+    });
+
+    it('after Genie was started again its servers come one after another: the chat says it once all of that case are there, and no row is written twice', () => {
+        const pending = (name: string): McpServerReport => ({ name, status: 'pending', toolCount: 0 });
+        const after = (missing: readonly string[], ...reports: ReadonlyArray<readonly McpServerReport[]>) => {
+            const w = world(), id = w.id, waits = new ServerWaits({ post: async () => { throw new Error('nobody is asked here'); }, now: () => 0, later: () => () => undefined, random: () => 0 });
+            const recovery = hostMcpRecovery({
+                notice: (_id, text, names) => { w.host.notice(id, text, { chat: true, tools: { state: 'missing', names } }); },
+                back: (_id, names, told) => { w.host.notice(id, toolsBackWords(names), { level: told ? 'info' : 'debug', chat: true, tools: { state: 'back', names } }); },
+                restart: async () => undefined, noteSeen: () => {}, now: () => 0, later: () => () => undefined, waits,
+                serverOf: () => null, inTurn: () => false, runOf: () => 1, between: async () => false,
+            });
+            w.host.notice(id, 'Not there yet.', { chat: true, tools: { state: 'missing', names: missing } });
+            const shown = reports.map((report) => {
+                recovery.heard(id, report);
+                return chatMessages({ agent: { ...w.record, fidelity: 'declared' }, session: w.host.probe(id), rows: w.host.rowsFor(id) }).map((m) => m.text).join(' | ');
+            });
+            const rows = w.host.rowsFor(id).filter(({ event: e }) => e.kind === 'notice' && e.tools?.state === 'back').length;
+            recovery.dispose(); waits.close();
+            return { shown, rows };
+        };
+        const no = 'Not there yet.', both = [up('genie'), up()], genie = [up('genie'), pending('tynn')], tynn = [pending('genie'), up()];
+        const again = 'The tools of tynn are there again.', all = 'The tools of genie and tynn are there again.';
+        expect(after(['tynn'], genie, both)).toEqual({ shown: [no, again], rows: 2 });
+        // Neither of the first two has all of that case; and whatever comes and goes after it is known already.
+        expect(after(['genie', 'tynn'], genie, tynn, both, genie, tynn, both, both)).toEqual({ shown: [no, no, all, all, all, all, all], rows: 3 });
+        expect(after(['tynn'], both, genie, both, tynn)).toEqual({ shown: [again, again, again, again], rows: 1 });
     });
 
     it('its run ends meanwhile: no', async () => {
