@@ -191,7 +191,7 @@ export class HostFeatures {
     readonly #joined = new Map<string, FeatureAskers>();
     readonly #activeWork = new Set<symbol>();
     /** Which tool each piece of toolchain work is about. */
-    readonly #tools = new Map<symbol, { tool: string; version?: string; work?: { action: string; of: string } }>();
+    readonly #tools = new Map<symbol, { tool: string; version?: string; work?: { action: string; of: string }; began: number }>();
     readonly #progressContext = new AsyncLocalStorage<symbol>();
     /** The sidebar Inbox's Genie Mail (Tynn #1135); null = no Genie Mail here. Watched while a window listens. */
     readonly #mail: PersonMail | null;
@@ -278,7 +278,7 @@ export class HostFeatures {
                                 this.#check(context);
                                 const by = present(askers); if (!by) throw new Error(NOT_STARTED);
                                 this.#activeWork.add(token);
-                                const about = toolOfAction(action); if (about) { this.#tools.set(token, { ...about, ...(listed ? { work: listed.work } : {}) }); this.#changed(); }
+                                const about = toolOfAction(action); if (about) { this.#tools.set(token, { ...about, ...(listed ? { work: listed.work } : {}), began: performance.now() }); this.#changed(); }
                                 const done = await this.#actInContext(action, askers, by, token, asked);
                                 for (const one of askers.each) keep(done, one.caller);
                                 return done;
@@ -634,7 +634,7 @@ export class HostFeatures {
 
     /** Each tool being worked on now, and its step: what a card shows, and what is off, is that tool's alone. */
     #running(): NonNullable<FeatureState['toolchainRunning']> {
-        return [...this.#tools].map(([token, about]) => ({ ...about, step: this.#work.get(token)?.step ?? this.#busy.get(token) ?? 'Starting' }));
+        return [...this.#tools].map(([token, { began, ...about }]) => ({ ...about, ran: Math.max(0, Math.round(performance.now() - began)), step: this.#work.get(token)?.step ?? this.#busy.get(token) ?? 'Starting' }));
     }
 
     #changed(): void { if (!this.#closed && this.#listeners.size > 0) this.#push.request(); }
