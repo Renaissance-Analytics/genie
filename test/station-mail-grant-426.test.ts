@@ -104,7 +104,7 @@ async function connect(preAuth: object, hello: Record<string, unknown> = {}) {
         call: async (method: string, ...args: unknown[]) => {
             const mine = ++id;
             pair.client.send(JSON.stringify({ kind: 'call', id: mine, method, args }));
-            await vi.waitFor(() => expect(heard.some((m) => m.kind === 'result' && m.id === mine)).toBe(true));
+            await vi.waitFor(() => expect(heard.some((m) => m.kind === 'result' && m.id === mine)).toBe(true), { interval: 1 });
             return heard.find((m) => m.kind === 'result' && m.id === mine) as Extract<WireMessage, { kind: 'result' }>;
         },
     };
