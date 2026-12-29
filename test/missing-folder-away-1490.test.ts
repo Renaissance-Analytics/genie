@@ -26,7 +26,7 @@ async function gone(reverify?: (id: string) => Promise<unknown>) {
         now: Date.now, sleep: async () => {}, ...(reverify ? { reverifyTrustBeforeRedock: reverify } : {}),
     } as unknown as WorkspaceOpsPorts;
     /** As it is read after a restart, and that nothing was made where the folder was. */
-    const after = async () => { const again = new Registry(new Store(join(dir, 'home'))); await again.load({ name: 'fixture', healthy: true }); return { workspace: again.workspace('shop'), agents: again.agentsOf('shop').length, folder: existsSync(path) }; };
+    const after = async () => { const kept = new Store(join(dir, 'home')), again = new Registry(kept); await again.load({ name: 'fixture', healthy: true }); return { workspace: again.workspace('shop'), agents: (await kept.readAgents()).filter((a) => a.workspaceId === 'shop').length, folder: existsSync(path) }; };
     return { ports, after };
 }
 

@@ -34,7 +34,7 @@ function rig(opts: { git?: boolean } = {}) {
         source,
         send: (owner, event) => sent.push({ owner, event }),
         now: () => now,
-        workspacePath: () => path,
+        workspacePath: (id) => (id === WS.id ? path : null),
         schedule: (fn) => { const t = { fn, cancelled: false }; timers.push(t); return () => { t.cancelled = true; }; },
         ...(opts.git === false ? {} : {
             gitTree: async () => {

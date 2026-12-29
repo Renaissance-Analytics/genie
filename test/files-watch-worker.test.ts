@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { nodeWatchSource, type WatchSource } from '../src/main/files-watch-hub.js';
-import { workerWatchSource } from '../src/main/files-watch-worker.js';
+import { folderMark, workerWatchSource } from '../src/main/files-watch-worker.js';
 
 /*
  * THE WATCHER OFF genie-host's THREAD (Tynn #524). genie-host was late up to 399 ms on the Windows runner during a
@@ -104,7 +104,9 @@ describe('workerWatchSource', () => {
         process.removeAllListeners('uncaughtException');
         process.on('uncaughtException', uncaught);
         try {
-            const handle = workerWatchSource({ log, fallback, againMs: 50 })(gone, (rel) => seen.push(rel));
+            // Its first look comes only after the watch itself has failed: the slower of the two orders.
+            const markOf = async (r: string) => { await vi.waitFor(() => expect(thrown.length).toBeGreaterThan(0), { timeout: 4_000, interval: 10 }); return folderMark(r); };
+            const handle = workerWatchSource({ log, fallback, markOf, againMs: 50 })(gone, (rel) => seen.push(rel));
             await vi.waitFor(() => expect(thrown.length).toBeGreaterThan(0), { timeout: 4_000, interval: 20 });
             await new Promise((r) => setTimeout(r, 300));
             expect(uncaught).not.toHaveBeenCalled();
@@ -246,9 +248,10 @@ describe('workerWatchSource', () => {
     });
 
     it('a worker that ends on its own leaves the watch on this thread in place, said once', async () => {
+        root = await mkdtemp(join(tmpdir(), 'genie-watch-worker-'));
         const log = vi.fn(), closedHere = vi.fn(), fallback = vi.fn(() => ({ close: closedHere }));
         const source = workerWatchSource({ log, fallback, startWorker: () => new Worker('process.exit(3)', { eval: true }) });
-        const handle = source('/w', () => {});
+        const handle = source(root, () => {});
         // The worker's end is said once, and the watch on this thread takes over (started once, not restarted).
         await vi.waitFor(() => expect(log).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('ended (exit 3)')), { timeout: 5_000, interval: 20 });
         expect(fallback).toHaveBeenCalledOnce();
