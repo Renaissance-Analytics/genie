@@ -56,9 +56,9 @@ export interface DeckAnswerPorts {
     /** A Playwright install Genie could not finish (Tynn #846): Retry installs it again, Dismiss puts it away. */
     readonly playwrightNotices?: { retry(id: string): Promise<boolean>; dismiss(id: string): boolean };
     /** A PHP security patch Genie installed by itself, or could not (Tynn #1066): Dismiss puts it away; its other button installs the runtime it needs (Tynn #1437). */
+    readonly phpPatchNotices?: { dismiss(id: string): boolean; installRuntime?(id: string): Promise<boolean> };
     /** What was not started because Genie stopped (Tynn #1535). */
     readonly notStarted?: { dismiss(id: string): boolean };
-    readonly phpPatchNotices?: { dismiss(id: string): boolean; installRuntime?(id: string): Promise<boolean> };
     /** A security alert Genie raised (Tynn #1118): Dismiss puts it away. Its Open uses `openExternal`. */
     readonly securityNotices?: { dismiss(id: string): boolean };
     /** What this host could not restore (Tynn #419; attach-host.ts): the item's action or Dismiss; a refusal is thrown in words. */

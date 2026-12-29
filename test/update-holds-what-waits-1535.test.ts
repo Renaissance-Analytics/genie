@@ -170,6 +170,6 @@ describe('the host', () => {
     const source = readFileSync('src/main/genie-host.ts', 'utf8');
     it('holds what waits as it asks its agents to stop and as it stops, and lets it go on when that is called off', () => {
         for (const line of ['updateHold.begin(reason); holdWaiting(); return agentShutdown.begin(', 'toolLanes.hold(true)', 'toolLanes.answerNow(NOT_DURING_UPDATE_TOLD', 'held: () => toolLanes.held', 'updateHold.over(); releaseWaiting(); }']) expect(source).toContain(line);
-        expect(source).toMatch(/shuttingDown = true;\s+holdWaiting\(\);/);
+        expect(source).toMatch(/shuttingDown = true;\s+try \{\s+hangWatchdog\.shuttingDown\(\);\s+holdWaiting\(\);/);
     });
 });

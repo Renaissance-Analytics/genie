@@ -4492,9 +4492,9 @@ async function main(): Promise<void> {
     async function shutdown(why: string): Promise<void> {
         if (shuttingDown) return;
         shuttingDown = true;
-        holdWaiting();
         try {
             hangWatchdog.shuttingDown();
+            holdWaiting();
             say(`shutting down: ${why}`);
             mcpRecovery.dispose();
             toolServerWaits.close();
