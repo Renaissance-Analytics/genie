@@ -92,6 +92,9 @@ describe('a helper that comes back', { timeout: 30_000 }, () => {
         waitsForItsCommand();
         if (quitted) { await quit(); host = open(); expect(host.start(record, dir, { why: 'boot-restore' })).toEqual({ ok: true }); } else await restart();
         say(over('c1', 'stopped'));
+        // A Genie started again is still reading the saved chat now, and the finish is long due.
+        pass(1);
+        expect(chat()).toEqual([]);
         expect(await asked()).toContain('h1');
         pass(MINUTE / 2);
         expect(chat()).toEqual([]);
