@@ -86,6 +86,19 @@ const browsers = () => { const at = join(home, 'genie2-toolchain', 'playwright')
 const PLAY = '[data-tool-card="playwright"]', STOP = `${PLAY} [data-work-let-go="work.end"]`;
 const play = (p) => p.evaluate((card, stop) => ({ step: document.querySelector(`${card} [data-card-progress]`)?.textContent ?? null, stop: document.querySelector(stop)?.textContent ?? null, why: document.querySelector('[data-playwright-refusal]')?.textContent ?? null }), PLAY, STOP);
 const playIs = (p, is, ms) => until(async () => { const s = await play(p); return is(s) ? s : null; }, ms, 150);
+/** NOTHING MOVES WHILE A TOOL IS AT WORK (Tynn #1522): where the rows of Node's panel stand, from its top; and how high each card is, at each width. */
+const rowsAt = (p) => p.evaluate(() => { const top = document.querySelector('[data-toolchain-panel="node"]')?.getBoundingClientRect().top ?? 0; return Object.fromEntries([...document.querySelectorAll('[data-toolchain-panel="node"] :is([data-node-version],[data-install-another])')].map((e) => { const r = e.getBoundingClientRect(); return [e.getAttribute('data-node-version') ?? 'another', [Math.round(r.top - top), Math.round(r.height)]]; })); });
+const WIDTHS = [[1440, 900], [1024, 768], [480, 900]];
+const highs = async (p, name) => {
+    const was = await p.evaluate(() => [window.innerWidth, window.innerHeight]), all = {};
+    for (const [w, h] of WIDTHS) {
+        await p.size(w, h); await until(() => p.evaluate((x) => window.innerWidth === x, w), 5_000, 100); await inView(p, PLAY);
+        all[w] = await p.evaluate(() => Object.fromEntries([...document.querySelectorAll('[data-tool-card]')].map((e) => [e.getAttribute('data-tool-card'), Math.round(e.getBoundingClientRect().height)])));
+        await p.shot(join(OUT, `${name}-${w}.png`));
+    }
+    await p.size(...was); await until(() => p.evaluate((x) => window.innerWidth === x, was[0]), 5_000, 100);
+    return all;
+};
 const inView = (p, selector) => p.evaluate(async (sel) => { document.querySelector(sel)?.scrollIntoView({ block: 'center' }); await new Promise((r) => setTimeout(r, 300)); return true; }, selector);
 
 try {
@@ -108,12 +121,15 @@ try {
     if (!check(rest !== null, '0c-CONTROL-the-other-node-is-listed-and-nothing-runs', words(rest ?? await node(there)))) throw new Error('nothing to press');
 
     // THE INSTALL, from the panel; its download is held on the line.
+    const stood = await rowsAt(there);
     hold();
     await uncover(g.host);
     check(await click(there, '[data-node-install]'), '1a-install-pressed');
     const at = await nodeIs(there, (s) => s.step !== null, 30_000);
     check(at !== null && await until(() => waiting > 0, 60_000), '1-node-installs', words(at ?? await node(there)));
     await there.shot(join(OUT, '1-node-installs.png'));
+    const stands = await rowsAt(there);
+    check(Object.keys(stood).length > 1 && words(stands) === words(stood), '1b-nothing-in-its-panel-moved', words({ before: stood, now: stands }));
 
     // A SITE, in the same window.
     await go(there, 'genie://hosting');
@@ -132,6 +148,8 @@ try {
     check(waits !== null && /Waits for the Node install/.test(waits.waits) && waits.way === 'Cancel' && waits.step !== null, '3-it-waits-says-for-what-and-can-be-taken-back', words(waits ?? await node(there)));
     await inView(there, ROW);
     await there.shot(join(OUT, '3-the-removal-waits.png'));
+    const waitsAt = await rowsAt(there);
+    check(words(waitsAt) === words(stood), '3b-nor-does-anything-when-one-waits', words({ before: stood, now: waitsAt }));
     await uncover(g.viewer, here);
     const same = await nodeIs(here, (s) => s.waits !== null, 10_000);
     check(same !== null && /Waits for the Node install/.test(same.waits) && same.way === 'Cancel', '4-and-so-in-the-window-of-another-machine', words(same ?? await node(here)));
@@ -172,6 +190,8 @@ try {
     await there.shot(join(OUT, '6-installed.png'));
 
     // STOP, on an install whose program runs: the browsers, their download held on the line.
+    await uncover(g.host); await cards(there);
+    const high = await highs(there, '7-cards-before');
     check(await tool(there, 'playwright'), '7a-the-browsers-panel-is-open');
     const INSTALL = '[data-playwright-install="stable"]';
     check(await has(there, INSTALL, 120_000) && programs().length === 0, '7b-CONTROL-no-such-program-runs', words(programs()));
@@ -183,6 +203,9 @@ try {
     check(goes?.stop === 'Stop' && running, '7-its-program-runs-and-the-card-has-stop', words({ goes: goes ?? await play(there), programs: running?.length ?? 0 }));
     await inView(there, PLAY);
     await there.shot(join(OUT, '7-the-browsers-install.png'));
+    const higher = await highs(there, '7-cards-at-work');
+    const other = WIDTHS.flatMap(([w]) => Object.keys(high[w]).filter((k) => high[w][k] !== higher[w][k]).map((k) => `${k} at ${w}: ${high[w][k]} to ${higher[w][k]}`));
+    check(WIDTHS.every(([w]) => high[w].playwright > 0) && other.length === 0, '7e-no-card-is-higher-or-lower-than-before', words({ other, playwright: WIDTHS.map(([w]) => high[w].playwright) }));
     // The same card in a narrow window: its step, its time and Stop inside it and beside each other. A long step may be cut short.
     const wide = await there.evaluate(() => [window.innerWidth, window.innerHeight]);
     await there.size(1024, 768); await until(() => there.evaluate(() => window.innerWidth === 1024), 5_000, 100); await inView(there, PLAY);
