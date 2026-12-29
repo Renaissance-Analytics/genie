@@ -34,6 +34,11 @@ describe('at its own button', () => {
         expect(letGo).toHaveBeenCalledWith('work.takeBack', expect.objectContaining(pressOfFeature(INSTALL)));
         await says(null); expect(heldUp()).toEqual([]);
     });
+    it('during an update it says that it is not started, with Cancel (Tynn #1535)', async () => {
+        await act(async () => { root.render(<Page ask={INSTALL} letGo={async () => undefined} />); });
+        await says({ waits: 'Genie to update', back: true });
+        expect([heldUp().map((e) => e.textContent), way()?.textContent]).toEqual([['Not started while Genie updatesCancel'], 'Cancel']);
+    });
     it('under way it says nothing more than before; not over in time it says so, with Stop where it can be ended', async () => {
         const letGo = vi.fn(async () => undefined); await act(async () => { root.render(<Page ask={INSTALL} letGo={letGo} />); });
         await says({ stops: true }); expect(heldUp()).toEqual([]);

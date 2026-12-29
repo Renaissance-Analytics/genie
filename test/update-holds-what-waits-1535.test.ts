@@ -3,10 +3,13 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { NOT_DURING_UPDATE } from '../src/core/at-work.js';
 import { resolveDeckAnswer } from '../src/core/deck-resolve.js';
 import { pressOfFeature } from '../src/core/feature-press.js';
+import { WORK_SHOWN_AFTER_MS } from '../src/main/features-host.js';
 import { askedFor, NotStarted } from '../src/main/not-started.js';
-import { LAST_LANE, WorkLanes } from '../src/main/work-lanes.js';
+import { PlaywrightInstaller } from '../src/main/playwright-auto.js';
+import { LAST_LANE, NOT_DURING_UPDATE_TOLD, WorkLanes } from '../src/main/work-lanes.js';
 import type { FeatureAction } from '../src/renderer/features.js';
 import { CALLER_A, CALLER_B, deferred } from './helpers/features-host-workspace-caller.js';
 import { lanedToolchainFixture, type LanedToolchain } from './helpers/laned-toolchain.js';
@@ -22,9 +25,10 @@ const host = () => new NotStarted(join(dir, 'not-started.json'), () => 1_000);
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-1535-')); before = host(); f = await lanedToolchainFixture(); await f.act({ kind: 'toolchain.check', force: true }); });
 afterEach(async () => { vi.restoreAllMocks(); await f.close(); await rm(dir, { recursive: true, force: true }); });
 
+const shown = () => new Promise<void>((done) => { setTimeout(done, WORK_SHOWN_AFTER_MS + 50); });
 const steps = async () => { for (let i = 0; i < 40; i += 1) await new Promise<void>((done) => { setImmediate(done); }); };
 const remove = (): FeatureAction => ({ kind: 'toolchain.removeNode', version: f.otherVersions.node });
-const begins = () => { f.lanes.hold(); f.service.hold((what) => { before.waiting(what); }); };
+const begins = () => { f.lanes.hold(true); f.service.hold((what) => { before.waiting(what); }); };
 const calledOff = () => { f.lanes.release(); f.service.release(); };
 const told = () => host().items().map((item) => item.title);
 const named = () => `Not started: Remove Node ${f.otherVersions.node}`;
@@ -69,14 +73,39 @@ describe('an action that waits in a lane when an update begins', () => {
         await w.removing; await w.finish();
         expect([ran(), told()]).toEqual([[], []]);
     });
-    it('asked during the update it waits in the same way; what runs, and what waits for nothing, goes on', async () => {
+    it('asked during the update it waits in the same way, and what runs goes on', async () => {
         f.seed('node', f.otherVersions.node);
         const release = f.hold('node'), installing = f.act(f.install('node')); await vi.waitFor(() => { expect(f.calls).toHaveLength(1); });
         begins(); void f.act(remove()).catch(() => {}); await steps();
-        expect((await f.act(f.install('go'))).toolchain?.go?.managed).toHaveLength(1);
         release(); expect((await installing).toolchain?.node?.managed).toHaveLength(2);
         await steps();
         expect([ran(), told()]).toEqual([[], [named()]]);
+    });
+    it('a change of a tool that waits for nothing does not start either: held at its button, taken back or named', async () => {
+        begins();
+        const asked = [f.install('go'), f.install('node')], going = asked.map((action) => f.act(action)); for (const one of going) void one.catch(() => {});
+        await shown();
+        expect(f.calls).toEqual([]);
+        const listed = (await f.snapshot(CALLER_B)).atWork?.filter((one) => asked.some((action) => pressOfFeature(action).of === one.of));
+        expect(listed?.map((one) => [one.waits, one.back])).toEqual([1, 2].map(() => [NOT_DURING_UPDATE, true]));
+        expect(told()).toEqual(['2 things you asked for were not started']);
+        await f.act({ kind: 'work.takeBack', ...pressOfFeature(asked[0]!) }); await going[0];
+        expect(told()).toEqual([`Not started: Install Node ${f.versions.node}`]);
+        calledOff(); expect((await going[1])?.toolchain?.node?.managed).toHaveLength(1);
+        expect([f.calls, told()]).toEqual([[`install node ${f.versions.node}`], []]);
+    });
+    it('a tool that has no lane in the Toolchain is held at its press', async () => {
+        const update = vi.spyOn(f.toolchain, 'update').mockResolvedValue({ kind: 'refused', reason: 'inert' } as never);
+        begins(); const going = f.act({ kind: 'toolchain.update', tool: 'cloud-program' }); void going.catch(() => {}); await steps();
+        expect([update.mock.calls.length, told()]).toEqual([0, ['Not started: Update cloud-program']]);
+        calledOff(); await going; expect(update).toHaveBeenCalledTimes(1);
+    });
+    it('a short press that waits for nothing, a look and a stop begin as before', async () => {
+        const { id } = await f.seedSite(); begins();
+        expect((await f.act({ kind: 'hosting.stopSite', siteId: id })).hosting?.sites.find((s) => s.id === id)?.state).toBe('stopped');
+        await f.act({ kind: 'settings.set', key: 'theme', value: 'dark' } as never);
+        await f.act({ kind: 'toolchain.check', force: true });
+        expect(told()).toEqual([]);
     });
     it('several are one item that lists them, with those of an update before', () => {
         before.waiting(['Install PHP 8.4.15']);
@@ -101,6 +130,31 @@ describe('the lanes while Genie stops', () => {
     });
 });
 
+describe('an agent that asks for browsers during an update', () => {
+    const installer = (lanes: WorkLanes, ran: string[], gate: Promise<unknown> = Promise.resolve()) => new PlaywrightInstaller({
+        install: (version) => lanes.answerNow(NOT_DURING_UPDATE_TOLD, () => lanes.run({ lanes: ['playwright'], says: 'browsers', run: async () => { ran.push(version); await gate; return { kind: 'installed' as const, version, browsers: ['chromium'] } as never; } })),
+        ready: () => [], enabled: () => true, onInstalled: () => {}, now: () => 0, held: () => lanes.held });
+    const refused = { kind: 'refused', reason: 'Genie is updating, so this was not started. Ask again once Genie is back' };
+    it('is told at once that it was not started and why; nothing is installed, and no failure is reported', async () => {
+        const lanes = new WorkLanes(), ran: string[] = [], one = installer(lanes, ran); lanes.hold(true);
+        expect(await one.ensure('1.65.1')).toEqual(refused);
+        expect([ran, one.items()]).toEqual([[], []]);
+        lanes.release(); expect((await one.ensure('1.65.1')).kind).toBe('installed');
+    });
+    it('is told so too when it already waited in the lane', async () => {
+        const lanes = new WorkLanes(), ran: string[] = [], one = installer(lanes, ran), first = deferred();
+        const before = lanes.run({ lanes: ['playwright'], says: 'the install of a window', run: () => first.promise });
+        const waits = one.ensure('1.65.1'); await steps(); lanes.hold(true);
+        expect([await waits, ran, one.items()]).toEqual([refused, [], []]);
+        first.resolve(); await before;
+    });
+    it('an install that runs goes on to its answer', async () => {
+        const lanes = new WorkLanes(), ran: string[] = [], going = deferred(), runs = installer(lanes, ran, going.promise).ensure('1.66.0');
+        await steps(); lanes.hold(true); going.resolve();
+        expect((await runs).kind).toBe('installed');
+    });
+});
+
 describe('what a press is called later', () => {
     it.each([
         [{ kind: 'toolchain.installPhp', version: '8.4.15', consent: true }, 'Install PHP 8.4.15'],
@@ -115,7 +169,7 @@ describe('what a press is called later', () => {
 describe('the host', () => {
     const source = readFileSync('src/main/genie-host.ts', 'utf8');
     it('holds what waits as it asks its agents to stop and as it stops, and lets it go on when that is called off', () => {
-        for (const line of ['updateHold.begin(reason); holdWaiting(); return agentShutdown.begin(', 'updateHold.over(); releaseWaiting(); }']) expect(source).toContain(line);
+        for (const line of ['updateHold.begin(reason); holdWaiting(); return agentShutdown.begin(', 'toolLanes.hold(true)', 'toolLanes.answerNow(NOT_DURING_UPDATE_TOLD', 'held: () => toolLanes.held', 'updateHold.over(); releaseWaiting(); }']) expect(source).toContain(line);
         expect(source).toMatch(/shuttingDown = true;\s+holdWaiting\(\);/);
     });
 });
