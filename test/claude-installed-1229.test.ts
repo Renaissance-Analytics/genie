@@ -28,8 +28,11 @@ const VENDOR = `${HOME}\\.local\\bin\\claude.exe`;
 const NPM = `${ROAMING}\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe`;
 const ALIAS = `${LOCAL}\\Microsoft\\WindowsApps\\claude.exe`;
 const EXTENSION = `${HOME}\\.vscode\\extensions\\anthropic.claude-code-2.1.300-win32-x64\\resources\\native-binary\\claude.exe`;
-const DESKTOP = `${ROAMING}\\Claude\\claude-code\\2.1.301\\claude.exe`;
-const PACKAGED = `${LOCAL}\\Packages\\Claude_pzs8sxrjxfjjc\\LocalCache\\Roaming\\Claude\\claude-code\\2.1.301\\claude.exe`;
+/** `<version>/<build id>/claude`, as the real app lays it out: measured on Linux, documented by the vendor for Windows and macOS (Tynn #1531). */
+const IN_BUILD = 'claude-code\\2.1.358\\b6c7bb2d1f4e\\claude.exe';
+const PACKAGE = `${LOCAL}\\Packages\\Claude_pzs8sxrjxfjjc\\LocalCache`;
+const DESKTOP = `${ROAMING}\\Claude\\${IN_BUILD}`;
+const PACKAGED = `${PACKAGE}\\Roaming\\Claude\\${IN_BUILD}`;
 
 type Said = string | { code: string };
 
@@ -127,6 +130,12 @@ describe('the copies other apps keep for themselves', () => {
         ['the same extension in Cursor', EXTENSION.replace('.vscode', '.cursor'), ['Cursor']],
         ['Claude desktop', DESKTOP, ['Claude desktop']],
         ['Claude desktop, installed as a Windows package', PACKAGED, ['Claude desktop']],
+        ['Claude desktop with its data in Claude-Data', `${LOCAL}\\Claude-Data\\${IN_BUILD}`, ['Claude desktop']],
+        ['Claude desktop on a company\'s gateway', `${LOCAL}\\Claude-3p\\${IN_BUILD}`, ['Claude desktop']],
+        ['the same, on Windows 10', `${PACKAGE}\\Local\\Claude-3p\\${IN_BUILD}`, ['Claude desktop']],
+        ['the same, from an older version, in its package', `${PACKAGE}\\Roaming\\Claude-3p\\${IN_BUILD}`, ['Claude desktop']],
+        ['the same, from an older version', `${ROAMING}\\Claude-3p\\${IN_BUILD}`, ['Claude desktop']],
+        ['Claude desktop with no folder for the build', `${ROAMING}\\Claude\\claude-code\\2.1.301\\claude.exe`, ['Claude desktop']],
     ])('only %s has one: it is named, and that copy is never run', async (_app, file, apps) => {
         const m = windows([file]);
         expect(await check(m)).toMatchObject({ installed: false, fault: 'missing', ownCopies: apps });
@@ -134,12 +143,12 @@ describe('the copies other apps keep for themselves', () => {
     });
 
     it('both have one: both are named, each once, whatever number of versions they keep', async () => {
-        const m = windows([DESKTOP, PACKAGED, DESKTOP.replace('2.1.301', '2.1.302'), EXTENSION, EXTENSION.replace('2.1.300', '2.1.299')]);
+        const m = windows([DESKTOP, PACKAGED, DESKTOP.replace('2.1.358', '2.1.337'), EXTENSION, EXTENSION.replace('2.1.300', '2.1.299')]);
         expect((await check(m)).ownCopies).toEqual(['Claude desktop', 'VS Code']);
     });
 
     it('said only when the program was really found: a folder left behind by an uninstall says nothing', async () => {
-        const left = windows([`${HOME}\\.vscode\\extensions\\anthropic.claude-code-2.1.300-win32-x64\\package.json`, `${ROAMING}\\Claude\\claude-code\\2.1.301\\claude.exe.zst`]);
+        const left = windows([`${HOME}\\.vscode\\extensions\\anthropic.claude-code-2.1.300-win32-x64\\package.json`, `${DESKTOP}.zst`, `${ROAMING}\\Claude\\claude-code\\2.1.358\\b6c7bb2d1f4e\\older\\claude.exe`]);
         expect(await check(left)).not.toHaveProperty('ownCopies');
     });
 
@@ -158,8 +167,13 @@ describe('the copies other apps keep for themselves', () => {
         const m = windows([file], { platform: 'linux', env: { PATH: '/usr/bin', HOME: '/home/client' } });
         expect((await check(m)).ownCopies).toEqual(['VS Code']);
         expect(ownCopies('claude', { platform: 'linux', variable: (n) => m.env[n], isFile: m.ports.isFile, names: m.ports.names! })).toEqual([{ app: 'VS Code', file }]);
-        const desktop = windows(['/home/client/.config/Claude/claude-code/2.1.301/claude'], { platform: 'linux', env: { PATH: '/usr/bin', HOME: '/home/client' } });
-        expect((await check(desktop)).ownCopies).toEqual(['Claude desktop']);
+        // Where the real app put it (2.1.358 of Claude desktop 20.3155.2, on a gateway), and the same under its ordinary folder.
+        for (const folder of ['Claude-3p', 'Claude']) {
+            const own = `/home/client/.config/${folder}/claude-code/2.1.358/b6c7bb2d1f4e/claude`;
+            const desktop = windows([own], { platform: 'linux', env: { PATH: '/usr/bin', HOME: '/home/client' } });
+            expect((await check(desktop)).ownCopies, folder).toEqual(['Claude desktop']);
+            expect(desktop.ran).toEqual([]);
+        }
     });
 
     it('Genie\'s own checks look for them, and the row carries them', () => {
