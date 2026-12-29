@@ -10,6 +10,7 @@ import { AccountKeys } from '../src/main/account-keys.js';
 import { ClaudeSignIns, type ClaudeSignInPorts } from '../src/main/claude-sign-ins.js';
 import { Keychain, type KeyringModule } from '../src/main/keychain.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
+import { besideTheDisk, readLimitInRealTime } from './helpers/disk-and-clock.js';
 
 /**
  * AN IDLE AGENT AND AN ACCOUNT WITH AN API KEY (Tynn #1480 with #1452). It moves with its next work, long after the switch: the key is read
@@ -32,11 +33,8 @@ const textOf = (content: unknown): string => (typeof content === 'string' ? cont
 
 interface Run { readonly account: string | undefined; readonly key: string | null; readonly resume: string | null; readonly prompts: unknown[]; readonly events: DriverEvents }
 
-const realTimeout = setTimeout;
-const disk = (ms = 5) => new Promise((r) => { realTimeout(r, ms); });
 const step = async (ms: number) => { for (let at = 0; at < ms; at += 50) { await vi.advanceTimersByTimeAsync(50); await new Promise((r) => { setImmediate(r); }); } };
-/** The clock goes on beside the disk, 40 s at the most, and then only the disk. */
-const comes = async (done: () => boolean) => { for (let i = 0, end = Date.now() + 15_000; !done() && Date.now() < end; i += 1) { if (i < 800) await step(50); await disk(); } expect(done()).toBe(true); };
+const comes = async (done: () => boolean) => { await besideTheDisk(step, done, 15_000); expect(done()).toBe(true); };
 
 describe('an agent that does nothing, and an account with an API key', { timeout: 60_000 }, () => {
     let dir: string;
@@ -84,7 +82,7 @@ describe('an agent that does nothing, and an account with an API key', { timeout
             };
             return driver;
         };
-        const host = new SessionHost({ userData: dir, driverFor, processTree: tree, stopGraceMs: 0, activeAccount: () => active, threadInAccount: () => 'present', prepareMcpServers: async () => [], accountKey: (account) => keys.forLaunch(account) });
+        const host = new SessionHost({ userData: dir, driverFor, processTree: tree, stopGraceMs: 0, readLater: readLimitInRealTime, activeAccount: () => active, threadInAccount: () => 'present', prepareMcpServers: async () => [], accountKey: (account) => keys.forLaunch(account) });
         hosts.push(host);
         const record: AgentRecord = { ...agentRecord({ id: mintAgentId(), workspaceId: 'workspace', provider: 'claude', name: 'atlas' }), threadId: THREAD, permissions: 'ask' };
         const id: AgentId = record.id;

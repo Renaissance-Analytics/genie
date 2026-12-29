@@ -9,6 +9,7 @@ import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
 import type { DriverEvents, SessionDriver, TurnOutcomeLike } from '../src/core/session.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
 import type { AgentDetail } from '../src/renderer/bridge.js';
+import { besideTheDisk, readLimitInRealTime } from './helpers/disk-and-clock.js';
 
 /**
  * GENIE GOES BACK TO AN ACCOUNT, AND CUTS NOTHING FOR IT (Tynn #1428): each agent follows once it is quiet, however long that takes, and goes
@@ -52,10 +53,6 @@ const endHosts = async (hosts: SessionHost[]): Promise<void> => {
     vi.useRealTimers();
     await ended;
 };
-
-/** The machine's own time, whatever the clock says: what goes through the agent's record on disk takes as long as the disk does. */
-const realTimeout = setTimeout;
-const disk = (ms = 5) => new Promise((r) => { realTimeout(r, ms); });
 
 describe('the way back', { timeout: 60_000 }, () => {
     let dir: string, clock = 0;
@@ -109,7 +106,7 @@ describe('the way back', { timeout: 60_000 }, () => {
             return driver;
         };
         const host: SessionHost = new SessionHost({
-            userData: dir, driverFor, processTree: tree, stopGraceMs: 0, onMovesChanged: () => { changes += 1; }, activeAccount: () => active, threadInAccount: () => 'present',
+            userData: dir, driverFor, processTree: tree, stopGraceMs: 0, readLater: readLimitInRealTime, onMovesChanged: () => { changes += 1; }, activeAccount: () => active, threadInAccount: () => 'present',
             ...(options.blocked ? { launchBlocked: options.blocked } : {}),
         });
         hosts.push(host);
@@ -138,8 +135,8 @@ describe('the way back', { timeout: 60_000 }, () => {
             await new Promise((r) => { setImmediate(r); });
         }
     };
-    /** Something with no time of its own to keep: the clock goes on beside the disk, 20 s at the most, and then only the disk. */
-    const comes = async (done: () => boolean) => { for (let i = 0, end = Date.now() + 10_000; !done() && Date.now() < end; i += 1) { if (i < 400) await step(50); await disk(); } };
+    /** Something with no time of its own to keep. */
+    const comes = (done: () => boolean) => besideTheDisk(step, done);
     const arrives = async (read: () => string, words: string) => { await comes(() => read().includes(words)); expect(read()).toContain(words); };
 
     const SHELL_OVER = task({ event: 'updated', taskId: 'bsh1', toolUseId: 'toolu_sh', status: 'completed' });
