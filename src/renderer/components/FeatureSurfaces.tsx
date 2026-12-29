@@ -626,6 +626,7 @@ export function HostingSurface({ data, onAction, onNavigate, adding: asked, onCl
             </Header>
             {adding?.kind === 'site' ? (
                 <AddSiteForm
+                    key={adding.workspaceId}
                     root={adding.repoPath}
                     defaults={adding.defaults}
                     existingHosts={(hosting?.sites ?? []).map((s) => s.host)}
@@ -651,7 +652,7 @@ export function HostingSurface({ data, onAction, onNavigate, adding: asked, onCl
                 />
             ) : null}
             {adding?.kind === 'service' ? (
-                <AddServiceForm defaults={adding.defaults} problems={adding.problems} consent={adding.consent} workspaceName={workspaceLabel(workspaces, adding.workspaceId)} onSubmit={(form, consent) => onAction({ kind: 'services.create', form, consent })} onCancel={() => onCloseForm?.()} />
+                <AddServiceForm key={adding.workspaceId} defaults={adding.defaults} problems={adding.problems} consent={adding.consent} workspaceName={workspaceLabel(workspaces, adding.workspaceId)} onSubmit={(form, consent) => onAction({ kind: 'services.create', form, consent })} onCancel={() => onCloseForm?.()} />
             ) : null}
             <OnlyLookLine className="border-b border-[var(--border-1)] px-5 py-2" />
             {hosting === null ? (

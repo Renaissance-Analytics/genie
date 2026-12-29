@@ -279,7 +279,7 @@ export function GenieMailPageView(p: GenieMailPageViewProps) {
                             <div data-mail-picked="" className="flex min-h-11 shrink-0 items-center gap-2 border-b border-[var(--border-1)] bg-[var(--bg-1)] py-1.5 pl-3 pr-2 text-[13px]">
                                 <span className="font-semibold text-[var(--fg-1)]">{ticked.length} picked</span>
                                 <span className="ml-auto flex items-center gap-1">
-                                    <HostButton action="mail.delete" of={`picked ${markOf(...[...ticked].sort())}`} during={tools.at} type="button" size="sm" color="red" icon="trash-2" data-action="mail-delete-picked" disabled={ticked.length === 0} run={() => tools.onDelete(ticked)}>Delete</HostButton>
+                                    <HostButton action="mail.delete" of={`picked ${markOf(...[...ticked].sort())}`} refusedOf={`picked ${tools.show ?? 'all'}`} during={tools.at} type="button" size="sm" color="red" icon="trash-2" data-action="mail-delete-picked" disabled={ticked.length === 0} run={() => tools.onDelete(ticked)}>Delete</HostButton>
                                     <Button type="button" size="sm" variant="ghost" icon="x" data-action="mail-pick-end" aria-label="Stop picking" title="Stop picking" onClick={() => tools.onPick(false)} />
                                 </span>
                             </div>
