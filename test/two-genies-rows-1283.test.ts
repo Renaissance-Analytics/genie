@@ -83,6 +83,47 @@ describe('every script that joins two Genies is a row of the gate', () => {
     });
 });
 
+/*
+ * COMPOSER'S PAGE IS ASKED FOR BY NAME: it reads the real getcomposer.org and php.net, so in the full gate it would be as green as
+ * they are reachable. Never in the full list, in both scripts, on a PHP that Genie's own installer brings.
+ */
+describe('composer-page, asked for by name', () => {
+    const names = (list: string | undefined) => (list ?? '').replace(/[',]/g, ' ').split(/\s+/).filter(Boolean);
+    const linuxByName = names(/\nOPT_IN_ROWS=\(([^)]*)\)/.exec(linuxSh)?.[1]);
+    const windowsByName = names(/\n\$OptInRows = @\(([^)]*)\)/.exec(windowsPs1)?.[1]);
+
+    it('CONTROL: the lists of rows asked for by name are found', () => {
+        expect(linuxByName).toContain('toolchain-patch');
+        expect(windowsByName).toContain('toolchain-patch');
+    });
+
+    it('is in both, and in neither full list', () => {
+        expect(linuxByName).toContain('composer-page');
+        expect(windowsByName).toContain('composer-page');
+        expect(linuxRows).not.toContain('composer-page');
+        expect(windowsRows).not.toContain('composer-page');
+    });
+
+    it('Linux: Genie brings the PHP, one that did not come is a red row, and the checks are counted', () => {
+        const body = linuxRow('composer-page');
+        const php = Number(/php="\$\(timeout (\d+) npx tsx scripts\/ci\/test-php\.ts "\$dir"\)" \|\| \{ [^\n]*return 1; \}/.exec(body)?.[1] ?? NaN);
+        const page = Number(/PATH="\$php:\$PATH" on_display timeout (\d+) node scripts\/ci\/counted-row\.mjs composer-page node scripts\/composer-page-cdp\.mjs "\$OUT\/composer-page"/.exec(body)?.[1] ?? NaN);
+        expect(page).toBeGreaterThan(cap('composer-page'));
+        expect(linuxCeiling('composer-page')).toBeGreaterThan(php + page);
+        expect(reaped).toContain('composer-page');
+    });
+
+    it('Windows: the same, with composer.exe built first', () => {
+        const body = windowsFunction('Row-composer-page');
+        const build = body.indexOf('node scripts/build-win-composer.mjs');
+        expect(build).toBeGreaterThan(-1);
+        expect(body.indexOf('npx tsx scripts/ci/test-php.ts')).toBeGreaterThan(build);
+        expect(body).toMatch(/if \(\$LASTEXITCODE -ne 0\) \{ throw 'no PHP/);
+        expect(body).toContain("node scripts/ci/counted-row.mjs 'composer-page' node scripts/composer-page-cdp.mjs (Join-Path $Out 'composer-page')");
+        expect(windowsCeiling('composer-page')).toBeGreaterThan(cap('composer-page'));
+    });
+});
+
 describe('the stand-in Tynn answers for a share link as tynn.ai does', () => {
     it('a link lasts until its end or until it is cancelled: no row is told of a link for one visit', () => {
         const relay = read('two-genies-relay.mjs');
