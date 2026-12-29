@@ -387,7 +387,7 @@ describe('when an agent moves', () => {
     });
     it('its line and the panel say it', () => {
         expect(accountLine({ label: 'Account 2', movesTo: 'Account 1', whenQuiet: true }).words).toBe('Switching to Account 1 when it is quiet');
-        expect(switchingWords(2, 'Account 1', undefined, true)).toBe('2 agents follow to Account 1 when they are quiet');
+        expect(switchingWords(2, 'Account 1', undefined, 'quiet')).toBe('2 agents follow to Account 1 when they are quiet');
     });
 });
 

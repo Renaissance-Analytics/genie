@@ -811,18 +811,23 @@ describe('a reading gives way to an agent that wants to start', () => {
         expect(await reading).toBe('read');
     });
 
-    it('an agent that was to move to that account moves once the folder is free, with no further change of account', async () => {
+    it.each([
+        ['once the folder is free', true],
+        ['after 15 seconds beside a reading that never says it left', false],
+    ])('an agent that was to move to that account moves %s, with no further change of account, and its message waits for that', async (_when, leaves) => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
         const dir = folder(), own = (x: string): AccountRecord => ({ ...studio, id: `account_${x.repeat(32)}`, configDir: `/accounts/${x}` });
         const from = own('1'), to = own('2'), THREAD = '8c2b9a52-3c8e-4f7a-9d61-1378aaaa0002';
         let active = from, processes: ProcessInfo[] = [{ pid: process.pid, ppid: 1, started: 1, name: 'genie-test' }];
         const tree: ProcessTree = { snapshot: () => [...processes], killTree: (all) => { const ids = new Set(all.map((x) => x.pid)); processes = processes.filter((x) => !ids.has(x.pid)); return { killed: all.length, refused: false }; } };
-        const runs: string[] = [];
+        const runs: string[] = [], began: number[] = [], heard: Array<[string, string]> = [];
         const driverFor: DriverFor = (_agent, _cwd, _resume, extras) => () => {
-            const pid = process.pid + 1_000_000 + runs.length + 1;
+            const pid = process.pid + 1_000_000 + runs.length + 1, on = extras!.account!.id;
             let running = false;
-            runs.push(extras!.account!.id);
+            runs.push(on);
+            began.push(Date.now());
             return {
-                start: () => { running = true; processes.push({ pid, ppid: process.pid, started: 3, name: 'claude-fixture' }); }, prompt: () => {}, cancel: () => Promise.resolve(),
+                start: () => { running = true; processes.push({ pid, ppid: process.pid, started: 3, name: 'claude-fixture' }); }, prompt: (content) => { heard.push([on, typeof content === 'string' ? content : JSON.stringify(content)]); }, cancel: () => Promise.resolve(),
                 kill: () => { running = false; processes = processes.filter((x) => x.pid !== pid); }, get running() { return running; }, get cliSessionId() { return THREAD; },
             };
         };
@@ -839,12 +844,25 @@ describe('a reading gives way to an agent that wants to start', () => {
         waits.mockClear();
         active = to;
         host.accountChanged('claude');
+        // It moves with its next work (Tynn #1480), and that is not done on the account it leaves.
+        host.prompt(atlas.id, 'the next thing', 'you');
         await vi.waitFor(() => expect(waits).toHaveBeenCalled());
+        const asked = Date.now();
         await host.moved();
-        expect([runs, h.open['one']!.signal.aborted]).toEqual([[from.id], true]);
-        h.open['one']!.answer('30%'); h.open['one']!.left();
-        await reading;
-        await vi.waitFor(() => expect(runs).toEqual([from.id, to.id]));
+        expect([runs, h.open['one']!.signal.aborted, heard]).toEqual([[from.id], true, []]);
+        const end = async (): Promise<void> => { h.open['one']!.answer('30%'); h.open['one']!.left(); await reading; };
+        if (leaves) await end();
+        else {
+            // Nobody presses or switches anything any more: the wait has an end of its own.
+            await tick(FOLDER_WAIT_MS - 5_000);
+            expect([runs, heard]).toEqual([[from.id], []]);
+            await tick(5_000);
+        }
+        await vi.waitFor(() => expect(runs).toEqual([from.id, to.id]), 10_000);
+        // Then, not at a later look that would come anyhow (30 seconds after the switch).
+        if (!leaves) expect(began[1]! - asked).toBeLessThan(FOLDER_WAIT_MS + 5_000);
+        await vi.waitFor(() => expect(heard).toEqual([[to.id, expect.stringContaining('the next thing')]]), 10_000);
+        if (!leaves) await end();
         await host.moved();
         host.stopAll(); await host.drained(0); await host.settled();
     }, 20_000);
@@ -909,9 +927,10 @@ describe('an account whose agents all rest is read', () => {
         await s.end();
     }, 20_000);
 
-    it('a switch with an idle agent: it moves, and then the account is read, with its process there', async () => {
+    it('a switch, and an idle agent moved now: it moves, and then the account is read, with its process there', async () => {
         const w = await resting();
         w.switchTo();
+        expect(w.host.moveNow('claude')).toBe(1);
         const asked = w.p.soon(w.to, () => w.host.atRestIn('claude', '/accounts/2'));
         await vi.waitFor(() => expect(w.h.began).toEqual(['read 1']), 10_000);
         expect(w.runs.map((r) => r.account)).toEqual([w.from.id, w.to.id]);

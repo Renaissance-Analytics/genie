@@ -216,7 +216,7 @@ export interface ChatThreadView {
     /** The message still arriving ({@link arrivingMessageId}), drawn progressively; `null` = every message is finished. */
     arriving: string | null;
     /** Tynn #1084: the account the agent is really on, and the active one it moves to (core/account-move.ts). Absent = not known. */
-    account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly whenQuiet?: true; readonly restarting?: true; readonly stays?: string };
+    account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly whenQuiet?: true; readonly withWork?: true; readonly restarting?: true; readonly stays?: string };
     /** Tynn #1089: the active account ran out — its line, and the account `Switch to` names (Ask me). */
     activeOut?: import('./active-out.js').ActiveOutView;
 }
@@ -564,7 +564,7 @@ export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, row
         ...(pages?.paged && !more && start === 0 ? { beginning: true } : {}),
         arriving: conversation ? arrivingMessageId(conversation, messages) : null,
         ...(detail?.session?.activeOut ? { activeOut: detail.session.activeOut } : {}),
-        ...(detail?.session?.account ? { account: { label: detail.session.account.label, ...(detail.session.account.movesTo ? { movesTo: detail.session.account.movesTo.label, ...(detail.session.account.movesTo.after ? { after: detail.session.account.movesTo.after } : {}), ...(detail.session.account.movesTo.whenQuiet ? { whenQuiet: true as const } : {}) } : {}), ...(detail.session.account.restarting ? { restarting: true as const } : {}), ...(detail.session.account.stays ? { stays: detail.session.account.stays.why } : {}) } } : {}),
+        ...(detail?.session?.account ? { account: { label: detail.session.account.label, ...(detail.session.account.movesTo ? { movesTo: detail.session.account.movesTo.label, ...(detail.session.account.movesTo.after ? { after: detail.session.account.movesTo.after } : {}), ...(detail.session.account.movesTo.whenQuiet ? { whenQuiet: true as const } : {}), ...(detail.session.account.movesTo.withWork ? { withWork: true as const } : {}) } : {}), ...(detail.session.account.restarting ? { restarting: true as const } : {}), ...(detail.session.account.stays ? { stays: detail.session.account.stays.why } : {}) } } : {}),
     };
 }
 

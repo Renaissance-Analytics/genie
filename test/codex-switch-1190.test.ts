@@ -105,26 +105,35 @@ describe('the active Codex account changes under a running agent', { timeout: 30
         const record: AgentRecord = { ...agentRecord({ id: mintAgentId(), workspaceId: 'w', provider, name: 'atlas' }), threadId: opts.thread === undefined ? THREAD : opts.thread };
         const start = () => { expect(host.start(record, dir)).toEqual({ ok: true }); order.length = 0; };
         const switchTo = (a: AccountRecord) => { active = a; host.accountChanged(provider); };
+        /** The same, and nobody waits for work (Tynn #1480): the person moves them now. */
+        const moveTo = (a: AccountRecord) => { switchTo(a); host.moveNow(provider); };
         const notices = () => host.rowsFor(record.id).map((r) => r.event).filter((e) => e.kind === 'notice').map((e) => (e as { message: string }).message);
         const quiet = async () => { await new Promise((r) => setTimeout(r, 30)); await host.moved(); };
-        return Object.assign(hooks, { host, record, runs, order, whys, start, switchTo, notices, quiet });
+        return Object.assign(hooks, { host, record, runs, order, whys, start, switchTo, moveTo, notices, quiet });
     }
 
-    it('an idle agent goes on with its conversation on the new account, and on the main one again after a switch back', async () => {
+    it('an idle agent goes on with its conversation on the new account with its next work, and on the main one again after a switch back', async () => {
         const w = world();
         w.start();
         w.switchTo(second());
-        await vi.waitFor(() => expect(w.runs).toHaveLength(2));
+        await w.quiet();
+        expect([w.runs.length, w.host.runningIn(own)]).toEqual([1, 0]);
+        w.host.prompt(w.record.id, 'one', 'you');
+        await vi.waitFor(() => expect(said(w.runs[1])).toContain('one'));
         await w.host.moved();
         expect(w.host.runningIn(own)).toBe(1);
+        end(w.runs[1]!);
         w.switchTo(codex());
-        await vi.waitFor(() => expect(w.runs).toHaveLength(3));
+        await w.quiet();
+        expect(w.runs).toHaveLength(2);
+        w.host.prompt(w.record.id, 'two', 'you');
+        await vi.waitFor(() => expect(said(w.runs[2])).toContain('two'));
         expect(w.runs.map((r) => [r.account, r.resume])).toEqual([['Main', THREAD], ['Second', THREAD], ['Main', THREAD]]);
         await w.host.moved();
         expect([w.runs[0]!.killed, w.runs[1]!.killed, w.runs[2]!.killed, w.host.runningIn(own)]).toEqual([true, true, false, 0]);
     });
 
-    it('a busy one finishes first, and until then the panel counts it as still on the old account', async () => {
+    it('a busy one finishes first, and until it moves the panel counts it as still on the old account; done, it moves with its next work', async () => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         const w = world();
         expect(w.host.runningOf('codex')).toBe(0);
@@ -137,7 +146,12 @@ describe('the active Codex account changes under a running agent', { timeout: 30
         expect([w.runs.length, w.runs[0]!.killed]).toEqual([1, false]);
         expect(w.host.stillOn('codex')).toEqual([{ accountId: 'account_legacy_codex', label: 'Main', count: 1 }]);
         w.runs[0]!.events.onTurnEnd?.({ stopReason: 'end_turn', isError: false, raw: 'end_turn' });
-        for (let t = 0; t < COOLING_MS + 5_000 && w.runs.length < 2; t += 50) await vi.advanceTimersByTimeAsync(50);
+        await vi.advanceTimersByTimeAsync(COOLING_MS + 5_000);
+        expect(w.runs).toHaveLength(1);
+        expect(w.host.stillOn('codex')).toEqual([{ accountId: 'account_legacy_codex', label: 'Main', count: 1, withWork: true }]);
+        w.host.prompt(w.record.id, 'the next thing', 'you');
+        await vi.waitFor(() => expect(w.runs).toHaveLength(2), WAIT);
+        await vi.waitFor(() => expect(said(w.runs[1])).toContain('the next thing'), WAIT);
         expect(w.runs.map((r) => [r.account, r.resume])).toEqual([['Main', THREAD], ['Second', THREAD]]);
         expect(w.host.stillOn('codex')).toEqual([]);
     });
@@ -170,12 +184,16 @@ describe('the active Codex account changes under a running agent', { timeout: 30
         expect([w.runs.map((r) => r.account), said(w.runs[1]).includes('and back'), said(w.runs[2]).includes('and back')]).toEqual([['Main', 'Second', 'Main'], false, true]);
     });
 
-    it('nothing said: Codex takes nothing mid-turn, so it moves at once and does not wait out Cooling', async () => {
+    it('nothing said: it stays; and Codex takes nothing mid-turn, so its next work moves it at once and does not wait out Cooling', async () => {
         vi.useFakeTimers(FAKE);
         const w = world();
         await spoken(w);
         w.switchTo(second());
-        await vi.waitFor(() => expect(w.runs).toHaveLength(2), WAIT);
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(w.runs).toHaveLength(1);
+        w.host.prompt(w.record.id, 'the next thing', 'you');
+        // Cooling is 15 seconds from the turn's end.
+        for (let t = 0; t < 5_000 && w.runs.length < 2; t += 50) { await vi.advanceTimersByTimeAsync(50); await new Promise((r) => { setImmediate(r); }); }
         expect(w.runs.map((r) => r.account)).toEqual(['Main', 'Second']);
     });
 
@@ -186,7 +204,7 @@ describe('the active Codex account changes under a running agent', { timeout: 30
         let kept: unknown = null;
         // As the composer sends it (start-on-demand.ts): an agent with no session is started first, and a refusal sends nothing.
         w.onStop = () => { delete w.onStop; queueMicrotask(() => { const up = w.host.start(w.record, dir); kept = up.ok ? w.host.promptWith(w.record.id, 'in between', [], 'you') : up; }); };
-        w.switchTo(second());
+        w.moveTo(second());
         await arrives(() => w.runs[1], 'in between');
         expect(kept).toEqual({ ok: true });
         expect(said(w.runs[1]).split('in between')).toHaveLength(2);
@@ -280,7 +298,7 @@ describe('the active Codex account changes under a running agent', { timeout: 30
     it('a conversation Genie could not look for: the agent is not stopped, and the person sees why', async () => {
         const w = world({ store: () => 'indeterminate' });
         w.start();
-        w.switchTo(second());
+        w.moveTo(second());
         await vi.waitFor(() => expect(w.notices()).toHaveLength(1));
         await w.quiet();
         expect([w.runs.length, w.runs[0]!.killed, w.host.probe(w.record.id)?.running]).toEqual([1, false, true]);
@@ -294,7 +312,7 @@ describe('the active Codex account changes under a running agent', { timeout: 30
         const w = world({ store: () => there });
         w.start();
         there = 'absent';
-        w.switchTo(second());
+        w.moveTo(second());
         await vi.waitFor(() => expect(w.runs).toHaveLength(2));
         expect(w.runs.map((r) => [r.account, r.resume])).toEqual([['Main', THREAD], ['Second', null]]);
         await w.quiet();
@@ -304,7 +322,7 @@ describe('the active Codex account changes under a running agent', { timeout: 30
     it('an account that cannot share the conversations: asked before anything is stopped, a forced and a fresh restart too', async () => {
         const w = world({ ready: (a) => (a.configDir === undefined ? null : 'Second: refused') });
         w.start();
-        w.switchTo(second());
+        w.moveTo(second());
         await vi.waitFor(() => expect(w.notices()).toHaveLength(1));
         expect(w.host.stillOn('codex')).toMatchObject([{ label: 'Main', count: 1, stays: 'the folder of Second does not lead to the chats on this computer' }]);
         expect(w.notices()[0]).toContain('Switch to another Codex account');
@@ -321,7 +339,7 @@ describe('the active Codex account changes under a running agent', { timeout: 30
     it('its links are made again before the conversation is looked for through them', async () => {
         const w = world({ ready: () => null });
         w.start();
-        w.switchTo(second());
+        w.moveTo(second());
         await vi.waitFor(() => expect(w.runs).toHaveLength(2));
         expect(w.order.slice(0, 3)).toEqual(['ready Second', 'asked codex', 'stopped']);
     });
@@ -329,7 +347,7 @@ describe('the active Codex account changes under a running agent', { timeout: 30
     it('an agent nobody has spoken to has no conversation to lose: it starts on the new account', async () => {
         const w = world({ store: () => 'absent', thread: null });
         w.start();
-        w.switchTo(second());
+        w.moveTo(second());
         await vi.waitFor(() => expect(w.runs).toHaveLength(2));
         expect(w.runs[1]).toMatchObject({ account: 'Second', resume: null });
     });
@@ -351,6 +369,8 @@ describe('the active Codex account changes under a running agent', { timeout: 30
         let signingIn: string | null = null;
         const w = world({ blocked: () => signingIn });
         w.start();
+        w.host.prompt(w.record.id, 'work', 'you');
+        w.runs[0]!.events.onUpdate?.({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Looking' } });
         signingIn = 'signing in';
         w.switchTo(second());
         await w.quiet();

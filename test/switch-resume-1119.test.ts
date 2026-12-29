@@ -155,7 +155,7 @@ describe('an account move with background agents and a scheduled job (Tynn #1119
         } finally { vi.useRealTimers(); }
     });
 
-    it('background agents that ended before it moved are not named, and a scheduled job alone asks nothing of it', async () => {
+    it('background agents that ended before it moved are not named, and a scheduled job alone neither moves it nor asks anything of it (Tynn #1480)', async () => {
         try {
             const w = await idleWithBackground(true);
             w.switchTo(B);
@@ -163,17 +163,21 @@ describe('an account move with background agents and a scheduled job (Tynn #1119
             expect(w.drivers).toHaveLength(1);
             w.drivers[0]!.events.onUpdate?.(agentEnded(SUB1.id));
             w.drivers[0]!.events.onUpdate?.(agentEnded(SUB2.id));
-            await stepUntil(() => w.drivers.length === 2, COOLING_MS + 5_000);
+            await stepUntil(() => w.drivers.length === 2, COOLING_MS + 60_000);
+            expect(w.drivers).toHaveLength(1);
+            w.host.prompt(w.record.id, 'the next thing', 'you');
+            await stepUntil(() => w.drivers.length === 2, 5_000);
             expect(w.drivers).toHaveLength(2);
             vi.useRealTimers();
-            await vi.waitFor(() => expect(w.host.rowsFor(w.record.id).some((r) => r.event.kind === 'notice' && r.event.chat === true)).toBe(true), { timeout: 5_000 });
+            await vi.waitFor(() => expect(w.said(1)).toContain('the next thing'), { timeout: 5_000 });
             await w.host.deliverOwed(w.record.id);
             expect(w.drivers[1]!.account?.id).toBe(B.id);
-            expect(w.drivers[1]!.prompts).toEqual([]);
+            expect(w.drivers[1]!.prompts).toHaveLength(1);
+            expect(w.said(1)).not.toContain('SendMessage');
         } finally { vi.useRealTimers(); }
     });
 
-    it('CONTROL of the wait: with no background work the same idle agent moves once Cooling is over', async () => {
+    it('CONTROL: with no background agent the same idle agent stays, Cooling over or not, until it has work (Tynn #1480)', async () => {
         try {
             const w = world();
             w.host.start(w.record, dir);
@@ -182,7 +186,10 @@ describe('an account move with background agents and a scheduled job (Tynn #1119
             vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
             w.drivers[0]!.events.onTurnEnd?.(REPLIED);
             w.switchTo(B);
-            await stepUntil(() => w.drivers.length === 2, COOLING_MS + 5_000);
+            await stepUntil(() => w.drivers.length === 2, COOLING_MS + 60_000);
+            expect(w.drivers).toHaveLength(1);
+            w.host.prompt(w.record.id, 'the next thing', 'you');
+            await stepUntil(() => w.drivers.length === 2, 5_000);
             expect(w.drivers).toHaveLength(2);
         } finally { vi.useRealTimers(); }
     });
@@ -246,7 +253,8 @@ describe('an account move with background agents and a scheduled job (Tynn #1119
         w.host.start(w.record, dir);
         await vi.waitFor(() => expect(w.drivers).toHaveLength(1));
         w.switchTo(B);
-        await vi.waitFor(() => expect(w.drivers).toHaveLength(2));
+        w.host.prompt(w.record.id, 'the next thing', 'you');
+        await vi.waitFor(() => expect(w.said(1)).toBe('the next thing'));
         await flush();
         expect(w.said(1)).not.toMatch(/SendMessage|CronCreate/);
     });

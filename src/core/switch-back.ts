@@ -125,7 +125,7 @@ export function followWords(agents: readonly Follower[]): string {
 }
 export const backWords = (label: string, window: string | null): string => `Back on ${label}: its ${limitName(window)} has reset.`;
 /** In the chat of an agent that has not followed yet. */
-export const followsWords = (back: string): string => `${back} This agent follows when it is quiet.`;
+export const followsWords = (back: string, withWork = false): string => `${back} This agent follows ${withWork ? 'with its next work' : 'when it is quiet'}.`;
 
 interface Account { readonly id: string; readonly provider: string; readonly label: string; readonly signedIn?: boolean | null; readonly payment?: AccountPayment }
 
