@@ -40,6 +40,19 @@ export function PaidUsageRead({ of, perUse, unread, reading, onCheck }: { readon
     );
 }
 
+/** Longer than this, the rest of a reason is behind Show all. */
+const SHORT = 300;
+/** Why a test failed, in the provider's words, which can be long. */
+function WhyItFailed({ reason }: { readonly reason: string }) {
+    const [whole, setWhole] = useState(false), long = reason.length > SHORT;
+    return (
+        <>
+            <span data-account-test="failed" role="alert" className="max-w-full text-[var(--danger)] [overflow-wrap:anywhere]">{long && !whole ? `${reason.slice(0, SHORT).trimEnd()}…` : reason}</span>
+            {long ? <Button type="button" size="xs" variant="ghost" data-action="account-test-whole" aria-expanded={whole} onClick={() => setWhole((w) => !w)}>{whole ? 'Show less' : 'Show all'}</Button> : null}
+        </>
+    );
+}
+
 /** An account on somebody's cloud (Tynn #752), or with an API key (Tynn #1452), has no usage to read: where it is, and one turn to try it, which says that it costs. */
 export function CloudAccountTry({ account, onTest }: { readonly account: Pick<AccountView, 'id' | 'test'> & Partial<Pick<AccountView, 'cloud'>>; readonly onTest?: (() => unknown) | undefined }) {
     const { test } = account;
@@ -47,7 +60,7 @@ export function CloudAccountTry({ account, onTest }: { readonly account: Pick<Ac
         <div data-account-cloud="" className="flex min-w-0 flex-col items-start gap-1 text-[11px] text-[var(--fg-3)]">
             {account.cloud ? <span className="max-w-full [overflow-wrap:anywhere]">{account.cloud}</span> : null}
             {test?.state === 'works' ? <span data-account-test="works" role="status" className="max-w-full text-[var(--success)] [overflow-wrap:anywhere]">{`It works${test.model === null ? '.' : `. Claude Code started on ${test.model}.`}`}</span> : null}
-            {test?.state === 'failed' ? <span data-account-test="failed" role="alert" className="max-w-full text-[var(--danger)] [overflow-wrap:anywhere]">{test.reason}</span> : null}
+            {test?.state === 'failed' ? <WhyItFailed key={test.at} reason={test.reason} /> : null}
             {onTest ? (
                 <HostButton action="accounts.test" of={account.id} underWay={test?.state === 'running'} type="button" size="xs" variant="ghost" icon="circle-play" data-action="account-test" run={onTest}
                     title="Asks for one word on this account. It is billed like any other turn.">

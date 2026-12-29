@@ -36,6 +36,9 @@ const TEST_MS = 2 * 60_000;
 const CUT_MS = 2_000;
 /** How long whoever needs the account's folder waits for that process, at most. */
 const GONE_MS = 15_000;
+/** What a provider says is kept whole, but not without end. */
+const MOST_CHARS = 4_000;
+const bounded = (text: string): string => (text.length > MOST_CHARS ? `${text.slice(0, MOST_CHARS)}…` : text);
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 /** The smallest model the account names, by its family; none named, Claude Code's own choice. Anthropic itself has them all. */
 const smallest = (place: CloudPlace | undefined): string | undefined => [...MODEL_FAMILIES].reverse().find((family) => place === undefined || place.models?.[family] !== undefined);
@@ -76,7 +79,7 @@ export function testCloudAccount(options: CloudTestOptions): Promise<CloudTestRe
                     const u = update as { _meta?: Record<string, unknown>; sessionUpdate?: unknown; content?: { text?: unknown } };
                     const used = u._meta?.[MODEL_META];
                     if (typeof used === 'string' && used !== '') model = used;
-                    if (u.sessionUpdate === 'agent_message_chunk' && typeof u.content?.text === 'string') said = (said + u.content.text).slice(0, 300);
+                    if (u.sessionUpdate === 'agent_message_chunk' && typeof u.content?.text === 'string') said = bounded(said + u.content.text);
                 },
                 onTurnEnd: (outcome: TurnOutcome) => {
                     if (!outcome.isError) { finish({ ok: true, model }, USAGE_END_MS); return; }

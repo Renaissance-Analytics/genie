@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
@@ -286,7 +286,9 @@ describe('an agent on such an account finds it (Tynn #1460)', () => {
         expect(azureForAgents(root)).toBe(bin);
         writeFileSync(join(root, 'azure-cli.json'), JSON.stringify({ version: '2.95.0' }));
         expect(azureForAgents(root)).toBeNull();
-        writeFileSync(join(root, 'azure-cli.json'), JSON.stringify({ version: '../azure-cli-2.94.1' }));
+        writeFileSync(join(root, 'azure-cli.json'), JSON.stringify({ version: '/../azure-cli-2.94.1' }));
+        // THE CONTROL: that name does lead to the one that is there.
+        expect(existsSync(join(root, 'azure-cli-/../azure-cli-2.94.1', 'bin'))).toBe(true);
         expect(azureForAgents(root)).toBeNull();
         expect(azureForAgents(temp())).toBeNull();
     });

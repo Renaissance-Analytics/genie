@@ -76,6 +76,13 @@ describe('one small paid turn (Tynn #752)', () => {
         expect(r).toMatchObject({ ok: false });
         expect((r as { reason: string }).reason).toContain('no such model there');
     }, 30_000);
+    it('what the provider said is kept whole; one without end is cut, and ends in a sign that it was', async () => {
+        const said = `API Error: ${'not allowed here '.repeat(40)}Ask the administrator.`;
+        expect(((await tryIt(standIn({ error: 'model_not_found', text: said }).script, AWS)) as { reason: string }).reason).toContain(said);
+        const cut = ((await tryIt(standIn({ error: 'model_not_found', text: 'x'.repeat(100_000) }).script, AWS)) as { reason: string }).reason;
+        expect(cut.length).toBeLessThan(5_000);
+        expect(cut.endsWith('x…')).toBe(true);
+    }, 60_000);
 
     describe('on an account with an API key (Tynn #1452)', () => {
         const KEY = 'made-up-key-one-1452';
@@ -189,7 +196,10 @@ describe('a cloud account has no usage to read (Tynn #752)', () => {
         const read = vi.fn(async () => ({}) as never);
         const probes = new UsageProbes({ read, canRead: () => null, lastReadingAt: () => null, offer: () => {}, changed: () => {}, now: () => 0 });
         for (const ask of [{}, { manual: true }, { atOnce: true }]) expect(await probes.request(cloudAccount(), ask)).toBe('skipped');
-        expect(await probes.soon(cloudAccount(), async () => {})).toBe('skipped');
+        // Nor does its row say that one is coming: nothing is waited for.
+        const rests = vi.fn(async () => {});
+        expect(await probes.soon(cloudAccount(), rests)).toBe('skipped');
+        expect(rests).not.toHaveBeenCalled();
         expect(read).not.toHaveBeenCalled();
         const { cloud: _cloud, ...plain } = cloudAccount({ method: 'console' });
         await probes.request(plain, { manual: true });
@@ -318,6 +328,21 @@ describe('on the page (Tynn #752)', () => {
         expect(button.textContent).toBe('Test: one small paid turn');
         await act(async () => { button.click(); });
         expect(onAct).toHaveBeenCalledWith({ kind: 'test-account', id: 'account_1' });
+    });
+    it('a long reason ends in a sign that it was cut, and Show all shows the rest', async () => {
+        const reason = `The test turn failed: ${'not allowed here '.repeat(40)}Ask the administrator.`;
+        const said = () => row().querySelector('[data-account-test="failed"]')!, whole = () => row().querySelector<HTMLButtonElement>('[data-action="account-test-whole"]');
+        draw({ tests: { account_1: { state: 'failed', reason, at: 1 } } });
+        expect(said().textContent!.length).toBeLessThan(310);
+        expect(said().textContent!.endsWith('…')).toBe(true);
+        expect(whole()!.textContent).toBe('Show all');
+        await act(async () => { whole()!.click(); });
+        expect(said().textContent).toBe(reason);
+        expect(whole()!.textContent).toBe('Show less');
+        // THE CONTROL: a short one is whole, with nothing to press.
+        draw({ tests: { account_1: { state: 'failed', reason: 'No such model there.', at: 2 } } });
+        expect(said().textContent).toBe('No such model there.');
+        expect(whole()).toBeNull();
     });
     it('shows it running, what answered, and why it failed', () => {
         draw({ tests: { account_1: { state: 'running' } } });

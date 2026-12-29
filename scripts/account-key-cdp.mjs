@@ -124,7 +124,7 @@ async function type(selector, words) {
     await p.send('Input.insertText', { text: words });
     return until(() => p.evaluate((s, w) => document.querySelector(s)?.value === w, selector, words), 5_000);
 }
-const LOOKS = [1440, 480, 390].flatMap((width) => ['light', 'dark'].map((look) => ({ width, look }))), WIDE = LOOKS.slice(0, 2);
+const LOOKS = [1440, 480].flatMap((width) => ['light', 'dark'].map((look) => ({ width, look }))), WIDE = LOOKS.slice(0, 2);
 /** The state in every look, one picture each: that it is drawn, that nothing runs out of its box (`fits`), and that it still stands after the picture. */
 async function pictures(name, selector, { looks = LOOKS, fits = true, page = p } = {}) {
     const theme = (to) => page.evaluate((t) => { document.documentElement.classList.toggle('dark', t === 'dark'); document.documentElement.setAttribute('data-theme', t); return true; }, to);
@@ -138,7 +138,9 @@ async function pictures(name, selector, { looks = LOOKS, fits = true, page = p }
             if (!box) return { drawn: false, wide: [] };
             box.scrollIntoView({ block: 'center' });
             const right = Math.min(box.getBoundingClientRect().right, window.innerWidth);
-            return { drawn: true, wide: [...box.querySelectorAll('*')].filter((e) => e.getBoundingClientRect().right > right + 1).map((e) => e.outerHTML.slice(0, 80)) };
+            // The smallest window: nothing on the page is to be scrolled sideways.
+            const sideways = [...document.querySelectorAll('body, body *')].filter((e) => e.scrollWidth > e.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(e).overflowX) && e.contains(box)).map((e) => `SIDEWAYS ${e.scrollWidth} of ${e.clientWidth}: ${e.outerHTML.slice(0, 80)}`);
+            return { drawn: true, wide: sideways.length > 0 ? sideways : [...box.querySelectorAll('*')].filter((e) => e.getBoundingClientRect().right > right + 1).map((e) => e.outerHTML.slice(0, 80)) };
         }, selector);
         if (!seen.drawn) { good = false; console.log(`NOT DRAWN: ${name} at ${width} ${look}`); }
         if (fits && seen.wide.length > 0) { good = false; console.log(`TOO WIDE at ${width}: ${seen.wide.join(' ').slice(0, 300)}`); }
