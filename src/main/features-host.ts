@@ -237,7 +237,7 @@ export class HostFeatures {
             if (isInboxRead(action)) try { return await this.#readInbox(action, context, caller); } finally { caller.pending--; }
             // Same-caller actions see the last committed view, including after a refusal. Other callers never wait here.
             // A Stop cannot queue behind the run it stops: it is answered at once, outside the caller's queue.
-            if (action.kind === 'toolchain.stopCheck') return await this.#act(action, context, caller);
+            if (action.kind === 'toolchain.stopCheck') try { return await this.#act(action, context, caller); } finally { caller.pending--; }
             return await caller.queue.run(action.kind, async () => {
                 try {
                     this.#check(context);
