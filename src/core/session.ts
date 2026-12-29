@@ -2177,7 +2177,7 @@ export class AgentSession {
         // Instruction text is never drawn: one line says it was sent (Tynn #615).
         if (held !== null) void this.#emitRow(heldShownAs !== null ? { kind: 'notice', level: 'info', message: heldShownAs } : promptRow(held, 'genie', null, {}));
         if (record && command) void this.#emitRow(commandRow(text));
-        else if (record) { const kept = this.#keptImages(sent); const row = promptRow(text, by, sent, context, kept.refs); void this.#emitRow(row.kind === 'message' ? { ...row, promptId: id } : row, kept.files); }
+        else if (record) { const kept = this.#keptImages(sent); void this.#emitRow(promptRow(text, by, sent, context, kept.refs, id), kept.files); }
         // A provider that DOES echo it is not recorded twice (see `#handle`) — the carry-over and held text above it included.
         this.#echo = `${above}${handed}`;
         this.#echoSeen = '';
@@ -2501,8 +2501,7 @@ export class AgentSession {
      */
     noteUnread(provider: string, chat: string | null): number {
         const left = this.#handed.leave(this.#stopAskedBy !== null || this.#needsNewDriver);
-        for (const { prompt: p, since, nth } of left) void this.#emitRow({
-            kind: 'prompt_delivery', id: p.id, status: 'unsettled',
+        for (const { prompt: p, since, nth } of left) void this.#emitRow({ kind: 'prompt_delivery', id: p.id, status: 'unsettled',
             given: { provider, chat: this.cliSessionId ?? chat, since, nth, ...(p.opening ? { opening: true as const } : {}), ...(this.#carryQueue ? { carry: true as const } : {}) },
             ...(p.kept ? {} : { prompt: { by: p.by, text: p.text, content: p.sent?.content ?? null, ...(p.sent && p.sent.attachments.length > 0 ? { attachments: p.sent.attachments } : {}), ...(p.mail && p.mail.length > 0 ? { mail: p.mail } : {}) } }),
         });
@@ -3555,12 +3554,12 @@ function commandRow(text: string): GenieRow {
     return { kind: 'notice', level: 'info', message: `Ran ${text.trim()}` };
 }
 
-function promptRow(text: string, by: string | null, sent: { attachments: readonly string[] } | null, context: PromptContext, kept: readonly AttachmentRef[] = []): GenieRow {
+function promptRow(text: string, by: string | null, sent: { attachments: readonly string[] } | null, context: PromptContext, kept: readonly AttachmentRef[] = [], id?: string): GenieRow {
     const attachments = sent && sent.attachments.length > 0 ? { attachments: sent.attachments, ...(kept.length > 0 ? { attachmentRefs: kept } : {}) } : {};
-    const mail = context.mail && context.mail.length > 0 ? { mail: context.mail } : {};
+    const mail = context.mail && context.mail.length > 0 ? { mail: context.mail } : {}, own = id === undefined ? {} : { promptId: id };
     return by === null || by === 'you'
-        ? { kind: 'message', speaker: 'you', peerName: null, text, ...attachments }
-        : { kind: 'message', speaker: 'peer', peerName: by, text, ...attachments, ...mail, ...(context.foldedAs === undefined ? {} : { foldedAs: context.foldedAs }) };
+        ? { kind: 'message', speaker: 'you', peerName: null, text, ...attachments, ...own }
+        : { kind: 'message', speaker: 'peer', peerName: by, text, ...attachments, ...mail, ...own, ...(context.foldedAs === undefined ? {} : { foldedAs: context.foldedAs }) };
 }
 
 /**

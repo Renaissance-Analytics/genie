@@ -3539,7 +3539,7 @@ export class SessionHost {
      * provider alive, so the owner had agents they could not stop AND a capacity figure that
      * never came back down.
      */
-    stop(agentId: AgentId, options: { graceful?: boolean } = {}): boolean {
+    stop(agentId: AgentId, options: { graceful?: boolean; /** Genie ends: nothing is looked up or written behind it. */ ending?: boolean } = {}): boolean {
         const entry = this.#running.get(agentId);
         if (!entry) return this.#waitingStarts?.stop(agentId) ?? false;
 
@@ -3575,7 +3575,7 @@ export class SessionHost {
             });
         };
         // Once it has ended. Genie ending has no time for it: its next start does it (`deliverOwed`).
-        if (unread > 0 && !this.#shutdownPending) void this.#inOrder(agentId, async () => {
+        if (unread > 0 && options.ending !== true && !this.#shutdownPending) void this.#inOrder(agentId, async () => {
             await ending;
             const { rows } = await this.#inTime(async () => { await this.settled(agentId); return againWhenHeld(() => readPromptRows(this.#store(), agentId)); });
             await this.#settleUnread(agentId, rows);
@@ -4032,7 +4032,7 @@ export class SessionHost {
     stopAll(onLeft?: (left: number) => void): Promise<void> {
         this.#waitingStarts?.stopAll();
         const ids = [...this.#running.keys()];
-        for (const id of ids) this.stop(id, { graceful: false });
+        for (const id of ids) this.stop(id, { graceful: false, ending: true });
         /*
          * WHEN THEY HAVE ENDED (genie#1201). With Genie's asynchronous process tree a stop's reap and verification finish
          * after this returns — off main, so the window keeps answering — and restart-to-install says how many are still
