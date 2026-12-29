@@ -24,6 +24,8 @@ const THREAD = '8c2b9a52-3c8e-4f7a-9d61-1e0f2a3b4c5d';
 const PROVIDERS = ['claude', 'codex'] as const;
 type Provider = (typeof PROVIDERS)[number];
 const REPLIED: TurnOutcomeLike = { stopReason: 'end_turn', isError: false, raw: 'end_turn' };
+/** What a background command may hold the move for (Tynn #1542), and a little more. */
+const HELD_MS = 30 * 60_000 + 5_000;
 const COOLED_MS = 16_000, LONG_MS = 120_000, GAP_MS = 1_500;
 
 const textOf = (content: unknown): string => (Array.isArray(content)
@@ -125,7 +127,7 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
         return { A, B, host, runs, start, switchTo, goBack, of, said, account, chat };
     }
 
-    const fake = () => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); };
+    const fake = (...also: 'Date'[]) => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', ...also] }); };
     /** Steps the faked clock, letting the file reads and writes each step starts go on. */
     const step = async (ms: number, done: () => boolean = () => false) => {
         for (const end = clock + ms; clock < end && !done();) {
@@ -223,12 +225,12 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
         });
     });
 
-    it('its background command is kept until it moves, and what the move ended is told with the work, in the same turn', async () => {
-        fake();
+    it('its background command holds it for 30 minutes (Tynn #1542) and is kept until it moves, and what the move ended is told with the work, in the same turn', async () => {
+        fake('Date');
         const w = world(), id = w.start();
         await worked(w, id, ...shell);
         w.switchTo(w.B);
-        await step(LONG_MS);
+        await step(HELD_MS);
         expect([w.runs.length, w.runs[0]!.killed]).toEqual([1, false]);
         waits(w, id);
         w.host.prompt(id, 'the next thing', 'you');
@@ -240,12 +242,12 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
     });
 
     it('its chat is not on the other account: it starts a new one there, and what cannot go on is told with the work, in the same turn', async () => {
-        fake();
+        fake('Date');
         // Only there: an agent whose chat is nowhere waits at its own start for what Genie recorded of it.
         const w = world({ chat: (configDir) => (configDir?.endsWith('/2') === true ? 'absent' : 'present') }), id = w.start();
         await worked(w, id, ...shell);
         w.switchTo(w.B);
-        await step(LONG_MS);
+        await step(HELD_MS);
         expect(w.runs).toHaveLength(1);
         w.host.prompt(id, 'the next thing', 'you');
         await arrives(() => w.said(w.runs[1]), 'the next thing');
@@ -254,22 +256,25 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
         expect(times(w.said(w.runs[1]), 'None of it can be resumed from this conversation.')).toBe(1);
     });
 
-    it('its own background agent at work is work: it moves within moments, though its turn is over', async () => {
+    it('its own background agent at work is work, and holds it (Tynn #1542): moved now, it is told of it with no word from the person', async () => {
         fake();
         const w = world(), id = w.start();
         await worked(w, id, subagent);
         w.switchTo(w.B);
+        await step(3_000);
+        expect(w.runs).toHaveLength(1);
+        w.host.moveNow('claude');
         await step(3_000, () => w.runs.length === 2);
         expect(w.runs[1]?.account).toBe('Account 2');
         await arrives(() => w.said(w.runs[1]), SUB.id);
     });
 
     it('a job or a command of its own opens a turn: that turn moves after its first step, and carries on', async () => {
-        fake();
+        fake('Date');
         const w = world(), id = w.start();
         await worked(w, id, ...shell);
         w.switchTo(w.B);
-        await step(LONG_MS);
+        await step(HELD_MS);
         expect(w.runs).toHaveLength(1);
         w.runs[0]!.events.onUpdate?.(build);
         await step(2_000);

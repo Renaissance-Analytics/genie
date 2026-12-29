@@ -22,8 +22,8 @@ import { besideTheDisk, readLimitInRealTime } from './helpers/disk-and-clock.js'
  * the account?"). An agent moved only when all its work was over, so one that is always busy stayed on the old account for hours.
  *
  * Now each that works moves at the end of the tool call it is in, and after 30 seconds at the latest (one that does nothing goes with its
- * next work: test/idle-waits-1480.test.ts); its background agents, shells and
- * scheduled jobs are handed to the new run; and the header and the chat say each step: switching, restarting, running, or why not.
+ * next work: test/idle-waits-1480.test.ts); one with background agents or shells at work is held by them
+ * (Tynn #1542, test/switch-keeps-helpers-1542.test.tsx), and what a move does cut is handed to the new run; and the header and the chat say each step: switching, restarting, running, or why not.
  *
  * The clock is faked for setTimeout only; `clock` counts what it was stepped by. Fixtures name no person.
  */
@@ -272,7 +272,7 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
         });
     });
 
-    it('one mid-turn, one with a background agent and one mid-turn with a background shell are all on the new account within 30 seconds, on their conversations, and told what was stopped', async () => {
+    it('one mid-turn is on the new account within 30 seconds; one with a background agent and one with a background shell are held by them (Tynn #1542), and "Move now" moves both, on their conversations, told what was stopped', async () => {
         fake();
         const w = world(), ids = [w.start('atlas'), w.start('wren'), w.start('kora')];
         for (const id of ids) w.host.prompt(id, 'work', 'you');
@@ -281,8 +281,11 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
         for (const u of shell) w.of(ids[2]!)[0]!.events.onUpdate?.(u);
         w.of(ids[1]!)[0]!.events.onTurnEnd?.(REPLIED);
         w.switchTo(w.B);
+        await step(STEP_S * 1_000 + ids.length * GAP_MS);
+        expect(ids.map((id) => w.of(id).length)).toEqual([2, 1, 1]);
+        expect(w.host.moveNow('claude')).toBe(2);
         const all = () => ids.every((id) => w.of(id).length === 2);
-        await step(STEP_S * 1_000 + ids.length * GAP_MS, all);
+        await step(ids.length * GAP_MS + 1_000, all);
         expect(ids.map((id) => w.of(id).map((r) => [r.account, r.resume]))).toEqual(ids.map(() => [['Account 1', THREAD], ['Account 2', THREAD]]));
         await arrives(() => w.said(w.of(ids[0]!)[1]), 'carry on from where you left off');
         await arrives(() => w.said(w.of(ids[1]!)[1]), `${SUB.id}: ${SUB.description}`);
@@ -363,7 +366,7 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
         w.runs[0]!.events.onUpdate?.(subagent);
         w.host.cancel(id);
         w.runs[0]!.events.onTurnEnd?.({ stopReason: 'cancelled', isError: false, raw: 'cancelled' });
-        w.switchTo(w.B);
+        w.moveTo(w.B);
         await step(STEP_S * 1_000 + 2_000, () => w.runs.length === 2);
         expect(w.runs[1]?.account).toBe('Account 2');
         await step(3_000);

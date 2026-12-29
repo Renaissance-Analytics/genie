@@ -139,12 +139,13 @@ describe('an account move with background agents and a scheduled job (Tynn #1119
     /** Steps the faked clock until `done`, letting what each timer starts run (the move awaits a stop, then starts). */
     const stepUntil = async (done: () => boolean, maxMs: number) => { for (let t = 0; t < maxMs && !done(); t += 50) await vi.advanceTimersByTimeAsync(50); };
 
-    it('a switch does not wait for two background agents (Tynn #1248): Cooling over, it moves and hands both over', async () => {
+    it('a switch waits for two background agents (Tynn #1542), Cooling over or not; "Move now" does not, and hands both over', async () => {
         try {
             const w = await idleWithBackground(true);
             w.switchTo(B);
-            await vi.advanceTimersByTimeAsync(COOLING_MS - 2_000);
+            await vi.advanceTimersByTimeAsync(COOLING_MS + 60_000);
             expect(w.drivers).toHaveLength(1);
+            expect(w.host.moveNow('claude')).toBe(1);
             await stepUntil(() => w.drivers.length === 2, 5_000);
             expect(w.drivers).toHaveLength(2);
             expect(w.drivers[1]!.account?.id).toBe(B.id);
