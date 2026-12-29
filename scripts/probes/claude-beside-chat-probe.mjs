@@ -44,12 +44,17 @@ function answer(body) {
     const has = (...any) => any.find((n) => names.includes(n));
     const words = last?.role === 'user' && !(Array.isArray(last.content) && last.content.some((b) => b.type === 'tool_result')) ? textOf(last.content) : '';
     const asked = /DO_(HELPER|BACK|LONG|SEND|READ)<([^>]*)>/.exec(words);
+    // SendMessage is not among the first tools: it is looked up, as a model does, and then called.
+    const before = body.messages?.at(-2), looked = Array.isArray(before?.content) && before.content.some((b) => b.type === 'tool_use' && b.name === 'ToolSearch');
+    const wanted = looked ? /DO_SEND<([^>]*)>/.exec(textOf(body.messages.findLast((m) => m.role === 'user' && textOf(m.content).includes('DO_SEND<'))?.content))?.[1] : undefined;
+    const send = (to) => ({ tool: 'SendMessage', input: { to, summary: 'one more question', message: 'What did you find?' } });
+    if (wanted) return send(wanted);
     const helper = has('Agent', 'Task'), shell = has('Bash', 'PowerShell');
     if (asked) {
         const [, what, arg] = asked;
         if ((what === 'HELPER' || what === 'BACK') && helper) return { tool: helper, input: { description: `helper ${arg}`, prompt: `You are HELPERWORDS_${arg}`, subagent_type: 'general-purpose', run_in_background: what === 'BACK' } };
         if (what === 'LONG' && shell) return { tool: shell, input: { command: `node -e "console.log('LONG_${arg} '.repeat(20000))"`, description: 'print much' } };
-        if (what === 'SEND' && has('SendMessage')) return { tool: 'SendMessage', input: { to: arg, summary: 'one more question', message: 'What did you find?' } };
+        if (what === 'SEND' && has('SendMessage', 'ToolSearch')) return has('SendMessage') ? send(arg) : { tool: 'ToolSearch', input: { query: 'select:SendMessage', max_results: 5 } };
         if (what === 'READ' && has('Read')) return { tool: 'Read', input: { file_path: arg, limit: 5 } };
         if (names.length > 0) return { text: `NO_TOOL_FOR ${what}` };
     }
@@ -91,9 +96,11 @@ function shape(body) {
     const rows = (body.messages ?? []).map((m) => {
         const blocks = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content ?? [];
         if (blocks.length === 0) wrong.push('an empty message');
+        // After compacting, Claude Code names the files it had read and that are still there. One that is gone is not named: no other difference is allowed.
+        const named = blocks.filter((b) => b.type === 'text' && b.text.includes('was read or changed before this conversation was summarized') && b.text.includes('tool-results')).length;
         if (m.role === 'user') { for (const b of blocks) if (b.type === 'tool_result' && !open.delete(b.tool_use_id)) wrong.push('a result without its call'); if (open.size > 0) { wrong.push('a call without its result'); open.clear(); } }
         for (const b of blocks) if (b.type === 'tool_use') open.add(b.id);
-        return `${m.role}:${blocks.map((b) => b.type).join('+')}`;
+        return `${m.role}:${blocks.map((b) => b.type).slice(named).join('+')}`;
     });
     return { rows, wrong };
 }
@@ -179,7 +186,7 @@ async function run(name, { files, restart }) {
     await end();
     server.close();
 
-    for (const [what, results] of Object.entries(said)) if (what !== 'on') fact(`${name}: ${what}`, results.map((r) => `${r.error ? 'ERROR ' : ''}${r.text.replaceAll(/\s+/g, ' ').slice(0, 260)}`).join(' || ') || 'no tool result');
+    for (const [what, results] of Object.entries(said)) if (what !== 'on') fact(`${name}: ${what}`, results.map((r) => `${r.error ? 'ERROR ' : ''}${r.text.replaceAll(/\s+/g, ' ').slice(0, 420)}`).join(' || ') || 'no tool result');
     const first = requests.find((r) => r.phase === 'goes on')?.body;
     const wrong = requests.flatMap((r) => shape(r.body).wrong.map((w) => `${r.phase}: ${w}`));
     check(`${name}: every turn was answered, no error, every process ended well`, errors.length === 0);
@@ -188,6 +195,8 @@ async function run(name, { files, restart }) {
     for (const w of new Set(wrong)) fact(`${name}: request`, w);
     const sent = JSON.stringify(first ?? {});
     check(`${name}: it still knows its words, what both helpers said and the start of the long result`, ['WORDS_KEPT_IN_THE_CHAT', 'HELPERSAID_one', 'HELPERSAID_two', 'LONG_three'].every((w) => sent.includes(w)));
+    check(`${name}: CONTROL: both words to a finished helper reached the tool`, ['a word to the first helper', 'a word to the background helper'].every((at) => requests.some((r) => r.phase === at && r.a.tool === 'SendMessage')));
+    fact(`${name}: the helpers answered again`, ['one', 'two'].map((w) => `${w} ${requests.some((r) => r.phase.startsWith('a word to') && JSON.stringify(r.body.messages?.[0] ?? '').includes(`HELPERWORDS_${w}`)) ? 'yes, with its chat' : 'no'}`).join(', '));
     check(`${name}: it compacted`, did === 1);
     check(`${name}: what the chat held before is unchanged in it`, chat !== undefined && readFileSync(chat).subarray(0, before.length).equals(before));
     const now = folder ? walk(folder) : [];
