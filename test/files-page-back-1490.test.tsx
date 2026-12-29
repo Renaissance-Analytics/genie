@@ -25,6 +25,9 @@ let dir = '', end: (() => void)[] = [];
 beforeEach(() => { g.IS_REACT_ACT_ENVIRONMENT = true; window.localStorage.clear(); dir = mkdtempSync(join(tmpdir(), 'genie-page-back-')); });
 afterEach(() => { for (const f of end.splice(0).reverse()) f(); document.body.innerHTML = ''; rmSync(dir, { recursive: true, force: true }); });
 
+/** Windows refuses to move a folder while anybody has something in it open, a virus scanner too. It is let go of soon; one held for good still fails here. */
+const move = (from: string, to: string) => vi.waitFor(() => { renameSync(from, to); }, { timeout: 4_000, interval: 50 });
+
 async function page(at: string, routeFile?: string) {
     let path = at;
     const workspace = () => ({ id: 'shop', path });
@@ -65,7 +68,7 @@ describe('an open Files page', () => {
         mkdirSync(join(dir, 'aside'));
         writeFileSync(join(dir, 'aside', 'kept.txt'), 'kept');
         utimesSync(join(dir, 'aside', 'kept.txt'), new Date(Date.now() - 3_600_000), new Date(Date.now() - 3_600_000));
-        renameSync(join(dir, 'aside'), place);
+        await move(join(dir, 'aside'), place);
         await p.soon(() => expect(p.shows('kept.txt')).toBe(true));
     });
 
@@ -76,11 +79,11 @@ describe('an open Files page', () => {
         const p = await page(place, 'kept.txt');
         await p.soon(() => { expect(p.shows('kept.txt')).toBe(true); expect(p.text()).toBe('before'); });
         await new Promise((r) => setTimeout(r, 300));
-        renameSync(place, aside);
+        await move(place, aside);
         await p.soon(() => expect(p.text()).toBeNull());
         writeFileSync(join(aside, 'kept.txt'), 'changed elsewhere');
         writeFileSync(join(aside, 'more.txt'), 'new');
-        renameSync(aside, place);
+        await move(aside, place);
         await p.soon(() => { expect(p.shows('more.txt')).toBe(true); expect(p.text()).toBe('changed elsewhere'); });
     });
 
