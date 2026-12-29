@@ -11,13 +11,17 @@
  *      click on Check now, and the button is "Update to 2.99.0".
  *   5. Windows: Docker 29.9.3 inside Docker Desktop 4.51.0, the newest: "Up to date".
  *   6. No button anywhere on the page says only "Update".
+ *   0. Before all of that (Tynn #1522): from the first drawing of the cards to 5 s later no card moves, and none does when the host
+ *      sends word of something else.
  *
  *   node scripts/toolchain-offers-cdp.mjs [out-dir]
+ *   node scripts/toolchain-offers-cdp.mjs [out-dir] --still     part 0 alone, with the machine's own tools, at 1440, 1050 and 480, each from a fresh start
  *
  * One picture of each state. Prints a PASS/FAIL line per check, then `### toolchain-offers=PASS|FAIL`; exits non-zero on FAIL.
  */
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
+import { movesInWords, readStill, watchStill } from './cdp-still.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { endOwnRun } from './end-own-tree.mjs';
@@ -34,7 +38,8 @@ if (process.env.GENIE_TEST_MACHINE !== '1' && !['genie'].includes(process.env.US
 const PORT = Number(process.env.TOOLCHAIN_OFFERS_CDP_PORT ?? 9483);
 const WIN = process.platform === 'win32';
 const OS = WIN ? 'windows' : 'linux';
-const OUT = process.argv[2] ?? join('ci-out', 'toolchain-offers');
+const STILL = process.argv.includes('--still');
+const OUT = process.argv.slice(2).find((a) => !a.startsWith('--')) ?? join('ci-out', 'toolchain-offers');
 const RUN_BEGAN = Date.now();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const problems = [];
@@ -202,7 +207,7 @@ const newest = {
 };
 note(`the vendors say: ${JSON.stringify(newest)}`);
 
-for (const name of ['dotnet', 'ruby', 'git', 'composer', 'npm', 'cargo', ...(WIN ? ['docker', 'winget'] : ['apt-get', 'apt-cache'])]) tool(name);
+if (!STILL) for (const name of ['dotnet', 'ruby', 'git', 'composer', 'npm', 'cargo', ...(WIN ? ['docker', 'winget'] : ['apt-get', 'apt-cache'])]) tool(name);
 says('dotnet', '10.0.405\n');
 says('ruby', 'ruby 4.0.1 (2026-01-01 revision 0) [x86_64]\n');
 says('git', 'git version 2.56.0\n');
@@ -223,13 +228,14 @@ const gitIsKnown = () => (WIN
     ? says('winget-Git.Git', 'Name Id Version Available Source\r\n--------------------------------\r\nGit Git.Git 2.56.0 2.99.0 winget\r\n')
     : says('apt-cache-git', 'git:\n  Installed: 1:2.56.0-1\n  Candidate: 1:2.99.0-1\n'));
 
-async function open() {
+async function open(width = 1440, height = 900) {
     const c = await Cdp.connect();
     if (!(await waitFor(c, `Boolean(document.querySelector('[data-route]'))`, 90_000))) throw new Error('the app did not come up');
     await closeWhatsNew((expression) => c.evaluate(expression));
-    await c.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await c.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    await watchStill(c, { card: ['[data-surface="toolchain"] [data-tool-card]', 'data-tool-card'], toolbar: ['[data-toolchain-actions] button', 'aria-label'] }, '[data-toolchain-main]');
     await c.evaluate(`window.location.hash = '#genie://settings/toolchain'; true`);
-    if (!(await waitFor(c, `Boolean(document.querySelector('[data-surface="toolchain"] [data-tool-card="git"]'))`, 180_000, 500))) throw new Error('the Toolchain never drew its cards');
+    if (!(await waitFor(c, `Boolean(document.querySelector('[data-surface="toolchain"] [data-tool-card="git"]'))`, 180_000, 100))) throw new Error('the Toolchain never drew its cards');
     return c;
 }
 /** One card in the middle of the window, then the picture. */
@@ -250,10 +256,35 @@ const card = (key) => cdp.evaluate((of) => {
 }, key);
 const say = (c) => (c === null ? 'no card' : `${c.state}: ${c.words} [${c.buttons.join(' | ')}]`);
 
+/** Part 0, on a page that was just opened. */
+async function still(as) {
+    if (STILL) await shot(`${as}-1-first-drawing`);
+    const came = await readStill(cdp);
+    await sleep(Math.max(0, came.first + 5_500 - came.now));
+    const seen = await readStill(cdp);
+    check(seen.things > 5 && movesInWords(seen.moves, 'card') === '', `0a-no-card-moves-in-the-5-s-after-the-first-drawing-${as}`, movesInWords(seen.moves, 'card') || `${seen.things} things watched`);
+    if (movesInWords(seen.moves, 'toolbar') !== '') note(`the toolbar: ${movesInWords(seen.moves, 'toolbar')}`);
+    if (STILL) await shot(`${as}-2-five-seconds-later`);
+    // Any change on the host is sent to the window as a new picture of the whole: here a setting that nothing on this page shows.
+    const told = await cdp.evaluate(() => (window.genieTest ?? window.genie).features.act({ kind: 'settings.set', key: 'dnd_question_sound', value: true }).then(() => 'ok', (e) => String(e)));
+    await sleep(2_000);
+    const after = (await readStill(cdp)).moves.slice(seen.moves.length);
+    check(told === 'ok' && movesInWords(after, 'card') === '', `0b-and-none-when-the-host-sends-word-of-something-else-${as}`, told === 'ok' ? movesInWords(after, 'card') : told);
+    if (STILL) await shot(`${as}-3-after-word-from-the-host`);
+}
+
 let app = launch();
 let cdp = null;
-try {
+async function stillAtEachWidth() {
+    for (const [width, height, as] of [[1440, 900, 'wide'], [1050, 800, '1050'], [480, 900, '480']]) {
+        if (cdp) { cdp.close(); await stop(app); app = launch(); }
+        cdp = await open(width, height);
+        await still(as);
+    }
+}
+async function offers() {
     cdp = await open();
+    await still('wide');
     const dotnet = await card('dotnet');
     check(dotnet?.state === 'ok' && /10\.0\.405/.test(dotnet.words) && /Up to date/.test(dotnet.words) && !dotnet.buttons.some((b) => /Install|Update/.test(b)), '1a-dotnet-newer-than-genie-s-has-no-install-button', say(dotnet));
     await shot('1-dotnet-up-to-date', 'dotnet');
@@ -287,6 +318,9 @@ try {
     const offered = await cdp.evaluate(`document.querySelector('[data-toolchain-panel="dotnet"] [data-dotnet-install]')?.dataset.dotnetInstall ?? null`);
     check(offered !== null && !offered.startsWith('10.0.'), '1c-the-details-offer-nothing-below-it-on-its-line', String(offered));
     await shot('8-dotnet-details');
+}
+try {
+    if (STILL) await stillAtEachWidth(); else await offers();
 } catch (error) {
     check(false, 'the-run-finished', error instanceof Error ? error.message : String(error));
     try { if (cdp) await shot('error'); } catch { /* gone */ }
