@@ -20,19 +20,21 @@
  *   cannot be scrolled for the person: there each card can be put away. Then at 480 Unmount from Genie… and Delete… of an agent, reached
  *   with the wheel at their real length and pressed; every sort of layout, put on the page while the cards stand; and that nothing a person
  *   reads moves as a card comes and goes, in a page and in an agent's stream.
+ * --cost, a run of its own: how often the cards' room is looked at again while they stand, and how long one look takes, on the Dashboard
+ *   with 12 agents at work and on a page with a terminal that writes all the time; each also with something beside it that changes in every frame.
  * Exit 0 all proven, 1 not.
  */
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { spawn, execFileSync } from 'node:child_process';
-import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { sweepUnderCards } from './toast-clear-sweep.mjs';
 
-const WIN = process.platform === 'win32', FORM = process.argv.includes('--form'), PAGES = process.argv.includes('--pages'), OUT = resolve(process.argv.slice(2).find((a) => !a.startsWith('--')) ?? 'ci-out/notices-narrow-1435'), PORT = 9589, INSPECT = 9590, started = Date.now(), sessions = [], checks = [];
+const WIN = process.platform === 'win32', FORM = process.argv.includes('--form'), PAGES = process.argv.includes('--pages'), COST = process.argv.includes('--cost'), OUT = resolve(process.argv.slice(2).find((a) => !a.startsWith('--')) ?? 'ci-out/notices-narrow-1435'), PORT = 9589, INSPECT = 9590, started = Date.now(), sessions = [], checks = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const demand = (ok, reason) => { if (!ok) throw new Error(reason); };
 const json = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
@@ -83,6 +85,13 @@ try {
     execFileSync(process.execPath, [resolve('scripts/smoke-seed.mjs')], { cwd: workspace, env, stdio: 'pipe', timeout: 15_000, windowsHide: true });
     const wren = (json(join(runtime, 'agents.json')) ?? []).find((a) => a.name === 'wren' && a.provider === 'codex');
     demand(wren, 'the seeded codex agent');
+    if (COST) {
+        const all = json(join(runtime, 'agents.json'));
+        for (let i = 1; i < 12; i++) all.push({ ...wren, id: `agent_${String(i).padStart(2, '0').repeat(16)}`, name: `helper-${i}`, threadId: null });
+        writeFileSync(join(runtime, 'agents.json'), JSON.stringify(all));
+        // Every session writes four times a second, as long as this run lives (scripts/stub-codex.mjs).
+        writeFileSync(join(tmpdir(), 'genie-stub-codex-ticker'), String(process.pid));
+    }
     // TWO THAT NEED THE PERSON, as an earlier run of Genie left them: an update that was not installed, and a leaked secret.
     const home = join(root, '.genie'), LOG = join(home, 'logs', 'genie-updater.log'); mkdirSync(join(home, 'logs'), { recursive: true });
     writeFileSync(LOG, 'updater: the update was not installed');
@@ -285,6 +294,52 @@ try {
         await shot('20-the-stream-scrolled-up-1440');
     };
 
+    /** For that long: how often the column was looked at, how long each look took, and what changed on the page meanwhile. */
+    const gauge = (ms, busy) => page.evaluate(async (time, where) => {
+        const column = document.querySelector('[data-toast-column]'), real = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight'), frame = window.requestAnimationFrame, took = [];
+        let hit = false, looks = 0, changes = 0, inside = 0, frames = 0, on = true;
+        Object.defineProperty(column, 'offsetHeight', { configurable: true, get() { hit = true; looks++; return real.get.call(this); } });
+        window.requestAnimationFrame = (run) => frame.call(window, (t) => { hit = false; const from = performance.now(); run(t); if (hit) took.push(performance.now() - from); });
+        const seen = new MutationObserver((all) => { for (const { target } of all) { changes++; if (target.closest?.('.xterm')) inside++; } });
+        seen.observe(document.querySelector('[data-toast-region]'), { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open'] });
+        const spin = where === null ? null : document.querySelector(where).appendChild(document.createElement('i'));
+        const turn = () => { frames++; if (spin) spin.style.opacity = String(frames % 2 / 2); if (on) frame.call(window, turn); };
+        turn();
+        await new Promise((done) => setTimeout(done, time));
+        on = false; seen.disconnect(); spin?.remove(); window.requestAnimationFrame = frame; delete column.offsetHeight;
+        took.sort((a, b) => a - b);
+        const at = (part) => Math.round((took[Math.min(took.length - 1, Math.floor(took.length * part))] ?? 0) * 100) / 100, per = (n) => Math.round(n / time * 10_000) / 10;
+        return { looksPerSecond: per(looks), msPerLook: { half: at(0.5), most: at(0.95), longest: at(1) }, msPerSecond: Math.round(took.reduce((a, b) => a + b, 0) / time * 10_000) / 10,
+            changesPerSecond: per(changes), insideATerminal: per(inside), framesPerSecond: per(frames), areas: document.querySelectorAll('main [class*="overflow"]').length, elements: document.querySelectorAll('main *').length };
+    }, ms, busy ?? null);
+
+    const cost = async () => {
+        await size(1440, 900);
+        await go('genie://dashboard', 'dashboard');
+        await until('the two that wait', async () => { const o = await over(); return o.cards.length + o.lines.length >= 2; }, 60_000);
+        const agents = json(join(runtime, 'agents.json')).filter((a) => a.provider === 'codex').map((a) => a.id);
+        for (const id of agents) await page.evaluate((a) => window.genieTest.prompt(a, 'Work.').then((r) => JSON.stringify(r)), id);
+        await sleep(20_000);
+        // A look every 100 ms at most, and no more than 2 of 100 ms of the window's time.
+        const small = (g) => g.looksPerSecond <= 11 && g.msPerSecond <= 20;
+        const tell = (name, g, ok, label) => { console.log(`COST ${name} ${JSON.stringify(g)}`); check(`cost-${name}`, ok, label, g); };
+        let g = await gauge(15_000);
+        tell('dashboard', g, small(g) && agents.length >= 12 && g.changesPerSecond > 0, 'the Dashboard with 12 agents at work');
+        await shot('21-cost-dashboard');
+        g = await gauge(10_000, 'main');
+        tell('dashboard-every-frame', g, small(g) && g.looksPerSecond >= 5 && g.changesPerSecond > 20, 'something on it changes in every frame');
+        const opened = await page.evaluate((id) => window.genieTest.terminals.open(id, { cols: 120, rows: 30 }).then((t) => t.id), wren.workspaceId);
+        await go(`genie://workspace/${encodeURIComponent(wren.workspaceId)}?view=terminals`, 'workspace');
+        await until('the terminal on the page', () => page.evaluate(() => Boolean(document.querySelector('main .xterm'))), 30_000);
+        await page.evaluate((id, line) => Promise.resolve(window.genieTest.terminals.write(id, line)).then(() => true), opened, 'while :; do date +%s%N; sleep 0.02; done\r');
+        await sleep(3_000);
+        g = await gauge(15_000);
+        tell('terminal', g, small(g) && g.insideATerminal > 5, 'a terminal that writes all the time');
+        await shot('22-cost-terminal');
+        g = await gauge(10_000, 'main .xterm');
+        tell('terminal-every-frame-inside', g, small(g) && g.insideATerminal > 20 && g.looksPerSecond <= 11, 'something inside the terminal changes in every frame');
+    };
+
     const pages = async () => {
         await go('genie://dashboard', 'dashboard');
         await until('the two that wait', async () => { const o = await over(); return o.cards.length + o.lines.length >= 2; }, 60_000);
@@ -418,7 +473,7 @@ try {
         check('answered', one(now) && now.lines.length === 1 && waiting.every((id) => [...now.cards, ...now.lines].some((x) => x.id === id)), 'the approval is gone, the next card is open, and the two still wait', now);
         await shot('11-answered-1024');
     };
-    await (FORM ? form() : PAGES ? pages() : notices());
+    await (FORM ? form() : COST ? cost() : PAGES ? pages() : notices());
     code = checks.every((c) => c.ok) ? 0 : 1;
 } catch (e) {
     failure = e.stack ?? String(e); console.error(failure);
@@ -428,6 +483,7 @@ try {
 finally {
     try { await main?.evaluate("process.getBuiltinModule('node:module').createRequire(process.execPath)('electron').app.exit(0);true"); } catch {}
     for (const s of sessions) try { s.socket.close(); } catch {}
+    if (COST) rmSync(join(tmpdir(), 'genie-stub-codex-ticker'), { force: true });
     await sleep(1000); if (app?.exitCode === null) { try { app.kill('SIGTERM'); } catch {} }
     const record = root ? json(join(root, '.genie', 'runtime', 'host.json')) : null;
     if (hostRecord && record?.pid === hostRecord.pid && record.startedAt === hostRecord.startedAt && Number.isFinite(record.startedAt) && record.startedAt >= started) { try { process.kill(record.pid, 'SIGTERM'); } catch {} }

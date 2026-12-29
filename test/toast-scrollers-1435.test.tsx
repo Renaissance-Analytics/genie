@@ -14,16 +14,16 @@ import { ToastColumn } from '../src/renderer/components/ToastColumn.js';
 const FOOT = 800, GAP = 16;
 interface Box { top: number; bottom: number; left?: number; right?: number }
 const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
-let page: HTMLDivElement, root: Root, cards: number, resized: () => void, boxes: Map<Element, Box>, asked: number, watched: { on: number; off: number };
+let page: HTMLDivElement, root: Root, cards: number, looks: number, resized: () => void, boxes: Map<Element, Box>, asked: number, watched: { on: number; off: number };
 
 beforeEach(() => {
     g.IS_REACT_ACT_ENVIRONMENT = true;
-    cards = 0; asked = 0; boxes = new Map(); resized = () => {}; watched = { on: 0, off: 0 };
+    cards = 0; looks = 0; asked = 0; boxes = new Map(); resized = () => {}; watched = { on: 0, off: 0 };
     vi.stubGlobal('ResizeObserver', class { constructor(say: () => void) { resized = say; } observe() {} unobserve() {} disconnect() {} });
     const Real = globalThis.MutationObserver;
     vi.stubGlobal('MutationObserver', class extends Real { override observe(...of: Parameters<MutationObserver['observe']>) { watched.on++; super.observe(...of); } override disconnect() { watched.off++; super.disconnect(); } });
     const column = (el: Element) => el.hasAttribute('data-toast-column');
-    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) { return column(this) ? cards : 0; });
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) { if (!column(this)) return 0; looks++; return cards; });
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
         asked++;
         const b = column(this) ? { top: FOOT - GAP - cards, bottom: FOOT - GAP, left: 16, right: 388 } : boxes.get(this) ?? { top: 0, bottom: 0, left: 0, right: 0 };
@@ -39,7 +39,8 @@ afterEach(() => { act(() => root.unmount()); page.remove(); vi.restoreAllMocks()
 const region = () => page.querySelector('[data-toast-column]')!.parentElement!;
 const room = () => Number.parseInt(region()?.style.getPropertyValue('--toast-clear') || '0', 10);
 const marked = (el: Element) => el.getAttribute('data-toast-room');
-const frame = () => act(async () => { for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 20)); });
+/** Long enough for a change right after another one, too. */
+const frame = () => act(async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 20)); });
 const stand = async (height: number) => { await act(async () => { cards = height; resized(); }); await frame(); };
 const open = async (height = 0) => { cards = height; await act(async () => { root.render(<ToastColumn>card</ToastColumn>); }); await act(async () => resized()); };
 
@@ -144,6 +145,32 @@ describe('it follows the page', () => {
         first.remove(); box.remove();
         const next = scroller({ top: 0, bottom: 800 }, 2000); await frame();
         expect(marked(next)).toBe('end');
+    });
+    it.each(['xterm', 'webview', 'iframe'])('what changes inside a terminal or a web page starts no look: %s', async (what) => {
+        await open(); await stand(200);
+        const box = document.createElement(what === 'xterm' ? 'div' : what), line = document.createElement('span'), beside = document.createElement('span');
+        if (what === 'xterm') box.className = 'xterm';
+        box.appendChild(line); region().append(box, beside); await frame();
+        looks = 0;
+        line.style.width = '12px'; line.className = 'cursor'; line.appendChild(document.createElement('i')); box.style.opacity = '0.9'; await frame();
+        expect(looks).toBe(0);
+        beside.className = 'open'; await frame();
+        expect(looks, 'CONTROL: beside it, it does').toBe(1);
+    });
+    it('a page that changes all the time is looked at ten times a second at most, the first change at once and the last one too', async () => {
+        await open(); await stand(200);
+        const busy = document.createElement('span'), box = document.createElement('div'); region().append(busy, box); await frame();
+        const late = scroller({ top: 0, bottom: 0 }, 0, { into: box }); await frame(); await frame();
+        looks = 0;
+        busy.className = 'turn'; await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+        expect(looks, 'the first at once').toBe(1);
+        const from = performance.now();
+        await act(async () => { for (let i = 0; i < 40; i++) { busy.style.width = `${i}px`; await new Promise((r) => setTimeout(r, 10)); } });
+        const time = performance.now() - from;
+        expect(looks).toBeGreaterThan(1);
+        expect(looks).toBeLessThanOrEqual(Math.ceil(time / 100) + 2);
+        boxes.get(late)!.bottom = 800; late.holds(2000); box.className = 'open'; await frame();
+        expect(marked(late)).toBe('end');
     });
     it('a resize: what no longer reaches under them loses it, what does now has it', async () => {
         await open();
