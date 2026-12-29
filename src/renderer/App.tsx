@@ -78,7 +78,6 @@ import { alertVolume } from '../core/sound-volume.js';
 import { clientSoundValues } from './client-sound-settings.js';
 import { limitAlertSound } from '../core/limit-alerts.js';
 import { accountSwitchOutcomeOf, accountSwitchToast } from '../core/account-switch.js';
-import type { AccountsSnapshot } from '../core/accounts-view.js';
 import { PAID_PER_USE, PAYMENT_UNKNOWN } from '../core/account-payment.js';
 import { accountsActionOf, confirmedAction, type AccountsAction, type AccountsActResult } from '../core/account-settings.js';
 import { AgentWindows, connectRemote, type RemoteClient, type RemoteState, type BrowseAbout } from './remote-bridge.js';
@@ -90,6 +89,7 @@ import { HOST_MIN_BUILD } from '../core/host-version.js';
 import { ApprovalHold, ApprovalHoldContext } from './approval-hold.js';
 import { useApprovalAnswers } from './use-approval-answers.js';
 import { useSentAnswers } from './use-sent-answers.js';
+import { useAccounts } from './use-accounts.js';
 import { pushed, useSnapshot } from './use-snapshot.js';
 import { useHostSays, useLetGo } from './components/HostButton.js';
 import type { Theirs } from './working.js';
@@ -1467,10 +1467,8 @@ function DesktopApp({ bridge }: AppProps) {
     useEffect(() => resolvedBridge?.onHeadroom?.(setRateLimits), [resolvedBridge]);
     // EVERY KNOWN ACCOUNT AND THE STANDING OFFERS (Tynn #483): read from genie-host when the window opens, whenever a reading
     // reaches it, and after a switch or a Not now. The header's account chips draw them.
-    const [accountsSnapshot, setAccountsSnapshot] = useState<AccountsSnapshot | undefined>(undefined);
-    const readAccounts = useCallback(() => { void resolvedBridge?.accounts?.().then((s) => { if (s) setAccountsSnapshot(s); }, () => {}); }, [resolvedBridge]);
-    useEffect(() => { readAccounts(); }, [readAccounts, rateLimits]);
-    useEffect(() => resolvedBridge?.onAction?.((action) => { if (action.kind === 'account-switch' || action.kind === 'accounts-changed' || action.kind === 'account-notice') readAccounts(); }), [resolvedBridge, readAccounts]);
+    // Another machine's window is told by its host that they changed (Tynn #1285), and not while it only watches.
+    const [accountsSnapshot, readAccounts] = useAccounts(resolvedBridge, rateLimits, remote.state?.viewOnly === true);
     /**
      * ANOTHER MACHINE'S TERMINAL, HERE (Tynn #529 part A; sign-ins, Tynn #896): its host started a Take Over TUI or a
      * provider's own login and answered with a ticket; this window opens its own window on it. This machine's window is
