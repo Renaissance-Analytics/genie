@@ -12,6 +12,7 @@ import type { SessionStore } from '@particle-academy/prism-harness';
 import { MESSAGE_WAIT_MS } from '../core/cli-readings.js';
 import { LiveReadings, planStepsOf } from '../core/live-readings.js';
 import { BackgroundCount } from '../core/background-count.js';
+import { helperEndWords, Helpers, type HelperMemo, type HelperView } from '../core/helpers.js';
 import { MOVE_BOUND_MS, MOVE_EDIT_MS, MOVE_GAP_MS, MOVE_SETTLE_MS, moveAfter, moveWhen, restartingWords, runningWords, type MoveAfter, type MoveWhen } from '../core/account-move.js';
 import type { StillOnAccount } from '../core/accounts-view.js';
 import { followsWords, type Follower } from '../core/switch-back.js';
@@ -143,7 +144,7 @@ const START_EXIT_MS = 5_000;
 const MOVE_ANSWER_MS = 30_000;
 
 /** An agent between the two processes of a move: it comes up by itself. */
-const BETWEEN_RUNS = { running: false, starting: true, turnState: 'idle', inTurn: false, cooling: false, pendingApproval: null, failure: null, signedOut: false, background: 0 } as const;
+const BETWEEN_RUNS = { running: false, starting: true, turnState: 'idle', inTurn: false, cooling: false, pendingApproval: null, failure: null, signedOut: false, background: 0, helpers: undefined } as const;
 
 /** The most recent recorded rows the Agent view loads; older ones are counted, not shown. */
 export const HISTORY_LIMIT = 3000;
@@ -709,6 +710,9 @@ interface Running {
     readings: LiveReadings;
     /** What it still has running in the background (core/background-count.ts), kept like the readings. */
     background: BackgroundCount;
+    /** Its helpers, folded from its rows as they arrive (Tynn #1426), and when the next of their ends is told. */
+    readonly helpers: Helpers;
+    helpersDue?: { readonly at: number; readonly cancel: () => void } | undefined;
     /** The row that says where this run begins, made once: the same object on every read, so the window's patch keeps it. */
     marker: TimedEvent;
     /** This run's rows numbered on from the history's turns (`base`), kept as they arrive; `null` until needed. */
@@ -746,6 +750,12 @@ interface Running {
     freshTrust?: boolean;
     /** The read of the verdict in flight for this run, if any: one at a time. */
     readingVerdict?: boolean;
+}
+
+/** Where the links to agents' helpers are kept. */
+export interface HelperKeep {
+    load(agentId: string): readonly HelperMemo[];
+    save(agentId: string, memos: readonly HelperMemo[]): Promise<void>;
 }
 
 /** The workspace's verdict read now (Tynn #364): the person's own yes as it is, or a fresh read of everything else. */
@@ -827,6 +837,7 @@ export class SessionHost {
     readonly #prepareMcpServers: ((record: AgentRecord, cwd: string, signal: AbortSignal) => Promise<readonly McpServer[]>) | undefined;
     readonly #builtInMcpServers: readonly McpServer[];
     readonly #onTurnNumbered: ((agentId: AgentId, n: number) => void) | undefined;
+    readonly #helperLinks: HelperKeep | undefined;
     readonly #onPlan: ((agentId: AgentId, steps: readonly { content: string; status: string }[]) => void) | undefined;
     readonly #onAction: ((agentId: AgentId, kind: AgentActionKind | 'started' | 'replied' | 'limited' | 'resumed') => void) | undefined;
     readonly #onTurnEnd: ((agentId: AgentId, cause: 'interrupted' | 'restarted') => void) | undefined;
@@ -970,6 +981,8 @@ export class SessionHost {
          * restart, how else will agents know what to pick up on."
          */
         onPlan?: (agentId: AgentId, steps: readonly { content: string; status: string }[]) => void;
+        /** What is kept of its helpers across a restart (Tynn #1426, main/helper-links.ts). Absent = nothing is. */
+        helperLinks?: HelperKeep;
         /**
          * WHAT AN AGENT DID (Tynn #766 row C): each action once — started, a reply ended, a tool call by its provider's
          * category, its plan (once a turn), being stopped — and for a whole login, its rate limit and the resume. Main
@@ -1091,6 +1104,7 @@ export class SessionHost {
         this.#builtInMcpServers = options.builtInMcpServers ?? [];
         this.#onTurnNumbered = options.onTurnNumbered;
         this.#onPlan = options.onPlan;
+        this.#helperLinks = options.helperLinks;
         this.#onAction = options.onAction;
         this.#onTurnEnd = options.onTurnEnd;
         this.#onPersonTurn = options.onPersonTurn;
@@ -1599,7 +1613,7 @@ export class SessionHost {
         const rows: TimedEvent[] = [];
         const startedAt = this.#clock();
         const runId = randomUUID();
-        const entry: Running = { session: null as unknown as AgentSession, provider: record.provider, rows, startedAt, runId, nextRowId: 0, sounded: new Set<string>(), mcp: mcpServers.map((s) => s.name), accepts: promptAcceptsFor(record.provider), resumed: Boolean(record.threadId), cancelDeclared: turnCancelFor(record.provider) === true, run: ++this.#runs, readings: new LiveReadings(), background: new BackgroundCount(), marker: { id: `${record.id}:run`, event: { kind: 'run', resumed: Boolean(record.threadId), ...(how.quiet === true ? { quiet: true } : {}) }, at: startedAt }, numbered: null, ledger: null,
+        const entry: Running = { session: null as unknown as AgentSession, provider: record.provider, rows, startedAt, runId, nextRowId: 0, sounded: new Set<string>(), mcp: mcpServers.map((s) => s.name), accepts: promptAcceptsFor(record.provider), resumed: Boolean(record.threadId), cancelDeclared: turnCancelFor(record.provider) === true, run: ++this.#runs, readings: new LiveReadings(), background: new BackgroundCount(), helpers: new Helpers(this.#helperLinks?.load(record.id) ?? []), marker: { id: `${record.id}:run`, event: { kind: 'run', resumed: Boolean(record.threadId), ...(how.quiet === true ? { quiet: true } : {}) }, at: startedAt }, numbered: null, ledger: null,
             ...(account ? { account, launchedConfigDir: accountLaunchDir(account) } : {}), ...(how.movedFrom ? { movedFrom: how.movedFrom } : {}),
             startRecord: record, cwd, ...(lost || how.fromRecord !== undefined ? { readingRecord: true } : {}) };
 
@@ -1637,6 +1651,8 @@ export class SessionHost {
             onStartSettled: (ok) => {
                 if (startReport !== null) clearTimeout(startReport);
                 if (this.#running.get(record.id)?.session === session) startPhase(ok ? 'ready' : 'failed');
+                // What was not told before the last run ended is told by this one.
+                if (ok && this.#running.get(record.id) === entry) this.#helpersMoved(record.id, entry);
                 if (ok && record.provider === 'codex') void this.#sayLeftOut(record.id, given?.left ?? [], session);
                 if (ok && entry.sayRunning === true && this.#running.get(record.id)?.session === session) this.#trackMove(this.#moveIsUp(record.id, entry));
                 // A move to a new account that did not come up goes back to the account it came from, same thread (Tynn #1011).
@@ -1767,6 +1783,8 @@ export class SessionHost {
                 } else {
                     rows.push({ id: `${record.id}:${entry.nextRowId++}`, event, at: this.#clock() });
                     rowAdded(entry);
+                    entry.helpers.take(event, rows.at(-1)!.at!);
+                    this.#helpersMoved(record.id, entry);
                 }
                 // THE END OF A CALL, or the turn's first sign of life, is when a waiting move goes (Tynn #1248), and neither is a
                 // change of the session's state. Cheap: `#elsewhere` is null for every agent on the active account.
@@ -3791,6 +3809,7 @@ export class SessionHost {
             overloadRetry: entry.session.overloadRetry,
             // Its turn may have ended while what it started runs on: the header, the Dashboard and the chat say so.
             background: entry.background.count(rows),
+            ...helpersOf(entry.helpers.view(session.running)),
             accountPaused: entry.session.accountPaused,
             // Its chat is not being saved (Tynn #1251): the chat says why, with the one button.
             notSaved: entry.session.notSaved,
@@ -3874,6 +3893,26 @@ export class SessionHost {
         })).then(() => {});
     }
 
+    /** Its helpers may have changed (Tynn #1426): what is kept of them is kept, and one timer stands for the next end to tell. */
+    #helpersMoved(agentId: AgentId, entry: Running): void {
+        const memos = entry.helpers.takeMemo();
+        if (memos !== null) void this.#helperLinks?.save(agentId, memos);
+        const at = entry.helpers.nextDue();
+        if (at === (entry.helpersDue?.at ?? null)) return;
+        entry.helpersDue?.cancel();
+        entry.helpersDue = at === null ? undefined : { at, cancel: this.#schedule(at - this.#clock(), () => { entry.helpersDue = undefined; this.#tellHelpers(agentId, entry); }) };
+    }
+
+    /** The ends that stood, each told once. One whose agent does not run is kept for its next run. */
+    #tellHelpers(agentId: AgentId, entry: Running): void {
+        if (this.#running.get(agentId) !== entry || !entry.session.running) return;
+        const ends = entry.helpers.settle(this.#clock());
+        // Kept as told before it is said: stopped between the two, it is not said again.
+        this.#helpersMoved(agentId, entry);
+        for (const end of ends) entry.session.notice(helperEndWords(end), { level: 'info', helper: end });
+        this.#emit(agentId);
+    }
+
     #emit(agentId: AgentId): void {
         for (const listener of this.#listeners) listener(agentId);
     }
@@ -3921,6 +3960,11 @@ function rowReplaced(entry: Running, before: StreamEvent): void {
     // replaced, which is what lets the push find the change without comparing the rows).
     if (entry.ledger.history !== null && entry.numbered === null) { entry.ledger = null; return; }
     entry.ledger.rows[entry.ledger.rows.length - 1] = row;
+}
+
+/** The session's list of helpers; absent while there are none, so nothing is claimed for a provider that reports none. */
+function helpersOf(view: readonly HelperView[]): Pick<LiveSession, 'helpers'> {
+    return view.length === 0 ? {} : { helpers: view };
 }
 
 /** A measured comms reading as the row fields; `null` (not measured) leaves all three `null`, never `0`. */

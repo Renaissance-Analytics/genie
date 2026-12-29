@@ -370,6 +370,7 @@ import { accessOwnAnswers, whoHasAccess } from './who-has-access.js';
 import { makeCouncil } from './council-maker.js';
 import { askedTogether, CouncilChanges } from './council-changes.js';
 import { CouncilRequests, type CouncilRequestPorts } from './council-requests.js';
+import { HelperLinks } from './helper-links.js';
 import { CouncilError } from '../core/council/types.js';
 import { workspaceEnv } from './workspace-env.js';
 import { dotEnvTargets } from '../core/dotenv.js';
@@ -793,6 +794,9 @@ async function main(): Promise<void> {
         onRegistryWritten: (listener) => stores.onEvent((event) => { if (event.store === 'registry') listener(); }),
         log: say,
     });
+    // And so do the links to its helpers (Tynn #1426); those of an agent in a hibernated workspace stay.
+    const helperLinks = new HelperLinks(home, say);
+    await helperLinks.follow((id) => hostRegistry.goneForGood(id), (listener) => { stores.onEvent((event) => { if (event.store === 'registry') void listener(); }); });
     let mcp: HostMcp | null = null;
     let v1Done = false;
     /** Stops the old-staging sweep (Tynn #955); a no-op until it is scheduled after boot, so a shutdown before then has nothing to stop. */
@@ -2624,6 +2628,8 @@ async function main(): Promise<void> {
                 return r.exitCode === 0 ? accountIdentityFrom(r.streams.stdout) : null;
             },
         },
+        // An agent's helpers keep their names, and an end not told yet is told, across a restart (Tynn #1426).
+        helperLinks,
         onThreadId: (agentId, threadId) => { threadsHeard.set(agentId, threadId); engineHostOptions.onThreadId(agentId, threadId); },
         // A linked window still hears the report; the recovery is the host's own (above).
         onMcpServers: withMcpRecovery(engineHostOptions.onMcpServers, mcpRecovery),

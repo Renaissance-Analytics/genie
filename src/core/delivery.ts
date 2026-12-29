@@ -2,6 +2,7 @@ import type { Delivery } from './dashboard-view.js';
 import { editCountsFor, type TimedEvent } from './stream-view.js';
 import { editLabel } from './file-edits.js';
 import type { FileEditFact } from './stream-event.js';
+import { UnaskedTurn, unaskedNothing } from './no-reply.js';
 
 /**
  * THE DASHBOARD'S "LATEST DELIVERY" — the design mockup's column, filled (the owner, 2026-10-19: "make sure the dashboard
@@ -12,7 +13,7 @@ import type { FileEditFact } from './stream-event.js';
  *     or that failed, is no delivery; a sha is never guessed;
  *   - file: an edit it finished — the path, and + / − from the real edit (`editLineCounts`); none for a whole-file write;
  *   - handoff: `→ peer` and what it said (agentinbox send), or its imDone handoff;
- *   - answer: the first line of what it said, when nothing above came later.
+ *   - answer: the first line of what it said, when nothing above came later; never one that answers nobody (core/no-reply.ts).
  *
  * Reads, searches and fetches are not deliveries.
  */
@@ -106,6 +107,7 @@ export function deliveryFrom(rows: readonly TimedEvent[], now: number): Delivery
         calls.set(e.toolCallId, withRow(calls.get(e.toolCallId), r, index)!);
     });
     const byCallEnd = [...calls.values()].sort((a, b) => b.index - a.index);
+    const nothing = unaskedNothing(rows, true);
     let next = 0;
     for (let i = rows.length - 1; i >= 0; i -= 1) {
         // Every call that ended at or after this row is weighed first: the newest delivery wins.
@@ -114,7 +116,7 @@ export function deliveryFrom(rows: readonly TimedEvent[], now: number): Delivery
             if (d) return d;
             next += 1;
         }
-        const answer = answerOf(rows[i]!, now);
+        const answer = nothing.has(rows[i]!.id) ? null : answerOf(rows[i]!, now);
         if (answer) return answer;
     }
     for (; next < byCallEnd.length; next += 1) {
@@ -139,11 +141,14 @@ export class DeliveryTracker {
     /** Where each standing candidate stands (its row); a stack entry at another row is stale. */
     readonly #standing = new Map<string, number>();
     readonly #stack: { key: string; index: number }[] = [];
+    /** The turn now going: its answer may be one that answers nobody (Tynn #1425), and stops being that when more is said. */
+    readonly #turn = new UnaskedTurn();
 
     /** The row at `index` arrived (appended). */
     add(rows: readonly TimedEvent[], index: number): void {
         const r = rows[index]!;
         const e = r.event;
+        for (const id of this.#turn.take(r)) this.#standing.delete(`m:${id}`);
         if (e.kind === 'tool') {
             if (!e.toolCallId) return;
             const c = withRow(this.#calls.get(e.toolCallId), r, index)!;
@@ -151,22 +156,25 @@ export class DeliveryTracker {
             this.#stand(`c:${e.toolCallId}`, index, deliveryOfCall(c, 0) !== null);
             return;
         }
-        this.#stand(`m:${index}`, index, answerOf(r, 0) !== null);
+        this.#stand(`m:${r.id}`, index, answerOf(r, 0) !== null);
     }
 
     /** The message at `index` (the newest row) grew in place. */
     grew(rows: readonly TimedEvent[], index: number): void {
-        this.#stand(`m:${index}`, index, answerOf(rows[index]!, 0) !== null);
+        this.#turn.take(rows[index]!);
+        this.#stand(`m:${rows[index]!.id}`, index, answerOf(rows[index]!, 0) !== null);
     }
 
     current(rows: readonly TimedEvent[], now: number): Delivery | null {
-        for (;;) {
-            const top = this.#stack.at(-1);
-            if (top === undefined) return null;
-            if (this.#standing.get(top.key) !== top.index) { this.#stack.pop(); continue; }
-            if (top.key.startsWith('m:')) return answerOf(rows[top.index]!, now);
-            return deliveryOfCall(this.#calls.get(top.key.slice(2))!, now);
+        const nothing = this.#turn.leftOut(true);
+        for (let i = this.#stack.length - 1; i >= 0; i -= 1) {
+            const top = this.#stack[i]!;
+            if (this.#standing.get(top.key) !== top.index) { if (i === this.#stack.length - 1) this.#stack.pop(); continue; }
+            if (!top.key.startsWith('m:')) return deliveryOfCall(this.#calls.get(top.key.slice(2))!, now);
+            // Passed over, not dropped: the turn may still say more, and then it stands.
+            if (!nothing.includes(top.key.slice(2))) return answerOf(rows[top.index]!, now);
         }
+        return null;
     }
 
     #stand(key: string, index: number, stands: boolean): void {
