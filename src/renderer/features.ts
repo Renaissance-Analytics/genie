@@ -343,7 +343,7 @@ export interface ToolchainSection {
     /** An update running now (genie#1306): its row shows the step, and its buttons are off. */
     readonly updating?: { readonly tool: string; readonly version?: string; readonly step: string };
     /** Every tool being worked on now, whoever asked (Tynn #1369): only its own card is off. Absent = an older Genie, which does one at a time. */
-    readonly running?: readonly { readonly tool: string; readonly version?: string; readonly step: string; /** The press it is, as `atWork` lists it. */ readonly work?: { readonly action: string; readonly of: string } }[];
+    readonly running?: readonly { readonly tool: string; readonly version?: string; readonly step: string; /** The press it is, as `atWork` lists it. */ readonly work?: { readonly action: string; readonly of: string }; /** For how long, in ms, when the host said this: no time of day, so two computers need not agree on one. */ readonly ran?: number }[];
     /** The last update that took: its row says so, with the version now answering. */
     readonly updated?: { readonly tool: string; readonly version: string };
     readonly result?: string;

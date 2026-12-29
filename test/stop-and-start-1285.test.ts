@@ -74,9 +74,11 @@ describe('asked of the host', () => {
         await f.act(STOP());
         const starts = docker('start'), release = hold('start'), starting = f.act(START()).catch(() => undefined);
         await vi.waitFor(() => { expect(docker('start') - starts).toBe(1); });
-        await f.act(STOP()); const again = f.act(START(), CALLER_B); await vi.waitFor(() => { expect(docker('start') - starts).toBe(2); });
+        await f.act(STOP()); const again = f.act(START(), CALLER_B); await steps();
+        // The same engine's first Start is still at it: this one waits for its end (Tynn #1369), then starts it.
+        expect(docker('start') - starts).toBe(1);
         release(); await Promise.all([starting, again]);
-        expect(await engine()).toBe('running');
+        expect([docker('start') - starts, await engine()]).toEqual([2, 'running']);
     });
 });
 

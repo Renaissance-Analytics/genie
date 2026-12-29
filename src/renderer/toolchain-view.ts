@@ -417,14 +417,22 @@ export function toolsAtWork(tc: ToolchainSection | null | undefined): readonly s
     return [...new Set([...(tc?.running ?? []).map((row) => row.tool), ...(tc?.updating ? [tc.updating.tool] : [])])];
 }
 
-/** What is at work on one card, and since when this window has seen it (Tynn #1369). */
+const heardAt = new WeakMap<object, number>();
+/** When this window got the host's word of what runs: the durations in it are of that moment, however late a page shows them. */
+export function runningHeard(running: NonNullable<ToolchainSection['running']>, now = Date.now()): number {
+    const was = heardAt.get(running) ?? now;
+    heardAt.set(running, was);
+    return was;
+}
+
+/** What is at work on one card, and since when: the host says for how long (Tynn #1369); one that does not, from when this page saw it. */
 export function cardsAtWork(running: ToolchainSection['running'], since: Map<string, number>, now: number): ReadonlyMap<string, NonNullable<ToolchainSection['running']>[number] & { readonly since: number }> {
     const at = new Map<string, NonNullable<ToolchainSection['running']>[number] & { readonly since: number }>();
     for (const row of running ?? []) {
         const card = cardKeyOfTool(row.tool);
         if (!since.has(card)) since.set(card, now);
         // Two on one card: what waits began later, and says so at its own button.
-        if (!at.has(card)) at.set(card, { ...row, since: since.get(card)! });
+        if (!at.has(card)) at.set(card, { ...row, since: row.ran === undefined ? since.get(card)! : runningHeard(running!, now) - row.ran });
     }
     for (const card of [...since.keys()]) if (!at.has(card)) since.delete(card);
     return at;
