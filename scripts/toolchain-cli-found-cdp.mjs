@@ -16,6 +16,9 @@
  *      Providers say it could not be checked, with why and Check now, and offer no install. It is then a slow program: "Check now"
  *      works from the press, and ends in its version (Tynn #1259).
  *
+ *   7. Claude Code is there and does not run at all (Tynn #1525): its agent's card says so and offers Repair, where it offered Try
+ *      again. Pressed on Linux, where the vendor's installer can be stood in for: it repairs, and the agent starts by itself.
+ *
  * Settings, Providers is the first page opened: it asks for the check itself and says so, where it stayed two grey bars.
  *
  * In state 1 VS Code and Claude desktop each keep a Claude Code of their own: the card names them, and neither is run.
@@ -100,6 +103,13 @@ function claudeAt(dir, name, version) {
     }
     return state;
 }
+/** Claude Code at `dir/claude` that ends with an error whatever it is asked, as a damaged one does. */
+function brokenClaudeAt(dir) {
+    claudeAt(dir, 'claude', '2.1.297');
+    if (WIN) writeFileSync(join(dir, 'node_modules', '@anthropic-ai', 'claude-code', 'cli.js'), 'process.exit(1);');
+    else writeFileSync(join(dir, 'claude'), BROKEN_SCRIPT, { mode: 0o755 });
+}
+const BROKEN_SCRIPT = '#!/bin/sh' + String.fromCharCode(10) + 'exit 1' + String.fromCharCode(10);
 const readOr = (file) => { try { return readFileSync(file, 'utf8'); } catch { return ''; } };
 const broken = join(root, 'broken');
 program(broken, 'codex', `console.error('codex: this copy is damaged'); process.exit(1);`);
@@ -283,6 +293,16 @@ const agentSays = () => cdp.evaluate((id) => window.genieTest.agentDetail(id).th
     canStart: Boolean(document.querySelector('[data-bar-actions] [data-action="start"], [data-bar-actions] [data-action="restart"]')) })), AGENT);
 /** Start, or Restart on an agent whose last start failed: the bar has one of the two. */
 const pressStart = () => click(cdp, '[data-bar-actions] [data-action="start"], [data-bar-actions] [data-action="restart"]');
+/** The page as it is now, wide and at the two narrow widths; then as it was. */
+async function inThreeWidths(name) {
+    for (const [as, width, height] of [['wide', 1440, 900], ['1050', 1050, 800], ['480', 480, 900]]) {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+        await sleep(700);
+        await shot(`${name}-${as}`);
+    }
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+    await sleep(300);
+}
 const goTo = (hash) => cdp.evaluate((to) => { window.location.hash = to; return true; }, hash);
 async function agentUntil(yes, ms) {
     let said = await agentSays();
@@ -343,6 +363,16 @@ try {
     check(without.toasts.length === 1 && without.toasts[0].includes(`Broken: ${without.card}`), '1i-the-notice-gives-the-same-reason', JSON.stringify(without.toasts));
     check(without.fix === 'Install Claude Code', '1h-and-offers-to-install-it', without.fix ?? 'no button');
     await shot('3-agent-without-the-cli');
+
+    // 1b. THERE, AND IT DOES NOT RUN AT ALL (Tynn #1525): Try again could only fail again. Its reason, and Repair.
+    brokenClaudeAt(broken);
+    check(await pressStart(), '1n-start-pressed-with-one-that-does-not-run');
+    const REPAIR = 'Repair Claude Code';
+    const damaged = await agentUntil((s) => s.fix === REPAIR, 90_000);
+    check(!damaged.running && damaged.fix === REPAIR && /^Claude Code is installed but does not run: /.test(damaged.card ?? ''), '1o-the-agent-says-it-does-not-run-and-offers-repair', JSON.stringify(damaged));
+    await inThreeWidths('17-agent-cli-does-not-run');
+    rmSync(join(broken, WIN ? 'claude.cmd' : 'claude'));
+    if (WIN) rmSync(join(broken, 'node_modules'), { recursive: true, force: true });
     await goTo('#genie://settings/toolchain');
     await waitFor(cdp, `Boolean(document.querySelector('[data-surface="toolchain"] [data-tool-card="claude-code"]'))`, 30_000);
 
@@ -481,6 +511,26 @@ try {
     check(open6 && !/Could not check|Not installed/i.test(well.card ?? ''), '6g-and-ends-in-its-version', JSON.stringify(well));
     check(starts().length > 0 && starts()[0] >= pressedAt, '6j-the-press-started-it', JSON.stringify(started().map((x) => `${x.at - pressedAt} ms after the press: ${x.args.join(' ')}`)));
     await part(cdp, '[data-tool-card="codex"]', '16-card-installed');
+
+    // 7. DAMAGED UNDER A GENIE THAT LAST SAW IT RUN, AND REPAIRED FROM THE AGENT'S CARD (Tynn #1525). Not on Windows: there the vendor's
+    // installer comes through PowerShell itself. Here it comes through `curl`, and the one on this PATH hands over a stand-in of it.
+    if (!WIN) {
+        const copy = join(home, '.local', 'share', 'claude', 'versions', INSTALLED), good = join(root, 'claude-good');
+        copyFileSync(copy, good);
+        writeFileSync(copy, BROKEN_SCRIPT);
+        program(broken, 'curl', `process.stdout.write(${JSON.stringify(`sleep 4; cp "${good}" "${copy}"`)});`);
+        await goTo(`#genie://agent/${AGENT}?tab=stream`);
+        await agentUntil((s) => s.canStart, 30_000);
+        check(await pressStart(), '7a-restarted-with-a-damaged-cli');
+        const late = await agentUntil((s) => s.fix === REPAIR, 90_000);
+        check(!late.running && late.fix === REPAIR, '7b-genie-looks-and-offers-repair', JSON.stringify(late));
+        check(await click(cdp, '[data-action="start-fix"]'), '7c-repair-pressed');
+        check(await waitFor(cdp, `document.querySelector('[data-action="start-fix"]')?.textContent.includes('Repairing') === true`, 5_000, 50), '7d-it-says-that-it-repairs');
+        await inThreeWidths('18-repairing');
+        const mended = await agentUntil((s) => s.running, 120_000);
+        check(mended.running && mended.card === null, '7e-repaired-and-the-agent-runs', JSON.stringify(mended));
+        await shot('19-repaired-agent-runs');
+    }
 } catch (error) {
     check(false, 'the-run-finished', error instanceof Error ? error.message : String(error));
     try { if (cdp) await shot('error'); } catch { /* gone */ }
