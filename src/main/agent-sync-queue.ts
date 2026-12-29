@@ -165,11 +165,13 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
     /** The changes of an entry that can go now. */
     const sendable = (key: string, e: Entry): SyncKey[] => {
         const n = note(key);
-        return pendingKeys(e).filter((k) => {
+        const keys = pendingKeys(e).filter((k) => {
             const refused = n.refused.get(k);
             if (refused && !sameValue(refused.value, e.seen[k])) n.refused.delete(k);
             return !n.refused.has(k) && privateKind(e.seen[k]) === null && (n.numbered !== false || k === 'name' || KNOWN_KEYS.includes(k));
         });
+        // The file's new place is part of the new name: while Tynn does not take the one, the other stays here too.
+        return wanted.has(e.agentId) && !keys.includes('name') ? keys.filter((k) => k !== 'instructions') : keys;
     };
 
     const arrivals = (e: Entry, agent: AgentRecord): { readonly [K in SyncKey]?: Arrival } => (ports.arrive ? arrivalsOf(e, e.more ?? NOTHING_ARRIVES, agent, (p) => ports.arrive!.providerHere(p), (name) => ports.arrive!.nameHere?.(agent.id, name) ?? null) : {});

@@ -36,12 +36,10 @@ function genie(t: ReturnType<typeof agentTynn>, first: Named, remote: StandInAge
         async signIn() { t.state.signedIn = true; await g.sync.look('signed-in'); },
         async set(over: Partial<AgentRecord>) { roster[0] = { ...roster[0]!, ...over }; await g.sync.look('write'); },
         /** As the agent's page does it: `apply` is the move on this computer. */
-        async rename(to: string) {
-            const done = await (g.sync as unknown as { rename(a: AgentRecord, to: string, file: string | null, apply: () => Promise<SyncAnswer>): Promise<SyncAnswer & { later?: true }> })
-                .rename(roster[0]!, to, fileOf(to), async () => { if (state.move !== null) return { ok: false, reason: state.move }; applied.push(to); called(to, fileOf(to)); return { ok: true }; });
-            await g.sync.look('write');
-            return done;
-        },
+        async rename(to: string) { const done = await g.ask(to); await g.sync.look('write'); return done; },
+        /** The same, before anything is looked at again. */
+        ask: (to: string) => (g.sync as unknown as { rename(a: AgentRecord, to: string, file: string | null, apply: () => Promise<SyncAnswer>): Promise<SyncAnswer & { later?: true }> })
+                .rename(roster[0]!, to, fileOf(to), async () => { if (state.move !== null) return { ok: false, reason: state.move }; applied.push(to); called(to, fileOf(to)); return { ok: true }; }),
     };
     return g;
 }
@@ -80,6 +78,11 @@ describe('renamed here, signed in', () => {
         const sent = t.patches().length;
         await g.start(); await g.look();
         expect([remote.config?.instructions, g.view()?.state, t.patches().length]).toEqual(['.agents/atlas/AGENT.md', 'synced', sent]);
+    });
+    it('refused, nothing waits to be sent, also before the next look', async () => {
+        const { t, g } = await begun(); t.state.beforePatch = () => { t.add('nova', CONFIG); };
+        expect(await g.ask('nova')).toMatchObject({ ok: false });
+        expect([g.view()?.state, g.name(), t.patches().length]).toEqual(['synced', 'atlas', 1]);
     });
     it('what somebody else wrote there in place of its file is not written over by a rename', async () => {
         const { t, g, remote } = await begun(); t.elsewhere(remote, { instructions: 'Answers questions about the maps.' }, {}, ME);
@@ -120,6 +123,7 @@ describe('renamed here, signed in', () => {
     it('somebody renamed it meanwhile: theirs stands, nothing is moved for this one, and it is said', async () => {
         const { t, g, remote } = await begun(); t.state.beforePatch = () => { t.elsewhere(remote, {}, { name: 'vega' }); };
         expect(await g.rename('nova')).toMatchObject({ ok: false, reason: expect.stringMatching(/vega/) });
+        expect([remote.config?.instructions, t.patches().length], 'the place of a file that did not move is not sent').toEqual(['.agents/atlas/AGENT.md', 1]);
         expect([g.applied, remote.name]).toEqual([[], 'vega']);
         await g.look();
         expect(g.name(), 'and theirs arrives like any other').toBe('vega');
@@ -238,7 +242,7 @@ describe('renamed elsewhere', () => {
         t.elsewhere(remote, {}, { name: 'nova' }); await g.look();
         t.elsewhere(remote, {}, { name: 'lyra' });
         expect(await g.rename('vega')).toMatchObject({ ok: false, reason: expect.stringMatching(/lyra/) });
-        expect([remote.name, t.patches().length]).toEqual(['lyra', 0]);
+        expect([remote.name, remote.config?.instructions, t.patches().length]).toEqual(['lyra', '.agents/atlas/AGENT.md', 0]);
         await g.look();
         expect(g.name()).toBe('lyra');
     });
