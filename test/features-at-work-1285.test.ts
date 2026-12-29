@@ -100,10 +100,12 @@ describe('a stop or a cancel', () => {
     });
     it('and takes nothing back of what this window shows meanwhile', async () => {
         await f.act({ kind: 'knowledge.search', query: 'kept' });
-        const held = hold(), first = f.act(SAVE); await held.entered;
-        const search = f.act({ kind: 'knowledge.search', query: 'newer' });
-        await f.act({ kind: 'services.stop', serviceId: 'none' }).catch(() => undefined);
-        held.release(); await Promise.all([first, search]);
+        // The cancel begins with what was shown before, and ends when something newer is.
+        const entered = deferred(), finish = deferred();
+        vi.spyOn(f.machine.effects.keyring!, 'cancel').mockImplementationOnce(() => { entered.resolve(); return finish.promise; });
+        const cancel = f.act({ kind: 'keyring.cancel' }); await entered.promise;
+        await f.act({ kind: 'knowledge.search', query: 'newer' });
+        finish.resolve(); await cancel;
         expect((await f.snapshot(CALLER_A)).knowledge.query).toBe('newer');
     });
 });
