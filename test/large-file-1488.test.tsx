@@ -124,10 +124,10 @@ describe('what is left out above a size, and the line that says so', () => {
         expect(looking.line()).toBeNull();
     });
 
-    it('IT SAYS SO FROM THE SIZE AT WHICH IT IS SLOW (Tynn #1528): a key took 0.2 s at 300 KB, and 0.6 s at 1 MB', async () => {
-        const slow = await panel({ path: 'a.txt', text: 'x'.repeat(1_000_000) });
+    it('IT SAYS SO FROM THE SIZE AT WHICH IT IS SLOW (Tynn #1528): a key takes 0.25 s at 2 MB, and 0.35 s at 3 MB', async () => {
+        const slow = await panel({ path: 'a.txt', text: 'x'.repeat(3_000_000) });
         expect(slow.line()).toBe('Typing is slow in a file this large.');
-        const quick = await panel({ path: 'a.txt', text: 'x'.repeat(300_000) });
+        const quick = await panel({ path: 'a.txt', text: 'x'.repeat(2_000_000) });
         expect(quick.line()).toBeNull();
     });
 });
