@@ -131,7 +131,8 @@ CLAUDE_CODE_OAUTH_TOKEN="stand-in-$who" ANTHROPIC_BASE_URL="${relay.url}/$who" A
             'Then end your turn. You are woken when something is over. Do none of the helpers\' work yourself and start nothing else.',
             `When both helpers have reported FINISHED${command ? ' and the command is over' : ''}, write the one word ALL into the file ${name}.all with one Bash call.`,
         ].join('\n'));
-        const works = await until(async () => (steps(`${name}-1`) > 0 && steps(`${name}-2`) > 0 && (await detail(id)).idle ? true : null), 180_000);
+        // Its first turn is over. Not `idle`: a helper's call opens a turn of the agent's own in what Genie shows.
+        const works = await until(async () => (steps(`${name}-1`) > 0 && steps(`${name}-2`) > 0 && (await detail(id)).rows.some((r) => r.kind === 'finished') ? true : null), 180_000, 1_000);
         check(works === true, `CONTROL: ${name}'s two helpers work and its own turn is over`, `${steps(`${name}-1`)} and ${steps(`${name}-2`)} steps`);
         return id;
     };
