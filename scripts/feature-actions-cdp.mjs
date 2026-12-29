@@ -113,6 +113,8 @@ try {
     g.relay.release();
     const saved = await until(async () => { const s = await setting(); return s.saving === null && s.on !== was?.on ? s : null; }, 30_000);
     check(saved !== null, '5-saved-and-only-then-changed', words(saved ?? await setting()));
+    // The machine's own console may have come over it meanwhile, and a covered window gives no picture.
+    await uncover(g.viewer);
     await here.shot(join(OUT, '5-the-setting-is-saved.png'));
 } catch (error) {
     check(false, 'the-row-ran-to-its-end', `${error.stack ?? error}`);
