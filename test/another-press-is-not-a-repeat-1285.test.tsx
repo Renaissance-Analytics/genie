@@ -62,11 +62,12 @@ describe('while a PIN is asked for one device', () => {
 
 describe('while picked mails are being deleted', () => {
     const item = (id: string): GenieMailItem => ({ id, from: 'a@example.test', fromName: null, to: ['b@example.test'], subject: id, snippet: '', at: 0, unread: false, attachments: 0, inboxes: [], workspaces: [] });
-    const page = async () => {
+    /** `problem`: why the first deletion is refused, with nothing gone. */
+    const page = async (problem?: string) => {
         let here = ['m1', 'm2', 'm3'];
         const removed: string[][] = [], answers: Array<() => void> = [];
         const list = (): GenieMailList => ({ items: here.map(item), total: here.length, unread: 0, show: null, groups: [{ id: '', name: 'No workspace', count: here.length, unread: 0 }] });
-        const remove = (ids: readonly string[]) => { removed.push([...ids]); return new Promise<MailCame>((done) => { const end = () => { here = here.filter((id) => !ids.includes(id)); done({ done: { did: 'delete', asked: ids.length, left: 0 }, list: list() }); }; answers.push(end); open.push(end); }); };
+        const remove = (ids: readonly string[]) => { removed.push([...ids]); return new Promise<MailCame>((done) => { const no = removed.length === 1 ? problem : undefined, end = () => { if (no === undefined) here = here.filter((id) => !ids.includes(id)); done({ done: { did: 'delete', asked: ids.length, left: no === undefined ? 0 : ids.length, ...(no === undefined ? {} : { problem: no }) }, list: list() }); }; answers.push(end); open.push(end); }); };
         await show(<GenieMailPage changed={1} openId={null} now={0} onOpen={() => {}} list={async () => list()} whose={async () => ({ all: here, none: here, workspaces: [] })} remove={remove}
             readAll={async () => ({ done: { did: 'read', asked: 0, left: 0 }, list: list() })} read={async (id) => ({ ...item(id), cc: [], text: '', htmlOnly: false, attachmentFiles: [] })} />);
         await press('[data-action="mail-pick"]');
@@ -86,6 +87,24 @@ describe('while picked mails are being deleted', () => {
         expect(host.querySelector('[data-mail-item="m2"]')?.getAttribute('aria-checked')).toBe('true');
         await press(remove);
         expect(removed).toEqual([['m1'], ['m2']]);
+    });
+    const refusal = () => document.querySelector('[data-action-refused="mail.delete"]')?.textContent ?? null;
+    it('one is refused: it says why, whatever is ticked after it, until it is put away', async () => {
+        const { answer } = await page('fetch failed');
+        await tick('m1'); await press(remove); await answer();
+        expect(refusal()).toContain('fetch failed');
+        await tick('m2'); expect(refusal()).toContain('fetch failed');
+        await tick('m1'); expect(refusal()).toContain('fetch failed');
+        await act(async () => { document.querySelector<HTMLElement>('[data-action-refused="mail.delete"] [data-action="refusal-dismiss"]')!.click(); await settle(); });
+        expect(refusal()).toBeNull();
+    });
+    it('one is refused while the next is under way: it says why, and the next press begins without it', async () => {
+        const { removed, answer } = await page('fetch failed');
+        await tick('m1'); await press(remove); await tick('m1'); await tick('m2'); await press(remove);
+        await answer(); expect(refusal()).toContain('fetch failed');
+        await answer(); expect(refusal()).toContain('fetch failed');
+        await tick('m3'); await press(remove);
+        expect(removed).toEqual([['m1'], ['m2'], ['m3']]); expect(refusal()).toBeNull();
     });
     it('CONTROL: the same selection is asked once', async () => {
         const { removed } = await page();
