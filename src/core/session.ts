@@ -2041,6 +2041,11 @@ export class AgentSession {
         this.#changed();
     }
 
+    /** It does not move after all (Tynn #1480): what it was to be told of the switch, if it was not told yet. */
+    accountStays(note: string): void {
+        if (this.#accountNote !== null) this.#accountNote = note;
+    }
+
     /** A word from Genie held for the next turn this session opens (`holdForNextWork`); `null` = none. */
     #heldForNextWork: string | null = null;
     #heldSent: (() => void) | null = null;

@@ -92,6 +92,10 @@ export function staysWhy(store: 'indeterminate' | 'folder', to: string): string 
     return 'Genie could not look for its chat on this computer';
 }
 
+/** The same for one that was told so and then could not move (Tynn #1480): that it moves is not true any more. */
+export const staysNoteFor = (input: { readonly to: string; readonly from: string; readonly why: string }): string =>
+    `The active account is ${input.to} now, but this agent stays on ${input.from}: ${input.why}. Rate-limit readings are ${input.from}'s.`;
+
 /**
  * WHAT AN AGENT IS TOLD ON A SWITCH (Tynn #1084, #1248). One on the new account hears the switch and its room. One still in the old
  * account's folder is told exactly that, and when it moves: "Account switched" to an agent that had not switched is what the
