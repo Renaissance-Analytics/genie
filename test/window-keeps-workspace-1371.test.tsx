@@ -2,10 +2,13 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
 import type { AgentRow } from '../src/core/dashboard-view.js';
+import { formKey, type FormWords } from '../src/core/form-drafts.js';
 import { App } from '../src/renderer/App.js';
 import { EMPTY_SNAPSHOT, NO_FEATURES, NO_FILES, NO_TERMINALS, NO_UPDATES, type GenieBridge, type GenieSnapshot } from '../src/renderer/bridge.js';
 import { registerAppIcons } from '../src/renderer/icons.js';
+import { keepFormsWith, useKeptForm } from '../src/renderer/kept-forms.js';
 
 /**
  * A WINDOW STAYS WITH ITS WORKSPACE (Tynn #1371). Two workspaces are called Web: `web` and `web-2`. The window kept the address alone and
@@ -44,7 +47,7 @@ const at = (tab: string) => (tab === 'kestrel' ? (asked.at(-1) === KESTREL ? FIR
 const gone = () => page.querySelector('[data-workspace-gone]')?.textContent ?? null;
 
 /** The App at `address`, with both workspaces listed. */
-async function open(address: string, remove: () => Promise<{ ok: true }> = () => new Promise(() => {})) {
+async function open(address: string, remove: () => Promise<{ ok: true } | { ok: false; reason: string }> = () => new Promise(() => {})) {
     let push!: (s: GenieSnapshot) => void;
     const bridge = {
         snapshot: async () => BOTH, subscribe: (hear: typeof push) => { push = hear; return () => {}; }, onWorkspacePulse: () => () => {},
@@ -160,6 +163,18 @@ describe('the first of two workspaces called Web is removed', () => {
         await act(async () => { answer({ ok: true }); });
         await settle();
         expect([hash(), gone()]).toEqual(['genie://desk/dashboard', null]);
+    });
+
+    it.each([['goes with it on a yes', { ok: true } as const, {}], ['stays on a no', { ok: false, reason: 'It is busy.' } as const, { title: 'Ship it' }]])('what was typed in a form of it %s; the second one’s stays', async (_what, answer, left) => {
+        const key = (id: string) => formKey(id, 'new-slice', '');
+        const typed = (id: string) => { let words: FormWords = {}; const Read = () => { words = useKeptForm(key(id)).words; return null; }; renderToStaticMarkup(<Read />); return words; };
+        await keepFormsWith({ load: async () => ({ '': { [key(FIRST)]: { title: 'Ship it' }, [key(SECOND)]: { title: 'Mine' } } }), save: () => {} });
+        await open('genie://desk/web/dashboard', async () => answer);
+        expect([typed(FIRST), typed(SECOND)]).toEqual([{ title: 'Ship it' }, { title: 'Mine' }]);
+        await act(async () => { page.querySelector<HTMLElement>('[data-action="remove-workspace"]')!.click(); });
+        await act(async () => { page.querySelector<HTMLElement>('[data-action="confirm-remove"]')!.click(); });
+        await settle();
+        expect([typed(FIRST), typed(SECOND)]).toEqual([left, { title: 'Mine' }]);
     });
 });
 
