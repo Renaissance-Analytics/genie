@@ -1,0 +1,100 @@
+// @vitest-environment happy-dom
+import { act, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { GenieMailItem, GenieMailList } from '../src/core/genie-mail-inbox.js';
+import { HostingSurface, KnowledgeSurface, RemoteAccess } from '../src/renderer/components/FeatureSurfaces.js';
+import { GenieMailPage, type MailCame } from '../src/renderer/components/PersonInbox.js';
+import { EMPTY_FEATURES, type FeatureAction, type FeatureData, type RemoteSection } from '../src/renderer/features.js';
+import { settle } from './inbox-genie-mail-1135.fixtures.js';
+
+/**
+ * A PRESS THAT IS ABOUT SOMETHING ELSE IS NO REPEAT (Tynn #1285): it is sent while the first one is under way. And the same form sent
+ * by a double click is sent once.
+ */
+let host: HTMLElement, root: Root, asked: FeatureAction[], open: Array<() => void>;
+beforeEach(() => { (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true; host = document.createElement('div'); document.body.append(host); root = createRoot(host); asked = []; open = []; });
+afterEach(async () => { await act(async () => { for (const end of open) end(); await settle(); }); act(() => { root.unmount(); }); host.remove(); });
+
+/** The host takes it, and answers when the test is over. */
+const onAction = ((action: FeatureAction) => { asked.push(action); return new Promise<{ ok: true }>((done) => { open.push(() => { done({ ok: true }); }); }); });
+const show = (node: ReactNode) => act(async () => { root.render(node); await settle(); });
+const press = (sel: string) => act(async () => { const el = host.querySelector<HTMLElement>(sel); if (!el) throw new Error(`no ${sel}`); el.click(); await settle(); });
+
+describe('while a PIN is asked for one device', () => {
+    const NOW = Date.parse('2026-12-29T10:00:00Z'), DAY = 86_400_000, when = (days: number) => new Date(NOW + days * DAY).toISOString();
+    const device = (id: string) => ({ id, label: id, pairedAt: when(-80), lastSeenAt: when(-1), expiresAt: when(5) });
+    const remote = { host: 'station', url: 'wss://station:7421/genie', unavailable: null, locked: false, pin: null, devices: [device('phone'), device('tablet')], connections: [], enabled: true, firewall: false, pairRequests: [] } as unknown as RemoteSection;
+    const again = (id: string) => `[data-device="${id}"] [data-action="repair-device"]`;
+
+    it('Re-pair of another device is asked too, so the PIN is for the one pressed last', async () => {
+        await show(<RemoteAccess remote={remote} workspaces={[]} onAction={onAction} now={NOW} />);
+        await press(again('phone')); await press(again('tablet'));
+        expect(asked).toEqual([{ kind: 'remote.issuePin', replaces: 'phone' }, { kind: 'remote.issuePin', replaces: 'tablet' }]);
+    });
+    it('CONTROL: of the same device it is asked once', async () => {
+        await show(<RemoteAccess remote={remote} workspaces={[]} onAction={onAction} now={NOW} />);
+        await press(again('phone')); await press(again('phone'));
+        expect(asked).toHaveLength(1);
+    });
+});
+
+describe('while picked mails are being deleted', () => {
+    const item = (id: string): GenieMailItem => ({ id, from: 'a@example.test', fromName: null, to: ['b@example.test'], subject: id, snippet: '', at: 0, unread: false, attachments: 0, inboxes: [], workspaces: [] });
+    const page = async () => {
+        let here = ['m1', 'm2', 'm3'];
+        const removed: string[][] = [], answers: Array<() => void> = [];
+        const list = (): GenieMailList => ({ items: here.map(item), total: here.length, unread: 0, show: null, groups: [{ id: '', name: 'No workspace', count: here.length, unread: 0 }] });
+        const remove = (ids: readonly string[]) => { removed.push([...ids]); return new Promise<MailCame>((done) => { answers.push(() => { here = here.filter((id) => !ids.includes(id)); done({ done: { did: 'delete', asked: ids.length, left: 0 }, list: list() }); }); }); };
+        await show(<GenieMailPage changed={1} openId={null} now={0} onOpen={() => {}} list={async () => list()} whose={async () => ({ all: here, none: here, workspaces: [] })} remove={remove}
+            readAll={async () => ({ done: { did: 'read', asked: 0, left: 0 }, list: list() })} read={async (id) => ({ ...item(id), cc: [], text: '', htmlOnly: false, attachmentFiles: [] })} />);
+        await press('[data-action="mail-pick"]');
+        return { removed, answer: () => act(async () => { answers.shift()!(); await settle(); }) };
+    };
+    const tick = (id: string) => press(`[data-mail-item="${id}"]`);
+    const remove = '[data-action="mail-delete-picked"]';
+
+    it('another selection is deleted too', async () => {
+        const { removed } = await page();
+        await tick('m1'); await press(remove); await tick('m1'); await tick('m2'); await press(remove);
+        expect(removed).toEqual([['m1'], ['m2']]);
+    });
+    it('what was ticked meanwhile stays ticked', async () => {
+        const { removed, answer } = await page();
+        await tick('m1'); await press(remove); await tick('m2'); await answer();
+        expect(host.querySelector('[data-mail-item="m2"]')?.getAttribute('aria-checked')).toBe('true');
+        await press(remove);
+        expect(removed).toEqual([['m1'], ['m2']]);
+    });
+    it('CONTROL: the same selection is asked once', async () => {
+        const { removed } = await page();
+        await tick('m1'); await press(remove); await press(remove);
+        expect(removed).toEqual([['m1']]);
+    });
+});
+
+describe('a form', () => {
+    const none = { sites: [], processes: [], adding: null, frontDoor: { running: false, reason: 'off' } }, workspaces = [{ id: 'w', path: '/w', name: 'work' }];
+    const data = (more: object) => ({ ...EMPTY_FEATURES, ...more }) as unknown as FeatureData;
+    const FORMS: Record<string, [form: string, opened: ReactNode, closed: ReactNode, kind: FeatureAction['kind']]> = {
+        'a memory': ['add-memory', <KnowledgeSurface workspaces={workspaces} onAction={onAction} onNavigate={() => {}} data={data({ knowledge: { ...EMPTY_FEATURES.knowledge, adding: { defaults: { title: 'one', body: 'words', class: 'knowledge', scope: { kind: 'system' } }, problems: [] } } })} />,
+            <KnowledgeSurface workspaces={workspaces} onAction={onAction} onNavigate={() => {}} data={data({})} />, 'knowledge.create'],
+        'a site': ['add-site', <HostingSurface tab="sites" workspaces={workspaces} onAction={onAction} onNavigate={() => {}} data={data({ hosting: { ...none, adding: { workspaceId: 'w', repoPath: '/w', problems: [], defaults: { name: 'docs', mode: 'static', devServer: null, hostPort: null, hint: '' } } } })} />,
+            <HostingSurface tab="sites" workspaces={workspaces} onAction={onAction} onNavigate={() => {}} data={data({ hosting: none })} />, 'hosting.createSite'],
+        'an engine': ['add-service', <HostingSurface tab="services" workspaces={workspaces} onAction={onAction} onNavigate={() => {}} data={data({ hosting: none, services: { instances: [], updating: null, docker: null, adding: { workspaceId: 'w', problems: [], consent: null, defaults: { workspaceId: 'w', engine: 'postgres', major: '17', scope: 'dedicated' } } } })} />,
+            <HostingSurface tab="services" workspaces={workspaces} onAction={onAction} onNavigate={() => {}} data={data({ hosting: none, services: { instances: [], updating: null, docker: null, adding: null } })} />, 'services.create'],
+    };
+    const send = (form: string) => act(async () => { const el = host.querySelector<HTMLFormElement>(`form[data-form="${form}"]`); if (!el) throw new Error(`no form ${form}`); el.requestSubmit(); await settle(); });
+    const sent = (kind: string) => asked.filter((action) => action.kind === kind).length;
+
+    it.each(Object.keys(FORMS))('for %s, sent by a double click, is sent once', async (name) => {
+        const [form, opened, , kind] = FORMS[name]!;
+        await show(opened); await send(form); await send(form);
+        expect(sent(kind)).toBe(1);
+    });
+    it.each(Object.keys(FORMS))('CONTROL: for %s, closed and opened anew while the first is under way, is another one', async (name) => {
+        const [form, opened, closed, kind] = FORMS[name]!;
+        await show(opened); await send(form); await show(closed); await show(opened); await send(form);
+        expect(sent(kind)).toBe(2);
+    });
+});
