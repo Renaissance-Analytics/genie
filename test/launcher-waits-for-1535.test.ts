@@ -62,6 +62,7 @@ describe('what the host says', () => {
     const base = { running: [{ name: 'atlas' }], summary: { terminals: [], processes: [], services: [] }, flows: [], kept: [], browserUp: false, needsYou: 0 };
     it('whom the update waits for and how many are ready; null while none waits, so that the launcher knows it is asked', () => {
         expect(hostActivityOf({ ...base, waitingFor: { waiting: [{ name: 'bolt' }], ready: 3 } }).waitingFor).toEqual({ names: ['bolt'], ready: 3 });
+        expect(hostActivityOf({ ...base, waitingFor: { waiting: [], ready: 2, stopped: ['cedar'] } }).waitingFor, 'who was stopped already runs no more, and comes back').toEqual({ names: [], ready: 2, stopped: ['cedar'] });
         expect(hostActivityOf({ ...base, waitingFor: null })).toHaveProperty('waitingFor', null);
         expect(hostActivityOf(base)).not.toHaveProperty('waitingFor');
     });

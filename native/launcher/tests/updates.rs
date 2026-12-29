@@ -907,6 +907,27 @@ fn while_a_host_update_waits_the_window_is_told_whom_for_at_each_look() {
     wait_for("the new host runs", 60, || host_build(&r).as_deref() == Some(NEW));
 }
 
+/// A busy host may not answer the one look before the update is asked for (Tynn #1535): the first answer after it tells who is
+/// paused, with those the host has stopped already because they were ready, and it is kept for the steps after the wait.
+#[test]
+fn a_host_that_did_not_answer_at_the_start_is_asked_again_who_is_paused() {
+    let _one = one_at_a_time();
+    let (_base, r, _key, _feed, _l, mut w, _old) = host_update_ready("u-asked-again", &[], None);
+    std::fs::write(r.data.join(format!("fake-host-mode-{OLD}.txt")), "slow-drain").unwrap();
+    ok(&w.call("launcher.apply", json!([{"track": "host"}])));
+    let before = ok(&w.call("launcher.updates", json!([])))["hostUpdate"].clone();
+    assert_eq!((&before["phase"], &before["agents"]), (&json!("draining"), &Value::Null), "CONTROL: nothing was answered: {before}");
+    let v = json!({"agents": 2, "agentNames": ["Researcher", "Builder"], "waitingFor": {"names": ["Builder"], "ready": 2, "stopped": ["Reviewer"]}});
+    std::fs::write(r.data.join("fake-activity.json"), v.to_string()).unwrap();
+    wait_for("who is paused is known", 5, || {
+        let a = ok(&w.call("launcher.updates", json!([])))["hostUpdate"]["agents"].clone();
+        a["names"] == json!(["Researcher", "Builder", "Reviewer"]) && a["count"] == 3 && a["waiting"] == json!(["Builder"]) && a["ready"] == 2
+    });
+    wait_for("the new host runs", 60, || host_build(&r).as_deref() == Some(NEW));
+    let after = ok(&w.call("launcher.updates", json!([])))["hostUpdate"].clone();
+    assert_eq!(after["agents"]["names"], json!(["Researcher", "Builder", "Reviewer"]), "and after the wait: {after}");
+}
+
 // --- the launcher's own update: the pipe handed over, or the old one kept ---------------------------------------------
 
 /// The licence and notices beside the launcher (Tynn #1202): a self-update replaces Genie.exe alone, so the new launcher puts
