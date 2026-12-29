@@ -11,21 +11,28 @@ import type { TimedEvent } from './stream-view.js';
  *   `SendMessage({ to: <task id> })` bringing one back under the same task id, its transcript intact
  *   (`<project>/<session>/subagents/agent-<id>.jsonl`). The next process reports each one it lost as
  *   `stopped` — "didn't finish before the previous session ended" — and does nothing else about it;
- * - **other background tasks** (shells, Monitor watches, remote agents): gone; they cannot be resumed, only run again;
+ * - **other background tasks** (shells, Monitor watches, remote agents): gone; they cannot be resumed, only run again. One a helper
+ *   started names it (`owner`); a command a helper waits on in the foreground is the helper's own step, and not listed;
  * - **session-only scheduled jobs** (CronCreate without `durable`): the agent's own tool calls in this run, with what each
  *   answered ("Scheduled recurring job <id> … Session-only (not written to disk, dies when Claude exits)"), less those it
- *   deleted (CronDelete) and the one-shots that have already fired. A durable job is on disk and survives.
+ *   deleted (CronDelete) and the one-shots that have already fired. A durable job is on disk and survives. On the SAME conversation
+ *   Claude Code brings these back itself (measured with 2.1.358, 2026-12-28), so they are lost only to a new one.
+ *
+ * What is started again, and how, is core/bring-back.ts.
  *
  * Read from the run's own rows (this process's), nothing else; a subagent's own calls are not the agent's.
  */
-export interface CutSubagent { readonly id: string; readonly description: string | null }
-export interface CutTask { readonly id: string; readonly kind: string; readonly description: string | null; readonly command: string | null }
+/** `owner`: the helper that started it, by id; absent = the agent itself. */
+export interface CutSubagent { readonly id: string; readonly description: string | null; readonly owner?: string }
+export interface CutTask { readonly id: string; readonly kind: string; readonly description: string | null; readonly command: string | null; readonly owner?: string; readonly watch?: true }
 export interface CutJob { readonly id: string | null; readonly cron: string; readonly recurring: boolean; readonly prompt: string }
 export interface CutWork {
     readonly subagents: readonly CutSubagent[];
     /** Running background work that is not a resumable agent: shells, watches, remote agents. */
     readonly tasks: readonly CutTask[];
     readonly jobs: readonly CutJob[];
+    /** Helpers that were over, but whose own background work was cut: what is known of them. */
+    readonly over?: readonly CutSubagent[];
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -50,9 +57,12 @@ function oneShotFiresAt(cron: string, createdAt: number | null): number | null {
 
 export function cutWork(rows: readonly TimedEvent[], nowMs: number): CutWork {
     const shells = agentShells(rows);
-    const live = shells.running.filter((s) => !s.ambient);
-    const subagents = live.filter((s) => s.kind === 'subagent').map((s) => ({ id: s.key, description: s.description }));
-    const tasks = live.filter((s) => s.kind !== 'subagent').map((s) => ({ id: s.key, kind: s.kind, description: s.description, command: s.command }));
+    const live = shells.running.filter((x) => !x.ambient && x.foreground !== true);
+    const owner = (x: { owner?: string }): { owner?: string } => (x.owner === undefined ? {} : { owner: x.owner });
+    const subagents = live.filter((x) => x.kind === 'subagent').map((x) => ({ id: x.key, description: x.description, ...owner(x) }));
+    const tasks = live.filter((x) => x.kind !== 'subagent').map((x) => ({ id: x.key, kind: x.kind, description: x.description, command: x.command, ...owner(x), ...(x.watch ? { watch: true as const } : {}) }));
+    const owners = new Set(tasks.flatMap((t) => (t.owner !== undefined && !subagents.some((x) => x.id === t.owner) ? [t.owner] : [])));
+    const over = [...owners].map((id) => ({ id, description: shells.ended.find((x) => x.key === id)?.description ?? null }));
 
     // The agent's own CronCreate / CronDelete calls, by call id: a name rides the first row, the input and answer later ones.
     const calls = new Map<string, { name: string; input: Record<string, unknown> | null; output: string | null; at: number | null; sub: boolean }>();
@@ -91,7 +101,21 @@ export function cutWork(rows: readonly TimedEvent[], nowMs: number): CutWork {
         subagents,
         tasks,
         jobs: jobs.filter((j) => j.firesAt === null || j.firesAt > nowMs).map(({ id, cron, recurring, prompt }) => ({ id, cron, recurring, prompt })),
+        ...(over.length > 0 ? { over } : {}),
     };
+}
+
+/** The helpers whose own work was cut: a command each waited for, or a helper of its own. */
+export const waitedFor = (cut: CutWork): ReadonlySet<string> => new Set([...cut.subagents, ...cut.tasks].flatMap((x) => (x.owner === undefined ? [] : [x.owner])));
+
+/** The most of a command's own text, and of a description, that is kept with the chat and compared. */
+export const TEXT_KEPT = 2_000;
+
+/** As it is kept with the chat: no text longer than {@link TEXT_KEPT}. */
+export function keptCut(cut: CutWork): CutWork {
+    const head = (text: string | null): string | null => (text === null ? null : text.slice(0, TEXT_KEPT));
+    const helpers = (all: readonly CutSubagent[]): CutSubagent[] => all.map((s) => ({ ...s, description: head(s.description) }));
+    return { ...cut, subagents: helpers(cut.subagents), tasks: cut.tasks.map((t) => ({ ...t, description: head(t.description), command: head(t.command) })), ...(cut.over ? { over: helpers(cut.over) } : {}) };
 }
 
 export const cutNothing = (cut: CutWork): boolean => cut.subagents.length === 0 && cut.tasks.length === 0 && cut.jobs.length === 0;
@@ -113,15 +137,16 @@ export interface MoveCut {
 }
 
 /**
- * WHAT THE NEW RUN IS TOLD (Tynn #1119, #1248), as its first word from Genie: what the move ended and how to bring each back. One
- * line per item, each starting "- ", in the order they were reported. `null` when the move cut nothing and no turn.
+ * WHAT THE NEW RUN IS TOLD OF THE TURN A MOVE CUT (Tynn #1248). Its background work is asked for before this, in a turn of its own
+ * (core/bring-back.ts); on a new conversation it is lost, and named here. One line per item, each starting "- ". `null`: nothing to tell.
  */
 export function cutWorkWords(cut: CutWork, input: MoveCut): string | null {
     const calls = input.calls ?? [], unread = input.unread ?? [];
-    if (cutNothing(cut) && !input.turnCut && calls.length === 0 && unread.length === 0) return null;
+    const gone = input.fresh === true && !cutNothing(cut);
+    if (!gone && !input.turnCut && calls.length === 0 && unread.length === 0) return null;
     const name = input.provider === 'codex' ? 'Codex' : 'Claude';
     const out: string[] = [
-        `${input.back ? `Genie could not move you from ${input.from} to ${input.to}, so you are on ${input.from} again.` : `Genie moved you from ${input.from} to ${input.to} (the active ${name} account changed).`} That started a new ${name} process on ${input.fresh ? 'a new conversation' : 'this same conversation'}, and the old process ended${cutNothing(cut) ? '.' : ', taking with it the background work below, which had not finished.'}`,
+        `${input.back ? `Genie could not move you from ${input.from} to ${input.to}, so you are on ${input.from} again.` : `Genie moved you from ${input.from} to ${input.to} (the active ${name} account changed).`} That started a new ${name} process on ${input.fresh ? 'a new conversation' : 'this same conversation'}, and the old process ended${gone ? ', taking with it the background work below, which had not finished.' : '.'}`,
     ];
     if (calls.length > 0) {
         out.push('', `${calls.length === 1 ? 'This call was' : 'These calls were'} still running and ${calls.length === 1 ? 'was' : 'were'} stopped part-way. Before you run ${calls.length === 1 ? 'it' : 'one'} again, check what it left:`);
@@ -132,34 +157,11 @@ export function cutWorkWords(cut: CutWork, input: MoveCut): string | null {
         out.push('', 'You were given these messages during that turn and may not have read them. If they are not in the conversation above, act on them now:');
         for (const m of unread) out.push(`- ${m.by === null || m.by === 'you' ? 'from the person' : `from ${m.by}`}: ${m.text}`);
     }
-    if (cut.subagents.length > 0) {
-        out.push('', 'Background agents that were stopped. Resume each one now with SendMessage to its id (it keeps its own transcript):');
-        for (const s of cut.subagents) out.push(`- ${s.id}: ${s.description ?? '(no description)'}`);
-    }
-    if (cut.jobs.length > 0) {
-        out.push('', 'Scheduled jobs that were lost (they were session-only). Recreate each one with CronCreate, same schedule and prompt:');
-        for (const j of cut.jobs) out.push(`- ${j.id ?? '(no id)'}, ${j.recurring ? 'recurring' : 'one-shot'}, cron "${j.cron}": ${j.prompt}`);
-    }
-    if (cut.tasks.length > 0) {
-        out.push('', 'Background commands that ended with the old process. Start each one again now, unless what it was for is done:');
-        for (const t of cut.tasks) out.push(`- ${t.id}: ${[t.description, t.command].filter((x) => x !== null).join(', command: ') || '(no description)'}`);
+    if (gone) {
+        out.push('', 'None of it can be resumed from this conversation. Start again what is still needed:');
+        for (const a of cut.subagents) out.push(`- a background agent: ${a.description ?? '(no description)'}`);
+        for (const t of cut.tasks) out.push(`- a background command: ${[t.description, t.command].filter((x) => x !== null).join(', command: ') || '(no description)'}`);
+        for (const j of cut.jobs) out.push(`- a scheduled job, ${j.recurring ? 'recurring' : 'one-shot'}, cron "${j.cron}": ${j.prompt}`);
     }
     return out.join('\n');
-}
-
-/** Which of the cut background agents started again in the new run's rows (the same task id, after SendMessage). */
-export function resumedSubagents(cut: CutWork, rows: readonly TimedEvent[]): { back: CutSubagent[]; notBack: CutSubagent[] } {
-    const seen = agentShells(rows);
-    const started = new Set([...seen.running, ...seen.ended].map((s) => s.key));
-    return { back: cut.subagents.filter((s) => started.has(s.id)), notBack: cut.subagents.filter((s) => !started.has(s.id)) };
-}
-
-const named = (s: CutSubagent): string => (s.description ? `${s.id} (${s.description})` : s.id);
-
-/** What the chat is told after the resume turn: which background agents came back, and which did not. */
-export function resumedWords(cut: CutWork, rows: readonly TimedEvent[]): string | null {
-    if (cut.subagents.length === 0) return null;
-    const { back, notBack } = resumedSubagents(cut, rows);
-    const head = `${back.length} of ${cut.subagents.length} background agents came back after the account move`;
-    return `${head}${back.length > 0 ? `: ${back.map(named).join(', ')}` : ''}${notBack.length > 0 ? `; not resumed: ${notBack.map(named).join(', ')}` : ''}.`;
 }

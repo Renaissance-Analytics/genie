@@ -11,12 +11,13 @@ import type { ListProviderModels } from '../core/provider-models.js';
 import type { SessionStore } from '@particle-academy/prism-harness';
 import { MESSAGE_WAIT_MS } from '../core/cli-readings.js';
 import { LiveReadings, planStepsOf } from '../core/live-readings.js';
-import { BackgroundCount } from '../core/background-count.js';
+import { BackgroundCount, touchesBackground } from '../core/background-count.js';
 import { helperEndWords, Helpers, type HelperMemo, type HelperView } from '../core/helpers.js';
 import { MOVE_BOUND_MS, MOVE_EDIT_MS, MOVE_GAP_MS, MOVE_SETTLE_MS, moveAfter, moveWhen, restartingWords, runningWords, type MoveAfter, type MoveWhen } from '../core/account-move.js';
 import type { StillOnAccount } from '../core/accounts-view.js';
 import { followsWords, type Follower } from '../core/switch-back.js';
-import { cutWork, cutWorkWords, resumedWords, type CutWork, type MoveCut } from '../core/cut-work.js';
+import { askedLine, askWords, backIn, BringBack, lostWords, mergeCut, nothingToAsk } from '../core/bring-back.js';
+import { cutWork, cutWorkWords, type CutWork, type MoveCut, waitedFor } from '../core/cut-work.js';
 import { agentActionOf, type AgentActionKind } from '../core/agent-actions.js';
 import { RateLimitGate, type GateView, type LimitReading } from '../core/rate-limit-gate.js';
 import { resetsIn, type Headroom, type ReadingStamp } from '../core/headroom.js';
@@ -32,7 +33,7 @@ import { barredProgram, opensDesktopApp, providerOnPath, providerProgramProblem,
 import { barredFile } from './barred-file.js';
 import { providerChoiceFile, readProviderChoice } from './provider-choice.js';
 import { deferredDriverFactory } from './deferred-driver.js';
-import { McpPreparationError } from './mcp-preparation-error.js';
+import { McpPreparationError, StartRefusal } from './mcp-preparation-error.js';
 import { mcpOffFor, sameMcpServer } from '../core/agent-mcp.js';
 import { skillPolicyOptions } from '../core/agent-skill-switches.js';
 import { CLAUDE_COMMAND_TOOLS } from '../core/claude-tools.js';
@@ -191,7 +192,7 @@ import { putBackMissed } from '../core/put-back.js';
 import { chatsNotSaved, saveChatNow } from '../core/unsaved-chat.js';
 import { providerChatFile } from './provider-chat-file.js';
 import type { NotSaved, SaveAnswer } from '../core/not-saved.js';
-import { openAgentThread, openDurableStore, readHistory, readPromptRows, RUN_FIELD, ThreadStore, type HistoryRow } from '../core/thread-store.js';
+import { openAgentThread, openDurableStore, hasThreadLog, readCutRows, readHistory, readPromptRows, RUN_FIELD, ThreadStore, type HistoryRow } from '../core/thread-store.js';
 import type { ToolOutputReply } from '../core/tool-row-bound.js';
 import type { AttachmentReply } from '../core/thread-store.js';
 import { olderAsk, type OlderReply } from '../core/older-chat.js';
@@ -200,6 +201,8 @@ import { promptDeliveries, type PromptAction, type PromptDelivery } from '../cor
 import { isProviderCommand, slashCommandOf, unsupportedSlashCommand } from '../core/provider-commands.js';
 import { lastNumberedTurn, numberRow, numberTurns } from '../core/turn-numbers.js';
 import { codexThreadIn } from './codex-threads.js';
+import { choosesProvider, cloudModels, modelOn, modelUsedWords } from '../core/cloud-accounts.js';
+import { cloudLaunchOptions, whoPaysProblem } from './cloud-launch.js';
 import { genieRoot, legacyProviderHomes, sessionsDir, userHome } from './paths.js';
 import type { StartWhy } from '../core/start-why.js';
 
@@ -236,8 +239,8 @@ export type DriverFor = (record: AgentRecord, cwd: string, resumeSessionId: stri
  * reach the agent, and nothing else Genie's environment holds does. None = no options, the provider's default.
  */
 export function serviceEnvDriverOptions(serviceEnv: Readonly<Record<string, string>>): { parentEnv?: Readonly<Record<string, string | undefined>>; allowEnv?: readonly string[] } {
-    // Account selection belongs to the host, never a workspace's .env or managed-service override.
-    const services = Object.fromEntries(Object.entries(serviceEnv).filter(([key]) => !/^(CLAUDE_CONFIG_DIR|CODEX_HOME)$/i.test(key)));
+    // Account selection belongs to the host, never a workspace's .env or managed-service override: which folder, and which provider (Tynn #752).
+    const services = Object.fromEntries(Object.entries(serviceEnv).filter(([key]) => !choosesProvider(key)));
     const names = Object.keys(services);
     if (names.length === 0) return {};
     return { parentEnv: { ...process.env, ...services }, allowEnv: names };
@@ -534,6 +537,7 @@ function realCliOptions(provider: string): { binary?: string; binaryArgs?: reado
 export const realListModels = (provider: Parameters<ListProviderModels>[0], account?: ProviderAccountHome): ReturnType<ListProviderModels> => {
     const problem = providerStartProblem(provider);
     if (problem !== null) return Promise.reject(new Error(problem));
+    if (account?.cloud) return Promise.resolve(cloudModels(account.cloud));
     return listModels(provider, listModelsOptionsFor(provider, process.env, { execPath: process.execPath, electron: Boolean(process.versions.electron) }, undefined, account));
 };
 
@@ -649,10 +653,17 @@ export function realThreadInAccount(threadId: string, configDir: string | null, 
     try { return readdirSync(join(home, 'projects')).length === 0 ? 'absent' : existence; } catch { return existence; }
 }
 
+/** The agent, with the model it had chosen as the account it runs on names it (Tynn #752). */
+export function onCloud<T extends { readonly model?: string | undefined }>(record: T, account: Pick<AccountRecord, 'cloud'> | undefined): T {
+    const { model, changed } = modelOn(record.model, account?.cloud);
+    return changed ? { ...record, model } : record;
+}
+
 export const realDriverFor: DriverFor = (record, cwd, resumeSessionId, extras) => {
     // Said in Genie's words, naming the file, before the driver refuses in its own.
-    const problem = providerStartProblem(record.provider);
-    if (problem !== null) return () => { throw new Error(problem); };
+    const account = extras?.account;
+    const problem = providerStartProblem(record.provider) ?? (account?.cloud ? whoPaysProblem({ label: account.label, place: account.cloud, cwd, configDir: account.configDir ?? null }) : null);
+    if (problem !== null) return () => { throw new StartRefusal(problem); };
     const resume = resumeSessionId ? { resumeSessionId } : {};
     const mcp = extras?.mcpServers && extras.mcpServers.length > 0 ? { mcpServers: extras.mcpServers } : {};
     // The workspace's managed-service variables, by allow-list (serviceEnvDriverOptions) — nothing else Genie holds.
@@ -662,7 +673,7 @@ export const realDriverFor: DriverFor = (record, cwd, resumeSessionId, extras) =
 
     switch (record.provider) {
         case 'claude':
-            return (options) => new ClaudeDriver({ ...claudeOptionsFor(record, cwd, resumeSessionId), ...launch, ...claudeDriverAccountOptions(extras?.account),...claudeTrustOptions(extras?.untrusted ?? null), ...mcp, ...mcpPolicyOptions(record, extras?.mcpServers ?? [], extras?.workspaceMcpOff ?? []), ...skillPolicyOptions('claude', record) }, driverEvents(withToolSetting(options.events, {
+            return (options) => new ClaudeDriver({ ...claudeOptionsFor(onCloud(record, extras?.account), cwd, resumeSessionId), ...cloudLaunchOptions(extras?.account?.cloud, launch), ...claudeDriverAccountOptions(extras?.account),...claudeTrustOptions(extras?.untrusted ?? null), ...mcp, ...mcpPolicyOptions(record, extras?.mcpServers ?? [], extras?.workspaceMcpOff ?? []), ...skillPolicyOptions('claude', record) }, driverEvents(withToolSetting(options.events, {
                 cwd,
                 home: userHome(),
                 root: genieRoot(),
@@ -732,6 +743,17 @@ interface Running {
     readingRecord?: boolean;
     /** Work waits here for a reading of its account's usage to leave (Tynn #1378): its message says so. */
     waitsForReading?: boolean;
+    /** Work waits here while what the run before had in the background is looked up (Tynn #1119), which is this if it is known already. */
+    readingCut?: { readonly known: CutBefore | undefined } | undefined;
+    /** It starts that work again, ahead of everything else (core/bring-back.ts). */
+    bring?: BringBack | undefined;
+    /** What it is told of it with its next message instead, and all that is held for that message. */
+    heldCut?: CutWork | undefined;
+    heldWords?: readonly string[] | undefined;
+    /** Genie's own word for that message: of trust, or its instructions. A newer one takes its place. */
+    heldGenie?: HeldWord | undefined;
+    /** The one line the chat shows of `heldWords`. */
+    heldShownAs?: string | undefined;
     /** How long this move has been waited for (Tynn #1248): `due` after MOVE_BOUND_MS, `last` after MOVE_EDIT_MS more. */
     moveWait?: { due: boolean; last: boolean; timer: ReturnType<typeof setTimeout> | undefined };
     /** The next look at whether it moves, one at a time. */
@@ -754,6 +776,9 @@ interface Running {
     readingVerdict?: boolean;
 }
 
+/** `shownAs`: the line the chat shows in its place. */
+interface HeldWord { readonly text: string; readonly shownAs?: string; readonly sent?: () => void }
+
 /** Where the links to agents' helpers are kept. */
 export interface HelperKeep {
     load(agentId: string): readonly HelperMemo[];
@@ -770,7 +795,17 @@ export interface VerdictNow {
 
 /** A stopped agent's ledger before its history is read: one empty array, so two reads are the same ledger. */
 const NO_ROWS: readonly TimedEvent[] = [];
+/** What ended the process before, said to the agent. */
+function endedWords(how: StartHow): string {
+    if (how.why === 'account-move' && how.movedFrom && how.account) return `Genie moved you from ${how.movedFrom.label} to ${how.account.label}, in a new Claude process.`;
+    if (how.why === 'account-move-back' && how.account) return `Genie could not move you to another account, so you run on ${how.account.label} again, in a new Claude process.`;
+    if (how.why === 'boot-restore') return 'Genie was started again, and you with it, in a new Claude process.';
+    if (how.why === 'cli-update') return 'Claude Code was updated, so Genie restarted you in a new process.';
+    return 'You were restarted, in a new Claude process.';
+}
 const NOT_TOLD = 'The agent was not told to carry on: ';
+/** What a run ended with in the background. `paused`: the person had stopped the agent. */
+interface CutBefore { readonly cut: CutWork; readonly paused: boolean }
 interface OwedWords { readonly id: string; readonly text: string; readonly by: string }
 
 export class SessionHost {
@@ -814,8 +849,10 @@ export class SessionHost {
     readonly #inLine = new Set<AgentId>();
     /** Of the agents in `#moving`, those whose move has started its new run. */
     readonly #moveStarted = new Set<AgentId>();
-    /** Tynn #1119: a moved run told to resume its background agents, until its next turn ends and Genie says which came back. */
-    readonly #resuming = new Map<AgentId, { readonly run: number; readonly cut: CutWork }>();
+    /** What the agent's last run here ended with in the background (Tynn #1119), until its next one has it. Absent = no run of it ended here. */
+    readonly #cutAtStop = new Map<AgentId, CutBefore>();
+    /** Runs that ended before the saved chat was read for what the one before them had running (Tynn #1119): the next one looks past them. */
+    readonly #cutUnread = new Map<AgentId, string[]>();
     /** Every move scheduled or under way, from the switch to the owed prompts handed to the new run (`moved`, Tynn #794). */
     readonly #moves = new Set<Promise<void>>();
     /** The account each agent was last told it could not move to: told once per account, not on every turn. */
@@ -1411,7 +1448,7 @@ export class SessionHost {
     releaseAfterShutdown(): void {
         this.#shutdownPending = false;
         this.#shutdownAgents.clear();
-        for (const [id, entry] of this.#running) { entry.session.releaseWork(); this.#emit(id); }
+        for (const [id, entry] of this.#running) { this.#releaseWork(entry); this.#emit(id); }
     }
 
     start(record: AgentRecord, cwd: string, how: StartHow = {}): { ok: true } | StartRefused {
@@ -1541,7 +1578,10 @@ export class SessionHost {
                 // A prompt file does not reach a resumed thread (measured): one that began without Genie's words is given them with its next work, once.
                 if (untrusted) {
                     if (record.provider === 'claude' && record.threadId === null) this.#markGenieWords?.(record.id);
-                    else if ((this.#currentRecord?.(record.id) ?? record).genieWordsInThread !== true) current.session.holdForNextWork(record.provider === 'codex' ? untrusted.codexPromptText ?? untrusted.promptText : untrusted.promptText, () => this.#markGenieWords?.(record.id), INSTRUCTIONS_SENT);
+                    else if ((this.#currentRecord?.(record.id) ?? record).genieWordsInThread !== true) {
+                        current.heldGenie = { text: record.provider === 'codex' ? untrusted.codexPromptText ?? untrusted.promptText : untrusted.promptText, shownAs: INSTRUCTIONS_SENT, sent: () => this.#markGenieWords?.(record.id) };
+                        this.#holdAll(current);
+                    }
                 }
                 this.#emit(record.id);
             }
@@ -1613,11 +1653,14 @@ export class SessionHost {
         void this.putBack(record.id);
 
         const rows: TimedEvent[] = [];
+        // WHAT THE RUN BEFORE HAD RUNNING IN THE BACKGROUND (Tynn #1119): known when it ended here, else in the saved chat.
+        const cutBefore = this.#cutAtStop.get(record.id);
+        const asksBack = record.provider === 'claude' && record.threadId !== null && (cutBefore === undefined ? hasThreadLog(this.#store(), record.id) : !nothingToAsk(cutBefore.cut));
         const startedAt = this.#clock();
         const runId = randomUUID();
         const entry: Running = { session: null as unknown as AgentSession, provider: record.provider, rows, startedAt, runId, nextRowId: 0, sounded: new Set<string>(), mcp: mcpServers.map((s) => s.name), accepts: promptAcceptsFor(record.provider), resumed: Boolean(record.threadId), cancelDeclared: turnCancelFor(record.provider) === true, run: ++this.#runs, readings: new LiveReadings(), background: new BackgroundCount(), helpers: new Helpers(this.#helperLinks?.load(record.id) ?? []), marker: { id: `${record.id}:run`, event: { kind: 'run', resumed: Boolean(record.threadId), ...(how.quiet === true ? { quiet: true } : {}) }, at: startedAt }, numbered: null, ledger: null,
             ...(account ? { account, launchedConfigDir: accountLaunchDir(account) } : {}), ...(how.movedFrom ? { movedFrom: how.movedFrom } : {}),
-            startRecord: record, cwd, ...(lost || how.fromRecord !== undefined ? { readingRecord: true } : {}) };
+            startRecord: record, cwd, ...(asksBack ? { readingCut: { known: cutBefore } } : {}), ...(lost || how.fromRecord !== undefined ? { readingRecord: true } : {}) };
 
         // The plan kept from before this run: shown at once, until the run reports its own (identity.ts `plan`).
         if (record.plan && record.plan.length > 0) entry.readings.seedPlan(record.plan);
@@ -1625,6 +1668,8 @@ export class SessionHost {
         let reportedTurns = record.lastTurn ?? 0;
         let heldBefore = false, turnBefore = false;
         let numberedTurn = record.lastTurn ?? 0;
+        /** Whether this run may be given work now, whatever its background work does (`mayTakeWork` below says the rest). */
+        const takesWork = (): boolean => !this.#shutdownPending && !(this.#running.get(record.id)?.launchedUntrusted === false && this.#untrustedNow?.(record) === true) && this.#readNow(record) && this.#running.get(record.id)?.readingRecord !== true && this.#running.get(record.id)?.sayRunning !== true && !this.#waitsForMove(record.id) && this.#folderGiven(record.id);
         const session: AgentSession = new AgentSession({
             agentId: record.id,
             cwd,
@@ -1669,6 +1714,7 @@ export class SessionHost {
             ...(this.#onHeadroom ? { onHeadroom: (room: Headroom) => this.#onHeadroom!(record.provider, room, { ...this.#readingAccount(entry), runId }) } : {}),
             // Whose limit a rate-limit row is (Tynn #1084): the account this run is on when the reading comes.
             ...(entry.account ? { readingAccountLabel: () => this.#accountOn(entry)?.label ?? null } : {}),
+            ...(entry.account?.cloud ? { modelUsed: ((place, label) => (model: string) => modelUsedWords(record.model, model, place, label))(entry.account.cloud, entry.account.label) } : {}),
             ...(this.#saveNote ? { saveNote: (room: Headroom | null) => this.#saveNote!(record.provider, this.#readingAccount(entry).accountId, room) } : {}),
             onMcpServers: (reports) => this.#onMcpServers?.(record.id, reportedAsGiven(reports, given)),
             onRestartForQueue: () => this.#restartForQueue(record, cwd),
@@ -1688,7 +1734,7 @@ export class SessionHost {
             // Nor does a run that moved and has not answered yet (Tynn #1248): it may still quit, and what it was given would go with it.
             // THE ONE PLACE THAT DECIDES IT: a run launched in a trusted workspace takes no work once it no longer is. It goes to the next run.
             // And READ NOW (Tynn #364): work for a run launched trusted waits for a fresh read unless the person's own yes stands.
-            mayTakeWork: () => !this.#shutdownPending && !(this.#running.get(record.id)?.launchedUntrusted === false && this.#untrustedNow?.(record) === true) && this.#readNow(record) && this.#running.get(record.id)?.readingRecord !== true && this.#running.get(record.id)?.sayRunning !== true && !this.#waitsForMove(record.id) && this.#folderGiven(record.id),
+            mayTakeWork: () => entry.readingCut === undefined && entry.bring?.holds !== true && takesWork(),
             onLimitBreach: (reason) => this.#limitBreach(record.id, this.#runLogin(entry), reason),
             /*
              * A change the UI renders — a parked approval, an answered one, a turn ending.
@@ -1709,7 +1755,6 @@ export class SessionHost {
                 const turns = session.turns;
                 if (turns > reportedTurns) {
                     reportedTurns = turns;
-                    this.#reportResumed(record.id, entry);
                     // A REPLY that ended — not a failed, stopped or held turn; and the plan sounds again next turn.
                     if (session.lastTurnEnd === 'replied') {
                         this.#onAction?.(record.id, 'replied');
@@ -1727,6 +1772,7 @@ export class SessionHost {
                 }
                 // If the active account changed under it, this may be the moment it moves (`#considerMove`).
                 if (this.#elsewhere(entry) !== null) this.#scheduleMove(record.id);
+                if (this.#running.get(record.id) === entry) entry.bring?.step();
                 this.#emit(record.id);
             },
             /*
@@ -1792,6 +1838,7 @@ export class SessionHost {
                 // THE END OF A CALL, or the turn's first sign of life, is when a waiting move goes (Tynn #1248), and neither is a
                 // change of the session's state. Cheap: `#elsewhere` is null for every agent on the active account.
                 if (this.#elsewhere(entry) !== null) this.#scheduleMove(record.id, event.kind === 'tool' && (event.status === 'completed' || event.status === 'failed'));
+                if (touchesBackground(event)) entry.bring?.taskChanged();
                 this.#emit(record.id);
             },
         });
@@ -1841,6 +1888,9 @@ export class SessionHost {
             startPhase(deferred ? 'preparing' : 'handshake');
             session.start();
             this.#refusedChat.delete(record.id);
+            this.#cutAtStop.delete(record.id);
+            if (entry.readingCut !== undefined) void this.#bringBack(record, entry, how, takesWork);
+            else if (cutBefore !== undefined && record.threadId === null) { const words = lostWords(cutBefore.cut); if (words !== null) session.notice(words, { level: 'info', chat: true }); }
             if (entry.readingRecord === true) void this.#openWithRecord(record, entry, lost);
             // NEVER SILENT (Tynn #558): a start that has not come up says what it is waiting for. It may still come up.
             if (session.starting) {
@@ -1913,8 +1963,13 @@ export class SessionHost {
             this.#scheduleMove(id);
             // What was said to it while a reading was in its folder goes now.
             if (entry.waitsForReading === true) this.#folderGiven(id);
-            if (entry.session.workWaiting) entry.session.releaseWork();
+            if (entry.session.workWaiting || entry.bring?.holds === true) this.#releaseWork(entry);
         }
+    }
+
+    /** The folders a provider's agents run in now, and their workspaces (Tynn #752): what a switch to a cloud account looks at first. */
+    foldersOf(provider: string): Array<{ readonly workspace: string; readonly cwd: string }> {
+        return [...this.#running.values()].flatMap(({ provider: on, startRecord, cwd }) => (on === provider && startRecord !== undefined && cwd !== undefined ? [{ workspace: startRecord.workspaceId, cwd }] : []));
     }
 
     /**
@@ -1959,6 +2014,11 @@ export class SessionHost {
      * never dictate agent operations, only rate limits." Every running agent of the provider moves to the new account within
      * moments, busy ones too (Tynn #1248, core/account-move.ts: at the end of the call it is in).
      */
+    /** The model each running agent of the provider had chosen (Tynn #752); none for one that chose none. */
+    modelsOf(provider: string): Array<string | undefined> {
+        return [...this.#running].flatMap(([id, entry]) => (entry.provider === provider ? [(this.#currentRecord?.(id) ?? entry.startRecord)?.model] : []));
+    }
+
     /** The provider's agents running now, on whichever account (Tynn #1205): the ones a switch is for. */
     runningOf(provider: string): number {
         return [...this.#running.values()].filter((entry) => entry.provider === provider).length;
@@ -2064,7 +2124,7 @@ export class SessionHost {
         const words = newChatWords({ agentName: record.name, gone, carried, spoken: (record.lastTurn ?? 0) > 0 });
         entry.readingRecord = false;
         if (words !== null) entry.session.notice(words, { chat: true });
-        entry.session.releaseWork();
+        this.#releaseWork(entry);
         this.#emit(record.id);
     }
 
@@ -2196,7 +2256,7 @@ export class SessionHost {
     #stillDoes(entry: Running): string | null {
         const { session } = entry;
         if (session.pendingApproval !== null) return 'waits for an answer';
-        if (session.inTurn || session.starting || entry.sayRunning === true) return 'is working';
+        if (session.inTurn || session.starting || entry.sayRunning === true || entry.readingCut !== undefined || entry.bring?.holds === true) return 'is working';
         const kinds = entry.background.kinds(entry.rows);
         if (kinds.includes('shell')) return 'runs a command';
         if (kinds.includes('subagent')) return 'has a helper working';
@@ -2320,7 +2380,7 @@ export class SessionHost {
         if (entry.heldForMove !== true || this.#running.get(agentId) !== entry) return;
         entry.heldForMove = false;
         entry.releasing = true;
-        try { entry.session.releaseWork(); } finally { entry.releasing = false; }
+        try { this.#releaseWork(entry); } finally { entry.releasing = false; }
         this.#emit(agentId);
     }
 
@@ -2457,11 +2517,11 @@ export class SessionHost {
 
     /** What the agent is owed goes to this run, and then what its move ended: with its next message when the person had stopped it. */
     async #carryOn(agentId: AgentId, entry: Running, words: string | null, paused: boolean): Promise<void> {
-        if (paused && words !== null) entry.session.holdForNextWork(words, null, 'Genie told it what the move ended.');
+        if (paused && words !== null) this.#holdForNext(entry, words, 'Genie told it what the move ended.');
         // Owed before anything here can fail.
         else if (words !== null) this.#owe(agentId, words, 'genie');
         // What was sent while it came up waits in this run already.
-        entry.session.releaseWork();
+        this.#releaseWork(entry);
         await this.deliverOwed(agentId, undefined, paused ? (by) => by === 'you' : undefined);
     }
 
@@ -2521,7 +2581,7 @@ export class SessionHost {
         const runRecord: AgentRecord = { ...record, threadId: fresh ? null : decision.threadId };
         // WHAT THIS MOVE ENDS (Tynn #1119), read before the old process is stopped: its background agents and shells, its
         // session-only scheduled jobs, and the turn a forced move cuts. The new run is told, as its first word from Genie.
-        const cut = cutWork(entry.rows, this.#clock());
+        const cut = this.#cutOf(entry);
         const limited = session.limitIdle;
         const of: MoveCut = { from: from.label, to: active.label, provider: entry.provider, fresh: newChat, turnCut: (session.inTurn && !limited) || (session.limitCutTurn && !session.workWaiting), calls: limited ? [] : session.openCalls, unread: session.takenMidTurn };
         this.#takeMoveGap(agentId);
@@ -2545,9 +2605,8 @@ export class SessionHost {
             this.#moveStarted.add(agentId);
             this.#toldStayed.delete(agentId);
             if (this.#stayedWhy.delete(agentId)) this.#movesChanged();
-            // Which background agents come back is reported after the turn these words open (`#reportResumed`).
+            // Its background work is started again first, and what came of it is said (`#bringBack`).
             const moved = this.#running.get(agentId);
-            if (moved && cut.subagents.length > 0) this.#resuming.set(agentId, { run: moved.run, cut });
             if (moved) {
                 moved.sayRunning = true;
                 this.#emit(agentId);
@@ -2566,17 +2625,120 @@ export class SessionHost {
         }
     }
 
+    /** What this run would lose if it ended now: what runs, and what it was still to start again. */
+    #cutOf(entry: Running): CutWork {
+        const now = cutWork(entry.rows, this.#clock());
+        return [entry.readingCut?.known?.cut, entry.heldCut, entry.bring?.stillOpen()].reduce<CutWork>((all, open) => (open === undefined ? all : mergeCut(open, all)), now);
+    }
+
+    /** The run is ending: what it has in the background is kept for the next one, here and with its chat (Tynn #1119). */
+    #keepCutWork(agentId: AgentId, entry: Running): void {
+        const { session, readingCut } = entry;
+        // It ended before the saved chat was read: the next run reads it, past this one.
+        const unread = readingCut !== undefined && readingCut.known === undefined;
+        if (unread) this.#cutUnread.set(agentId, [...this.#cutUnread.get(agentId) ?? [], entry.runId]);
+        else {
+            const cut = this.#cutOf(entry);
+            const paused = session.stoppedByYou || session.stopAskedByYou || entry.heldCut !== undefined || readingCut?.known?.paused === true;
+            this.#cutAtStop.set(agentId, { cut, paused });
+            // Before the stop: Claude Code reports all of it as stopped on its way out, which is not what became of it.
+            if (!nothingToAsk(cut)) session.noteCut(cut, paused);
+        }
+        entry.bring?.end();
+    }
+
+    /** What the saved chat says the run before had in the background: Genie was started again, or ended without a word. */
+    async #savedCut(agentId: AgentId, runId: string): Promise<CutBefore | null> {
+        const saved = await readCutRows(this.#store(), agentId, [runId, ...this.#cutUnread.get(agentId) ?? []]);
+        if (saved === null) return null;
+        const rows: TimedEvent[] = saved.rows.map((r) => ({ id: `saved:${r.position}`, event: r.event, at: r.at }));
+        const now = cutWork(rows, this.#clock());
+        if (saved.open === null) return { cut: now, paused: false };
+        const back = backIn(saved.open, rows);
+        const open = { ...saved.open, subagents: saved.open.subagents.filter((s) => !back.has(s.id)), tasks: saved.open.tasks.filter((t) => !back.has(t.id)) };
+        return { cut: mergeCut(open, now), paused: saved.paused };
+    }
+
     /**
-     * WHICH BACKGROUND AGENTS CAME BACK (Tynn #1119). After a move that stopped some, the first turn the new run ends (the one
-     * the resume words opened, or the one they joined) is when Genie looks: each that started again under its own id in this
-     * run came back. Said once, in the agent's chat, so a stall is never silent.
+     * A NEW PROCESS STARTS ITS BACKGROUND WORK AGAIN FIRST (Tynn #1119, core/bring-back.ts), whatever started it: a move, a Restart, a CLI
+     * update, Genie's own start. Everything sent meanwhile waits, a minute at most. Not at a plain start, which is mostly the person's
+     * message, maybe days later, nor for an agent they had stopped: those are told with that message, and it does not wait.
      */
-    #reportResumed(agentId: AgentId, entry: Running): void {
-        const waiting = this.#resuming.get(agentId);
-        if (!waiting || waiting.run !== entry.run) return;
-        this.#resuming.delete(agentId);
-        const words = resumedWords(waiting.cut, entry.rows);
-        if (words !== null) entry.session.notice(words, { chat: true });
+    async #bringBack(record: AgentRecord, entry: Running, how: StartHow, takesWork: () => boolean): Promise<void> {
+        const { session } = entry;
+        let found: CutBefore | null = entry.readingCut?.known ?? null;
+        let unread: unknown = null;
+        // Never in the start itself: who started it (a move) has still to say what else this run waits for.
+        if (found !== null) await Promise.resolve();
+        else try { found = await this.#inTime(() => againWhenHeld(() => this.#savedCut(record.id, entry.runId))); } catch (error) { unread = error; }
+        if (this.#running.get(record.id) !== entry) return;
+        if (unread === null) this.#cutUnread.delete(record.id);
+        else session.notice(`Genie could not read this chat (${unread instanceof Error ? unread.message : String(unread)}), so it does not know whether something ran in the background before. Ask the agent.`, { chat: true });
+        if (found !== null && !nothingToAsk(found.cut)) {
+            const why = endedWords(how);
+            entry.helpers.hold(waitedFor(found.cut));
+            // Whichever way it is told, the process first says for itself what it lost.
+            let reported = false;
+            entry.readingCut = { known: found };
+            const plain = found.paused || (how.why ?? 'start') === 'start';
+            if (!plain) {
+                entry.readingCut = undefined;
+                entry.bring = new BringBack(found.cut, why, {
+                    ready: () => reported && session.promptable && !session.held && takesWork(),
+                    ask: (words, again) => { const queued = session.prompt(words, 'genie', null, { foldedAs: askedLine(record.name, again) }); if (queued !== null) { session.discardPrompt(queued); throw new Error('it was not taken'); } },
+                    release: (failed) => { session.releaseWork(); if (failed) void this.deliverOwed(record.id).catch(() => undefined); },
+                    releaseIntoTurn: () => { session.releaseIntoTurn(); },
+                    say: (words) => { session.notice(words, { level: 'info', chat: true }); },
+                    letGo: () => { entry.helpers.release(this.#clock()); this.#helpersMoved(record.id, entry); },
+                    keep: (open) => { session.noteCut(open); },
+                    rows: () => entry.rows,
+                    turnsEnded: () => session.turnsEndedThisRun,
+                    lastEnd: () => session.lastTurnEnd,
+                    lastBegun: () => session.lastTurnBegun,
+                    inTurn: () => session.inTurn,
+                    later: this.#readLater,
+                });
+                // What waits says so from now on.
+                this.#emit(record.id);
+            }
+            await session.startReported(this.#readLater);
+            if (this.#running.get(record.id) !== entry) return;
+            reported = true;
+            if (plain) {
+                entry.heldCut = found.cut;
+                session.noteCut(found.cut, true);
+                this.#holdForNext(entry, askWords(found.cut, { why, withNext: true }), 'Genie told it what had stopped in the background.');
+            }
+        }
+        entry.readingCut = undefined;
+        this.#helpersMoved(record.id, entry);
+        this.#releaseWork(entry);
+        this.#emit(record.id);
+    }
+
+    /** Something this run's work waited for is over: its background work goes first, then the rest. */
+    #releaseWork(entry: Running): void {
+        entry.bring?.step();
+        entry.session.releaseWork();
+    }
+
+    /** Words that go ahead of the next message, after any held for it already. */
+    #holdForNext(entry: Running, words: string, shownAs: string): void {
+        entry.heldWords = [...entry.heldWords ?? [], words];
+        entry.heldShownAs = shownAs;
+        this.#holdAll(entry);
+    }
+
+    /** All that goes ahead of the next message, as one text: Genie's own word first. */
+    #holdAll(entry: Running): void {
+        const own = entry.heldGenie, all = [...(own ? [own.text] : []), ...entry.heldWords ?? []];
+        if (all.length === 0) { entry.session.withdrawHeld(); return; }
+        entry.session.holdForNextWork(all.join('\n\n'), () => {
+            entry.heldGenie = undefined;
+            entry.heldWords = undefined;
+            own?.sent?.();
+            if (entry.heldCut !== undefined) { entry.heldCut = undefined; entry.helpers.release(this.#clock()); entry.session.noteCut(null); }
+        }, (entry.heldWords === undefined ? undefined : entry.heldShownAs) ?? own?.shownAs ?? null);
     }
 
     /** A move that did not come up: the agent runs again on the account it came from, on its thread, and is told. */
@@ -2770,7 +2932,7 @@ export class SessionHost {
                 entry.readingVerdict = false;
                 if (this.#running.get(record.id) !== entry || !trusted) return;
                 entry.freshTrust = true;
-                entry.session.releaseWork();
+                this.#releaseWork(entry);
                 this.#emit(record.id);
             });
         }
@@ -3075,13 +3237,18 @@ export class SessionHost {
     holdForNextWork(agentId: AgentId, text: string): boolean {
         const entry = this.#running.get(agentId);
         if (!entry || !entry.session.running) return false;
-        entry.session.holdForNextWork(text);
+        entry.heldGenie = { text };
+        this.#holdAll(entry);
         return true;
     }
 
     /** True = it was still held, and now it is not. */
     withdrawHeld(agentId: AgentId): boolean {
-        return this.#running.get(agentId)?.session.withdrawHeld() ?? false;
+        const entry = this.#running.get(agentId);
+        if (entry?.heldGenie === undefined) return false;
+        entry.heldGenie = undefined;
+        this.#holdAll(entry);
+        return true;
     }
 
     /** Work this run is holding (`AgentSession.workWaiting`); `false` when the agent has no session. */
@@ -3091,7 +3258,8 @@ export class SessionHost {
 
     /** This run may take work again. */
     releaseWork(agentId: AgentId): void {
-        this.#running.get(agentId)?.session.releaseWork();
+        const entry = this.#running.get(agentId);
+        if (entry) this.#releaseWork(entry);
     }
 
     /** A restart now would cut nothing (`AgentSession.quiet`); `false` when the agent has no session. */
@@ -3404,6 +3572,7 @@ export class SessionHost {
 
         // A grace only for a provider that can end on its own, and never at quit or upgrade (`graceful: false`).
         const graceMs = options.graceful !== false && gracefulEndFor(entry.provider) ? this.#stopGraceMs : 0;
+        this.#keepCutWork(agentId, entry);
         const ending = entry.session.stop('SIGTERM', { graceMs });
         this.#running.delete(agentId);
         // It was named as one that follows: it is not any more.
@@ -3826,6 +3995,7 @@ export class SessionHost {
             inTurn: session.inTurn,
             starting: session.starting,
             ...(entry.waitsForReading === true && !session.inTurn ? { waitsForReading: true as const } : {}),
+            ...(entry.bring?.holds === true ? { bringsBack: true as const } : {}),
             startedAt,
             mcpServers: mcp,
             /*
@@ -3900,7 +4070,8 @@ export class SessionHost {
     #helpersMoved(agentId: AgentId, entry: Running): void {
         const memos = entry.helpers.takeMemo();
         if (memos !== null) void this.#helperLinks?.save(agentId, memos);
-        const at = entry.helpers.nextDue();
+        // Not before it is known what of theirs is started again (Tynn #1119).
+        const at = entry.readingCut === undefined ? entry.helpers.nextDue() : null;
         if (at === (entry.helpersDue?.at ?? null)) return;
         entry.helpersDue?.cancel();
         entry.helpersDue = at === null ? undefined : { at, cancel: this.#schedule(at - this.#clock(), () => { entry.helpersDue = undefined; this.#tellHelpers(agentId, entry); }) };

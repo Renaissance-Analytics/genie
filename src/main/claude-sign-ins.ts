@@ -3,12 +3,14 @@ import { claudeAccounts, claudeSignInUrl, type ClaudeAccountOptions } from '@par
 import type { AccountIdentity, AccountRecord } from '../core/accounts.js';
 import { forgetRefusal } from '../core/account-settings.js';
 import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
+import { cloudInstall, CLOUD_NAMES, type CloudInstall, type CloudPlace, type CloudTool } from '../core/cloud-accounts.js';
 import { perUseWords, type AccountPayment, type PerUseQuestion } from '../core/account-payment.js';
 import { isCodexSignInUrl } from '../core/codex-accounts.js';
 import { claudeEmailHint, isClaudeSignInUrl, type ClaudeSignInFailure, type ClaudeSignInView } from '../core/claude-accounts.js';
 import { claudePlanName, type ClaudePlanFacts } from '../core/plan-name.js';
 import type { CallContext } from '../core/remote-protocol.js';
 import { signedInNotice } from '../core/signed-in-notice.js';
+import type { CloudPage, CloudSignInHow, CloudSignInState } from './cloud-sign-in.js';
 import { withPlanDisplay } from './claude-plan-display.js';
 import { afterSignedIn } from './login-host.js';
 
@@ -61,6 +63,10 @@ export interface ClaudeSignInPorts {
     readonly get: (id: string) => AccountRecord | null;
     readonly activeId: () => string;
     readonly addClaude: (input: { method: 'subscription' | 'console'; label?: string }) => Promise<AccountRecord>;
+    /** An account on somebody's cloud (Tynn #752), by the names of the place. */
+    readonly addCloud?: (input: { label: string; place: CloudPlace }) => Promise<AccountRecord>;
+    /** The program its sign-in needs, through the Toolchain. */
+    readonly installProgram?: (tool: CloudTool) => Promise<AccountsActResult>;
     readonly setActive: (id: string) => Promise<void>;
     /** An account became the active one: the agents move to it and are told their new room. */
     readonly activated: (provider: string, id: string) => void;
@@ -74,8 +80,18 @@ export interface ClaudeSignInPorts {
     readonly tell: (words: string, retry?: AccountsAction, about?: string) => void;
     readonly platform: NodeJS.Platform;
     readonly login: (configDir: string, options: ClaudeLoginOptions) => Promise<{ readonly signedIn: boolean; readonly email?: string } & ClaudePlanFacts>;
+    /** An account on somebody's cloud (Tynn #752): its provider's own program signs it in, never Claude Code. Throws, in words. */
+    readonly cloudLogin?: (place: CloudPlace, label: string, how: CloudSignInHow) => Promise<{ readonly signedIn: boolean }>;
+    /** Whether that provider says it is signed in, or why it could not be asked, in words. */
+    readonly cloudState?: (account: AccountRecord) => Promise<CloudSignInState>;
+    /** Why the agents may not be moved to it now: settings of one of their workspaces that would change who pays. `null`: they may. */
+    readonly cloudRefusal?: (account: AccountRecord) => string | null;
+    /** What a switch to it changes for the agents that run, a sentence each. */
+    readonly cloudNotes?: (place: CloudPlace, label: string) => readonly string[];
     readonly logout: (configDir: string, options?: { signal?: AbortSignal }) => Promise<void>;
     readonly describe: (configDir: string) => Promise<{ readonly signedIn: boolean }>;
+    /** The test turn on that account, which costs money, ended with its process (Tynn #752). False: it is still in the folder. */
+    readonly endTest?: (id: string) => Promise<boolean>;
     /** How many agent runs are in that folder now (one still stopping included): a folder is never removed under one. */
     readonly inUse: (configDir: string) => number;
     /** Take Over windows open in that folder (Tynn #1183). */
@@ -110,6 +126,9 @@ interface Running {
     signedInActive: boolean;
     /** Set when the sign-in ended with the account signed in, active or not. */
     signedIn: boolean;
+    /** Who signs a cloud account in (Tynn #752), and its page once it named one. */
+    readonly by?: string;
+    page?: CloudPage;
     code: { requestId: string; resolve: (code: string) => void; reject: (e: unknown) => void } | null;
 }
 
@@ -178,6 +197,8 @@ export class ClaudeSignIns {
     readonly #intents = new Map<string, Promise<Result>>();
     /** The sign-ins that did not finish, by intent (Tynn #1160): until tried again, or put away. */
     readonly #failures = new Map<string, ClaudeSignInFailure>();
+    /** Each program being installed for a sign-in (Tynn #752): two that wait for the same one share it. */
+    readonly #installs = new Map<CloudTool, Promise<Result>>();
     /** The account each intent under way is for, as a person knows it. */
     readonly #labels = new Map<string, string>();
     /** The folders being removed (Tynn #1240: that takes a while, and the host goes on meanwhile). */
@@ -187,7 +208,7 @@ export class ClaudeSignIns {
 
     /** What windows show: each sign-in in the browser, and whether the CLI asked for a code. Never the code. */
     view(): ClaudeSignInView[] {
-        return [...this.#running.values()].map((r) => ({ accountId: r.accountId, label: r.label, ...this.#whose(), state: r.code ? 'code' : 'browser', ...(r.code ? { requestId: r.code.requestId } : {}) }));
+        return [...this.#running.values()].map((r) => ({ accountId: r.accountId, label: r.label, ...this.#whose(), state: r.code ? 'code' : 'browser', ...(r.code ? { requestId: r.code.requestId } : {}), ...(r.by !== undefined ? { by: r.by } : {}), ...(r.page ? { page: r.page } : {}) }));
     }
 
     /** Windows show both providers' sign-ins from one list, by this: absent is Claude's. */
@@ -253,6 +274,63 @@ export class ClaudeSignIns {
         });
     }
 
+    /** A NEW ACCOUNT ON SOMEBODY'S CLOUD (Tynn #752): as above, but signed in by its provider's own program, and not again where it is already. */
+    async addCloud(label: string, place: CloudPlace, context?: CallContext, how: { readonly activate?: boolean | undefined; readonly perUse?: boolean | undefined } = {}): Promise<Result> {
+        const { addCloud } = this.#p, activate = how.activate !== false;
+        if (this.#p.platform === 'darwin') return { ok: false, reason: MACOS };
+        if (!addCloud) return { ok: false, reason: 'Genie cannot add such an account here.' };
+        if (activate && how.perUse !== true) return this.#question({ label, known: true, billedTo: null, afterSignIn: true, notes: this.#p.cloudNotes?.(place, label) });
+        return this.#once(`cloud:${label}`, label, async (intent) => this.#start(await addCloud({ label, place }), context, { activate, perUse: how.perUse, intent, created: true,
+            retry: { kind: 'add-cloud', label, place, ...(activate ? {} : { activate: false as const }), ...(how.perUse === true ? { perUse: true as const } : {}) } }));
+    }
+
+    /** THE PROGRAM A SIGN-IN DID NOT FIND (Tynn #752), installed; then that sign-in goes on, unless it was put away meanwhile. Answered at once. */
+    async install(key: string, context?: CallContext): Promise<Result> {
+        const failed = this.#failures.get(key), { installProgram } = this.#p;
+        if (failed?.install === undefined || !('tool' in failed.install) || !installProgram) return { ok: false, reason: 'There is nothing to install for that any more.' };
+        if (failed.installing) return { ok: true };
+        const { install, ...signIn } = failed, { tool, name } = install as Extract<CloudInstall, { tool: CloudTool }>;
+        const waits: ClaudeSignInFailure = { ...failed, installing: true };
+        const show = (card: ClaudeSignInFailure) => { this.#failures.set(card.key, card); this.#quietly(() => this.#p.changed()); };
+        show(waits);
+        void (async () => {
+            const done = await this.#installed(tool, installProgram);
+            if (done.ok) this.#nowThere(tool, name);
+            if (this.#failures.get(key) !== waits) return;
+            if (!done.ok) { show({ ...failed, reason: done.reason }); return; }
+            this.#failures.delete(key);
+            // The program is there: whatever stops the sign-in now, by a refusal or by breaking, is a card with Retry again.
+            let goesOn: Result;
+            try { goesOn = await this.#again(signIn.retry, context); } catch (error) { goesOn = { ok: false, reason: words(error) }; }
+            if (goesOn.ok) this.#quietly(() => this.#p.changed()); else show({ ...signIn, reason: goesOn.reason });
+        })();
+        return { ok: true };
+    }
+
+    #installed(tool: CloudTool, install: (tool: CloudTool) => Promise<Result>): Promise<Result> {
+        const flying = this.#installs.get(tool);
+        if (flying) return flying;
+        const run = (async (): Promise<Result> => { try { return await install(tool); } catch (error) { return { ok: false, reason: words(error) }; } finally { this.#installs.delete(tool); } })();
+        this.#installs.set(tool, run);
+        return run;
+    }
+
+    /** The others that missed it and were not pressed: no page opens that nobody asked for, and what is left for them is Retry. */
+    #nowThere(tool: CloudTool, name: string): void {
+        for (const [key, failure] of this.#failures) {
+            const { install, ...rest } = failure;
+            if (install === undefined || !('tool' in install) || install.tool !== tool || failure.installing) continue;
+            this.#failures.set(key, { ...rest, reason: `The ${name} is on this machine now. Press Retry to sign ${failure.label} in.` });
+        }
+        this.#quietly(() => this.#p.changed());
+    }
+
+    #again(retry: AccountsAction, context: CallContext | undefined): Promise<Result> {
+        if (retry.kind === 'add-cloud') return this.addCloud(retry.label, retry.place, context, retry);
+        if (retry.kind === 'switch') return this.switchTo(retry.id, context, { perUse: retry.perUse === true });
+        return retry.kind === 'sign-in' ? this.signIn(retry.id, context) : Promise.resolve({ ok: true });
+    }
+
     /**
      * SWITCH TO AN ACCOUNT, BY ITS ID (the review of #2139). Claude Code is asked whether THAT account is signed in: one that
      * is becomes the active account, with no login and no new folder; one that is not is signed in in the browser and is
@@ -271,9 +349,14 @@ export class ClaudeSignIns {
         // Already signing in: this click joins it, and it is active once it is in.
         const signingIn = this.#running.has(id) || this.#intents.has(`account:${id}`);
         if (signingIn && how.signIn === false) return { ok: false, reason: `${account.label} is still being signed in.` };
+        const refused = this.#p.cloudRefusal?.(account) ?? null;
+        if (refused !== null) return { ok: false, reason: refused };
         const perUse = how.perUse === true;
         if (signingIn) return await this.#ask(account, perUse, true) ?? this.signIn(id, context, { activate: true, perUse });
-        const signedIn = await this.#signedInNow(account);
+        const cloud = account.cloud === undefined ? undefined : await this.#p.cloudState?.(account);
+        // Its program is not there: the sign-in says so, with the way to get it.
+        if (cloud?.state === 'unknown' || (cloud?.state === 'missing' && how.signIn === false)) return { ok: false, reason: cloud.reason };
+        const signedIn = cloud ? cloud.state === 'ready' : await this.#signedInNow(account);
         if (signedIn === null) return { ok: false, reason: this.#cannotAsk(account) };
         if (!signedIn && how.signIn === false) return { ok: false, reason: `${account.label} is not signed in.` };
         if (how.signIn === false) {
@@ -300,10 +383,10 @@ export class ClaudeSignIns {
         if (confirmed) return null;
         const { payment, billedTo } = await this.#payment(account.id, false);
         if (payment === 'subscription' || (afterSignIn && payment === 'unknown')) return null;
-        return this.#question({ label: account.label, known: payment === 'perUse', billedTo, ...(afterSignIn ? { afterSignIn: true as const } : {}) });
+        return this.#question({ label: account.label, known: payment === 'perUse', billedTo, ...(afterSignIn ? { afterSignIn: true as const } : {}), ...(account.cloud ? { notes: this.#p.cloudNotes?.(account.cloud, account.label) } : {}) });
     }
 
-    #question(about: Pick<PerUseQuestion, 'label' | 'known' | 'billedTo' | 'afterSignIn'>): Extract<Result, { ok: false }> {
+    #question(about: Pick<PerUseQuestion, 'label' | 'known' | 'billedTo' | 'afterSignIn' | 'notes'>): Extract<Result, { ok: false }> {
         const confirm: PerUseQuestion = { provider: this.#cli.provider, agents: this.#p.agents(), ...about };
         return { ok: false, reason: perUseWords(confirm), confirm };
     }
@@ -335,6 +418,20 @@ export class ClaudeSignIns {
         r.abort.abort();
         r.code?.reject(new Error('cancelled'));
         return true;
+    }
+
+    /** Genie goes: the providers' programs that sign somebody in are ended with all they started (Tynn #752). One that does not go keeps nobody. */
+    async quit(withinMs = 5_000): Promise<void> {
+        const until = Date.now() + withinMs, left = () => [...this.#running.values()].filter((r) => r.by !== undefined);
+        for (const { accountId } of left()) this.cancel(accountId);
+        while (left().length > 0 && Date.now() < until) await new Promise<void>((go) => { setTimeout(go, 20); });
+    }
+
+    /** The page of a cloud account's sign-in, in the browser of the window that asks now: it may be at another computer than this one. */
+    async openPage(id: string, context?: CallContext): Promise<Result> {
+        const r = this.#running.get(id);
+        if (!r?.page) return { ok: false, reason: 'That sign-in has no page to open any more.' };
+        try { await this.#p.open(r.page.url, context); return { ok: true }; } catch { return { ok: false, reason: `Genie could not open your browser for ${r.label}. Try again.` }; }
     }
 
     /** The code the CLI asked for, straight to it. `false`: nothing asked for one under that id (or it was already sent). */
@@ -381,13 +478,13 @@ export class ClaudeSignIns {
             if (how.created) void this.#discard(account);
             return { ok: false, reason: words(error) };
         }
-        const running: Running = { accountId: account.id, label: account.label, configDir, abort: new AbortController(), intent: how.intent, activate: how.activate, perUse: how.perUse === true, signedInActive: false, signedIn: false, code: null };
+        const running: Running = { accountId: account.id, label: account.label, configDir, abort: new AbortController(), intent: how.intent, activate: how.activate, perUse: how.perUse === true, signedInActive: false, signedIn: false, code: null, ...(account.cloud ? { by: CLOUD_NAMES[account.cloud.kind] } : {}) };
         this.#running.set(account.id, running);
         this.#p.changed();
         // Only an email prism-acp will take as the hint; any other and the sign-in runs without one.
         const email = this.#cli.emailHint(how.email ?? account.identity.email);
         const options: ClaudeLoginOptions = {
-            ...(account.method ? { method: account.method } : {}),
+            ...(account.method && account.method !== 'cloud' ? { method: account.method } : {}),
             ...(email !== undefined ? { email } : {}),
             signal: running.abort.signal,
             onUrl: (url) => {
@@ -402,7 +499,10 @@ export class ClaudeSignIns {
                 this.#p.changed();
             }),
         };
-        void this.#p.login(configDir, options)
+        const { cloud } = account, { cloudLogin, cloudState } = this.#p;
+        const signingIn = cloud === undefined ? this.#p.login(configDir, options)
+            : cloudLogin ? (how.created && cloudState ? cloudState(account).then((now) => now.state === 'ready') : Promise.resolve(false)).then((already) => already ? { signedIn: true } : cloudLogin(cloud, account.label, { signal: running.abort.signal, onPage: (page) => { running.page = page; this.#p.changed(); }, onCodeRequested: options.onCodeRequested! })) : Promise.reject(new Error(`Genie cannot sign ${account.label} in here.`));
+        void signingIn
             .then((status) => this.#finished(running, account, how, status), (error: unknown) => this.#failed(running, account, how, error))
             // Nothing after a sign-in may end as a silent rejection: whatever went wrong is said.
             .catch((error: unknown) => { this.#say(`Signing in to ${account.label} ended, but Genie could not finish what follows it: ${words(error)}`); })
@@ -436,6 +536,9 @@ export class ClaudeSignIns {
             return;
         }
         if (running.activate) {
+            // Read again: a workspace's settings may have changed while the person signed in.
+            const refused = this.#p.cloudRefusal?.(account) ?? null;
+            if (refused !== null) { this.#say(`${account.label} is signed in. ${refused}`, signedInNotice(account.id)); return; }
             try { await this.#p.setActive(account.id); } catch (error) {
                 // Signed in and in the book, the active account unchanged: consistent, and said.
                 this.#say(`${account.label} is signed in, but Genie could not make it the active account: ${words(error)}. Switch to it from the account menu.`, signedInNotice(account.id));
@@ -454,9 +557,9 @@ export class ClaudeSignIns {
         const kept = how.created ? await this.#discard(account) : null;
         // The person's own Cancel is no failure: said, with nothing to retry.
         if (code === 'aborted' || code === 'cancelled' || running.abort.signal.aborted) { this.#say(`Signing in to ${account.label} was cancelled.${kept ? ` ${kept}` : ''}`); return; }
-        const said = code === 'timeout' ? `Signing in to ${account.label} took too long and was stopped. Sign in again when you are ready.`
+        const said = code === 'missing' ? words(error) : code === 'timeout' ? `Signing in to ${account.label} took too long and was stopped. Sign in again when you are ready.`
             : `Signing in to ${account.label} did not finish: ${words(error)}`;
-        this.#sayFailed(running, how, `${said}${kept ? ` ${kept}` : ''}`);
+        this.#sayFailed(running, how, `${said}${kept ? ` ${kept}` : ''}`, code === 'missing' && account.cloud ? cloudInstall(account.cloud.kind, this.#p.platform) : undefined);
     }
 
     /**
@@ -474,10 +577,10 @@ export class ClaudeSignIns {
     }
 
     /** Said, and kept for the Accounts popover with its Retry (Tynn #1160). */
-    #sayFailed(running: Running, how: How, reason: string): void {
+    #sayFailed(running: Running, how: How, reason: string, install?: CloudInstall): void {
         // A click that joined it asked for more than the one that started it: Retry is what was asked for in the end.
         const retry: AccountsAction = running.activate && how.retry.kind === 'sign-in' ? { kind: 'switch', id: how.retry.id, ...(running.perUse ? { perUse: true as const } : {}) } : how.retry;
-        this.#failures.set(how.intent, { key: how.intent, ...this.#whose(), accountId: running.accountId, label: running.label, reason, retry });
+        this.#failures.set(how.intent, { key: how.intent, ...this.#whose(), accountId: running.accountId, label: running.label, reason, retry, ...(install ? { install } : {}) });
         this.#quietly(() => this.#p.tell(reason, retry, how.intent));
     }
 
@@ -501,6 +604,8 @@ export class ClaudeSignIns {
         if (this.busy(configDir)) return { ok: false, reason: `${account.label} is signing in right now. Cancel that first.` };
         const using = this.#stillUsed(configDir);
         if (using !== null) return { ok: false, reason: using };
+        const testing: Result = { ok: false, reason: `The test turn on ${account.label} is still ending. Try again in a moment.` };
+        if ((await this.#p.endTest?.(id)) === false) return testing;
         let gone = false;
         try { await this.#p.logout(configDir); } catch (error) {
             // A folder that is not there holds no sign-in: what is left is to forget the account (a removal finished elsewhere).
@@ -515,6 +620,7 @@ export class ClaudeSignIns {
             }
             if (signedIn) { this.#p.tell(`${account.label} is still signed in, so Genie kept it.`); return { ok: true }; }
         }
+        if ((await this.#p.endTest?.(id)) === false) return testing;
         // Asked again after the waits above: a run that came into the folder meanwhile keeps it.
         const now = this.#stillUsed(configDir);
         if (now !== null) return { ok: false, reason: now };
