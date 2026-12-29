@@ -186,7 +186,7 @@ describe('what is remembered', () => {
     });
 
     it('a kept value that is no version counts for nothing, and none lowers what the toolset needs', () => {
-        expect(core.vcRuntimeForBuild(FILE, { [FILE]: 'nonsense' })).toBe('14.50');
+        for (const kept of ['nonsense', '15', '99.x', '14.60 or newer']) expect(core.vcRuntimeForBuild(FILE, { [FILE]: kept }), kept).toBe('14.50');
         expect(core.vcRuntimeForBuild(FILE, { [FILE]: '14.10' })).toBe('14.50');
         expect(core.vcRuntimeForBuild(FILE, { [FILE]: '14.52' })).toBe('14.52');
         // 8.6.1 is not 8.6.10.
