@@ -47,6 +47,7 @@ describe('the window during a host update', () => {
         for (const [phase, words] of [['stopping', 'All 4 agents are stopped at a safe point.'], ['swapping', 'All 4 agents are stopped at a safe point.'], ['starting', '4 agents are coming back.'], ['rolling-back', '4 agents are coming back.']]) {
             p.draw(phase!, { ...all, waiting: [], ready: 4 });
             expect([p.rows(), p.ready()], phase).toEqual([[], words]);
+            expect(p.lead(), `${phase}: nobody is said to be at work still`).toBe('Your agents pick up right where they left off.');
         }
     });
 
