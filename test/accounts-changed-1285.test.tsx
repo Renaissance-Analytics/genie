@@ -77,8 +77,8 @@ describe('the host says so', () => {
         expect(c.told()).toEqual([]);
     });
 
-    it.each([['the owner’s own', { isOwner: true }], ['a guest’s', {}]] as const)('ASKED AS IT IS SENT: %s window put on View while it is connected hears nothing more, until it has Control again', async (_who, over) => {
-        const c = await client(over);
+    it('ASKED AS IT IS SENT: a guest’s window put on View while it is connected hears nothing more, until it has Control again', async () => {
+        const c = await client({});
         await changed();
         expect(c.told()).toHaveLength(1);
         host.setMode('Laptop', 'view'); await settle();
@@ -88,6 +88,14 @@ describe('the host says so', () => {
         host.setMode('Laptop', 'control'); await settle();
         await changed();
         expect(c.told()).toHaveLength(2);
+    });
+
+    it('the owner’s own window on another machine, put on View, may still read them, so it is still told', async () => {
+        const c = await client({ isOwner: true });
+        host.setMode('Laptop', 'view'); await settle();
+        expect(await c.may()).toBe(true);
+        await changed();
+        expect(c.told()).toHaveLength(1);
     });
 
     it('a device that was taken off the list while it is connected hears nothing more', async () => {
