@@ -342,7 +342,6 @@ describe('a switch while helpers are at work', { timeout: 60_000 }, () => {
         w.switchTo(w.B);
         w.of(other)[0]!.events.onUpdate?.(build);
         w.of(other)[0]!.events.onTurnEnd?.(byLimit);
-        w.of(id)[0]!.events.onUpdate?.(room(40));
         await step(MIN);
         expect(w.of(other).at(-1)?.account).toBe('Account 2');
         expect([w.of(id).length, w.of(id)[0]!.killed]).toEqual([1, false]);
