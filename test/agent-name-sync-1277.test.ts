@@ -134,15 +134,17 @@ describe('renamed here, and Tynn cannot be asked', () => {
     it('signed out: it has its new name here at once, and the same Tynn agent gets it at the sign-in, also after a restart', async () => {
         const { t, g, remote } = await begun(); t.state.signedIn = false;
         expect(await g.rename('nova')).toEqual({ ok: true, later: true });
-        expect([g.name(), remote.name, g.view()?.state]).toEqual(['nova', 'atlas', 'waiting']);
+        expect([g.name(), remote.name, g.view()?.state, g.view()?.nameWaits]).toEqual(['nova', 'atlas', 'waiting', true]);
         await g.start(); await g.signIn();
-        expect([remote.name, t.agents.length, g.view()?.state]).toEqual(['nova', 1, 'synced']);
+        expect([remote.name, t.agents.length, g.view()?.state, g.view()?.nameWaits]).toEqual(['nova', 1, 'synced', undefined]);
     });
     it('...and the name is taken by then: it keeps its new name here, its page says so, and another name goes', async () => {
         const { t, g, remote } = await begun(); t.state.signedIn = false; await g.rename('nova');
         const other = t.add('nova', CONFIG); await g.signIn();
         expect([g.name(), remote.name, other.name]).toEqual(['nova', 'atlas', 'nova']);
         expect(g.view()).toMatchObject({ state: 'refused', refused: [{ key: 'name', why: expect.stringMatching(/another agent.*choose another name/i) }] });
+        // Nothing goes by itself any more, so nothing says that it does.
+        expect(g.view()?.nameWaits).toBeUndefined();
         expect(await g.rename('vega')).toEqual({ ok: true });
         expect([g.name(), remote.name, g.view()?.state]).toEqual(['vega', 'vega', 'synced']);
     });

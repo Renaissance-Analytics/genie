@@ -17,9 +17,9 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 const field = () => place.querySelector<HTMLInputElement>('input')!;
 const button = () => place.querySelector<HTMLButtonElement>('[data-action="agent-rename"]');
 let id = 0;
-async function draw(onRename: (to: string) => Promise<Answer>, over: { name?: string; renaming?: string; look?: string; id?: string } = {}) {
+async function draw(onRename: (to: string) => Promise<Answer>, over: { name?: string; renaming?: string; look?: string; id?: string; waits?: boolean } = {}) {
     const AgentName = await named(), agentId = over.id ?? `agent-${++id}`;
-    act(() => root.render(<OnlyLookProvider reason={over.look ?? null}><AgentName agentId={agentId} name={over.name ?? 'atlas'} renaming={over.renaming} onRename={onRename} /></OnlyLookProvider>));
+    act(() => root.render(<OnlyLookProvider reason={over.look ?? null}><AgentName agentId={agentId} name={over.name ?? 'atlas'} renaming={over.renaming} waits={over.waits ?? false} onRename={onRename} /></OnlyLookProvider>));
     return agentId;
 }
 const type = async (value: string) => { await act(async () => { const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!; set.call(field(), value); field().dispatchEvent(new Event('input', { bubbles: true })); await flush(); }); };
@@ -55,9 +55,16 @@ describe('the name', () => {
     });
     it('renamed with Tynn away: it says that Tynn hears of it later', async () => {
         const agentId = await draw(async () => ({ ok: true, name: 'nova', later: true })); await type('nova'); await press();
-        await draw(async () => ({ ok: true, name: 'nova' }), { name: 'nova', id: agentId });
+        await draw(async () => ({ ok: true, name: 'nova' }), { name: 'nova', id: agentId, waits: true });
         expect(place.querySelector('[role="status"]')?.textContent).toMatch(/Tynn/);
         expect(button()).toBeNull();
+    });
+    it('...and no longer once Tynn has it, or keeps it for another agent', async () => {
+        const agentId = await draw(async () => ({ ok: true, name: 'nova', later: true })); await type('nova'); await press();
+        for (const waits of [true, false]) {
+            await draw(async () => ({ ok: true, name: 'nova' }), { name: 'nova', id: agentId, waits });
+            expect(place.querySelector('[role="status"]') !== null).toBe(waits);
+        }
     });
     it('not finished: it says so, and its button goes on with that name', async () => {
         const asked: string[] = []; await draw(async (to) => { asked.push(to); return { ok: true, name: 'nova' }; }, { renaming: 'nova' });
