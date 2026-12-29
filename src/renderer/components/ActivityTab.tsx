@@ -13,6 +13,7 @@ import { useOnlyLook } from '../only-look.js';
 import { HostButton } from './HostButton.js';
 import { WorkspaceSwatch } from '../workspace-colors.js';
 import { ProviderLogo } from './ProviderLogo.js';
+import { SaidAt } from './SaidAt.js';
 import { CueDetail, CueIcon, HandledChip, inPlace } from './SoundCues.js';
 
 /**
@@ -231,9 +232,9 @@ export function ActivityTab({ rows = [], workspaces = [], waiting, now: pinned, 
                                 {needs && !reviewHere ? cta(item, needs, true) : null}
                                 {here ? (
                                     // THE DETAIL IS A POPOVER (Tynn #1118): portaled out of the row, so the board's width never cuts it
-                                    // off. A security alert's Review opens it too: its trigger holds both, so either click is one toggle.
+                                    // off. A security alert's Review opens it too: it stands at both, and either click is one toggle.
                                     <Popover placement="bottom-end" open={detailId === cue.id} onOpenChange={(on) => setDetailId(on ? cue.id : null)}>
-                                        <Popover.Trigger>{reviewHere && needs ? <span className="flex items-center gap-0.5">{cta(item, needs, false)}{open}</span> : open}</Popover.Trigger>
+                                        {reviewHere && needs ? <SaidAt className="flex items-center gap-0.5" onClick={() => setDetailId(detailId === cue.id ? null : cue.id)}>{cta(item, needs, false)}{open}</SaidAt> : <Popover.Trigger>{open}</Popover.Trigger>}
                                         <Popover.Content className="border-[var(--border-1)] bg-[var(--surface-raised)] p-0 text-[var(--fg-1)]">
                                             <CueDetail cue={cue} handled={handledOf} onOpenLink={onOpenLink} onClose={() => setDetailId(null)} />
                                         </Popover.Content>

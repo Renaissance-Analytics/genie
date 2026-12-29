@@ -10,6 +10,7 @@ import type { ComingAgent } from './restore-states.js';
 import type { LiveSession } from './roster.js';
 import type { ProviderStopState } from './provider-stops.js';
 import type { StartFailure } from './claude-start-failure.js';
+import { toolsBackWords } from './mcp-wait.js';
 import { repeatsCompaction, type TimedEvent } from './stream-view.js';
 import type { AttachmentRef, StreamEvent, ToolKind } from './stream-event.js';
 import type { Attachment } from './prompt-content.js';
@@ -292,6 +293,36 @@ function inboxNotice(event: StreamEvent): boolean {
     );
 }
 
+/**
+ * ONE LINE FOR ONE CASE OF MISSING TOOLS (Tynn #1483): what each of its rows says in the chat; `null` = nothing. The last one stands while they
+ * are missing, and that they are there again takes its place. A run that says only for the record which tools it has (level debug: Genie was
+ * started again meanwhile) ends a case that is still open, when it has all of them.
+ */
+function toolLines(rows: readonly TimedEvent[]): ReadonlyMap<string, string | null> {
+    const out = new Map<string, string | null>();
+    /** The line that stands for the open case, and every server that was missing in it. */
+    let open: string | null = null;
+    const missing = new Set<string>();
+    for (const { id, event: e } of rows) {
+        if (e.kind !== 'notice' || e.tools === undefined) continue;
+        const { state, names } = e.tools;
+        if (state === 'missing') {
+            if (open !== null) out.set(open, null);
+            open = id;
+            for (const name of names) missing.add(name);
+            out.set(id, e.message);
+            continue;
+        }
+        if (e.level === 'debug' && (open === null || ![...missing].every((name) => names.includes(name)))) { out.set(id, null); continue; }
+        if (open !== null) out.set(open, null);
+        // What the host said names what it looked at; the other is read here, against what was missing.
+        out.set(id, open === null || e.level !== 'debug' ? e.message : toolsBackWords([...missing]));
+        open = null;
+        missing.clear();
+    }
+    return out;
+}
+
 /** The rows about a helper's end that a newer one took the place of: one per helper between two messages of the person. */
 function replacedEnds(rows: readonly TimedEvent[]): ReadonlySet<string> {
     const out = new Set<string>();
@@ -310,6 +341,7 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
     const out: ChatMessage[] = [];
     const waiting = waitingMessages(detail.rows);
     const deliveries = promptDeliveries(detail.rows);
+    const ofTools = toolLines(detail.rows);
     const nothing = unaskedNothing(detail.rows, detail.session?.running === true && detail.session.turnState === 'working');
     const replaced = replacedEnds(detail.rows);
     // Whether the row before was a thought: a reply (or any other row) between two thoughts splits them.
@@ -355,7 +387,9 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
         }
         // Said by Genie in the chat itself (Tynn #1248): the steps of an account move.
         if (e.kind === 'notice' && e.chat === true) {
-            out.push({ id: row.id, who: 'system', from: '', text: e.message, delivered: true, at: row.at, ...(e.switchedOff === undefined ? {} : { switchedOff: e.switchedOff }) });
+            const text = ofTools.has(row.id) ? ofTools.get(row.id)! : e.message;
+            if (text === null) continue;
+            out.push({ id: row.id, who: 'system', from: '', text, delivered: true, at: row.at, ...(e.switchedOff === undefined ? {} : { switchedOff: e.switchedOff }) });
             continue;
         }
         // A helper's end, said once (Tynn #1426).

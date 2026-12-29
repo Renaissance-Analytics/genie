@@ -74,7 +74,7 @@ describe('something newer from the host does not draw a field anew', () => {
 
     it('how many app mail turns: a cap set elsewhere does not take the number being typed', async () => {
         const onSet = vi.fn();
-        const cap = (n: number) => draw(<AppWakeCapControl agentName="kai" cap={n} onSet={onSet} />);
+        const cap = (n: number) => draw(<AppWakeCapControl agentId="a1" agentName="kai" cap={n} onSet={onSet} />);
         await cap(6);
         await type('[data-app-wake-cap-input]', '20');
         await cap(30);

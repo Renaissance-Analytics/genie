@@ -1,7 +1,9 @@
 import { followProvider, isFollowMode, knownParts, type FollowMode, type FollowPartId } from './account-settings-follow.js';
 import type { PerUseQuestion } from './account-payment.js';
 import type { AccountView } from './accounts-view.js';
+import { markOf } from './at-work.js';
 import { awsSetUpOf, cloudPlaceOf, type AwsSetUp, type CloudPlace } from './cloud-accounts.js';
+import type { HostActionName } from './host-actions.js';
 
 /** A switch pressed on the way back (Tynn #1428): no agent is cut for it. Absent: a switch like any other. */
 export type SwitchWay = 'back';
@@ -69,9 +71,32 @@ export function confirmedAction(action: AccountsAction): AccountsAction {
     return action.kind === 'switch' || action.kind === 'set-active' || action.kind === 'use-another' || action.kind === 'add-cloud' ? { ...action, perUse: true } : action;
 }
 
-/** Which account an action is about: its id, or the name of the one it adds. */
+/** Which account an action is about: its id, or a mark of the name of the one it adds (never the name: the host lists it). */
 export function askedOf(action: AccountsAction): string {
-    return 'id' in action && action.id !== undefined ? action.id : `add ${'label' in action ? action.label ?? '' : ''}`;
+    return 'id' in action && action.id !== undefined ? action.id : `add ${markOf('label' in action ? action.label ?? '' : '')}`;
+}
+/** Which press an action is, by its name on the list and what it is about: the same one, wherever its button is (Tynn #1285). */
+export function pressOf(action: AccountsAction): { readonly action: HostActionName; readonly of: string } {
+    switch (action.kind) {
+        case 'switch': case 'set-active': case 'use-another': case 'add-cloud': return { action: 'accounts.switch', of: askedOf(action) };
+        case 'sign-in': return { action: 'accounts.sign-in', of: action.id };
+        case 'open-sign-in': return { action: 'accounts.open-sign-in', of: action.id };
+        // The key of what failed has the account's name in it.
+        case 'install-program': return { action: 'accounts.install-program', of: markOf(action.key) };
+        case 'set-up-profile': return { action: 'accounts.set-up-profile', of: markOf(action.key) };
+        case 'check-key': return { action: 'accounts.check-key', of: action.id };
+        case 'cancel-sign-in': return { action: 'accounts.cancel-sign-in', of: action.id };
+        // Which question the code answers; never the code.
+        case 'submit-code': return { action: 'accounts.send-code', of: action.requestId };
+        case 'rename': return { action: 'accounts.rename', of: action.id };
+        case 'forget': case 'sign-out': return { action: 'accounts.remove', of: action.id };
+        case 'read-usage': return { action: 'accounts.read-usage', of: action.id ?? action.provider };
+        case 'test-account': return { action: 'accounts.test', of: action.id };
+        case 'move-now': return { action: 'accounts.move-now', of: action.agentId ?? action.provider };
+        case 'follow': return { action: 'accounts.setting', of: `follow ${action.provider}` };
+        case 'plugin-server': return { action: 'accounts.setting', of: `server ${action.id}` };
+        case 'dismiss-left': return { action: 'accounts.dismiss-left', of: action.provider };
+    }
 }
 /** Whether an action is the person's yes, and to `asked` when that is given (Tynn #1205). */
 export function isYes(action: AccountsAction, asked?: AccountsAction): boolean {

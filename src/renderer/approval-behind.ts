@@ -5,8 +5,8 @@ export interface ApprovalsBehind {
     /** The Deck ids of those. */
     readonly ids: ReadonlySet<string>;
     readonly more: number;
-    /** Draws them all, as the "+N more" button does. */
-    readonly show: () => void;
+    /** Draws them all, as the "+N more" button does; in a small page the one named is the open one (Tynn #1435). */
+    readonly show: (id?: string) => void;
 }
 /** The window's own; `null` where it has no such notices. */
 export const ApprovalsBehindContext = createContext<ApprovalsBehind | null>(null);

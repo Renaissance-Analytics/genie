@@ -31,6 +31,7 @@ import {
     ACCOUNTS_METHODS,
     ACTIVITY_LOG_EVENT,
     COMPLIANCE_EVENT,
+    ACCOUNTS_EVENT,
     COUNCILS_EVENT,
     COUNCILS_METHODS,
     SIGN_IN_METHODS,
@@ -871,6 +872,11 @@ export class RemoteHost {
     #fullControl(connection: Connection): boolean {
         const auth = connection.auth;
         return auth !== null && hasFullControl({ ...auth, viewOnly: !connection.local && this.#viewOnly.has(auth.label) });
+    }
+
+    /** Whether `accounts.list` would be answered to this window now: to the owner's own on View too, as reading is. A Take Over window has its terminal alone. */
+    #hearsOfAccounts(connection: Connection): boolean {
+        return (connection.auth?.isOwner === true || this.#fullControl(connection)) && connection.companion === null && connection.outside === null;
     }
 
     /** The owner's kill-switch: every write refused for everyone until unlocked; reads still answer. */
@@ -1953,6 +1959,8 @@ export class RemoteHost {
                 continue;
             }
             if (c.local ? !LOCAL_EVENTS.has(channel) : LOCAL_EVENTS.has(channel)) continue;
+            // That the accounts changed (Tynn #1285): asked as it is sent, for whoever may read them now, and for no other.
+            if (channel === ACCOUNTS_EVENT && !this.#hearsOfAccounts(c)) continue;
             if (channel === LOCAL_EVENT_CHANNELS.files) {
                 const push = c.filesViews?.event(payload as FilesHubEvent);
                 if (push) this.#send(c, { kind: 'event', channel, payload: push });
@@ -2015,6 +2023,8 @@ export class RemoteHost {
         if (workspaceId !== null) return this.#forGuest(channel, payload, workspaceId);
         if (channel === 'features') return withoutRemoteSecrets(payload);
         if (channel === 'updates') return this.#fullControl(connection) ? payload : NOT_SENT;
+        // That the accounts changed (Tynn #1285): who may read them was asked before (#hearsOfAccounts).
+        if (channel === ACCOUNTS_EVENT) return payload;
         if (channel === 'snapshot' || channel === 'activity' || channel === 'terminal-data' || channel === 'terminal-exit' || channel === TYPING_EVENT || channel.startsWith('agent:')) return payload;
         // That the activity history (Tynn #1139) or the councils (Tynn #867) changed: a signal with no rows; the read answers this guest its own.
         if (channel === ACTIVITY_LOG_EVENT || channel === COUNCILS_EVENT) return payload;

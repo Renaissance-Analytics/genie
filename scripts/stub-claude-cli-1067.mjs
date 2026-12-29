@@ -11,7 +11,8 @@
  * environment (as scripts/esc-unsend-stub-claude.mjs found), so the row copies this file into a folder of its own.
  *
  *   --version        `<version> (Claude Code)` from the state folder (2.1.300 at first: Genie needs 2.1.295 or later to start an agent)
- *   auth status      exit 0: signed in
+ *   auth status      exit 0: signed in with a subscription, and who, as the real one says it. One that says neither is treated
+ *                    as paid per use (Tynn #1205): Genie reads no usage of it by itself, and does not list it
  *   update           refused (exit 1, EBUSY) while a session's pid is alive; otherwise the patch version + 1, after
  *                    the ms in <state>/update-ms (so a screenshot can see the step); <state>/fail-update fails it
  *   install <ver>    the same, to exactly <ver> (what Genie runs to install the version it announced, Tynn #795)
@@ -43,7 +44,7 @@ if (args[0] === '--version') {
     process.exit(0);
 }
 if (args[0] === 'auth' && args[1] === 'status') {
-    console.log(JSON.stringify({ loggedIn: true, authMethod: 'stub' }));
+    console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', email: 'main@example.invalid', subscriptionType: 'max' }));
     process.exit(0);
 }
 const pinned = args[0] === 'install' && /^\d+\.\d+\.\d+/.test(args[1] ?? '') ? args[1] : null;

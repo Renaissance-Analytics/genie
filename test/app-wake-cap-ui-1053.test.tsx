@@ -61,7 +61,7 @@ describe('the control: a number field, a "No limit" switch, one line of explanat
     afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; });
 
     const show = (cap: AppWakeCap, onSet = vi.fn()) => {
-        act(() => root.render(<AppWakeCapControl agentName="kai" cap={cap} onSet={onSet} />));
+        act(() => root.render(<AppWakeCapControl agentId="a1" agentName="kai" cap={cap} onSet={onSet} />));
         return onSet;
     };
     const row = () => host.querySelector('[data-settings-row="app-wake-cap"]') as HTMLElement;
@@ -163,9 +163,9 @@ describe('the control: a number field, a "No limit" switch, one line of explanat
 });
 
 describe('built from the components the rows beside it use', () => {
-    it('react-fancy’s Input, Button and Switch; no raw input or button of its own', () => {
+    it('react-fancy’s Input and Switch, and the button and the choice that answer; no raw input or button of its own', () => {
         const code = source('src/renderer/components/AppWakeCapControl.tsx');
-        expect(code).toMatch(/import \{ Button, Input, Switch \} from '@particle-academy\/react-fancy'/);
+        expect(code).toMatch(/import \{ Input, Switch \} from '@particle-academy\/react-fancy'/);
         expect(code).not.toMatch(/<input\b/);
         expect(code).not.toMatch(/<button\b/);
     });

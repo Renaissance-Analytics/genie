@@ -1,5 +1,6 @@
-import { Button } from '@particle-academy/react-fancy';
+import { useId } from 'react';
 import { sendAllResultWords, sendAllWords, type SendAllState } from '../../core/send-all.js';
+import { HostButton } from './HostButton.js';
 
 /**
  * ONE QUEUE, ONE ACTION (Tynn #702; the owner, beta.61: six "Not delivered" rows, each with its own buttons, "is
@@ -26,10 +27,10 @@ function SendAllReport({ sending }: { sending: SendAllState }) {
     );
 }
 
-export function ChatQueueBar({ agentName, waiting, undelivered, onInterruptAndSend, onSendAll, onDiscardAll, sending }: { agentName: string; waiting: number; undelivered: number; onInterruptAndSend?: (() => void) | undefined; onSendAll?: (() => void) | undefined; onDiscardAll?: (() => void) | undefined; sending?: SendAllState | null | undefined }) {
+export function ChatQueueBar({ agentId, turn, stopping = false, agentName, waiting, undelivered, onInterruptAndSend, onSendAll, onDiscardAll, sending }: { agentId?: string | undefined; /** Which turn its last button stops. */ turn?: string | undefined; stopping?: boolean | undefined; agentName: string; waiting: number; undelivered: number; onInterruptAndSend?: (() => unknown) | undefined; onSendAll?: (() => unknown) | undefined; onDiscardAll?: (() => unknown) | undefined; sending?: SendAllState | null | undefined }) {
     const bar = 'flex items-center justify-end gap-2 self-end text-[12px]';
     const button = 'rounded-lg border border-[var(--border-1)] px-2.5 py-1 text-[12px] text-[var(--fg-2)] hover:bg-[var(--bg-2)]';
-    const busy = sending?.running === true;
+    const own = useId(), of = agentId ?? own, busy = sending?.running === true;
     const report = sending ? <SendAllReport sending={sending} /> : null;
     if (undelivered > 0) {
         return (
@@ -37,8 +38,8 @@ export function ChatQueueBar({ agentName, waiting, undelivered, onInterruptAndSe
             {report}
             <div data-chat-queue="undelivered" className={bar}>
                 <span className="text-[var(--danger)]">{undelivered} not delivered</span>
-                {onSendAll ? <Button size="xs" color="blue" type="button" data-action="send-all" title={`Send every message not delivered to ${agentName}, in the order you wrote them`} disabled={busy} onClick={onSendAll} className="rounded-lg px-2.5 py-1 text-[12px]">{busy && sending ? sendAllWords(sending) : 'Send all now'}</Button> : null}
-                {onDiscardAll ? <Button size="xs" type="button" data-action="discard-all" disabled={busy} onClick={onDiscardAll} className={button}>Discard all</Button> : null}
+                {onSendAll ? <HostButton action="queue.send-all" of={of} underWay={busy} size="xs" color="blue" type="button" data-action="send-all" title={`Send every message not delivered to ${agentName}, in the order you wrote them`} run={onSendAll} className="rounded-lg px-2.5 py-1 text-[12px]">{busy && sending ? sendAllWords(sending) : 'Send all now'}</HostButton> : null}
+                {onDiscardAll ? <HostButton action="queue.discard" of={of} size="xs" type="button" data-action="discard-all" disabled={busy} run={onDiscardAll} className={button}>Discard all</HostButton> : null}
             </div>
             </>
         );
@@ -49,7 +50,7 @@ export function ChatQueueBar({ agentName, waiting, undelivered, onInterruptAndSe
             {report}
             <div data-chat-queue="waiting" className={bar}>
                 <span className="font-mono text-[11px] text-[var(--fg-3)]">{waiting} waiting</span>
-                <Button size="xs" type="button" color="amber" data-action="send-all-now" title={`Stop ${agentName}'s current turn; what you sent goes next, in order`} onClick={onInterruptAndSend} className="shrink-0">Send all now (stop the current turn)</Button>
+                <HostButton action="agent.stop-turn" of={of} during={turn} underWay={stopping} size="xs" type="button" color="amber" data-action="send-all-now" title={`Stop ${agentName}'s current turn; what you sent goes next, in order`} run={onInterruptAndSend} className="shrink-0">Send all now (stop the current turn)</HostButton>
             </div>
             </>
         );

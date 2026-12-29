@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { askedOf } from '../src/core/account-settings.js';
 import { turnNamed } from '../src/core/agent-view.js';
 import { HOST_ACTIONS, type HostActionName } from '../src/core/host-actions.js';
 import { pressOver, type HostSays } from '../src/core/press-over.js';
@@ -102,7 +103,11 @@ describe('a press the host never answered ends when the host shows its outcome',
         'agent.unmount': [row({}), { rows: [] }],
         'agent.delete': [row({}), { rows: [] }],
         'agent.start': [agentSays('a', null), agentSays('a', session({}))],
+        'agent.start-fix': [agentSays('a', null), agentSays('a', session({}))],
+        'queue.send-all': [agentSays('a', null), agentSays('a', session({}))],
         'agent.stop': [agentSays('a', session({})), agentSays('a', session({ running: false }))],
+        'agent.restart': [agentSays('a', session({})), agentSays('a', session({ startedAt: 2_000 }))],
+        'agent.switch-provider': [row({ provider: 'claude' }), row({ provider: 'codex' })],
         'agent.stop-turn': [agentSays('a', session({})), agentSays('a', session({ turnState: 'idle' }))],
         'agent.resume-limit': [row({ limit: { state: 'needs-person' } }), row({ limit: { state: 'open' } })],
         'agent.account-retry': [row({ accountPaused: { reason: 'billing_error' } }), row({ accountPaused: null })],
@@ -125,8 +130,8 @@ describe('a press the host never answered ends when the host shows its outcome',
 
     it.each(Object.entries(ENDS) as [HostActionName, readonly [HostSays, HostSays]][])('%s: its outcome ends it; the same said again, another one’s, or nothing said, does not', (action, [before, now]) => {
         // An agent is mounted by its workspace and name: it has no id before.
-        // An account being added goes by the name it was given: it has no id before either (Tynn #1452).
-        const of = (id: string) => (action === 'agent.mount' ? `ws/${id}` : action === 'accounts.keep-key' ? `add ${id === 'a' ? 'One' : 'Other'}` : id);
+        // An account being added goes by a mark of the name it was given: it has no id before either (Tynn #1452).
+        const of = (id: string) => (action === 'agent.mount' ? `ws/${id}` : action === 'accounts.keep-key' ? askedOf({ kind: 'use-another', method: 'console', label: id === 'a' ? 'One' : 'Other' }) : id);
         expect(pressOver(action, of('a'), before, now)).toBe(true);
         expect(pressOver(action, of('a'), before, before)).toBe(false);
         // Pressed while it already read so: that is not this press's outcome.
@@ -158,9 +163,15 @@ describe('a press the host never answered ends when the host shows its outcome',
     });
 
     it('an account that was added is there: the yes to it is over (Tynn #1205)', () => {
-        const one = { id: 'x', label: 'Studio', active: false };
-        expect(pressOver('accounts.switch', 'add Studio', { accounts: [] }, { accounts: [one] })).toBe(true);
-        expect(pressOver('accounts.switch', 'add Other', { accounts: [] }, { accounts: [one] })).toBe(false);
+        const one = { id: 'x', label: 'Studio', active: false }, adding = (label: string) => askedOf({ kind: 'use-another', method: 'console', label });
+        expect(pressOver('accounts.switch', adding('Studio'), { accounts: [] }, { accounts: [one] })).toBe(true);
+        expect(pressOver('accounts.switch', adding('Other'), { accounts: [] }, { accounts: [one] })).toBe(false);
+    });
+
+    it('a restart is over when the new run is coming up, not when the old one stops', () => {
+        const was = agentSays('a', session({}));
+        expect(pressOver('agent.restart', 'a', was, agentSays('a', session({ running: false })))).toBe(false);
+        expect(pressOver('agent.restart', 'a', was, agentSays('a', session({ starting: true })))).toBe(true);
     });
 
     it('Genie’s own tools serve again: Try again is over', () => {

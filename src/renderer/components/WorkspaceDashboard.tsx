@@ -103,7 +103,8 @@ function Lane({ lane, root, onOpenAgent, onOpenDeckItem, onStartAgent }: { lane:
             data-state={lane.stopped ? 'stopped' : lane.state}
             onClick={open}
             onKeyDown={onKey}
-            className="grid cursor-pointer grid-cols-[minmax(240px,300px)_minmax(0,1fr)] text-left"
+            // Never squeezed: with many agents, or cards over the page (Tynn #1435), the page scrolls.
+            className="grid shrink-0 cursor-pointer grid-cols-[minmax(240px,300px)_minmax(0,1fr)] text-left"
         >
             {/* THE LEFT: who, what state and how long, the heartbeat, plan, now, and what it waits on you for. */}
             <div className="flex min-w-0 flex-col gap-2 border-r border-[var(--border-1)] px-3 py-2.5">
