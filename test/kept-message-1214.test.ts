@@ -100,7 +100,7 @@ describe('a message given to an agent whose run ends before it was read', { time
         const last = () => runs.at(-1)!;
         /** How often a run was handed these words. */
         const given = (text: string, of: readonly Run[] = runs.slice(1)) => of.flatMap((r) => r.prompts).filter((p) => words(p).includes(text)).length;
-        const chat = (): ChatMessage[] => chatMessages({ agent: record, session: host.probe(id), rows: host.ledgerFor(id) } satisfies ChatDetail);
+        const chat = (): ChatMessage[] => chatMessages({ agent: { ...record, fidelity: 'declared' }, session: host.probe(id), rows: host.ledgerFor(id) } satisfies ChatDetail);
         const inChat = (text: string) => chat().filter((m) => m.text.includes(text));
         /** What the saved chat says became of each message, by its words; the newest word on it. */
         const saved = async () => {
@@ -134,7 +134,8 @@ describe('a message given to an agent whose run ends before it was read', { time
         w.state.hold = true;
         w.switchTo(B);
         await vi.waitFor(() => { expect(w.runs.length).toBe(2); }, { timeout: 20_000 });
-        expect(w.chat().some((m) => m.text.startsWith('Restarting on Account 2'))).toBe(true);
+        // The run's own page of the chat is read from disk first.
+        await vi.waitFor(() => { expect(w.chat().some((m) => m.text.startsWith('Restarting on Account 2'))).toBe(true); }, { timeout: 5_000 });
         expect(w.chat().some((m) => m.text.startsWith('Running on Account 2'))).toBe(false);
         expect(await w.host.promptWith(w.id, 'this is what I see', picture())).toEqual({ ok: true });
         w.runs[1]!.up();
@@ -178,7 +179,7 @@ describe('a message given to an agent whose run ends before it was read', { time
             await w.host.deliverOwed(w.id);
             expect(w.given('use the blue one')).toBe(0);
             expect(w.given('look into the build')).toBe(0);
-            expect(w.inChat('use the blue one')).toMatchObject([{ delivered: true }]);
+            await vi.waitFor(() => { expect(w.inChat('use the blue one')).toMatchObject([{ delivered: true }]); }, { timeout: 5_000 });
         });
 
         it('keeps what cannot be told: not sent again by itself, the chat says so, and the person can send it with its picture', async () => {
@@ -216,7 +217,7 @@ describe('a message given to an agent whose run ends before it was read', { time
             await w.host.deliverOwed(w.id);
             expect(w.given('start with the tests')).toBe(1);
             expect(w.given('from where you left off')).toBe(0);
-            expect(w.inChat('start with the tests')).toHaveLength(1);
+            await vi.waitFor(() => { expect(w.inChat('start with the tests')).toHaveLength(1); }, { timeout: 5_000 });
         });
 
         it('is not sent again when the conversation has it, though nothing was answered', async () => {
@@ -271,16 +272,20 @@ describe('a message given to an agent whose run ends before it was read', { time
         await w.again(w.id, 'mcp-recovery');
         await w.host.deliverOwed(w.id);
         expect(w.given('use the blue one', [w.last()])).toBe(0);
-        expect(w.inChat('use the blue one')).toMatchObject([{ delivered: true }]);
+        await vi.waitFor(() => { expect(w.inChat('use the blue one')).toMatchObject([{ delivered: true }]); }, { timeout: 5_000 });
     });
 
-    it('Genie ends before the file was looked at: its next start decides, and sends it once', async () => {
+    it('Genie ends before the file was looked at: nothing is looked up or written behind it; its next start decides, and sends it once', async () => {
         const w = world();
         await w.working();
+        await w.host.putBack(w.id);
+        const before = look.asked;
         await w.host.promptWith(w.id, 'use the blue one', picture());
         w.host.stopAll();
         await w.host.drained(0);
         await w.host.settled();
+        await new Promise((r) => { setTimeout(r, 300); });
+        expect([look.asked, (await w.saved()).states.size > 0, [...(await w.saved()).states.values()].includes('unsettled')]).toEqual([before, true, true]);
         const next = world({ known: w.record });
         await next.host.deliverOwed(next.id);
         await vi.waitFor(() => { expect(next.given('use the blue one', next.runs)).toBe(1); }, { timeout: 20_000 });
