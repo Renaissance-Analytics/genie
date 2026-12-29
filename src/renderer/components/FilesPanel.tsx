@@ -10,7 +10,7 @@ import type { Pause } from '../../core/files-popout.js';
 import type { PanelPrefs } from '../../core/files-panel-prefs.js';
 import { EditorWand } from './EditorWand.js';
 import { EditorCursor, LanguageSync, PanelClickToEnd, WordWrapSync } from './EditorSync.js';
-import { COMPARE_MAX_CELLS, comparisonCells, leftOutWords, MARKS_MAX_CELLS } from '../../core/large-file.js';
+import { COMPARE_MAX_CELLS, comparisonCells, leftOutWords } from '../../core/large-file.js';
 import { filesLanguage, PLAIN, useLeftOut, useOpening } from '../large-file.js';
 import { CopyAnnounce } from './CopyText.js';
 import { PreviewFullButton, PreviewFullFrame, usePreviewFull } from './PreviewFull.js';
@@ -146,12 +146,12 @@ function changedCount(state: FilesPanelState | null): number {
 
 /** A comparison somebody asked for, unless it is so large that it could end the window, with what is typed in it (Tynn #1488). */
 function Compared({ before, after }: { before: string; after: string }) {
-    return comparisonCells(before, after) > COMPARE_MAX_CELLS
+    return !canCompare(before, after)
         ? <p data-too-large-to-compare="" className="px-4 py-2 text-xs text-[var(--fg-3)]">This file is too large to compare here.</p>
         : <FancyDiff source={{ before, after }} variant="compare" mode="inline" />;
 }
-/** Whether two texts can be compared at every key: the banner and the bar draw with each one. */
-const quickToCompare = (before: string, after: string): boolean => comparisonCells(before, after) <= MARKS_MAX_CELLS;
+/** Whether two texts are small enough to be compared. */
+const canCompare = (before: string, after: string): boolean => comparisonCells(before, after) <= COMPARE_MAX_CELLS;
 
 type Tone = 'writing' | 'changed' | 'unreported';
 
@@ -441,7 +441,7 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                             <span data-conflict-icon="git-merge" className="mt-0.5 text-[var(--danger)]"><Icon name="git-merge" size="sm" /></span>
                             <div className="min-w-0 flex-1">
                             {/* THE BOARD'S WORDS: which lines they changed and which you did, from a real diff against the text as opened; the author only when an agent is writing this file. */}
-                            {edit.conflict.baseline !== undefined && open?.ok && quickToCompare(edit.conflict.baseline, open.text) && quickToCompare(edit.conflict.baseline, edit.conflict.onDisk) ? (
+                            {edit.conflict.baseline !== undefined && open?.ok && canCompare(edit.conflict.baseline, open.text) && canCompare(edit.conflict.baseline, edit.conflict.onDisk) ? (
                                 <p data-conflict-words="" className="font-medium">{conflictWords(edit.conflict.baseline, open.text, edit.conflict.onDisk, state?.activity.find((a) => a.verb === 'writing' && a.path === edit.conflict!.path)?.agent ?? null)}</p>
                             ) : (
                                 <p className="font-medium">{edit.conflict.path} changed on disk while you were editing it.</p>
@@ -535,7 +535,7 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                                                 </PanelClickToEnd>
                                                 {/* Under the text, so that nothing above the cursor moves when it comes while somebody types. */}
                                                 {missing ? <p data-file-large={open.path} role="status" className="shrink-0 border-t border-[var(--border-1)] bg-[var(--bg-1)] px-4 py-1.5 text-xs text-[var(--fg-2)]">{missing}</p> : null}
-                                                <StatusBar path={open.path} text={open.text} activity={state?.activity ?? []} hunks={edit?.conflict && edit.conflict.path === open.path ? (quickToCompare(open.text, edit.conflict.onDisk) ? conflictHunks(open.text, edit.conflict.onDisk) : 'not counted') : null} cursor={<EditorCursor />} />
+                                                <StatusBar path={open.path} text={open.text} activity={state?.activity ?? []} hunks={edit?.conflict && edit.conflict.path === open.path ? (canCompare(open.text, edit.conflict.onDisk) ? conflictHunks(open.text, edit.conflict.onDisk) : 'not counted') : null} cursor={<EditorCursor />} />
                                                 <WordWrapSync wrap={wordWrap} />
                                                 <LanguageSync language={language} />
                                                 {edit ? <EditorWand /> : null}

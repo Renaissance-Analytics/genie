@@ -10,10 +10,11 @@
 export const COLOURS_MAX_PIECES = 15_000;
 /** Above this many characters the text has no colours, and its pieces are not counted. */
 export const COLOURS_MAX_CHARS = 100_000;
-/** The marks of changed lines cost the old text's lines TIMES the new text's lines: above this product there are none. */
-export const MARKS_MAX_CELLS = 4_000_000;
-/** The same product, for a comparison somebody asks for once (Compare, Show diff). */
-export const COMPARE_MAX_CELLS = 16_000_000;
+/**
+ * A COMPARISON costs the old text's lines TIMES the new text's lines: above this product there is none, neither the marks of changed
+ * lines nor Compare and Show diff. At this size Compare takes about a second when every line differs.
+ */
+export const COMPARE_MAX_CELLS = 4_000_000;
 /** Above this many characters even plain text takes about a second for each key, and the line says so. */
 export const SLOW_ABOVE_CHARS = 1_800_000;
 /** Above this many characters the editor holds the window long enough to notice, so "Opening…" is on the screen before it begins. */
@@ -42,7 +43,7 @@ const over = (was: boolean, n: number, max: number): boolean => n > (was ? max *
 export function leftOut(was: LeftOut | null, size: { readonly chars: number; readonly pieces: number; readonly cells: number }): LeftOut {
     return {
         colours: over(was?.colours ?? false, size.chars, COLOURS_MAX_CHARS) || over(was?.colours ?? false, size.pieces, COLOURS_MAX_PIECES),
-        marks: over(was?.marks ?? false, size.cells, MARKS_MAX_CELLS),
+        marks: over(was?.marks ?? false, size.cells, COMPARE_MAX_CELLS),
         slow: over(was?.slow ?? false, size.chars, SLOW_ABOVE_CHARS),
     };
 }

@@ -1,7 +1,7 @@
 import { headroomLine } from './headroom.js';
 import { computeDiff } from '@particle-academy/fancy-file-commons';
 import { DIFF_TOO_LARGE, editLabel } from './file-edits.js';
-import { comparisonCells, MARKS_MAX_CELLS } from './large-file.js';
+import { COMPARE_MAX_CELLS, comparisonCells } from './large-file.js';
 import { nameAt, pathFrom } from './files-panel.js';
 import type { StreamEvent, ToolKind } from './stream-event.js';
 import type { CommandRunRef } from './command-run.js';
@@ -207,7 +207,7 @@ function editPairs(rawInput: unknown): { before: string; after: string }[] {
     return pairs;
 }
 
-const tooLarge = (pairs: readonly { before: string; after: string }[]): boolean => pairs.reduce((n, p) => n + comparisonCells(p.before, p.after), 0) > MARKS_MAX_CELLS;
+const tooLarge = (pairs: readonly { before: string; after: string }[]): boolean => pairs.reduce((n, p) => n + comparisonCells(p.before, p.after), 0) > COMPARE_MAX_CELLS;
 
 /** An edit so large that comparing its old and new text would hold up everything else (Tynn #1488): it has no counts. */
 export const editTooLargeToCount = (rawInput: unknown): boolean => tooLarge(editPairs(rawInput));
