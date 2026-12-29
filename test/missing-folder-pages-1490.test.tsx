@@ -40,6 +40,21 @@ describe('the Dashboard, with every agent of the workspace stopped', () => {
     });
 });
 
+describe('ADD AN AGENT IS NOT OFFERED WHILE THE FOLDER IS GONE: there is no place for its files, and the host refuses it', () => {
+    const line = (fault: WorkspaceFault | null) => renderToStaticMarkup(<Dashboard rows={[]} workspaces={[{ id: 'shop', name: 'shop', path: '/w/shop' }]} onOpenAgent={noop} onAddAgent={noop} faults={{ shop: fault }} onLocateRepo={noop} onLocateFolder={noop} />);
+    const page = (missing: boolean) => renderToStaticMarkup(<Workspace workspace={{ id: 'shop', name: 'shop', path: '/w/shop' }} terminals={NO_TERMINALS} view="home" onAddAgent={noop} {...(missing ? { missing: { onLocate: noop } } : {})} />);
+    it('on the Dashboard', () => {
+        expect(line(FOLDER)).toContain('data-action="locate-folder"');
+        expect(line(FOLDER)).not.toContain('data-add-agent');
+        // CONTROL: with its folder there it is.
+        expect(line(null)).toContain('data-add-agent="shop"');
+    });
+    it('on the workspace’s own page', () => {
+        expect(page(true)).not.toContain('data-add-agent');
+        expect(page(false)).toContain('data-add-agent="shop"');
+    });
+});
+
 it('WHILE THE LIST OF WORKSPACES IS STILL COMING the Dashboard is drawn, as loading', () => {
     let html = '', error: unknown = null;
     try { html = renderToStaticMarkup(<Dashboard rows={[row()]} workspaces={null} onOpenAgent={noop} onAddAgent={noop} faults={{ shop: FOLDER }} />); } catch (e) { error = e; }

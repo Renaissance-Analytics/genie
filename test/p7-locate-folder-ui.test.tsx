@@ -174,19 +174,20 @@ describe('the row\'s layout', () => {
         expect(at('data-workspace-missing="moic"')).toBeLessThan(at('data-workspace-actions="moic"'));
     });
 
-    it('the buttons: together at the right, never shrinking, never wrapping their label', () => {
+    it('the button: at the right, never shrinking, never wrapping its label', () => {
         const html = render({ moic: LONG });
         const at = html.indexOf('data-workspace-actions="moic"');
         const actions = html.slice(html.lastIndexOf('<', at), html.indexOf('>', at) + 1);
         expect(classesOf(actions)).toEqual(expect.arrayContaining(['ml-auto', 'flex', 'shrink-0', 'items-center']));
         const inside = html.slice(at, html.indexOf('data-empty-workspace', at) < 0 ? undefined : html.indexOf('data-empty-workspace', at));
-        for (const attr of ['data-add-agent="moic"', 'data-action="locate-folder"']) {
-            const button = control(inside, attr)!;
-            expect(button, attr).toMatchObject({ tag: 'button', fancy: true });
-            expect(classesOf(button.open), attr).toEqual(expect.arrayContaining(['shrink-0', 'whitespace-nowrap']));
-        }
-        expect(control(inside, 'data-add-agent="moic"')!.text).toBe('Add an agent');
-        expect(control(inside, 'data-action="locate-folder"')!.text).toBe('Locate folder');
+        const button = control(inside, 'data-action="locate-folder"')!;
+        expect(button).toMatchObject({ tag: 'button', fancy: true, text: 'Locate folder' });
+        expect(classesOf(button.open)).toEqual(expect.arrayContaining(['shrink-0', 'whitespace-nowrap']));
+    });
+
+    it('IT LOOKS LIKE A BUTTON (Tynn #1490): as Add an agent does on the line of a workspace that is there', () => {
+        const locate = control(render({ moic: LONG }), 'data-action="locate-folder"')!, add = control(render({ moic: null }), 'data-add-agent="moic"')!;
+        expect(classesOf(locate.open).sort()).toEqual(classesOf(add.open).sort());
     });
 
     it('CONTROL: a workspace with no fault keeps its line as it was: Add an agent beside the words, not pushed to the right, never wrapping', () => {

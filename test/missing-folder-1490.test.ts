@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentFilesHealth, FILES_HOLD_WORDS } from '../src/core/agent-files-health.js';
 import { OFFICIAL_PLUGINS } from '../src/core/official-plugins.js';
 import { parseManifest } from '../src/core/plugins.js';
+import { nodeAgentConfigFs } from '../src/main/agent-config-host.js';
+import { createAgent } from '../src/main/agent-create-host.js';
 import { writeAgentGitignore } from '../src/main/agent-gitignore.js';
 import { filesTrust, type FilesTrust } from '../src/main/agent-files-trust.js';
 import { featureWorkspaceFiles } from '../src/main/feature-workspace-files.js';
@@ -195,6 +197,12 @@ describe('no writer makes the workspace’s own folder, whatever was looked at b
             expect(existsSync(gone)).toBe(false);
         });
     }
+
+    it('a new agent: refused, nothing is made and nobody is registered', async () => {
+        const gone = join(dir, 'gone'), register = vi.fn(async () => ({ id: 'a1', name: 'ada' }));
+        const made = await createAgent({ ...nodeAgentConfigFs(), workspace: () => ({ id: 'w', path: gone }), agentsOf: () => [], exists: async (p) => existsSync(p), mkdirp: async (d) => { mkdirSync(d, { recursive: true }); }, register }, 'w', { name: 'ada', purpose: 'reviews', provider: 'claude' });
+        expect([made.ok, existsSync(gone), register.mock.calls.length]).toEqual([false, false, 0]);
+    });
 
     it('CONTROL: the folders inside it are still made', async () => {
         const path = join(dir, 'there');
