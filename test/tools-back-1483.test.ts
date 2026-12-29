@@ -15,6 +15,7 @@ import { restoreAfterRelaunch } from '../src/main/relaunch-restore.js';
 import { hostHttpsFetch } from '../src/main/host-https-fetch.js';
 import { hostMcpRecovery } from '../src/main/host-mcp-recovery.js';
 import { ServerWaits, type ServerWaitsPorts, type ToolServer } from '../src/main/mcp-server-waits.js';
+import type { StreamEvent } from '../src/core/stream-event.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
 import { issueCa, issueLeaf } from '../src/main/x509.js';
 
@@ -193,18 +194,18 @@ describe('the wait for one address', () => {
 describe('Genie brings the tools back', () => {
     function world(options: { says?: () => Said | Error; inTurn?: boolean; both?: boolean } = {}) {
         const clock = clockwork(), s = toolServer(clock, options.says ?? (() => ({ status: 200 })));
-        const notices: Array<[string, string]> = [], restarts: Array<{ id: string; at: number }> = [], between: Array<{ id: string; afterMs: number; may: (yes: boolean) => void }> = [];
+        const backs: string[] = [], notices: Array<[string, string]> = [], restarts: Array<{ id: string; at: number }> = [], between: Array<{ id: string; afterMs: number; may: (yes: boolean) => void }> = [];
         const runs = new Map<string, number>(), start = clock.now();
         const waits = new ServerWaits({ post: s.post, now: clock.now, later: clock.later, random: () => 0 });
         const state = { inTurn: options.inTurn ?? false };
         const recovery = hostMcpRecovery({
-            notice: (id, text) => { notices.push([id, text]); }, noteSeen: () => {}, now: clock.now, later: clock.later, waits,
+            notice: (id, text) => { notices.push([id, text]); }, back: (id) => { backs.push(id); }, noteSeen: () => {}, now: clock.now, later: clock.later, waits,
             restart: async (id) => { restarts.push({ id, at: clock.now() - start }); runs.set(id, (runs.get(id) ?? 1) + 1); },
             serverOf: (id, name) => (name === 'tynn' ? server(id) : options.both ? server(id, `${URL_A}/second`) : null),
             inTurn: () => state.inTurn, runOf: (id) => runs.get(id) ?? 1,
             between: (id, afterMs) => (state.inTurn ? new Promise((may) => { between.push({ id, afterMs, may }); }) : Promise.resolve(true)),
         });
-        return { clock, asked: s.asked, notices, restarts, between, runs, state, recovery, start };
+        return { clock, asked: s.asked, notices, backs, restarts, between, runs, state, recovery, start };
     }
 
     it('too many requests: the chat says until when, once, and it is restarted when the server answers, not before', async () => {
@@ -253,6 +254,17 @@ describe('Genie brings the tools back', () => {
         w.between[0]!.may(true);
         await w.clock.settle();
         expect(w.restarts).toHaveLength(1);
+    });
+
+    it('that the tools are there again is noted once, and only where the chat was told that they were not', async () => {
+        const w = world({ says: () => ({ status: 429, header: '10' }) });
+        w.recovery.heard('a', [up()]);
+        expect(w.backs).toEqual([]);
+        w.recovery.heard('a', [failed()]);
+        await w.clock.settle();
+        expect([w.notices.length, w.backs]).toEqual([1, []]);
+        w.recovery.heard('a', [up()]); w.recovery.heard('a', [up()]);
+        expect(w.backs).toEqual(['a']);
     });
 
     it('two servers at one address: it comes back all the same', async () => {
@@ -470,10 +482,24 @@ describe('the moment it is restarted', { timeout: 30_000 }, () => {
         const w = world();
         const shown = () => chatMessages({ agent: { ...w.record, fidelity: 'declared' }, session: w.host.probe(w.id), rows: w.host.rowsFor(w.id) }).map((m) => m.text);
         w.host.notice(w.id, 'Only for the stream.');
-        w.host.notice(w.id, 'The tools of tynn are not there yet.', { chat: true });
-        expect(shown()).toEqual(['The tools of tynn are not there yet.']);
+        for (const text of ['The tools of tynn are not there yet.', 'Still not there.']) w.host.notice(w.id, text, { chat: true, tools: 'missing' });
+        expect(shown()).toEqual(['Still not there.']);
+        w.host.notice(w.id, '', { level: 'debug', chat: true, tools: 'back' });
+        w.host.notice(w.id, 'Gone again.', { chat: true, tools: 'missing' });
+        expect(shown()).toEqual(['Still not there.', 'Gone again.']);
         const host = await readFile(new URL('../src/main/genie-host.ts', import.meta.url), 'utf8');
-        expect(host.slice(host.indexOf('hostMcpRecovery({')).split('\n')[1]).toContain('host.notice(id as AgentId, text, { chat: true })');
+        const wired = host.slice(host.indexOf('hostMcpRecovery({')).split('\n').slice(1, 3).join('\n');
+        expect(wired).toContain("host.notice(id as AgentId, text, { chat: true, tools: 'missing' })");
+        expect(wired).toContain("host.notice(id as AgentId, 'its tools are there again', { level: 'debug', chat: true, tools: 'back' })");
+    });
+
+    it('one line for one case: over restarts and the person’s own messages the last one stands, until the tools were back', () => {
+        const w = world(), run: StreamEvent = { kind: 'run', resumed: true }, line = (message: string): StreamEvent => ({ kind: 'notice', level: 'warning', message, chat: true, tools: 'missing' });
+        const you: StreamEvent = { kind: 'message', speaker: 'you', text: 'and now?', messageId: null }, other: StreamEvent = { kind: 'notice', level: 'info', message: 'Another line.', chat: true };
+        const back: StreamEvent = { kind: 'notice', level: 'debug', message: 'its tools are there again', chat: true, tools: 'back' };
+        const shown = (...events: StreamEvent[]) => chatMessages({ agent: { ...w.record, fidelity: 'declared' }, session: w.host.probe(w.id), rows: events.map((event, i) => ({ id: `r${i}`, event, at: i })) }).map((m) => m.text);
+        expect(shown(line('first'), run, line('second'), other, you, run, line('third'))).toEqual(['Another line.', 'and now?', 'third']);
+        expect(shown(line('first'), run, line('second'), run, back, run, line('third'), run, line('fourth'))).toEqual(['second', 'fourth']);
     });
 
     it('its run ends meanwhile: no', async () => {
