@@ -13,6 +13,8 @@ import { localTransport } from './local-transport.js';
 import { connectRemote } from './remote-bridge.js';
 import { registerAppIcons } from './icons.js';
 import './styles.css';
+// The editor's own sheet, for a file the question names: without it a text without colours is not in monospace letters (Tynn #1528).
+import '@particle-academy/fancy-code/styles.css';
 
 /**
  * The ForceTheQuestion window's renderer: QuestionApp over its bridge (question-bridge.ts) — the question preload's
