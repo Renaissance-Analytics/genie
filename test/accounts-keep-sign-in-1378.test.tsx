@@ -811,7 +811,11 @@ describe('a reading gives way to an agent that wants to start', () => {
         expect(await reading).toBe('read');
     });
 
-    it('an agent that was to move to that account moves once the folder is free, with no further change of account, and its message waits for that', async () => {
+    it.each([
+        ['once the folder is free', true],
+        ['after 15 seconds beside a reading that never says it left', false],
+    ])('an agent that was to move to that account moves %s, with no further change of account, and its message waits for that', async (_when, leaves) => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
         const dir = folder(), own = (x: string): AccountRecord => ({ ...studio, id: `account_${x.repeat(32)}`, configDir: `/accounts/${x}` });
         const from = own('1'), to = own('2'), THREAD = '8c2b9a52-3c8e-4f7a-9d61-1378aaaa0002';
         let active = from, processes: ProcessInfo[] = [{ pid: process.pid, ppid: 1, started: 1, name: 'genie-test' }];
@@ -844,10 +848,17 @@ describe('a reading gives way to an agent that wants to start', () => {
         await vi.waitFor(() => expect(waits).toHaveBeenCalled());
         await host.moved();
         expect([runs, h.open['one']!.signal.aborted, heard]).toEqual([[from.id], true, []]);
-        h.open['one']!.answer('30%'); h.open['one']!.left();
-        await reading;
-        await vi.waitFor(() => expect(runs).toEqual([from.id, to.id]));
-        await vi.waitFor(() => expect(heard).toEqual([[to.id, expect.stringContaining('the next thing')]]));
+        const end = async (): Promise<void> => { h.open['one']!.answer('30%'); h.open['one']!.left(); await reading; };
+        if (leaves) await end();
+        else {
+            // Nobody presses or switches anything any more: the wait has an end of its own.
+            await tick(FOLDER_WAIT_MS - 5_000);
+            expect([runs, heard]).toEqual([[from.id], []]);
+            await tick(5_000);
+        }
+        await vi.waitFor(() => expect(runs).toEqual([from.id, to.id]), 10_000);
+        await vi.waitFor(() => expect(heard).toEqual([[to.id, expect.stringContaining('the next thing')]]), 10_000);
+        if (!leaves) await end();
         await host.moved();
         host.stopAll(); await host.drained(0); await host.settled();
     }, 20_000);

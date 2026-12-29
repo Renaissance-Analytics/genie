@@ -42,7 +42,9 @@ const written = () => [...new Set([h.env.HOME, h.root])].flatMap((d) => files(jo
 const asLine = (word) => written().filter((l) => l.type === 'user' && !JSON.stringify(l.message ?? '').includes('tool_result') && JSON.stringify(l.message ?? '').includes(word)).length;
 const inTurn = (word) => written().filter((l) => l.type === 'attachment' && l.attachment?.type === 'queued_command' && JSON.stringify(l.attachment).includes(word)).length;
 const read = (word) => asLine(word) + inTurn(word);
-const waiting = (word) => written().filter((l) => l.type === 'queue-operation' && l.operation === 'enqueue' && JSON.stringify(l).includes(word)).length;
+/** What Claude Code notes of its own queue: one line when a message is put in it, one when it leaves. Such a line does not always say which message. */
+const queue = () => written().filter((l) => l.type === 'queue-operation').map((l) => String(l.operation));
+const putIn = () => queue().filter((o) => o === 'enqueue').length, left = () => queue().filter((o) => o !== 'enqueue').length;
 
 let app = null, cdp = null, inspector = null, code = 1;
 try {
@@ -88,9 +90,10 @@ try {
     await go();
     await say('Make one Bash call in the foreground with timeout 600000: bash hold.sh first-flag . When it has ended, reply FIRST DONE.');
     if (!check(await until(() => (holds('first-flag') ? true : null), 120_000) === true, '1b. the agent is in that command')) console.log(`  why: ${await whyOf(cdp, added.id)}`);
+    const before = { putIn: putIn(), left: left() };
     await say('What is 17 times 23, and which bird is a bluebird, in two words? Begin your answer with the number.');
-    await until(() => (waiting('bluebird') > 0 ? true : null), 20_000);
-    check(waiting('bluebird') === 1 && read('bluebird') === 0, '1c. CONTROL: Claude Code has it waiting, and has not read it', `waiting ${waiting('bluebird')}, read ${read('bluebird')}`);
+    await until(() => (putIn() > before.putIn ? true : null), 20_000);
+    check(putIn() === before.putIn + 1 && left() === before.left && read('bluebird') === 0, '1c. CONTROL: Claude Code has it waiting, and has not read it', `its queue before ${JSON.stringify(before)}, now ${queue().join(' ')}, read ${read('bluebird')}`);
     await shot('01-sent-while-it-works');
 
     step('2', 'Restart');
@@ -109,8 +112,9 @@ try {
     step('3', 'two it had read');
     await say('Make two Bash calls, one after the other, each in the foreground with timeout 600000: bash hold.sh second-flag , then bash hold.sh third-flag . When both have ended, reply THIRD DONE. The garden tree is a hornbeam.');
     check(await until(() => (holds('second-flag') ? true : null), 120_000) === true, '3a. the agent is in the first of two commands');
+    const queued = putIn();
     await say('For later: the garden bird is a greenfinch. Do not stop what you are doing for it.');
-    await until(() => (waiting('greenfinch') > 0 ? true : null), 20_000);
+    check(await until(() => (putIn() > queued ? true : null), 20_000) === true, '3a. CONTROL: and Claude Code has the message waiting', queue().join(' '));
     letGo('second-flag');
     check(await until(() => (read('greenfinch') === 1 && holds('third-flag') ? true : null), 120_000) === true, '3b. CONTROL: it has read the message, and is in the second', `read ${read('greenfinch')}`);
     check(inTurn('greenfinch') === 1 && asLine('greenfinch') === 0, '3b. CONTROL: that one is in the file as read inside the turn', `as a line ${asLine('greenfinch')}, inside a turn ${inTurn('greenfinch')}`);
