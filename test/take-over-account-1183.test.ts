@@ -3,8 +3,10 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { ProviderAccountHome } from '../src/core/accounts.js';
 import { agentRecord, mintAgentId } from '../src/core/identity.js';
+import { SpawnHostClient } from '../src/main/spawn-host-client.js';
+import type { SpawnFrame } from '../src/main/spawn-host-protocol.js';
 import { TakeOverHost } from '../src/main/take-over-host.js';
-import type { TerminalOptions } from '../src/main/terminal-host.js';
+import { TerminalHost, type TerminalOptions } from '../src/main/terminal-host.js';
 
 /**
  * TAKE OVER IS THE ACTIVE ACCOUNT'S (Tynn #1183, issue #852). Its agents run in the account's own folder; the TUI ran in the default
@@ -66,6 +68,47 @@ describe('Take Over opens the TUI as the active account', () => {
         w.host.start(w.agent('codex'), '/work', 'codex');
         for (const o of w.opened) expect(Object.keys(o.env!).filter((k) => /CONFIG_DIR|CODEX_HOME/i.test(k))).toEqual([]);
         expect(w.opened).toHaveLength(2);
+    });
+});
+
+describe('a Take Over on somebody’s cloud (Tynn #752)', () => {
+    const cloud = { kind: 'bedrock', profile: 'example-work', region: 'us-west-2', models: { opus: 'example.opus-1' } } as const;
+    it('is that account’s, as its agents are, and nothing Genie itself was started with says who pays', () => {
+        process.env['ANTHROPIC_API_KEY'] = 'made-up';
+        process.env['AWS_SECRET_ACCESS_KEY'] = 'made-up';
+        try {
+            const w = world(account({ configDir: OWN, cloud }));
+            w.host.start(w.agent(), '/work', 'claude');
+            const { env, without } = w.opened[0]!;
+            expect(env).toMatchObject({ CLAUDE_CONFIG_DIR: OWN, GENIE_MCP_TOKEN: 'tok', CLAUDE_CODE_USE_BEDROCK: '1', AWS_PROFILE: 'example-work', AWS_REGION: 'us-west-2', ANTHROPIC_DEFAULT_OPUS_MODEL: 'example.opus-1' });
+            expect(without).toEqual(expect.arrayContaining(['ANTHROPIC_API_KEY', 'AWS_SECRET_ACCESS_KEY']));
+            for (const name of without!) expect(Object.keys(env!)).not.toContain(name);
+        } finally { delete process.env['ANTHROPIC_API_KEY']; delete process.env['AWS_SECRET_ACCESS_KEY']; }
+    });
+    it('does not open where they cannot be taken away, and says so; a CONTROL account opens there', async () => {
+        process.env['CLAUDE_CODE_USE_VERTEX'] = '1';
+        try {
+            const sent: SpawnFrame[] = [];
+            const client = new SpawnHostClient({ entry: 'never-forked.js', link: { send: (f) => sent.push(f) } });
+            // The terminals' process of an older Genie: it is ready, and does not say that it takes variables away.
+            client.linkFrame({ kind: 'event', channel: 'host.ready', payload: { pid: 1, protocol: 2 } });
+            const up = client.linkUp(), list = sent.find((f) => f.kind === 'call' && f.method === 'pty.list') as Extract<SpawnFrame, { kind: 'call' }>;
+            client.linkFrame({ kind: 'result', id: list.id, ok: true, value: [] });
+            await up;
+            let active = account({ configDir: OWN, cloud });
+            const host = new TakeOverHost({ accountFor: () => active, terminals: new TerminalHost(client.ptyPort()), openWindow: () => {} });
+            const { agent } = world(active), opens = () => sent.filter((f) => f.kind === 'call' && f.method === 'pty.open').length;
+            expect(host.start(agent(), '/work', 'claude')).toMatchObject({ ok: false, reason: expect.stringMatching(/^Take Over did not open: .*somebody else.*Quit Genie/) });
+            expect([opens(), host.openIn(OWN)]).toEqual([0, 0]);
+            active = account({ configDir: OWN });
+            expect(host.start(agent(), '/work', 'claude')).toMatchObject({ ok: true });
+            expect(opens()).toBe(1);
+        } finally { delete process.env['CLAUDE_CODE_USE_VERTEX']; }
+    });
+    it('CONTROL: any other account keeps what Genie was started with', () => {
+        const w = world(account({ configDir: OWN }));
+        w.host.start(w.agent(), '/work', 'claude');
+        expect(w.opened[0]!.without).toBeUndefined();
     });
 });
 
