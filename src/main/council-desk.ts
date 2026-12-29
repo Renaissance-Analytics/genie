@@ -119,7 +119,7 @@ export class CouncilDesk implements Omit<CouncilsForAgents, 'request' | 'request
     }
 
     /** Admits an agent, with a ballot key of its own. */
-    async admit(council: string, member: Omit<NewMember, 'ballot_key'>): Promise<Member> {
+    async admit(council: string, member: Omit<NewMember, 'ballot_key'>, proof?: OwnerProof): Promise<Member> {
         const store = this.#store(), key = await this.#newKey();
         try {
             return await store.admit(council, { ...member, ballot_key: key }, proof);

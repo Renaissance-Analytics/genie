@@ -139,7 +139,7 @@ describe('the prompt', () => {
         expect(p.answers.at(-1)).toEqual(['p2', null]);
     });
 
-    it.each([['none', undefined], ['not known', async () => null], ['a failure', async () => { throw new Error('x'); }]] as const)('A WINDOW THAT CANNOT SAY WHICH IT IS (%s) says so to the host, which refuses it: it never waits', async (_name, number) => {
+    it.each([['none', undefined], ['not known', async () => null], ['a failure', async (): Promise<string | null> => { throw new Error('x'); }]] as const)('A WINDOW THAT CANNOT SAY WHICH IT IS (%s) says so to the host, which refuses it: it never waits', async (_name, number) => {
         const p = shown(number);
         p.emit(ask('p1', { confirm: true }));
         await press('[data-action="elevation-allow"]');
