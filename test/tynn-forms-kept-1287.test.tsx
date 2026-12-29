@@ -183,6 +183,25 @@ describe('rules and Spikes: a newer revision does not close the form', () => {
         expect(has(LIMIT)).toBe(false);
     });
 
+    it('a repository gets its own rules while its form is open: the typed limit stays, the line about its own rules goes, and Save sends the newest revision with that one rule', async () => {
+        const sent: unknown[] = [], OWN = '[data-rules-makes-own]', PARKED = '[data-rule-input="wip.parked"]';
+        const page = (revision: number, usesWorkspace: boolean, limits: Record<string, number>) => {
+            const seen = view(revision, 3), [repo] = seen.repositories, [key] = seen.catalogue.keys;
+            const now = { ...seen, repositories: [{ ...repo!, usesWorkspace, ruleset: { ...repo!.ruleset, rules: limits } }], catalogue: { ...seen.catalogue, keys: [key!, { ...key!, key: 'wip.parked', label: 'Parked limit' }] } };
+            return draw(<TynnRulesPanel state={{ state: 'ready', view: now }} op={null} onAction={(input) => { sent.push(input); }} />);
+        };
+        await page(4, true, { 'wip.limit': 3, 'wip.parked': 2 });
+        await press('[data-rules-edit]');
+        expect(has(OWN), 'it uses the rules of the workspace').toBe(true);
+        await type(LIMIT, '8');
+        await page(5, false, { 'wip.limit': 6, 'wip.parked': 5 });
+        expect([at(LIMIT).value, at(PARKED).value]).toEqual(['8', '5']);
+        expect(offered()).toContain('6');
+        expect(has(OWN)).toBe(false);
+        await send(LIMIT);
+        expect(sent).toEqual([{ action: 'rules.repo.edit', id: 'r1', body: { rules: { 'wip.limit': 8 }, expected_revision: 5 } }]);
+    });
+
     it('a Spike group being decided: the decision stays', async () => {
         const group = (revision: number) => ({
             id: 'g', number: 3, question: 'Which one?', state: 'open', successBoundary: null, baseline: null, timeboxEndsAt: null, overdue: false, hiddenSpikes: 0, revision, memo: null, followOn: null, winner: null, canDecide: true, awaitingReview: 0, spikeCount: 1,
