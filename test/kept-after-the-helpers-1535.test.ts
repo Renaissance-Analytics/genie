@@ -1,0 +1,108 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BRING_BACK_MS } from '../src/core/bring-back.js';
+import { chatMessages } from '../src/core/chat-view.js';
+import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
+import type { ProcessTree } from '../src/core/process-tree.js';
+import type { DriverEvents } from '../src/core/session.js';
+import { SessionHost } from '../src/main/session-host.js';
+
+/**
+ * WHAT WAS KEPT OVER AN UPDATE, FOR AN AGENT WHOSE HELPER THE UPDATE CUT (Tynn #1535 with #1119). Genie's request to start the helper again
+ * goes first; then the person's message, then everybody else's. The person's goes a minute after the request at the latest, whatever the
+ * agent does with it, and the chat shows it as waiting until then.
+ */
+const noTree: ProcessTree = { snapshot: () => [], killTree: () => ({ killed: 0, refused: false }) };
+const END = { stopReason: 'end_turn' as const, isError: false, raw: null };
+const HELPER = 'a336841d170a4a15b', YOURS = 'please keep the old name', THEIRS = 'nudge: look at the build';
+const helper = () => ({ sessionUpdate: 'notice', notice: { level: 'debug', message: 'task' }, _meta: { 'particle.academy/task': { event: 'started', taskId: HELPER, toolUseId: `toolu_${HELPER}`, taskType: 'local_agent', description: 'Fix the links', isBackgrounded: true } } });
+const says = (text: string) => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
+let dir: string, record: AgentRecord, hosts: SessionHost[];
+function genie() {
+    const prompts: string[] = [], events: DriverEvents[] = [], timers: { ms: number; fire: () => void }[] = [];
+    const host = new SessionHost({ userData: dir, processTree: noTree, driverFor: () => (options) => {
+        events.push(options.events);
+        return { start: () => {}, prompt: (text) => { prompts.push(typeof text === 'string' ? text : JSON.stringify(text)); }, kill: () => {}, cancel: () => {}, cliSessionId: null };
+    }, readLater: (ms, fire) => { const t = { ms, fire }; timers.push(t); return () => { const at = timers.indexOf(t); if (at >= 0) timers.splice(at, 1); }; } });
+    hosts.push(host);
+    return {
+        host, prompts,
+        say: (u: Record<string, unknown>) => events.at(-1)!.onUpdate?.(u),
+        end: () => events.at(-1)!.onTurnEnd?.(END),
+        minute: () => { for (const t of timers.filter((x) => x.ms === BRING_BACK_MS)) { timers.splice(timers.indexOf(t), 1); t.fire(); } },
+        asked: async (n: number) => { await vi.waitFor(() => expect(prompts).toHaveLength(n), { timeout: 10_000 }); return prompts[n - 1]!; },
+        yours: () => chatMessages({ agent: { ...record, fidelity: 'declared' }, session: host.probe(record.id), rows: host.ledgerFor(record.id) } as never).find((m) => m.text === YOURS),
+    };
+}
+beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-1535-')); hosts = []; record = agentRecord({ id: mintAgentId(), workspaceId: 'ws', name: 'atlas', provider: 'claude' }); });
+afterEach(async () => { for (const h of hosts) { h.stopAll(); await h.settled(); } await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
+
+/** An agent whose reply is over while its helper works, stopped for an update, written to meanwhile, and up again in the new host. */
+async function updated() {
+    const old = genie();
+    old.host.start(record, dir);
+    old.host.prompt(record.id, 'the work', 'you'); old.say(helper()); old.say(says('It works on it.')); old.end();
+    old.host.holdForShutdown();
+    old.host.endForShutdown(record.id);
+    await old.host.ended(record.id);
+    // The other one came first: the person's still goes before it.
+    expect(old.host.deliver(record.id, THEIRS, 'nightly build')).toBe(true);
+    expect(old.host.prompt(record.id, YOURS, 'you')).toBe(true);
+    await old.host.stopAll();
+    await old.host.drained(1_000);
+    const next = genie();
+    expect(next.host.start(record, dir, { why: 'boot-restore' })).toEqual({ ok: true });
+    await next.host.deliverKept(record.id);
+    const request = await next.asked(1);
+    expect(request).toContain(HELPER);
+    expect(request).not.toContain(YOURS);
+    return next;
+}
+const WAITS = { queued: true, queuedForBackground: true };
+/** The person's went, once, and before the other's, which went once too. */
+async function wentInOrder(g: ReturnType<typeof genie>, turn: number) {
+    expect(await g.asked(turn)).toContain(YOURS);
+    await vi.waitFor(() => expect(g.yours()).toMatchObject({ delivered: true }));
+    for (let i = 0; i < 4; i += 1) { g.end(); await g.host.settled(); }
+    const all = g.prompts.join('|');
+    expect([all.split(YOURS).length, all.split(THEIRS).length]).toEqual([2, 2]);
+    expect(all.indexOf(YOURS)).toBeLessThan(all.indexOf(THEIRS));
+}
+
+describe('the person\'s message kept over an update, behind the request to start a helper again', () => {
+    it('the helper runs again: the message is the very next turn', async () => {
+        const g = await updated();
+        expect(g.yours()).toMatchObject(WAITS);
+        g.say(helper()); g.end();
+        await wentInOrder(g, 2);
+    });
+
+    it('the agent never starts it: it is asked once more, and the message is the next turn after that', async () => {
+        const g = await updated();
+        g.say(says('On it.')); g.end();
+        expect(await g.asked(2)).toContain(HELPER);
+        expect(g.prompts.join()).not.toContain(YOURS);
+        expect(g.yours(), 'still shown as waiting').toMatchObject(WAITS);
+        g.say(says('Yes.')); g.end();
+        await wentInOrder(g, 3);
+    });
+
+    it('a minute after the first request it goes, also when the agent is at the second one then', async () => {
+        const g = await updated();
+        g.say(says('On it.')); g.end();
+        await g.asked(2);
+        g.say(says('Still on it.'));
+        expect(g.yours()).toMatchObject(WAITS);
+        g.minute();
+        await wentInOrder(g, 3);
+    });
+
+    it('a minute after the request it goes, also when the agent does nothing at all', async () => {
+        const g = await updated();
+        expect(g.yours()).toMatchObject(WAITS);
+        g.minute();
+        await wentInOrder(g, 2);
+    });
+});
