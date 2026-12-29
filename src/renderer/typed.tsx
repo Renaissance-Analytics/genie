@@ -67,6 +67,15 @@ export function useSend(): { readonly busy: boolean; readonly refused: string | 
     return { ...state, send };
 }
 
+/**
+ * ONE OPEN FORM IS SENT ONCE (Tynn #1547): a second press while the host is at it asks nothing. It can be sent again after the answer,
+ * with its problems mended, and the same form opened anew is another one.
+ */
+export function useSentOnce<A extends unknown[]>(send: (...what: A) => unknown): { readonly busy: boolean; readonly refused: string | null; readonly submit: (...what: A) => void } {
+    const { busy, refused, send: ask } = useSend();
+    return { busy, refused, submit: (...what) => { void ask(() => send(...what), () => {}); } };
+}
+
 /** The no, beside the field it is about. */
 export function FormRefused({ reason }: { reason: string | null }) {
     return reason === null ? null : <p role="alert" data-form-refused="" className="m-0 text-xs text-[var(--danger)]">{reason}</p>;

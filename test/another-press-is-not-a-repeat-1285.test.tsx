@@ -12,12 +12,12 @@ import { settle } from './inbox-genie-mail-1135.fixtures.js';
  * A PRESS THAT IS ABOUT SOMETHING ELSE IS NO REPEAT (Tynn #1285): it is sent while the first one is under way. And the same form sent
  * by a double click is sent once.
  */
-let host: HTMLElement, root: Root, asked: FeatureAction[], open: Array<() => void>;
-beforeEach(() => { (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true; host = document.createElement('div'); document.body.append(host); root = createRoot(host); asked = []; open = []; });
+let host: HTMLElement, root: Root, asked: FeatureAction[], open: Array<() => void>, refuses: string | null;
+beforeEach(() => { (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true; host = document.createElement('div'); document.body.append(host); root = createRoot(host); asked = []; open = []; refuses = null; });
 afterEach(async () => { await act(async () => { for (const end of open) end(); await settle(); }); act(() => { root.unmount(); }); host.remove(); });
 
 /** The host takes it, and answers when the test is over. */
-const onAction = ((action: FeatureAction) => { asked.push(action); return new Promise<{ ok: true }>((done) => { open.push(() => { done({ ok: true }); }); }); });
+const onAction = ((action: FeatureAction) => { asked.push(action); if (refuses !== null) return Promise.resolve({ ok: false as const, reason: refuses }); return new Promise<{ ok: true }>((done) => { open.push(() => { done({ ok: true }); }); }); });
 const show = (node: ReactNode) => act(async () => { root.render(node); await settle(); });
 const press = (sel: string) => act(async () => { const el = host.querySelector<HTMLElement>(sel); if (!el) throw new Error(`no ${sel}`); el.click(); await settle(); });
 
@@ -118,6 +118,14 @@ describe('a form', () => {
         await act(async () => { open.shift()!(); await settle(); });
         expect(busy()).toBe(false);
         await send(form); expect(sent(kind)).toBe(2);
+    });
+    it.each(Object.keys(FORMS))('for %s: the host says no, and the form says why until it is sent again', async (name) => {
+        const [form, opened] = FORMS[name]!, why = () => host.querySelector(`form[data-form="${form}"] [data-form-refused]`)?.textContent ?? null;
+        refuses = 'docs.gen is taken';
+        await show(opened); await send(form);
+        expect(why()).toBe('docs.gen is taken');
+        refuses = null; await send(form);
+        expect(why()).toBeNull();
     });
     it.each(Object.keys(FORMS))('CONTROL: for %s, closed and opened anew while the first is under way, is another one', async (name) => {
         const [form, opened, closed, kind] = FORMS[name]!;

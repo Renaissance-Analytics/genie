@@ -46,7 +46,8 @@ export const FEATURE_PRESSES = {
     'mail.file': quiet,
     'mail.setUp': { long: true },
     'mail.whose': quiet,
-    'mail.delete': {},
+    // In whatever order they were picked.
+    'mail.delete': { ids: (a) => [...a.ids].sort() },
     'mail.readAll': {},
     'issueWatch.refresh': workspace,
     'storage.measure': workspace,
@@ -174,7 +175,7 @@ export const FEATURE_PRESSES = {
     'browser.back': quiet,
     'browser.forward': quiet,
     'browser.reload': quiet,
-    'remote.issuePin': once,
+    'remote.issuePin': { ...once, ids: (a) => [a.replaces] },
     'remote.answerPair': { ids: (a) => [a.id] },
     'remote.revokeDevice': { ids: (a) => [a.deviceId] },
     'remote.lock': { now: true },
