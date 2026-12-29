@@ -3,7 +3,7 @@ import { getLanguage, registerLanguage } from '@particle-academy/fancy-code';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BACK_BELOW, COLOURS_MAX_CHARS, COLOURS_MAX_PIECES, COMPARE_MAX_CELLS, MARKS_MAX_CELLS, SLOW_ABOVE_CHARS } from '../src/core/large-file.js';
+import { BACK_BELOW, COLOURS_MAX_CHARS, COLOURS_MAX_PIECES, COMPARE_MAX_CELLS, SLOW_ABOVE_CHARS } from '../src/core/large-file.js';
 import { NO_FILES, type GenieBridge } from '../src/renderer/bridge.js';
 import { FilesPanel, type FilesPanelProps } from '../src/renderer/components/FilesPanel.js';
 import { FilesPanelContainer } from '../src/renderer/components/FilesPanelContainer.js';
@@ -99,7 +99,7 @@ describe('what is left out above a size, and the line that says so', () => {
     });
 
     it('THE MARKS GO BY OLD LINES TIMES NEW LINES, not by one side alone', async () => {
-        const side = sideOver(MARKS_MAX_CELLS);
+        const side = sideOver(COMPARE_MAX_CELLS);
         const p = await panel({ path: 'a.txt', baseline: lines(side), text: `b${NL}${lines(side)}` });
         expect(p.marks()).toBe(0);
         expect(p.line()).toBe('Shown without change marks.');
@@ -110,7 +110,7 @@ describe('what is left out above a size, and the line that says so', () => {
     });
 
     it('both missing: one line names both', async () => {
-        const long = `${'x'.repeat(Math.ceil(COLOURS_MAX_CHARS / 1000))}`, text = lines(sideOver(MARKS_MAX_CELLS), long);
+        const long = `${'x'.repeat(Math.ceil(COLOURS_MAX_CHARS / 1000))}`, text = lines(sideOver(COMPARE_MAX_CELLS), long);
         const p = await panel({ baseline: text, text });
         expect(p.line()).toBe('Shown without colours and change marks.');
     });
@@ -163,7 +163,7 @@ describe('a file that grows over a limit while somebody types', () => {
     });
 
     it('the marks do not flip either', async () => {
-        const side = sideOver(MARKS_MAX_CELLS), old = lines(side - 1), p = await panel({ path: 'a.txt', baseline: old, text: old });
+        const side = sideOver(COMPARE_MAX_CELLS), old = lines(side - 1), p = await panel({ path: 'a.txt', baseline: old, text: old });
         await p.type(`b${NL}${lines(side)}`, 0);
         expect(p.marks()).toBe(0);
         await p.type(`b${NL}${lines(side - 3)}`, 0);
@@ -224,7 +224,7 @@ describe('opening a large file', () => {
 });
 
 describe('a large file that changed on disk while it has unsaved text', () => {
-    const side = sideOver(COMPARE_MAX_CELLS), mine = `mine${NL}${lines(side)}`, theirs = `theirs${NL}${lines(side)}`;
+    const side = 2_000, mine = `mine${NL}${lines(side)}`, theirs = `theirs${NL}${lines(side)}`;
     const conflict = { path: 'a.txt', onDisk: theirs, sha: 'b', baseline: lines(side) };
 
     it('IS NOT COMPARED: the banner and the bar say there is a conflict, and Compare says why it shows nothing', async () => {

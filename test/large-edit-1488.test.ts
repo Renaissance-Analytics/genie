@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { attributionFrom, type FileEvent } from '../src/core/files-panel.js';
 import { inspectorFor } from '../src/core/inspector.js';
-import { COMPARE_MAX_CELLS, MARKS_MAX_CELLS } from '../src/core/large-file.js';
+import { COMPARE_MAX_CELLS } from '../src/core/large-file.js';
 import { DIFF_TOO_LARGE } from '../src/core/file-edits.js';
 import { editLineCounts } from '../src/core/stream-view.js';
 
@@ -10,7 +10,7 @@ import { editLineCounts } from '../src/core/stream-view.js';
  * old lines times the new lines. Above the limit the edit has no counts, as one that sent no old text: never a guess, never a zero.
  */
 const lines = (n: number): string => Array.from({ length: n }, () => 'a').join('\n');
-const over = Math.floor(Math.sqrt(MARKS_MAX_CELLS)) + 1;
+const over = Math.floor(Math.sqrt(COMPARE_MAX_CELLS)) + 1;
 const big = { file_path: '/w/a.ts', old_string: lines(over), new_string: `b\n${lines(over)}` };
 const small = { file_path: '/w/a.ts', old_string: 'a', new_string: 'a\nb' };
 
@@ -32,10 +32,11 @@ describe('the counts of a large edit', () => {
         expect(file(small, big, small)).toEqual([null, null]);
     });
 
-    it('OPENED, it says that it is too large instead of comparing it', () => {
-        const n = Math.floor(Math.sqrt(COMPARE_MAX_CELLS)) + 1;
+    it('OPENED, it says that it is too large, from 2,001 lines on each side', () => {
+        const n = 2_000;
         const event = (rawInput: unknown) => ({ kind: 'tool', toolKind: 'edit', status: 'completed', rawInput }) as unknown as Parameters<typeof inspectorFor>[0];
         expect(inspectorFor(event({ file_path: '/w/a.ts', old_string: lines(n), new_string: `b\n${lines(n)}` }))).toEqual({ kind: 'none', reason: DIFF_TOO_LARGE });
+        expect(inspectorFor(event({ file_path: '/w/a.ts', old_string: lines(n), new_string: `b\n${lines(n - 1)}` })).kind).toBe('diff');
         expect(inspectorFor(event(small)).kind).toBe('diff');
     });
 });
