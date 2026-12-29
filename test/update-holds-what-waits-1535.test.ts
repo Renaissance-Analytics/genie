@@ -123,7 +123,7 @@ describe('the lanes while Genie stops', () => {
         const packages = lanes.run({ lanes: [LAST_LANE], says: 'packages', run: () => other.promise });
         const running = lanes.run({ lanes: ['a'], says: 'running', run: async () => { await first.promise; await lanes.run({ lanes: [LAST_LANE], says: 'inside', run: () => { done.push('inside'); } }); } });
         const b = work('b'), c = work('c'); await steps();
-        lanes.hold(); first.resolve(); await steps(); other.resolve(); await Promise.all([packages, running]); await work('stop', { first: true }); await steps();
+        lanes.hold(true); first.resolve(); await steps(); other.resolve(); await Promise.all([packages, running]); await work('stop', { first: true }); await steps();
         expect(done).toEqual(['inside', 'stop']);
         lanes.release(); await Promise.all([b, c]);
         expect(done).toEqual(['inside', 'stop', 'b', 'c']);

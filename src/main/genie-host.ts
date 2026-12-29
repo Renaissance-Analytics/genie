@@ -2543,7 +2543,7 @@ async function main(): Promise<void> {
     const toolchainBuilt = new Promise<ReturnType<typeof nativeFeatureToolchain>>((resolve) => { toolchainReady = resolve; });
     const playwrightInstaller = new PlaywrightInstaller({
         // Through the toolchain every other install goes through (Tynn #1369): the same version asked for in a window is this install.
-        install: async (version, browsers) => { const { playwright } = await toolchainBuilt; return toolLanes.answerNow(NOT_DURING_UPDATE_TOLD, () => playwright!.install(version, browsers, true)); },
+        install: (version, browsers) => toolLanes.answerNow(NOT_DURING_UPDATE_TOLD, async () => (await toolchainBuilt).playwright!.install(version, browsers, true)),
         held: () => toolLanes.held,
         ready: () => readyOnDisk({ toolchainDir: playwrightToolchain, fs: nodePlaywrightFs() }),
         enabled: () => autoInstallEnabled(process.env[PLAYWRIGHT_AUTO_INSTALL_ENV]),

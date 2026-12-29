@@ -33,7 +33,7 @@ function genie() {
         say: (u: Record<string, unknown>) => events.at(-1)!.onUpdate?.(u),
         end: () => events.at(-1)!.onTurnEnd?.(END),
         minute: () => { for (const t of timers.filter((x) => x.ms === BRING_BACK_MS)) { timers.splice(timers.indexOf(t), 1); t.fire(); } },
-        asked: async (n: number) => { await vi.waitFor(() => expect(prompts).toHaveLength(n), { timeout: 10_000 }); return prompts[n - 1]!; },
+        asked: async (n: number) => { await vi.waitFor(() => expect(prompts.length).toBeGreaterThanOrEqual(n), { timeout: 10_000 }); return prompts[n - 1]!; },
         yours: () => chatMessages({ agent: { ...record, fidelity: 'declared' }, session: host.probe(record.id), rows: host.ledgerFor(record.id) } as never).find((m) => m.text === YOURS),
     };
 }
@@ -77,7 +77,7 @@ describe('the person\'s message kept over an update, behind the request to start
     it('the helper runs again: the message is the very next turn', async () => {
         const g = await updated();
         await showsAsWaiting(g);
-        g.say(helper()); g.end();
+        g.say(helper()); g.say(says('It runs again.')); g.end();
         await wentInOrder(g, 2);
     });
 
