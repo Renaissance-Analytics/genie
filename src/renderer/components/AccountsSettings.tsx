@@ -54,10 +54,13 @@ export interface AccountsSettingsProps {
     /** The account whose Replace key form opens now, asked for elsewhere; `onReplaceShown` once it has. */
     readonly replaceKeyOf?: string | null | undefined;
     readonly onReplaceShown?: (() => void) | undefined;
+    /** The failed sign-in whose card is brought into view, asked for by its notice; `onFailureShown` once it is. */
+    readonly showFailureOf?: string | null | undefined;
+    readonly onFailureShown?: (() => void) | undefined;
     readonly now?: number | undefined;
 }
 
-export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, whenOut, onSetWhenOut, saveNote, onSetSaveNote, onSwitch, onAct, onKeepKey: keep, replaceKeyOf, onReplaceShown, now }: AccountsSettingsProps) {
+export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, whenOut, onSetWhenOut, saveNote, onSetSaveNote, onSwitch, onAct, onKeepKey: keep, replaceKeyOf, onReplaceShown, showFailureOf, onFailureShown, now }: AccountsSettingsProps) {
     const at = now ?? Date.now();
     // Only the owner of a host that keeps keys is told so: nobody else is offered what would be refused (Tynn #1452).
     const onKeepKey = snapshot?.keys ? keep : undefined;
@@ -72,8 +75,15 @@ export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, wh
         const timer = setInterval(ask, PANEL_RECHECK_MS);
         return () => clearInterval(timer);
     }, [providers]);
+    const section = useRef<HTMLElement>(null), wanted = showFailureOf ? snapshot?.signInFailures?.find((f) => f.key === showFailureOf)?.accountId : undefined;
+    useEffect(() => {
+        const card = wanted === undefined ? undefined : [...section.current?.querySelectorAll<HTMLElement>('[data-sign-in-failed]') ?? []].find((e) => e.dataset['signInFailed'] === wanted);
+        if (!card) return;
+        card.scrollIntoView?.({ block: 'start' });
+        onFailureShown?.();
+    }, [wanted]);
     return (
-        <section data-settings-accounts="" className="mt-4 flex flex-col gap-3">
+        <section ref={section} data-settings-accounts="" className="mt-4 flex flex-col gap-3">
             <div className="flex flex-wrap items-center gap-3">
                 <div className="text-sm font-medium">Accounts</div>
                 <div data-switch-offer-windows="" className="ml-auto flex items-center gap-2 text-xs text-[var(--fg-3)]">

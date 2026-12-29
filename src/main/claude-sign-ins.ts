@@ -80,7 +80,8 @@ export interface ClaudeSignInPorts {
     readonly open: (url: string, context: CallContext | undefined) => Promise<void>;
     readonly changed: () => void;
     /** Say how one came out; `retry` when it failed: the same thing again (Tynn #1160). */
-    readonly tell: (words: string, retry?: AccountsAction, about?: string) => void;
+    /** `card`: only what its card asks for helps, so the notice leads there (Tynn #1452). */
+    readonly tell: (words: string, retry?: AccountsAction, about?: string, card?: boolean) => void;
     readonly platform: NodeJS.Platform;
     readonly login: (configDir: string, options: ClaudeLoginOptions) => Promise<{ readonly signedIn: boolean; readonly email?: string } & ClaudePlanFacts>;
     /** An account on somebody's cloud (Tynn #752): its provider's own program signs it in, never Claude Code. Throws, in words. */
@@ -641,8 +642,10 @@ export class ClaudeSignIns {
         const other = setUp?.state === 'other';
         const retry = other && again.kind === 'add-cloud' ? (({ setUp: _names, ...asItIs }) => asItIs)(again) : again;
         this.#failures.set(how.intent, { key: how.intent, ...this.#whose(), accountId: running.accountId, label: running.label, reason, retry, ...(install ? { install } : {}), ...(setUp ? { setUp } : {}) });
-        // A notice only says Retry, which would not say what it does there.
-        this.#quietly(() => this.#p.tell(reason, other ? undefined : retry, how.intent));
+        // Where the program or the profile is missing, the same again could only fail again until the card has what it asks for; and where
+        // another profile is there, a notice's Retry would not say what it does.
+        const card = install !== undefined || (setUp !== undefined && setUp.typed === undefined);
+        this.#quietly(() => this.#p.tell(reason, other ? undefined : retry, how.intent, card));
     }
 
     #say(text: string, about?: string): void { this.#quietly(() => (about === undefined ? this.#p.tell(text) : this.#p.tell(text, undefined, about))); }

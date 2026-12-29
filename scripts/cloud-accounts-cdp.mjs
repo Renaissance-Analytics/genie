@@ -527,6 +527,18 @@ try {
         const profile = await reads(FAILED, /no AWS profile named example-new/, 8 * 60_000);
         check(profile !== null, '12-really-installed-the-sign-in-goes-on-by-itself-and-the-real-aws-has-no-such-profile', profile ?? await text(p, FAILED));
         await pictures('12d-profile-missing', FAILED);
+        // Its notice, pressed on another page in the smallest window (Tynn #1452): the card is in view, with nothing scrolled by this script.
+        await p.size(480, 900);
+        await theme('light');
+        await go('#genie://dashboard');
+        check(await gone(p, FAILED, 5_000), '12-control-another-page-has-no-such-card');
+        check(await clickWords(NOTICE, 'Show'), '12-its-notice-says-show', await text(p, '[data-alert-toasts]'));
+        const inView = () => p.evaluate((s) => { const at = document.querySelector(s)?.getBoundingClientRect(); return at !== undefined && at.top >= 0 && at.top < window.innerHeight / 3; }, FAILED);
+        check(await until(inView, 10_000), '12-show-brings-the-card-into-view');
+        await sleep(1_500);
+        check(await inView() && await gone(p, NOTICE, 2_000), '12-it-stays-there-and-the-notice-is-gone', await text(p, '[data-alert-toasts]'));
+        await p.shot(join(OUT, `${WIN ? 'windows' : 'linux'}-12f-shown-by-its-notice-480-light.png`));
+        await p.size(1440, 900);
         // Set up by the real one (Tynn #1462). The network is cut, so its sign-in then fails, and what was typed stands there to be put right.
         const config = join(home, '.aws', 'config');
         check(!existsSync(config), '12-control-this-machine-has-no-aws-profile-at-all');

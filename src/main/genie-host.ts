@@ -2047,7 +2047,7 @@ async function main(): Promise<void> {
             await ui.openExternal(url);
         },
         changed: () => { readLive(own); accountsChangedNow?.(); },
-        tell: (words, retry, about) => { say(`[accounts] ${words}`); engine.callback({ name: 'toolSignal', signal: { kind: 'account-notice', title: 'Accounts', body: words, ...(retry ? { retry } : {}), ...(about !== undefined ? { about } : {}) } }); },
+        tell: (words, retry, about, card) => { say(`[accounts] ${words}`); engine.callback({ name: 'toolSignal', signal: { kind: 'account-notice', title: 'Accounts', body: words, ...(retry ? { retry } : {}), ...(about !== undefined ? { about } : {}), ...(card ? { card: true } : {}) } }); },
         platform: process.platform,
         payment: paymentOf,
         agents: () => host.runningOf(own),
