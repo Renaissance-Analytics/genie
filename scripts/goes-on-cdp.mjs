@@ -37,7 +37,7 @@ writeFileSync(file('check.txt'), 'running\n');
 writeFileSync(file('wait-for-check.sh'), 'until grep -q passed check.txt; do sleep 1; done\necho the check passed\n');
 writeFileSync(file('start-check.sh'), 'echo started >> starts.txt\nsleep 2\necho passed > check.txt\necho passed\n');
 writeFileSync(file('wait-for.sh'), 'while [ ! -e "$1" ]; do sleep 1; done\n');
-writeFileSync(file('steps.sh'), 'for n in $(seq 1 40); do echo "$n" >> "$1"; sleep 1; done\n');
+writeFileSync(file('steps.sh'), 'touch "$1"; while [ "$(wc -l < "$1")" -lt 220 ]; do echo step >> "$1"; sleep 1; done\n');
 /** The pids of the shells that run `script` in this run's folder. */
 const runs = (script) => readdirSync('/proc').filter((n) => /^[0-9]+$/.test(n)).filter((pid) => {
     const args = readOr(`/proc/${pid}/cmdline`).split(String.fromCharCode(0));
@@ -65,7 +65,8 @@ try {
     const quit = async () => {
         const host = hostPid(h);
         await cleanQuit(inspector);
-        await Promise.race([app.exit, sleep(60_000)]);
+        // A quit waits up to 120 seconds for a turn to end.
+        await Promise.race([app.exit, sleep(180_000)]);
         if (host) await gone(host, 60_000);
     };
     const shot = async (name) => { const s = await cdp.send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(OUT, `${name}.png`), Buffer.from(s.result.data, 'base64')); console.log(`  picture ${name}.png`); };
@@ -137,7 +138,7 @@ try {
     await say([
         'Do exactly these steps, each with the tool it names.',
         '1. Bash with run_in_background true: bash wait-for.sh flag-of-boreas',
-        '2. Bash in the foreground, with timeout 120000: bash steps.sh boreas.steps',
+        '2. Bash in the foreground, with timeout 400000: bash steps.sh boreas.steps',
         '3. Write the one word READY into the file ready.txt. Then end your turn; leave the wait of step 1 running.',
     ].join('\n'));
     const mid = await until(() => (runs('steps.sh').length > 0 && runs('wait-for.sh').length > 0 ? true : null), 120_000);
@@ -146,7 +147,7 @@ try {
     check(runs('steps.sh').length === 0 && !existsSync(file('ready.txt')), '4b. CONTROL: that turn was cut');
     await open('third');
     await show(boreas);
-    const ready = await until(() => (readOr(file('ready.txt')).trim() === 'READY' ? true : null), 300_000);
+    const ready = await until(() => (readOr(file('ready.txt')).trim() === 'READY' ? true : null), 420_000);
     await until(async () => ((await idle(boreas)) ? true : null), 60_000);
     await sleep(8_000);
     await shot('03-the-one-cut-in-its-turn');
