@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { DeckItem } from '../src/core/deck.js';
+import { ELEVATION_WAITING_DECK_ID } from '../src/core/elevation-waiting';
 import { remoteOffer } from '../src/core/protocol-version.js';
 import { App } from '../src/renderer/App.js';
 import { EMPTY_SNAPSHOT, NO_FEATURES, NO_FILES, NO_TERMINALS, NO_UPDATES, type GenieBridge, type GenieSnapshot } from '../src/renderer/bridge.js';
@@ -20,7 +21,7 @@ vi.mock('../src/renderer/bridge.js', async (real) => ({ ...(await real<object>()
 registerAppIcons();
 
 const FIRST = 'wss://10.0.0.1:7421/genie', SECOND = 'wss://10.0.0.2:7421/genie';
-const NOTICE: DeckItem = { id: 'genie:ask:1', source: 'genie', notice: 'action', agentId: null, agentName: null, workspaceId: null, title: 'Genie asks', blocking: false, priority: 'normal', at: 1, answer: { kind: 'inline', options: [{ id: 'yes', label: 'Do it', tone: 'ok' }] }, forwardedFrom: null };
+const NOTICE: DeckItem = { id: ELEVATION_WAITING_DECK_ID, source: 'genie', notice: 'action', agentId: null, agentName: null, workspaceId: null, title: 'Genie asks', blocking: false, priority: 'normal', at: 1, answer: { kind: 'inline', options: [{ id: 'yes', label: 'Do it', tone: 'ok' }] }, forwardedFrom: null };
 const estate = { ...EMPTY_SNAPSHOT, workspaces: [{ id: 'ws_1', path: '/w', name: 'orbit-api' }], agents: [], deckItems: [NOTICE] } as unknown as GenieSnapshot;
 const sent = (mark: string): FeatureData => ({ ...EMPTY_FEATURES, seq: 1, settings: { values: { mark } } });
 interface Frame { readonly kind: string; readonly id: number; readonly method: string }
@@ -63,7 +64,7 @@ async function until(done: () => boolean, why: () => string): Promise<void> {
         await act(async () => { await new Promise((r) => { setTimeout(r, 10); }); });
     }
 }
-const mark = () => props()?.features.settings.values?.mark;
+const mark = () => props()?.features.settings?.values?.mark;
 const connect = async (url: string) => {
     await act(async () => { props()!.remoteConnect!.onConnect({ host: url, pin: '', label: '' }); });
     await until(() => mark() === url && (props()!.snapshot.deckItems ?? []).length === 1, () => `the window shows "${String(mark())}", not ${url}`);

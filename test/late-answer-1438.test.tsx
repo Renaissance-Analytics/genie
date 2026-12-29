@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentRow } from '../src/core/dashboard-view.js';
 import type { DeckItem } from '../src/core/deck.js';
+import { ELEVATION_WAITING_DECK_ID } from '../src/core/elevation-waiting';
 import { App } from '../src/renderer/App.js';
 import { REST_MS } from '../src/renderer/approval-hold.js';
 import { EMPTY_SNAPSHOT, NO_FEATURES, NO_FILES, NO_TERMINALS, NO_UPDATES, type AgentDetail, type GenieBridge, type GenieSnapshot } from '../src/renderer/bridge.js';
@@ -31,7 +32,7 @@ const AGENT = 'agent_atlas';
 const row = { id: AGENT, name: 'atlas', provider: 'claude', workspaceId: 'ws_1', fidelity: 'declared', state: 'working', duration: null, ask: null, reason: null, fixes: [], step: null, target: null, activity: null, delivery: null, collaborators: null, commsAgeSeconds: null, contextUsed: null, contextSize: null } as unknown as AgentRow;
 const detail = { agent: { id: AGENT, name: 'atlas', provider: 'claude', fidelity: 'declared', cwd: '/w' }, session: null, rows: [], turns: 0, cost: null, refusal: null } as unknown as AgentDetail;
 /** Two computers can hold items of one name. */
-const NOTICE: DeckItem = { id: 'genie:ask:1', source: 'genie', notice: 'action', agentId: null, agentName: null, workspaceId: null, title: 'Genie asks', blocking: false, priority: 'normal', at: 1, answer: { kind: 'inline', options: [{ id: 'yes', label: 'Do it', tone: 'ok' }] }, forwardedFrom: null };
+const NOTICE: DeckItem = { id: ELEVATION_WAITING_DECK_ID, source: 'genie', notice: 'action', agentId: null, agentName: null, workspaceId: null, title: 'Genie asks', blocking: false, priority: 'normal', at: 1, answer: { kind: 'inline', options: [{ id: 'yes', label: 'Do it', tone: 'ok' }] }, forwardedFrom: null };
 const COUNCIL: DeckItem = { id: 'council_ui/1/start', source: 'agent-question', agentId: AGENT, agentName: 'atlas', workspaceId: null, title: 'npm test', blocking: true, priority: 'high', at: 1, answer: { kind: 'inline', options: [{ id: 'approve', label: 'Approve', tone: 'ok' }] }, forwardedFrom: null };
 
 const quiet = <T extends object>(): T => new Proxy({}, {
@@ -153,7 +154,7 @@ describe('what is said of a press', () => {
         await act(async () => { say({ ok: false, reason: 'The disk is full.' }); });
         expect(api.refusal).toBeNull();
         await draw(<Probe on="desk" />);
-        expect([api.answering.length, api.refusal?.reason]).toEqual([0, 'The disk is full.']);
+        expect([api.answering.length, api.refusal?.reason]).toEqual([0, 'Not answered: The disk is full.']);
     });
 
     it('a sync of agent files: its files and why it failed are the first one’s', async () => {
