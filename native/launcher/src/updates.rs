@@ -95,6 +95,8 @@ pub struct Shared {
     kept: Mutex<Option<std::path::PathBuf>>,
     /// The host's last word on the agents of a host that went back, and when (`with_agent_states`).
     agent_states: Mutex<Option<(Instant, Vec<Value>)>>,
+    /// The host's last word on whom its update waits for, and when (`with_waiting`).
+    waiting_for: Mutex<Option<(Instant, Value)>>,
     /// The host update shown is one an earlier launcher began (`restore`).
     taken_up: AtomicBool,
     /// What a person asked to update and is not done yet (Tynn #1234).
@@ -726,6 +728,34 @@ fn with_agent_states(shared: &Shared, roots: &Roots, mut h: Value) -> Value {
     h
 }
 
+/// WHOM THE HOST'S UPDATE WAITS FOR (Tynn #1535), asked of the host at each look while it drains: `agents.waiting` (names) and
+/// `agents.ready` (how many). After the drain nobody is waited for. An older host does not say, and nothing is added.
+fn with_waiting(shared: &Shared, roots: &Roots, mut h: Value) -> Value {
+    let mut kept = shared.waiting_for.lock().unwrap_or_else(|p| p.into_inner());
+    match h["phase"].as_str().unwrap_or("") {
+        "draining" => {
+            if kept.as_ref().map_or(true, |(at, _)| at.elapsed() >= STATES_FRESH) {
+                let said = host::activity(roots).and_then(|a| a.get("waitingFor").cloned()).map(|w| if w.is_null() { json!({"names": [], "ready": null}) } else { w });
+                // No answer this time: what it said last stands.
+                if let Some(w) = said.or_else(|| kept.as_ref().map(|(_, w)| w.clone())) {
+                    *kept = Some((Instant::now(), w));
+                }
+            }
+        }
+        "stopping" | "swapping" | "starting" | "rolling-back" => {
+            if let Some((_, w)) = kept.as_mut() {
+                *w = json!({"names": [], "ready": h["agents"]["count"]});
+            }
+        }
+        _ => *kept = None,
+    }
+    if let (Some((_, w)), true) = (kept.as_ref(), h["agents"].is_object()) {
+        h["agents"]["waiting"] = w["names"].clone();
+        h["agents"]["ready"] = w["ready"].clone();
+    }
+    h
+}
+
 /// "All 3 of your agents are back." / "1 of your 3 agents is back, 1 is starting, 1 did not start."
 fn states_words(states: &[Value]) -> String {
     let count = |s: &str| states.iter().filter(|a| a["state"] == s).count();
@@ -801,7 +831,7 @@ pub fn view_tracks(shared: &Shared, roots: &Roots) -> Value {
         }
         rows.push(row);
     }
-    let mut update = with_agent_states(shared, roots, shared.host_update());
+    let mut update = with_agent_states(shared, roots, with_waiting(shared, roots, shared.host_update()));
     // The host went back, and a newer update than the one that failed is ready: the list is what the person needs (Tynn #1232).
     if update["phase"] == "rolled-back" {
         let failed = update["to"].as_str().unwrap_or("").to_string();

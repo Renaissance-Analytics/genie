@@ -88,6 +88,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
       <h1 class="center">Updating the host</h1>
       <p class="muted center" id="host-lead"></p>
       <ul class="agents" id="host-agents"></ul>
+      <p class="muted center" id="host-ready" hidden></p>
       <div class="phases" id="phases"><span class="ph">1 · Pausing agents</span><span class="ph">2 · Swapping the host</span><span class="ph">3 · Bringing them back</span></div>
       <div class="bar" id="host-bar" style="--p:10%"><div class="fill"></div></div>
       <div class="foot split">
@@ -384,7 +385,18 @@ html,body{height:100%;overflow:hidden;user-select:none}
     // Ticked = paused, which has happened. Coming back is only on its way.
     var coming = phase === 'starting' || phase === 'rolling-back';
     var paused = !coming && phase !== 'draining';
-    drawAgents($('host-agents'), names.map(function (name) {
+    // The host says whom it waits for (Tynn #1535): those are named, the others are a count. An older host does not say.
+    var waiting = h.agents && Array.isArray(h.agents.waiting) ? h.agents.waiting : null;
+    var ready = waiting && typeof h.agents.ready === 'number' ? h.agents.ready : 0;
+    if (waiting && phase === 'draining') $('host-lead').textContent = waiting.length > 0
+      ? 'Genie waits until ' + (waiting.length === 1 ? 'this agent is' : 'these ' + waiting.length + ' agents are') + ' at a safe point, two minutes at most.'
+      : 'Your agents pick up right where they left off after it.';
+    $('host-ready').hidden = !(ready > 0);
+    if (ready > 0) $('host-ready').textContent = phase === 'draining'
+      ? ready + (waiting.length > 0 ? ' other' : '') + (ready === 1 ? ' agent is' : ' agents are') + ' ready.'
+      : coming ? (ready === 1 ? 'Your agent is' : ready + ' agents are') + ' coming back.'
+      : (ready === 1 ? 'Your agent is' : 'All ' + ready + ' agents are') + ' stopped at a safe point.';
+    drawAgents($('host-agents'), (waiting || names).map(function (name) {
       var li = el('li', paused ? 'done' : 'now');
       li.appendChild(el('span', 'av', initial(name)));
       var g = el('span', 'grow', name); g.appendChild(el('span', 'muted tiny block', coming ? 'Coming back…' : paused ? 'Paused safely' : 'Finishing up…')); li.appendChild(g);
