@@ -271,6 +271,52 @@ describe('the badge expands the row in place', () => {
     });
 });
 
+describe('nothing that comes or goes above the rows moves them (Tynn #1525; the pixels: scripts/dashboard-still-cdp.mjs)', () => {
+    const refused = { itemId: 'deck:stale', reason: 'the host refused' };
+    const said = () => host.querySelector('[data-deck-refusal]');
+    /** What stands in the way of the table: the parts of the page before it that take room. */
+    const before = () => { const page = host.querySelector('[data-surface="dashboard"]')!, table = host.querySelector('[data-dashboard-table]')!; return [...page.children].slice(0, [...page.children].indexOf(table)).filter((e) => !e.classList.contains('h-0')).map((e) => [...e.attributes].find((a) => a.name.startsWith('data-'))?.name); };
+
+    it('a refused "Dismiss all" is said over the page, also when its button is gone by then, and stays until it is put away', () => {
+        draw(waiting({ onDismissStale: noop }));
+        const without = before();
+        const quiet = { items: [APPROVAL], onDismissStale: noop };
+        draw(waiting({ ...quiet, formRefusal: refused }));
+        expect(host.querySelector('[data-action="deck-dismiss-stale"]'), 'its question is not there any more').toBeNull();
+        expect(said()?.textContent).toBe('the host refused');
+        expect(said()!.closest('[role="alert"]')).not.toBeNull();
+        expect(before()).toEqual(without);
+        draw(waiting({ ...quiet, formRefusal: refused, now: NOW + 60_000 }));
+        expect(said(), 'it does not go by itself').not.toBeNull();
+        click(host.querySelector('[data-action="deck-refusal-dismiss"]'));
+        expect(said()).toBeNull();
+        draw(waiting({ ...quiet, formRefusal: refused, now: NOW + 120_000 }));
+        expect(said(), 'nor come back by itself').toBeNull();
+        draw(waiting({ ...quiet, formRefusal: { ...refused } }));
+        expect(said(), 'the next refusal is said again, with the same words').not.toBeNull();
+    });
+
+    it('CONTROL: a refusal of one question is said at that question, not here', () => {
+        draw(waiting({ formRefusal: { itemId: 'q_1', reason: 'the host refused' } }));
+        expect(host.querySelector('[data-deck-refusal="q_1"]')).toBeNull();
+        expect(said()).toBeNull();
+    });
+
+    it('the legend of the marks stands under the rows', () => {
+        draw(waiting());
+        const without = before();
+        act(() => root.render(<Dashboard rows={[...ROWS, row({ id: 'a_moth', name: 'moth', fidelity: 'observed', activity: [1, 2, 3] })]} workspaces={WORKSPACES} onOpenAgent={noop} onAddAgent={noop} waiting={waiting()} />));
+        const legend = host.querySelector('[data-legend]')!, table = host.querySelector('[data-dashboard-table]')!;
+        expect(table.compareDocumentPosition(legend) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(before()).toEqual(without);
+    });
+
+    it('the two "Dismiss all" say what they do and how many, also where only the number has room', () => {
+        draw(waiting({ onDismissStale: noop, onDismissOlder: noop }));
+        for (const [name, words] of [['deck-dismiss-stale', 'Dismiss all stale (1)'], ['deck-dismiss-older', 'Dismiss all older than 1 day (1)']] as const) expect(host.querySelector(`[data-action="${name}"]`)?.getAttribute('aria-label')).toBe(words);
+    });
+});
+
 describe('the Needs you filter', () => {
     it('the chip counts what waits (not a stale item) and sits beside the status chips', () => {
         draw(waiting());
