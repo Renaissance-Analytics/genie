@@ -2565,9 +2565,19 @@ function Providers({ toolchain, providers, onAction, onNavigate }: { toolchain: 
     return <ProvidersBlock providers={providers} scan={scan} onCheck={(provider) => onAction({ kind: 'toolchain.checkUpdates', tool: PROVIDER_ROW[provider] ?? provider })} onNavigate={onNavigate} />;
 }
 
+/** A provider's row, the same height whatever stands in it: its button comes and goes. */
+const PROVIDER_LINE = 'flex min-h-[41px] flex-wrap items-center gap-3 py-2 text-sm';
+/** What stands in it while it is looked for. */
+const providerChecking = (provider: string) => <span data-provider-checking={provider} role="status" className="flex items-center gap-1.5 text-[var(--fg-2)]"><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" />checking</span>;
 const NO_SCAN: ToolScan = { state: 'waiting', failed: null, again: async () => ({ ok: false, reason: 'This page cannot ask for a check.' }) };
 
 export function ProvidersBlock({ providers, scan = NO_SCAN, onCheck, onNavigate }: { providers: readonly ProviderStatus[] | undefined; scan?: ToolScan | undefined; onCheck?: ((provider: string) => unknown) | undefined; onNavigate: SurfaceProps['onNavigate'] }) {
+    // The rows stand there from the start: what is below them would move under the pointer when the answer comes.
+    if (providers === undefined && (scan.state === 'waiting' || scan.state === 'asking')) return (
+        <ul data-tool-scan="checking" aria-label="Checking what is installed" className="divide-y divide-[var(--border-1)]">
+            {Object.keys(PROVIDER_ROW).map((provider) => <li key={provider} data-provider-row={provider} className={PROVIDER_LINE}><ProviderLogo provider={provider} size="md" className="text-[var(--fg-1)]" />{providerChecking(provider)}</li>)}
+        </ul>
+    );
     if (providers === undefined) return <NoToolScan scan={scan} />;
     return (
         <ul className="divide-y divide-[var(--border-1)]">
@@ -2575,13 +2585,12 @@ export function ProvidersBlock({ providers, scan = NO_SCAN, onCheck, onNavigate 
                 const out = p.signedOut;
                 const login = p.onLogin;
                 return (
-                    <li key={p.provider} data-provider={p.provider} className="flex flex-wrap items-center gap-3 py-2 text-sm">
+                    <li key={p.provider} data-provider={p.provider} data-provider-row={p.provider} className={PROVIDER_LINE}>
                         <ProviderLogo provider={p.provider} size="md" className="text-[var(--fg-1)]" />
                         {p.unchecked !== undefined ? (
                             <span data-provider-unchecked={p.provider} className="min-w-0 flex-1 basis-40 text-[var(--warning)]">could not check<span className="block text-xs [overflow-wrap:anywhere] text-[var(--fg-3)]">{p.unchecked}</span></span>
-                        ) : scan.state === 'asking' && p.installed !== true ? (
-                            <span data-provider-checking={p.provider} role="status" className="flex items-center gap-1.5 text-[var(--fg-2)]"><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" />checking</span>
-                        ) : p.installed === null ? <span className="text-[var(--fg-3)]">not checked yet</span> : p.installed ? <Badge variant="soft" size="sm">{p.version ?? 'installed'}</Badge> : <span className="text-[var(--warning)]">not installed</span>}
+                        ) : scan.state === 'asking' && p.installed !== true ? providerChecking(p.provider)
+                        : p.installed === null ? <span className="text-[var(--fg-3)]">not checked yet</span> : p.installed ? <Badge variant="soft" size="sm">{p.version ?? 'installed'}</Badge> : <span className="text-[var(--warning)]">not installed</span>}
                         {out ? <span data-provider-signed-out={p.provider} className="text-[var(--danger)]">signed out ({out.agentName})</span> : null}
                         <span className="ml-auto flex items-center gap-2">
                             {out && login ? <Button type="button" size="sm" data-action={`provider-login-${p.provider}`} onClick={() => login(out.agentId)}>Log in</Button> : null}
