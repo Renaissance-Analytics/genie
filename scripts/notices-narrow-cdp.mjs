@@ -17,7 +17,9 @@
  *   Its Answer and what is still missing are in view before anything is scrolled; the wheel reaches its last answer.
  * --pages, a run of its own: every page of the main window at 1440, 1024 and 480 with two cards standing. Whatever scrolls there is
  *   scrolled to its end, and what stands last in it must be free of the cards (toast-clear-sweep.mjs). The Genie browser's own page
- *   cannot be scrolled for the person: there each card can be put away.
+ *   cannot be scrolled for the person: there each card can be put away. Then at 480 Unmount from Genie… and Delete… of an agent, reached
+ *   with the wheel at their real length and pressed; every sort of layout, put on the page while the cards stand; and that nothing a person
+ *   reads moves as a card comes and goes, in a page and in an agent's stream.
  * Exit 0 all proven, 1 not.
  */
 import { callFunction } from './cdp-call.mjs';
@@ -195,6 +197,94 @@ try {
         await shot('16-the-form-filled-1024x700');
     };
 
+    /** THE LAST BUTTONS OF AN AGENT'S SETTINGS at 480, nothing made longer: the wheel brings them out, and a press does what they say. */
+    const reached = async (agent) => {
+        for (const [id, says] of [['unmount-at-480', 'Unmount from Genie…'], ['delete-at-480', 'Delete…']]) {
+            try {
+                await size(480, 800); await go('genie://dashboard', 'dashboard'); await go(`${agent}?tab=settings`, 'agent'); await sleep(500);
+                const find = () => page.evaluate((text) => {
+                    const el = [...document.querySelectorAll('main button')].find((b) => b.innerText.trim() === text && b.getBoundingClientRect().width > 0);
+                    if (!el) return null;
+                    const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, hit = document.elementFromPoint(x, y);
+                    let up = el.parentElement; while (up && !/auto|scroll/.test(getComputedStyle(up).overflowY)) up = up.parentElement;
+                    const u = up.getBoundingClientRect();
+                    return { x, y, free: Boolean(hit) && (hit === el || el.contains(hit)), under: hit?.closest('[data-toast-column]') !== null, wheel: { x: u.right - 24, y: u.top + 30 }, cards: document.querySelectorAll('[data-toast-column] [data-toast-fold]').length };
+                }, says);
+                const first = await until(says, find);
+                await wheel(first.wheel, 400);
+                const at = await find();
+                if (at.free) for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
+                const asked = await until('its question', () => page.evaluate(() => document.querySelector('[data-action="confirm-delete"]')?.innerText.trim() ?? null), 6_000).catch(() => null);
+                check(id, at.free && first.cards >= 2 && asked !== null, `${says} is reached with the wheel at its real length, and a press asks`, { first, at, asked });
+                await shot(`17-${id}`);
+                if (asked !== null) await press('[data-action="cancel-delete"]');
+            } catch (e) { check(id, false, 'it could be tried', String(e.message).slice(0, 200)); await shot(`17-${id}`); }
+        }
+    };
+    /** EVERY SORT OF LAYOUT, put on the page while the cards stand: the last thing in it is free at its end, and gone it leaves nothing. */
+    const sorts = async () => {
+        await size(1024, 768); await go('genie://dashboard', 'dashboard');
+        const ROWS = 'height:3000px;background:linear-gradient(#0000,#0000)';
+        for (const [id, style, inner] of [['block', '', ROWS], ['column', 'display:flex;flex-direction:column', `${ROWS};flex:none`], ['row', 'display:flex;align-items:flex-start;padding-bottom:8px', `${ROWS};width:200px`], ['grid', 'display:grid;grid-template-columns:1fr 1fr;align-content:start', ROWS], ['fits', '', 'height:100%']]) {
+            await page.evaluate((s, i) => {
+                const box = document.createElement('div'), hold = document.createElement('div'), last = document.createElement('button');
+                box.id = 'sort-1435'; box.setAttribute('style', `position:absolute;inset:0;z-index:5;overflow-y:auto;background:var(--bg-1);${s}`);
+                hold.setAttribute('style', `${i};display:flex;align-items:flex-end;box-sizing:border-box`); last.textContent = 'The last one'; last.setAttribute('style', 'margin-left:40px;height:28px');
+                hold.appendChild(last); box.appendChild(hold); document.querySelector('[data-toast-region]').appendChild(box); return true;
+            }, style, inner);
+            await sleep(500);
+            const at = await page.evaluate(() => {
+                const box = document.getElementById('sort-1435'), last = box.querySelector('button'), mark = box.getAttribute('data-toast-room'), start = box.scrollTop;
+                box.scrollTop = box.scrollHeight;
+                const b = last.getBoundingClientRect(), hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2), cards = document.querySelector('[data-toast-column]').getBoundingClientRect();
+                return { mark, start, free: hit === last, gap: Math.round(cards.top - b.bottom), cards: Math.round(cards.height) };
+            });
+            check(`sort-${id}`, at.mark !== null && at.start === 0 && at.free && at.gap >= 0 && at.gap <= 60, 'put there while the cards stand: its last button is free at its end, with one room and not two', at);
+            await page.evaluate(() => { document.getElementById('sort-1435').remove(); return true; }); await sleep(300);
+        }
+    };
+    /** WHAT IS READ DOES NOT MOVE as a card comes (Genie says it recovered) and goes by itself after 12 s. */
+    const still = async (agent) => {
+        await size(1440, 900);
+        /** The first words in view of the longest area of the page, and where it is scrolled. */
+        const read = (sel) => page.evaluate((s) => {
+            const areas = [...document.querySelectorAll(s)].filter((el) => /auto|scroll/.test(getComputedStyle(el).overflowY) && el.clientHeight > 100), el = areas.reduce((a, b) => (b.scrollHeight - b.clientHeight > a.scrollHeight - a.clientHeight ? b : a)), box = el.getBoundingClientRect();
+            const words = [...el.querySelectorAll('*')].filter((x) => x.childElementCount === 0 && x.textContent.trim() && x.getBoundingClientRect().height > 0), first = words.find((x) => x.getBoundingClientRect().top >= box.top), cards = document.querySelector('[data-toast-column]').getBoundingClientRect();
+            const last = words.reduce((a, b) => (b.getBoundingClientRect().bottom > a.getBoundingClientRect().bottom ? b : a)).getBoundingClientRect();
+            return { x: box.right - 24, y: box.top + 60, top: Math.round(el.scrollTop), end: Math.round(el.scrollHeight - el.clientHeight - el.scrollTop), of: el.scrollHeight, words: first.textContent.trim().slice(0, 40), at: Math.round(first.getBoundingClientRect().top), lastBottom: Math.round(last.bottom), cardsTop: Math.round(cards.top), mark: el.getAttribute('data-toast-room'), follows: el.getAttribute('data-react-fancy-virtual-list-following') };
+        }, sel);
+        const round = async (sel) => {
+            const before = await read(sel); await fail(1);
+            const came = await until('the third card', async () => { const r = await read(sel); return r.cardsTop < before.cardsTop - 20 ? r : null; }, 10_000).catch(() => read(sel));
+            await sleep(14_000);
+            return { before, came, gone: await read(sel) };
+        };
+        const same = (a, b) => a.words === b.words && Math.abs(a.at - b.at) <= 1 && a.top === b.top;
+        await go('genie://settings', 'settings');
+        const PAGE = 'main *', start = await read(PAGE);
+        await wheel(start, 25);
+        const up = await round(PAGE);
+        check('scrolled-up-stays', up.before.top > 0 && up.came.cardsTop < up.before.cardsTop && same(up.before, up.came) && same(up.before, up.gone), 'scrolled up in Settings: the same words at the same place as a card comes and goes', up);
+        await wheel(start, 2_000);
+        const end = await round(PAGE);
+        check('at-the-end-stays', end.before.end <= 2 && end.came.end <= 2 && end.came.lastBottom <= end.came.cardsTop && end.gone.top === end.came.top, 'at the end of Settings: still at its end, above the cards, and it does not move as the card goes', end);
+        await shot('18-at-the-end-1440');
+
+        // AN AGENT'S STREAM, which follows its end by itself.
+        await go(agent, 'agent');
+        const LIST = 'main [data-react-fancy-virtual-list]';
+        for (let i = 0; i < 14; i++) { await page.evaluate((id, n) => window.genieTest.prompt(id, `hello ${n}`).then((r) => JSON.stringify(r)), wren.id, i); await sleep(1_200); }
+        const long = await until('a stream longer than its page', async () => { const r = await read(LIST); return r.of > 1_300 ? r : null; }, 90_000);
+        await sleep(2_000);
+        const live = await round(LIST);
+        check('the-stream-follows-above-the-cards', live.before.follows === 'true' && live.came.follows === 'true' && live.before.lastBottom <= live.before.cardsTop && live.came.lastBottom <= live.came.cardsTop && live.came.end <= 2, 'an agent’s stream that follows: its last row stays above the cards, also when one comes', live);
+        await shot('19-the-stream-follows-1440');
+        await wheel(long, -40);
+        const back = await round(LIST);
+        check('the-stream-scrolled-up-stays', back.before.follows === 'false' && back.before.end > 50 && same(back.before, back.came) && same(back.before, back.gone), 'scrolled up in the stream: the same row at the same place as a card comes and goes', back);
+        await shot('20-the-stream-scrolled-up-1440');
+    };
+
     const pages = async () => {
         await go('genie://dashboard', 'dashboard');
         await until('the two that wait', async () => { const o = await over(); return o.cards.length + o.lines.length >= 2; }, 60_000);
@@ -229,6 +319,7 @@ try {
                 } catch (e) { check(id, false, 'the page opened', String(e.message).slice(0, 200)); await shot(`page-${id}`); }
             }
         }
+        await reached(agent); await sorts(); await still(agent);
         for (const [area, where] of places) console.log(`PLACE ${area} :: ${where.length} ${where.join(' ')}`);
         console.log(`PLACES ${places.size}`);
     };
