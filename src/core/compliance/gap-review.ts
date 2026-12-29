@@ -70,16 +70,19 @@ const ABOUT_PEOPLE = /(?<![a-z])(?:you|your|yours|we|our|ours|the (?:team|compan
 
 interface Place { readonly finding: Finding; /** A text says it, and nothing was seen to do it. */ readonly claim: boolean }
 
-/** One place, looked up; null: it cannot be used. */
-async function placeOf(kind: 'gaps' | 'seen', item: unknown, id: string, look: LookUp): Promise<Place | null> {
-    if (!isRecord(item) || typeof item.text !== 'string' || typeof item.where !== 'string' || typeof item.line !== 'string' || ABOUT_PEOPLE.test(item.text)) return null;
+/** One place, looked up, or why it cannot be used: told to nobody but whoever tests a review (scripts/real-compliance.mjs). */
+export async function placeOf(kind: 'gaps' | 'seen', item: unknown, id: string, look: LookUp): Promise<Place | { readonly unused: 'shape' | 'people' | 'place' | { readonly reason: string } }> {
+    if (!isRecord(item) || typeof item.text !== 'string' || typeof item.where !== 'string' || typeof item.line !== 'string') return { unused: 'shape' };
+    if (ABOUT_PEOPLE.test(item.text)) return { unused: 'people' };
     const place = await look(item.where, item.line);
-    if (place === null) return null;
-    // A comment does nothing, but one can be a gap: a check that was commented out.
-    const { where } = place, claim = isProse(where) || item.quotes !== undefined || (kind === 'seen' && place.comment);
-    const text = claim && item.quotes === undefined ? `${item.text.trim().replace(/\.$/, '')}. A text says so; nothing was seen to do it.` : item.text;
-    const found = findingOf({ text, where, ...(item.quotes === undefined ? {} : { quotes: item.quotes }) }, id);
-    return found.ok ? { finding: found.finding, claim } : null;
+    if (place === null) return { unused: 'place' };
+    // A comment does nothing, but one can be a gap: a check that was commented out. A text quoted beside a gap in the code takes nothing
+    // from it (Tynn #1324: a README that says the opposite made a gap a claim); beside what is "seen" it is all there is.
+    const { where } = place, quotes = item.quotes !== undefined;
+    const claim = isProse(where) || (kind === 'seen' ? quotes || place.comment : quotes && place.comment);
+    const text = claim && !quotes ? `${item.text.trim().replace(/\.$/, '')}. A text says so; nothing was seen to do it.` : item.text;
+    const found = findingOf({ text, where, ...(quotes ? { quotes: item.quotes } : {}) }, id, !claim);
+    return found.ok ? { finding: found.finding, claim } : { unused: { reason: found.reason } };
 }
 
 const byPlace = (a: Finding, b: Finding): number => (a.where === b.where ? 0 : a.where! < b.where! ? -1 : 1);
@@ -92,7 +95,7 @@ export async function placesOf(kind: 'gaps' | 'seen', items: unknown, id: string
     let unused = Math.max(0, list.length - MOST);
     for (const item of list.slice(0, MOST) as unknown[]) {
         const place = await placeOf(kind, item, id, look);
-        if (place === null) unused += 1; else (place.claim ? claims : real).push(place.finding);
+        if ('unused' in place) unused += 1; else (place.claim ? claims : real).push(place.finding);
     }
     return { real: real.sort(byPlace), claims: claims.sort(byPlace), unused };
 }

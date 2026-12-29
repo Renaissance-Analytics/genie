@@ -3,7 +3,7 @@
  * a stand-in that writes down how it was started; no account, no token of anybody.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -53,6 +53,16 @@ process.stdin.on('data', (d) => { said += d; }).on('end', () => {
         child.stdin.end();
         await new Promise((done) => { child.once('close', done); });
         expect(JSON.parse(out).pid).toBe(child.pid);
+    });
+
+    it('what it wrote out is kept when that is asked for, and it is the same process still', () => {
+        const record = join(dir, 'kept here');
+        mkdirSync(record);
+        file = writeRealClaude({ file: join(dir, 'claude'), program: join(dir, 'the program'), tokenFile, record });
+        const r = run('two words'), got = JSON.parse(r.stdout);
+        expect([got.args, got.said, got.token, r.status]).toEqual([['two words'], 'a line for it', TOKEN, 7]);
+        expect(readdirSync(record)).toEqual([`${got.pid}.jsonl`]);
+        expect(readFileSync(join(record, `${got.pid}.jsonl`), 'utf8')).toBe(r.stdout);
     });
 
     it('a newer token is taken at the next start', () => {
