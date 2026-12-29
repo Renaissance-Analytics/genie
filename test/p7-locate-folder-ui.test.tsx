@@ -187,8 +187,9 @@ describe('the row\'s layout', () => {
 
     it('IT LOOKS LIKE A BUTTON (Tynn #1490): as Add an agent does on the line of a workspace that is there', () => {
         const locate = control(render({ moic: LONG }), 'data-action="locate-folder"')!, add = control(render({ moic: null }), 'data-add-agent="moic"')!;
-        // One that asks the host may also be squeezed for its answer (min-w-0); everything that is seen is the same.
-        expect(classesOf(locate.open).filter((c) => c !== 'min-w-0').sort()).toEqual(classesOf(add.open).filter((c) => c !== 'min-w-0').sort());
+        // One that asks the host also has the limits of its width, for its answer (min-w-0, max-w-full); everything that is seen is the same.
+        const look = (open: string) => classesOf(open).filter((c) => c !== 'min-w-0' && c !== 'max-w-full').sort();
+        expect(look(locate.open)).toEqual(look(add.open));
     });
 
     it('CONTROL: a workspace with no fault keeps its line as it was: Add an agent beside the words, not pushed to the right, never wrapping', () => {
