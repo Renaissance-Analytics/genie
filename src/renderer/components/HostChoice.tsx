@@ -1,6 +1,7 @@
 import { Icon, Popover } from '@particle-academy/react-fancy';
 import { useEffect, useRef, type ReactNode } from 'react';
 import type { HostActionName } from '../../core/host-actions.js';
+import type { Theirs } from '../working.js';
 import { HostSaid, useHostWork } from './HostButton.js';
 import { useShownComputer } from '../shown-computer.js';
 import { SaidAt } from './SaidAt.js';
@@ -10,10 +11,12 @@ export interface HostChoiceProps<V> {
     action: HostActionName;
     /** Which one of several alike: an agent's mode, a plugin's server. */
     of: string;
+    /** Which control of several that change the same thing: only that one says it works. */
+    during?: string | undefined;
     /** What the host has now. The control always shows this, never what was only asked for. */
     value: V;
     /** Ask it. Its answer is shown here, so it is returned, never dropped. */
-    run: (value: V) => unknown;
+    run: (value: V, theirs: Theirs) => unknown;
     /** For the box around the control: `flex-1` in a row it should fill. */
     className?: string | undefined;
     /** Draws the control: `change` with the new value, and off while `busy`. */
@@ -33,8 +36,8 @@ const same = (a: unknown, b: unknown): boolean => Object.is(a, b) || JSON.string
  * SHOWS what was asked for: its yes comes first, and the control would jump back in between. A no is said beside it; no answer for
  * 30 s is too, and then it can be changed again.
  */
-export function HostChoice<V>({ action, of, value, run, className = '', children }: HostChoiceProps<V>) {
-    const work = useHostWork(action, of), late = work.late && !work.theirs, busy = work.theirs || (work.on && !late);
+export function HostChoice<V>({ action, of, during, value, run, className = '', children }: HostChoiceProps<V>) {
+    const work = useHostWork(action, of, during), late = work.late && !work.theirs, busy = work.theirs || (work.on && !late);
     const now = useRef(value), shown = useRef<(() => void) | null>(null);
     useEffect(() => {
         if (same(now.current, value)) return;
@@ -47,8 +50,8 @@ export function HostChoice<V>({ action, of, value, run, className = '', children
     const change = (to: V) => {
         if (same(now.current, to)) return;
         const before = now.current;
-        work.start(async () => {
-            const answer = await run(to);
+        work.start(async (theirs) => {
+            const answer = await run(to, theirs);
             if (answer !== SAID && !isNo(answer) && here.current === at && same(now.current, before)) await new Promise<void>((done) => { shown.current = done; });
             return answer;
         });

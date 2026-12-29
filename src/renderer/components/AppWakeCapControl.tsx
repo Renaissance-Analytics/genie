@@ -62,7 +62,7 @@ export function AppWakeCapControl({ agentId, agentName, cap, onSet, outcome }: A
                 Set
             </HostButton>
             <span className="flex items-center gap-1.5 text-[var(--fg-2)]">
-                <HostChoice action="agent.setting" of={`${agentId} app-wake-cap`} value={cap} run={onSet}>{({ change, busy }) => <Switch checked={unlimited} disabled={busy} onCheckedChange={(on) => change(on ? 'unlimited' : APP_LIMITS.wakeTurns)} aria-label={`No limit on app mail turns for ${agentName}`} />}</HostChoice>
+                <HostChoice action="agent.setting" of={`${agentId} app-wake-cap`} value={cap} run={(to) => onSet(to)}>{({ change, busy }) => <Switch checked={unlimited} disabled={busy} onCheckedChange={(on) => change(on ? 'unlimited' : APP_LIMITS.wakeTurns)} aria-label={`No limit on app mail turns for ${agentName}`} />}</HostChoice>
                 No limit
             </span>
             {refusal ? <span data-app-wake-cap-refusal="" className="text-[11px] text-[var(--warning)]">{refusal}</span> : null}
