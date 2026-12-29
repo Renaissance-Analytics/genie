@@ -1,9 +1,5 @@
 import type { SessionDriver, SessionDriverFactory } from '../core/session.js';
-import { PREPARATION_FAILED } from '../core/claude-start-failure.js';
 import { mcpPreparationMessage } from './mcp-preparation-error.js';
-
-/** How long a provider that was started and is not there any more has to say that it ended (Tynn #1525). */
-const ITS_END_MS = 1_000;
 
 /** Preparation and the provider handshake share the session's existing readiness gate and input queue. */
 export function deferredDriverFactory(prepare: (signal: AbortSignal) => Promise<SessionDriverFactory>): SessionDriverFactory {
@@ -12,9 +8,6 @@ export function deferredDriverFactory(prepare: (signal: AbortSignal) => Promise<
         let inner: SessionDriver | undefined;
         let started = false;
         let exited = false;
-        let spawned = false;
-        let ended!: () => void;
-        const end = new Promise<void>((yes) => { ended = yes; });
         let resolve!: () => void;
         let reject!: (error: Error) => void;
         const ready = new Promise<void>((yes, no) => { resolve = yes; reject = no; });
@@ -22,7 +15,6 @@ export function deferredDriverFactory(prepare: (signal: AbortSignal) => Promise<
         const exit = (code: number | null, signal: NodeJS.Signals | null): void => {
             if (exited) return;
             exited = true;
-            ended();
             options.events.onExit?.(code, signal);
             reject(new Error('The provider ended before it was ready.'));
         };
@@ -53,22 +45,14 @@ export function deferredDriverFactory(prepare: (signal: AbortSignal) => Promise<
                     if (inner.setShellLines) driver.setShellLines = inner.setShellLines.bind(inner);
                     // LIVENESS (prism-acp 0.44.0, G-314; Tynn #926): the provider's own ping, reached through this wrapper.
                     if (inner.ping) driver.ping = inner.ping.bind(inner);
-                    spawned = true;
                     aroundSpawn(() => inner!.start());
                     await inner.ready;
                     if (!controller.signal.aborted && !exited) resolve();
-                }).catch(async (error: unknown) => {
+                }).catch((error: unknown) => {
                     if (controller.signal.aborted || exited) return;
                     // Credential preparation exceptions can contain a key or an HTTP response. Only this fixed
                     // message or a fixed main-process failure code crosses into the ledger or renderer.
                     const reason = mcpPreparationMessage(error);
-                    // Everything was prepared and the program ran: its closed pipe is noticed before its end is, and its end says what happened (Tynn #1525).
-                    if (spawned && reason === PREPARATION_FAILED) {
-                        let timer: ReturnType<typeof setTimeout> | undefined;
-                        await Promise.race([end, new Promise<void>((yes) => { timer = setTimeout(yes, ITS_END_MS); })]);
-                        clearTimeout(timer);
-                        if (controller.signal.aborted || exited) return;
-                    }
                     options.events.onProtocolError?.(reason, { recoverable: false });
                     try { inner?.kill(); } catch { /* the session still owns and records a partial spawn */ }
                     finally { exit(null, null); reject(new Error(reason)); }
