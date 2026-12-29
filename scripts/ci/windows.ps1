@@ -61,6 +61,7 @@ $Rows = @(
     'package', 'sign-plan', 'packed-tree', 'update-metadata', 'package-fuse', 'packaged-launcher',
     'package-tracks', 'sign-plan-client', 'sign-plan-browser', 'sign-plan-host', 'sign-plan-launcher',
     'packed-tree-client', 'packed-tree-browser', 'packed-tree-host', 'track-manifest', 'launcher-install', 'client-no-host', 'quit-keeps-host',
+    'links',
     'logon',
     'launcher-unit',
     'client-only-update',
@@ -624,6 +625,11 @@ function Row-migrate-single-install {
     }
     if ($migrateFailed.Count) { throw "migrate-single-install failed: $($migrateFailed -join ', ')" }
 }
+# GENIE'S OWN ADDRESSES (genie://) through Start-Process, answered by the installed client, with and without a window open.
+function Row-links {
+    Need-Build; Need-Tracks; Need-TestMachine
+    Invoke-LauncherUpdatesRow 'links' @{ LAUNCHER_ROW_OUT = (Join-Path $Out 'links'); LAUNCHER_ROW_KEY_DIR = $Setup; CDP_PORT = '9439'; LAUNCHER_ROW_DEADLINE_MS = '1620000' }
+}
 function Row-version-skew {
     Need-Build; Need-Tracks; Need-TestMachine
     Invoke-LauncherUpdatesRow 'version-skew' @{ LAUNCHER_ROW_OUT = (Join-Path $Out 'version-skew'); LAUNCHER_ROW_KEY_DIR = $Setup; CDP_PORT = '9419'; LAUNCHER_ROW_DEADLINE_MS = '1800000' }
@@ -831,6 +837,7 @@ function Ceiling([string]$name) {
         'launcher-self-update' { return 2400 }
         'migrate-single-install' { return 3300 }
         'version-skew' { return 2100 }
+        'links' { return 1800 }
         default { return 600 }
     }
 }

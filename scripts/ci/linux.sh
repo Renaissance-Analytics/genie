@@ -46,6 +46,7 @@ ROWS=(
     flows zip64 host-plain-node mailpit genie-mail mail-html launcher-unit
     package package-fuse
     package-tracks packed-tree-client packed-tree-browser packed-tree-host track-manifest launcher-install client-no-host quit-keeps-host
+    links
     logon
     toolchain
     client-only-update
@@ -901,6 +902,8 @@ row_migrate-single-install() {
     on_display timeout 1560 env MIGRATE_ROW_OUT="$OUT/migrate-single-install-changed" CDP_PORT=9422 MIGRATE_CLIENT_PORT=9423 MIGRATE_ROW_DEADLINE_MS=1500000 node scripts/migrate-single-install-row.mjs --case changed || b=1
     return $((a | b))
 }
+# GENIE'S OWN ADDRESSES (genie://) through xdg-open, answered by the installed client, with and without a window open.
+row_links() { need_build && need_tracks && need_display && on_display timeout 1320 env LAUNCHER_ROW_OUT="$OUT/links" LAUNCHER_ROW_KEY_DIR="$SETUP" CDP_PORT=9439 LAUNCHER_ROW_DEADLINE_MS=1200000 node scripts/launcher-updates-row.mjs --row links; }
 row_version-skew() { need_build && need_tracks && need_display && on_display timeout 1500 env LAUNCHER_ROW_OUT="$OUT/version-skew" LAUNCHER_ROW_KEY_DIR="$SETUP" CDP_PORT=9419 LAUNCHER_ROW_DEADLINE_MS=1380000 node scripts/launcher-updates-row.mjs --row version-skew; }
 row_toolchain() {
     need_build && need_display || return 1
@@ -993,6 +996,7 @@ ceiling() {
         launcher-self-update) echo 2400 ;;
         migrate-single-install) echo 3300 ;;
         version-skew) echo 1680 ;;
+        links) echo 1500 ;;
         *) echo 600 ;;
     esac
 }
@@ -1180,7 +1184,7 @@ run_rows() {
     for name in "${selected[@]}"; do
         echo "=== $name"
         machine_line "$name"
-        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch dashboard-notices connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew " in
+        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch dashboard-notices connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew links " in
             *" $name "*) reap_leftovers "$name" ;;
         esac
         from="$(now_ms)"
