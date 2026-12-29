@@ -11,7 +11,7 @@ import type { RepoListing } from '../core/github.js';
 import type { TynnWatchEvent, TynnWatchKind } from '../core/local-tynn-watch.js';
 import { LOCAL_FRAME_LIMIT_BYTES } from '../core/local-frame.js';
 import type { AgentPushPayload } from '../core/agent-push-wire.js';
-import { ACTIVITY_LOG_EVENT, BATON_EVENT, COMPANION_EVENT, COMPLIANCE_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, TYPING_EVENT, parseMessage, type BatonEvent, type ResultCode, type CompanionEvent, type ComplianceEvent, type AuthRequest, type ClientTransport, type ControlMethod, type RemoteMethod, type WireMessage } from '../core/remote-protocol.js';
+import { ACCOUNTS_EVENT, ACTIVITY_LOG_EVENT, BATON_EVENT, COMPANION_EVENT, COMPLIANCE_EVENT, COUNCILS_EVENT, LOCAL_EVENTS, TYPING_EVENT, parseMessage, type BatonEvent, type ResultCode, type CompanionEvent, type ComplianceEvent, type AuthRequest, type ClientTransport, type ControlMethod, type RemoteMethod, type WireMessage } from '../core/remote-protocol.js';
 import { NO_FILES, type AgentDetail, type CloneOffersReply, type GenieBridge, type GenieSnapshot, type SignInResult, type UpdateState } from './bridge.js';
 import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from './features.js';
 import { FRAME_TOO_LARGE, isFeaturesRevision } from '../core/remote-frame.js';
@@ -640,6 +640,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         // THE ACCOUNT CHIPS (Tynn #895): the host's account book, for every client. A host that cannot answer (an older one
         // says `unsupported`) is shown as nothing known, a refusal in its words, and an offer not dismissed.
         accounts: async () => { const r = await call('accounts.list'); return r.ok ? (r.value as AccountsSnapshot | null) : null; },
+        ...(local ? {} : { onAccountsChanged: (listener: () => void) => on(ACCOUNTS_EVENT, () => { listener(); }) }),
         accountsAct: (action: AccountsAction) => answer<AccountsActResult>('accounts.act', action),
         dismissSwitchOffer: async (id: string) => { const r = await call('accounts.dismissOffer', id); return r.ok && r.value === true; },
         // THE COUNCILS (Tynn #867): what the host answers this caller; a refusal is thrown in the host's words. The host says they changed.

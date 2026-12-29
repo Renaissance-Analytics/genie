@@ -7,6 +7,7 @@
  *   1 Switch to Weekly pressed on that machine, its own window     2 the same moment here, in the window that shows it
  *   3 it is Weekly in both     4 a switch that is refused says why where it was pressed     5 a choice that is saving
  *   6 a start that is repaired, in the chat and on the agent's page     7 how that ended
+ *   8 that machine went over to Main while the line was away: this window, once the line is back
  * `### actions-everywhere <check>=PASS|FAIL`, then `### actions-everywhere=`.
  */
 import { spawnSync } from 'node:child_process';
@@ -35,7 +36,7 @@ const over = async () => {
     process.exit(failures.length ? 1 : 0);
 };
 if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { console.error('refused: this runs only on CI or a test machine'); process.exit(2); }
-setTimeout(() => { check(false, 'the-12-min-cap'); void over(); }, 12 * 60_000).unref();
+setTimeout(() => { check(false, 'the-15-min-cap'); void over(); }, 15 * 60_000).unref();
 mkdirSync(OUT, { recursive: true });
 
 /** The stand-in: it says who is signed in, as slowly as it is told to, and a session does not know an option it is given. */
@@ -113,62 +114,94 @@ try {
     const rest = [await waitRow(there, WEEKLY, (s) => s.disabled === false, 90_000), await waitRow(here, WEEKLY, (s) => s.disabled === false, 90_000)];
     check(rest.every((s) => s !== null && !s.busy && !s.active), '0-CONTROL-at-rest-in-both', words(rest));
 
+    // Each part stands by itself: one that cannot go on is red by its name, and the next is still done.
+    const part = async (name, run) => {
+        try { await run(); } catch (error) {
+            check(false, `${name}-ran-to-its-end`, `${error.stack ?? error}`);
+            for (const s of [g.host, g.viewer]) await s.page?.shot(join(OUT, `at-the-failure-${name}-${s.name}.png`)).catch(() => {});
+        } finally { release(); g.relay.back(); g.relay.release(); }
+    };
+
     // A SWITCH, while Claude Code there takes its time to say who is signed in.
-    hold();
-    await press(there, SWITCH(WEEKLY));
-    const first = await waitRow(there, WEEKLY, (s) => s.busy, 5_000), second = await waitRow(here, WEEKLY, (s) => s.busy, 8_000);
-    check(first?.spinner === true && first.disabled === true, '1-it-works-where-it-was-pressed', words(first ?? await rowOf(there, WEEKLY)));
-    await there.shot(join(OUT, '1-switch-pressed-on-that-machine.png'));
-    check(second?.spinner === true && second.disabled === true, '2-and-in-the-window-of-another-machine', words(second ?? await rowOf(here, WEEKLY)));
-    await here.shot(join(OUT, '2-the-same-switch-seen-from-here.png'));
-    release();
-    const ended = [await waitRow(there, WEEKLY, (s) => s.active && !s.busy, 30_000), await waitRow(here, WEEKLY, (s) => s.active && !s.busy, 30_000)];
-    check(ended.every(Boolean), '3-over-in-both-together', words(ended));
-    const main = [await rowOf(there, MAIN), await rowOf(here, MAIN)];
-    check(main.every((s) => s && !s.busy && s.disabled === false && !s.active), '3b-the-other-account-can-be-switched-to', words(main));
-    await here.shot(join(OUT, '3-weekly-is-active.png'));
+    await part('a-switch', async () => {
+        hold();
+        await press(there, SWITCH(WEEKLY));
+        const first = await waitRow(there, WEEKLY, (s) => s.busy, 5_000), second = await waitRow(here, WEEKLY, (s) => s.busy, 8_000);
+        check(first?.spinner === true && first.disabled === true, '1-it-works-where-it-was-pressed', words(first ?? await rowOf(there, WEEKLY)));
+        await there.shot(join(OUT, '1-switch-pressed-on-that-machine.png'));
+        check(second?.spinner === true && second.disabled === true, '2-and-in-the-window-of-another-machine', words(second ?? await rowOf(here, WEEKLY)));
+        await here.shot(join(OUT, '2-the-same-switch-seen-from-here.png'));
+        release();
+        const ended = [await waitRow(there, WEEKLY, (s) => s.active && !s.busy, 30_000), await waitRow(here, WEEKLY, (s) => s.active && !s.busy, 30_000)];
+        check(ended.every(Boolean), '3-over-in-both-together', words(ended));
+        const main = [await rowOf(there, MAIN), await rowOf(here, MAIN)];
+        check(main.every((s) => s && !s.busy && s.disabled === false && !s.active), '3b-the-other-account-can-be-switched-to', words(main));
+        await here.shot(join(OUT, '3-weekly-is-active.png'));
+    });
 
     // A SWITCH THAT IS REFUSED: Claude Code cannot say who is signed in to Main.
-    table[dirs[MAIN]] = { broken: true }; status();
-    await press(here, SWITCH(MAIN));
-    const no = await waitRow(here, MAIN, (s) => s.refused !== null, 40_000);
-    check(no !== null && !no.busy && /Main/.test(no.refused), '4-refused-it-says-why-in-its-row', words(no ?? await rowOf(here, MAIN)));
-    const other = await rowOf(there, MAIN);
-    check(other !== null && other.refused === null && !other.busy, '4b-only-where-it-was-pressed', words(other));
-    await here.shot(join(OUT, '4-refused-and-why.png'));
+    await part('a-refusal', async () => {
+        table[dirs[MAIN]] = { broken: true }; status();
+        await press(here, SWITCH(MAIN));
+        const no = await waitRow(here, MAIN, (s) => s.refused !== null, 40_000);
+        check(no !== null && !no.busy && /Main/.test(no.refused), '4-refused-it-says-why-in-its-row', words(no ?? await rowOf(here, MAIN)));
+        const other = await rowOf(there, MAIN);
+        check(other !== null && other.refused === null && !other.busy, '4b-only-where-it-was-pressed', words(other));
+        await here.shot(join(OUT, '4-refused-and-why.png'));
+    });
 
     // A CHOICE, over a line whose answers are held back.
-    const CHOICE = '[data-switch-offer-windows]';
-    const choice = () => here.evaluate((sel) => { const b = document.querySelector(sel); return { saving: b?.querySelector('[data-choice-saving]')?.textContent ?? null, late: Boolean(b?.querySelector('[data-choice-late]')) }; }, CHOICE);
-    await here.evaluate((sel) => { const b = [...document.querySelectorAll(`${sel} button, ${sel} [role="radio"], ${sel} label`)].find((e) => e.textContent.trim() === 'Weekly'); b?.setAttribute('data-row-pick', ''); return Boolean(b); }, CHOICE);
-    const pick = await place(here, '[data-row-pick]');
-    check(pick !== null, '5-CONTROL-the-choice-is-there');
-    g.relay.hold('answers');
-    await press(here, '[data-row-pick]');
-    const saving = await until(async () => { const c = await choice(); return c.saving ? c : null; }, 5_000, 100);
-    check(saving?.saving === 'Saving…', '5b-it-is-saving', words(saving ?? await choice()));
-    await here.shot(join(OUT, '5-a-choice-is-saving.png'));
-    g.relay.release();
-    check((await until(async () => (await choice()).saving === null, 20_000)) === true, '5c-until-the-host-shows-it', words(await choice()));
+    await part('a-choice', async () => {
+        const CHOICE = '[data-switch-offer-windows]';
+        const choice = () => here.evaluate((sel) => { const b = document.querySelector(sel); return { saving: b?.querySelector('[data-choice-saving]')?.textContent ?? null, late: Boolean(b?.querySelector('[data-choice-late]')) }; }, CHOICE);
+        await here.evaluate((sel) => { const b = [...document.querySelectorAll(`${sel} button, ${sel} [role="radio"], ${sel} label`)].find((e) => e.textContent.trim() === 'Weekly'); b?.setAttribute('data-row-pick', ''); return Boolean(b); }, CHOICE);
+        const pick = await place(here, '[data-row-pick]');
+        check(pick !== null, '5-CONTROL-the-choice-is-there');
+        g.relay.hold('answers');
+        await press(here, '[data-row-pick]');
+        const saving = await until(async () => { const c = await choice(); return c.saving ? c : null; }, 5_000, 100);
+        check(saving?.saving === 'Saving…', '5b-it-is-saving', words(saving ?? await choice()));
+        await here.shot(join(OUT, '5-a-choice-is-saving.png'));
+        g.relay.release();
+        check((await until(async () => (await choice()).saving === null, 20_000)) === true, '5c-until-the-host-shows-it', words(await choice()));
+    });
 
     // A START THAT IS REPAIRED: in the chat and on the agent's page at once.
-    await go(here, `genie://agent/${BIRCH}?tab=stream`);
-    await here.evaluate((id) => { void (window.genieTest ?? window.genie).agents.restart(id, 'graceful').catch(() => {}); return true; }, BIRCH);
-    const FIX = '[data-action="start-fix"]';
-    const fixes = () => here.evaluate((sel) => [...document.querySelectorAll(sel)].map((b) => ({ text: b.textContent.trim(), busy: b.getAttribute('aria-busy') === 'true', disabled: b.disabled })), FIX);
-    const cards = await until(async () => { const f = await fixes(); return f.length === 2 ? f : null; }, 60_000);
-    check(cards !== null && cards.every((b) => b.text === 'Update Claude Code' && !b.busy), '6-CONTROL-the-fix-stands-in-two-places', words(cards ?? await fixes()));
-    if (cards) {
-        g.relay.hold('answers');
-        await press(here, FIX);
-        const both = await until(async () => { const f = await fixes(); return f.length === 2 && f.every((b) => b.busy) ? f : null; }, 5_000, 100);
-        check(both !== null && both.every((b) => b.disabled && b.text === 'Updating…'), '6b-one-press-and-both-are-at-work', words(both ?? await fixes()));
-        await here.shot(join(OUT, '6-both-are-at-work.png'));
-        g.relay.release();
-        const done = await until(async () => { const f = await fixes(); return f.every((b) => !b.busy) ? f : null; }, 180_000, 500);
-        check(done !== null, '7-and-over-together', words(done ?? await fixes()));
-        await here.shot(join(OUT, '7-how-it-ended.png'));
-    }
+    await part('a-start', async () => {
+        await go(here, `genie://agent/${BIRCH}?tab=stream`);
+        await here.evaluate((id) => { void (window.genieTest ?? window.genie).agents.restart(id, 'graceful').catch(() => {}); return true; }, BIRCH);
+        const FIX = '[data-action="start-fix"]';
+        const fixes = () => here.evaluate((sel) => [...document.querySelectorAll(sel)].map((b) => ({ text: b.textContent.trim(), busy: b.getAttribute('aria-busy') === 'true', disabled: b.disabled })), FIX);
+        const cards = await until(async () => { const f = await fixes(); return f.length === 2 ? f : null; }, 60_000);
+        check(cards !== null && cards.every((b) => b.text === 'Update Claude Code' && !b.busy), '6-CONTROL-the-fix-stands-in-two-places', words(cards ?? await fixes()));
+        if (cards) {
+            g.relay.hold('answers');
+            await press(here, FIX);
+            const both = await until(async () => { const f = await fixes(); return f.length === 2 && f.every((b) => b.busy) ? f : null; }, 5_000, 100);
+            check(both !== null && both.every((b) => b.disabled && b.text === 'Updating…'), '6b-one-press-and-both-are-at-work', words(both ?? await fixes()));
+            await here.shot(join(OUT, '6-both-are-at-work.png'));
+            g.relay.release();
+            const done = await until(async () => { const f = await fixes(); return f.every((b) => !b.busy) ? f : null; }, 180_000, 500);
+            check(done !== null, '7-and-over-together', words(done ?? await fixes()));
+            await here.shot(join(OUT, '7-how-it-ended.png'));
+        }
+    });
+
+    // THE LINE IS AWAY while that machine goes over to the other account: the same window shows it as its line comes back.
+    await part('a-lost-line', async () => {
+        table[dirs[MAIN]] = { ...table[dirs[WEEKLY]], email: 'main@example.invalid', configDirectory: dirs[MAIN] }; status();
+        for (const p of [here, there]) await go(p, 'genie://settings/providers');
+        const before = await waitRow(there, WEEKLY, (s) => s.active && !s.busy, 30_000), same = await waitRow(here, WEEKLY, (s) => s.active && !s.busy, 30_000);
+        check(before !== null && same !== null, '8-CONTROL-both-show-the-same-account', words([before, same]));
+        g.relay.away();
+        await press(there, SWITCH(MAIN));
+        const switched = await waitRow(there, MAIN, (s) => s.active && !s.busy, 40_000), meanwhile = await rowOf(here, MAIN);
+        check(switched !== null && meanwhile?.active !== true, '8a-switched-there-and-not-seen-here-while-the-line-is-away', words([switched, meanwhile]));
+        g.relay.back();
+        const after = await waitRow(here, MAIN, (s) => s.active && !s.busy, 120_000);
+        check(after !== null, '8b-the-line-is-back-and-this-window-shows-it', words(after ?? await rowOf(here, MAIN)));
+        await here.shot(join(OUT, '8-after-the-line-came-back.png'));
+    });
 } catch (error) {
     check(false, 'the-row-ran-to-its-end', `${error.stack ?? error}`);
     if (live) for (const s of [live.host, live.viewer]) await s.page?.shot(join(OUT, `at-the-failure-${s.name}.png`)).catch(() => {});

@@ -73,7 +73,7 @@ export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, wh
                 <div className="text-sm font-medium">Accounts</div>
                 <div data-switch-offer-windows="" className="ml-auto flex items-center gap-2 text-xs text-[var(--fg-3)]">
                     <span>Offer a switch when</span>
-                    <HostChoice {...pressOfSetting('switch_offer_windows')} value={parseSwitchOfferWindows(offerWindows) as string} run={onSetOfferWindows}>
+                    <HostChoice {...pressOfSetting('switch_offer_windows')} value={parseSwitchOfferWindows(offerWindows) as string} run={(to) => onSetOfferWindows(to)}>
                         {({ change, busy }) => <MultiSwitch size="sm" list={SWITCH_OFFER_WINDOW_CHOICES.map((c) => ({ value: c.value, label: c.label }))}
                             value={parseSwitchOfferWindows(offerWindows)} disabled={busy} onValueChange={change} aria-label="Offer a switch when this window is nearly used" />}
                     </HostChoice>
@@ -82,7 +82,7 @@ export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, wh
                     // WHEN THE ACTIVE ACCOUNT RUNS OUT (Tynn #1089): the person's rule; never a silent switch.
                     <div data-when-active-out="" className="flex items-center gap-2 text-xs text-[var(--fg-3)]">
                         <span>When the active account runs out</span>
-                        <HostChoice {...pressOfSetting('when_active_account_out')} value={whenOut === 'switch' ? 'switch' : 'ask'} run={onSetWhenOut}>
+                        <HostChoice {...pressOfSetting('when_active_account_out')} value={whenOut === 'switch' ? 'switch' : 'ask'} run={(to) => onSetWhenOut(to)}>
                             {({ change, busy }) => <MultiSwitch size="sm" list={WHEN_OUT_CHOICES.map((c) => ({ value: c.value, label: c.label }))}
                                 value={whenOut === 'switch' ? 'switch' : 'ask'} disabled={busy} onValueChange={(v) => change(v === 'switch' ? 'switch' : 'ask')} aria-label="When the active account runs out" />}
                         </HostChoice>
@@ -93,7 +93,7 @@ export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, wh
                 <div data-save-note="" className="flex flex-col gap-1 text-xs text-[var(--fg-3)]">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span>Tell agents to save when the limit is nearly used</span>
-                        <HostChoice action="setting.save" of="tell_agents_to_save" value={saveNoteChoice(saveNote) as string} run={onSetSaveNote}>
+                        <HostChoice action="setting.save" of="tell_agents_to_save" value={saveNoteChoice(saveNote) as string} run={(to) => onSetSaveNote(to)}>
                             {({ change, busy }) => <MultiSwitch size="sm" className="max-sm:[&_button]:px-1.5" list={SAVE_NOTE_CHOICES.map((c) => ({ value: c.value, label: c.label }))}
                                 value={saveNoteChoice(saveNote)} disabled={busy} onValueChange={change} aria-label="Tell agents to save when the limit is nearly used" />}
                         </HostChoice>
