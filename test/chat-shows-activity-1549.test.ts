@@ -16,6 +16,8 @@ import { toStreamEvent, type StreamEvent } from '../src/core/stream-event.js';
 type Session = NonNullable<AgentDetail['session']>;
 type Row = AgentDetail['rows'][number];
 const WRITTEN = 1_700_000_000_000;
+/** As prism-acp sends it for Claude and Codex: the same id from the start to the end; what set it off is said at the end only. */
+const update = (status: string, compactionId = 'c-1'): StreamEvent => toStreamEvent({ sessionUpdate: 'compaction_update', compactionId, status, ...(status === 'in_progress' ? {} : { _meta: { trigger: 'auto' } }) })!;
 const session = (over: Partial<Session>): Session => ({
     running: true, turnState: 'idle', startedAt: WRITTEN - 60_000, pendingApproval: null, failure: null, contextUsed: null, contextSize: null, plan: null, ...over,
 } as Session);
@@ -26,9 +28,9 @@ const rowsUpTo = (n: number): Row[] => {
         [200, say('Restarting on Work.')],
         [5_000, say('Running on Work now.')],
         [5_100, { kind: 'turn', n: 9, by: 'you' }],
-        [5_400, toStreamEvent({ sessionUpdate: 'compaction_update', status: 'in_progress', trigger: 'auto' })],
+        [5_400, update('in_progress')],
         [74_000, toStreamEvent({ sessionUpdate: 'notice', notice: { level: 'info', message: 'Compacted' }, _meta: { 'particle.academy/compaction': { trigger: 'auto', preTokens: 366_000, postTokens: 18_000 } } })],
-        [74_010, toStreamEvent({ sessionUpdate: 'compaction_update', status: 'completed', trigger: 'auto' })],
+        [74_010, update('completed')],
         [109_000, { kind: 'message', speaker: 'agent', peerName: null, text: 'Yes, it is done.' }],
     ];
     return all.slice(0, n).flatMap(([after, event], i) => (event === null ? [] : [{ id: `r${i}`, event, at: WRITTEN + after }]));
@@ -71,14 +73,36 @@ describe('a compaction is one line, there from its beginning', () => {
     });
 
     it('Codex, which names no sizes: running while it runs, done when it is done', () => {
-        const at = (status: string, id: string): Row => ({ id, event: toStreamEvent({ sessionUpdate: 'compaction_update', status })!, at: WRITTEN });
+        const at = (status: string, id: string): Row => ({ id, event: update(status), at: WRITTEN });
         expect(lines([at('in_progress', 'c1')], working)).toEqual(['Compacting the conversation']);
         expect(lines([at('in_progress', 'c1'), at('completed', 'c2')], working)).toEqual(['Compacted the context']);
     });
 
-    it('one that fails says so, and one whose turn ended or whose agent stopped does not run on', () => {
-        const failed: Row = { id: 'f', event: toStreamEvent({ sessionUpdate: 'compaction_update', status: 'failed' })!, at: WRITTEN + 9_000 };
-        expect(lines([...rowsUpTo(5), failed], working).at(-1)).toBe('The conversation could not be compacted');
+    it.each([
+        ['failed', 'The conversation could not be compacted'],
+        ['cancelled', 'Compacting was stopped'],
+        ['a word of a later version', 'Compacting ended'],
+    ])('%s: the same line says so, and does not run on', (status, words) => {
+        const ended = thread([...rowsUpTo(5), { id: 'f', event: update(status), at: WRITTEN + 9_000 }], working);
+        expect(ended.messages.at(-1)).toMatchObject({ id: 'r4', text: words });
+        expect(ended.messages.at(-1)).not.toHaveProperty('runsSince');
+        expect(ended.activity).toEqual({ words: 'Working', since: WRITTEN + 5_100 });
+    });
+
+    it('said again while it runs, it is one line with its first time', () => {
+        const again = (id: string, after: number): Row => ({ id, event: update('in_progress'), at: WRITTEN + after });
+        const rows = [...rowsUpTo(5), again('a1', 35_400), again('a2', 65_400)];
+        expect(thread(rows, working).messages.filter((m) => /ompact/.test(m.text))).toMatchObject([{ id: 'r4', runsSince: WRITTEN + 5_400 }]);
+        expect(lines([...rows, ...rowsUpTo(7).slice(5)], working).filter((t) => /ompact/.test(t))).toEqual(['Compacted the context from 366,000 to 18,000 tokens']);
+    });
+
+    it('two compactions are two lines, each with its own end', () => {
+        const at = (id: string, event: StreamEvent): Row => ({ id, event, at: WRITTEN });
+        const rows = [at('a', update('in_progress', 'c-1')), at('b', update('cancelled', 'c-1')), at('c', update('in_progress', 'c-2')), at('d', update('completed', 'c-2'))];
+        expect(lines(rows, working)).toEqual(['Compacting was stopped', 'Compacted the context']);
+    });
+
+    it('one whose turn ended or whose agent stopped without a word of it does not run on', () => {
         for (const s of [session({}), session({ running: false, turnState: 'stopped' })]) {
             expect(lines(rowsUpTo(5), s).at(-1)).toBe('Compacting stopped before it was done');
             expect(thread(rowsUpTo(5), s).activity).toBeNull();
@@ -118,6 +142,10 @@ describe('the Stream', () => {
     it('has it from its beginning, and the same row says that it is done', () => {
         expect(drawn(rowsUpTo(5))).toEqual([['r4', 'compacting the context']]);
         expect(drawn(rowsUpTo(7))).toEqual([['r4', 'context compacted · 366,000 → 18,000']]);
+    });
+
+    it.each([['failed', 'the context could not be compacted'], ['cancelled', 'compacting was stopped']])('%s: the same row says so', (status, words) => {
+        expect(drawn([...rowsUpTo(5), { id: 'f', event: update(status), at: WRITTEN + 9_000 }])).toEqual([['r4', words]]);
     });
 
     it('row by row as they come, it reads the same as all at once', () => {
