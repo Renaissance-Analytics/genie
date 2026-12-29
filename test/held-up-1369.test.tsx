@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -81,7 +82,7 @@ describe('the Toolchain page', () => {
         expect(toolsAtWork({ tools, checkedAt: 1, updating: { tool: 'php', step: 'x' }, running: [{ tool: 'claude-code', step: 'x' }, { tool: 'php', step: 'x' }] })).toEqual(['claude-code', 'php']);
         // An older host names its one update.
         expect([toolsAtWork({ tools, checkedAt: 1, updating: { tool: 'codex', step: 'x' } }), toolsAtWork({ tools, checkedAt: 1 }), toolsAtWork(null)]).toEqual([['codex'], [], []]);
-        const shell = readFileSync(new URL('../src/renderer/Shell.tsx', import.meta.url), 'utf8');
+        const shell = readFileSync(join(__dirname, '..', 'src/renderer/Shell.tsx'), 'utf8');
         expect(shell.match(/programsAtWork=[{]toolsAtWork[(]features[.]toolchain[)][}]/g)).toHaveLength(2);
     });
     it('two on one card: it shows the one that began first', () => {

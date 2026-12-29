@@ -27,10 +27,12 @@ const refusals = async () => (await f.snapshot()).toolchain?.refusals ?? [];
 
 describe('while an install runs', () => {
     it('a site started in the same window starts at once', async () => {
-        const { id } = await f.seedSite(); await f.act({ kind: 'hosting.stopSite', siteId: id });
+        const { id } = await f.seedSite(), stopped = await f.act({ kind: 'hosting.stopSite', siteId: id });
+        const state = (data: typeof stopped) => data.hosting?.sites.find((s) => s.id === id)?.state;
         const release = f.hold('node'), installing = f.act(f.install('node')); await vi.waitFor(() => { expect(f.calls).toHaveLength(1); });
         const answer = await f.act({ kind: 'hosting.startSite', siteId: id });
-        expect(answer.hosting?.sites.find((s) => s.id === id)?.state).toMatch(/running|starting/);
+        // Its server is not Genie's: up, it reads "external".
+        expect([state(stopped), state(answer)]).toEqual(['stopped', 'external']);
         release(); expect((await installing).toolchain?.result).toContain('is installed');
     });
     it('another language installs beside it, and each keeps what it did in the view, whichever ends first', async () => {
@@ -114,9 +116,9 @@ describe('the same install asked for twice', () => {
         Object.assign(f.toolchain, { playwright: service.playwright });
         const installer = new PlaywrightInstaller({ install: (version, browsers) => service.playwright!.install(version, browsers, true), ready: () => [], enabled: () => true, onInstalled: () => {}, now: () => 0 });
         const port = playwrightToolPort({ toolchainDir: '/fixture/toolchain', fs: f.fs, installer, workspacePath: () => null });
-        const tool = playwrightTools({ playwright: port } as never)[0]!, version = '1.65.1';
+        const tool = playwrightTools({ port, resolveCaller: (session: string) => (session === 'its session' ? { workspaceId: 'work' } : null), approve: async () => 'allowed' } as never)[0]!, version = '1.65.1';
         const window = f.act({ kind: 'toolchain.installPlaywright', version, consent: true });
-        const agent = tool.handler({ action: 'install', version } as never, { workspaceId: 'work' } as never);
+        const agent = tool.handler({ action: 'install', version } as never, { headers: { 'genie-session': 'its session' } } as never);
         await steps(); gate.resolve();
         const [seen, told] = await Promise.all([window, agent]);
         expect(installs).toHaveLength(1);
