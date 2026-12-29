@@ -118,8 +118,12 @@ describe('stale: kept, and marked', () => {
     });
 
     it('"Dismiss all stale" says how many, and removes exactly the stale questions shown (counted)', () => {
-        expect(control(html, 'data-deck-stale="2"')).toMatchObject({ tag: 'button', fancy: true, text: 'Dismiss all stale (2)' });
-        expect(control(html, 'data-deck-stale="2"')!.open).toContain('data-action="deck-dismiss-stale"');
+        // Its words where there is room for them, else "× 2 stale" (Tynn #1525): one of the two is seen, and its name is always the words.
+        const all = control(html, 'data-deck-stale="2"')!;
+        expect(all).toMatchObject({ tag: 'button', fancy: true, text: 'Dismiss all stale (2) 2 stale' });
+        expect(all.open).toContain('aria-label="Dismiss all stale (2)"');
+        expect(all.inner).toMatch(/<span class="hidden @min-\[1280px\]:inline">Dismiss all stale \(2\)<\/span><span class="[^"]* @min-\[1280px\]:hidden">/);
+        expect(all.open).toContain('data-action="deck-dismiss-stale"');
         expect(dismissableStale(ITEMS).map((i) => i.id)).toEqual(['q_c1', 'q_a3']);
     });
 
