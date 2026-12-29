@@ -6,7 +6,7 @@ import { SecurityNoticeBook } from '../core/security-notices.js';
 import { SecurityAlertsHost } from './security-alerts-host.js';
 import { featureDownload } from './feature-download.js';
 import { HostFeatures } from './features-host.js';
-import { personMailPort } from './feature-mail.js';
+import { personMailPort, settingsMailKeep } from './feature-mail.js';
 import { pictureFetch } from './mail-pictures.js';
 import { launcherToolchain } from './launcher-toolchain.js';
 import { FeatureCallers } from './feature-callers.js';
@@ -78,6 +78,7 @@ import { accountStartRefusal, removeCodexAccountDir } from './codex-account-dirs
 import { describeCodexAccount, readCodexUsage, signInCodexAccount, signOutCodexAccount } from './codex-accounts.js';
 import { removeAccountDir, signInFolderRefusal } from './claude-account-dirs.js';
 import { AgentChats } from './agent-chats.js';
+import { CHAT_DATE_LOOK_MS, ChatDates, claudeRetentionFiles } from './chat-dates.js';
 import { HostRegistryStore } from './agent-stores-replica.js';
 import { ProviderModelCache } from '../core/provider-models.js';
 import { HeadroomFeed, headroomBufferMs } from '../core/headroom-board.js';
@@ -627,8 +628,16 @@ async function main(): Promise<void> {
     accounts.syncClaudeDirs();
     // Every Codex one too: its conversations still the main account's (Tynn #1190).
     for (const line of accounts.syncCodexDirs()) say(`accounts: ${line}`);
+    // Claude Code deletes old chats by itself: the dates of the agents' own are kept fresh (Tynn #1286).
+    const chatDates = new ChatDates({
+        store: () => accounts.chatPlaces('claude').store,
+        agents: () => hostRegistry.everyAgent(),
+        retention: () => claudeRetentionFiles([legacyProviderHomes().claude, ...accounts.list().flatMap((a) => (a.provider === 'claude' && a.configDir !== undefined ? [a.configDir] : []))]),
+        log: (line) => { say(line); },
+    });
     // Chats are the machine's (Tynn #1244): what a start, a move and Take Over do before they look for one.
     const agentChats = new AgentChats({
+        fresh: (id) => { void chatDates.before(id); },
         places: (provider) => accounts.chatPlaces(provider),
         join: (account, free) => { if (account.configDir !== undefined) (account.provider === 'codex' ? accounts.prepareCodexDir(account.configDir, free) : accounts.prepareClaudeDir(account.configDir, free)); },
         log: (line) => { say(line); },
@@ -654,6 +663,9 @@ async function main(): Promise<void> {
     let phoneRegistryNow: Registry | null = null;
     const hostRegistry = new HostRegistry(registryStore);
     await hostRegistry.refresh();
+    // Before any agent comes back, and again while Genie runs (Tynn #1286).
+    void chatDates.look();
+    setInterval(() => { void chatDates.look(); }, CHAT_DATE_LOOK_MS).unref();
     // A workspace whose folder is gone is flagged missing, never dropped (P7): looked at now, at each registry write and on a timer.
     const missingWorkspaces = nodeMissingWorkspaces(() => hostRegistry.workspaceStates(), say);
     missingWorkspaces.onChange(() => { phoneRegistryNow?.touch(); });
@@ -3283,7 +3295,7 @@ async function main(): Promise<void> {
         runFlow: id => hostFlows.runNow(id), stopFlow: id => hostFlows.stopRun(id), resumeAgentLimit: id => { const record = hostRegistry.find(id); if (record) host.resumeLimit(record.provider, host.probe(id as AgentId)?.account?.id); }, refreshPlugins: async () => { await pluginsService.call('refresh', []); }, applyRemote: () => remoteSwitch.apply(),
         // THE SIDEBAR INBOX IS GENIE MAIL (Tynn #1135): the `mail` tool's own port — the shared Mailpit, every workspace's inboxes.
         ...(hostingStack?.mail ? { mail: personMailPort(hostingStack.mail, () => hostRegistry.listWorkspaces().map((w) => ({ id: w.id, name: workspaceNameFor(w.path) })), hostingStack.mailSetup,
-            pictureFetch({ proxyRoutes: url => (proxyMemoryNow?.routesFor(url) ?? [{ kind: 'direct' }]) })) } : {}),
+            pictureFetch({ proxyRoutes: url => (proxyMemoryNow?.routesFor(url) ?? [{ kind: 'direct' }]) }), settingsMailKeep(settings)) } : {}),
         ...(hostingStack ? { hosting: { api: hostingStack, supervisor: processSupervisor, processes: hostBook,
             processScheduler: { runNow: id => hostBook.runNow(id) }, workspaceVisible: id => !hiddenWorkspaces().includes(id) } } : {}),
         machine: {

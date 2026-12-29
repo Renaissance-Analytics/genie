@@ -68,6 +68,8 @@ export interface Asked {
     readonly at: number;
     /** Why an answer did not do it. */
     readonly failed: string | null;
+    /** It was not done because more would go than was said: `tracked` says it now. */
+    readonly more: boolean;
 }
 
 export function consentItem(a: Asked): DeckItem {
@@ -92,5 +94,6 @@ export function consentItem(a: Asked): DeckItem {
         ] },
         forwardedFrom: null,
         ...(a.tracked ? { takesOut: a.tracked.folder } : {}),
+        ...(a.tracked && a.more ? { asksAnew: COMPLIANCE_UNTRACK_OPTION } : {}),
     };
 }
