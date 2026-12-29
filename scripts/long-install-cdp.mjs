@@ -141,7 +141,7 @@ try {
 
     // THE INSTALL, from the panel; its download is held on the line.
     const stood = await rowsAt(there);
-    const rowWas = await waitRow(there); await uncover(g.viewer, here); const rowWasHere = await waitRow(here);
+    await uncover(g.host); const rowWas = await waitRow(there); await uncover(g.viewer, here); const rowWasHere = await waitRow(here);
     hold();
     await uncover(g.host);
     check(await click(there, '[data-node-install]'), '1a-install-pressed');
