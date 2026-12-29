@@ -44,6 +44,7 @@ function host(start: { id: string; path: string; asleep?: boolean }[], over: { f
     const config = async (path: string) => {
         if (!await may(path, 'config')) return [];
         const results = await writeWorkspaceConfig({ workspacePath: path, flags: FLAGS, endpoint: ENDPOINT });
+        if (results.some((r) => !r.ok)) await may(path, 'config');
         health.config(path, results);
         return results;
     };
@@ -111,11 +112,16 @@ describe('a workspace whose folder is not there', () => {
     it('it goes between the look and the write: no folder is made, and it is written when it is back', async () => {
         const path = join(dir, 'slips'), aside = join(dir, 'aside');
         mkdirSync(path);
-        let slips = true;
+        let slips = false;
         const h = host([{ id: 'slips', path }], { between: (part) => { if (slips && part === 'docs') { slips = false; renameSync(path, aside); } } });
-        // One part at a time, so that it goes between the look and the write of this one.
         h.begin();
-        await soon(() => { expect(h.held(path)).toBe('missing'); });
+        await soon(() => complete(path));
+        await sleep(60);
+        // One part after the other from here: nothing else has a file in it open while it goes.
+        slips = true;
+        await h.syncNow(path);
+        expect(h.held(path)).toBe('missing');
+        expect(h.health.heldParts(path).sort()).toEqual(['config', 'docs']);
         await sleep(80);
         expect(existsSync(path)).toBe(false);
         renameSync(aside, path);
@@ -189,4 +195,5 @@ describe('no writer makes the workspace’s own folder, whatever was looked at b
 it('genie-host gives the gate the same look the Dashboard’s “not found” is made from', () => {
     const source = readFileSync('src/main/genie-host.ts', 'utf8');
     expect(source).toMatch(/filesTrust\(\{[^\n]*folderThere: nodeIsDirectory/);
+    expect(source).toContain("if (results.some((r) => !r.ok)) await agentFilesTrust.may(workspacePath, 'config', source);");
 });

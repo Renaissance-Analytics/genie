@@ -1,11 +1,12 @@
 import type { GitFileState, GitTreeState } from './git-ports.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { cursorParts, makeCursor, type FilesStateSince } from '../core/files-state-cursor.js';
-import { access, copyFile, mkdir, open as openFile, readdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
+import { access, copyFile, open as openFile, readdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
 import { uploadName, uploadSizeRefusal } from '../core/mobile-wire.js';
 import { basename, dirname, join } from 'node:path';
 import { copyName } from '../core/file-ops.js';
 import { bytesOf, couldNotBe, LeftAlone } from './persons-file.js';
+import { makeFolders } from './workspace-folder.js';
 import {
     FILE_SIZE_CAP,
     activityFrom,
@@ -253,7 +254,7 @@ export class FilesHost {
         if (onDisk !== null && expectedSha === null) {
             return { ok: false, reason: `${rel} already exists; open it first so the write is against what is there`, conflict: { path: rel, onDisk, sha: shaOf(onDisk) } };
         }
-        try { await mkdir(dirname(full), { recursive: true }); await writeFile(full, text, 'utf8'); } catch (error) { return notWritten(full, error); }
+        try { await makeFolders(ws.path, dirname(full)); await writeFile(full, text, 'utf8'); } catch (error) { return notWritten(full, error); }
         const mine = this.#mine.get(workspaceId) ?? new Set<string>();
         mine.add(rel);
         this.#mine.set(workspaceId, mine);
@@ -298,7 +299,7 @@ export class FilesHost {
             return { ok: false, reason: `${rel} changed on disk since you opened it; nothing was overwritten — reload it, or keep yours`, conflict: { path: rel, sha: shaOf(onDisk) } };
         }
         const bytes = Buffer.from(base64, 'base64');
-        try { await mkdir(dirname(full), { recursive: true }); await writeFile(full, bytes); } catch (error) { return notWritten(full, error); }
+        try { await makeFolders(ws.path, dirname(full)); await writeFile(full, bytes); } catch (error) { return notWritten(full, error); }
         const mine = this.#mine.get(workspaceId) ?? new Set<string>();
         mine.add(rel);
         this.#mine.set(workspaceId, mine);
@@ -367,9 +368,9 @@ export class FilesHost {
         if (!t.ok) return t;
         if (await taken(t.full)) return { ok: false, reason: `${t.rel} already exists` };
         try {
-            if (kind === 'folder') await mkdir(t.full, { recursive: true });
+            if (kind === 'folder') await makeFolders(t.root, t.full);
             else {
-                await mkdir(dirname(t.full), { recursive: true });
+                await makeFolders(t.root, dirname(t.full));
                 // `wx`: create, or fail if something got there first — never a truncate.
                 await (await openFile(t.full, 'wx')).close();
             }
@@ -386,7 +387,7 @@ export class FilesHost {
         if (!b.ok) return b;
         if (await taken(b.full)) return { ok: false, reason: `${b.rel} already exists` };
         try {
-            await mkdir(dirname(b.full), { recursive: true });
+            await makeFolders(b.root, dirname(b.full));
             await rename(a.full, b.full);
             return { ok: true, path: b.rel };
         } catch (error) {

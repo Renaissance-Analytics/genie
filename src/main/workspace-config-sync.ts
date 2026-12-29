@@ -1,10 +1,11 @@
-import { mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { readdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { configSync, type SyncResult } from '../core/integrations.js';
 import { writeAgentGitignore } from './agent-gitignore.js';
 import { configSyncTargets, type SyncFlags } from './config-sync-targets.js';
 import { configFile } from './agent-config-files.js';
 import { AGENT_MCP_FILES, nodeTynnConfigFs, reconcileLegacyTynnConfig } from './tynn-config-cleanup.js';
+import { makeFolders } from './workspace-folder.js';
 
 /**
  * ONE WRITER OF A WORKSPACE'S AGENT CONFIG (P3.4). The legacy cleanup and the normal sync read and rewrite the same files, and each must hold the same lock, or a sync
@@ -45,7 +46,7 @@ export async function writeWorkspaceConfig({ workspacePath, flags, endpoint }: W
             });
         },
         write: async (p: string, text: string) => {
-            await configFile('written', p, () => mkdir(dirname(p), { recursive: true }));
+            await configFile('written', p, () => makeFolders(workspacePath, dirname(p)));
             if (mcpFiles.has(p)) return own.write(p, text);
             await configFile('written', p, () => writeFile(p, text, 'utf8'));
         },

@@ -13,9 +13,10 @@ export type SyncSource = 'start' | 'you';
 /** The two parts Genie writes into a workspace: its instructions, and its harness configs. */
 export type FilesPart = 'docs' | 'config';
 
-/** Why Genie writes nothing into a workspace (Tynn #1231). */
-export type FilesHold = 'untrusted' | 'unread' | 'no-hosting' | 'asleep';
+/** Why Genie writes nothing into a workspace (Tynn #1231); `missing`: its folder is not there (Tynn #1490). */
+export type FilesHold = 'missing' | 'untrusted' | 'unread' | 'no-hosting' | 'asleep';
 export const FILES_HOLD_WORDS: Readonly<Record<FilesHold, string>> = {
+    missing: 'Genie writes nothing here while this workspace’s folder is not there; it writes these files by itself once the folder is back, or once you show where it is now with Locate folder on the Dashboard.',
     untrusted: 'Genie writes nothing here because this workspace is not trusted; it writes these files as soon as you trust it, at the top of this page.',
     unread: 'Genie wrote nothing here because it could not read whether this workspace is trusted; it tries again by itself.',
     'no-hosting': 'Genie wrote nothing here because its hosting did not start, so it cannot tell whether this workspace is trusted; it tries again by itself.',
