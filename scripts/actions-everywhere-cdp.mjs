@@ -153,7 +153,7 @@ try {
     // A CHOICE, over a line whose answers are held back.
     await part('a-choice', async () => {
         const CHOICE = '[data-switch-offer-windows]';
-        // What one window asks is done one after the other, and this page looks for what is installed when it opens: that comes first (#1369 lets them go side by side).
+        // What one window asks is done one after the other, and this page looks for what is installed when it opens. The choice likely waited for that; no run has shown it yet, so it is over here before the choice is made (#1369 is about that waiting).
         const looked = await until(() => here.evaluate(() => !document.body.textContent.includes('Checking what is installed')), 180_000, 500);
         check(looked === true, '5-CONTROL-this-window-has-nothing-else-under-way');
         const choice = () => here.evaluate((sel) => { const b = document.querySelector(sel); return { saving: b?.querySelector('[data-choice-saving]')?.textContent ?? null, late: Boolean(b?.querySelector('[data-choice-late]')) }; }, CHOICE);

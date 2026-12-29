@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Tynn #1299: a machine opened through a share link is on the machine list while the visit lasts; two real Genies over the
+ * Tynn #1299: a machine opened through a share link is on the machine list until the link is over; two real Genies over the
  * relay, on a TEST MACHINE only.
  *   node scripts/shared-listed-cdp.mjs <out>
  * The person pastes the link, is let in, finds the machine under "Shared with you", and opens it again from there: with its
@@ -139,6 +139,7 @@ try {
         } },
     });
     g.state.link = true; g.state.active = false;
+    g.state.until = new Date(Date.now() + 2 * 86_400_000).toISOString();
     await g.host.start(); await g.viewer.start();
     const mine = g.viewer.page;
     const whole = await until(async () => { const s = await g.host.page.evaluate(SHOWN); return s.workspaces.includes(OTHER) && s.workspaces.includes(WORKSPACE) ? s : null; }, 30_000);
@@ -210,13 +211,13 @@ try {
     check(!(await kept(mine, there.p)).includes(HOST_WORKSTATION), '6e-still-not-remembered');
 
     await uncover(mine);
-    // 7. THE VISIT IS OVER, WITH THE MENU OPEN.
+    // 7. THE LINK IS CANCELLED, WITH THE MENU OPEN.
     const open = await openMenu(mine, (s) => s.group === 'shared');
     check(open !== null, '7-CONTROL-listed-with-the-menu-open');
     g.revoke();
     const gone = await until(async () => { const s = await mine.evaluate(MENU, HOST_WORKSTATION); return s && s.group === null ? s : null; }, 45_000);
     check(gone !== null, '7b-it-leaves-while-the-menu-is-open', JSON.stringify(gone ?? await mine.evaluate(MENU, HOST_WORKSTATION)));
-    await mine.shot(join(OUT, '7-the-visit-is-over.png'));
+    await mine.shot(join(OUT, '7-the-link-is-over.png'));
     await closeMenu(mine);
     const after = await openMenu(mine);
     check(after !== null && after.group === null, '7c-opened-again-it-is-not-there', JSON.stringify(after));

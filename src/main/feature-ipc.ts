@@ -1,5 +1,6 @@
 import { applyMachineFeatureAction, machineFeatureSnapshot } from './feature-machine.js';
-import type { GenieMailList, GenieMailMessage, GenieMailPictures } from '../core/genie-mail-inbox.js';
+import type { GenieMailList } from '../core/genie-mail-inbox.js';
+import type { GenieMailDone } from '../core/genie-mail-keep.js';
 import { applyToolchainCoreFeatureAction, toolchainSection } from './feature-toolchain.js';
 export { toolchainSection, toolchainStateFrom } from './feature-toolchain.js';
 import { applyHostingFeatureAction, hostingFeatureSnapshot } from './feature-hosting.js';
@@ -191,6 +192,8 @@ export interface FeaturePorts {
             installVcRuntime?(version: string): Promise<{ ok: true } | { ok: false; reason: string; outcome?: 'declined' | 'no-answer' | 'restart' | 'failed' | 'not-ready' }>;
             applyDue?(progress: (step: string | null) => void): Promise<{ updated: string[]; failed: Array<{ version: string; reason: string }> }>;
         };
+        /** The vendors' lists of versions, read again now (Tynn #984, main/language-release-feed.ts). Never rejects. */
+        languages?: { read(langs?: readonly DefaultLang[]): Promise<void> };
         /** Genie's own Node (main/node-versions.ts): nodejs.org zips, checksum-verified, under its toolchain directory. */
         node?: {
             list(): Promise<NodeVersionsView>;
@@ -352,12 +355,9 @@ export interface FeatureState {
     inboxSearch?: InboxSearchResult | null;
     /** Transient: a decided question's record an `inbox.question` action asked for, served once. */
     servedQuestion?: { id: string; record: AskedRecord | null } | null;
-    /** Transient (Tynn #1135): the Genie Mail list a `mail.list` action asked for, served in its answer only. */
+    /** Transient (Tynn #1431): what came of deleting mail or marking it read, and the list after it, served in the answer only. */
     mailList?: GenieMailList | null;
-    /** Transient (Tynn #1135): the message a `mail.read` action opened, served in its answer only. */
-    mailMessage?: GenieMailMessage | null;
-    /** Transient (Tynn #1247): the remote pictures a `mail.pictures` action asked for, served in its answer only. */
-    mailPictures?: GenieMailPictures | null;
+    mailDone?: GenieMailDone | null;
 }
 
 /** What the machine-PATH card shows: whether it is applied, where, and exactly what would change. */

@@ -14,6 +14,7 @@ import {
     parseRules,
     proposalNow,
     proposalRejectBody,
+    ruleLabel,
     rulesActionRequest,
     rulesEditBody,
     type RulesOwnerView,
@@ -81,9 +82,11 @@ const CATALOGUE = {
     wip_states: ['running', 'blocked', 'awaiting_review'],
     permissions: [{ key: 'permissions.start', action: 'start', label: 'Start work' }, { key: 'permissions.finish', action: 'finish', label: 'Finish work' }],
     approval_surfaces: [{ surface: 'work.slice', label: 'Slices' }],
-    approval_actions: ['start', 'accept'],
+    // Tynn #1400: not every action is asked on every surface; `overridable` names each approval there is.
+    approval_actions: ['start', 'finish', 'restart'],
     approval_levels: [{ value: 'none', label: 'No approval' }, { value: 'owner', label: 'The owner approves' }],
-    overridable: ['tier.ceiling', 'wip.limit', 'wip.per_agent', 'permissions.*', 'approvals.*'],
+    overridable: ['tier.ceiling', 'wip.limit', 'wip.per_agent', 'permissions.start', 'permissions.finish',
+        'approvals.default', 'approvals.work.slice.default', 'approvals.work.slice.start', 'approvals.work.slice.finish'],
 };
 const ev = (key: string, value: unknown, source: string, scope: string, revision: number | null = null) => ({ key, value, source, scope, revision });
 /** GET /rules (rules.v1). */
@@ -205,8 +208,32 @@ describe('the core reads Tynn\'s rules', () => {
 
     it('overridableKeys is the catalogue\'s overridable keys, permissions and the approval grid, as tynn.ai lists them', () => {
         expect(overridableKeys(view().catalogue).map((k) => k.key)).toEqual([
-            'tier.ceiling', 'wip.limit', 'permissions.start', 'permissions.finish', 'approvals.default', 'approvals.work.slice.default', 'approvals.work.slice.start', 'approvals.work.slice.accept',
+            'tier.ceiling', 'wip.limit', 'permissions.start', 'permissions.finish', 'approvals.default', 'approvals.work.slice.default', 'approvals.work.slice.start', 'approvals.work.slice.finish',
         ]);
+    });
+
+    it('a name of the approval grid that Tynn does not list as overridable is not offered: nothing reads it (Tynn #1400)', () => {
+        const c = view().catalogue;
+        expect(c.approvalActions).toContain('restart');
+        expect(overridableKeys(c).map((k) => k.key)).not.toContain('approvals.work.slice.restart');
+        const one = { ...c, overridable: ['permissions.finish'] };
+        expect(overridableKeys(one).map((k) => k.key)).toEqual(['permissions.finish']);
+    });
+
+    it('a Tynn that lists them by prefix still has the whole grid offered', () => {
+        const c = { ...view().catalogue, overridable: ['wip.limit', 'permissions.*', 'approvals.*'] };
+        expect(overridableKeys(c).map((k) => k.key)).toEqual([
+            'wip.limit', 'permissions.start', 'permissions.finish', 'approvals.default', 'approvals.work.slice.default', 'approvals.work.slice.start', 'approvals.work.slice.finish', 'approvals.work.slice.restart',
+        ]);
+    });
+
+    it('an override stored under a name that is no longer offered keeps its label, so it can be told apart and cleared', () => {
+        const c = view().catalogue;
+        expect(ruleLabel(c, 'approvals.work.slice.restart')).toBe('Approvals: Slices, restart');
+        expect(ruleLabel({ ...c, overridable: ['wip.limit'] }, 'permissions.start')).toBe('Allowed: Start work');
+        // An action Tynn's list no longer has at all.
+        expect(ruleLabel(c, 'approvals.work.slice.claim')).toBe('Approvals: Slices, claim');
+        expect(ruleLabel(c, 'approvals.work.other.claim')).toBe('approvals.work.other.claim');
     });
 
     it('effectiveRows gives an agent in a repository every rule with its value and source, sorted by key', () => {
@@ -371,6 +398,7 @@ describe('the panel', () => {
         submit('[data-override-form]');
         expect(onAction).toHaveBeenLastCalledWith({ action: 'rules.override.select', body: { agent_id: 'a1', repository_id: 'r1', key: 'permissions.start', reason: 'Lets it start here', expected_revision: 7 } });
         // Only overridable keys are offered.
+        expect([...($('[data-override-form] [data-override-key]') as HTMLSelectElement).options].map((o) => o.value)).not.toContain('approvals.work.slice.restart');
         expect([...($('[data-override-form] [data-override-key]') as HTMLSelectElement).options].map((o) => o.value)).not.toContain('claim.mode');
     });
 

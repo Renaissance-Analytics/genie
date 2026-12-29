@@ -2,16 +2,19 @@ import { rename } from 'node:fs/promises';
 import { alertsBetween, finishAlerts, type Alert, type AlertSnapshot } from '../core/alert-diff.js';
 import { ALERT_KINDS, type AlertKind } from '../core/alerts.js';
 import {
+    activityClearOf,
     activityLogOf,
     activityPersonOf,
     activitySeeOf,
     logAdd,
+    logClear,
     logCuesFor,
     logDeck,
     logOver,
     logPrune,
     logSee,
     reusesDeckId,
+    type ActivityCleared,
     type ActivityLogState,
     type ActivityScope,
     type ActivitySee,
@@ -27,6 +30,7 @@ import { COMPLIANCE_DECK_PREFIX } from '../core/compliance/consent.js';
 import { firstTynnDeckId, TYNN_APPROVAL_DECK_PREFIX } from '../core/tynn-approvals.js';
 import { toolchainSecurityAlerts } from '../core/toolchain-alerts.js';
 import type { ToolStatus } from '../core/toolchain.js';
+import { whyNot } from './persons-file.js';
 import { readJson, writeJsonAtomic } from './store.js';
 
 export { ACTIVITY_LOG_METHODS, type ActivityLogMethod };
@@ -102,6 +106,30 @@ export class ActivityLogStore {
         return this.#apply(logSee(logPrune(this.#state, this.#now()), person, what, scope));
     }
 
+    /**
+     * `ids` off `person`'s list (Tynn #1481), of what `scope` reaches. ON DISK FIRST, then said: the person is told it is cleared, so a
+     * file that cannot be written clears nothing and says why. What happens during that write is kept: the clear is made again
+     * on the log as it is by then, and the write that event asked for has both.
+     */
+    clear(person: string, ids: readonly string[], scope: ActivityScope = null): Promise<ActivityCleared> {
+        if (!this.#writes) return Promise.resolve({ ok: false, reason: 'Nothing was cleared: Genie could not read its activity file when it started, so it saves nothing to it.' });
+        const done = this.#flush.then(async (): Promise<ActivityCleared> => {
+            const next = logClear(logPrune(this.#state, this.#now()), person, ids, scope);
+            if (next.cleared === this.#state.cleared) return { ok: true };
+            try {
+                await writeJsonAtomic(this.#file, next);
+            } catch (error) {
+                this.#log(`the activity log could not be written: ${error instanceof Error ? error.message : String(error)}`);
+                return { ok: false, reason: `Nothing was cleared: Genie's activity file ${whyNot('written', error)}.` };
+            }
+            this.#state = logClear(this.#state, person, ids, scope);
+            this.#say();
+            return { ok: true };
+        });
+        this.#flush = done.then(() => undefined);
+        return done;
+    }
+
     /** The Deck as it is now: the rows of items that left it are seen, by everyone ({@link logDeck}). */
     deck(present: ReadonlySet<string>, gone: (row: NewCue) => boolean): boolean {
         return this.#apply(logDeck(this.#state, present, gone));
@@ -135,10 +163,14 @@ export class ActivityLogStore {
         if (next === this.#state) return false;
         this.#state = next;
         this.#persist();
+        this.#say();
+        return true;
+    }
+
+    #say(): void {
         for (const listener of [...this.#listeners]) {
             try { listener(); } catch (error) { this.#log(`an activity log listener failed: ${error instanceof Error ? error.message : String(error)}`); }
         }
-        return true;
     }
 
     /** One write in flight and at most one waiting: the waiting one writes the state as it is when its turn comes. */
@@ -160,6 +192,7 @@ export class ActivityLogStore {
 export interface ActivityLogPort {
     list(context?: CallContext): SoundCue[] | null;
     see(what: ActivitySee, context?: CallContext): boolean;
+    clear(ids: readonly string[], context?: CallContext): Promise<ActivityCleared>;
     probe?(input: unknown, context?: CallContext): boolean;
 }
 
@@ -168,11 +201,12 @@ export interface ActivityLogPort {
  * is its own, and reaches only its workspace's rows. A call with no context is nobody's (RESTRICTED_CALL_CONTEXT: it
  * reaches no workspace). `probe` (the test VMs' door) is taken only from this machine's own window.
  */
-export function activityLogPortOf(store: Pick<ActivityLogStore, 'see' | 'cuesFor'>, probe?: (input: unknown) => boolean): ActivityLogPort {
+export function activityLogPortOf(store: Pick<ActivityLogStore, 'see' | 'clear' | 'cuesFor'>, probe?: (input: unknown) => boolean): ActivityLogPort {
     const who = (context: CallContext | undefined) => { const c = context ?? RESTRICTED_CALL_CONTEXT; return { person: activityPersonOf(c), scope: c.workspaceId }; };
     return {
         list: (context) => { const w = who(context); return store.cuesFor(w.person, w.scope); },
         see: (what, context) => { const w = who(context); return store.see(w.person, what, w.scope); },
+        clear: (ids, context) => { const w = who(context); return store.clear(w.person, ids, w.scope); },
         ...(probe ? { probe: (input: unknown, context?: CallContext) => context?.origin === 'local-window' && probe(input) } : {}),
     };
 }
@@ -181,7 +215,7 @@ export function isActivityLogMethod(method: string): method is ActivityLogMethod
     return (ACTIVITY_LOG_METHODS as readonly string[]).includes(method);
 }
 
-/** One activity-log call, checked. A host with no log answers no history (`null`) and nothing seen (`false`). */
+/** One activity-log call, checked. A host with no log answers no history (`null`), nothing seen (`false`), and why nothing was cleared. */
 export async function answerActivityLog(port: ActivityLogPort | undefined, method: ActivityLogMethod, args: readonly unknown[], context?: CallContext): Promise<unknown> {
     switch (method) {
         case 'activityLog.list':
@@ -189,6 +223,11 @@ export async function answerActivityLog(port: ActivityLogPort | undefined, metho
         case 'activityLog.see': {
             const what = activitySeeOf(args[0]);
             return what !== null && port ? port.see(what, context) : false;
+        }
+        case 'activityLog.clear': {
+            const ids = activityClearOf(args[0]);
+            if (ids === null) return { ok: false, reason: 'Nothing was cleared: no row was named.' } satisfies ActivityCleared;
+            return port ? port.clear(ids, context) : ({ ok: false, reason: 'Nothing was cleared: Genie is still starting. Try again in a moment.' } satisfies ActivityCleared);
         }
         case 'activityLog.probe':
             return port?.probe ? port.probe(args[0], context) : false;

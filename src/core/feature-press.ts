@@ -43,6 +43,9 @@ export const FEATURE_PRESSES = {
     'mail.read': quiet,
     'mail.pictures': quiet,
     'mail.setUp': { long: true },
+    'mail.whose': quiet,
+    'mail.delete': {},
+    'mail.readAll': {},
     'issueWatch.refresh': workspace,
     'storage.measure': workspace,
     'storage.trash': { ids: (a) => [a.workspaceId, a.itemId] },
@@ -117,6 +120,7 @@ export const FEATURE_PRESSES = {
     'toolchain.check': { long: true },
     'toolchain.checkUpdates': { ids: (a) => [a.tool], long: true },
     'toolchain.stopCheck': { now: true },
+    'toolchain.readVersions': { ids: (a) => [a.lang], long: true },
     'toolchain.update': { ...once, ids: (a) => [a.tool, a.version], long: true },
     'toolchain.install': { ...once, ...tool, long: true },
     // The line itself says which one it is: a file can hold two.

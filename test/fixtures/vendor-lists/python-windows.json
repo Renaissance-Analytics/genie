@@ -1,0 +1,115 @@
+{
+ "versions": [
+  {
+   "schema": 1,
+   "id": "pythoncore-3.16-64",
+   "sort-version": "3.16.0a3",
+   "company": "PythonCore",
+   "tag": "3.16-dev-64",
+   "url": "https://www.python.org/ftp/python/3.16.0/python-3.16.0a3-amd64.zip",
+   "hash": {
+    "sha256": "e40b90123871789cb09c6aef6146a70245e5d6183bcce641605fadefa0b11371"
+   }
+  },
+  {
+   "schema": 1,
+   "id": "pythoncore-3.16-arm64",
+   "sort-version": "3.16.0a3",
+   "company": "PythonCore",
+   "tag": "3.16-dev-arm64",
+   "url": "https://www.python.org/ftp/python/3.16.0/python-3.16.0a3-arm64.zip",
+   "hash": {
+    "sha256": "06ccbfd2766f863c0dce19d3593da55ad6cf5de943dad65d0b0e0230cd2530d8"
+   }
+  },
+  {
+   "schema": 1,
+   "id": "pythoncore-3.15-64",
+   "sort-version": "3.15.3",
+   "company": "PythonCore",
+   "tag": "3.15-64",
+   "url": "https://www.python.org/ftp/python/3.15.3/python-3.15.3-amd64.zip",
+   "hash": {
+    "sha256": "dbc2e800084e725942726e67cc8d9e65574b3c8287f3f09bb89429a8ac284307"
+   }
+  },
+  {
+   "schema": 1,
+   "id": "pythoncore-3.15-arm64",
+   "sort-version": "3.15.3",
+   "company": "PythonCore",
+   "tag": "3.15-arm64",
+   "url": "https://www.python.org/ftp/python/3.15.3/python-3.15.3-arm64.zip",
+   "hash": {
+    "sha256": "03becc99229661c63f8b4794de7f462f1f4514be6f12ed31e38ed92dabea1bda"
+   }
+  },
+  {
+   "schema": 1,
+   "id": "pythoncore-3.14-64",
+   "sort-version": "3.14.11",
+   "company": "PythonCore",
+   "tag": "3.14-64",
+   "url": "https://www.python.org/ftp/python/3.14.11/python-3.14.11-amd64.zip",
+   "hash": {
+    "sha256": "3cc72b5a42e613a1927f9fcf8c595760164fb488ec86db37bda4d6c6f0e75d6e"
+   }
+  },
+  {
+   "schema": 1,
+   "id": "pythoncore-3.14-arm64",
+   "sort-version": "3.14.11",
+   "company": "PythonCore",
+   "tag": "3.14-arm64",
+   "url": "https://www.python.org/ftp/python/3.14.11/python-3.14.11-arm64.zip",
+   "hash": {
+    "sha256": "4aebca86f3c049fbea42fc3b22991b5e8db01e6f9ec705e9d7b1253c649039af"
+   }
+  },
+  {
+   "schema": 1,
+   "id": "pythoncore-3.13-64",
+   "sort-version": "3.13.17",
+   "company": "PythonCore",
+   "tag": "3.13-64",
+   "url": "https://www.python.org/ftp/python/3.13.17/python-3.13.17-amd64.zip",
+   "hash": {
+    "sha256": "b26ca4b4ee51e157836049934d2b8eabd55939be296f3130254251b6df96ec2f"
+   }
+  },
+  {
+   "schema": 1,
+   "id": "pythoncore-3.13-arm64",
+   "sort-version": "3.13.17",
+   "company": "PythonCore",
+   "tag": "3.13-arm64",
+   "url": "https://www.python.org/ftp/python/3.13.17/python-3.13.17-arm64.zip",
+   "hash": {
+    "sha256": "43b2c7f1c74bdbe4523e93ff9107d5a4506fb89c9440407323ba39e437ae459f"
+   }
+  },
+  {
+   "schema": 1,
+   "id": "pythoncore-3.12-64",
+   "sort-version": "3.12.10",
+   "company": "PythonCore",
+   "tag": "3.12-64",
+   "url": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.zip",
+   "hash": {
+    "sha256": "8649692de846c56a7189d6dae5c322ab20deb1b5908b6f39426b62a36f39415d"
+   }
+  },
+  {
+   "schema": 1,
+   "id": "pythoncore-3.12-arm64",
+   "sort-version": "3.12.10",
+   "company": "PythonCore",
+   "tag": "3.12-arm64",
+   "url": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-arm64.zip",
+   "hash": {
+    "sha256": "20a5b1a707d899ffdfc5e3086d7372f7cc95eeea344d48ae256047cb7075cf63"
+   }
+  }
+ ],
+ "next": "index-windows-recent.json"
+}
