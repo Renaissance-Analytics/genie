@@ -22,7 +22,7 @@ import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync,
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
-import { READ_TITLE_BAR, buttonsAsTheyAre, buttonsFollow, titleBarWhole } from './title-bar-read.mjs';
+import { READ_TITLE_BAR, TITLE_BAR_AT_REST, buttonsAsTheyAre, buttonsFollow, titleBarWhole } from './title-bar-read.mjs';
 
 const WIN = process.platform === 'win32', MODE = process.argv[2], OUT = resolve(process.argv[3] ?? 'ci-out/title-bar-1317'), PORT = 9551, INSPECT = 9552, started = Date.now(), sessions = [], checks = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -163,7 +163,7 @@ try {
         // Between those sizes too: a wrong pixel in what the bar measures shows only in a few widths.
         const wrong = []; let sizes = 0;
         for (let width = 1440; width >= 480; width -= 8) {
-            await page.send('Emulation.setDeviceMetricsOverride', { width, height: 820, deviceScaleFactor: 1, mobile: false }); await sleep(150);
+            await page.send('Emulation.setDeviceMetricsOverride', { width, height: 820, deviceScaleFactor: 1, mobile: false }); await sleep(150); await page.evaluate(TITLE_BAR_AT_REST);
             const b = await page.evaluate(READ_TITLE_BAR); sizes++;
             if (b.width !== width || !titleBarWhole(b)) wrong.push(b);
         }

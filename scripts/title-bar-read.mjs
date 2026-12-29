@@ -20,6 +20,13 @@ export async function buttonsFollow(page) {
 /** As the window says it again. */
 export const buttonsAsTheyAre = () => { delete navigator.windowControlsOverlay?.getTitlebarAreaRect; window.dispatchEvent(new Event('resize')); return true; };
 
+/** A button changes over 200 ms, also from seen to hidden: until then the page still says of one that went away that it is seen. */
+export const TITLE_BAR_AT_REST = async () => {
+    const changing = document.querySelector('[data-title-bar]').getAnimations({ subtree: true }).filter((a) => a instanceof CSSTransition);
+    await Promise.allSettled(changing.map((a) => a.finished));
+    return changing.length;
+};
+
 export const READ_TITLE_BAR = () => {
     const bar = document.querySelector('[data-title-bar]'), box = bar.getBoundingClientRect(), inset = Number(bar.getAttribute('data-controls-inset'));
     const drawn = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && getComputedStyle(el).visibility === 'visible'; };
