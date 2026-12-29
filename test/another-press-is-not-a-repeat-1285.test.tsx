@@ -62,7 +62,7 @@ describe('while picked mails are being deleted', () => {
         let here = ['m1', 'm2', 'm3'];
         const removed: string[][] = [], answers: Array<() => void> = [];
         const list = (): GenieMailList => ({ items: here.map(item), total: here.length, unread: 0, show: null, groups: [{ id: '', name: 'No workspace', count: here.length, unread: 0 }] });
-        const remove = (ids: readonly string[]) => { removed.push([...ids]); return new Promise<MailCame>((done) => { answers.push(() => { here = here.filter((id) => !ids.includes(id)); done({ done: { did: 'delete', asked: ids.length, left: 0 }, list: list() }); }); }); };
+        const remove = (ids: readonly string[]) => { removed.push([...ids]); return new Promise<MailCame>((done) => { const end = () => { here = here.filter((id) => !ids.includes(id)); done({ done: { did: 'delete', asked: ids.length, left: 0 }, list: list() }); }; answers.push(end); open.push(end); }); };
         await show(<GenieMailPage changed={1} openId={null} now={0} onOpen={() => {}} list={async () => list()} whose={async () => ({ all: here, none: here, workspaces: [] })} remove={remove}
             readAll={async () => ({ done: { did: 'read', asked: 0, left: 0 }, list: list() })} read={async (id) => ({ ...item(id), cc: [], text: '', htmlOnly: false, attachmentFiles: [] })} />);
         await press('[data-action="mail-pick"]');
