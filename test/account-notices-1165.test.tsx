@@ -115,6 +115,12 @@ describe('one notice for one sign-in that failed', () => {
         expect(withoutAbout(list, ['z'])).toBe(list);
         expect(goneKeys([], ['x'])).toEqual([]);
     });
+    it('Install pressed for the program it needs takes its notice away, which said that the program is missing; one that is not being installed keeps it (Tynn #752)', async () => {
+        const { waitingFailures } = await import('../src/renderer/alert-list.js');
+        expect(waitingFailures([{ key: 'x', installing: true }, { key: 'y' }])).toEqual(['y']);
+        expect(waitingFailures(undefined)).toEqual([]);
+        expect(readFileSync(join(__dirname, '..', 'src/renderer/App.tsx'), 'utf8')).toContain('const now = waitingFailures(signInFailures);');
+    });
 });
 
 describe('"is signed in" is not left beside an account its provider has refused (Tynn #1333)', () => {

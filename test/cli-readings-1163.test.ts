@@ -235,7 +235,7 @@ describe('genie-host', () => {
 
     it('does every update and repair of a CLI, the start’s and the person’s, inside cliReadings.updating', () => {
         expect(code).toMatch(/toolchain: withCliReadings\(startupToolchain\)/);
-        expect(code).toMatch(/withCliReadings\(nativeToolchain\)/);
+        expect(code).toMatch(/withCliReadings\(withCloudPrograms\(nativeToolchain, cloudPrograms\)\)/);
         expect(code.match(/cliReadings\.updating\(/g)).toHaveLength(2);
     });
 });

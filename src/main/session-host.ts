@@ -33,7 +33,7 @@ import { barredProgram, opensDesktopApp, providerOnPath, providerProgramProblem,
 import { barredFile } from './barred-file.js';
 import { providerChoiceFile, readProviderChoice } from './provider-choice.js';
 import { deferredDriverFactory } from './deferred-driver.js';
-import { McpPreparationError } from './mcp-preparation-error.js';
+import { McpPreparationError, StartRefusal } from './mcp-preparation-error.js';
 import { mcpOffFor, sameMcpServer } from '../core/agent-mcp.js';
 import { skillPolicyOptions } from '../core/agent-skill-switches.js';
 import { CLAUDE_COMMAND_TOOLS } from '../core/claude-tools.js';
@@ -201,6 +201,8 @@ import { promptDeliveries, type PromptAction, type PromptDelivery } from '../cor
 import { isProviderCommand, slashCommandOf, unsupportedSlashCommand } from '../core/provider-commands.js';
 import { lastNumberedTurn, numberRow, numberTurns } from '../core/turn-numbers.js';
 import { codexThreadIn } from './codex-threads.js';
+import { choosesProvider, cloudModels, modelOn, modelUsedWords } from '../core/cloud-accounts.js';
+import { cloudLaunchOptions, whoPaysProblem } from './cloud-launch.js';
 import { genieRoot, legacyProviderHomes, sessionsDir, userHome } from './paths.js';
 import type { StartWhy } from '../core/start-why.js';
 
@@ -237,8 +239,8 @@ export type DriverFor = (record: AgentRecord, cwd: string, resumeSessionId: stri
  * reach the agent, and nothing else Genie's environment holds does. None = no options, the provider's default.
  */
 export function serviceEnvDriverOptions(serviceEnv: Readonly<Record<string, string>>): { parentEnv?: Readonly<Record<string, string | undefined>>; allowEnv?: readonly string[] } {
-    // Account selection belongs to the host, never a workspace's .env or managed-service override.
-    const services = Object.fromEntries(Object.entries(serviceEnv).filter(([key]) => !/^(CLAUDE_CONFIG_DIR|CODEX_HOME)$/i.test(key)));
+    // Account selection belongs to the host, never a workspace's .env or managed-service override: which folder, and which provider (Tynn #752).
+    const services = Object.fromEntries(Object.entries(serviceEnv).filter(([key]) => !choosesProvider(key)));
     const names = Object.keys(services);
     if (names.length === 0) return {};
     return { parentEnv: { ...process.env, ...services }, allowEnv: names };
@@ -535,6 +537,7 @@ function realCliOptions(provider: string): { binary?: string; binaryArgs?: reado
 export const realListModels = (provider: Parameters<ListProviderModels>[0], account?: ProviderAccountHome): ReturnType<ListProviderModels> => {
     const problem = providerStartProblem(provider);
     if (problem !== null) return Promise.reject(new Error(problem));
+    if (account?.cloud) return Promise.resolve(cloudModels(account.cloud));
     return listModels(provider, listModelsOptionsFor(provider, process.env, { execPath: process.execPath, electron: Boolean(process.versions.electron) }, undefined, account));
 };
 
@@ -650,10 +653,17 @@ export function realThreadInAccount(threadId: string, configDir: string | null, 
     try { return readdirSync(join(home, 'projects')).length === 0 ? 'absent' : existence; } catch { return existence; }
 }
 
+/** The agent, with the model it had chosen as the account it runs on names it (Tynn #752). */
+export function onCloud<T extends { readonly model?: string | undefined }>(record: T, account: Pick<AccountRecord, 'cloud'> | undefined): T {
+    const { model, changed } = modelOn(record.model, account?.cloud);
+    return changed ? { ...record, model } : record;
+}
+
 export const realDriverFor: DriverFor = (record, cwd, resumeSessionId, extras) => {
     // Said in Genie's words, naming the file, before the driver refuses in its own.
-    const problem = providerStartProblem(record.provider);
-    if (problem !== null) return () => { throw new Error(problem); };
+    const account = extras?.account;
+    const problem = providerStartProblem(record.provider) ?? (account?.cloud ? whoPaysProblem({ label: account.label, place: account.cloud, cwd, configDir: account.configDir ?? null }) : null);
+    if (problem !== null) return () => { throw new StartRefusal(problem); };
     const resume = resumeSessionId ? { resumeSessionId } : {};
     const mcp = extras?.mcpServers && extras.mcpServers.length > 0 ? { mcpServers: extras.mcpServers } : {};
     // The workspace's managed-service variables, by allow-list (serviceEnvDriverOptions) — nothing else Genie holds.
@@ -663,7 +673,7 @@ export const realDriverFor: DriverFor = (record, cwd, resumeSessionId, extras) =
 
     switch (record.provider) {
         case 'claude':
-            return (options) => new ClaudeDriver({ ...claudeOptionsFor(record, cwd, resumeSessionId), ...launch, ...claudeDriverAccountOptions(extras?.account),...claudeTrustOptions(extras?.untrusted ?? null), ...mcp, ...mcpPolicyOptions(record, extras?.mcpServers ?? [], extras?.workspaceMcpOff ?? []), ...skillPolicyOptions('claude', record) }, driverEvents(withToolSetting(options.events, {
+            return (options) => new ClaudeDriver({ ...claudeOptionsFor(onCloud(record, extras?.account), cwd, resumeSessionId), ...cloudLaunchOptions(extras?.account?.cloud, launch), ...claudeDriverAccountOptions(extras?.account),...claudeTrustOptions(extras?.untrusted ?? null), ...mcp, ...mcpPolicyOptions(record, extras?.mcpServers ?? [], extras?.workspaceMcpOff ?? []), ...skillPolicyOptions('claude', record) }, driverEvents(withToolSetting(options.events, {
                 cwd,
                 home: userHome(),
                 root: genieRoot(),
@@ -1704,6 +1714,7 @@ export class SessionHost {
             ...(this.#onHeadroom ? { onHeadroom: (room: Headroom) => this.#onHeadroom!(record.provider, room, { ...this.#readingAccount(entry), runId }) } : {}),
             // Whose limit a rate-limit row is (Tynn #1084): the account this run is on when the reading comes.
             ...(entry.account ? { readingAccountLabel: () => this.#accountOn(entry)?.label ?? null } : {}),
+            ...(entry.account?.cloud ? { modelUsed: ((place, label) => (model: string) => modelUsedWords(record.model, model, place, label))(entry.account.cloud, entry.account.label) } : {}),
             ...(this.#saveNote ? { saveNote: (room: Headroom | null) => this.#saveNote!(record.provider, this.#readingAccount(entry).accountId, room) } : {}),
             onMcpServers: (reports) => this.#onMcpServers?.(record.id, reportedAsGiven(reports, given)),
             onRestartForQueue: () => this.#restartForQueue(record, cwd),
@@ -1956,6 +1967,11 @@ export class SessionHost {
         }
     }
 
+    /** The folders a provider's agents run in now, and their workspaces (Tynn #752): what a switch to a cloud account looks at first. */
+    foldersOf(provider: string): Array<{ readonly workspace: string; readonly cwd: string }> {
+        return [...this.#running.values()].flatMap(({ provider: on, startRecord, cwd }) => (on === provider && startRecord !== undefined && cwd !== undefined ? [{ workspace: startRecord.workspaceId, cwd }] : []));
+    }
+
     /**
      * HOW MANY RUNS ARE IN AN ACCOUNT'S FOLDER NOW (Tynn #1011): every run launched there, whichever account is active
      * (after a switch an agent stays in the old account's folder until its turn is over), and one that is still stopping or
@@ -1998,6 +2014,11 @@ export class SessionHost {
      * never dictate agent operations, only rate limits." Every running agent of the provider moves to the new account within
      * moments, busy ones too (Tynn #1248, core/account-move.ts: at the end of the call it is in).
      */
+    /** The model each running agent of the provider had chosen (Tynn #752); none for one that chose none. */
+    modelsOf(provider: string): Array<string | undefined> {
+        return [...this.#running].flatMap(([id, entry]) => (entry.provider === provider ? [(this.#currentRecord?.(id) ?? entry.startRecord)?.model] : []));
+    }
+
     /** The provider's agents running now, on whichever account (Tynn #1205): the ones a switch is for. */
     runningOf(provider: string): number {
         return [...this.#running.values()].filter((entry) => entry.provider === provider).length;

@@ -1,5 +1,6 @@
 import type { AccountRecord, ProviderAccountHome } from '../core/accounts.js';
 import type { AgentId, AgentRecord } from '../core/identity.js';
+import { choosesCloud, choosesProvider, cloudEnv, type CloudPlace } from '../core/cloud-accounts.js';
 import { type Burst, type TakeOverProbe } from '../core/observed.js';
 import { randomUUID } from 'node:crypto';
 import { takeOverEnv } from '../core/take-over-env.js';
@@ -152,12 +153,13 @@ export class TakeOverHost {
         // different key and stays the terminal host's. This host is the one place that maps the two.
         const mcp = this.#mcp();
         const callerId = options.caller ?? `takeover_${randomUUID()}`;
-        let configDir: string | undefined;
+        let configDir: string | undefined, cloud: CloudPlace | undefined;
         if (this.#accountFor) {
             const account = this.#accountFor(record);
             if (!account || account.provider !== record.provider) return { ok: false, reason: 'The agent’s provider account is unavailable; repair its account before Take Over.' };
             // An account Genie added has a folder of its own (Tynn #1011, Codex #1190); the provider's main one names none (Tynn #753).
             configDir = account.configDir;
+            cloud = account.cloud;
             this.#chatReady?.(record);
             const refused = configDir !== undefined ? this.#prepareAccount?.(record, cwd) : null;
             if (typeof refused === 'string') return { ok: false, reason: refused };
@@ -167,9 +169,11 @@ export class TakeOverHost {
             ...(mcp === null ? {} : takeOverEnv({ mcpUrl: mcp.mcpUrl, token: mcp.token, terminalId: callerId })),
             ...(configDir === undefined ? {} : { [record.provider === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR']: configDir }),
         };
+        // On somebody's cloud (Tynn #752) it is that account's names alone that say who asks and who pays, as for its agents.
+        const paid = cloud === undefined ? {} : { env: { ...env, ...cloudEnv(cloud) }, without: Object.keys(process.env).filter((name) => (choosesProvider(name) || choosesCloud(name)) && !Object.hasOwn({ ...env, ...cloudEnv(cloud!) }, name)) };
         // A WORKSPACE terminal. There is no agent parameter to pass, which is the point.
         let opened: { id: string };
-        try { opened = this.#terminals.open({ workspaceId: record.workspaceId, cwd, command: tui, personal: true, limited: false, ...(env === undefined ? {} : { env }) }); }
+        try { opened = this.#terminals.open({ workspaceId: record.workspaceId, cwd, command: tui, personal: true, limited: false, ...(env === undefined ? {} : { env }), ...paid }); }
         catch (error) { return { ok: false, reason: takeOverRefused(error instanceof Error ? error.message : String(error)) }; }
         if (mcp !== null) this.#callers.set(callerId, { agentId: record.id, agentName: record.name, workspaceId: record.workspaceId, workspacePath: cwd });
         this.#live.set(record.id, { terminalId: opened.id, provider: record.provider, ...(configDir === undefined ? {} : { configDir }), startedAt: this.#clock(), lastOutputAt: null, bursts: [], noTynn: options.noTynn, ended: once(options.ended) });

@@ -1,12 +1,15 @@
 import { Badge, Button, Callout, Icon, Input } from '@particle-academy/react-fancy';
 import { useState } from 'react';
+import { CopyAnnounce, copyWords, useCopyText } from './CopyText.js';
+import { HostButton } from './HostButton.js';
 import { Acts } from '../only-look.js';
 import type { AccountsAction } from '../../core/account-settings.js';
 import { mismatchWords, type ClaudeAccountLive, type ClaudeSignInView } from '../../core/claude-accounts.js';
 
 /**
  * A SIGN-IN IN THE BROWSER (Tynn #1011): finish it there, or Cancel. A code field ONLY when the CLI asked for a pasted code;
- * Send hands it straight back to the CLI (Genie keeps it nowhere) and the field empties.
+ * Send hands it straight back to the CLI (Genie keeps it nowhere) and the field empties. A cloud account's page (Tynn #752) is opened from
+ * the window that is looked at, so its code can be read here first.
  */
 export function SignInPending({ signIn, onAct }: { signIn: ClaudeSignInView; onAct: ((action: AccountsAction) => Promise<unknown> | void) | undefined }) {
     const [code, setCode] = useState('');
@@ -18,7 +21,7 @@ export function SignInPending({ signIn, onAct }: { signIn: ClaudeSignInView; onA
     };
     return (
         <Callout color="blue" icon={<Icon name="log-in" size="sm" />} data-sign-in-pending={signIn.accountId}>
-            {signIn.state === 'code'
+            {signIn.by !== undefined ? <CloudSignInPage signIn={signIn} by={signIn.by} onAct={onAct} /> : signIn.state === 'code'
                 ? <p>Claude Code asks for the code from the sign-in page for {signIn.label}. Paste it here.</p>
                 : <p>Finish signing in to {signIn.label} in your browser.</p>}
             <Acts>{signIn.state === 'code' ? (
@@ -31,6 +34,24 @@ export function SignInPending({ signIn, onAct }: { signIn: ClaudeSignInView; onA
                 <Button type="button" size="xs" variant="ghost" data-action="sign-in-cancel" onClick={() => { void onAct?.({ kind: 'cancel-sign-in', id: signIn.accountId }); }}>Cancel</Button>
             </div></Acts>
         </Callout>
+    );
+}
+
+function CloudSignInPage({ signIn, by, onAct }: { signIn: ClaudeSignInView; by: string; onAct: ((action: AccountsAction) => Promise<unknown> | void) | undefined }) {
+    const { page } = signIn, { state, copy } = useCopyText();
+    if (!page) return <p>Asking {by} for its sign-in page…</p>;
+    return (
+        <>
+            <p>{page.code !== undefined ? `Sign in to ${signIn.label} on the page of ${by}, with this code.` : `Sign in to ${signIn.label} on the page of ${by}. It gives you a code: paste it here.`}</p>
+            <Acts><div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                {page.code !== undefined ? <>
+                    <code data-sign-in-page-code="" className="select-all text-sm font-semibold">{page.code}</code>
+                    <Button type="button" size="xs" variant="ghost" data-action="sign-in-copy-code" onClick={() => { void copy(page.code!); }}>{copyWords(state, 'Copy code')}</Button>
+                    <CopyAnnounce state={state} />
+                </> : null}
+                <HostButton action="accounts.open-sign-in" of={signIn.accountId} type="button" size="xs" icon="external-link" data-action="sign-in-open" run={() => onAct?.({ kind: 'open-sign-in', id: signIn.accountId })}>Open the sign-in page</HostButton>
+            </div></Acts>
+        </>
     );
 }
 

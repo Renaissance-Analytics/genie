@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { SpawnHostClient } from '../src/main/spawn-host-client.js';
-import type { ListedPty, SpawnFrame } from '../src/main/spawn-host-protocol.js';
+import type { ListedPty, SpawnChannel, SpawnFrame } from '../src/main/spawn-host-protocol.js';
+import { serveSpawnHost } from '../src/main/spawn-host-server.js';
+import type { PtySpawnOptions } from '../src/main/terminal-host.js';
 
 /**
  * THE SPAWN HOST OVER A LINK (the host split, P2.1: plan §11a). Under genie-host the spawn host is the HOST's child, and
@@ -24,6 +26,53 @@ function linked(options: { linkWaitMs?: number } = {}) {
 }
 
 const listed = (over: Partial<ListedPty> = {}): ListedPty => ({ id: 'term_x', pid: 4242, tag: { kind: 'process', processId: 'site:shop', workspaceId: 'ws' }, scrollback: 'listening\r\n', ...over });
+
+describe('a terminal that goes without some of Genie’s variables (Tynn #752)', () => {
+    const PAYS = 'CLAUDE_CODE_USE_VERTEX';
+    /** The real server, every frame as text on its way, in front of an engine that writes down what it was asked. */
+    function served() {
+        const opened: PtySpawnOptions[] = [], frames: SpawnFrame[] = [], toHost: Array<(f: SpawnFrame) => void> = [];
+        const channel: SpawnChannel = { send: (f) => frames.push(JSON.parse(JSON.stringify(f)) as SpawnFrame), onFrame: (l) => { toHost.push(l); }, onClose: () => {} };
+        const pty = { open: (o: PtySpawnOptions) => { opened.push(o); return { id: 'engine_1', pid: 42, shell: 'sh', scrollback: '' }; }, write: () => true, resize: () => true, kill: () => true, scrollback: () => '', onData: () => () => {}, onExit: () => () => {} };
+        serveSpawnHost(channel, { exec: (async () => ({})) as never, stream: (() => ({ stop() {} })) as never, pty });
+        return { opened, frames, take: (f: SpawnFrame) => { for (const l of toHost) l(JSON.parse(JSON.stringify(f)) as SpawnFrame); } };
+    }
+    it('the names go whole to the spawn host, which says as it starts that it takes them away', async () => {
+        const s = served(), { client, sent, answer } = linked();
+        for (const f of s.frames) client.linkFrame(f);
+        const up = client.linkUp(); answer('pty.list', []); await up;
+        client.ptyPort().open({ cwd: '/w', command: 'claude', without: [PAYS] });
+        s.take(sent.find((f) => f.kind === 'call' && f.method === 'pty.open')!);
+        expect(s.opened).toEqual([{ cwd: '/w', command: 'claude', without: [PAYS] }]);
+        expect(s.frames[0]).toMatchObject({ channel: 'host.ready', payload: { without: true } });
+    });
+    it('one that did not say so is asked for nothing, and one that comes after it is judged by its own word', async () => {
+        const { client, sent, answer } = linked(), pty = client.ptyPort(), opens = () => sent.filter((f) => f.kind === 'call' && f.method === 'pty.open').length;
+        const comes = async (payload: object) => { client.linkFrame({ kind: 'event', channel: 'host.ready', payload }); const up = client.linkUp(); answer('pty.list', []); await up; };
+        await comes({ protocol: 2, without: true });
+        pty.open({ cwd: '/w', without: [PAYS] });
+        expect(opens()).toBe(1);
+        client.linkDown('it exited');
+        await comes({ protocol: 2 });
+        expect(() => pty.open({ cwd: '/w', without: [PAYS] })).toThrow(/somebody else/);
+        expect(opens()).toBe(1);
+        // CONTROL: nothing to take away, nothing refused.
+        pty.open({ cwd: '/w', without: [] });
+        pty.open({ cwd: '/w' });
+        expect(opens()).toBe(3);
+    });
+    it('one asked for before the link was up is not started there either, and its end says why', async () => {
+        const { client, sent, answer } = linked(), pty = client.ptyPort(), said: string[] = [], ends: Array<[string, number]> = [], refused: string[] = [];
+        pty.onData((_id, data) => said.push(data)); pty.onExit((id, code) => ends.push([id, code])); pty.onRefused?.((_id, reason) => refused.push(reason));
+        const waits = pty.open({ cwd: '/w', without: [PAYS] });
+        client.linkFrame({ kind: 'event', channel: 'host.ready', payload: { protocol: 2 } });
+        const up = client.linkUp(); answer('pty.list', []); await up;
+        expect(sent.some((f) => f.kind === 'call' && f.method === 'pty.open')).toBe(false);
+        expect(ends).toEqual([[waits.id, -1]]);
+        expect([said.join(''), refused.join('')]).toEqual([expect.stringMatching(/somebody else/), expect.stringMatching(/somebody else/)]);
+        expect(pty.isLive?.(waits.id)).toBe(false);
+    });
+});
 
 describe('a spawn host reached over a link', () => {
     it('forks nothing, and a pty opened while the link is up goes over it with its tag', async () => {
