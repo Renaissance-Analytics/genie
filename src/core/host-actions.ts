@@ -8,7 +8,7 @@
  *   second restart, removal or install is not the first one's answer.
  *
  * test/host-actions-1285.test.ts reads the whole renderer: a new button that asks the host for something without being one of these
- * (components/HostButton.tsx) fails it, and it names, by file, those that do not say it yet.
+ * (components/HostButton.tsx, components/HostChoice.tsx) fails it, and it names, by file, those that do not say it yet.
  */
 export interface HostAction {
     readonly shows: 'answer' | 'progress';
@@ -22,14 +22,28 @@ const progress: HostAction = { shows: 'progress', again: false };
 const opening: HostAction = { shows: 'progress', again: true };
 
 export const HOST_ACTIONS = {
+    'agent.choose-program': check,
     'agent.delete': answer,
+    // Its login window is brought up when it is open already.
+    'agent.diagnose': check,
+    'agent.models': check,
     'agent.mount': answer,
+    // What goes and what stays, read before anything is done.
+    'agent.preview-delete': check,
+    'agent.restart': answer,
     // Tynn answers a second one as it did the first (Tynn #1275).
     'agent.restore': check,
     'agent.settle-delete': check,
+    // Set again to the same, it is the same: safe. Shown as saving until the agent has it (components/HostChoice.tsx).
+    'agent.setting': check,
+    'agent.sign-in': check,
     'agent.start': answer,
+    'agent.save-chat': check,
+    // Repairs, updates or installs what the start needs, then starts it: minutes, so the host says when it is under way.
+    'agent.start-fix': progress,
     'agent.stop': answer,
     'agent.stop-turn': progress,
+    'agent.switch-provider': answer,
     'agent.resume-limit': answer,
     'agent.account-retry': answer,
     // Asked again it is "settled already": safe.
@@ -49,6 +63,17 @@ export const HOST_ACTIONS = {
     'access.add-again': check,
     // It may wait 45 s for a handoff.
     'agent.unmount': answer,
+    // Each done already is done, and says so: a sign-in that ended, a name that is set, an account that went (Tynn #1285).
+    'accounts.cancel-sign-in': check,
+    'accounts.dismiss-left': check,
+    // An agent that is on its way already is left alone: safe.
+    'accounts.move-now': check,
+    'accounts.remove': check,
+    'accounts.rename': check,
+    'accounts.send-code': check,
+    'accounts.sign-in': check,
+    // What follows a switch, and a plugin's server on the other accounts.
+    'accounts.setting': check,
     'accounts.dismiss-offer': answer,
     // Read again it may cost again (Tynn #1205). Answered at once; the reading is under way until its result is there.
     'accounts.read-usage': progress,
@@ -65,8 +90,6 @@ export const HOST_ACTIONS = {
     'accounts.install-program': opening,
     // Asked again it finds what the first one wrote (Tynn #1462).
     'accounts.set-up-profile': check,
-    // An agent that is on its way already is left alone: safe.
-    'accounts.move-now': check,
     // An entry of a .codex/config.toml that Genie switched off (Tynn #1246).
     // Asked again it is "back already", and nothing is written: safe.
     'codex.put-back': check,
@@ -81,7 +104,12 @@ export const HOST_ACTIONS = {
     'mail.keep': check,
     'mail.save': check,
     'mcp.retry': progress,
+    // One that is no longer waiting is not discarded twice.
+    'queue.discard': check,
+    'queue.send-all': progress,
     'repo.locate': check,
+    // Set again to the same, it is the same. `of` is the setting's key.
+    'setting.save': check,
     // Asked again with the same folder it is there already: safe.
     'workspace.locate': check,
     'toolchain.check': check,

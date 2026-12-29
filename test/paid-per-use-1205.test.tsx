@@ -611,5 +611,5 @@ it('the host and the other windows are wired to it', () => {
     expect(host.match(/= askedInTheMenu\(await (claude|codex)SignIns\.switchTo\(/g)).toHaveLength(2);
     // Outside the panel (the line in the chat, a retry in a notice) the same question is asked in a notice.
     const app = src('src/renderer/App.tsx');
-    expect(app).toMatch(/if \(r\.confirm\) \{ showAlert\(\{ title: r\.confirm\.known \? PAID_PER_USE : PAYMENT_UNKNOWN, body: r\.reason, action: \{ label: 'Switch', run: \(\) => actOnAccounts\(confirmedAction\(action\), title\) \} \}\); return; \}/);
+    expect(app).toMatch(/if \(r\.confirm\) \{ showAlert\(\{ title: r\.confirm\.known \? PAID_PER_USE : PAYMENT_UNKNOWN, body: r\.reason, action: \{ label: 'Switch', run: \(\) => \{ void actOnAccounts\(confirmedAction\(action\), title\); \} \} \}\); return; \}/);
 });

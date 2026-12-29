@@ -21,7 +21,9 @@ describe('the action a window sends', () => {
         for (const bad of [{ label: ' ' }, { place: { ...AWS, secretKey: 'made-up' } }, { place: { kind: 'bedrock', region: 'us-west-2' } }, { place: { ...AWS, profile: '--debug' } }]) expect(accountsActionOf(add(bad))).toBeNull();
         expect(accountsActionOf({ kind: 'install-program', key: 'cloud:Work account', extra: 1 })).toEqual({ kind: 'install-program', key: 'cloud:Work account' });
         expect(confirmedAction(add())).toEqual(add({ perUse: true }));
-        expect(askedOf(add())).toBe('add Work account');
+        // The same mark as another new account of that name, and never the name: what is at work is listed to every window (Tynn #1285).
+        expect(askedOf(add())).toBe(askedOf({ kind: 'use-another', method: 'console', label: 'Work account' }));
+        expect(askedOf(add())).not.toContain('Work');
     });
 });
 
@@ -227,7 +229,7 @@ describe('the form (Tynn #752)', () => {
 describe('what failed offers the install (Tynn #752)', () => {
     const draw = (over: Partial<ClaudeSignInFailure>) => {
         const onInstall = vi.fn(async () => ({ ok: true }));
-        act(() => root.render(<AccountFailure reason="The AWS CLI is not on this machine." of="cloud:Work account" install={over.install} installing={over.installing} onInstall={onInstall} onRetry={() => {}} onDismiss={() => {}} mark={{}} />));
+        act(() => root.render(<AccountFailure reason="The AWS CLI is not on this machine." install={over.install} installing={over.installing} getIt={{ action: { kind: 'install-program', key: 'cloud:Work account' }, run: onInstall }} retry={{ action: add(), run: () => {} }} onDismiss={() => {}} mark={{}} />));
         return onInstall;
     };
     const aws = { name: 'AWS CLI', by: 'Amazon', tool: 'aws-cli' } as const;

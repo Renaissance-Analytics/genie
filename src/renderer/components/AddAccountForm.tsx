@@ -6,14 +6,14 @@ import type { ClaudeLoginMethodChoice } from '../../core/claude-accounts.js';
 import { CLOUD_FIELDS, CLOUD_NAMES, cloudFieldFits, cloudPlaceOf, MODEL_FAMILIES, profileSetUpRefusal, type CloudKind } from '../../core/cloud-accounts.js';
 import { KeyField, KeyRefused, useKeepKey, type OnKeepKey } from './AccountKey.js';
 import { AwsProfileFields, typedSetUp, type AwsTyped } from './AwsProfileFields.js';
-import { HostButton } from './HostButton.js';
+import { HostButton, useHostWork } from './HostButton.js';
 
 /**
  * ADD AN ACCOUNT (Tynn #1181; Codex too since #1190), the same form in the Accounts popover and in Settings: its name, who pays (Claude's
  * question only: Codex signs in with ChatGPT), and whether it becomes the active account; then the provider's own sign-in in the browser. An added account used to be "Account 5" until it was
  * renamed. Without a name there is nothing to sign in to, so Sign in waits for one. An account on somebody's cloud (Tynn #752) is the names of
  * a place there. An AWS profile this machine does not have is set up from four more (Tynn #1462). One with an API key (Tynn #1452) has nothing to
- * sign in to: its key goes to the host in a call of its own, and never in an account action.
+ * sign in to: its key goes to the host in a call of its own, and never in an account action. It is at work until `onAdd` has its answer (Tynn #1285).
  */
 type PaidBy = ClaudeLoginMethodChoice | 'key' | 'cloud';
 const PAID_BY: ReadonlyArray<{ value: PaidBy; label: string }> = [
@@ -36,7 +36,7 @@ const FIELDS: Readonly<Record<string, { readonly label: string; readonly example
 };
 const NAME_MAX = 60;
 
-export function AddAccountForm({ provider, clouds = false, awsSetUp = false, keys = false, onKeepKey, onAdd, onCancel }: { provider?: string; /** The host can add one on a cloud. */ clouds?: boolean | undefined; /** And set up the AWS profile one needs. */ awsSetUp?: boolean | undefined; /** The host keeps API keys in its computer's keychain. */ keys?: boolean | undefined; onKeepKey?: OnKeepKey | undefined; onAdd: (action: AccountsAction) => void; onCancel: () => void }) {
+export function AddAccountForm({ provider, clouds = false, awsSetUp = false, keys = false, onKeepKey, onAdd, onCancel }: { provider?: string; /** The host can add one on a cloud. */ clouds?: boolean | undefined; /** And set up the AWS profile one needs. */ awsSetUp?: boolean | undefined; /** The host keeps API keys in its computer's keychain. */ keys?: boolean | undefined; onKeepKey?: OnKeepKey | undefined; onAdd: (action: AccountsAction) => unknown; onCancel: () => void }) {
     const [name, setName] = useState('');
     const [method, setMethod] = useState<PaidBy>('subscription');
     const [kind, setKind] = useState<CloudKind>('bedrock');
@@ -52,7 +52,7 @@ export function AddAccountForm({ provider, clouds = false, awsSetUp = false, key
     // AN API KEY (Tynn #1452): kept first, then the account is there; the tick is the ordinary Switch, which asks who pays.
     const offersKey = !codex && keys && onKeepKey !== undefined, keyed = offersKey && method === 'key';
     const [key, setKey] = useState('');
-    const { reason, send } = useKeepKey(onKeepKey, (id) => { if (activate) onAdd({ kind: 'switch', id }); else onCancel(); });
+    const { reason, send } = useKeepKey(onKeepKey, (id) => { if (activate) return onAdd({ kind: 'switch', id }); onCancel(); return undefined; });
     const choices = clouds || offersKey ? PAID_BY_ALL.filter((c) => (c.value !== 'key' || offersKey) && (c.value !== 'cloud' || clouds)) : PAID_BY;
     const said = (field: string): string => (typed[field] ?? '').trim();
     const models = Object.fromEntries(MODEL_FAMILIES.flatMap((f) => (said(f) === '' ? [] : [[f, said(f)]])));
@@ -66,18 +66,19 @@ export function AddAccountForm({ provider, clouds = false, awsSetUp = false, key
             {...(said(f) !== '' && !cloudFieldFits(f, said(f)) ? { error: wrong } : f === 'profile' && noSuchName !== null ? { error: noSuchName } : {})} />;
     };
     const ways = choices.map((c) => ({ value: c.value, label: c.label })), choose = (v: string) => { setMethod(choices.find((c) => c.value === v)?.value ?? 'subscription'); setKey(''); };
+    const tick = activate ? {} : { activate: false as const };
+    const another: AccountsAction = { kind: 'use-another', method: method === 'console' ? 'console' : 'subscription', ...(codex ? { provider: 'codex' as const } : {}), label, ...tick };
+    const action: AccountsAction | null = label === '' ? null : !cloud ? another : place === null || waits ? null : { kind: 'add-cloud', label, place, ...(setUp ? { setUp } : {}), ...tick };
+    const work = useHostWork('accounts.switch', askedOf(another)), busy = work.theirs || (work.on && !work.late);
     return (
         <form data-add-account="" className="flex max-w-md flex-col gap-3 text-xs" onSubmit={(e) => {
             e.preventDefault();
-            const tick = activate ? {} : { activate: false as const };
             // The button's own press sends a key.
-            if (label === '' || keyed) return;
-            if (!cloud) onAdd({ kind: 'use-another', method: method === 'console' ? 'console' : 'subscription', ...(codex ? { provider: 'codex' as const } : {}), label, ...tick });
-            else if (place !== null && !waits) onAdd({ kind: 'add-cloud', label, place, ...(setUp ? { setUp } : {}), ...tick });
+            if (action !== null && !keyed && !work.on && !work.theirs) work.start(() => onAdd(action));
         }}>
             <div className="text-sm font-semibold">Add an account</div>
             <div className="flex flex-col gap-1">
-                <Input size="sm" label="Name" value={name} onValueChange={setName} maxLength={NAME_MAX} autoComplete="off" autoFocus data-add-account-name="" />
+                <Input size="sm" label="Name" value={name} disabled={busy} onValueChange={setName} maxLength={NAME_MAX} autoComplete="off" autoFocus data-add-account-name="" />
                 <span className="text-[var(--fg-3)]">Only you see it. You can rename it later.</span>
             </div>
             {codex ? null : <div data-add-account-method="" className="flex flex-col items-start gap-1">
@@ -107,7 +108,7 @@ export function AddAccountForm({ provider, clouds = false, awsSetUp = false, key
             {keyed ? <KeyRefused reason={reason} /> : null}
             <div className="flex gap-1.5">
                 {keyed ? <HostButton action="accounts.keep-key" of={askedOf({ kind: 'use-another', method: 'console', label })} type="submit" size="sm" data-action="account-add-key" disabled={label === '' || keyProblem(key) !== null} run={() => send({ kind: 'add', label }, key)}>Add account</HostButton>
-                : <Button type="submit" size="sm" icon="log-in" data-action="account-add-sign-in" disabled={label === '' || waits}>{cloud ? 'Sign in' : 'Sign in in browser'}</Button>}
+                : <Button type="submit" size="sm" icon="log-in" data-action="account-add-sign-in" disabled={action === null || work.on} loading={busy} aria-busy={busy ? true : undefined}>{work.late && !work.theirs ? 'No answer yet' : cloud ? 'Sign in' : 'Sign in in browser'}</Button>}
                 <Button type="button" size="sm" variant="ghost" data-action="account-add-cancel" onClick={onCancel}>Cancel</Button>
             </div>
         </form>

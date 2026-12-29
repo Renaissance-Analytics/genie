@@ -78,9 +78,9 @@ describe('Settings → Providers → Accounts', () => {
         }
         expect(onSwitch.mock.calls.map(([p, choose]) => [p, choose ?? null])).toEqual([['claude', null], ['codex', null]]);
     });
-    it('both are react-fancy Buttons with an icon (source guard)', () => {
+    it('both are HostButtons, react-fancy’s with its answer, with an icon (source guard)', () => {
         for (const file of ['src/renderer/components/AccountsChip.tsx', 'src/renderer/components/AccountsSettings.tsx']) {
-            expect(source(file)).toMatch(/<Button[^>]*icon="user-plus"[^>]*data-action="account-use-another"/);
+            expect(source(file)).toMatch(/<HostButton[^>]*icon="user-plus"[^>]*data-action="account-use-another"/);
         }
     });
 });

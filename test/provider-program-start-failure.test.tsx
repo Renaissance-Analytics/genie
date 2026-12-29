@@ -64,7 +64,8 @@ describe('a failed start offers the picker', () => {
         // Drawn whether or not this window can choose a program.
         expect(view).not.toMatch(/ops\?\.onChooseProviderProgram \? <ProviderStartRefusal/);
         expect(view).toContain('<ProviderStartRefusal reason={startRefusal}');
-        for (const handler of ['onStartAgent', 'onRestartAgent']) expect(app).toMatch(new RegExp(`${handler}=\\{\\(agentId\\) => \\{[^\\n]*setDockNotice\\(\\{ kind: 'refused'`));
+        for (const handler of ['onStartAgent', 'onRestartAgent']) expect(app).toContain(`${handler}={startSaid}`);
+        expect(app).toMatch(/const startSaid = [^\n]*setDockNotice\([^\n]*kind: 'refused'/);
     });
 
     it('reads the provider from the words, and only from that problem', async () => {
