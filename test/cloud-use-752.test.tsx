@@ -101,7 +101,7 @@ describe('one small paid turn (Tynn #752)', () => {
         });
     });
 
-    const tests = (test: (account: AccountRecord) => Promise<{ ok: true; model: string | null } | { ok: false; reason: string }>) => { const changed = vi.fn(); return { changed, t: new CloudTests({ turn: (run) => run({ signal: new AbortController().signal, gone: () => {} }), test, changed, now: () => 5 }) }; };
+    const tests = (test: (account: AccountRecord) => Promise<{ ok: true; model: string | null } | { ok: false; reason: string; onItsRow?: boolean }>) => { const changed = vi.fn(); return { changed, t: new CloudTests({ turn: (run) => run({ signal: new AbortController().signal, gone: () => {} }), test, changed, now: () => 5 }) }; };
     it('is answered at once, shown while it runs, and two presses are one turn', async () => {
         let done: (r: { ok: true; model: string }) => void = () => {};
         const test = vi.fn(() => new Promise<{ ok: true; model: string }>((ok) => { done = ok; })), { t } = tests(test);
@@ -117,6 +117,17 @@ describe('one small paid turn (Tynn #752)', () => {
         await vi.waitFor(() => expect(t.states()).toEqual({ account_1: { state: 'failed', reason: 'Claude Code is not installed.', at: 5 } }));
         t.forget('account_1');
         expect(t.states()).toEqual({});
+    });
+    it('one that was never asked, because of what its account says already, leaves no failure of its own; any other reason is said (Tynn #1452)', async () => {
+        let answer: { ok: false; reason: string; onItsRow?: boolean } = { ok: false, reason: 'The keychain is locked.', onItsRow: true };
+        const { t, changed } = tests(async () => answer);
+        t.run(cloudAccount());
+        await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(2));
+        expect(t.states()).toEqual({});
+        // THE CONTROL: one nobody says anywhere else.
+        answer = { ok: false, reason: 'No keychain here.', onItsRow: false };
+        t.run(cloudAccount());
+        await vi.waitFor(() => expect(t.states()).toEqual({ account_1: { state: 'failed', reason: 'No keychain here.', at: 5 } }));
     });
     const runs = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
     /** A turn that goes on, on a real process, and the tests that asked for it. */
