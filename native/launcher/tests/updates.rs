@@ -878,6 +878,35 @@ fn after_a_rollback_each_agents_state_is_what_the_host_says() {
     assert!(now(json!(["back", "back", "back"]))["said"].as_str().unwrap_or("").contains("All 3 of your agents are back."));
 }
 
+#[test]
+fn while_a_host_update_waits_the_window_is_told_whom_for_at_each_look() {
+    let _one = one_at_a_time();
+    let (_base, r, _key, _feed, _l, mut w, _old) = host_update_ready("u-waits-for", &[], None);
+    std::fs::write(r.data.join(format!("fake-host-mode-{OLD}.txt")), "slow-drain").unwrap();
+    let says = |waiting: Value| {
+        let mut v = json!({"agents": 3, "agentNames": ["Researcher", "Builder", "Reviewer"]});
+        if !waiting.is_string() {
+            v["waitingFor"] = waiting;
+        }
+        std::fs::write(r.data.join("fake-activity.json"), v.to_string()).unwrap()
+    };
+    says(Value::Null);
+    ok(&w.call("launcher.apply", json!([{"track": "host"}])));
+    let mut look = |want: Value, ready: Value| {
+        wait_for(&format!("waiting {want}"), 5, || {
+            let a = ok(&w.call("launcher.updates", json!([])))["hostUpdate"]["agents"].clone();
+            a["waiting"] == want && a["ready"] == ready
+        });
+        ok(&w.call("launcher.updates", json!([])))["hostUpdate"].clone()
+    };
+    look(json!([]), Value::Null);
+    says(json!({"names": ["Builder"], "ready": 2}));
+    let h = look(json!(["Builder"]), json!(2));
+    assert_eq!(h["phase"], "draining", "{h}");
+    assert_eq!(h["agents"]["names"], json!(["Researcher", "Builder", "Reviewer"]), "who comes back is still known: {h}");
+    wait_for("the new host runs", 60, || host_build(&r).as_deref() == Some(NEW));
+}
+
 // --- the launcher's own update: the pipe handed over, or the old one kept ---------------------------------------------
 
 /// The licence and notices beside the launcher (Tynn #1202): a self-update replaces Genie.exe alone, so the new launcher puts

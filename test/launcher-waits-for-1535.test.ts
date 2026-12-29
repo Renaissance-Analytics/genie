@@ -1,0 +1,68 @@
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { Window } from 'happy-dom';
+import { describe, expect, it } from 'vitest';
+import { hostActivityOf } from '../src/core/host-activity.js';
+
+/*
+ * THE UPDATE WINDOW NAMES ONLY WHOM THE UPDATE WAITS FOR (Tynn #1535). It listed every running agent as "Finishing up…", read once at the
+ * start. The host now says whom it waits for and how many are ready (`engine.activity` waitingFor), and the launcher hands that on at each look.
+ */
+const PAGE = readFileSync('native/launcher/ui/updates.html', 'utf8').replace(/\r\n/g, '\n');
+function load() {
+    const document = new Window({ url: 'https://updates.invalid/' }).document;
+    document.body.innerHTML = PAGE.slice(PAGE.indexOf('>', PAGE.indexOf('<body')) + 1, PAGE.lastIndexOf('<script>'));
+    const page: Record<string, unknown> = { ipc: { postMessage: () => {} } };
+    runInNewContext(PAGE.slice(PAGE.lastIndexOf('<script>') + 8, PAGE.lastIndexOf('</script>')), { window: page, document, setTimeout: () => 0, JSON, Array, Date, Object, String });
+    const render = page.render as (v: unknown) => void;
+    return {
+        draw: (phase: string, agents: Record<string, unknown>) => render({ tracks: [], tools: { host: true, rows: [] }, hostUpdate: { phase, from: 'x', to: 'y', at: 5, said: null, agents }, checking: false, checkedAt: 1, said: null, ready: 0 }),
+        rows: () => [...document.querySelectorAll('#host-agents li')].map((li) => li.querySelector('.grow')?.firstChild?.textContent),
+        ready: () => { const e = document.getElementById('host-ready') as unknown as HTMLElement; return e.hidden ? null : e.textContent; },
+        lead: () => document.getElementById('host-lead')!.textContent,
+    };
+}
+const all = { count: 4, names: ['atlas', 'bolt', 'cedar', 'dune'] };
+
+describe('the window during a host update', () => {
+    it('lists only the agents that are waited for, and counts the ready ones', () => {
+        const p = load();
+        p.draw('draining', { ...all, waiting: ['bolt'], ready: 3 });
+        expect(p.rows()).toEqual(['bolt']);
+        expect(p.ready()).toBe('3 other agents are ready.');
+        expect(p.lead()).toBe('Genie waits until this agent is at a safe point, two minutes at most.');
+        p.draw('draining', { ...all, waiting: [], ready: 1 });
+        expect(p.rows()).toEqual([]);
+        expect(p.ready()).toBe('1 agent is ready.');
+    });
+
+    it('before the host has begun to wait it names nobody', () => {
+        const p = load();
+        p.draw('draining', { ...all, waiting: [], ready: null });
+        expect([p.rows(), p.ready()]).toEqual([[], null]);
+    });
+
+    it('once the wait is over it counts, and names nobody', () => {
+        const p = load();
+        for (const [phase, words] of [['stopping', 'All 4 agents are stopped at a safe point.'], ['swapping', 'All 4 agents are stopped at a safe point.'], ['starting', '4 agents are coming back.'], ['rolling-back', '4 agents are coming back.']]) {
+            p.draw(phase!, { ...all, waiting: [], ready: 4 });
+            expect([p.rows(), p.ready()], phase).toEqual([[], words]);
+        }
+    });
+
+    it('an older host says nothing of it: every agent is listed, as before', () => {
+        const p = load();
+        p.draw('draining', all);
+        expect(p.rows()).toEqual(all.names);
+        expect(p.ready()).toBeNull();
+    });
+});
+
+describe('what the host says', () => {
+    const base = { running: [{ name: 'atlas' }], summary: { terminals: [], processes: [], services: [] }, flows: [], kept: [], browserUp: false, needsYou: 0 };
+    it('whom the update waits for and how many are ready; null while none waits, so that the launcher knows it is asked', () => {
+        expect(hostActivityOf({ ...base, waitingFor: { waiting: [{ name: 'bolt' }], ready: 3 } }).waitingFor).toEqual({ names: ['bolt'], ready: 3 });
+        expect(hostActivityOf({ ...base, waitingFor: null })).toHaveProperty('waitingFor', null);
+        expect(hostActivityOf(base)).not.toHaveProperty('waitingFor');
+    });
+});
