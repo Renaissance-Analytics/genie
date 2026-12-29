@@ -130,8 +130,8 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
     const askedAt = new Map<string, number>();
     const putting = new Map<string, Promise<unknown>>();
     /** Names the person asked for that Tynn is asked about first: its record has the old one until Tynn says yes. */
-    const wanted = new Map<string, string>();
-    const valuesNow = (agent: AgentRecord, purpose: string | null): Values => { const values = valuesOf(agent, purpose), name = wanted.get(agent.id); return name === undefined ? values : { ...values, name }; };
+    const wanted = new Map<string, Pick<Values, 'name' | 'instructions'>>();
+    const valuesNow = (agent: AgentRecord, purpose: string | null): Values => ({ ...valuesOf(agent, purpose), ...wanted.get(agent.id) });
     let timer: (() => void) | null = null;
     let failures = 0;
     /** Tynn was asked what it has and did not say: the next try asks for that too, not only for what waits here. */
@@ -592,9 +592,10 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
         /**
          * THE PERSON GIVES AN AGENT ANOTHER NAME (Tynn #1277). Tynn is asked first: a name it keeps for another agent changes nothing
          * here. When it cannot be asked, the agent has its new name here at once (`later`), and the same Tynn agent gets it as any
-         * other change made meanwhile. `apply` renames it on this computer; when that fails, Tynn is given the old name back.
+         * other change made meanwhile. `file`: where its AGENT.md is then, sent in the same change. `apply` renames it on this computer;
+         * when that fails, Tynn is given both back as they were.
          */
-        rename: (agent: AgentRecord, to: string, apply: () => Promise<SyncAnswer>): Promise<SyncAnswer & { readonly later?: true }> => inTurn(async () => {
+        rename: (agent: AgentRecord, to: string, file: string | null, apply: () => Promise<SyncAnswer>): Promise<SyncAnswer & { readonly later?: true }> => inTurn(async () => {
             const id = agent.id;
             const here = async (later: boolean): Promise<SyncAnswer & { readonly later?: true }> => {
                 wanted.delete(id);
@@ -619,7 +620,7 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
                 wanted.delete(id); looked.delete(id);
                 if (before === null) return;
                 const e = now(), { name: _clash, ...clash } = e.clash;
-                entries![key] = { ...e, clash, here: { ...e.here, name: before.here.name }, seen: { ...e.seen, name: before.seen.name } };
+                entries![key] = { ...e, clash, here: { ...e.here, name: before.here.name, instructions: before.here.instructions }, seen: { ...e.seen, name: before.seen.name, instructions: before.seen.instructions } };
                 if (before.refused) n.refused.set('name', before.refused); else n.refused.delete('name');
             };
             const refused = async (reason: string): Promise<SyncAnswer> => {
@@ -644,7 +645,7 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
                 if (holder) return await refused(`Tynn already has an agent called ${holder.name} in this project${holder.status === 'archived' ? '. It is archived, and keeps its name' : ''}.`);
                 before = { here: now().here, seen: now().seen, refused: n.refused.get('name') };
                 if (nameKnown(key, now(), agent)) entries![key] = { ...now(), here: { ...now().here, name: now().tynn!.name ?? null } };
-                wanted.set(id, to);
+                wanted.set(id, { name: to, instructions: file });
                 await settle(key, there, user, { made: 0 });
                 const e = now();
                 if (n.outcome === 'not-allowed') return await refused(MAY_NOT);

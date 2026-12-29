@@ -33,7 +33,7 @@ export interface AgentRenamePorts {
     isLeaving?(workspaceId: string, name: string): boolean;
     sacredName?(workspaceId: string): Promise<string | null>;
     /** Asks Tynn for the name, then `apply`. Absent = there is no Tynn to ask. */
-    readonly tynn?: { rename(agent: AgentRecord, to: string, apply: () => Promise<SyncAnswer>): Promise<SyncAnswer & { readonly later?: true }> };
+    readonly tynn?: { rename(agent: AgentRecord, to: string, file: string | null, apply: () => Promise<SyncAnswer>): Promise<SyncAnswer & { readonly later?: true }> };
     /** Its name in the record of this computer's Tynn keys. */
     vaultName?(id: string, name: string): Promise<void>;
     /** A running one is started again under its new name, when it is free. */
@@ -89,6 +89,9 @@ export function agentRenaming(ports: AgentRenamePorts) {
         return { from, to: target, taken: !sameName(folderOf(agent), to) && await there(target) };
     };
 
+    /** Where its AGENT.md is once it is called `to`. */
+    const fileAfter = (agent: AgentRecord, moves: boolean, to: string): string | null => (ownFolder(agent) !== null || (agent.instructions === null && moves) ? personaFile(to) : agent.instructions);
+
     /**
      * EVERY FILE THAT GOES BY ITS NAME, THEN ITS RECORD. Each step looks at what is there, so it can be gone through again after an
      * end in the middle. When one fails, what this pass moved is put back, and the intent is taken off if this pass wrote it.
@@ -136,8 +139,7 @@ export function agentRenaming(ports: AgentRenamePorts) {
                 if (!back.ok) throw new Error(back.reason);
             });
             ports.step?.('record');
-            const instructions = ownFolder(agent) !== null || (agent.instructions === null && folder !== null) ? personaFile(to) : agent.instructions;
-            if (!await registry.rename(agent.id, to, instructions)) throw new Error('It is no longer on this computer');
+            if (!await registry.rename(agent.id, to, fileAfter(agent, folder !== null, to))) throw new Error('It is no longer on this computer');
         } catch (error) {
             const unfinished = `The renaming of ${agent.name} to ${to} is not finished. ${why(error)}. Then press Finish renaming.`;
             for (const back of undo.reverse()) {
@@ -186,7 +188,8 @@ export function agentRenaming(ports: AgentRenamePorts) {
                 ?? (ports.isLeaving?.(agent.workspaceId, to) ? `${to} was deleted here, and Tynn has not archived it yet. Choose another name, or wait until it has.` : null)
                 ?? held(agent, root);
             if (refused !== null) return { ok: false, reason: refused };
-            if ((await folderMove(agent, root, to))?.taken) return { ok: false, reason: `The folder .agents/${to} is already there. Choose another name.` };
+            const folder = await folderMove(agent, root, to);
+            if (folder?.taken) return { ok: false, reason: `The folder .agents/${to} is already there. Choose another name.` };
             const config = await renamedConfig(agent, root, to);
             if (config && !config.ok) return { ok: false, reason: `${config.reason}, so ${agent.name} keeps its name.` };
             const apply = async (): Promise<SyncAnswer> => {
@@ -196,7 +199,7 @@ export function agentRenaming(ports: AgentRenamePorts) {
                 const busy = held(now, root);
                 return busy === null ? move(now, root, to, false) : { ok: false, reason: busy };
             };
-            const done: SyncAnswer & { readonly later?: true } = ports.tynn ? await ports.tynn.rename(agent, to, apply) : await apply();
+            const done: SyncAnswer & { readonly later?: true } = ports.tynn ? await ports.tynn.rename(agent, to, fileAfter(agent, folder !== null, to), apply) : await apply();
             return done.ok ? { ok: true, name: to, ...(done.later ? { later: true as const } : {}) } : done;
         } catch (error) { return { ok: false, reason: `${agent.name} keeps its name. ${why(error)}.` }; }
     };
