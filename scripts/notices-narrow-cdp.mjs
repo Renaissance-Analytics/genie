@@ -20,6 +20,8 @@
  *   cannot be scrolled for the person: there each card can be put away. Then at 480 Unmount from Genie… and Delete… of an agent, reached
  *   with the wheel at their real length and pressed; every sort of layout, put on the page while the cards stand; and that nothing a person
  *   reads moves as a card comes and goes, in a page and in an agent's stream.
+ * --low, a part of --pages by itself: the end of Settings in a low window (1280x800, 1440x808, 480x800), a form whose button is the last
+ *   thing at the lower left, pressed for real while the notices stand.
  * --cost, a run of its own: how often the cards' room is looked at again while they stand, and how long one look takes, on the Dashboard
  *   with 12 agents at work and on a page with a terminal that writes all the time; each also with something beside it that changes in every frame.
  * Exit 0 all proven, 1 not.
@@ -34,7 +36,7 @@ import { join, resolve } from 'node:path';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { sweepUnderCards } from './toast-clear-sweep.mjs';
 
-const WIN = process.platform === 'win32', FORM = process.argv.includes('--form'), PAGES = process.argv.includes('--pages'), COST = process.argv.includes('--cost'), OUT = resolve(process.argv.slice(2).find((a) => !a.startsWith('--')) ?? 'ci-out/notices-narrow-1435'), PORT = 9589, INSPECT = 9590, started = Date.now(), sessions = [], checks = [];
+const WIN = process.platform === 'win32', FORM = process.argv.includes('--form'), PAGES = process.argv.includes('--pages'), COST = process.argv.includes('--cost'), LOW = process.argv.includes('--low'), OUT = resolve(process.argv.slice(2).find((a) => !a.startsWith('--')) ?? 'ci-out/notices-narrow-1435'), PORT = 9589, INSPECT = 9590, started = Date.now(), sessions = [], checks = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const demand = (ok, reason) => { if (!ok) throw new Error(reason); };
 const json = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
@@ -284,6 +286,35 @@ try {
             }
         }
     };
+    /** A LOW WINDOW, the end of Settings: a form whose button is the last thing at the lower left, as the names of a new profile are, pressed for real. */
+    const low = async () => {
+        await go('genie://dashboard', 'dashboard');
+        await until('the two that wait', async () => { const o = await over(); return o.cards.length + o.lines.length >= 2; }, 60_000);
+        for (const [width, height] of [[1280, 800], [1440, 808], [480, 800]]) {
+            await size(width, height); await go('genie://dashboard', 'dashboard'); await go('genie://settings/providers', 'settings'); await sleep(800);
+            await page.evaluate(() => {
+                const areas = [...document.querySelectorAll('main, main *')].filter((el) => /auto|scroll/.test(getComputedStyle(el).overflowY) && el.clientHeight > 100), el = areas.reduce((a, b) => (b.scrollHeight - b.clientHeight > a.scrollHeight - a.clientHeight ? b : a));
+                const form = document.createElement('div'); form.id = 'low-1435'; form.setAttribute('style', 'padding:12px 24px;border-left:3px solid var(--danger);background:var(--bg-2)');
+                for (const name of ['Sign-in start address', 'Region of that sign-in', 'Account number', 'Role']) { const label = document.createElement('label'), input = document.createElement('input'); label.textContent = name; label.setAttribute('style', 'display:block;margin-bottom:12px'); input.setAttribute('style', 'display:block;width:260px;height:30px;border:1px solid var(--border-2)'); label.appendChild(input); form.appendChild(label); }
+                const button = document.createElement('button'); button.textContent = 'Set it up and sign in'; button.setAttribute('style', 'height:28px'); button.addEventListener('click', (e) => { button.dataset.pressed = String(e.isTrusted); });
+                form.appendChild(button); el.appendChild(form); return true;
+            });
+            // One that only tells beside the two that wait: it is there for 12 s.
+            await fail(1); await sleep(1_200);
+            const from = await readArea('main, main *');
+            await wheel(from, 9_000);
+            const at = await page.evaluate(() => {
+                const form = document.getElementById('low-1435'), cards = document.querySelector('[data-toast-column]').getBoundingClientRect();
+                const hit = (el) => { const b = el.getBoundingClientRect(), h = document.elementFromPoint(b.left + 8, b.top + b.height / 2); return h === el; };
+                return { notices: document.querySelectorAll('[data-toast-column] [data-notice-toast], [data-toast-column] [data-alert-toast], [data-toast-column] [data-toast-line]').length, cardsTop: Math.round(cards.top), formBottom: Math.round(form.getBoundingClientRect().bottom), overIt: form.getBoundingClientRect().left < cards.right, free: [...form.querySelectorAll('input,button')].map(hit) };
+            });
+            await shot(`24-low-settings-end-${width}`);
+            if (at.free.at(-1)) await press('#low-1435 button');
+            const pressed = await page.evaluate(() => document.querySelector('#low-1435 button').dataset.pressed ?? null);
+            check(`low-settings-end-${width}`, at.notices >= 2 && at.overIt && at.free.at(-1) && at.free.at(-2) && at.formBottom <= at.cardsTop && pressed === 'true', `Settings at ${width}x${height}, at its end: the last field and the button at the lower left are clear of the notices, and a real press reaches the button`, { ...at, pressed });
+            await page.evaluate(() => { document.getElementById('low-1435').remove(); return true; });
+        }
+    };
     /** WHAT IS READ DOES NOT MOVE as a card comes (Genie says it recovered) and goes by itself after 12 s. */
     const still = async (agent) => {
         await size(1440, 900);
@@ -412,7 +443,7 @@ try {
                 } catch (e) { check(id, false, 'the page opened', String(e.message).slice(0, 200)); await shot(`page-${id}`); }
             }
         }
-        await reached(agent); await sorts(); await ends(ws); await still(agent);
+        await reached(agent); await sorts(); await ends(ws); await low(); await still(agent);
         for (const [area, where] of places) console.log(`PLACE ${area} :: ${where.length} ${where.join(' ')}`);
         console.log(`PLACES ${places.size}`);
     };
@@ -511,7 +542,7 @@ try {
         check('answered', one(now) && now.lines.length === 1 && waiting.every((id) => [...now.cards, ...now.lines].some((x) => x.id === id)), 'the approval is gone, the next card is open, and the two still wait', now);
         await shot('11-answered-1024');
     };
-    await (FORM ? form() : COST ? cost() : PAGES ? pages() : notices());
+    await (FORM ? form() : COST ? cost() : LOW ? low() : PAGES ? pages() : notices());
     code = checks.every((c) => c.ok) ? 0 : 1;
 } catch (e) {
     failure = e.stack ?? String(e); console.error(failure);
