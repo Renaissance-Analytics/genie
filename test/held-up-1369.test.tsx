@@ -49,6 +49,18 @@ describe('at its own button', () => {
         await says({ waits: 'the PHP install', back: true });
         expect(heldUp()).toHaveLength(1);
     });
+    it('a button drawn while it already waits says so at once', async () => {
+        await says({ waits: 'the PHP install', back: true });
+        await act(async () => { root.render(<Page ask={INSTALL} letGo={async () => undefined} />); });
+        expect([heldUp().map((e) => e.textContent), way()?.textContent]).toEqual([['Waits for the PHP installCancel'], 'Cancel']);
+    });
+    it('the button that said it goes: the one that is left says it', async () => {
+        const Two = ({ first }: { first: boolean }) => <>{first ? <ActButton key="1" ask={INSTALL} onAction={() => new Promise(() => {})}>One</ActButton> : null}<ActButton key="2" ask={INSTALL} onAction={() => new Promise(() => {})}>Two</ActButton></>;
+        await act(async () => { root.render(<Two first />); });
+        await says({ waits: 'the PHP install', back: true }); expect(heldUp()).toHaveLength(1);
+        await act(async () => { root.render(<Two first={false} />); });
+        expect(heldUp()).toHaveLength(1);
+    });
     it('CONTROL: another work\'s button says nothing', async () => {
         await act(async () => { root.render(<HostButton action="agent.stop" of="x" run={() => undefined}>Stop</HostButton>); });
         await says({ waits: 'the PHP install', back: true }); expect(heldUp()).toEqual([]);
@@ -133,7 +145,7 @@ describe('how long a tool has been at work', () => {
         await later(3_000); expect(shown()).toBe('0:03');
     });
     it('the app\'s own window hears of it on every page', () => {
-        expect(readFileSync(join(__dirname, '..', 'src/renderer/App.tsx'), 'utf8')).toContain('useRunningHeard(data.toolchain?.running);');
+        expect(readFileSync(join(__dirname, '..', 'src/renderer/App.tsx'), 'utf8')).toContain('useRunningHeard(features.toolchain?.running);');
     });
 });
 
