@@ -3539,7 +3539,10 @@ export class AgentSession {
         //
         // BEFORE ANY TURN OF THIS RUN has ended (a session only started reads idle now, not working), activity is shown as
         // working and opens no marker — what a started session always did: no turn is numbered that Genie cannot place.
-        const activity = event.kind === 'think' || event.kind === 'tool' || (event.kind === 'message' && event.speaker === 'agent');
+        //
+        // A BACKGROUND HELPER'S CALL IS NOT ITS AGENT'S (Tynn #1535): the helper goes on after the agent's reply has ended, so its
+        // calls opened a turn the provider never had, and an update waited for it and cut it.
+        const activity = event.kind === 'think' || (event.kind === 'tool' && event.parentToolCallId === undefined) || (event.kind === 'message' && event.speaker === 'agent');
         // Not announced here: this frame's own row (a reply, a thought, a tool call — every one of them a row, emitted
         // below in this same call) is pushed and already reads `working`. Announcing it as well was a second push per
         // first frame (genie#1418, batch B: session-host.test's push count).
@@ -3567,7 +3570,7 @@ export class AgentSession {
             }
         }
 
-        if (activity && this.#inTurn && !(event.kind === 'tool' && event.parentToolCallId !== undefined)) { this.#begun = true; this.#handed.openingRead(); }
+        if (activity && this.#inTurn) { this.#begun = true; this.#handed.openingRead(); }
 
         if (this.#besideTheOpen(event)) {
             this.#heldBeside.push(event);
