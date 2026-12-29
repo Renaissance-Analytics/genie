@@ -608,6 +608,37 @@ describe('a new process and the background work of the one before (Tynn #1119)',
             expect(w.last().prompts).toHaveLength(2);
         });
 
+        it('those words are for the agent: the chat has them inside the line that says it goes on, and its answer below', async () => {
+            const w = busy();
+            await w.restart();
+            await asked(w);
+            w.say(says(gone));
+            w.endTurn();
+            await asked(w, 2);
+            w.say(says('I pushed it again.'));
+            w.endTurn();
+            const seen = read(w);
+            expect(seen.map((m) => [m.who, m.text])).toEqual([
+                ['system', 'Genie asked atlas to start its background work again'], ['system', w.chat()[0]], ['agent', 'I pushed it again.'],
+            ]);
+            expect(seen[1]!.carried).toMatch(GO_ON);
+        });
+
+        it('told before that line is there: a line of its own until then, and never two', async () => {
+            const w = busy();
+            await w.restart();
+            await asked(w);
+            all(w); w.endTurn();
+            await asked(w, 2);
+            const system = () => read(w).filter((m) => m.who !== 'agent').slice(1);
+            expect(system().map((m) => [m.who, m.text])).toEqual([['system', 'Genie told atlas to go on with its work']]);
+            expect(system()[0]!.carried).toMatch(GO_ON);
+            w.minute();
+            await vi.waitFor(() => expect(w.chat()).toHaveLength(1));
+            expect(system().map((m) => m.text)).toEqual(w.chat());
+            expect(system()[0]!.carried).toMatch(GO_ON);
+        });
+
         it('all of it runs again: told once too', async () => {
             const w = busy();
             await w.restart();
@@ -692,6 +723,8 @@ describe('a new process and the background work of the one before (Tynn #1119)',
             w.say(says('Yes.'));
             w.endTurn();
             expect(await asked(w, 4)).toMatch(/^Go on now /);
+            // The line of the turn that failed said nothing of it.
+            expect(read(w).at(-1)).toMatchObject({ who: 'system', text: 'Genie told atlas to go on with its work', carried: expect.stringMatching(GO_ON) });
             w.endTurn();
             await later();
             expect(w.last().prompts).toHaveLength(4);
