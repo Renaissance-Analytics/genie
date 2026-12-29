@@ -35,7 +35,7 @@ import { PairGuide } from './PairGuide.js';
 import { COULD_NOT_LOOK, isHere, toneLabel, updateTarget, type ToolStatus } from '../../core/toolchain.js';
 import { isLineBound, notBelow, type LineBoundTool } from '../../core/toolchain-update.js';
 import { DOCKER_DAEMON_WORDS } from '../../core/docker-engine.js';
-import { INSTALL_KIND, REMOVE_KIND, cardKeyOfTool, cardOfAction, cardsAtWork, checkNow, cliFix, copiesWords, formatElapsed, installNote, langView, plainRefusal, toolTitle, unpinnedSitesLine, nextFix, nextInFlight, noVersionWord, patchFor, toolchainActivity, toolchainCards, toolchainProblems, toolchainTally, type InFlight, type LangKey, type ToolCard, type ToolchainProblem } from '../toolchain-view.js';
+import { INSTALL_KIND, REMOVE_KIND, cardKeyOfTool, liesOverPage, cardOfAction, cardsAtWork, checkNow, cliFix, copiesWords, formatElapsed, installNote, langView, plainRefusal, toolTitle, unpinnedSitesLine, nextFix, nextInFlight, noVersionWord, patchFor, toolchainActivity, toolchainCards, toolchainProblems, toolchainTally, type InFlight, type LangKey, type ToolCard, type ToolchainProblem } from '../toolchain-view.js';
 import { ToolLogo } from './ToolLogo.js';
 import { NAV_GROUPS, navGroupsFor, NEW_PROJECT_DEFAULTS, sectionOf, type SectionId } from '../../core/settings-nav.js';
 import { SETTINGS, searchSettings, type SettingDef } from '../../core/settings.js';
@@ -1396,8 +1396,18 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
     const [chosen, setChosen] = useState<string | null | undefined>(initial ?? undefined);
     // The action the host answered last, until its refusal is seen: in this snapshot, or in a later one where a push overtook the answer.
     const [answered, setAnswered] = useState<FeatureAction | null>(null);
+    // Which of those over the page were put away, until the host says them no more.
+    const [putAway, setPutAway] = useState<readonly string[]>([]);
+    const toldNow = JSON.stringify((data.toolchain?.refusals ?? []).map(refusalKey));
+    useEffect(() => { const told = JSON.parse(toldNow) as string[]; setPutAway((away) => (away.every((key) => told.includes(key)) ? away : away.filter((key) => told.includes(key)))); }, [toldNow]);
     useEffect(() => {
         const refusal = answered ? toolchainRefusalOf(answered, data) : null;
+        // Over the page (Tynn #1285), whatever is open under it; refused once more, it is said once more.
+        if (refusal && data.toolchain && liesOverPage(refusal, data.toolchain)) {
+            setPutAway((away) => away.filter((key) => key !== refusalKey(refusal)));
+            setAnswered(null);
+            return;
+        }
         // Tynn #1437: said in that tool's panel and nowhere on its card, so the panel opens, also when it was closed or another's is open.
         if (refusal?.version === undefined) return;
         setChosen(cardKeyOfTool(refusal.tool));
@@ -1448,7 +1458,7 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
     // opened by itself took the cards' room before anything was asked of it.
     // One exception: a refused action on a language's version is said in that language's panel, so the panel opens for it
     // (a "Fix N problems" run starts such an install from the strip, with no panel open). Closed after that, it stays closed.
-    const refusedCard = (tc?.refusals ?? []).map((r) => (r.version !== undefined ? cardKeyOfTool(r.tool) : null)).find((key) => key !== null && cards.some((c) => c.key === key)) ?? null;
+    const refusedCard = (tc?.refusals ?? []).map((r) => (tc && r.version !== undefined && !liesOverPage(r, tc) ? cardKeyOfTool(r.tool) : null)).find((key) => key !== null && cards.some((c) => c.key === key)) ?? null;
     const selectedKey = typeof chosen === 'string' && cards.some((c) => c.key === chosen) ? chosen : chosen === undefined ? refusedCard : null;
     const selectedCard = cards.find((c) => c.key === selectedKey) ?? null;
     // It closes as any other thing over a page does (Tynn #1396): with Escape, unless that was for a text or a menu, and with a
@@ -1464,7 +1474,7 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
         };
         const onBeside = (e: MouseEvent) => {
             if (!(e.target instanceof Element) || surface.current?.contains(e.target) !== true) return;
-            if (e.target.closest('[data-toolchain-aside],[data-tool-card],[data-toolchain-problems],a,button,input,select,summary,label') === null && (getSelection()?.toString() ?? '') === '') setChosen(null);
+            if (e.target.closest('[data-toolchain-aside],[data-tool-card],[data-toolchain-problems],[data-version-refusals],a,button,input,select,summary,label') === null && (getSelection()?.toString() ?? '') === '') setChosen(null);
         };
         window.addEventListener('keydown', onKey);
         document.addEventListener('click', onBeside);
@@ -1478,8 +1488,7 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
     // its panel, and one for a tool with no card (a prerequisite such as vcredist) is said above the cards, never dropped.
     const refusals = tc?.refusals ?? [];
     const toolRefusal = (tool: string) => refusals.find((r) => r.tool === tool && r.version === undefined) ?? null;
-    // One of a default is said at its row, while its language's panel is open.
-    const rowless = refusals.filter((r) => (r.tool.endsWith('-default') ? r.tool !== `${selectedCard?.lang}-default` : r.version === undefined && !(tc?.tools ?? []).some((t) => t.tool === r.tool) && r.tool !== 'machine-path'));
+    const rowless = refusals.filter((r) => tc && !liesOverPage(r, tc) && r.version === undefined && !tc.tools.some((t) => t.tool === r.tool) && r.tool !== 'machine-path');
     const progressOf = (key: string): { step: string; elapsed: string | null; held?: AtWork | null } | null => {
         const own = atWork.get(key);
         if (own) return { step: own.step, elapsed: formatElapsed(Math.max(now, own.since) - own.since), held: held(own.work, true) };
@@ -1564,6 +1573,7 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
                             {machinePath ? <div data-toolchain-aside-path="" className="pb-4 @min-[860px]:hidden">{machinePath}</div> : null}
                         </aside>
                     ) : null}
+                    <VersionRefusals tc={tc} working={working} busy={busy !== null} onAction={onAction} putAway={putAway} onPutAway={(key) => setPutAway((away) => [...away, key])} />
                 </div>
             )}
         </div>
@@ -1995,7 +2005,7 @@ function ToolPanel({ card, tc, busy, atWork, check, working, onAction, onClose }
                 </div>
             </div>
             {card.lang && view ? (
-                <LanguagePanel lang={card.lang} view={view} kept={tc.kept ?? {}} current={current} busy={busy} check={check} working={working} onAction={onAction} refusals={(tc.refusals ?? []).filter((r) => r.tool === card.lang && r.version !== undefined)} choices={(tc.refusals ?? []).filter((r) => r.tool === `${card.lang}-default`)} />
+                <LanguagePanel lang={card.lang} view={view} kept={tc.kept ?? {}} current={current} busy={busy} check={check} working={working} onAction={onAction} refusals={(tc.refusals ?? []).filter((r) => r.tool === card.lang && r.version !== undefined && !liesOverPage(r, tc))} />
             ) : card.key === 'playwright' && tc.playwright ? (
                 <PlaywrightBrowsers playwright={tc.playwright} busy={busy} onAction={onAction} refusals={(tc.refusals ?? []).filter((r) => r.tool === 'playwright')} />
             ) : card.key === 'composer' && tc.composer ? (
@@ -2020,12 +2030,9 @@ function ToolPanel({ card, tc, busy, atWork, check, working, onAction, onClose }
  * its patch (which takes its place, Tynn #1237); and Install another version — or, where Genie installs none
  * here, why. Every handle is the one its section had before #962 (`data-<lang>-version`, `-install`, `-refusal`…).
  */
-function LanguagePanel({ lang, view, kept, current, busy, check, working, onAction, refusals, choices }: { lang: LangKey; view: NonNullable<ReturnType<typeof langView>>; kept: NonNullable<ToolchainData['kept']>; current: string | null; busy: boolean; check: ToolCheckState | undefined; working: Working; onAction: SurfaceProps['onAction']; refusals: readonly ToolchainRefusal[]; /** Which could not be made the default; without a version, the system's. */ choices: readonly ToolchainRefusal[] }) {
+function LanguagePanel({ lang, view, kept, current, busy, check, working, onAction, refusals }: { lang: LangKey; view: NonNullable<ReturnType<typeof langView>>; kept: NonNullable<ToolchainData['kept']>; current: string | null; busy: boolean; check: ToolCheckState | undefined; working: Working; onAction: SurfaceProps['onAction']; refusals: readonly ToolchainRefusal[] }) {
     const copy = LANG_COPY[lang];
     const systemRow = Boolean(view.system) || lang !== 'php';
-    const notChosen = (r: ToolchainRefusal | undefined) => (r ? <RefusalLine key={`default ${r.version ?? ''}`} reason={r.reason} attrs={{ 'data-default-refusal': r.version ?? 'system' }} className="basis-full" busy={busy} onAction={onAction} /> : null);
-    // The row that was pressed says why; one whose row is gone is said above them.
-    const rowGone = choices.filter((r) => (r.version === undefined ? !systemRow : !view.managed.some((m) => m.version === r.version)));
     // Genie's own copy for whoever wants it, and never one below the version in use (Tynn #1239).
     const addable = view.available.filter((a) => !a.installed && notBelow(lang, current ?? view.system?.version ?? null, a.version));
     const attr = (suffix: string, value: string | number) => ({ [`data-${lang}-${suffix}`]: String(value) });
@@ -2039,7 +2046,6 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
             {refusals.map((r) => (
                 <RefusalLine key={r.version} reason={r.reason} attrs={attr('refusal', r.version ?? '')} busy={busy} onAction={onAction} install={(version) => ({ kind: INSTALL_KIND[lang], version, consent: true, ...(r.replaces ? { replaces: r.replaces } : {}) }) as FeatureAction} {...(lang === 'php' && r.version ? { vcRuntime: { kind: 'toolchain.installVcRuntime', version: r.version, ...(r.replaces ? { replaces: r.replaces } : {}) } } : {})} />
             ))}
-            {rowGone.map(notChosen)}
             <ul role="radiogroup" aria-label={`${copy.name}: the default`} className="flex flex-col gap-1.5">
                 {view.managed.map((m) => {
                     const usedBy = (m as { usedBy?: readonly string[] }).usedBy;
@@ -2069,7 +2075,6 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
                             {advisory ? <span {...attr('advisory', m.version)} className="basis-full text-xs text-[var(--danger)]">{advisory}</span> : null}
                             {held !== undefined ? <span data-patch-kept={`${lang}:${m.version}`} className="basis-full text-xs text-[var(--fg-3)]">{`Still here: ${held.why}.`}</span> : null}
                             {held?.use !== undefined && isDefault ? <ActButton size="xs" type="button" data-patch-use={`${lang}:${held.use}`} disabled={busy} title={`Make ${copy.name} ${held.use} the default; ${m.version} stays`} ask={{ kind: 'toolchain.setDefault', lang, version: held.use! }} onAction={onAction}>{`Use ${held.use}`}</ActButton> : null}
-                            {notChosen(choices.find((r) => r.version === m.version))}
                         </li>
                     );
                 })}
@@ -2086,7 +2091,6 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
                     {view.system ? <b className="font-semibold">{view.system.version}</b> : null}
                     <Badge variant="soft" size="sm" color="zinc" className="inline-flex items-center gap-1"><Icon name="monitor" size="xs" />System</Badge>
                     <HeldLine className="min-w-0 flex-1 text-[11px] text-[var(--fg-3)]" asks={[askOf({ kind: 'toolchain.setDefault', lang, version: null })]}>{view.system ? null : 'none on this machine'}</HeldLine>
-                    {notChosen(choices.find((r) => r.version === undefined))}
                 </li>
                 ) : null}
             </ul>
@@ -2140,22 +2144,56 @@ function RowEnd({ asks, children }: { asks: readonly FeatureAction[]; children: 
     );
 }
 
+/** The key of a removal's work, by `node:22.1.0`. */
+const removalOf = (what: string): string => `remove:${what}`;
+const refusalKey = (r: ToolchainRefusal): string => `${r.tool} ${r.version ?? ''} ${r.reason}`;
+
+/**
+ * WHY A VERSION WAS NOT REMOVED, OR NOT MADE THE DEFAULT, over the page as the Dashboard says its own (Tynn #1285, #1525): it names the
+ * version, stays until it is put away, and pushes no row down.
+ */
+function VersionRefusals({ tc, working, busy, onAction, putAway, onPutAway }: { tc: ToolchainData; working: Working; busy: boolean; onAction: SurfaceProps['onAction']; putAway: readonly string[]; onPutAway: (key: string) => void }) {
+    const told = (tc.refusals ?? []).filter((r) => liesOverPage(r, tc) && !putAway.includes(refusalKey(r))).map((r) => {
+        const chosen = r.tool.endsWith('-default'), { name } = LANG_COPY[cardKeyOfTool(r.tool) as LangKey];
+        const of = r.version === undefined ? `The system’s ${name}` : `${name} ${r.version}`;
+        return { key: refusalKey(r), names: chosen ? `${of} was not made the default` : r.reason.includes(of) ? null : of, reason: r.reason, attrs: (chosen ? { 'data-default-refusal': r.version ?? 'system' } : { [`data-${r.tool}-refusal`]: r.version ?? '' }) as Record<string, string>, end: () => { onPutAway(refusalKey(r)); } };
+    });
+    // No answer came, or the call failed: only this window knows.
+    const unheard = (Object.keys(REMOVE_KIND) as LangKey[]).flatMap((lang) => (langView(tc, lang)?.managed ?? []).flatMap(({ version }) => {
+        const key = removalOf(`${lang}:${version}`), reason = working.on(key) ? null : working.failed(key);
+        return reason === null ? [] : [{ key, names: `${LANG_COPY[lang].name} ${version} was not removed`, reason, attrs: { 'data-remove-failed': version } as Record<string, string>, end: () => { working.clear(key); } }];
+    }));
+    const all = [...told, ...unheard];
+    if (all.length === 0) return null;
+    return (
+        <div data-version-refusals="" className="absolute right-3 top-2 z-20 flex max-h-[calc(100%-1rem)] max-w-[min(28rem,calc(100%-1.5rem))] flex-col gap-2 overflow-y-auto">
+            {all.map(({ key, names, reason, attrs, end }) => (
+                <div key={key} role="alert" className="flex shrink-0 items-start gap-2 rounded-lg border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2 text-xs text-[var(--danger)] shadow-lg">
+                    <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                        {names !== null ? <p className="font-semibold">{names}</p> : null}
+                        <RefusalLine reason={reason} attrs={attrs} busy={busy} onAction={onAction} />
+                    </div>
+                    <Button size="xs" type="button" variant="ghost" icon="x" data-action="version-refusal-dismiss" aria-label="Dismiss" className="shrink-0" onClick={end} />
+                </div>
+            ))}
+        </div>
+    );
+}
+
 /**
  * REMOVE ONE VERSION (Tynn #1238; the owner: "I clicked remove but nothing happened visibly until it was done"). "Removing…" with
- * a spinner from the click until the host has answered, pressed once. Then the row is gone; or the host's refusal is above the
- * versions, or, when no answer came at all, the row says that. One that cannot be removed (`held`) says why beside its button.
+ * a spinner from the click until the host has answered, pressed once. Then the row is gone; or why it is not, or that no answer came at
+ * all, is said over the page ({@link VersionRefusals}). One that cannot be removed (`held`) says why beside its button.
  */
 function RemoveVersion({ name, version, what, working, held, busy, onRemove }: { name: string; version: string; what: string; working: Working; held: { readonly short: string; readonly full: string } | null; busy: boolean; onRemove: () => unknown }) {
-    const key = `remove:${what}`;
+    const key = removalOf(what);
     const on = working.on(key);
-    const failed = working.failed(key);
     return (
         <>
             {held !== null && !on ? <span data-remove-held="" className="ml-auto text-xs text-[var(--fg-3)]">{held.short}</span> : null}
             <Button size="xs" type="button" variant="ghost" aria-label={`${on ? 'Removing' : 'Remove'} ${name} ${version}`} aria-busy={on} data-removing={on ? version : undefined} labelClassName="contents" className="gap-1" disabled={on || busy || held !== null} title={held?.full ?? `Remove ${name} ${version}`} onClick={() => { working.start(key, onRemove); }}>
                 {on ? <><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" />Removing…</> : <><Icon name="trash-2" size="xs" />Remove</>}
             </Button>
-            {failed !== null && !on ? <span data-remove-failed="" role="alert" className="basis-full text-xs text-[var(--danger)]">{`Not removed: ${failed}`}</span> : null}
         </>
     );
 }

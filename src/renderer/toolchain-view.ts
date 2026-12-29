@@ -20,7 +20,7 @@ import { DOCKER_DAEMON_WORDS } from '../core/docker-engine.js';
 import { shouldCheckUpdates } from '../core/toolchain-indexes.js';
 import { mainOffer, type ListState } from '../core/language-releases.js';
 import { newerOnLine, patchWithinLine } from '../core/toolchain-update.js';
-import type { FeatureAction, InstallPreview, ToolchainSection } from './features.js';
+import type { FeatureAction, InstallPreview, ToolchainRefusal, ToolchainSection } from './features.js';
 
 /** A language Genie keeps versions of: its versions view, its default, and its install/remove actions. */
 export type LangKey = 'php' | 'node' | 'python' | 'go' | 'rust' | 'ruby' | 'java' | 'dotnet';
@@ -232,6 +232,17 @@ export function plainRefusal(reason: string): { text: string; install?: string; 
     if (reason.length <= 90) return { text: reason };
     const first = reason.split(/;\s/)[0]!.replace(/[.\s]+$/, '');
     return { text: `${first}.`, details: reason };
+}
+
+/**
+ * SAID OVER THE PAGE, SO NO ROW MOVES (Tynn #1285): a version, or the system's own, that was not made the default; and one that was not
+ * removed, which is a refusal about a version that is there with nothing to press. An install's stays in the panel, with its button.
+ */
+export function liesOverPage(r: ToolchainRefusal, tc: ToolchainSection): boolean {
+    if (r.tool.endsWith('-default')) return true;
+    if (r.version === undefined || r.replaces !== undefined || r.systemUpdate !== undefined || !(r.tool in REMOVE_KIND)) return false;
+    const { install, vcRuntime } = plainRefusal(r.reason);
+    return install === undefined && vcRuntime === undefined && langView(tc, r.tool as LangKey)?.managed.some((m) => m.version === r.version) === true;
 }
 
 /** Which copy of an agent CLI Genie runs, when the machine has others (Tynn #1155); `null` with one copy. */
