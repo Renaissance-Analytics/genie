@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentDetail } from '../src/renderer/bridge.js';
+import { statePill } from '../src/core/agent-view.js';
 import { chatThreadFrom } from '../src/core/chat-view.js';
+import { statusOf } from '../src/core/dashboard-view.js';
+import { agentRowFor } from '../src/core/roster.js';
+import { ledgerRow } from '../src/core/stream-view.js';
+import { prepareStream, StreamPrep } from '../src/core/stream-prep.js';
 import { toStreamEvent, type StreamEvent } from '../src/core/stream-event.js';
 
 /**
@@ -20,7 +25,7 @@ const rowsUpTo = (n: number): Row[] => {
         [0, { kind: 'message', speaker: 'you', peerName: null, text: 'Is it done?' }],
         [200, say('Restarting on Work.')],
         [5_000, say('Running on Work now.')],
-        [5_100, { kind: 'turn', turn: 9 } as unknown as StreamEvent],
+        [5_100, { kind: 'turn', n: 9, by: 'you' }],
         [5_400, toStreamEvent({ sessionUpdate: 'compaction_update', status: 'in_progress', trigger: 'auto' })],
         [74_000, toStreamEvent({ sessionUpdate: 'notice', notice: { level: 'info', message: 'Compacted' }, _meta: { 'particle.academy/compaction': { trigger: 'auto', preTokens: 366_000, postTokens: 18_000 } } })],
         [74_010, toStreamEvent({ sessionUpdate: 'compaction_update', status: 'completed', trigger: 'auto' })],
@@ -38,7 +43,8 @@ describe('the end of the chat, from the message to the answer', () => {
         ['its restart on the other account', 2, session({ running: false, starting: true, account: moving }), { words: 'Switching to Work', since: WRITTEN + 200 }],
         ['it is up and has not begun', 3, session({ starting: true }), { words: 'Starting', since: WRITTEN + 5_000 }],
         ['its turn has begun and says nothing yet', 4, working, { words: 'Working', since: WRITTEN + 5_100 }],
-        ['it compacts', 5, working, { words: 'Compacting the conversation', since: WRITTEN + 5_400 }],
+        // Its own line says it, with the movement and the time: the same words never stand twice.
+        ['it compacts', 5, working, null],
         ['it has compacted and says nothing yet', 7, working, { words: 'Working', since: WRITTEN + 5_100 }],
         ['it answers', 8, working, { words: 'Working', since: WRITTEN + 5_100 }],
         ['its turn is over', 8, session({}), null],
@@ -48,8 +54,9 @@ describe('the end of the chat, from the message to the answer', () => {
 });
 
 describe('a compaction is one line, there from its beginning', () => {
-    it('says that it runs the moment it begins', () => {
-        expect(lines(rowsUpTo(5), working).at(-1)).toBe('Compacting the conversation');
+    it('says that it runs the moment it begins, and since when', () => {
+        expect(thread(rowsUpTo(5), working).messages.at(-1)).toMatchObject({ who: 'system', text: 'Compacting the conversation', runsSince: WRITTEN + 5_400 });
+        expect(thread(rowsUpTo(7), working).messages.at(-1)).not.toHaveProperty('runsSince');
     });
 
     it('the same line says that it is done, with the sizes', () => {
@@ -80,5 +87,42 @@ describe('a compaction is one line, there from its beginning', () => {
 
     it('CONTROL: a finished one of an earlier Genie reads as before', () => {
         expect(lines([{ id: 'd', event: { kind: 'divider', variant: 'compaction', before: 40_341, after: 3_942 }, at: WRITTEN }], working)).toEqual(['Compacted the context from 40,341 to 3,942 tokens']);
+    });
+});
+
+describe('while it compacts, the other places say so too', () => {
+    const now = WRITTEN + 5_400 + 69_000;
+    const compacting = session({ turnState: 'working', startedAt: WRITTEN + 5_100, compactingSince: WRITTEN + 5_400 } as Partial<Session>);
+    const record = { id: 'a1', name: 'atlas', provider: 'claude', workspaceId: 'tynn' } as unknown as Parameters<typeof agentRowFor>[0];
+    const row = (s: Session) => statusOf(agentRowFor(record, s, () => now));
+
+    it('the Dashboard and the agent’s row: the words, and how long the compaction has taken', () => {
+        expect(row(compacting)).toEqual({ word: 'Compacting', detail: '1m', tone: 'ok', title: 'Compacting the conversation' });
+        expect(row(session({ turnState: 'working', startedAt: WRITTEN })).word).toBe('Working');
+    });
+
+    it('it stays among the working ones, and a question to the person comes first', () => {
+        expect(agentRowFor(record, compacting, () => now).state).toBe('working');
+        expect(row({ ...compacting, pendingApproval: { id: 'p', question: 'May I?', options: [] } as never }).word).toBe('Waiting on you');
+    });
+
+    it('the agent’s page and the line above its chat', () => {
+        expect(statePill(compacting, () => now, { turns: 9 })).toEqual({ word: 'Turn 9 · compacting the conversation', elapsed: '1:09', tone: 'ok' });
+        expect(thread(rowsUpTo(5), compacting).context).toMatchObject({ text: 'Compacting the conversation', tone: 'ok' });
+        expect(statePill(working, () => now, { turns: 9 }).word).toBe('Turn 9 · running');
+    });
+});
+
+describe('the Stream', () => {
+    const drawn = (rows: Row[]) => prepareStream(rows).rows.map((r) => ledgerRow(r)).filter((r) => r.kind === 'compacted').map((r) => [r.id, r.main]);
+    it('has it from its beginning, and the same row says that it is done', () => {
+        expect(drawn(rowsUpTo(5))).toEqual([['r4', 'compacting the context']]);
+        expect(drawn(rowsUpTo(7))).toEqual([['r4', 'context compacted · 366,000 → 18,000']]);
+    });
+
+    it('row by row as they come, it reads the same as all at once', () => {
+        const prep = new StreamPrep(); let last = prep.update(rowsUpTo(1));
+        for (let n = 2; n <= 8; n += 1) { last = prep.update(rowsUpTo(8).slice(0, n)); expect(last.rows).toEqual(prepareStream(rowsUpTo(8).slice(0, n)).rows); }
+        expect(last.rows.filter((r) => r.event.kind === 'divider')).toHaveLength(1);
     });
 });
