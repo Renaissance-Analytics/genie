@@ -52,9 +52,21 @@ export type FilesHubEvent =
 
 /**
  * A recursive watcher of `root` that reports each changed FILE as a confined, forward-slashed relative path. `onWhole`: the folder itself
- * went, came back or was replaced, so everything under it may be different.
+ * went, came back or was replaced, so everything under it may be different. `onPart`: a part of it could not be watched, with the
+ * system's code; the rest is.
  */
-export type WatchSource = (root: string, onPath: (rel: string) => void, onWhole?: () => void) => { close(): void };
+export type WatchSource = (root: string, onPath: (rel: string) => void, onWhole?: () => void, onPart?: (code: string) => void) => { close(): void };
+
+/**
+ * What an error of a running watch means (Tynn #1490). One about the folder itself, or that names nothing: the watch is `lost`. One about
+ * something inside it that is `gone` again before it could be watched, as a build's short-lived folders: nothing. Any other about
+ * something inside it (the system's limit of watches, no access): that `part` is not watched, and a new watch would end the same way.
+ */
+export function watchErrorMeans(root: string, error: { readonly code?: unknown; readonly path?: unknown } | null | undefined): 'lost' | 'gone' | 'part' {
+    const at = typeof error?.path === 'string' ? relative(root, error.path) : '';
+    if (at === '' || at.split(sep)[0] === '..') return 'lost';
+    return ['ENOENT', 'ENOTDIR'].includes(String(error?.code)) ? 'gone' : 'part';
+}
 
 export interface FilesWatchHubOptions {
     /** Late-bound metadata only: a hibernated workspace has no watcher or git reads. */
@@ -256,7 +268,7 @@ export class FilesWatchHub {
  * output) left out, and only FILES counted (Windows reports a written file's parent folders too; a path that no longer
  * exists is a deletion and still counts — `countsAsDiskChange`).
  */
-export const nodeWatchSource: WatchSource = (root, onPath, onWhole) => {
+export const nodeWatchSource: WatchSource = (root, onPath, onWhole, onPart) => {
     // Only what changes AFTER this moment is a change — on macOS, where FSEvents replays writes made just before the
     // watcher attached (the v2.0.0-beta.5 release run saw a set-up write come back as "unreported"). Nowhere else: Linux
     // stamps file times from a coarse clock that lags Date.now(), so a write made just after the start can carry an
@@ -273,11 +285,12 @@ export const nodeWatchSource: WatchSource = (root, onPath, onWhole) => {
             () => { if (!closed && countsAsDiskChange(null, since)) onPath(rel); },
         );
     });
-    // A lost watcher means no new marks; the tree still opens. An error about something inside it (a folder that was gone again before
-    // it could be read) ends no watch.
-    watcher.on('error', (error) => {
-        const path = (error as NodeJS.ErrnoException).path, at = typeof path === 'string' ? relative(root, path) : '';
-        if (!closed && (at === '' || at.split(sep)[0] === '..')) onWhole?.();
+    // A lost watcher means no new marks; the tree still opens.
+    watcher.on('error', (error: NodeJS.ErrnoException) => {
+        if (closed) return;
+        const means = watchErrorMeans(root, error);
+        if (means === 'lost') onWhole?.();
+        else if (means === 'part') onPart?.(String(error.code));
     });
     return { close: () => { closed = true; watcher.close(); } };
 };

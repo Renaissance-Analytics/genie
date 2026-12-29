@@ -2,7 +2,7 @@ import { stat } from 'node:fs/promises';
 import { Worker } from 'node:worker_threads';
 import { confine, countsAsDiskChange } from '../core/files-panel.js';
 import { IGNORED_NAMES } from './files-host.js';
-import { nodeWatchSource, type WatchSource } from './files-watch-hub.js';
+import { nodeWatchSource, watchErrorMeans, type WatchSource } from './files-watch-hub.js';
 import { MISSING_RECHECK_MS } from './missing-workspaces.js';
 
 /**
@@ -28,7 +28,7 @@ export const WATCH_WORKER_SOURCE = [
     "const { parentPort, workerData } = require('node:worker_threads');",
     "const { watch, stat } = require('node:fs');",
     "const { readdir, stat: statAsync } = require('node:fs/promises');",
-    "const { join, relative, sep } = require('node:path');",
+    "const { join, sep } = require('node:path');",
     'const { root, ignored, since, limit } = workerData;',
     'const skip = new Set(ignored);',
     'let batch = [], timer = null;',
@@ -44,8 +44,8 @@ export const WATCH_WORKER_SOURCE = [
     '        if (timer === null) timer = setTimeout(flush, 20);',
     '    });',
     '});',
-    // An error about something INSIDE it (a folder that was gone again before it could be read) ends no watch: only one about itself.
-    "watcher.on('error', (e) => { const at = typeof e?.path === 'string' ? relative(root, e.path) : ''; if (at === '' || at.split(sep)[0] === '..') parentPort.postMessage('lost'); });",
+    // What it means is decided on the host's thread, as for the watch there (watchErrorMeans).
+    "watcher.on('error', (e) => { parentPort.postMessage({ code: e?.code, path: e?.path }); });",
     "parentPort.on('message', (m) => { if (m === 'close') { watcher.close(); if (timer) clearTimeout(timer); flush(); process.exit(0); } });",
     // WHERE THE CATCH-UP STOPS (Tynn #576): this watch is up now, so anything stamped later is the watch's to report. Without
     // it a walk that reaches a file late (6,000 entries sorted before it, run 42527142658) reported an edit the watch already
@@ -129,10 +129,15 @@ export function workerWatchSource(options: WorkerWatchOptions = {}): WatchSource
         let closed = false, gone = false, lost = false, known: string | undefined, steady = true, sinceOther = STEADY_LOOKS, timer: NodeJS.Timeout | null = null, now: { close(): void } | null = null;
         const begin = () => {
             lost = false;
+            const parts = new Set<string>();
             now = watchOnce(options, (error) => {
                 if (isGone(error)) went();
                 else options.log?.(`files watch: ${root} cannot be watched (${error instanceof Error ? error.message : String(error)})`);
-            })(root, onPath, () => { lost = true; });
+            })(root, onPath, () => { lost = true; }, (code) => {
+                if (parts.has(code)) return;
+                parts.add(code);
+                options.log?.(`files watch: a part of ${root} is not watched (${code}); a change there is seen only when the page is opened or refreshed`);
+            });
         };
         const went = () => {
             if (closed || gone) return;
@@ -171,10 +176,10 @@ export function workerWatchSource(options: WorkerWatchOptions = {}): WatchSource
 
 /** One watch, on a thread of its own or else on this one. `failed` = neither could watch it. */
 function watchOnce(options: WorkerWatchOptions, failed: (error: unknown) => void): WatchSource {
-    return (root, onPath, lost) => {
+    return (root, onPath, lost, part) => {
         // As nodeWatchSource: on macOS only what changes after this moment counts (FSEvents replays earlier writes).
         const since = process.platform === 'darwin' ? Date.now() : Number.NEGATIVE_INFINITY;
-        const onThisThread = () => (options.fallback ?? nodeWatchSource)(root, onPath, lost);
+        const onThisThread = () => (options.fallback ?? nodeWatchSource)(root, onPath, lost, part);
         let closed = false;
         let worker: Pick<Worker, 'on' | 'postMessage' | 'terminate'>;
         /*
@@ -203,7 +208,12 @@ function watchOnce(options: WorkerWatchOptions, failed: (error: unknown) => void
             if (closed || kept) return;
             if (batch === 'ready') return;
             if (batch === 'lost') { lost?.(); return; }
-            if (!Array.isArray(batch)) return;
+            if (!Array.isArray(batch)) {
+                const error = batch as { code?: unknown; path?: unknown } | null, means = watchErrorMeans(root, error);
+                if (means === 'lost') lost?.();
+                else if (means === 'part') part?.(String(error?.code));
+                return;
+            }
             for (const [name, mtimeMs, isDirectory] of batch as Array<[string, number | null, boolean]>) {
                 const rel = confine(root, name);
                 if (rel === null || rel === '') continue;
