@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import type { WorkspaceOpsProps } from './components/Workspace.js';
 import type { FeatureData } from './features.js';
+import { useAtComputer } from './shown-computer.js';
 import type { AskedHost } from './use-features.js';
 import { useWorking } from './working.js';
 
@@ -8,12 +9,13 @@ import { useWorking } from './working.js';
  * WHAT A WORKSPACE'S AGENT FILES CARD IS GIVEN (Tynn #1233): the host's record of the workspace on the page, and its Sync now.
  * Held by the window, not the card, so a sync goes on being shown when the page is left and opened again. The host answers a
  * sync's file-by-file result to the window that asked and to no other, and its next push carries none, so it is kept here:
- * until Genie's own later run makes the record its own. A host that says nothing of agent files (an older one) has no card.
+ * until Genie's own later run makes the record its own. A sync is the computer's it was asked of (`at`, shown-computer.ts).
+ * A host that says nothing of agent files (an older one) has no card.
  */
 export function useAgentFiles(host: AskedHost | undefined, features: FeatureData,
-    workspace: { readonly id: string; readonly path: string } | null): WorkspaceOpsProps['agentFiles'] {
-    const working = useWorking();
-    const [last, setLast] = useState<NonNullable<FeatureData['integrations']>['lastSync']>(null);
+    workspace: { readonly id: string; readonly path: string } | null, at = ''): WorkspaceOpsProps['agentFiles'] {
+    const working = useWorking(at);
+    const [last, setLast] = useAtComputer<NonNullable<FeatureData['integrations']>['lastSync']>(at, null);
     // Another host's workspaces are others, whatever their ids.
     useEffect(() => { setLast(null); }, [host]);
     const reports = features.integrations?.agentFiles;
