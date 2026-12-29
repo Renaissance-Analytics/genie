@@ -35,6 +35,7 @@ function fixture(existing: MailpitSummary[] = []) {
         page: async ({ start, limit }) => { pages++; return { messages: existing.slice(start, start + limit), total: existing.length }; },
         message: async () => { throw new Error('wait never fetches a whole message'); },
         headers: async () => ({}),
+        markRead: async () => {},
         remove: async () => {},
     };
     const port: MailPort = {
