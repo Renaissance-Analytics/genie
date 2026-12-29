@@ -76,17 +76,6 @@ describe('the default of a language', () => {
         waiting('22.1.0', null);
         expect(rowsWith(drawn(page('node', three)()), '[data-work-held]')).toEqual(['22.1.0', 'system']);
     });
-    it.each([['22.1.0', '22.1.0'], [undefined, 'system'], ['18.1.0', 'no row']])('%s could not be made the default: why is said once, at that row, or above them when it is gone', (version, where) => {
-        const now = drawn(page('node', { ...three, refusals: [{ tool: 'node-default', ...(version === undefined ? {} : { version }), reason: 'The link could not be made' }] })());
-        expect(rowsWith(now, '[data-default-refusal]')).toEqual([where]);
-        expect(now.querySelector('[data-default-refusal]')!.textContent).toContain('The link could not be made');
-        expect(now.textContent!.split('The link could not be made')).toHaveLength(2);
-        expect(now.querySelector('[data-node-version="24.1.0"] [data-is-default]')).not.toBeNull();
-    });
-    it('and with another tool’s panel open it is still said, above the tools', () => {
-        const now = drawn(page('git', { ...three, tools: [{ tool: 'git', installed: '2.51.0', latest: '2.51.0', tone: 'up-to-date' }], refusals: [{ tool: 'node-default', version: '22.1.0', reason: 'The link could not be made' }] })());
-        expect(now.querySelector('[data-toolchain-main] [data-tool-refusal="node-default"]')?.textContent).toContain('The link could not be made');
-    });
 });
 
 describe('the PATH’s card', () => {

@@ -1,0 +1,103 @@
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ToolchainSurface } from '../src/renderer/components/FeatureSurfaces.js';
+import { EMPTY_FEATURES, type FeatureAction, type FeatureData, type ToolchainRefusal } from '../src/renderer/features.js';
+
+/**
+ * WHY A VERSION WAS NOT REMOVED, OR NOT MADE THE DEFAULT, LIES OVER THE PAGE (Tynn #1285): it names the version, it stays until it is
+ * put away, and the panel is drawn exactly as it is without it, so no row below is pushed down.
+ */
+type Tc = NonNullable<FeatureData['toolchain']>;
+const NONE = { node: null, go: null, php: null, python: null, dotnet: null, rust: null, ruby: null, java: null };
+const tc = (...refusals: ToolchainRefusal[]): Tc => ({ tools: [{ tool: 'git', installed: '2.51.0', latest: '2.51.0', tone: 'up-to-date' }], checkedAt: 1, defaults: { ...NONE, node: '24.1.0' },
+    node: { managed: ['24.1.0', '22.1.0', '20.1.0'].map((version) => ({ version, dir: `/t/${version}` })), system: null, available: [] }, ...(refusals.length > 0 ? { refusals } : {}) }) as unknown as Tc;
+const NO_LINK = 'the Node default could not be set to 22.1.0: the link is a folder';
+const notDefault: ToolchainRefusal = { tool: 'node-default', version: '22.1.0', reason: NO_LINK };
+const notRemoved: ToolchainRefusal = { tool: 'node', version: '22.1.0', reason: 'something still uses its files' };
+
+let root: Root; let box: HTMLElement; let answer: () => Promise<unknown>;
+beforeEach(() => { (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true; box = document.createElement('div'); document.body.append(box); root = createRoot(box); answer = async () => ({ ok: true }); });
+afterEach(async () => { await act(async () => { root.unmount(); }); box.remove(); });
+const draw = (toolchain: Tc, selected = 'node') => act(async () => { root.render(<ToolchainSurface data={{ ...EMPTY_FEATURES, toolchain }} onAction={((_a: FeatureAction) => answer()) as never} onNavigate={() => {}} selected={selected} />); });
+const over = () => box.querySelector<HTMLElement>('[data-version-refusals]');
+const said = () => [...(over()?.querySelectorAll('[role="alert"]') ?? [])].map((one) => one.textContent ?? '');
+const press = (selector: string) => act(async () => { box.querySelector<HTMLElement>(selector)!.click(); });
+const DISMISS = '[data-version-refusals] [data-action="version-refusal-dismiss"]', PANEL = '[data-toolchain-panel="node"]', MAIN = '[data-toolchain-main]';
+const drawnOf = () => [PANEL, MAIN].map((part) => box.querySelector(part)!.outerHTML);
+
+describe('a refusal about one version', () => {
+    it.each([
+        ['not made the default', notDefault, 'Node 22.1.0 was not made the default'],
+        ['the system’s own not made the default', { tool: 'node-default', reason: 'the link is a folder' }, 'The system’s Node was not made the default'],
+        ['not made the default, and its row is gone', { ...notDefault, version: '18.1.0' }, 'Node 18.1.0 was not made the default'],
+        ['not removed', notRemoved, 'Node 22.1.0'],
+    ] as Array<[string, ToolchainRefusal, string]>)('%s: over the page, once, with its version, and the panel and the tools are drawn as without it', async (_what, refusal, names) => {
+        await draw(tc()); const before = drawnOf(); expect(over()).toBeNull();
+        await draw(tc(refusal));
+        expect(said()).toHaveLength(1);
+        expect(said()[0]).toContain(names);
+        expect(said()[0]).toContain(refusal.reason);
+        expect(drawnOf()).toEqual(before);
+        // It takes no room: nothing in the page's flow, and not wider or higher than the page.
+        const classes = over()!.className.split(' ');
+        expect(classes).toContain('absolute'); expect(classes).toContain('overflow-y-auto');
+        expect(classes.some((c) => c.startsWith('max-w-'))).toBe(true); expect(classes.some((c) => c.startsWith('max-h-'))).toBe(true);
+        expect(over()!.parentElement!.className.split(' ')).toContain('relative');
+        expect(over()!.closest(`${PANEL}, ${MAIN}, [data-toolchain-aside]`)).toBeNull();
+    });
+    it('that names its version itself is not given it twice', async () => {
+        await draw(tc({ ...notRemoved, reason: 'Node 22.1.0 is pinned by shop.gen' }));
+        expect(said()[0]!.split('22.1.0')).toHaveLength(2);
+    });
+    it('no answer came to a removal: that too, until it is put away', async () => {
+        answer = async () => { throw new Error('the connection to this machine was lost'); };
+        await draw(tc()); const before = drawnOf();
+        await press('[aria-label="Remove Node 22.1.0"]');
+        expect(said()).toHaveLength(1);
+        expect(said()[0]).toContain('Node 22.1.0 was not removed'); expect(said()[0]).toContain('the connection to this machine was lost');
+        expect(drawnOf()).toEqual(before);
+        await press(DISMISS);
+        expect(over()).toBeNull();
+        expect(drawnOf()).toEqual(before);
+    });
+    it('two of them: both are said, and each is put away by itself', async () => {
+        await draw(tc(notDefault, { ...notRemoved, version: '20.1.0' }));
+        expect(said()).toHaveLength(2);
+        await press(DISMISS);
+        expect(said()).toHaveLength(1);
+        expect(said()[0]).toContain('Node 20.1.0');
+    });
+    it('stays while the page is drawn anew, is gone once it is put away, and is said again when the same press is refused again', async () => {
+        await draw(tc(notDefault)); await draw(tc({ ...notDefault }));
+        expect(said()).toHaveLength(1);
+        await press(DISMISS);
+        await draw(tc({ ...notDefault }));
+        expect(over()).toBeNull();
+        await press('[data-make-default="node:22.1.0"]');
+        expect(said()).toHaveLength(1);
+    });
+    it('put away here, over on the host, and there again: it is said', async () => {
+        await draw(tc(notDefault)); await press(DISMISS);
+        await draw(tc());
+        await draw(tc(notDefault));
+        expect(said()).toHaveLength(1);
+    });
+    it('with another tool’s panel open it is said, and that panel stays', async () => {
+        await draw(tc(notDefault), 'git');
+        expect(said()).toHaveLength(1);
+        expect(box.querySelector('[data-toolchain-panel="git"]')).not.toBeNull();
+        expect(box.querySelector('[data-tool-refusal]')).toBeNull();
+    });
+    it('a click on its words leaves the panel open', async () => {
+        await draw(tc(notDefault));
+        await press('[data-version-refusals] [role="alert"]');
+        expect(box.querySelector(PANEL)).not.toBeNull();
+    });
+    it('CONTROL: an install that was refused, which has its own button, stays in the panel', async () => {
+        await draw(tc({ tool: 'node', version: '26.0.0', reason: 'the current Node 26.0 build is 26.0.1, not 26.0.0' }));
+        expect(over()).toBeNull();
+        expect(box.querySelector(`${PANEL} [data-node-refusal="26.0.0"] [data-refusal-install="26.0.1"]`)).not.toBeNull();
+    });
+});

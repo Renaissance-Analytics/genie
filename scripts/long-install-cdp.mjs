@@ -4,6 +4,7 @@
  * Two real Genies over the relay, on a TEST MACHINE only. Node's download is real, and held on the line until the row lets it.
  *   node scripts/long-install-cdp.mjs <out>
  * One state a picture:
+ *   r1 "Make default" is refused     r2 a removal is refused: each at three widths, over the page, and no row below moves
  *   1 Node installs     2 a site started meanwhile in the same window runs     3 the removal of another Node waits, with Cancel
  *   4 the same, seen from another machine     5 cancelled there: that Node is still here     6 the install is over
  *   5e another Node is made the default meanwhile: a window opened during its wait says for what, at the button, with Cancel
@@ -13,7 +14,7 @@
  * `### long-install <check>=PASS|FAIL`, then `### long-install=`.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 import { click, has, uncover } from './cdp-hands.mjs';
@@ -91,6 +92,8 @@ const play = (p) => p.evaluate((card, stop) => ({ step: document.querySelector(`
 const playIs = (p, is, ms) => until(async () => { const s = await play(p); return is(s) ? s : null; }, ms, 150);
 /** NOTHING MOVES WHILE A TOOL IS AT WORK (Tynn #1522): where the rows of Node's panel stand, from its top; and how high each card is, at each width. */
 const rowsAt = (p) => p.evaluate(() => { const top = document.querySelector('[data-toolchain-panel="node"]')?.getBoundingClientRect().top ?? 0; return Object.fromEntries([...document.querySelectorAll('[data-toolchain-panel="node"] :is([data-node-version],[data-install-another])')].map((e) => { const r = e.getBoundingClientRect(); return [e.getAttribute('data-node-version') ?? 'another', [Math.round(r.top - top), Math.round(r.height)]]; })); });
+/** The same, from the top of the window: also what pushes the whole panel down is seen. */
+const rowsOnPage = (p) => p.evaluate(() => Object.fromEntries([...document.querySelectorAll('[data-toolchain-panel="node"] :is([data-node-version],[data-node-system-row],[data-install-another])')].map((e) => { const r = e.getBoundingClientRect(); return [e.getAttribute('data-node-version') ?? (e.hasAttribute('data-node-system-row') ? 'system' : 'another'), [Math.round(r.top), Math.round(r.height)]]; })));
 const WIDTHS = [[1440, 900], [1024, 768], [480, 900]];
 const highs = async (p, name, at = null) => {
     const was = await p.evaluate(() => [window.innerWidth, window.innerHeight]), all = {};
@@ -141,6 +144,50 @@ try {
     check(await panel(there) && await panel(here), '0b-node-s-panel-is-open-in-both');
     const rest = await nodeIs(there, (s) => s.here.includes(OTHER) && s.step === null, 120_000);
     if (!check(rest !== null, '0c-CONTROL-the-other-node-is-listed-and-nothing-runs', words(rest ?? await node(there)))) throw new Error('nothing to press');
+
+    // TWO THAT ARE REFUSED: why lies over the page, names the version and stays until it is put away; no row moves as it comes or goes.
+    const REFUSAL = '[data-version-refusals] [role="alert"]', PUT_AWAY = '[data-version-refusals] [data-action="version-refusal-dismiss"]', CHOOSE = `[data-make-default="node:${OTHER}"]`;
+    const ask = (action) => there.evaluate((a) => (window.genieTest ?? window.genie).features.act(a).then(() => 'ok', (e) => String(e?.message ?? e)), action);
+    const isDefault = (yes) => until(async () => (await has(there, `[data-is-default="node:${OTHER}"]`, 100)) === yes, 15_000, 150);
+    const refusal = () => there.evaluate((s) => {
+        const all = [...document.querySelectorAll(s)], el = all[0];
+        if (!el) return null;
+        const b = el.getBoundingClientRect(), on = [[b.left + 3, b.top + 3], [b.right - 3, b.bottom - 3], [(b.left + b.right) / 2, (b.top + b.bottom) / 2]].map(([x, y]) => el.contains(document.elementFromPoint(x, y)));
+        return { many: all.length, text: el.textContent.trim(), inside: b.left >= 0 && b.right <= window.innerWidth && b.top >= 0 && b.bottom <= window.innerHeight, onTop: on.every(Boolean), whole: el.scrollWidth <= el.clientWidth };
+    }, REFUSAL);
+    const refusedAt = async (name, width, pressed, want) => {
+        const as = `r-${name}-${width}`;
+        check(pressed, `${as}-pressed`);
+        const came = await until(refusal, 15_000, 100), during = await rowsOnPage(there);
+        check(came?.many === 1 && came.text.includes(OTHER) && want.test(came.text) && came.inside && came.onTop && came.whole, `${as}-it-says-why-and-of-which-version-over-the-page`, words(came));
+        await there.shot(join(OUT, `${as}.png`));
+        await new Promise((r) => setTimeout(r, 2_000));
+        check(await has(there, REFUSAL, 100), `${as}-it-stays-until-it-is-put-away`);
+        check(await click(there, PUT_AWAY) && await until(async () => !(await has(there, REFUSAL, 100)), 5_000, 100), `${as}-put-away`);
+        return during;
+    };
+    const FOLDER = join(home, 'genie2-toolchain', 'current', 'node'), size = await there.evaluate(() => [window.innerWidth, window.innerHeight]);
+    await uncover(g.host);
+    check(!existsSync(FOLDER) && await isDefault(false), 'r0-CONTROL-no-node-is-the-default');
+    for (const [width, height] of WIDTHS) {
+        await there.size(width, height); await until(() => there.evaluate((w) => window.innerWidth === w, width), 5_000, 100); await inView(there, ROW);
+        // A folder where the link goes: the link cannot be made, and that version stays in the list.
+        mkdirSync(FOLDER, { recursive: true });
+        const first = await rowsOnPage(there), during = await refusedAt('default', width, await click(there, CHOOSE), /was not made the default/), after = await rowsOnPage(there);
+        check(Object.keys(first).length > 1 && words(during) === words(first) && words(after) === words(first), `r-default-${width}-no-row-moves`, words({ first, during, after }));
+        rmSync(FOLDER, { recursive: true, force: true });
+        // It became the default since the page read which is: Remove is still there to press, and the host refuses it.
+        symlinkSync(join(home, 'genie2-toolchain', 'node-versions', OTHER), FOLDER, WIN ? 'junction' : 'dir');
+        const was = await rowsOnPage(there), said = await refusedAt('remove', width, await click(there, REMOVE), /is the default|make another version/i), gone = await rowsOnPage(there);
+        check(Object.keys(was).length > 1 && words(said) === words(was) && words(gone) === words(was), `r-remove-${width}-no-row-moves`, words({ was, said, gone }));
+        check(await ask({ kind: 'toolchain.setDefault', lang: 'node', version: null }) === 'ok' && await isDefault(false), `r-${width}-CONTROL-no-node-is-the-default-again`);
+    }
+    await there.size(...size); await until(() => there.evaluate((w) => window.innerWidth === w, size[0]), 5_000, 100);
+    // The other machine was told too; put away there, nothing lies over its rows below.
+    await uncover(g.viewer, here);
+    for (let left = 0; left < 4 && await has(here, PUT_AWAY, 500); left += 1) await click(here, PUT_AWAY);
+    check(!(await has(here, REFUSAL, 500)), 'r9-put-away-on-the-other-machine-too');
+    await uncover(g.host);
 
     // THE INSTALL, from the panel; its download is held on the line.
     const stood = await rowsAt(there);
