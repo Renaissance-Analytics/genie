@@ -1339,6 +1339,8 @@ export function CheckStateMark({ tool, check, corner = false }: { tool: string; 
 /**
  * THE CHECK'S CONTROLS (Tynn #714): "Check for updates" re-checks every row one at a time and installs nothing; while it
  * runs the same place says Stop; and the last-checked time sits beside it. Opening the page never starts this.
+ * The buttons change their colours slowly, never their width: Settings' menu folds before the first picture, and a width that grew
+ * after it moved the button beside it 16 px (Tynn #1522).
  */
 export function ToolchainCheckBar({ tc, busy, onAction }: { tc: ToolchainData | null; busy: boolean; onAction: SurfaceProps['onAction'] }) {
     const running = tc?.checkRun?.running === true;
@@ -1349,11 +1351,11 @@ export function ToolchainCheckBar({ tc, busy, onAction }: { tc: ToolchainData | 
                 {at === null ? 'Not checked yet' : `Checked ${agoText(at, Date.now())}`}
             </span>
             {running ? (
-                <ActButton size="xs" type="button" color="red" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap @min-[540px]:min-w-36" icon="square" data-action="toolchain-check-stop" aria-label="Stop" title="Stop the check" ask={{ kind: 'toolchain.stopCheck' }} onAction={onAction}>
+                <ActButton size="xs" type="button" color="red" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap transition-colors @min-[540px]:min-w-36" icon="square" data-action="toolchain-check-stop" aria-label="Stop" title="Stop the check" ask={{ kind: 'toolchain.stopCheck' }} onAction={onAction}>
                     <span className="hidden @min-[540px]:inline">Stop</span>
                 </ActButton>
             ) : (
-                <ActButton size="xs" type="button" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap @min-[540px]:min-w-36" icon="refresh-cw" data-action="toolchain-check-updates" aria-label="Check for updates" title={at === null ? 'Not checked yet' : `Checked ${agoText(at, Date.now())}`} disabled={busy} ask={{ kind: 'toolchain.checkUpdates' }} onAction={onAction}>
+                <ActButton size="xs" type="button" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap transition-colors @min-[540px]:min-w-36" icon="refresh-cw" data-action="toolchain-check-updates" aria-label="Check for updates" title={at === null ? 'Not checked yet' : `Checked ${agoText(at, Date.now())}`} disabled={busy} ask={{ kind: 'toolchain.checkUpdates' }} onAction={onAction}>
                     <span className="hidden @min-[540px]:inline">Check for updates</span>
                 </ActButton>
             )}
@@ -1490,7 +1492,7 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
                         </Button>
                     ) : null}
                     <ToolchainCheckBar tc={tc} busy={busy !== null} onAction={onAction} />
-                    <ActButton size="xs" type="button" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap @min-[540px]:min-w-36" icon="stethoscope" aria-label="Check and repair" title="Check and repair" disabled={busy !== null} ask={{ kind: 'toolchain.repair' }} onAction={onAction}>
+                    <ActButton size="xs" type="button" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap transition-colors @min-[540px]:min-w-36" icon="stethoscope" aria-label="Check and repair" title="Check and repair" disabled={busy !== null} ask={{ kind: 'toolchain.repair' }} onAction={onAction}>
                         <span className="hidden @min-[540px]:inline">Check and repair</span>
                     </ActButton>
                 </div>
