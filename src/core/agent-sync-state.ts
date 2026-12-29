@@ -36,6 +36,8 @@ export interface AgentSyncView {
     readonly stays?: readonly string[];
     /** Something changed elsewhere goes on at its next session, or once it is free. */
     readonly comes?: true;
+    /** Its name was changed here, and goes to Tynn by itself (Tynn #1277). */
+    readonly nameWaits?: true;
 }
 export const NEVER_EMPTY = 'It cannot be empty here.';
 export type SyncChoice = 'mine' | 'tynn';

@@ -1312,7 +1312,7 @@ function AgentViewBody({
                                         <LookOff>
                                         <div data-settings-section={shown} className="mx-auto max-w-[820px] px-5 py-3">
                                             {/* ── GENERAL: provider and model first (the owner's first ask), mode, run controls; Remove at the foot. */}
-                                            {ops?.onRename && has.has('name') ? <AgentName key={agent.id} agentId={agent.id} name={agent.name} renaming={agent.renaming} onRename={ops.onRename} /> : null}
+                                            {ops?.onRename && has.has('name') ? <AgentName key={agent.id} agentId={agent.id} name={agent.name} renaming={agent.renaming} waits={tynnSync?.nameWaits === true} onRename={ops.onRename} /> : null}
                                             {ops && has.has('provider') ? (
                                                 <div data-settings-row="provider-model" className="grid grid-cols-1 gap-3 border-b border-[var(--border-1)] pb-3 md:grid-cols-2">
                                                     {/* PROVIDER: the CLI it runs on; changing it is Switch driver — identity, inbox and history stay, and

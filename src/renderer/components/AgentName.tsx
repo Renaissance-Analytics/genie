@@ -8,7 +8,7 @@ import { HostButton } from './HostButton.js';
  * AN AGENT'S NAME, on its settings (Tynn #1277). The button is there once another name is typed, and says beside it what the name
  * becomes. A refusal stands at the button and the typed name stays. One that did not finish is gone on with here.
  */
-export function AgentName({ agentId, name, renaming, onRename }: { readonly agentId: string; readonly name: string; readonly renaming?: string | undefined; readonly onRename: (to: string) => Promise<RenameAnswer> }) {
+export function AgentName({ agentId, name, renaming, waits, onRename }: { readonly agentId: string; readonly name: string; readonly renaming?: string | undefined; /** Tynn has not got it yet, and gets it by itself. */ readonly waits: boolean; readonly onRename: (to: string) => Promise<RenameAnswer> }) {
     const [typed, setTyped] = useState(name);
     const [later, setLater] = useState<string | null>(null);
     useEffect(() => { setTyped(name); }, [name]);
@@ -29,7 +29,7 @@ export function AgentName({ agentId, name, renaming, onRename }: { readonly agen
             </div>
             {renaming !== undefined ? <p className="mt-1 text-[11px] text-[var(--warning)]">Renaming to {renaming} is not finished.</p>
                 : other ? <p className="mt-1 text-[11px] text-[var(--fg-3)]">It becomes <strong>{slug}</strong>. Its files move too, to .agents/{slug}.</p>
-                : later === name ? <p role="status" className="mt-1 flex items-center gap-1.5 text-[11px] text-[var(--fg-3)]"><Icon name="clock" size="xs" className="shrink-0" />Renamed here. Tynn gets the new name when Genie can reach it.</p> : null}
+                : waits && later === name ? <p role="status" className="mt-1 flex items-center gap-1.5 text-[11px] text-[var(--fg-3)]"><Icon name="clock" size="xs" className="shrink-0" />Renamed here. Tynn gets the new name when Genie can reach it.</p> : null}
         </div>
     );
 }

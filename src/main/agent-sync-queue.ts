@@ -463,7 +463,8 @@ export function agentSyncQueue(ports: AgentSyncPorts) {
         const pending = pendingKeys(e).length > 0;
         if (outcome === 'not-allowed') return pending ? { state: 'not-allowed' } : null;
         const lines = linesOf(e), refused = refusedOf(key, e);
-        const more = { ...(lines.length > 0 ? { lines } : {}), ...(refused.length > 0 ? { refused } : {}), ...comes(key) };
+        const nameWaits = pendingKeys(e).includes('name') && ![...lines, ...refused].some((l) => l.key === 'name');
+        const more = { ...(lines.length > 0 ? { lines } : {}), ...(refused.length > 0 ? { refused } : {}), ...(nameWaits ? { nameWaits: true as const } : {}), ...comes(key) };
         if (lines.length > 0) return { state: 'clash', ...more };
         if (refused.length > 0) return { state: 'refused', ...more };
         if (pending || e.sending !== undefined) return { state: 'waiting', ...more };
