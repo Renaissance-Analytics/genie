@@ -17,6 +17,7 @@ import { configSyncTargets, writeAgentProtocol, type SyncFs } from '../src/main/
 import { ensureEnvelopeDirty, nodeDirtyFs } from '../src/main/envelope-dirty.js';
 import { repoPlaces } from '../src/main/repo-places.js';
 import { WorkspaceColors } from '../src/main/workspace-color-host.js';
+import { colorWrite } from '../src/core/workspace-color.js';
 import { nodeWorkspaceFs } from '../src/main/workspace-fs.js';
 import { stampExisting, type WorkspaceOpsPorts } from '../src/main/workspace-ops-host.js';
 import { itWithFileSymlinks } from './helpers/file-symlinks.js';
@@ -218,7 +219,7 @@ describe('a line Genie writes into project.json and .gitignore', () => {
         await put('.gitignore', ignore);
         await mkdir(join(dir, '.ai'));
         expect(await stampExisting({ fs: nodeWorkspaceFs() } as unknown as WorkspaceOpsPorts, dir)).toMatchObject({ ok: true });
-        await new WorkspaceColors({ fs: { readText: (p) => readFile(p, 'utf8'), writeTextAtomic: (p, text) => writeFile(p, text) }, onChanged: () => {} }).ensure([{ id: 'w', path: dir }]);
+        await new WorkspaceColors({ fs: { readText: (p) => readFile(p, 'utf8') }, assign: async (ws, color) => { const wr = colorWrite(await readFile(join(ws.path, 'project.json'), 'utf8').catch(() => null), color); if (wr.ok && wr.changed) await writeFile(join(ws.path, 'project.json'), wr.text); return wr.ok ? { ok: true, color } : { ok: false, reason: wr.reason }; }, onChanged: () => {} }).ensure([{ id: 'w', path: dir }]);
         await writeAgentGitignore({ workspacePath: dir });
         await ensureEnvelopeDirty({ workspacePath: dir, fs: nodeDirtyFs() });
     }
