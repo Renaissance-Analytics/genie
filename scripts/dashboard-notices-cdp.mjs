@@ -25,12 +25,12 @@
  * (Tynn #1118, #1195, 15-19): one an agent has, no toast; a leaked secret GitHub still has open, an ACTION toast
  * saying "tynn says: … (still open on GitHub)"; no strip over the Agents table (Tynn #1134); its red row on the Dashboard's
  * Activity tab saying what the secret waits for, an Open that shows its detail and clears nothing, and the ×
- * that marks it seen while its toast stays and, as the secret still asks, its row stays red; the × of Genie's own ask makes that
- * row plain; the secret's Dismiss ends its red: 8a-security-marked-still-open-1050.png, 8-security-row-detail-1050.png,
- * 9-security-row-cleared-1050.png, 9b-other-ask-row-cleared-1050.png, 9c-security-put-away-1050.png; then THE HISTORY OUTLIVES A RESTART (Tynn #1139, 20-25): genie-host's activity log was
+ * that takes it off the list while its toast stays (Tynn #1481) and leaves Genie's own ask's row as it was; the secret's
+ * Dismiss ends its toast: 8a-security-marked-still-open-1050.png, 8-security-row-detail-1050.png,
+ * 9-security-row-cleared-1050.png, 9c-security-put-away-1050.png; then THE HISTORY OUTLIVES A RESTART (Tynn #1139, 20-25): genie-host's activity log was
  * seeded with an earlier row the person had seen, one still unseen, and one eight days old; the old one is gone from the tab
  * and from the file, the others are drawn as seeded; then the app and genie-host are killed and started again on the same
- * home, and the Activity tab shows the same rows with the same seen state, the security row's × included:
+ * home, and the Activity tab shows the same rows with the same seen state, the cleared one still gone:
  * 10-activity-before-restart-1280.png, 11-activity-after-host-restart-1280.png (toast column hidden for these two); each also
  * at 1920 px (10b-, 11b-…-wide-1920.png), and both widths measured (Tynn #1141, 26-27): Genie's own Deck rows say "Genie"
  * where their workspace goes, no "__gen" is readable, the event text keeps ≥140 px, and wide every column is drawn; then
@@ -513,50 +513,46 @@ try {
     check('18. and opening it cleared NOTHING: the row is still unseen', await ev([(s) => document.querySelector(s)?.getAttribute('data-cue-seen') === 'false', rowSel]));
     await shot('8-security-row-detail-1050');
     await ev(`(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return true; })()`);
-    // WHAT A CLEAR DOES (Tynn #1195): the row is seen. A security alert's row still needs the person while the alert asks, since it
-    // is the only row that says so; any other ask's row is plain once cleared. The alert stops asking when it is put away.
+    // WHAT A CLEAR DOES (Tynn #1481): the row leaves the list. What it asks of the person is not over: its toast and the counts
+    // beside it stay until it is handled (Tynn #1068), so the alert stops asking only when it is put away.
+    const pills = [() => { const pill = (k) => Number(document.querySelector(`[data-dashboard-tab="activity"] [data-activity-${k}]`)?.getAttribute(`data-activity-${k}`) ?? 0); return { tabNew: pill('new'), tabNeeds: pill('needs'), needsYou: Number(/Needs you (\d+)/.exec(document.querySelector('[data-dashboard-filter="needsYou"]')?.textContent ?? '')?.[1] ?? -1) }; }];
+    const leaves = async (label, sel) => ({ gone: await waitFor(label, [(s) => !document.querySelector(s), sel], 5_000), is: { ...(await ev(pills)), rail: await ev(badge) } });
     const standsAs = (sel) => [(s) => {
         const r = document.querySelector(s);
         const pill = (k) => Number(document.querySelector(`[data-dashboard-tab="activity"] [data-activity-${k}]`)?.getAttribute(`data-activity-${k}`) ?? 0);
         return r ? { seen: r.getAttribute('data-cue-seen'), needs: r.getAttribute('data-activity-needs'), badge: r.querySelector('[data-activity-badge]')?.textContent ?? null, act: r.querySelector('[data-activity-act]')?.getAttribute('data-activity-act') ?? null, tabNew: pill('new'), tabNeeds: pill('needs') } : null;
     }, sel];
-    const becomes = async (label, sel, want) => {
-        await waitFor(label, [(s, seen, needs) => { const r = document.querySelector(s); return Boolean(r && r.getAttribute('data-cue-seen') === seen && r.getAttribute('data-activity-needs') === needs); }, sel, want.seen, want.needs], 5_000);
-        const is = await ev(standsAs(sel));
-        return { ok: is !== null && Object.keys(want).every((k) => is[k] === want[k]), is };
-    };
-    const clearRow = (sel) => ev([(s) => { const b = document.querySelector(`${s} [data-cue-see]`); b?.click(); return Boolean(b); }, sel]);
+    const clearRow = (sel) => ev([(s) => { const b = document.querySelector(`${s} [data-activity-clear]`); b?.click(); return Boolean(b); }, sel]);
     const askSel = `[data-activity] [data-activity-row="deck:${card?.id}"]`;
     const secBefore = await ev(standsAs(rowSel));
     const askBefore = await ev(standsAs(askSel));
     check('18b. CONTROL: before any Clear both rows are unseen and need the person, and the tab counts the two', secBefore?.seen === 'false' && secBefore.needs === 'bad' && askBefore?.seen === 'false' && askBefore.needs === 'warn' && askBefore.badge === 'Needs you' && secBefore.tabNeeds === 2, { secBefore, askBefore });
     const newBefore = secBefore?.tabNew ?? 0;
+    const secRowId = await ev([(s) => document.querySelector(s)?.getAttribute('data-cue-id') ?? null, rowSel]);
+    const countsBefore = { ...(await ev(pills)), rail: await ev(badge) };
     const secClicked = await clearRow(rowSel);
-    const secCleared = await becomes('the security row to be seen', rowSel, { seen: 'true', needs: 'bad', badge: 'Needs review', act: 'review', tabNew: newBefore - 1, tabNeeds: 2 });
-    check('19. its × marks it seen: the row stays in the history, dimmed, one fewer new; the secret still asks, so it is still red, "Needs review" with its Review, and still counted', secClicked && secCleared.ok, secCleared.is);
+    const secCleared = await leaves('the security row to leave', rowSel);
+    check('19. its × takes it off the list: one fewer new, one fewer on the tab that needs the person; the counts of what waits (Needs you, the sidebar) are as they were', secClicked && secCleared.gone && secCleared.is.tabNew === newBefore - 1 && secCleared.is.tabNeeds === 1 && secCleared.is.needsYou === countsBefore.needsYou && secCleared.is.rail === countsBefore.rail, { countsBefore, after: secCleared.is });
     check('19b. and its ACTION toast is still there: Activity is the history, never the only place (Tynn #1068)', (await ev(toastClass(secId(SEC_C)))) === 'action');
     await shot('9-security-row-cleared-1050');
-    const askClicked = await clearRow(askSel);
-    const askCleared = await becomes('the row of Genie’s own ask to be seen', askSel, { seen: 'true', needs: null, badge: null, act: null, tabNew: newBefore - 2, tabNeeds: 1 });
-    check('19c. another ask’s ×: its row is seen and plain, no badge and no Review, and the tab counts the secret only; its ACTION toast is still there', askClicked && askCleared.ok && (await ev(toastClass(card?.id ?? ''))) === 'action', askCleared.is);
-    await shot('9b-other-ask-row-cleared-1050');
+    const askAfter = await ev(standsAs(askSel));
+    check('19c. CONTROL: the row of Genie’s own ask is as it was, and its ACTION toast is still there', askAfter !== null && askAfter.seen === 'false' && askAfter.needs === 'warn' && (await ev(toastClass(card?.id ?? ''))) === 'action', askAfter);
     const putAway = await ev([(i) => { const b = [...(document.querySelector(`[data-toast-column] [data-notice-toast="${CSS.escape(i)}"]`)?.querySelectorAll('button') ?? [])].find((x) => (x.textContent ?? '').trim() === 'Dismiss'); b?.click(); return Boolean(b); }, secId(SEC_C)]);
     const toastLeft = await waitFor('the dismissed alert’s toast to leave', notToasted(secId(SEC_C)), 10_000);
-    const secPutAway = await becomes('the security row to need nobody', rowSel, { seen: 'true', needs: null, badge: null, act: null, tabNew: newBefore - 2, tabNeeds: 0 });
-    check('19d. the secret put away with its notice’s Dismiss: the toast leaves, the row stays in the history, no longer red, and nothing needs the person', putAway && toastLeft && secPutAway.ok, secPutAway.is);
+    const secPutAway = await leaves('the security row to stay away', rowSel);
+    check('19d. the secret put away with its notice’s Dismiss: the toast leaves, and its row does not come back', putAway && toastLeft && secPutAway.gone && secPutAway.is.tabNeeds === 1, secPutAway.is);
     await shot('9c-security-put-away-1050');
 
     // ---- THE HISTORY LIVES ON THE HOST (Tynn #1139, issue #826): it was a window's memory, gone with a restart ----
     const histBefore = await ev(activityRows);
     proof.seen.activityBefore = histBefore;
-    const secRowId = await ev([(s) => document.querySelector(s)?.getAttribute('data-cue-id') ?? null, rowSel]);
     const seededSeen = rowById(histBefore, HIST_SEEN.id);
     const seededUnseen = rowById(histBefore, HIST_UNSEEN.id);
     check('20. the earlier rows genie-host kept are drawn as it kept them: the finish seen, with what it said then; the CI failure unseen', seededSeen?.seen === 'true' && seededSeen.text.includes(HIST_SEEN.context) && seededUnseen?.seen === 'false', { seededSeen, seededUnseen });
     const fileNow = readActivityFile();
     check('21. a row past the seven days kept is gone: not drawn, and no longer in the host\'s file', rowById(histBefore, HIST_OLD.id) === null && Array.isArray(fileNow?.rows) && !fileNow.rows.some((r) => r.id === HIST_OLD.id) && !(fileNow.seen?.owner ?? []).includes(HIST_OLD.id), { rows: fileNow?.rows?.map((r) => r.id) });
     // The × above was posted to the host, which keeps it for the person: on disk before anything is killed.
-    const sawOnDisk = await (async () => { const until = Date.now() + 10_000; while (Date.now() < until) { const f = readActivityFile(); if (secRowId && f?.rows?.some((r) => r.id === secRowId) && (f.seen?.owner ?? []).includes(secRowId)) return true; await sleep(300); } return false; })();
+    const sawOnDisk = await (async () => { const until = Date.now() + 10_000; while (Date.now() < until) { const f = readActivityFile(); if (secRowId && f?.rows?.some((r) => r.id === secRowId) && (f.cleared?.owner ?? []).includes(secRowId)) return true; await sleep(300); } return false; })();
     check('22. the security row and its × are in genie-host\'s file: the window keeps no list of its own', sawOnDisk, { secRowId });
     await shotRows('10-activity-before-restart-1280', '10b-activity-before-restart-wide-1920', 26);
     const hostBefore = hostPidNow();
@@ -585,7 +581,7 @@ try {
     const histAfter = await ev(activityRows);
     proof.seen.activityAfter = histAfter;
     const same = histBefore.every((b) => { const a = rowById(histAfter, b.id); return a !== null && a.seen === b.seen; });
-    check('25. after the restart the Activity tab shows the same rows with the same seen state: the earlier ones, the security row seen by its ×', histBefore.length >= 3 && same && rowById(histAfter, secRowId)?.seen === 'true' && rowById(histAfter, HIST_UNSEEN.id)?.seen === 'false' && rowById(histAfter, HIST_SEEN.id)?.text.includes(HIST_SEEN.context) && rowById(histAfter, HIST_OLD.id) === null, { before: histBefore.map((r) => [r.id, r.seen]), after: histAfter.map((r) => [r.id, r.seen]) });
+    check('25. after the restart the Activity tab shows the same rows with the same seen state, and the security row, cleared, is still gone', histBefore.length >= 3 && same && secRowId !== null && rowById(histAfter, secRowId) === null && rowById(histAfter, HIST_UNSEEN.id)?.seen === 'false' && rowById(histAfter, HIST_SEEN.id)?.text.includes(HIST_SEEN.context) && rowById(histAfter, HIST_OLD.id) === null, { before: histBefore.map((r) => [r.id, r.seen]), after: histAfter.map((r) => [r.id, r.seen]) });
     await shotRows('11-activity-after-host-restart-1280', '11b-activity-after-host-restart-wide-1920', 27);
 
     // ---- SEVERAL ALERTS THAT NEED THE PERSON (Tynn #1195): one notice, each with its page and its reason ----
