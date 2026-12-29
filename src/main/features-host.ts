@@ -10,13 +10,15 @@ import { LatestPush } from '../core/latest-push.js';
 import type { Resolution } from '../core/inbox.js';
 import { hasFullControl } from '../core/full-control.js';
 import type { CallContext } from '../core/remote-protocol.js';
-import type { FeatureAction, FeatureData } from '../renderer/features.js';
+import type { GenieMailSection } from '../core/genie-mail-inbox.js';
+import { isInboxRead, isMailRead, type InboxRead, type MailRead } from '../core/mail-reads.js';
+import type { FeatureAction, FeatureData, InboxSection } from '../renderer/features.js';
 import type { AttentionStore } from './attention-store.js';
 import type { FlowsApi } from './flows-host.js';
 import type { InboxStore } from './inbox-store.js';
 import type { KnowledgeStore } from './knowledge-store.js';
 import type { SettingsStore } from './settings-store.js';
-import { applyPersonalFeatureAction, customSoundData, personalFeatureSnapshot, type PersonalFeatureServices } from './feature-personal.js';
+import { applyPersonalFeatureAction, customSoundData, inboxAnswers, personalFeatureSnapshot, type PersonalFeatureServices } from './feature-personal.js';
 import type { FeaturePorts, FeatureState } from './feature-ipc.js';
 import type { InstallOptions } from './toolchain-ops.js';
 import type { DeckItem } from '../core/deck.js';
@@ -36,7 +38,8 @@ import { trustSteps } from './hosting-trust.js';
 import { applyMachineFeatureAction, machineFeatureSnapshot, type MachineFeaturePorts, type MachineFeatureServices } from './feature-machine.js';
 import { applyToolchainCoreFeatureAction, readLanguages, rowsOfLang, toolOfAction, toolchainSection, type ToolchainCheckControl } from './feature-toolchain.js';
 import type { ElevatedBatch, ElevatedResult, Elevate } from '../core/elevation.js';
-import { PersonMail, type PersonMailPort } from './feature-mail.js';
+import { LongWait } from './feature-waits.js';
+import { mailShow, PersonMail, type PersonMailPort } from './feature-mail.js';
 
 /** Owned machine contributors. Supplying these ports never constructs another service graph. */
 export interface HostFeatureMachinePorts {
@@ -74,7 +77,9 @@ export interface HostFeaturePresentation extends Pick<FeaturePorts, 'rendererNot
 }
 
 /** Canonical Deck owners, supplied once; UI-only error effects are resolved separately for the caller. */
-export interface HostFeatureDeckPorts extends Omit<DeckAnswerPorts, 'mainErrors'> {
+export interface HostFeatureDeckPorts extends Omit<DeckAnswerPorts, 'mainErrors' | 'hostErrors'> {
+    /** What genie-host survived (Tynn #1362), as a window here or elsewhere is shown it; asked only for a caller with full control. */
+    readonly hostErrors?: { items(here: boolean): readonly DeckItem[]; dismiss(id: string): boolean };
     readonly attention: DeckAnswerPorts['attention'] & Pick<AttentionStore, 'dismiss' | 'dismissMany' | 'dismissOlderThan'>;
     deckItems(): readonly DeckItem[];
 }
@@ -183,7 +188,7 @@ export class HostFeatures {
     /** What each press waits for (Tynn #1369): only what was asked before it, of the same thing, by anybody. The Toolchain's own work waits in its lanes. */
     readonly #lanes = new WorkLanes((says) => { this.#said(says, false); }, (line) => { this.ports.lifecycleLog?.(line); });
     /** The presses under way, by their work. `began`: a part of it was done, so it is taken back no more. */
-    readonly #presses = new Map<symbol, { readonly key: string | null; readonly listed: Listed | null; readonly askers: FeatureAskers; began: boolean; takeBack?: (() => void) | undefined; end?: (() => void) | undefined }>();
+    readonly #presses = new Map<symbol, { readonly key: string | null; readonly listed: Listed | null; readonly askers: FeatureAskers; readonly wait: LongWait; began: boolean; takeBack?: (() => void) | undefined; end?: (() => void) | undefined }>();
     #asked = 0;
     /** Which Stops came since a start was asked (Tynn #1285). */
     readonly #stops = new StopMarks();
@@ -253,6 +258,10 @@ export class HostFeatures {
             const caller = this.#caller(context.connectionId);
             if (caller.pending >= CALLER_PENDING_LIMIT && !goesFirst(action)) throw new Error('this feature caller has too many pending actions; wait for them to finish');
             caller.pending++;
+            // Reading mail changes nothing another action goes by, so it waits for none (Tynn #1447).
+            if (isMailRead(action)) try { return await this.#readMail(action, context, caller); } finally { caller.pending--; }
+            // Nor does reading the AgentInbox (Tynn #1458).
+            if (isInboxRead(action)) try { return await this.#readInbox(action, context, caller); } finally { caller.pending--; }
             // Beside everything else this window asked: only what is about the same thing waits, whichever window asked (Tynn #1369).
             const thing = thingOf(action), first = goesFirst(action);
             if (thing !== null && first) this.#stops.stopped(thing);
@@ -268,11 +277,11 @@ export class HostFeatures {
                     askers.each.add(me);
                     const over = () => { if (same !== undefined && this.#joined.get(same) === askers) this.#joined.delete(same); };
                     const keep = (change: FeatureChange, by: FeatureCaller) => { if (!askers.kept.has(by)) { askers.kept.add(by); if (by.live) by.state = withChange(by.state, change, by.last).state; } };
-                    this.#presses.set(token, { key: listed ? `${listed.work.action} ${listed.work.of}` : null, listed: listed && !joined ? this.#atWork.begin(listed.work, { most: listed.most, stays: listed.stays }) : null, askers, began: false });
+                    this.#presses.set(token, { key: listed ? `${listed.work.action} ${listed.work.of}` : null, listed: listed && !joined ? this.#atWork.begin(listed.work, { most: listed.most, stays: listed.stays }) : null, askers, began: false, wait: new LongWait(action.kind, this.ports.lifecycleLog) });
                     if (same !== undefined && !joined) this.#joined.set(same, askers);
                     let change: FeatureChange;
                     try {
-                        change = await this.#progressContext.run(token, () => this.#lanes.run({ lanes: lanesOf(action, context.connectionId), says: waitWords(action), same, first, run: async () => {
+                        change = await this.#progressContext.run(token, () => this.#lanes.run({ lanes: lanesOf(action, context.connectionId), says: waitWords(action), kind: action.kind, same, first, run: async () => {
                             try {
                                 if (overtaken()) throw new Error(stoppedFirst('It'));
                                 this.#check(context);
@@ -330,6 +339,7 @@ export class HostFeatures {
         const token = this.#progressContext.getStore(), press = token === undefined ? undefined : this.#presses.get(token);
         if (!press) return;
         const waits = says !== null && 'waits' in says ? says.waits : null;
+        if (waits) press.wait.waits(waits.behind ?? 'toolchain'); else if (says !== null) press.wait.over(); else press.wait.drop();
         if (begins && says !== null && 'runs' in says) press.began = true;
         press.takeBack = press.began ? undefined : waits?.takeBack; press.end = waits ? waits.end : says !== null && 'runs' in says ? says.runs.end : undefined;
         press.listed?.waits(waits?.for ?? null, press.takeBack !== undefined); press.listed?.stops(press.end !== undefined);
@@ -408,7 +418,7 @@ export class HostFeatures {
                 || (this.#machine ? await applyMachineFeatureAction(this.#machine, action, state, next, effects) : false)
                 || (this.#hosting ? await applyToolchainCoreFeatureAction(this.#hosting, action, state, next, effects, this.#repairingCli, this.#checkControl) : false)
                 // "Open <name> in your browser" ends in the person's normal browser, from the window they clicked in (Tynn #743).
-                || (deck ? await applyDeckFeatureAction({ ...deck, ...(context.isOwner ? {} : { guest: true }), ...(hasFullControl(context) ? {} : { tynnApprovals: undefined, complianceDoor: undefined, councilNotices: undefined, agentWider: undefined }), ...(ui?.mainErrors ? { mainErrors: ui.mainErrors } : {}), ...(ui?.openExternal ? { openExternal: ui.openExternal } : {}) }, action) : false)
+                || (deck ? await applyDeckFeatureAction({ ...deck, hostErrors: hostErrorsFor(deck, context), ...(context.isOwner ? {} : { guest: true }), ...(hasFullControl(context) ? {} : { tynnApprovals: undefined, complianceDoor: undefined, councilNotices: undefined, agentWider: undefined }), ...(ui?.mainErrors ? { mainErrors: ui.mainErrors } : {}), ...(ui?.openExternal ? { openExternal: ui.openExternal } : {}) }, action) : false)
                 || await applyFeatureControlAction({ ...(this.#machine ? { pairing: this.#machine.pairing } : {}), routes: () => this.#hosting?.routes() ?? [] }, action, next,
                     { ...effects, ...this.ports.system, ...(ui?.rendererNotice ? { rendererNotice: ui.rendererNotice } : {}),
                         ...(ui?.browser ? { browser: ui.browser } : {}),
@@ -426,10 +436,17 @@ export class HostFeatures {
             if (this.#busy.delete(token) || changed) this.#changed();
         }
         this.#check(context);
+        // A look that began before another window's update ended has read what was here before it: the newer row stays (Tynn #984).
+        const own = changedRow(action), came = this.#cameSince(cameBefore).filter((what) => what !== own);
+        if (action.kind.startsWith('toolchain.') && next.toolStatuses !== null) {
+            const shown = this.#toolFacts.toolStatuses;
+            next.toolStatuses = next.toolStatuses.map((t) => (came.includes(`${TOOL}${t.tool}`) ? shown?.find((s) => s.tool === t.tool) ?? t : t));
+        }
         const change = changedParts(state, next, asked);
         if (action.kind.startsWith('toolchain.')) {
             this.#toolchainChanged(change);
-            await this.#readWhatCameSince(cameBefore);
+            if (own !== null) this.#came([own]);
+            await this.#readAgain(came);
             this.#check(context);
         }
         // Knowledge and the file-health report have no store change signal. Other owned stores invalidate themselves.
@@ -456,18 +473,65 @@ export class HostFeatures {
         if (rest.length > 0) void this.#reprobe(rest);
     }
 
-    /** THE SIDEBAR INBOX (Tynn #1135): Genie Mail's list and one message, answered to the action that asked. */
-    async #applyMail(action: FeatureAction, next: FeatureState, context: CallContext): Promise<boolean> {
-        if (action.kind !== 'mail.list' && action.kind !== 'mail.read' && action.kind !== 'mail.pictures' && action.kind !== 'mail.setUp') return false;
+    #mailHere(): PersonMail {
         if (!this.#mail) throw new Error('this Genie has no Genie Mail (doctor mode runs none); nothing was read');
+        return this.#mail;
+    }
+
+    /**
+     * THE SIDEBAR INBOX, READ (Tynn #1135, #1447): the answer is the mail alone, so no other part of the snapshot is built or
+     * waited for. A window of an older Genie does not ask for it alone, and takes the answer for the whole snapshot: it gets that.
+     */
+    async #readMail(action: MailRead, context: CallContext, caller: FeatureCaller): Promise<FeatureData> {
+        const mail = this.#mailHere();
         // Making and starting an engine on this machine takes full control of it; anyone else is answered with how it stands (Tynn #1242).
-        const setUp = hasFullControl(context);
+        const full = hasFullControl(context);
+        if (action.kind === 'mail.whose' && !full) throw new Error(MAIL_NOT_YOURS);
+        const asked: Partial<GenieMailSection> = action.kind === 'mail.list' ? { list: await mail.list(typeof action.limit === 'number' && Number.isFinite(action.limit) ? action.limit : undefined, { setUp: full, show: mailShow(action.show) }) }
+            : action.kind === 'mail.read' ? { message: await mail.read(action.id) }
+            : action.kind === 'mail.pictures' ? { pictures: await mail.pictures(action.id, action.urls) }
+            : { whose: await mail.whose() };
+        this.#check(context);
+        if (action.alone === true) return { seq: ++this.#seq, mail: { ...mail.section(), ...asked } } as FeatureData;
+        const whole = await this.#snapshot(this.#seenBy(caller), context);
+        this.#check(context);
+        return { ...whole, mail: { ...mail.section(), ...asked } };
+    }
+
+    /** What this caller sees now: its own view, and what is known of the tools. */
+    #seenBy(caller: FeatureCaller): FeatureState {
+        return this.#toolFacts.toolStatuses === null ? caller.state : { ...caller.state, ...this.#toolFacts };
+    }
+
+    /**
+     * THE AGENTINBOX, READ (Tynn #1458): a thread, a search in one, an answered question, a file. The answer is that alone; a window
+     * of an older Genie gets the whole snapshot with it. Nothing of it is kept in the caller's view.
+     */
+    async #readInbox(action: InboxRead, context: CallContext, caller: FeatureCaller): Promise<FeatureData> {
+        const state = this.#seenBy(caller), next = { ...state };
+        await applyPersonalFeatureAction(this.#services, action, state, next, {}, featureOriginOf(context, caller.picks));
+        this.#check(context);
+        if (action.alone === true) return { seq: ++this.#seq, inbox: inboxAnswers(this.#services.inbox.all(), next) as InboxSection } as FeatureData;
+        const whole = await this.#snapshot(next, context);
+        this.#check(context);
+        return whole;
+    }
+
+    /** What changes Genie Mail (Tynn #1242, #1431), answered to the action that asked. */
+    async #applyMail(action: FeatureAction, next: FeatureState, context: CallContext): Promise<boolean> {
+        if (action.kind !== 'mail.setUp' && action.kind !== 'mail.delete' && action.kind !== 'mail.readAll') return false;
+        const mail = this.#mailHere(), full = hasFullControl(context);
         if (action.kind === 'mail.setUp') {
-            if (!setUp) throw new Error('only someone with full control of this machine sets Genie Mail up');
-            await this.#mail.setUp();
-        } else if (action.kind === 'mail.list') next.mailList = await this.#mail.list(typeof action.limit === 'number' && Number.isFinite(action.limit) ? action.limit : undefined, { setUp });
-        else if (action.kind === 'mail.pictures') next.mailPictures = await this.#mail.pictures(action.id, action.urls);
-        else next.mailMessage = await this.#mail.read(action.id);
+            if (!full) throw new Error('only someone with full control of this machine sets Genie Mail up');
+            await mail.setUp();
+            return true;
+        }
+        // Every workspace's mail is one Mailpit's, so what empties it is as much this machine's (Tynn #1431).
+        if (!full) throw new Error(MAIL_NOT_YOURS);
+        const show = mailShow(action.show);
+        next.mailDone = action.kind === 'mail.delete' ? await mail.remove(action.ids) : await mail.readAll(show);
+        // The list as it is now, so the rows change as the answer comes. Not read: what came of it is still the answer.
+        next.mailList = await mail.list(undefined, { setUp: false, show }).catch(() => null);
         return true;
     }
 
@@ -594,17 +658,26 @@ export class HostFeatures {
         await this.#reprobe(['composer']);
     }
 
+    /** Which Playwright is newest came after the page was drawn (Tynn #984). It has a card and no row. */
+    async #rereadPlaywright(): Promise<void> {
+        const view = await this.ports.machine?.effects.toolchain?.playwright?.list().catch(() => null);
+        if (!view || this.#closed || this.#toolFacts.toolStatuses === null) return;
+        this.#shared = { ...this.#shared, toolchainPlaywright: view };
+        this.#changed();
+    }
+
     #came(what: readonly Came[]): void {
         this.#cameCount += 1;
         for (const one of what) this.#cameByItself.set(one, this.#cameCount);
     }
 
+    #cameSince(before: number): Came[] { return [...this.#cameByItself].filter(([, at]) => at > before).map(([what]) => what); }
+
     /**
      * Tynn #1396: a look at the tools takes seconds and reads its lists first. What Genie changed by itself in between is not in
      * them, and they have just taken the place of what the background read: read those again. One that fails keeps what the look read.
      */
-    async #readWhatCameSince(before: number): Promise<void> {
-        const since = [...this.#cameByItself].filter(([, at]) => at > before).map(([what]) => what);
+    async #readAgain(since: readonly Came[]): Promise<void> {
         await Promise.allSettled([
             since.includes('composer') ? this.refreshComposer() : undefined,
             this.refreshToolchain(since.filter((what): what is DefaultLang => what !== 'composer' && !what.startsWith(TOOL))),
@@ -612,7 +685,7 @@ export class HostFeatures {
         ]);
     }
 
-    /** A tool came on this machine outside the Toolchain (an agent's start found its CLI): its row is read again. */
+    /** A tool came on this machine outside the Toolchain (an agent's start found its CLI), or its newest version did late (Tynn #984): its row is read again. */
     toolFound(tool: string): void { this.#came([`${TOOL}${tool}`]); void this.#reprobe([tool]); }
 
     /**
@@ -622,6 +695,7 @@ export class HostFeatures {
     async #reprobe(tools: readonly string[]): Promise<void> {
         const tc = this.ports.machine?.effects.toolchain;
         for (const tool of tools) {
+            if (tool === 'playwright') { await this.#rereadPlaywright(); continue; }
             if (!tc?.probeTool || !this.#toolFacts.toolStatuses?.some((t) => t.tool === tool)) continue;
             let fresh: Awaited<ReturnType<NonNullable<typeof tc.probeTool>>>;
             try { fresh = await tc.probeTool(tool); } catch { continue; }
@@ -670,7 +744,7 @@ export class HostFeatures {
             toolchainUpdating: [...this.#work.values()].at(-1) ?? null, toolchainRunning: this.#running(),
             toolchainCheckRun: [...this.#checkRuns.values()].at(-1) ?? state.toolchainCheckRun ?? null });
         const browser = context ? this.#presentation(context)?.browser?.snapshot() : undefined;
-        const mail = this.#mail ? { ...this.#mail.section(), ...(state.mailList ? { list: state.mailList } : {}), ...(state.mailMessage ? { message: state.mailMessage } : {}), ...(state.mailPictures ? { pictures: state.mailPictures } : {}) } : null;
+        const mail = this.#mail ? { ...this.#mail.section(), ...(state.mailList ? { list: state.mailList } : {}), ...(state.mailDone ? { done: state.mailDone } : {}) } : null;
         // To whoever may change these things, and to nobody else: a guest of one workspace, or one who only looks, gets no list (Tynn #1285).
         const atWork = context === undefined || hasFullControl(context) ? { atWork: this.#atWork.list() } : {};
         return { seq, ...atWork, ...personal, ...hosting, ...machine, ...(browser ? { browser: { ...hosting.browser, ...browser } } : {}), toolchain, mail };
@@ -680,11 +754,20 @@ export class HostFeatures {
 /** An action over sooner than this is shown in its own window alone: nothing flashes in the others, and nothing more is sent (Tynn #1285). */
 export const WORK_SHOWN_AFTER_MS = 250;
 
+const MAIL_NOT_YOURS = 'only someone with full control of this machine deletes Genie Mail or marks it all read';
 /** What Genie changes by itself: a language's versions, its Composer, or one program's row. */
 const TOOL = 'tool:';
 type Came = DefaultLang | 'composer' | `${typeof TOOL}${string}`;
+/** The program an action put in place: a look that is under way in another window has its row from before. */
+const changedRow = (action: FeatureAction): Came | null => (action.kind === 'toolchain.update' || action.kind === 'toolchain.install' || action.kind === 'toolchain.repairCli' ? `${TOOL}${action.tool}` : null);
 
 const OWN_WINDOW = 'this feature action needs its caller’s own admitted local window; open Genie there and try again';
+/** What genie-host survived, for a caller with full control of it alone (Tynn #1362): to anyone else there is none. */
+function hostErrorsFor(deck: HostFeatureDeckPorts, context: CallContext): DeckAnswerPorts['hostErrors'] {
+    const errors = deck.hostErrors;
+    if (!errors || !hasFullControl(context)) return undefined;
+    return { items: () => errors.items(context.origin === 'local-window'), dismiss: (id) => errors.dismiss(id) };
+}
 function needsPresentation(action: FeatureAction): boolean {
     // Site opening keeps the shared hosting handler's canonical no-browser refusal; it receives only this caller's port.
     return action.kind === 'flows.openEditor' || action.kind === 'flows.newFlow'
@@ -693,7 +776,7 @@ function needsPresentation(action: FeatureAction): boolean {
         || ((action.kind === 'deck.answer' || action.kind === 'deck.answerForm') && typeof action.item?.id === 'string' && action.item.id.startsWith(MAIN_ERROR_DECK_PREFIX));
 }
 
-const SHARED_TOOLCHAIN = ['toolchainPhp', 'toolchainNode', 'toolchainGo', 'toolchainPython', 'toolchainDotnet', 'toolchainRust', 'toolchainRuby', 'toolchainJava', 'toolchainDefaults', 'toolchainKept', 'toolchainComposer'] as const;
+const SHARED_TOOLCHAIN = ['toolchainPhp', 'toolchainNode', 'toolchainGo', 'toolchainPython', 'toolchainDotnet', 'toolchainRust', 'toolchainRuby', 'toolchainJava', 'toolchainDefaults', 'toolchainKept', 'toolchainComposer', 'toolchainPlaywright'] as const;
 export type SharedToolchain = Partial<Pick<FeatureState, (typeof SHARED_TOOLCHAIN)[number]>>;
 
 /** A caller's state with the host's newest lists in place of its own, for each the host has one of (Tynn #1066, #1237). */

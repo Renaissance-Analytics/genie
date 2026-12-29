@@ -2,21 +2,16 @@
  * GENIE'S OWN GO — the pure half (the owner, 2026-10-18: the toolchain "should not be partial to any language";
  * 2026-10-25: "rest of the toolchain"; plan `.ai/plans/genie-2-toolchain-rest.md`, row TC2a).
  *
- * go.dev publishes relocatable builds for every OS, and the sha256 of every archive in its own JSON index. Genie installs
- * from a STATIC list of the supported lines (the Node and PHP managers' rule: a box that accepts any string mostly
- * produces failed downloads), and reads each archive's checksum from that index at install time — the same publication
- * the archive comes from.
+ * go.dev publishes relocatable builds for every OS, and the sha256 of every archive in its own JSON index. Genie offers
+ * what go.dev names there (core/language-releases.ts, Tynn #984) and reads each archive's checksum from that index at
+ * install time — the same publication the archive comes from.
  */
 
 export type GoPlatform = 'win32' | 'linux' | 'darwin';
 export type GoArch = 'x64' | 'arm64';
 
-export interface GoRecipe {
-    readonly version: string;
-}
-
-/** The supported lines, newest first: go.dev's two stable releases on 2026-10-25 (`?mode=json`). */
-export const GO_RECIPES: readonly GoRecipe[] = [{ version: '1.27.3' }, { version: '1.26.10' }];
+/** The releases go.dev serves now: the newest of each line it still fixes. */
+export const GO_CURRENT_INDEX = 'https://go.dev/dl/?mode=json';
 
 /** go.dev's release index, every release with every file's sha256. */
 export const GO_DL_INDEX = 'https://go.dev/dl/?mode=json&include=all';

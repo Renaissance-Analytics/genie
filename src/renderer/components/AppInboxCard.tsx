@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button, Icon } from '@particle-academy/react-fancy';
 import { ago } from '../../core/inbox-threads.js';
 import type { AppSourceKind } from '../../core/app-inbox.js';
@@ -60,6 +60,8 @@ function ActionButton(p: { action: string; busy: boolean; anyBusy: boolean; icon
 export function AppInboxCard(p: AppInboxCardProps) {
     const [name, setName] = useState('');
     const [copied, setCopied] = useState<boolean | null>(null);
+    // The name goes once its key is made, never before (Tynn #1287).
+    useEffect(() => { if (p.revealed) { const made = p.revealed.name; setName((typed) => (typed.trim() === made ? '' : typed)); } }, [p.revealed]);
     const s = p.state;
     const anyBusy = p.busy !== null;
     const isBusy = (action: AppInboxAction, target: string) => p.busy?.action === action && p.busy.target === target;
@@ -149,7 +151,7 @@ export function AppInboxCard(p: AppInboxCardProps) {
                                 <span className="text-[var(--fg-3)]">{`Your script sets GENIE_INBOX_TOKEN to it and posts JSON { "subject", "body" } to ${s.url ?? 'the address above'}/v1/inbox with "Authorization: Bearer $GENIE_INBOX_TOKEN".`}</span>
                             </div>
                         ) : null}
-                        <form data-form="script-key-create" className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (name.trim()) { p.onCreateKey(name.trim()); setName(''); } }}>
+                        <form data-form="script-key-create" className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (name.trim()) p.onCreateKey(name.trim()); }}>
                             <input aria-label="New script key name" value={name} onChange={(e) => setName(e.target.value)} placeholder="nightly-check" className="rounded-md border border-[var(--border-1)] bg-transparent px-2 py-0.5 font-mono text-xs" />
                             <Button size="xs" type="submit" icon="key-round" data-action="script-key-create" data-busy={isBusy('create', 'create') ? 'true' : undefined} loading={isBusy('create', 'create')} disabled={anyBusy || !name.trim()} className={BTN}>
                                 Make a key
