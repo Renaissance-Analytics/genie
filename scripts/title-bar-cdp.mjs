@@ -7,8 +7,9 @@
  *
  *   bar       at 1440, 1280, 1024, 720 and 480 px, in a workspace, with an account's limits: the version goes first, then the
  *             address; every icon, the names and the account pill are whole, inside the window and not under its own buttons. On
- *             Windows the window is then really made 480 px wide: Windows itself says that the empty part of both rows moves the
- *             window and that no button does, and a real mouse drags it by the second row and maximizes it with a double-click
+ *             Windows the window is then really made 720 px wide, and 480: Windows itself says that the bar's empty part moves the
+ *             window and that no button does, and a real mouse drags it, at 720 by each of the two rows, at 480 by the second, where
+ *             the first has no empty part left; a double-click there maximizes it
  *   settings  a workspace's Settings has no sideways scrolling beside the chat; and Genie's own,
  *             at 1024, 1280 and 1920 px, and in a low window: the menu has no sideways scrolling, and its icons are in the middle
  * Exit 0 all proven, 1 not.
@@ -161,29 +162,37 @@ try {
 
         if (WIN) {
             await page.send('Emulation.clearDeviceMetricsOverride'); await page.evaluate(buttonsAsTheyAre);
-            const win = async (narrow) => JSON.parse(await main.evaluate(`((narrow) => { const { BrowserWindow, screen } = process.getBuiltinModule('node:module').createRequire(process.execPath)('electron'); const w = BrowserWindow.getAllWindows().find((x) => x.isVisible()); if (narrow) { if (w.isMaximized()) w.unmaximize(); w.setMinimumSize(300, 300); w.setBounds({ x: 60, y: 60, width: 480, height: 600 }); w.focus(); } return JSON.stringify({ hwnd: w.getNativeWindowHandle().readBigUInt64LE(0).toString(), content: w.getContentBounds(), bounds: w.getBounds(), max: w.isMaximized(), scale: screen.getPrimaryDisplay().scaleFactor }); })(${narrow ? 'true' : 'false'})`));
-            await win(true); await sleep(1_500);
-            const real = await win(false), b = await page.evaluate(READ_TITLE_BAR);
-            await shot('bar-480-real-window');
-            check('480-real-window-nothing-cut-or-pushed-out', titleBarWhole(b) && b.width <= 482 && b.second !== null, 'the window itself made narrow', b);
-            // The empty part of each row, and the middle of every button of the bar.
-            const points = await page.evaluate(() => {
+            const win = async (width) => JSON.parse(await main.evaluate(`((width) => { const { BrowserWindow, screen } = process.getBuiltinModule('node:module').createRequire(process.execPath)('electron'); const w = BrowserWindow.getAllWindows().find((x) => x.isVisible()); if (width) { if (w.isMaximized()) w.unmaximize(); w.setMinimumSize(300, 300); w.setBounds({ x: 60, y: 60, width, height: 600 }); w.focus(); } return JSON.stringify({ hwnd: w.getNativeWindowHandle().readBigUInt64LE(0).toString(), content: w.getContentBounds(), bounds: w.getBounds(), max: w.isMaximized(), scale: screen.getPrimaryDisplay().scaleFactor }); })(${width})`));
+            const px = (p, w) => `${Math.round((w.content.x + p.x) * w.scale)},${Math.round((w.content.y + p.y) * w.scale)}`;
+            const os = (...args) => execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', resolve('scripts/title-bar-hand.ps1'), ...args], { encoding: 'utf8', timeout: 60_000, windowsHide: true }).trim();
+            /** An empty part of each row, and the middle of every button of the bar. */
+            const places = () => page.evaluate(() => {
                 const bar = document.querySelector('[data-title-bar]'), box = bar.getBoundingClientRect(), inset = Number(bar.getAttribute('data-controls-inset'));
                 const busy = [...bar.querySelectorAll('button')].filter((el) => getComputedStyle(el).visibility === 'visible').map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0);
                 const empty = (y, right) => { for (let x = right - 6; x > 6; x -= 4) if (!busy.some((r) => x > r.left - 5 && x < r.right + 5 && y > r.top - 2 && y < r.bottom + 2)) return { x, y }; return null; };
                 return { first: empty(18, window.innerWidth - inset), second: empty(box.bottom - 8, window.innerWidth), buttons: busy.map((r) => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 })) };
             });
-            demand(points.first && points.second, `an empty place in each row: ${JSON.stringify(points)}`);
-            const px = (p, w = real) => `${Math.round((w.content.x + p.x) * w.scale)},${Math.round((w.content.y + p.y) * w.scale)}`;
-            const os = (...args) => execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', resolve('scripts/title-bar-hand.ps1'), ...args], { encoding: 'utf8', timeout: 60_000, windowsHide: true }).trim();
-            const hit = os('hit', real.hwnd, [points.first, points.second, ...points.buttons].map((p) => px(p)).join(' ')).split(String.fromCharCode(10)).map(Number);
-            check('both-rows-move-the-window-and-no-button-does', hit.length === points.buttons.length + 2 && hit[0] === 2 && hit[1] === 2 && hit.slice(2).every((h) => h === 1), 'Windows’ own answer: 2 = the title bar, 1 = the page', hit);
-            os('drag', real.hwnd, px(points.second), '90'); await sleep(800);
-            const moved = await win(false);
-            check('a-drag-by-the-second-row-moves-the-window', Math.abs(moved.bounds.x - real.bounds.x - 90) <= 12 && Math.abs(moved.bounds.y - real.bounds.y - 90) <= 12, 'by 90 px each way', { from: real.bounds, to: moved.bounds });
-            os('double', real.hwnd, px(points.second, moved)); await sleep(1_200);
-            const big = await win(false);
-            check('a-double-click-on-the-second-row-maximizes', !moved.max && big.max, 'and not before', { before: moved.max, after: big.max });
+            const dragged = async (id, from, at) => {
+                os('drag', from.hwnd, px(at, from), '90'); await sleep(800);
+                const to = await win(0);
+                check(id, Math.abs(to.bounds.x - from.bounds.x - 90) <= 12 && Math.abs(to.bounds.y - from.bounds.y - 90) <= 12, 'by 90 px each way', { from: from.bounds, to: to.bounds });
+                return to;
+            };
+            // At 720 both rows have an empty part; at 480 the first row is full, and the second is what a person takes hold of.
+            for (const [width, rows] of [[720, ['first', 'second']], [480, ['second']]]) {
+                await win(width); await sleep(1_500);
+                let now = await win(0); const b = await page.evaluate(READ_TITLE_BAR), at = await places();
+                await shot(`bar-${width}-real-window`);
+                check(`${width}-real-window-nothing-cut-or-pushed-out`, titleBarWhole(b) && b.width <= width + 2 && b.second !== null, 'the window itself made narrow', b);
+                demand(rows.every((row) => at[row]), `an empty place in ${rows.join(' and ')} at ${width}: ${JSON.stringify(at)}`);
+                const hit = os('hit', now.hwnd, [...rows.map((row) => at[row]), ...at.buttons].map((p) => px(p, now)).join(' ')).split(String.fromCharCode(10)).map(Number);
+                check(`${width}-its-empty-part-moves-the-window-and-no-button-does`, at.buttons.length > 0 && hit.length === at.buttons.length + rows.length && hit.slice(0, rows.length).every((h) => h === 2) && hit.slice(rows.length).every((h) => h === 1), `Windows’ own answer in ${rows.join(' and ')}: 2 = the title bar, 1 = the page`, hit);
+                for (const row of rows) now = await dragged(`${width}-a-drag-by-the-${row}-row-moves-the-window`, now, at[row]);
+                if (width !== 480) continue;
+                os('double', now.hwnd, px(at.second, now)); await sleep(1_200);
+                const big = await win(0);
+                check('a-double-click-on-the-second-row-maximizes', !now.max && big.max, 'and not before', { before: now.max, after: big.max });
+            }
         }
     }
     code = checks.every((c) => c.ok) ? 0 : 1;
