@@ -1966,7 +1966,8 @@ export class SessionHost {
      */
     runningIn(configDir: string): number {
         let count = 0;
-        for (const entry of this.#running.values()) if (entry.launchedConfigDir === configDir) count += 1;
+        // One that ended by itself is on the list until it is started again, and in no folder (Tynn #1452).
+        for (const { session, launchedConfigDir } of this.#running.values()) if (launchedConfigDir === configDir && (session.running || session.starting)) count += 1;
         for (const { dir } of this.#stoppingIn.values()) if (dir === configDir) count += 1;
         return count;
     }

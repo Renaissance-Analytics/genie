@@ -184,7 +184,7 @@ describe('in the book (Tynn #1452)', () => {
         expect((JSON.parse(own) as { accounts: unknown[] }).accounts).toHaveLength(2);
     });
     it('it is paid per use, whatever else is said of it', () => {
-        expect(accountPayment({ method: 'key' as never, plan: 'max', live: { signedIn: true, billing: 'subscription', method: 'claudeAi', plan: 'max' } })).toBe('perUse');
+        expect(accountPayment({ method: 'key' as never, plan: 'max', live: { signedIn: true, billing: 'subscription', method: 'subscription', plan: 'max' } })).toBe('perUse');
     });
 });
 
@@ -260,7 +260,7 @@ describe('a start on it (Tynn #1452)', () => {
     });
     it('a keychain that lets it wait, for one: after the usual delay the chat says that it is the keychain, and nothing has started', async () => {
         const given: unknown[] = [];
-        const host = new SessionHost({ userData: dir, driverFor: (() => () => { given.push(1); return { start: () => {}, prompt: () => {}, kill: () => {}, cliSessionId: null }; }) as unknown as DriverFor, processTree: { snapshot: () => [], killTree: () => ({ killed: 0, refused: false }) }, stopGraceMs: 0, startReportMs: 15,
+        const host = new SessionHost({ userData: dir, processTree: { snapshot: () => [], killTree: () => ({ killed: 0, refused: false }) }, driverFor: (() => () => { given.push(1); return { start: () => {}, prompt: () => {}, kill: () => {}, cliSessionId: null }; }) as unknown as DriverFor, stopGraceMs: 0, startReportMs: 15,
             prepareMcpServers: async () => [], activeAccount: () => keyed(), accountKey: () => new Promise(() => {}), lifecycle: { spawned: () => {}, ended: () => {}, straggler: () => {} } } as never);
         hosts.push(host);
         const record = agent();
@@ -372,7 +372,7 @@ describe('what an agent asks to do (Tynn #1452)', () => {
     /** An agent in `dir` on such an account: what its Claude Code asks with, and what the person was asked. */
     const asking = (answer: unknown) => {
         const shown: Request[] = [], onRequestPermission = async (request: Request) => { shown.push(request); return answer; };
-        realDriverFor(agent(), dir, null, { account: keyed(), accountKey: () => KEY } as never)({ events: { onRequestPermission } } as never);
+        realDriverFor(agent(), dir, null, { account: keyed(), accountKey: () => KEY } as never)!({ events: { onRequestPermission } } as never);
         return { ask: listening.at(-1)!['onRequestPermission'] as Asked, shown };
     };
     it('the person sees it without the key; the answer goes back as it was given, and what was asked is not changed', async () => {

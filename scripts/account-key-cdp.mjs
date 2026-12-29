@@ -157,7 +157,7 @@ const SETTINGS = '#genie://settings/providers', AGENT = `#genie://agent/${ATLAS}
 const CLAUDE = '[data-settings-accounts-provider="claude"]', ADD = `${CLAUDE} [data-settings-add-account]`, FORM = `${ADD} [data-add-account]`, KEY = `${FORM} input[data-account-key]`, ASKS = '[data-per-use-confirm]';
 const METHOD = `${FORM} [data-add-account-method] [role="radio"]`;
 const row = (id) => `[data-settings-account="${id}"]`, REPLACE = '[data-replace-key]';
-const PAGE = '[data-surface="agent"]', CHAT = `[data-chat="pinned"][data-chat-subject="${ATLAS}"]`, BOX = `${CHAT} [data-chat-composer] [data-react-fancy-prompt-input]`, FROM_AGENT = '[data-action="replace-key"]';
+const PAGE = '[data-surface="agent"]', CHAT = `[data-chat="pinned"][data-chat-subject="${ATLAS}"]`, BOX = `${CHAT} [data-chat-composer] [data-react-fancy-prompt-input]`, FROM_AGENT = '[data-action="replace-key"]', START = `${PAGE} [data-action="start"]`, ON_DASHBOARD = `[data-agent="${ATLAS}"]:has([data-agent-name])`;
 const tell = async (words) => { await click(`${BOX} textarea, ${BOX} [contenteditable="true"]`); await p.send('Input.insertText', { text: words }); return click(`${BOX} [data-react-fancy-prompt-input-send]`); };
 const menu = async (id, item) => await click(`${row(id)} [data-row-menu]`) && await click(`[data-row-item="${item}"]`);
 const runWith = (after, last4) => until(() => agentRuns().slice(after).find((c) => keyOf(c) === last4) ?? null, 60_000);
@@ -299,8 +299,8 @@ try {
     check(await reads(CHAT, /Anthropic refused the API key of Console work/, 20_000), '8-so-does-its-chat', await text(p, CHAT));
     await pictures('8a-agent-refused', PAGE, { fits: false });
     await go('#genie://dashboard');
-    check(await reads(`[data-dash-lane="${ATLAS}"]`, /Key refused/), '8-and-the-dashboard', await text(p, `[data-dash-lane="${ATLAS}"]`));
-    await pictures('8b-dashboard-refused', `[data-dash-lane="${ATLAS}"]`, { looks: WIDE, fits: false });
+    check(await reads(ON_DASHBOARD, /Key refused/), '8-and-the-dashboard', await text(p, ON_DASHBOARD));
+    await pictures('8b-dashboard-refused', ON_DASHBOARD, { looks: WIDE, fits: false });
     await go(SETTINGS);
     check(await reads(`${row(id)} [data-account-key-problem="refused"]`, /Anthropic refused this key/), '8-and-the-account', await text(p, row(id)));
     await pictures('8c-account-refused', row(id));
@@ -366,9 +366,10 @@ try {
         try { process.kill(last, 'SIGKILL'); } catch (error) { console.log(`its run could not be ended: ${error.message}`); }
         await go(AGENT);
         await has(p, BOX, 30_000);
-        await sleep(2_000);
-        await tell('One more item.');
-        check(await reads(CHAT, /cannot read the key of Console work/, 60_000) && agentRuns().length === before && book().active === id, '11-the-agent-does-not-start-says-why-and-stays-on-its-account', await text(p, CHAT));
+        // Its run ended by itself: the person starts it again.
+        await click(START, 30_000);
+        const why = await until(async () => [await text(p, CHAT), await text(p, PAGE)].find((said) => /cannot read the key of Console work/.test(said ?? '')) ?? null, 60_000);
+        check(why !== null && agentRuns().length === before && book().active === id, '11-the-agent-does-not-start-says-why-and-stays-on-its-account', why ?? `CHAT ${await text(p, CHAT)} PAGE ${await text(p, PAGE)}`);
         await pictures('11b-agent-does-not-start', PAGE, { fits: false });
         check(await answersAgain(), '11-control-the-keychain-answers-again');
         await go(SETTINGS);
@@ -376,7 +377,7 @@ try {
         check(await gone(p, `${row(id)} [data-account-key-problem]`, 30_000), '11-check-again-reads-it', await text(p, row(id)));
         await go(AGENT);
         await has(p, BOX, 30_000);
-        await tell('Now go on.');
+        if (!(await until(() => agentRuns().length > before, 5_000))) await click(START);
         check(await runWith(before, '0002'), '11-and-the-agent-starts-again', await text(p, CHAT));
         await go(SETTINGS);
     }
@@ -399,7 +400,7 @@ try {
     await pictures('13-remove', ':has(> [data-react-fancy-modal-body] [data-row-confirm])');
     check(keychain(id) === 'there', '13-control-its-key-is-there-until-the-yes');
     await click('[data-row-confirm-yes]');
-    check(await gone(p, row(id), 60_000) && idOf() === null && keychain(id) === 'missing', '13-the-account-and-its-key-are-gone', keychain(id));
+    check(await gone(p, row(id), 60_000) && idOf() === null && keychain(id) === 'missing', '13-the-account-and-its-key-are-gone', `${keychain(id)} ${await text(p, row(id)) ?? ''}`);
 
     // NOWHERE ELSE. The control comes first: the same search finds a key that was put down for it.
     const side = dirname(g.host.home), folders = [side, dirname(g.viewer.home), dirname(g.second.home), bin, OUT], put = join(side, 'control.txt');

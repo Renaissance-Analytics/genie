@@ -1,7 +1,7 @@
 import { Button, Checkbox, Input, MultiSwitch, Select } from '@particle-academy/react-fancy';
 import { useState } from 'react';
 import { keyProblem, KEY_NOTES } from '../../core/account-key.js';
-import type { AccountsAction } from '../../core/account-settings.js';
+import { askedOf, type AccountsAction } from '../../core/account-settings.js';
 import type { ClaudeLoginMethodChoice } from '../../core/claude-accounts.js';
 import { CLOUD_FIELDS, CLOUD_NAMES, cloudFieldFits, cloudPlaceOf, MODEL_FAMILIES, profileSetUpRefusal, type CloudKind } from '../../core/cloud-accounts.js';
 import { KeyField, KeyRefused, useKeepKey, type OnKeepKey } from './AccountKey.js';
@@ -106,7 +106,7 @@ export function AddAccountForm({ provider, clouds = false, awsSetUp = false, key
             <div data-add-account-activate=""><Checkbox checked={activate} label={keyed ? 'Switch to it once it is added' : 'Switch to it once it is signed in'} onCheckedChange={setChosen} /></div>
             {keyed ? <KeyRefused reason={reason} /> : null}
             <div className="flex gap-1.5">
-                {keyed ? <HostButton action="accounts.keep-key" type="submit" size="sm" data-action="account-add-key" disabled={label === '' || keyProblem(key) !== null} run={() => send({ kind: 'add', label }, key)}>Add account</HostButton>
+                {keyed ? <HostButton action="accounts.keep-key" of={askedOf({ kind: 'use-another', method: 'console', label })} type="submit" size="sm" data-action="account-add-key" disabled={label === '' || keyProblem(key) !== null} run={() => send({ kind: 'add', label }, key)}>Add account</HostButton>
                 : <Button type="submit" size="sm" icon="log-in" data-action="account-add-sign-in" disabled={label === '' || waits}>{cloud ? 'Sign in' : 'Sign in in browser'}</Button>}
                 <Button type="button" size="sm" variant="ghost" data-action="account-add-cancel" onClick={onCancel}>Cancel</Button>
             </div>

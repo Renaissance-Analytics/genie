@@ -61,7 +61,7 @@ export function ReplaceKeyForm({ account, onKeepKey, onClose }: { readonly accou
             <span className="text-[var(--fg-3)]">The key kept now is replaced. Agents that are running keep the old one until they start again.</span>
             <KeyRefused reason={reason} />
             <div className="flex flex-wrap gap-1.5">
-                <Acts><HostButton action="accounts.keep-key" of={account.id} type="submit" size="xs" icon="key-round" data-action="account-replace-key" disabled={keyProblem(typed) !== null} run={() => send({ kind: 'replace', id: account.id }, typed)}>Replace key</HostButton></Acts>
+                <Acts><HostButton action="accounts.replace-key" of={account.id} type="submit" size="xs" icon="key-round" data-action="account-replace-key" disabled={keyProblem(typed) !== null} run={() => send({ kind: 'replace', id: account.id }, typed)}>Replace key</HostButton></Acts>
                 <Button type="button" size="xs" variant="ghost" data-action="account-replace-key-cancel" onClick={onClose}>Cancel</Button>
             </div>
         </form>

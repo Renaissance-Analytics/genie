@@ -83,7 +83,8 @@ describe('one small paid turn (Tynn #752)', () => {
         it('Claude Code is given that key in its environment, in the account’s own folder, and never in its arguments', async () => {
             const s = standIn(), home = folder();
             expect(await tried(s.script, home)).toEqual({ ok: true, model: 'example.haiku-1' });
-            const [{ args, env }] = s.starts() as [{ args: string[]; env: Record<string, string> }];
+            expect(s.starts()).toHaveLength(1);
+            const { args, env } = s.starts()[0]!;
             expect(env).toMatchObject({ ANTHROPIC_API_KEY: KEY, CLAUDE_CONFIG_DIR: home });
             expect(args.join(' ')).not.toContain(KEY);
         }, 30_000);

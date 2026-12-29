@@ -116,7 +116,7 @@ describe('Replace key, from the agent to the account (Tynn #1452)', () => {
     /** `keys`: what the owner of the host is told, and nobody else (accounts-protocol.ts). */
     const accounts = (keys: boolean) => ({ providers: [{ provider: 'claude', accounts: [view] }], offers: [], ...(keys ? { keys: true } : {}) }) as unknown as AccountsSnapshot;
     const draw = (route: string, keys: boolean) => {
-        const onNavigate = vi.fn(), props = { route, snapshot, features: EMPTY_FEATURES, servable: ['dashboard', 'agent', 'workspace', 'settings'], agentDetail: route.includes('agent') ? detail : null, agentResolved: true, selectedRowId: null, chatThread: thread, chatSession: REFUSED, pinned: null, files: NO_FILES,
+        const onNavigate = vi.fn(), props = { route, snapshot, features: EMPTY_FEATURES, servable: ['dashboard', 'agent', 'workspace', 'settings'], agentDetail: route.includes('agent') ? detail : null, agentResolved: true, selectedRowId: null, chatThread: thread, chatSession: REFUSED, pinned: null, answeringApproval: null, files: NO_FILES,
             accounts: accounts(keys), onAccountsAct: async () => ({ ok: true }), onKeepAccountKey: async () => ({ ok: true, id: 'account_1' }), onProviderLogin: () => {},
             onNavigate, onOpenAgent: () => {}, onAddAgent: () => {}, onAddWorkspace: () => {}, onOpenPalette: () => {}, onSelectRow: () => {}, onSend: () => Promise.resolve({ kind: 'sent' }), onCloseChat: () => {}, onFeature: () => {} } as unknown as ShellProps;
         act(() => root.render(<Shell {...props} />));

@@ -126,7 +126,7 @@ describe('on the card (Tynn #1462)', () => {
     });
     it('genie-host joins them: a turn, a test that worked and AWS’s own word all count', () => {
         const source = readFileSync(join(__dirname, '..', 'src', 'main', 'genie-host.ts'), 'utf8');
-        expect(source).toContain('onTurnSignIn: (account, signedIn) => { refusedSignIns.turned(account, signedIn); }');
+        expect(source).toContain('onTurnSignIn: (account, signedIn, startedAt) => { refusedSignIns.turned(account, signedIn); accountKeys.turned(account, signedIn, startedAt); }');
         expect(source.match(/refusedSignIns\.turned\(account, true\)/g)).toHaveLength(2);
     });
 });
