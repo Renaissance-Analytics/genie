@@ -6,6 +6,7 @@ import { BRING_BACK_MS } from '../src/core/bring-back.js';
 import { chatMessages } from '../src/core/chat-view.js';
 import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity.js';
 import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
+import { RateLimitGate } from '../src/core/rate-limit-gate.js';
 import { QUIET_MS, type DriverEvents, type SessionDriver, type SessionDriverFactory, type TurnOutcomeLike } from '../src/core/session.js';
 import type { StartWhy } from '../src/core/start-why.js';
 import { RESUME_AFTER_RESTART } from '../src/core/upgrade-drain.js';
@@ -23,6 +24,8 @@ const THREAD = '8c2b9a52-3c8e-4f7a-9d61-1e0f2a3b4c5d';
 const REPLIED: TurnOutcomeLike = { stopReason: 'end_turn', isError: false, raw: 'end_turn' };
 const CANCELLED: TurnOutcomeLike = { stopReason: 'cancelled', isError: false, raw: 'cancelled' };
 const FAILED = { stopReason: null, isError: true, raw: 'error_during_execution', failure: { kind: 'unknown', reason: 'server_error' } } as TurnOutcomeLike;
+
+const OVERLOADED = { stopReason: null, isError: true, raw: 'error', failure: { reason: 'server_error', kind: 'overloaded', retryable: true, resumable: true } } as TurnOutcomeLike;
 
 const task = (payload: Record<string, unknown>) => ({ sessionUpdate: 'notice', notice: { level: 'debug', message: 'task' }, _meta: { 'particle.academy/task': payload } });
 const helper = (id: string, description: string, parent?: string) => task({ event: 'started', taskId: id, toolUseId: `toolu_${id}`, taskType: 'local_agent', description, isBackgrounded: true, ...(parent ? { parentTaskId: parent } : {}) });
@@ -58,7 +61,7 @@ describe('a new process and the background work of the one before (Tynn #1119)',
     function world(answers: boolean | 'prepared' | 'held' = false) {
         const gates: ((there: boolean) => void)[] = [];
         const drivers: Driver[] = [];
-        const timers: { ms: number; fire: () => void }[] = [];
+        const timers: { ms: number; fire: () => void }[] = [], retries: { ms: number; fire: () => void }[] = [], resets: { ms: number; fire: () => void }[] = [];
         let processes: ProcessInfo[] = [{ pid: process.pid, ppid: 1, started: 1, name: 'genie-test' }];
         const tree: ProcessTree = {
             snapshot: () => [...processes],
@@ -90,11 +93,17 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         const prepare = () => (answers === 'held' ? new Promise<SessionDriverFactory>((yes, no) => { gates.push((there) => { if (there) yes(made); else no(new Error('no connection')); }); }) : Promise.resolve(made));
         const driverFor: DriverFor = () => ((answers === 'prepared' || answers === 'held') && drivers.length > 0 ? deferredDriverFactory(prepare) : made);
         const readLater = (ms: number, fire: () => void) => { const t = { ms, fire }; timers.push(t); return () => { const at = timers.indexOf(t); if (at >= 0) timers.splice(at, 1); }; };
-        const host = new SessionHost({ userData: dir, driverFor, processTree: tree, stopGraceMs: 0, readLater, asksPerson: () => question });
+        const host = new SessionHost({ userData: dir, driverFor, processTree: tree, stopGraceMs: 0, readLater, asksPerson: () => question,
+            retryLater: (ms, fire) => { const t = { ms, fire }; retries.push(t); return () => { const at = retries.indexOf(t); if (at >= 0) retries.splice(at, 1); }; },
+            rateLimit: { gate: new RateLimitGate({ marginMs: 0 }), schedule: (ms, fire) => { const t = { ms, fire }; resets.push(t); return () => { const at = resets.indexOf(t); if (at >= 0) resets.splice(at, 1); }; } } });
         hosts.push(host);
         const last = () => drivers.at(-1)!;
         return {
             host, drivers, last, gates,
+            /** The provider is asked again after an overload. */
+            retry: () => { retries.splice(0).at(-1)!.fire(); },
+            /** The person's Resume, before the limit resets by itself. */
+            limitOver: () => { host.resumeLimit('claude'); },
             say: (...updates: Record<string, unknown>[]) => { for (const u of updates) last().events.onUpdate?.(u); },
             endTurn: (how: TurnOutcomeLike = REPLIED) => { last().events.onTurnEnd?.(how); },
             crash: () => { last().dead = true; last().gone(); },
@@ -664,6 +673,82 @@ describe('a new process and the background work of the one before (Tynn #1119)',
             w.endTurn();
             await later();
             expect(w.last().prompts).toHaveLength(2);
+        });
+
+        it('the first turn fails: it is told after the next turn that works, and not before', async () => {
+            const w = busy();
+            await w.restart();
+            await asked(w);
+            w.endTurn(FAILED);
+            await vi.waitFor(() => expect(w.chat()).toHaveLength(1));
+            await later();
+            expect(w.last().prompts).toHaveLength(1);
+            expect(w.chat()[0]).not.toContain(GOES_ON);
+            w.host.prompt(record.id, 'still there?', 'you');
+            w.endTurn(FAILED);
+            await later();
+            expect(told(w)).toBe(0);
+            w.host.prompt(record.id, 'and now?', 'you');
+            w.say(says('Yes.'));
+            w.endTurn();
+            expect(await asked(w, 4)).toMatch(/^Go on now /);
+            w.endTurn();
+            await later();
+            expect(w.last().prompts).toHaveLength(4);
+        });
+
+        it('the first turn fails, and the person stops the next one: not told', async () => {
+            const w = busy();
+            await w.restart();
+            await asked(w);
+            w.endTurn(FAILED);
+            w.host.prompt(record.id, 'still there?', 'you');
+            expect(w.host.cancel(record.id)).toEqual({ ok: true });
+            w.endTurn(CANCELLED);
+            w.host.prompt(record.id, 'what is new?', 'you');
+            w.say(says('Nothing.'));
+            w.endTurn();
+            await later();
+            expect(told(w)).toBe(0);
+        });
+
+        it('the provider is overloaded in the first turn: that goes again by itself, is answered once, and then it is told', async () => {
+            const w = busy();
+            await w.restart();
+            const words = await asked(w);
+            w.endTurn(OVERLOADED);
+            await later();
+            expect(w.last().prompts).toHaveLength(1);
+            w.retry();
+            expect(await asked(w, 2)).toBe(words);
+            w.say(says(gone));
+            w.endTurn();
+            expect(await asked(w, 3)).toMatch(/^Go on now /);
+            w.endTurn();
+            await later();
+            expect(w.last().prompts).toHaveLength(3);
+            expect(w.chat()).toHaveLength(1);
+            expect(w.chat()[0]!.endsWith(GOES_ON)).toBe(true);
+        });
+
+        it('the limit is reached in the first turn: asked again after it, and then told', async () => {
+            const w = busy();
+            await w.restart();
+            await asked(w);
+            const resetsAtMs = Date.now() + 3_600_000;
+            w.say({ sessionUpdate: 'notice', notice: { level: 'info', message: 'You have hit your limit' }, _meta: { 'particle.academy/rate_limit': { status: 'rejected', rateLimitType: 'five_hour', resetsAtMs, windows: { five_hour: { utilization: 1, resetsAtMs } }, raw: {} } } });
+            w.endTurn({ stopReason: null, isError: true, raw: 'error_during_execution', failure: { kind: 'rate_limit', reason: 'rate_limit' } } as TurnOutcomeLike);
+            await later();
+            expect(w.last().prompts).toHaveLength(1);
+            w.limitOver();
+            expect(await asked(w, 2)).toContain(WAIT);
+            w.say(says(gone));
+            w.endTurn();
+            expect(await asked(w, 3)).toMatch(GO_ON);
+            w.endTurn();
+            await later();
+            expect(told(w)).toBe(1);
+            expect(w.last().prompts).toHaveLength(3);
         });
 
         it('CONTROL: one that had nothing in the background is told nothing', async () => {
