@@ -308,6 +308,10 @@ async function partDrain() {
     await cdp.evaluate(`(window.genieTest ?? window.genie).prompt(${JSON.stringify(AGENT)}, 'Carry on.').then((r) => JSON.stringify(r))`, 30_000);
     const answered = await until(() => events(state).filter((l) => / \d+ pid=\d+ turn \d+$/.test(` ${l}`)).length > turnsBefore, 60_000);
     check(Boolean(resumed) && String(resumed).includes(`version=${updatedTo}`) && /--resume 5c1e7a2d/.test(String(resumed)) && Boolean(answered), '4i. the agent came back on the updated CLI, resuming its conversation, and answers the next turn', `${String(resumed).slice(0, 300)}; next turn answered ${Boolean(answered)}`);
+    // THE CARD (Tynn #984): its row was still being looked for when Update was clicked. What came during the update's own look was dropped.
+    const knows = async (version) => { const c = await until(async () => { const now = await card(cdp); return now && now.text.includes(version) && !/Still checking|not known yet/.test(now.text) ? now : null; }, 60_000); return c ?? { stuck: (await card(cdp))?.text ?? 'no card' }; };
+    const cardAfter = await knows(updatedTo);
+    check(cardAfter.stuck === undefined, '4m. the card has the version it was updated to, and does not stay at "Still checking"', cardAfter.stuck ?? cardAfter.text.slice(0, 200));
     await shoot(cdp, 'cli-drain-manual-done');
 
     step('5', 'a failing update: the agent is started again all the same, and the row says why');
@@ -320,6 +324,8 @@ async function partDrain() {
     check(back === true && /cli drain provider=claude update=failed/.test(readOr(h.lifecycle)), '5b. the agent runs again after the failed update, and the log says it failed', String(back));
     const last = lines(readOr(h.lifecycle)).filter((l) => /cli drain provider=claude restarted=/.test(l)).at(-1) ?? 'no such line';
     check(/ restarted=atlas$/.test(last), '5c. and it is counted as started again', last.slice(0, 260));
+    const cardFailed = await knows(updatedTo);
+    check(cardFailed.stuck === undefined, '5d. the card has the version that is there after the failed update too', cardFailed.stuck ?? cardFailed.text.slice(0, 200));
     await shoot(cdp, 'cli-drain-manual-failed');
     await cdp.closed(2_000);
     await stopGenie(h, app);
