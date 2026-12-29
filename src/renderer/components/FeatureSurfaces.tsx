@@ -1228,8 +1228,6 @@ export function ToolUpdateActions({ t, looked: unsaid, busy, updating, updated, 
     const installLine = lineBound && secondary !== undefined ? INSTALL_LINE[t.tool as LineBoundTool](secondary) : null;
     // Tynn #1241: nothing newer to go to is never an Update. It is said: current, not known (with Check now), or out but not Genie's to install yet.
     const ahead = primary === null && t.tone === 'update-available' && t.installer === 'genie' ? t.latest : null;
-    // Tynn #1437: PHP's update waits for a newer Visual C++ runtime: that line and its button, as in the panel.
-    const runtimeFor = t.tool === 'php' && refusal && plainRefusal(refusal.reason).vcRuntime ? refusal.retry || primary : null;
     return (
         <>
             {updated && updated.tool === t.tool ? (
@@ -1259,8 +1257,6 @@ export function ToolUpdateActions({ t, looked: unsaid, busy, updating, updated, 
             ) : null}
             {refusal?.systemUpdate ? (
                 <SystemUpdateNotice tool={t.tool} title={toolTitle(t.tool)} offer={refusal.systemUpdate} attrs={{ 'data-tool-refusal': t.tool }} className="basis-full" busy={off} onAction={onAction} />
-            ) : refusal && runtimeFor ? (
-                <RefusalLine reason={refusal.reason} attrs={{ 'data-tool-refusal': t.tool }} className="basis-full" busy={off} onVcRuntime={() => onAction({ kind: 'toolchain.update', tool: 'php', version: runtimeFor, runtime: true })} />
             ) : refusal ? (
                 <span data-tool-refusal={t.tool} className="flex basis-full items-center gap-2 text-xs text-[var(--danger)]">
                     <span>{refusal.reason}</span>

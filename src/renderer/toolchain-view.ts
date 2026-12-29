@@ -217,8 +217,7 @@ export function installNote(preview: InstallPreview | undefined): 'asks once' | 
  */
 export function plainRefusal(reason: string): { text: string; install?: string; details?: string; vcRuntime?: true } {
     // Tynn #1066: a build that needs a newer Visual C++ runtime (8.6, vs18) — one line, and its own button.
-    // The row's own Update says first what could not be installed (Tynn #1437).
-    const runtime = /^(?:PHP [\d.]+ could not be installed: )?(PHP [\d.]+) needs a newer Microsoft Visual C\+\+ runtime/.exec(reason);
+    const runtime = /^(PHP [\d.]+) needs a newer Microsoft Visual C\+\+ runtime/.exec(reason);
     if (runtime) return { text: `${runtime[1]} needs a newer Microsoft Visual C++ runtime.`, vcRuntime: true, details: reason };
     // What the button came to (core/php-versions.ts vcRuntimeOutcomeText): not installed keeps the button, to try again.
     if (reason.startsWith('The Microsoft Visual C++ runtime was not installed:')) {
