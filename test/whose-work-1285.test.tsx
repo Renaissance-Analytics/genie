@@ -74,6 +74,16 @@ describe('what was asked of one computer', () => {
         await show('desk', choice(false));
         expect(busy()).toBe('false');
     });
+    it('a choice that was closed before the computer said yes is not saving for good when it is opened again', async () => {
+        let yes: () => void = () => {}, change: (v: boolean) => void = () => {};
+        const choice = <HostChoice action="agent.setting" of={ACCOUNT} value={false} run={() => new Promise((ok) => { yes = () => ok({ ok: true }); })}>{(at) => { change = at.change; return <i>{String(at.busy)}</i>; }}</HostChoice>;
+        await show('desk', choice);
+        await act(async () => { change(true); });
+        await show('desk', null);
+        await act(async () => { yes(); });
+        await show('desk', choice);
+        expect(box.querySelector('i')!.textContent).toBe('false');
+    });
     it('a choice that waits to be shown stops waiting when the window goes to another computer', async () => {
         let change: (v: boolean) => void = () => {};
         const choice = <HostChoice action="agent.setting" of={ACCOUNT} value={false} run={() => Promise.resolve({ ok: true })}>{(at) => { change = at.change; return <i>{String(at.busy)}</i>; }}</HostChoice>;
