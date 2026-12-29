@@ -19,6 +19,8 @@ import { UNNAMED_AGENT } from './inbox.js';
 import { readPeer } from './cross-station.js';
 import { outsideSender } from './outside-comms.js';
 import { continuesReply } from './whole-replies.js';
+import { unaskedNothing } from './no-reply.js';
+import type { HelperEnd } from './helpers.js';
 
 /**
  * THE CHAT FLYOUT'S THREAD, derived — no React in sight.
@@ -106,6 +108,8 @@ export interface ChatMessage {
     carried?: string;
     /** Genie switched off an entry of a .codex/config.toml (Tynn #1246): its id, for Put it back while it is off. */
     switchedOff?: string;
+    /** A helper finished or failed (Tynn #1426): which one, and the start of its report. */
+    helper?: HelperEnd;
     /** The names of the files sent with it (your message only); absent when there were none. */
     attachments?: readonly string[];
     /** Put back from that provider's own file, by the provider's name: this chat was not being saved when it was said (Tynn #1251). */
@@ -284,10 +288,26 @@ function inboxNotice(event: StreamEvent): boolean {
     );
 }
 
+/** The rows about a helper's end that a newer one took the place of: one per helper between two messages of the person. */
+function replacedEnds(rows: readonly TimedEvent[]): ReadonlySet<string> {
+    const out = new Set<string>();
+    const newest = new Map<string, string>();
+    for (const { id, event: e } of rows) {
+        if (e.kind === 'message' && e.speaker === 'you') newest.clear();
+        if (e.kind !== 'notice' || !e.helper) continue;
+        const older = newest.get(e.helper.id);
+        if (older !== undefined) out.add(older);
+        newest.set(e.helper.id, id);
+    }
+    return out;
+}
+
 export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []): ChatMessage[] {
     const out: ChatMessage[] = [];
     const waiting = waitingMessages(detail.rows);
     const deliveries = promptDeliveries(detail.rows);
+    const nothing = unaskedNothing(detail.rows, detail.session?.running === true && detail.session.turnState === 'working');
+    const replaced = replacedEnds(detail.rows);
     // Whether the row before was a thought: a reply (or any other row) between two thoughts splits them.
     let lastWasThink = false;
     // The row before, debug notices aside: a compaction repeating it is the same compaction (genie#1249).
@@ -334,6 +354,11 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
             out.push({ id: row.id, who: 'system', from: '', text: e.message, delivered: true, at: row.at, ...(e.switchedOff === undefined ? {} : { switchedOff: e.switchedOff }) });
             continue;
         }
+        // A helper's end, said once (Tynn #1426).
+        if (e.kind === 'notice' && e.helper) {
+            if (!replaced.has(row.id)) out.push({ id: row.id, who: 'system', from: '', text: e.message, delivered: true, at: row.at, helper: e.helper });
+            continue;
+        }
         if (e.kind === 'divider' && e.variant === 'compaction') {
             // `/compact`, said in one line where it happened (the owner, 2026-10-19) — the sizes only when reported.
             const sizes = e.before !== null && e.after !== null ? ` from ${e.before.toLocaleString('en-US')} to ${e.after.toLocaleString('en-US')} tokens` : '';
@@ -344,7 +369,7 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
         // stream, not the work stream"): in its order with the replies; thoughts in a row are one; a wordless one is none.
         if (e.kind === 'think') {
             const text = e.text.trim();
-            if (text === '') continue;
+            if (text === '' || nothing.has(row.id)) continue;
             const last = out[out.length - 1];
             if (last?.who === 'thinking' && lastWasThink) last.text = `${last.text}\n\n${text}`;
             else out.push({ id: row.id, who: 'thinking', from: detail.agent.name, text, delivered: true, at: row.at });
@@ -353,7 +378,7 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
         }
         lastWasThink = false;
         if (e.kind === 'turn') reply = -1;
-        if (e.kind !== 'message') continue;
+        if (e.kind !== 'message' || nothing.has(row.id)) continue;
         if (reply >= 0 && continuesReply(e, out[reply]!.text)) {
             out[reply] = { ...out[reply]!, text: e.text };
             continue;

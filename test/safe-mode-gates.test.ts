@@ -28,6 +28,7 @@ import { SiteManager } from '../src/main/site-manager.js';
 import { Store } from '../src/main/store.js';
 import type { PtyPort } from '../src/main/terminal-host.js';
 import { rmHome, rmHomeSync } from './helpers/mail.js';
+import { withProjectJson } from './helpers/project-json.js';
 
 /**
  * SAFE MODE STARTS NOTHING (spec §2; Tynn #386; the owner, 2026-11-06: "we come up in safe mode, with no agents auto
@@ -267,7 +268,7 @@ function sitesRig(safe: () => boolean) {
     let port = 4100;
     const sites = new SiteManager({ supervisor: new ProcessSupervisor(pty, { now: () => 0, schedule: () => () => {} }), allocatePort: () => ++port, caddyBin: '/opt/caddy', configDir: '/cfg', writeConfig: () => {}, phpWorkers: 1 });
     const ports: EnvelopeSitesPorts = {
-        fs: { readText: async (p) => files.get(p) ?? null, writeTextAtomic: async (p, t) => { files.set(p, t); }, exists: async (p) => dirs.has(p) || files.has(p) },
+        fs: withProjectJson({ readText: async (p) => files.get(p) ?? null, writeTextAtomic: async (p, t) => { files.set(p, t); }, exists: async (p: string) => dirs.has(p) || files.has(p) }),
         runState: { load: async () => [], save: async () => {} },
         trust: { load: async () => null, save: async () => {} },
         envFor: () => ({}),

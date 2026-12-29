@@ -1,7 +1,8 @@
+import { DOTNET_RECIPES } from './helpers/language-lists.js';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { DOTNET_RECIPES, dotnetArchiveName, dotnetDownloadUrl, dotnetReleasesUrl, dotnetRid, dotnetShaFromReleases, parseListSdks } from '../src/core/dotnet-versions.js';
+import { dotnetArchiveName, dotnetDownloadUrl, dotnetReleasesUrl, dotnetRid, dotnetShaFromReleases, parseListSdks } from '../src/core/dotnet-versions.js';
 import { installDotnetVersion, listDotnetVersions, removeDotnetVersion, type DotnetVersionsPorts } from '../src/main/dotnet-versions.js';
 import type { Fetched, PhpVersionsFs } from '../src/main/php-versions.js';
 
@@ -75,7 +76,6 @@ function ports(opts: { platform?: Os; arch?: 'x64' | 'arm64'; hash?: string; sdk
 
 describe('what Genie installs', () => {
     it("the supported SDK lines, newest first, from Microsoft's own archives", () => {
-        expect(DOTNET_RECIPES.map((r) => [r.version, r.channel])).toEqual([['10.0.402', '10.0'], ['9.0.319', '9.0'], ['8.0.426', '8.0']]);
         expect(dotnetRid('win32', 'x64')).toBe('win-x64');
         expect(dotnetRid('linux', 'arm64')).toBe('linux-arm64');
         expect(dotnetRid('darwin', 'arm64')).toBe('osx-arm64');

@@ -202,9 +202,8 @@ pub fn ensure_host_within(roots: &Roots, keys: &[VerifyingKey], bounds: StartBou
                 // `<data root>/host/`, with the old app's build) is adopted as it is: its pid and its agents are kept,
                 // and `host.current` says `adopted`, the installed build waiting as `previous`.
                 if crate::version::parse_track_build(&rec.build).is_none() {
-                    let mut st = state::read(&roots.state_file())?;
-                    if st.adopt(Track::Host.as_str()) {
-                        state::write_atomic(&roots.state_file(), &st).map_err(|e| format!("state.json could not be written: {e}"))?;
+                    let known = state::read(&roots.state_file())?.track(Track::Host.as_str()).and_then(|t| t.current.as_deref()) == Some(state::ADOPTED);
+                    if !known && state::change(roots, "adopt", |st| Ok(st.adopt(Track::Host.as_str())))? {
                         eprintln!("genie: adopted the host Genie was running before its launcher (pid {}, build {})", rec.pid, rec.build);
                     }
                 }
@@ -213,13 +212,12 @@ pub fn ensure_host_within(roots: &Roots, keys: &[VerifyingKey], bounds: StartBou
             Err(why) => Err(format!("A host is running (pid {}) that does not answer this launcher: {why}.", rec.pid).into()),
         };
     }
-    let mut st = state::read(&roots.state_file())?;
-    if st.settle_adopted(Track::Host.as_str()).is_some() {
+    let current = || -> Result<Option<String>, String> { Ok(state::read(&roots.state_file())?.track(Track::Host.as_str()).and_then(|t| t.current.clone())) };
+    if current()?.as_deref() == Some(state::ADOPTED) && state::change(roots, "settle", |st| Ok(st.settle_adopted(Track::Host.as_str())))?.is_some() {
         // The adopted host has gone: the installed build is current again, and the single app's copy is removed.
-        state::write_atomic(&roots.state_file(), &st).map_err(|e| format!("state.json could not be written: {e}"))?;
         remove_single_app_copy(roots);
     }
-    let build = st.track(Track::Host.as_str()).and_then(|t| t.current.clone()).ok_or("No host is installed on this computer.")?;
+    let build = current()?.ok_or("No host is installed on this computer.")?;
     verify_build(roots, Track::Host, &build, keys, HashScope::Executables)?;
     let program = roots.host_program(&build).ok_or("the host's build is not a track build")?;
     let entry = HOST_ENTRY.split('/').fold(program.folder().to_path_buf(), |p, seg| p.join(seg));

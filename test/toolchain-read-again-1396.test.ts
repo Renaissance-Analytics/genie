@@ -1,0 +1,136 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { ComposerView } from '../src/core/php-composer.js';
+import type { ToolStatus } from '../src/core/toolchain.js';
+import { probeToolNamed } from '../src/main/toolchain-prober.js';
+import type { FeatureAction, FeatureData } from '../src/renderer/features.js';
+import { groupTwoContext } from './helpers/features-host-group2.js';
+import { groupThreeFixture, type GroupThreeFixture } from './helpers/features-host-group3.js';
+
+/**
+ * WHAT GENIE DID BY ITSELF WHILE A LOOK AT THE TOOLS RAN STAYS SHOWN (Tynn #1396). A look takes seconds and reads its lists before
+ * its programs. Genie's own pass, a minute after the start, put Composer there in between; the look ended with what it had read
+ * before that, and the page said "Composer is not Genie's" with Genie's Composer there, until the next look. The same for a PHP
+ * that Genie updated and an older Node it took away.
+ */
+
+let f: GroupThreeFixture;
+let composer: ComposerView;
+let looks: number;
+let node: string[];
+/** The look has read its lists and waits at its programs. */
+let atPrograms: Promise<void>;
+let goOn: () => void;
+const view = (version: string | null): ComposerView => ({ version, newest: version, others: ['/usr/bin/composer'], aliases: [] });
+const list = (versions: string[]) => ({ managed: versions.map((version) => ({ version, dir: `/toolchain/${version}`, usedBy: [] })), system: null, available: [] });
+
+beforeEach(async () => {
+    f = await groupThreeFixture();
+    composer = view(null); looks = 0; node = ['24.23.0', '24.22.1'];
+    f.versions['composer'] = 'Composer version 2.0.0'; f.versions['php'] = '8.4.28';
+    const probe = f.toolchain.probe;
+    let reached = (): void => {};
+    atPrograms = new Promise((r) => { reached = r; });
+    const wait = new Promise<void>((r) => { goOn = r; });
+    Object.assign(f.toolchain, {
+        composer: { view: async () => { looks += 1; return composer; }, removeAlias: async () => ({ kind: 'refused', reason: 'no' }) },
+        php: { list: async () => list([f.versions['php']!]) },
+        node: { list: async () => list(node) },
+        probeTool: async (name: string) => (await probeToolNamed(name, f.run, async () => null, 'linux'))!,
+        // What the programs say is taken before the wait too: the look as a whole is older than what comes in it.
+        probe: async () => { const seen = await probe(); reached(); await wait; return seen; },
+    });
+});
+afterEach(async () => { goOn(); await f?.close(); });
+
+async function act(action: FeatureAction): Promise<FeatureData> {
+    const result = await f.outcome('features.act', [action]);
+    if (!result.ok) throw new Error(result.reason);
+    return result.value as FeatureData;
+}
+async function read(): Promise<FeatureData> {
+    const result = await f.outcome('features.snapshot');
+    if (!result.ok) throw new Error(result.reason);
+    return result.value as FeatureData;
+}
+const row = (data: FeatureData, tool: string): ToolStatus | undefined => data.toolchain?.tools.find((t) => t.tool === tool);
+/** A look with `meanwhile` in its middle: its answer, and what a window reads after it. */
+async function lookWith(meanwhile: () => Promise<void> | void): Promise<FeatureData[]> {
+    const looking = act({ kind: 'toolchain.check', force: true });
+    await atPrograms;
+    await meanwhile();
+    goOn();
+    const answer = await looking;
+    await f.settle();
+    return [answer, await read()];
+}
+
+describe('what came while a look ran', () => {
+    it('Composer: the page says it is Genie\'s, and its row has its version', async () => {
+        const seen = await lookWith(async () => { composer = view('2.11.4'); f.versions['composer'] = 'Composer version 2.11.4'; await f.service.refreshComposer(); });
+        for (const data of seen) {
+            expect(data.toolchain!.composer).toMatchObject({ version: '2.11.4' });
+            expect(row(data, 'composer')).toMatchObject({ installed: '2.11.4' });
+        }
+    });
+
+    it('PHP: the newer one is in its list and in its row', async () => {
+        const seen = await lookWith(() => { f.versions['php'] = '8.4.29'; f.service.setToolchainPhp(list(['8.4.29'])); });
+        for (const data of seen) {
+            expect(data.toolchain!.php!.managed.map((m) => m.version)).toEqual(['8.4.29']);
+            expect(row(data, 'php')).toMatchObject({ installed: '8.4.29' });
+        }
+    });
+
+    it('Node: the one taken away is in no list', async () => {
+        const seen = await lookWith(async () => { node = ['24.23.0']; await f.service.refreshToolchain(['node']); });
+        for (const data of seen) expect(data.toolchain!.node!.managed.map((m) => m.version)).toEqual(['24.23.0']);
+    });
+
+    it('a program found at the start of an agent: its row has it', async () => {
+        delete f.versions['codex'];
+        const seen = await lookWith(() => { f.versions['codex'] = '0.9.0'; f.service.toolFound('codex'); });
+        for (const data of seen) expect(row(data, 'codex')).toMatchObject({ installed: '0.9.0' });
+    });
+
+    it('an agent CLI that another window updated (Tynn #984): its row never goes back to the old version', async () => {
+        const shown: Array<string | null | undefined> = [];
+        const seen = await lookWith(async () => {
+            // The update's own look at the tools is not the one that waits.
+            Object.assign(f.toolchain, {
+                probe: async () => Promise.all(['codex', 'git'].map((name) => f.toolchain.probeTool!(name))),
+                update: async () => { f.versions['codex'] = '0.2.0'; return { kind: 'repaired', from: '0.1.0', to: '0.2.0' }; },
+            });
+            const other = await f.api.invoke('features.act', [{ kind: 'toolchain.update', tool: 'codex', version: '0.2.0' }], { ...groupTwoContext, connectionId: 'another-window' }) as FeatureData;
+            expect(row(other, 'codex')).toMatchObject({ installed: '0.2.0' });
+            const probeTool = f.toolchain.probeTool!;
+            Object.assign(f.toolchain, { probeTool: async (name: string) => { shown.push(row(await read(), 'codex')?.installed); return probeTool(name); } });
+        });
+        for (const data of seen) expect(row(data, 'codex')).toMatchObject({ installed: '0.2.0' });
+        // What a window reads while the look's own rows are there and this one is read again.
+        expect([...new Set(shown)]).toEqual(['0.2.0']);
+    });
+
+    it('which Playwright is newest came late (Tynn #984): its card has it', async () => {
+        let latest: string | null = null;
+        const { list: _list, ...rest } = f.toolchain.playwright ?? {};
+        Object.assign(f.toolchain, { playwright: { ...rest, list: async () => ({ browsersPath: '/b', totalBytes: 0, sets: [], stable: '1.60.0', latest, optional: [] }) } });
+        const seen = await lookWith(() => { latest = '1.61.0'; f.service.toolFound('playwright'); });
+        for (const data of seen) expect(data.toolchain!.playwright).toMatchObject({ latest: '1.61.0' });
+    });
+
+    it('CONTROL: what came before a look is in it, and nothing is read a second time', async () => {
+        composer = view('2.11.4'); await f.service.refreshComposer();
+        const before = looks;
+        const [answer] = await lookWith(() => {});
+        expect(answer!.toolchain!.composer).toMatchObject({ version: '2.11.4' });
+        expect(looks - before).toBe(1);
+    });
+
+    it('a list that cannot be read again does not make the look fail', async () => {
+        const [answer] = await lookWith(async () => {
+            await f.service.refreshComposer();
+            Object.assign(f.toolchain.composer!, { view: async () => { throw new Error('the disk is away'); } });
+        });
+        expect(answer!.toolchain!.tools.length).toBeGreaterThan(0);
+    });
+});

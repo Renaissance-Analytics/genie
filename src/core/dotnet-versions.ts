@@ -4,25 +4,14 @@
  * Microsoft publishes every .NET SDK as an archive per OS and architecture (`dotnet-sdk-10.0.402-win-x64.zip`,
  * `…-linux-x64.tar.gz`), and each archive's sha512 in its channel's `releases.json` — the same publication the archive
  * comes from. Measured on the Windows test VM (2026-10-25): the archive is flat (dotnet at its top) and relocatable, and
- * nothing is registered. Genie installs from a STATIC list of the supported SDK lines (the other managers' rule).
+ * nothing is registered. Which SDKs there are is Microsoft's own index to say (core/language-releases.ts, Tynn #984).
  */
 
 export type DotnetPlatform = 'win32' | 'linux' | 'darwin';
 export type DotnetArch = 'x64' | 'arm64';
 
-export interface DotnetRecipe {
-    /** The SDK version. */
-    readonly version: string;
-    /** Its channel: where its releases.json is. */
-    readonly channel: string;
-}
-
-/** The supported SDK lines, newest first: 10.0 (LTS), 9.0 (STS), 8.0 (LTS), as releases-index.json listed them on 2026-10-25. */
-export const DOTNET_RECIPES: readonly DotnetRecipe[] = [
-    { version: '10.0.402', channel: '10.0' },
-    { version: '9.0.319', channel: '9.0' },
-    { version: '8.0.426', channel: '8.0' },
-];
+/** Microsoft's list of its channels: each one's newest SDK, and until when it gets fixes. */
+export const DOTNET_RELEASES_INDEX = 'https://builds.dotnet.microsoft.com/dotnet/release-metadata/releases-index.json';
 
 const RID_OS: Record<DotnetPlatform, string> = { win32: 'win', linux: 'linux', darwin: 'osx' };
 

@@ -1,0 +1,28 @@
+# composer.exe (Tynn #1396): what `composer` is on Windows. It finds PHP and hands it every argument unchanged; a .bat goes
+# through cmd, which eats `^` and reads `%` and `!`. No crates. Built by scripts/build-win-composer.mjs, tested in Azure only.
+[package]
+name = "genie-composer"
+version = "0.0.0"
+edition = "2021"
+publish = false
+rust-version = "1.80"
+
+[[bin]]
+name = "composer"
+path = "src/main.rs"
+
+# The stand-in PHP of the tests: it says what it was given. Built only for cargo test.
+[[bin]]
+name = "stand-in-php"
+path = "tests/support/stand_in_php.rs"
+required-features = ["test-php"]
+
+[features]
+test-php = []
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

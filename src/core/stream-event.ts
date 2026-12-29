@@ -1,3 +1,4 @@
+import type { HelperEnd } from './helpers.js';
 import { backgroundTasksOf, taskEventOf, type BackgroundTask, type TaskEvent } from './background-tasks.js';
 import type { CutWork } from './cut-work.js';
 import { RATE_LIMIT_META, headroomFromMeta, type Headroom } from './headroom.js';
@@ -228,6 +229,8 @@ export type StreamEvent =
            * many turns, and the exact text sent. Minted by the session, never read off the wire, never carried again.
            */
           carried?: { from: string; turns: number; text: string };
+          /** A HELPER'S END, told once (Tynn #1426, core/helpers.ts). Minted by the host, never read off the wire. The chat shows the newest of each helper's between two messages of the person. */
+          helper?: HelperEnd;
       }
     /**
      * A DECISION on a permission request — minted by the session when the human answers (or the session stops with

@@ -5,6 +5,7 @@ import { EnvelopeSites, type EnvelopeSitesPorts, type WorkspaceRef } from '../sr
 import { ProcessSupervisor } from '../src/main/process-supervisor.js';
 import { SiteManager } from '../src/main/site-manager.js';
 import type { PtyPort } from '../src/main/terminal-host.js';
+import { withProjectJson } from './helpers/project-json.js';
 
 /**
  * A SITE RUNS ON THIS MACHINE ONCE THE PERSON HAS STARTED IT HERE. A site first seen in a project.json is listed and stays
@@ -33,11 +34,11 @@ function machine(files: Record<string, string>, over: { record?: unknown; record
         let port = 4100;
         const sites = new SiteManager({ supervisor: new ProcessSupervisor(pty, { now: () => 0, schedule: () => () => {} }), allocatePort: () => ++port, caddyBin: '/opt/caddy', configDir: '/cfg', writeConfig: () => {}, phpWorkers: 1 });
         const ports: EnvelopeSitesPorts = {
-            fs: {
+            fs: withProjectJson({
                 readText: async (p) => fs.get(p) ?? null,
                 writeTextAtomic: async (p, text) => { fs.set(p, text); },
-                exists: async (p) => !state.missing.has(p),
-            },
+                exists: async (p: string) => !state.missing.has(p),
+            }),
             runState: { load: async () => state.stops, save: async (s) => { state.stops = [...s]; } },
             trust: {
                 load: async () => { if (over.recordUnreadable && state.saves === 0) throw new Error('not valid JSON'); return state.record === null ? null : JSON.parse(JSON.stringify(state.record)); },

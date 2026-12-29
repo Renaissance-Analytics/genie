@@ -1,8 +1,9 @@
+import { JAVA_RECIPES, javaRelease, RUBY_RECIPES, RUST_RECIPES } from './language-lists.js';
 import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
-import { JAVA_RECIPES, javaArchiveName, javaDownloadUrl, javaIdOf, javaRelease, javaReleaseApiUrl } from '../../src/core/java-versions.js';
-import { RUBY_PROOF_ARGS, RUBY_RECIPES, RUBYINSTALLER_DOWNLOADS, rubyInstallerAsset, rubyInstallerTopFolder, rubyInstallerUrl, rubyWindowsPlatform } from '../../src/core/ruby-versions.js';
-import { RUST_RECIPES, rustTriple, rustupInitUrl } from '../../src/core/rust-versions.js';
+import { javaArchiveName, javaDownloadUrl, javaIdOf, javaReleaseApiUrl } from '../../src/core/java-versions.js';
+import { RUBY_PROOF_ARGS, RUBYINSTALLER_DOWNLOADS, rubyInstallerAsset, rubyInstallerTopFolder, rubyInstallerUrl, rubyWindowsPlatform } from '../../src/core/ruby-versions.js';
+import { rustTriple, rustupInitUrl } from '../../src/core/rust-versions.js';
 import { currentLinkDir, type DefaultLang } from '../../src/core/toolchain-defaults.js';
 import { installJavaVersion, listJavaVersions, managedJava, removeJavaVersion, type JavaVersionsPorts } from '../../src/main/java-versions.js';
 import type { PhpVersionsFs } from '../../src/main/php-versions.js';
