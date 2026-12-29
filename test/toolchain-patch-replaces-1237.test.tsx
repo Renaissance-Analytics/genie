@@ -309,7 +309,7 @@ describe('on the disk, for every language', () => {
         const old = putVersion(layout, dir); const fresh = putVersion({ ...layout, version: newer }, dir); const beside = putVersion({ ...layout, version: other }, dir);
         const tc = native([]);
         const hasDefault = langManagedOn(layout.lang, process.platform === 'win32' ? 'win32' : 'linux');
-        if (hasDefault) expect(tc.defaults!.set(layout.lang, layout.version).kind).toBe('set');
+        if (hasDefault) expect((await tc.defaults!.set(layout.lang, layout.version)).kind).toBe('set');
         // Python stays: a project's own environment is made from its folder.
         const stays = layout.lang === 'python';
         // A check alone takes nothing: nobody said an update left it.

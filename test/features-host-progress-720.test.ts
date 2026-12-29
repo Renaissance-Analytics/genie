@@ -37,12 +37,16 @@ describe('host feature work has one shared progress owner (Tynn #720)', () => {
         expect(changes.snapshots.at(-1)?.toolchain?.updating).toBeUndefined();
     });
     it('another caller cannot start a duplicate installer or clear the running repair row', async () => {
-        f.cli.hold = true; const first = repair(); await f.settle();
+        // Asked for twice it is one repair with two answers (Tynn #1369): the second one waits for the first, and neither starts another.
+        f.cli.hold = true; const first = f.answer({ kind: 'toolchain.repairCli', tool: 'claude-code' }); await f.settle();
+        let ended = false; const second = f.answer({ kind: 'toolchain.repairCli', tool: 'claude-code' }, CALLER_B).then((data) => { ended = true; return data; });
         try {
-            expect(f.cli.calls).toBe(1);
-            await f.answer({ kind: 'toolchain.repairCli', tool: 'claude-code' }, CALLER_B);
-            expect(f.cli.calls).toBe(1); expect((await f.snapshot(CALLER_B)).toolchain?.updating).toMatchObject({ tool: 'claude-code' });
-        } finally { f.cli.finish.resolve(); await first; }
+            await f.settle();
+            expect(f.cli.calls).toBe(1); expect(ended).toBe(false);
+            expect((await f.snapshot(CALLER_B)).toolchain?.updating).toMatchObject({ tool: 'claude-code' });
+        } finally { f.cli.finish.resolve(); await Promise.allSettled([first, second]); }
+        for (const data of [await first, await second]) expect(data.toolchain?.result).toBe('Claude Code 2.1.0 is installed and answers.');
+        expect(f.cli.calls, 'the two together took one step').toBe(1);
     });
     it('existing Update callbacks reach both callers and the generic source while the updater is held', async () => {
         await f.answer({ kind: 'toolchain.check', force: true });
