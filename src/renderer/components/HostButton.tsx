@@ -116,9 +116,12 @@ export function useMenuWork(asks: readonly HostAsk[]) {
     return { me, start, held, busy: asks.some((ask) => work.theirs(ask.action, ask.of ?? '', at)) || keys.some((key) => work.on(key) && !work.late(key)), late: asks.some((ask) => work.late(keyOf(at, ask)) && !work.theirs(ask.action, ask.of ?? '', at)), said, refused: said === null ? null : work.failed(keyOf(at, said)), clear: () => { if (said !== null) work.clear(keyOf(at, said)); } };
 }
 
-/** What is said at the control: why not, what it waits for, or that no answer came. A refusal is closed by its own button alone. */
+/**
+ * What is said at the control: why not, what it waits for, or that no answer came. A refusal is closed by its own button alone. What it
+ * waits for stands in its row, last and on a line of its own: over the page it lay on the next row, and what is there could not be pressed.
+ */
 export function HostSaid({ action, me, refused, held = null, onDismiss }: { action: HostActionName; me: string; refused: string | null; held?: AtWork | null; onDismiss: () => void }) {
-    if (refused === null && held !== null) return <Popover.Content data-work-held={held.waits !== undefined ? 'waits' : 'late'} role="status" className="flex max-w-80 items-center gap-2 px-2.5 py-1.5 text-xs"><HeldUp held={held} /></Popover.Content>;
+    if (refused === null && held !== null) return <span data-work-held={held.waits !== undefined ? 'waits' : 'late'} role="status" className="order-last flex min-w-0 basis-full items-center gap-2 text-xs"><HeldUp held={held} /></span>;
     return (
         <Popover.Content {...(refused === null ? { 'data-action-waits': action, role: 'status' } : { 'data-action-refused': action, role: 'alert' })} className="flex max-w-80 items-start gap-2 px-2.5 py-1.5 text-xs">
             <span id={`${me}why`} className={`min-w-0 break-words ${refused === null ? 'text-[var(--fg-2)]' : 'text-[var(--danger)]'}`}>{refused === null ? 'No answer yet' : refusalWords(refused)}</span>
@@ -162,7 +165,7 @@ export function HostButton({ action, of, during, run, underWay: said = false, bu
     const waits = late && bare && !away;
     return (
         // Only its own button closes it: a refusal is not lost to a press somewhere else.
-        <Popover open={refused !== null || waits || asked.held !== null} onOpenChange={() => {}} placement="bottom">
+        <Popover open={refused !== null || (waits && asked.held === null)} onOpenChange={() => {}} placement="bottom">
             <SaidAtButton own={ref}>{(place) => (
                 <Button {...button} ref={place} {...(late && bare ? { icon: 'clock', ...(label ? { 'aria-label': `${label}. No answer yet` } : {}) } : {})} className={`inline-flex min-w-0 max-w-full shrink-0 ${busy ? '[&>.animate-spin]:shrink-0 ' : ''}${className ?? ''}`} data-host-action={action} loading={busy} {...(refused === null ? {} : { 'aria-describedby': `${me}why` })} disabled={disabled === true || busy || (late && !again)} aria-busy={busy ? true : undefined}
                     onClick={(event) => { event.stopPropagation(); if (!underWay) asked.start(run); }}>

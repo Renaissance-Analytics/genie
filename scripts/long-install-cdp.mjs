@@ -180,6 +180,28 @@ try {
     check(late5?.says.length === 1 && late5.says[0] === 'Waits for the Node installCancel' && late5.cancel === 'Cancel' && held, '5e-a-window-opened-during-the-wait-says-for-what', words(late5 ?? await said(there)));
     await inView(there, DEFAULT);
     await there.shot(join(OUT, '5e-opened-during-the-wait.png'));
+    // It stands in its row: at no width, on neither machine, does it lie over anything that can be pressed.
+    for (const [who, p] of [['this-machine', there], ['another-machine', here]]) {
+        const was = await p.evaluate(() => [window.innerWidth, window.innerHeight]);
+        for (const [name, width, height] of [['wide', ...was], ['narrow', 1024, 768]]) {
+            if (name === 'narrow') await p.size(width, height);
+            await until(() => p.evaluate((w) => window.innerWidth === w, width), 5_000, 100); await inView(p, DEFAULT);
+            const lies = await p.evaluate((button) => {
+                const said = document.querySelector('[data-work-held]'), row = document.querySelector(button)?.closest('li');
+                if (!said || !row) return null;
+                const r = said.getBoundingClientRect(), under = new Set(); let points = 0;
+                for (let x = r.left + 1; x < r.right; x += 6) for (let y = r.top + 1; y < r.bottom; y += 4) {
+                    points += 1;
+                    for (const e of document.elementsFromPoint(x, y)) { const press = e.closest('button, a[href], input, select, textarea, [role="radio"], [role="button"]'); if (press && !said.contains(press) && !press.contains(said)) under.add(press.getAttribute('aria-label') ?? press.textContent); }
+                }
+                const of = row.getBoundingClientRect();
+                return { points, over: [...under], inRow: row.contains(said) && r.left >= of.left && r.right <= of.right && r.bottom <= of.bottom };
+            }, DEFAULT);
+            check(lies !== null && lies.points > 20 && lies.over.length === 0 && lies.inRow, `5h-${who}-${name}-it-stands-in-its-row-over-nothing-that-can-be-pressed`, words(lies));
+            await p.shot(join(OUT, `5h-${who}-${name}.png`));
+        }
+        await p.size(...was); await until(() => p.evaluate((w) => window.innerWidth === w, was[0]), 5_000, 100);
+    }
     check(await click(there, '[data-work-held] [data-work-let-go]'), '5f-cancel-pressed-in-it');
     check(await until(async () => (await said(there)).says.length === 0 && (await said(here)).says.length === 0 && await has(there, DEFAULT, 100), 10_000, 150) && held, '5g-taken-back-in-both-and-that-node-is-not-the-default', words([await said(there), await said(here)]));
 
