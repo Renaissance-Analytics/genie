@@ -1,4 +1,5 @@
 import { useEffect, useReducer, useState } from 'react';
+import type { AtWork } from '../core/at-work.js';
 import type { HostSays } from '../core/press-over.js';
 import { useShownComputer } from './shown-computer.js';
 import { refusalReason } from './site-actions.js';
@@ -102,8 +103,11 @@ export class Working {
     }
 
     on(key: string): boolean { return this.#on.has(key); }
-    /** The host says it is at it (HostSays.atWork), whoever asked. `at`: which computer's. */
-    theirs(action: string, of: string, at = ''): boolean { const is = (w: { action: string; of: string }) => w.action === action && w.of === of, said = this.#said.get(at); return said?.atWork?.some(is) === true || said?.featuresAtWork?.some(is) === true; }
+    /** The host says it is at it (HostSays.atWork), whoever asked: as it lists it. `at`: which computer's. */
+    listed(action: string, of: string, at = ''): AtWork | null { const is = (w: AtWork) => w.action === action && w.of === of, said = this.#said.get(at); return said?.atWork?.find(is) ?? said?.featuresAtWork?.find(is) ?? null; }
+    theirs(action: string, of: string, at = ''): boolean { return this.listed(action, of, at) !== null; }
+    /** The one button that says what the work waits for: the pressed one, or the first there is. */
+    speaks(key: string): string | null { const by = this.#on.get(key)?.by, drawn = this.#drawn.get(key) ?? []; return by !== undefined && drawn.includes(by) ? by : drawn[0] ?? null; }
     /** No answer came for NO_ANSWER_MS, and none has since. */
     late(key: string): boolean { return this.#on.get(key)?.late === true; }
     /** The person read why it failed and put it away. */
@@ -114,7 +118,7 @@ export class Working {
 }
 
 /** Two readings of the host's list that say the same: nothing is drawn anew for the second. */
-const sameWork = (a: HostSays['atWork'], b: HostSays['atWork']): boolean => a === b || (a?.length === b?.length && a !== undefined && b !== undefined && a.every((w, i) => w.action === b[i]!.action && w.of === b[i]!.of));
+const sameWork = (a: HostSays['atWork'], b: HostSays['atWork']): boolean => a === b || (a?.length === b?.length && a !== undefined && b !== undefined && a.every((w, i) => w.action === b[i]!.action && w.of === b[i]!.of && w.waits === b[i]!.waits && w.back === b[i]!.back && w.late === b[i]!.late && w.stops === b[i]!.stops));
 
 /**
  * One per surface, so work goes on being shown when the part that started it is closed and opened again; and one per computer
