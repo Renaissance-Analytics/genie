@@ -67,7 +67,7 @@ const node = (p) => p.evaluate((row) => {
 }, ROW);
 let viewer = null;
 /** As rowsAt, in both windows: nothing moves in either when a wait begins or ends (Tynn #1285). */
-const still = async (name, was) => { const now = await Promise.all([rowsAt(live.host.page), rowsAt(viewer)]); check(was.every((one) => Object.keys(one).length > 1) && JSON.stringify(now) === JSON.stringify(was), name, words({ was, now })); };
+const still = async (name, was) => { const both = [live.host.page, viewer], now = await Promise.all(both.map(rowsAt)), wide = await Promise.all(both.map(async (p) => [await p.evaluate(() => window.innerWidth), await rowWide(p)])); check(was.every((one) => Object.keys(one).length > 1) && JSON.stringify(now) === JSON.stringify(was), name, words({ was, now, wide })); };
 const nodeIs = (p, is, ms) => until(async () => { const s = await node(p); return is(s) ? s : null; }, ms, 150);
 const site = (p) => p.evaluate((host) => { const li = [...document.querySelectorAll('[data-site]')].find((e) => e.textContent.includes(host)); return li ? { id: li.getAttribute('data-site'), status: li.querySelector('[data-site-status]')?.getAttribute('data-site-status') ?? null, start: li.querySelector('[data-site-action="start"]') !== null } : null; }, SITE);
 const siteIs = (p, is, ms) => until(async () => { const s = await site(p); return s !== null && is(s) ? s : null; }, ms, 100);
@@ -106,9 +106,10 @@ const highs = async (p, name, at = null) => {
     await p.size(...was); await until(() => p.evaluate((x) => window.innerWidth === x, was[0]), 5_000, 100);
     return all;
 };
+const rowWide = (p) => p.evaluate((row) => Math.round(document.querySelector(row)?.getBoundingClientRect().width ?? 0), ROW);
 /** The row of that version at each width (a cut line would be 12 px more; letters reach 2 px out of their line): how high it is, where Remove is, and, while it waits, whether the words and Cancel are whole and inside it. */
 const waitRow = async (p, name) => {
-    const was = await p.evaluate(() => [window.innerWidth, window.innerHeight]), all = {};
+    const was = await p.evaluate(() => [window.innerWidth, window.innerHeight]), wide = await rowWide(p), all = {};
     for (const [w, h] of WIDTHS) {
         await p.size(w, h); await until(() => p.evaluate((x) => window.innerWidth === x, w), 5_000, 100); await inView(p, ROW);
         all[w] = await p.evaluate((row, remove) => {
@@ -120,6 +121,9 @@ const waitRow = async (p, name) => {
         if (name) await p.shot(join(OUT, `${name}-${w}.png`));
     }
     await p.size(...was); await until(() => p.evaluate((x) => window.innerWidth === x, was[0]), 5_000, 100);
+    // The page lays itself out after its window: a window covered before that keeps the narrow row.
+    const back = await until(async () => await rowWide(p) === wide, 5_000, 100);
+    if (!back) check(false, 'the-row-is-as-wide-again-as-its-window', words({ was: wide, now: await rowWide(p) }));
     return all;
 };
 /** As high as before, words and Cancel whole and in it, and Cancel not where Remove was: a second press of a double click must not take it back. */
