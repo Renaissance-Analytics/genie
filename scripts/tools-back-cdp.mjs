@@ -232,6 +232,8 @@ async function launch(tag) {
 
 const record = () => { try { return JSON.parse(readFileSync(join(runtime, 'agents.json'), 'utf8')).find((a) => a.name === 'atlas' && a.workspaceId === WORKSPACE) ?? null; } catch { return null; } };
 const say1 = (words) => ev(async (agent, text) => { await (window.genieTest ?? window.genie).prompt(agent, text); return true; }, record().id, words);
+/** Whether its chat shows a turn. Its answer there is what was streamed ("working"), never the whole message at the end. */
+const busy = () => ev(() => document.querySelector('[data-chat="pinned"]')?.getAttribute('data-chat-busy') ?? null);
 const chat = () => ev(() => document.querySelector('[data-chat="pinned"]')?.innerText ?? '');
 const saidTo = (words) => lines('said.jsonl').filter((s) => s.text.includes(words));
 
@@ -289,17 +291,17 @@ try {
     reports('connected');
     check(Boolean(await waitFor('the second request', async () => tynn.asked.length === 2, 45_000)) && tynn.asked[1].at - first.at >= RETRY_S * 1_000, 'T2b-asked-again-after-that-time', tynn.asked.map((a) => a.at - first.at));
     await sleep(6_000);
-    check(runs().length === 1 && !/turn 1 done/.test(await chat()), 'T2c-its-turn-goes-on-in-the-same-process', runs().length);
+    check(runs().length === 1 && (await busy()) === 'true', 'T2c-its-turn-goes-on-in-the-same-process', runs().length);
 
     // T3
-    check(Boolean(await waitFor('the turn to end', async () => /turn 1 done/.test(await chat()), 90_000)), 'T3a-the-turn-ended-by-itself');
+    check(Boolean(await waitFor('the turn to end', async () => (await busy()) === 'false', 90_000)), 'T3a-the-turn-ended-by-itself');
     const again = await waitFor('the new process', async () => runs().length === 2, 60_000);
     await sleep(5_000);
     check(Boolean(again) && runs().length === 2 && runs()[1].args.includes(THREAD) && lines('said.jsonl').length === 1, 'T3b-one-new-process-on-the-same-conversation-and-nothing-was-sent-to-it', { runs: runs().map((r) => r.args.filter((x) => x === '--resume' || x === THREAD)), said: lines('said.jsonl').length });
 
     // T4
     await say1('T1483 the next thing');
-    await waitFor('the answer', async () => saidTo('T1483 the next thing').length > 0 && (await chat()).split('turn 1 done').length >= 3, 60_000);
+    await waitFor('the answer', async () => saidTo('T1483 the next thing').length > 0 && (await busy()) === 'false' && (await chat()).split('working').length >= 3, 60_000);
     await sleep(3_000);
     const all = await chat();
     check(saidTo('T1483 the next thing').length === 1 && all.split('are not there yet').length === 2 && !all.includes('came up without') && runs().length === 2 && tynn.asked.length === 2, 'T4-the-next-message-once-and-no-more-of-it', { said: lines('said.jsonl').length, runs: runs().length, asked: tynn.asked.length });
