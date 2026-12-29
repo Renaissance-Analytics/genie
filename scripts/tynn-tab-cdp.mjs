@@ -945,6 +945,7 @@ try {
         wip: (document.querySelector('[data-rules-repo="rp-1"] [data-rules-progress]')?.innerText ?? '').trim(),
         repoRevision: (document.querySelector('[data-rules-repo="rp-1"] [data-rules-revision]')?.innerText ?? '').trim(),
         repoValues: Object.fromEntries([...document.querySelectorAll('[data-rules-repo="rp-1"] [data-rule-value]')].map((el) => [el.getAttribute('data-rule-value'), (el.innerText ?? '').replace(/\\s+/g, ' ').trim()])),
+        formValues: Object.fromEntries([...document.querySelectorAll('[data-rules-form="repository:rp-1"] :is(input, select)')].filter((el) => el.type !== 'checkbox').map((el) => [el.getAttribute('data-rule-input') ?? 'reason', el.value])),
         agentValues: Object.fromEntries([...document.querySelectorAll('[data-rules-agent="ag-1"] [data-rule-value]')].map((el) => [el.getAttribute('data-rule-value'), (el.innerText ?? '').replace(/\\s+/g, ' ').trim()])),
         overrides: [...document.querySelectorAll('[data-rule-override]')].map((el) => el.getAttribute('data-rule-override')),
         revoked: [...document.querySelectorAll('[data-rule-override-revoked]')].map((el) => el.getAttribute('data-rule-override-revoked')),
@@ -978,7 +979,9 @@ try {
     const f2 = await rulesSeen();
     const firstPut = rulesSent().find((x) => x.method === 'PUT');
     check(JSON.stringify(firstPut?.body) === JSON.stringify({ rules: { 'wip.limit': 6 }, expected_revision: 4, reason: 'Two more hands' }) && firstPut?.version === API_DATE
-        && /changed since you read it/i.test(f2.stale) && f2.stale.includes('revision 5') && f2.repoRevision === 'revision 5' && /Claiming\s*required/.test(f2.repoValues['claim.mode'] ?? '') && f2.refused === '',
+        && /changed since you read it/i.test(f2.stale) && f2.stale.includes('revision 5') && f2.repoRevision === 'revision 5' && f2.refused === ''
+        // The form stays open after a no (Tynn #1287): what Tynn has now stands in the fields nobody touched, what was typed stays.
+        && f2.formValues['claim.mode'] === 'required' && f2.formValues['wip.limit'] === '6' && f2.formValues.reason === 'Two more hands',
         'F2-a-stale-edit-is-said-plainly-and-the-rules-are-read-again-at-tynns-revision', JSON.stringify({ sent: firstPut ?? null, ...f2 }));
     // The proposals were answered before the ruleset moved (proposalsLagOnce): rq-2 still says optional → off, and the
     // client says what Claiming is now, beside Tynn's own widens line.
@@ -987,15 +990,13 @@ try {
         'F2c-a-proposal-whose-from-the-rules-no-longer-hold-says-what-it-is-now', JSON.stringify(rq2Stale ?? null));
     await ev(`document.querySelector('[data-rules-stale]')?.scrollIntoView({ block: 'start' })`); await sleep(200);
     await shot('14b-rules-stale');
-    await spikePress('[data-rules-repo="rp-1"] [data-rules-edit]');
-    await waitFor('the repository form again', `Boolean(document.querySelector('[data-rules-form="repository:rp-1"]'))`, 10_000);
-    await spikeFill('[data-rules-form="repository:rp-1"] [data-rule-input="wip.limit"]', '6');
+    // Sent again as it stands, with nothing typed a second time.
     await spikePress('[data-rules-form="repository:rp-1"] button[type="submit"]');
     await waitFor('revision 6', `(document.querySelector('[data-rules-repo="rp-1"] [data-rules-revision]')?.innerText ?? '').includes('revision 6')`, 30_000);
     const f2b = await rulesSeen();
     const puts = rulesSent().filter((x) => x.method === 'PUT');
-    check(puts.length === 2 && JSON.stringify(puts[1].body) === JSON.stringify({ rules: { 'wip.limit': 6 }, expected_revision: 5 }) && f2b.wip === 'WIP 2 / 6' && f2b.stale === '',
-        'F2b-saved-again-at-the-new-revision-it-lands', JSON.stringify({ puts, wip: f2b.wip, stale: f2b.stale }));
+    check(puts.length === 2 && JSON.stringify(puts[1].body) === JSON.stringify({ rules: { 'wip.limit': 6 }, expected_revision: 5, reason: 'Two more hands' }) && f2b.wip === 'WIP 2 / 6' && f2b.stale === '' && Object.keys(f2b.formValues).length === 0 && /Claiming\s*required/.test(f2b.repoValues['claim.mode'] ?? ''),
+        'F2b-saved-again-at-the-new-revision-it-lands', JSON.stringify({ puts, wip: f2b.wip, stale: f2b.stale, form: f2b.formValues, claim: f2b.repoValues['claim.mode'] }));
 
     await spikePress('[data-override-new]');
     await waitFor('the override form', `Boolean(document.querySelector('[data-override-form]'))`, 10_000);

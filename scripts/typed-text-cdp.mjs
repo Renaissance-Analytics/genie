@@ -180,14 +180,17 @@ try {
     check('5-a-made-commit-empties-the-field', yes.summary?.value === '' && yes.text?.value === '' && yes.said === null && made === ['List the handbook', '', 'The new folder is part of the project now.'].join(String.fromCharCode(10)), 'git made it', yes);
     await shot('5-a-commit-made');
 
-    // 6, 7. A CUSTOMER'S QUESTIONS: half answered, the page left, then the window's process killed. Only this device has them.
+    // 6, 7. A CUSTOMER'S QUESTIONS: half answered, the page left, then the window's process killed. Only this device has them; that
+    // they are on its disk is what 7 shows, for a page that is only left stays drawn.
     const ASKED = '[data-review="builtin:customer-questionnaire"]', QUESTIONS = `${ASKED} textarea`, SAYS = `${ASKED} [data-form-question="1"] input`;
     const LINES = ['Do you encrypt data at rest?', 'Who can read the logs?'].join(String.fromCharCode(10));
     const openForm = async () => {
         await go('genie://workspace/tynn?view=compliance');
+        // A page that was left stays as it was, with its form open and scrolled down (KeptTabs); one opened anew starts closed.
+        await until('the tabs of the page', () => show('[data-compliance-tab="runs"]'));
         await press('[data-compliance-tab="runs"]');
         await until('the questionnaire', () => show(ASKED));
-        await press(`${ASKED} [data-action="fill-review"]`);
+        if (!(await show(QUESTIONS))) await press(`${ASKED} [data-action="fill-review"]`);
         await until('its form', () => show(QUESTIONS));
     };
     const form = () => page.evaluate((sel) => {
@@ -217,6 +220,7 @@ try {
     await sleep(1_500);
     await boot();
     demand((await main.evaluate('process.pid')) !== pid, 'Genie was opened again');
+    demand(!(await show(QUESTIONS)), 'the form is not drawn before it is opened');
     await openForm();
     check('7-genie-killed-and-opened-again', whole(await form()), 'the questions and the answer are there', await form());
     await shot('7-after-genie-was-opened-again');
