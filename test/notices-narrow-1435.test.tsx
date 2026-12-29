@@ -15,6 +15,7 @@ import { ApprovalHold, ApprovalHoldContext, REST_AT_MOST_MS } from '../src/rende
 import { EMPTY_FEATURES } from '../src/renderer/features.js';
 import { Shell } from '../src/renderer/Shell.js';
 import { QuestionForm } from '../src/renderer/components/QuestionForm.js';
+import { SettingsSurface } from '../src/renderer/components/FeatureSurfaces.js';
 import { drawNoticeToasts } from './helpers/deck-on-dashboard.js';
 
 /**
@@ -215,7 +216,7 @@ describe('the card a person is in', () => {
 describe('a press is for what the person saw', () => {
     it('a folded approval counts as not on the screen, so no key answers it, and its buttons rest once it is opened', () => {
         vi.useFakeTimers();
-        const asked = deckApproval(approval(1, { request: 'r1' }));
+        const asked = deckApproval(approval(1, { request: 'r1' }))!;
         show([notice(1)]);
         show([notice(1), approval(1, { request: 'r1' })]);
         expect(hold.onScreen(asked)).toBe(false);
@@ -285,6 +286,19 @@ describe('a question with a form, in a card', () => {
         box.innerHTML = renderToStaticMarkup(<QuestionForm item={form} answering={null} onSubmit={() => {}} />);
         expect(box.querySelector('[data-action="deck-submit"]')).not.toBeNull();
         expect(box.querySelector('[data-action="deck-submit"]')!.closest('.sticky')).toBeNull();
+    });
+});
+
+describe('Settings under the cards', () => {
+    it.each(['general', 'toolchain'] as const)('%s: its menu and its page can each be scrolled clear of them', (section) => {
+        const box = document.createElement('div');
+        box.innerHTML = renderToStaticMarkup(<SettingsSurface data={EMPTY_FEATURES} onAction={() => {}} onNavigate={() => {}} section={section} />);
+        for (const scroller of [box.querySelector('[data-settings-sidebar]')!, box.querySelector('[data-settings-page]')!.parentElement!.closest('.overflow-auto')!]) {
+            expect(scroller.className).toMatch(/(^| )overflow-auto( |$)/);
+            // Room below its end, and what is brought into view by a key stops above them.
+            expect(scroller.className).toMatch(/(^| )pb-[[][^ ]*var[(]--toast-clear,0px[)]/);
+            expect(scroller.className).toContain('scroll-pb-[var(--toast-clear,0px)]');
+        }
     });
 });
 
