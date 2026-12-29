@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * A SWITCH OF ACCOUNTS CUTS NONE OF AN AGENT'S HELPERS (Tynn #1542), with the published Claude Code, a real model, and limits this check sets
- * (scripts/claude-limits-relay.mjs). A Linux test machine only, one whose job asked for the Claude API (claude=1).
+ * (scripts/claude-limits-relay.mjs). A test machine only, Linux or Windows, whose job asked for the Claude API (claude=1).
  *
  *   npm ci && node node_modules/electron/install.js && npm run build
  *   GENIE_TEST_MACHINE=1 node scripts/switch-keeps-helpers-cdp.mjs [out-dir]
@@ -19,11 +19,11 @@ import { join, resolve } from 'node:path';
 import { callFunction } from './cdp-call.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { limitsRelay } from './claude-limits-relay.mjs';
-import { attach, check, failures, hostPid, killHard, launch, makeHome, readOr, sleep, step, until } from './crash-cdp-lib.mjs';
+import { WIN, attach, check, failures, hostPid, killHard, launch, makeHome, readOr, sleep, step, until } from './crash-cdp-lib.mjs';
 import { MODEL, TOKEN_FILE, installClaude } from './real-claude.mjs';
 
-if (process.env.GENIE_TEST_MACHINE !== '1' || process.platform !== 'linux' || !existsSync(TOKEN_FILE)) {
-    console.error('switch-keeps-helpers-cdp asks a real model through the real app: a Linux test machine whose job asked for the Claude API (claude=1)');
+if (process.env.GENIE_TEST_MACHINE !== '1' || !existsSync(TOKEN_FILE)) {
+    console.error('switch-keeps-helpers-cdp asks a real model through the real app: a test machine whose job asked for the Claude API (claude=1)');
     process.exit(2);
 }
 const OUT = resolve(process.argv[2] ?? 'ci-out/switch-keeps-helpers-1542'), PORT = 9553, INSPECT = 9554;
@@ -58,11 +58,18 @@ let app = null, cdp = null, inspector = null, relay = null, code = 1;
 try {
     step('0', 'the published Claude Code, installed for this run only');
     const program = installClaude(join(h.root, 'cli'));
-    console.log(`  ${spawnSync(program, ['--version'], { env: h.env, encoding: 'utf8', timeout: 60_000 }).stdout.trim()}`);
+    console.log(`  ${String(spawnSync(program, ['--version'], { env: h.env, encoding: 'utf8', timeout: 60_000, windowsHide: true }).stdout ?? '').trim()}`);
     relay = await limitsRelay({ tokenFile: TOKEN_FILE, limits });
     // Who is signed in is this file's to say; everything else is the real program's, which holds no real sign-in.
-    const claude = join(h.root, 'claude');
-    writeFileSync(claude, `#!/bin/sh
+    const claude = join(h.root, WIN ? 'claude.mjs' : 'claude');
+    writeFileSync(claude, WIN ? `import { spawn } from 'node:child_process';
+const { program, aux, url, model } = ${JSON.stringify({ program, aux: AUX, url: relay.url, model: MODEL })};
+const args = process.argv.slice(2), who = (process.env.CLAUDE_CONFIG_DIR ?? '').includes(aux) ? 'aux' : 'main';
+if (args[0] === 'auth' && args[1] === 'status') { console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', email: who + '@example.invalid', subscriptionType: 'max' })); process.exit(0); }
+const script = /[.][cm]?js$/.test(program);
+const env = { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: 'stand-in-' + who, ANTHROPIC_BASE_URL: url + '/' + who, ANTHROPIC_MODEL: model, DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1' };
+spawn(script ? process.execPath : program, script ? [program, ...args] : args, { stdio: 'inherit', windowsHide: true, env }).on('error', (e) => { console.error(e.message); process.exit(1); }).on('exit', (code) => { process.exit(code ?? 1); });
+` : `#!/bin/sh
 who=main; case "$CLAUDE_CONFIG_DIR" in *${AUX}*) who=aux;; esac
 if [ "$1" = auth ] && [ "$2" = status ]; then echo '{"loggedIn":true,"authMethod":"claude.ai","email":"'$who'@example.invalid","subscriptionType":"max"}'; exit 0; fi
 CLAUDE_CODE_OAUTH_TOKEN="stand-in-$who" ANTHROPIC_BASE_URL="${relay.url}/$who" ANTHROPIC_MODEL=${MODEL} DISABLE_AUTOUPDATER=1 DISABLE_TELEMETRY=1 exec '${program}' "$@"
