@@ -246,10 +246,10 @@ describe('a council is never made without its members', () => {
     });
 
     // The council's own key and the mark of where its log ends are kept only for the first council of all (Tynn #1529).
-    it.each(['key', 'head'])('when the keychain does not keep the first council’s %s, the answer says what to press, and that press makes it', async (what) => {
+    it.each([['key', 'The keychain is locked.', 'The keychain is locked'], ['head', false, 'it was written, but it is not there when it is read back']] as const)('when the keychain does not keep the first council’s %s, the answer says what to press, and that press makes it', async (what, no, why) => {
         let keeps = false;
-        const r = await councilPageRig({ empty: true, keeps: (name) => keeps || !name.startsWith(`council/${what}/`) });
-        expect(await r.page.act(caller(), create)).toEqual({ ok: false, reason: 'This computer’s keychain did not keep the council key, so no council was changed: it was written, but it is not there when it is read back. Press the same button again.' });
+        const r = await councilPageRig({ empty: true, keeps: (name) => keeps || !name.startsWith(`council/${what}/`) || no });
+        expect(await r.page.act(caller(), create)).toEqual({ ok: false, reason: `This computer’s keychain did not keep the council key, so no council was changed: ${why}. Press the same button again.` });
         expect(r.store().councils()).toEqual([]);
         keeps = true;
         expect(await r.page.act(caller(), create)).toMatchObject({ ok: true });
