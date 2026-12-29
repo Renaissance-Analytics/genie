@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { charterLines, rulesFor, type CouncilAction, type CouncilCard, type CouncilsView, type ProposalView } from '../src/core/council-page.js';
+import { charterLines, rulesFor, type CouncilAction, type CouncilAnswer, type CouncilCard, type CouncilsView, type ProposalView } from '../src/core/council-page.js';
 import type { CouncilSettings } from '../src/core/council-settings.js';
 import type { ElevationBridge, ElevationPromptEvent } from '../src/core/elevation.js';
 import type { CouncilsBridge } from '../src/renderer/bridge.js';
@@ -90,6 +90,41 @@ describe('the switches in a council’s settings', () => {
         await act(async () => { root.unmount(); }); root = createRoot(host);
         await show(settings(), { ...waits, state: 'escalated', round: { round: 1, digest: 'sha256:x', of: 1, deadline: '2026-12-04T10:00:00Z' }, can: ['approve', 'reject'] });
         expect(at('[data-council-decision="approve"]').textContent).toBe('Approve');
+    });
+});
+
+describe('while a page is open', () => {
+    /** A page whose council can change under it, and whose host answers as it is told to. */
+    async function open(proposal: ProposalView | null, answer: CouncilAnswer = { ok: true }) {
+        let now = settings(), tell = () => {};
+        const bridge: CouncilsBridge = { overview: async () => view(now), proposal: async () => proposal, act: async () => { await new Promise((r) => setTimeout(r, 5)); return answer; }, subscribe: (listener) => { tell = listener; queueMicrotask(listener); return () => {}; } };
+        await act(async () => { root.render(<CouncilsSurface bridge={bridge} council="ui-kit" proposal={proposal ? proposal.ref : 'settings'} onNavigate={() => {}} onAsk={() => {}} />); });
+        return { becomes: (s: CouncilSettings) => act(async () => { now = s; tell(); }) };
+    }
+
+    it('A SWITCH THAT WAS PICKED STAYS when the council’s rules change meanwhile; one that was not follows', async () => {
+        const page = await open(null);
+        await press('[data-council-some="check/override"]');
+        await page.becomes(settings({ version: 5, charter: { default_weight: 1, default_silence_policy: 'proceed_and_notify', ballot_visibility: 'members', owner_step_up: NEVER } }));
+        expect(at('[data-council-pick="silence/proceed_and_notify"]').getAttribute('aria-checked')).toBe('true');
+        expect(on()).toEqual(['override']);
+        await press('[data-council-some="check/override"]');
+        await page.becomes(settings({ version: 6, charter: { default_weight: 1, default_silence_policy: 'escalate', ballot_visibility: 'members', owner_step_up: { ...NEVER, revoke: 'required' } } }));
+        expect(on()).toEqual(['revoke']);
+    });
+
+    it('WHAT WAS REFUSED IS BROUGHT INTO VIEW: it is said at the top, and the button is at the end of a long page', async () => {
+        const seen: string[] = [], was = Element.prototype.scrollIntoView;
+        Element.prototype.scrollIntoView = function (this: Element) { seen.push(this.textContent ?? ''); };
+        try {
+            await open(waits, { ok: false, reason: 'Too many wrong passwords. You can try again in 15 minutes.' });
+            expect(seen).toEqual([]);
+            for (const times of [1, 2]) {
+                await act(async () => { at('[data-council-decision="approve"]').click(); await new Promise((r) => setTimeout(r, 40)); });
+                expect(at('[data-council-says="refused"]').textContent).toContain('Too many wrong passwords');
+                expect(seen.filter((text) => text.includes('Too many wrong passwords'))).toHaveLength(times);
+            }
+        } finally { Element.prototype.scrollIntoView = was; }
     });
 });
 
