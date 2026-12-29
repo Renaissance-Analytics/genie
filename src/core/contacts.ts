@@ -17,8 +17,8 @@ export type PausedBy = 'you' | 'them' | 'both';
 
 export interface ContactKnock {
     readonly id: string;
-    /** `connected`: it was answered with yes, and has not ended. */
-    readonly state: 'waiting' | 'refused' | 'connected';
+    /** `connected`: it was answered with yes, and has not ended. `missed`: it ran out without an answer. */
+    readonly state: 'waiting' | 'refused' | 'connected' | 'missed';
     /** This side knocked. */
     readonly sent: boolean;
     readonly ours: ContactAgent;
@@ -56,9 +56,9 @@ export interface Contact {
     readonly knocks: readonly ContactKnock[];
 }
 
-/** What one row says, and the one thing the person can do there. `answer` is Accept or Reject. */
+/** What one row says, and the one thing the person can do there. `answer` is Accept or Reject. `not-answered` is theirs to miss, `missed` is ours. */
 export interface Door {
-    readonly says: ContactStatus | 'waiting' | 'knocked' | 'refused' | 'connected' | 'paused-by-you' | 'paused-by-them' | 'paused-by-both';
+    readonly says: ContactStatus | 'waiting' | 'knocked' | 'refused' | 'not-answered' | 'missed' | 'connected' | 'paused-by-you' | 'paused-by-them' | 'paused-by-both';
     readonly offers: 'knock' | 'withdraw' | 'answer' | 'pause' | 'resume' | 'resume-all' | null;
     readonly knock?: string;
     readonly message?: string;
@@ -68,7 +68,7 @@ type Raw = Record<string, unknown>;
 const raw = (v: unknown): Raw | null => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Raw) : null);
 const text = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
 const ROLES: readonly string[] = ['owner', 'team', 'service', 'client'];
-const STATES: readonly string[] = ['waiting', 'refused', 'connected'];
+const STATES: readonly string[] = ['waiting', 'refused', 'connected', 'missed'];
 
 function agentOf(v: unknown): ContactAgent | null {
     const a = raw(v);
@@ -126,7 +126,14 @@ export function parseContacts(body: unknown): Contact[] | null {
 export const sameAgent = (a: ContactAgent, b: ContactAgent): boolean => a.name === b.name && a.workspace === b.workspace;
 
 function between(contact: Contact, ours: ContactAgent, theirs: ContactAgent): ContactKnock | null {
-    return contact.knocks.find((k) => sameAgent(k.ours, ours) && sameAgent(k.theirs, theirs)) ?? null;
+    const all = contact.knocks.filter((k) => sameAgent(k.ours, ours) && sameAgent(k.theirs, theirs));
+    // What is going on now comes before what is over; of those that are over, the newest (Tynn lists them oldest first).
+    return all.find((k) => k.state === 'connected') ?? all.find((k) => k.state === 'waiting') ?? all.at(-1) ?? null;
+}
+
+/** The Knocks nobody here answered in time. Each stays until the person closes it. */
+export function missedKnocks(contacts: readonly Contact[]): Array<{ readonly contact: Contact; readonly knock: ContactKnock }> {
+    return contacts.flatMap((contact) => contact.knocks.filter((k) => k.state === 'missed' && !k.sent).map((knock) => ({ contact, knock })));
 }
 
 /** THE ONE ANSWER to "may these two agents write to each other now?" on this side. Tynn's pass is asked for besides. */
@@ -142,6 +149,7 @@ export function doorOf(contact: Contact, ours: ContactAgent, theirs: ContactAgen
     if (knock === null) return { says: contact.status, offers: canKnock };
     if (knock.state === 'waiting') return { says: knock.sent ? 'waiting' : 'knocked', offers: knock.sent ? 'withdraw' : 'answer', knock: knock.id };
     if (knock.state === 'refused') return { says: 'refused', offers: canKnock, knock: knock.id, ...(knock.message === null ? {} : { message: knock.message }) };
+    if (knock.state === 'missed') return { says: knock.sent ? 'not-answered' : 'missed', offers: canKnock, knock: knock.id };
     if (knock.paused === null) return { says: 'connected', offers: 'pause', knock: knock.id };
     return { says: `paused-by-${knock.paused}`, offers: knock.paused === 'them' ? 'pause' : 'resume', knock: knock.id };
 }

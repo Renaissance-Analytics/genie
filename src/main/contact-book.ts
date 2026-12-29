@@ -20,7 +20,8 @@ export interface ContactBookPorts {
     readonly onChange: () => void;
 }
 
-export type ContactResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
+/** `nextAt`: when it can be tried again, where Tynn said so. */
+export type ContactResult = { readonly ok: true } | { readonly ok: false; readonly reason: string; readonly nextAt?: number };
 
 const good = (status: number): boolean => status >= 200 && status < 300;
 const enc = encodeURIComponent;
@@ -83,7 +84,7 @@ export class ContactBook {
         return this.#say(id, 'PUT', knock === null ? '/pause' : `/knocks/${enc(knock)}/pause`, { paused });
     }
 
-    /** Withdraws a Knock, closes a refusal that was read, or ends a connection. */
+    /** Withdraws a Knock, closes a refusal or a missed one that was read, or ends a connection. */
     close(id: string, knock: string): Promise<ContactResult> {
         return this.#say(id, 'DELETE', `/knocks/${enc(knock)}`);
     }
@@ -111,8 +112,10 @@ export class ContactBook {
         // Also after a refusal: it says that what is shown here is not how it is.
         await this.refresh();
         if (good(answer.status)) return { ok: true };
-        const said = (answer.body as { message?: unknown } | null)?.message;
-        return { ok: false, reason: typeof said === 'string' && said !== '' && answer.status !== 404 ? said : answer.status === 404 ? 'This is no longer there.' : `Tynn answered with HTTP ${answer.status}.` };
+        const refusal = answer.body as { message?: unknown; next_at?: unknown } | null;
+        const said = refusal?.message;
+        const next = typeof refusal?.next_at === 'string' ? Date.parse(refusal.next_at) : NaN;
+        return { ok: false, reason: typeof said === 'string' && said !== '' && answer.status !== 404 ? said : answer.status === 404 ? 'This is no longer there.' : `Tynn answered with HTTP ${answer.status}.`, ...(Number.isNaN(next) ? {} : { nextAt: next }) };
     }
 
     async #read(): Promise<void> {
