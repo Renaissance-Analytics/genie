@@ -45,11 +45,13 @@ describe('Open existing folder', () => {
     const theirs = <T,>(choice: Promise<T>) => choice;
     it('reads what was picked, and goes on with it', async () => {
         const p = ports(), done = openExistingFolder(p.all, theirs, () => true);
+        await vi.waitFor(() => { expect(p.read.asked).toHaveLength(1); });
         await p.read.yes({ ok: true }); await done;
         expect([p.read.asked, p.got]).toEqual([[['/a/folder']], [['read', { ok: true }]]]);
     });
     it('a folder it could not read is answered to the card, and nothing opens', async () => {
         const p = ports(), done = openExistingFolder(p.all, theirs, () => true);
+        await vi.waitFor(() => { expect(p.read.asked).toHaveLength(1); });
         await p.read.yes({ ok: false, reason: 'It is a whole drive.' });
         expect([await done, p.got]).toEqual([{ ok: false, reason: 'It is a whole drive.' }, []]);
     });

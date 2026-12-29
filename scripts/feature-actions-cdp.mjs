@@ -56,7 +56,8 @@ const go = async (p, route) => { await closeWhatsNew((e) => p.evaluate(e)); awai
 const inView = (p, selector) => p.evaluate(async (sel) => { document.querySelector(sel)?.scrollIntoView({ block: 'center' }); await new Promise((r) => setTimeout(r, 300)); return true; }, selector);
 
 try {
-    const g = live = await twoGenies({ out: OUT, say, grant: { cap: 'control', scope: ['host:all'] } });
+    // A chosen Codex would go before the one on PATH.
+    const g = live = await twoGenies({ out: OUT, say, grant: { cap: 'control', scope: ['host:all'] }, host: { codex: null }, viewer: { codex: null } });
     await g.host.start(); await g.viewer.start();
     const here = await g.connect(), there = g.host.page;
     for (const p of [there, here]) await go(p, 'genie://settings/toolchain');

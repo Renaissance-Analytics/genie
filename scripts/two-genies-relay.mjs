@@ -229,7 +229,7 @@ if (process.env.STAND_IN_TAILSCALE) {
 
 /**
  * `host.app` / `viewer.app`: the folder of a built Genie (this one when not given). `seed(dirs)` writes into that side's home
- * before it starts: `{ home, genieHome, runtime, temp, workspace }`. `codex`: another stand-in Codex than stub-codex.mjs. `agents`: rows for its agents.json (id, name, and more).
+ * before it starts: `{ home, genieHome, runtime, temp, workspace }`. `codex`: another stand-in Codex than stub-codex.mjs; `null`: none is chosen, so PATH is searched. `agents`: rows for its agents.json (id, name, and more).
  * `second`: one more visitor, somebody else (`g.second`), with a `grant` of their own beside `seed` (Tynn #1293). `state.role`: what the host's machine is to Tynn.
  * `state.removed`: it was taken off Tynn, until it registers again. `state.local`: false = Tynn says it is a cloud machine; unset = it does not say (Tynn #1323).
  * `state.link = true` afterwards: the machine is a share link's, as Tynn lists it, and not at all once that is over. With `state.until` (a day, or
@@ -337,10 +337,10 @@ export async function twoGenies({ out, host = {}, viewer = {}, second = null, gr
         const dirs = { home, genieHome, runtime, temp, workspace };
         given.seed?.(dirs);
         const stub = given.codex ?? join(ROOT, 'scripts', 'stub-codex.mjs');
-        chmodSync(stub, 0o755);
+        if (given.codex !== null) chmodSync(stub, 0o755);
         const env = {
             ...process.env, HOME: home, GENIE_HOME: genieHome, XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local', 'share'),
-            GENIE2_CODEX_BINARY: stub, TMPDIR: temp, GENIE_PAGE_PROBE: '1', HTTPS_PROXY: `http://127.0.0.1:${proxy.address().port}`, SSL_CERT_FILE: caFile,
+            ...(given.codex === null ? {} : { GENIE2_CODEX_BINARY: stub }), TMPDIR: temp, GENIE_PAGE_PROBE: '1', HTTPS_PROXY: `http://127.0.0.1:${proxy.address().port}`, SSL_CERT_FILE: caFile,
             PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}`,
         };
         if (WIN) {
