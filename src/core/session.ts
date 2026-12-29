@@ -524,6 +524,8 @@ export interface AgentSessionOptions {
      * on screen would differ.
      */
     onStateChange?: () => void;
+    /** Its start failed and nothing explains it (Tynn #1525): asked as it ends, before a word of it is told. */
+    onStartUnexplained?: () => void;
     /** This chat is saved again (Tynn #1251): what it missed meanwhile may be in the provider's own file. */
     onSavedAgain?: () => void;
     /**
@@ -2021,6 +2023,8 @@ export class AgentSession {
                      * stop reading red.
                      */
                     this.#turnState = this.#failure ? 'failed' : 'stopped';
+                    // Asked before anything is told: the row below reaches every window at once (Tynn #1525).
+                    if (this.startUnexplained) this.#options.onStartUnexplained?.();
                     /*
                      * **And written down** (2026-10-22): the failure and the stderr above live in THIS session's memory,
                      * and a restart replaces the session — a Codex agent's graceful restart died with "a codex app-server

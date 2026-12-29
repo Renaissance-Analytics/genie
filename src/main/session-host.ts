@@ -1875,6 +1875,13 @@ export class SessionHost {
         let reportedTurns = record.lastTurn ?? 0;
         let heldBefore = false, turnBefore = false, cliAsked = false;
         let numberedTurn = record.lastTurn ?? 0;
+        // NOTHING SAYS WHY IT DID NOT START (Tynn #1525): its CLI may not run at all. Asked once a run; what is known already is said at once.
+        const askOfCli = (): void => {
+            if (cliAsked || this.#startUnexplained === undefined) return;
+            cliAsked = true;
+            const cli = cliOf(record.provider), problem = this.#startUnexplained(record.provider);
+            if (cli !== null) { if (problem === null) session.cliBeingChecked(); else session.cliRuns(cli, problem, false); }
+        };
         // A Claude agent's tool setting, and whether a file's own shell lines run under it (Tynn #1192).
         const setting = (): ToolSetting => toolSettingOf((this.#currentRecord?.(record.id) ?? record).permissions, this.#approvalWhere(record).untrusted);
         const here = (): boolean => this.#running.get(record.id) === entry;
@@ -1970,6 +1977,7 @@ export class SessionHost {
             // A look that failed is made again at the next message, also when others wait before it (Tynn #1192).
             onQueuedBehind: () => { if (this.#running.get(record.id)?.lookFailed === true) this.#pluginsNow(record.id); },
             onLimitBreach: (reason) => this.#limitBreach(record.id, this.#runLogin(entry), reason),
+            onStartUnexplained: () => { askOfCli(); },
             onGuardMissing: (unprotected) => this.#guardMissing(record.id, entry, unprotected),
             /*
              * A change the UI renders — a parked approval, an answered one, a turn ending.
@@ -1981,12 +1989,7 @@ export class SessionHost {
                 // One it opened by itself: a reading beside it is asked to leave (Tynn #1378).
                 if (session.inTurn !== turnBefore) { turnBefore = session.inTurn; if (turnBefore && entry.account) this.#launchWaits?.(entry.account); }
                 if (record.threadId !== null && session.startFailure?.cause === 'no-conversation') this.#refusedChat.set(record.id, record.threadId);
-                // NOTHING SAYS WHY IT DID NOT START (Tynn #1525): its CLI may not run at all. Asked once a run; what is known already is said at once.
-                if (!cliAsked && this.#startUnexplained !== undefined && session.startUnexplained) {
-                    cliAsked = true;
-                    const cli = cliOf(record.provider), problem = this.#startUnexplained(record.provider);
-                    if (cli !== null) { if (problem === null) session.cliBeingChecked(); else session.cliRuns(cli, problem, false); }
-                }
+                if (session.startUnexplained) askOfCli();
                 // HELD, OR NOT ANY MORE (Tynn #1089): said once per change, after the gate has the reading that held it.
                 if (session.held !== heldBefore) {
                     heldBefore = session.held;
