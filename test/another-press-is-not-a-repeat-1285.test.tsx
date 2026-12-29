@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, type ReactNode } from 'react';
+import { act, cloneElement, type ReactElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GenieMailItem, GenieMailList } from '../src/core/genie-mail-inbox.js';
@@ -149,6 +149,19 @@ describe('a form', () => {
         expect(why()).toBe('docs.gen is taken');
         refuses = null; await send(form);
         expect(why()).toBeNull();
+    });
+    it.each(['a site', 'an engine'])('for %s: refused in one workspace and then opened for another, it says nothing of the first', async (name) => {
+        const [form, opened, , kind] = FORMS[name]!, one = opened as ReactElement<{ adding: object }>, no = () => host.querySelector('[data-form-refused]')?.textContent ?? null;
+        refuses = 'docs.gen is taken';
+        await show(one); await send(form); expect(no()).toBe('docs.gen is taken');
+        await show(cloneElement(one, { adding: { ...one.props.adding, workspaceId: 'v', repoPath: '/v' } }));
+        expect(no()).toBeNull();
+        await send(form); expect(sent(kind)).toBe(2);
+    });
+    it('CONTROL: the no of a site is not said at an engine', async () => {
+        refuses = 'docs.gen is taken';
+        await show(FORMS['a site']![1]); await send('add-site'); await show(FORMS['an engine']![1]);
+        expect(host.querySelector('form[data-form="add-service"]')).not.toBeNull(); expect(host.querySelector('[data-form-refused]')).toBeNull();
     });
     it.each(Object.keys(FORMS))('CONTROL: for %s, closed and opened anew while the first is under way, is another one', async (name) => {
         const [form, opened, closed, kind] = FORMS[name]!;
