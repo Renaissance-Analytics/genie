@@ -48,6 +48,7 @@ const tynn = { status: 'active', local: true, twoFactor: undefined, tooOld: fals
 const WRONG = 'That authenticator code is not valid. Enter the current code from your authenticator app.';
 async function answers(method, path, body, side, headers) {
     if (side !== 'host' || !path.startsWith(OWN)) return null;
+    if (!live) return 'drop'; // The row is over and its machines are being ended: what one of them still asks gets no answer.
     const { state } = live;
     tynn.asked.push(`${method} ${path}`);
     if (REAL) {
