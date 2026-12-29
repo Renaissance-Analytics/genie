@@ -2463,7 +2463,7 @@ async function main(): Promise<void> {
             // Where each agent the last host stopped is now (Tynn #1153): the launcher's rollback screen says this, not a guess.
             restored: restoreStates.now(),
             // Whom an update waits for now (Tynn #1535): the launcher's window names those only.
-            waitingFor: agentShutdown.now(),
+            waitingFor: ((now) => now && { ...now, stopped: agentShutdown.ended().flatMap((a) => hostRegistry.find(a.id)?.name ?? []) })(agentShutdown.now()),
         }),
         heartbeat: hangWatchdog,
         crash: crashState,
