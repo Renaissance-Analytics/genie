@@ -721,7 +721,7 @@ export class HostFeatures {
         return [...this.#tools].map(([token, { began, ...about }]) => ({ ...about, ran: Math.max(0, Math.round(performance.now() - began)), step: this.#work.get(token)?.step ?? this.#busy.get(token) ?? 'Starting' }));
     }
 
-    #changed(): void { if (!this.#closed && this.#listeners.size > 0) this.#push.request(); }
+    #changed(): void { if (this.#closed) return; this.#lookOnce(); if (this.#listeners.size > 0) this.#push.request(); }
 
     #presentation(context: CallContext, required = false): HostFeaturePresentation | undefined {
         const ui = context.origin === 'local-window' ? this.ports.presentation?.(context) ?? undefined : undefined;
@@ -730,7 +730,8 @@ export class HostFeatures {
     }
 
     /**
-     * The tools, never read yet, are read once while one is at work; every window then reads again, also when it came to nothing. Until then
+     * The tools, never read yet, are read once while one is at work (a first repair can start before a scan), and no answer waits for
+     * that (Tynn #1540); every window then reads again, also when it came to nothing. Until then
      * they are not known (`toolchain: null`), which is not that none is there. One that failed is tried again with the next work, not before.
      */
     #lookOnce(): void {
@@ -740,7 +741,9 @@ export class HostFeatures {
         this.#firstLook = 'under way';
         void (async () => {
             try {
-                const tools = await tc.probe();
+                // What stands above the tools comes with them, in the same picture (Tynn #1522).
+                const [tools, machinePath] = await Promise.all([tc.probe(), tc.machinePath?.status()]);
+                if (machinePath && !this.#shared.toolchainMachinePath) this.#shared = { ...this.#shared, toolchainMachinePath: machinePath };
                 if (this.#closed || this.#toolFacts.toolStatuses !== null) return;
                 this.#toolFacts = { toolStatuses: tools, toolchainCheckedAt: tc.now() }; this.#toolsRead(tools);
             } catch (error) { this.ports.lifecycleLog?.(`the tools were not read: ${error instanceof Error ? error.message : String(error)}`); } finally {
@@ -761,8 +764,6 @@ export class HostFeatures {
             : { hosting: null, services: null, browser: { url: null, routes: [], canGoBack: false, canGoForward: false } };
         const machine = this.#machine ? machineFeatureSnapshot(this.#machine, state, this.ports.machine!.effects)
             : { remote: null, integrations: null, plugins: null, issueWatch: null };
-        // A first repair can start before a scan: the tools are read for its live row, and no answer waits for that (Tynn #1540).
-        this.#lookOnce();
         const toolchain = toolchainSection({ ...withSharedToolchain(state, this.#shared), toolchainBusy: [...this.#busy.values()].at(-1) ?? state.toolchainBusy ?? null, toolStatuses: this.#toolFacts.toolStatuses ?? state.toolStatuses,
             toolchainCheckedAt: this.#toolFacts.toolchainCheckedAt ?? state.toolchainCheckedAt ?? null,
             toolchainUpdating: [...this.#work.values()].at(-1) ?? null, toolchainRunning: this.#running(),

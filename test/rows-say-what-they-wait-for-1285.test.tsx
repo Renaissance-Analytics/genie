@@ -39,7 +39,10 @@ describe.each(Object.keys(ROWS))('%s', (name) => {
         const before = drawn(draw()); expect(before.querySelector(row)).not.toBeNull(); expect(before.querySelector('[data-work-held]')).toBeNull();
         hostSays({ featuresAtWork: [{ ...pressOfFeature(action as FeatureAction), waits: 'the Node install', back: true }] });
         const now = drawn(draw()), said = [...now.querySelectorAll('[data-work-held]')];
-        expect(said.map((one) => [one.textContent, one.closest(row) !== null])).toEqual([['Waits for the Node install', true]]);
+        // The PATH's card is there twice, above the tools and in the open panel, and one of the two is shown: each says it once, and nothing else does.
+        const rows = [...now.querySelectorAll(row)];
+        expect(rows.map((one) => [...one.querySelectorAll('[data-work-held]')].map((words) => words.textContent))).toEqual(rows.map(() => ['Waits for the Node install']));
+        expect(said).toHaveLength(rows.length);
         const line = said[0]!.parentElement!, index = [...now.querySelectorAll('[data-held-line]')].indexOf(line);
         expect(line.querySelector('.invisible')!.innerHTML).toBe(before.querySelectorAll('[data-held-line]')[index]!.innerHTML);
         expect(now.querySelector('[data-held-own-line]')).toBeNull();

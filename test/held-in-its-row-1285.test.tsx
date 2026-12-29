@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AtWork } from '../src/core/at-work.js';
 import { pressOfFeature } from '../src/core/feature-press.js';
 import { ActButton } from '../src/renderer/components/ActButton.js';
-import { HeldLine, HostButton, hostSays, type HostAsk } from '../src/renderer/components/HostButton.js';
+import { HeldLine, HostButton, hostSays, useLetGo, type HostAsk } from '../src/renderer/components/HostButton.js';
 import { HostChoice } from '../src/renderer/components/HostChoice.js';
 import { HostMenu } from '../src/renderer/components/HostMenu.js';
 import type { FeatureAction } from '../src/renderer/features.js';
@@ -16,18 +16,21 @@ import type { FeatureAction } from '../src/renderer/features.js';
  */
 let root: Root; let box: HTMLElement;
 beforeEach(() => { (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true; box = document.createElement('div'); document.body.append(box); root = createRoot(box); });
-afterEach(async () => { await act(async () => { root.unmount(); hostSays({ featuresAtWork: [] }); }); box.remove(); });
+afterEach(async () => { await act(async () => { for (const end of open.splice(0)) end(); }); await act(async () => { root.unmount(); hostSays({ featuresAtWork: [] }); }); box.remove(); });
 
 const ASK: FeatureAction = { kind: 'toolchain.setDefault', lang: 'node', version: '24.1.0' };
 const at = { action: 'agent.stop', of: 'x' } as const satisfies HostAsk;
-const never = () => new Promise<never>(() => {});
+/** Goes on until its test is over: what is under way is the window's, and the next test's window has pressed nothing. */
+const open: Array<() => void> = [], never = () => new Promise<void>((done) => { open.push(done); });
+/** The window can take back what waits. */
+const Window = ({ children }: { children: ReactNode }) => { useLetGo(() => {}); return children; };
 const each: Record<string, [ReactNode, AtWork]> = {
     'a feature button': [<ActButton ask={ASK} onAction={never}>Make default</ActButton>, pressOfFeature(ASK)],
     'a button': [<HostButton {...at} run={never}>Stop</HostButton>, at as AtWork],
     'a choice': [<HostChoice {...at} value="a" run={never}>{({ change }) => <button type="button" onClick={() => { change('b'); }}>b</button>}</HostChoice>, at as AtWork],
     'a menu': [<HostMenu asks={[at]}>{({ start }) => <button type="button" onClick={() => { void start(at, never); }}>menu</button>}</HostMenu>, at as AtWork],
 };
-const show = (inRow: ReactNode) => act(async () => { root.render(<ul><li data-own="" className="flex flex-wrap">{inRow}<b>24.1.0</b></li><li><button type="button">Next</button></li></ul>); });
+const show = (inRow: ReactNode) => act(async () => { root.render(<Window><ul><li data-own="" className="flex flex-wrap">{inRow}<b>24.1.0</b></li><li><button type="button">Next</button></li></ul></Window>); });
 const waits = (work: AtWork | null) => act(async () => { hostSays({ featuresAtWork: work === null ? [] : [{ ...work, waits: 'the Node install', back: true }] }); });
 const said = () => [...document.querySelectorAll<HTMLElement>('[data-work-held]')];
 const row = () => box.querySelector<HTMLElement>('[data-own]')!;

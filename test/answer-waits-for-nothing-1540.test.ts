@@ -52,10 +52,10 @@ describe('a question answered while the tools are busy', () => {
 
     describe('and the tools were never read', () => {
         const update = { kind: 'toolchain.update', tool: 'git' } as unknown as FeatureAction;
-        /** An update held open, with its read of the tools counted. */
+        /** An update held open, with its read of the tools counted; `broken`: the first one fails. */
         const started = async (broken = false) => {
             const reads = { count: 0 }, own = f.toolchain.probe;
-            Object.assign(f.toolchain, { probe: async () => { reads.count += 1; const tools = await own(); if (broken) throw new Error('fixture read failed'); return tools; } });
+            Object.assign(f.toolchain, { probe: async () => { const nth = ++reads.count; const tools = await own(); if (broken && nth === 1) throw new Error('fixture read failed'); return tools; } });
             const changes = f.changes(), work = f.invoke(update); await vi.waitFor(() => { expect(reads.count).toBe(1); });
             return { reads, changes, work };
         };
