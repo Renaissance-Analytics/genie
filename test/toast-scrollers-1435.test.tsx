@@ -47,7 +47,9 @@ const open = async (height = 0) => { cards = height; await act(async () => { roo
 function scroller(box: Box, content: number, over: { into?: Element; style?: string; grows?: boolean } = {}) {
     const el = document.createElement('div'); el.setAttribute('style', `overflow-y:auto;${over.style ?? ''}`);
     let top = 0, holds = content;
-    const added = () => (el.hasAttribute('data-toast-room') ? room() : 0), high = () => box.bottom - box.top + (over.grows ? added() : 0);
+    // A list that follows its end is made shorter by the room; anything else has it after its end.
+    const given = () => (el.hasAttribute('data-toast-room') ? room() : 0), shorter = () => el.getAttribute('data-react-fancy-virtual-list-following') === 'true';
+    const added = () => (shorter() ? 0 : given()), high = () => box.bottom - box.top + (over.grows ? added() : 0) - (shorter() ? given() : 0);
     const end = () => Math.max(0, Math.max(high(), holds + added()) - high());
     Object.defineProperties(el, {
         clientHeight: { get: high }, scrollHeight: { get: () => Math.max(high(), holds + added()) },
@@ -75,6 +77,14 @@ describe('what is marked', () => {
         words(short, { top: 20, bottom: 40 }); words(low, { top: 760, bottom: 780 }, 'button');
         await stand(200);
         expect([marked(short), marked(low)]).toEqual([null, 'end']);
+    });
+    it('a page that fits loses it again once nothing of it lies under the cards: its own room does not make it a page that scrolls', async () => {
+        await open();
+        const page_ = scroller({ top: 0, bottom: 800 }, 800), low = words(page_, { top: 760, bottom: 780 }, 'button');
+        await stand(200);
+        expect(marked(page_), 'CONTROL').toBe('end');
+        low.remove(); await frame();
+        expect(marked(page_)).toBeNull();
     });
     it('one room, never two: the list that fills a page has it, and not the page', async () => {
         await open();
@@ -203,6 +213,8 @@ describe('what the person is reading does not move', () => {
         stream.setAttribute('data-react-fancy-virtual-list', ''); stream.setAttribute('data-react-fancy-virtual-list-following', 'true'); scrollTo(stream, 9999);
         await stand(200);
         expect([marked(stream), stream.scrollTop]).toEqual(['list', 1200]);
+        scrollTo(stream, 9999); // As it follows its end by itself.
+        expect([stream.scrollTop, stream.clientHeight]).toEqual([1432, 568]);
         await stand(0);
         expect([marked(stream), room()]).toEqual([null, 0]);
     });
