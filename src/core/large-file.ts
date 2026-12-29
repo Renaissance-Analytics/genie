@@ -12,9 +12,10 @@ export const COLOURS_MAX_PIECES = 15_000;
 export const COLOURS_MAX_CHARS = 100_000;
 /**
  * A COMPARISON costs the old text's lines TIMES the new text's lines: above this product there is none, neither the marks of changed
- * lines nor Compare and Show diff. At this size Compare takes about a second when every line differs.
+ * lines nor Compare and Show diff. It is 3,000 lines each: with nearly as many, Compare took about 0.7 s when one line differed, and
+ * it takes more when all do.
  */
-export const COMPARE_MAX_CELLS = 4_000_000;
+export const COMPARE_MAX_CELLS = 9_000_000;
 /** Above this many characters even plain text takes about a second for each key, and the line says so. */
 export const SLOW_ABOVE_CHARS = 1_800_000;
 /** Above this many characters the editor holds the window long enough to notice, so "Opening…" is on the screen before it begins. */
