@@ -1957,10 +1957,10 @@ export class SessionHost {
             if (there.every(([id]) => up(id)) || Date.now() >= end) break;
             await sleep(250);
         }
-        const stuck = there.flatMap(([id]) => {
+        const stuck = there.flatMap(([id, was]) => {
             const e = this.#running.get(id), here = e?.launchedConfigDir === configDir || this.#stoppingIn.get(id)?.dir === configDir;
             if (!here && up(id)) return [];
-            const name = this.#currentRecord?.(id)?.name ?? e?.startRecord?.name ?? id;
+            const name = this.#currentRecord?.(id)?.name ?? (e ?? was).startRecord?.name ?? id;
             return [{ name, why: !here ? 'it is still starting on the other account' : (e && this.#staysWhy(e)) ?? (e && this.#moveWhen(e) === 'account' ? 'a sign-in or an update is using the other account' : e ? 'it did not start on the other account' : 'its old process did not end') }];
         });
         return { working: 0, stuck };
@@ -2326,7 +2326,7 @@ export class SessionHost {
         const { session } = entry;
         if (session.inTurn || session.starting || entry.sayRunning === true || entry.readingCut !== undefined || entry.bring?.holds === true) return false;
         if (session.turnState === 'failed' || session.signedOut || session.limitCutTurn) return false;
-        if (entry.heldForMove === true || (session.workWaiting && !session.stoppedByYou)) return false;
+        if (entry.heldForMove === true || session.workWaiting) return false;
         if (entry.provider !== 'codex' && session.cooling) return false;
         return !entry.background.kinds(entry.rows).includes('subagent');
     }

@@ -505,7 +505,7 @@ export class ClaudeSignIns {
             ?? (this.#leaving(account) ? `${account.label} is being removed.` : this.busy(configDir) ? `${account.label} is signing in right now. Cancel that first.` : null);
         const refused = refusedNow();
         if (refused) return { ok: false, reason: refused };
-        if ((this.#p.takeOversIn?.(configDir) ?? 0) === 0 && this.#p.inUse(configDir) > 0 && this.#p.moveOut) {
+        if (this.#p.moveOut && (this.#p.takeOversIn?.(configDir) ?? 0) === 0 && this.#p.inUse(configDir) > 0) {
             const left = await this.#p.moveOut(configDir);
             if (left.working > 0) return { ok: false, reason: inUseWords(left.working) };
             if (left.stuck.length > 0) return { ok: false, reason: stuckWords(account.label, left.stuck) };
