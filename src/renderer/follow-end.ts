@@ -15,9 +15,11 @@ export interface FollowEnd {
  * breaks anew in another width, less room for the chat. The end is put in view after the layout and before it is painted, so nothing is
  * seen to jump. It ends when the person scrolls up, and only then: an event that comes when the chat has grown meanwhile finds the
  * scroller away from the end too, where it was left, or further down where the browser moved it to hold a line in place (a new width).
+ * In the desktop's scroller everything is inside one lasting element. In the phone's that element comes only when the chat was read, in the
+ * place of "Loading the chat…", so the children are looked at after each draw.
  */
 export function useFollowEnd(scroller: RefObject<HTMLElement | null>): FollowEnd {
-    const on = useRef(true), left = useRef(0), watched = useRef<HTMLElement | null>(null), watch = useRef<ResizeObserver | null>(null);
+    const on = useRef(true), left = useRef(0), watched = useRef<HTMLElement | null>(null), watch = useRef<ResizeObserver | null>(null), inside = useRef<ReadonlySet<Element>>(new Set());
     const put = (el: HTMLElement): void => { el.scrollTop = el.scrollHeight; left.current = el.scrollTop; };
     const toEnd = (): void => { on.current = true; if (scroller.current) put(scroller.current); };
     const scrolled = (el: HTMLElement): boolean => {
@@ -29,14 +31,19 @@ export function useFollowEnd(scroller: RefObject<HTMLElement | null>): FollowEnd
     // After each draw, for the scroller may be another one: the phone's goes with its panel.
     useLayoutEffect(() => {
         const el = scroller.current;
-        if (el === watched.current) return;
-        watch.current?.disconnect();
-        watched.current = el; watch.current = null;
-        if (el === null || typeof ResizeObserver === 'undefined') return;
-        left.current = el.scrollTop;
-        watch.current = new ResizeObserver(() => { if (on.current) put(el); });
-        watch.current.observe(el);
-        for (const child of el.children) watch.current.observe(child);
+        if (el !== watched.current) {
+            watch.current?.disconnect();
+            watched.current = el; watch.current = null; inside.current = new Set();
+            if (el === null || typeof ResizeObserver === 'undefined') return;
+            left.current = el.scrollTop;
+            watch.current = new ResizeObserver(() => { if (on.current) put(el); });
+            watch.current.observe(el);
+        }
+        if (el === null || watch.current === null) return;
+        const now = new Set<Element>(el.children);
+        for (const child of now) if (!inside.current.has(child)) watch.current.observe(child);
+        for (const child of inside.current) if (!now.has(child)) watch.current.unobserve(child);
+        inside.current = now;
     });
     useLayoutEffect(() => () => { watch.current?.disconnect(); watch.current = null; watched.current = null; }, []);
     return { on, toEnd, scrolled };
