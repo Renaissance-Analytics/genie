@@ -256,7 +256,7 @@ try {
     const link = (f) => `[data-chat-message][data-who="agent"] a[href*="${f.path.split('/').pop()}"]`;
     if (!check('1. the agent answered with a link to each file', await waitOn(main, 'the links', [(sels) => sels.every((sel) => document.querySelector(sel) !== null), Object.values(FILES).map(link)], 60_000))) throw new Error('no links in the chat');
     await place(main, 'chat', (f) => `[data-file-column="${f.path}"]`, link, 'large');
-    const byHand = await click(main, `[data-file-tab="${FILES.other.path}"] button, [data-file-tab="${FILES.other.path}"]`);
+    const byHand = await click(main, `[data-file-tab="${FILES.other.path}"] button`);
     await waitOn(main, 'the other file from its tab', [(sel) => Boolean(document.querySelector(sel)?.querySelector('textarea')?.value), `[data-file-column="${FILES.other.path}"]`], 20_000);
     await sleep(500);
     const plainly = await main.evaluate(lineAt, `[data-file-column="${FILES.other.path}"]`, 1);

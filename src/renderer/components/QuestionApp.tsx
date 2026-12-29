@@ -5,7 +5,7 @@ import { Button, ContentRenderer, Dropdown, Tabs } from '@particle-academy/react
 import { genieClipboardWriter } from '../clipboard.js';
 import { CONTAINED_PROSE } from '../prose-contain.js';
 import { QUESTION_TABS_UNMEASURED, questionTabs, tabsThatFit } from '../../core/question-tabs.js';
-import { FileViewer } from '@particle-academy/fancy-code';
+import { CodeEditor, FileViewer, resolveFileKind } from '@particle-academy/fancy-code';
 import { sizeLabel, type QuestionMedia } from '../../core/question-media.js';
 import { extractFileRefs, splitByExistence, type AskFileRef } from '../../core/ask-file-refs.js';
 import { questionWindowAction } from '../../core/keys.js';
@@ -110,6 +110,7 @@ const PROSE = /\.(md|markdown)$/i;
 function DrawerBody({ path, text, line }: { path: string; text: string; line: number | null }) {
     const [source, setSource] = useState(false);
     const prose = PROSE.test(path) && !source;
+    const kind = resolveFileKind({ filename: path });
     return (
         <div className="flex min-h-0 flex-1 flex-col">
             {PROSE.test(path) ? (
@@ -117,9 +118,19 @@ function DrawerBody({ path, text, line }: { path: string; text: string; line: nu
                     <Button size="xs" type="button" data-action="question-drawer-source" onClick={() => setSource((v) => !v)} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 text-[11px]">{source ? 'Read' : 'Source'}</Button>
                 </div>
             ) : null}
-            <div className="relative min-h-0 flex-1 overflow-auto px-3 pb-3">
-                {prose ? <ContentRenderer clipboardWriter={genieClipboardWriter} value={text} format="markdown" lineSpacing={1.6} className={`text-[13px] ${CONTAINED_PROSE}`} /> : <FileViewer filename={path} value={text} readOnly {...(line ? { line } : {})} theme="auto" />}
-            </div>
+            {prose || !line ? (
+                <div className="relative min-h-0 flex-1 overflow-auto px-3 pb-3">
+                    {prose ? <ContentRenderer clipboardWriter={genieClipboardWriter} value={text} format="markdown" lineSpacing={1.6} className={`text-[13px] ${CONTAINED_PROSE}`} /> : <FileViewer filename={path} value={text} readOnly theme="auto" />}
+                </div>
+            ) : (
+                // The editor goes to its line by scrolling its own panel, so the panel fills the drawer and is what scrolls, as in Files
+                // (Tynn #1543). FileViewer gives its panel no height: all of the file stood in it, and nothing moved.
+                <div className="flex min-h-0 flex-1 flex-col px-3 pb-3">
+                    <CodeEditor className="flex min-h-0 flex-1 flex-col" value={text} language={'language' in kind ? kind.language : 'plaintext'} readOnly cursorLine={line} highlightLines={[line]} theme="auto" aria-label={path}>
+                        <CodeEditor.Panel className="min-h-0 flex-1" />
+                    </CodeEditor>
+                </div>
+            )}
         </div>
     );
 }
