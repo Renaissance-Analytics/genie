@@ -34,7 +34,7 @@ import { program, shim } from './stand-in-program.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { createServer } from 'node:https';
 import { endOwnRun } from './end-own-tree.mjs';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
@@ -130,12 +130,12 @@ const powershell = (command, vars = {}) => execFileSync('powershell.exe', ['-NoP
 const electron = createRequire(import.meta.url)('electron');
 
 /**
- * Windows: the npm copy in `bin` is damaged, and claude.ai, which is this machine, hands over an installer that puts a good one, an .exe as the
- * real one is, in the vendor's place.
+ * Windows: the vendor's own copy, an .exe as the real one is, is damaged in its place, and claude.ai, which is this machine, hands over an
+ * installer that puts a good one there.
  */
 let installer = null;
 const asked = [];
-async function windowsInstallerStandIn(pfx, bin) {
+async function windowsInstallerStandIn(pfx) {
     const good = join(root, 'claude-good');
     claudeAt(join(root, 'claude-good-npm'), 'claude', INSTALLED);
     mkdirSync(good, { recursive: true });
@@ -146,7 +146,10 @@ async function windowsInstallerStandIn(pfx, bin) {
     const script = `Start-Sleep 4; New-Item -ItemType Directory -Force '${to}' | Out-Null; Copy-Item '${join(good, '*')}' '${to}' -Force`;
     installer = createServer({ pfx: readFileSync(pfx), passphrase: 'stand-in' }, (req, res) => { asked.push(`${req.headers.host}${req.url}`); res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }); res.end(script); });
     await new Promise((done, failed) => { installer.once('error', failed); installer.listen(443, '127.0.0.1', done); });
-    writeFileSync(join(bin, 'node_modules', '@anthropic-ai', 'claude-code', 'cli.js'), 'process.exit(1);');
+    // The one from step 4, any program that prints a version, goes: the damaged one is the vendor's own, in its own place.
+    rmSync(join(roaming, 'npm', 'node_modules', '@anthropic-ai'), { recursive: true, force: true });
+    cpSync(good, to, { recursive: true });
+    writeFileSync(join(to, 'stub-claude-cli-1067.mjs'), 'process.exit(1);');
 }
 
 function launch() {
@@ -532,7 +535,7 @@ try {
     const pfx = process.env.GENIE_STAND_IN_INSTALLER ?? '';
     if (WIN && pfx === '') note('7 is left out: this machine has no stand-in of the installer (GENIE_STAND_IN_INSTALLER)');
     else {
-        if (WIN) await windowsInstallerStandIn(pfx, bin);
+        if (WIN) await windowsInstallerStandIn(pfx);
         else {
             const copy = join(home, '.local', 'share', 'claude', 'versions', INSTALLED), good = join(root, 'claude-good');
             copyFileSync(copy, good);
@@ -549,7 +552,7 @@ try {
         await inThreeWidths('18-repairing');
         const mended = await agentUntil((s) => s.running, 120_000);
         check(mended.running && mended.card === null, '7e-repaired-and-the-agent-runs', JSON.stringify(mended));
-        if (WIN) check(asked.includes('claude.ai/install.ps1') && existsSync(join(home, '.local', 'bin', 'claude.exe')), '7f-by-the-vendors-installer-in-its-own-place', asked.join(' '));
+        if (WIN) check(asked.includes('claude.ai/install.ps1') && !readOr(join(home, '.local', 'bin', 'stub-claude-cli-1067.mjs')).includes('process.exit(1)'), '7f-by-the-vendors-installer-in-its-own-place', asked.join(' '));
         await inThreeWidths('19-repaired-agent-runs');
     }
 } catch (error) {
