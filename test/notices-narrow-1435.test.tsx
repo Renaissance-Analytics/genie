@@ -44,7 +44,14 @@ beforeEach(() => {
     Object.assign(page, { width: 512, height: 732 });
     watching = [];
     hold = new ApprovalHold();
-    vi.stubGlobal('ResizeObserver', class { constructor(private readonly say: () => void) { watching.push(say); } observe() { this.say(); } unobserve() {} disconnect() {} });
+    // As the browser does: each is told the size of what it watches.
+    vi.stubGlobal('ResizeObserver', class {
+        readonly #tell: () => void; #of: Element[] = [];
+        constructor(say: (entries: unknown[]) => void) { this.#tell = () => { if (this.#of.length > 0) say(this.#of.map((target) => ({ target, contentRect: { width: page.width, height: page.height } }))); }; watching.push(this.#tell); }
+        observe(el: Element) { this.#of.push(el); this.#tell(); }
+        unobserve(el: Element) { this.#of = this.#of.filter((x) => x !== el); }
+        disconnect() { this.#of = []; }
+    });
     const size = (side: 'width' | 'height') => function (this: HTMLElement): number { return this.hasAttribute('data-toast-region') ? page[side] : 0; };
     vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(size('width'));
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(size('height'));
@@ -139,7 +146,8 @@ describe('in a narrow page', () => {
         show(items);
         act(() => { vi.advanceTimersByTime(3_600_000); });
         expect([...open(), ...lines()].sort()).toEqual(['appr_1', 'genie:ask:1', 'genie:ask:2', 'genie:ask:3']);
-        expect(q('[data-deck-badge]')?.getAttribute('data-deck-badge')).toBe(String(needsYouCount(items)));
+        // The sidebar is folded in this window: its count is the dot's words (Tynn #1306).
+        expect(q('[data-nav="genie://dashboard"] [data-react-fancy-sidebar-dot-label]')?.textContent?.trim()).toBe(`${needsYouCount(items)} waiting`);
         show([THREE[0]!, THREE[2]!]);
         expect([...open(), ...lines()].sort()).toEqual(['genie:ask:1', 'genie:ask:3']);
     });
