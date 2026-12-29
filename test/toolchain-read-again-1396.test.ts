@@ -130,7 +130,7 @@ describe('what came while a look ran', () => {
             const codex = row(await read(), 'codex');
             expect(codex).toMatchObject({ installed: '0.2.0' });
             expect(codex?.checking).toBeUndefined();
-        }, 5_000);
+        }, 2_000);
     });
 
     it('the update is over while that row is read again: a program that does not answer holds nobody up', async () => {
