@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -136,6 +136,29 @@ describe('a workspace whose folder is not there', () => {
         h.begin();
         await soon(() => complete(path));
         expect(h.held(path)).toBeNull();
+    });
+
+    it('a workspace reached through a link gets its files, and one whose link leads nowhere is missing until it does', async () => {
+        const real = join(dir, 'real'), link = join(dir, 'link');
+        mkdirSync(real);
+        // A junction on Windows, which needs no right of its own; a link elsewhere.
+        symlinkSync(real, link, 'junction');
+        const h = host([{ id: 'linked', path: link }]);
+        h.begin();
+        await soon(() => complete(real));
+        await soon(() => { expect(h.held(link)).toBeNull(); });
+        expect(h.health.list().flatMap((r) => r.failed)).toEqual([]);
+        const files = new FilesHost({ workspace: () => ({ id: 'linked', path: link }), agentsOf: () => [], eventsOf: () => [] });
+        expect(await files.write('linked', 'one/two/three.txt', 'text', null)).toMatchObject({ ok: true });
+        expect(readFileSync(join(real, 'one', 'two', 'three.txt'), 'utf8')).toBe('text');
+
+        renameSync(real, join(dir, 'aside'));
+        await h.syncNow(link);
+        expect(h.held(link)).toBe('missing');
+        expect(existsSync(real)).toBe(false);
+        renameSync(join(dir, 'aside'), real);
+        await soon(() => { expect(h.held(link)).toBeNull(); });
+        complete(real);
     });
 
     it('a hibernated workspace’s folder is not looked at', async () => {
