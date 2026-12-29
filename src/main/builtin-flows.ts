@@ -1,10 +1,12 @@
 import { BUILTIN_FLOWS, BUILTIN_STEPS, isBuiltinFlowId, RUN_AGENT, type BuiltinFlow, type FlowNeeds } from '../core/builtin-flows.js';
 import type { AnsweredBy } from '../core/compliance/profile.js';
-import type { LookUp } from '../core/compliance/review-steps.js';
+import type { FoundPlace, LookUp } from '../core/compliance/review-steps.js';
 import { reviewOf, type RunEnd } from '../core/compliance/runs.js';
+import { checkSaid, filledInSecret, stillHolds, withoutSecrets, type SecretCheck } from '../core/compliance/report-check.js';
 import type { RunReply } from '../core/compliance-view.js';
 import { canonicalKind, type NodeOutcome } from '../core/flow-canvas.js';
 import { flowNodes } from '../core/flow-form.js';
+import type { EnvValues } from '../core/secret-scan.js';
 import type { ComplianceAsking } from './compliance-asking.js';
 import type { Settled, WriteOutcome } from './compliance-files.js';
 import type { HeldMail } from './compliance-mail.js';
@@ -47,8 +49,12 @@ export type BuiltinStart = { readonly ok: true; readonly title: string } | { rea
 export interface BuiltinFlowsDeps {
     /** The runner every flow has (flow-runner.ts), over ports that `builtinPorts` made. */
     readonly run: ReturnType<typeof createFlowRunner>;
-    /** The one write of a run: a report, through the one door (Tynn #511). `agentId` hears if it has to wait, and `settled` how that ended. */
-    readonly report: (workspaceId: string, given: unknown, agentId: string | null, settled: Settled) => Promise<WriteOutcome>;
+    /** The one write of a run: a report, through the one door (Tynn #511). `agentId` hears if it has to wait, and `settled` how that ended. `check`: what was left out of it. */
+    readonly report: (workspaceId: string, given: unknown, agentId: string | null, settled: Settled, check: SecretCheck) => Promise<WriteOutcome>;
+    /** The values of that workspace's env, for the check of a report (Tynn #514). A throw: they could not be read, and the report says so. */
+    readonly env: (workspaceId: string) => Promise<EnvValues>;
+    /** A key the host knows, as it is now, for the same check. Null: there is none yet. */
+    readonly genieKey: () => string | null;
     /** Where a run's answers go (Tynn #515): why there is nothing to run for, or null; and how the saving went. */
     readonly answers: Pick<ComplianceAsking, 'refusal' | 'save'>;
     /** Whether a place a review names is in that workspace's repo (Tynn #516). */
@@ -149,6 +155,8 @@ export class BuiltinFlows {
         const over = (): void => { this.#running.delete(key); this.#changed(); };
         const nothing = flow.hands_in === 'answers' ? await this.#deps.answers.refusal(workspaceId).catch(() => 'Genie could not read what is answered here.') : null;
         if (nothing !== null) { over(); return refuse(nothing); }
+        // What was filled in stands in the report. A guest's words are checked for keys.
+        if (given !== undefined && filledInSecret(given, by === 'guest' ? null : await this.#env(workspaceId), this.#own())) { over(); return refuse('What was filled in holds what looks like a secret, and it would stand in the report. Take it out and start again.'); }
         const note = by !== 'agent' ? null : await this.#deps.mail.waits(agent.id, whatOf(flow), 'run').catch(() => null);
         if (note === null && by === 'agent') { over(); return refuse('Genie could not write down that you are to hear how it ends.'); }
         const run = going.run = this.#deps.runs.begin(workspaceId, { flow: flow.id, title: flow.title, by, agent: agent.name }, promptsOf(flow).length);
@@ -206,15 +214,24 @@ export class BuiltinFlows {
         }, undefined, { signal, stoppedBy: () => (signal.aborted ? 'a person' : null) }).finally(() => review.end(workspaceId));
         if (signal.aborted) return STOPPED;
         if (ran.outcome !== 'ran') return { ...noReport(ran.reason), told: `${NOT_FINISHED} ${ran.reason}` };
-        let given: unknown;
-        try { given = await flow.report(outputs, this.#deps.look(workspaceId)); } catch { return noReport(`It ended, and what came back is not a ${flow.hands_in === 'answers' ? 'list of findings' : 'report'}. Nothing was saved.`); }
+        let given: unknown, check: SecretCheck, held: boolean;
+        try {
+            const finds = this.#deps.look(workspaceId), found = new Map<string, FoundPlace>();
+            const look: LookUp = async (where, words) => { const there = await finds(where, words); if (there !== null) found.set(where, there); return there; };
+            const env = await this.#env(workspaceId), read = await withoutSecrets(outputs, env, look, this.#own());
+            check = read.check;
+            given = await flow.report(read.outputs, look);
+            // A place that was found is found again, also when the words of its line are gone.
+            held = await stillHolds(given, env, read.outputs, (bare) => flow.report(bare, async (where) => found.get(where) ?? null), this.#own());
+        } catch { return noReport(`It ended, and what came back is not a ${flow.hands_in === 'answers' ? 'list of findings' : 'report'}. Nothing was saved.`); }
         // Looking takes a moment, and a stop in it counts.
         if (signal.aborted) return STOPPED;
+        if (held) return noReport('It ended, and what it found still held what looks like a secret. Nothing was saved.');
         if (flow.hands_in === 'answers') {
             going.saving = true;
             let later: RunEnd | null = null;
             const { end, told } = await this.#deps.answers.save(workspaceId, given, agent, by, (now) => { later = now; runs.end(run, now); });
-            return { end: later ?? end, told: `It ended. ${told}` };
+            return { end: later ?? end, told: ['It ended.', told, ...checkSaid(check)].join(' ') };
         }
         // Compared with the last of its own name, so a report of another name is no report of this review.
         if ((given as { flow?: unknown } | null)?.flow !== reviewOf(flow.id)) return noReport('It ended, and what came back is the report of another review. Nothing was saved.');
@@ -224,10 +241,13 @@ export class BuiltinFlows {
             settled = end === 'dropped' ? { kind: 'no_report', reason: 'A person chose not to save its report.' }
                 : 'saved' in end ? { kind: 'report', report: idOf(end.saved) } : { kind: 'no_report', reason: end.refused };
             runs.end(run, settled);
-        });
-        if (saved.ok) return { end: { kind: 'report', report: idOf(saved.path) }, told: `It ended, and its report is saved: ${saved.path}. \`runs\` and \`result\` of the \`compliance\` tool read it.` };
+        }, check);
+        if (saved.ok) return { end: { kind: 'report', report: idOf(saved.path) }, told: `It ended, and its report is saved: ${saved.path}. \`runs\` and \`result\` of the \`compliance\` tool read it.${checkSaid(check).map((said) => ` ${said}`).join('')}` };
         return { end: settled ?? (saved.held === undefined ? { kind: 'no_report', reason: saved.reason } : { kind: 'waits' }), told: `It ended. ${saved.reason}` };
     }
+
+    async #env(workspaceId: string): Promise<EnvValues | null> { try { return await this.#deps.env(workspaceId); } catch { return null; } }
+    #own(): EnvValues { const key = this.#deps.genieKey(); return key === null ? [] : [['GENIE_KEY', key]]; }
 
     #changed(): void { for (const listener of [...this.#listeners]) { try { listener(); } catch { /* the next change says it again */ } } }
 }

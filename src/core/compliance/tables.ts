@@ -96,7 +96,7 @@ const partOf = (lists: TableRow['lists']): string => JSON.stringify(lists);
 /** A report of this kind read back for the next one, so that each says what changed. */
 export const partsOf = (rows: readonly ReadRow[]): ReadonlyMap<string, string> => new Map(rows.map((r) => [r.key, r.left_out > 0 ? '' : partOf(r.lists)]));
 
-export function tableText({ flow, rows }: TableInput, on: IsoDate, earlier: EarlierReport, content: ComplianceContent): string {
+export function tableText({ flow, rows }: TableInput, on: IsoDate, earlier: EarlierReport, content: ComplianceContent, notes: readonly string[] = []): string {
     const shape = TABLES[flow];
     return [
         REPORT_MARK,
@@ -105,6 +105,7 @@ export function tableText({ flow, rows }: TableInput, on: IsoDate, earlier: Earl
         shape.says,
         '',
         NOT_LOOKED_AT,
+        ...notes,
         // Each customer asks something else, so two drafts are not compared.
         ...(ofCustomer(flow) ? [] : ['', '## Since the last report', '', ...sinceThen(new Map(rows.map((r) => [r.key, partOf(r.lists)])), earlier, content, () => 'in what stands in its row')]),
         '',

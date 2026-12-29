@@ -117,6 +117,9 @@ const GAPS = { controls: [
     { id: 'CTRL-TENANT-01', gaps: [{ text: 'This query reads an order by its id, without the tenant', where: 'src/orders.ts:1', line: 'where id = $1' }], not_found: [4] },
     { id: 'CTRL-APP-02', not_found: [1, 2, 3] },
 ] };
+/** A made-up key in what a review found: a report is checked for keys before it is saved (Tynn #514). */
+const MADE_UP = ['AK', 'IA', 'ABCDEFGHIJKLMNOP'].join('');
+const WITH_A_KEY = { id: 'CTRL-APP-01', gaps: [{ text: `The key ${MADE_UP} stands in this file`, where: 'src/pay.ts:1', line: "import Stripe from 'stripe'" }, { text: 'This payment is started without a limit', where: 'src/pay.ts:2', line: 'checkout.sessions.create' }] };
 const QUESTIONS = ['1. Do you ask for a second factor at sign-in?', '2. Is our data encrypted at rest?', '3. Do you offer single sign-on?'];
 const DRAFT = { answers: [
     { question: 1, implemented: [CODE] },
@@ -309,11 +312,29 @@ try {
     check(applies && (await until(async () => (await text(`${PCI} [data-seen-in]`)) === 'src/pay.ts:2', 10_000, 200)) === true, '1f-its-result-is-what-applies-with-the-file-that-shows-it', await text('main'));
     await shot('02-which-obligations-apply');
 
-    const gap = await personRuns('shop', GAP, GAPS);
+    const gap = await personRuns('shop', GAP, { controls: [...GAPS.controls, WITH_A_KEY] });
     check(gap.run.end === 'report' && onlyReport('repo-gap-review', gap.was), '1g-the-gap-review-writes-its-report-and-nothing-else', JSON.stringify(gap));
     check((await openReport(GAP)) === true && (await text('[data-finding="CTRL-TENANT-01"]'))?.includes('src/orders.ts:1') === true, '1h-its-report-opens-on-the-gap-with-its-place', await text('[data-report]'));
     claimsNothing('1i-the-gap-review-claims-nothing', 'shop', reports('shop').find((f) => f.includes('repo-gap-review')));
     await shot('03-the-gap-review');
+    const LEFT_OUT = '[data-finding="CTRL-APP-01"]', said = [await text('[data-report-left-out]') ?? '', await text(LEFT_OUT) ?? ''];
+    const inFile = readFileSync(join(folders.shop, '.ai', 'compliance', 'reports', reports('shop').find((f) => f.includes('repo-gap-review'))), 'utf8');
+    check(said[0].includes('Genie left out the words of one finding, because they may hold a secret: src/pay.ts:1.') && said[1].includes('because it may hold a secret (src/pay.ts:1)') && said[1].includes('This payment is started without a limit') && !`${said}${inFile}`.includes(MADE_UP), '1i2-a-key-is-not-saved-and-the-page-says-where', JSON.stringify(said));
+    for (const width of [1440, 480]) for (const look of ['light', 'dark']) {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+        await page((t) => { document.documentElement.classList.toggle('dark', t === 'dark'); document.documentElement.setAttribute('data-theme', t); }, look);
+        await sleep(500);
+        await page((s) => document.querySelector(s)?.scrollIntoView({ block: 'end' }), LEFT_OUT);
+        await shot(`03-a-key-was-left-out-${width}-${look}`);
+        await page((s) => document.querySelector(s)?.scrollIntoView({ block: 'center' }), '[data-report-left-out]');
+        await shot(`03-a-key-was-left-out-top-${width}-${look}`);
+    }
+    await page(() => { document.documentElement.classList.remove('dark'); document.documentElement.setAttribute('data-theme', 'light'); });
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+    await press('[data-report-left-out] [data-action="open-place"]');
+    check((await waitFor('[data-file-tab="src/pay.ts"]')) === true, '1i3-its-place-opens-the-file', await text('main'));
+    await shot('03-a-key-was-left-out-its-file');
+    await openTab('shop');
 
     let chosen = [];
     // The agent names an owner too: that is nobody's word, so it must not be in the plan.
