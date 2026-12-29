@@ -40,8 +40,8 @@ const inspectionError = (error: unknown): string => {
 
 /**
  * A FILE'S NUMBERS TELL ITS VERSIONS APART ONLY ONCE THE CLOCK HAS MOVED PAST ITS TIMES (Tynn #1487). Measured on Windows: two writes of
- * one size up to 3.2 ms apart left dev, ino, size and both times the same, for good, and while a file was written without pause its
- * time stood still for about 10 to 16 ms. So a file is taken to be settled when its newest time is SETTLED_MS old at the moment it is
+ * one size up to 6.7 ms apart left dev, ino, size and both times the same, for good, and while a file was written without pause its
+ * time stood still for about 16 ms (67 ms at most, on a busy machine). So a file is taken to be settled when its newest time is SETTLED_MS old at the moment it is
  * looked at: several of those steps, since a machine with a slower one was not measured. Every later write then has another time.
  *
  * Not known from here: a file system that keeps coarser times. One whose newest time is a whole second is taken for such a one and
