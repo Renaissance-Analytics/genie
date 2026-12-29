@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addressOf, routeOfAddress, slugsFor, type AddressContext } from '../src/core/address.js';
+import { addressOf, addressed, routeOfAddress, slugsFor, type AddressContext } from '../src/core/address.js';
 
 /**
  * GENIE ADDRESSES ARE genie://{workstation}/{workspace-slug}/{tab} (the owner, 2026-10-19: "this whole address is wrong.
@@ -41,6 +41,20 @@ describe('slugsFor — a workspace by its project name, unique, never a reserved
     it('two workspaces with one name: the second gets -2', () => {
         const two = slugsFor([{ id: 'a', name: 'Fancy', path: '/a' }, { id: 'b', name: 'Fancy', path: '/b' }]);
         expect([...two.values()]).toEqual(['fancy', 'fancy-2']);
+    });
+
+    it('a hibernated one keeps its place, so nobody’s number moves (Tynn #1285)', () => {
+        const all = ['a', 'b', 'c', 'd'].map((id) => ({ id, name: 'web', path: `/${id}` })), before = slugsFor(all);
+        for (const asleep of [['a'], ['b'], ['d'], ['a', 'b'], ['a', 'c'], ['a', 'b', 'c', 'd']]) {
+            const now = addressed({ workspaces: all.filter((w) => !asleep.includes(w.id)), hibernatedWorkspaces: all.flatMap((w, place) => (asleep.includes(w.id) ? [{ ...w, place }] : [])) });
+            expect(slugsFor(now), asleep.join()).toEqual(before);
+        }
+    });
+
+    it('an older host says no place: after the others, each once', () => {
+        const [a, b] = [{ id: 'a', name: 'web', path: '/a' }, { id: 'b', name: 'web', path: '/b' }];
+        expect(addressed({ workspaces: [b], hibernatedWorkspaces: [a, b] }).map((w) => w.id)).toEqual(['b', 'a']);
+        expect(addressed({ workspaces: [a, b] }).map((w) => w.id)).toEqual(['a', 'b']);
     });
 });
 

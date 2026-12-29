@@ -31,6 +31,7 @@ import { useDashboardFilter, useNeedsYouFilter } from '../dashboard-filter.js';
 import { DAY_MS, deckBand, dismissableOlderThan, dismissableStale, signalStrip, type DeckItem, type SignalAction, type SignalKind, type SignalState } from '../../core/deck.js';
 import type { ApprovalAnswering } from '../../core/approval-answering.js';
 import { groupWaiting, needsYouChipCount, needsYouRows, waitingBadges, withoutGone, type WaitingBadge, type WaitingKind } from '../../core/waiting.js';
+import { firstCouncilDeckId } from '../../core/council-deck.js';
 import { DeckRow, type RowProps } from './DeckRow.js';
 import type { RefusedAnswer } from '../../core/sent-answers.js';
 import { activityTabCounts, type ActivityFilter } from '../../core/activity.js';
@@ -238,7 +239,7 @@ function WaitingItems({ owner, items, row }: { owner: string; items: readonly De
     return (
         <div data-waiting-items={owner} className={`${OPENED} border-b border-[var(--border-1)] bg-[var(--bg-1)]`}>
             <div className="ml-5 border-l-2 border-[var(--accent)]/50">
-                {items.map((item) => <DeckRow key={item.id} item={item} {...row} />)}
+                {items.map((item) => <DeckRow key={firstCouncilDeckId(item.id)} item={item} {...row} />)}
             </div>
         </div>
     );

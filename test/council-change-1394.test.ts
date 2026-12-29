@@ -220,7 +220,7 @@ describe('the person’s answer', () => {
         const [item] = r.items();
         const request = item!.id.split(':')[1]!;
         // As the write leaves it, with nothing said yet.
-        await r.councils.desk.change(r.council.id, { request, by: 'agent-a', add: [{ agent: 'agent-d', subjects: { ui: ['style'] } }], remove: [], change: [] }, () => true);
+        await r.councils.desk.change(r.council.id, { request, by: 'agent-a', add: [{ agent: 'agent-d', subjects: { ui: ['style'] }, asked: {} }], remove: [], change: [] }, () => true);
         r.restart();
         await r.genie().notices.tick();
         expect(r.items()).toEqual([]);
@@ -268,7 +268,7 @@ describe('the person’s answer', () => {
             const r = await rig(), keys = [...r.kept.keys()].filter((k) => k.startsWith('council/ballot/'));
             const away: { mockRestore(): void }[] = [];
             failsOnce(r, () => { away.push(vi.spyOn(r.store(), 'members').mockImplementation(() => { throw new Error('the file is held'); })); });
-            const change = { request: 'r1', by: 'agent-a', add: [{ agent: 'agent-d' }], remove: ['agent-c'], change: [] };
+            const change = { request: 'r1', by: 'agent-a', add: [{ agent: 'agent-d', asked: {} }], remove: ['agent-c'], change: [] };
             await expect(r.councils.desk.change(r.council.id, change, () => true)).rejects.toThrow('the disk is full');
             for (const spy of away) spy.mockRestore();
             expect(r.kept.has(keyOf(r, 'agent-d'))).toBe(true);

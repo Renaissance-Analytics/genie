@@ -1,8 +1,9 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
 import { CLAUDE_SIGNS_IN_IN_THE_BROWSER } from '../core/claude-accounts.js';
 import type { AccountMethod, ProviderAccountHome } from '../core/accounts.js';
 import { providerLogin } from '../core/provider-login.js';
+import { removeScratch } from './scratch-area.js';
 import type { TerminalHost } from './terminal-host.js';
 
 /**
@@ -62,6 +63,8 @@ export interface LoginHostOptions {
     workspaceId?: string | undefined;
     /** The folder a login's throwaway folder is made in: this process's scratch under Genie's root (scratch-area.ts), never the OS temp. */
     scratch: () => string;
+    /** Where a throwaway folder that could not be removed is said. */
+    log?: (line: string) => void;
 }
 
 interface Live {
@@ -145,7 +148,7 @@ export class LoginHost {
         try {
             opened = this.#options.terminals.open({ workspaceId: this.#options.workspaceId ?? OS_WORKSPACE, cwd: scratch, command, shell: true, limited: false });
         } catch (error) {
-            rmSync(scratch, { recursive: true, force: true });
+            this.#remove(provider, scratch);
             return { ok: false, reason: `The ${known?.name ?? provider} login could not start: ${(error as Error).message}` };
         }
         const live: Live = { key, provider, ...(resolvedId !== undefined ? { accountId: resolvedId } : {}), terminalId: opened.id, scratch };
@@ -171,10 +174,14 @@ export class LoginHost {
         for (const live of [...this.#live.values()]) { this.#live.delete(live.key); this.#release(live); }
     }
 
-    /** The one place a sign-in's terminal and folder are removed, whichever way the step ended. */
+    /** The one place a sign-in's terminal and folder are removed, whichever way the step ended. It never throws: how the step ended stands, whatever its folder does (Tynn #1362). */
     #release(live: Live): void {
         try { this.#options.terminals.close(live.terminalId); } catch { /* already gone */ }
-        rmSync(live.scratch, { recursive: true, force: true });
+        this.#remove(live.provider, live.scratch);
+    }
+
+    #remove(provider: string, scratch: string): void {
+        removeScratch(scratch, `sign-in to ${provider}`, (line) => { this.#options.log?.(line); });
     }
 
     #route(live: Live): string {

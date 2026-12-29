@@ -282,6 +282,8 @@ export const REMOTE_METHODS = [
     'window.view',
     // A write to genie-host's registry, by main's window registry (Tynn #1007, 2g-4e): main's own client only.
     'registry.write',
+    // What a window's own passes put into a project.json, written by genie-host (Tynn #1370): main's own client only.
+    'projectJson.write',
     // genie-host asks Tynn again whether it is signed in: the machine woke, or an agent found IssueWatch signed out (Tynn #959).
     'tynn.recheck',
     ...LOCAL_FILES_METHODS,
@@ -566,6 +568,7 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'approvals.gate': 'local',
     'window.view': 'local',
     'registry.write': 'local',
+    'projectJson.write': 'local',
     'tynn.recheck': 'local',
     ...Object.fromEntries(LOCAL_FILES_METHODS.map(method => [method, 'local'])) as Record<LocalFilesMethod, 'local'>,
     ...Object.fromEntries(LOCAL_DRAFT_METHODS.map(method => [method, 'local'])) as Record<LocalDraftMethod, 'local'>,
@@ -849,7 +852,10 @@ export function filterSnapshotForWorkspace<T extends { agents?: readonly { works
     return {
         ...(s.agents ? { agents: s.agents.filter((a) => a.workspaceId === workspaceId) } : {}),
         ...(s.workspaces !== undefined ? { workspaces: s.workspaces === null ? null : s.workspaces.filter((w) => w.id === workspaceId) } : {}),
-        ...(s.hibernatedWorkspaces ? { hibernatedWorkspaces: s.hibernatedWorkspaces.filter((w) => w.id === workspaceId) } : {}),
+        ...(s.hibernatedWorkspaces ? {
+            // Not where it stands among them all: that counts the others.
+            hibernatedWorkspaces: s.hibernatedWorkspaces.filter((w) => w.id === workspaceId).map((w) => Object.fromEntries(Object.entries(w).filter(([key]) => key !== 'place'))),
+        } : {}),
         ...(s.deckItems !== undefined ? { deckItems: s.deckItems === null ? null : s.deckItems.filter((d) => d.workspaceId === workspaceId) } : {}),
         ...(s.signals !== undefined ? { signals: { ...QUIET_SIGNALS } } : {}),
         ...(s.workstation !== undefined ? { workstation: s.workstation } : {}),

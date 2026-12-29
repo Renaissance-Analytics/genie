@@ -42,6 +42,7 @@ import { ToastColumn } from './components/ToastColumn.js';
 import { NoticeToastStack, useNoticeToasts } from './components/NoticeToasts.js';
 import type { OutsideExchange } from '../core/outside-comms.js';
 import { type SignalAction, earlierRuns, needsYouCount, type DeckItem } from '../core/deck.js';
+import { dismissedByTime } from '../core/genie-notices.js';
 import type { RefusedAnswer } from '../core/sent-answers.js';
 import type { LiveSession } from '../core/roster.js';
 import { turnNamed, turnStopOffered } from '../core/agent-view.js';
@@ -119,6 +120,7 @@ import type { GAppListing, GAppsApi } from '../core/gapps.js';
 import { dndHeader, dndToggleAction } from '../core/dnd-header.js';
 import { onlyLook, onlyLookWords, type OnlyLook } from '../core/only-look.js';
 import { OnlyLookLine, OnlyLookProvider, useOnlyLook } from './only-look.js';
+import { useWeighBy, WeighContext } from './request-weights.js';
 import { insteadOfButton } from './start-fix.js';
 import type { StartFailure } from '../core/claude-start-failure.js';
 
@@ -335,6 +337,9 @@ export interface ShellProps {
     /** An agent is writing a file you have dirty (§4.3): the ask, and its lifting. */
     onPauseAgent?: ((agent: string, path: string) => void) | undefined;
     onResumeAgent?: ((agent: string, path: string) => void) | undefined;
+    /** The workspace whose page this window was on, by its name, once it was removed from Genie (Tynn #1371). */
+    workspaceGone?: string | null | undefined;
+    onDismissWorkspaceGone?: (() => void) | undefined;
     /** The dock's notice after a pin (§4.4): a handoff or a refusal, one line under the title bar. */
     dockNotice?: DockNotice | null | undefined;
     onDismissDockNotice?: (() => void) | undefined;
@@ -594,6 +599,8 @@ function ShellBody({
     onBringBackFiles,
     onPauseAgent,
     onResumeAgent,
+    workspaceGone = null,
+    onDismissWorkspaceGone,
     dockNotice = null,
     onDismissDockNotice,
     onFilesDirtyChange,
@@ -748,7 +755,7 @@ function ShellBody({
     const chatHas = !narrow.parts.chatFolded || over === 'chat' ? `approval:${chatThread?.agentId ?? ''}` : null;
     const cardAlerts = alertToasts?.filter((t) => t.deckId === undefined || !(onPage.has(t.deckId) || t.deckId === chatHas || (!scoped && toastIds.has(t.deckId))));
     const notices = useNoticeToasts(cardItems, onBoard, features.settings.values?.do_not_disturb === true, (item) => {
-        if (!readOnly && item.answer.kind === 'inline' && item.answer.options.some((o) => o.id === 'dismiss')) onAnswerDeckItem(item, 'dismiss');
+        if (!readOnly && dismissedByTime(item)) onAnswerDeckItem(item, 'dismiss');
     });
     const inToast = (agentId: string): boolean => !scoped && toastIds.has(`approval:${agentId}`);
     // The open workspace's agents' activity feeds, kept live by the host's pushes — its Dashboard's lanes.
@@ -982,11 +989,13 @@ function ShellBody({
     } : { apps: [] as readonly GAppListing[] }), [gapps, pickGappFolder, gappList, refreshGapps, onScreenId, onScreenName]);
 
     const dndView = dndHeader(features.settings.values);
+    const weigh = useWeighBy(readOnly ? undefined : councils);
 
     return (
         <WorkspaceColorsContext.Provider value={colorMap}>
         <TynnTooOldContext.Provider value={tynnTooOld}>
         <ApprovalsBehindContext.Provider value={behind}>
+        <WeighContext.Provider value={weigh}>
         <div className="flex h-full flex-col bg-[var(--bg-0)] text-[var(--fg-1)]">
             <TitleBar
                 route={scoped ? route : address ?? route}
@@ -1042,6 +1051,15 @@ function ShellBody({
             {/* A workspace's background processes or sites, from its row's indicator (Genie 1's modals). */}
             {runtimeModal && runtimeWorkspace && (!scoped || runtimeModal.kind === 'sites') ? (
                 <WorkspaceRuntimeModal guest={siteGuest} shared={scoped ? sharedSites ?? { sites: [], refusal: null } : undefined} kind={runtimeModal.kind} workspace={runtimeWorkspace} data={features} onAction={onFeature} onClose={() => setRuntimeModal(null)} />
+            ) : null}
+
+            {/* THE WORKSPACE THIS WINDOW WAS ON IS GONE (Tynn #1371): said until it is closed, for the person may not be looking now. */}
+            {workspaceGone !== null ? (
+                <div role="status" data-workspace-gone="" className="flex min-h-8 shrink-0 items-center gap-3 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-4 py-1 text-[12px] text-[var(--fg-2)]">
+                    <Icon name="circle-alert" size="xs" className="text-[var(--warning)]" />
+                    <span className="min-w-0 flex-1 break-words">{workspaceGone} was removed from Genie, so this window went to the Dashboard.</span>
+                    <Button variant="ghost" size="xs" icon="x" type="button" data-action="dismiss-workspace-gone" aria-label="Dismiss" onClick={() => onDismissWorkspaceGone?.()} className="h-auto p-0 text-[var(--fg-4)] hover:bg-transparent hover:text-[var(--fg-2)]" />
+                </div>
             ) : null}
 
             {/* THE DOCK'S NOTICE (§4.4): a second pin replaces the first VISIBLY; a refusal says why and offers pop-out. */}
@@ -1676,6 +1694,7 @@ function ShellBody({
                 </div>
             </div>
         </div>
+        </WeighContext.Provider>
         </ApprovalsBehindContext.Provider>
         </TynnTooOldContext.Provider>
         </WorkspaceColorsContext.Provider>

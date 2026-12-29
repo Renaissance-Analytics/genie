@@ -30,7 +30,7 @@ export async function endCouncilRigs(): Promise<void> {
     for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 }
 
-export async function councilPageRig(over: { charter?: Partial<NewCharter>; workflow?: Partial<NewWorkflow>; empty?: true; check?: OwnerCheck } = {}) {
+export async function councilPageRig(over: { charter?: Partial<NewCharter>; workflow?: Partial<NewWorkflow>; empty?: true; check?: OwnerCheck; /** Whether the keychain keeps this one. */ keeps?: (name: SecretName) => boolean } = {}) {
     const home = mkdtempSync(join(tmpdir(), 'genie-council-page-'));
     dirs.push(home);
     const kept = new Map<string, string>();
@@ -38,12 +38,14 @@ export async function councilPageRig(over: { charter?: Partial<NewCharter>; work
         agents: new Map(['a', 'b', 'c', 'd'].map((n) => [`agent-${n}`, { id: `agent-${n}`, name: `name-${n}`, provider: n === 'b' ? 'codex' : 'claude', workspaceId: `ws-${n}` }])),
         owner: { kind: 'person', id: PERSON } as CouncilOwner, now: Date.parse('2026-12-01T10:00:00Z'), stopped: null as string | null, checked: 0,
         env: async (_workspace: string): Promise<readonly (readonly [string, string])[]> => [],
+        /** A new vote weight on a card that waits (Tynn #1288); a test that has such cards sets it. */
+        weigh: async (_item: string, _member: string, _was: number, _weight: number): Promise<void> => { throw new Error('no card waits in this test'); },
     };
     const councils = new HostCouncils({
         home, ...(over.check ? { ownerCheck: over.check } : {}), registered: (id) => world.agents.has(id), owner: () => world.owner, now: () => world.now, log: () => {}, env: (workspace) => world.env(workspace),
         keychain: {
             get: async (name: SecretName): Promise<KeychainRead> => (kept.has(name) ? { kind: 'value', value: kept.get(name)! } : { kind: 'missing' }),
-            set: async (name: SecretName, value: string): Promise<KeychainResult> => { kept.set(name, value); return { ok: true }; },
+            set: async (name: SecretName, value: string): Promise<KeychainResult> => { if (over.keeps?.(name) === false) return { ok: false, reason: 'it was written, but it is not there when it is read back' }; kept.set(name, value); return { ok: true }; },
             delete: async (name: SecretName): Promise<KeychainResult> => { kept.delete(name); return { ok: true }; },
         },
     });
@@ -51,7 +53,7 @@ export async function councilPageRig(over: { charter?: Partial<NewCharter>; work
     const page = new CouncilPage({
         store: () => councils.existing(), create: () => councils.store(), desk: councils.desk, proofs: councils.proofs, owner: () => world.owner, stopped: () => world.stopped, check: async () => { world.checked += 1; world.stopped = null; },
         saveCopy: () => councils.saveCopy(), setAside: () => councils.setAside(),
-        agent: (id) => world.agents.get(id) ?? null, agents: () => [...world.agents.values()], workspaces: () => [{ id: 'ws-a', slug: 'ui' }, { id: 'ws-b', slug: 'api' }, { id: 'ws-c', slug: 'docs' }], env: (workspace) => world.env(workspace),
+        agent: (id) => world.agents.get(id) ?? null, agents: () => [...world.agents.values()], weigh: (...args) => world.weigh(...args), workspaces: () => [{ id: 'ws-a', slug: 'ui' }, { id: 'ws-b', slug: 'api' }, { id: 'ws-c', slug: 'docs' }], env: (workspace) => world.env(workspace),
     });
     const store = () => councils.store();
     const council = over.empty ? null : await store().createCouncil({ name: 'UI kit', domain: 'the UI kit', subjects: ['style', 'icons'], charter: charter(over.charter) });
