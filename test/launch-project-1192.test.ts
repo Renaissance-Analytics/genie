@@ -22,11 +22,12 @@ import { CUT_TURN, type ShellLines } from '../src/core/shell-lines.js';
 const own = vi.hoisted(() => ({ home: '' }));
 vi.mock('../src/main/paths.js', async (original) => ({ ...await original<typeof import('../src/main/paths.js')>(), userHome: () => own.home }));
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
+import { rmHomeSync } from './helpers/mail.js';
 
 const tick = (ms = 0): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const noProcessTree: ProcessTree = { snapshot: () => [], killTree: (pids) => ({ killed: pids.length, refused: false }) };
 const roots: string[] = [];
-afterAll(() => { for (const d of roots) rmSync(d, { recursive: true, force: true }); });
+afterAll(() => { for (const d of roots) rmHomeSync(d, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
 let root = '', ws = '', account = '';
 const THREAD = '11111111-2222-4333-8444-555555555555';
 const put = (path: string, text: string) => { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, text); return path; };
@@ -323,9 +324,9 @@ describe('a Claude agent in a project that brings a plugin', () => {
             const claude: ProcessInfo = { pid: CLAUDE, ppid: 1, started: 5, name: 'claude' };
             const bare = (more: Partial<ConstructorParameters<typeof SessionHost>[0]> = {}) => {
                 host = new SessionHost({
-                    userData: join(root, 'data'), driverFor, currentRecord: () => record, untrustedNow: () => untrusted, untrustedFilesFor: async () => (untrusted ? FILES : null), withoutProjectFilesFor: async () => FILES, pluginGuard: new PluginGuardMemory(book()),
-                    administratorsPolicy: async () => ({ override: null, shell: null, ...(bypass === null ? {} : { bypass }) }),
-                    processTree: { snapshot: () => { order.push('list'); return table; }, killTree: (pids) => ({ killed: pids.length, refused: false }) }, ...more,
+                    userData: join(root, 'data'), driverFor, processTree: { snapshot: () => { order.push('list'); return table; }, killTree: (pids) => ({ killed: pids.length, refused: false }) },
+                    currentRecord: () => record, untrustedNow: () => untrusted, untrustedFilesFor: async () => (untrusted ? FILES : null), withoutProjectFilesFor: async () => FILES, pluginGuard: new PluginGuardMemory(book()),
+                    administratorsPolicy: async () => ({ override: null, shell: null, ...(bypass === null ? {} : { bypass }) }), ...more,
                 });
             };
             const call = { toolCall: { toolCallId: 'c1', title: 'Bash: ls', rawInput: { command: 'ls' } }, options: [{ optionId: 'allow_once', name: 'Allow once', kind: 'allow_once' }, { optionId: 'reject_once', name: 'Deny', kind: 'reject_once' }] };
@@ -1146,6 +1147,8 @@ describe('a Claude agent in a project that brings a plugin', () => {
             });
 
             it.each(['ask', 'all'] as const)('its program could not be started, under "%s": what the agent was given is kept, and the words of the driver are the reason until Genie knows a better one', async (setting) => {
+                // Genie knows a better one where no Claude Code is installed, so this does not depend on the machine it runs on.
+                vi.stubEnv('GENIE2_CLAUDE_BINARY', process.execPath);
                 if (setting === 'all') questions();
                 await start(setting);
                 await gaveNow('first');
@@ -1155,6 +1158,7 @@ describe('a Claude agent in a project that brings a plugin', () => {
                 runs[0]!.events.onExit!(null, null);
                 await vi.waitFor(() => { expect(drafts()).toHaveLength(1); });
                 expect(failure()).toBe('failed to spawn: spawn EACCES');
+                vi.unstubAllEnvs();
                 expect([said(KEPT), said(UNSURE), runs.length]).toEqual([1, 0, 1]);
             });
 

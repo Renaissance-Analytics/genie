@@ -19,6 +19,7 @@ import { SessionEngineServer } from '../src/main/session-engine-server.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
 import { Store } from '../src/main/store.js';
 import { followToolSetting, withToolSetting } from '../src/main/tool-setting.js';
+import { rmHomeSync } from './helpers/mail.js';
 
 /**
  * TYNN #1192, THE TOOL SETTING ON A RUNNING SESSION. The driver has a mode for a file's own shell lines, `run` or `block`.
@@ -510,7 +511,7 @@ describe('where it is wired', () => {
             expect(told).toHaveLength(1);
         } finally {
             own.knowledge.close();
-            rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+            rmHomeSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
         }
     });
 

@@ -44,6 +44,6 @@ try {
     console.log('PASS real Windows Codex inherits both exact toolchain variables; unrelated parent secret withheld; no model prompt or login.');
 } finally {
     const stopped = await driver.stop({ graceMs: 0 });
-    assert.equal(stopped.empty, true, 'owned Codex/MCP process tree is empty');
+    assert.equal(stopped.treeEmpty, true, 'owned Codex/MCP process tree is empty');
     // Leave the fresh VM-only fixture for failed-run diagnosis; the runner restores its snapshot next run.
 }

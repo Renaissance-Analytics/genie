@@ -444,7 +444,7 @@ describe('the lists of plugins, for a driver that has the guard', () => {
         expect(review).not.toContain('permissionPrompts');
         expect(REVIEW_TOOLS).toEqual(['Read', 'Grep', 'Glob']);
         expect(places('new ClaudeDriver(').find(({ name }) => name.includes('usage'))!.after.slice(0, 200)).toContain('settingSources: []');
-        const hosts = places('new SessionHost({');
+        const hosts = places('new SessionHost(');
         expect(hosts.map(({ name }) => name).sort()).toEqual(['main/doctor-run.ts', 'main/doctor.ts', 'main/genie-host.ts']);
         for (const { name, after } of hosts) expect(after.slice(0, 700), name).toContain('...pluginGuardOption(');
         // Each way to a driver in there goes through the one launch that makes them.
