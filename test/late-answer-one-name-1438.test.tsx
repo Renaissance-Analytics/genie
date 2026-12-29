@@ -44,6 +44,7 @@ const hear = (link: string, text: string): void => {
         const value = (v: unknown): void => emit(link, { kind: 'result', id: frame.id, ok: true, value: v });
         if (frame.method === 'features.snapshot') value(sent(link.split('#')[0]!));
         else if (frame.method === 'snapshot') value(estate);
+        else if (frame.method === 'workspaces.listRepos') value({ ok: true, repos: [] });
         else if (frame.method === 'features.act') asked.push({ link, id: frame.id });
     });
 };
@@ -51,7 +52,7 @@ const listen = <L,>(set: Set<L>) => (l: L) => { set.add(l); return () => { set.d
 function desktop(): GenieBridge {
     let dials = 0;
     return {
-        snapshot: async () => ({ ...estate, deckItems: [] }), subscribe: () => () => {}, agentDetail: () => new Promise(() => {}), subscribeAgent: () => () => {}, workspaces: {}, agents: {}, files: NO_FILES, terminals: NO_TERMINALS, updates: NO_UPDATES,
+        snapshot: async () => ({ ...estate, deckItems: [] }), subscribe: () => () => {}, agentDetail: () => new Promise(() => {}), subscribeAgent: () => () => {}, workspaces: { listRepos: async () => ({ ok: true, repos: [] }) }, agents: {}, files: NO_FILES, terminals: NO_TERMINALS, updates: NO_UPDATES,
         takeOver: () => new Promise(() => {}), features: { ...NO_FEATURES, snapshot: async () => sent('own') },
         deviceLink: { hosts: async () => [FIRST, SECOND], open: async (url: string) => ({ ok: true, channel: `${url}#${++dials}` }), adopt: async () => true, forget: async () => {} },
         tynnNetwork: { onMessage: listen(messages), onClosed: listen(new Set()), send: hear, close: () => {}, workstations: () => new Promise(() => {}) },
@@ -64,7 +65,7 @@ async function until(done: () => boolean, why: () => string): Promise<void> {
         await act(async () => { await new Promise((r) => { setTimeout(r, 10); }); });
     }
 }
-const mark = () => props()?.features.settings?.values?.mark;
+const mark = () => props()?.features?.settings.values?.mark;
 const connect = async (url: string) => {
     await act(async () => { props()!.remoteConnect!.onConnect({ host: url, pin: '', label: '' }); });
     await until(() => mark() === url && (props()!.snapshot.deckItems ?? []).length === 1, () => `the window shows "${String(mark())}", not ${url}`);
