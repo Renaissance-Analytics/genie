@@ -20,12 +20,12 @@ const DONE_MS = 8_000;
  * would do first, with a yes and Cancel (Tynn #1226). `onFix` absent, or `instead`, = this window may not: no button.
  *
  * It stands in the chat and on the agent's page at once: both say that it is under way, and so does every other window while the
- * host updates or installs the program it needs (`programAtWork`, Tynn #1285). What came of it is said where it was pressed.
+ * host updates or installs the program it needs (`programsAtWork`, Tynn #1285). What came of it is said where it was pressed.
  */
-export function StartFailureCard({ agentId, failure, programAtWork, onFix, instead }: { readonly agentId?: string | undefined; readonly failure: StartFailure; /** The program the host is updating or installing now. */ readonly programAtWork?: string | undefined; /** What to do, or who can, said where the button would be: it cannot be done from here (Tynn #1220). */ readonly instead?: string | undefined; readonly onFix?: ((fix: StartFix) => Promise<StartFixAnswer>) | undefined }) {
+export function StartFailureCard({ agentId, failure, programsAtWork, onFix, instead }: { readonly agentId?: string | undefined; readonly failure: StartFailure; /** The programs the host is updating or installing now. */ readonly programsAtWork?: readonly string[] | undefined; /** What to do, or who can, said where the button would be: it cannot be done from here (Tynn #1220). */ readonly instead?: string | undefined; readonly onFix?: ((fix: StartFix) => Promise<StartFixAnswer>) | undefined }) {
     const { fix, label, busy } = startFixOf(failure);
     const own = useId(), of = agentId ?? own;
-    const running = useHostWork('agent.start-fix', of).on, underWay = programAtWork !== undefined && programAtWork === PROGRAM[fix];
+    const running = useHostWork('agent.start-fix', of).on, program = PROGRAM[fix], underWay = program !== undefined && programsAtWork?.includes(program) === true;
     const [refused, setRefused] = useState<string | null>(null);
     const [ask, setAsk] = useState<StartFixAsk | null>(null);
     const [done, setDone] = useState<string | null>(null);

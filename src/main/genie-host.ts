@@ -10,6 +10,8 @@ import { personMailPort, settingsMailKeep } from './feature-mail.js';
 import { pictureFetch } from './mail-pictures.js';
 import { launcherToolchain } from './launcher-toolchain.js';
 import { FeatureCallers } from './feature-callers.js';
+import { WorkLanes } from './work-lanes.js';
+import { PACKAGES } from './toolchain-lanes.js';
 import { nativeFeatureToolchain, adoptFeatureEnvironment, restoreHostEnvironment } from './feature-native-toolchain.js';
 import { applyStartupUpdates, START_PROVIDERS } from './startup-updates-host.js';
 import { CliReadings, FOLDER_WAIT_MS, MESSAGE_WAIT_MS, READING_END_MS } from '../core/cli-readings.js';
@@ -307,7 +309,7 @@ import { PhpPatchNotices } from './php-patch-keeper.js';
 import { keptProcessesUnder, programsUnder } from './patch-replace.js';
 import { langsOf } from './feature-toolchain.js';
 import { appSenderId, appSenderLabel, type AppMessageMeta, type AppSource } from '../core/app-inbox.js';
-import { installPlaywrightBrowsers, nodePlaywrightFs, readyOnDisk } from './playwright-browsers.js';
+import { nodePlaywrightFs, readyOnDisk } from './playwright-browsers.js';
 import { PLAYWRIGHT_AUTO_INSTALL_ENV, autoInstallEnabled } from '../core/playwright-managed.js';
 import { applyPlaywrightEnv, nodeToolchainFs, processEnv } from './toolchain-ops.js';
 import { playwrightServerPort } from './playwright-server.js';
@@ -725,6 +727,8 @@ async function main(): Promise<void> {
     // One installed since this host began is found, and started, on the PATH Windows has saved.
     const savedPath = new SavedPath({ platform: process.platform as 'win32' | 'darwin' | 'linux', env: processEnv, run: execFileRunner, now: Date.now });
     const measureProvider = (provider: AcpProvider) => savedPath.check(() => checkProviderHealth(provider, realProviderHealthPorts(execFileRunner), accounts.activeFor(provider)), (health) => health.fault === 'missing');
+    // WHAT MAY NOT RUN BESIDE WHAT ON THIS MACHINE'S TOOLS (Tynn #1369): one for the whole host. Whoever waits is told for what.
+    const toolLanes = new WorkLanes((says) => { hostFeatures?.laneSays(says); }, (line) => { lifecycleLog(line); });
     /** A toolchain whose update or repair of an agent CLI has it to itself. */
     const withCliReadings = (toolchain: ReturnType<typeof nativeFeatureToolchain>): ReturnType<typeof nativeFeatureToolchain> => ({
         ...toolchain,
@@ -756,7 +760,7 @@ async function main(): Promise<void> {
         // The host's own HTTPS (host-https-fetch.ts: the OS's roots and proxy routes), never Node's plain fetch.
         const startupMemory = await proxyMemory;
         const startupRoutes = (url: string) => startupMemory?.routesFor(url) ?? [{ kind: 'direct' as const }];
-        const startupToolchain = nativeFeatureToolchain({ home, providerHealth: startupHealth, busy: () => {},
+        const startupToolchain = nativeFeatureToolchain({ home, lanes: toolLanes, providerHealth: startupHealth, busy: () => {},
             download: featureDownload({ proxyRoutes: startupRoutes }),
             activity: async () => ({ sessions: [], processes: [], engines: [] }) });
         const startupSend = hostHttpsFetch({ proxyRoutes: startupRoutes, log: say });
@@ -2507,12 +2511,11 @@ async function main(): Promise<void> {
     // GENIE INSTALLS ITS PLAYWRIGHT BROWSERS ITSELF (Tynn #846): the stable set at launch when it has none, a version a
     // project pins when its agents start, a version an agent asks for. One at a time; quiet in the log; a failure is a Deck item.
     const playwrightToolchain = join(home, 'genie2-toolchain');
+    let toolchainReady: (toolchain: ReturnType<typeof nativeFeatureToolchain>) => void = () => {};
+    const toolchainBuilt = new Promise<ReturnType<typeof nativeFeatureToolchain>>((resolve) => { toolchainReady = resolve; });
     const playwrightInstaller = new PlaywrightInstaller({
-        install: (version, browsers) => installPlaywrightBrowsers(version, browsers, true, {
-            platform: process.platform as 'win32' | 'linux' | 'darwin', toolchainDir: playwrightToolchain, fs: nodePlaywrightFs(),
-            run: (binary, args, options) => execFileRunner(binary, args, { timeoutMs: 30 * 60_000, ...(options?.env ? { env: options.env } : {}) }),
-            progress: (step) => { if (step !== null) say(`playwright: ${step}`); },
-        }),
+        // Through the toolchain every other install goes through (Tynn #1369): the same version asked for in a window is this install.
+        install: async (version, browsers) => (await toolchainBuilt).playwright!.install(version, browsers, true),
         ready: () => readyOnDisk({ toolchainDir: playwrightToolchain, fs: nodePlaywrightFs() }),
         enabled: () => autoInstallEnabled(process.env[PLAYWRIGHT_AUTO_INSTALL_ENV]),
         // What Genie starts from now on uses the set just installed, without a restart (Tynn #845).
@@ -3255,7 +3258,7 @@ async function main(): Promise<void> {
     const downloadFeature = featureDownload({ proxyRoutes: url => (proxyMemoryNow?.routesFor(url) ?? [{ kind: 'direct' }]) });
     // TAILSCALE, LIVE (Tynn #748, #749): one installer per Install, read again on its own while Genie waits for it to be
     // installed or signed in, and remote access applied the moment it is connected: never a relaunch to notice it.
-    const tailscaleNow = tailscaleLive({ probe: () => getTailscaleStatus(), install: () => installTailscale({ download: url => downloadFeature(url) }),
+    const tailscaleNow = tailscaleLive({ probe: () => getTailscaleStatus(), install: () => toolLanes.run({ lanes: [PACKAGES], says: 'the Tailscale install', run: () => installTailscale({ download: url => downloadFeature(url) }) }),
         up: () => tailscaleUp(), online: () => remoteSwitch.apply(), changed: () => featureChanged(), say });
     void tailscaleNow.refresh();
     /*
@@ -3305,7 +3308,7 @@ async function main(): Promise<void> {
     // PHP'S CACHE FILES HAVE A LIMIT (Tynn #1245): looked at once the sites are up, then every hour. Only PHP on Windows keeps such files.
     const phpCache = process.platform === 'win32' ? new PhpCacheKeeper({ ...phpCacheInputs(home), log: (line) => { say(line); lifecycleLog(line); } }) : undefined;
     if (phpCache) keepPhpCache(phpCache);
-    const nativeToolchain = nativeFeatureToolchain({ home, cliDrain: hostCliDrain, cliReading: (provider, read) => cliReadings.run(provider, read), providerHealth, savedPath, ...(phpCache ? { phpCache } : {}), download: downloadFeature, busy: step => hostFeatures?.busy(step),
+    const nativeToolchain = nativeFeatureToolchain({ home, lanes: toolLanes, cliDrain: hostCliDrain, cliReading: (provider, read) => cliReadings.run(provider, read), providerHealth, savedPath, ...(phpCache ? { phpCache } : {}), download: downloadFeature, busy: step => hostFeatures?.busy(step),
         composerChanged: () => { void hostFeatures?.refreshComposer(); },
         newestCame: (tool) => { hostFeatures?.toolFound(tool); },
         languagesChanged: (langs) => { void hostFeatures?.refreshToolchain(langs).catch((error: unknown) => { say(`toolchain versions: ${String(error)}`); }); },
@@ -3362,6 +3365,7 @@ async function main(): Promise<void> {
         return provider !== undefined && providerHold.words(provider) !== null ? `Genie is already checking or updating ${providerName(provider)}; try again when that is done` : null;
     };
     const cliToolchain = withCliReadings(withCloudPrograms(nativeToolchain, cloudPrograms));
+    toolchainReady(nativeToolchain);
     const featureNative: typeof nativeToolchain = {
         ...cliToolchain,
         update: async (tool, ...rest) => { const held = heldTool(tool); return held !== null ? { kind: 'refused', reason: held } : cliToolchain.update(tool, ...rest); },
@@ -3427,7 +3431,8 @@ async function main(): Promise<void> {
             onChange: listener => featureGithub.onEvent(listener),
         },
         keyring: { view: () => featureKeyring.dump().view, notice: () => featureKeyring.dump().notice ?? null,
-            fix: async (elevate) => { await featureKeyring.call('fix', [elevate]); }, cancel: async () => { await featureKeyring.call('cancel', []); } },
+            // Only its install waits for the system's package manager.
+            fix: async (elevate) => { await featureKeyring.call('fix', [elevate && ((batch: Parameters<typeof elevate>[0]) => toolLanes.run({ lanes: [PACKAGES], says: 'the install of the keyring', run: () => elevate(batch) }))]); }, cancel: async () => { await featureKeyring.call('cancel', []); } },
         issueWatch: () => featureIssueWatch.panels(hostRegistry.listWorkspaces(), workspaceTynnProject, Date.now()),
         issueWatchRefresh: id => issueWatch.call('refresh', [id]), issueWatchSetRepo: (id, owner, repo, change) => issueWatch.call('setRepo', [id, owner, repo, change]),
         toolchain: featureNative,
