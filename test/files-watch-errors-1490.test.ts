@@ -20,10 +20,12 @@ vi.mock('node:fs', async (original) => ({ ...(await original<typeof import('node
 const real = createRequire(import.meta.url), watches = system.watches as Watching[];
 /** The worker's text on this thread: its `require` gives the stand-in, its port is this pair of functions. */
 const workerHere = (code: string, workerData: unknown) => {
-    const heard = new Map<string, (value: unknown) => void>();
+    const heard = new Map<string, (value: unknown) => void>(), before = watches.length;
     const parentPort = { postMessage: (m: unknown) => heard.get('message')?.(structuredClone(m)), on: () => {} };
     new Function('require', code)((id: string) => (id === 'node:worker_threads' ? { parentPort, workerData } : id === 'node:fs' ? { ...real('node:fs'), watch: system.watch } : real(id)));
-    const worker = { on: (event: string, does: (value: unknown) => void) => { heard.set(event, does); return worker; }, postMessage: () => {}, terminate: async () => 0 };
+    const worker = { on: (event: string, does: (value: unknown) => void) => { heard.set(event, does); return worker; }, postMessage: (m: unknown) => { if (m === 'close') ended(); }, terminate: async () => { ended(); return 0; } };
+    // A thread that ends takes its watch with it.
+    const ended = () => { for (const w of watches.slice(before, before + 1)) w.closed = true; };
     return worker as never;
 };
 const noWorker = (): never => { throw new Error('no workers here'); };
