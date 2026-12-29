@@ -2345,7 +2345,7 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
                     Sidebar, embedded in the page; its items sit left, the page on screen is aria-current="page", and they ring on
                     keyboard focus only. The Sidebar draws the <nav aria-label="Settings"> itself (`navLabel`), and `keyboardNav` makes
                     the items one tab stop that Up / Down / Home / End move through. The search box sits above it, outside the nav. */}
-                <div data-settings-sidebar="" className={`flex shrink-0 flex-col gap-3 overflow-auto border-r border-[var(--border-1)] py-3 ${narrow ? 'w-14 px-1.5' : 'w-56 px-2'}`}>
+                <div data-settings-sidebar="" className={`flex shrink-0 flex-col gap-3 overflow-auto border-r border-[var(--border-1)] pt-3 pb-[calc(0.75rem+var(--toast-clear,0px))] scroll-pb-[var(--toast-clear,0px)] ${narrow ? 'w-14 px-1.5' : 'w-56 px-2'}`}>
                     {narrow ? null : <Input data-settings-search type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search settings" leading={<Icon name="search" size="xs" />} />}
                     <Sidebar embedded navLabel="Settings" keyboardNav collapsed={narrow} className="w-full">
                         {navGroupsFor(access !== undefined).map((g) => (
@@ -2364,7 +2364,8 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
                         ))}
                     </Sidebar>
                 </div>
-                <div className="min-w-0 flex-1 overflow-auto">
+                {/* The menu and the page each end above the cards at the page's foot (ToastColumn.tsx; Tynn #1435). */}
+                <div className="min-w-0 flex-1 overflow-auto pb-[var(--toast-clear,0px)] scroll-pb-[var(--toast-clear,0px)]">
                     {/* One that may only look reads every value, and changes none (Tynn #1265); the menu and the search stay. */}
                     <OnlyLookLine className="px-6 pt-4" />
                     <LookOff>
