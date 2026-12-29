@@ -833,7 +833,8 @@ row_package-tracks() {
 need_tracks() { [ -f release/tracks/build.txt ] || block 'nothing was packaged per track (no release/tracks/build.txt): see the package-tracks row'; }
 # WHAT EACH PACKAGE HOLDS (Tynn #1058 L3; scripts/track-tree-check.mjs): the client and the browser no host.js in their
 # app.asar, no launcher and no Caddy; the host no app.asar and none of Tynn #437's leftovers, and all it runs with.
-row_packed-tree-client() { need_tracks && node scripts/track-tree-check.mjs release/tracks/trees client --asar-files release/tracks/packages/asar-files.json; }
+# The client people install has its fuses read back out of the program itself (check-fuses.mjs).
+row_packed-tree-client() { need_tracks && node scripts/track-tree-check.mjs release/tracks/trees client --asar-files release/tracks/packages/asar-files.json && node scripts/ci/check-fuses.mjs release/tracks/trees/client/genie-client; }
 row_packed-tree-browser() { need_tracks && node scripts/track-tree-check.mjs release/tracks/trees browser --asar-files release/tracks/packages/asar-files.json; }
 row_packed-tree-host() { need_tracks && node scripts/track-tree-check.mjs release/tracks/trees host; }
 # EVERY PACKAGE'S MANIFEST VERIFIES, EVERY FILE'S HASH MATCHES, A FLIPPED BYTE REFUSES (was update-metadata; the spec's track-manifest).

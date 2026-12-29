@@ -700,7 +700,7 @@ function Row-sign-plan-host { Need-Tracks; Run 'win-sign-plan host' { node scrip
 function Row-sign-plan-launcher { Need-Tracks; Run 'win-sign-plan launcher' { node scripts/win-sign-plan.mjs release/tracks/trees/launcher electron-builder.yml --package --check } }
 # WHAT EACH PACKAGE HOLDS (scripts/track-tree-check.mjs): no host.js in the client's or the browser's app.asar, no launcher
 # or Caddy there; no app.asar and none of Tynn #437's leftovers in the host, and everything it runs with.
-function Row-packed-tree-client { Need-Tracks; Run 'track-tree-check client' { node scripts/track-tree-check.mjs release/tracks/trees client --asar-files release/tracks/packages/asar-files.json } }
+function Row-packed-tree-client { Need-Tracks; Run 'track-tree-check client' { node scripts/track-tree-check.mjs release/tracks/trees client --asar-files release/tracks/packages/asar-files.json }; Run 'check-fuses' { node scripts/ci/check-fuses.mjs release/tracks/trees/client/genie-client.exe } }
 function Row-packed-tree-browser { Need-Tracks; Run 'track-tree-check browser' { node scripts/track-tree-check.mjs release/tracks/trees browser --asar-files release/tracks/packages/asar-files.json } }
 function Row-packed-tree-host { Need-Tracks; Run 'track-tree-check host' { node scripts/track-tree-check.mjs release/tracks/trees host } }
 # EVERY PACKAGE'S MANIFEST VERIFIES, EVERY FILE'S HASH MATCHES, A FLIPPED BYTE REFUSES (the spec's track-manifest).
