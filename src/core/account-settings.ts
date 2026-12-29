@@ -76,7 +76,7 @@ export function isYes(action: AccountsAction, asked?: AccountsAction): boolean {
 
 /** The offer-window choice (`switch_offer_windows`, S8), as the MultiSwitch shows it. */
 export const SWITCH_OFFER_WINDOW_CHOICES: ReadonlyArray<{ value: '5h' | 'weekly' | 'both'; label: string }> = [
-    { value: '5h', label: '5 h' },
+    { value: '5h', label: '5\u00a0h' },
     { value: 'weekly', label: 'Weekly' },
     { value: 'both', label: 'Both' },
 ];
