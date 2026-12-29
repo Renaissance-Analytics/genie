@@ -56,7 +56,7 @@ $Rows = @(
     'deps', 'electron-binary',
     'unit-build', 'unit',
     'build', 'seed', 'no-pty', 'smoke', 'layout', 'app-stopped',
-    'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'toolchain-remove', 'toolchain-cli-found', 'toolchain-offers', 'dashboard-notices', 'compliance-journey', 'chat-long-lines', 'chat-end', 'ftq-survives-restart',
+    'local-door-break', 'local-door', 'host-late-ready', 'files-watch', 'chat-drafts', 'gapp-open', 'artboard', 'ui-lag', 'plan-popover', 'dashboard-table', 'dashboard-still', 'toolchain-remove', 'toolchain-cli-found', 'toolchain-offers', 'dashboard-notices', 'compliance-journey', 'chat-long-lines', 'chat-end', 'ftq-survives-restart',
     'trust-step', 'site-open-in-your-browser', 'accounts-popover', 'claude-accounts', 'codex-accounts', 'signed-out-says-so', 'usage-on-switch', 'limit-hold', 'account-switch-truth', 'sound-picker', 'sound-cues', 'esc-unsend', 'question-maximize', 'question-window-fills', 'question-note-images', 'question-draft-kept', 'spawn-host', 'safe-mode', 'hang', 'renderer-crash', 'rebuilt-machine', 'cli-drain', 'move-workspace',
     'package', 'sign-plan', 'packed-tree', 'update-metadata', 'package-fuse', 'packaged-launcher',
     'package-tracks', 'sign-plan-client', 'sign-plan-browser', 'sign-plan-host', 'sign-plan-launcher',
@@ -65,7 +65,7 @@ $Rows = @(
     'logon',
     'launcher-unit',
     'full-control', 'shared-listed', 'link-end-date', 'who-has-access', 'only-look', 'title-bar-menus', 'guest-sites', 'guest-mail', 'browser-workstation', 'browser-windows', 'remote-long-chat', 'inbox-answers', 'account-key',
-    'actions-show', 'actions-everywhere', 'feature-actions', 'agent-key-renew-guest', 'mail-closed', 'machine-lock', 'lock-this-machine', 'cloud-never-locks',
+    'actions-show', 'actions-everywhere', 'feature-actions', 'long-install', 'agent-key-renew-guest', 'mail-closed', 'machine-lock', 'lock-this-machine', 'cloud-never-locks',
     'client-only-update',
     'host-update',
     'host-update-rollback',
@@ -441,6 +441,7 @@ function Row-artboard { Need-Build; Need-TestMachine; Run 'artboard-cdp' { node 
 function Row-ui-lag { Need-Build; Need-TestMachine; Run 'ui-lag-cdp' { node scripts/ui-lag-cdp.mjs --budget } }
 function Row-plan-popover { Need-Build; Need-TestMachine; Run 'plan-popover-cdp' { node scripts/plan-popover-cdp.mjs } }
 function Row-dashboard-table { Need-Build; Need-TestMachine; Run 'dashboard-table-cdp' { node scripts/dashboard-table-cdp.mjs } }
+function Row-dashboard-still { Need-Build; Need-TestMachine; Run 'dashboard-still-cdp' { node scripts/dashboard-still-cdp.mjs } }
 # Tynn #1240, #1238: a version removed with the mouse; the host answers while 40,000 files go; one in use says why it stayed.
 function Row-toolchain-remove { Need-Build; Need-TestMachine; Run 'toolchain-remove-cdp' { node scripts/toolchain-remove-cdp.mjs } }
 # Tynn #1239, #1241: nothing older than the version in use is offered, and Update only with a newer version.
@@ -553,6 +554,7 @@ function Row-account-key { Two-Genies 'account-key' 'scripts/account-key-cdp.mjs
 function Row-actions-show { Two-Genies 'actions-show' 'scripts/actions-show-cdp.mjs' }
 function Row-actions-everywhere { Two-Genies 'actions-everywhere' 'scripts/actions-everywhere-cdp.mjs' }
 function Row-feature-actions { Two-Genies 'feature-actions' 'scripts/feature-actions-cdp.mjs' }
+function Row-long-install { Two-Genies 'long-install' 'scripts/long-install-cdp.mjs' }
 function Row-agent-key-renew-guest { Two-Genies 'agent-key-renew-guest' 'scripts/agent-key-renew-guest-cdp.mjs' }
 function Row-mail-closed { Two-Genies 'mail-closed' 'scripts/mail-closed-cdp.mjs' }
 function Row-machine-lock { Two-Genies 'machine-lock' 'scripts/machine-lock-cdp.mjs' }
@@ -843,6 +845,7 @@ function Ceiling([string]$name) {
         'accounts-popover' { return 540 }
         { $_ -in 'plan-popover', 'ftq-survives-restart', 'question-window-fills', 'question-note-images', 'question-draft-kept', 'site-open-in-your-browser' } { return 480 }
         'dashboard-table' { return 720 }
+        'dashboard-still' { return 720 }
         'toolchain-remove' { return 1500 }
         'toolchain-cli-found' { return 1200 }
         'toolchain-offers' { return 720 }
@@ -885,7 +888,7 @@ function Ceiling([string]$name) {
         { $_ -in 'who-has-access', 'browser-workstation', 'browser-windows', 'mail-closed', 'feature-actions' } { return 960 }
         { $_ -in 'remote-long-chat', 'inbox-answers', 'actions-everywhere' } { return 1020 }
         { $_ -in 'guest-sites', 'guest-mail', 'lock-this-machine', 'cloud-never-locks', 'account-key' } { return 1080 }
-        { $_ -in 'full-control', 'only-look' } { return 1200 }
+        { $_ -in 'full-control', 'only-look', 'long-install' } { return 1200 }
         { $_ -in 'machine-lock' } { return 1320 }
         'links' { return 1800 }
         default { return 600 }

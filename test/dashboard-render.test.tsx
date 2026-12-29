@@ -73,10 +73,10 @@ describe('the grid is the board\u2019s, exactly', () => {
         expect(html.split('grid-cols-subgrid').length - 1).toBe(5);
     });
 
-    it('keeps 32px agent rows and one 28px column header; the view header and empty CTA may wrap', () => {
+    it('keeps 32px agent rows and one 28px column header; the view header has its fixed lines, and the empty CTA may wrap', () => {
         const html = render([row({ id: 'a' }), row({ id: 'b' })]);
 
-        expect(html.split(' min-h-14 ').length - 1).toBe(1);
+        expect(html).toMatch(/data-view-header=""[^>]*><div class="grid [^"]*grid-rows-\[2\.5rem_1\.75rem\] [^"]*@min-\[880px\]:flex @min-\[880px\]:h-10"/);
         expect(html.split(' h-8 ').length - 1).toBe(2);
         expect(html.split(' h-7 ').length - 1).toBe(1);
         expect(html).toContain('data-empty-workspace="fancy"');

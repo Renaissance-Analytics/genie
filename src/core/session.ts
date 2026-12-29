@@ -26,7 +26,7 @@ import { randomUUID } from 'node:crypto';
 import { SLEEPING_AFTER_IDLE_MS } from './agent-status.js';
 import { redockReorientation } from './redock.js';
 import { guardReportOf, NO_TOOL_RAN, TOOL_MAY_HAVE_RUN, type DriverStartFailure, type DroppedMarketplace, type GuardReport, type PluginProblem } from './plugin-guard.js';
-import { claudeStartFailure, cliNotInstalled, LAUNCH_FAILED, QUIT_AT_START, refusedStart, shownLine, startProblemWords, withoutConfigText, type InstallableCli, type StartFailure } from './claude-start-failure.js';
+import { claudeStartFailure, cliDoesNotRun, cliNotInstalled, LAUNCH_FAILED, PREPARATION_FAILED, QUIT_AT_START, refusedStart, shownLine, startProblemWords, startUnexplained, withoutConfigText, type InstallableCli, type StartFailure } from './claude-start-failure.js';
 import { explainProviderStop, providerStopNote, type ProviderStopState } from './provider-stops.js';
 import { tooLongOf, tooLongWords, type ShellLines, type ShellLinesGate } from './shell-lines.js';
 
@@ -524,6 +524,8 @@ export interface AgentSessionOptions {
      * on screen would differ.
      */
     onStateChange?: () => void;
+    /** Its start failed and nothing explains it (Tynn #1525): asked as it ends, before a word of it is told. */
+    onStartUnexplained?: () => void;
     /** This chat is saved again (Tynn #1251): what it missed meanwhile may be in the provider's own file. */
     onSavedAgain?: () => void;
     /**
@@ -740,6 +742,10 @@ export class AgentSession {
     #failure: string | null = null;
     /** Claude Code did not get through its start: why, its own last lines, how it ended (Tynn #1218). `null` = it did. */
     #startFailure: StartFailure | null = null;
+    /** What the start itself said, under the card that its CLI does not run (Tynn #1525). */
+    #asItSaid: { readonly card: StartFailure | null; readonly failure: string | null } = { card: null, failure: null };
+    /** A check made after this start found that its CLI does not run. */
+    #cliSeenBroken = false;
     /** Said under the reason (Tynn #1246). */
     #failureNote: string | null = null;
     /** Waiting for that reason: cancels the wait. */
@@ -1263,6 +1269,46 @@ export class AgentSession {
     /** Its CLI, not there at its start, is there now: nothing is wrong any more. It is stopped, and starts when the person says so. */
     cliFound(): void {
         if (this.#startFailure?.install === undefined) return;
+        this.#nothingWrong();
+    }
+
+    /** Whether this run failed at its start and nothing known explains it: only then is a check of its CLI worth asking for (Tynn #1525). */
+    get startUnexplained(): boolean {
+        return this.#exited && this.#turnState === 'failed' && startUnexplained(this.#failure, this.#startFailure);
+    }
+
+    /** Its CLI is being checked, which may say why it did not start: what an alert says waits for that, START_REASON_MS at most. */
+    cliBeingChecked(): void {
+        this.#stopStartReasonWait();
+        this.#startReasonCancel = this.#later(START_REASON_MS, () => { this.#startReasonCancel = null; this.#changed(); });
+    }
+
+    /**
+     * WHAT A CHECK OF ITS CLI FOUND (Tynn #1525): `problem`, why it does not run at all, or `null`. A start nothing else explains then
+     * says so and offers Repair. `now`: checked after this start; the finding of an earlier check may be out of date, and is taken back.
+     */
+    cliRuns(tool: InstallableCli, problem: string | null, now: boolean): void {
+        const waited = now && this.#startReasonCancel !== null;
+        if (now) this.#stopStartReasonWait();
+        if (problem !== null) {
+            if (this.startUnexplained) this.#asItSaid = { card: this.#startFailure, failure: this.#failure };
+            else if (this.#startFailure?.broken === undefined) return;
+            if (now) this.#cliSeenBroken = true;
+            this.#startFailure = cliDoesNotRun(tool, problem);
+            this.#failure = this.#startFailure.words;
+            this.#changed();
+            return;
+        }
+        if (this.#startFailure?.broken === undefined) { if (waited) this.#changed(); return; }
+        // It did not run after this start and does now: that was it, and it is put right.
+        if (this.#cliSeenBroken) { this.#nothingWrong(); return; }
+        this.#startFailure = this.#asItSaid.card;
+        this.#failure = this.#asItSaid.failure;
+        this.#changed();
+    }
+
+    /** What was wrong with its start is not any more: it is stopped, and starts when the person says so. */
+    #nothingWrong(): void {
         this.#startFailure = null;
         this.#failure = null;
         this.#failedAt = null;
@@ -1866,7 +1912,8 @@ export class AgentSession {
                         this.#failure = known ?? (typeof told === 'string' ? told : told?.words) ?? startProblemWords(problem);
                         this.#failedAt = this.#now();
                         // Its last lines tell why, once its process is gone; one that does not go is told as it is.
-                        if (this.#failure === QUIT_AT_START) this.#startReasonCancel = this.#later(START_REASON_MS, () => { this.#startReasonCancel = null; this.#changed(); });
+                        // So does a CLI the system could not start: as it ends, the host says whether it runs at all (Tynn #1525).
+                        if (this.#failure === QUIT_AT_START || (this.#startFailure === null && this.#failure !== PREPARATION_FAILED && LAUNCH_FAILED.test(this.#failure))) this.#startReasonCancel = this.#later(START_REASON_MS, () => { this.#startReasonCancel = null; this.#changed(); });
                     }
                     // The driver would go on: Genie ends it.
                     if (guard !== null && detail?.recoverable === true) this.#driver?.kill();
@@ -1976,6 +2023,8 @@ export class AgentSession {
                      * stop reading red.
                      */
                     this.#turnState = this.#failure ? 'failed' : 'stopped';
+                    // Asked before anything is told: the row below reaches every window at once (Tynn #1525).
+                    if (this.startUnexplained) this.#options.onStartUnexplained?.();
                     /*
                      * **And written down** (2026-10-22): the failure and the stderr above live in THIS session's memory,
                      * and a restart replaces the session — a Codex agent's graceful restart died with "a codex app-server
