@@ -10,7 +10,7 @@ import { ReminderBook } from '../src/core/inbox-reminders.js';
 import { inboxNotices } from '../src/main/inbox-notices.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import { wireInboxPush } from '../src/main/inbox-push.js';
-import { CUT_BY_SETTING, CUT_BY_UNTRUST, LOOK_FAILED, MAY_BE_UNREAD, MAY_STILL_RUN, NOT_ENDED, notStartedAgain, OUTSIDE_MAY_RUN, STARTING_AGAIN, WORK_STOPPED } from '../src/core/plugin-words.js';
+import { CUT_BY_SETTING, CUT_BY_UNTRUST, LOOK_FAILED, MAY_STILL_RUN, NOT_ENDED, notStartedAgain, OUTSIDE_MAY_RUN, STARTING_AGAIN, WORK_STOPPED } from '../src/core/plugin-words.js';
 import { AgentSession, type DriverEvents } from '../src/core/session.js';
 import { PluginGuardMemory, pluginGuardOption } from '../src/main/plugin-guard-memory.js';
 import { CUT_TURN, type ShellLines } from '../src/core/shell-lines.js';
@@ -533,18 +533,37 @@ describe('a Claude agent in a project that brings a plugin', () => {
 
             const call1 = (status: string, sessionUpdate = 'tool_call_update') => { runs[0]!.events.onUpdate!({ sessionUpdate, toolCallId: 't1', title: 'Bash: ls', kind: 'execute', status, rawInput: { command: 'ls' } }); };
             const says = (i: number, sessionUpdate: string) => { runs[i]!.events.onUpdate!({ sessionUpdate, content: { type: 'text', text: 'and' } }); };
-            it.each([
-                ['the one that opened the turn, with nothing after it', true, async () => { await start('all'); await gaveIn(0, 'first'); }],
-                ['one that came into the turn, after which the same reply went on', true, async () => { await working(); await gaveIn(0, 'second'); says(0, 'agent_message_chunk'); }],
-                ['one that came while a command ran, which has just ended', true, async () => { await working(); call1('pending', 'tool_call'); await gaveIn(0, 'second'); call1('completed'); }],
-                ['the same, and the agent has gone on since', false, async () => { await working(); call1('pending', 'tool_call'); await gaveIn(0, 'second'); call1('completed'); says(0, 'agent_thought_chunk'); }],
-                ['one that came into the turn, which has ended since', true, async () => { await working(); await gaveIn(0, 'second'); endTurn(0); }],
-                ['one the turn answered', false, async () => { await working(); endTurn(0); }],
-            ] as const)('the person’s last message may be unread where nothing shows that the agent took it: %s', async (_which, unread, given) => {
-                await given();
-                set('ask'); await second();
-                expect(notices()).toEqual([`${CUT_BY_SETTING} ${ENDED} ${STARTING_AGAIN}${unread ? ` ${MAY_BE_UNREAD}` : ''}`]);
-            }, 40_000);
+            describe('a message the session that was ended may not have read (Tynn #1214)', () => {
+                /** Claude Code's own file of the conversation, with what it read. */
+                const read = (...texts: string[]) => put(join(root, 'home', 'projects', 'work', `${THREAD}.jsonl`), texts.map((text) => `${JSON.stringify({ type: 'user', promptSource: 'sdk', isSidechain: false, sessionId: THREAD, timestamp: new Date(Date.now() + 5).toISOString(), message: { role: 'user', content: text } })}\n`).join('') || '\n');
+                beforeEach(() => { bare({ chatHomes: () => [join(root, 'home')] }); });
+
+                it('the one its turn began with goes to the next as it was sent, and nothing is said of a turn that never began', async () => {
+                    read();
+                    await start('all'); await gaveIn(0, 'first');
+                    set('ask'); await second();
+                    await vi.waitFor(() => { expect(times(1, 'first')).toBe(1); }, slow);
+                    endTurn(1); await tick(300);
+                    expect([times(1, 'first'), times(1, CUT_TURN), notices()]).toEqual([1, 0, [`${CUT_BY_SETTING} ${ENDED} ${STARTING_AGAIN}`]]);
+                }, 40_000);
+
+                it('one that came into the turn goes to the next, and what was read does not go again', async () => {
+                    await working(); await gaveIn(0, 'second');
+                    read('first');
+                    set('ask'); await second();
+                    await vi.waitFor(() => { expect([times(1, 'second'), times(1, CUT_TURN)]).toEqual([1, 1]); }, slow);
+                    expect(times(1, 'first')).toBe(0);
+                }, 40_000);
+
+                it('one that was read does not go again', async () => {
+                    await working(); await gaveIn(0, 'second');
+                    read('first', 'second');
+                    set('ask'); await second();
+                    await vi.waitFor(() => { expect(times(1, CUT_TURN)).toBe(1); }, slow);
+                    await tick(300);
+                    expect([times(1, 'first'), times(1, 'second')]).toEqual([0, 0]);
+                }, 40_000);
+            });
 
             it('a message for the next session that could not be written down goes to it all the same, once', async () => {
                 await working();

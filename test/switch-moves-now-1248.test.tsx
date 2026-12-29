@@ -304,7 +304,7 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
         expect(Math.max(...gaps)).toBeLessThanOrEqual(GAP_MS + 200);
     });
 
-    it('a message Claude was given mid-turn and may not have read is named to the new run', async () => {
+    it('a message Claude was given mid-turn is not in Genie’s words to the new run: it comes by itself, or stays in the chat when nothing says whether it was read (Tynn #1214)', async () => {
         fake();
         const w = world(), id = w.start();
         w.host.prompt(id, 'work', 'you');
@@ -314,8 +314,10 @@ describe('a switch of accounts', { timeout: 60_000 }, () => {
         w.switchTo(w.B);
         w.runs[0]!.events.onUpdate?.(called('build'));
         await step(1_000, () => w.runs.length === 2);
-        await arrives(() => w.said(w.runs[1]), 'use the blue one');
-        expect(w.said(w.runs[1])).toMatch(/may not have read/);
+        await arrives(() => w.said(w.runs[1]), 'carry on from where you left off');
+        // This world has no file of the conversation to look in.
+        expect(w.said(w.runs[1])).not.toContain('use the blue one');
+        expect(w.host.ledgerFor(id).flatMap((r) => (r.event.kind === 'prompt_delivery' ? [r.event.status] : []))).toContain('unconfirmed');
     });
 
     it('the turn that opened just before the switch is not cut before the agent has begun it', async () => {

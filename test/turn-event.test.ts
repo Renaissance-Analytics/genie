@@ -56,11 +56,11 @@ describe('a prompt opens a TURN in the ledger', () => {
         session.start();
         session.prompt('hello', 'you');
         // The marker, then the prompt itself as your message (recorded when sent — Claude does not echo it).
-        expect(rows.slice(-2)).toEqual([{ kind: 'turn', n: 1, by: 'you' }, { kind: 'message', speaker: 'you', peerName: null, text: 'hello' }]);
+        expect(rows.slice(-2)).toEqual([{ kind: 'turn', n: 1, by: 'you' }, { kind: 'message', speaker: 'you', peerName: null, text: 'hello', promptId: expect.any(String) }]);
 
         d.endTurn();
         session.prompt('again');
-        expect(rows.slice(-2)).toEqual([{ kind: 'turn', n: 2, by: null }, { kind: 'message', speaker: 'you', peerName: null, text: 'again' }]);
+        expect(rows.slice(-2)).toEqual([{ kind: 'turn', n: 2, by: null }, { kind: 'message', speaker: 'you', peerName: null, text: 'again', promptId: expect.any(String) }]);
         expect(rows.filter((r) => r.kind === 'turn')).toHaveLength(2);
 
         // The thread keeps the structure a resumed session is drawn from. Every row written, then counted (not polled

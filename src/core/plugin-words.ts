@@ -57,8 +57,6 @@ export const OUTSIDE_MAY_RUN = 'A program it had started through a system servic
 export const MAY_STILL_RUN = 'A command it had already started may still be running.';
 /** Said as it starts: whether Claude Code comes up is told by the agent's own state. */
 export const STARTING_AGAIN = 'Genie is starting this agent again, on the same conversation.';
-/** After those, where nothing shows that the agent took what the person wrote last. */
-export const MAY_BE_UNREAD = 'Your last message may not have been read. Send it again if the agent does not answer it.';
 /** Instead of that. */
 export const NOT_ENDED = 'Genie stopped this agent, but could not make sure that Claude Code has ended, so it did not start the agent again. Messages that wait are kept. Restart the agent to go on.';
 export const notStartedAgain = (reason: string): string => `Genie could not start this agent again: ${reason} Messages that wait are kept.`;

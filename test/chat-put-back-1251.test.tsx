@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { switchNoteFor } from '../src/core/account-switch.js';
-import { RESUME_AFTER_USER_RESTART } from '../src/core/agent-ops.js';
+import { RESUME_AFTER_GENIE_RESTART, RESUME_AFTER_USER_RESTART } from '../src/core/agent-ops.js';
 import { buildCarryOver } from '../src/core/carry-over.js';
 import { chatMessages } from '../src/core/chat-view.js';
 import { resumeAfterCliUpdate } from '../src/core/cli-update-drain.js';
@@ -389,7 +389,7 @@ describe('whose words a line of the provider\'s file is', () => {
     const OLDER_DESIGN_LOGIN = 'Claude Design login was run on this machine. Retry what needed it (the call that asked for /design-login). If it is refused again, say so: Genie will offer the login again.';
     it('what Genie said is Genie\'s, never the person\'s: every message it sends by itself, and all it puts above theirs', () => {
         const cut = cutWorkWords({ subagents: [], tasks: [], jobs: [] } as never, { from: 'A', to: 'B', turnCut: true })!;
-        for (const own of [RESUME_AFTER_RESTART, RESUME_AFTER_USER_RESTART, SIGNED_IN_AGAIN, OLDER_DESIGN_LOGIN, LIMIT_RESUME_PROMPT, OVERLOAD_RESUME_PROMPT, resumeAfterCliUpdate('Claude Code'), resumeAfterMove('/a', '/b'), cut, keepGoingPrompt({ step: 1, of: 3, doing: 'x' } as never)]) expect(words(user(T, own))).toBe(`genie: ${own}`);
+        for (const own of [RESUME_AFTER_RESTART, RESUME_AFTER_USER_RESTART, ...Object.values(RESUME_AFTER_GENIE_RESTART), SIGNED_IN_AGAIN, OLDER_DESIGN_LOGIN, LIMIT_RESUME_PROMPT, OVERLOAD_RESUME_PROMPT, resumeAfterCliUpdate('Claude Code'), resumeAfterMove('/a', '/b'), cut, keepGoingPrompt({ step: 1, of: 3, doing: 'x' } as never)]) expect(words(user(T, own))).toBe(`genie: ${own}`);
         expect(words(user(T, reminderText(2)))).toBeNull();
         expect(words(user(T, 'AgentInbox delivery: 1 message\n[]'))).toBeNull();
         const carried = buildCarryOver({ from: 'codex', to: 'claude', agentName: 'atlas', since: null, plan: [], rows: [{ at: T, event: { kind: 'message', speaker: 'agent', peerName: null, text: 'above\n\n---\n\nbelow' } }] })!.text;

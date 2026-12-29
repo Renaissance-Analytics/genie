@@ -3,17 +3,16 @@
  * and what is done with it. test/typed-text-list-1287.test.ts reads the renderer and holds this list to it: a new field is named
  * here or the test is red.
  *
- * - `kept`: on this computer's disk until it is sent, cleared or cancelled; it survives a restart.
+ * - `kept`: on this computer's disk until it is sent, saved, cleared or cancelled; it survives a restart (src/renderer/kept-forms.tsx).
  * - `open`: for as long as its form is open, whatever changes meanwhile, and after a no. Not kept further YET: their number may
  *   only go down.
- * - `due`: must be kept on disk and is not yet: until then it lives as long as its window. The first ones the keeper takes.
  * - `file`: the text of a file or a flow, which its own editor holds as unsaved.
  * - `address`: where a page is; what is typed stays while the field has the cursor.
  * - `search`: a search or a filter. Not kept.
  * - `secret`: a password, a code, a pass or a key. Never kept, in memory or on disk.
  * - `confirm`: a name typed to say yes to something that cannot be taken back. Never kept: it is typed each time.
  */
-export type TypedText = 'kept' | 'open' | 'due' | 'file' | 'address' | 'search' | 'secret' | 'confirm';
+export type TypedText = 'kept' | 'open' | 'file' | 'address' | 'search' | 'secret' | 'confirm';
 
 export const TYPED_TEXT: Readonly<Record<string, Readonly<Record<string, TypedText>>>> = {
     'components/AccountKey.tsx': { 'label': 'secret' },
@@ -34,7 +33,7 @@ export const TYPED_TEXT: Readonly<Record<string, Readonly<Record<string, TypedTe
     'components/ChipsRow.tsx': { 'data-find': 'search' },
     'components/ClaudeSignIn.tsx': { '`Sign-in code for ${signIn.label}`': 'secret' },
     'components/CommandWindow.tsx': { 'Search prompts, actions, workspaces, agents…  (p> a> w> @>)': 'search' },
-    'components/ComplianceTables.tsx': { '`Who has it in hand: ${title}`': 'due', 'The customer\'s questions, one on a line': 'due', '`What you say to question ${i + 1}`': 'due' },
+    'components/ComplianceTables.tsx': { '`Who has it in hand: ${title}`': 'kept', 'The customer\'s questions, one on a line': 'kept', '`What you say to question ${i + 1}`': 'kept' },
     'components/ConnectMenu.tsx': { 'Share link': 'secret' },
     'components/CouncilMembers.tsx': { '`weight-${c.members.indexOf(m)}`': 'open' },
     'components/CouncilSettings.tsx': { 'council-weight': 'open', '`workflow-${name}`': 'open', 'workflow-kind': 'open' },
@@ -58,15 +57,15 @@ export const TYPED_TEXT: Readonly<Record<string, Readonly<Record<string, TypedTe
     'components/SafeModeBanner.tsx': { 'data-crash-report-text': 'open', 'data-crash-report-notes': 'open' },
     'components/Sidebar.tsx': { 'agentView ? \'Filter agents\' : \'Filter workspaces\'': 'search' },
     'components/SitePanel.tsx': { 'moic.gen': 'address' },
-    'components/TynnBoardForms.tsx': { 'Title': 'open', 'Description': 'open', 'Why': 'open' },
-    'components/TynnBoardPanel.tsx': { '`Why: ${step.label}`': 'open' },
-    'components/TynnFeaturesPanel.tsx': { 'Title': 'open', 'Description': 'open', 'Docs URL (optional)': 'open', 'Name': 'open', 'Description (optional)': 'open', 'Repository URL': 'open', 'Default branch': 'open' },
-    'components/TynnHomePanel.tsx': { 'title': 'open', 'Active releases at once': 'open' },
-    'components/TynnIssuesPanel.tsx': { 'Slice title (optional)': 'open', 'Slice description (optional)': 'open', 'Question': 'open', 'Success boundary': 'open', 'Baseline': 'open', 'Representative data': 'open', 'Time-box ends': 'open', 'Slice (number or id)': 'open', 'Claim': 'open', 'Scope (optional)': 'open', 'CLOSE_ASK[action]': 'open', 'Title': 'open', 'Description': 'open', 'Search issues': 'search' },
+    'components/TynnBoardForms.tsx': { 'Title': 'kept', 'Description': 'kept', 'Why': 'kept' },
+    'components/TynnBoardPanel.tsx': { '`Why: ${step.label}`': 'kept' },
+    'components/TynnFeaturesPanel.tsx': { 'Title': 'kept', 'Description': 'kept', 'Docs URL (optional)': 'kept', 'Name': 'kept', 'Description (optional)': 'kept', 'Repository URL': 'kept', 'Default branch': 'kept' },
+    'components/TynnHomePanel.tsx': { 'title': 'kept', 'Active releases at once': 'kept' },
+    'components/TynnIssuesPanel.tsx': { 'Slice title (optional)': 'kept', 'Slice description (optional)': 'kept', 'Question': 'kept', 'Success boundary': 'kept', 'Baseline': 'kept', 'Representative data': 'kept', 'Time-box ends': 'kept', 'Slice (number or id)': 'kept', 'Claim': 'kept', 'Scope (optional)': 'kept', 'CLOSE_ASK[action]': 'kept', 'Title': 'kept', 'Description': 'kept', 'Search issues': 'search' },
     'components/TynnProjectLink.tsx': { 'data-field=tynn-project-name': 'open', 'data-field=tynn-project-slug': 'open' },
-    'components/TynnRulesPanel.tsx': { 'Why you reject it': 'open', 'def.label': 'open', 'Why (optional)': 'open', 'Why': 'open' },
-    'components/TynnSlicePanel.tsx': { 'Why it is rejected': 'open', 'Title': 'open', 'Description': 'open', 'Acceptance criteria': 'open', 'Task title': 'open' },
-    'components/TynnSpikesPanel.tsx': { 'data-spike-decision': 'open', '`Spike #${s.number} metric`': 'open', '`Spike #${s.number} value`': 'open', '`Spike #${s.number} conditions`': 'open', 'data-spike-follow-title': 'open', 'data-spike-follow-description': 'open', 'data-spike-no-follow-reason': 'open' },
+    'components/TynnRulesPanel.tsx': { 'Why you reject it': 'kept', 'def.label': 'kept', 'Why (optional)': 'kept', 'Why': 'kept' },
+    'components/TynnSlicePanel.tsx': { 'Why it is rejected': 'kept', 'Title': 'kept', 'Description': 'kept', 'Acceptance criteria': 'kept', 'Task title': 'kept' },
+    'components/TynnSpikesPanel.tsx': { 'data-spike-decision': 'kept', '`Spike #${s.number} metric`': 'kept', '`Spike #${s.number} value`': 'kept', '`Spike #${s.number} conditions`': 'kept', 'data-spike-follow-title': 'kept', 'data-spike-follow-description': 'kept', 'data-spike-no-follow-reason': 'kept' },
     'components/WhoHasAccess.tsx': { 'Code from your authenticator app': 'secret', '`Type ${name} to remove it`': 'confirm' },
     'components/Workspace.tsx': { 'name': 'open', 'path': 'open', 'input': 'open' },
 };

@@ -39,6 +39,16 @@ export const RESUME_AFTER_USER_RESTART =
     'Genie has resumed this conversation. Continue the work you were doing, from where you left off. ' +
     'Check the state of anything you were changing before you carry on — the cancelled step may not have finished.';
 
+/** The same for a restart Genie did by itself (Tynn #1214), by why it did. */
+const GENIE_RESTARTED = (why: string): string =>
+    `Genie restarted you ${why} while you were in the middle of a turn, so that turn was cut. This is the same conversation. ` +
+    'Continue the work you were doing, from where you left off. ' +
+    'Check the state of anything you were changing before you carry on: the step that was cut may not have finished.';
+export const RESUME_AFTER_GENIE_RESTART = {
+    'mcp-recovery': GENIE_RESTARTED('to reconnect a tool server that had not come up'),
+    trust: GENIE_RESTARTED('because whether this workspace is trusted has changed'),
+} as const;
+
 export type RestartPlan =
     | { ok: true; kind: 'graceful'; resume: string | null }
     | { ok: true; kind: 'fresh'; resume: null; discards: string | null }

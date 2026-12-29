@@ -66,6 +66,7 @@ function entryOf(line: Buffer, run: string | undefined): Entry | null {
 function slim<R extends PageRow>(row: R, maxBytes: number): R {
     let event: StreamEvent = row.event;
     if (event.kind === 'message' && event.pending) event = { ...event, pending: { ...event.pending, content: null } };
+    if (event.kind === 'prompt_delivery' && event.prompt) { const { prompt: _kept, ...row } = event; event = row; }
     const size = utf8Bytes(JSON.stringify(event));
     if (size <= maxBytes) return { ...row, event };
     const text = event.kind === 'message' || event.kind === 'think' ? event.text : event.kind === 'notice' ? event.carried?.text ?? '' : '';

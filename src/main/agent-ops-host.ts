@@ -82,7 +82,7 @@ export interface AgentOpsPorts {
          * to how many were handed over. REQUIRED, as `ended` is: a port that forgot it would restart agents and quietly owe
          * them their work again.
          */
-        deliverOwed(id: AgentRecord['id'], then?: { text: string; by: string }): Promise<number>;
+        deliverOwed(id: AgentRecord['id'], then?: { text: string; by: string; turn?: true }): Promise<number>;
         /** A deleted or unmounted agent: the host drops what its ledger last showed (`SessionHost.forgetShown`, Tynn #647). */
         forgetShown?(id: AgentRecord['id']): void | Promise<void>;
     };
@@ -216,7 +216,7 @@ export async function restartAgent(ports: AgentRestartPorts, agentId: string, ki
     if (plan.kind === 'graceful') {
         const started = await ports.host.start(record, ports.cwdFor(record), { why });
         if (!started.ok) return started;
-        await ports.host.deliverOwed(record.id, cutsTurn ? { text: RESUME_AFTER_USER_RESTART, by: 'genie' } : undefined);
+        await ports.host.deliverOwed(record.id, cutsTurn ? { text: RESUME_AFTER_USER_RESTART, by: 'genie', turn: true } : undefined);
         return { ok: true, kind: 'graceful' };
     }
     /*
