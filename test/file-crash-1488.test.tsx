@@ -101,6 +101,37 @@ describe('after the window crashed', () => {
         expect(next.text()?.value).toBe('text of big.txt');
     });
 
+    it('UNSAVED TEXT OF ANOTHER FILE is left alone by the tab that waits: looked at, opened again, closed', async () => {
+        (await page({ routeFile: 'big.txt' })).crash();
+        const shared = files(), p = await page({ routeFile: 'big.txt', files: shared });
+        const goTo = (routeFile: string) => p.draw({ routeFile, files: shared });
+        await goTo('small.txt');
+        const typed = 'typed, not saved';
+        await act(async () => { const t = p.text()!; t.value = typed; t.dispatchEvent(new Event('input', { bubbles: true })); });
+        const whole = () => [p.text()?.value, p.at('[data-file-tab="small.txt"]')?.dataset.dirty];
+        expect(whole()).toEqual([typed, 'true']);
+        await goTo('big.txt');
+        expect(p.at(HELD)).not.toBeNull();
+        await goTo('small.txt');
+        expect(whole()).toEqual([typed, 'true']);
+        await goTo('big.txt');
+        await p.press(AGAIN);
+        expect(p.text()?.value).toBe('text of big.txt');
+        await goTo('small.txt');
+        expect(whole()).toEqual([typed, 'true']);
+    });
+
+    it('closing the tab that waits ends the waiting, and the unsaved text of another is whole', async () => {
+        (await page({ routeFile: 'big.txt' })).crash();
+        const shared = files(), p = await page({ routeFile: 'big.txt', files: shared });
+        await p.draw({ routeFile: 'small.txt', files: shared });
+        await act(async () => { const t = p.text()!; t.value = 'typed'; t.dispatchEvent(new Event('input', { bubbles: true })); });
+        await p.press('[aria-label="close big.txt"]');
+        expect(p.at('[data-file-tab="big.txt"]')).toBeNull();
+        expect(p.front.held('tynn', 'big.txt')).toBe(false);
+        expect(p.text()?.value).toBe('typed');
+    });
+
     it('it is written down before its text is drawn', async () => {
         const front = new FilesInFront(shelf);
         const seen: boolean[] = [];
