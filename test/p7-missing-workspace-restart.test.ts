@@ -32,21 +32,24 @@ describe('the refusal for a workspace whose folder is gone, on its own', () => {
 
 describe('wired: trustRestart refuses before it stops anything', () => {
     // The working tree's line ends are the machine's (CRLF on Windows): read as LF.
-    const src = readFileSync('src/main/genie-host.ts', 'utf8').split(String.fromCharCode(13)).join('');
-    const start = src.indexOf('const trustRestart = async');
-    const body = src.slice(start, src.indexOf('\n    };\n', start));
+    const read = (path: string) => readFileSync(path, 'utf8').split(String.fromCharCode(13)).join('');
+    const src = read('src/main/genie-host.ts'), own = read('src/main/trust-restart.ts');
+    const start = own.indexOf('export const trustRestart = ');
+    const body = own.slice(start, own.indexOf('\n};\n', start));
 
     it('CONTROL: the slice is the function, and it does stop and start', () => {
         expect(start).toBeGreaterThan(0);
         expect(body).toMatch(/host\.stop\(id\)/);
         // By the one start that asks Tynn first (main/agent-start.ts, Tynn #1277).
-        expect(body).toMatch(/const started = await startAgent\(record, /);
+        expect(body).toMatch(/const started = await ports\.start\(record, /);
+        expect(src).toMatch(/trustRestartOf\(\{[\s\S]{0,240}start: \(record, how\) => startAgent\(record, /);
         expect(src).toMatch(/agentStart\(\{\s*start: \(record, cwd, how\) => host\.start\(record, cwd, how\)/);
-        expect(body, 'nothing is started, or asked of Tynn, before the refusal').not.toMatch(/startAgent\([\s\S]*missingFolderRefusal/);
+        expect(body, 'nothing is started, or asked of Tynn, before the refusal').not.toMatch(/ports\.start\([\s\S]*folderGone/);
     });
 
     it('asks for the missing-folder refusal with this host’s flag, and returns it, before host.stop', () => {
-        const asked = body.indexOf('missingFolderRefusal(missingWorkspaces, record)');
+        expect(src).toMatch(/trustRestartOf\(\{[\s\S]{0,120}folderGone: \(record\) => missingFolderRefusal\(missingWorkspaces, record\)/);
+        const asked = body.indexOf('ports.folderGone(record)');
         expect(asked).toBeGreaterThan(0);
         expect(asked).toBeLessThan(body.indexOf('host.stop(id)'));
         expect(body.slice(asked, body.indexOf('host.stop(id)'))).toMatch(/return \{ ok: false, reason: \w+ \}/);
