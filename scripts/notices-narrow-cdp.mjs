@@ -15,6 +15,9 @@
  *   nothing that waits goes by itself, and the number beside Dashboard counts all of it; Allow answers it, and the next opens
  * --form, a run of its own: a question with a form of two questions, whose agent is gone, beside the two notices at 1024x700.
  *   Its Answer and what is still missing are in view before anything is scrolled; the wheel reaches its last answer.
+ * --pages, a run of its own: every page of the main window at 1440, 1024 and 480 with two cards standing. Whatever scrolls there is
+ *   scrolled to its end, and what stands last in it must be free of the cards (toast-clear-sweep.mjs). The Genie browser's own page
+ *   cannot be scrolled for the person: there each card can be put away.
  * Exit 0 all proven, 1 not.
  */
 import { callFunction } from './cdp-call.mjs';
@@ -25,8 +28,9 @@ import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync,
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
+import { sweepUnderCards } from './toast-clear-sweep.mjs';
 
-const WIN = process.platform === 'win32', FORM = process.argv.includes('--form'), OUT = resolve(process.argv.slice(2).find((a) => !a.startsWith('--')) ?? 'ci-out/notices-narrow-1435'), PORT = 9589, INSPECT = 9590, started = Date.now(), sessions = [], checks = [];
+const WIN = process.platform === 'win32', FORM = process.argv.includes('--form'), PAGES = process.argv.includes('--pages'), OUT = resolve(process.argv.slice(2).find((a) => !a.startsWith('--')) ?? 'ci-out/notices-narrow-1435'), PORT = 9589, INSPECT = 9590, started = Date.now(), sessions = [], checks = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const demand = (ok, reason) => { if (!ok) throw new Error(reason); };
 const json = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
@@ -191,6 +195,44 @@ try {
         await shot('16-the-form-filled-1024x700');
     };
 
+    const pages = async () => {
+        await go('genie://dashboard', 'dashboard');
+        await until('the two that wait', async () => { const o = await over(); return o.cards.length + o.lines.length >= 2; }, 60_000);
+        const ws = `genie://workspace/${encodeURIComponent(wren.workspaceId)}`, agent = `genie://agent/${encodeURIComponent(wren.id)}`;
+        const list = [
+            ['dashboard', 'genie://dashboard', 'dashboard'], ['dashboard-activity', 'genie://dashboard', 'dashboard', '[data-dashboard-tab="activity"]'],
+            ['inbox', 'genie://mail', 'mail'], ['genie', 'genie://agent/genie', 'agent'], ['councils', 'genie://councils', 'councils'],
+            ...['sites', 'processes', 'services'].map((t) => [`hosting-${t}`, `genie://hosting?tab=${t}`, 'hosting']),
+            ['browser', 'genie://browser', 'browser'], ['knowledge', 'genie://knowledge', 'knowledge'], ['flows', 'genie://flows', 'flows'],
+            ...['general', 'toolchain', 'providers', 'notifications'].map((s) => [`settings-${s}`, `genie://settings/${s}`, 'settings']),
+            ...['home', 'terminals', 'settings', 'github', 'tynn', 'artboard', 'storage', 'compliance'].map((v) => [`workspace-${v}`, v === 'home' ? ws : `${ws}?view=${v}`, 'workspace']),
+            ['workspace-files', `${ws}?panel=files`, 'workspace'],
+            ...['stream', 'files', 'changes', 'shells', 'activity', 'settings'].map((t) => [`agent-${t}`, t === 'stream' ? agent : `${agent}?tab=${t}`, 'agent']),
+        ];
+        const places = new Map();
+        for (const [width, height] of [[1440, 900], [1024, 768], [480, 800]]) {
+            await size(width, height);
+            for (const [name, route, surface, tab] of list) {
+                const id = `${name}-${width}`;
+                try {
+                    await go(route, surface);
+                    if (tab) { await page.evaluate((sel) => { document.querySelector(sel)?.click(); return true; }, tab); await sleep(400); }
+                    const s = await page.evaluate(sweepUnderCards), red = s.scrollers.filter((x) => !x.free);
+                    const at = await page.evaluate(() => window.location.hash);
+                    // The browser's page is not Genie's to scroll: its cards can be put away.
+                    const away = name === 'browser' ? await page.evaluate(() => [...document.querySelectorAll('[data-toast-column] [data-notice-toast]')].every((c) => [...c.querySelectorAll('[data-approval-option]')].some((b) => /Dismiss|Not now/.test(b.innerText)))) : null;
+                    const ok = s.cards >= 2 && (away !== null ? away : red.length === 0 && s.lost.length === 0);
+                    for (const x of red) places.set(x.area, [...(places.get(x.area) ?? []), id]);
+                    for (const x of s.lost) places.set(`control "${x.what}" (${x.area})`, [...(places.get(`control "${x.what}" (${x.area})`) ?? []), id]);
+                    check(id, ok, 'whatever scrolls here can be scrolled clear of the cards', { at, ...s, ...(away === null ? {} : { away }) });
+                    if (!ok) await shot(`page-${id}`);
+                } catch (e) { check(id, false, 'the page opened', String(e.message).slice(0, 200)); await shot(`page-${id}`); }
+            }
+        }
+        for (const [area, where] of places) console.log(`PLACE ${area} :: ${where.length} ${where.join(' ')}`);
+        console.log(`PLACES ${places.size}`);
+    };
+
     const notices = async () => {
         // THREE NOTICES. The one that only tells is there for 12 s, so the sizes come right after one another.
         await go('genie://dashboard', 'dashboard');
@@ -285,7 +327,7 @@ try {
         check('answered', one(now) && now.lines.length === 1 && waiting.every((id) => [...now.cards, ...now.lines].some((x) => x.id === id)), 'the approval is gone, the next card is open, and the two still wait', now);
         await shot('11-answered-1024');
     };
-    await (FORM ? form() : notices());
+    await (FORM ? form() : PAGES ? pages() : notices());
     code = checks.every((c) => c.ok) ? 0 : 1;
 } catch (e) {
     failure = e.stack ?? String(e); console.error(failure);
