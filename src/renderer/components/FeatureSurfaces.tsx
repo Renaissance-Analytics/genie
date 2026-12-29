@@ -1355,13 +1355,15 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
     const [inFlight, setInFlight] = useState<InFlight | null>(null);
     // `undefined`: nothing chosen yet; `null`: the person closed the panel; a key: the tool they chose.
     const [chosen, setChosen] = useState<string | null | undefined>(initial ?? undefined);
-    // The action the host answered last: its refusal is in the snapshot by then (App.tsx).
+    // The action the host answered last, until its refusal is seen: in this snapshot, or in a later one where a push overtook the answer.
     const [answered, setAnswered] = useState<FeatureAction | null>(null);
     useEffect(() => {
         const refusal = answered ? toolchainRefusalOf(answered, data) : null;
         // Tynn #1437: said in that tool's panel and nowhere on its card, so the panel opens, also when it was closed or another's is open.
-        if (refusal?.version !== undefined) setChosen(cardKeyOfTool(refusal.tool));
-    }, [answered]);
+        if (refusal?.version === undefined) return;
+        setChosen(cardKeyOfTool(refusal.tool));
+        setAnswered(null);
+    }, [answered, data]);
     const [now, setNow] = useState(() => Date.now());
     // A removal shows on its row from the click (Tynn #1238), and goes on showing if the panel is closed and opened again.
     const working = useWorking();
