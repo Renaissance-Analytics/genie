@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { headerActions } from '../src/core/agent-view.js';
@@ -31,7 +31,8 @@ beforeEach(async () => {
     for (const name of ['bin', 'home', 'work']) await mkdir(join(dir, name));
     before = KEPT.map((name) => [name, process.env[name]] as const);
     for (const name of KEPT) delete process.env[name];
-    process.env['PATH'] = join(dir, 'bin');
+    // Its own `claude` first, then what a stand-in needs to run at all.
+    process.env['PATH'] = [join(dir, 'bin'), ...(WIN ? [] : ['/usr/bin', '/bin'])].join(delimiter);
     for (const name of ['HOME', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA']) process.env[name] = join(dir, 'home');
 });
 afterEach(async () => {
@@ -81,10 +82,11 @@ function machine(options: { readonly checked?: () => Promise<void> } = {}) {
         expect(host.start(record, join(dir, 'work'))).toEqual({ ok: true });
         await vi.waitFor(() => { const now = host.probe(record.id); expect([now?.failure == null, now?.running]).toEqual([false, false]); }, { timeout: 20_000, interval: 50 });
     };
-    return { book, host, record, told, asked, start, card: () => host.probe(record.id)?.failure?.start };
+    const card = () => host.probe(record.id)?.failure?.start;
+    /** What its card's button says, or what is said where there is no card. */
+    const button = () => { const now = card(); return now === undefined ? `no card: ${host.probe(record.id)?.failure?.reason ?? 'no failure'}` : startFixOf(now).label; };
+    return { book, host, record, told, asked, start, card, button };
 }
-/** What its card's button says, once the check has answered. */
-const button = (card: StartFailure | undefined) => (card === undefined ? 'no card' : startFixOf(card).label);
 const settle = (book: ProviderHealthBook) => vi.waitFor(() => { expect(book.latest('claude')).not.toBeNull(); }, { timeout: 20_000, interval: 20 });
 
 const DOES_NOT_RUN = /^Claude Code is installed but does not run: `claude --version` failed \(.+\)\.$/;
@@ -94,7 +96,7 @@ describe('an agent started where Claude Code is there and does not run', () => {
         await claudeIs(QUITS);
         const m = machine();
         await m.start();
-        await vi.waitFor(() => { expect(button(m.card())).toBe('Repair Claude Code'); }, { timeout: 20_000, interval: 50 });
+        await vi.waitFor(() => { expect(m.button()).toBe('Repair Claude Code'); }, { timeout: 20_000, interval: 50 });
         expect(m.card()?.words).toMatch(DOES_NOT_RUN);
         expect(m.host.probe(m.record.id)?.failure?.reason).toBe(m.card()?.words);
         expect(m.asked).toEqual(['claude']);
@@ -104,7 +106,7 @@ describe('an agent started where Claude Code is there and does not run', () => {
         await claudeIs('#!/no/such/interpreter\n');
         const m = machine();
         await m.start();
-        await vi.waitFor(() => { expect(button(m.card())).toBe('Repair Claude Code'); }, { timeout: 20_000, interval: 50 });
+        await vi.waitFor(() => { expect(m.button()).toBe('Repair Claude Code'); }, { timeout: 20_000, interval: 50 });
         expect(m.card()?.words).toMatch(DOES_NOT_RUN);
     }, 60_000);
 
@@ -113,9 +115,8 @@ describe('an agent started where Claude Code is there and does not run', () => {
         const m = machine();
         await m.book.refresh('claude');
         await m.start();
-        expect(button(m.card())).toBe('Repair Claude Code');
-        expect(m.told).toHaveLength(1);
-        expect(m.told[0]).toMatch(DOES_NOT_RUN);
+        expect(m.button()).toBe('Repair Claude Code');
+        expect(m.told).toEqual([expect.stringMatching(DOES_NOT_RUN)]);
     }, 60_000);
 
     it.skipIf(WIN)('CONTROL: one that runs and quits as it starts keeps Try again', async () => {
@@ -124,16 +125,16 @@ describe('an agent started where Claude Code is there and does not run', () => {
         await m.start();
         await settle(m.book);
         expect(m.book.latest('claude')?.version).toBe('2.1.300');
-        expect(button(m.card())).toBe('Try again');
+        expect(m.button()).toBe('Try again');
         expect(m.card()?.words).toBe('Claude Code quit as it started and gave no reason.');
     }, 60_000);
 
     it.skipIf(WIN)('CONTROL: a start whose reason is known keeps it, and no check is asked for', async () => {
-        await claudeIs('#!/bin/sh\necho "Not logged in" >&2\nexit 1\n');
+        await claudeIs('#!/bin/sh\n[ "$1" = --version ] && echo "2.1.300 (Claude Code)" && exit 0\necho "Not logged in" >&2\nexit 1\n');
         const m = machine();
         await m.start();
         await m.book.refresh('claude');
-        expect(button(m.card())).toBe('Sign in again');
+        expect(m.button()).toBe('Sign in again');
         expect(m.asked).toEqual([]);
     }, 60_000);
 });
@@ -143,7 +144,7 @@ describe('once it runs', () => {
         await claudeIs(QUITS);
         const m = machine();
         await m.start();
-        await vi.waitFor(() => { expect(button(m.card())).toBe('Repair Claude Code'); }, { timeout: 20_000, interval: 50 });
+        await vi.waitFor(() => { expect(m.button()).toBe('Repair Claude Code'); }, { timeout: 20_000, interval: 50 });
         await claudeIs(ANSWERS);
         await m.book.refresh('claude');
         const now = m.host.probe(m.record.id)!;
@@ -160,9 +161,9 @@ describe('once it runs', () => {
         await claudeIs(ANSWERS);
         held = new Promise((done) => { open = done; });
         await m.start();
-        expect(button(m.card())).toBe('Repair Claude Code');
+        expect(m.button()).toBe('Repair Claude Code');
         open();
-        await vi.waitFor(() => { expect(button(m.card())).toBe('Try again'); }, { timeout: 20_000, interval: 50 });
+        await vi.waitFor(() => { expect(m.button()).toBe('Try again'); }, { timeout: 20_000, interval: 50 });
         expect(m.host.probe(m.record.id)?.failure?.reason).toBe('Claude Code quit as it started and gave no reason.');
     }, 60_000);
 });
