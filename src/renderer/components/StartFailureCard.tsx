@@ -8,8 +8,8 @@ export interface StartFixAsk { readonly words: string; readonly yes: string; /**
 /** `done`: what came of it, when that is more than the agent starting. */
 export type StartFixAnswer = { readonly ok: true; readonly done?: string } | { readonly ok: false; readonly reason: string } | { readonly ok: false; readonly ask: StartFixAsk };
 
-/** Which program a fix updates or installs, by its name in the Toolchain. */
-const PROGRAM: Partial<Record<StartFix, string>> = { update: 'claude-code', 'install-claude-code': 'claude-code', 'install-codex': 'codex' };
+/** Which program a fix updates, installs or repairs, by its name in the Toolchain. */
+const PROGRAM: Partial<Record<StartFix, string>> = { update: 'claude-code', 'install-claude-code': 'claude-code', 'install-codex': 'codex', 'repair-claude-code': 'claude-code', 'repair-codex': 'codex' };
 
 /** How long the result stands where the button was. The card goes when the agent starts; one that is still here has its button again. */
 const DONE_MS = 8_000;
