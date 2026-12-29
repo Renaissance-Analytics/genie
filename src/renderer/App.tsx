@@ -157,7 +157,7 @@ import { applyOutcome, providerSwitchAfter, switchOutcome, type DeletePlan, type
 import type { ModelChoices } from '../core/provider-models.js';
 import type { Diagnosis } from '../core/workspace-model.js';
 import type { RepoEntry } from '../core/repo-registry.js';
-import { comingOf, workspaceFault, type WorkspaceFault } from '../core/dashboard-view.js';
+import { comingOf, folderNotFound, workspaceFault, type WorkspaceFault } from '../core/dashboard-view.js';
 import { useFilesPopped } from './use-files-popped.js';
 import { useFilesWaiting } from './use-files-waiting.js';
 import { moveFilePanel } from './file-window-action.js';
@@ -1761,14 +1761,16 @@ function DesktopApp({ bridge }: AppProps) {
     const reloadRepos = (bridge: GenieBridge, id: string) => {
         void bridge.workspaces.listRepos(id).then((r) => {
             setRepos(r.ok ? r.repos : []);
-            if (!r.ok) setWsView((v) => ({ ...v, lastOutcome: r.reason }));
+            // A folder that is not there is said once, by the page itself (`missing`), never as an answer to something the person did.
+            if (!r.ok && !r.reason.startsWith(folderNotFound(''))) setWsView((v) => ({ ...v, lastOutcome: r.reason }));
         });
     };
+    const folderMissing = workspaceId !== null && workspaceId !== undefined && workspaceFaults[workspaceId]?.kind === 'folder';
     useEffect(() => {
         setRepos(null);
         setWsSettings(null);
         if (resolvedBridge && workspaceId) { reloadRepos(resolvedBridge, workspaceId); reloadWsSettings(resolvedBridge, workspaceId); }
-    }, [resolvedBridge, workspaceId, localRevision]);
+    }, [resolvedBridge, workspaceId, localRevision, folderMissing]);
     // A workspace setting changed in main — the tabs an agent made (beta.35 item 36): the workspace on screen reloads its
     // settings at once. Pushed, never polled; a window driving another machine has no push and reloads as before.
     useEffect(() => {

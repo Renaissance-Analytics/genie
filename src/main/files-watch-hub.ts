@@ -34,6 +34,7 @@ export interface FilesWant {
 }
 
 export type FilesHubEvent =
+    /** `changes` with nothing in it: anything in the workspace may be different (its folder went, came back, or is another one; Tynn #1490). */
     | { readonly kind: 'changed'; readonly workspaceId: string; readonly changes: ReadonlyArray<{ readonly path: string; readonly at: number }> }
     | {
         readonly kind: 'git';
@@ -49,12 +50,17 @@ export type FilesHubEvent =
         readonly repos?: Readonly<Record<string, RepoResult<RepoStatus>>>;
     };
 
-/** A recursive watcher of `root` that reports each changed FILE as a confined, forward-slashed relative path. */
-export type WatchSource = (root: string, onPath: (rel: string) => void) => { close(): void };
+/**
+ * A recursive watcher of `root` that reports each changed FILE as a confined, forward-slashed relative path. `onWhole`: the folder itself
+ * went, came back or was replaced, so everything under it may be different.
+ */
+export type WatchSource = (root: string, onPath: (rel: string) => void, onWhole?: () => void) => { close(): void };
 
 export interface FilesWatchHubOptions {
     /** Late-bound metadata only: a hibernated workspace has no watcher or git reads. */
     readonly workspaceVisible?: (workspaceId: string) => boolean;
+    /** Where the workspace is now, when it can move ("Locate folder"); absent = where the view said it is. */
+    readonly workspacePath?: (workspaceId: string) => string | null;
     /** Where a batch or a git result goes: the connection (a window) that owns the views. */
     readonly send: (owner: string, event: FilesHubEvent) => void;
     /** The watcher; absent = `nodeWatchSource`. Injected so a test drives the events. */
@@ -103,17 +109,23 @@ export class FilesWatchHub {
         if (this.#options.workspaceVisible?.(workspace.id) === false) return;
         if (this.#watched.has(workspace.id)) return;
         const source = this.#options.source ?? nodeWatchSource;
-        const handle = source(workspace.path, (rel) => this.#seen(workspace.id, rel));
-        this.#watched.set(workspace.id, { root: workspace.path, handle, pending: null, cancel: null, gitRunning: false, gitDirty: false, tree: null, holders: new Set() });
+        const root = this.#options.workspacePath?.(workspace.id) ?? workspace.path;
+        const handle = source(root, (rel) => this.#seen(workspace.id, rel), () => this.#whole(workspace.id));
+        this.#watched.set(workspace.id, { root, handle, pending: null, cancel: null, gitRunning: false, gitDirty: false, tree: null, holders: new Set() });
     }
 
-    /** Keep view intentions as metadata; close all IO while hidden and reopen live views on redock. */
+    /** Keep view intentions as metadata; close all IO while hidden and reopen live views on redock. One that is somewhere else now is watched there. */
     visibilityChanged(): void {
+        const moved: string[] = [];
         for (const [id, watched] of [...this.#watched]) {
-            if (this.#options.workspaceVisible?.(id) !== false) continue;
+            if (this.#options.workspaceVisible?.(id) !== false) {
+                if ((this.#options.workspacePath?.(id) ?? watched.root) === watched.root) continue;
+                moved.push(id);
+            }
             this.#watched.delete(id); watched.cancel?.(); watched.handle.close();
         }
         for (const view of this.#views.values()) this.#ensureWatch({ id: view.workspaceId, path: view.workspacePath });
+        for (const id of moved) this.#whole(id);
     }
 
     /** The view let go; the workspace's watcher closes with its last view. */
@@ -177,8 +189,21 @@ export class FilesWatchHub {
         const changes = [...w.pending].map(([path, at]) => ({ path, at }));
         w.pending = null;
         w.cancel = null;
-        const event: FilesHubEvent = { kind: 'changed', workspaceId, changes };
-        for (const owner of this.#ownersOf(workspaceId, () => true)) this.#options.send(owner, event);
+        this.#tell(workspaceId, changes);
+    }
+
+    /** Anything in it may be different: said at once, with what was waiting to be sent as part of it. */
+    #whole(workspaceId: string): void {
+        const w = this.#watched.get(workspaceId);
+        if (!w || this.#options.workspaceVisible?.(workspaceId) === false) return;
+        w.cancel?.();
+        w.pending = null;
+        w.cancel = null;
+        this.#tell(workspaceId, []);
+    }
+
+    #tell(workspaceId: string, changes: ReadonlyArray<{ readonly path: string; readonly at: number }>): void {
+        for (const owner of this.#ownersOf(workspaceId, () => true)) this.#options.send(owner, { kind: 'changed', workspaceId, changes });
         void this.#git(workspaceId);
     }
 
@@ -231,7 +256,7 @@ export class FilesWatchHub {
  * output) left out, and only FILES counted (Windows reports a written file's parent folders too; a path that no longer
  * exists is a deletion and still counts — `countsAsDiskChange`).
  */
-export const nodeWatchSource: WatchSource = (root, onPath) => {
+export const nodeWatchSource: WatchSource = (root, onPath, onWhole) => {
     // Only what changes AFTER this moment is a change — on macOS, where FSEvents replays writes made just before the
     // watcher attached (the v2.0.0-beta.5 release run saw a set-up write come back as "unreported"). Nowhere else: Linux
     // stamps file times from a coarse clock that lags Date.now(), so a write made just after the start can carry an
@@ -241,12 +266,14 @@ export const nodeWatchSource: WatchSource = (root, onPath) => {
     const watcher = watch(root, { recursive: true }, (_type, filename) => {
         if (typeof filename !== 'string') return;
         const rel = confine(root, filename);
-        if (rel === null || rel === '' || rel.split('/').some((seg) => IGNORED_NAMES.has(seg))) return;
+        if (rel === '') { if (!closed) onWhole?.(); return; }
+        if (rel === null || rel.split('/').some((seg) => IGNORED_NAMES.has(seg))) return;
         void stat(join(root, ...rel.split('/'))).then(
             (info) => { if (!closed && countsAsDiskChange({ mtimeMs: info.mtimeMs, isDirectory: info.isDirectory() }, since)) onPath(rel); },
             () => { if (!closed && countsAsDiskChange(null, since)) onPath(rel); },
         );
     });
-    watcher.on('error', () => { /* a lost watcher means no new marks; the tree still opens */ });
+    // A lost watcher means no new marks; the tree still opens.
+    watcher.on('error', () => { if (!closed) onWhole?.(); });
     return { close: () => { closed = true; watcher.close(); } };
 };

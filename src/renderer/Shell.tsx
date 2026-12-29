@@ -1425,6 +1425,7 @@ function ShellBody({
                         <ErrorBoundary surface="Workspace" resetKeys={[parsed.workspaceId]}>
                         <Workspace
                             key={parsed.workspaceId}
+                            missing={workspaceFaults?.[parsed.workspaceId]?.kind === 'folder' ? (scoped || readOnly || !onLocateFolder ? {} : { onLocate: () => onLocateFolder(parsed.workspaceId) }) : null}
                             trustStep={features.trust?.find((row) => row.workspaceId === parsed.workspaceId) ?? null}
                             onTrust={scoped || readOnly ? undefined : () => Promise.resolve(onFeature({ kind: 'workspace.trust', workspaceId: parsed.workspaceId, workspacePath: workspaceFor(parsed.workspaceId)!.path }))}
                             // Offered once the trust steps are known (so a workspace not read yet is not offered an Untrust).

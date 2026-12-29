@@ -499,6 +499,9 @@ export interface WorkspaceFault {
     readonly kind?: 'repo' | 'folder' | undefined;
 }
 
+/** What is said of a workspace whose folder is not there. */
+export const folderNotFound = (path: string): string => `folder not found: ${path}`;
+
 /**
  * The workspace's fault. Its own folder not being there WINS over a missing repo: the repos of a folder that is gone
  * cannot be read, so nothing about them is a fact. The workspace is still listed; the fault rides its row.
@@ -508,7 +511,7 @@ export function workspaceFault(
     workspaceName: string,
     folder?: { readonly path: string; readonly missing?: boolean | undefined } | undefined,
 ): WorkspaceFault | null {
-    if (folder?.missing === true) return { kind: 'folder', text: `folder not found: ${folder.path}`, repo: '' };
+    if (folder?.missing === true) return { kind: 'folder', text: folderNotFound(folder.path), repo: '' };
     const gone = repos?.find((r) => r.missing === true);
     if (!gone) return null;
     return { text: `repo ${gone.slug} not found in ${workspaceName}.agi`, repo: gone.slug };

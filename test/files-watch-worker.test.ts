@@ -170,6 +170,19 @@ describe('workerWatchSource', () => {
         w.handle.close();
     }, 20_000);
 
+    it('A WATCH THAT IS LOST while its folder stays is begun again once, at the next look (Tynn #1490)', async () => {
+        root = await mkdtemp(join(tmpdir(), 'genie-watch-worker-'));
+        const says: ((m: unknown) => void)[] = [], whole = vi.fn();
+        const startWorker = () => ({ on(event: string, fn: (m: unknown) => void) { if (event === 'message') says.push(fn); return this; }, postMessage() {}, terminate: async () => 0 }) as never;
+        const handle = workerWatchSource({ startWorker, againMs: 30 })(root, () => {}, whole);
+        await new Promise((r) => setTimeout(r, 200));
+        says[0]!('lost');
+        await vi.waitFor(() => expect(says).toHaveLength(2), { timeout: 2_000, interval: 20 });
+        await new Promise((r) => setTimeout(r, 200));
+        expect([says.length, whole.mock.calls.length]).toEqual([2, 1]);
+        handle.close();
+    });
+
     it('CONTROL: a folder that stays is watched once, and nothing says that everything may be different', async () => {
         root = await mkdtemp(join(tmpdir(), 'genie-watch-worker-'));
         const starts = vi.fn((code: string, data: unknown) => new Worker(code, { eval: true, workerData: data })), whole = vi.fn();

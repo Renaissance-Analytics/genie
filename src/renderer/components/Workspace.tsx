@@ -179,6 +179,8 @@ export interface WorkspaceOpsProps {
 }
 
 export interface WorkspaceProps {
+    /** Its folder is not there (Tynn #1490): its Settings say so and nothing else. No `onLocate` = only told. */
+    missing?: { readonly onLocate?: (() => void) | undefined } | null | undefined;
     /** This workspace is waiting for the person's yes. */
     trustStep?: TrustStepView | null | undefined;
     onTrust?: (() => Promise<unknown>) | undefined;
@@ -293,7 +295,7 @@ function formatHeld(bytes: number): string {
     return bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} kB` : `${bytes} B`;
 }
 
-export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace, terminals, ops, onOpenRuntime, sitesOnly = false, initialState, files, sitePanels, onOpenSiteInYourBrowser, feeds, onStartAgent, panel, onTogglePanel, onOpenScratchTerminal, filesFile, filesLine = null, filesFilter, onFilesRoute, filesPinned, onPinFiles, filesPopped, filesWaiting, onPopOutFiles, onBringBackFiles, onPauseAgent, onResumeAgent, pluginPanels = [], artboardItem = null, pluginEntries, issueWatch = null, onRefreshIssueWatch, onSetIssueWatchRepo, storage = null, onStorageAction, tynnBoard, tynnUpdates, tynnIssues, view = 'home', rows = [], deckItems = [], onOpenDeckItem, questions, onOpenAgent, onAddAgent, onSaveToRepo, offers, onViewChange, agentTabs = [], onOpenFile, terminalPane, readOnly = false }: WorkspaceProps) {
+export function Workspace({ compliance, missing = null, trustStep, onTrust, onUntrust, workspace, terminals, ops, onOpenRuntime, sitesOnly = false, initialState, files, sitePanels, onOpenSiteInYourBrowser, feeds, onStartAgent, panel, onTogglePanel, onOpenScratchTerminal, filesFile, filesLine = null, filesFilter, onFilesRoute, filesPinned, onPinFiles, filesPopped, filesWaiting, onPopOutFiles, onBringBackFiles, onPauseAgent, onResumeAgent, pluginPanels = [], artboardItem = null, pluginEntries, issueWatch = null, onRefreshIssueWatch, onSetIssueWatchRepo, storage = null, onStorageAction, tynnBoard, tynnUpdates, tynnIssues, view = 'home', rows = [], deckItems = [], onOpenDeckItem, questions, onOpenAgent, onAddAgent, onSaveToRepo, offers, onViewChange, agentTabs = [], onOpenFile, terminalPane, readOnly = false }: WorkspaceProps) {
     const [state, setState] = useState<WorkspaceState>(() => initialState ?? emptyWorkspace());
     const [terminalError, setTerminalError] = useState<string | null>(null);
     // Its colour (genie#1300): the tab strip's edge and the underline of the tab on screen.
@@ -334,6 +336,8 @@ export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace
     const filesInline = panel === 'files' && files !== undefined && !filesPinned && !filesPopped;
     // What the body shows: the Files tab while the files are open here (beta.35 #41), else the route's view.
     const onScreen: WorkspaceView | 'files' = filesInline ? 'files' : view;
+    // Its folder is not there: nothing that is read from it or written into it is offered (Tynn #1490).
+    const settingsShown = onScreen === 'settings' && !missing;
     const label = workspace.name ?? workspace.id;
     const name = label;
     /*
@@ -770,10 +774,16 @@ export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace
                 </div>
             ) : null}
 
+            {onScreen === 'settings' && missing ? (
+                <section data-ws-folder-missing="" className="flex flex-wrap items-center gap-x-4 gap-y-3 px-6 py-5 text-sm">
+                    <p className="min-w-0 flex-1 basis-60 text-[var(--fg-2)]">This workspace’s folder is not there. It was at <span className="break-all font-mono text-xs">{workspace.path}</span>.</p>
+                    {missing.onLocate && !looking ? <Button type="button" size="sm" icon="triangle-alert" data-action="locate-folder" className="shrink-0 whitespace-nowrap" onClick={missing.onLocate}>Locate folder</Button> : null}
+                </section>
+            ) : null}
             {/* THE SETTINGS, READ AND OFF, for one that may only look (Tynn #1265); Hosting's doors stay: they open what can be read. */}
-            {onScreen === 'settings' && ops ? <OnlyLookLine className="px-6 pt-4" /> : null}
+            {settingsShown && ops ? <OnlyLookLine className="px-6 pt-4" /> : null}
             <LookOff>
-            {onScreen === 'settings' && ops?.settings ? (
+            {settingsShown && ops?.settings ? (
                 <section data-workspace-settings data-ws-card="general" className="flex flex-col gap-2 border-b border-[var(--border-1)] px-6 py-4 text-sm">
                     <div className="flex items-center gap-3">
                         <h2 className="text-sm font-semibold">General</h2>
@@ -842,7 +852,7 @@ export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace
                     )}
                 </section>
             ) : null}
-            {onScreen === 'settings' && ops?.agentRoster ? (
+            {settingsShown && ops?.agentRoster ? (
                 <section data-ws-card="agents" className="flex flex-col gap-2 border-b border-[var(--border-1)] px-6 py-4 text-sm">
                     <div className="flex items-center gap-3">
                         <h2 className="text-sm font-semibold">Agents</h2>
@@ -851,7 +861,7 @@ export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace
                     <AgentRosterView {...ops.agentRoster} {...(onAddAgent ? { onAddAgent } : {})} />
                 </section>
             ) : null}
-            {onScreen === 'settings' && ops?.appInbox ? (
+            {settingsShown && ops?.appInbox ? (
                 <section data-ws-card="app-inbox" className="flex flex-col gap-2 border-b border-[var(--border-1)] px-6 py-4 text-sm">
                     <div className="flex items-center gap-3">
                         <h2 className="text-sm font-semibold">Apps and scripts</h2>
@@ -861,7 +871,7 @@ export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace
                 </section>
             ) : null}
             </LookOff>
-            {onScreen === 'settings' && onOpenRuntime ? (
+            {settingsShown && onOpenRuntime ? (
                 <section data-ws-card="hosting" className="flex flex-col gap-2 border-b border-[var(--border-1)] px-6 py-4 text-sm">
                     <div>
                         <h2 className="text-sm font-semibold">Hosting</h2>
@@ -874,7 +884,7 @@ export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace
                 </section>
             ) : null}
             <LookOff>
-            {onScreen === 'settings' && ops?.repos ? (
+            {settingsShown && ops?.repos ? (
                 <section data-repos data-ws-card="repos" className="flex flex-col gap-2 border-b border-[var(--border-1)] px-6 py-4 text-sm">
                     <div className="flex items-center gap-3">
                         <h2 className="text-sm font-semibold">Repos</h2>
@@ -908,13 +918,13 @@ export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace
                     </form>
                 </section>
             ) : null}
-            {onScreen === 'settings' && ops ? <HibernateCard asleep={ops.asleep} onHibernate={ops.onHibernate} onWake={ops.onWake} /> : null}
-            {onScreen === 'settings' && ops?.move ? <MoveWorkspaceCard workspaceId={workspace.id} workspaceName={workspace.name ?? workspace.id} path={workspace.path} ops={ops.move} /> : null}
-            {onScreen === 'settings' && onUntrust && !trustStep ? <UntrustCard workspaceId={workspace.id} onUntrust={onUntrust} /> : null}
-            {onScreen === 'settings' && ops?.agentFiles ? (
+            {settingsShown && ops ? <HibernateCard asleep={ops.asleep} onHibernate={ops.onHibernate} onWake={ops.onWake} /> : null}
+            {settingsShown && ops?.move ? <MoveWorkspaceCard workspaceId={workspace.id} workspaceName={workspace.name ?? workspace.id} path={workspace.path} ops={ops.move} /> : null}
+            {settingsShown && onUntrust && !trustStep ? <UntrustCard workspaceId={workspace.id} onUntrust={onUntrust} /> : null}
+            {settingsShown && ops?.agentFiles ? (
                 <AgentFilesCard {...ops.agentFiles} held={trustStep ? FILES_HOLD_WORDS.untrusted : ops.asleep ? FILES_HOLD_WORDS.asleep : null} />
             ) : null}
-            {onScreen === 'settings' && ops?.governs ? (
+            {settingsShown && ops?.governs ? (
                 <section data-governs data-ws-card="governs" className="flex flex-col gap-2 border-b border-[var(--border-1)] px-6 py-4 text-sm">
                     <div className="flex items-center gap-3">
                         <h2 className="text-sm font-semibold">Governs</h2>

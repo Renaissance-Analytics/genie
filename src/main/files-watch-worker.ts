@@ -36,13 +36,15 @@ export const WATCH_WORKER_SOURCE = [
     'const watcher = watch(root, { recursive: true }, (_type, filename) => {',
     "    if (typeof filename !== 'string') return;",
     "    const rel = filename.split(sep).join('/');",
-    "    if (rel === '' || rel.split('/').some((seg) => skip.has(seg))) return;",
+    // The folder itself went or was replaced: this watch may report nothing any more (Tynn #1490).
+    "    if (rel === '') { parentPort.postMessage('lost'); return; }",
+    "    if ( rel.split('/').some((seg) => skip.has(seg))) return;",
     '    stat(join(root, filename), (error, info) => {',
     '        batch.push(error ? [rel, null, false] : [rel, info.mtimeMs, info.isDirectory()]);',
     '        if (timer === null) timer = setTimeout(flush, 20);',
     '    });',
     '});',
-    "watcher.on('error', () => {});",
+    "watcher.on('error', () => { parentPort.postMessage('lost'); });",
     "parentPort.on('message', (m) => { if (m === 'close') { watcher.close(); if (timer) clearTimeout(timer); flush(); process.exit(0); } });",
     // WHERE THE CATCH-UP STOPS (Tynn #576): this watch is up now, so anything stamped later is the watch's to report. Without
     // it a walk that reaches a file late (6,000 entries sorted before it, run 42527142658) reported an edit the watch already
@@ -87,7 +89,7 @@ export const CATCH_UP_LIMIT = 100_000;
 export interface WorkerWatchOptions {
     /** Told once when the worker could not start and the watch runs on this thread instead. */
     readonly log?: (line: string) => void;
-    /** How often a folder that is not there is looked for again. Absent = MISSING_RECHECK_MS. */
+    /** How often the folder itself is looked at: is it there, and is it still the same one. Absent = MISSING_RECHECK_MS. */
     readonly againMs?: number;
     /** For a test: the fallback when the worker cannot start. */
     readonly fallback?: WatchSource;
@@ -95,35 +97,63 @@ export interface WorkerWatchOptions {
     readonly startWorker?: (source: string, workerData: unknown) => Pick<Worker, 'on' | 'postMessage' | 'terminate'>;
 }
 
+/** Which folder is at this path: its own mark, `null` when there is none, `undefined` when it could not be looked at. */
+async function folderAt(root: string): Promise<string | null | undefined> {
+    try {
+        const info = await stat(root, { bigint: true });
+        return info.isDirectory() ? `${info.dev}:${info.ino}` : null;
+    } catch (error) { return isGone(error) ? null : undefined; }
+}
+const isGone = (error: unknown): boolean => ['ENOENT', 'ENOTDIR'].includes(String((error as { code?: unknown } | null)?.code));
+
 /**
- * The watcher of a folder that may not be there (Tynn #1490): a workspace's own folder is not made any more just to be watched, so a
- * view of a workspace whose folder is gone asks for a watch of nothing. That is said once, and the folder is watched when it is back.
+ * The watcher of a folder that may go away and come back (Tynn #1490). The system's own watch is of the folder that was there when it
+ * began: moved away it reports nothing more or follows it to its new place, and a new folder under the same name is never seen. So the
+ * folder itself is looked at every `againMs`: gone is said once each time, and one that is back, or is another one, is watched anew.
+ * Whoever listens is told that everything under it may be different, because what is already in it makes no event.
  */
 export function workerWatchSource(options: WorkerWatchOptions = {}): WatchSource {
-    return (root, onPath) => {
-        let closed = false, said = false, timer: NodeJS.Timeout | null = null, now: { close(): void } | null = null;
-        const later = () => { if (!closed) { timer = setTimeout(look, options.againMs ?? MISSING_RECHECK_MS); timer.unref?.(); } };
-        const look = () => { void stat(root).then((i) => i.isDirectory(), () => false).then((there) => { if (closed) return; if (there) begin(); else later(); }); };
+    return (root, onPath, onWhole) => {
+        let closed = false, gone = false, lost = false, known: string | undefined, timer: NodeJS.Timeout | null = null, now: { close(): void } | null = null;
         const begin = () => {
+            lost = false;
             now = watchOnce(options, (error) => {
-                const code = (error as { code?: unknown } | null)?.code;
-                if (code !== 'ENOENT' && code !== 'ENOTDIR') { options.log?.(`files watch: ${root} cannot be watched (${error instanceof Error ? error.message : String(error)})`); return; }
-                if (!said) options.log?.(`files watch: ${root} is not there; it is watched once it is back`);
-                said = true;
-                later();
-            })(root, onPath);
+                if (isGone(error)) went();
+                else options.log?.(`files watch: ${root} cannot be watched (${error instanceof Error ? error.message : String(error)})`);
+            })(root, onPath, () => { lost = true; });
+        };
+        const went = () => {
+            if (closed || gone) return;
+            gone = true;
+            options.log?.(`files watch: ${root} is not there; it is watched once it is back`);
+            now?.close(); now = null;
+            // Known = it was there before: what was listed of it is no longer true.
+            if (known !== undefined) onWhole?.();
+        };
+        const look = async () => {
+            const at = await folderAt(root);
+            if (closed) return;
+            if (at === null) went();
+            else if (at !== undefined) {
+                const other = gone || lost || (known !== undefined && known !== at);
+                known = at;
+                if (other) { gone = false; now?.close(); begin(); onWhole?.(); }
+            }
+            // A watch that was lost while its folder stays is begun again here, at the next look, never in a loop of its own.
+            timer = setTimeout(() => { void look(); }, options.againMs ?? MISSING_RECHECK_MS); timer.unref?.();
         };
         begin();
+        void look();
         return { close: () => { closed = true; if (timer) clearTimeout(timer); now?.close(); } };
     };
 }
 
 /** One watch, on a thread of its own or else on this one. `failed` = neither could watch it. */
 function watchOnce(options: WorkerWatchOptions, failed: (error: unknown) => void): WatchSource {
-    return (root, onPath) => {
+    return (root, onPath, lost) => {
         // As nodeWatchSource: on macOS only what changes after this moment counts (FSEvents replays earlier writes).
         const since = process.platform === 'darwin' ? Date.now() : Number.NEGATIVE_INFINITY;
-        const onThisThread = () => (options.fallback ?? nodeWatchSource)(root, onPath);
+        const onThisThread = () => (options.fallback ?? nodeWatchSource)(root, onPath, lost);
         let closed = false;
         let worker: Pick<Worker, 'on' | 'postMessage' | 'terminate'>;
         /*
@@ -151,6 +181,7 @@ function watchOnce(options: WorkerWatchOptions, failed: (error: unknown) => void
         worker.on('message', (batch: unknown) => {
             if (closed || kept) return;
             if (batch === 'ready') return;
+            if (batch === 'lost') { lost?.(); return; }
             if (!Array.isArray(batch)) return;
             for (const [name, mtimeMs, isDirectory] of batch as Array<[string, number | null, boolean]>) {
                 const rel = confine(root, name);
