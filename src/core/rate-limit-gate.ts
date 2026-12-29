@@ -199,6 +199,12 @@ export class RateLimitGate {
         if (s.rejected.size === 0 && !s.needsPerson) { s.held = false; s.message = null; }
     }
 
+    /** The login was read again after its reset and has room (Tynn #1428): a window whose reset is past holds nothing, margin or not. */
+    readAfterReset(key: GateKey, nowMs: number): void {
+        const { rejected } = this.#state(key);
+        for (const [window, at] of rejected) if (at <= nowMs) rejected.delete(window);
+    }
+
     /** The person's "Resume now": open at once, nothing left to resume later. */
     resumeNow(key: GateKey): void {
         const s = this.#state(key);

@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -11,6 +11,7 @@ import { inboxNotices } from '../src/main/inbox-notices.js';
 import { wireInboxPush, type InboxPushPorts } from '../src/main/inbox-push.js';
 import { genieTools, type GenieToolsDeps } from '../src/main/mcp-tools.js';
 import { deliveryHeader, summarizeInboxPrompt } from './helpers/inbox-delivery.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * HOW AN APP'S MESSAGE REACHES THE AGENT (genie#1345; genie#1379 replaced D1 as built): EVERY agent is told without the
@@ -50,7 +51,7 @@ function fakeHost() {
 let dir: string;
 let inbox: InboxStore;
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie2-app-delivery-')); inbox = await InboxStore.open(dir); });
-afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => { await rmHome(dir, { recursive: true, force: true }); });
 
 function wire(policy: (to: string) => AppDelivery) {
     const h = fakeHost();

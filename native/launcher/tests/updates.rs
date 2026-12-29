@@ -16,6 +16,7 @@ mod common;
 use common::feed::Feed;
 use common::live::*;
 use common::*;
+use genie_launcher::install::{install_from, InstallOptions, Profile};
 use genie_launcher::layout::{launcher_executable_name, Roots};
 use genie_launcher::spawn::pid_alive;
 use serde_json::{json, Value};
@@ -25,6 +26,8 @@ use std::time::Duration;
 
 const OLD: &str = "2026.11.25-1";
 const NEW: &str = "2026.11.26-1";
+/// `launcher.trayAct` runs the tray item's own handler (tests/tray_browser.rs).
+const TRAY: &[(&str, &str)] = &[("GENIE_LAUNCHER_TRAY_PROBE", "1")];
 
 /// A launcher in `r` reading `feed`, with what the test adds.
 fn launcher_reading(r: &Roots, key: &ed25519_dalek::SigningKey, feed: &Feed, program: Option<&Path>, extra: &[(&str, &str)]) -> Command {
@@ -235,27 +238,415 @@ fn retention_keeps_current_and_previous_and_deletes_what_nothing_runs() {
     assert!(r.code.join("browser").join(NEW).is_dir() && r.code.join("browser").join("2026.11.27-1").is_dir());
 }
 
-#[test]
-fn a_new_client_that_exits_at_once_three_times_running_goes_back_to_previous() {
-    let _one = one_at_a_time();
-    let (base, r, key) = setup("u-client-back");
+/// A launcher with the client NEW just applied; a window it opens is the fake client.
+fn client_applied(name: &str) -> (PathBuf, Roots, ed25519_dalek::SigningKey, Feed, Launcher, Wire) {
+    let (base, r, key) = setup(name);
     install_fakes(&r, &key, &base);
+    apply_new_client(base, r, key)
+}
+
+/// The same on a computer where the fakes are installed already. The tray's items can be pressed (`tray_act`).
+fn apply_new_client(base: PathBuf, r: Roots, key: ed25519_dalek::SigningKey) -> (PathBuf, Roots, ed25519_dalek::SigningKey, Feed, Launcher, Wire) {
     let feed = Feed::start(&base.join("feed"));
     write_package(&feed.dir, &key, &fake_client_package(NEW));
     feed.publish("client", NEW, false);
-    let _l = start_with(&r, &key, launcher_reading(&r, &key, &feed, None, &[]));
+    let l = start_with(&r, &key, launcher_reading(&r, &key, &feed, None, TRAY));
     let mut w = Wire::hello(&r);
     ok(&w.call("launcher.check", json!([])));
     ok(&w.call("launcher.apply", json!([{"track": "client"}])));
-    // The fake client exits at once and never attaches: a build that does not come up.
-    for _ in 0..3 {
+    (base, r, key, feed, l, w)
+}
+
+/// The fake client exits at once and never attaches: a build that does not come up.
+fn closes_at_once(w: &mut Wire, times: u32) {
+    for _ in 0..times {
         ok(&w.call("launcher.openWindow", json!([])));
         std::thread::sleep(Duration::from_millis(1500));
     }
+}
+
+fn client_file(r: &Roots) -> PathBuf {
+    r.runtime_dir().join("client-update.json")
+}
+
+#[test]
+fn a_new_client_that_exits_at_once_three_times_running_goes_back_to_previous() {
+    let _one = one_at_a_time();
+    let (_base, r, key, feed, mut l, mut w) = client_applied("u-client-back");
+    closes_at_once(&mut w, 2);
+    assert_eq!(current(&r, "client"), NEW, "twice is not three times");
+    assert!(!client_file(&r).exists(), "and nothing is said of it yet");
+    closes_at_once(&mut w, 1);
     wait_for("the client went back to previous", 15, || current(&r, "client") == OLD);
     let updates = ok(&w.call("launcher.updates", json!([]))).clone();
     let said = updates["said"].as_str().unwrap_or("");
     assert!(said.contains(NEW) && said.contains(OLD), "the next window is told why: {updates}");
+    // Kept for genie-host, whose window says it (Tynn #1364): the two builds, when, and a code for why; no words.
+    wait_for("it is kept", 5, || client_file(&r).exists());
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(client_file(&r)).unwrap()).unwrap();
+    assert!(kept["at"].as_u64().map_or(false, |at| at > 1_700_000_000), "{kept}");
+    assert_eq!(kept, json!({"format": 1, "from": OLD, "to": NEW, "at": kept["at"], "why": "closed-as-it-started"}));
+    let why = |v: &Value| row(v, "client")["applyFailed"]["why"].as_str().unwrap_or("").to_string();
+    assert!(why(&updates).contains(NEW) && why(&updates).contains(OLD), "its row says why too: {updates}");
+    // The next launcher knows it as well.
+    let (_l2, mut w2) = launcher_again(&mut l, &r, &key, &feed);
+    let v = ok(&w2.call("launcher.updates", json!([]))).clone();
+    assert_eq!(why(&v), why(&updates), "{v}");
+    assert!(client_file(&r).exists());
+    // Asked again: it is no longer the news.
+    ok(&w2.call("launcher.apply", json!([{"track": "client"}])));
+    assert!(!client_file(&r).exists(), "asked again, it is gone");
+    let v = ok(&w2.call("launcher.updates", json!([]))).clone();
+    assert_eq!(why(&v), "", "{v}");
+    assert_eq!(current(&r, "client"), NEW);
+}
+
+#[test]
+fn a_client_goes_back_also_when_that_cannot_be_kept() {
+    let _one = one_at_a_time();
+    let (_base, r, _key, _feed, _l, mut w) = client_applied("u-client-back-unkept");
+    // A folder stands where the file is written first: the write fails.
+    std::fs::create_dir_all(r.runtime_dir().join("client-update.json.tmp").join("in-the-way")).unwrap();
+    closes_at_once(&mut w, 3);
+    wait_for("the client went back to previous", 15, || current(&r, "client") == OLD);
+    wait_for("its row says why", 5, || row(ok(&w.call("launcher.updates", json!([]))), "client")["applyFailed"]["why"].as_str().map_or(false, |y| y.contains(NEW)));
+    assert!(!client_file(&r).exists());
+    // The launcher goes on: the update can be asked again.
+    ok(&w.call("launcher.apply", json!([{"track": "client"}])));
+    assert_eq!(current(&r, "client"), NEW);
+}
+
+#[test]
+fn a_client_that_came_up_and_is_closed_three_times_quickly_stays() {
+    // A person who opens Genie and closes it at once: it had come up, so the update stays, as before Tynn #1364.
+    let _one = one_at_a_time();
+    let (_base, r, _key, _feed, _l, mut w) = client_applied("u-client-closed-by-hand");
+    std::fs::write(r.data.join("fake-client-mode.txt"), "stay").unwrap();
+    for _ in 0..3 {
+        let c = w.call("launcher.openWindow", json!([]));
+        let pid = ok(&c)["pid"].as_u64().unwrap() as u32;
+        std::thread::sleep(Duration::from_millis(1500));
+        kill(pid);
+        wait_for("it is closed", 10, || !pid_alive(pid));
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    assert_eq!(current(&r, "client"), NEW);
+    assert_ne!(state(&r)["tracks"]["client"]["trial"], true, "{}", state(&r));
+    assert!(!client_file(&r).exists());
+}
+
+/// The client NEW applied while a window of OLD is open: that window's pid.
+fn client_applied_beside_a_window(name: &str) -> (Roots, Feed, Launcher, Wire, u32) {
+    let (base, r, key) = setup(name);
+    install_fakes(&r, &key, &base);
+    let feed = Feed::start(&base.join("feed"));
+    write_package(&feed.dir, &key, &fake_client_package(NEW));
+    feed.publish("client", NEW, false);
+    let l = start_with(&r, &key, launcher_reading(&r, &key, &feed, None, TRAY));
+    let mut w = Wire::hello(&r);
+    client_mode(&r, "stay");
+    let window = ok(&w.call("launcher.openWindow", json!([])))["pid"].as_u64().unwrap() as u32;
+    wait_for("the window attached", 15, || attached(&mut w).contains(&window));
+    ok(&w.call("launcher.check", json!([])));
+    ok(&w.call("launcher.apply", json!([{"track": "client"}])));
+    assert_eq!(quick(&r), (true, 0), "CONTROL: it is on trial");
+    (r, feed, l, w, window)
+}
+
+fn client_mode(r: &Roots, mode: &str) {
+    std::fs::write(r.data.join("fake-client-mode.txt"), mode).unwrap();
+}
+
+fn attached(w: &mut Wire) -> Vec<u32> {
+    ok(&w.call("launcher.status", json!([])))["clients"].as_array().unwrap().iter().map(|p| p.as_u64().unwrap() as u32).collect()
+}
+
+/// The client's trial, and how many starts in a row ended before it came up.
+fn quick(r: &Roots) -> (bool, u64) {
+    let t = &state(r)["tracks"]["client"];
+    (t["trial"] == true, t["quick_exits"].as_u64().unwrap_or(0))
+}
+
+#[test]
+fn a_start_that_hands_over_to_the_open_window_is_no_try_of_the_new_client() {
+    // Genie runs once: a second start hands over to the open window and ends with 0 (Tynn #1364).
+    let _one = one_at_a_time();
+    let (r, _feed, _l, mut w, window) = client_applied_beside_a_window("u-client-hands-over");
+    client_mode(&r, "fail");
+    closes_at_once(&mut w, 1);
+    assert_eq!(quick(&r), (true, 1), "CONTROL: an error is a try");
+    client_mode(&r, "");
+    closes_at_once(&mut w, 3);
+    assert_eq!(current(&r, "client"), NEW, "a good update is not taken back");
+    assert_eq!(quick(&r), (true, 1), "neither for it nor against it: {}", state(&r));
+    assert!(!client_file(&r).exists());
+    // The window is closed: the next starts are tries again.
+    kill(window);
+    wait_for("the window is gone", 10, || !attached(&mut w).contains(&window));
+    closes_at_once(&mut w, 1);
+    assert_eq!(quick(&r), (true, 2), "with no window open, an end with 0 counts");
+    closes_at_once(&mut w, 1);
+    wait_for("the client went back to previous", 15, || current(&r, "client") == OLD);
+}
+
+#[test]
+fn a_new_client_that_ends_with_an_error_goes_back_also_beside_an_open_window() {
+    let _one = one_at_a_time();
+    let (r, _feed, _l, mut w, window) = client_applied_beside_a_window("u-client-fails-beside");
+    client_mode(&r, "fail");
+    closes_at_once(&mut w, 3);
+    wait_for("the client went back to previous", 15, || current(&r, "client") == OLD);
+    wait_for("it is kept", 5, || client_file(&r).exists());
+    assert!(attached(&mut w).contains(&window), "CONTROL: the window was open all along");
+}
+
+#[test]
+fn a_start_counts_when_the_open_window_was_closed_before_it_ended() {
+    let _one = one_at_a_time();
+    let (r, _feed, _l, mut w, window) = client_applied_beside_a_window("u-client-window-closed");
+    client_mode(&r, "linger");
+    ok(&w.call("launcher.openWindow", json!([])));
+    assert!(attached(&mut w).contains(&window), "CONTROL: open as it starts");
+    kill(window);
+    wait_for("the try is counted", 15, || quick(&r) == (true, 1));
+}
+
+#[test]
+fn a_start_ended_from_outside_counts_beside_an_open_window() {
+    // On Linux a process ended by a signal has no exit code; on Windows it is an error's.
+    let _one = one_at_a_time();
+    let (r, _feed, _l, mut w, window) = client_applied_beside_a_window("u-client-no-code");
+    client_mode(&r, "never-up");
+    let pid = ok(&w.call("launcher.openWindow", json!([])))["pid"].as_u64().unwrap() as u32;
+    std::thread::sleep(Duration::from_millis(1000));
+    kill(pid);
+    wait_for("the try is counted", 15, || quick(&r) == (true, 1));
+    assert!(attached(&mut w).contains(&window), "CONTROL: the window was open all along");
+}
+
+/// The client NEW and the browser that runs on it applied, with no window open.
+fn browser_applied(name: &str) -> (PathBuf, Roots, Feed, Launcher, Wire) {
+    let (base, r, key, feed, l, mut w) = client_applied(name);
+    write_package(&feed.dir, &key, &browser_package(NEW));
+    feed.publish("browser", NEW, false);
+    ok(&w.call("launcher.check", json!([])));
+    ok(&w.call("launcher.apply", json!([{"track": "browser"}])));
+    assert_eq!(quick(&r), (true, 0), "CONTROL: the client is on trial");
+    (base, r, feed, l, w)
+}
+
+fn browser_closes_at_once(w: &mut Wire, times: u32) {
+    for _ in 0..times {
+        let v = w.call("launcher.startBrowser", json!([]));
+        assert_eq!(ok(&v)["program"], NEW, "CONTROL: it runs on the client on trial: {v}");
+        std::thread::sleep(Duration::from_millis(1500));
+    }
+}
+
+#[test]
+fn a_genie_browser_closed_by_its_person_is_no_try_of_the_new_client() {
+    // The browser never attaches, and closing its last window ends it with 0 (Tynn #1364).
+    let _one = one_at_a_time();
+    let (_base, r, _feed, _l, mut w) = browser_applied("u-browser-closed");
+    client_mode(&r, "fail");
+    browser_closes_at_once(&mut w, 1);
+    assert_eq!(quick(&r), (true, 1), "CONTROL: an error is a try");
+    client_mode(&r, "");
+    browser_closes_at_once(&mut w, 3);
+    assert_eq!(current(&r, "client"), NEW, "a good update is not taken back");
+    assert_eq!(quick(&r), (true, 1), "neither for it nor against it: {}", state(&r));
+    assert!(!client_file(&r).exists());
+    // Genie's own window that ends with 0, and none open, is a try as before.
+    closes_at_once(&mut w, 1);
+    assert_eq!(quick(&r), (true, 2), "{}", state(&r));
+}
+
+#[test]
+fn a_genie_browser_that_ends_with_an_error_is_a_try_of_the_new_client() {
+    let _one = one_at_a_time();
+    let (_base, r, _feed, _l, mut w) = browser_applied("u-browser-fails");
+    client_mode(&r, "fail");
+    browser_closes_at_once(&mut w, 3);
+    wait_for("the client went back to previous", 15, || current(&r, "client") == OLD);
+    wait_for("it is kept", 5, || client_file(&r).exists());
+}
+
+// --- EVERY START OF GENIE IS WATCHED, WHOEVER ASKS FOR IT (Tynn #1429): the tray, Restart, the logon, the icon. ---
+
+fn tray_act(w: &mut Wire, action: &str) {
+    ok(&w.call("launcher.trayAct", json!([{"action": action}])));
+}
+
+/// How many clients the launcher has started so far.
+fn starts(r: &Roots) -> usize {
+    std::fs::read_to_string(r.data.join("client-args.txt")).unwrap_or_default().lines().count()
+}
+
+/// The tray's item pressed once; back when its start has ended or, for one that stays, is up.
+fn tray_opens(r: &Roots, w: &mut Wire, action: &str) {
+    let before = starts(r);
+    tray_act(w, action);
+    wait_for(&format!("{action} started a client"), 15, || starts(r) > before);
+    std::thread::sleep(Duration::from_millis(1500));
+}
+
+/// The launcher ended, and `genie <args>` run in its place as the person or the logon entry runs it.
+fn started_as(l: &mut Launcher, r: &Roots, key: &ed25519_dalek::SigningKey, feed: &Feed, args: &[&str]) -> Launcher {
+    let _ = l.child.kill();
+    let _ = l.child.wait();
+    let _ = std::fs::remove_file(r.runtime_dir().join("launcher.json"));
+    let err = std::fs::File::create(r.data.join("started-as-stderr.log")).unwrap();
+    let child = launcher_reading(r, key, feed, None, &[]).args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(err).spawn().expect("the launcher starts");
+    Launcher { child, roots: r.clone() }
+}
+
+#[test]
+fn opened_from_the_tray_a_new_client_that_ends_at_once_three_times_goes_back_and_it_is_said() {
+    let _one = one_at_a_time();
+    let (_base, r, _key, _feed, _l, mut w) = client_applied("u-tray-back");
+    client_mode(&r, "fail");
+    // Any of the tray's items that opens Genie.
+    tray_opens(&r, &mut w, "openGenie");
+    tray_opens(&r, &mut w, "openSettings");
+    assert_eq!(quick(&r), (true, 2), "each start was a try: {}", state(&r));
+    assert_eq!(current(&r, "client"), NEW, "twice is not three times");
+    tray_opens(&r, &mut w, "openGenie");
+    wait_for("the client went back to previous", 15, || current(&r, "client") == OLD);
+    wait_for("it is kept for the window that says it", 5, || client_file(&r).exists());
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(client_file(&r)).unwrap()).unwrap();
+    assert_eq!((&kept["from"], &kept["to"]), (&json!(OLD), &json!(NEW)), "{kept}");
+}
+
+#[test]
+fn opened_from_the_tray_beside_an_open_window_a_good_update_is_not_taken_back() {
+    let _one = one_at_a_time();
+    let (r, _feed, _l, mut w, window) = client_applied_beside_a_window("u-tray-beside");
+    client_mode(&r, "fail");
+    tray_opens(&r, &mut w, "openGenie");
+    assert_eq!(quick(&r), (true, 1), "CONTROL: an error is a try");
+    client_mode(&r, "");
+    for _ in 0..3 {
+        tray_opens(&r, &mut w, "openGenie");
+    }
+    assert_eq!((current(&r, "client"), quick(&r)), (json!(NEW), (true, 1)), "{}", state(&r));
+    assert!(attached(&mut w).contains(&window), "CONTROL: the window was open all along");
+}
+
+#[test]
+fn opened_from_the_tray_a_new_client_that_stays_ends_its_trial() {
+    let _one = one_at_a_time();
+    let (_base, r, _key, _feed, _l, mut w) = client_applied("u-tray-stays");
+    client_mode(&r, "fail");
+    tray_opens(&r, &mut w, "openGenie");
+    assert_eq!(quick(&r), (true, 1), "CONTROL: an error is a try");
+    client_mode(&r, "stay");
+    tray_opens(&r, &mut w, "openGenie");
+    wait_for("the trial is over", 30, || quick(&r) == (false, 0));
+    assert_eq!(current(&r, "client"), NEW);
+}
+
+#[test]
+fn the_browser_the_tray_starts_itself_is_a_try_when_it_ends_with_an_error() {
+    // A computer with no host of its own: the tray starts the browser, no host does.
+    let _one = one_at_a_time();
+    let (base, r, key) = setup("u-tray-browser");
+    let from = base.join("from");
+    write_package(&from, &key, &fake_client_package(OLD));
+    write_package(&from, &key, &browser_package(OLD));
+    let options = InstallOptions { from, profile: Profile::Client, channel: "stable".into(), launcher_build: OLD.into() };
+    install_from(&r, &options, &[verifying(&key)]).expect("the fakes install");
+    let (_base, r, key, feed, _l, mut w) = apply_new_client(base, r, key);
+    write_package(&feed.dir, &key, &browser_package(NEW));
+    feed.publish("browser", NEW, false);
+    ok(&w.call("launcher.check", json!([])));
+    ok(&w.call("launcher.apply", json!([{"track": "browser"}])));
+    client_mode(&r, "fail");
+    tray_opens(&r, &mut w, "openBrowser");
+    assert_eq!(quick(&r), (true, 1), "an error is a try: {}", state(&r));
+    client_mode(&r, "");
+    tray_opens(&r, &mut w, "openBrowser");
+    assert_eq!(quick(&r), (true, 1), "closed by its person it is none");
+}
+
+#[test]
+fn the_window_a_restart_opens_is_a_try_of_the_new_client() {
+    let _one = one_at_a_time();
+    let (_base, r, _key, _feed, _l, mut w) = client_applied("u-restart-try");
+    client_mode(&r, "fail");
+    ok(&w.call("launcher.restart", json!([])));
+    wait_for("Genie was started again", 60, || starts(&r) > 0);
+    wait_for("the try is counted", 15, || quick(&r) == (true, 1));
+}
+
+#[test]
+fn the_window_opened_at_logon_is_a_try_of_the_new_client() {
+    let _one = one_at_a_time();
+    let (_base, r, key, feed, mut l, _w) = client_applied("u-logon-try");
+    client_mode(&r, "fail");
+    std::fs::write(r.runtime_dir().join("logon.json"), json!({"setting": true, "startMinimized": false}).to_string()).unwrap();
+    let _again = started_as(&mut l, &r, &key, &feed, &["--logon"]);
+    wait_for("Genie was started at logon", 60, || starts(&r) > 0);
+    wait_for("the try is counted", 15, || quick(&r) == (true, 1));
+}
+
+#[test]
+fn the_window_the_icon_opens_with_no_launcher_running_is_a_try_of_the_new_client() {
+    let _one = one_at_a_time();
+    let (_base, r, key, feed, mut l, _w) = client_applied("u-icon-try");
+    client_mode(&r, "fail");
+    let _again = started_as(&mut l, &r, &key, &feed, &[]);
+    wait_for("Genie was started from the icon", 60, || starts(&r) > 0);
+    wait_for("the try is counted", 15, || quick(&r) == (true, 1));
+}
+
+#[test]
+fn a_host_update_that_brings_the_client_that_went_back_ends_it_with_a_host_running_or_none() {
+    for running in [true, false] {
+        let _one = one_at_a_time();
+        let (_base, r, _key, _feed, _l, mut w, _old) = host_update_ready(if running { "u-client-by-host" } else { "u-client-by-host-off" }, &[], None);
+        if !running {
+            ok(&w.call("launcher.stopHost", json!([])));
+        }
+        std::fs::write(client_file(&r), json!({"format": 1, "from": OLD, "to": NEW, "at": 7, "why": "closed-as-it-started"}).to_string()).unwrap();
+        ok(&w.call("launcher.apply", json!([{"track": "host"}])));
+        wait_for("the client came with the host", 60, || current(&r, "client") == NEW);
+        wait_for("nothing is left to say of it", 60, || !client_file(&r).exists());
+    }
+}
+
+#[test]
+fn a_client_that_went_back_is_not_said_once_that_build_or_a_later_one_is_in_nor_from_a_file_that_is_not_the_launchers() {
+    let (_base, r, _key) = setup("u-client-back-over");
+    std::fs::create_dir_all(r.runtime_dir()).unwrap();
+    std::fs::create_dir_all(r.state_file().parent().unwrap()).unwrap();
+    let client_on = |build: &str| {
+        let mut st = genie_launcher::state::State::default();
+        st.point("client", build, "stable");
+        genie_launcher::state::change(&r, "test", |now| Ok(*now = st)).unwrap();
+    };
+    let start = || {
+        let shared = genie_launcher::updates::Shared::default();
+        shared.keep_in(&r);
+        genie_launcher::updates::restore(&shared, &r);
+    };
+    let back = json!({"format": 1, "from": OLD, "to": NEW, "at": 7, "why": "closed-as-it-started"});
+    let keep = |v: String| std::fs::write(client_file(&r), v).unwrap();
+    client_on(OLD);
+    keep(back.to_string());
+    start();
+    assert!(client_file(&r).exists(), "CONTROL: still on the old one, it is kept");
+    for build in [NEW, "2026.11.27-1"] {
+        client_on(build);
+        keep(back.to_string());
+        start();
+        assert!(!client_file(&r).exists(), "{build} is in");
+    }
+    // Not as the launcher writes it: it is left alone, and the launcher starts.
+    for bad in ["{".to_string(), "7".to_string(), json!({"from": OLD, "to": "words", "at": 7, "why": "closed-as-it-started"}).to_string(), json!({"from": OLD, "to": NEW, "at": 7, "why": "words"}).to_string(), format!("{}{}", back, " ".repeat(5000))] {
+        keep(bad.clone());
+        start();
+        assert_eq!(std::fs::read_to_string(client_file(&r)).ok(), Some(bad), "what the launcher did not write so is left alone");
+    }
 }
 
 // --- the host: drain, stop, wait for the pid, point, start, restore once; or back ------------------------------------
@@ -869,7 +1260,7 @@ fn a_failure_kept_over_two_restarts_ends_once_the_host_is_on_that_build() {
     let host_on = |build: &str| {
         let mut st = genie_launcher::state::State::default();
         st.point("host", build, "stable");
-        genie_launcher::state::write_atomic(&r.state_file(), &st).unwrap();
+        genie_launcher::state::change(&r, "test", |now| Ok(*now = st)).unwrap();
     };
     let start = || {
         let shared = genie_launcher::updates::Shared::default();
@@ -969,7 +1360,7 @@ fn the_went_back_screen_is_dismissed_once_for_every_launcher_after() {
     std::fs::create_dir_all(r.state_file().parent().unwrap()).unwrap();
     let mut st = genie_launcher::state::State::default();
     st.point("host", OLD, "stable");
-    genie_launcher::state::write_atomic(&r.state_file(), &st).unwrap();
+    genie_launcher::state::change(&r, "test", |now| Ok(*now = st)).unwrap();
     let file = r.runtime_dir().join("host-update.json");
     let back = |failed: Value| std::fs::write(&file, json!({"hostUpdate": {"phase": "rolled-back", "from": OLD, "to": NEW, "said": "went back", "at": 7}, "failed": failed}).to_string()).unwrap();
     let start = || {
@@ -1136,4 +1527,227 @@ fn the_launchers_own_check_updates_the_launcher_before_the_rest() {
     let body = &src[at..at + src[at..].find("\n}\n").unwrap()];
     let (own, rest) = (body.find("self_update(").expect("the launcher's own"), body.find("apply_window(").expect("the client and the browser"));
     assert!(own < rest, "the launcher first");
+}
+
+// --- WHAT ONE WRITES, ANOTHER DOES NOT UNDO (Tynn #1445): state.json is read, changed and written by the launcher's
+// threads and by other `genie` processes. Each test holds one of them in the code between its read and its write
+// (`state::held`), so which goes first is said and never left to a clock. ---
+
+/// Newer than OLD, older than NEW.
+const BETWEEN: &str = "2026.11.25-2";
+
+fn hold(r: &Roots, place: &str) {
+    std::fs::write(r.data.join(format!("hold-{place}.txt")), b"").unwrap();
+}
+
+fn stands_still(r: &Roots, place: &str) {
+    wait_for(&format!("CONTROL: held at {place}"), 30, || r.data.join(format!("held-{place}.txt")).exists());
+}
+
+/// Let go, and back once it is through (what it writes is written).
+fn let_go(r: &Roots, place: &str) {
+    std::fs::remove_file(r.data.join(format!("held-{place}.txt"))).unwrap();
+    wait_for(&format!("CONTROL: {place} went on"), 30, || r.data.join(format!("went-on-{place}.txt")).exists());
+}
+
+/// How many have found the state's lock taken and wait for it.
+fn waiting(r: &Roots) -> usize {
+    std::fs::read_to_string(r.data.join("state-waits.txt")).unwrap_or_default().lines().count()
+}
+
+/// The end of a window of the client on trial being judged, held between the read and the write.
+fn judged_and_held(r: &Roots, w: &mut Wire) {
+    client_mode(r, "fail");
+    hold(r, "watch");
+    ok(&w.call("launcher.openWindow", json!([])));
+    stands_still(r, "watch");
+    assert_eq!(quick(r), (true, 0), "CONTROL: nothing is written yet");
+}
+
+/// `genie install` in a process of its own: a client and a browser of `build`.
+fn installing(base: &Path, r: &Roots, key: &ed25519_dalek::SigningKey, build: &str) -> std::process::Child {
+    let from = base.join(format!("from-{build}"));
+    write_package(&from, key, &fake_client_package(build));
+    write_package(&from, key, &browser_package(build));
+    let piped = std::process::Stdio::piped;
+    genie_in(r, key).args(["install", "--profile", "client", "--yes", "--from"]).arg(&from).stdin(std::process::Stdio::null()).stdout(piped()).stderr(piped()).spawn().expect("genie install starts")
+}
+
+fn installed(child: std::process::Child) {
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "CONTROL: genie install: {}", text(&out));
+}
+
+#[test]
+fn two_windows_of_a_client_on_trial_that_end_at_the_same_moment_are_two_tries() {
+    let _one = one_at_a_time();
+    let (_base, r, _key, _feed, _l, mut w) = client_applied("u-two-ends");
+    judged_and_held(&r, &mut w);
+    ok(&w.call("launcher.openWindow", json!([])));
+    wait_for("CONTROL: the second end is written, or waits for the first", 30, || quick(&r) == (true, 1) || waiting(&r) == 1);
+    let_go(&r, "watch");
+    wait_for("both ends are counted", 15, || quick(&r) == (true, 2));
+    assert_eq!(current(&r, "client"), NEW);
+}
+
+/// `track`'s update to `build` applied while a window's end is judged; back when both are through.
+fn applied_while_judged(r: &Roots, w: &mut Wire, track: &'static str, build: &str) {
+    judged_and_held(r, w);
+    let applying = {
+        let r = r.clone();
+        std::thread::spawn(move || Wire::hello(&r).call("launcher.apply", json!([{"track": track}])))
+    };
+    wait_for("CONTROL: the update is applied, or waits for the judging", 30, || current(r, track) == build || waiting(r) == 1);
+    let_go(r, "watch");
+    let answer = applying.join().unwrap();
+    assert_eq!(ok(&answer)["build"], build, "CONTROL: it was said to be applied");
+}
+
+#[test]
+fn a_newer_client_applied_while_a_windows_end_is_judged_stays_applied() {
+    let _one = one_at_a_time();
+    let (_base, r, key, feed, _l, mut w) = client_applied("u-apply-client");
+    write_package(&feed.dir, &key, &fake_client_package(NEWER));
+    feed.publish("client", NEWER, false);
+    ok(&w.call("launcher.check", json!([])));
+    applied_while_judged(&r, &mut w, "client", NEWER);
+    assert_eq!(current(&r, "client"), NEWER, "{}", state(&r));
+    assert_eq!(quick(&r), (true, 0), "its own trial has just begun");
+}
+
+#[test]
+fn a_browser_update_applied_while_a_windows_end_is_judged_stays_applied() {
+    let _one = one_at_a_time();
+    let (_base, r, key, feed, _l, mut w) = client_applied("u-apply-browser");
+    write_package(&feed.dir, &key, &browser_package(NEW));
+    feed.publish("browser", NEW, false);
+    ok(&w.call("launcher.check", json!([])));
+    applied_while_judged(&r, &mut w, "browser", NEW);
+    assert_eq!(current(&r, "browser"), NEW, "{}", state(&r));
+    assert_eq!(quick(&r), (true, 1), "and the end is counted");
+}
+
+#[test]
+fn what_another_genie_installs_while_a_windows_end_is_judged_stays_installed() {
+    let _one = one_at_a_time();
+    let (base, r, key, _feed, _l, mut w) = client_applied("u-install-judged");
+    judged_and_held(&r, &mut w);
+    let child = installing(&base, &r, &key, NEWER);
+    wait_for("CONTROL: it is installed, or waits for the judging", 60, || current(&r, "client") == NEWER || waiting(&r) == 1);
+    let_go(&r, "watch");
+    installed(child);
+    assert_eq!((current(&r, "client"), current(&r, "browser")), (json!(NEWER), json!(NEWER)), "{}", state(&r));
+}
+
+/// A host update (with its client, NEW) applied while another `genie` installs the client and the browser of `build`: it has
+/// checked them and not unpacked them yet. Applying does not wait for the unpacking.
+fn host_update_applied_while_installing(name: &str, build: &str) -> (Roots, ed25519_dalek::SigningKey, Feed, Launcher, Wire) {
+    let (base, r, key, feed, l, mut w, _old) = host_update_ready(name, &[], None);
+    ok(&w.call("launcher.stopHost", json!([])));
+    hold(&r, "install");
+    let child = installing(&base, &r, &key, build);
+    stands_still(&r, "install");
+    ok(&w.call("launcher.apply", json!([{"track": "host"}])));
+    assert_eq!((current(&r, "host"), current(&r, "client")), (json!(NEW), json!(NEW)), "CONTROL: applied while the other one still unpacks");
+    let_go(&r, "install");
+    installed(child);
+    (r, key, feed, l, w)
+}
+
+#[test]
+fn a_host_update_applied_while_another_genie_installs_stays_applied() {
+    let _one = one_at_a_time();
+    let (r, _key, _feed, _l, _w) = host_update_applied_while_installing("u-install-host", NEWER);
+    assert_eq!(current(&r, "host"), NEW, "{}", state(&r));
+    assert_eq!((current(&r, "client"), current(&r, "browser")), (json!(NEWER), json!(NEWER)), "and what it installed is in: {}", state(&r));
+}
+
+#[test]
+fn an_install_never_takes_back_a_newer_build_applied_while_it_unpacked() {
+    let _one = one_at_a_time();
+    let (r, key, feed, _l, mut w) = host_update_applied_while_installing("u-install-older", BETWEEN);
+    assert_eq!(current(&r, "client"), NEW, "{}", state(&r));
+    assert_eq!(current(&r, "browser"), BETWEEN, "what was not updated meanwhile is installed: {}", state(&r));
+    // That browser runs on the client it came with, which is neither the client's current nor its previous build: the next
+    // clean-up of the clients leaves it, and the browser still opens on it.
+    let client = |build: &str| r.code.join("client").join(build);
+    let stray = client("2026.11.24-1");
+    std::fs::create_dir_all(&stray).unwrap();
+    write_package(&feed.dir, &key, &fake_client_package(NEWER));
+    feed.publish("client", NEWER, false);
+    ok(&w.call("launcher.check", json!([])));
+    ok(&w.call("launcher.apply", json!([{"track": "client"}])));
+    assert_eq!((current(&r, "client"), state(&r)["tracks"]["client"]["previous"].clone()), (json!(NEWER), json!(NEW)), "CONTROL: {}", state(&r));
+    assert!(!stray.exists(), "CONTROL: the clients were cleaned up");
+    assert!(client(BETWEEN).is_dir(), "the client the browser runs on is kept");
+    ok(&w.call("launcher.startBrowser", json!([])));
+    let runs = || std::fs::read_to_string(r.data.join("client-env.txt")).unwrap_or_default().lines().any(|l| l.starts_with("--genie-browser |") && l.contains(BETWEEN));
+    wait_for("the browser opens on it", 30, runs);
+}
+
+#[test]
+fn a_host_installed_beside_a_client_updated_meanwhile_runs_with_it() {
+    // The pair another `genie` installs is BETWEEN; the client went to NEW while it unpacked. The client stays, the host is
+    // pointed at: a client newer than its host, as after any update of the window alone. Never the other way round: a newer
+    // host comes with its own client, and a client is not taken back.
+    let _one = one_at_a_time();
+    let (base, r, key) = setup("u-install-pair");
+    install_fakes(&r, &key, &base);
+    let feed = Feed::start(&base.join("feed"));
+    write_package(&feed.dir, &key, &fake_client_package(NEW));
+    feed.publish("client", NEW, false);
+    let _l = start_with(&r, &key, launcher_reading(&r, &key, &feed, None, &[]));
+    let mut w = Wire::hello(&r);
+    ok(&w.call("launcher.check", json!([])));
+    hold(&r, "install");
+    let from = base.join("pair");
+    write_package(&from, &key, &fake_host_package(BETWEEN));
+    write_package(&from, &key, &fake_client_package(BETWEEN));
+    write_package(&from, &key, &browser_package(BETWEEN));
+    let child = genie_in(&r, &key).args(["install", "--profile", "both", "--yes", "--from"]).arg(&from).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().expect("genie install starts");
+    stands_still(&r, "install");
+    ok(&w.call("launcher.apply", json!([{"track": "client"}])));
+    let_go(&r, "install");
+    installed(child);
+    assert_eq!((current(&r, "host"), current(&r, "client"), current(&r, "browser")), (json!(BETWEEN), json!(NEW), json!(BETWEEN)), "{}", state(&r));
+    let (_host, client) = host_and_staying_client(&r, &mut w);
+    assert_eq!(host_build(&r).as_deref(), Some(BETWEEN), "the host runs");
+    assert!(attached(&mut w).contains(&client), "and the window beside it");
+    let exe = std::fs::read_to_string(r.data.join("client-env.txt")).unwrap();
+    assert!(exe.contains(NEW) && exe.contains(&format!("hostBuild={BETWEEN}")), "of its own build, told of that host: {exe}");
+    ok(&w.call("launcher.stopHost", json!([])));
+}
+
+#[test]
+fn an_update_another_genie_has_just_installed_is_not_applied_a_second_time() {
+    // Applying has found it ready before the other one has written it down; what is installed is looked at again under the lock.
+    let _one = one_at_a_time();
+    let (base, r, key, _feed, _l, _w) = client_applied("u-applied-twice");
+    hold(&r, "installed");
+    let child = installing(&base, &r, &key, NEWER);
+    stands_still(&r, "installed");
+    let applying = {
+        let r = r.clone();
+        std::thread::spawn(move || Wire::hello(&r).call("launcher.apply", json!([{"track": "client"}])))
+    };
+    wait_for("CONTROL: applying waits for the install", 30, || waiting(&r) == 1);
+    let_go(&r, "installed");
+    installed(child);
+    let answer = applying.join().unwrap();
+    assert_eq!(answer["ok"], false, "{answer}");
+    assert!(answer.to_string().contains("no client update ready"), "{answer}");
+    assert_eq!((current(&r, "client"), quick(&r)), (json!(NEWER), (false, 0)), "installed, and not on trial: {}", state(&r));
+}
+
+#[test]
+fn open_genie_from_the_tray_does_not_wait_for_a_host_that_is_being_swapped() {
+    let _one = one_at_a_time();
+    let extra = [TRAY[0], ("GENIE_LAUNCHER_HOST_READY_MS", "20000")];
+    let (_base, r, _key, _feed, _l, mut w, _old) = host_update_ready("u-tray-swap", &extra, Some("hang"));
+    ok(&w.call("launcher.apply", json!([{"track": "host"}])));
+    wait_for("CONTROL: the new host stands still as it starts", 60, || verbs(&r).contains(&"hang".to_string()));
+    tray_opens(&r, &mut w, "openGenie");
+    let v = ok(&w.call("launcher.updates", json!([{"tools": false}]))).clone();
+    assert_eq!(v["hostUpdate"]["phase"], "starting", "Genie was opened while the host was still being swapped: {v}");
+    wait_for("the old host is back", 60, || host_build(&r).as_deref() == Some(OLD));
 }

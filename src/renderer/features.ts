@@ -12,6 +12,7 @@ import type { FlowForm, KnowledgeForm, Problem, ServiceForm, SiteForm, SiteFormD
 import type { DockerView } from '../core/docker-keeper.js';
 import type { ServiceInstance } from '../core/services.js';
 import type { ToolStatus } from '../core/toolchain.js';
+import type { ComposerView } from '../core/php-composer.js';
 import type { KeptPatch } from '../core/patch-line.js';
 import type { RepairFinding } from '../core/toolchain-repair.js';
 import type { DeckItem } from '../core/deck.js';
@@ -58,6 +59,8 @@ export interface InboxSection {
     readonly peers: readonly { address: string; agentId?: string | undefined; name: string; reachable: boolean }[];
     readonly recent: readonly InboxMessage[];
     readonly threads?: readonly ThreadSummary[] | undefined;
+    /** Why the mail cannot be opened now (Tynn #1257): it is empty for that reason and no other. Absent = it is open. */
+    readonly closed?: string | undefined;
     /** Mail every agent has not collected (Genie 1's lag badge). */
     readonly uncollected?: number | undefined;
     readonly thread?: InboxThreadView | null | undefined;
@@ -370,7 +373,9 @@ export interface ToolchainSection {
     /** Each language's default version (`null` = the system's own), read from Genie's `current/<lang>` links. */
     readonly defaults?: Readonly<Record<'node' | 'go' | 'php' | 'python' | 'dotnet' | 'rust' | 'ruby' | 'java', string | null>>;
     /** The machine's own PATH: whether Genie's defaults are on it, where, and exactly what would change (plan TC3b). */
-    readonly machinePath?: { readonly applied: boolean; readonly where: readonly string[]; readonly entries: readonly string[]; readonly targets: readonly string[] };
+    readonly machinePath?: { readonly applied: boolean; readonly where: readonly string[]; readonly entries: readonly string[]; readonly targets: readonly string[]; readonly missing?: readonly string[] };
+    /** Genie's own Composer, the other copies, and the old aliases that go past it (Tynn #1396). */
+    readonly composer?: ComposerView;
 }
 
 export interface FeatureData {
@@ -610,6 +615,8 @@ export type FeatureAction =
     /** Tynn #714: re-check every installed tool one at a time (installs nothing), or only `tool` (Tynn #1241, a row's Check now); and stop it after the tool in flight. */
     | { kind: 'toolchain.checkUpdates'; tool?: string }
     | { kind: 'toolchain.stopCheck' }
+    /** Tynn #984: which versions of this language there are, asked of its vendor again. */
+    | { kind: 'toolchain.readVersions'; lang: 'php' | 'node' | 'go' | 'python' | 'dotnet' | 'rust' | 'ruby' | 'java' }
     /**
      * `confirmed`: the person read the warning (Docker's restart, what runs on the old PHP) and chose to go ahead. A
      * REFUSAL is never confirmable. `version` (genie#1306): the version the button names — a language's patch or another
@@ -660,6 +667,8 @@ export type FeatureAction =
     | { kind: 'toolchain.setDefault'; lang: 'node' | 'go' | 'php' | 'python' | 'dotnet' | 'rust' | 'ruby' | 'java'; version: string | null }
     /** Put Genie's defaults on the machine's own PATH (`apply`, with `consent`), or take them off (Undo). */
     | { kind: 'toolchain.machinePath'; apply: boolean; consent?: boolean }
+    /** Take one old `alias composer=…` line out of a startup file; a copy of the file is kept (Tynn #1396). `consent` is the person's click. */
+    | { kind: 'toolchain.composerAlias'; file: string; text: string; consent: boolean }
     /** An inline answer on a Deck item (the Deck resolves; core/deck-resolve.ts says what it means). */
     /** `note`: the person's words with the answer (beta.33 item 16), delivered to the asking agent. */
     /** `item`: the id it answers (core/deck-answer-wire.ts, Tynn #861); the host answers from its own record, never this copy. */

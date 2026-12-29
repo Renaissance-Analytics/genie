@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,6 +18,7 @@ import { hostRemoteApi } from '../src/main/remote-access-host.js';
 import { SettingsStore } from '../src/main/settings-store.js';
 import { Store } from '../src/main/store.js';
 import type { FeatureAction, FeatureData } from '../src/renderer/features.js';
+import { rmHome } from './helpers/mail.js';
 
 // Real owned stores, no window composition, scheduler run, account, provider or OS process.
 const context: CallContext = Object.freeze({ connectionId: 'group-one-owner', origin: 'relay', profile: 'desktop',
@@ -80,7 +81,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
     for (const off of offs.splice(0)) off(); service?.close(); knowledge?.close();
-    await rm(dir, { recursive: true, force: true });
+    await rmHome(dir, { recursive: true, force: true });
 });
 
 describe('host feature group one with no window (Tynn #720)', () => {

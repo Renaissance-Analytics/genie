@@ -77,7 +77,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     state('runtime/workspaces.json', true, 'the registry: the workspaces'),
     state('runtime/agents.json', true, 'the registry: the agents'),
     state('runtime/sessions/', true, 'the agents’ threads, their segments and what was attached to them', { names: ['.index.json', 'attachments.json'], transient: [LOCKS, TEMPS] }),
-    state('runtime/inbox/', true, 'the agents’ mail and its attachments', { names: ['mail.json'], transient: [TEMPS] }),
+    state('runtime/inbox/', true, 'the agents’ mail and its attachments', { names: ['mail.json', 'mail.db'], transient: [TEMPS] }),
     state('runtime/attention.json', true, 'the questions, lists and handoffs that wait for the person'),
     state('runtime/attention-history.json', true, 'the finished ones'),
     state('runtime/attention-archive.jsonl', true, 'the finished ones, archived'),
@@ -105,6 +105,8 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     state('runtime/councils.db', false, 'the councils, their votes and the log this machine’s council key signed; the key is in the keychain'),
     state('runtime/councils-kept/', false, 'councils that stopped, copied or set aside by the person: the same file, under when that was', { names: ['councils.db'] }),
     state('runtime/council-requests.json', false, 'the councils agents asked for, until the person has answered'),
+    state('runtime/council-changes.json', false, 'the changes of a council’s members that agents asked for, until the person has answered'),
+    state('runtime/helpers.json', false, 'the links to the agents’ helpers, and the ends their chats are not told yet: they belong to the conversations of this machine’s providers'),
     state('github.json', false, 'who is signed in to GitHub; the tokens are in the keychain'),
     state('agent-credentials/', false, 'the agents’ Tynn identities; their keys are in the keychain', { transient: [TEMPS] }),
     state('agent-sync/', false, 'the changes of agents’ settings still owed to Tynn, by the account they were made under', { names: ['changes.json'], transient: [TEMPS] }),
@@ -154,6 +156,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     machine('runtime/launcher.json', 'the launcher’s pid, endpoint, build and schema'),
     machine('runtime/launcher.token', 'the token a client or the host says to the launcher'),
     machine('runtime/host-update.json', 'the host’s update as the launcher last saw it, while it is under way or has failed (Tynn #1129)'),
+    machine('runtime/client-update.json', 'the window’s update the launcher took back, and why, until it is asked again or is in (Tynn #1364)'),
     machine('runtime/update-put-away.json', 'which failed update of the launcher’s the person put away, so it is not said again (Tynn #1363)'),
     machine('runtime/update-asked.json', 'what a person asked to update, for the launcher that takes over from the one they asked; removed before it is done (Tynn #1234)'),
     machine('runtime/logon.json', 'the person’s two logon settings as the client last said them to the launcher (Tynn #1058 L5)'),
@@ -166,6 +169,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     machine('runtime/mobile-tls/', 'this machine’s tailnet certificate', { names: ['cert.pem', 'key.pem'] }),
 
     // --- MACHINE: what is running, and what the last run left ---------------------------------------------------------
+    machine('runtime/meter/', 'Windows: the counter’s own copy of the launcher’s program (Tynn #1439)'),
     machine('runtime/children.json', 'the processes this host started'),
     machine('runtime/ptys.json', 'the terminals this host holds'),
     machine('runtime/safe-mode.json', 'whether the last run ended cleanly', { atStart: true }),
@@ -182,7 +186,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
 
     // --- MACHINE: installed, downloaded or generated; made again when it is missing -----------------------------------
     machine('host/', 'the host’s own copy of its runtime and its code, made from the install', { live: true }),
-    machine('genie2-toolchain/', 'the runtimes and browsers Genie installed', { names: ['sets.json', 'toolchain-env.json', 'cacert.pem', 'zz-genie-ca.ini', 'php-releases.json', 'cli-update-failures.json', 'patch-failures.json', 'patch-marks.json'] }),
+    machine('genie2-toolchain/', 'the runtimes and browsers Genie installed', { names: ['sets.json', 'toolchain-env.json', 'cacert.pem', 'zz-genie-ca.ini', 'php-releases.json', 'language-releases.json', 'cli-update-failures.json', 'patch-failures.json', 'patch-marks.json'] }),
     machine('runtime/caddy-bin/', 'the front door’s program, copied from the install'),
     machine('runtime/caddy/', 'the front door’s configuration and its own storage'),
     machine('runtime/prism-supervisor/', 'an older supervisor build'),
@@ -211,6 +215,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     machine('security-notices.json', 'the GitHub security alerts kept: which agents have each, an agent’s word and GitHub’s state on it, and those dismissed (Tynn #1118, #1195)'),
     machine('tynn-approves.json', 'the agents the person approved in Genie whose start is not finished: the request, never a key (Tynn #1196)'),
     machine('switch-offers.json', 'the account switches offered'),
+    machine('switch-back.json', 'the account each provider’s agents go back to once its limit has reset (Tynn #1428)'),
     machine('agent-sync.json', 'only as .corrupt-<when>: an agent-sync/ list that could not be read, set aside beside its folder (Tynn #1005)'),
     machine('agent-mounts.json', 'only as .corrupt-<when>: an agent-mounts/ list that could not be read, set aside beside its folder (Tynn #1275)'),
     machine('agent-archive.json', 'only as .corrupt-<when>: an agent-archive/ list that could not be read, set aside beside its folder (Tynn #1275)'),

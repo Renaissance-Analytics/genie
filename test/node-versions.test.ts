@@ -1,7 +1,8 @@
+import { NODE_LTS_DEFAULT, NODE_RECIPES } from './helpers/language-lists.js';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { NODE_LTS_DEFAULT, NODE_RECIPES, managedNodeVersions, nodeArchiveName, nodeBinaryRel, nodeDownloadSources, nodeNpmCliRel, nodeNpmGlobalDir } from '../src/core/node-versions.js';
+import { managedNodeVersions, nodeArchiveName, nodeBinaryRel, nodeDownloadSources, nodeNpmCliRel, nodeNpmGlobalDir } from '../src/core/node-versions.js';
 import { installNodeVersion, listNodeVersions, removeNodeVersion, type NodeVersionsPorts } from '../src/main/node-versions.js';
 import type { Fetched, PhpVersionsFs } from '../src/main/php-versions.js';
 
@@ -69,9 +70,7 @@ function ports(opts: { platform?: Os; sumsHash?: string; nodeSays?: string; npmS
 }
 
 describe('what Genie installs', () => {
-    it('the default is the current Node 24 LTS, from nodejs.org, checked against its SHASUMS256.txt — per OS', () => {
-        expect(NODE_LTS_DEFAULT).toBe('24.22.1');
-        expect(NODE_RECIPES.map((r) => r.version)).toContain(NODE_LTS_DEFAULT);
+    it('comes from nodejs.org, checked against its SHASUMS256.txt — per OS', () => {
         expect(nodeArchiveName('24.22.1', 'win32', 'x64')).toBe('node-v24.22.1-win-x64.zip');
         expect(nodeArchiveName('24.22.1', 'linux', 'x64')).toBe('node-v24.22.1-linux-x64.tar.gz');
         expect(nodeArchiveName('24.22.1', 'darwin', 'arm64')).toBe('node-v24.22.1-darwin-arm64.tar.gz');

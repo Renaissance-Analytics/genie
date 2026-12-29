@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Window } from 'happy-dom';
@@ -17,6 +17,7 @@ import { prepareQuestionVisuals, recordQuestionOnBoard } from '../src/main/quest
 import { RemoteQuestions } from '../src/main/remote-questions.js';
 import { QuestionApp } from '../src/renderer/components/QuestionApp.js';
 import { QuestionVisuals } from '../src/renderer/components/QuestionVisuals.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * FORCETHEQUESTION CARRIES VISUALS (the owner, beta.65; Tynn #835). An agent attaches what it MADE to the question the
@@ -158,7 +159,7 @@ beforeEach(async () => {
     await mkdir(join(root, '.artboard'), { recursive: true });
     await mkdir(join(root, 'shots'), { recursive: true });
 });
-afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => { await rmHome(dir, { recursive: true, force: true }); });
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex');
 const caller = () => ({ agentId: 'agent_a', agentName: 'atlas', workspaceId: 'ws_1', workspacePath: root });

@@ -1,8 +1,11 @@
+import { programLookupCache } from '../core/program-lookup.js';
 import { pacmanCheck, type PacmanPending, type PacmanSync } from './pacman.js';
 import { kernelRestartNote, systemUpdateItem, type SystemUpdateOffer } from '../core/pacman.js';
 import { HOST_TOOLS, pacmanInstalls, pacmanSystemUpdateSteps, parseVersionOutput, planUpdate, platformArgv, repairOutcome, toolStatus, type PackageManager, type Platform, type RepairOutcome, type ToolStatus } from '../core/toolchain.js';
 import { LANGUAGE_LABEL, genieUpdates, installableVersions, isLineBound, languageLine, updateChoices, type LanguageTool } from '../core/toolchain-update.js';
-import { aptRow, brewRow, COMPOSER_VERSIONS, composerLatest, dnfRow, GO_CURRENT, goLatest, latestFromNodeIndex, npmLatest, npmLatestUrl, phpLatestFromLine, phpLatestFromReleases, PYTHON_RELEASES, pythonLatest, RUST_STABLE_CHANNEL, rustLatest, wingetRow, type Latest, type PackageRow } from '../core/toolchain-indexes.js';
+import { aptRow, brewRow, COMPOSER_VERSIONS, composerLatest, dnfRow, NO_SOURCE, notInstalledBy, npmLatest, npmLatestUrl, phpLatestFromLine, phpLatestFromReleases, rustLatest, wingetRow, type Latest, type Newest, type PackageRow } from '../core/toolchain-indexes.js';
+import { isFeedLang, type FeedLang } from '../core/language-releases.js';
+import { RUST_STABLE_CHANNEL } from '../core/rust-versions.js';
 import { phpNetLineJson } from '../core/php-releases.js';
 import type { Elevate } from '../core/elevation.js';
 
@@ -26,9 +29,9 @@ export type CommandRunner = (binary: string, args: readonly string[], options?: 
 /**
  * The newest version of `tool` a source knows. `installed`, when there is one, is asked for (Tynn #1130): a tool whose
  * lines are separate products (core/toolchain-update.ts LINE_BOUND_TOOLS) is read for THAT line — PHP 8.4's newest patch,
- * not php.net's newest 8.6.
+ * not php.net's newest 8.6. `null`: its source did not answer; `NO_SOURCE`: this copy has none (Tynn #984).
  */
-export type LatestIndex = (tool: string, installed?: string | null) => Promise<Latest | null>;
+export type LatestIndex = (tool: string, installed?: string | null) => Promise<Newest | null>;
 
 /** The version one tool reports here, or `null` (absent, broken, or silent). Windows `.cmd` shims go through `cmd.exe`. */
 export async function probeInstalled(tool: (typeof HOST_TOOLS)[number], run: CommandRunner, platform: Platform = process.platform as Platform): Promise<string | null> {
@@ -37,6 +40,8 @@ export async function probeInstalled(tool: (typeof HOST_TOOLS)[number], run: Com
 
 /** The same, and whether the tool was asked and ran out of time: that is no "not installed" (Tynn #1259). */
 async function askInstalled(tool: (typeof HOST_TOOLS)[number], run: CommandRunner, platform: Platform): Promise<{ readonly installed: string | null; readonly silent?: string }> {
+    // What was put there since stands before what was found a moment ago, on the same PATH (Tynn #1396).
+    programLookupCache.clear();
     try {
         // `go version` is the one banner not behind `--version`; its probe lists both so the registry
         // test can see the flag, and the real call drops it.
@@ -62,15 +67,16 @@ export async function probeToolNamed(name: string, run: CommandRunner, latest: L
 
 async function probeOneTool(tool: (typeof HOST_TOOLS)[number], run: CommandRunner, latest: LatestIndex, platform: Platform): Promise<ToolStatus> {
     const { installed, silent } = await askInstalled(tool, run, platform);
-    let idx: Latest | null = null;
+    let said: Newest | null = null;
     try {
-        idx = await latest(tool.name, installed);
+        said = await latest(tool.name, installed);
     } catch {
-        idx = null;
+        said = null;
     }
+    const idx = said !== null && 'version' in said ? said : null;
     // A language Genie installs itself here (genie#1306): which versions it can move to — the patch first.
-    const choices = installed !== null && genieUpdates(tool.name, platform) ? updateChoices(tool.name, installed) : undefined;
-    return toolStatus({ tool: tool.name, installed, ...(silent !== undefined ? { silent } : {}), latest: idx?.version ?? null, source: idx?.source ?? null, ...(choices ? { choices } : {}), ...(idx?.installed ? { measured: { installed: idx.installed, ...(idx.product ? { product: idx.product } : {}) } } : {}) });
+    const choices = installed !== null && genieUpdates(tool.name, platform) ? updateChoices(tool.name, installed, installableVersions(tool.name), installableVersions(tool.name, true)) : undefined;
+    return toolStatus({ tool: tool.name, installed, ...(silent !== undefined ? { silent } : {}), latest: idx?.version ?? null, source: idx?.source ?? null, ...(choices ? { choices } : {}), ...(said !== null && 'none' in said ? { noSource: true as const } : {}), ...(idx?.installed ? { measured: { installed: idx.installed, ...(idx.product ? { product: idx.product } : {}) } } : {}) });
 }
 
 /** What the "latest" lookup needs: the runner, the two fetches for the vendors' lists, the platform, and its package manager. */
@@ -80,25 +86,37 @@ export interface LatestIndexPorts {
     readonly fetchText: (url: string) => Promise<string>;
     readonly platform: Platform;
     readonly packageManager: () => Promise<PackageManager | null>;
+    /** The newest Genie can install of a language: the list its page and its installer use (Tynn #984). `undefined`: it installs none here. */
+    readonly languages: (lang: FeedLang, installed: string | null) => Promise<Latest | null | undefined>;
 }
 
 /**
- * A package manager's own row for one package: installed, and the newest it would update to. `null`: it does not have it installed
- * (a Git from somewhere else), or could not say. Only read: `--source winget` leaves the Store out, whose terms it would stop to ask about.
+ * A package manager's own row for one package: installed, and the newest it would update to. `NO_SOURCE`: it does not have it installed
+ * (a Git from somewhere else). `null`: it could not say. Only read: `--source winget` leaves the Store out, whose terms it would stop to ask about.
  *
  * It cannot wait on a question: winget's source agreements (asked once, on a fresh account) are accepted, the runner gives a command no
  * input, and each call ends at {@link PACKAGE_ROW_LIMIT_MS}: the answer is then "not known".
  */
 const PACKAGE_ROW_LIMIT_MS = 20_000;
-async function packageRow(manager: PackageManager, pkg: string, runner: CommandRunner): Promise<PackageRow | null> {
+async function packageRow(manager: PackageManager, pkg: string, runner: CommandRunner): Promise<PackageRow | typeof NO_SOURCE | null> {
     const run: CommandRunner = (binary, args, options) => runner(binary, args, { ...options, timeoutMs: PACKAGE_ROW_LIMIT_MS });
     switch (manager) {
-        case 'winget': return wingetRow((await run('winget', ['list', '--id', pkg, '--exact', '--source', 'winget', '--accept-source-agreements'])).stdout, pkg);
-        case 'brew': return brewRow((await run('brew', ['info', '--json=v2', pkg])).stdout);
-        case 'apt': return aptRow((await run('apt-cache', ['policy', pkg], { env: { LC_ALL: 'C' } })).stdout);
+        case 'winget': {
+            const said = await run('winget', ['list', '--id', pkg, '--exact', '--source', 'winget', '--accept-source-agreements']);
+            return notInstalledBy(manager, said) ? NO_SOURCE : wingetRow(said.stdout, pkg);
+        }
+        case 'brew': {
+            const said = await run('brew', ['info', '--json=v2', pkg]);
+            return notInstalledBy(manager, said) ? NO_SOURCE : brewRow(said.stdout);
+        }
+        case 'apt': {
+            const said = await run('apt-cache', ['policy', pkg], { env: { LC_ALL: 'C' } });
+            return notInstalledBy(manager, said) ? NO_SOURCE : aptRow(said.stdout);
+        }
         case 'dnf': {
-            const here = await run('rpm', ['-q', '--qf', '%{VERSION}\n', pkg]);
-            return here.exitCode === 0 ? dnfRow(here.stdout, (await run('dnf', ['-q', 'repoquery', '--latest-limit=1', '--qf', '%{version}\n', pkg])).stdout) : null;
+            const here = await run('rpm', ['-q', '--qf', '%{VERSION}\n', pkg], { env: { LC_ALL: 'C' } });
+            if (here.exitCode !== 0) return notInstalledBy(manager, here) ? NO_SOURCE : null;
+            return dnfRow(here.stdout, (await run('dnf', ['-q', 'repoquery', '--latest-limit=1', '--qf', '%{version}\n', pkg])).stdout);
         }
         // pacman's is Genie's fresh copy of the repositories (main/pacman.ts withPacmanLatest).
         case 'pacman': return null;
@@ -121,22 +139,24 @@ export function latestIndex(ports: LatestIndexPorts): LatestIndex {
     const rustNow = () => (rust ??= ports.fetchText(RUST_STABLE_CHANNEL).then(rustLatest).finally(() => { rust = null; }));
     return async (tool, installed) => {
         try {
-            // Tynn #1130: an installed Node is read for its LTS major, an installed PHP for its line (php.net's per-line list).
-            if (tool === 'node') return latestFromNodeIndex(await ports.fetchJson('https://nodejs.org/dist/index.json'), installed ? { major: Number(languageLine('node', installed)) } : {});
+            // Tynn #1130: an installed PHP is read for its line (php.net's per-line list), as each language's list is.
             if (tool === 'php' && installed) return phpLatestFromLine(await ports.fetchJson(phpNetLineJson(languageLine('php', installed))), languageLine('php', installed));
             if (tool === 'php') return phpLatestFromReleases(await ports.fetchJson('https://www.php.net/releases/index.php?json'));
-            if (tool === 'go' && genieUpdates('go', ports.platform)) return goLatest(await ports.fetchJson(GO_CURRENT));
-            if (tool === 'python' && genieUpdates('python', ports.platform)) return pythonLatest(await ports.fetchJson(PYTHON_RELEASES), installed ? languageLine('python', installed) : null);
+            if (isFeedLang(tool) && genieUpdates(tool, ports.platform)) return await ports.languages(tool, installed ?? null) ?? null;
             if (tool === 'composer') return composerLatest(await ports.fetchJson(COMPOSER_VERSIONS));
-            if (tool === 'rustc' || tool === 'cargo') return await rustNow();
+            if (tool === 'rustc' || tool === 'cargo') {
+                const known = await ports.languages('rust', installed ?? null);
+                return known === undefined ? await rustNow() : known;
+            }
             const def = HOST_TOOLS.find((t) => t.name === tool);
             if (!def) return null;
             const npmUrl = tool === 'npm' ? npmLatestUrl('npm') : def.npmPackage ? npmLatestUrl(def.npmPackage) : null;
             if (npmUrl !== null) return npmLatest(await ports.fetchJson(npmUrl));
             const manager = await ports.packageManager();
             const pkg = manager === null ? undefined : def.packages[manager];
-            const row = manager !== null && pkg ? await packageRow(manager, pkg, ports.run) : null;
-            return row && { version: row.latest, installed: row.installed, source: manager!, ...(isDockerDesktop(tool, manager) ? { product: DOCKER_DESKTOP } : {}) };
+            if (manager === null || !pkg) return NO_SOURCE;
+            const row = await packageRow(manager, pkg, ports.run);
+            return row === null || 'none' in row ? row : { version: row.latest, installed: row.installed, source: manager, ...(isDockerDesktop(tool, manager) ? { product: DOCKER_DESKTOP } : {}) };
         } catch {
             return null;
         }
@@ -200,7 +220,10 @@ export async function runUpdate(
     }
     // Docker Desktop is judged by Docker Desktop's number (Tynn #1241): an update that ships the same engine did change something.
     const desktop = where.packageManager;
-    const desktopNow = async () => (isDockerDesktop(tool, desktop) ? (await packageRow(desktop, def.packages[desktop]!, run).catch(() => null))?.installed ?? null : null);
+    const desktopNow = async () => {
+        const row = isDockerDesktop(tool, desktop) ? await packageRow(desktop, def.packages[desktop]!, run).catch(() => null) : null;
+        return row !== null && 'installed' in row ? row.installed : null;
+    };
     const desktopBefore = await desktopNow();
     const before = desktopBefore ?? await probeInstalled(def, run, where.platform);
     if ('elevated' in plan) {
@@ -245,7 +268,7 @@ async function updateLanguage(tool: LanguageTool, platform: Platform, run: Comma
     const label = LANGUAGE_LABEL[tool];
     const def = HOST_TOOLS.find((t) => t.name === tool)!;
     const offered = installableVersions(tool);
-    if (wanted !== null && !offered.includes(wanted)) return { kind: 'refused', reason: `Genie has no installer for ${label} ${wanted}; this release installs ${offered.join(', ')}` };
+    if (wanted !== null && !offered.includes(wanted)) return { kind: 'refused', reason: `Genie has no installer for ${label} ${wanted}; it can install ${offered.join(', ')}` };
     const before = await probeInstalled(def, run, platform);
     const choices = before === null ? null : updateChoices(tool, before);
     // Tynn #1130: a line-bound language's update is the patch in its line, never another line: installing 8.6 and making

@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -7,6 +7,7 @@ import { HostRegistry } from '../src/main/host-registry.js';
 import { InboxStore, type InboxMessage } from '../src/main/inbox-store.js';
 import { Registry } from '../src/main/registry.js';
 import { Store } from '../src/main/store.js';
+import { rmHome } from './helpers/mail.js';
 
 it.each(['window', 'host'] as const)('story394: %s inbox visibility is scanned once per mail/ownership change, with exact hide/redock restoration', async (kind) => {
     const dir = await mkdtemp(join(tmpdir(), 'genie2-ghost-view-cache-394-'));
@@ -35,5 +36,5 @@ it.each(['window', 'host'] as const)('story394: %s inbox visibility is scanned o
         inbox.snapshot(); inbox.all(); expect(visible).toHaveBeenCalledTimes(4);
         await store.writeWorkspaces(workspaces(false)); await registry.refresh();
         expect(inbox.involving('human')).toEqual(before); expect(visible).toHaveBeenCalledTimes(6);
-    } finally { await rm(dir, { recursive: true, force: true }); }
+    } finally { await rmHome(dir, { recursive: true, force: true }); }
 });

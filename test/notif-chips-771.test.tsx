@@ -101,8 +101,8 @@ describe('the Dashboard\'s Activity, drawn (Tynn #1134: the chips are rows now, 
         expect(html).toContain('aria-label="Fancy · ' + cueEvent('flowdone') + ', 40 times');
     });
     it('one "Clear all", in words', () => {
-        const html = within({ cues: SIXTY(), osAgentId: null, names: NAMES, onSeeAll: () => {} }, <ActivityTab />);
-        expect(html.match(/data-cue-see-all/g)).toHaveLength(1);
+        const html = within({ cues: SIXTY(), osAgentId: null, names: NAMES, onClear: async () => ({ ok: true }) }, <ActivityTab />);
+        expect(html.match(/data-activity-clear-all/g)).toHaveLength(1);
         expect(textOf(html)).toContain('Clear all');
     });
 });
@@ -114,11 +114,11 @@ describe('Open goes to what the row is about; its × clears the whole row', () =
     afterEach(() => { act(() => root.unmount()); host.remove(); });
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-    it('opening hands over the newest cue and every id in the row; × clears every id in it', () => {
+    it('opening hands over the newest cue and every id in the row; × clears every id in it', async () => {
         const cues = SIXTY();
         const onOpen = vi.fn<(cue: SoundCue, ids: readonly string[]) => void>();
-        const onSee = vi.fn<(ids: readonly string[]) => void>();
-        act(() => root.render(<SoundCuesContext.Provider value={{ cues, osAgentId: null, names: NAMES, onOpen, onSee }}><ActivityTab /></SoundCuesContext.Provider>));
+        const onClear = vi.fn(async (_ids: readonly string[]) => ({ ok: true as const }));
+        act(() => root.render(<SoundCuesContext.Provider value={{ cues, osAgentId: null, names: NAMES, onOpen, onClear }}><ActivityTab /></SoundCuesContext.Provider>));
         const row = host.querySelector('[data-activity-row][data-cue-kind="flowdone"]')!;
         act(() => { (row.querySelector('[data-cue-open]') as HTMLElement).click(); });
         expect(onOpen).toHaveBeenCalledTimes(1);
@@ -126,8 +126,9 @@ describe('Open goes to what the row is about; its × clears the whole row', () =
         expect(opened.kind).toBe('flowdone');
         expect(opened.workspaceId).toBe('fancy');
         expect(ids).toHaveLength(40);
-        act(() => { (row.querySelector('[data-cue-see]') as HTMLElement).click(); });
-        expect(onSee).toHaveBeenCalledWith(ids);
+        expect(onClear).not.toHaveBeenCalled();
+        await act(async () => { (row.querySelector('[data-activity-clear]') as HTMLElement).click(); await Promise.resolve(); });
+        expect(onClear).toHaveBeenCalledWith(ids);
     });
 });
 

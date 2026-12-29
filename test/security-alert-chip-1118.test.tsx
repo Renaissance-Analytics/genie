@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { readFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { act } from 'react';
@@ -22,6 +22,7 @@ import { genieTools, type Caller } from '../src/main/mcp-tools.js';
 import { ActivityTab } from '../src/renderer/components/ActivityTab.js';
 import { SoundCuesContext, type SoundCuesView } from '../src/renderer/sound-cues-context.js';
 import { drawNoticeToasts } from './helpers/deck-on-dashboard.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * A SECURITY ALERT IS NEVER A CHIP THAT VANISHES (Tynn #1118; the owner, 2026-12-16: clicking the red-shield chip on the
@@ -283,16 +284,17 @@ describe('opening an alert\'s row (the Dashboard\'s Activity, Tynn #1134; was it
     const click = (el: Element | null) => { expect(el).not.toBeNull(); act(() => { el!.dispatchEvent(new MouseEvent('click', { bubbles: true })); }); };
     function draw(view: Partial<SoundCuesView>) {
         const onSee = vi.fn();
+        const onClear = vi.fn(async () => ({ ok: true as const }));
         const onOpen = vi.fn();
         const onOpenLink = vi.fn();
         act(() => {
-            root.render(<SoundCuesContext.Provider value={{ cues: CUES, osAgentId: null, onSee, onOpen, onOpenLink, ...view }}><ActivityTab /></SoundCuesContext.Provider>);
+            root.render(<SoundCuesContext.Provider value={{ cues: CUES, osAgentId: null, onSee, onClear, onOpen, onOpenLink, ...view }}><ActivityTab /></SoundCuesContext.Provider>);
         });
-        return { onSee, onOpen, onOpenLink };
+        return { onSee, onClear, onOpen, onOpenLink };
     }
 
     it('a click on the shield chip shows its title, repo, severity and link, and clears NOTHING', () => {
-        const { onSee, onOpenLink } = draw({});
+        const { onSee, onClear, onOpenLink } = draw({});
         click(host.querySelector('[data-cue-open="cue-sec"]'));
         expect(onSee).not.toHaveBeenCalled();
         const detail = document.querySelector('[data-cue-detail="cue-sec"]');
@@ -308,12 +310,14 @@ describe('opening an alert\'s row (the Dashboard\'s Activity, Tynn #1134; was it
         click(detail!.querySelector(`[data-cue-link="${SEC7.url}"]`));
         expect(onOpenLink).toHaveBeenCalledWith(SEC7.url);
         expect(onSee).not.toHaveBeenCalled();
+        expect(onClear).not.toHaveBeenCalled();
     });
 
-    it('only the × clears it', () => {
-        const { onSee } = draw({});
-        click(host.querySelector('[data-cue-see="cue-sec"]'));
-        expect(onSee).toHaveBeenCalledWith(['cue-sec']);
+    it('only the × clears it', async () => {
+        const { onClear } = draw({});
+        click(host.querySelector('[data-activity-clear="cue-sec"]'));
+        expect(onClear).toHaveBeenCalledWith(['cue-sec']);
+        await act(async () => { await Promise.resolve(); });
     });
 
     it('handled by an agent: the chip says so, and the detail says who and why', () => {
@@ -347,7 +351,7 @@ describe('opening an alert\'s row (the Dashboard\'s Activity, Tynn #1134; was it
 describe('an agent says it handled an alert (checkIssues action: handled)', () => {
     let dir: string;
     beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie2-sec-1118-')); });
-    afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+    afterEach(async () => { await rmHome(dir, { recursive: true, force: true }); });
 
     it('records who handled which alert, and how; an alert it does not know is said so', async () => {
         const inbox = await InboxStore.open(dir);

@@ -8,7 +8,6 @@ import { Baton, PairingPins } from '../src/core/remote.js';
 import * as protocol from '../src/core/remote-protocol.js';
 import { capabilityOf, inMemoryPair, parseMessage, type CallContext, type PreAuth, type RemoteMethod, type WireMessage } from '../src/core/remote-protocol.js';
 import { IPC_INVENTORY, WINDOW_ENGINE_INVENTORY } from '../src/core/ipc-inventory.js';
-import { DESIGN_LOGIN } from '../src/core/design-login.js';
 import { loginRoute } from '../src/main/login-host.js';
 import { DeviceStore } from '../src/main/remote-devices.js';
 import { RemoteHost, type HostApi } from '../src/main/remote-host.js';
@@ -16,8 +15,8 @@ import { allowEveryPairing } from './support/allow-every-pairing.js';
 
 /*
  * CLIENT/HOST SPLIT STEP 2b-2a, SIGN-INS ON THE ONE PROTOCOL (Tynn #898, story #896, task #1427). The coordinator's
- * ruling (2026-11-19), option A: an agent's provider login (`providerLogin`), the machine's design sign-in
- * (`logins.design`) and a switch of account (`accounts.switch`) are protocol calls answered by genie-host, for every
+ * ruling (2026-11-19), option A: an agent's provider login (`providerLogin`), and a switch of account
+ * (`accounts.switch`) are protocol calls answered by genie-host, for every
  * client and for the host's OWNER only. A share-link guest is refused.
  *
  * genie-host starts the PROVIDER'S OWN login in a terminal. Genie never reads, writes or relays a credential. This
@@ -40,16 +39,15 @@ const signInsModule = async () => { const file: string = '../src/main/host-sign-
 type Answer = { ok: true; terminalId: string; route: string } | { ok: false; reason: string };
 interface SignIns {
     providerLogin(agentId: string, context?: CallContext): Promise<Answer>;
-    design(context?: CallContext): Promise<Answer>;
     switchAccount(provider: string, choose: unknown, context?: CallContext): Promise<Answer>;
     loginFor(provider: string, context?: CallContext): Promise<Answer>;
 }
 
-const METHODS = ['providerLogin', 'logins.design', 'accounts.switch'] as const;
+const METHODS = ['providerLogin', 'accounts.switch'] as const;
 
-describe('the three sign-in methods are named once, written by the owner (the step-3 hook)', () => {
+describe('the sign-in methods are named once, written by the owner (the step-3 hook)', () => {
     it('SIGN_IN_METHODS names them, and each is a write any client may make', () => {
-        expect((protocol as unknown as { SIGN_IN_METHODS?: readonly string[] }).SIGN_IN_METHODS).toEqual([...METHODS, 'logins.provider']); // + the tray's (2b-2b, split-2b2b)
+        expect((protocol as unknown as { SIGN_IN_METHODS?: readonly string[] }).SIGN_IN_METHODS).toEqual(['providerLogin', 'logins.design', 'accounts.switch', 'logins.provider']); // + the tray's (2b-2b, split-2b2b), and an older Genie's (Tynn #1381)
         for (const method of METHODS) {
             expect(protocol.REMOTE_METHODS as readonly string[]).toContain(method);
             expect(capabilityOf(method as RemoteMethod), method).toBe('write');
@@ -98,14 +96,13 @@ describe('genie-host starts the provider\'s own login and opens it on the window
         expect(f.cancelled).toEqual(['term_claude']);
     });
 
-    it('the design sign-in opens on its own route; a switch of account opens no terminal', async () => {
+    it('a switch of account opens no terminal', async () => {
         const { hostSignIns } = await signInsModule();
         const f = fixture();
         const api = hostSignIns(f.ports);
-        expect(await api.design(context('c1'))).toMatchObject({ ok: true, route: loginRoute(`term_${DESIGN_LOGIN}`, DESIGN_LOGIN) });
         expect(await api.switchAccount('codex', 'work@example.com', context('c1'))).toEqual({ ok: true, browser: true });
         expect(f.switched).toEqual(['work@example.com']);
-        expect(f.asked.map((a) => a.route)).toEqual([loginRoute(`term_${DESIGN_LOGIN}`, DESIGN_LOGIN)]);
+        expect(f.asked).toEqual([]);
     });
 
     it('another machine\'s caller (no window here): nothing opens here, and the route goes back for its own window', async () => {
