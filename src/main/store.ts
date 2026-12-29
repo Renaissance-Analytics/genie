@@ -1,5 +1,5 @@
 import { renameOver } from '../core/atomic-rename.js';
-import { chmod, lstat, mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, open, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { randomInt } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { damagedRow, type DamagedRow } from '../core/agent-whereabouts.js';
@@ -163,7 +163,9 @@ export async function savesSettled(withinMs: number): Promise<number> {
 export function writeTextPrivate(file: string, text: string, options: TextPrivateOptions = {}): Promise<void> { return saves(writeTextPrivateNow(file, text, options)); }
 interface TextPrivateOptions { readonly folderThere?: boolean; readonly onAnyDrive?: boolean; readonly notPrivate?: () => void; readonly create?: (path: string) => Promise<void> }
 async function writeTextPrivateNow(file: string, text: string, { folderThere = false, onAnyDrive = false, notPrivate, create = createPrivateFile }: TextPrivateOptions): Promise<void> {
-    if (!folderThere) await mkdir(dirname(file), { recursive: true });
+    // One that is gone is said as that, before anything is to be made private in it.
+    if (folderThere) await stat(dirname(file));
+    else await mkdir(dirname(file), { recursive: true });
     const tmp = privateTemp(file);
     try {
         try { await create(tmp); } catch (error) {

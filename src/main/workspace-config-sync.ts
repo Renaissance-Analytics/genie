@@ -54,7 +54,8 @@ export async function writeWorkspaceConfig({ workspacePath, flags, endpoint }: W
     const fs = {
         read,
         write: async (p: string, text: string) => {
-            const folder = () => configFile('written', p, () => makeFolders(workspacePath, dirname(p)));
+            // Said of the folder: one that is there does not end what was said of the file, which may still not be written.
+            const folder = () => configFile('written', dirname(p), () => makeFolders(workspacePath, dirname(p)));
             if (mcpFiles.has(p)) {
                 const there = await own.read(p);
                 if (there !== text) {
