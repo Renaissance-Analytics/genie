@@ -175,7 +175,9 @@ $wsh = New-Object -ComObject WScript.Shell
 $lnk = $wsh.CreateShortcut((Join-Path $StartMenu 'Genie.lnk'))
 if ($lnk.TargetPath -ne (Join-Path $Prog 'Genie.exe')) { Fail "the Start menu's Genie runs '$($lnk.TargetPath)'" }
 $doctor = $wsh.CreateShortcut((Join-Path $StartMenu 'Genie (doctor mode).lnk'))
-if ($doctor.TargetPath -ne (Join-Path $Prog 'Genie.exe') -or $doctor.Arguments -ne '--doctor') { Fail "Genie (doctor mode) runs '$($doctor.TargetPath) $($doctor.Arguments)'" }
+# A program of its own, a copy of the launcher (Tynn #1440): no shortcut that says doctor starts Genie.exe.
+if ($doctor.TargetPath -ne (Join-Path $Prog 'Genie Doctor.exe') -or $doctor.Arguments -ne '--doctor') { Fail "Genie (doctor mode) runs '$($doctor.TargetPath) $($doctor.Arguments)'" }
+if ((Get-FileHash (Join-Path $Prog 'Genie Doctor.exe')).Hash -ne (Get-FileHash (Join-Path $Prog 'Genie.exe')).Hash) { Fail 'Genie Doctor.exe is not the launcher' }
 Write-Output "Start menu: Genie -> $($lnk.TargetPath); Genie (doctor mode) -> $($doctor.TargetPath) $($doctor.Arguments)"
 
 # --- 3. Genie running, opened by the installer -------------------------------------------------------------------------

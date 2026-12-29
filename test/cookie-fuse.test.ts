@@ -12,10 +12,9 @@ import { linuxRow, windowsFunction } from './helpers/ci-scripts.js';
 const yml = readFileSync('electron-builder.yml', 'utf8');
 
 describe('the build', () => {
-    it('turns it on, and only it', () => {
+    it('turns it on, the Node inspector arguments off, and nothing else', () => {
         const block = /^electronFuses:\r?\n((?: {2}.*\r?\n)+)/m.exec(yml)?.[1] ?? '';
-        expect(block).toMatch(/^ {2}enableCookieEncryption: true/m);
-        expect(block.split(/\r?\n/).filter((l) => l.trim() !== '' && !l.trim().startsWith('#'))).toHaveLength(1);
+        expect(block.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== '' && !l.startsWith('#'))).toEqual(['enableCookieEncryption: true', 'enableNodeCliInspectArguments: false']);
     });
 
     it('the host still runs as Node: nothing here turns that off', () => {
@@ -29,5 +28,10 @@ describe('CI reads it from what was packaged (scripts/ci, both platforms)', () =
             expect(row).toMatch(/@electron\/fuses read --app/);
             expect(row).toMatch(/EnableCookieEncryption is Enabled/);
         }
+    });
+
+    it('and both fuses that matter in the client people install, read from the program itself', () => {
+        expect(linuxRow('packed-tree-client')).toMatch(/&& node scripts\/ci\/check-fuses\.mjs release\/tracks\/trees\/client\/genie-client;/);
+        expect(windowsFunction('Row-packed-tree-client')).toMatch(/Run 'check-fuses' \{ node scripts\/ci\/check-fuses\.mjs release\/tracks\/trees\/client\/genie-client\.exe \}/);
     });
 });

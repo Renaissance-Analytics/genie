@@ -88,7 +88,8 @@ describe('main.ts', () => {
 
     it('Restart with no launcher (a development run): recorded, everything shut down, and Genie started again (`--hidden`)', () => {
         const restart = block(main(), 'function restartGenie(', '\n}\n');
-        expect(restart).toMatch(/app\.relaunch\(\{ args: \[\.\.\.process\.argv\.slice\(1\)\.filter\(\(a\) => a !== HIDDEN_ARG\), HIDDEN_ARG\] \}\);/);
+        // What it was started with, less an address, and `--hidden` (core/quit-flag.ts; link-strict-reading.test.ts).
+        expect(restart).toContain('app.relaunch({ args: restartArgs(process.argv, HIDDEN_ARG) });');
         expect(restart).toMatch(/requestQuit\('shut-down'\);/);
         // The launcher's restart comes first, and returns before the relaunch.
         expect(restart.indexOf("launcherCall('launcher.restart')")).toBeLessThan(restart.indexOf('app.relaunch('));

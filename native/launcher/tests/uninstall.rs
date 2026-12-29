@@ -30,6 +30,10 @@ fn installed(roots: &Roots) {
     st.point("host", BUILD, "stable");
     state::change(roots, "test", |now| Ok(*now = st)).unwrap();
     std::fs::write(roots.code.join("trusted-keys.json"), b"[]").unwrap();
+    // The program above the client's builds, and one that was being written (Tynn #1456).
+    let above = genie_launcher::layout::client_executable_name();
+    std::fs::write(roots.code.join("client").join(above), b"x").unwrap();
+    std::fs::write(roots.code.join("client").join(format!("{above}.new")), b"x").unwrap();
 }
 
 /// `genie uninstall` with this test's roots, and a home of the test's own (never the machine's).
@@ -54,7 +58,7 @@ fn a_foreign_file_in_the_code_root_is_kept() {
 
     assert_eq!(std::fs::read(roots.code.join("notes.txt")).unwrap(), b"not Genie's", "a file the launcher never wrote is kept");
     assert_eq!(std::fs::read(roots.code.join("client").join("my-stuff").join("keep.txt")).unwrap(), b"mine");
-    for gone in [roots.code.join("client").join(BUILD), roots.code.join("client").join(OLD), roots.code.join("host").join(BUILD), roots.code.join("host").join(format!("{BUILD}.partial")), roots.state_file(), roots.state_lock_file(), roots.code.join("trusted-keys.json")] {
+    for gone in [roots.code.join("client").join(BUILD), roots.code.join("client").join(OLD), roots.code.join("host").join(BUILD), roots.code.join("host").join(format!("{BUILD}.partial")), roots.state_file(), roots.state_lock_file(), roots.code.join("trusted-keys.json"), roots.code.join("client").join(genie_launcher::layout::client_executable_name())] {
         assert!(!gone.exists(), "{} is the launcher's and goes", gone.display());
     }
     assert!(!roots.code.join("host").exists(), "a track folder left empty goes");
