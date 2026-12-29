@@ -1,5 +1,6 @@
 import { hasProjectRules, providerProtocol, sharedProtocol, type ProtocolTool, type WorkTracking } from '../core/genie-protocol.js';
 import { join } from 'node:path';
+import { jsonPlaces, type JsonPlace } from '../core/json-places.js';
 import type { SyncTarget } from '../core/integrations.js';
 import { ConfigFileError, innerTable, jsonTable, splitBom, tableOf, tomlTable, type Table } from './agent-config-files.js';
 import { TURN_END_HEADER } from './mcp-callers.js';
@@ -36,6 +37,10 @@ export interface SyncFlags {
 }
 
 type Payload = Readonly<Record<string, string>>;
+
+/** The four files, in the workspace. */
+const FILES = { claude: '.mcp.json', cursor: '.cursor/mcp.json', codex: '.codex/config.toml', hooks: '.claude/settings.local.json' } as const;
+const PROTOCOL = { dir: '.agents/_genie', shared: 'shared.md', of: /^genie-([a-z0-9-]+)\.md$/ } as const;
 
 const SERVER_KEY = 'genie';
 export const TOML_BEGIN = '# >>> genie — managed by Genie; edits between the markers are replaced on sync';
@@ -153,6 +158,31 @@ export function withoutEarlierStopHook(text: string): string | null {
     return `${bom}${JSON.stringify({ ...all, hooks: Object.keys(hooks).length > 0 ? hooks : undefined }, null, 2)}\n`;
 }
 
+/** From where to where Genie's own entries stand in one of the four files (`file` in small letters); none in any other, nor in one that cannot be read. */
+export function genieEntriesIn(file: string, text: string): readonly (readonly [from: number, to: number])[] {
+    const { bom, body } = splitBom(text), span = ({ from, to }: JsonPlace): readonly [number, number] => [bom.length + from, bom.length + to];
+    if (file === FILES.codex) {
+        const from = text.indexOf(TOML_BEGIN), to = text.indexOf(TOML_END);
+        return from >= 0 && to > from ? [[from, to + TOML_END.length]] : [];
+    }
+    try {
+        if (file === FILES.claude || file === FILES.cursor) {
+            const own = innerTable(jsonTable(body), 'mcpServers')[SERVER_KEY];
+            return own === undefined || anothersEntry(own) ? [] : [span(jsonPlaces(body).within.get('mcpServers')!.within.get(SERVER_KEY)!)];
+        }
+        if (file !== FILES.hooks) return [];
+        const groups = innerTable(jsonTable(body), 'hooks').Stop, at = jsonPlaces(body).within.get('hooks')?.within.get('Stop');
+        return (Array.isArray(groups) ? groups as unknown[] : []).flatMap((group, i) => {
+            const hooks = tableOf(group)?.['hooks'];
+            if (!Array.isArray(hooks) || !hooks.some(isGenieStopHook)) return [];
+            const place = at!.within.get(String(i))!;
+            // A hook the person put beside Genie's is theirs.
+            const own = hooks.flatMap((hook, n) => (isGenieStopHook(hook) ? [place.within.get('hooks')!.within.get(String(n))!] : []));
+            return own.length === hooks.length ? [span(place)] : own.map(span);
+        });
+    } catch (error) { if (error instanceof ConfigFileError) return []; throw error; }
+}
+
 export function configSyncTargets(input: { workspacePath: string; fs: SyncFs; flags: SyncFlags; /** Whose shell runs the Stop hook. Absent = this machine's. */ platform?: NodeJS.Platform }): SyncTarget[] {
     const { fs, flags, platform = process.platform } = input;
     const path = (...parts: string[]) => join(input.workspacePath, ...parts).replace(/\\/g, '/');
@@ -166,21 +196,21 @@ export function configSyncTargets(input: { workspacePath: string; fs: SyncFs; fl
     });
     return [
         {
-            ...jsonTarget('claude', 'Claude Code (.mcp.json)', path('.mcp.json'), flags.mcp_sync_claude),
+            ...jsonTarget('claude', 'Claude Code (.mcp.json)', path(FILES.claude), flags.mcp_sync_claude),
             write: async (payload) => {
                 if (!flags.mcp_sync_claude) return;
-                await jsonTarget('claude', '', path('.mcp.json'), true).write(payload);
+                await jsonTarget('claude', '', path(FILES.claude), true).write(payload);
                 // UPGRADE: Genie 1's channel bridge script — Genie-owned, under `.agents/_genie/` — goes with its entry.
                 await fs.remove?.(path('.agents', '_genie', 'agentinbox-claude-channel.cjs'));
             },
         },
-        jsonTarget('cursor', 'Cursor (.cursor/mcp.json)', path('.cursor', 'mcp.json'), flags.mcp_sync_cursor),
+        jsonTarget('cursor', 'Cursor (.cursor/mcp.json)', path(FILES.cursor), flags.mcp_sync_cursor),
         {
             id: 'codex',
             label: 'Codex (.codex/config.toml)',
             write: async (payload) => {
                 if (!flags.mcp_sync_codex) return;
-                const file = path('.codex', 'config.toml');
+                const file = path(FILES.codex);
                 // UPGRADE: Genie 1's own genie table and SessionStart hook go; a person's lines and other blocks stay.
                 const current = V1_CODEX_BLOCKS.reduce((text, block) => text.replace(block, ''), (await fs.read(file)) ?? '');
                 const block = `${TOML_BEGIN}\n[mcp_servers.${SERVER_KEY}]\nurl = ${JSON.stringify(payload.GENIE_MCP_URL)}\n${payload.GENIE_MCP_TOKEN ? `http_headers = { Authorization = ${JSON.stringify(`Bearer ${payload.GENIE_MCP_TOKEN}`)} }\n` : ''}${TOML_END}`;
@@ -192,7 +222,7 @@ export function configSyncTargets(input: { workspacePath: string; fs: SyncFs; fl
             label: 'Claude Code Stop hook (.claude/settings.local.json)',
             write: async (payload) => {
                 if (!flags.mcp_sync_hooks) return;
-                const file = path('.claude', 'settings.local.json');
+                const file = path(FILES.hooks);
                 await rewriteJson(fs, file, (current) => {
                     const hooks = innerTable(current, 'hooks');
                     const before = hooks.Stop ?? [];
@@ -204,6 +234,12 @@ export function configSyncTargets(input: { workspacePath: string; fs: SyncFs; fl
     ];
 }
 
+/** Whether {@link writeAgentProtocol} writes this file of the workspace. */
+export function isProtocolFile(path: string): boolean {
+    const name = path.startsWith(`${PROTOCOL.dir}/`) ? path.slice(PROTOCOL.dir.length + 1) : '';
+    return name === PROTOCOL.shared || PROTOCOL.of.test(name);
+}
+
 /**
  * THE PROTOCOL, true for Genie 2 (core/genie-protocol.ts), written beside config sync — its own job, not a fifth
  * config-sync target (§6.9 keeps those four): shared.md, the claude and codex files, and every other
@@ -213,13 +249,13 @@ export async function writeAgentProtocol(input: { workspacePath: string; fs: Syn
     if (!input.enabled) return;
     // Written only when it differs, so a sync that changed nothing reports nothing (Settings' agent-files line).
     const put = async (path: string, text: string) => { if ((await input.fs.read(path)) !== text) await input.fs.write(path, text); };
-    const dir = join(input.workspacePath, '.agents', '_genie').replace(/\\/g, '/');
+    const dir = join(input.workspacePath, PROTOCOL.dir).replace(/\\/g, '/');
     // No rules in the workspace yet (a fresh one): the protocol carries a first-run orientation (Tynn #736, #737).
     const firstRun = !hasProjectRules(await input.fs.read(join(input.workspacePath, 'RULES.md').replace(/\\/g, '/')));
-    await put(`${dir}/shared.md`, sharedProtocol(input.tools, input.tracking ?? 'files', firstRun, input.notWritten));
+    await put(`${dir}/${PROTOCOL.shared}`, sharedProtocol(input.tools, input.tracking ?? 'files', firstRun, input.notWritten));
     const providers = new Set(['claude', 'codex']);
     for (const name of (await input.fs.list?.(dir)) ?? []) {
-        const m = /^genie-([a-z0-9-]+)\.md$/.exec(name);
+        const m = PROTOCOL.of.exec(name);
         if (m) providers.add(m[1]!);
     }
     for (const p of providers) await put(`${dir}/genie-${p}.md`, providerProtocol(p));

@@ -10,6 +10,7 @@ import type { BoardActionInput, BoardLiveSignal, BoardScope, TynnBoardHost } fro
 import type { TynnPage, TynnPageActionInput, TynnPageQuery, TynnTabHost } from '../core/tynn-pages.js';
 import type { IssueActionInput, IssueFilters, TynnIssuesHost } from '../core/tynn-issues.js';
 import type { Headroom } from '../core/headroom.js';
+import type { AccountKeyRequest, KeepKeyResult } from '../core/account-key.js';
 import type { AccountsSnapshot } from '../core/accounts-view.js';
 import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
 import type { WorkspacePulse } from '../core/view-requests.js';
@@ -106,7 +107,9 @@ export interface GenieSnapshot {
      */
     workspaces: readonly RailWorkspace[] | null;
     /** Known folders only: consumed exclusively by the sidebar's explicit Show hibernated control. */
-    hibernatedWorkspaces?: readonly { id: string; path: string; name: string; asleep: true }[];
+    hibernatedWorkspaces?: readonly { id: string; path: string; name: string; asleep: true;
+        /** Where it stands among all of them, awake or not: its address keeps its number (core/address.ts `addressed`). Absent: an older host. */
+        place?: number | undefined }[];
     /**
      * The attention band, or `null` until the queue has been read.
      *
@@ -183,13 +186,15 @@ export interface ActivityBridge {
 
 /**
  * THE ACTIVITY HISTORY, GENIE-HOST'S (Tynn #1139): the Dashboard's Activity tab and every cue the window draws read this.
- * `list` is the host's log as this person has seen it; `see` marks rows seen for this person, on the host; `subscribe` hears
+ * `list` is the host's log as this person has seen it; `see` marks rows seen for this person, on the host; `clear` takes rows off
+ * this person's Activity list there, or says why it did not; `subscribe` hears
  * that the log changed (and once as it binds, after a reconnect too), and the window reads it again. Absent = no host to
  * ask: the window draws no history and claims none.
  */
 export interface ActivityLogBridge {
     list(): Promise<import('../core/sound-cues.js').SoundCues | null>;
     see(what: import('../core/activity-log.js').ActivitySee): Promise<boolean>;
+    clear(ids: readonly string[]): Promise<import('../core/activity-log.js').ActivityCleared>;
     subscribe(onChange: () => void): () => void;
     /** The test VMs' door (GENIE_PAGE_PROBE): an action or an alert handed to genie-host's recorder, as a real one is. */
     probe?(input: { readonly action: unknown } | { readonly alert: unknown }): Promise<boolean>;
@@ -322,7 +327,7 @@ export interface GenieBridge {
      */
     onWorkspacePulse?(onPulse: (pulse: WorkspacePulse) => void): () => void;
     /** What an agent just did (Tynn #766 C), for its sound. Absent on a remote bridge for now: the host's own window plays it. */
-    onAction?(onAction: (action: { agentId: string | null; kind: string; to?: string; id?: string; ids?: readonly string[]; workspaceId?: string; terminalId?: string; agentName?: string; sound?: string; title?: string; body?: string; outcome?: unknown; retry?: unknown; about?: unknown; alerts?: readonly SecurityAbout[]; context?: string; from?: string; station?: string; person?: boolean }) => void): () => void;
+    onAction?(onAction: (action: { agentId: string | null; kind: string; to?: string; id?: string; ids?: readonly string[]; workspaceId?: string; terminalId?: string; agentName?: string; sound?: string; title?: string; body?: string; outcome?: unknown; retry?: unknown; about?: unknown; card?: boolean; alerts?: readonly SecurityAbout[]; context?: string; from?: string; station?: string; person?: boolean }) => void): () => void;
     /** Each provider's rate limit for the Dashboard header, buffered in main; the current ones at once, then each change. */
     onHeadroom?(onHeadroom: (limits: Readonly<Record<string, Headroom>>) => void): () => void;
 
@@ -353,12 +358,12 @@ export interface GenieBridge {
     accounts?(): Promise<AccountsSnapshot | null>;
     /** Rename or forget a known account (Tynn #484); a refusal comes back as its reason. */
     accountsAct?(action: AccountsAction): Promise<AccountsActResult>;
+    /** An API key for an account (Tynn #1452), for the host's keychain: in no action, and in no answer. Absent on an older host. */
+    keepAccountKey?(request: AccountKeyRequest, key: string): Promise<KeepKeyResult>;
     /** Not now on a switch offer (Tynn #481): it goes, and is not made again in that window. */
     dismissSwitchOffer?(id: string): Promise<boolean>;
     /** Try again for an agent whose ACCOUNT the provider paused: every agent on that login comes back. Absent on an older host. */
     accountRetry?(agentId: string): Promise<{ ok: true } | { ok: false; reason: string }>;
-    /** `Log in to Claude Design` (#1081): the interactive `claude` in the login window on this machine. Absent on an older host. */
-    designLogin?(agentId: string): Promise<SignInResult>;
     /**
      * `ok: false` = not sent; the renderer KEEPS the text (and its files) as an undelivered draft (§4.4). `reason` says
      * why when the host knows (a file the provider cannot take); absent = the agent is not running.
@@ -706,6 +711,8 @@ export interface GenieBridge {
         setOverlayColors(color: string, symbolColor: string): Promise<boolean>;
         /** What the buttons were last painted with; `null` before the first paint. */
         current(): Promise<{ color: string; symbolColor: string } | null>;
+        /** Which window this is, as Windows knows it; `null` elsewhere (main/window-number.ts). */
+        number?(): Promise<string | null>;
     } | undefined;
     /** This WINDOW's own track build, whichever Genie it reads; null when no launcher started it (Tynn #1129). */
     readonly clientBuild?: string | null | undefined;
@@ -839,7 +846,7 @@ export const NO_TERMINALS: GenieBridge['terminals'] = {
  */
 export type SignInResult = { ok: true; terminalId?: string; route?: string; ticket?: string } | { ok: false; reason: string };
 
-export type PreloadBridge = Omit<GenieBridge, 'snapshot' | 'subscribe' | 'agentDetail' | 'subscribeAgent' | 'workspaces' | 'agents' | 'localProtocol' | 'host' | 'features' | 'openAgent' | 'stopAgent' | 'resumeLimit' | 'cancelTurn' | 'prompt' | 'resolvePrompt' | 'answerApproval' | 'addAgent' | 'takeOver' | 'providerLogin' | 'switchAccount' | 'designLogin' | 'updates' | 'activity' | 'activityLog' | 'councils' | 'compliance' | 'onHeadroom' | 'accountRetry' | 'accounts' | 'accountsAct' | 'dismissSwitchOffer' | 'appInbox' | 'deviceLink' | 'tynnNetwork' | 'files' | 'repo' | 'chatDrafts' | 'artboard' | 'terminals' | 'marketplace' | 'gapps' | 'chooseProviderProgram' | 'scratchTerminal' | 'elevation'> & {
+export type PreloadBridge = Omit<GenieBridge, 'snapshot' | 'subscribe' | 'agentDetail' | 'subscribeAgent' | 'workspaces' | 'agents' | 'localProtocol' | 'host' | 'features' | 'openAgent' | 'stopAgent' | 'resumeLimit' | 'cancelTurn' | 'prompt' | 'resolvePrompt' | 'answerApproval' | 'addAgent' | 'takeOver' | 'providerLogin' | 'switchAccount' | 'updates' | 'activity' | 'activityLog' | 'councils' | 'compliance' | 'onHeadroom' | 'accountRetry' | 'accounts' | 'accountsAct' | 'keepAccountKey' | 'dismissSwitchOffer' | 'appInbox' | 'deviceLink' | 'tynnNetwork' | 'files' | 'repo' | 'chatDrafts' | 'artboard' | 'terminals' | 'marketplace' | 'gapps' | 'chooseProviderProgram' | 'scratchTerminal' | 'elevation'> & {
     files: Omit<GenieBridge['files'], import('./local-files-client.js').FilesProtocolKey>;
     features: Omit<GenieBridge['features'], 'snapshot' | 'subscribe' | 'soundData' | 'act' | 'picked'>;
     tynnNetwork?: Omit<TynnNetworkBridge, keyof LocalOwnerBridge['tynnNetwork']>;
@@ -905,7 +912,7 @@ export function pageBridge(preload: PreloadBridge): GenieBridge {
     const views = new AgentDetailViews<Omit<AgentDetail, 'rows'>, TimedEvent>(local.agentWire);
     const bridge: GenieBridge = { ...preload, workspaces: { ...preload.workspaces, ...local.workspaces }, agents: local.agents, localProtocol: local.control,
         updates: local.updates, tynnRecheck: local.tynnRecheck, activity: local.activity, activityLog: local.activityLog, councils: local.councils, compliance: local.compliance, access: local.access, onHeadroom: local.onHeadroom, accountRetry: local.accountRetry,
-        accounts: local.accounts, accountsAct: local.accountsAct, dismissSwitchOffer: local.dismissSwitchOffer,
+        accounts: local.accounts, accountsAct: local.accountsAct, keepAccountKey: local.keepAccountKey, dismissSwitchOffer: local.dismissSwitchOffer,
         crashReport: local.crashReport,
         chooseProviderProgram: local.chooseProviderProgram,
         scratchTerminal: local.scratchTerminal,

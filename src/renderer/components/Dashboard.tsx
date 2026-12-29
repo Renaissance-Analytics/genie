@@ -20,6 +20,7 @@ import { useSoundCues } from '../sound-cues-context.js';
 import { AccountsChip } from './AccountsChip.js';
 import type { AccountsSnapshot } from '../../core/accounts-view.js';
 import type { AccountsAction, AccountsActResult } from '../../core/account-settings.js';
+import type { OnKeepKey } from './AccountKey.js';
 import type { Theirs } from '../working.js';
 import { offerWords, type SwitchOffer } from '../../core/switch-offer.js';
 import { WORKSPACE_PULSE } from './Sidebar.js';
@@ -30,6 +31,7 @@ import { useDashboardFilter, useNeedsYouFilter } from '../dashboard-filter.js';
 import { DAY_MS, deckBand, dismissableOlderThan, dismissableStale, signalStrip, type DeckItem, type SignalAction, type SignalKind, type SignalState } from '../../core/deck.js';
 import type { ApprovalAnswering } from '../../core/approval-answering.js';
 import { groupWaiting, needsYouChipCount, needsYouRows, waitingBadges, withoutGone, type WaitingBadge, type WaitingKind } from '../../core/waiting.js';
+import { firstCouncilDeckId } from '../../core/council-deck.js';
 import { DeckRow, type RowProps } from './DeckRow.js';
 import type { RefusedAnswer } from '../../core/sent-answers.js';
 import { activityTabCounts, type ActivityFilter } from '../../core/activity.js';
@@ -196,9 +198,9 @@ function DeliveryCell({ delivery, root }: { delivery: Delivery | null; root?: st
 /** The 32px agent row. */
 /** The badges' colours: an approval blocks an agent (amber), a question is the person's to answer (violet), the rest are quiet. */
 const BADGE_TONE: Record<WaitingKind, string> = {
-    approval: 'border-[var(--warning)]/50 bg-[var(--warning)]/10 text-[var(--warning)] dark:border-[var(--warning)]/50 dark:bg-[var(--warning)]/10 dark:text-[var(--warning)] dark:hover:bg-[var(--warning)]/20',
-    question: 'border-[var(--accent)]/50 bg-[var(--accent)]/10 text-[var(--accent)] dark:border-[var(--accent)]/50 dark:bg-[var(--accent)]/10 dark:text-[var(--accent)] dark:hover:bg-[var(--accent)]/20',
-    mail: 'border-[var(--success)]/40 bg-[var(--success)]/10 text-[var(--success)] dark:border-[var(--success)]/40 dark:bg-[var(--success)]/10 dark:text-[var(--success)] dark:hover:bg-[var(--success)]/20',
+    approval: 'border-[var(--warning)]/50 bg-[var(--warning)]/10 text-[var(--warning-text)] dark:border-[var(--warning)]/50 dark:bg-[var(--warning)]/10 dark:text-[var(--warning-text)] dark:hover:bg-[var(--warning)]/15',
+    question: 'border-[var(--accent)]/50 bg-[var(--accent)]/10 text-[var(--accent-text)] dark:border-[var(--accent)]/50 dark:bg-[var(--accent)]/10 dark:text-[var(--accent-text)] dark:hover:bg-[var(--accent)]/15',
+    mail: 'border-[var(--success)]/40 bg-[var(--success)]/10 text-[var(--success-text)] dark:border-[var(--success)]/40 dark:bg-[var(--success)]/10 dark:text-[var(--success-text)] dark:hover:bg-[var(--success)]/15',
     todo: 'border-[var(--border-2)] text-[var(--fg-2)]',
     genie: 'border-[var(--border-2)] text-[var(--fg-2)]',
     stale: 'border-[var(--border-2)] text-[var(--fg-3)]',
@@ -237,7 +239,7 @@ function WaitingItems({ owner, items, row }: { owner: string; items: readonly De
     return (
         <div data-waiting-items={owner} className={`${OPENED} border-b border-[var(--border-1)] bg-[var(--bg-1)]`}>
             <div className="ml-5 border-l-2 border-[var(--accent)]/50">
-                {items.map((item) => <DeckRow key={item.id} item={item} {...row} />)}
+                {items.map((item) => <DeckRow key={firstCouncilDeckId(item.id)} item={item} {...row} />)}
             </div>
         </div>
     );
@@ -1039,19 +1041,21 @@ export interface RateLimitPillsProps {
     onOpenSettings?: (() => void) | undefined;
     /** Tynn #1011: add a Claude account of its own, or make one active. */
     onAccountsAct?: ((action: AccountsAction) => Promise<AccountsActResult>) | undefined;
+    /** An API key for an account (Tynn #1452). */
+    onKeepAccountKey?: OnKeepKey | undefined;
 }
 
-export function RateLimitPills({ limits, now: pinned, accounts, onSwitchAccount, onDismissSwitchOffer, onAccountsAct, onOpenSettings }: RateLimitPillsProps) {
+export function RateLimitPills({ limits, now: pinned, accounts, onSwitchAccount, onDismissSwitchOffer, onAccountsAct, onKeepAccountKey, onOpenSettings }: RateLimitPillsProps) {
     // Re-read twice a minute: a window that resets while the header is open turns Refreshed without a new reading.
     const now = useNow(true, pinned, 30_000);
     const viewOf = (p: string) => accounts?.providers.find((v) => v.provider === p) ?? null;
     const providers = [...new Set([...Object.keys(limits), ...(accounts?.providers.map((v) => v.provider) ?? [])])].sort();
     if (providers.length === 0) return null;
     return (
-        <div data-rate-limits="" className="flex items-center gap-1.5">
+        <div data-rate-limits="" className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-1.5 gap-y-1">
             {providers.map((p) => {
                 const view = viewOf(p);
-                if (view) return <AccountsChip key={p} view={view} offer={accounts?.offers.find((o) => o.provider === p) ?? null} now={now} onSwitch={onSwitchAccount} onDismissOffer={onDismissSwitchOffer} onAccountsAct={onAccountsAct} signIns={accounts?.signIns} signInFailures={accounts?.signInFailures} onOpenSettings={onOpenSettings} />;
+                if (view) return <AccountsChip key={p} view={view} offer={accounts?.offers.find((o) => o.provider === p) ?? null} now={now} onSwitch={onSwitchAccount} onDismissOffer={onDismissSwitchOffer} onAccountsAct={onAccountsAct} signIns={accounts?.signIns} signInFailures={accounts?.signInFailures} clouds={accounts?.clouds} awsSetUp={accounts?.awsSetUp} keys={accounts?.keys} onKeepKey={onKeepAccountKey} onOpenSettings={onOpenSettings} />;
                 return limits[p] ? <RateLimitPill key={p} provider={p} limit={limits[p]!} now={now} /> : null;
             })}
         </div>

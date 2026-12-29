@@ -1,6 +1,10 @@
 import { followProvider, isFollowMode, knownParts, type FollowMode, type FollowPartId } from './account-settings-follow.js';
 import type { PerUseQuestion } from './account-payment.js';
 import type { AccountView } from './accounts-view.js';
+import { awsSetUpOf, cloudPlaceOf, type AwsSetUp, type CloudPlace } from './cloud-accounts.js';
+
+/** A switch pressed on the way back (Tynn #1428): no agent is cut for it. Absent: a switch like any other. */
+export type SwitchWay = 'back';
 
 /**
  * SETTINGS → PROVIDERS → ACCOUNTS (Tynn #484, Accounts S11). The person renames a known account and forgets one they no longer
@@ -17,9 +21,11 @@ export type AccountsAction =
      * Switch to THIS account, by its id (the review of #2139): the host makes it active when Claude Code says it is signed in,
      * and signs it in in the browser (active once it is) only when it is not.
      */
-    | { readonly kind: 'switch'; readonly id: string; readonly perUse?: true }
+    | { readonly kind: 'switch'; readonly id: string; readonly perUse?: true; readonly way?: SwitchWay }
     /** Tynn #1011: sign in in the browser (prism-acp login()); never a terminal. */
     | { readonly kind: 'sign-in'; readonly id: string }
+    /** The page of a cloud account's sign-in (Tynn #752), opened in the browser of the window that pressed. */
+    | { readonly kind: 'open-sign-in'; readonly id: string }
     /** Stop it, or put away one that already failed (Tynn #1160). */
     | { readonly kind: 'cancel-sign-in'; readonly id: string }
     /** The code the CLI asked for, straight back to it; Genie keeps it nowhere. */
@@ -31,6 +37,16 @@ export type AccountsAction =
      * account as it is with `activate: false`; without that it becomes the active one once it is signed in.
      */
     | { readonly kind: 'use-another'; readonly method: 'subscription' | 'console'; /** Absent: Claude (Tynn #1190). */ readonly provider?: 'codex'; readonly label?: string; readonly activate?: false; readonly perUse?: true }
+    /** Tynn #752: a Claude account on somebody's cloud, by the names of the place alone; signed in by that provider's own program. */
+    | { readonly kind: 'add-cloud'; readonly label: string; readonly place: CloudPlace; /** Its AWS profile is set up first (Tynn #1462). */ readonly setUp?: AwsSetUp; readonly activate?: false; readonly perUse?: true }
+    /** Tynn #1462: the AWS profile a sign-in did not find, set up from these names; the sign-in goes on after. By that failure's key. */
+    | { readonly kind: 'set-up-profile'; readonly key: string; readonly setUp: AwsSetUp }
+    /** Tynn #752: the program a sign-in did not find, through the Toolchain; the sign-in goes on once it is there. By that failure's key. */
+    | { readonly kind: 'install-program'; readonly key: string }
+    /** Tynn #752: one small paid turn on a cloud account, or on one with an API key (Tynn #1452), to see that it works. */
+    | { readonly kind: 'test-account'; readonly id: string }
+    /** Tynn #1452: ask the keychain again whether that account's key can be read. The key itself has a call of its own (account-key.ts). */
+    | { readonly kind: 'check-key'; readonly id: string }
     /**
      * Tynn #1084: read the provider's accounts' usage. From the panel opening (and every 5 min while open): each account under
      * the probe's 15-min rules. With an id and `manual` ("Check usage now"): that account, at once.
@@ -50,7 +66,7 @@ export type AccountsActResult = { readonly ok: true } | { readonly ok: false; re
 
 /** The same action, with the person's yes to who is billed (Tynn #1205). */
 export function confirmedAction(action: AccountsAction): AccountsAction {
-    return action.kind === 'switch' || action.kind === 'set-active' || action.kind === 'use-another' ? { ...action, perUse: true } : action;
+    return action.kind === 'switch' || action.kind === 'set-active' || action.kind === 'use-another' || action.kind === 'add-cloud' ? { ...action, perUse: true } : action;
 }
 
 /** Which account an action is about: its id, or the name of the one it adds. */
@@ -64,13 +80,14 @@ export function isYes(action: AccountsAction, asked?: AccountsAction): boolean {
 
 /** The offer-window choice (`switch_offer_windows`, S8), as the MultiSwitch shows it. */
 export const SWITCH_OFFER_WINDOW_CHOICES: ReadonlyArray<{ value: '5h' | 'weekly' | 'both'; label: string }> = [
-    { value: '5h', label: '5 h' },
+    { value: '5h', label: '5\u00a0h' },
     { value: 'weekly', label: 'Weekly' },
     { value: 'both', label: 'Both' },
 ];
 
 /** Why an account cannot be forgotten now, or `null` when it can. The host says the same words when it refuses. */
-export function forgetRefusal(account: Pick<AccountView, 'active' | 'label'>): string | null {
+export function forgetRefusal(account: Pick<AccountView, 'active' | 'label' | 'method'>): string | null {
+    if (account.active && account.method === 'key') return `Your agents use ${account.label}. Switch to another account first, then remove it.`;
     return account.active ? `${account.label} is signed in. Switch to another account first, then forget it.` : null;
 }
 
@@ -83,6 +100,17 @@ export function accountsActionOf(value: unknown): AccountsAction | null {
         // Only these fields are kept: anything else a window sent (a key, a token) never reaches the host.
         const label = typeof v['label'] === 'string' ? v['label'].trim() : '';
         return { kind: 'use-another', method: v['method'] === 'console' ? 'console' : 'subscription', ...(v['provider'] === 'codex' ? { provider: 'codex' as const } : {}), ...(label !== '' ? { label } : {}), ...(v['activate'] === false ? { activate: false as const } : {}), ...yes };
+    }
+    if (v['kind'] === 'add-cloud') {
+        const label = typeof v['label'] === 'string' ? v['label'].trim() : '', place = cloudPlaceOf(v['place']);
+        const setUp = v['setUp'] === undefined ? undefined : awsSetUpOf(v['setUp']);
+        if (setUp === null || (setUp !== undefined && place?.kind !== 'bedrock')) return null;
+        return label === '' || place === null ? null : { kind: 'add-cloud', label, place, ...(setUp ? { setUp } : {}), ...(v['activate'] === false ? { activate: false as const } : {}), ...yes };
+    }
+    if (v['kind'] === 'install-program') return typeof v['key'] === 'string' && v['key'] !== '' ? { kind: 'install-program', key: v['key'] } : null;
+    if (v['kind'] === 'set-up-profile') {
+        const setUp = awsSetUpOf(v['setUp']);
+        return typeof v['key'] === 'string' && v['key'] !== '' && setUp !== null ? { kind: 'set-up-profile', key: v['key'], setUp } : null;
     }
     if (v['kind'] === 'submit-code') {
         // A code is one short line: anything else is not a code, and is never handed on.
@@ -112,8 +140,9 @@ export function accountsActionOf(value: unknown): AccountsAction | null {
         return { kind: 'read-usage', provider: v['provider'], ...id, ...('id' in id && v['manual'] === true ? { manual: true as const } : {}) };
     }
     if (typeof v['id'] !== 'string' || v['id'] === '') return null;
-    if (v['kind'] === 'sign-in' || v['kind'] === 'cancel-sign-in' || v['kind'] === 'sign-out') return { kind: v['kind'], id: v['id'] };
-    if (v['kind'] === 'set-active' || v['kind'] === 'switch') return { kind: v['kind'], id: v['id'], ...yes };
+    if (v['kind'] === 'sign-in' || v['kind'] === 'open-sign-in' || v['kind'] === 'cancel-sign-in' || v['kind'] === 'sign-out' || v['kind'] === 'test-account' || v['kind'] === 'check-key') return { kind: v['kind'], id: v['id'] };
+    if (v['kind'] === 'set-active') return { kind: 'set-active', id: v['id'], ...yes };
+    if (v['kind'] === 'switch') return { kind: 'switch', id: v['id'], ...yes, ...(v['way'] === 'back' ? { way: 'back' as const } : {}) };
     if (v['kind'] === 'forget') return { kind: 'forget', id: v['id'] };
     if (v['kind'] === 'rename' && typeof v['label'] === 'string') return { kind: 'rename', id: v['id'], label: v['label'] };
     return null;

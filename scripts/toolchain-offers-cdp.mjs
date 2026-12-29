@@ -7,7 +7,7 @@
  *   1. .NET 10.0.405 of the machine's own, Genie has 10.0.402: no install button, "Up to date"; the details offer nothing below it.
  *   2. Ruby 4.0.1, Genie has a newer 4.0: "Install Genie's ...", by name.
  *   3. Composer and Cargo behind: "Update to <the newest>". npm at the newest: "Up to date".
- *   4. Git, which nobody can say the newest of: "Newest version not known" and Check now. Then the package manager knows one: a real
+ *   4. Git, which nobody can say the newest of: "Could not look for newer versions" and Check now. Then the package manager knows one: a real
  *      click on Check now, and the button is "Update to 2.99.0".
  *   5. Windows: Docker 29.9.3 inside Docker Desktop 4.51.0, the newest: "Up to date".
  *   6. No button anywhere on the page says only "Update".
@@ -268,7 +268,7 @@ try {
     check(npm?.state === 'ok' && /Up to date/.test(npm.words) && !npm.buttons.some((b) => /Update|Check/.test(b)), '3b-npm-at-the-newest-is-up-to-date', say(npm));
     await shot('4-npm-up-to-date', 'npm');
     const git = await card('git');
-    check(/Newest version not known/.test(git?.words ?? '') && git.buttons.join() === 'Check now', '4a-git-not-known-says-so-with-check-now', say(git));
+    check(/Could not look for newer versions/.test(git?.words ?? '') && git.buttons.join() === 'Check now', '4a-git-not-known-says-so-with-check-now', say(git));
     await shot('5-git-not-known', 'git');
     gitIsKnown();
     check(await click(cdp, '[data-tool-card="git"] [data-action="toolchain-check-tool"]'), '4b-check-now-clicked-with-the-mouse');

@@ -1,7 +1,7 @@
 import { closeSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, statSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
 import { ACP_PROVIDERS } from '../core/engine.js';
-import { type ProviderAccountHome } from '../core/accounts.js';
+import { withoutSignIn, type ProviderAccountHome } from '../core/accounts.js';
 import { cliAnswers, couldNotCheck, judgeProviderHealth, type CommandAnswer, type ProgramFile, type ProviderHealth, type UncheckedProvider } from '../core/provider-health.js';
 import { shownLine } from '../core/claude-start-failure.js';
 import { barredError, barredFile } from './barred-file.js';
@@ -142,7 +142,8 @@ async function measure(provider: string, ports: ProviderHealthPorts, program: Lo
     const version = await answer(ports, ...argvFor(provider, program, ['--version'], ports), VERSION_TIMEOUT_MS);
     const ran = judgeProviderHealth({ ...base, program, version, status: null });
     if (!cliAnswers(ran)) return ran;
-    const statusArgs = providerLogin(provider)?.status.split(/\s+/).slice(1) ?? null;
+    // On a cloud account (Tynn #752), or with an API key (Tynn #1452), nobody signs in to the provider itself: its status would say signed out.
+    const statusArgs = account && withoutSignIn(account) ? null : providerLogin(provider)?.status.split(/\s+/).slice(1) ?? null;
     const own = account?.configDir !== undefined ? { [provider === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR']: account.configDir } : undefined;
     const status = statusArgs === null ? null : await answer(ports, ...argvFor(provider, program, statusArgs, ports), STATUS_TIMEOUT_MS, own);
     return judgeProviderHealth({ ...base, program, version, status });

@@ -1,6 +1,6 @@
 import { CONTROLS } from './content/controls.js';
-import { findingOf, type ControlFindings, type Finding, type FindingState, type ReportInput } from './report.js';
-import { asProposal, isProse, readReply, type LookUp, type ReviewStep } from './review-steps.js';
+import { findingOf, inOwnWords, type ControlFindings, type Finding, type FindingState, type ReportInput } from './report.js';
+import { asProposal, isProse, NOT_LOOKED_UP, readReply, type LookUp, type ReviewStep } from './review-steps.js';
 import type { Control } from './types.js';
 
 /**
@@ -33,7 +33,9 @@ Each of "gaps" and "seen" is one place:
 - "line": some words copied exactly from that line. Genie looks them up, and leaves out a place where they are not. Never take a key, a password or a person's data: take other words of the line.
 - "quotes": only for what a comment or a text claims, in its own words.
 
-A README, a policy or a comment that says something is a claim, and not a place where it is done: give it with "quotes". At most ${MOST} places of a kind for one control, those that matter most. Do not guess, and do not leave out a gap because something else is done well.
+A README, a policy or a comment that says something is a claim, and not a place where it is done: give it with "quotes". At most ${MOST} places of a kind for one control, those that matter most. Do not guess, and do not leave out a gap because something else is done well. When the same kind of thing is done in one place and missing in another, name both places: the one under "seen", the other under "gaps".
+
+${NOT_LOOKED_UP}
 
 Answer with JSON and nothing else:
 {"controls": [{"id": "CTRL-ID", "gaps": [{"text": "What is there", "where": "src/file.ts:12", "line": "words of line 12"}], "seen": [], "not_found": [2]}]}
@@ -70,16 +72,46 @@ const ABOUT_PEOPLE = /(?<![a-z])(?:you|your|yours|we|our|ours|the (?:team|compan
 
 interface Place { readonly finding: Finding; /** A text says it, and nothing was seen to do it. */ readonly claim: boolean }
 
-/** One place, looked up; null: it cannot be used. */
-async function placeOf(kind: 'gaps' | 'seen', item: unknown, id: string, look: LookUp): Promise<Place | null> {
-    if (!isRecord(item) || typeof item.text !== 'string' || typeof item.where !== 'string' || typeof item.line !== 'string' || ABOUT_PEOPLE.test(item.text)) return null;
+/** "README.md:5: "Every export is logged."": a quote that names its own place first, with quotation marks around the words or without. */
+const PLACED = /^\s*([^\s:][^:]*:\d{1,7}(?:-\d{1,7})?):\s+(\S.*)$/s;
+const MARKED = /^(?:"(.+)"|'(.+)'|`(.+)`|“(.+)”|‘(.+)’)$/s;
+/**
+ * A file's words as they go into the report, or null where they do not stand: they are looked up in the file of the finding, and where
+ * they name another place, there (Tynn #1432: a right finding was left out for its README's place). A place is one by the same rules.
+ */
+async function quoteOf(words: string, where: string, look: LookUp): Promise<string | null> {
+    if (await look(where, words) !== null) return words;
+    const placed = PLACED.exec(words);
+    if (placed === null) return null;
+    const told = placed[2]!.trim(), only = MARKED.exec(told)?.slice(1).find((w) => w !== undefined) ?? told;
+    const there = await look(placed[1]!, only);
+    return there === null || there.genies === true ? null : `${there.where}: ${only}`;
+}
+
+/** One place, looked up, or why it cannot be used: told to nobody but whoever tests a review (scripts/real-compliance.mjs). */
+export async function placeOf(kind: 'gaps' | 'seen', item: unknown, id: string, look: LookUp): Promise<Place | { readonly unused: 'shape' | 'people' | 'place' | { readonly reason: string } }> {
+    if (!isRecord(item) || typeof item.text !== 'string' || typeof item.where !== 'string' || typeof item.line !== 'string') return { unused: 'shape' };
+    if (ABOUT_PEOPLE.test(item.text)) return { unused: 'people' };
     const place = await look(item.where, item.line);
-    if (place === null) return null;
-    // A comment does nothing, but one can be a gap: a check that was commented out.
-    const { where } = place, claim = isProse(where) || item.quotes !== undefined || (kind === 'seen' && place.comment);
-    const text = claim && item.quotes === undefined ? `${item.text.trim().replace(/\.$/, '')}. A text says so; nothing was seen to do it.` : item.text;
-    const found = findingOf({ text, where, ...(item.quotes === undefined ? {} : { quotes: item.quotes }) }, id);
-    return found.ok ? { finding: found.finding, claim } : null;
+    if (place === null || (kind === 'gaps' && place.genies === true)) return { unused: 'place' };
+    // A comment does nothing, but one can be a gap: a check that was commented out. A text quoted beside a gap in the code takes nothing
+    // from it (Tynn #1324: a README that says the opposite made a gap a claim); beside what is "seen" it is all there is.
+    const { where } = place, quotes = item.quotes !== undefined;
+    const claim = isProse(where) || (kind === 'seen' ? quotes || place.comment : quotes && place.comment);
+    const own = inOwnWords(item.text), text = claim && !quotes ? `${own.trim().replace(/\.$/, '')}. A text says so; nothing was seen to do it.` : own;
+    const written = (given: unknown) => findingOf({ text, where, ...(quotes ? { quotes: given } : {}) }, id, !claim);
+    let found = written(item.quotes);
+    // A list of a file's words is looked up word for word (Tynn #1432).
+    if (found.ok && Array.isArray(item.quotes)) {
+        const told: string[] = [];
+        for (const words of item.quotes as string[]) {
+            const quote = await quoteOf(words, item.where, look);
+            if (quote === null) return { unused: { reason: 'it quotes words that are not in that file' } };
+            told.push(quote);
+        }
+        found = written(told);
+    }
+    return found.ok ? { finding: found.finding, claim } : { unused: { reason: found.reason } };
 }
 
 const byPlace = (a: Finding, b: Finding): number => (a.where === b.where ? 0 : a.where! < b.where! ? -1 : 1);
@@ -92,7 +124,7 @@ export async function placesOf(kind: 'gaps' | 'seen', items: unknown, id: string
     let unused = Math.max(0, list.length - MOST);
     for (const item of list.slice(0, MOST) as unknown[]) {
         const place = await placeOf(kind, item, id, look);
-        if (place === null) unused += 1; else (place.claim ? claims : real).push(place.finding);
+        if ('unused' in place) unused += 1; else (place.claim ? claims : real).push(place.finding);
     }
     return { real: real.sort(byPlace), claims: claims.sort(byPlace), unused };
 }

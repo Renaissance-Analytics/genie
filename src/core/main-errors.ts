@@ -1,4 +1,5 @@
 import type { DeckItem } from './deck.js';
+import type { UpdateFailedRecord } from './update-failed.js';
 
 /**
  * THE MAIN PROCESS'S POLICY FOR AN ERROR NOBODY CAUGHT (the owner, 2026-10-15): log it, record it as a recoverable
@@ -34,6 +35,12 @@ import type { DeckItem } from './deck.js';
  * At most `MAX_MAIN_ERRORS` distinct errors are kept; a new one past that replaces the one seen LEAST recently, and
  * the number replaced is itself a Deck item — nothing leaves the Deck without the person being told.
  *
+ * ## How it reaches the window
+ *
+ * genie-host serves the window's page, and its Deck does not know this book. So the window's process says the book's items to
+ * it on that window's own connection (main/window-errors.ts, main/window-tunnel.ts), and it puts them before its own items in
+ * that window's Deck alone (Tynn #1361): another window, a phone or another machine never has them.
+ *
  * ## Errors before the window exists
  *
  * The book exists from main.ts's first statement, so an error raised while Genie is still starting — before the
@@ -67,6 +74,8 @@ export interface MainError {
     readonly lastAt: number;
     /** `host-copy` only: Try again made the copy. The item then says so and offers Dismiss alone. */
     readonly settled?: boolean;
+    /** `update-failed` only: the record it was made from, which Dismiss clears. */
+    readonly update?: UpdateFailedRecord;
 }
 
 export interface Recorded {
@@ -87,20 +96,39 @@ const KIND_LABEL: Record<MainErrorKind, string> = {
     'host-copy': 'host copy not made',
 };
 
-/** Whatever was thrown — an Error, a string, an object, `undefined` — as a message, its stack and the stack's top frame. */
+/** The most of a message and of a stack that is kept: they are compared, logged and held for as long as Genie runs. */
+export const MAX_MESSAGE = 4_000;
+export const MAX_STACK = 16_000;
+const UNREADABLE = 'a value that cannot be read';
+/** The most of an object's fields that are read for its message. */
+const MAX_FIELDS = 200;
+
+/** Both ends: a stack begins with its message and ends with its frames. */
+const cut = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max / 2)}…${text.slice(-max / 2)}`);
+
+/**
+ * Whatever was thrown — an Error, a string, an object, `undefined` — as a message, its stack and the stack's top frame. It never
+ * throws, whatever reading the value does, and keeps no more than the caps above (Tynn #1362): it runs inside the handler of an
+ * uncaught exception.
+ */
 export function describeThrown(thrown: unknown): { message: string; stack: string | null; topFrame: string } {
+    try { return described(thrown); } catch { return { message: UNREADABLE, stack: null, topFrame: '' }; }
+}
+
+function described(thrown: unknown): { message: string; stack: string | null; topFrame: string } {
     if (thrown instanceof Error) {
         const code = (thrown as { code?: unknown }).code;
-        const head = thrown.message || thrown.name || 'Error';
+        const head = cut(String(thrown.message || thrown.name || 'Error'), MAX_MESSAGE);
         const message = typeof code === 'string' && !head.includes(code) ? `${head} (${code})` : head;
-        const stack = typeof thrown.stack === 'string' ? thrown.stack : null;
+        const whole: unknown = thrown.stack;
+        const stack = typeof whole === 'string' ? cut(whole, MAX_STACK) : null;
         const topFrame = stack?.split(/\r?\n/).map((l) => l.trim()).find((l) => l.startsWith('at ')) ?? '';
         return { message, stack, topFrame };
     }
-    if (typeof thrown === 'string') return { message: thrown, stack: null, topFrame: '' };
-    let text: string;
-    try { text = JSON.stringify(thrown) ?? String(thrown); } catch { text = String(thrown); }
-    return { message: text, stack: null, topFrame: '' };
+    if (typeof thrown === 'string') return { message: cut(thrown, MAX_MESSAGE), stack: null, topFrame: '' };
+    let text: string, fields = 0;
+    try { text = JSON.stringify(thrown, (_key, value: unknown) => { if (++fields > MAX_FIELDS) throw new Error('too large to read'); return typeof value === 'string' ? cut(value, MAX_MESSAGE) : value; }) ?? String(thrown); } catch { text = String(thrown); }
+    return { message: cut(text, MAX_MESSAGE), stack: null, topFrame: '' };
 }
 
 /**
@@ -126,9 +154,9 @@ export function mainErrorId(kind: MainErrorKind, message: string, topFrame: stri
 const isPowerOfTwo = (n: number): boolean => n > 0 && (n & (n - 1)) === 0;
 
 /** The log line for one recorded occurrence: the full stack the first time, the count after. */
-export function mainErrorLogLine(recorded: Recorded): string {
+export function mainErrorLogLine(recorded: Recorded, where = 'the main process'): string {
     const e = recorded.error;
-    const head = `[genie] ${KIND_LABEL[e.kind]} in the main process, recorded on the Deck; Genie keeps running`;
+    const head = `[genie] ${KIND_LABEL[e.kind]} in ${where}, recorded on the Deck; Genie keeps running`;
     if (recorded.first) return `${head}: ${e.stack ?? e.message}`;
     return `${head}: ${e.message}${e.topFrame ? ` ${e.topFrame}` : ''} — seen ${e.count} times`;
 }
@@ -138,6 +166,7 @@ export function mainErrorTitle(e: MainError): string {
     // Its first line is the title; the lines after it are read when the row is opened (core/deck.ts deckBody).
     if (e.kind === 'uncaught-exception' || e.kind === 'unhandled-rejection') return 'Genie recovered from an internal error.';
     if (e.kind === 'host-copy') return (e.settled ? [HOST_COPY_WORDS.madeTitle, ...HOST_COPY_WORDS.madeText] : [HOST_COPY_WORDS.title, ...HOST_COPY_WORDS.text]).join('\n');
+    if (e.kind === 'update-failed') return [e.update?.to ? `Genie’s update to ${e.update.to} was not installed.` : 'Genie’s update was not installed.', e.update?.from ? `Genie still runs ${e.update.from}.` : 'Genie still runs the version it had.'].join('\n');
     const times = e.count === 1 ? '' : ` — ${e.count} times`;
     // prism-acp 0.21's supervisor could not be built or verified: its drivers refuse to start rather than run uncontained.
     if (e.kind === 'containment-unready') return `Agents cannot start contained: ${e.message.replace(/\.$/, '')}${times}. Until this is fixed an agent will not start, so none is left running uncontained. Each step is in ~/.genie/runtime/lifecycle.log.`;
@@ -147,8 +176,14 @@ export function mainErrorTitle(e: MainError): string {
     return `Genie kept running after an ${KIND_LABEL[e.kind]}: ${e.message}${e.topFrame ? ` (${e.topFrame})` : ''}${times}. The stack is in Genie’s log.`;
 }
 
+/** Opens the log of the update that failed, not the lifecycle log. */
+export const OPEN_UPDATE_LOG_OPTION = 'open-update-log';
+/** Opens the launcher's Updates window, where the update can be asked again. */
+export const OPEN_UPDATES_OPTION = 'open-updates';
 const DISMISS = [{ id: 'dismiss', label: 'Dismiss', tone: 'neutral' as const }];
 const OPEN_LOG = { id: 'open-log', label: 'Open the log', tone: 'neutral' as const };
+const OPEN_UPDATE_LOG = { id: OPEN_UPDATE_LOG_OPTION, label: 'Open the log', tone: 'neutral' as const };
+const OPEN_UPDATES = { id: OPEN_UPDATES_OPTION, label: 'Updates', tone: 'neutral' as const };
 const REPORT = { id: 'report', label: 'Report', tone: 'neutral' as const };
 const RETRY = { id: 'retry', label: 'Try again', tone: 'neutral' as const };
 
@@ -181,15 +216,25 @@ export class MainErrorBook {
     #replacedAt = 0;
     readonly #listeners = new Set<() => void>();
 
-    constructor(options: { now?: () => number; max?: number } = {}) {
+    readonly #same: (message: string) => string;
+
+    /** `same`: the part of a message two errors share when they are the same fault. Absent = all of it. */
+    constructor(options: { now?: () => number; max?: number; same?: (message: string) => string } = {}) {
         this.#now = options.now ?? Date.now;
         this.#max = options.max ?? MAX_MAIN_ERRORS;
+        this.#same = options.same ?? ((message) => message);
     }
 
     record(kind: MainErrorKind, thrown: unknown): Recorded {
+        const recorded = this.#keep(kind, thrown);
+        this.#changed();
+        return recorded;
+    }
+
+    #keep(kind: MainErrorKind, thrown: unknown): Recorded {
         const { message, stack, topFrame } = describeThrown(thrown);
-        // The host's copy is ONE item however it fails (Tynn #693): its error is its detail, so the latest replaces the last.
-        const id = kind === 'host-copy' ? mainErrorId(kind, '', '') : mainErrorId(kind, message, topFrame);
+        // The host's copy is ONE item however it fails (Tynn #693): its error is its detail, so the latest replaces the last. So is a failed update.
+        const id = kind === 'host-copy' || kind === 'update-failed' ? mainErrorId(kind, '', '') : mainErrorId(kind, this.#same(message), topFrame);
         const at = this.#now();
         const known = this.#errors.find((e) => e.id === id);
         let recorded: Recorded;
@@ -209,8 +254,20 @@ export class MainErrorBook {
             this.#errors = [...this.#errors, fresh];
             recorded = { error: fresh, first: true, log: true };
         }
-        this.#changed();
         return recorded;
+    }
+
+    /**
+     * An update that was not installed (Tynn #1361): one item, the latest failure's. Told again on every connection, so the same one
+     * changes nothing; `null` = none any more.
+     */
+    updateFailed(record: UpdateFailedRecord | null): void {
+        const known = this.#errors.find((e) => e.kind === 'update-failed');
+        if (record === null) { if (known) this.dismiss(known.id); return; }
+        if (known?.update?.at === record.at) return;
+        const { error } = this.#keep('update-failed', record.reason);
+        this.#errors = this.#errors.map((e) => (e.id === error.id ? { ...e, firstAt: record.at, count: 1, update: record } : e));
+        this.#changed();
     }
 
     list(): readonly MainError[] {
@@ -262,9 +319,9 @@ export class MainErrorBook {
             priority: 'high',
             at: e.firstAt,
             // Actions that do something (Tynn #693): the copy made now, the log opened; then Dismiss.
-            answer: { kind: 'inline', options: e.kind === 'uncaught-exception' || e.kind === 'unhandled-rejection' ? [OPEN_LOG, REPORT, ...DISMISS] : e.kind === 'host-copy' && !e.settled ? [RETRY, OPEN_LOG, ...DISMISS] : POINTS_AT_LIFECYCLE_LOG.includes(e.kind) ? [OPEN_LOG, ...DISMISS] : DISMISS },
+            answer: { kind: 'inline', options: e.kind === 'uncaught-exception' || e.kind === 'unhandled-rejection' ? [OPEN_LOG, REPORT, ...DISMISS] : e.kind === 'host-copy' && !e.settled ? [RETRY, OPEN_LOG, ...DISMISS] : e.kind === 'update-failed' && e.update ? [OPEN_UPDATE_LOG, ...(e.update.launcher ? [OPEN_UPDATES] : []), ...DISMISS] : POINTS_AT_LIFECYCLE_LOG.includes(e.kind) ? [OPEN_LOG, ...DISMISS] : DISMISS },
             forwardedFrom: null,
-            ...(e.kind === 'host-copy' && !e.settled ? { detail: e.message } : {}),
+            ...(e.kind === 'host-copy' && !e.settled ? { detail: e.message, detailAs: 'output' as const } : e.kind === 'update-failed' ? { detail: e.message } : {}),
             ...(e.kind === 'uncaught-exception' || e.kind === 'unhandled-rejection' ? { detail: `Genie kept running, but an operation may not have finished.${e.count > 1 ? ` This happened ${e.count} times.` : ''} Open the log for technical details. If this affected your work, choose Report to describe what happened.` } : {}),
         }));
         if (this.#replaced > 0) {
@@ -300,6 +357,18 @@ export class MainErrorBook {
 }
 
 /**
+ * THE PERSON'S DISMISS. A failed update is kept on the machine until then (Tynn #1361), so its record is cleared first: when that
+ * fails, `clearUpdate` throws why, and the item stays.
+ */
+export async function dismissMainError(book: MainErrorBook, id: string, clearUpdate: (record: UpdateFailedRecord) => Promise<void>): Promise<boolean> {
+    const record = book.list().find((e) => e.id === id)?.update;
+    if (!record) return book.dismiss(id);
+    await clearUpdate(record);
+    // A later failure may have come meanwhile: that one has not been read.
+    return book.list().find((e) => e.id === id)?.update === record ? book.dismiss(id) : true;
+}
+
+/**
  * TRY AGAIN, ON THE HOST-COPY ITEM (Tynn #693). `make` makes the copy and answers its error, or `null` when it is made.
  * Made: the item says so. Not made, or `make` threw: the new error is the item's detail and the answer is the failure in
  * words. Never silent, and never throws.
@@ -329,7 +398,7 @@ const installed = new WeakSet<object>();
  * a second call is a no-op rather than a second log line per error. The handler never throws: a throw from inside an
  * `uncaughtException` listener ends the process, which is the one outcome this policy exists to prevent.
  */
-export function installMainErrorPolicy(target: ErrorEventSource, book: MainErrorBook, log: (line: string) => void = (line) => console.error(line)): void {
+export function installMainErrorPolicy(target: ErrorEventSource, book: MainErrorBook, log: (line: string) => void = (line) => console.error(line), where = 'the main process'): void {
     if (installed.has(target)) return;
     installed.add(target);
     const handle = (kind: MainErrorKind, thrown: unknown) => {
@@ -337,12 +406,12 @@ export function installMainErrorPolicy(target: ErrorEventSource, book: MainError
         try {
             const recorded = book.record(kind, thrown);
             if (!recorded.log) return;
-            line = mainErrorLogLine(recorded);
+            line = mainErrorLogLine(recorded, where);
         } catch {
             // Recording failed (it should not): the log is the last place left to say it.
             let text: string;
             try { text = String(thrown); } catch { text = 'a value that cannot be printed'; }
-            line = `[genie] ${KIND_LABEL[kind]} in the main process (not recorded on the Deck): ${text}`;
+            line = `[genie] ${KIND_LABEL[kind]} in ${where} (not recorded on the Deck): ${text}`;
         }
         // The log may itself be the dead pipe (a synchronous EPIPE on stderr): the error is on the Deck either way.
         try { log(line); } catch { /* nothing left to write to */ }

@@ -85,7 +85,7 @@ export type Route =
      */
     | ({ surface: 'dashboard'; item?: string } & Common)
     /** `layout`: the Stream as a ledger (the default, writes nothing) or folded into `turns` cards (the board's `&layout=turns`). */
-    | ({ surface: 'agent'; agentId: string; tab: AgentTab; lane: string | null; at: string | null; range: TimeRange | null; layout: StreamLayout } & Common)
+    | ({ surface: 'agent'; agentId: string; tab: AgentTab; lane: string | null; at: string | null; /** One helper's own steps and its report (Tynn #1426); absent = all the work. */ helper?: string; range: TimeRange | null; layout: StreamLayout } & Common)
     /**
      * A workspace opens on its AGENTS (`home`, the board's workspace surface); `terminals` (§4.6) and the
      * workspace's `settings` are the other two views of the same route. Home writes no `view=`.
@@ -107,7 +107,7 @@ export type Route =
           artboardItem?: string | undefined;
       } & Common)
     /** A Take Over window: one terminal, no chrome. `genie://takeover/<terminalId>`. */
-    | ({ surface: 'takeover'; terminalId: string; login?: string; switching?: boolean; choose?: string; account?: string; noTynn?: NoTynn } & Common)
+    | ({ surface: 'takeover'; terminalId: string; login?: string; switching?: boolean; choose?: string; noTynn?: NoTynn } & Common)
     /** The file panel in its own window (§4.3): one workspace's panel, no chrome. `genie://files/<workspaceId>`. */
     | ({ surface: 'files'; workspaceId: string } & Common)
     /**
@@ -211,6 +211,7 @@ export function parseRoute(input: string): Route {
                 // Malformed is DROPPED, not fatal: the lane and anchor beside it still open.
                 range: parseRange(params.get('range')),
                 layout: params.get('layout') === 'turns' ? 'turns' : 'ledger',
+                ...(params.get('helper') ? { helper: params.get('helper')! } : {}),
                 ...common,
             };
         }
@@ -220,7 +221,7 @@ export function parseRoute(input: string): Route {
             if (!tail) return dashboard(common);
             // No chat and no pin: a TUI window has no chat to open. `login` names a provider's login window (its notice).
             const login = params.get('login');
-            return { surface: 'takeover', terminalId: tail, chat: null, pin: null, ...(login ? { login } : {}), ...(login && params.get('switch') === '1' ? { switching: true } : {}), ...(login && params.get('switch') === '1' && params.get('choose') ? { choose: params.get('choose')! } : {}), ...(login && params.get('account') ? { account: params.get('account')! } : {}), ...(isNoTynn(params.get('tynn')) ? { noTynn: params.get('tynn') as NoTynn } : {}) };
+            return { surface: 'takeover', terminalId: tail, chat: null, pin: null, ...(login ? { login } : {}), ...(login && params.get('switch') === '1' ? { switching: true } : {}), ...(login && params.get('switch') === '1' && params.get('choose') ? { choose: params.get('choose')! } : {}), ...(isNoTynn(params.get('tynn')) ? { noTynn: params.get('tynn') as NoTynn } : {}) };
         }
         case 'flow': {
             // No id is not a window; `new` is a new flow, in the workspace the link names.
@@ -332,6 +333,7 @@ export function formatRoute(route: Route): string {
             if (route.range) params.set('range', formatRange(route.range) as string);
             if (route.at) params.set('at', route.at);
             if (route.layout === 'turns') params.set('layout', 'turns');
+            if (route.helper) params.set('helper', route.helper);
             break;
         case 'workspace':
             if (route.panel === 'files') {
@@ -346,7 +348,6 @@ export function formatRoute(route: Route): string {
             if (route.login) params.set('login', route.login);
             if (route.login && route.switching) params.set('switch', '1');
             if (route.login && route.switching && route.choose) params.set('choose', route.choose);
-            if (route.login && route.account) params.set('account', route.account);
             if (route.noTynn) params.set('tynn', route.noTynn);
             break;
         case 'files':

@@ -1,3 +1,4 @@
+import { keyRefusedWords } from './account-key.js';
 import type { MoveAfter } from './account-move.js';
 import { limitTitle, limitWords } from './limit-words.js';
 import { chatPlanView, type ChatPlanView } from './chat-plan.js';
@@ -19,6 +20,8 @@ import { UNNAMED_AGENT } from './inbox.js';
 import { readPeer } from './cross-station.js';
 import { outsideSender } from './outside-comms.js';
 import { continuesReply } from './whole-replies.js';
+import { unaskedNothing } from './no-reply.js';
+import type { HelperEnd } from './helpers.js';
 
 /**
  * THE CHAT FLYOUT'S THREAD, derived — no React in sight.
@@ -72,6 +75,10 @@ export interface ChatMessage {
     queuedForProvider?: boolean;
     /** The agent is still starting (q_04ce323c: its first message started it); it goes the moment it is up. */
     queuedForStart?: boolean;
+    /** It goes in a moment, once Genie's reading of the account's usage has left (Tynn #1378). */
+    queuedForReading?: boolean;
+    /** It goes right after the turn in which the agent starts its background work again (Tynn #1119). */
+    queuedForBackground?: boolean;
     /** Tynn #1089: carried for the agent's next run while none is up: "Waiting · sent when <agent> is back". */
     queuedForReturn?: boolean;
     /** Tynn #1089: held for the agent's move to this account (its label): "Waiting · moving to <account>". */
@@ -97,11 +104,13 @@ export interface ChatMessage {
     read?: number | null;
     /**
      * A PROVIDER SWITCH'S CARRY-OVER (Tynn story #380): the exact text the turn carried above the person's words, drawn
-     * as a collapsed marker that opens to it. Absent on every other message.
+     * as a collapsed marker that opens to it. So is what Genie asked of the agent, with its answer (Tynn #1119). Absent on every other message.
      */
     carried?: string;
     /** Genie switched off an entry of a .codex/config.toml (Tynn #1246): its id, for Put it back while it is off. */
     switchedOff?: string;
+    /** A helper finished or failed (Tynn #1426): which one, and the start of its report. */
+    helper?: HelperEnd;
     /** The names of the files sent with it (your message only); absent when there were none. */
     attachments?: readonly string[];
     /** Put back from that provider's own file, by the provider's name: this chat was not being saved when it was said (Tynn #1251). */
@@ -205,7 +214,7 @@ export interface ChatThreadView {
     /** The message still arriving ({@link arrivingMessageId}), drawn progressively; `null` = every message is finished. */
     arriving: string | null;
     /** Tynn #1084: the account the agent is really on, and the active one it moves to (core/account-move.ts). Absent = not known. */
-    account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly restarting?: true; readonly stays?: string };
+    account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly whenQuiet?: true; readonly restarting?: true; readonly stays?: string };
     /** Tynn #1089: the active account ran out — its line, and the account `Switch to` names (Ask me). */
     activeOut?: import('./active-out.js').ActiveOutView;
 }
@@ -237,6 +246,7 @@ export function chatContext(detail: ChatDetail, coming?: ComingAgent | null): Ch
     // CLAUDE CODE DID NOT START (Tynn #1218): its card says why and has the one button, signed out or not.
     if (s.failure?.start) return { text: `Broken · ${s.failure.start.words}`, tone: 'bad', start: s.failure.start };
     if (s.signedOut) return { text: 'Signed out · log in to continue', tone: 'warn' };
+    if (s.keyRefused) return { text: keyRefusedWords(s.keyRefused.label), tone: 'warn' };
     if (s.pendingApproval !== null) return { text: 'Parked · waiting on you', tone: 'warn' };
     // Held for its provider's limit (Tynn #794): until when, never Idle.
     const held = limitWords(s.limit);
@@ -258,8 +268,6 @@ export function chatContext(detail: ChatDetail, coming?: ComingAgent | null): Ch
         const planView = chatPlanView(s.planSteps && s.planSteps.length > 0 ? s.planSteps : planSteps(detail.rows));
         return { text: `Working · Plan ${s.plan.step}/${s.plan.of} · ${s.plan.doing}`, tone: 'ok', ...(planView ? { planView } : {}) };
     }
-    // Waiting on the Claude Design login (#1081): the line's `Log in to Claude Design` fixes it.
-    if (s.designLogin) return { text: 'Claude Design login needed', tone: 'warn' };
     // ITS TURN ENDED, ITS WORK DID NOT (the owner, 2026-10-21).
     // ...AND ITS PLAN STAYS IN VIEW (Tynn #918): the background count joins the plan's step, never replaces it.
     if (s.running && (s.background ?? 0) > 0) {
@@ -282,16 +290,34 @@ function inboxNotice(event: StreamEvent): boolean {
     );
 }
 
+/** The rows about a helper's end that a newer one took the place of: one per helper between two messages of the person. */
+function replacedEnds(rows: readonly TimedEvent[]): ReadonlySet<string> {
+    const out = new Set<string>();
+    const newest = new Map<string, string>();
+    for (const { id, event: e } of rows) {
+        if (e.kind === 'message' && e.speaker === 'you') newest.clear();
+        if (e.kind !== 'notice' || !e.helper) continue;
+        const older = newest.get(e.helper.id);
+        if (older !== undefined) out.add(older);
+        newest.set(e.helper.id, id);
+    }
+    return out;
+}
+
 export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []): ChatMessage[] {
     const out: ChatMessage[] = [];
     const waiting = waitingMessages(detail.rows);
     const deliveries = promptDeliveries(detail.rows);
+    const nothing = unaskedNothing(detail.rows, detail.session?.running === true && detail.session.turnState === 'working');
+    const replaced = replacedEnds(detail.rows);
     // Whether the row before was a thought: a reply (or any other row) between two thoughts splits them.
     let lastWasThink = false;
     // The row before, debug notices aside: a compaction repeating it is the same compaction (genie#1249).
     let previous: StreamEvent | undefined;
     // The agent's reply newest in this turn: a row that continues it puts its whole text there (Tynn #1235, core/whole-replies.ts).
     let reply = -1;
+    // What Genie asked of the agent in the turn that runs (Tynn #1119): the answer to it is Genie's, and goes into the same closed line.
+    let asked: { readonly at: number; readonly parts: string[]; reply: string | null } | null = null;
     // The agent's last sign of life: any row that is not the person's own message (Tynn #699).
     let lastOutputAt: number | null = null;
     for (const row of detail.rows) if (!(row.event.kind === 'message' && row.event.speaker === 'you') && row.at !== null && (lastOutputAt === null || row.at > lastOutputAt)) lastOutputAt = row.at;
@@ -299,6 +325,22 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
         const e = row.event;
         if (repeatsCompaction(previous, e)) continue;
         if (!(e.kind === 'notice' && e.level === 'debug')) previous = e;
+        // Its turn is over, or somebody else's words went into it (one that waits has not yet): what follows is not the answer to Genie.
+        if (e.kind === 'turn' || e.kind === 'run' || e.kind === 'stopped' || (e.kind === 'message' && e.speaker !== 'agent' && e.pending === undefined) || (e.kind === 'prompt_delivery' && e.status === 'sent')) asked = null;
+        if (e.kind === 'message' && e.foldedAs !== undefined) {
+            if (e.pending && deliveries.get(e.pending.id) === 'discarded') continue;
+            asked = { at: out.length, parts: [e.text], reply: null };
+            out.push({ id: row.id, who: 'system', from: '', text: e.foldedAs, delivered: true, at: row.at, carried: e.text });
+            continue;
+        }
+        if (asked !== null && (e.kind === 'think' || (e.kind === 'message' && e.speaker === 'agent'))) {
+            if (e.text.trim() === '') continue;
+            if (e.kind === 'message' && asked.reply !== null && continuesReply(e, asked.reply)) asked.parts.pop();
+            asked.parts.push(`${detail.agent.name}${e.kind === 'think' ? ', thinking' : ''}:\n${e.text.trim()}`);
+            asked.reply = e.kind === 'message' ? e.text : null;
+            out[asked.at] = { ...out[asked.at]!, carried: asked.parts.join('\n\n') };
+            continue;
+        }
         if (e.kind === 'stopped') {
             const text = e.by === null ? 'Stopped' : `Stopped by ${e.by}`;
             out.push({ id: row.id, who: 'stopped', from: e.by ?? '', text, delivered: true, at: row.at });
@@ -314,6 +356,11 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
             out.push({ id: row.id, who: 'system', from: '', text: e.message, delivered: true, at: row.at, ...(e.switchedOff === undefined ? {} : { switchedOff: e.switchedOff }) });
             continue;
         }
+        // A helper's end, said once (Tynn #1426).
+        if (e.kind === 'notice' && e.helper) {
+            if (!replaced.has(row.id)) out.push({ id: row.id, who: 'system', from: '', text: e.message, delivered: true, at: row.at, helper: e.helper });
+            continue;
+        }
         if (e.kind === 'divider' && e.variant === 'compaction') {
             // `/compact`, said in one line where it happened (the owner, 2026-10-19) — the sizes only when reported.
             const sizes = e.before !== null && e.after !== null ? ` from ${e.before.toLocaleString('en-US')} to ${e.after.toLocaleString('en-US')} tokens` : '';
@@ -324,7 +371,7 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
         // stream, not the work stream"): in its order with the replies; thoughts in a row are one; a wordless one is none.
         if (e.kind === 'think') {
             const text = e.text.trim();
-            if (text === '') continue;
+            if (text === '' || nothing.has(row.id)) continue;
             const last = out[out.length - 1];
             if (last?.who === 'thinking' && lastWasThink) last.text = `${last.text}\n\n${text}`;
             else out.push({ id: row.id, who: 'thinking', from: detail.agent.name, text, delivered: true, at: row.at });
@@ -333,7 +380,7 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
         }
         lastWasThink = false;
         if (e.kind === 'turn') reply = -1;
-        if (e.kind !== 'message') continue;
+        if (e.kind !== 'message' || nothing.has(row.id)) continue;
         if (reply >= 0 && continuesReply(e, out[reply]!.text)) {
             out[reply] = { ...out[reply]!, text: e.text };
             continue;
@@ -359,10 +406,12 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
             ...(e.pending ? { promptId: e.pending.id, queued, resend: detail.session?.running && detail.session.turnState !== 'failed' ? 'send' as const : 'restart' as const } : {}),
             ...(awaitsReturn ? { queuedForReturn: true }
                 : queued && detail.session?.starting === true ? { queuedForStart: true }
+                : queued && detail.session?.waitsForReading === true ? { queuedForReading: true }
+                : queued && detail.session?.bringsBack === true ? { queuedForBackground: true }
                 : queued && detail.session?.turnState === 'idle' && detail.session.inTurn !== true ? { queuedForProvider: true } : {}),
             ...(queued ? { silentSince: lastOutputAt } : {}),
             // Waiting for its move (Tynn #1089): the run it waits in is on another account than the active one.
-            ...(queued && detail.session?.account?.movesTo && detail.session.account.stays === undefined ? { movingTo: detail.session.account.movesTo.label } : {}),
+            ...(queued && detail.session?.account?.movesTo && !detail.session.account.movesTo.whenQuiet && detail.session.account.stays === undefined ? { movingTo: detail.session.account.movesTo.label } : {}),
             ...(e.recoveredFrom ? { putBackFrom: e.recoveredFrom === 'codex' ? 'Codex' : 'Claude Code' } : {}),
             ...(e.attachments && e.attachments.length > 0 ? { attachments: e.attachments } : {}),
             ...(e.attachmentRefs && e.attachmentRefs.length > 0 ? { attachmentRefs: e.attachmentRefs } : {}), ...(waits ? { waiting: waits } : {}) });
@@ -510,7 +559,7 @@ export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, row
         ...(pages?.paged && !more && start === 0 ? { beginning: true } : {}),
         arriving: conversation ? arrivingMessageId(conversation, messages) : null,
         ...(detail?.session?.activeOut ? { activeOut: detail.session.activeOut } : {}),
-        ...(detail?.session?.account ? { account: { label: detail.session.account.label, ...(detail.session.account.movesTo ? { movesTo: detail.session.account.movesTo.label, ...(detail.session.account.movesTo.after ? { after: detail.session.account.movesTo.after } : {}) } : {}), ...(detail.session.account.restarting ? { restarting: true as const } : {}), ...(detail.session.account.stays ? { stays: detail.session.account.stays.why } : {}) } } : {}),
+        ...(detail?.session?.account ? { account: { label: detail.session.account.label, ...(detail.session.account.movesTo ? { movesTo: detail.session.account.movesTo.label, ...(detail.session.account.movesTo.after ? { after: detail.session.account.movesTo.after } : {}), ...(detail.session.account.movesTo.whenQuiet ? { whenQuiet: true as const } : {}) } : {}), ...(detail.session.account.restarting ? { restarting: true as const } : {}), ...(detail.session.account.stays ? { stays: detail.session.account.stays.why } : {}) } } : {}),
     };
 }
 

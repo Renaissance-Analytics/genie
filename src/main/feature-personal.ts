@@ -1,5 +1,6 @@
 import { readFile, stat } from 'node:fs/promises';
 import { isAlertSoundKey } from '../core/alerts.js';
+import { mailClosedWords } from '../core/mail-closed.js';
 import { MAX_SOUND_BYTES, soundFileMime } from '../core/custom-sound.js';
 import { canonicalKind, problemFromText, saveProblems, type FlowProblem } from '../core/flow-canvas.js';
 import { canonicalFlowDocument, flowNodes, formEditable } from '../core/flow-form.js';
@@ -7,14 +8,14 @@ import { flowFormDefaults, knowledgeFormDefaults, validateFlowForm, validateKnow
 import { HUMAN, UNNAMED_AGENT, type Resolution } from '../core/inbox.js';
 import { readPeer } from '../core/cross-station.js';
 import { inboxThreads, pairOf, searchThread, threadKeyOfMessage, threadWindow, uncollected } from '../core/inbox-threads.js';
-import type { FeatureAction, FeatureData, FlowSaved } from '../renderer/features.js';
+import type { FeatureAction, FeatureData, FlowSaved, InboxSection } from '../renderer/features.js';
 import type { FeatureState } from './feature-ipc.js';
 import { hostPathRefusal, type FeatureOrigin } from './host-picks.js';
 import { importFlowDocument } from './flow-kinds.js';
 import { flowToolDefinitions } from './flow-tools.js';
 import type { FlowsApi } from './flows-host.js';
 import type { AttentionStore } from './attention-store.js';
-import type { InboxStore } from './inbox-store.js';
+import type { InboxMessage, InboxStore } from './inbox-store.js';
 import type { KnowledgeStore } from './knowledge-store.js';
 import type { SettingsStore } from './settings-store.js';
 
@@ -29,7 +30,7 @@ export interface PersonalFeatureServices {
     readonly flowScheduler: { runNow(id: string): Promise<unknown>; stopRun?(id: string, by: { kind: 'user' }): Promise<{ ok: boolean; reason?: string }> };
     /** Lift the provider-limit hold on an agent's login at once (Tynn #749's Resume now); absent = this host cannot. */
     resumeAgentLimit?(agentId: string): void;
-    readonly inbox: Pick<InboxStore, 'all' | 'unread' | 'involving' | 'send' | 'receive' | 'attachmentForPerson' | 'deleteThread'>;
+    readonly inbox: Pick<InboxStore, 'all' | 'unread' | 'involving' | 'send' | 'receive' | 'attachmentForPerson' | 'deleteThread'> & Partial<Pick<InboxStore, 'closed'>>;
     readonly attention: Pick<AttentionStore, 'asked'>;
     agentAddresses(): ReadonlyArray<{ address: string; agentId: string; name: string }>;
     resolveAddress(address: string): Resolution;
@@ -46,6 +47,17 @@ export interface PersonalFeatureEffects {
 const INBOX_THREAD_MAX = 2_000;
 const INBOX_SEARCH_MAX = 200;
 
+/** What an action asked the AgentInbox for, and only of mail that is shown: a workspace may have been hibernated meanwhile. */
+export function inboxAnswers(mail: readonly InboxMessage[], state: FeatureState): Pick<InboxSection, 'thread' | 'servedAttachment' | 'search' | 'question'> {
+    const visibleMail = new Set(mail.map((m) => m.id));
+    return {
+        thread: state.inboxThread?.messages.every((m) => visibleMail.has(m.id)) ? state.inboxThread : null,
+        servedAttachment: state.servedAttachment && mail.some((m) => m.attachments.some((a) => a.id === state.servedAttachment!.id)) ? state.servedAttachment : null,
+        search: state.inboxSearch?.hits.every((m) => visibleMail.has(m.id)) ? state.inboxSearch : null,
+        question: state.servedQuestion ?? null,
+    };
+}
+
 export async function personalFeatureSnapshot(services: PersonalFeatureServices, state: FeatureState): Promise<Pick<FeatureData, 'knowledge' | 'flows' | 'inbox' | 'settings'>> {
     // No query shows the graph's newest summaries, rather than loading every stored body.
     const hits = state.knowledgeQuery
@@ -53,8 +65,8 @@ export async function personalFeatureSnapshot(services: PersonalFeatureServices,
         : (await services.knowledge.summaries({ scopes: 'all', limit: 200 })).hits;
     const roster = services.agentAddresses();
     const peers = roster.map((a) => ({ address: a.address, agentId: a.agentId, name: a.name, reachable: true }));
+    const closed = services.inbox.closed?.() ?? null;
     const mail = services.inbox.all();
-    const visibleMail = new Set(mail.map((m) => m.id));
     const nameOf = participantNamer(roster, mail);
     return {
         knowledge: { hits, query: state.knowledgeQuery, adding: state.knowledgeAdding ?? null, lastAdd: state.knowledgeLastAdd ?? null },
@@ -63,10 +75,8 @@ export async function personalFeatureSnapshot(services: PersonalFeatureServices,
         inbox: {
             unread: services.inbox.unread(HUMAN), peers, recent: services.inbox.involving(HUMAN, 200),
             threads: inboxThreads(mail, nameOf), uncollected: uncollected(mail),
-            thread: state.inboxThread?.messages.every((m) => visibleMail.has(m.id)) ? state.inboxThread : null,
-            servedAttachment: state.servedAttachment && mail.some((m) => m.attachments.some((a) => a.id === state.servedAttachment!.id)) ? state.servedAttachment : null,
-            search: state.inboxSearch?.hits.every((m) => visibleMail.has(m.id)) ? state.inboxSearch : null,
-            question: state.servedQuestion ?? null,
+            ...inboxAnswers(mail, state),
+            ...(closed ? { closed: closed.why } : {}),
         },
         settings: { values: services.settings.snapshot() },
     };
@@ -181,6 +191,9 @@ function consentDigest(document: unknown): string {
 
 /** Apply only this group, preserving the existing validation, human actor and refusal shapes. */
 export async function applyPersonalFeatureAction(services: PersonalFeatureServices, action: FeatureAction, state: FeatureState, next: FeatureState, ports: PersonalFeatureEffects, origin: FeatureOrigin): Promise<boolean> {
+    // Never an empty thread, or nothing found, from a mailbox that is not open (Tynn #1257).
+    const closed = action.kind.startsWith('inbox.') && action.kind !== 'inbox.question' ? services.inbox.closed?.() ?? null : null;
+    if (closed !== null) throw new Error(mailClosedWords(closed.why));
     switch (action.kind) {
         case 'knowledge.search':
             next.knowledgeQuery = action.query;

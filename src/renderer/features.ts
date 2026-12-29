@@ -1,6 +1,7 @@
 import type { TynnRole } from '../core/tynn-role.js';
 import type { MachineLockView } from '../core/machine-lock.js';
 import type { GenieMailSection } from '../core/genie-mail-inbox.js';
+import type { MailShow } from '../core/genie-mail-keep.js';
 import type { SystemUpdateOffer } from '../core/pacman.js';
 import type { TailscaleStatus } from '../main/tailscale-cli.js';
 import type { KeyringView } from '../main/linux-keyring.js';
@@ -11,6 +12,7 @@ import type { FlowForm, KnowledgeForm, Problem, ServiceForm, SiteForm, SiteFormD
 import type { DockerView } from '../core/docker-keeper.js';
 import type { ServiceInstance } from '../core/services.js';
 import type { ToolStatus } from '../core/toolchain.js';
+import type { ComposerView } from '../core/php-composer.js';
 import type { KeptPatch } from '../core/patch-line.js';
 import type { RepairFinding } from '../core/toolchain-repair.js';
 import type { DeckItem } from '../core/deck.js';
@@ -57,6 +59,8 @@ export interface InboxSection {
     readonly peers: readonly { address: string; agentId?: string | undefined; name: string; reachable: boolean }[];
     readonly recent: readonly InboxMessage[];
     readonly threads?: readonly ThreadSummary[] | undefined;
+    /** Why the mail cannot be opened now (Tynn #1257): it is empty for that reason and no other. Absent = it is open. */
+    readonly closed?: string | undefined;
     /** Mail every agent has not collected (Genie 1's lag badge). */
     readonly uncollected?: number | undefined;
     readonly thread?: InboxThreadView | null | undefined;
@@ -369,7 +373,9 @@ export interface ToolchainSection {
     /** Each language's default version (`null` = the system's own), read from Genie's `current/<lang>` links. */
     readonly defaults?: Readonly<Record<'node' | 'go' | 'php' | 'python' | 'dotnet' | 'rust' | 'ruby' | 'java', string | null>>;
     /** The machine's own PATH: whether Genie's defaults are on it, where, and exactly what would change (plan TC3b). */
-    readonly machinePath?: { readonly applied: boolean; readonly where: readonly string[]; readonly entries: readonly string[]; readonly targets: readonly string[] };
+    readonly machinePath?: { readonly applied: boolean; readonly where: readonly string[]; readonly entries: readonly string[]; readonly targets: readonly string[]; readonly missing?: readonly string[] };
+    /** Genie's own Composer, the other copies, and the old aliases that go past it (Tynn #1396). */
+    readonly composer?: ComposerView;
 }
 
 export interface FeatureData {
@@ -420,14 +426,34 @@ export function newestSnapshot(current: FeatureData, next: FeatureData): Feature
 }
 
 /**
+ * The snapshot after an action's answer. One that carries the mail alone (Tynn #1447) brings its count and nothing else, and only
+ * when it is newer than what the window has. The window keeps its own number: a push started before it still brings the rest.
+ * One that carries the AgentInbox alone (Tynn #1458) is for who asked, and changes nothing here. A whole one is taken when it is the
+ * newer: these reads do not take turns, so it may come after a newer one.
+ */
+export function withAnswer(current: FeatureData, answer: FeatureData): FeatureData {
+    if ('settings' in answer) return newestSnapshot(current, answer);
+    const { mail, seq } = answer as Pick<FeatureData, 'mail' | 'seq'>;
+    if (!mail || (seq !== undefined && current.seq !== undefined && seq < current.seq)) return current;
+    const { list: _list, message: _message, pictures: _pictures, source: _source, file: _file, whose: _whose, ...section } = mail;
+    return { ...current, mail: section };
+}
+
+/** What the window shows stays, its number does not: the host started again and counts from its own start (Tynn #1459). */
+export function forgetNumber(current: FeatureData): FeatureData {
+    if (current.seq === undefined) return current;
+    const { seq: _before, ...rest } = current;
+    return rest;
+}
+
+/**
  * The window now drives ANOTHER host: what of the previous host's snapshot is kept until the new host's first one lands.
  * Another host numbers its snapshots from its own start, so this one's number is forgotten and the new host's first is taken.
  * Its settings are forgotten too (Tynn #527): they are THAT host's — the Primary workspace is a path on its disk, and a
  * picker opened before the new host's first snapshot started there.
  */
 export function forgetHost(current: FeatureData): FeatureData {
-    const { seq: _previousHost, ...rest } = current;
-    return { ...rest, settings: { values: null } };
+    return { ...forgetNumber(current), settings: { values: null } };
 }
 
 /** What a feature action came to, for a control that shows its progress (renderer/site-actions.ts). */
@@ -467,11 +493,18 @@ export const EMPTY_FEATURES: FeatureData = {
 
 /** The actions a feature surface can ask the main process for. Each is a request, never a mutation of renderer state. */
 export type FeatureAction =
-    /** THE SIDEBAR INBOX (Tynn #1135): what Genie's hosted Mailpit caught, newest first; one message (Mailpit marks it read). */
-    | { kind: 'mail.list'; limit?: number }
-    | { kind: 'mail.read'; id: string }
+    /** THE SIDEBAR INBOX (Tynn #1135): what Genie's hosted Mailpit caught, newest first, `show`'s alone (Tynn #1431); one message (Mailpit marks it read). */
+    | { kind: 'mail.list'; limit?: number; show?: MailShow; alone?: true }
+    | { kind: 'mail.read'; id: string; alone?: true }
     /** The person asked for this mail's remote pictures (Tynn #1247): the addresses it names; answered in `mail.pictures`. */
-    | { kind: 'mail.pictures'; id: string; urls: readonly string[] }
+    | { kind: 'mail.pictures'; id: string; urls: readonly string[]; alone?: true }
+    /** Emptying it (Tynn #1431): every mail by workspace; delete exactly these, for good; mark read what is unread now of `show`'s. Answered in `mail.whose` / `mail.done`, with `show`'s list. */
+    | { kind: 'mail.whose'; alone?: true }
+    /** A mail as it was sent, and one of its files or itself as a file, piece by piece (Tynn #498). */
+    | { kind: 'mail.source'; id: string; alone?: true }
+    | { kind: 'mail.file'; id: string; part: string | null; from: number; alone?: true }
+    | { kind: 'mail.delete'; ids: readonly string[]; show?: MailShow }
+    | { kind: 'mail.readAll'; show?: MailShow }
     /** The Inbox's own button (Tynn #1242): start a Genie Mail the person stopped, or try its set-up again. */
     | { kind: 'mail.setUp' }
     /** The GitHub panel's Refresh: Tynn reads this workspace's repos now. */
@@ -590,6 +623,8 @@ export type FeatureAction =
     /** Tynn #714: re-check every installed tool one at a time (installs nothing), or only `tool` (Tynn #1241, a row's Check now); and stop it after the tool in flight. */
     | { kind: 'toolchain.checkUpdates'; tool?: string }
     | { kind: 'toolchain.stopCheck' }
+    /** Tynn #984: which versions of this language there are, asked of its vendor again. */
+    | { kind: 'toolchain.readVersions'; lang: 'php' | 'node' | 'go' | 'python' | 'dotnet' | 'rust' | 'ruby' | 'java' }
     /**
      * `confirmed`: the person read the warning (Docker's restart, what runs on the old PHP) and chose to go ahead. A
      * REFUSAL is never confirmable. `version` (genie#1306): the version the button names — a language's patch or another
@@ -640,6 +675,8 @@ export type FeatureAction =
     | { kind: 'toolchain.setDefault'; lang: 'node' | 'go' | 'php' | 'python' | 'dotnet' | 'rust' | 'ruby' | 'java'; version: string | null }
     /** Put Genie's defaults on the machine's own PATH (`apply`, with `consent`), or take them off (Undo). */
     | { kind: 'toolchain.machinePath'; apply: boolean; consent?: boolean }
+    /** Take one old `alias composer=…` line out of a startup file; a copy of the file is kept (Tynn #1396). `consent` is the person's click. */
+    | { kind: 'toolchain.composerAlias'; file: string; text: string; consent: boolean }
     /** An inline answer on a Deck item (the Deck resolves; core/deck-resolve.ts says what it means). */
     /** `note`: the person's words with the answer (beta.33 item 16), delivered to the asking agent. */
     /** `item`: the id it answers (core/deck-answer-wire.ts, Tynn #861); the host answers from its own record, never this copy. */
@@ -666,14 +703,14 @@ export type FeatureAction =
     | { kind: 'inbox.send'; to: string; text: string; attachments?: readonly string[] }
     | { kind: 'inbox.markRead'; messageId: string }
     /** A thread's history, by its key or by a message in it; answered in `inbox.thread`, never pushed. */
-    | { kind: 'inbox.thread'; key?: string; messageId?: string; limit: number; beforeSeq?: number; fromSeq?: number }
+    | { kind: 'inbox.thread'; key?: string; messageId?: string; limit: number; beforeSeq?: number; fromSeq?: number; alone?: true }
     /** Search one thread's STORED mail host-side (text, sender, question ids); answered in `inbox.search`, never pushed. */
-    | { kind: 'inbox.search'; key: string; query: string }
+    | { kind: 'inbox.search'; key: string; query: string; alone?: true }
     /** The questions a decided ForceTheQuestion asked, by its id; answered in `inbox.question`, never pushed. */
-    | { kind: 'inbox.question'; questionId: string }
+    | { kind: 'inbox.question'; questionId: string; alone?: true }
     | { kind: 'inbox.markAllRead' }
     /** An attachment's bytes for the person, answered once in `inbox.servedAttachment`. */
-    | { kind: 'inbox.attachment'; attachmentId: string }
+    | { kind: 'inbox.attachment'; attachmentId: string; alone?: true }
     | { kind: 'inbox.deleteThread'; key: string }
     | { kind: 'settings.set'; key: string; value: boolean | string }
     /** Pick your own sound file for an alert (Tynn #766 B2): the host's picker; the alert is set to Custom file. */

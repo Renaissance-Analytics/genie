@@ -114,6 +114,8 @@ export const HOST_LAST_METHODS: ReadonlySet<RemoteMethod> = new Set<RemoteMethod
     'keychain.adoptLegacy', 'tynn.recheck', 'approvals.gate', 'window.view',
     // A write to genie-host's registry, by main's window registry (Tynn #1007, 2g-4e).
     'registry.write',
+    // What a window's passes put into a project.json (Tynn #1370): written here, by the one process that writes it.
+    'projectJson.write',
 ]);
 
 /** Every method genie-host answers itself, for every remote client: since step 2d-2b no remote method needs a window. */
@@ -156,9 +158,9 @@ export interface HostAlonePorts {
     /** Deleted for everyone, and restored (agent-archive.ts, Tynn #1275). Absent = a delete is this computer's alone. */
     readonly archive?: Pick<AgentArchive, 'outlook' | 'begin' | 'of' | 'isLeaving' | 'usedAgain' | 'choose' | 'restore'> | undefined;
     readonly withConfig?: AgentOpsWiring['withConfig'];
-    /** How an agent's settings stand with Tynn, and the person's choice where two differ (Tynn #1005). */
     /** Starts a session on what Tynn has for the agent (agent-start.ts, Tynn #1277). */
     readonly startSession?: AgentOpsWiring['startSession'];
+    /** How an agent's settings stand with Tynn, and the person's choice where two differ (Tynn #1005). */
     readonly tynnSync?: (NonNullable<AgentOpsWiring['tynnSync']> & { view(agentId: string): AgentSyncView | null; serve?(put: (agentId: string, settings: SyncedHere) => Promise<SyncAnswer>): void }) | undefined;
     /** The host's lifecycle log, for the agents' operations: a changed setting is one line (Tynn #1053). */
     readonly lifecycleLog?: ((line: string) => void) | undefined;
@@ -186,6 +188,7 @@ export interface HostAlonePorts {
     readonly windowView?: HostApiDeps['windowView'];
     /** genie-host's registry and its writes, for main's window registry (Tynn #1007, 2g-4e). Absent = refused. */
     readonly registryFiles?: HostApiDeps['registryFiles'];
+    readonly projectJson?: HostApiDeps['projectJson'];
     /** Ask Tynn again whether this host is signed in (Tynn #959, 2g-3b). Absent = refused. */
     readonly tynnRecheck?: HostApiDeps['tynnRecheck'];
     readonly attention: DeckAnswerPorts['attention'] & { finished(): readonly Finished[] };
@@ -370,6 +373,7 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
         ...(ports.approvalsGate ? { approvalsGate: ports.approvalsGate } : {}),
         ...(ports.windowView ? { windowView: ports.windowView } : {}),
         ...(ports.registryFiles ? { registryFiles: ports.registryFiles } : {}),
+        ...(ports.projectJson ? { projectJson: ports.projectJson } : {}),
         ...(ports.tynnRecheck ? { tynnRecheck: ports.tynnRecheck } : {}),
         startForYourMessage: (record) => startForYourMessage({
             startForWork: startOnDemand,

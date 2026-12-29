@@ -15,7 +15,8 @@ import type { TynnUpdateControls } from '../core/tynn-update-notice.js';
 import type { TynnIssuesHost } from '../core/tynn-issues.js';
 import { rateLimitAlert, type Headroom } from '../core/headroom.js';
 import { headerLimits, type AccountsSnapshot } from '../core/accounts-view.js';
-import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
+import type { OnKeepKey } from './components/AccountKey.js';
+import type { AccountsAction, AccountsActResult, SwitchWay } from '../core/account-settings.js';
 import { deviceExpiryAlert } from '../core/device-expiry.js';
 import { PairPrompt } from './components/PairPrompt.js';
 import type { MailSignal } from '../core/mail-signals.js';
@@ -25,6 +26,7 @@ import { useNarrowParts } from './use-narrow-parts.js';
 import { useViewportWidth } from './use-viewport-width.js';
 import { formatLanes, parseLanes } from '../core/lanes.js';
 import { formatRoute, parseRoute, routeWorkspace } from '../core/route.js';
+import { helperRoute } from '../core/helper-steps.js';
 import { WorkspaceColorsContext, workspaceColorMap } from './workspace-colors.js';
 import { folderName } from '../core/workspace-name.js';
 import { Button, Icon, useEscapeKey } from '@particle-academy/react-fancy';
@@ -41,6 +43,7 @@ import { ToastColumn } from './components/ToastColumn.js';
 import { NoticeToastStack, useNoticeToasts } from './components/NoticeToasts.js';
 import type { OutsideExchange } from '../core/outside-comms.js';
 import { type SignalAction, earlierRuns, needsYouCount, type DeckItem } from '../core/deck.js';
+import { dismissedByTime } from '../core/genie-notices.js';
 import type { RefusedAnswer } from '../core/sent-answers.js';
 import type { LiveSession } from '../core/roster.js';
 import { turnNamed, turnStopOffered } from '../core/agent-view.js';
@@ -86,7 +89,8 @@ import type { SiteGuest } from './components/hosting-rows.js';
 import type { SharedSitesView } from './shared-sites-view.js';
 import { BrowserSurface, FlowsSurface, HostingSurface, KnowledgeSurface, SettingsSurface, type RemoteConnectProps } from './components/FeatureSurfaces.js';
 import { InboxFlyout } from './components/InboxFlyout.js';
-import { GenieMailPage } from './components/PersonInbox.js';
+import { GenieMailPage, mailCame } from './components/PersonInbox.js';
+import { MAIL_KEPT_KEY } from '../core/genie-mail-keep.js';
 import { mailRoute } from '../core/person-inbox.js';
 import { EMPTY_FEATURES, type ActOutcome, type FeatureAction, type FeatureData } from './features.js';
 import { pressMailSetup } from './mail-setup.js';
@@ -118,6 +122,7 @@ import type { GAppListing, GAppsApi } from '../core/gapps.js';
 import { dndHeader, dndToggleAction } from '../core/dnd-header.js';
 import { onlyLook, onlyLookWords, type OnlyLook } from '../core/only-look.js';
 import { OnlyLookLine, OnlyLookProvider, useOnlyLook } from './only-look.js';
+import { useWeighBy, WeighContext } from './request-weights.js';
 import { insteadOfButton } from './start-fix.js';
 import type { StartFailure } from '../core/claude-start-failure.js';
 
@@ -182,6 +187,11 @@ export interface ShellProps {
     onSwitchAccount?: ((provider: string, choose?: string) => void) | undefined;
     /** Rename or forget a known account (Tynn #484). */
     onAccountsAct?: ((action: AccountsAction) => Promise<AccountsActResult>) | undefined;
+    /** An API key for an account (Tynn #1452). */
+    onKeepAccountKey?: OnKeepKey | undefined;
+    /** The failed sign-in whose card Settings brings into view, asked for by its notice (Tynn #1452). */
+    showFailureOf?: string | null | undefined;
+    onFailureShown?: (() => void) | undefined;
     /** Not now on a switch offer (S8). */
     onDismissSwitchOffer?: ((id: string) => unknown) | undefined;
     /** The clock the rate limits are read against (a window past its reset reads Refreshed); tests pin it. */
@@ -233,6 +243,8 @@ export interface ShellProps {
      * send's refusal). Absent = no AgentInbox in this window.
      */
     featureAsk?: ((action: FeatureAction) => Promise<FeatureData>) | undefined;
+    /** The computer this window shows, for its Genie Mail (Tynn #1431): a window that opens no others shows another one in its place. */
+    mailAt?: string | undefined;
     /** The host's file picker for attachments (§6.4); absent = no Attach button. */
     pickFiles?: (() => Promise<string[]>) | undefined;
     /** The browser surface's box, for main to place the view over. */
@@ -332,6 +344,9 @@ export interface ShellProps {
     /** An agent is writing a file you have dirty (§4.3): the ask, and its lifting. */
     onPauseAgent?: ((agent: string, path: string) => void) | undefined;
     onResumeAgent?: ((agent: string, path: string) => void) | undefined;
+    /** The workspace whose page this window was on, by its name, once it was removed from Genie (Tynn #1371). */
+    workspaceGone?: string | null | undefined;
+    onDismissWorkspaceGone?: (() => void) | undefined;
     /** The dock's notice after a pin (§4.4): a handoff or a refusal, one line under the title bar. */
     dockNotice?: DockNotice | null | undefined;
     onDismissDockNotice?: (() => void) | undefined;
@@ -373,8 +388,6 @@ export interface ShellProps {
     onFixStart?: ((agentId: string, fix: import('../core/claude-start-failure.js').StartFix) => Promise<import('./components/StartFailureCard.js').StartFixAnswer>) | undefined;
     /** `Try again` for an agent whose account the provider paused (core/account-pause.ts). */
     onAccountRetry?: ((agentId: string) => unknown) | undefined;
-    /** `Log in to Claude Design` for an agent a tool refused for want of `/design-login` (#1081). */
-    onDesignLogin?: ((agentId: string) => void) | undefined;
     /** Save now a chat that is not being saved (Tynn #1251). */
     onSaveChat?: ((agentId: string) => Promise<import('../core/not-saved.js').SaveAnswer>) | undefined;
     /** Tynn #1084: `Restart on <active> now` for an agent still on another account. */
@@ -382,7 +395,9 @@ export interface ShellProps {
     /** Tynn #1089: Send all with a result each, how far it is, and the active-out line's `Switch to`. */
     onSendAllKept?: ((items: readonly import('../core/send-all.js').SendAllItem[]) => void) | undefined;
     sendAll?: import('../core/send-all.js').SendAllState | null | undefined;
-    onSwitchToAccount?: ((accountId: string) => void) | undefined;
+    onSwitchToAccount?: ((accountId: string, way?: SwitchWay) => void) | undefined;
+    /** This agent follows to the account Genie went back to, now (Tynn #1428). */
+    onSwitchNow?: ((agentId: string) => Promise<AccountsActResult>) | undefined;
     /** Start an agent that is not running (the Agent view's Start). */
     onStartAgent?: ((agentId: string) => void) | undefined;
     /** The safe-mode banner's Start for an agent (Tynn #386): the one Restart, with its answer, so the banner says it. */
@@ -452,7 +467,7 @@ function providerStatuses(features: FeatureData, agents: readonly { id: string; 
     ].map(({ provider, name, tool }) => {
         const t = tools.find((x) => x.tool === tool);
         const out = agents.find((a) => a.provider === provider && a.signedOut === true);
-        return { provider, name, installed: t && !t.unchecked ? isHere(t) : null, ...(t?.unchecked ? { unchecked: t.problem ?? 'The check came to no answer.' } : {}), version: t?.installed ?? null, signedOut: out ? { agentId: out.id, agentName: out.name } : null, ...(onLogin ? { onLogin } : {}) };
+        return { provider, name, installed: t && !t.unchecked && !(t.checking && t.installed === null) ? isHere(t) : null, ...(t?.unchecked ? { unchecked: t.problem ?? 'The check came to no answer.' } : {}), version: t?.installed ?? null, signedOut: out ? { agentId: out.id, agentName: out.name } : null, ...(onLogin ? { onLogin } : {}) };
     });
 }
 
@@ -493,11 +508,11 @@ const NO_DECK_ITEMS: readonly DeckItem[] = [];
  * ShellProps goes here or on the test's list of those that only read or stay on this machine (only-look-1265.test.tsx).
  */
 export const SHELL_WRITES = [
-    'onTyping', 'onSwitchAccount', 'onAccountsAct', 'onDismissSwitchOffer', 'onLocateRepo', 'onLocateFolder', 'featureAsk', 'pickFiles',
+    'onTyping', 'onSwitchAccount', 'onAccountsAct', 'onKeepAccountKey', 'onDismissSwitchOffer', 'onLocateRepo', 'onLocateFolder', 'featureAsk', 'pickFiles',
     'onAnswerDeckForm', 'onRestartAndSend', 'onResolveQueued', 'onAddAgent', 'onSaveToRepo', 'cloneOffers', 'onAddWorkspace', 'onWakeWorkspace', 'onAnswerCompliance',
     'onPauseAgent', 'onResumeAgent', 'onTynnRecheck', 'onTakeOver', 'onOpenScratchTerminal', 'onChooseProviderProgram', 'onRestartAgent',
-    'onStopAgent', 'onCancelTurn', 'onStopToolCall', 'onResumeLimit', 'onProviderLogin', 'onFixStart', 'onPutBackEntry', 'onAccountRetry', 'onDesignLogin', 'onSaveChat', 'onMoveNow',
-    'onSendAllKept', 'onSwitchToAccount', 'onStartAgent', 'onSafeModeStartAgent', 'onShareWorkstation', 'onAddWorkspaceFromGit', 'onAddWorkspaceFromTynn',
+    'onStopAgent', 'onCancelTurn', 'onStopToolCall', 'onResumeLimit', 'onProviderLogin', 'onFixStart', 'onPutBackEntry', 'onAccountRetry', 'onSaveChat', 'onMoveNow',
+    'onSendAllKept', 'onSwitchToAccount', 'onSwitchNow', 'onStartAgent', 'onSafeModeStartAgent', 'onShareWorkstation', 'onAddWorkspaceFromGit', 'onAddWorkspaceFromTynn',
 ] as const satisfies readonly (keyof ShellProps)[];
 
 /** What a window that may only look draws of the machine it shows. */
@@ -535,6 +550,9 @@ function ShellBody({
     onSwitchAccount,
     onDismissSwitchOffer,
     onAccountsAct,
+    onKeepAccountKey,
+    showFailureOf,
+    onFailureShown,
     now,
     mailSignals,
     workspaceFaults,
@@ -548,6 +566,7 @@ function ShellBody({
     pickGappFolder,
     onFeature = () => {},
     featureAsk,
+    mailAt,
     pickFiles,
     onBrowserBounds,
     agentDetail: suppliedAgentDetail,
@@ -590,6 +609,8 @@ function ShellBody({
     onBringBackFiles,
     onPauseAgent,
     onResumeAgent,
+    workspaceGone = null,
+    onDismissWorkspaceGone,
     dockNotice = null,
     onDismissDockNotice,
     onFilesDirtyChange,
@@ -613,12 +634,12 @@ function ShellBody({
     onPutBackEntry,
     entriesOff,
     onAccountRetry,
-    onDesignLogin,
     onSaveChat,
     onMoveNow,
     onSendAllKept,
     sendAll,
     onSwitchToAccount,
+    onSwitchNow,
     onStartAgent,
     onSafeModeStartAgent,
     onOpenPalette,
@@ -677,6 +698,13 @@ function ShellBody({
     const scoped = windowScope.kind === 'workspace' ? windowScope : null;
     // It may only look (Tynn #1265): `lookingProps` has left out most of what writes; what is left is decided below.
     const readOnly = look !== null;
+    /*
+     * REPLACE KEY (Tynn #1452): from an agent whose API key was refused to its account's form in Settings. Which account that is, is
+     * no place to come back to, so it is not in the route: the form opens once.
+     */
+    const [replaceKeyOf, setReplaceKeyOf] = useState<string | null>(null);
+    const toReplaceKey = useCallback((accountId: string): void => { setReplaceKeyOf(accountId); onNavigate('genie://settings/providers'); }, [onNavigate]);
+    const onReplaceKey = accounts?.keys && onKeepAccountKey && !scoped && !readOnly ? toReplaceKey : undefined;
     const lookWords = useOnlyLook();
     // What is the machine's own takes full control of it: one that may only look, or was given one workspace, is told who can.
     const startInstead = (failure: StartFailure | undefined) => failure && insteadOfButton(failure, remote?.host ?? 'the other machine', readOnly ? 'look' : scoped ? 'workspace' : 'all');
@@ -737,7 +765,7 @@ function ShellBody({
     const chatHas = !narrow.parts.chatFolded || over === 'chat' ? `approval:${chatThread?.agentId ?? ''}` : null;
     const cardAlerts = alertToasts?.filter((t) => t.deckId === undefined || !(onPage.has(t.deckId) || t.deckId === chatHas || (!scoped && toastIds.has(t.deckId))));
     const notices = useNoticeToasts(cardItems, onBoard, features.settings.values?.do_not_disturb === true, (item) => {
-        if (!readOnly && item.answer.kind === 'inline' && item.answer.options.some((o) => o.id === 'dismiss')) onAnswerDeckItem(item, 'dismiss');
+        if (!readOnly && dismissedByTime(item)) onAnswerDeckItem(item, 'dismiss');
     });
     const inToast = (agentId: string): boolean => !scoped && toastIds.has(`approval:${agentId}`);
     // The open workspace's agents' activity feeds, kept live by the host's pushes — its Dashboard's lanes.
@@ -971,11 +999,13 @@ function ShellBody({
     } : { apps: [] as readonly GAppListing[] }), [gapps, pickGappFolder, gappList, refreshGapps, onScreenId, onScreenName]);
 
     const dndView = dndHeader(features.settings.values);
+    const weigh = useWeighBy(readOnly ? undefined : councils);
 
     return (
         <WorkspaceColorsContext.Provider value={colorMap}>
         <TynnTooOldContext.Provider value={tynnTooOld}>
         <ApprovalsBehindContext.Provider value={behind}>
+        <WeighContext.Provider value={weigh}>
         <div className="flex h-full flex-col bg-[var(--bg-0)] text-[var(--fg-1)]">
             <TitleBar
                 route={scoped ? route : address ?? route}
@@ -1010,7 +1040,7 @@ function ShellBody({
                 // written through its feature channel — so a window on another machine shows and sets that machine's.
                 dnd={dndView && !scoped && !readOnly ? { view: dndView, onToggle: () => onFeature(dndToggleAction(dndView.on)) } : undefined}
                 // THE ACCOUNT PILLS (Tynn #949): in the title bar, beside the workstation name, so they are on every view.
-                accountPills={scoped ? undefined : { limits: rateLimits ?? {}, accounts, onSwitchAccount, onDismissSwitchOffer, onAccountsAct, onOpenSettings: () => onNavigate('genie://settings/providers'), now }}
+                accountPills={scoped ? undefined : { limits: rateLimits ?? {}, accounts, onSwitchAccount, onDismissSwitchOffer, onAccountsAct, onKeepAccountKey, onOpenSettings: () => onNavigate('genie://settings/providers'), now }}
             />
             {remoteShown?.onTakeControl ? (
                 <RemoteRefusalBar refusal={remoteShown.refusal ?? null} needsBaton={remoteShown.needsBaton === true && !remoteShown.driving} driver={remoteShown.driver} onTakeControl={remoteShown.onTakeControl} onDismiss={() => remoteShown.onDismissRefusal?.()} />
@@ -1031,6 +1061,15 @@ function ShellBody({
             {/* A workspace's background processes or sites, from its row's indicator (Genie 1's modals). */}
             {runtimeModal && runtimeWorkspace && (!scoped || runtimeModal.kind === 'sites') ? (
                 <WorkspaceRuntimeModal guest={siteGuest} shared={scoped ? sharedSites ?? { sites: [], refusal: null } : undefined} kind={runtimeModal.kind} workspace={runtimeWorkspace} data={features} onAction={onFeature} onClose={() => setRuntimeModal(null)} />
+            ) : null}
+
+            {/* THE WORKSPACE THIS WINDOW WAS ON IS GONE (Tynn #1371): said until it is closed, for the person may not be looking now. */}
+            {workspaceGone !== null ? (
+                <div role="status" data-workspace-gone="" className="flex min-h-8 shrink-0 items-center gap-3 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-4 py-1 text-[12px] text-[var(--fg-2)]">
+                    <Icon name="circle-alert" size="xs" className="text-[var(--warning)]" />
+                    <span className="min-w-0 flex-1 break-words">{workspaceGone} was removed from Genie, so this window went to the Dashboard.</span>
+                    <Button variant="ghost" size="xs" icon="x" type="button" data-action="dismiss-workspace-gone" aria-label="Dismiss" onClick={() => onDismissWorkspaceGone?.()} className="h-auto p-0 text-[var(--fg-4)] hover:bg-transparent hover:text-[var(--fg-2)]" />
+                </div>
             ) : null}
 
             {/* THE DOCK'S NOTICE (§4.4): a second pin replaces the first VISIBLY; a refusal says why and offers pop-out. */}
@@ -1272,12 +1311,19 @@ function ShellBody({
                     {canServe && parsed.surface === 'mail' && featureAsk ? (
                         <ErrorBoundary surface="Inbox" resetKeys={[parsed.message]}>
                             <GenieMailPage
+                                at={mailAt}
                                 changed={features.mail?.changed ?? 0}
                                 openId={parsed.message}
                                 onOpen={(id) => onNavigate(mailRoute(id))}
-                                list={() => featureAsk({ kind: 'mail.list' }).then((d) => d.mail?.list ?? { items: [], total: 0, problem: 'Genie Mail is not running here.' })}
+                                list={(show) => featureAsk({ kind: 'mail.list', show }).then((d) => d.mail?.list ?? { items: [], total: 0, problem: 'Genie Mail is not running here.' })}
                                 read={(id) => featureAsk({ kind: 'mail.read', id }).then((d) => { if (!d.mail?.message) throw new Error('Genie Mail did not answer with that message'); return d.mail.message; })}
                                 pictures={(id, urls) => featureAsk({ kind: 'mail.pictures', id, urls }).then((d) => { if (d.mail?.pictures?.id !== id) throw new Error('Genie Mail did not answer with its pictures'); return d.mail.pictures.pictures; })}
+                                source={(id) => featureAsk({ kind: 'mail.source', id }).then((d) => { if (d.mail?.source?.id !== id) throw new Error('Genie Mail did not answer with its source'); return d.mail.source; })}
+                                file={(id, part, from) => featureAsk({ kind: 'mail.file', id, part, from }).then((d) => { if (d.mail?.file?.id !== id || d.mail.file.part !== part) throw new Error('Genie Mail did not answer with that file'); return d.mail.file; })}
+                                whose={() => featureAsk({ kind: 'mail.whose' }).then((d) => { if (!d.mail?.whose) throw new Error('Genie Mail did not say what it has'); return d.mail.whose; })}
+                                remove={(ids, show) => featureAsk({ kind: 'mail.delete', ids, show }).then(mailCame)}
+                                readAll={(show) => featureAsk({ kind: 'mail.readAll', show }).then(mailCame)}
+                                keep={(value) => featureAsk({ kind: 'settings.set', key: MAIL_KEPT_KEY, value }).then(() => {})}
                                 setup={features.mail?.setup ?? null}
                                 onSetup={(setup) => pressMailSetup(setup, featureAsk, onNavigate)}
                             />
@@ -1286,10 +1332,10 @@ function ShellBody({
                     {canServe && parsed.surface === 'knowledge' ? <ErrorBoundary surface="Knowledge"><KnowledgeSurface data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'flows' ? <ErrorBoundary surface="Flows"><FlowsSurface data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'hosting' ? <ErrorBoundary surface="Hosting" resetKeys={[parsed.tab]}><HostingSurface guest={siteGuest} tab={parsed.tab} commandRun={parsed.commandRun} data={features} onAction={onFeature} onNavigate={onNavigate} workspaces={snapshot.workspaces ?? []} adding={features.hosting?.adding ? { kind: 'site', ...features.hosting.adding } : features.services?.adding ? { kind: 'service', ...features.services.adding } : undefined} onCloseForm={() => onFeature({ kind: features.hosting?.adding ? 'hosting.cancelForm' : 'services.cancelForm' })} /></ErrorBoundary> : null}
-                    {canServe && parsed.surface === 'councils' ? <ErrorBoundary surface="Councils" resetKeys={[parsed.council, parsed.ref]}><CouncilsSurface bridge={councils} council={parsed.council} proposal={parsed.ref} onNavigate={onNavigate} onAsk={readOnly ? undefined : askForCouncil} waiting={councilWaiting} onAnswerWaiting={readOnly ? undefined : (item, optionId) => onAnswerDeckItem(item, optionId)} /></ErrorBoundary> : null}
+                    {canServe && parsed.surface === 'councils' ? <ErrorBoundary surface="Councils" resetKeys={[parsed.council, parsed.ref]}><CouncilsSurface bridge={councils} council={parsed.council} proposal={parsed.ref} onNavigate={onNavigate} onAsk={readOnly ? undefined : askForCouncil} waiting={councilWaiting} onAnswerWaiting={readOnly ? undefined : (item, optionId, note) => onAnswerDeckItem(item, optionId, note)} refusedAnswer={refusedAnswer} /></ErrorBoundary> : null}
                     {/* A link that names no workspace, before they are read (Tynn #1290): the window opens the tab once they are. */}
                     {parsed.surface === 'compliance' && !listProblem ? <div className="px-7 py-5"><Reading /></div> : null}
-                    {canServe && parsed.surface === 'settings' ? <ErrorBoundary surface="Settings" resetKeys={[parsed.section]}><SettingsSurface data={features} onAction={onFeature} onNavigate={onNavigate} section={parsed.section} providers={providerStatuses(features, snapshot.agents, onProviderLogin)} workspaces={snapshot.workspaces ?? []} remoteConnect={remoteConnect} update={{ state: updaterSays, onCheck: () => updates.check() }} marketplace={marketplace} access={access} accountsSettings={{ snapshot: accounts, onSwitch: onSwitchAccount, onAct: onAccountsAct }} /></ErrorBoundary> : null}
+                    {canServe && parsed.surface === 'settings' ? <ErrorBoundary surface="Settings" resetKeys={[parsed.section]}><SettingsSurface data={features} onAction={onFeature} onNavigate={onNavigate} section={parsed.section} providers={providerStatuses(features, snapshot.agents, onProviderLogin)} workspaces={snapshot.workspaces ?? []} remoteConnect={remoteConnect} update={{ state: updaterSays, onCheck: () => updates.check() }} marketplace={marketplace} access={access} accountsSettings={{ snapshot: accounts, onSwitch: onSwitchAccount, onAct: onAccountsAct, onKeepKey: onKeepAccountKey, replaceKeyOf, onReplaceShown: () => setReplaceKeyOf(null), showFailureOf, onFailureShown }} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'browser' ? <ErrorBoundary surface="Browser"><BrowserSurface data={features} onAction={onFeature} onNavigate={onNavigate} onBrowserBounds={onBrowserBounds} /></ErrorBoundary> : null}
 
 
@@ -1345,6 +1391,7 @@ function ShellBody({
                                 readCommits={readCommits}
                                 loadToolOutput={loadToolOutput}
                                 at={parsed.at}
+                                helper={parsed.helper ?? null}
                                 layout={parsed.layout}
                                 selectedId={selectedRowId}
                                 turns={agentDetail.turns}
@@ -1384,9 +1431,9 @@ function ShellBody({
                                 onStopToolCall={readOnly ? undefined : onStopToolCall}
                                 onResumeLimit={readOnly ? undefined : onResumeLimit}
                                 onProviderLogin={scoped ? undefined : onProviderLogin}
+                                onReplaceKey={onReplaceKey}
                                 onFixStart={onFixStart} startInstead={startInstead(agentDetail.session?.failure?.start)}
                                 onAccountRetry={scoped ? undefined : onAccountRetry}
-                                onDesignLogin={scoped ? undefined : onDesignLogin}
                                 onSaveChat={scoped || readOnly ? undefined : onSaveChat}
                                 onMoveNow={scoped ? undefined : onMoveNow}
                                 onStart={readOnly ? undefined : onStartAgent}
@@ -1588,7 +1635,7 @@ function ShellBody({
                         <ChatStrip
                             name={chatThread?.name ?? 'genie'}
                             approvals={chatApproval && !readOnly ? 1 : 0}
-                            waits={chatThread !== null && !readOnly && Boolean(chatRefusal || chatSession?.notSaved || chatSession?.accountPaused || chatSession?.designLogin || (chatSession?.signedOut && !chatSession.failure?.start))}
+                            waits={chatThread !== null && !readOnly && Boolean(chatRefusal || chatSession?.notSaved || chatSession?.accountPaused || chatSession?.keyRefused || (chatSession?.signedOut && !chatSession.failure?.start))}
                             unread={chatThread?.unread ?? 0}
                             working={chatSession?.running === true && chatSession.turnState === 'working' && !chatApproval}
                             hidden={chatPlace === 'over'}
@@ -1635,6 +1682,9 @@ function ShellBody({
                         refs={chatRefs}
                         onOpenAgent={onOpenAgent}
                         onOpenWorkspace={(workspaceId: string) => onNavigate(`genie://workspace/${encodeURIComponent(workspaceId)}`)}
+                        // What its helpers are doing (Tynn #1426); one opens on its own report and steps in the Agent view.
+                        helpers={chatSession?.helpers}
+                        onOpenHelper={(agentId, helperId) => onNavigate(helperRoute(agentId, helperId))}
                         // A piece of mail the chat shows opens the AgentInbox, this chat kept beside it (beta.33 item 18).
                         {...(featureAsk && !scoped ? { onOpenMail: (messageId: string) => openInbox(messageId) } : {})}
                         onRestartAndSend={onRestartAndSend}
@@ -1649,21 +1699,23 @@ function ShellBody({
                         loadAttachment={loadAttachment}
                         onResumeLimit={chatThread && onResumeLimit && !readOnly && chatSession?.limit && chatSession.limit.state !== 'open' ? () => onResumeLimit(chatThread.agentId) : undefined}
                         onProviderLogin={chatThread && onProviderLogin && !scoped && chatSession?.signedOut && !chatSession.failure?.start ? { provider: snapshot.agents.find((a) => a.id === chatThread.agentId)?.provider ?? '', run: () => onProviderLogin(chatThread.agentId) } : undefined}
+                        onReplaceKey={chatThread && onReplaceKey && chatSession?.keyRefused ? { account: chatSession.keyRefused, run: onReplaceKey } : undefined}
                         onFixStart={onFixStart} startInstead={startInstead(chatSession?.failure?.start)}
                         entriesOff={entriesOff} onPutBackEntry={scoped || readOnly ? undefined : onPutBackEntry}
                         notSaved={chatSession?.notSaved ?? null}
                         onSaveChat={scoped || readOnly ? undefined : onSaveChat}
                         onAccountRetry={chatThread && onAccountRetry && !scoped && chatSession?.accountPaused ? () => onAccountRetry(chatThread.agentId) : undefined}
-                        onDesignLogin={chatThread && onDesignLogin && !scoped && chatSession?.designLogin ? () => onDesignLogin(chatThread.agentId) : undefined}
                         onSendAllKept={readOnly ? undefined : onSendAllKept}
                         sending={sendAll ?? null}
                         onSwitchAccount={scoped || readOnly ? undefined : onSwitchToAccount}
+                        onSwitchNow={chatThread && onSwitchNow && !scoped && !readOnly ? () => onSwitchNow(chatThread.agentId) : undefined}
                     />
                     </ShownContext.Provider>
                     </ErrorBoundary>
                 </div>
             </div>
         </div>
+        </WeighContext.Provider>
         </ApprovalsBehindContext.Provider>
         </TynnTooOldContext.Provider>
         </WorkspaceColorsContext.Provider>

@@ -2,18 +2,20 @@ import { COPY_DETAIL_OPTION, deckCopyText, type DeckItem } from './deck.js';
 import { TRUST_DECK_ID } from './gen-ca.js';
 import { ELEVATION_WAITING_DECK_ID } from './elevation-waiting.js';
 import { HOSTS_APPROVAL_DECK_ID, HOSTS_APPROVE_OPTION, HOSTS_LATER_OPTION } from './hosts-approval.js';
-import { MAIN_ERROR_DECK_PREFIX } from './main-errors.js';
+import { MAIN_ERROR_DECK_PREFIX, OPEN_UPDATE_LOG_OPTION, OPEN_UPDATES_OPTION } from './main-errors.js';
+import { HOST_ERROR_DECK_PREFIX } from './host-errors.js';
 import { SITE_REACH_DECK_PREFIX, SITE_REACH_LATER_OPTION, SITE_REACH_OPEN_OPTION, siteReachUrl } from './site-reach.js';
 import { ATTACH_DECK_PREFIX } from './attach-report.js';
 import { LIMIT_NOTICE_DECK_PREFIX } from './limit-alerts.js';
 import { ACCOUNT_STAYS_DECK_PREFIX } from './account-stays.js';
 import { AGENT_WIDER_DECK_PREFIX, widerIn } from './agent-arrivals.js';
 import { PLAYWRIGHT_NOTICE_DECK_PREFIX } from './playwright-managed.js';
-import { PHP_PATCH_DECK_PREFIX } from './php-releases.js';
+import { PHP_PATCH_DECK_PREFIX, PHP_PATCH_RUNTIME_OPTION } from './php-releases.js';
 import { COMPLIANCE_DECK_PREFIX } from './compliance/consent.js';
 import { TYNN_APPROVAL_DECK_PREFIX } from './tynn-approvals.js';
-import { COUNCIL_DECK_PREFIX, COUNCILS_STOPPED_ID } from './council-deck.js';
+import { COUNCIL_DECK_PREFIX, COUNCILS_STOPPED_ID, isCouncilChange } from './council-deck.js';
 import { STALLED_DECK_PREFIX } from './hung-call.js';
+import { MAIL_CLOSED_DECK_ID, MAIL_EMPTY_OPTION } from './mail-closed.js';
 import { NOT_SAVED_DECK_PREFIX, SAVE_CHAT_OPTION } from './not-saved.js';
 import { isAlertUrl, SECURITY_DECK_PREFIX, SECURITY_DISMISS_OPTION, SECURITY_OPEN_OPTION } from './security-notices.js';
 
@@ -62,6 +64,8 @@ export type DeckCommand =
     | { kind: 'playwright-install'; id: string; retry: boolean }
     /** A PHP security patch Genie installed by itself, or could not (main/php-patch-keeper.ts, Tynn #1066): the person has read it. */
     | { kind: 'dismiss-php-patch'; id: string }
+    /** One that waits for a newer Visual C++ runtime (Tynn #1437): install it, then the release. */
+    | { kind: 'php-patch-runtime'; id: string }
     /** A security alert (core/security-notices.ts, Tynn #1118): Open on GitHub opens its page and keeps it; Dismiss puts it away. */
     | { kind: 'open-security-alert'; id: string; url: string }
     | { kind: 'dismiss-security-alert'; id: string }
@@ -73,14 +77,22 @@ export type DeckCommand =
     | { kind: 'agent-wider'; agentId: string; token: string; choice: 'allow' | 'keep' }
     /** A chat that is not being saved (core/not-saved.ts, Tynn #1251): save it now. */
     | { kind: 'save-chat'; agentId: string }
+    /** The agents' mail cannot be opened (core/mail-closed.ts, Tynn #1257): try it now, or start with an empty mailbox. */
+    | { kind: 'open-mail'; empty: boolean }
     /** A turn Genie ended as stalled (core/hung-call.ts, Tynn #855): Stop the agent, Restart it, or put the item away. */
     | { kind: 'stalled-turn'; agentId: string; action: 'stop' | 'restart' | 'dismiss' }
     /** Open an editable issue draft for an internal error; the diagnostic log stays local (#636). */
     | { kind: 'report-main-error'; id: string }
+    /** An error genie-host survived (core/host-errors.ts, Tynn #1362): its log, an issue draft at `url`, or put away for everyone. */
+    | { kind: 'open-host-log'; id: string }
+    | { kind: 'report-host-error'; url: string }
+    | { kind: 'dismiss-host-error'; id: string }
     /** Try again on the item for a host copy that could not be made (Tynn #693): the copy is made now. */
     | { kind: 'retry-host-copy'; id: string }
     /** Open the item's log: an internal error ID selects the window log; other items use lifecycle.log. */
     | { kind: 'open-lifecycle-log'; id?: string }
+    /** Open the launcher's Updates window, for its update that failed (Tynn #1363). */
+    | { kind: 'open-launcher-updates'; id: string }
     | { kind: 'refused'; reason: string };
 
 const refuse = (reason: string): DeckCommand => ({ kind: 'refused', reason });
@@ -192,7 +204,7 @@ export function resolveDeckAnswer(item: DeckItem, optionId: string, note = ''): 
         return refuse(`this question was raised on ${host} and must be answered there`);
     }
     if (item.answer.kind === 'form') return refuse('this question needs the full form; there is no one-click answer');
-    if (!item.answer.options.some((o) => o.id === optionId)) return refuse(`${optionId} is not one of this item’s options`);
+    if (!item.answer.options.some((o) => o.id === optionId)) return refuse((isCouncilChange(item.id) ? item.why : undefined) ?? `${optionId} is not one of this item’s options`);
 
     switch (item.source) {
         case 'agent-question':
@@ -241,17 +253,26 @@ export function resolveDeckAnswer(item: DeckItem, optionId: string, note = ''): 
             }
             // A CHAT THAT IS NOT BEING SAVED (Tynn #1251): its one button, here and in the chat.
             if (item.id.startsWith(NOT_SAVED_DECK_PREFIX) && optionId === SAVE_CHAT_OPTION) return { kind: 'save-chat', agentId: item.id.slice(NOT_SAVED_DECK_PREFIX.length) };
+            if (item.id === MAIL_CLOSED_DECK_ID) return { kind: 'open-mail', empty: optionId === MAIL_EMPTY_OPTION };
             if (item.id.startsWith(PLAYWRIGHT_NOTICE_DECK_PREFIX)) return { kind: 'playwright-install', id: item.id, retry: optionId === 'retry' };
             if (item.id === COUNCILS_STOPPED_ID) return { kind: 'answer-council', id: item.id, optionId, note: '' };
-            if (item.id.startsWith(PHP_PATCH_DECK_PREFIX)) return { kind: 'dismiss-php-patch', id: item.id };
+            if (item.id.startsWith(PHP_PATCH_DECK_PREFIX)) return { kind: optionId === PHP_PATCH_RUNTIME_OPTION ? 'php-patch-runtime' : 'dismiss-php-patch', id: item.id };
             if (item.id.startsWith(SECURITY_DECK_PREFIX)) {
                 if (optionId === SECURITY_OPEN_OPTION) return isAlertUrl(item.link) ? { kind: 'open-security-alert', id: item.id, url: item.link } : refuse('this alert carries no GitHub page to open');
                 if (optionId === SECURITY_DISMISS_OPTION) return { kind: 'dismiss-security-alert', id: item.id };
+            }
+            if (item.id.startsWith(HOST_ERROR_DECK_PREFIX)) {
+                if (optionId === 'open-log') return { kind: 'open-host-log', id: item.id };
+                if (optionId !== 'report') return { kind: 'dismiss-host-error', id: item.id };
+                const link = item.answer.kind === 'inline' ? item.answer.options.find((o) => o.id === optionId)?.link : undefined;
+                return isAlertUrl(link) ? { kind: 'report-host-error', url: link } : refuse('this item carries no issue draft to open');
             }
             if (item.id.startsWith(MAIN_ERROR_DECK_PREFIX)) {
                 // An action that does something (Tynn #693), beside Dismiss.
                 if (optionId === 'retry') return { kind: 'retry-host-copy', id: item.id };
                 if (optionId === 'report') return { kind: 'report-main-error', id: item.id };
+                if (optionId === OPEN_UPDATES_OPTION) return { kind: 'open-launcher-updates', id: item.id };
+                if (optionId === OPEN_UPDATE_LOG_OPTION) return { kind: 'open-lifecycle-log', id: item.id };
                 if (optionId === 'open-log') return { kind: 'open-lifecycle-log', ...(item.answer.kind === 'inline' && item.answer.options.some((o) => o.id === 'report') ? { id: item.id } : {}) };
                 return { kind: 'dismiss-main-error', id: item.id };
             }

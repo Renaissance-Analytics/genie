@@ -1,3 +1,4 @@
+import { withoutSignIn, type AccountMethod } from './accounts.js';
 import type { ClaudeAccountLive } from './claude-accounts.js';
 
 /**
@@ -14,7 +15,7 @@ export interface PaymentFacts {
     /** The plan it last reported. */
     readonly plan?: string | null | undefined;
     /** What the person chose to sign in with. */
-    readonly method?: 'subscription' | 'console' | undefined;
+    readonly method?: AccountMethod | undefined;
 }
 
 /** A plan as the provider names it. Some of Codex's business plans are billed by use, and say so in their name. */
@@ -25,6 +26,8 @@ function planPayment(plan: string | null | undefined): AccountPayment | null {
 }
 
 export function accountPayment({ live, plan, method }: PaymentFacts): AccountPayment {
+    // A cloud account (Tynn #752) and one with an API key (Tynn #1452) bill by use, whoever is signed in anywhere else.
+    if (method === 'cloud' || withoutSignIn({ method })) return 'perUse';
     // Signed in: what the CLI says of THIS sign-in alone. What was chosen or reported before may have been another one.
     if (live?.signedIn === true) {
         if (live.billing === 'apiUsage' || live.method === 'console') return 'perUse';
@@ -55,6 +58,8 @@ export interface PerUseQuestion {
     readonly agents: number;
     /** It has still to be signed in, so it starts after that. */
     readonly afterSignIn?: true;
+    /** What else changes for the agents (Tynn #752), a sentence each. */
+    readonly notes?: readonly string[] | undefined;
 }
 
 export const PAID_PER_USE = 'Paid per use';

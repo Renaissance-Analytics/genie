@@ -635,12 +635,12 @@ function subjectParts(subject: string): Map<string, string> {
     return parts;
 }
 
-/** Why this file is not to be run, or null. Anything but Windows' own "Valid", from Tailscale, is a reason. */
-export function refusalOf(answer: AuthenticodeAnswer): string | null {
+/** Why this file is not to be run, or null. Anything but Windows' own "Valid", from Tailscale (or, Tynn #752, the publisher asked about, by any of its names), is a reason. */
+export function refusalOf(answer: AuthenticodeAnswer, publishers: readonly [string, ...string[]] = [TAILSCALE_PUBLISHER]): string | null {
     if (answer.status !== 'Valid') return `its signature is ${answer.status || 'unreadable'}`;
     const parts = subjectParts(answer.subject ?? '');
-    if (parts.get('CN') === TAILSCALE_PUBLISHER && parts.get('O') === TAILSCALE_PUBLISHER) return null;
-    return `it is signed by ${parts.get('CN') ?? 'nobody it could read'}, not ${TAILSCALE_PUBLISHER}`;
+    if (publishers.some((name) => parts.get('CN') === name && parts.get('O') === name)) return null;
+    return `it is signed by ${parts.get('CN') ?? 'nobody it could read'}, not ${publishers[0]}`;
 }
 
 /**

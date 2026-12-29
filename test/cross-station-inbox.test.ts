@@ -1,10 +1,11 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mintAgentId } from '../src/core/identity.js';
 import { peerParticipant } from '../src/core/cross-station.js';
 import { InboxStore } from '../src/main/inbox-store.js';
+import { rmHome } from './helpers/mail.js';
 
 /*
  * THE INBOX KEEPS MAIL BETWEEN WORKSTATIONS (P9): what this host sent to another station waits in its own inbox until that
@@ -25,7 +26,7 @@ beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'genie-xstation-inbox-'));
     inbox = await InboxStore.open(dir, now);
 });
-afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => { await rmHome(dir, { recursive: true, force: true }); });
 
 describe('mail this host sends to another station', () => {
     it('is kept as queued for that station until it is settled, and survives a restart', async () => {

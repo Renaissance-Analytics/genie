@@ -63,6 +63,8 @@ $Rows = @(
     'packed-tree-client', 'packed-tree-browser', 'packed-tree-host', 'track-manifest', 'launcher-install', 'client-no-host', 'quit-keeps-host',
     'logon',
     'launcher-unit',
+    'full-control', 'shared-listed', 'link-end-date', 'who-has-access', 'only-look', 'title-bar-menus', 'guest-sites', 'guest-mail', 'browser-workstation', 'browser-windows', 'remote-long-chat', 'inbox-answers',
+    'actions-show', 'agent-key-renew-guest', 'mail-closed', 'machine-lock', 'lock-this-machine', 'cloud-never-locks',
     'client-only-update',
     'host-update',
     'host-update-rollback',
@@ -79,7 +81,8 @@ $Rows = @(
 # php-card-shots: a fresh machine installs PHP from the card, then every other supported line from the panel.
 # toolchain-patch (Tynn #1237): a new PHP patch takes the older one's place while its sites are asked ten times a second.
 # mail-html (Tynn #1247): Mailpit's own Windows build is downloaded, and a picture comes from the public internet.
-$OptInRows = @('php-live-shots', 'php-card-shots', 'toolchain-patch', 'mail-html')
+# composer-page (Tynn #1396): Composer installed, updated and brought back from the real getcomposer.org, on php.net's newest 8.4.
+$OptInRows = @('php-live-shots', 'php-card-shots', 'toolchain-patch', 'composer-page', 'mail-html')
 
 if ($List) { $Rows | ForEach-Object { Write-Output $_ }; exit 0 }
 
@@ -352,6 +355,8 @@ function Row-unit-build { Need-Install; Need-Electron; Need-Rust; Run 'npm run b
 # release build, whose size is said. Cargo.lock is copied to ci-out so a run can be read against the crates it built.
 function Row-launcher-unit {
     Need-Rust
+    # Only on ours: one test asks this machine's own Windows Hello (native/launcher/tests/owner_check.rs, Tynn #1193).
+    if ($env:USERNAME -eq 'genie') { $env:GENIE_TEST_MACHINE = '1' }
     Push-Location (Join-Path $Repo 'native\launcher')
     try {
         $lockedArgs = @()
@@ -360,6 +365,15 @@ function Row-launcher-unit {
         Run 'cargo build --release' { cargo build @lockedArgs --release --bin genie }
         Copy-Item 'Cargo.lock' (Join-Path $Out 'launcher-Cargo.lock') -ErrorAction SilentlyContinue
         Write-Output "LAUNCHER SIZE win32 $((Get-Item 'target\release\genie.exe').Length) bytes"
+    } finally {
+        Pop-Location
+    }
+    # composer.exe (Tynn #1396, native/composer): with a stand-in PHP.
+    Push-Location (Join-Path $Repo 'native\composer')
+    try {
+        Run 'cargo test (composer.exe)' { cargo test --locked --no-fail-fast --features test-php }
+        Run 'cargo build --release (composer.exe)' { cargo build --locked --release --bin composer }
+        Write-Output "COMPOSER SIZE win32 $((Get-Item 'target\release\composer.exe').Length) bytes"
     } finally {
         Pop-Location
     }
@@ -441,6 +455,17 @@ function Row-compliance-journey { Need-Build; Need-TestMachine; Run 'compliance-
 function Row-chat-long-lines { Need-Build; Need-TestMachine; Run 'chat-long-lines-cdp' { node scripts/chat-long-lines-cdp.mjs } }
 function Row-php-live-shots { Need-Build; Need-TestMachine; Run 'php-live-shots-cdp' { node scripts/php-live-shots-cdp.mjs } }
 function Row-toolchain-patch { Need-Build; Need-TestMachine; Run 'fetch-caddy' { npx tsx scripts/fetch-caddy.ts }; Run 'toolchain-patch-cdp' { node scripts/toolchain-patch-cdp.mjs } }
+# Composer in the Toolchain (Tynn #1396), against the real getcomposer.org, on a PHP Genie's own installer brings (see scripts/ci/test-php.ts).
+function Row-composer-page {
+    Need-Build; Need-TestMachine
+    $was = $env:CI; $env:CI = 'true'
+    try { Run 'build composer.exe' { node scripts/build-win-composer.mjs } } finally { $env:CI = $was }
+    $dir = Join-Path $env:TEMP "genie-ci-php-$PID"
+    $php = npx tsx scripts/ci/test-php.ts $dir
+    if ($LASTEXITCODE -ne 0) { throw 'no PHP to test Composer with (see test-php above)' }
+    $path = $env:PATH; $env:PATH = "$php;$path"
+    try { Run 'composer-page' { node scripts/ci/counted-row.mjs 'composer-page' node scripts/composer-page-cdp.mjs (Join-Path $Out 'composer-page') } } finally { $env:PATH = $path }
+}
 function Row-php-card-shots { Need-Build; Need-TestMachine; Run 'php-card-shots-cdp' { node scripts/php-live-shots-cdp.mjs --card } }
 function Row-ftq-survives-restart { Need-Build; Need-TestMachine; Run 'ftq-survives-restart-cdp' { node scripts/ftq-survives-restart-cdp.mjs } }
 function Row-trust-step { Need-Build; Need-TestMachine; Run 'trust-step-cdp' { node scripts/trust-step-cdp.mjs } }
@@ -506,6 +531,28 @@ function Row-renderer-crash { Need-Build; Need-TestMachine; Run 'renderer-crash-
 # Update with an agent running drains it around the update and starts it again (scripts/cli-drain-real-cdp.mjs).
 function Row-cli-drain { Need-Build; Need-TestMachine; $env:CLI_DRAIN_CDP_PORT = '9471'; $env:CLI_DRAIN_INSPECT = '9472'; Run 'cli-drain-real-cdp' { node scripts/cli-drain-real-cdp.mjs } }
 # Move workspace with an agent running: it resumes its conversation in the new folder; a junction's target outside is untouched (Tynn #1133).
+# TWO REAL GENIES JOINED OVER THE RELAY (Tynn #1283), as scripts/ci/linux.sh says: each counted, red when no check ran. AFTER THE ROWS
+# THAT PACK THIS FOLDER: one Windows user has one Credential Manager, so two-genies-relay.mjs marks the keyring package in this
+# folder's node_modules, for a machine that is thrown away.
+function Two-Genies([string]$name, [string]$file) { Need-Build; Need-TestMachine; Run $name { node scripts/ci/counted-row.mjs $name node $file (Join-Path $Out $name) } }
+function Row-full-control { Two-Genies 'full-control' 'scripts/full-control-cdp.mjs' }
+function Row-shared-listed { Two-Genies 'shared-listed' 'scripts/shared-listed-cdp.mjs' }
+function Row-link-end-date { Two-Genies 'link-end-date' 'scripts/link-end-date-cdp.mjs' }
+function Row-who-has-access { Two-Genies 'who-has-access' 'scripts/who-has-access-cdp.mjs' }
+function Row-only-look { Two-Genies 'only-look' 'scripts/only-look-cdp.mjs' }
+function Row-title-bar-menus { Two-Genies 'title-bar-menus' 'scripts/title-bar-menus-cdp.mjs' }
+function Row-guest-sites { Two-Genies 'guest-sites' 'scripts/guest-sites-cdp.mjs' }
+function Row-guest-mail { Two-Genies 'guest-mail' 'scripts/guest-mail-cdp.mjs' }
+function Row-browser-workstation { Two-Genies 'browser-workstation' 'scripts/browser-workstation-cdp.mjs' }
+function Row-browser-windows { Two-Genies 'browser-windows' 'scripts/browser-windows-cdp.mjs' }
+function Row-remote-long-chat { Two-Genies 'remote-long-chat' 'scripts/remote-long-chat-cdp.mjs' }
+function Row-inbox-answers { Two-Genies 'inbox-answers' 'scripts/inbox-answers-cdp.mjs' }
+function Row-actions-show { Two-Genies 'actions-show' 'scripts/actions-show-cdp.mjs' }
+function Row-agent-key-renew-guest { Two-Genies 'agent-key-renew-guest' 'scripts/agent-key-renew-guest-cdp.mjs' }
+function Row-mail-closed { Two-Genies 'mail-closed' 'scripts/mail-closed-cdp.mjs' }
+function Row-machine-lock { Two-Genies 'machine-lock' 'scripts/machine-lock-cdp.mjs' }
+function Row-lock-this-machine { Two-Genies 'lock-this-machine' 'scripts/lock-this-machine-cdp.mjs' }
+function Row-cloud-never-locks { Two-Genies 'cloud-never-locks' 'scripts/cloud-never-locks-cdp.mjs' }
 function Row-move-workspace { Need-Build; Need-TestMachine; $env:MOVE_WS_CDP_PORT = '9475'; $env:MOVE_WS_INSPECT = '9476'; Run 'move-workspace-cdp' { node scripts/move-workspace-cdp.mjs } }
 # QUIT KEEPS THE HOST (Tynn #1036, the host split's promise): three agents stream, the REAL window is closed ("Just close the
 # UI") and built again from the tray, then by a second launch, and every agent keeps streaming through it: the same
@@ -793,11 +840,11 @@ function Ceiling([string]$name) {
         'chat-long-lines' { return 480 }
         'compliance-journey' { return 540 }
         'php-live-shots' { return 1200 }
-        'toolchain-patch' { return 1800 }
+        { $_ -in 'toolchain-patch', 'composer-page' } { return 1800 }
         'php-card-shots' { return 3000 }
         'claude-accounts' { return 300 }
         'codex-accounts' { return 540 }
-        'signed-out-says-so' { return 540 }
+        'signed-out-says-so' { return 900 }
         'sound-picker' { return 300 }
         'sound-cues' { return 480 }
         'question-maximize' { return 300 }
@@ -822,6 +869,13 @@ function Ceiling([string]$name) {
         'launcher-self-update' { return 2400 }
         'migrate-single-install' { return 3300 }
         'version-skew' { return 2100 }
+        { $_ -in 'link-end-date', 'title-bar-menus', 'agent-key-renew-guest' } { return 720 }
+        { $_ -in 'shared-listed', 'actions-show' } { return 840 }
+        { $_ -in 'who-has-access', 'browser-workstation', 'browser-windows', 'mail-closed' } { return 960 }
+        { $_ -in 'remote-long-chat', 'inbox-answers' } { return 1020 }
+        { $_ -in 'guest-sites', 'guest-mail', 'lock-this-machine', 'cloud-never-locks' } { return 1080 }
+        { $_ -in 'full-control', 'only-look' } { return 1200 }
+        { $_ -in 'machine-lock' } { return 1320 }
         default { return 600 }
     }
 }
@@ -954,7 +1008,10 @@ function Invoke-Row([string]$name) {
     $timedOut = (Test-Path -LiteralPath $mark -PathType Leaf) -and ((Get-Content -LiteralPath $mark -Raw).Trim() -eq $token) -and ($elapsed -ge $limit - 5)
     if ($timedOut) { $ok = $false }
     $secs = [int]$elapsed
-    if ($ok) { $script:RowVerdict = 'PASS'; $script:RowLine = "ROW $name PASS $secs"; return }
+    # HOW MANY CHECKS THE ROW MADE (scripts/ci/counted-row.mjs): its own line, and on the ROW line for the gate's summary.
+    $counted = @(Select-String -LiteralPath $log -Pattern '^CHECKS \S+ (\d+) ran' -ErrorAction SilentlyContinue)
+    if ($counted.Count -gt 0) { Write-Output $counted[-1].Line }
+    if ($ok) { $script:RowVerdict = 'PASS'; $script:RowLine = "ROW $name PASS $secs$(if ($counted.Count -gt 0) { " ($($counted[-1].Matches[0].Groups[1].Value) checks)" })"; return }
     $script:RowVerdict = 'FAIL'
     if ($timedOut) {
         Write-Output "--- the end of ci-out\$name.log"

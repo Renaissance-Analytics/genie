@@ -141,7 +141,8 @@ export const FAMILIES: Record<string, readonly Row[]> = {
         row('accounts.list', 'refuse'),
         row('accounts.act', 'refuse', [{ kind: 'rename', id: 'acct_1', label: 'Work' }]),
         row('accounts.dismissOffer', 'refuse', ['offer_1']),
-        // The design sign-in and a switch of account (Tynn #896): the provider's own login, the host owner's.
+        row('accounts.keepKey', 'refuse', [{ kind: 'add', label: 'Work key' }, 'made-up-key-1452']),
+        // The design sign-in an older Genie asks for (Tynn #1381), and a switch of account (Tynn #896): the host owner's.
         row('logins.design', 'refuse'),
         row('accounts.switch', 'refuse', ['claude']),
         // The tray's Log in by provider (Tynn #896, 2b-2b): the host owner's too.
@@ -200,6 +201,7 @@ export const FAMILIES: Record<string, readonly Row[]> = {
     'the activity history': [
         row('activityLog.list', 'allow'),
         row('activityLog.see', 'allow', [{ all: true }]),
+        row('activityLog.clear', 'allow', [{ ids: ['cue_1'] }]),
     ],
     // The councils (Tynn #867) hold what agents of other workspaces proposed and voted.
     'the councils': [

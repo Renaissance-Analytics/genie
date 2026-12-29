@@ -1,5 +1,6 @@
 import { hasFullControl } from '../../core/full-control.js';
 import { SETTING_CONTROL, SETTING_ROW, SETTING_WORDS } from './setting-row.js';
+import { listWords, mainOffer, notLookedWords, type FeedLang } from '../../core/language-releases.js';
 import { HostButton } from './HostButton.js';
 import { WhoHasAccess } from './WhoHasAccess.js';
 import type { WhoHasAccessApi } from '../../core/who-has-access.js';
@@ -12,6 +13,7 @@ import { MarketplacePane } from './MarketplacePane.js';
 import type { MarketplaceApi } from '../../core/marketplace.js';
 import { SOUND_FILE_EXTENSIONS } from '../../core/custom-sound.js';
 import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { isTypingTarget } from '../../core/keys.js';
 import { TynnTooOldContext, TynnTooOldNotice } from './TynnTooOldNotice.js';
 import { McpServerPanel } from './McpServerPanel.js';
 import { mcpRetryOf } from './StartHeld.js';
@@ -24,7 +26,7 @@ import { acceleratorFromPress, hotkeyLabel, hotkeyProblem, newPromptId, parsePro
 import { browserRoute, classifyNavigation } from '../../core/browser-policy.js';
 import { mobilePageUrl } from '../../core/mobile.js';
 import { PairGuide } from './PairGuide.js';
-import { isHere, toneLabel, updateTarget, type ToolStatus } from '../../core/toolchain.js';
+import { COULD_NOT_LOOK, isHere, toneLabel, updateTarget, type ToolStatus } from '../../core/toolchain.js';
 import { isLineBound, notBelow, type LineBoundTool } from '../../core/toolchain-update.js';
 import { DOCKER_DAEMON_WORDS } from '../../core/docker-engine.js';
 import { INSTALL_KIND, REMOVE_KIND, cardKeyOfTool, cardOfAction, checkNow, cliFix, copiesWords, formatElapsed, installNote, langView, plainRefusal, toolTitle, unpinnedSitesLine, nextFix, nextInFlight, noVersionWord, patchFor, toolchainActivity, toolchainCards, toolchainProblems, toolchainTally, type InFlight, type LangKey, type ToolCard, type ToolchainProblem } from '../toolchain-view.js';
@@ -40,6 +42,7 @@ import { clientSoundValues } from '../client-sound-settings.js';
 import { LIMIT_ALERTS_SETTING, LIMIT_WINDOW_CHOICES, limitAlertSound, newLimitAlertId, parseLimitAlerts, removeLimitAlert, serializeLimitAlerts, upsertLimitAlert, type LimitWindowChoice, type RateLimitAlert } from '../../core/limit-alerts.js';
 import type { GithubCapability } from '../../core/github.js';
 import type { ActOutcome, FeatureAction, FeatureData, InstallPreview, ProcessLogOpen, FirewallRuleFacts, FirewallRuleView, FrontDoorStatus, HostedSite, RemoteSection, SiteEditing, ToolCheckState, ToolchainRefusal } from '../features.js';
+import { toolchainRefusalOf } from '../features.js';
 import type { KeyringView } from '../../main/linux-keyring.js';
 import { useSiteActions, type SitePending, type SiteRefusal } from '../site-actions.js';
 import { useWorking, type Working } from '../working.js';
@@ -56,6 +59,7 @@ import type { Problem, ServiceForm, SiteFormDefaults } from '../../core/forms.js
 import { chooseEngines, switchActiveWarning, type ServiceInstance } from '../../core/services.js';
 import { INBOX_PAGE, mailpitInboxUrl, opensInInbox } from '../../core/mailpit-name.js';
 import { deleteDataVerdict, soleHolderOf } from '../../core/service-tenancy.js';
+import { useAddress, useSend } from '../typed.js';
 import { AddKnowledgeForm, AddProcessForm, AddServiceForm, AddSiteForm } from './AddForms.js';
 import { RowIconButton, RowMenu } from './RowMenu.js';
 import { siteReach, type SiteReach } from '../../core/site-reach.js';
@@ -71,6 +75,7 @@ import { ProviderLogo } from './ProviderLogo.js';
 import { AccountsSettings, type AccountsSettingsProps } from './AccountsSettings.js';
 import { SWITCH_OFFER_WINDOWS_SETTING } from '../../core/switch-offer.js';
 import { ACTIVE_OUT_SETTING } from '../../core/active-out.js';
+import { SAVE_NOTE_SETTING } from '../../core/save-note.js';
 import { CopyAnnounce, copyWords, useCopyText } from './CopyText.js';
 import { UNLOCK_WORDS } from '../../core/keyring-unlock.js';
 import type { MachineLockView } from '../../core/machine-lock.js';
@@ -842,8 +847,14 @@ export function ProcessLogView({ process: p, log }: { process: NonNullable<Featu
     );
 }
 
+/** The form, open until the host took the process; a no is said in it, with what was filled in still there (Tynn #1287). */
+function AddProcessAsk({ workspaces, onAction, onClose }: { workspaces: readonly { id: string; path: string; name?: string | undefined }[]; onAction: SurfaceProps['onAction']; onClose: () => void }) {
+    const { busy, refused, send } = useSend();
+    return <AddProcessForm workspaces={workspaces} busy={busy} refused={refused} onCancel={onClose} onSubmit={(a) => { void send(() => onAction(a), onClose); }} />;
+}
+
 /** "Add process": a button that opens the labelled form in a modal. The only hook in the Processes tab, kept out of the panel. */
-function AddProcessButton({ workspaces, onAction }: { workspaces: readonly { id: string; path: string; name?: string | undefined }[]; onAction: SurfaceProps['onAction'] }) {
+export function AddProcessButton({ workspaces, onAction }: { workspaces: readonly { id: string; path: string; name?: string | undefined }[]; onAction: SurfaceProps['onAction'] }) {
     const [open, setOpen] = useState(false);
     return (
         <>
@@ -851,7 +862,7 @@ function AddProcessButton({ workspaces, onAction }: { workspaces: readonly { id:
             <Modal open={open} onClose={() => setOpen(false)} size="md">
                 <Modal.Header>Add process</Modal.Header>
                 <Modal.Body>
-                    <AddProcessForm workspaces={workspaces} onCancel={() => setOpen(false)} onSubmit={(a) => { onAction(a); setOpen(false); }} />
+                    <AddProcessAsk workspaces={workspaces} onAction={onAction} onClose={() => setOpen(false)} />
                 </Modal.Body>
             </Modal>
         </>
@@ -1182,6 +1193,16 @@ export function CliRepairAction({ t, install, busy, updating, onAction }: { t: T
     );
 }
 
+/** Where "Up to date" would claim more than Genie knows (Tynn #984): the same words for every tool, then its buttons. */
+function NotLooked({ tool, looked, className = '', children }: { tool: string; looked: NonNullable<ToolCard['looked']>; className?: string; children?: React.ReactNode }) {
+    return (
+        <span data-newest-unknown={tool} className={`flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-[var(--fg-3)] ${className}`}>
+            <span className="min-w-0">{looked.failed ? notLookedWords(looked.at, Date.now()) : 'Looking for newer versions'}</span>
+            {children}
+        </span>
+    );
+}
+
 /** "Up to date", in words: what an up-to-date tool's card says where a button would be (Tynn #1241). */
 function UpToDate({ tool }: { tool: string }) {
     return <span data-up-to-date={tool} className="text-xs text-[var(--fg-3)]">Up to date</span>;
@@ -1194,7 +1215,8 @@ const INSTALL_LINE: Readonly<Record<LineBoundTool, (version: string) => FeatureA
     python: (version) => ({ kind: 'toolchain.installPython', version, consent: true }),
 };
 
-export function ToolUpdateActions({ t, busy, updating, updated, refusal, onAction }: { t: ToolStatus; busy: boolean; updating?: ToolchainData['updating'] | null; updated?: ToolchainData['updated'] | null; refusal?: ToolchainRefusal | null; onAction: SurfaceProps['onAction'] }) {
+export function ToolUpdateActions({ t, looked: unsaid, busy, updating, updated, refusal, onAction }: { t: ToolStatus; looked?: ToolCard['looked']; busy: boolean; updating?: ToolchainData['updating'] | null; updated?: ToolchainData['updated'] | null; refusal?: ToolchainRefusal | null; onAction: SurfaceProps['onAction'] }) {
+    const unsure = t.installed !== null && (t.tone === 'unknown' || (t.tone === 'up-to-date' && unsaid !== undefined)), looked = unsaid ?? { at: t.notLooked?.at ?? null, failed: true };
     const update = (version?: string) => onAction({ kind: 'toolchain.update', tool: t.tool, ...(version ? { version } : {}) });
     if (updating && updating.tool === t.tool) {
         return (
@@ -1223,13 +1245,14 @@ export function ToolUpdateActions({ t, busy, updating, updated, refusal, onActio
                 <Button type="button" size="sm" color={t.tone === 'security-update' ? 'red' : 'blue'} className="ml-auto" disabled={off} data-action="toolchain-update" data-version={primary} onClick={() => update(primary)}>
                     {t.product ? `Update ${t.product.name} to ${primary}` : `Update to ${primary}`}
                 </Button>
-            ) : t.tone === 'up-to-date' ? <UpToDate tool={t.tool} /> : ahead !== null ? (
+            ) : t.tone === 'up-to-date' && !unsure ? <UpToDate tool={t.tool} /> : ahead !== null ? (
                 <span data-newest-ahead={t.tool} className="ml-auto text-xs text-[var(--fg-3)]">{`${ahead} is out; Genie cannot install it yet`}</span>
-            ) : t.tone === 'unknown' && t.installed !== null ? (
-                <span data-newest-unknown={t.tool} className="ml-auto flex flex-wrap items-center gap-1.5 text-xs text-[var(--fg-3)]">
-                    <span>Newest version not known</span>
+            ) : t.noSource ? (
+                <span data-no-source={t.tool} className="min-w-0 text-xs text-[var(--fg-3)]">Genie does not look for newer versions of this copy.</span>
+            ) : unsure ? (
+                <NotLooked tool={t.tool} looked={looked} className="ml-auto">
                     <Button type="button" size="xs" disabled={off} data-action="toolchain-check-tool" onClick={() => onAction({ kind: 'toolchain.checkUpdates', tool: t.tool })}>Check now</Button>
-                </span>
+                </NotLooked>
             ) : null}
             {installLine && secondary !== undefined ? (
                 <Button type="button" size="sm" variant="ghost" disabled={off} data-action="toolchain-install-line" data-version={secondary} onClick={() => onAction(installLine)}>
@@ -1339,6 +1362,15 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
     const [inFlight, setInFlight] = useState<InFlight | null>(null);
     // `undefined`: nothing chosen yet; `null`: the person closed the panel; a key: the tool they chose.
     const [chosen, setChosen] = useState<string | null | undefined>(initial ?? undefined);
+    // The action the host answered last, until its refusal is seen: in this snapshot, or in a later one where a push overtook the answer.
+    const [answered, setAnswered] = useState<FeatureAction | null>(null);
+    useEffect(() => {
+        const refusal = answered ? toolchainRefusalOf(answered, data) : null;
+        // Tynn #1437: said in that tool's panel and nowhere on its card, so the panel opens, also when it was closed or another's is open.
+        if (refusal?.version === undefined) return;
+        setChosen(cardKeyOfTool(refusal.tool));
+        setAnswered(null);
+    }, [answered, data]);
     const [now, setNow] = useState(() => Date.now());
     // A removal shows on its row from the click (Tynn #1238), and goes on showing if the panel is closed and opened again.
     const working = useWorking();
@@ -1346,7 +1378,9 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
         if (action.kind === 'toolchain.update') setPending({ tool: action.tool, ...(action.version ? { version: action.version } : {}) });
         const card = cardOfAction(action);
         if (card !== null && action.kind !== 'toolchain.setDefault' && action.kind !== 'toolchain.login') setInFlight({ card, at: Date.now(), started: false });
-        return act(action);
+        const answer = act(action);
+        void Promise.resolve(answer).then(() => setAnswered(action), () => { /* thrown: said by whoever asked */ });
+        return answer;
     };
     const updating = tc?.updating ?? (pending ? { ...pending, step: 'Starting' } : null);
     const running = busy !== null || updating !== null;
@@ -1379,10 +1413,32 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
     // The panel opens when the person chooses a tool, and only then (Tynn #1062): at the owner's window size a panel that
     // opened by itself took the cards' room before anything was asked of it.
     // One exception: a refused action on a language's version is said in that language's panel, so the panel opens for it
-    // (a "Fix N problems" run starts such an install from the strip, with no panel open) unless the person closed it.
+    // (a "Fix N problems" run starts such an install from the strip, with no panel open). Closed after that, it stays closed.
     const refusedCard = (tc?.refusals ?? []).map((r) => (r.version !== undefined ? cardKeyOfTool(r.tool) : null)).find((key) => key !== null && cards.some((c) => c.key === key)) ?? null;
     const selectedKey = typeof chosen === 'string' && cards.some((c) => c.key === chosen) ? chosen : chosen === undefined ? refusedCard : null;
     const selectedCard = cards.find((c) => c.key === selectedKey) ?? null;
+    // It closes as any other thing over a page does (Tynn #1396): with Escape, unless that was for a text or a menu, and with a
+    // click beside it that is for nothing else.
+    const panelOpen = selectedCard !== null;
+    const surface = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        if (!panelOpen) return undefined;
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key !== 'Escape' || e.defaultPrevented || isTypingTarget(e.target instanceof HTMLElement ? e.target : null)) return;
+            e.preventDefault();
+            setChosen(null);
+        };
+        const onBeside = (e: MouseEvent) => {
+            if (!(e.target instanceof Element) || surface.current?.contains(e.target) !== true) return;
+            if (e.target.closest('[data-toolchain-aside],[data-tool-card],[data-toolchain-problems],a,button,input,select,summary,label') === null && (getSelection()?.toString() ?? '') === '') setChosen(null);
+        };
+        window.addEventListener('keydown', onKey);
+        document.addEventListener('click', onBeside);
+        return () => {
+            window.removeEventListener('keydown', onKey);
+            document.removeEventListener('click', onBeside);
+        };
+    }, [panelOpen]);
     const checkRows = tc?.checkRun?.rows ?? {};
     // A refused or failed action, drawn on the card it was for (who or what is busy, verbatim); a language version's goes to
     // its panel, and one for a tool with no card (a prerequisite such as vcredist) is said above the cards, never dropped.
@@ -1395,9 +1451,10 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
         return null;
     };
     const tally = toolchainTally(groups, problems);
+    const machinePath = tc?.machinePath ? <div className="mx-4 mt-3 overflow-hidden @min-[440px]:mx-6 rounded-xl border border-[var(--border-1)] bg-[var(--bg-1)]"><MachinePathCard mp={tc.machinePath} busy={busy !== null} onAction={onAction} refusal={refusals.find((r) => r.tool === 'machine-path')?.reason ?? null} /></div> : null;
     return (
         // ONE TITLE (Tynn #1062): Settings already heads this page "Toolchain"; the surface brings only its toolbar.
-        <div data-surface="toolchain" className="@container flex h-full min-h-0 flex-1 flex-col">
+        <div ref={surface} data-surface="toolchain" className="@container flex h-full min-h-0 flex-1 flex-col">
             <div data-toolchain-toolbar="" className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-2 border-b border-[var(--border-1)] px-4 py-2.5 @min-[440px]:gap-x-3 @min-[440px]:px-6">
                 {tc !== null ? <ToolchainTallies tally={tally} /> : null}
                 {/* ONE GROUP, KEPT TOGETHER ON THE RIGHT (Tynn #1066): "Checked just now" growing into "Checked 8m ago" wrapped
@@ -1427,7 +1484,8 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
                             <RefusalLine key={r.tool} reason={r.reason} attrs={{ 'data-tool-refusal': r.tool }} className="mx-4 mt-3 @min-[440px]:mx-6" busy={running} {...(r.tool in INSTALL_KIND ? { onInstall: (version: string) => { void onAction({ kind: INSTALL_KIND[r.tool as LangKey], version, consent: true } as FeatureAction); } } : {})} />
                         ))}
                         {problems.length > 0 ? <ProblemsStrip problems={problems} busy={running} onAction={onAction} onOpen={setChosen} /> : null}
-                        {tc.machinePath ? <div className="mx-4 mt-3 overflow-hidden @min-[440px]:mx-6 rounded-xl border border-[var(--border-1)] bg-[var(--bg-1)]"><MachinePathCard mp={tc.machinePath} busy={busy !== null} onAction={onAction} refusal={refusals.find((r) => r.tool === 'machine-path')?.reason ?? null} /></div> : null}
+                        {machinePath}
+                        {tally.notLooked.length > 0 ? <p data-not-looked={tally.notLooked.length} className="mx-4 mt-3 text-xs text-[var(--fg-3)] @min-[440px]:mx-6">{`Could not look for newer versions of ${tally.notLooked.length === 1 ? tally.notLooked[0] : `${tally.notLooked.length} tools`}.`}</p> : null}
                         {groups.map((g) => (
                             <section key={g.group} data-card-group={g.group} className="px-4 @min-[440px]:px-6">
                                 <h3 className="mb-2 mt-4 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-3)]">
@@ -1461,6 +1519,8 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
                             {/* Tynn #1066: where the cards are hidden by the panel, what "need you" counts is still named here. */}
                             {problems.length > 0 ? <div data-toolchain-aside-problems="" className="pb-1 @min-[860px]:hidden"><ProblemsStrip problems={problems} busy={running} onAction={onAction} onOpen={setChosen} /></div> : null}
                             <ToolPanel card={selectedCard} tc={tc} busy={busy !== null} check={selectedCard.lang ? checkRows[selectedCard.lang] : undefined} working={working} onAction={onAction} onClose={() => setChosen(null)} />
+                            {/* Tynn #1396: where the cards are hidden by the panel, no button of the page goes with them. */}
+                            {machinePath ? <div data-toolchain-aside-path="" className="pb-4 @min-[860px]:hidden">{machinePath}</div> : null}
                         </aside>
                     ) : null}
                 </div>
@@ -1596,6 +1656,9 @@ function RefusalLine({ reason, attrs, className = '', busy = false, onInstall, o
     );
 }
 
+/** A button and its lock, which no line breaks apart (Tynn #752). */
+const WITH_LOCK = 'inline-flex max-w-full shrink-0 items-center gap-1.5';
+
 /**
  * AN INSTALL THAT ASKS FOR THE PASSWORD: a lock, named for a screen reader and on hover (Tynn #1062: the words "asks
  * once" and "no password" beside every button were noise). Genie's own installs never ask, and show nothing.
@@ -1676,12 +1739,15 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
         : null;
     const note = installNote(install);
     // The system's package (pacman, Tynn #968), beside Genie's own build, for a language Genie manages no version of yet.
-    const sys = !t && card.systemTool && missing && install && 'label' in install ? card.systemTool : null;
+    // Go and Rust have one card for both copies: Genie's own comes first there too, and asks for no password (Tynn #984).
+    const ownFirst = card.primary?.kind === 'install' ? t?.tool : undefined;
+    const system = t ? ownFirst : card.systemTool;
+    const sys = system && missing && install && 'label' in install ? system : null;
     const systemInstall = sys ? (
-        <>
+        <span className={WITH_LOCK}>
             <Button type="button" size="sm" data-action="toolchain-install" data-install-system={sys} title={install && 'label' in install ? install.label : undefined} disabled={busy} onClick={() => onAction({ kind: 'toolchain.install', tool: sys, consent: true })}>{`Install system ${card.title}`}</Button>
-            <AsksPassword data-install-note={sys} />
-        </>
+            {note ? <AsksPassword data-install-note={sys} /> : null}
+        </span>
     ) : null;
     // The versions beside the one in use, said once each ("Also 8.3.26"); the one in use is on the line under the name.
     const others = card.chips.filter((c) => c.version !== card.version);
@@ -1689,7 +1755,9 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
     // "system 3.13.15" did not say which copy it installs).
     const genies = (label: string) => (card.inUse === 'system' || sys ? label.replace(/^Install /, "Install Genie's ") : label);
     let actions: React.ReactNode = null;
-    if (t && t.tone === 'broken') {
+    if (t?.checking) {
+        actions = <span data-still-checking={t.tool} role="status" className="text-xs text-[var(--fg-3)]">Still checking</span>;
+    } else if (t && t.tone === 'broken') {
         actions = <span data-card-primary={t.missing ? 'install' : 'repair'} className="contents"><CliRepairAction t={t} install={install} busy={busy} updating={updating} onAction={onAction} /></span>;
     } else if (t && t.unanswered) {
         // `unchecked` (Tynn #1259): whether it is there is not known, so an install is never offered for it.
@@ -1714,16 +1782,16 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
         const offered = updateTarget(t) !== null || t.upgrade !== undefined || t.tone === 'unknown';
         actions = (
             <>
-                <span data-card-primary="update" className="contents"><ToolUpdateActions t={t} busy={busy} updating={updating} updated={updated} refusal={refusal} onAction={onAction} /></span>
+                <span data-card-primary="update" className="contents"><ToolUpdateActions t={t} looked={card.looked} busy={busy} updating={updating} updated={updated} refusal={refusal} onAction={onAction} /></span>
                 {offered ? null : versionsButton}
             </>
         );
-    } else if (t && t.installed === null) {
+    } else if (t && t.installed === null && card.primary?.kind !== 'install' && !(card.unread && !(install && 'label' in install))) {
         actions = install && 'label' in install ? (
-            <>
+            <span className={WITH_LOCK}>
                 <Button type="button" size="sm" color={card.key === 'docker' ? 'red' : 'blue'} data-card-primary="install" data-action="toolchain-install" disabled={busy} title={install.label} onClick={() => onAction({ kind: 'toolchain.install', tool: t.tool, consent: true })}>Install</Button>
                 {note ? <AsksPassword data-install-note={t.tool} /> : null}
-            </>
+            </span>
         ) : install ? (
             <span data-install-refused={t.tool} className="text-xs text-[var(--fg-3)]">{install.refused}</span>
         ) : null;
@@ -1746,10 +1814,28 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
                 {systemInstall}
             </>
         );
+    } else if (card.unread) {
+        const lang = card.lang!;
+        actions = (
+            <>
+                <HostButton type="button" size="sm" color="blue" action="toolchain.read-versions" of={lang} data-card-primary="read-versions" disabled={busy} run={() => onAction({ kind: 'toolchain.readVersions', lang: lang as FeedLang })}>Try again</HostButton>
+                {systemInstall}
+            </>
+        );
     } else if (card.refused) {
         actions = <><span data-card-refused={card.key} className="text-xs text-[var(--fg-3)]">{card.refused}</span>{systemInstall}</>;
     } else if (systemInstall) {
         actions = systemInstall;
+    } else if (card.looked) {
+        const lang = card.lang;
+        actions = (
+            <>
+                <NotLooked tool={card.key} looked={card.looked}>
+                    {lang !== null && card.looked.failed ? <HostButton type="button" size="xs" action="toolchain.read-versions" of={lang} data-card-read-versions={lang} disabled={busy} run={() => onAction({ kind: 'toolchain.readVersions', lang })}>Try again</HostButton> : null}
+                </NotLooked>
+                {versionsButton}
+            </>
+        );
     } else {
         // The system's copy, and nothing newer of Genie's on its line (Tynn #1239): it is up to date.
         actions = <>{card.inUse === 'system' && card.state === 'ok' ? <UpToDate tool={card.key} /> : null}{versionsButton}</>;
@@ -1762,7 +1848,7 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
             data-selected={selected ? 'true' : 'false'}
             className={`relative flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border px-3 py-2 @min-[440px]:min-h-28 @min-[440px]:flex-col @min-[440px]:flex-nowrap @min-[440px]:items-stretch @min-[440px]:gap-2 @min-[440px]:rounded-xl @min-[440px]:p-3 ${missing ? 'border-dashed border-[var(--border-1)] bg-transparent' : 'border-[var(--border-1)] bg-[var(--bg-1)]'} ${selected ? 'border-[var(--primary)] ring-1 ring-[var(--primary)]' : ''}`}
         >
-            <Button type="button" variant="ghost" data-select-tool={card.key} aria-pressed={selected} className="h-auto min-w-0 flex-1 justify-start gap-2.5 p-0 text-left hover:bg-transparent @min-[440px]:flex-none @min-[440px]:pr-6" onClick={onSelect}>
+            <Button type="button" variant="ghost" data-select-tool={card.key} aria-pressed={selected} className="h-auto min-w-0 flex-auto justify-start gap-2.5 p-0 text-left hover:bg-transparent @min-[440px]:flex-none @min-[440px]:pr-6" onClick={onSelect}>
                 <ToolLogo tool={card.key} />
                 <span className="flex min-w-0 flex-col gap-0.5">
                     <span className="text-sm font-semibold text-[var(--fg-1)]">{card.title}</span>
@@ -1782,7 +1868,7 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
                 <span data-tool-copies={t.tool} title={`Used: ${t.copies!.path}\nOthers:\n${t.copies!.others.join('\n')}`} className="w-full text-[11px] text-[var(--fg-3)]">{copiesWords(t.copies)}</span>
             ) : null}
             {/* One that could not be checked says so above, and why below. */}
-            {check && !(t?.unchecked && check.state === 'failed') ? <CheckStateMark tool={t?.tool ?? card.key} check={check} /> : null}
+            {check && !(check.state === 'failed' && (t?.unchecked || (card.looked && check.reason === COULD_NOT_LOOK))) ? <CheckStateMark tool={t?.tool ?? card.key} check={check} /> : null}
             {/* A SECURITY UPDATE is not a badge colour away from "update available" (PHP2Shell, 2026-10-22): the danger colour, and the advisory in words. */}
             {t?.tone === 'security-update' ? <span data-tool-security={t.tool} className="self-start rounded-md bg-[var(--danger)] px-1.5 py-0.5 text-xs font-medium text-white">{toneLabel(t.tone, t.noFixes)}</span> : null}
             {t?.advisory ? <span data-tool-advisory={t.tool} className="w-full text-xs text-[var(--danger)]">{t.advisory}</span> : null}
@@ -1865,10 +1951,12 @@ function ToolPanel({ card, tc, busy, check, working, onAction, onClose }: { card
                 <LanguagePanel lang={card.lang} view={view} kept={tc.kept ?? {}} current={current} busy={busy} check={check} working={working} onAction={onAction} refusals={(tc.refusals ?? []).filter((r) => r.tool === card.lang && r.version !== undefined)} />
             ) : card.key === 'playwright' && tc.playwright ? (
                 <PlaywrightBrowsers playwright={tc.playwright} busy={busy} onAction={onAction} refusals={(tc.refusals ?? []).filter((r) => r.tool === 'playwright')} />
+            ) : card.key === 'composer' && tc.composer ? (
+                <ComposerPanel composer={tc.composer} busy={busy} onAction={onAction} />
             ) : (
                 <section data-tool-panel={card.key} className="flex flex-col gap-1 px-5 py-3.5 text-sm">
                     <h4 className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-3)]">On this machine</h4>
-                    <p className="text-[var(--fg-2)]">{card.tool?.unchecked ? `Genie could not check ${card.title}.` : card.tool?.installed ? `${card.title} ${card.tool.installed}` : card.tool && isHere(card.tool) ? `${card.title} is on this machine.` : `${card.title} is not on this machine.`}</p>
+                    <p className="text-[var(--fg-2)]">{card.tool?.checking && card.tool.installed === null ? `Genie is still checking ${card.title}.` : card.tool?.unchecked ? `Genie could not check ${card.title}.` : card.tool?.installed ? `${card.title} ${card.tool.installed}` : card.tool && isHere(card.tool) ? `${card.title} is on this machine.` : `${card.title} is not on this machine.`}</p>
                     {card.tool?.product ? <p className="text-xs text-[var(--fg-3)]">{`${card.tool.product.name} ${card.tool.product.installed}`}</p> : null}
                     {card.tool?.latest && card.tool.latest !== (card.tool.product?.installed ?? card.tool.installed) ? <p className="text-xs text-[var(--fg-3)]">Newest: {card.tool.latest}</p> : null}
                     {card.tool?.source ? <p className="text-xs text-[var(--fg-3)]">Updates from {card.tool.source}.</p> : null}
@@ -1890,6 +1978,7 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
     // Genie's own copy for whoever wants it, and never one below the version in use (Tynn #1239).
     const addable = view.available.filter((a) => !a.installed && notBelow(lang, current ?? view.system?.version ?? null, a.version));
     const attr = (suffix: string, value: string | number) => ({ [`data-${lang}-${suffix}`]: String(value) });
+    const stands = listWords(view.list, Date.now());
     return (
         <section {...attr('versions', view.managed.length)} className="flex flex-col gap-1.5 px-5 py-3.5">
             <h4 className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-3)]">
@@ -1954,6 +2043,12 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
             )}
             {/* THE FLOOR (PHP2Shell, core/php-advisories.ts): a version under it says so in red, beside the number — never a quiet "update available". */}
             {lang === 'php' && view.system?.advisory ? <p data-php-system-advisory="" className="text-xs text-[var(--danger)]">{view.system.advisory}</p> : null}
+            {stands !== null ? (
+                <div data-list-stands={lang} role="status" className="flex flex-wrap items-center gap-2 text-xs text-[var(--warning)]">
+                    <span className="min-w-0 flex-1 basis-48">{stands}</span>
+                    <HostButton type="button" size="sm" action="toolchain.read-versions" of={lang} data-read-versions={lang} disabled={busy} run={() => onAction({ kind: 'toolchain.readVersions', lang: lang as FeedLang })}>Try again</HostButton>
+                </div>
+            ) : null}
             {view.installRefused ? (
                 <p {...attr('install-refused', '')} className="text-xs text-[var(--fg-3)]">{view.installRefused}{copy.refusedDot ? '.' : ''}</p>
             ) : addable.length > 0 ? (
@@ -1983,12 +2078,13 @@ function RemoveVersion({ name, version, what, working, held, busy, onRemove }: {
     );
 }
 
-/** INSTALL ANOTHER VERSION: the versions this release offers in a select, and one Install — the click is the consent. */
-function InstallAnother({ lang, addable, busy, onAction }: { lang: LangKey; addable: ReadonlyArray<{ readonly version: string; readonly line?: number }>; busy: boolean; onAction: SurfaceProps['onAction'] }) {
+/** INSTALL ANOTHER VERSION: the versions there are in a select, and one Install — the click is the consent. One whose line ended says so. */
+function InstallAnother({ lang, addable, busy, onAction }: { lang: LangKey; addable: ReadonlyArray<{ readonly version: string; readonly line?: number; readonly note?: string }>; busy: boolean; onAction: SurfaceProps['onAction'] }) {
     const copy = LANG_COPY[lang];
-    const newest = lang === 'java' ? [...addable].sort((a, b) => (b.line ?? 0) - (a.line ?? 0))[0]!.version : addable[0]!.version;
+    const newest = mainOffer(lang, addable)!.version;
     const [picked, setPicked] = useState(newest);
     const version = addable.some((a) => a.version === picked) ? picked : newest;
+    const note = addable.find((a) => a.version === version)?.note;
     return (
         <div data-install-another={lang} className="mt-1 flex flex-wrap items-center gap-2">
             <Select
@@ -1999,6 +2095,7 @@ function InstallAnother({ lang, addable, busy, onAction }: { lang: LangKey; adda
                 className="w-40"
             />
             <Button size="sm" type="button" color="blue" {...{ [`data-${lang}-install`]: version }} disabled={busy} title={`From ${copy.source}`} onClick={() => onAction({ kind: INSTALL_KIND[lang], version, consent: true } as FeatureAction)}>Install</Button>
+            {note !== undefined ? <p data-version-note={version} className="basis-full text-xs text-[var(--fg-3)]">{note}</p> : null}
         </div>
     );
 }
@@ -2093,6 +2190,54 @@ function PlaywrightBrowsers({ playwright, busy, onAction, refusals = [] }: { pla
     );
 }
 
+/** Composer (Tynn #1396): Genie's own, the other copies by their folder, and the old aliases that go past it, each taken out on its own yes. */
+function ComposerPanel({ composer, busy, onAction }: { composer: NonNullable<ToolchainData['composer']>; busy: boolean; onAction: SurfaceProps['onAction'] }) {
+    const heading = 'mb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-3)]';
+    const path = 'break-all font-mono text-xs text-[var(--fg-2)]';
+    return (
+        <div data-tool-panel="composer" className="flex flex-col divide-y divide-[var(--border-1)] text-sm">
+            <section className="flex flex-col items-start gap-1 px-5 py-3.5">
+                <h4 className={heading}>On this machine</h4>
+                {composer.version !== null ? (
+                    <p className="text-[var(--fg-2)]">Installed by Genie, which keeps it new by itself.</p>
+                ) : (
+                    <>
+                        <p className="text-[var(--fg-2)]">{composer.others.length > 0 ? 'This one is not Genie’s. Genie’s own comes beside it and is kept new.' : 'There is no Composer here yet.'}</p>
+                        {composer.refused ? <p data-composer-refused="" className="text-xs text-[var(--warning)]">{`Genie could not install its own: ${composer.refused}.`}</p> : null}
+                        <HostButton type="button" size="sm" color="blue" action="toolchain.composer-install" className="mt-1" data-composer-install="" disabled={busy} run={() => onAction({ kind: 'toolchain.install', tool: 'composer', consent: true })}>
+                            {composer.others.length > 0 ? 'Use Genie’s instead' : 'Install'}
+                        </HostButton>
+                    </>
+                )}
+            </section>
+            {composer.others.length > 0 ? (
+                <section className="flex flex-col gap-1 px-5 py-3.5">
+                    <h4 className={heading}>{composer.others.length === 1 ? 'Another copy' : 'Other copies'}</h4>
+                    {composer.others.map((other) => <p key={other} data-composer-other={other} className={path}>{other}</p>)}
+                    <p className="text-xs text-[var(--fg-3)]">{composer.version !== null ? 'Genie runs its own first; ' : ''}{composer.others.length === 1 ? `${composer.version !== null ? 'this' : 'This'} one is left as it is.` : `${composer.version !== null ? 'these' : 'These'} are left as they are.`}</p>
+                </section>
+            ) : null}
+            {composer.aliases.length > 0 ? (
+                <section data-composer-aliases={composer.aliases.length} className="flex flex-col gap-3 px-5 py-3.5">
+                    <h4 className={heading}>{composer.aliases.length === 1 ? 'An old alias goes past it' : 'Old aliases go past it'}</h4>
+                    {composer.aliases.map((a) => (
+                        <div key={`${a.file}:${a.line}`} data-composer-alias={`${a.file}:${a.line}`} className="flex flex-col items-start gap-1">
+                            <p className={path}>{a.file}, line {a.line}</p>
+                            <code className="max-w-full break-all rounded bg-[var(--bg-2)] px-1.5 py-0.5 font-mono text-xs">{a.text}</code>
+                            {a.removable ? (
+                                <>
+                                    <p className="text-xs text-[var(--fg-3)]">The file as it is now is kept as <span className="break-all font-mono">{a.copy}</span></p>
+                                    <HostButton type="button" size="sm" action="toolchain.composer-alias" of={`${a.file}:${a.line}`} data-composer-alias-remove={`${a.file}:${a.line}`} disabled={busy} run={() => onAction({ kind: 'toolchain.composerAlias', file: a.file, text: a.text, consent: true })}>Remove this line</HostButton>
+                                </>
+                            ) : <p className="text-xs text-[var(--fg-3)]">This line does more than that, so it is yours to change.</p>}
+                        </div>
+                    ))}
+                </section>
+            ) : null}
+        </div>
+    );
+}
+
 /**
  * YOUR TERMINALS (plan TC3b; the owner's decision 3): Genie's defaults on the machine's own PATH, once, with consent.
  * Before anything changes it says EXACTLY what would — the entries, and where — and after, where it is, with Undo.
@@ -2103,9 +2248,16 @@ function MachinePathCard({ mp, busy, onAction, refusal }: { mp: NonNullable<NonN
         // button that names what it does. Where it is set, and what it adds, are the button's tooltip, never text.
         <section data-machine-path={mp.applied ? 'on' : 'off'} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3.5 py-2.5 text-sm">
             <Icon name="square-terminal" size="sm" className="shrink-0 text-[var(--fg-3)]" />
-            <span className="min-w-0 flex-1">
+            <span className="min-w-0 flex-1 basis-48">
                 {mp.applied ? 'Terminals outside Genie use these versions too.' : "Only Genie's own terminals and agents use these versions."}
+                {mp.applied && mp.missing ? ' Not Composer yet.' : null}
             </span>
+            {/* Tynn #1396: turned on before Genie had a Composer of its own. Never added without this press. */}
+            {mp.applied && mp.missing ? (
+                <HostButton size="sm" type="button" color="blue" action="toolchain.machine-path" of="add" data-machine-path-add="" disabled={busy} title={`Adds ${mp.missing.join(', ')} to the front of ${mp.where.join(', ')}; nothing else changes`} run={() => onAction({ kind: 'toolchain.machinePath', apply: true, consent: true })}>
+                    Add Composer
+                </HostButton>
+            ) : null}
             {mp.applied ? (
                 <Button size="sm" type="button" data-machine-path-undo="" disabled={busy} title={`Takes Genie's versions back out of ${mp.where.join(', ')}; nothing else changes`} onClick={() => onAction({ kind: 'toolchain.machinePath', apply: false })}>
                     Stop using them outside Genie
@@ -2222,7 +2374,7 @@ function SettingControl({ def, value, onAction, customPath }: { def: SettingDef;
     return <Input defaultValue={String(value)} onBlur={(e) => onAction({ kind: 'settings.set', key: def.key, value: e.target.value })} aria-label={def.label} />;
 }
 
-export function SettingsSurface({ data, onAction, onNavigate, section, workspaces = [], remoteConnect, query, update, providers, marketplace, accountsSettings, access }: SurfaceProps & { section: SectionId | null; access?: WhoHasAccessApi | undefined; remoteConnect?: RemoteConnectProps | undefined; query?: string | undefined; update?: UpdateCheckProps | undefined; providers?: readonly ProviderStatus[] | undefined; marketplace?: MarketplaceApi | undefined; accountsSettings?: Pick<AccountsSettingsProps, 'snapshot' | 'onSwitch' | 'onAct'> | undefined }) {
+export function SettingsSurface({ data, onAction, onNavigate, section, workspaces = [], remoteConnect, query, update, providers, marketplace, accountsSettings, access }: SurfaceProps & { section: SectionId | null; access?: WhoHasAccessApi | undefined; remoteConnect?: RemoteConnectProps | undefined; query?: string | undefined; update?: UpdateCheckProps | undefined; providers?: readonly ProviderStatus[] | undefined; marketplace?: MarketplaceApi | undefined; accountsSettings?: Pick<AccountsSettingsProps, 'snapshot' | 'onSwitch' | 'onAct' | 'onKeepKey' | 'replaceKeyOf' | 'onReplaceShown' | 'showFailureOf' | 'onFailureShown'> | undefined }) {
     const values = data.settings.values;
     // Who has access is this machine's own (Tynn #1292): a window that shows another machine has no such page.
     const active: SectionId = section === 'access' && !access ? 'remote' : section ?? 'general';
@@ -2261,8 +2413,9 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
                     Sidebar, embedded in the page; its items sit left, the page on screen is aria-current="page", and they ring on
                     keyboard focus only. The Sidebar draws the <nav aria-label="Settings"> itself (`navLabel`), and `keyboardNav` makes
                     the items one tab stop that Up / Down / Home / End move through. The search box sits above it, outside the nav. */}
-                <div data-settings-sidebar="" className={`flex shrink-0 flex-col gap-3 overflow-auto border-r border-[var(--border-1)] py-3 ${narrow ? 'w-14 px-1.5' : 'w-56 px-2'}`}>
+                <div data-settings-sidebar="" className={`flex shrink-0 flex-col gap-3 overflow-auto border-r border-[var(--border-1)] py-3 ${narrow ? 'w-16 [scrollbar-gutter:stable_both-edges]' : 'w-56 px-2'}`}>
                     {narrow ? null : <Input data-settings-search type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search settings" leading={<Icon name="search" size="xs" />} />}
+                    {/* Folded, Fancy's sidebar is 64 px wide unless it is told to take its column's width (Tynn #1317). */}
                     <Sidebar embedded navLabel="Settings" keyboardNav collapsed={narrow} className="w-full">
                         {navGroupsFor(access !== undefined).map((g) => (
                             <div key={g.label} data-settings-nav-group={g.label} className={narrow ? 'mb-2 border-b border-[var(--border-1)] pb-2 last:mb-0 last:border-b-0' : 'mb-3 last:mb-0'}>
@@ -2332,7 +2485,7 @@ export function SettingsSurface({ data, onAction, onNavigate, section, workspace
                             {active === 'appearance' ? <SetSection title="Appearance" desc="How Genie looks on this device.">{rows('appearance')}</SetSection> : null}
                             {active === 'tynn' ? <SetSection title="Tynn" desc="Optional: identity, your projects, and IssueWatch. Genie is fully usable signed out." data-settings-tynn=""><TynnBlock integrations={data.integrations} onAction={onAction} /></SetSection> : null}
                             {active === 'github' ? <SetSection title="GitHub" desc="Sign in to the Genie AOS app: who you are on GitHub, where the app is installed, and what it may do there." data-settings-github=""><GithubBlock integrations={data.integrations} onAction={onAction} /></SetSection> : null}
-                            {active === 'providers' ? <SetSection title="Providers" desc="The agent CLIs Genie runs, and whether each is signed in." data-settings-providers=""><Providers toolchain={data.toolchain} providers={providers} onAction={onAction} onNavigate={onNavigate} />{accountsSettings ? <AccountsSettings {...accountsSettings} offerWindows={values === null ? undefined : values[SWITCH_OFFER_WINDOWS_SETTING]} onSetOfferWindows={(value) => onAction({ kind: 'settings.set', key: SWITCH_OFFER_WINDOWS_SETTING, value })} whenOut={values === null ? undefined : values[ACTIVE_OUT_SETTING]} onSetWhenOut={(value) => onAction({ kind: 'settings.set', key: ACTIVE_OUT_SETTING, value })} /> : null}</SetSection> : null}
+                            {active === 'providers' ? <SetSection title="Providers" desc="The agent CLIs Genie runs, and whether each is signed in." data-settings-providers=""><Providers toolchain={data.toolchain} providers={providers} onAction={onAction} onNavigate={onNavigate} />{accountsSettings ? <AccountsSettings {...accountsSettings} offerWindows={values === null ? undefined : values[SWITCH_OFFER_WINDOWS_SETTING]} onSetOfferWindows={(value) => onAction({ kind: 'settings.set', key: SWITCH_OFFER_WINDOWS_SETTING, value })} whenOut={values === null ? undefined : values[ACTIVE_OUT_SETTING]} onSetWhenOut={(value) => onAction({ kind: 'settings.set', key: ACTIVE_OUT_SETTING, value })} saveNote={values === null ? undefined : values[SAVE_NOTE_SETTING]} onSetSaveNote={(value) => onAction({ kind: 'settings.set', key: SAVE_NOTE_SETTING, value })} /> : null}</SetSection> : null}
                             {active === 'workspace-defaults' ? <SetSection title="Defaults for workspaces" desc="What every workspace uses unless its own Settings override it.">{rows('workspace-defaults')}</SetSection> : null}
                             {active === 'prompts' ? <SavedPrompts raw={values === null ? undefined : values['saved_prompts']} bindings={bindingsFrom(values)} onAction={onAction} /> : null}
                             {active === 'agent-mcp' ? (
@@ -3426,6 +3579,15 @@ function BrowserBox({ url, onBounds }: { url: string | null; onBounds: (b: { x: 
 
 const chromeButton = 'shrink-0 rounded-md p-1.5 text-[var(--fg-2)] hover:bg-[var(--bg-1)] disabled:opacity-40 disabled:hover:bg-transparent';
 
+function BrowserAddress({ url, site, onNavigate }: { url: string; site: boolean; onNavigate: (address: string) => void }) {
+    const address = useAddress(url);
+    return (
+        <form className="ml-1.5 flex-1" onSubmit={(e) => { e.preventDefault(); address.opened(); onNavigate(address.value); }}>
+            <Input name="url" type="url" data-browser-address {...address.props} placeholder="site.gen or localhost:3000" leading={site ? <Icon name="lock" size="xs" /> : <Icon name="globe" size="xs" />} />
+        </form>
+    );
+}
+
 export function BrowserSurface({ data, onAction, onBrowserBounds }: SurfaceProps) {
     const { url, routes, canGoBack, canGoForward, handedOff } = data.browser;
     const nav = url ? classifyNavigation(url, routes) : null;
@@ -3443,14 +3605,8 @@ export function BrowserSurface({ data, onAction, onBrowserBounds }: SurfaceProps
                 <Button size="xs" labelClassName="contents" type="button" data-browser-nav="reload" aria-label="Reload" title="Reload" disabled={url === null} onClick={() => onAction({ kind: 'browser.reload' })} className={chromeButton}>
                     <Icon name="rotate-cw" size="xs" />
                 </Button>
-                {/* Keyed by the url: the field shows the page the view reports (a link, a redirect, back), not a stale entry. */}
-                <form
-                    key={url ?? ''}
-                    className="ml-1.5 flex-1"
-                    onSubmit={(e) => { e.preventDefault(); onAction({ kind: 'browser.navigate', url: (new FormData(e.currentTarget).get('url') as string) ?? '' }); }}
-                >
-                    <Input name="url" type="url" data-browser-address defaultValue={url ?? ''} placeholder="site.gen or localhost:3000" leading={nav?.kind === 'site' ? <Icon name="lock" size="xs" /> : <Icon name="globe" size="xs" />} />
-                </form>
+                {/* It shows the page the view reports (a link, a redirect, back), and keeps what is being typed. */}
+                <BrowserAddress url={url ?? ''} site={nav?.kind === 'site'} onNavigate={(address) => onAction({ kind: 'browser.navigate', url: address })} />
                 {nav?.kind === 'site' ? <Badge variant="soft" size="sm" color="emerald">{nav.host}</Badge> : null}
                 {nav?.kind === 'no-site' ? <Badge variant="soft" size="sm" color="amber">no site at {nav.host}</Badge> : null}
                 {nav?.kind === 'refused' ? <Badge variant="soft" size="sm" color="red">{nav.reason}</Badge> : null}

@@ -5,6 +5,7 @@ import { agentFileText, agentSlug, newAgentRefusal } from '../src/core/agent-cre
 import { createAgent, type AgentCreatePorts } from '../src/main/agent-create-host.js';
 import { NewAgentView } from '../src/renderer/components/NewAgentModal.js';
 import { control } from './helpers/control-markup.js';
+import { withProjectJson } from './helpers/project-json.js';
 
 /**
  * A NEW AGENT IS ASKED FOR, NOT INVENTED (the owner, 2026-10-23: "the agent creation UX is totally busted. It didn't give
@@ -56,8 +57,7 @@ describe('creating it on the host', () => {
             exists: async (path) => path === file && opts.existingFile !== undefined,
             mkdirp: async () => {},
             listDirs: async () => { throw new Error('ENOENT'); },
-            readText: async (path) => (path === manifest ? project : null),
-            writeTextAtomic: async (path, text) => { written.push([path, text]); },
+            ...withProjectJson({ readText: async (path) => (path === manifest ? project : null), writeTextAtomic: async (path, text) => { written.push([path, text]); } }),
             register: async (input) => { registered.push(input); return { id: 'agent_new', name: input.name }; },
             sacredName: async () => null,
         };

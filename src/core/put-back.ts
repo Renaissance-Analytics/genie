@@ -1,4 +1,5 @@
 import type { JsonObject } from '@particle-academy/prism-harness';
+import { maskKeys } from './account-key.js';
 import { breather } from './breath.js';
 import { threadKeyFor, type AgentId } from './identity.js';
 import { readSaid, type ProviderWithChats, type Said } from './provider-chat.js';
@@ -122,7 +123,8 @@ export async function putBackMissed(store: ThreadStore, agentId: AgentId, chat: 
     if (unsavedRowsOf(store, agentId).waiting) return null;
     const key = threadKeyFor(agentId), until = now - SETTLE_MS;
     const { said, cut } = await readSaid(chat.provider, chat.file, await store.comparedUpTo(key, chat.threadId));
-    const settled = said.filter((one) => one.at <= until);
+    // An API key an agent repeated is in the provider's own file, and never in Genie's record (Tynn #1452): before the two are compared.
+    const settled = said.filter((one) => one.at <= until).map(maskKeys);
     let rows = 0;
     if (settled.length > 0) {
         const gaps = await missing(settled, await recordedSince(store, key, settled[0]!.at, until), until);

@@ -9,11 +9,12 @@ import type { KeyPress } from './keys.js';
  * and the main window's previews would need the same IPC for no gain in reading space. Covering the strip is worse:
  * Chromium keeps a `-webkit-app-region: drag` area live under an overlay, so the preview's own buttons drawn over it would
  * drag the window instead of answering a click. The strip is each window's one app region (genie#1298), so the preview
- * stops at it: the question window's header is `h-11`, the main window's title bar `h-9`.
+ * stops at it: the question window's header is `h-11`, the main window's title bar, which has one row or two
+ * and says how tall it is (Tynn #1317).
  */
 export type PreviewWindow = 'question' | 'main';
 
-const BELOW_STRIP: Record<PreviewWindow, string> = { question: 'top-11', main: 'top-9' };
+const BELOW_STRIP: Record<PreviewWindow, string> = { question: 'top-11', main: 'top-[var(--title-bar-height,2.25rem)]' };
 
 /** The class of a preview that fills its window: fixed, edge to edge, below the window's drag strip, over everything else. */
 export function previewFullClass(window: PreviewWindow): string {

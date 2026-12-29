@@ -133,11 +133,11 @@ export interface EngineServerOptions {
     readonly crash?: { view(): CrashStateView; dismiss(): CrashStateView; onChange(listener: (view: CrashStateView) => void): () => void };
     /** The host's app door and its keys (P5a.2). Absent = `engine.appInbox` is refused. Local windows only. */
     readonly appInbox?: AppInboxHost;
-    /** Takes the window's environment into this host's (`engine.windowEnv`, and with each start); `adoptWindowEnv` on `process.env` by default. */
     /** Starts a session on what Tynn has for the agent (agent-start.ts, Tynn #1277). Absent = the session host's own start. */
     readonly startSession?: AgentStart;
     /** An agent's service variables (DB_URL and the rest), from genie-host's own engines (Tynn #1044). Absent = none. */
     readonly serviceEnvFor?: (workspaceId: string) => Readonly<Record<string, string>>;
+    /** Takes the window's environment into this host's (`engine.windowEnv`, and with each start); `adoptWindowEnv` on `process.env` by default. */
     readonly adoptWindowEnv?: (env: Readonly<Record<string, string>>) => void;
     /** The host's process book and scheduler (P3.3c: processes-host.ts). Absent = `engine.processes` is refused. */
     readonly processes?: ProcessesService;
@@ -246,6 +246,13 @@ export class SessionEngineServer {
         options.updates?.onEvent((state) => {
             for (const conn of this.#connections) if (conn.authed && conn.local) this.#event(conn, 'updates.event', state);
         });
+        options.updates?.onFailedChange(() => { for (const conn of this.#connections) if (conn.authed && conn.local) this.#sayFailedUpdate(conn); });
+    }
+
+    #sayFailedUpdate(conn: Connection): void {
+        const failed = this.#options.updates?.failed() ?? null;
+        if (failed !== null) this.#event(conn, 'updates.failed', failed);
+        else if (!conn.launcher) this.#event(conn, 'updates.noneFailed', null);
     }
 
     /** The session host's options that this server answers. Built BEFORE the host (it is handed to its constructor). */
@@ -444,9 +451,9 @@ export class SessionEngineServer {
         if (this.#options.appInbox && conn.local) this.#event(conn, 'appInbox.dump', this.#options.appInbox.dump());
         if (this.#options.updates && conn.local) {
             this.#event(conn, 'updates.dump', this.#options.updates.dump());
-            // Why the last install did not happen: the first local window is told, once (P5b).
-            const failed = this.#options.updates.takeFailed();
-            if (failed !== null) this.#event(conn, 'updates.failed', failed);
+            // Why the last install did not happen (P5b): every local window as it connects, until its Dismiss (Tynn #1361). A window
+            // from before knows no such event as the second, and leaves it.
+            this.#sayFailedUpdate(conn);
         }
         if (this.#options.processes) this.#event(conn, 'processes.event', this.#options.processes.dump());
         if (this.#options.terminals) this.#event(conn, 'terminals.dump', this.#options.terminals.dump());
@@ -626,9 +633,6 @@ export class SessionEngineServer {
             }
             case 'engine.resumeLimit':
                 host.resumeLimit(str(0), typeof args[1] === 'string' ? args[1] : undefined);
-                return true;
-            case 'engine.clearDesignLogin':
-                host.clearDesignLogin(str(0));
                 return true;
             case 'engine.stopAll':
                 await host.stopAll((left) => this.#event(conn, 'engine.stopAllLeft', left));
@@ -866,8 +870,7 @@ export class SessionEngineServer {
             signedOutProviders: host.signedOutProviders(),
             pausedProviders: host.pausedProviders(),
             pausedAgents: Object.fromEntries(host.pausedProviders().map((p) => [p, host.pausedAgents(p)])),
-            signedOutAgents: Object.fromEntries(host.signedOutProviders().map((p) => [p, host.signedOutAgents(p)])),
-            designLoginAgents: host.designLoginAgents(),
+            signedOutAgents: host.signedOutByProvider(),
         };
         const text = JSON.stringify(view);
         if (text === conn.lastGlobal) return;

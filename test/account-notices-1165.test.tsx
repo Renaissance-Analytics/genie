@@ -57,6 +57,21 @@ describe('on screen', () => {
         expect(asked(onAct)).toHaveLength(1);
     });
 
+    it('Show on a notice brings the card of that sign-in into view, once, as soon as the page has it (Tynn #1452)', () => {
+        const seen: (string | undefined)[] = [], shown = vi.fn(), real = Element.prototype.scrollIntoView;
+        Element.prototype.scrollIntoView = function scrolled(this: Element) { seen.push((this as HTMLElement).dataset['signInFailed']); };
+        try {
+            const failure = (key: string, accountId: string) => ({ key, accountId, label: key, reason: 'No such profile.', retry: { kind: 'sign-in', id: accountId } });
+            const draw = (failures: unknown[], of: string | null) => act(() => root.render(<AccountsSettings snapshot={{ ...snap(A), signInFailures: failures } as never} offerWindows="both" onSetOfferWindows={() => {}} onAct={async () => ({ ok: true })} showFailureOf={of} onFailureShown={shown} now={NOW} />));
+            draw([failure('one', B)], 'two');
+            expect([seen, shown.mock.calls.length]).toEqual([[], 0]);
+            draw([failure('one', B), failure('two', 'account_gone')], 'two');
+            expect([seen, shown.mock.calls.length]).toEqual([['account_gone'], 1]);
+            draw([failure('one', B), failure('two', 'account_gone')], null);
+            expect(seen).toHaveLength(1);
+        } finally { Element.prototype.scrollIntoView = real; }
+    });
+
     it('Forget refused for the active account: Retry looks again, so after a switch away it forgets', async () => {
         const onAct = vi.fn<Act>(async () => ({ ok: true }));
         settings(onAct, A);
@@ -106,6 +121,24 @@ describe('one notice for one sign-in that failed', () => {
         // CONTROL: one about nothing in particular replaces nothing.
         expect(withAlert(list, toast('5')).map((t) => t.id)).toEqual(['1', '2', '3', '5']);
     });
+    it('its button: Show where only the card can help, Retry where the same again can, none where there is neither (Tynn #1452)', async () => {
+        const { failureButton } = await import('../src/renderer/alert-list.js');
+        const did: string[] = [], show = (key: string) => { did.push(`show ${key}`); }, retry = () => { did.push('retry'); };
+        const card = failureButton({ about: 'x', card: true }, show, retry), again = failureButton({ about: 'x' }, show, retry);
+        expect([card?.label, again?.label]).toEqual(['Show', 'Retry']);
+        card!.run(); again!.run();
+        expect(did).toEqual(['show x', 'retry']);
+        expect(failureButton({ about: 'x', card: true }, show, undefined)?.label).toBe('Show');
+        // One without a name leads nowhere: Retry stays.
+        expect(failureButton({ card: true }, show, retry)?.label).toBe('Retry');
+        expect(failureButton({ about: 'x' }, show, undefined)).toBeUndefined();
+    });
+    it('what the host says of the card reaches the window (Tynn #1452)', () => {
+        const source = (file: string) => readFileSync(join(__dirname, '..', file), 'utf8');
+        expect(source('src/main/genie-host.ts')).toMatch(/tell: [(]words, retry, about, card[)].*card [?] [{] card: true [}]/);
+        expect(source('src/main/main.ts')).toMatch(/kind: 'account-notice'.*card: [(]raw as [{] card[?]: unknown [}][)][.]card === true/);
+        expect(source('src/renderer/App.tsx')).toMatch(/failureButton[(]action, /);
+    });
     it('a failure put away, or tried again, takes its notice with it and no other', async () => {
         const { goneKeys, withoutAbout } = await import('../src/renderer/alert-list.js');
         const list = [toast('1', 'x'), toast('2', 'y'), toast('3')];
@@ -114,6 +147,12 @@ describe('one notice for one sign-in that failed', () => {
         // Nothing to take away: the same list, so nothing is drawn again.
         expect(withoutAbout(list, ['z'])).toBe(list);
         expect(goneKeys([], ['x'])).toEqual([]);
+    });
+    it('Install pressed for the program it needs takes its notice away, which said that the program is missing; one that is not being installed keeps it (Tynn #752)', async () => {
+        const { waitingFailures } = await import('../src/renderer/alert-list.js');
+        expect(waitingFailures([{ key: 'x', installing: true }, { key: 'y' }])).toEqual(['y']);
+        expect(waitingFailures(undefined)).toEqual([]);
+        expect(readFileSync(join(__dirname, '..', 'src/renderer/App.tsx'), 'utf8')).toContain('const now = waitingFailures(signInFailures);');
     });
 });
 

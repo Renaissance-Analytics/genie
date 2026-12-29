@@ -41,7 +41,7 @@ export const REMOTE_SCHEMA = '2026.11.18';
  * THE ACCOUNT CHIPS (client/host split step 2a, Tynn #895): every known provider account and the standing switch offers,
  * renaming or forgetting one, and Not now on an offer. The host's account book, for every client (main/accounts-protocol.ts).
  */
-export const ACCOUNTS_METHODS = ['accounts.list', 'accounts.act', 'accounts.dismissOffer'] as const;
+export const ACCOUNTS_METHODS = ['accounts.list', 'accounts.act', 'accounts.dismissOffer', 'accounts.keepKey'] as const;
 export type AccountsMethod = (typeof ACCOUNTS_METHODS)[number];
 
 /**
@@ -50,7 +50,7 @@ export type AccountsMethod = (typeof ACCOUNTS_METHODS)[number];
  * only, so it is a read like `list` (it changes nothing of the host but what this person has looked at, and a view-only
  * or read-only person may clear their own history). `probe` is the test VMs' door (GENIE_PAGE_PROBE): local only.
  */
-export const ACTIVITY_LOG_METHODS = ['activityLog.list', 'activityLog.see', 'activityLog.probe'] as const;
+export const ACTIVITY_LOG_METHODS = ['activityLog.list', 'activityLog.see', 'activityLog.clear', 'activityLog.probe'] as const;
 export type ActivityLogMethod = (typeof ACTIVITY_LOG_METHODS)[number];
 
 /**
@@ -89,8 +89,9 @@ export const REMOTE_METHODS = [
     'stopToolCall',
     'resumeLimit',
     'providerLogin',
-    // The machine's design sign-in and a switch of account (Tynn #896): the provider's own login, like providerLogin.
+    // Only an older Genie asks for it, for a window this one no longer opens (Tynn #1381): answered in words.
     'logins.design',
+    // A switch of account (Tynn #896): the provider's own login, like providerLogin.
     'accounts.switch',
     // The tray's Log in, by provider (Tynn #896, 2b-2b): the provider's own login, like the others.
     'logins.provider',
@@ -281,6 +282,8 @@ export const REMOTE_METHODS = [
     'window.view',
     // A write to genie-host's registry, by main's window registry (Tynn #1007, 2g-4e): main's own client only.
     'registry.write',
+    // What a window's own passes put into a project.json, written by genie-host (Tynn #1370): main's own client only.
+    'projectJson.write',
     // genie-host asks Tynn again whether it is signed in: the machine woke, or an agent found IssueWatch signed out (Tynn #959).
     'tynn.recheck',
     ...LOCAL_FILES_METHODS,
@@ -565,6 +568,7 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'approvals.gate': 'local',
     'window.view': 'local',
     'registry.write': 'local',
+    'projectJson.write': 'local',
     'tynn.recheck': 'local',
     ...Object.fromEntries(LOCAL_FILES_METHODS.map(method => [method, 'local'])) as Record<LocalFilesMethod, 'local'>,
     ...Object.fromEntries(LOCAL_DRAFT_METHODS.map(method => [method, 'local'])) as Record<LocalDraftMethod, 'local'>,
@@ -586,12 +590,15 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'accounts.list': 'read',
     'accounts.act': 'write',
     'accounts.dismissOffer': 'write',
+    // An API key for an account (Tynn #1452), in a call of its own: for the host's owner alone (remote-host.ts HOST_OWNER_ONLY).
+    'accounts.keepKey': 'write',
     // The activity history (Tynn #1139): reading it and marking what this person saw are reads; the probe is local.
     'councils.overview': 'read',
     'councils.proposal': 'read',
     'councils.act': 'write',
     'activityLog.list': 'read',
     'activityLog.see': 'read',
+    'activityLog.clear': 'read',
     'activityLog.probe': 'local',
     // Compliance (Tynn #510): reading what concerns a workspace is a read, answering its questions a write; workspace-scoped.
     'compliance.scope': 'read',
@@ -614,8 +621,8 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
 };
 
 /**
- * THE SIGN-INS, NAMED ONCE (Tynn #896): an agent's provider login, the machine's design sign-in, a switch of account and
- * a login by provider (the tray's Log in, 2b-2b).
+ * THE SIGN-INS, NAMED ONCE (Tynn #896): an agent's provider login, a switch of account and a login by provider (the
+ * tray's Log in, 2b-2b); and the design sign-in, which only an older Genie asks for (Tynn #1381).
  * Each starts the PROVIDER'S OWN login on the host; Genie never reads, writes or relays a credential. They are the host
  * owner's, and RemoteHost checks them in one place (#signInRefusal), where step 3 adds a step-up check (2FA from a
  * paired device) without re-plumbing.
@@ -846,7 +853,10 @@ export function filterSnapshotForWorkspace<T extends { agents?: readonly { works
     return {
         ...(s.agents ? { agents: s.agents.filter((a) => a.workspaceId === workspaceId) } : {}),
         ...(s.workspaces !== undefined ? { workspaces: s.workspaces === null ? null : s.workspaces.filter((w) => w.id === workspaceId) } : {}),
-        ...(s.hibernatedWorkspaces ? { hibernatedWorkspaces: s.hibernatedWorkspaces.filter((w) => w.id === workspaceId) } : {}),
+        ...(s.hibernatedWorkspaces ? {
+            // Not where it stands among them all: that counts the others.
+            hibernatedWorkspaces: s.hibernatedWorkspaces.filter((w) => w.id === workspaceId).map((w) => Object.fromEntries(Object.entries(w).filter(([key]) => key !== 'place'))),
+        } : {}),
         ...(s.deckItems !== undefined ? { deckItems: s.deckItems === null ? null : s.deckItems.filter((d) => d.workspaceId === workspaceId) } : {}),
         ...(s.signals !== undefined ? { signals: { ...QUIET_SIGNALS } } : {}),
         ...(s.workstation !== undefined ? { workstation: s.workstation } : {}),

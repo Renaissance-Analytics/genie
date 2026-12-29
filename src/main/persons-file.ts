@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { constants, readFileSync } from 'node:fs';
-import { access, chmod, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { access, chmod, lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
 import { renameOver } from '../core/atomic-rename.js';
 import { confinePathSync } from './workspace-confine.js';
@@ -129,9 +129,11 @@ async function realTarget(root: string, path: string): Promise<string> {
 }
 
 const turns = new Map<string, Promise<unknown>>();
+/** Whose turn it is, by its real path. */
+const turnOf = (path: string): string => (process.platform === 'linux' ? path : path.toLowerCase());
 /** One at a time for each `key`, in order. A failure stops nothing that follows. */
 export function inTurn<T>(key: string, run: () => Promise<T>): Promise<T> {
-    const id = process.platform === 'linux' ? key : key.toLowerCase();
+    const id = turnOf(key);
     const next = (turns.get(id) ?? Promise.resolve()).then(run, run);
     const kept = next.catch(() => undefined).finally(() => { if (turns.get(id) === kept) turns.delete(id); });
     turns.set(id, kept);
@@ -172,13 +174,33 @@ export async function replacePersonsFile(root: string, path: string, seen: Seen,
     await inTurn(target, () => replaceWhole(target, seen, text));
 }
 
-/** `change` is given its text ('' when there is no file) and returns what it is to be, or null for "leave it". Whether it was written. */
-export async function changePersonsFile(root: string, path: string, change: (before: string) => string | null): Promise<boolean> {
-    const target = await realTarget(root, path);
+/**
+ * `change` is given its text ('' when there is no file; `there` says which) and returns what it is to be, or null for "leave it". Whether
+ * it was written. `target`: its real path, whose turn this is.
+ */
+export async function changePersonsFile(root: string, path: string, change: (before: string, there: boolean, target: string) => string | null | Promise<string | null>): Promise<boolean> {
+    return changeAt(await realTarget(root, path), change);
+}
+
+/**
+ * Keeps a copy of a workspace's project.json at `path`, beside it. A link there is never followed, wherever it leads: what it leads to is
+ * another file of the person's, and the copy would be written over it. `original`: project.json's real path, whose turn the caller may
+ * have; the copy is never asked for in that same turn, which would wait for itself.
+ */
+export async function keepCopy(path: string, text: string, original: string): Promise<void> {
+    const target = join(await realpath(dirname(path)), basename(path));
+    const there = await lstat(target).catch((error: unknown) => { if (isGone(error)) return null; throw new LeftAlone(path, couldNotBe('read', path, error)); });
+    if (there?.isSymbolicLink()) throw new LeftAlone(path, 'is a link, so no copy of project.json can be kept there');
+    if (turnOf(target) === turnOf(original)) throw new LeftAlone(path, 'is where project.json itself is kept, so no copy of it can be kept there');
+    await changeAt(target, () => text);
+}
+
+/** `target` is a real path. */
+function changeAt(target: string, change: (before: string, there: boolean, target: string) => string | null | Promise<string | null>): Promise<boolean> {
     return inTurn(target, async () => {
         for (let attempt = 1; ; attempt += 1) {
             const seen = await readPersonsFile(target);
-            const next = change(seen.text ?? '');
+            const next = await change(seen.text ?? '', seen.text !== null, target);
             if (next === null || next === seen.text) return false;
             try { await replaceWhole(target, seen, next); return true; } catch (error) {
                 if (!(error instanceof ChangedMeanwhile) || attempt >= CHANGE_TRIES) throw error;

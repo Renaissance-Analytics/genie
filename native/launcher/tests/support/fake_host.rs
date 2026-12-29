@@ -12,7 +12,9 @@
 //! once and then never moves or exits. Every clean exit writes `<GENIE_HOME>/host-clean-exit.txt` last (genie-host's
 //! clean-exit marker: a host ended before it is a crash at the next boot). As a client, `<GENIE_HOME>/fake-client-mode.txt`
 //! = `stay` keeps it running: it attaches to the launcher (`launcher.attach`) and exits only when the launcher says
-//! `launcher.closeUi`, writing `<GENIE_HOME>/client-closed-<pid>.txt` first.
+//! `launcher.closeUi`, writing `<GENIE_HOME>/client-closed-<pid>.txt` first. Tynn #1364: `fail` exits with 7 at once;
+//! `linger` exits with 0 after 3 s; `never-up` stays without ever attaching. No mode: it exits with 0 at once, as Genie's
+//! second start does when a window is open (it hands over to that one).
 //!
 //! L6 (updates): every host step is a line of `<GENIE_HOME>/journal.txt` (`boot <pid> <build> current=<state.json's host
 //! current> prev-alive=<the host booted before it still running>`, `drain`, `stop`, `exit`, `restore`, `shutdown`), so a
@@ -78,6 +80,12 @@ fn main() {
         drop(f);
         if std::fs::read_to_string(home.join("fake-client-mode.txt")).map(|m| m.trim() == "stay").unwrap_or(false) && !args.iter().any(|a| a == "--genie-browser") {
             stay_attached(&home);
+        }
+        match std::fs::read_to_string(home.join("fake-client-mode.txt")).unwrap_or_default().trim() {
+            "fail" => std::process::exit(7),
+            "linger" => std::thread::sleep(std::time::Duration::from_secs(3)),
+            "never-up" => std::thread::sleep(std::time::Duration::from_secs(60)),
+            _ => {}
         }
         return;
     }

@@ -1,13 +1,15 @@
 import type { SessionModelState } from '@particle-academy/prism-acp';
 import type { JsonObject, SessionStore } from '@particle-academy/prism-harness';
 import type { CommandRunRef } from './command-run.js';
+import { keptCut, type CutWork } from './cut-work.js';
+import type { HelperEnd } from './helpers.js';
 import { BEGAN_FIELD, openAgentThread, readHistory, RUN_FIELD, ThreadStore } from './thread-store.js';
 import { lostWords, type NotSaved } from './not-saved.js';
 import { unsavedRowsOf, type UnsavedRows } from './unsaved-chat.js';
 import { boundToolEvent, utf8Bytes } from './tool-row-bound.js';
 import { approvalFrom, type Approval } from './approval.js';
 import { approvalNoteText } from './approval-note.js';
-import { REPLAY_META, REPLAY_SUMMARY_META, toStreamEvent, type AttachmentRef, type NoticeMail, type StreamEvent } from './stream-event.js';
+import { MODEL_META, REPLAY_META, REPLAY_SUMMARY_META, toStreamEvent, type AttachmentRef, type NoticeMail, type StreamEvent } from './stream-event.js';
 import { extensionsFrom, type ProviderExtensions } from './provider-commands.js';
 import { planStepsKept, threadKeyFor, type AgentId, type PlanStepRecord } from './identity.js';
 import type { PromptBlock } from './prompt-content.js';
@@ -16,9 +18,9 @@ import { callEndedNotice, callEndedText, callProcesses, stalledNotice, type Live
 import { describeProcesses, newChildrenOf, stillRunning, subtreeOf, systemProcessTree, unionOf, type ProcessInfo, type ProcessTree, type ReapResult, startTimeUnknown } from './process-tree.js';
 import { limitReadingsFromMeta, type LimitReading } from './rate-limit-gate.js';
 import { mcpReportsFromMeta, type McpServerReport } from './mcp-missing.js';
+import type { SaveNote } from './save-note.js';
 import { RATE_LIMIT_META, headroomFromMeta, rateLimitWarning, type Headroom } from './headroom.js';
 import { accountPauseOf, type AccountPause } from './account-pause.js';
-import { designLoginRefused } from './design-login.js';
 import { randomUUID } from 'node:crypto';
 import { SLEEPING_AFTER_IDLE_MS } from './agent-status.js';
 import { redockReorientation } from './redock.js';
@@ -191,6 +193,17 @@ export interface TurnOutcomeLike {
     /** prism-acp 0.44.0 (G-313): the driver's id for that self-started turn; a prompt folded into it names it in `foldedInto`. */
     readonly unsolicitedTurnId?: string;
 }
+
+/**
+ * How long the provider has to answer as it starts, how long it is quiet once it has said all it had to, and how often that is looked at; and how
+ * often while a turn of its own is still to come.
+ */
+const START_ANSWER_MS = 30_000;
+export const QUIET_MS = 1_000;
+const QUIET_LOOKS = 5;
+const OWN_TURN_LOOKS = 30;
+/** On the first frame of each of Claude's turns (prism-acp META_CLI_SESSION_ID). */
+const CLI_SESSION_META = 'particle.academy/cli_session_id';
 
 /** How a turn can end that is the provider's stop without being an error (ACP `stopReason`; Tynn #859). */
 const PROVIDER_STOP_REASONS: ReadonlySet<string> = new Set(['refusal', 'max_tokens', 'max_turn_requests']);
@@ -500,6 +513,10 @@ export interface AgentSessionOptions {
     onHeadroom?: (headroom: Headroom) => void;
     /** The account this run is on now (Tynn #1084): a rate-limit row keeps it, so it says whose limit it was. */
     readingAccountLabel?: () => string | null;
+    /** On an account that works with an API key (Tynn #1452): what is said when the provider refuses it. There is no login to offer. */
+    keyRefusal?: () => string;
+    /** What the chat is told when the provider names the model it uses (Tynn #752): on a cloud account it may be another than was asked for. */
+    modelUsed?: (model: string) => { readonly level: 'info' | 'warning'; readonly message: string } | null;
     /** Each MCP server's state as the provider reports it (prism-acp 0.27.0, genie#1202): what a missing server is told by. */
     onMcpServers?: (reports: readonly McpServerReport[]) => void;
     /**
@@ -512,6 +529,8 @@ export interface AgentSessionOptions {
      * for and holds the login on its stated backoff. `reason` is the provider's own.
      */
     onLimitBreach?: (reason: string) => void;
+    /** Whether the note about a nearly used limit goes with this prompt, and what it says (Tynn #1441). Absent = it goes, as it is. */
+    saveNote?: (room: Headroom | null) => SaveNote;
     /**
      * How a session reaps what the driver leaves behind. Injected so a test can assert the
      * reap happened without killing anything on the machine running the test.
@@ -522,6 +541,8 @@ export interface AgentSessionOptions {
      * (hosting plan 1.2). What the host writes into its spawn ledger, so a crash cannot orphan them unrecorded.
      */
     onSpawned?: (processes: readonly ProcessInfo[]) => void;
+    /** The provider's process was created this moment, and has started nothing itself yet (Tynn #1439): what is said here costs no reading of the machine. */
+    onLaunched?: (pids: readonly number[]) => void;
     /** The driver's declared `ready` settled: `true` up, `false` failed (Tynn #558). Never called for a driver with no `ready`. */
     onStartSettled?: (ok: boolean) => void;
     /** The machine could not be read after a spawn, twice: these pids are recorded with no start time. */
@@ -593,8 +614,6 @@ export class AgentSession {
     #signedOut = false;
     /** The provider refused the ACCOUNT (billing, on hold, subscription access off — core/account-pause.ts): nothing here fixes it. */
     #accountPaused: AccountPause | null = null;
-    /** A tool was refused for want of Claude Design's `/design-login` (core/design-login.ts): the login window fixes it. */
-    #designLogin = false;
     /**
      * ONE PROMPT, ONE TURN. A prompt sent while a turn runs does not start a turn there. Claude Code takes it and usually
      * FOLDS it into the running turn (measured, the 2026-10-20 note in `onTurnEnd`), so no turn of its own may ever come;
@@ -605,6 +624,9 @@ export class AgentSession {
      * owner, 2026-10-14).
      */
     #inTurn = false;
+    #lastTurnBegun = false;
+    /** The turn a resumed process takes by itself for what its last one left unfinished (`startReported`). */
+    #ownTurn: 'none' | 'to come' | 'begun' = 'none';
     /** The calls of the turn in flight that have not finished, by id (Tynn #855): what `runningCall` reads. */
     readonly #calls = new Map<string, { label: string | null; command: string | null; since: number; open: boolean; edit: boolean; sub: boolean }>();
     /** The provider has begun the turn in flight (its first word, thought or call): its prompt is in the conversation (Tynn #1248). */
@@ -770,6 +792,7 @@ export class AgentSession {
     #carryInFlight: CarryOver | null = null;
     /** Per-agent provider reading; a turn end arms delivery with the next accepted input. */
     #latestHeadroom: Headroom | null = null;
+    #modelTold: string | null = null;
     #rateWarningPending = false;
     /** The account switch the next turn opens with (Tynn #1011): one line, once; `null` = none. */
     #accountNote: string | null = null;
@@ -816,16 +839,6 @@ export class AgentSession {
     get signedOut(): boolean { return this.#signedOut; }
     /** Its account is paused by the provider: the person puts the account right, then `Try again`. `null` = not paused. */
     get accountPaused(): AccountPause | null { return this.#accountPaused; }
-    /** Waiting on the Claude Design login (#1081): the header's `Log in to Claude Design`, once per login. */
-    get designLogin(): boolean { return this.#designLogin; }
-
-    /** The Claude Design login window ended: no longer waiting. Refused again, the next refusal raises it again. */
-    designLoginRan(): void {
-        if (!this.#designLogin) return;
-        this.#designLogin = false;
-        this.#changed();
-    }
-
     /** Hold an agent whose LOGIN is at its limit (another agent hit it): its next prompts wait too. */
     hold(): void {
         if (this.#held) return;
@@ -1446,8 +1459,8 @@ export class AgentSession {
     }
 
     /** Drain until the provider refuses another input. Codex runs one per turn; Claude accepts queued input itself. */
-    #flushAfterTurn(): void {
-        if (this.#afterTurn.length === 0 || !this.running || this.#needsNewDriver || this.#starting || this.#approval !== null || this.#inTurn || this.#held || this.#options.mayTakeWork?.() === false) return;
+    #flushAfterTurn(intoTurn = false): void {
+        if (this.#afterTurn.length === 0 || !this.running || this.#needsNewDriver || this.#starting || this.#approval !== null || (this.#inTurn && !intoTurn) || this.#held || this.#options.mayTakeWork?.() === false) return;
         this.#refreshSteers();
         while (this.#afterTurn.length > 0 && this.running && this.#approval === null && !this.#held) {
             // A prompt steered into the turn just ended is not sent again while it may still be seen (Tynn #440).
@@ -1803,7 +1816,11 @@ export class AgentSession {
                         // These lines go to the ledger and to the screen: without the secrets an error may quote.
                         this.#stderr = this.#startFailure.repair || this.#startFailure.switchOff ? [...this.#startFailure.said] : this.#stderr.map(shownLine);
                         // As a turn refused for want of a login: Genie brings the agent back once the person is signed in.
-                        if (this.#startFailure.cause === 'signed-out') this.#signedOut = true;
+                        if (this.#startFailure.cause === 'signed-out') {
+                            this.#signedOut = true;
+                            const refusal = this.#options.keyRefusal?.();
+                            if (refusal !== undefined) { this.#startFailure = { ...this.#startFailure, cause: 'unknown', words: `${refusal} Claude Code did not start.` }; this.#failure = this.#startFailure.words; }
+                        }
                     }
 
                     /*
@@ -1882,6 +1899,7 @@ export class AgentSession {
                 });
                 this.#rootsReading = reading;
                 tree.capture(spawn, pids);
+                if (pids.length > 0) this.#options.onLaunched?.(pids);
                 return;
             }
             const before = tree.snapshot();
@@ -2057,6 +2075,33 @@ export class AgentSession {
         this.#changed();
     }
 
+    /** As `releaseWork`, into the turn that runs, for a provider that takes a message there (Claude); any other keeps it for the turn's end. */
+    releaseIntoTurn(): void {
+        this.#flushAfterTurn(true);
+        this.#changed();
+    }
+
+    /**
+     * THE PROVIDER HAS SAID WHAT ITS LAST PROCESS LEFT UNFINISHED (Tynn #1119). Measured with Claude Code 2.1.358: a resumed process that had
+     * background work reports it as stopped, and ends one or more turns of its own with nothing in them, whether or not it was handed
+     * anything. The driver gives the first of those ends to a prompt handed over before it: that turn reads as over while the agent has yet to
+     * begin, and a Stop then reaches nobody. So a prompt for such a process waits until it answers and has been quiet for a moment; and once
+     * it has reported something as stopped, until its own turn has begun, which was 3.3 s later in an agent of Genie's.
+     */
+    async startReported(later: (ms: number, fire: () => void) => unknown): Promise<void> {
+        const driver = this.#driver;
+        // One that is still being prepared cannot be asked: its `ping` comes with the provider (deferred-driver.ts). A start that failed is said elsewhere.
+        try { await driver?.ready; } catch { return; }
+        if (!driver?.ping || !(await driver.ping({ timeoutMs: START_ANSWER_MS }))) return;
+        let looks = 0, forTurn = 0;
+        while (this.running && !this.#ended) {
+            const last = driver.lastFrameAt;
+            await new Promise<void>((resolve) => { later(QUIET_MS, resolve); });
+            if (this.#ownTurn === 'to come') { if ((forTurn += 1) >= OWN_TURN_LOOKS) return; }
+            else if (driver.lastFrameAt === last || (looks += 1) >= QUIET_LOOKS) return;
+        }
+    }
+
     /** True = it was still held, and now it is not. */
     withdrawHeld(): boolean {
         const was = this.#heldForNextWork !== null;
@@ -2079,8 +2124,8 @@ export class AgentSession {
         const carry = command ? null : this.#carryOver;
         const redockAt = this.#inTurn || command ? null : this.#redockAt;
         const redock = redockAt === null ? null : redockReorientation(redockAt);
-        // Recheck the newest reading and its reset at delivery, not when this turn's notice was armed.
-        const rateWarning = this.#rateWarningPending && !command ? rateLimitWarning(this.#latestHeadroom, this.#now()) : null;
+        // Recheck the newest reading, its reset and the other accounts at delivery, not when this turn's notice was armed.
+        const rateWarning = this.#rateWarningPending && !command ? rateLimitWarning(this.#latestHeadroom, this.#now(), this.#options.saveNote?.(this.#latestHeadroom)) : null;
         // The provider's last stop, named, goes FIRST (Tynn #859): one line, only on the next turn that opens.
         const stopNote = this.#inTurn || command ? null : this.#stopNote;
         // The account switch goes FIRST of all (Tynn #1011): the room the agent has now, before anything it might weigh it by.
@@ -2440,6 +2485,11 @@ export class AgentSession {
         return false;
     }
 
+    /** Something of the agent's was in the turn that ended last: a reply, a thought or a call. */
+    get lastTurnBegun(): boolean {
+        return this.#lastTurnBegun;
+    }
+
     /** The provider has begun the turn in flight, so the prompt that opened it is in the conversation. */
     get turnBegun(): boolean {
         return this.#inTurn && this.#begun;
@@ -2556,9 +2606,14 @@ export class AgentSession {
 
     /** A warning Genie says about this agent, in its Stream (the plan keepalive's stop, core/plan-keepalive.ts). Not a prompt.
      * `chat`: also a line in the agent's chat (Tynn #1248), where the person looks; `level`: `info` when nothing is wrong. */
-    notice(message: string, how: { readonly level?: 'info' | 'warning'; readonly chat?: boolean; readonly switchedOff?: string } = {}): void {
-        void this.#emitRow({ kind: 'notice', level: how.level ?? 'warning', message, ...(how.chat === true ? { chat: true } : {}), ...(how.switchedOff === undefined ? {} : { switchedOff: how.switchedOff }) });
+    notice(message: string, how: { readonly level?: 'info' | 'warning'; readonly chat?: boolean; readonly switchedOff?: string; readonly helper?: HelperEnd } = {}): void {
+        void this.#emitRow({ kind: 'notice', level: how.level ?? 'warning', message, ...(how.helper === undefined ? {} : { helper: how.helper }), ...(how.chat === true ? { chat: true } : {}), ...(how.switchedOff === undefined ? {} : { switchedOff: how.switchedOff }) });
         this.#changed();
+    }
+
+    /** Kept with the chat, shown nowhere: the background work a process ended with, still to be started again; `null` = done with (Tynn #1119). */
+    noteCut(open: CutWork | null, paused = false): void {
+        void this.#emitRow({ kind: 'notice', level: 'debug', message: open === null ? 'background work: done with' : 'background work: to be started again', cutWork: { open: open === null ? null : keptCut(open), ...(paused ? { paused: true } : {}) } });
     }
 
     /** The driver's model state, or `null` when nothing is running or the driver cannot say (`SessionDriver.modelState`). */
@@ -2959,6 +3014,7 @@ export class AgentSession {
 
         this.#turns += 1;
         this.#endedThisRun += 1;
+        this.#lastTurnBegun = this.#inTurn && this.#begun;
         this.#inTurn = false;
         // Arm before queued mail is flushed. This never sends input or starts a turn by itself.
         this.#rateWarningPending = rateLimitWarning(this.#latestHeadroom, this.#now()) !== null;
@@ -3063,7 +3119,9 @@ export class AgentSession {
             this.#failure = null;
             this.#failedAt = null;
             this.#signedOut = true;
-            void this.#emitRow({ kind: 'notice', level: 'warning', message: `Signed out: the provider refused this login (${outcome.failure?.reason ?? 'auth'}). Use "Log in" above; Genie brings this agent back once you are signed in.` });
+            const refusal = this.#options.keyRefusal?.();
+            void this.#emitRow({ kind: 'notice', level: 'warning', message: refusal !== undefined ? `${refusal} (${outcome.failure?.reason ?? 'auth'}) Use "Replace key"; Genie brings this agent back once there is another one.`
+                : `Signed out: the provider refused this login (${outcome.failure?.reason ?? 'auth'}). Use "Log in" above; Genie brings this agent back once you are signed in.` });
         } else if (endedByStop) {
             // Stopped, as the person asked: idle, nothing Broken and nothing held.
             this.#turnState = 'idle';
@@ -3193,8 +3251,17 @@ export class AgentSession {
             return;
         }
 
+        const using = typeof meta === 'object' && meta !== null ? (meta as Record<string, unknown>)[MODEL_META] : undefined;
+        if (typeof using === 'string' && using !== '' && using !== this.#modelTold) {
+            this.#modelTold = using;
+            const said = this.#options.modelUsed?.(using) ?? null;
+            if (said !== null) void this.#emitRow({ kind: 'notice', level: said.level, message: said.message, chat: true });
+        }
+
         const read = toStreamEvent(update);
         if (!read) return; // Deliberately not a ledger row (e.g. the slash-command menu).
+        if (this.#ownTurn === 'none' && read.kind === 'notice' && read.task?.event === 'ended' && read.task.status === 'stopped') this.#ownTurn = 'to come';
+        else if (this.#ownTurn === 'to come' && typeof meta === 'object' && meta !== null && CLI_SESSION_META in meta) this.#ownTurn = 'begun';
         let event = this.#markSubagentCall(read);
         // WHOSE LIMIT (Tynn #1084): a rate-limit row keeps the account the run was on when it came.
         if (event.kind === 'notice' && event.headroom) {
@@ -3353,14 +3420,7 @@ export class AgentSession {
         // A subagent's row or a notice beside a reply set aside does not end that either.
         if (besideReply(event)) this.#interruptMessage(event);
         else this.#closeMessage();
-        const written = this.#writeRow(event);
-        // REFUSED FOR WANT OF /design-login (#1081): said ONCE per login, after the refused call, however many calls fail.
-        if (!this.#designLogin && designLoginRefused(event)) {
-            this.#designLogin = true;
-            void this.#emitRow({ kind: 'notice', level: 'warning', message: 'Claude Design needs its login on this machine, which an agent session cannot run. Use "Log in to Claude Design" above; Genie tells this agent to retry once it has run.' });
-            this.#changed();
-        }
-        return written;
+        return this.#writeRow(event);
     }
 
     /**
@@ -3453,6 +3513,8 @@ export interface PromptContext {
      * it is discarded, never kept as a draft the next Restart owes (`#leaveQueuedAsDrafts`). Never written to the row.
      */
     readonly retold?: boolean | undefined;
+    /** Genie's words for the agent alone: the one line the chat shows for them (Tynn #1119). */
+    readonly foldedAs?: string | undefined;
 }
 
 /**
@@ -3487,7 +3549,7 @@ function promptRow(text: string, by: string | null, sent: { attachments: readonl
     const mail = context.mail && context.mail.length > 0 ? { mail: context.mail } : {};
     return by === null || by === 'you'
         ? { kind: 'message', speaker: 'you', peerName: null, text, ...attachments }
-        : { kind: 'message', speaker: 'peer', peerName: by, text, ...attachments, ...mail };
+        : { kind: 'message', speaker: 'peer', peerName: by, text, ...attachments, ...mail, ...(context.foldedAs === undefined ? {} : { foldedAs: context.foldedAs }) };
 }
 
 /**

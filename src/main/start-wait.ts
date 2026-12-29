@@ -27,11 +27,13 @@ export function startWait(options: { readonly ms?: number | undefined; readonly 
         async within<T>(work: Promise<T>): Promise<T | null> {
             const ms = Math.max(0, left());
             if (waiting++ === 0) since = Date.now();
-            let stop = (): void => {};
-            try { return await Promise.race([work, new Promise<null>((done) => { stop = schedule(ms, () => done(null)); })]); }
+            let stop = (): void => {}, over = false;
+            try { return await Promise.race([work, new Promise<null>((done) => { stop = schedule(ms, () => { over = true; done(null); }); })]); }
             finally {
                 stop();
                 if (--waiting === 0) spent += Math.max(0, Date.now() - since);
+                // A timer may ring a moment before the clock says so (Windows): the wait is used up all the same.
+                if (over) spent = Math.max(spent, all);
             }
         },
     };

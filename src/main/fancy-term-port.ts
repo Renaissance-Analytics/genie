@@ -130,6 +130,15 @@ function codexOnItsOwn(platform: NodeJS.Platform, ...given: ReadonlyArray<Readon
     return given.some((env) => Object.entries(env).some(([name, value]) => value !== undefined && same(name))) ? {} : { [CODEX_SERVER_VARIABLE]: ' ' };
 }
 
+/**
+ * What a terminal goes without (Tynn #752), as the engine takes it: a name with `undefined` is not in the program's environment at all, where an
+ * empty value would be. Under the name THIS process has it by too: Windows reads a name in any case, and the engine lays these over process.env.
+ */
+function takenAway(platform: NodeJS.Platform, without: readonly string[]): Record<string, string> {
+    const same = (name: string) => (platform === 'win32' ? name.toUpperCase() : name), named = new Set(without.map(same));
+    return Object.fromEntries([...without, ...Object.keys(process.env).filter((name) => named.has(same(name)))].map((name) => [name, undefined as unknown as string]));
+}
+
 export function fancyTermPort(backend: HostBackend, options: FancyTermPortOptions): PtyPort {
     /*
      * One subscription on the engine, fanned out to however many listeners the host has.
@@ -195,7 +204,7 @@ export function fancyTermPort(backend: HostBackend, options: FancyTermPortOption
                     // The caller's only when given: a plain shell gets the user's environment and the two names below, nothing else.
                     // GENIE_TERMINAL_ID in EVERY terminal (§6.9): the id is minted above, so the shell is born knowing which terminal it is.
                     // A caller's own GENIE_TERMINAL_ID wins (the Take Over host mints an attribution id of its own); the engine merges this over process.env.
-                    env: { GENIE_TERMINAL_ID: id, ...codexOnItsOwn(options.platform ?? process.platform, process.env, spawn.env ?? {}), ...(spawn.env ?? {}), ...launchEnv, ...(spawn.personal ? { [PROGRAM_LOOKUP_VARIABLE]: undefined as unknown as string } : {}) },
+                    env: { ...takenAway(options.platform ?? process.platform, spawn.without ?? []), GENIE_TERMINAL_ID: id, ...codexOnItsOwn(options.platform ?? process.platform, process.env, spawn.env ?? {}), ...(spawn.env ?? {}), ...launchEnv, ...(spawn.personal ? { [PROGRAM_LOOKUP_VARIABLE]: undefined as unknown as string } : {}) },
                 });
                 // An engine that could not start the process answers a non-positive pid rather than
                 // throwing (fancy-term-host 0.10.0-rc.1 on the installed app: the helper could not be

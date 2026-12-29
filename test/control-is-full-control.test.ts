@@ -28,7 +28,7 @@ const PLACED: Readonly<Record<string, readonly string[]>> = {
         'snapshot', 'agentDetail', 'agents.previewDelete', 'agents.models', 'agents.diagnose', 'agents.toolOutput', 'agents.attachment',
         'agents.olderMessages', 'activity', 'workspaces.listRepos', 'workspaces.commitsSince', 'workspaces.settings', 'terminals.list',
         'terminals.attach', 'files.children', 'files.open', 'files.readMedia', 'questions.files', 'questions.file', 'questions.visuals',
-        'questions.visualPart', 'host.listDir', 'host.home', 'activityLog.list', 'activityLog.see', 'compliance.scope', 'compliance.record',
+        'questions.visualPart', 'host.listDir', 'host.home', 'activityLog.list', 'activityLog.see', 'activityLog.clear', 'compliance.scope', 'compliance.record',
         'compliance.reviews', 'compliance.report', 'compliance.guides',
     ],
     'OCVR-': [
@@ -58,6 +58,8 @@ const PLACED: Readonly<Record<string, readonly string[]>> = {
     ],
     'O----': [
         'tynnNetwork.shares.list', 'tynnNetwork.shares.mint', 'tynnNetwork.shares.revoke',
+        // It says who pays for the agents here (Tynn #1452).
+        'accounts.keepKey',
     ],
     '-----': [
         'features.setBrowserBounds',
@@ -172,6 +174,9 @@ async function staged(c: ReturnType<typeof client>, bytes: Uint8Array): Promise<
     return { staged: id };
 }
 const asked = (method: string) => fake.calls.filter((x) => x.method === method).length;
+/** Both change the machine (Tynn #1396). */
+const ALIAS = { kind: 'toolchain.composerAlias', file: '/h/.bashrc', text: 'alias composer=composer.bat', consent: true };
+const INSTALL = { kind: 'toolchain.install', tool: 'composer', consent: true };
 const act = (c: ReturnType<typeof client>, action: unknown) => c.call('features.act', action);
 /** What was pushed to it on `channel`, once a push has come: one is sent a moment after what it tells of. */
 const pushed = async (c: ReturnType<typeof client>, channel: string): Promise<unknown> => {
@@ -349,7 +354,7 @@ describe('what a person with Control of the workstation does', () => {
     it('put on View while connected: refused from then on; back on Control: allowed again', async () => {
         const c = await admitted('C');
         host.setMode('wren', 'view');
-        for (const [method, args] of [['features.act', [answer]], ['host.update', []], ['accounts.list', []], ['updates.install', []]] as const) {
+        for (const [method, args] of [['features.act', [answer]], ['features.act', [ALIAS]], ['features.act', [INSTALL]], ['host.update', []], ['accounts.list', []], ['updates.install', []]] as const) {
             const r = await c.call(method, ...args);
             expect(r, method).toMatchObject({ ok: false }); plain(r);
         }
@@ -453,6 +458,8 @@ describe('a link to one workspace, with Control', () => {
         ['every old question of the workstation', { kind: 'deck.dismissOlder', olderThanMs: 1 }],
         ['a setting', { kind: 'settings.set', key: 'theme', value: 'light' }],
         ['mail', { kind: 'inbox.send', to: A, text: 'hi' }],
+        ['a line taken out of a startup file', ALIAS],
+        ['Composer installed', INSTALL],
         ['something that is no action', null],
     ])('is refused %s', async (_what, action) => {
         const r = await act(await admitted('W'), action);

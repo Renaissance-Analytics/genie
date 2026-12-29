@@ -1,7 +1,8 @@
 import { request as httpRequest } from 'node:http';
 import { LoopbackHttpTransport, Server, type ServerTransport } from '@particle-academy/prism-mcp-server';
 import { McpPortError, plainListenRefusal } from './mcp-listening.js';
-import type { Registration } from './mcp-tools.js';
+import { maskKeys } from '../core/account-key.js';
+import type { Registration, ToolHandler } from './mcp-tools.js';
 
 /**
  * GENIE'S OWN MCP SERVER (§6.9): prism-mcp-server on a loopback HTTP transport — a literal 127.0.0.1 address,
@@ -118,8 +119,10 @@ export function genieMcpServer(input: GenieMcpServerInput): GenieMcpServer {
         const s = new Server({ server: 'genie', transport: NEVER_LISTENS });
         for (const r of registrations) {
             const visible = r.visible;
-            if (visible) s.register(r.definition, r.handler as never, { visible: (context: { headers: Record<string, string> }) => visible(context) });
-            else s.register(r.definition, r.handler as never);
+            // WHAT AN AGENT HANDS OVER HAS NO API KEY IN IT (Tynn #1452): its mail, its handoff, a note, whatever tool it is, here for all.
+            const handler: ToolHandler = (args, context) => r.handler(maskKeys(args), context);
+            if (visible) s.register(r.definition, handler as never, { visible: (context: { headers: Record<string, string> }) => visible(context) });
+            else s.register(r.definition, handler as never);
         }
         return s;
     };

@@ -1,7 +1,7 @@
 import { answersBy, leftOut, placesOf, UNREAD, type Answer } from './gap-review.js';
 import type { AnsweredBy } from './profile.js';
 import { oneLine, resultWord } from './report.js';
-import type { LookUp, ReviewStep } from './review-steps.js';
+import { NOT_LOOKED_UP, type LookUp, type ReviewStep } from './review-steps.js';
 import { MOST_ROWS, withPlace, type TableInput, type TableRow } from './tables.js';
 
 /**
@@ -77,6 +77,8 @@ Each of "implemented" and "planned" is a list of places. One place is:
 - "quotes": only for what a comment or a text claims, in its own words.
 
 A README, a policy or a comment that says something is a claim, and not a place where it is done: give it with "quotes". At most 15 places of a kind for one question, those that matter most. When you find nothing, leave both lists empty. Do not guess, do not answer the customer, and send nothing to anybody.
+
+${NOT_LOOKED_UP}
 
 Answer with JSON and nothing else:
 {"answers": [{"question": 1, "implemented": [{"text": "What is there", "where": "src/file.ts:12", "line": "words of line 12"}], "planned": []}]}

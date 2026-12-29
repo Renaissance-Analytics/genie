@@ -63,12 +63,12 @@ export interface LiveSession {
     limit?: GateView | undefined;
     /** Signed out of its provider (the login refused): `Log in` fixes it. Absent = not signed out, or not reported. */
     signedOut?: boolean | undefined;
+    /** The account whose API key Anthropic refused (Tynn #1452): it needs another key, and `signedOut` is false. Absent = not so. */
+    keyRefused?: { readonly id: string; readonly label: string } | undefined;
     /** Its account is paused by the provider (core/account-pause.ts): the account is put right, then `Try again`. */
     accountPaused?: AccountPause | null | undefined;
     /** Its chat is not being saved (Tynn #1251): why, and the one button. Absent / `null` = it is, or not reported. */
     notSaved?: NotSaved | null | undefined;
-    /** Waiting on the Claude Design login (core/design-login.ts, #1081): `Log in to Claude Design`. Absent = not waiting. */
-    designLogin?: boolean | undefined;
     /**
      * The account it is really on (Tynn #1084), and the active one it moves to when that differs (Tynn #1248: at the end of the
      * step it is in, or after what `after` names).
@@ -77,7 +77,7 @@ export interface LiveSession {
     account?: {
         readonly id: string;
         readonly label: string;
-        readonly movesTo?: { readonly id: string; readonly label: string; readonly after?: MoveAfter };
+        readonly movesTo?: { readonly id: string; readonly label: string; readonly after?: MoveAfter; readonly whenQuiet?: true };
         /** Its process starts again on this account now (Tynn #1248): the old one has ended or is ending, the new one is not up. */
         readonly restarting?: true;
         /** It cannot move to the active account (`id`, `label`), and why, in plain words: it stays. */
@@ -85,6 +85,8 @@ export interface LiveSession {
     } | undefined;
     /** Background shells and tasks it still has running (core/background-count.ts); absent/`null` = not reported. */
     background?: number | null | undefined;
+    /** Its helpers, what each is doing (Tynn #1426, core/helpers.ts). Absent = none, or its provider says nothing about them. */
+    helpers?: readonly import('./helpers.js').HelperView[] | undefined;
     running: boolean;
     turnState: TurnState;
     /**
@@ -103,6 +105,10 @@ export interface LiveSession {
     inTurn?: boolean | undefined;
     /** Still coming up (`AgentSession.starting`): `Starting` in the header and the chat. Absent = not reported. */
     starting?: boolean | undefined;
+    /** What was sent to it waits a moment for Genie's reading of its account's usage to leave (Tynn #1378). */
+    waitsForReading?: true | undefined;
+    /** Genie has its background work started again first (Tynn #1119): what was sent to it waits for that turn, a minute at most. */
+    bringsBack?: true | undefined;
     /** Epoch ms. `null` when the session never recorded a start. */
     startedAt: number | null;
     /**
@@ -274,9 +280,9 @@ export function agentRowFor(
         contextSize: session?.contextSize ?? null,
         limit: session?.limit ?? null,
         signedOut: session?.signedOut === true,
+        ...(session?.keyRefused ? { keyRefused: session.keyRefused } : {}),
         accountPaused: session?.accountPaused ?? null,
-        designLogin: session?.designLogin === true,
-        ...(session?.account ? { account: { label: session.account.label, ...(session.account.movesTo ? { movesTo: session.account.movesTo.label, ...(session.account.movesTo.after ? { after: session.account.movesTo.after } : {}) } : {}), ...(session.account.restarting ? { restarting: true as const } : {}), ...(session.account.stays ? { stays: session.account.stays.why } : {}) } } : {}),
+        ...(session?.account ? { account: { label: session.account.label, ...(session.account.movesTo ? { movesTo: session.account.movesTo.label, ...(session.account.movesTo.after ? { after: session.account.movesTo.after } : {}), ...(session.account.movesTo.whenQuiet ? { whenQuiet: true as const } : {}) } : {}), ...(session.account.restarting ? { restarting: true as const } : {}), ...(session.account.stays ? { stays: session.account.stays.why } : {}) } } : {}),
         // Only a running process has work running: a process that exited leaves its last count behind, until its next `run`.
         background: session?.running ? session.background ?? null : null,
     };

@@ -143,6 +143,8 @@ export type CouncilAction =
     | { readonly kind: 'set-charter'; readonly council: string; readonly version: number; readonly charter: CharterEdit }
     | { readonly kind: 'set-workflow'; readonly council: string; readonly version: number; readonly workflow: WorkflowEdit }
     | { readonly kind: 'set-weight'; readonly council: string; readonly member: string; readonly was: number; readonly weight: number }
+    /** On a request that waits (Tynn #1288), by its card: `was`, the number on screen, so one changed meanwhile is not written over. */
+    | { readonly kind: 'weigh-request'; readonly item: string; readonly member: string; readonly was: number; readonly weight: number }
     | { readonly kind: 'set-steward'; readonly council: string; readonly member: string | null }
     /** Of councils that have stopped: look at their record again, keep a copy of it, or put it aside and start with none. */
     | { readonly kind: 'check' }
@@ -275,6 +277,9 @@ export function workflowLines(w: WorkflowRules, name: Naming = (id) => id, silen
     ];
 }
 
+/** What a second check of the owner can be asked for. */
+export const STEP_LOOK: Readonly<Record<keyof Charter['owner_step_up'], string>> = { override: 'Deciding over a vote', revoke: 'Taking back an approval', rules_change: 'Changing the rules', member_change: 'Changing the members' };
+
 /** The council's own rules, none left out. */
 export function charterLines(c: CharterRules): readonly RuleLine[] {
     const never = Object.values(c.owner_step_up).every((s) => s === 'not_required');
@@ -284,7 +289,7 @@ export function charterLines(c: CharterRules): readonly RuleLine[] {
         row('Your vote', c.owner_votes === false ? 'You do not vote; you can decide over the council' : `You vote with weight ${c.owner_votes.weight}`),
         row('Members', c.admission.by === 'owner' ? 'Only you add them' : c.admission.by === 'invitation' ? 'Added by invitation' : 'Added when they apply'),
         row('Rule changes', c.amendment === 'owners' ? 'Only you' : 'You, with a vote of the council'),
-        row('Second check of you', never ? 'Never' : Object.entries(c.owner_step_up).filter(([, s]) => s === 'required').map(([k]) => k.replace('_', ' ')).join(', ')),
+        row('Second check of you', never ? 'Never' : Object.entries(c.owner_step_up).filter(([, s]) => s === 'required').map(([k]) => STEP_LOOK[k as keyof typeof STEP_LOOK]).join(', ')),
     ];
 }
 
@@ -333,6 +338,10 @@ export function councilActionOf(value: unknown): CouncilAction | null {
         case 'set-weight': {
             const { member, was, weight } = value;
             return text(council, 200) && text(member, 200) && Number.isSafeInteger(was) && Number.isSafeInteger(weight) ? { kind, council, member, was: was as number, weight: weight as number } : null;
+        }
+        case 'weigh-request': {
+            const { item, member, was, weight } = value;
+            return text(item, 300) && text(member, 200) && Number.isSafeInteger(was) && Number.isSafeInteger(weight) ? { kind, item, member, was: was as number, weight: weight as number } : null;
         }
         case 'set-steward': return text(council, 200) && (value.member === null || text(value.member, 200)) ? { kind, council, member: value.member } : null;
         case 'create': {

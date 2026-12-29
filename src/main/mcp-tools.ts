@@ -1,4 +1,5 @@
 import { NEEDS_PERSON, securityStateLine } from '../core/security-notices.js';
+import { mailClosedWords } from '../core/mail-closed.js';
 import type { Liveness } from '../core/liveness.js';
 import { prepareQuestionVisuals, recordQuestionOnBoard } from './question-visuals.js';
 import { callerFrom, isTurnEndReport } from './mcp-callers.js';
@@ -317,6 +318,9 @@ export function genieTools(deps: GenieToolsDeps): Registration[] {
     const agentinbox: Registration = {
         definition: builtinToolDefinition(AGENTINBOX_TOOL),
         handler: withCaller(async (caller, args, context) => {
+            // Never "no mail" or "nobody wrote to you" from a mailbox that is not open (Tynn #1257).
+            const closed = deps.inbox.closed?.() ?? null;
+            if (closed !== null) return err(mailClosedWords(closed.why));
             const me = deps.roster().find((r) => r.id === caller.agentId);
             // One verdict for `list` and `send`: the target's scope, or it wrote to the caller first.
             // A FLOW reaches as the person does (genie#1204; Genie 1's genie#761 — AgentInbox refused a flow caller, so a flow

@@ -25,7 +25,7 @@ export interface MailServicePorts {
     readonly hash: (password: string) => Promise<string>;
     readonly randomPassword?: () => string;
     readonly now?: () => number;
-    /** The host keychain, for the default inboxes' passwords only. `set` answers whether it was kept. */
+    /** The host keychain, for the default inboxes' passwords only. `get` answers null only for one it does not have, and throws when it did not answer; `set` answers whether it was kept. */
     readonly secrets: { get(name: `mail/inbox/${string}`): Promise<string | null>; set(name: `mail/inbox/${string}`, value: string): Promise<boolean> };
     /** The workspaces whose env comes from Genie's shared Mailpit. */
     readonly attachedWorkspaces: () => readonly string[];
@@ -57,6 +57,8 @@ export class MailService {
     readonly #ports: MailServicePorts;
     readonly #book: MailHost;
     readonly #credentials = new Map<string, MailCredentials>();
+    /** The inboxes whose password could not be read, said once each. */
+    readonly #unread = new Set<string>();
     /** Workspaces whose credentials are in their env but whose running processes have not restarted with them yet. */
     readonly #pending = new Set<string>();
     #waiting: string | null = null;
@@ -168,7 +170,16 @@ export class MailService {
             if (this.#credentials.has(workspaceId)) continue;
             const existing = this.#book.list(workspaceId).find((i) => i.name === DEFAULT_INBOX);
             if (existing) {
-                const kept = await this.#ports.secrets.get(secretOf(existing));
+                let kept: string | null;
+                try {
+                    kept = await this.#ports.secrets.get(secretOf(existing));
+                    this.#unread.delete(existing.id);
+                } catch (error) {
+                    // It has a password, and only the keychain is not answering (Tynn #1446): no new one is made. The next sync asks again.
+                    if (!this.#unread.has(existing.id)) this.#ports.say?.(`Genie Mail: the keychain did not answer, so ${existing.address} keeps its password and its workspace's apps do not get it now: ${error instanceof Error ? error.message : String(error)}`);
+                    this.#unread.add(existing.id);
+                    continue;
+                }
                 if (kept !== null) {
                     // Known from before: its env already had these; nothing changed, nothing to restart.
                     this.#credentials.set(workspaceId, { username: existing.smtpUser, password: kept, from: existing.address });

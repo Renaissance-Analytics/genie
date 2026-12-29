@@ -15,6 +15,7 @@ import type { TynnTabHost } from '../../core/tynn-pages.js';
 import type { TynnUpdateControls } from '../../core/tynn-update-notice.js';
 import type { TynnIssuesHost } from '../../core/tynn-issues.js';
 import type { IssueWatchPanelView } from '../../core/issue-watch.js';
+import { FormRefused, useSend } from '../typed.js';
 import { useCallback, useContext, useEffect, useRef, useState, type ComponentType, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { DesignedTab } from './DesignedTab.js';
 import { WorkspaceTabs } from './WorkspaceTabs.js';
@@ -111,7 +112,7 @@ export interface WorkspaceOpsProps {
         readonly list: readonly RepoEntry[] | null;
         /** "Remove stale lock" on a red repo chip (the board's fix). */
         readonly onRemoveLock?: ((slug: string) => void) | undefined;
-        readonly onAdd: (input: { name: string; path: string }) => void;
+        readonly onAdd: (input: { name: string; path: string }) => unknown;
         readonly onRemove: (slug: string) => void;
         readonly onOpen: (path: string) => void;
     } | undefined;
@@ -149,7 +150,7 @@ export interface WorkspaceOpsProps {
         readonly values: Readonly<Record<string, boolean | string>> | null;
         /** Keys this workspace overrides (the workstation value differs). */
         readonly overridden: readonly string[];
-        readonly onSet: (key: string, value: boolean | string) => void;
+        readonly onSet: (key: string, value: boolean | string) => unknown;
         readonly onReset: (key: string) => void;
     } | undefined;
     /**
@@ -288,6 +289,22 @@ export interface WorkspaceProps {
 }
 
 
+/** A repo to add to the project: its name and its folder. */
+export function AddRepoForm({ root, onAdd }: { root: string; onAdd: (input: { name: string; path: string }) => unknown }) {
+    const { busy, refused, send } = useSend();
+    return (
+        <>
+        <form data-form="add-repo" className="mt-2 flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); const form = e.currentTarget, d = new FormData(form); void send(() => onAdd({ name: String(d.get('name') ?? ''), path: String(d.get('path') ?? '') }), () => form.reset()); }}>
+            <input name="name" placeholder="Name" className="min-w-0 rounded-md border border-[var(--border-1)] bg-transparent px-2 py-0.5" />
+            <input name="path" placeholder="repos/<folder>" className="min-w-0 rounded-md border border-[var(--border-1)] bg-transparent px-2 py-0.5 font-mono" />
+            <PathBrowse name="path" root={root} />
+            <Button size="xs" type="submit" loading={busy} disabled={busy} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Add repo</Button>
+        </form>
+        <FormRefused reason={refused} />
+        </>
+    );
+}
+
 /** `1.2 kB`, `340 B` — how much output a suspended terminal held back. */
 function formatHeld(bytes: number): string {
     return bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} kB` : `${bytes} B`;
@@ -305,7 +322,7 @@ export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace
     const tabsRaw = ops?.settings?.values?.['workspace_tabs'];
     const designed = parseTabs(typeof tabsRaw === 'string' ? tabsRaw : '{"tabs":[]}');
     const canDesign = !looking && Boolean(ops?.settings && ops.settings.values !== null);
-    const saveTabs = (next: TabsState): void => { ops?.settings?.onSet('workspace_tabs', serializeTabs(next)); };
+    const saveTabs = (next: TabsState): unknown => ops?.settings?.onSet('workspace_tabs', serializeTabs(next));
     // A terminal panel's new terminal, placed in its cell. Two panels starting at once each build on the other's placement
     // (the setting's round trip has not come back yet), never on the same stale tabs.
     // A panel no longer in these tabs closes its page; the layer keeps the rest, on screen or not.
@@ -793,12 +810,12 @@ export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace
                                 </li>
                             ) : null}
                             {ops.color ? (
-                                <li data-ws-color="" className="flex items-center gap-3 py-1.5">
-                                    <div className="min-w-0 flex-1">
+                                <li data-ws-color="" className={`${SETTING_ROW} gap-x-3 py-1.5`}>
+                                    <div className={SETTING_WORDS}>
                                         <div className="font-medium">Colour</div>
                                         <div className="text-[var(--fg-3)]">Marks this workspace and its agents everywhere. Saved in project.json.</div>
                                     </div>
-                                    <div data-setting-control="" className="flex shrink-0 items-center justify-end gap-2">
+                                    <div data-setting-control="" className="ml-auto flex max-w-full shrink-0 items-center justify-end gap-2">
                                         <WorkspaceColorPicker current={ops.color.current} onSet={ops.color.onSet} />
                                     </div>
                                 </li>
@@ -888,23 +905,19 @@ export function Workspace({ compliance, trustStep, onTrust, onUntrust, workspace
                     ) : (
                         <ul className="mt-1 divide-y divide-[var(--border-1)]">
                             {ops.repos.list.map((r) => (
-                                <li key={r.slug} data-repo={r.slug} {...(r.host ? { 'data-repo-host': '' } : {})} className="flex items-center gap-3 py-1">
+                                <li key={r.slug} data-repo={r.slug} {...(r.host ? { 'data-repo-host': '' } : {})} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1">
                                     <span className="font-medium">{r.slug}</span>
-                                    <span className="font-mono text-[11px] text-[var(--fg-4)]">{r.path}</span>
+                                    <span className="min-w-0 break-all font-mono text-[11px] text-[var(--fg-4)]">{r.path}</span>
                                     {r.host ? <span className="rounded bg-[var(--bg-2)] px-1 text-[10px] uppercase tracking-wide text-[var(--fg-3)]">host</span> : null}
-                                    <span className="ml-auto" />
-                                    <Button size="xs" type="button" data-action="open-repo" onClick={() => ops.repos!.onOpen(r.path)} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Open</Button>
-                                    {!r.host ? <Button size="xs" type="button" data-action="remove-repo" data-repo-slug={r.slug} onClick={() => ops.repos!.onRemove(r.slug)} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Remove</Button> : null}
+                                    <span className="ml-auto flex shrink-0 items-center gap-3">
+                                        <Button size="xs" type="button" data-action="open-repo" onClick={() => ops.repos!.onOpen(r.path)} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Open</Button>
+                                        {!r.host ? <Button size="xs" type="button" data-action="remove-repo" data-repo-slug={r.slug} onClick={() => ops.repos!.onRemove(r.slug)} className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Remove</Button> : null}
+                                    </span>
                                 </li>
                             ))}
                         </ul>
                     )}
-                    <form data-form="add-repo" className="mt-2 flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); const d = new FormData(e.currentTarget); ops.repos!.onAdd({ name: String(d.get('name') ?? ''), path: String(d.get('path') ?? '') }); e.currentTarget.reset(); }}>
-                        <input name="name" placeholder="Name" className="rounded-md border border-[var(--border-1)] bg-transparent px-2 py-0.5" />
-                        <input name="path" placeholder="repos/<folder>" className="rounded-md border border-[var(--border-1)] bg-transparent px-2 py-0.5 font-mono" />
-                        <PathBrowse name="path" root={workspace.path} />
-                        <Button size="xs" type="submit" className="rounded-md border border-[var(--border-1)] px-2 py-0.5 hover:bg-[var(--bg-2)]">Add repo</Button>
-                    </form>
+                    <AddRepoForm root={workspace.path} onAdd={ops.repos.onAdd} />
                 </section>
             ) : null}
             {onScreen === 'settings' && ops ? <HibernateCard asleep={ops.asleep} onHibernate={ops.onHibernate} onWake={ops.onWake} /> : null}

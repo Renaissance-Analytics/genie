@@ -102,8 +102,9 @@ describe('a restart right on the heels of the last write', () => {
             const second = host(() => at);
             second.host.start({ ...record, threadId: 'cli-1' } as typeof record, dir);
             second.host.prompt(record.id, 'second question', 'you');
-            await vi.waitFor(() => expect(said(second.host.ledgerFor(record.id))).toEqual(['first question', 'second question']), { timeout: 3000 });
-            expect(kinds(second.host.ledgerFor(record.id))).toEqual(['turn 1', 'message', 'finished', 'run resumed', 'turn 2', 'message']);
+            // Sent in the very moment of the start, it waits until the saved chat was looked through for work that was cut (Tynn #1119).
+            await vi.waitFor(() => expect(kinds(second.host.ledgerFor(record.id))).toEqual(['turn 1', 'message', 'finished', 'run resumed', 'message', 'turn 2', 'prompt_delivery']), { timeout: 3000 });
+            expect(said(second.host.ledgerFor(record.id))).toEqual(['first question', 'second question']);
             expect(said(second.host.rowsFor(record.id))).toEqual(['second question']);
         });
     }

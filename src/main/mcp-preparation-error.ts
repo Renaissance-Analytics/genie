@@ -22,7 +22,14 @@ export class McpPreparationError extends Error {
     constructor(readonly code: keyof typeof MESSAGES) { super(MESSAGES[code]); }
 }
 
+/**
+ * WHY GENIE DOES NOT START THIS AGENT, in Genie's own words (Tynn #1452): an account whose key cannot be read, or settings that would change who
+ * pays (Tynn #752). They reach the agent's card as they are, so what stands in one is written by Genie: never a provider's error, never a value.
+ */
+export class StartRefusal extends Error {}
+
 export function mcpPreparationMessage(error: unknown): string {
+    if (error instanceof StartRefusal) return error.message;
     // The supervisor could not run (Tynn #575): that, naming the file. Its words are fixed, so nothing from the error crosses.
     const supervisor = supervisorFailureWords(error);
     if (supervisor !== null) return `${supervisor}.`;

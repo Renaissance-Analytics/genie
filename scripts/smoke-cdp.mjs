@@ -265,7 +265,7 @@ const railWidth = await cdp.evaluate('(() => { const n = document.querySelector(
 const windowWidth = await cdp.evaluate('window.innerWidth'), RAIL = windowWidth < 1068 ? 48 : 208;
 check(railWidth === RAIL, `10. the rail is ${RAIL}px in this window — the stylesheet applied`, `${railWidth}px, window ${windowWidth}px`);
 
-const barHeight = await cdp.evaluate('(() => { const n = document.querySelector("[data-route]")?.parentElement; return n ? Math.round(n.getBoundingClientRect().height) : 0; })()');
+const barHeight = await cdp.evaluate('(() => { const n = document.querySelector("[data-title-bar]"); return n ? Math.round(n.getBoundingClientRect().height) : 0; })()');
 check(barHeight === 36, '11. the title bar is 36px', `${barHeight}px`);
 
 /*

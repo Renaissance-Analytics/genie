@@ -70,6 +70,10 @@ export interface HostMcpPorts {
     readonly councils?: import('./council-desk.js').CouncilsForAgents;
     /** This host's compliance answers, for the `compliance` tool (Tynn #512). Absent = no such tool. */
     readonly compliance?: import('./mcp-tools-compliance.js').ComplianceForAgents;
+    /** What uses this computer, for the `computerLoad` tool (Tynn #1439). Absent = no such tool. */
+    readonly computerLoad?: import('./mcp-tools-computer-load.js').ComputerLoadPort;
+    /** An agent opened that terminal (Tynn #1439): what runs in it is the agent's. */
+    readonly openedBy?: (terminalId: string, agentId: string) => void;
     /** Genie Mail's inboxes and the shared Mailpit, for the `mail` tool (G6): the host's hosting. */
     readonly mail?: import('./mcp-tools-mail.js').MailPort;
     /**
@@ -207,6 +211,8 @@ export function startHostMcp(ports: HostMcpPorts): HostMcp {
             ...(ports.mail ? { mail: ports.mail } : {}),
             ...(ports.playwright ? { playwright: ports.playwright } : {}),
             ...(ports.councils ? { councils: ports.councils, log: ports.log } : {}),
+            ...(ports.computerLoad ? { computerLoad: ports.computerLoad } : {}),
+            ...(ports.openedBy ? { openedBy: ports.openedBy } : {}),
             ...(ports.compliance ? { compliance: ports.compliance, log: ports.log } : {}),
             ...(ports.hosting ? { hosting: ports.hosting } : {}),
             ...(ports.workspaceTrusted ? { workspaceTrusted: ports.workspaceTrusted } : {}),

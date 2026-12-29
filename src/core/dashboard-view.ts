@@ -1,3 +1,4 @@
+import { keyRefusedWords } from './account-key.js';
 import type { WaitingBadge } from './waiting.js';
 import { accountLine, type MoveAfter } from './account-move.js';
 import type { AccountPause } from './account-pause.js';
@@ -79,14 +80,14 @@ export interface AgentRow {
     limit?: GateView | null | undefined;
     /** Signed out of its provider (the login refused, #967): `Log in` fixes it. Absent = not reported. */
     signedOut?: boolean | undefined;
+    /** The account whose API key was refused (Tynn #1452). Absent = not so. */
+    keyRefused?: { readonly id: string; readonly label: string } | undefined;
     /** What it is missing of Tynn on this computer, in words (Tynn #1016): its row in the workspace's list says so. Absent = nothing. */
     tynnMissing?: string | undefined;
     /** Its account is paused by the provider: said, with why. Absent/`null` = not paused. */
     accountPaused?: AccountPause | null | undefined;
-    /** Waiting on the Claude Design login (#1081): said while it is idle. Absent = not waiting. */
-    designLogin?: boolean | undefined;
     /** Tynn #1084: the account it is on, and the one it moves to (core/account-move.ts). Absent = not known. */
-    account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly restarting?: true; readonly stays?: string } | undefined;
+    account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly whenQuiet?: true; readonly restarting?: true; readonly stays?: string } | undefined;
     /** Background shells and tasks still running after its turn ended: it reads Working, not Idle. */
     background?: number | null | undefined;
     id: string;
@@ -244,9 +245,7 @@ export function statusOf(row: AgentRow): StatusCell {
     // ACCOUNT PAUSED by the provider (the owner, 2026-10-21): the account, not the agent; a waiting question still first.
     if (row.accountPaused && row.state !== 'waiting') return { word: 'Account paused', detail: row.accountPaused.words, tone: 'bad' };
     if (row.signedOut && row.state !== 'waiting') return { word: 'Signed out', detail: 'log in to continue', tone: 'warn' };
-    // WAITING ON THE CLAUDE DESIGN LOGIN (#1081): only once its turn is over — a refused tool does not end the turn, and an
-    // agent still working reads Working. The Agent view, the chat and the tray offer `Log in to Claude Design`.
-    if (row.designLogin && (row.state === 'idle' || row.state === 'cooling')) return { word: 'Login needed', detail: 'Claude Design', tone: 'warn' };
+    if (row.keyRefused && row.state !== 'waiting') return { word: 'Key refused', detail: keyRefusedWords(row.keyRefused.label), tone: 'warn', title: keyRefusedWords(row.keyRefused.label) };
     // ENDED AS STALLED (Tynn #855): the provider stopped answering mid-turn — never Working.
     if (row.stalled && row.state === 'broken') return { word: 'Stalled', detail: `no events for ${minutesWords(row.stalled.silentMs)}`, tone: 'bad' };
     // The stronger fact than Cooling or Idle: its work is still running.

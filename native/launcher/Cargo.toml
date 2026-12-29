@@ -74,6 +74,11 @@ windows-sys = { version = "0.59", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+# Windows Hello (src/owner_check.rs, Tynn #1193): a Windows Runtime class, which windows-sys does not have. The version wry and tao use.
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.62"
+features = ["Foundation", "Security_Credentials_UI", "Win32_Foundation", "Win32_System_WinRT"]
+
 # The tests' builds carry no debug info: with WebKitGTK and GTK under the setup window, a debug build filled the Linux test
 # VM's disk (item 1126-092435-16a913, "Disk quota exceeded"). A panic still names its file and line.
 [profile.dev]

@@ -11,6 +11,7 @@ import type { ProcessTree } from '../core/process-tree.js';
 import { workspaceDisplayName } from '../core/workspace-name.js';
 import { AccountsHost } from './accounts-host.js';
 import { AgentChats } from './agent-chats.js';
+import { ChatDates, claudeRetentionFiles } from './chat-dates.js';
 import { AttentionStore } from './attention-store.js';
 import { askAndWait } from './doctor-mcp.js';
 import { genieToolDeps } from './genie-tool-deps.js';
@@ -66,6 +67,7 @@ interface Opened {
     readonly host: SessionHost;
     readonly server: GenieMcpServer;
     readonly knowledge: KnowledgeStore;
+    readonly inbox: InboxStore;
 }
 
 /** A workspace's name as every surface shows it: project.json's, else the folder (core/workspace-name.ts). */
@@ -97,8 +99,8 @@ export class DoctorRun {
     }
 
     /**
-     * Fresh copies of Genie's stores in `besideHome`: every runtime JSON file, the inbox's mail, and the knowledge
-     * database by `VACUUM INTO` (a consistent copy of a live WAL database, taken through a read-only connection).
+     * Fresh copies of Genie's stores in `besideHome`: every runtime JSON file, and the mail and the
+     * knowledge databases by `VACUUM INTO` (a consistent copy of a live WAL database, taken through a read-only connection).
      * Attachment bytes are not copied; the agent sees the mail, not old attachments.
      */
     #copyStores(): void {
@@ -109,9 +111,10 @@ export class DoctorRun {
         if (!existsSync(from)) return;
         for (const name of readdirSync(from)) if (name.endsWith('.json')) copyFileSync(join(from, name), join(to, name));
         if (existsSync(join(from, 'inbox', 'mail.json'))) copyFileSync(join(from, 'inbox', 'mail.json'), join(to, 'inbox', 'mail.json'));
-        if (existsSync(join(from, 'knowledge.db'))) {
-            const target = join(to, 'knowledge.db').split("'").join("''");
-            const db = new DatabaseSync(join(from, 'knowledge.db'), { readOnly: true });
+        for (const name of ['knowledge.db', join('inbox', 'mail.db')]) {
+            if (!existsSync(join(from, name))) continue;
+            const target = join(to, name).split("'").join("''");
+            const db = new DatabaseSync(join(from, name), { readOnly: true });
             try { db.exec(`VACUUM INTO '${target}'`); } finally { db.close(); }
         }
     }
@@ -126,7 +129,13 @@ export class DoctorRun {
             const book = await AccountsHost.open({ root: home, legacyHomes: legacyProviderHomes() });
             // The agent's chat is where its CLI looks for it here too (Tynn #1244). Beside a running Genie no folder is set aside: this
             // cannot see what runs in it.
+            // Only the chat this goes on with (Tynn #1286); the others' dates are the host's.
+            const dates = new ChatDates({
+                store: () => book.chatPlaces('claude').store, agents: () => [], log: () => {},
+                retention: () => claudeRetentionFiles([legacyProviderHomes().claude, ...book.list().flatMap((a) => (a.provider === 'claude' && a.configDir !== undefined ? [a.configDir] : []))]),
+            });
             const chats = new AgentChats({
+                fresh: (id) => { void dates.before(id); },
                 places: (provider) => book.chatPlaces(provider),
                 join: (account, free) => { if (account.configDir !== undefined) (account.provider === 'codex' ? book.prepareCodexDir(account.configDir, free) : book.prepareClaudeDir(account.configDir, free)); },
                 log: () => {},
@@ -203,7 +212,7 @@ export class DoctorRun {
                 onPlan: (agentId, steps) => { void registry.setPlan(agentId, steps); },
             });
             sessions = host;
-            return { beside, registry, host, server, knowledge };
+            return { beside, registry, host, server, knowledge, inbox };
         })();
         return this.#opened;
     }
@@ -316,5 +325,6 @@ export class DoctorRun {
         clearDoctorHold(this.#o.genieHome);
         await opened.server.stop();
         opened.knowledge.close?.();
+        await opened.inbox.close();
     }
 }
