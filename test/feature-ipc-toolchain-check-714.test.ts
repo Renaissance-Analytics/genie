@@ -138,7 +138,7 @@ describe('#714 — the check, one tool at a time', () => {
         const snap = await act({ kind: 'toolchain.checkUpdates' } as FeatureAction);
         const row = (snap.toolchain as unknown as { checkRun: { rows: Record<string, { state: string; reason?: string }> } }).checkRun.rows['npm']!;
         expect(row.state).toBe('failed');
-        expect(row.reason).toMatch(/newest version/);
+        expect(row.reason).toBe('it could not look for newer versions');
     });
 });
 
