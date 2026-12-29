@@ -15,7 +15,7 @@
  * menu, says the host is behind, and the menu offers Update host; (3) Update host asks STUDIO's `host.update` and says the
  * host's words; (4) while STUDIO restarts the window still says where the update stands; (5) once it is back on the new
  * build, the result is said IN the host: connected, the shell drawn, no pairing error, no PIN form, the badge no longer
- * offering the update; (5b) it came back through the saved token, with no second PIN; (6) `host.update` was asked exactly once; (7) CONTROL: the window of a guest of ONE workspace on an older
+ * offering the update; (2b) at 1280, 720 and 480 px the badge, with its update and its buttons, is whole and inside the window (Tynn #1317); (5b) it came back through the saved token, with no second PIN; (6) `host.update` was asked exactly once; (7) CONTROL: the window of a guest of ONE workspace on an older
  * host shows neither the prompt nor the menu, and never asks `host.update`; (8) with control of the whole workstation it shows both.
  * Out: 1-prompt.png, 2-host-menu.png, 3-updating.png, 4-restarting.png, 5-done.png, 6-guest.png, 7-full-control.png, proof.json.
  * Exit 0 all proven; 1 a check failed; 2 cannot run here.
@@ -23,6 +23,7 @@
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
+import { READ_TITLE_BAR, buttonsFollow, titleBarWhole } from './title-bar-read.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { endOwnRun } from './end-own-tree.mjs';
@@ -208,6 +209,21 @@ const finish = async (code) => {
 setTimeout(() => { say('FAIL the run\'s own deadline, 7 minutes'); void finish(1); }, 7 * 60_000).unref?.();
 
 const targets = async () => { try { return await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json(); } catch { return []; } };
+/**
+ * A new window gets its place from the desktop first (1280 wide, then 1000 beside another one on the Linux test machine). A page
+ * that is held at a width before that goes on saying where the window's buttons were, and the bar leaves room for three.
+ */
+async function placed(cdp, label) {
+    const read = () => cdp.evaluate(() => { const o = navigator.windowControlsOverlay, r = o?.visible ? o.getTitlebarAreaRect() : null; return { page: window.innerWidth, window: window.outerWidth, right: r ? r.x + r.width : null }; });
+    let last = '', same = 0, now = null;
+    for (const end = Date.now() + 20_000; same < 4 && Date.now() < end;) {
+        now = await read().catch(() => null);
+        const settled = now !== null && (process.platform !== 'linux' || now.page === now.window) && (now.right === null || now.right <= now.page), text = JSON.stringify(now);
+        same = settled && text === last ? same + 1 : 0; last = text;
+        await sleep(250);
+    }
+    if (same < 4) throw new Error(`${label} did not come to rest: ${JSON.stringify(now)}`);
+}
 async function attach(pick, label, ms = 60_000) {
     const until = Date.now() + ms;
     while (Date.now() < until) {
@@ -216,6 +232,7 @@ async function attach(pick, label, ms = 60_000) {
             const cdp = await Cdp.connect(t.webSocketDebuggerUrl);
             await cdp.send('Runtime.enable');
             await cdp.send('Page.enable');
+            await placed(cdp, label);
             await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
             return cdp;
         }
@@ -312,6 +329,19 @@ try {
     await shot(win, '2-host-menu');
     await press(win, '[data-action="host-menu"]');
     await sleep(400);
+
+    // (2b) The title bar with the badge, in a window that gets narrower (Tynn #1317).
+    // Windows draws three buttons; on Linux the desktop's own setting says which are there (39 px on the test machine, one button's width).
+    const taken = await buttonsFollow(win), least = process.platform === 'win32' ? 60 : 30;
+    for (const width of [1280, 720, 480]) {
+        await win.send('Emulation.setDeviceMetricsOverride', { width, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+        await sleep(1_000);
+        const bar = proof.seen[`bar${width}`] = await win.evaluate(READ_TITLE_BAR);
+        check(`2b-at-${width}-the-badge-is-whole-in-the-window`, taken >= least && taken <= 200 && bar.inset === taken && titleBarWhole(bar) && (bar.badge ?? '').includes('studio') && bar.badge.includes('Update available'), bar);
+        await shot(win, `2b-badge-${width}`);
+    }
+    await win.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+    await sleep(1_000);
 
     // (3) Update host, from the prompt.
     await press(win, `${PROMPT} [data-action="update-host"]`);
