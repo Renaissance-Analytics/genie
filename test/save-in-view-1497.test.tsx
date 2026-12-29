@@ -6,13 +6,13 @@ import { DEFAULT_PANEL_PREFS } from '../src/core/files-panel-prefs.js';
 import { FilesPanel, type FilesPanelProps } from '../src/renderer/components/FilesPanel.js';
 
 /** SAVE STAYS IN VIEW ON THE FILES PAGE (Tynn #1497). What stands where on the screen is measured in the real window; here is what holds it there. */
-let width = 0, sized: (() => void)[] = [], scrolled: string[] = [];
+let width = 0, sized: ((entries: unknown[]) => void)[] = [], scrolled: string[] = [];
 const roots: Root[] = [];
 const was = { rect: Element.prototype.getBoundingClientRect, into: Element.prototype.scrollIntoView };
 beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     width = 0; sized = []; scrolled = [];
-    vi.stubGlobal('ResizeObserver', class { constructor(read: () => void) { sized.push(read); } observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal('ResizeObserver', class { constructor(read: (entries: unknown[]) => void) { sized.push(read); } observe() {} unobserve() {} disconnect() {} });
     Element.prototype.getBoundingClientRect = function (this: Element) { return this.hasAttribute('data-files-panel') ? new DOMRect(0, 0, width, 700) : was.rect.call(this); };
     Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this.getAttribute('data-file-tab') ?? '?'); };
 });
@@ -42,7 +42,7 @@ async function panel(over: Partial<FilesPanelProps> = {}) {
     return {
         host, at, draw, picked,
         press: (sel: string) => act(async () => { const el = at(sel); if (!el) throw new Error(`${sel} is not there`); el.click(); }),
-        becomes: (px: number) => act(async () => { width = px; for (const read of [...sized]) read(); }),
+        becomes: (px: number) => act(async () => { width = px; for (const read of [...sized]) read([]); }),
     };
 }
 
@@ -81,6 +81,25 @@ describe('the tabs of the open files', () => {
         await p.draw({ edit: { ...doing, dirty: true } });
         expect(p.at('[data-action="save-file"]')).not.toBeNull();
         expect(scrolled.filter((t) => t !== '?')).toEqual([TEN[9], TEN[9]]);
+    });
+
+    it('ITS TAB IS WHOLLY IN VIEW WHERE IT FITS: clear of the soft edges with room for that, and never pushed out by them', async () => {
+        const p = await panel(), list = p.at('[data-file-tabs-scroll]')!, beside = () => list.style.getPropertyValue('scroll-padding-inline');
+        const brought = async (place: number, tab: number, to: string) => {
+            Object.defineProperty(list, 'clientWidth', { configurable: true, value: place });
+            for (const t of p.host.querySelectorAll('[data-file-tab]')) t.getBoundingClientRect = () => new DOMRect(0, 0, tab, 30);
+            await p.draw({ open: { ok: true, path: to, text: 'const b = 1;', sha: 'b' } });
+            return beside();
+        };
+        expect(await brought(600, 355, TEN[0]!)).toBe('32px');
+        // 386 px of place and a tab of 355: 32 on each side would push its end out.
+        expect(await brought(386, 355, TEN[1]!)).toBe('15px');
+        expect(await brought(300, 355, TEN[2]!)).toBe('0px');
+    });
+
+    it('no scroll bar lies in the row: the app’s own rule for thin ones does not win here', async () => {
+        const p = await panel();
+        expect(p.at('[data-file-tabs-scroll]')!.className).toContain('[scrollbar-width:none]!');
     });
 
     it('a wheel over them moves them sideways', async () => {
