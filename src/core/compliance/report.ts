@@ -17,6 +17,14 @@ const MARK = /^<!-- genie compliance report, version (\d{1,6}) -->$/;
 export const REPORT_END = '<!-- end of the report -->';
 export const REPORT_MARK = `<!-- genie compliance report, version ${VERSION} -->`;
 
+/** Whether a file is a report Genie wrote, of any version. */
+export const isGenieReport = (text: string): boolean => MARK.test(text.slice(0, 100).split(/\r?\n/)[0]!);
+
+/** In a report whose places Genie looked up itself (main/repo-places.ts), and there only (Tynn #1432). */
+export const NOT_LOOKED_AT = 'Not looked at: files that git ignores, and what Genie writes for itself.';
+/** The review of the controls' gaps; the others that look places up are tables (tables.ts). */
+const LOOKS_UP = 'repo-gap-review';
+
 export const FINDING_STATES = {
     gap: 'Gap seen in the repo',
     seen: 'Seen in the repo',
@@ -52,11 +60,8 @@ export interface ReportInput {
 type Refused = { readonly ok: false; readonly reason: string };
 const refuse = (reason: string): Refused => ({ ok: false, reason: `${reason} Nothing was written.` });
 
-/**
- * A file's own words, in a finding: any word in them that gives a result is left out, so no report says it. `beside`: the finding
- * stands without them, and they are only what a text says of it.
- */
-function quoted(words: string, beside: boolean): string {
+/** A file's own words, in a finding: any word in them that gives a result is left out, so no report says it. */
+function masked(words: string): string {
     const all = oneLine(words.normalize('NFKC'));
     // Cut before it is masked: a cut can make a word.
     let text = all.length > MAX.quote ? `${all.slice(0, MAX.quote)}…` : all;
@@ -66,29 +71,55 @@ function quoted(words: string, beside: boolean): string {
         if (without === text) break;
         text = without;
     }
-    return beside ? `A text says: "${text}".` : `The file says: "${text}". That is the file's word, and this review does not show it.`;
+    return `"${text}"`;
 }
+/** `beside`: the finding stands without them, and they are only what a text says of it. */
+const quoted = (words: readonly string[], beside: boolean): string => {
+    const all = words.map(masked).join(', ');
+    return beside ? `A text says: ${all}.` : `The file says: ${all}. That is the file's word, and this review does not show it.`;
+};
+/** One text, or some short ones: a session gives both (Tynn #1432). */
+const quotesOf = (given: unknown): readonly string[] | null => (typeof given === 'string' ? [given]
+    : Array.isArray(given) && given.length > 0 && given.length <= MAX.quotes && given.every((q): q is string => typeof q === 'string' && oneLine(q) !== '' && q.length <= MAX.quote) ? given : null);
 
 const FLOW = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const LISTS = [['gaps', 'Gaps seen:'], ['seen', 'Seen:'], ['missing', 'Looked for, not found in the repo:'], ['ask', 'Ask a person:']] as const;
 const LIST_OF: Readonly<Record<FindingState, (typeof LISTS)[number][0]>> = { gap: 'gaps', seen: 'seen', not_seen: 'missing', not_assessed: 'ask' };
-const MAX = { controls: 500, items: 50, text: 500, where: 300, quote: 200 } as const;
+const MAX = { controls: 500, items: 50, text: 500, where: 300, quote: 200, quotes: 5 } as const;
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** One line, without the characters that show nothing and could hide or split a word. */
 export const oneLine = (text: string): string => text.replace(/\p{Cf}/gu, '').replace(/[\s\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').trim();
 
-/** Words that give a result. "passed as an argument" gives none. */
-const RESULT = /(?<![a-z])(?:scor(?:e|es|ed|ing)|grade[sd]?|pass(?:ed)?(?!\s+(?:to|as|in|on|through|into|via|from|over|by|along|around|the|a|an|it)(?![a-z])))(?![a-z])/i;
+/** What is passed when something is reviewed, at the end of what is said or before a word that goes on about it. */
+const REVIEWED = String.raw`(?:the|a|an|its|this|that|all|every)\s+(?:[a-z'’-]+\s+){0,2}(?:reviews?|audits?|checks?|tests?|scans?|inspections?|assessments?|validations?)(?=\s*(?:$|[^a-z\s])|\s+(?:and|or|but|in|on|of|for|by|with|is|are|was|were|has|have|can|cannot|must|may|will|gets|stays)(?![a-z]))`;
+/** Words that give a result. "passed as an argument" and "is passed the user" give none; "passed the review" does. */
+const RESULT = new RegExp(String.raw`(?<![a-z])(?:scor(?:e|es|ed|ing)|grade[sd]?|pass(?:ed)?(?!\s+(?!${REVIEWED})(?:to|as|in|on|through|into|via|from|over|by|along|around|the|a|an|it)(?![a-z])))(?![a-z])`, 'i');
+
+/**
+ * "once its expiry time has passed": a time that is over, no result (Tynn #1432; a right finding was left out for it). The time itself
+ * is what has passed: it is named first ("the check of the expiry date" is a check), it "has" passed, or has not, and nothing follows
+ * that it passed.
+ */
+const timeIsOver = (of: string, then = '') => String.raw`(?<!(?<![a-z])(?:of|at|for|in|on|by|with|against|to)\s+)(?<![a-z])(?:${of})\s+(?:(?!(?:of|at|for|in|on|by|with|against|to|and|or)\s)[a-z'’-]+\s+){0,2}(?:expiry|expiration|deadline|date|day|time|period)\s+(?:has|have|had)\s+(?:not\s+(?:yet\s+)?)?passed(?=\s*(?:$|[.,;:!?)])|\s+(?:and|or|but|when|while|so${then})(?![a-z]))`;
+/** Of a thing "whose" time it is, the sentence goes on: "a session whose expiry time has passed is refused". */
+const TIME_IS_OVER = new RegExp(`${timeIsOver('its|the|this|that|their|an?|each')}|${timeIsOver('whose', '|is|are|was|were|can|cannot|must|may|will|gets|stays')}`, 'gi');
 
 /** The word in a finding that gives a result, however it is written, or null. */
-export const resultWord = (text: string): string | null => { const read = oneLine(text.normalize('NFKC')); return claimsIn(read)[0]?.word ?? RESULT.exec(read)?.[0] ?? null; };
+export const resultWord = (text: string): string | null => { const read = oneLine(text.normalize('NFKC')); return claimsIn(read)[0]?.word ?? RESULT.exec(read.replace(TIME_IS_OVER, (over) => '·'.repeat(over.length)))?.[0] ?? null; };
+
+/**
+ * A reviewer's own sentence, before it is checked (Tynn #1432): "audited" said of code means that a line is written to a log, and a
+ * finding does not turn on that one word. A name in the code ("audited_at") is left as it is, and so is a text's own word.
+ */
+export const inOwnWords = (text: string): string => text.replace(/(?<![\p{L}\p{N}_.])audited(?![\p{L}\p{N}_(])/giu, (word) => (word === 'AUDITED' ? 'LOGGED' : word.startsWith('A') ? 'Logged' : 'logged'));
 
 /** One finding, checked: the same for every review. */
 export function findingOf(given: unknown, id: string, beside = false): { readonly ok: true; readonly finding: Finding } | Refused {
     if (!isRecord(given) || typeof given.text !== 'string') return refuse(`${id} has a finding without a text.`);
-    if (given.quotes !== undefined && typeof given.quotes !== 'string') return refuse(`A finding of ${id} has quotes that are no text.`);
-    const own = oneLine(given.text), text = given.quotes === undefined || own === '' ? own : `${own.replace(/\.$/, '')}. ${quoted(given.quotes, beside)}`;
+    const quotes = given.quotes === undefined ? [] : quotesOf(given.quotes);
+    if (quotes === null) return refuse(`A finding of ${id} has quotes that are no text.`);
+    const own = oneLine(given.text), text = quotes.length === 0 || own === '' ? own : `${own.replace(/\.$/, '')}. ${quoted(quotes, beside)}`;
     if (text === '' || text.length > MAX.text) return refuse(`A finding of ${id} is empty or longer than ${MAX.text} characters.`);
     const word = resultWord(text);
     if (word !== null) return refuse(`A finding of ${id} uses "${word}", which reads as a result. Say what is there and what is not, and put a file's own words in "quotes".`);
@@ -234,6 +265,7 @@ export function reportText(input: ReportInput, on: IsoDate, earlier: EarlierRepo
         `# Compliance report: ${input.flow}, ${on}`,
         '',
         'What was found in this repo on that day. What was not found can be there under another name, or be done elsewhere. It does not say whether a law, a contract or a scheme is met; a person decides that.',
+        ...(input.flow === LOOKS_UP ? ['', NOT_LOOKED_AT] : []),
         '',
         '## Since the last report',
         '',

@@ -1,7 +1,7 @@
 import type { Question } from '../attention.js';
 import { OBLIGATIONS } from './content/obligations.js';
 import { isPlace } from './profile.js';
-import { findingOf, plain } from './report.js';
+import { findingOf, inOwnWords, plain } from './report.js';
 import { isProse } from './review-steps.js';
 import type { DecidingQuestion, Obligation, ObligationNature } from './types.js';
 
@@ -59,7 +59,7 @@ export function foundIn(given: unknown): { readonly about: readonly About[]; rea
         if (!isRecord(one) || typeof id !== 'string' || !known.has(id) || about.has(id) || !SHOWS.includes(one.shows) || !Array.isArray(one.seen)) { unused += 1; continue; }
         const rests_on: string[] = [], told: string[] = [];
         for (const item of one.seen.slice(0, MAX.seen) as unknown[]) {
-            const found = findingOf(item, id);
+            const found = findingOf(isRecord(item) && typeof item.text === 'string' ? { ...item, text: inOwnWords(item.text) } : item, id);
             if (!found.ok) { unused += 1; continue; }
             const { text, where } = found.finding;
             told.push(`${plain(text)}${where === undefined ? '' : ` (${plain(where)})`}`);
