@@ -338,17 +338,20 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
         });
     });
 
-    it('stopped by the person: mail does not wake it; their own next message moves it and goes there', async () => {
+    it('stopped by the person: the switch leaves mail waiting; their own next message moves it and goes there', async () => {
         fake();
         const w = world(), id = w.start();
-        w.host.prompt(id, 'work', 'you');
+        await worked(w, id);
+        // CONTROL: what the inbox push asks before it hands over any mail says yes for one that is only idle.
+        expect(w.host.deliverable(id)).not.toBeNull();
+        w.host.prompt(id, 'more work', 'you');
         w.host.cancel(id);
         w.runs[0]!.events.onTurnEnd?.({ stopReason: 'cancelled', isError: false, raw: 'cancelled' });
         w.switchTo(w.B);
         await step(COOLED_MS);
-        w.host.deliver(id, 'news from vega', 'vega');
+        expect(w.host.deliverable(id)).toBeNull();
         await step(LONG_MS);
-        expect([w.runs.length, times(w.said(w.runs[0]), 'news from vega')]).toEqual([1, 0]);
+        expect([w.runs.length, w.host.deliverable(id)]).toEqual([1, null]);
         waits(w, id);
         w.host.promptWith(id, 'go on', [], 'you');
         await arrives(() => w.said(w.runs[1]), 'go on');
@@ -449,7 +452,7 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
             await worked(w, id);
             w.switchTo(w.B);
             await step(1_000);
-            expect(await leave(w)).toEqual({ working: 0, stuck: [{ name: 'atlas', why: 'it did not start on the other account' }] });
+            expect(await leave(w)).toEqual({ working: 0, stuck: [{ name: 'atlas', why: 'it could not start on Account 2: Genie could not start claude: its command was not found' }] });
             expect(w.of(id).map((r) => r.account)).toEqual(['Account 1', 'Account 2', 'Account 1']);
             expect(w.host.runningIn(w.A.configDir!)).toBe(1);
         });
@@ -460,8 +463,7 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
             await worked(w, id);
             w.switchTo(w.B);
             await step(1_000);
-            const left = await leave(w);
-            expect(left?.stuck.map((s) => s.name)).toEqual(['atlas']);
+            expect(await leave(w)).toEqual({ working: 0, stuck: [{ name: 'atlas', why: 'its old process did not end' }] });
             expect(w.host.runningIn(w.A.configDir!)).toBe(1);
         });
     });
