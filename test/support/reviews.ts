@@ -35,6 +35,12 @@ export interface ReviewsOver {
     readonly today?: () => string;
     /** In place of the look at the files. */
     readonly look?: BuiltinFlowsDeps['look'];
+    /** Where a run's answers go; a test of reports has none. */
+    readonly answers?: BuiltinFlowsDeps['answers'];
+    /** The values of a workspace's env; none, when a test says nothing. */
+    readonly env?: BuiltinFlowsDeps['env'];
+    /** A key the host knows; none, when a test says nothing. */
+    readonly genieKey?: BuiltinFlowsDeps['genieKey'];
 }
 
 /** Workspaces `shop` (agents wren and lark) and `other` (finch), in `dir`; called again on the same `dir`, it is the next start of Genie. */
@@ -68,7 +74,7 @@ export async function reviews(dir: string, over: ReviewsOver = {}) {
         resolve: () => ({ kind: 'none' }), agent: () => null,
         supervisor: { start: () => {}, status: () => null, onChange: () => () => {}, readLog: () => null, stop: () => null } as never,
         envFor: () => ({}), addKnowledge: async () => ({ id: 'k' }), attention: {} as never, trust: () => 'trusted',
-        builtins: { report: (ws, given, agentId, settled) => host.writeReport(ws, given, agentId, settled), answers: { refusal: async () => null, save: async () => { throw new Error('not for a report'); } }, look: over.look ?? ((ws) => repoPlaces(join(dir, ws))), mail, runs, review, trust: () => over.trust ?? 'trusted' },
+        builtins: { report: (ws, given, agentId, settled, check) => host.writeReport(ws, given, agentId, settled, check), env: over.env ?? (async () => []), genieKey: over.genieKey ?? (() => null), answers: over.answers ?? { refusal: async () => null, save: async () => { throw new Error('not for a report'); } }, look: over.look ?? ((ws) => repoPlaces(join(dir, ws))), mail, runs, review, trust: () => over.trust ?? 'trusted' },
     });
     service.attach({ store, scheduler: engine.scheduler, ...(engine.builtins ? { builtins: engine.builtins } : {}) });
     return {

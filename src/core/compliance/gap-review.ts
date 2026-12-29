@@ -2,6 +2,7 @@ import { CONTROLS } from './content/controls.js';
 import { findingOf, inOwnWords, type ControlFindings, type Finding, type FindingState, type ReportInput } from './report.js';
 import { asProposal, isProse, NOT_LOOKED_UP, readReply, type LookUp, type ReviewStep } from './review-steps.js';
 import type { Control } from './types.js';
+import { WORDS_LEFT_OUT } from './report-check.js';
 
 /**
  * THE REPO GAP REVIEW (Tynn #516), pure: what the review is asked about the controls a repo shows something of, and what of its
@@ -98,7 +99,7 @@ export async function placeOf(kind: 'gaps' | 'seen', item: unknown, id: string, 
     // from it (Tynn #1324: a README that says the opposite made a gap a claim); beside what is "seen" it is all there is.
     const { where } = place, quotes = item.quotes !== undefined;
     const claim = isProse(where) || (kind === 'seen' ? quotes || place.comment : quotes && place.comment);
-    const own = inOwnWords(item.text), text = claim && !quotes ? `${own.trim().replace(/\.$/, '')}. A text says so; nothing was seen to do it.` : own;
+    const own = inOwnWords(item.text), text = claim && !quotes && own !== WORDS_LEFT_OUT ? `${own.trim().replace(/\.$/, '')}. A text says so; nothing was seen to do it.` : own;
     const written = (given: unknown) => findingOf({ text, where, ...(quotes ? { quotes: given } : {}) }, id, !claim);
     let found = written(item.quotes);
     // A list of a file's words is looked up word for word (Tynn #1432).
