@@ -105,6 +105,8 @@ export interface FilesPanelProps {
      * hidden when another tab is in front — because its model, unsaved edits included, lives inside it.
      */
     readonly pluginTabs?: readonly PluginTabView[] | undefined;
+    /** The tab in front was open when the window crashed (Tynn #1488): it is not opened until `onOpen`. */
+    readonly held?: { readonly path: string; readonly onOpen: () => void } | undefined;
     /**
      * WHAT THE PANEL REMEMBERS (beta.33 item 15; Genie 1's view meta): word wrap, the tree hidden / pinned, the folder it is
      * locked to. With `onPrefs`, the header carries the toggles. Absent = none of them (a test, an older embedding).
@@ -241,7 +243,7 @@ export function filesViewMenu(p: { readonly onPin?: (() => void) | undefined; re
     ];
 }
 
-export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelect, onCloseTab, onPin, onClose, edit, onPopOut, onShowDiff, blindDiff, popped = false, paused = [], single, onOpenInPane, filter = 'all', onFilter, treeError = null, line = null, expanded, onExpandedChange, fileActions, active: activeProp, pluginTabs = [], prefs, onPrefs, baseline, theme, unsaved = [], git = {}, copied }: FilesPanelProps) {
+export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelect, onCloseTab, onPin, onClose, edit, onPopOut, onShowDiff, blindDiff, popped = false, paused = [], single, onOpenInPane, filter = 'all', onFilter, treeError = null, line = null, expanded, onExpandedChange, fileActions, active: activeProp, pluginTabs = [], held, prefs, onPrefs, baseline, theme, unsaved = [], git = {}, copied }: FilesPanelProps) {
     const rows = { unsaved: new Set(unsaved), git };
     // The open file filling the window (core/preview-full.ts; the owner, beta.65). Esc or the crumb's button restores it.
     const previewFull = usePreviewFull();
@@ -472,7 +474,12 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                         ))}
                         {/* The open file NEVER waits for the tree: the tree is the workspace's whole walk (single mode never
                             even draws it), and gating the body on it left a file that HAD been read as a blank pane. */}
-                        {activePlugin ? null : open === null ? (
+                        {held ? (
+                            <div data-file-held={held.path} className="flex flex-col items-start gap-3 p-4 text-sm">
+                                <p>Genie’s window crashed while this file was open, so Genie did not open it again.</p>
+                                <Button type="button" size="sm" icon="rotate-ccw" data-action="open-file-again" onClick={held.onOpen}>Open again</Button>
+                            </div>
+                        ) : activePlugin ? null : open === null ? (
                             single ? (
                                 <p data-file-opening={single} className="p-4 text-sm text-[var(--fg-3)]">Opening {single}…</p>
                             ) : tree === null ? null : (
