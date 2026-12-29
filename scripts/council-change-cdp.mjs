@@ -12,6 +12,11 @@
  *   4. Eight changes at once: Approve waits until all of them were on screen. Not approved, with a word for the agent.
  *   5. Five changes: all of them are on screen at once, and Approve can be pressed.
  *   6. An ordinary command that waits for an answer, on the same card: folded and open, as before.
+ *   7. An agent asks for a new council with a heavy vote for itself; the person types other vote weights on the card and approves:
+ *      the council has exactly those (Tynn #1288). The same on a change, on the council's own page. One is slow, one is refused
+ *      because it was changed in another window.
+ *   8. More than five members, on both kinds of card: how many are not shown, and what holds Approve up is never folded away.
+ *   9. Both on a phone (Linux): a second browser of a phone's size, paired over a stand-in tailnet.
  *
  * On a TEST MACHINE only (on Linux under scripts/with-test-keyring.sh). Tynn is reached as in scripts/take-over-tynn-cdp.mjs.
  *
@@ -126,12 +131,13 @@ class Cdp {
 
 const targets = async () => (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json();
 const servers = [];
-let app = null, cdp = null;
+let app = null, phone = null, cdp = null;
 async function finish(code) {
     let host = null;
     try { host = JSON.parse(readFileSync(join(runtime, 'host.json'), 'utf8')).pid; } catch { /* none */ }
     for (const [from, name] of [[join(runtime, 'lifecycle.log'), 'lifecycle.log'], [join(genieHome, 'logs', 'genie-host.log'), 'genie-host.log']]) { try { writeFileSync(join(OUT, name), readFileSync(from)); } catch { /* none */ } }
     if (WIN && app) { const ended = await endOwnRun({ app, hostPid: host, since: RUN_BEGAN, log: say }); if (!ended.ok) say(`left running: ${ended.words}`); }
+    if (phone?.pid) { try { process.kill(-phone.pid, 'SIGKILL'); } catch { /* gone */ } }
     if (!WIN && app) { try { process.kill(-app.pid, 'SIGKILL'); } catch { /* gone */ } }
     if (!WIN) for (const line of (spawnSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8' }).stdout ?? '').split('\n')) {
         const pid = Number(line.trim().split(' ')[0]);
@@ -143,7 +149,7 @@ async function finish(code) {
     say(code === 0 ? 'ALL PROVEN' : `NOT PROVEN: ${proof.checks.filter((c) => !c.ok).map((c) => c.name).join('; ')}`);
     process.exit(code);
 }
-setTimeout(() => { check('the run ends within 9 minutes', false); void finish(1); }, 540_000).unref();
+setTimeout(() => { check('the run ends within 14 minutes', false); void finish(1); }, 840_000).unref();
 
 const ev = (expression, ...args) => cdp.evaluate(expression, ...args);
 const textOf = (selector) => ev((sel) => document.querySelector(sel)?.textContent ?? null, selector);
@@ -189,9 +195,9 @@ async function shots(name, selector) {
     await size(1440, 900);
 }
 
+const theme = (to) => ev((t) => { document.documentElement.classList.toggle('dark', t === 'dark'); document.documentElement.setAttribute('data-theme', t); return true; }, to);
 /** The same in dark and in light. */
 async function bothThemes(name, selector) {
-    const theme = (to) => ev((t) => { document.documentElement.classList.toggle('dark', t === 'dark'); document.documentElement.setAttribute('data-theme', t); return true; }, to);
     await shots(name, selector);
     await theme('light');
     await shots(`${name}-light`, selector);
@@ -268,6 +274,17 @@ if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 's
         Object.assign(env, { ProgramData: join(root, 'program-data'), TEMP: temp, TMP: temp, APPDATA: join(home, 'AppData', 'Roaming'), LOCALAPPDATA: join(home, 'AppData', 'Local'), NODE_OPTIONS: `--require "${roots.split(sep).join('/')}"` });
     }
     for (const name of ['https_proxy', 'NO_PROXY', 'no_proxy']) delete env[name];
+    if (!WIN) {
+        // The tailnet a phone comes in by: this machine's loopback, by a `tailscale` that reports it.
+        const bin = join(root, 'bin');
+        mkdirSync(bin);
+        writeFileSync(join(bin, 'tailscale'), `#!/bin/sh
+[ "$1" = status ] && echo '{"BackendState":"Running","Self":{"TailscaleIPs":["127.0.0.1"]},"CurrentTailnet":{"MagicDNSEnabled":false}}' && exit 0
+exit 1
+`);
+        chmodSync(join(bin, 'tailscale'), 0o755);
+        env.PATH = `${bin}${delimiter}${env.PATH}`;
+    }
     const log = openSync(join(OUT, 'electron.log'), 'a');
     app = spawn(require('electron'), ['.', ...(WIN ? [] : ['--no-sandbox', '--password-store=basic']), `--remote-debugging-port=${PORT}`, `--user-data-dir=${data}`], { cwd: ROOT, env, stdio: ['ignore', log, log], detached: !WIN });
 
@@ -352,7 +369,8 @@ if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 's
     await council('planner', { action: 'request_change', council: kit.id, add: more, change: [{ member: 'planner', weight: 9 }, { member: 'builder', weight: 2 }], why: 'Everyone who draws something should be heard.' });
     check('4a. its card comes', await onDashboard());
     const hidden = Number(await ev((sel) => document.querySelector(`${sel} [data-approval-unseen]`)?.getAttribute('data-approval-unseen') ?? 0, CARD)), off = () => ev((sel) => document.querySelector(`${sel} [data-approval-option="approve"]`)?.disabled ?? null, CARD);
-    check('4b. it says how many are not shown, and Approve waits', hidden >= 1 && hidden <= 3 && await off() === true, { hidden, words: await textOf(`${CARD} [data-approval-unseen]`) });
+    // Eight changes and the weights of ten members: five of each are shown.
+    check('4b. it says how many are not shown, and Approve waits', hidden === 8 && (await textOf(`${CARD} [data-approval-unseen]`))?.includes('3 changes and 5 vote weights are not shown yet') && await off() === true, { hidden, words: await textOf(`${CARD} [data-approval-unseen]`) });
     await bothThemes('7-more-than-five-folded', CARD);
     check('4c. all of them at one press, and Approve can be pressed', await press(`${CARD} [data-approval-show-all]`) && await until(10_000, async () => await off() === false) && (await textOf(CARD))?.includes('tables ('));
     await shots('8-more-than-five-shown', CARD);
@@ -365,8 +383,9 @@ if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 's
     await council('planner', { action: 'request_change', council: kit.id, add: more.slice(0, 5), why: 'They draw the most.' });
     check('5a. its card comes', await onDashboard());
     const five = await textOf(CARD);
-    check('5b. all five are on it, and Approve can be pressed without opening it', NAMES.slice(4, 9).every((name) => five?.includes(`${name} (`)) && !five.includes('not shown') && await until(5_000, async () => await off() === false), five?.slice(0, 900));
+    check('5b. all five are on it; only vote weights are not shown yet, and Approve waits for those', NAMES.slice(4, 9).every((name) => five?.includes(`${name} (`)) && five.includes('4 vote weights are not shown yet') && await off() === true, five?.slice(0, 900));
     await bothThemes('9-five-changes', CARD);
+    check('5b2. one press shows them, and Approve can be pressed', await press(`${CARD} [data-approval-show-all]`) && await until(10_000, async () => await off() === false));
     check('5c. put away', await press(`${CARD} [data-approval-option="decline"]`) && await until(20_000, () => ev((sel) => document.querySelector(sel) === null, CARD)));
 
     say('6. an ordinary command');
@@ -382,6 +401,124 @@ if (typeof real === 'function') { tls.getCACertificates = (kind) => (kind === 's
     check('6c. all of it at one press', await press(`${COMMAND} [data-approval-show-all=""]`) && await seen(`${COMMAND} [data-approval-show-all="less"]`, 5_000) && (await textOf(`${COMMAND} [data-approval-question]`))?.includes('echo done'));
     await bothThemes('11-a-command-open', COMMAND);
     check('6d. answered with one press', await press(`${COMMAND} [data-approval-option][data-tone="ok"]`) && await until(20_000, () => ev((sel) => document.querySelector(sel) === null, COMMAND)));
+
+    say('7. the person changes the vote weights, then approves');
+    /** Into the field, as a person types: pressed there, what is in it marked, and the keys. */
+    const weigh = async (card, name, text) => {
+        const field = `${card} [data-request-weight="${AGENTS[name]}"] input`;
+        if (!await press(field)) return false;
+        await ev((sel) => { document.querySelector(sel).select(); return true; }, field);
+        await cdp.send('Input.insertText', { text });
+        return until(10_000, () => ev((sel, want) => document.querySelector(sel)?.value === want, field, text));
+    };
+    const state = (card, name) => ev((sel) => document.querySelector(sel)?.getAttribute('data-weight-state') ?? null, `${card} [data-request-weight="${AGENTS[name]}"]`);
+    const fields = (card) => ev((sel) => [...document.querySelectorAll(`${sel} [data-request-weight] input`)].map((i) => [i.getAttribute('aria-label'), i.value]), card);
+    const mayApprove = (card) => ev((sel) => document.querySelector(`${sel} [data-approval-option="approve"]`)?.disabled === false, card);
+    const NEW = '[data-approval-toast^="council_ask:"]';
+    await council('writer', { action: 'request', name: 'Error codes', decides: 'Which error codes the API returns', subjects: ['errors'], kind: 'error-code', members: ['writer', 'builder', 'checker'], preset: 'majority', start: 'owner_gate', weights: { writer: 3 }, why: 'We each added codes the others did not know.' });
+    await goTo('genie://dashboard');
+    check('7a. each member has its vote weight in a field, also when it is 1', await seen(NEW) && JSON.stringify(await fields(NEW)) === JSON.stringify([['Vote weight of writer', '3'], ['Vote weight of builder', '1'], ['Vote weight of checker', '1']]) && (await textOf(NEW)).includes('writer alone could approve'), await fields(NEW));
+    await bothThemes('12-a-new-council-with-its-weights', NEW);
+    check('7b. what is no whole number is said there, and nothing can be approved', await weigh(NEW, 'writer', '1.5') && await says(NEW, 'A whole number from 0', 5_000) && !await mayApprove(NEW));
+    await bothThemes('13-not-a-vote-weight', NEW);
+    /** What this window sends for one goes through this first; null: as it is. */
+    const between = (how) => ev((kind) => {
+        const door = window.genieTest.councils;
+        window.realAct ??= door.act;
+        const real = window.realAct;
+        door.act = kind === null ? real : async (a) => {
+            if (a.kind !== 'weigh-request') return real(a);
+            if (kind === 'slow') await new Promise((r) => setTimeout(r, 20_000));
+            // Another window was first: the real host, with another number.
+            else await real({ ...a, weight: 4 });
+            return real(a);
+        };
+        return true;
+    }, how);
+    await between('slow');
+    check('7c. another number goes by itself; meanwhile it says Saving, and Approve waits for it', await weigh(NEW, 'writer', '1') && await until(5_000, async () => await state(NEW, 'writer') === 'saving') && !await mayApprove(NEW));
+    await bothThemes('13b-saving', NEW);
+    await between(null);
+    check('7c2. then it is saved, and can be approved', await until(40_000, async () => await state(NEW, 'writer') === 'saved') && await mayApprove(NEW));
+    check('7d. and a second one, in the same card', await weigh(NEW, 'builder', '2') && await until(15_000, async () => await state(NEW, 'builder') === 'saved'));
+    const card2 = await textOf(NEW);
+    check('7e. the card says what the person changed, and the warning is gone', card2.includes('writer’s vote weight: 1, asked for 3; builder’s vote weight: 2, asked for 1') && !card2.includes('writer alone could approve'), card2.slice(0, 500));
+    await bothThemes('14-other-weights-saved', NEW);
+    await between('first');
+    check('7e2. one that another window changed first is refused, with why, and the number there is', await weigh(NEW, 'checker', '5') && await says(NEW, 'Not saved: checker’s vote weight has changed since you read it: it is 4 now', 10_000) && JSON.stringify((await fields(NEW)).at(-1)) === JSON.stringify(['Vote weight of checker', '4']), await fields(NEW));
+    await bothThemes('14b-refused', NEW);
+    await between(null);
+    check('7e3. it is typed again, and taken', await weigh(NEW, 'checker', '1') && await until(15_000, async () => await state(NEW, 'checker') === 'saved') && !(await textOf(NEW)).includes('Not saved'));
+    const onScreen = (await fields(NEW)).map(([, v]) => Number(v));
+    check('7f. approved: the council starts with exactly those', await press(`${NEW} [data-approval-option="approve"]`) && JSON.stringify((await until(30_000, async () => (await overview()).councils.find((c) => c.name === 'Error codes' && c.members.length === 3)))?.members.map((m) => m.weight)) === JSON.stringify(onScreen), onScreen);
+    check('7g. the agent is told which ones changed', (await told('writer', 'council_made'))?.includes('weights_changed'));
+    await council('builder', { action: 'request_change', council: kit.id, change: [{ member: 'builder', weight: 5 }], why: 'It owns most of these files.' });
+    await goTo(`genie://councils/${kit.slug}`);
+    check('7h. on a change, on the council’s page, each member has one too', await seen(HERE) && (await fields(HERE)).length === 4, await fields(HERE));
+    check('7i. changed there', await weigh(HERE, 'builder', '2') && await until(15_000, async () => await state(HERE, 'builder') === 'saved') && await says(HERE, 'builder’s own vote weight: 1 → 2', 10_000));
+    await bothThemes('15-a-change-with-another-weight', HERE);
+    check('7j. approved: that is its weight', await press(`${HERE} [data-approval-option="approve"]`) && await until(30_000, async () => (await members()).find((m) => m.id === AGENTS.builder)?.weight === 2) && (await told('builder', 'council_changed'))?.includes('weights_changed'));
+
+    say('8. more than five members');
+    const seven = ['writer', 'builder', 'checker', 'planner', 'tester', 'icons', 'search'];
+    await council('writer', { action: 'request', name: 'Plain words', decides: 'Which words the pages use', subjects: ['words'], kind: 'wording', members: seven, preset: 'majority', start: 'owner_gate', why: 'We each call the same thing something else.' });
+    await goTo('genie://dashboard');
+    const unseen = (card) => textOf(`${card} [data-approval-show-all] + span`);
+    check('8a. five of seven, how many are not shown yet, and Approve waits', await seen(NEW) && (await fields(NEW)).length === 5 && (await unseen(NEW))?.includes('2 vote weights') && (await unseen(NEW)).includes('not shown yet') && !await mayApprove(NEW), await textOf(NEW));
+    await bothThemes('16-seven-members-folded', NEW);
+    check('8b. all seven at one press, and Approve can be pressed', await press(`${NEW} [data-approval-show-all=""]`) && await until(5_000, async () => (await fields(NEW)).length === 7) && await until(5_000, () => mayApprove(NEW)));
+    await bothThemes('17-seven-members-open', NEW);
+    check('8c. a wrong number in the last one stays when the others are folded, with why', await weigh(NEW, 'search', '1.5') && await press(`${NEW} [data-approval-show-all="less"]`) && await until(5_000, async () => (await fields(NEW)).length === 6) && (await textOf(`${NEW} [data-request-weight="${AGENTS.search}"]`)).includes('A whole number from 0') && (await unseen(NEW)).includes('1 vote weight') && !await mayApprove(NEW), await textOf(NEW));
+    await bothThemes('18-folded-but-the-wrong-one', NEW);
+    check('8d. mended there', await weigh(NEW, 'search', '2') && await until(15_000, async () => await state(NEW, 'search') === 'saved'));
+
+    await council('builder', { action: 'request_change', council: kit.id, add: ['tester', 'icons', 'search'].map((agent) => ({ agent })), why: 'They draw the most.' });
+    await goTo(`genie://councils/${kit.slug}`);
+    check('8e. the same on a change, on the council’s page', await seen(HERE) && (await fields(HERE)).length === 5 && !await mayApprove(HERE), await textOf(HERE));
+    await bothThemes('19-a-change-with-seven-folded', HERE);
+    check('8f. open', await press(`${HERE} [data-approval-show-all=""]`) && await until(5_000, async () => (await fields(HERE)).length === 7) && await until(5_000, () => mayApprove(HERE)));
+    await bothThemes('20-a-change-with-seven-open', HERE);
+
+    if (!WIN) {
+        say('9. on a phone');
+        const remote = (action) => ev((a) => window.genieTest.features.act(a).then((d) => d.remote), action);
+        await remote({ kind: 'settings.set', key: 'remote_access', value: true });
+        const listening = await until(30_000, () => ev(() => window.genieTest.features.snapshot().then((d) => d.remote?.url ?? null)));
+        const pin = (await remote({ kind: 'remote.issuePin' })).pin?.code;
+        if (!listening || !pin) throw new Error('Genie does not listen for a phone');
+        const main = join(root, 'phone.cjs'), log2 = openSync(join(OUT, 'phone.log'), 'a');
+        writeFileSync(main, `const { app, BrowserWindow } = require('electron'); app.whenReady().then(() => { new BrowserWindow({ width: 390, height: 844, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } }).loadURL(process.env.PHONE_PAGE, { userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36' }); });`);
+        phone = spawn(require('electron'), [main, '--no-sandbox', `--remote-debugging-port=${PORT + 1}`, `--user-data-dir=${join(root, 'phone-data')}`], { env: { ...process.env, PHONE_PAGE: `${String(listening).replace(/^ws/, 'http').replace(/[/]genie$/, '/mobile')}#pin=${pin}` }, stdio: ['ignore', log2, log2], detached: true });
+        const target = await until(60_000, async () => (await (await fetch(`http://127.0.0.1:${PORT + 1}/json/list`)).json()).find((t) => t.type === 'page' && t.url.includes('/mobile')));
+        if (!target) throw new Error('the phone never opened its page');
+        check('9a. the person lets the phone in', await until(30_000, () => ev(() => { const b = document.querySelector('[data-action="allow-pair"]'); if (!b || b.disabled) return false; b.click(); return true; })));
+        cdp.close();
+        cdp = await Cdp.connect(target.webSocketDebuggerUrl);
+        await cdp.send('Runtime.enable');
+        // As wide as a phone, and tall enough for a whole card in one picture.
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 1300, deviceScaleFactor: 2, mobile: true });
+        const onPhone = async (name, selector) => {
+            for (const to of ['dark', 'light']) {
+                await theme(to);
+                await ev((sel) => { document.querySelector(sel)?.scrollIntoView({ block: 'start' }); return true; }, selector);
+                await sleep(700);
+                const taken = await cdp.send('Page.captureScreenshot', { format: 'png' });
+                writeFileSync(join(OUT, `${name}-phone-${to}.png`), Buffer.from(taken.result.data, 'base64'));
+                say(`SCREENSHOT ${name}-phone-${to}.png`);
+            }
+            const is = await whole(selector);
+            check(`${name}: whole on the phone`, is === 'whole', is);
+        };
+        const NEW2 = '[data-mobile-item^="council_ask:"]', CHANGE2 = '[data-mobile-item^="council_change:"]';
+        check('9b. a new council, with a field for each and what the person changed already', await seen(NEW2, 60_000) && (await fields(NEW2)).length === 5 && !await mayApprove(NEW2), await textOf(NEW2));
+        await onPhone('21-a-new-council-folded', NEW2);
+        check('9c. all of them', await press(`${NEW2} [data-approval-show-all=""]`) && await until(5_000, async () => (await fields(NEW2)).length === 7));
+        check('9d. another number from the phone is saved', await weigh(NEW2, 'writer', '3') && await until(20_000, async () => await state(NEW2, 'writer') === 'saved') && await says(NEW2, 'writer’s vote weight: 3, asked for 1', 10_000), await textOf(NEW2));
+        check('9e. a wrong one is said', await weigh(NEW2, 'icons', '1.5') && await says(NEW2, 'A whole number from 0', 5_000));
+        await onPhone('22-a-new-council-open', NEW2);
+        check('9f. the change too', await seen(CHANGE2) && (await fields(CHANGE2)).length === 5, await textOf(CHANGE2));
+        await onPhone('23-a-change', CHANGE2);
+    }
     cdp.close();
     await finish(proof.checks.every((c) => c.ok) ? 0 : 1);
 } catch (error) {
