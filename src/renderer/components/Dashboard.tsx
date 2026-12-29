@@ -919,11 +919,11 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                     ))}
                 </div>
                 </div>
-                <div data-dashboard-controls="" className="col-span-2 row-start-2 flex min-w-0 items-center gap-1.5 whitespace-nowrap @min-[460px]:gap-3">
+                <div data-dashboard-controls="" className="col-span-2 row-start-2 flex min-w-0 items-center gap-1 whitespace-nowrap @min-[460px]:gap-3">
                 {/* The table's own controls are the Agents tab's (Tynn #1134): the Activity tab has its own filters. */}
                 {tab === 'agents' ? <>
                 {/* They come and go at the free end of the line, so no filter moves: at its left with one line, else at its right. */}
-                {!looking && ((waiting?.onDismissStale && staleItems.length > 0) || (waiting?.onDismissOlder && olderItems.length > 0)) ? <span className="order-last ml-auto flex shrink-0 items-center gap-1.5 @min-[880px]:order-none @min-[880px]:ml-0">
+                {!looking && ((waiting?.onDismissStale && staleItems.length > 0) || (waiting?.onDismissOlder && olderItems.length > 0)) ? <span className="order-last ml-auto flex shrink-0 items-center gap-1 @min-[460px]:gap-1.5 @min-[880px]:order-none @min-[880px]:ml-0">
                 {/* The questions nobody waits for any more: exactly the ones on screen, put aside in one go (the Deck's, kept). */}
                 {!looking && waiting?.onDismissStale && staleItems.length > 0 ? (
                     <Button size="xs" type="button" data-action="deck-dismiss-stale" data-deck-stale={staleItems.length} onClick={() => waiting.onDismissStale?.(staleItems.map((i) => i.id))} title={`Dismiss all stale (${staleItems.length}): every question whose agent no longer waits; each agent is told`} aria-label={`Dismiss all stale (${staleItems.length})`} className={HEADER_BUTTON}>
@@ -939,7 +939,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                 </span> : null}
                 {/* NEEDS YOU (Tynn #730): only the agents with something waiting, beside the status filters, in the same store. */}
                 {waiting ? (
-                    <Button type="button" size="xs" icon="hand" data-dashboard-filter="needsYou" className={needsYou.on ? 'ring-1 ring-[var(--warning)]' : ''} aria-pressed={needsYou.on} onClick={needsYou.toggle}>
+                    <Button type="button" size="xs" icon="hand" data-dashboard-filter="needsYou" className={`[&_svg]:hidden @min-[460px]:[&_svg]:block ${needsYou.on ? 'ring-1 ring-[var(--warning)]' : ''}`} aria-pressed={needsYou.on} onClick={needsYou.toggle}>
                         {`Needs you ${needsYouChipCount(items)}`}
                     </Button>
                 ) : null}

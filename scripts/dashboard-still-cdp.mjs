@@ -105,11 +105,13 @@ async function at(width, height) {
         await closeWhatsNew((e) => p.evaluate(e));
         await p.evaluate(() => { window.location.hash = '#genie://dashboard'; });
         const STALE = `${BOARD} [data-action="deck-dismiss-stale"]`, OLDER = `${BOARD} [data-action="deck-dismiss-older"]`, REFUSED = `${BOARD} [data-deck-refusal="deck:stale"]`;
+        // The agents of this machine have not run yet: "Stopped" lists them, so there are rows to stand still.
+        await until(() => press(`${BOARD} [data-dashboard-controls] [data-dashboard-filter="stopped"]`), 30_000);
         const ready = await until(async () => (await there(STALE)) && (await there(OLDER)) && (await p.evaluate((s) => document.querySelectorAll(s).length, WATCHED.row[0])) >= AGENTS.length, 60_000);
         check(Boolean(ready), `${as}-1-CONTROL-both-buttons-are-there`);
         await sleep(2_000);
-        const buttons = await p.evaluate((...list) => list.map((s) => { const b = document.querySelector(s)?.getBoundingClientRect(); const hit = b ? document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) : null; return b ? { right: Math.round(b.right), window: window.innerWidth, presses: hit !== null && document.querySelector(s).contains(hit), title: document.querySelector(s).title } : null; }), STALE, OLDER);
-        check(buttons.every((b) => b !== null && b.right <= b.window && b.presses && b.title !== ''), `${as}-1b-each-can-be-pressed`, buttons);
+        const buttons = await p.evaluate((...list) => list.map((s) => { const b = document.querySelector(s)?.getBoundingClientRect(); const hit = b ? document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) : null; return b ? { right: Math.round(b.right), room: Math.round(document.querySelector(s).closest('[data-dashboard-controls]')?.getBoundingClientRect().right ?? window.innerWidth), presses: hit !== null && document.querySelector(s).contains(hit), title: document.querySelector(s).title } : null; }), STALE, OLDER);
+        check(buttons.every((b) => b !== null && b.right <= b.room && b.presses && b.title !== ''), `${as}-1b-each-can-be-pressed`, buttons);
         await shot('1-both-dismiss-buttons');
 
         await stands(`${as}-2-no-row-moves-when-dismiss-all-is-refused`, ['head', 'tab', 'row'], async () => {
