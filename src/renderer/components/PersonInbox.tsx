@@ -210,7 +210,7 @@ function Reading({ id, item, message, problem, now, onBack, pictures }: { pictur
                 <h2 className="min-w-0 flex-1 break-words text-[15px] font-semibold text-[var(--fg-1)]">{known ? known.subject || '(no subject)' : null}</h2>
                 {known && Number.isFinite(known.at) ? <span className="shrink-0 pt-0.5 font-mono text-[11px] text-[var(--fg-4)]">{ago(known.at, now)}</span> : null}
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-3 pb-[calc(1.25rem+var(--toast-clear,0px))]">
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-3 pb-5">
                 <MessageBody id={id} message={message} problem={problem} pictures={pictures} />
             </div>
         </>
@@ -243,10 +243,10 @@ export function GenieMailPageView(p: GenieMailPageViewProps) {
                 <h1 className="min-w-0 truncate text-lg font-semibold tracking-tight">Inbox</h1>
                 <span className="shrink-0 text-sm text-[var(--fg-3)]">Genie Mail</span>
             </div>
-            {whole !== null ? <div className="min-h-0 flex-1 overflow-y-auto pb-[var(--toast-clear,0px)]">{whole}</div> : (
+            {whole !== null ? <div className="min-h-0 flex-1 overflow-y-auto">{whole}</div> : (
                 <div className="flex min-h-0 flex-1">
                     <div data-mail-list="" className={`${p.openId === null ? 'flex' : 'hidden @[1020px]:flex'} min-h-0 w-full min-w-0 flex-col border-[var(--border-1)] @[1020px]:w-[40%] @[1020px]:max-w-[380px] @[1020px]:shrink-0 @[1020px]:border-r`}>
-                        <ul className="min-h-0 flex-1 overflow-y-auto pb-[var(--toast-clear,0px)]">
+                        <ul className="min-h-0 flex-1 overflow-y-auto">
                             {items.map((item) => <li key={item.id}><Row item={item} open={item.id === p.openId} now={p.now} onOpen={p.onOpen} /></li>)}
                         </ul>
                     </div>

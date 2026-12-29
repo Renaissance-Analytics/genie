@@ -169,3 +169,13 @@ nav,
 .react-flow__node.genie-run-node.selected .ff-node { box-shadow: 0 0 0 3px var(--primary); }
 .react-flow__edge.genie-run-edge--taken .react-flow__edge-path { stroke: var(--primary); stroke-width: 2.5px; }
 .react-flow__edge.genie-run-edge--idle .react-flow__edge-path { opacity: 0.3; stroke-dasharray: 4 4; }
+
+/*
+ * ROOM AT THE END OF WHAT LIES UNDER THE CARDS (Tynn #1435; toast-scrollers.ts marks it, --toast-clear is the cards' height): a block
+ * after what it holds, in a row a strip under it. A list that follows its end is shorter instead. What a key brings into view stops above.
+ */
+[data-toast-room] { scroll-padding-bottom: var(--toast-clear, 0px); }
+[data-toast-room='end']::after,
+[data-toast-room='list'][data-react-fancy-virtual-list-following='false']::after { content: ''; display: block; flex: none; grid-column: 1 / -1; height: var(--toast-clear, 0px); }
+[data-toast-room='row'] { padding-bottom: calc(var(--toast-own, 0px) + var(--toast-clear, 0px)) !important; }
+[data-toast-room='list'][data-react-fancy-virtual-list-following='true'] { height: calc(100% - var(--toast-clear, 0px)) !important; }

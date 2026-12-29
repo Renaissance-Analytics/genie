@@ -76,8 +76,8 @@ export function CouncilsPage({ state, council: slug, proposal: ref, onNavigate, 
                 ) : null}
                 {!making && council && ref === null ? <Button type="button" size="sm" icon="settings" data-council-settings="" onClick={() => onNavigate(councilSettingsRoute(council.slug))}>Settings</Button> : null}
             </div>
-            <div data-councils-scroll="" {...(onLeave ? { 'data-mobile-scroll': true } : {})} className="min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-pb-[var(--toast-clear,0px)]">
-                <div className={`mx-auto flex max-w-4xl flex-col gap-4 ${onLeave ? 'p-3 pb-[max(1rem,env(safe-area-inset-bottom))]' : 'p-6 pb-[calc(1.5rem+var(--toast-clear,0px))]'}`}>
+            <div data-councils-scroll="" {...(onLeave ? { 'data-mobile-scroll': true } : {})} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+                <div className={`mx-auto flex max-w-4xl flex-col gap-4 ${onLeave ? 'p-3 pb-[max(1rem,env(safe-area-inset-bottom))]' : 'p-6'}`}>
                     <OnlyLookLine />
                     {state.refused && !(ref === null && council !== null && refusedInRow(state, council.members)) ? <Said tone="bad" icon="triangle-alert" mark="refused">{state.refused}</Said> : null}
                     {state.said ? <Said tone="ok" icon="check" mark="done">{state.said}</Said> : null}

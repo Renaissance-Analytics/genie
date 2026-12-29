@@ -1185,8 +1185,7 @@ function ShellBody({
                 <div ref={toastPage} data-toast-region="" className="relative flex min-h-0 min-w-0 flex-1">
                 <OnPageContext.Provider value={tell}>
                 <KeptTabs keep={(id) => snapshot.workspaces === null || workspaceFor(id) !== null} draw={complianceOf}>
-                {/* What is typed in, focused or scrolled to comes to above the cards at the page's foot (ToastColumn.tsx; Tynn #1250). */}
-                <main className="min-w-0 flex-1 overflow-auto scroll-pb-[var(--toast-clear,0px)]">
+                <main className="min-w-0 flex-1 overflow-auto">
                     {/* THE LIST ITSELF COULD NOT BE READ (Tynn #1260): said, in place of loading for good; over a list that stands still, one line. */}
                     {listProblem ? (snapshot.workspaces === null ? (
                         <div data-surface="agents-unread" className="flex h-full flex-col items-center justify-center">
