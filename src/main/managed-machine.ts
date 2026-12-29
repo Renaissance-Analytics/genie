@@ -93,7 +93,7 @@ export function machineTynnCalls(input: { tynnHost: string; workstationId: strin
     };
 }
 
-type Schedule = (ms: number, fn: () => void) => () => void;
+export type Schedule = (ms: number, fn: () => void) => () => void;
 const nth = (steps: readonly number[], n: number): number => steps[Math.min(n, steps.length - 1)]!;
 
 /** How long before Tynn is asked for the sign-in again: longer each time, and never given up, for nobody is there to press anything. */
