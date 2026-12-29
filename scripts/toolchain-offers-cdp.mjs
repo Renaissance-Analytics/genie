@@ -233,7 +233,7 @@ async function open(width = 1440, height = 900) {
     if (!(await waitFor(c, `Boolean(document.querySelector('[data-route]'))`, 90_000))) throw new Error('the app did not come up');
     await closeWhatsNew((expression) => c.evaluate(expression));
     await c.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
-    await watchStill(c, { card: ['[data-surface="toolchain"] [data-tool-card]', 'data-tool-card'], toolbar: ['[data-toolchain-actions] button', 'aria-label'] }, '[data-toolchain-main]');
+    await watchStill(c, { card: ['[data-surface="toolchain"] [data-tool-card]', 'data-tool-card'], toolbar: ['[data-toolchain-actions] button[aria-label]', 'aria-label'], fix: ['[data-action="toolchain-fix-all"]', 'data-action'] }, '[data-toolchain-main]');
     await c.evaluate(`window.location.hash = '#genie://settings/toolchain'; true`);
     if (!(await waitFor(c, `Boolean(document.querySelector('[data-surface="toolchain"] [data-tool-card="git"]'))`, 180_000, 100))) throw new Error('the Toolchain never drew its cards');
     return c;
@@ -263,14 +263,29 @@ async function still(as) {
     await sleep(Math.max(0, came.first + 5_500 - came.now));
     const seen = await readStill(cdp, 'card');
     check(seen.things > 5 && movesInWords(seen.moves, 'card') === '', `0a-no-card-moves-in-the-5-s-after-the-first-drawing-${as}`, movesInWords(seen.moves, 'card') || `${seen.things} cards, watched ${seen.now - came.first} ms`);
-    if (movesInWords(seen.moves, 'toolbar') !== '') note(`the toolbar: ${movesInWords(seen.moves, 'toolbar')}`);
+    check(movesInWords(seen.moves, 'toolbar') === '', `0a2-nor-a-button-of-the-header-${as}`, movesInWords(seen.moves, 'toolbar'));
     if (STILL) await shot(`${as}-2-five-seconds-later`);
     // Any change on the host is sent to the window as a new picture of the whole: here a setting that nothing on this page shows.
     const told = await cdp.evaluate(() => (window.genieTest ?? window.genie).features.act({ kind: 'settings.set', key: 'dnd_question_sound', value: true }).then(() => 'ok', (e) => String(e)));
     await sleep(2_000);
     const after = (await readStill(cdp, 'card')).moves.slice(seen.moves.length);
     check(told === 'ok' && movesInWords(after, 'card') === '', `0b-and-none-when-the-host-sends-word-of-something-else-${as}`, told === 'ok' ? movesInWords(after, 'card') : told);
-    if (STILL) await shot(`${as}-3-after-word-from-the-host`);
+    if (!STILL) return;
+    await shot(`${as}-3-after-word-from-the-host`);
+    // A CHECK FOR UPDATES, from the press to its end: the header has other buttons meanwhile, and the cards say what they are at.
+    const from = (await readStill(cdp, 'card')).moves.length;
+    const height = () => cdp.evaluate(`Math.round(document.querySelector('[data-toolchain-toolbar]')?.getBoundingClientRect().height ?? 0)`);
+    const before = await height();
+    check(await click(cdp, '[data-action="toolchain-check-updates"]') && await waitFor(cdp, `Boolean(document.querySelector('[data-action="toolchain-check-stop"]'))`, 20_000, 50), `0c-a-check-for-updates-runs-${as}`);
+    const during = await height();
+    await shot(`${as}-4-while-it-checks`);
+    check(await waitFor(cdp, `Boolean(document.querySelector('[data-action="toolchain-check-updates"]:not([disabled])'))`, 240_000, 100), `0d-and-ends-${as}`);
+    await sleep(1_500);
+    const ended = (await readStill(cdp, 'card')).moves.slice(from), heights = [before, during, await height()];
+    check(new Set(heights).size === 1, `0e-the-header-keeps-its-height-${as}`, heights.join(' '));
+    check(['toolbar', 'fix'].every((of) => movesInWords(ended, of) === ''), `0f-and-its-buttons-their-places-${as}`, ['toolbar', 'fix'].map((of) => movesInWords(ended, of)).filter(Boolean).join(' | '));
+    check(movesInWords(ended, 'card') === '', `0g-no-card-moves-from-the-press-to-the-end-${as}`, movesInWords(ended, 'card'));
+    await shot(`${as}-5-the-check-has-ended`);
 }
 
 let app = launch();
