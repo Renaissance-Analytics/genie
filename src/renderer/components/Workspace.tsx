@@ -56,6 +56,7 @@ import { PanelHostContext, PluginPane, type PluginPanelView } from './PluginPane
 import { ArtBoardPanel } from './ArtBoardPanel.js';
 import { useArtboardWaiting } from '../artboard-waiting.js';
 import type { AgentRow } from '../../core/dashboard-view.js';
+import { folderNotFound } from '../../core/dashboard-view.js';
 import type { WorkspaceView } from '../../core/route.js';
 import { workspaceDashboard } from '../../core/workspace-dashboard.js';
 import type { DeckItem } from '../../core/deck.js';
@@ -179,7 +180,7 @@ export interface WorkspaceOpsProps {
 }
 
 export interface WorkspaceProps {
-    /** Its folder is not there (Tynn #1490): its Settings say so and nothing else. No `onLocate` = only told. */
+    /** Its folder is not there (Tynn #1490): its Settings say so and offer only what needs no folder. No `onLocate` = only told. */
     missing?: { readonly onLocate?: (() => void) | undefined } | null | undefined;
     /** This workspace is waiting for the person's yes. */
     trustStep?: TrustStepView | null | undefined;
@@ -760,7 +761,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                     {looking ? null : <Button size="xs" type="button" icon="play" data-action="wake-from-banner" onClick={ops.onWake} className="ml-2">Wake</Button>}
                 </p>
             ) : null}
-            {ops?.lastOutcome ? <p data-ops-outcome className="shrink-0 border-b border-[var(--border-1)] px-5 py-2 text-xs text-[var(--fg-2)]">{ops.lastOutcome}</p> : null}
+            {ops?.lastOutcome && !(missing && ops.lastOutcome === folderNotFound(workspace.path)) ? <p data-ops-outcome className="shrink-0 border-b border-[var(--border-1)] px-5 py-2 text-xs text-[var(--fg-2)]">{ops.lastOutcome}</p> : null}
             {ops?.removePreview && !looking ? (
                 <div data-remove-confirm className="shrink-0 border-b border-[var(--warning)] bg-[var(--bg-1)] px-5 py-3 text-xs">
                     <p className="font-semibold">Remove {workspace.name ?? workspace.id} from Genie?</p>
@@ -775,7 +776,7 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
             ) : null}
 
             {onScreen === 'settings' && missing ? (
-                <section data-ws-folder-missing="" className="flex flex-wrap items-center gap-x-4 gap-y-3 px-6 py-5 text-sm">
+                <section data-ws-folder-missing="" className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-[var(--border-1)] px-6 py-5 text-sm">
                     <p className="min-w-0 flex-1 basis-60 text-[var(--fg-2)]">This workspace’s folder is not there. It was at <span className="break-all font-mono text-xs">{workspace.path}</span>.</p>
                     {missing.onLocate && !looking ? <Button type="button" size="sm" icon="triangle-alert" data-action="locate-folder" className="shrink-0 whitespace-nowrap" onClick={missing.onLocate}>Locate folder</Button> : null}
                 </section>
@@ -918,7 +919,8 @@ export function Workspace({ compliance, missing = null, trustStep, onTrust, onUn
                     </form>
                 </section>
             ) : null}
-            {settingsShown && ops ? <HibernateCard asleep={ops.asleep} onHibernate={ops.onHibernate} onWake={ops.onWake} /> : null}
+            {/* Also with its folder gone: it reads and writes nothing there, and a person must be able to put the workspace away. */}
+            {onScreen === 'settings' && ops ? <HibernateCard asleep={ops.asleep} onHibernate={ops.onHibernate} onWake={ops.onWake} /> : null}
             {settingsShown && ops?.move ? <MoveWorkspaceCard workspaceId={workspace.id} workspaceName={workspace.name ?? workspace.id} path={workspace.path} ops={ops.move} /> : null}
             {settingsShown && onUntrust && !trustStep ? <UntrustCard workspaceId={workspace.id} onUntrust={onUntrust} /> : null}
             {settingsShown && ops?.agentFiles ? (

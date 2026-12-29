@@ -91,30 +91,41 @@ export interface WorkerWatchOptions {
     readonly log?: (line: string) => void;
     /** How often the folder itself is looked at: is it there, and is it still the same one. Absent = MISSING_RECHECK_MS. */
     readonly againMs?: number;
+    /** For a test: the folder's own mark. */
+    readonly markOf?: (root: string) => Promise<string | null | undefined>;
     /** For a test: the fallback when the worker cannot start. */
     readonly fallback?: WatchSource;
     /** For a test: how to start the worker. */
     readonly startWorker?: (source: string, workerData: unknown) => Pick<Worker, 'on' | 'postMessage' | 'terminate'>;
 }
 
-/** Which folder is at this path: its own mark, `null` when there is none, `undefined` when it could not be looked at. */
-async function folderAt(root: string): Promise<string | null | undefined> {
+/**
+ * Which folder is at this path: its own mark, `''` when it has none (some file systems number nothing), `null` when no folder is there,
+ * `undefined` when it could not be looked at.
+ */
+export async function folderMark(root: string): Promise<string | null | undefined> {
     try {
         const info = await stat(root, { bigint: true });
-        return info.isDirectory() ? `${info.dev}:${info.ino}` : null;
+        return !info.isDirectory() ? null : info.ino === 0n ? '' : `${info.dev}:${info.ino}`;
     } catch (error) { return isGone(error) ? null : undefined; }
 }
+/**
+ * A mark that is another one again within this many looks, with the folder never gone, is not steady: network shares and mounted machines
+ * may number a folder anew whenever they like. It is not used for that folder any more (Tynn #1490).
+ */
+export const STEADY_LOOKS = 30;
 const isGone = (error: unknown): boolean => ['ENOENT', 'ENOTDIR'].includes(String((error as { code?: unknown } | null)?.code));
 
 /**
  * The watcher of a folder that may go away and come back (Tynn #1490). The system's own watch is of the folder that was there when it
  * began: moved away it reports nothing more or follows it to its new place, and a new folder under the same name is never seen. So the
- * folder itself is looked at every `againMs`: gone is said once each time, and one that is back, or is another one, is watched anew.
+ * folder itself is looked at every `againMs`: gone is said once each time, and one that is back, or is another one, is watched anew. That
+ * it is another one is known by its mark, and only while that mark is steady.
  * Whoever listens is told that everything under it may be different, because what is already in it makes no event.
  */
 export function workerWatchSource(options: WorkerWatchOptions = {}): WatchSource {
     return (root, onPath, onWhole) => {
-        let closed = false, gone = false, lost = false, known: string | undefined, timer: NodeJS.Timeout | null = null, now: { close(): void } | null = null;
+        let closed = false, gone = false, lost = false, known: string | undefined, steady = true, sinceOther = STEADY_LOOKS, timer: NodeJS.Timeout | null = null, now: { close(): void } | null = null;
         const begin = () => {
             lost = false;
             now = watchOnce(options, (error) => {
@@ -131,11 +142,20 @@ export function workerWatchSource(options: WorkerWatchOptions = {}): WatchSource
             if (known !== undefined) onWhole?.();
         };
         const look = async () => {
-            const at = await folderAt(root);
+            const at = await (options.markOf ?? folderMark)(root);
             if (closed) return;
             if (at === null) went();
             else if (at !== undefined) {
-                const other = gone || lost || (known !== undefined && known !== at);
+                let another = steady && !!known && at !== '' && known !== at;
+                sinceOther += 1;
+                if (another && !gone && !lost) {
+                    if (sinceOther <= STEADY_LOOKS) {
+                        steady = another = false;
+                        options.log?.(`files watch: the mark of ${root} is not steady; whether another folder took its place is not told by it any more`);
+                    }
+                    sinceOther = 0;
+                }
+                const other = gone || lost || another;
                 known = at;
                 if (other) { gone = false; now?.close(); begin(); onWhole?.(); }
             }

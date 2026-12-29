@@ -1761,8 +1761,8 @@ function DesktopApp({ bridge }: AppProps) {
     const reloadRepos = (bridge: GenieBridge, id: string) => {
         void bridge.workspaces.listRepos(id).then((r) => {
             setRepos(r.ok ? r.repos : []);
-            // A folder that is not there is said once, by the page itself (`missing`), never as an answer to something the person did.
-            if (!r.ok && !r.reason.startsWith(folderNotFound(''))) setWsView((v) => ({ ...v, lastOutcome: r.reason }));
+            // Its folder was not there and is now: that line goes.
+            setWsView((v) => (!r.ok ? { ...v, lastOutcome: r.reason } : v.lastOutcome?.startsWith(folderNotFound('')) ? { ...v, lastOutcome: null } : v));
         });
     };
     const folderMissing = workspaceId !== null && workspaceId !== undefined && workspaceFaults[workspaceId]?.kind === 'folder';
