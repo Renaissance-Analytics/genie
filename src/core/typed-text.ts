@@ -22,6 +22,7 @@ export const TYPED_TEXT: Readonly<Record<string, Readonly<Record<string, TypedTe
     'components/AddWorkspaceModal.tsx': { 'data-field=workspace-name': 'open' },
     'components/AddWorkspacePreview.tsx': { 'Search your repositories': 'search', 'url': 'open' },
     'components/AddWorkspaceWizard.tsx': { '`Name for ${r.relPath}`': 'open', 'data-field=workspace-name': 'open' },
+    'components/AgentName.tsx': { '`${name}’s name`': 'open' },
     'components/AgentSkills.tsx': { 'Search skills and commands': 'search' },
     'components/AgiRemoteChoice.tsx': { 'Remote URL': 'open' },
     'components/AppInboxCard.tsx': { 'New script key name': 'open' },

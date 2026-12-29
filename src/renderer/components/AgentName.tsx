@@ -2,17 +2,21 @@ import { Icon, Input } from '@particle-academy/react-fancy';
 import { useEffect, useState } from 'react';
 import { agentSlug } from '../../core/agent-create.js';
 import type { RenameAnswer } from '../../core/agent-names.js';
+import { useTyped } from '../typed.js';
 import { HostButton } from './HostButton.js';
 
 /**
  * AN AGENT'S NAME, on its settings (Tynn #1277). The button is there once another name is typed, and says beside it what the name
- * becomes. A refusal stands at the button and the typed name stays. One that did not finish is gone on with here.
+ * becomes. A refusal stands at the button and the typed name stays, also when the agent gets another name elsewhere (Tynn
+ * #1287). One that did not finish is gone on with here.
  */
 export function AgentName({ agentId, name, renaming, waits, onRename }: { readonly agentId: string; readonly name: string; readonly renaming?: string | undefined; /** Tynn has not got it yet, and gets it by itself. */ readonly waits: boolean; readonly onRename: (to: string) => Promise<RenameAnswer> }) {
-    const [typed, setTyped] = useState(name);
+    const { value: typed, put: setTyped } = useTyped(name);
     const [later, setLater] = useState<string | null>(null);
-    useEffect(() => { setTyped(name); }, [name]);
-    const slug = agentSlug(typed), other = renaming === undefined && slug !== '' && slug !== name, to = renaming ?? slug;
+    const slug = agentSlug(typed);
+    // It has the name that was typed: the field says it as it is.
+    useEffect(() => { if (slug === name) setTyped(name); }, [name]);
+    const other = renaming === undefined && slug !== '' && slug !== name, to = renaming ?? slug;
     const ask = async (): Promise<RenameAnswer> => {
         setLater(null);
         const answer = await onRename(to);
