@@ -1,3 +1,4 @@
+import type { LeftOut } from './compliance/report-check.js';
 import { COMPLIANCE_DECK_PREFIX } from './compliance/consent.js';
 import { PROFILE_PATH, type AnsweredBy, type YesNo } from './compliance/profile.js';
 import type { FlowNeeds } from './builtin-flows.js';
@@ -52,8 +53,8 @@ export type ReviewsReply = {
     /** Runs that left no report are missing from the history: what an earlier Genie kept cannot be read. */
     readonly lost: boolean;
 } | Refused;
-/** `table`: the rows of a report that is one (Tynn #517); `view` has no controls then. `not_looked_at`: what the report says Genie did not look at, and what it left out (Tynn #514). */
-export type ReportReply = { readonly ok: true; readonly view: ReportView; readonly table?: TableView; readonly not_looked_at?: string } | Refused;
+/** `table`: the rows of a report that is one (Tynn #517); `view` has no controls then. `not_looked_at`: what the report says Genie did not look at; `left_out`: the findings whose words it left out, and where (Tynn #514). */
+export type ReportReply = { readonly ok: true; readonly view: ReportView; readonly table?: TableView; readonly not_looked_at?: string; readonly left_out?: LeftOut } | Refused;
 /** What a person filled in for a Flow that `needs` it. The host checks it, and says who gave it. */
 export type FlowGiven =
     | { readonly controls: readonly { readonly id: string; readonly owner?: string }[] }

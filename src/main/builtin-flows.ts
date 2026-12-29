@@ -53,7 +53,7 @@ export interface BuiltinFlowsDeps {
     readonly report: (workspaceId: string, given: unknown, agentId: string | null, settled: Settled, check: SecretCheck) => Promise<WriteOutcome>;
     /** The values of that workspace's env, for the check of a report (Tynn #514). A throw: they could not be read, and the report says so. */
     readonly env: (workspaceId: string) => Promise<EnvValues>;
-    /** Genie's own key as it is now, for the same check. Null: it has none yet. */
+    /** A key the host knows, as it is now, for the same check. Null: there is none yet. */
     readonly genieKey: () => string | null;
     /** Where a run's answers go (Tynn #515): why there is nothing to run for, or null; and how the saving went. */
     readonly answers: Pick<ComplianceAsking, 'refusal' | 'save'>;
@@ -155,7 +155,7 @@ export class BuiltinFlows {
         const over = (): void => { this.#running.delete(key); this.#changed(); };
         const nothing = flow.hands_in === 'answers' ? await this.#deps.answers.refusal(workspaceId).catch(() => 'Genie could not read what is answered here.') : null;
         if (nothing !== null) { over(); return refuse(nothing); }
-        // What was filled in stands in the report. A guest's words are checked for the known kinds of keys alone.
+        // What was filled in stands in the report. A guest's words are checked for keys.
         if (given !== undefined && filledInSecret(given, by === 'guest' ? null : await this.#env(workspaceId), this.#own())) { over(); return refuse('What was filled in holds what looks like a secret, and it would stand in the report. Take it out and start again.'); }
         const note = by !== 'agent' ? null : await this.#deps.mail.waits(agent.id, whatOf(flow), 'run').catch(() => null);
         if (note === null && by === 'agent') { over(); return refuse('Genie could not write down that you are to hear how it ends.'); }

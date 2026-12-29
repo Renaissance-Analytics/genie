@@ -22,7 +22,7 @@ export interface SecretCheck {
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const GONE = Symbol('gone');
 
-/** What each step answered, without keys and passwords. `env` null: it could not be read. `own`: a key of Genie. An answer that is no JSON is no finding, and stays. */
+/** What each step answered, without keys and passwords. `env` null: it could not be read. `own`: a key the host knows. An answer that is no JSON is no finding, and stays. */
 export async function withoutSecrets(outputs: Readonly<Record<string, unknown>>, env: EnvValues | null, look: LookUp, own: EnvValues = []): Promise<{ readonly outputs: Readonly<Record<string, unknown>>; readonly check: SecretCheck }> {
     const left: { step: string; file: string | null }[] = [];
     /** A finding that several steps give is one, and is counted once. */
@@ -98,13 +98,15 @@ const SHOWN = 5;
 const countSaid = (n: number): string => `Genie left out the words of ${n === 1 ? 'one finding' : `${n} findings`}, because they may hold a secret.`;
 const COUNT = /^Genie left out the words of (?:one finding|\d{1,6} findings), because they may hold a secret\.$/;
 const NOT_NAMED = 'a place that is not named here';
-/** The same sentence with the places, for whoever does not read the file. */
-function withPlaces(said: string, places: readonly string[]): string {
-    const all = [...new Set(places)], more = all.length - SHOWN;
-    return all.length === 0 ? said : `${said.slice(0, -1)}: ${all.slice(0, SHOWN).join(', ')}${more > 0 ? ` and ${more} more` : ''}.`;
+/** The same sentence with the places, for whoever does not read the file. `says` has no dot; `more`: places that are not listed. */
+export interface LeftOut { readonly says: string; readonly places: readonly string[]; readonly more: number }
+function withPlaces(said: string, places: readonly string[]): LeftOut {
+    const all = [...new Set(places)];
+    return { says: said.slice(0, -1), places: all.slice(0, SHOWN), more: Math.max(0, all.length - SHOWN) };
 }
+export const leftOutWords = (left: LeftOut | null | undefined): string => (left == null ? '' : `${left.says}${left.places.length === 0 ? '' : `: ${left.places.join(', ')}`}${left.more > 0 ? ` and ${left.more} more` : ''}.`);
 /** In a mail. */
-export const checkSaid = ({ left, env }: SecretCheck): readonly string[] => [...(left.length === 0 ? [] : [withPlaces(countSaid(left.length), left.flatMap(({ file }) => file ?? []))]), ...(env ? [] : [ENV_NOT_COMPARED])];
+export const checkSaid = ({ left, env }: SecretCheck): readonly string[] => [...(left.length === 0 ? [] : [leftOutWords(withPlaces(countSaid(left.length), left.flatMap(({ file }) => file ?? [])))]), ...(env ? [] : [ENV_NOT_COMPARED])];
 
 const MOST = 50;
 /** In the report, each with its step and its file. */
@@ -114,7 +116,8 @@ export function checkLines({ left, env }: SecretCheck): readonly string[] {
     return [...(left.length === 0 ? [] : ['', countSaid(left.length), '', ...named, ...(more > 0 ? [`- And ${more} more`] : [])]), ...(env ? [] : ['', ENV_NOT_COMPARED])];
 }
 /** On the page: what the top of a report's file says of it, read back line by line. */
-export function checkRead(top: readonly string[]): readonly string[] {
+export function checkRead(top: readonly string[]): { readonly left_out: LeftOut | null; readonly notes: readonly string[] } {
     const places = top.flatMap((line) => { const place = /^- Step [^:]+: (.+)$/.exec(line)?.[1]; return place === undefined || place === NOT_NAMED ? [] : itemOf(place, false) ?? []; });
-    return top.flatMap((line) => (line === ENV_NOT_COMPARED ? [line] : COUNT.test(line) ? [withPlaces(line, places)] : []));
+    const said = top.find((line) => COUNT.test(line));
+    return { left_out: said === undefined ? null : withPlaces(said, places), notes: top.filter((line) => line === ENV_NOT_COMPARED) };
 }
