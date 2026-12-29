@@ -90,8 +90,10 @@ export const GO_ON =
     'Where you waited for something that was not started again, do that step again yourself: look first at what it left. ' +
     'If all that is left runs in the background now, end your turn: you are woken when it is over. ' +
     'If the person has written to you since, that comes first. If you had nothing open, say so in one line.';
+/** The line the chat has of it where no line says that the agent goes on. */
+export const toldLine = (name: string): string => `Genie told ${name} to go on with its work`;
 /** The end of the line in the chat, when it does. */
-const GOES_ON = ' The agent goes on with its work.';
+export const GOES_ON = ' The agent goes on with its work.';
 
 /** The tasks this run reported as started, or as running. A resumed Claude reports what it lost as `stopped`: that is no start. */
 function startedIn(rows: readonly TimedEvent[]): Set<string> {

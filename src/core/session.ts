@@ -3747,6 +3747,8 @@ export interface PromptContext {
     readonly alone?: true | undefined;
     /** Genie's words for the agent alone: the one line the chat shows for them (Tynn #1119). */
     readonly foldedAs?: string | undefined;
+    /** The same, in the chat's line that says the agent goes on (Tynn #1537): this line only where there is none. */
+    readonly behind?: string | undefined;
 }
 
 /**
@@ -3785,7 +3787,7 @@ function promptRow(text: string, by: string | null, sent: { attachments: readonl
     const mail = context.mail && context.mail.length > 0 ? { mail: context.mail } : {}, own = id === undefined ? {} : { promptId: id };
     return by === null || by === 'you'
         ? { kind: 'message', speaker: 'you', peerName: null, text, ...attachments, ...own }
-        : { kind: 'message', speaker: 'peer', peerName: by, text, ...attachments, ...mail, ...own, ...(context.foldedAs === undefined ? {} : { foldedAs: context.foldedAs }) };
+        : { kind: 'message', speaker: 'peer', peerName: by, text, ...attachments, ...mail, ...own, ...(context.foldedAs === undefined ? {} : { foldedAs: context.foldedAs }), ...(context.behind === undefined ? {} : { behind: context.behind }) };
 }
 
 /**
