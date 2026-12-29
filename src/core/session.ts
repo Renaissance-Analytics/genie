@@ -26,7 +26,7 @@ import { randomUUID } from 'node:crypto';
 import { SLEEPING_AFTER_IDLE_MS } from './agent-status.js';
 import { redockReorientation } from './redock.js';
 import { guardReportOf, NO_TOOL_RAN, TOOL_MAY_HAVE_RUN, type DriverStartFailure, type DroppedMarketplace, type GuardReport, type PluginProblem } from './plugin-guard.js';
-import { claudeStartFailure, cliDoesNotRun, cliNotInstalled, LAUNCH_FAILED, QUIT_AT_START, refusedStart, shownLine, startProblemWords, startUnexplained, withoutConfigText, type InstallableCli, type StartFailure } from './claude-start-failure.js';
+import { claudeStartFailure, cliDoesNotRun, cliNotInstalled, LAUNCH_FAILED, PREPARATION_FAILED, QUIT_AT_START, refusedStart, shownLine, startProblemWords, startUnexplained, withoutConfigText, type InstallableCli, type StartFailure } from './claude-start-failure.js';
 import { explainProviderStop, providerStopNote, type ProviderStopState } from './provider-stops.js';
 import { tooLongOf, tooLongWords, type ShellLines, type ShellLinesGate } from './shell-lines.js';
 
@@ -1910,7 +1910,8 @@ export class AgentSession {
                         this.#failure = known ?? (typeof told === 'string' ? told : told?.words) ?? startProblemWords(problem);
                         this.#failedAt = this.#now();
                         // Its last lines tell why, once its process is gone; one that does not go is told as it is.
-                        if (this.#failure === QUIT_AT_START) this.#startReasonCancel = this.#later(START_REASON_MS, () => { this.#startReasonCancel = null; this.#changed(); });
+                        // So does a CLI the system could not start: as it ends, the host says whether it runs at all (Tynn #1525).
+                        if (this.#failure === QUIT_AT_START || (this.#startFailure === null && this.#failure !== PREPARATION_FAILED && LAUNCH_FAILED.test(this.#failure))) this.#startReasonCancel = this.#later(START_REASON_MS, () => { this.#startReasonCancel = null; this.#changed(); });
                     }
                     // The driver would go on: Genie ends it.
                     if (guard !== null && detail?.recoverable === true) this.#driver?.kill();
