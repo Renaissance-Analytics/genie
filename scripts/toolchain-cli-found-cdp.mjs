@@ -99,7 +99,8 @@ program(broken, 'codex', `console.error('codex: this copy is damaged'); process.
 const ownRan = join(root, 'an-own-copy-was-run');
 for (const dir of [
     join(home, '.vscode', 'extensions', `anthropic.claude-code-2.1.299-${process.platform}-${process.arch}`, 'resources', 'native-binary'),
-    join(WIN ? roaming : join(home, '.config'), 'Claude', 'claude-code', '2.1.298'),
+    // `<version>/<build id>`, in the data folder the real app uses today (Tynn #1531: measured 2026-12-29).
+    join(...(WIN ? [home, 'AppData', 'Local', 'Claude-Data', 'claude_pzs8sxrjxfjjc'] : [home, '.config', 'Claude']), 'claude-code', '2.1.298', 'ed9c665a03a0'),
 ]) {
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, WIN ? 'claude.exe' : 'claude'), `#!/bin/sh\necho run >> "${ownRan}"\n`, { mode: 0o755 });
