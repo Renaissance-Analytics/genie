@@ -26,7 +26,7 @@ describe('what holds a move', () => {
     });
 
     it('helpers that worked at the switch hold it until they are done, for hours if they go on', () => {
-        const rows = [helper(-40, 'a'), helper(-1, 'b')];
+        const rows = [helper(-20, 'a'), helper(-1, 'b')];
         expect(held(rows, 0)).toEqual({ helpers: 2, commands: 0, until: null });
         for (let m = 20; m <= 200; m += 20) rows.push(step(m, 'a'));
         rows.push(over(30, 'b'));

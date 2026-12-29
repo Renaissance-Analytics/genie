@@ -242,6 +242,7 @@ describe('a switch while helpers are at work', { timeout: 60_000 }, () => {
         fake();
         const w = world(), id = await with_(w, subagent);
         w.switchTo(w.B);
+        w.runs[0]!.events.onUpdate?.(helper('hfirst'));
         w.runs[0]!.events.onUpdate?.(SUB_OVER);
         w.host.prompt(id, 'go on', 'you');
         await arrives(() => w.said(w.runs[0]), 'go on');
