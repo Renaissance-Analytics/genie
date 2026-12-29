@@ -150,8 +150,8 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         w.quiet();
         expect(await asked(w)).toContain(H1);
         all(w); w.say(nested('bnest2', H1, 'again')); w.endTurn();
-        expect(await asked(w, 2)).toBe('what is new?');
-        expect(w.chat()).toEqual(['Started again after the restart: 2 helpers, 2 background commands.']);
+        expect(await asked(w, 2)).toMatch(/^Go on now [^]*\n\nwhat is new[?]$/);
+        expect(w.chat()).toEqual(['Started again after the restart: 2 helpers, 2 background commands. The agent goes on with its work.']);
     });
 
     it('what the old process left is reported long before the turns that come of it: it is not asked until the first of those has begun', async () => {
@@ -203,8 +203,8 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         expect(waiting(w, 'what is new?')).toMatchObject({ queued: true, queuedForBackground: true });
         all(w); w.say(nested('bnest2', H1, 'again'), says('Both run again.'));
         w.endTurn();
-        expect(await asked(w, 2)).toBe('what is new?');
-        expect(w.chat()).toEqual(['Started again after the restart: 2 helpers, 2 background commands.']);
+        expect(await asked(w, 2)).toMatch(/^Go on now [^]*\n\nwhat is new[?]$/);
+        expect(w.chat()).toEqual(['Started again after the restart: 2 helpers, 2 background commands. The agent goes on with its work.']);
     });
 
     it('a process that does not answer is asked anyway, and so is one that never goes quiet', async () => {
@@ -236,9 +236,9 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         expect(await asked(w)).toContain(H1);
         expect(w.chat()).toEqual([]);
         all(w); w.say(nested('bnest2', H1, 'again')); w.endTurn();
-        expect(await asked(w, 2)).toBe('what is new?');
+        expect(await asked(w, 2)).toMatch(/^Go on now [^]*\n\nwhat is new[?]$/);
         w.endTurn();
-        expect(w.chat()).toEqual(['Started again after the restart: 2 helpers, 2 background commands.']);
+        expect(w.chat()).toEqual(['Started again after the restart: 2 helpers, 2 background commands. The agent goes on with its work.']);
     });
 
     it('a provider that never gets there: the message is not delivered and says so, no line comes, and the next restart asks for all of it', async () => {
@@ -305,9 +305,9 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         expect(waiting(w, 'what is new?')).toMatchObject({ queued: true, queuedForBackground: true });
         all(w); w.say(nested('bnest2', H1, 'Restart the wait'));
         w.endTurn();
-        expect(await asked(w, 2)).toBe('what is new?');
+        expect(await asked(w, 2)).toMatch(/^Go on now [^]*\n\nwhat is new[?]$/);
         expect(w.host.probe(record.id)?.bringsBack).toBeUndefined();
-        expect(w.chat()).toEqual(['Started again after the restart: 2 helpers, 2 background commands.']);
+        expect(w.chat()).toEqual(['Started again after the restart: 2 helpers, 2 background commands. The agent goes on with its work.']);
         // The line belongs to that turn: it is there before the message's own begins.
         const events = w.host.rowsFor(record.id).map((r) => r.event);
         expect(events.findIndex((e) => e.kind === 'notice' && e.chat === true)).toBeLessThan(events.findLastIndex((e) => e.kind === 'turn'));
@@ -330,7 +330,7 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         expect(seen.map((m) => [m.who, m.text])).toEqual([
             ['you', 'what is new?'],
             ['system', 'Genie asked atlas to start its background work again'],
-            ['system', 'Started again after the restart: 2 helpers, 2 background commands.'],
+            ['system', 'Started again after the restart: 2 helpers, 2 background commands. The agent goes on with its work.'],
             ['agent', 'Nothing is new.'],
         ]);
         expect(seen[1]!.carried).toContain(words);
@@ -369,8 +369,8 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         expect(second.split('\n').filter((l) => l.startsWith('- ')).map((l) => l.slice(2).split(':')[0])).toEqual([H2, 'bwait']);
         w.say(helper(H2, 'Read the log'), says('- bwait: the build is over'));
         w.endTurn();
-        expect(await asked(w, 3)).toBe('what is new?');
-        expect(w.chat()).toEqual(['Started again after the restart: 2 helpers, 1 of 2 background commands. Not started again: Wait for the build (the build is over).']);
+        expect(await asked(w, 3)).toMatch(/^Go on now [^]*\n\nwhat is new[?]$/);
+        expect(w.chat()).toEqual(['Started again after the restart: 2 helpers, 1 of 2 background commands. Not started again: Wait for the build (the build is over). The agent goes on with its work.']);
     });
 
     it('asked twice and still nothing: said so, and never a third time', async () => {
@@ -378,10 +378,12 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         await w.restart();
         await asked(w); w.say(says('On it.')); w.endTurn();
         await asked(w, 2); w.say(says('Yes.')); w.endTurn();
+        expect(await asked(w, 3)).toMatch(/^Go on now /);
+        w.endTurn();
         await vi.waitFor(() => expect(w.chat()).toHaveLength(1));
         expect(w.chat()[0]).toContain('Fix the links (the agent did not say why)');
         expect(w.chat()[0]).toContain('wait for the build of the links (its helper did not come back)');
-        expect(w.last().prompts).toHaveLength(2);
+        expect(w.last().prompts).toHaveLength(3);
     });
 
     it('a helper\'s own command is waited for a moment, then named; the person\'s message is not held for it', async () => {
@@ -390,10 +392,10 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         await asked(w);
         w.host.prompt(record.id, 'what is new?', 'you');
         all(w); w.endTurn();
-        expect(await asked(w, 2)).toBe('what is new?');
+        expect(await asked(w, 2)).toMatch(/^Go on now [^]*\n\nwhat is new[?]$/);
         expect(w.chat()).toEqual([]);
         w.minute();
-        expect(w.chat()).toEqual(['Started again after the restart: 2 helpers, 1 of 2 background commands. Not started again: wait for the build of the links (its helper has not started it yet).']);
+        expect(w.chat()).toEqual(['Started again after the restart: 2 helpers, 1 of 2 background commands. Not started again: wait for the build of the links (its helper has not started it yet). The agent goes on with its work.']);
     });
 
     it('a turn that hangs: a minute later the message goes into it anyway, and there is no second ask', async () => {
@@ -407,7 +409,8 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         w.say(says('Nothing.'));
         w.endTurn();
         await vi.waitFor(() => expect(w.chat()).toHaveLength(1));
-        expect(w.last().prompts).toHaveLength(2);
+        expect(w.last().prompts[2]).toMatch(/^Go on now /);
+        expect(w.last().prompts).toHaveLength(3);
     });
 
     it('a turn that fails: the message goes anyway, once', async () => {
@@ -532,7 +535,7 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         const words = await asked(w);
         for (const s of [H1, H2, 'wait for the build of the links', WAIT]) expect(words).toContain(s);
         all(w); w.say(nested('bnest2', H1, 'again')); w.endTurn();
-        expect(await asked(w, 2)).toBe('what is new?');
+        expect(await asked(w, 2)).toMatch(/^Go on now [^]*\n\nwhat is new[?]$/);
         // Done with: the start after this one is asked for what runs now, not for what ran then.
         w.say(over(H1), over(H2), over('bwait2'), over('bnest2'));
         await end();
@@ -720,8 +723,8 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         for (let i = 0; i < 8; i += 1) w.say(...command(`c${i}`, `bash chain.sh ${i}`, `again ${i}`));
         w.say(says('- b8: its run is over\n- b9: the same as b7'));
         w.endTurn();
-        await vi.waitFor(() => expect(w.chat()).toEqual(['Started again after the restart: 3 helpers, 8 of 10 background commands. Not started again: chain 8 (its run is over); chain 9 (the same as b7).']));
-        expect(w.last().prompts).toHaveLength(1);
+        await vi.waitFor(() => expect(w.chat()).toEqual(['Started again after the restart: 3 helpers, 8 of 10 background commands. Not started again: chain 8 (its run is over); chain 9 (the same as b7). The agent goes on with its work.']));
+        expect(w.last().prompts).toHaveLength(2);
     });
 
     it.each([['here', false], ['with Genie itself', true]] as const)('the same, restarted again (%s) half-way through the first turn: every one is asked for once more, none twice, none lost', async (_what, whole) => {

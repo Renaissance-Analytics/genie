@@ -18,7 +18,7 @@ import { helperEndWords, Helpers, type HelperMemo, type HelperView } from '../co
 import { MOVE_BOUND_MS, MOVE_EDIT_MS, MOVE_GAP_MS, MOVE_SETTLE_MS, moveAfter, moveWhen, restartingWords, runningWords, type MoveAfter, type MoveWhen } from '../core/account-move.js';
 import type { StillOnAccount } from '../core/accounts-view.js';
 import { followsWords, type Follower } from '../core/switch-back.js';
-import { askedLine, askWords, backIn, BringBack, lostWords, mergeCut, nothingToAsk } from '../core/bring-back.js';
+import { askedLine, askWords, backIn, BringBack, GO_ON, lostWords, mergeCut, nothingToAsk } from '../core/bring-back.js';
 import { cutWork, cutWorkWords, onlyTheTurn, type CutWork, type MoveCut, waitedFor } from '../core/cut-work.js';
 import { agentActionOf, type AgentActionKind } from '../core/agent-actions.js';
 import { RateLimitGate, type GateView, type LimitReading } from '../core/rate-limit-gate.js';
@@ -999,6 +999,7 @@ export class SessionHost {
     readonly #onAction: ((agentId: AgentId, kind: AgentActionKind | 'started' | 'replied' | 'limited' | 'resumed') => void) | undefined;
     readonly #onTurnEnd: ((agentId: AgentId, cause: 'interrupted' | 'restarted') => void) | undefined;
     readonly #onPersonTurn: ((agentId: AgentId) => void) | undefined;
+    readonly #asksPerson: ((agentId: AgentId) => boolean) | undefined;
     readonly #onHeadroom: ((provider: string, headroom: Headroom, stamp?: ReadingStamp) => void) | undefined;
     readonly #noteLeftOut: ((agentId: AgentId, left: readonly McpLeftOut[]) => Promise<readonly McpLeftOut[]>) | undefined;
     readonly #codexSwitchOffered: ((record: AgentRecord) => CodexSwitchOffered) | undefined;
@@ -1191,6 +1192,8 @@ export class SessionHost {
         saveNote?: (provider: string, accountId: string, room: Headroom | null) => SaveNote;
         /** The person wrote to an agent (a message of their own starts a turn): the plan keepalive's count starts again. */
         onPersonTurn?: (agentId: AgentId) => void;
+        /** The agent has a question of its own open for the person: its next move is theirs (Tynn #1537). */
+        asksPerson?: (agentId: AgentId) => boolean;
         /** Each agent's headroom reading, with its provider: the Dashboard header's one-per-provider indicator (main buffers). */
         onHeadroom?: (provider: string, headroom: Headroom, stamp?: ReadingStamp) => void;
         /** Each MCP server's state as an agent's provider reports it (genie#1202): main decides whether one is missing. */
@@ -1286,6 +1289,7 @@ export class SessionHost {
         this.#onAction = options.onAction;
         this.#onTurnEnd = options.onTurnEnd;
         this.#onPersonTurn = options.onPersonTurn;
+        this.#asksPerson = options.asksPerson;
         this.#onHeadroom = options.onHeadroom;
         this.#onMcpServers = options.onMcpServers;
         this.#noteLeftOut = options.noteLeftOut;
@@ -3250,6 +3254,8 @@ export class SessionHost {
                     release: (failed) => { session.releaseWork(); if (failed) void this.deliverOwed(record.id).catch(() => undefined); },
                     releaseIntoTurn: () => { session.releaseIntoTurn(); },
                     say: (words) => { session.notice(words, { level: 'info', chat: true }); },
+                    goesOn: () => !session.stoppedByYou && !session.stopAskedByYou && session.pendingApproval === null && this.#asksPerson?.(record.id) !== true,
+                    goOn: () => { this.#tellToGoOn(record.id, entry); },
                     letGo: () => { entry.helpers.release(this.#clock()); this.#helpersMoved(record.id, entry); },
                     keep: (open) => { session.noteCut(open); },
                     rows: () => entry.rows,
@@ -3275,6 +3281,16 @@ export class SessionHost {
         this.#helpersMoved(record.id, entry);
         this.#releaseWork(entry);
         this.#emit(record.id);
+    }
+
+    /** The rest of its work, after its background work (Tynn #1537): once, and not when its cut turn is told of. Above what waits, or by itself. */
+    #tellToGoOn(agentId: AgentId, entry: Running): void {
+        const { session } = entry;
+        if (session.toldByGenie || this.#owedWords.has(agentId)) return;
+        // A provider's command goes alone, so nothing can go above it.
+        if (session.queuedPromptIds.length > session.waitingCommandIds.length) { this.#holdForNext(entry, GO_ON, 'Genie told it to go on with its work.'); return; }
+        try { session.deliver(GO_ON, 'genie'); }
+        catch (error) { this.#sayNotTold(agentId, error instanceof Error ? error.message : String(error)); }
     }
 
     /** Something this run's work waited for is over: its background work goes first, then the rest. */

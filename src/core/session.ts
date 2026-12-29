@@ -1412,6 +1412,7 @@ export class AgentSession {
                 if (!this.#inTurn) throw error;
             }
         }
+        this.#noteTold(by, context);
         const id = this.#queuePrompt(text, by, sent, context);
         this.#options.onQueuedBehind?.();
         this.#steerIntoTurn(id);
@@ -1580,6 +1581,7 @@ export class AgentSession {
         if (!this.running) throw new Error('session is not running');
         // Withdrawn by the person while the record that owes it was being read (Tynn #843): never handed over.
         if (this.hasQueuedPrompt(id) || this.#withdrawn.has(id)) return;
+        this.#noteTold(by, context);
         this.#afterTurn.push({ id, text, by, sent, context, ...(options.unwritten ? { unwritten: true as const } : {}) });
         // WAITING IN THIS RUN (Tynn #1089): handed over, it is no longer "undelivered" — the owner's message read "Not
         // delivered. Kept for you to send again." while it waited here. `sent` follows when it goes.
@@ -2087,6 +2089,7 @@ export class AgentSession {
     prompt(text: string, by: string | null = null, sent: { content: readonly PromptBlock[]; attachments: readonly string[] } | null = null, context: PromptContext = {}): string | null {
         if (!this.#driver) throw new Error('session is not started');
         if (by === 'you') this.resumeAfterStop();
+        this.#noteTold(by, context);
         this.#stalled = null;
         if (this.#held || this.#starting || this.#options.mayTakeWork?.() === false) return this.#queuePrompt(text, by, sent, context);
         this.#send(text, by, sent, true, context);
@@ -2200,6 +2203,15 @@ export class AgentSession {
     /** What the next prompt carries above its words, when it is known only after the start (Tynn #1244); as `carryOver` in the options. */
     carry(carryOver: CarryOver): void {
         this.#carryOver = carryOver;
+    }
+
+    /** Genie gave this run work: to continue its cut turn, that its wait is over. Not a notice of mail, nor what stands folded in the chat. */
+    get toldByGenie(): boolean {
+        return this.#toldByGenie;
+    }
+    #toldByGenie = false;
+    #noteTold(by: string | null, context: PromptContext): void {
+        if (by === 'genie' && context.retold !== true && context.foldedAs === undefined && !context.mail?.length) this.#toldByGenie = true;
     }
 
     /** Work is held (`mayTakeWork`, a limit, a start). */

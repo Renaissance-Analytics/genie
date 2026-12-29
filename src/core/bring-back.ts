@@ -81,6 +81,18 @@ export function askWords(cut: CutWork, how: { readonly why: string; readonly aga
 /** The line the person has of it in the chat: the words are the agent's. */
 export const askedLine = (name: string, again: boolean): string => `Genie asked ${name}${again ? ' once more' : ''} to start its background work again`;
 
+/**
+ * What it is told after that turn (Tynn #1537). One whose turn was over, and that only waited for what ran in the background, has nothing
+ * else that sets it going: it answered that its wait was pointless now, and stood still with work open.
+ */
+export const GO_ON =
+    'Go on now with the work you had open before the restart, up to its end, without waiting to be asked. ' +
+    'Where you waited for something that was not started again, do that step again yourself: look first at what it left. ' +
+    'If all that is left runs in the background now, end your turn: you are woken when it is over. ' +
+    'If the person has written to you since, that comes first. If you had nothing open, say so in one line.';
+/** The end of the line in the chat, when it does. */
+const GOES_ON = ' The agent goes on with its work.';
+
 /** The tasks this run reported as started, or as running. A resumed Claude reports what it lost as `stopped`: that is no start. */
 function startedIn(rows: readonly TimedEvent[]): Set<string> {
     return new Set(rows.flatMap(({ event: e }) => (e.kind !== 'notice' ? [] : [...(e.task?.event === 'started' ? [e.task.taskId] : []), ...(e.tasks ?? []).map((t) => t.taskId)])));
@@ -156,6 +168,10 @@ export interface BringBackPorts {
     /** What waited goes now, into the turn that is running. */
     releaseIntoTurn(): void;
     say(words: string): void;
+    /** Whether it goes on with its work by itself now: not when the next move is the person's. */
+    goesOn(): boolean;
+    /** It is told to, unless something told it already. Before what waited goes. */
+    goOn(): void;
     /** The agent has had its turn for it, or goes on without one: what stood back for it does so no longer. */
     letGo(): void;
     /** Kept with the chat: what is still open, or `null` once it is over. */
@@ -188,6 +204,7 @@ export class BringBack {
     #again: ReadonlySet<string> | undefined;
     #cancel: (() => void) | null = null;
     #lastEnd: ReturnType<BringBackPorts['lastEnd']> = null;
+    #goesOn = false;
 
     constructor(cut: CutWork, why: string, ports: BringBackPorts) {
         this.#cut = cut;
@@ -287,10 +304,14 @@ export class BringBack {
         const held = this.#holds;
         this.#holds = false;
         this.#phase = 'settling';
+        this.#goesOn = this.#lastEnd === 'replied' && this.#ports.goesOn();
         // The line first, when all is known: it is of this turn, not of the one that what waited begins.
         try { this.#settle(false); }
         // Whatever became of the line, what waited goes.
-        finally { if (held) this.#ports.release(failed); }
+        finally {
+            if (this.#goesOn) this.#ports.goOn();
+            if (held) this.#ports.release(failed);
+        }
         if (this.#phase === 'settling') this.#cancel = this.#ports.later(BRING_BACK_MS, () => { this.#cancel = null; this.#settle(true); });
     }
 
@@ -310,7 +331,7 @@ export class BringBack {
         this.#ports.letGo();
         this.#ports.say(reportWords(this.#cut, back, (i) => said.get(i.id)
             ?? (i.owner === undefined || helpers.has(i.id) ? unsaid
-                : !started.has(i.owner) ? 'its helper did not come back' : runs.has(i.owner) ? 'its helper has not started it yet' : 'its helper finished without it')));
+                : !started.has(i.owner) ? 'its helper did not come back' : runs.has(i.owner) ? 'its helper has not started it yet' : 'its helper finished without it')) + (this.#goesOn ? GOES_ON : ''));
         if (!failed) this.#ports.keep(null);
     }
 
