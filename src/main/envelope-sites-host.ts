@@ -1,4 +1,5 @@
 import { renameOver } from '../core/atomic-rename.js';
+import { StopMarks, stoppedFirst } from './stop-marks.js';
 import { rm, stat, writeFile } from 'node:fs/promises';
 import { basename, join, relative } from 'node:path';
 import { insideOrRoot } from './workspace-confine.js';
@@ -118,6 +119,8 @@ export class EnvelopeSites {
     readonly #tracked = new Map<string, Tracked>();
     /** workspace id → what was seen of it at the last sync. */
     readonly #workspaces = new Map<string, { path: string; asleep: boolean }>();
+    /** Which sites were stopped while they were being started (Tynn #1285). */
+    readonly #stopMarks = new StopMarks();
     #stopped: Set<string> | null = null;
     #trust: TrustBook | null = null;
     /** Workspace yeses being saved, with what each said before. */
@@ -252,6 +255,13 @@ export class EnvelopeSites {
         const t = this.#tracked.get(siteId);
         this.#sites.setFirstStart(siteId, null);
         if (t) await this.#record(t.workspaceId, t.key, t.fingerprint);
+    }
+
+    /** ...and a Stop that came while that was written is the later word: the start goes no further. */
+    async #liftUnlessStopped(siteId: string, by: SiteActor): Promise<void> {
+        const stopped = this.#stopMarks.since(siteId);
+        await this.#lift(siteId, by);
+        if (stopped()) throw new Error(stoppedFirst(this.#sites.get(siteId)?.host ?? 'It'));
     }
 
     /** What a site written to `manifest` under `key` runs, read the way the next launch will read it. */
@@ -435,6 +445,7 @@ export class EnvelopeSites {
 
     /** The person's Stop: the processes end and the stop is remembered on this machine through the next launch. */
     async stop(siteId: string): Promise<boolean> {
+        this.#stopMarks.stopped(siteId);
         if (!this.#sites.stop(siteId)) return false;
         await this.#remember(siteId, true);
         return true;
@@ -442,7 +453,7 @@ export class EnvelopeSites {
 
     /** Start: lifts a remembered stop, and starts it (throws the reason when it cannot be served, or when it waits for the person's first start and this is not the person). */
     async start(siteId: string, by: SiteActor = {}): Promise<SiteInfo> {
-        await this.#lift(siteId, by);
+        await this.#liftUnlessStopped(siteId, by);
         const info = this.#sites.start(siteId);
         await this.#remember(siteId, false);
         return info;
@@ -454,7 +465,7 @@ export class EnvelopeSites {
      * a person and an agent at once, never starts two).
      */
     async restart(siteId: string, by: SiteActor = {}): Promise<SiteInfo> {
-        await this.#lift(siteId, by);
+        await this.#liftUnlessStopped(siteId, by);
         const info = this.#sites.restart(siteId, { join: true });
         await this.#remember(siteId, false);
         return info;

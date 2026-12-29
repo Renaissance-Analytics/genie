@@ -409,7 +409,7 @@ const named = (v: unknown): v is string => typeof v === 'string' && v.length > 0
 /** A host with no sign-ins wired (a test's, or one still starting) says so. */
 export const SIGN_IN_UNAVAILABLE = 'this host cannot start a sign-in';
 /** To an older Genie, whose agents still offer that login (Tynn #1381). */
-const NO_DESIGN_LOGIN = 'This Genie no longer opens the Claude Design login. Start Claude Code in a terminal on that agent’s machine and type /design-login there.';
+const NO_DESIGN_LOGIN = 'Claude Code no longer has this login, so Genie does not open it. Update this Genie: when Claude refuses a tool, its chat then says why.';
 
 export function buildHostApi(deps: HostApiDeps): HostApi {
     const agent = (id: unknown): AgentRecord | null => deps.find(str(id));

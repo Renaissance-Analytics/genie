@@ -35,13 +35,13 @@ function elements(node: ReactNode): ReactElement<Record<string, unknown>>[] {
 const running = site({ id: 'site_web', host: 'web.gen', state: 'running' });
 
 describe('the click shows at once', () => {
-    it('a pending Restart: the row says "restarting" with a spinner, and EVERY start/stop/restart/retry/open control is disabled', () => {
+    it('a pending Restart: the row says "restarting" with a spinner, and every start/restart/retry/open control is disabled; Stop is not, until it is what is pending (Tynn #1285)', () => {
         const html = render(running, { pending: 'restart' });
         expect(step(html)).toBe('restarting');
         expect(html).toMatch(/data-site-spinner/);
-        const lifecycle = controls(html).filter((c) => ['open', 'restart', 'retry', 'stop', 'start'].includes(c.action));
-        expect(lifecycle.length).toBeGreaterThan(0);
-        expect(lifecycle.every((c) => c.disabled)).toBe(true);
+        const off = (of: string) => controls(of).filter((c) => ['open', 'restart', 'retry', 'stop', 'start'].includes(c.action)).map((c) => [c.action, c.disabled]);
+        expect(off(html)).toEqual([['open', true], ['stop', false]]);
+        expect(off(render(running, { pending: 'stop' }))).toEqual([['open', true], ['stop', true]]);
     });
 
     it('POSITIVE CONTROL: with nothing pending the same row\'s controls are enabled and there is no spinner', () => {

@@ -1,5 +1,6 @@
 import { Icon } from '@particle-academy/react-fancy';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { pressOfFeature } from '../../core/feature-press.js';
 import type { ActOutcome, FeatureAction, ToolchainSection } from '../features.js';
 import { useOnlyLook } from '../only-look.js';
 import { refusalReason } from '../site-actions.js';
@@ -60,7 +61,7 @@ export function NoToolScan({ scan, children }: { scan: ToolScan; children?: Reac
                 <b className="font-semibold">Genie could not check what is installed</b>
                 <span className="block text-xs [overflow-wrap:anywhere] text-[var(--fg-2)]">{scan.failed ?? 'The check came to no answer.'}</span>
             </span>
-            <HostButton type="button" size="sm" color="blue" action="toolchain.check" data-action="tool-scan-again" run={() => scan.again()}>Check now</HostButton>
+            <HostButton type="button" size="sm" color="blue" {...pressOfFeature({ kind: 'toolchain.check' })} data-action="tool-scan-again" run={() => scan.again()}>Check now</HostButton>
         </div>
     );
 }

@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { ToolStatus } from '../src/core/toolchain.js';
 import { ToolchainSurface, ToolchainUpdateWarning, ToolUpdateActions } from '../src/renderer/components/FeatureSurfaces.js';
 import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from '../src/renderer/features.js';
+import { pressElement } from './helpers/press-element.js';
 
 /**
  * genie#1306 — the owner: "make what I can click on obvious, and make it obvious that something is happening". Every
@@ -42,7 +43,7 @@ const press = (tree: ReactElement, attr: string, value: string): void => {
     const button = elements(rendered).find((e) => e.props[attr] === value);
     expect(button, `${attr}=${value}`).toBeDefined();
     expect(button!.props['disabled']).toBeFalsy();
-    (button!.props['onClick'] as () => void)();
+    pressElement(button!);
 };
 
 describe('#1306 — the update actions are real, obvious buttons', () => {
