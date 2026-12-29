@@ -41,7 +41,7 @@ writeFileSync(file('steps.sh'), 'touch "$1"; while [ "$(wc -l < "$1")" -lt 220 ]
 /** The pids of the shells that run `script` in this run's folder. */
 const runs = (script) => readdirSync('/proc').filter((n) => /^[0-9]+$/.test(n)).filter((pid) => {
     const args = readOr(`/proc/${pid}/cmdline`).split(String.fromCharCode(0));
-    return args[0] === 'bash' && args[1] === script;
+    return args[0] === 'bash' && (args[1] === script || args[1]?.endsWith(`/${script}`));
 }).map(Number);
 
 let app = null, cdp = null, inspector = null, code = 1;
