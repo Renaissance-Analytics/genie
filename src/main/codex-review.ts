@@ -2,6 +2,7 @@ import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { encodeLine, JsonRpcPeer, launchProvider, NdjsonFramer } from '@particle-academy/prism-acp';
 import type { AccountRecord } from '../core/accounts.js';
+import { HIDDEN, maskCommand } from '../core/command-mask.js';
 import { CODEX_REVIEW, CodexTooOld } from '../core/compliance/review-rules.js';
 import { compareVersions } from '../core/host-version.js';
 import { providerOnPath } from '../core/provider-program.js';
@@ -114,14 +115,28 @@ async function versionOf(launch: CodexReviewLaunch, cwd: string, ms: number): Pr
 /** What a command in the review can do, said by one that tries: `$1` is Codex's own folder, `$2` the workspace. */
 const TRY = '[ -r "$2" ] && echo reads-the-workspace; [ -n "$(ls -A "$1" 2>/dev/null)" ] && echo reads-outside; [ -w "$2" ] && echo writes; env | while IFS="=" read -r name rest; do echo "has $name"; done';
 
+/** The names of what is so. */
+const named = (found: Readonly<Record<string, boolean>>): string[] => Object.keys(found).filter((name) => found[name]);
+
+/** Why the look failed, for the log of the host: the message alone, without what Codex was launched with. */
+function causeOf(error: unknown, launch: CodexReviewLaunch): string {
+    const given = [...Object.values(launch.parentEnv), ...launch.binaryArgs].filter((value) => value.length > 3).sort((a, b) => b.length - a.length);
+    const said = given.reduce((text, value) => text.split(value).join(HIDDEN), error instanceof Error ? error.message : String(error));
+    return maskCommand(said.replace(/\s+/g, ' ').trim(), Object.entries(launch.parentEnv));
+}
+
 /**
  * BEFORE A REVIEW STARTS: Codex, launched exactly as the review will be, says which profile a conversation has, and a command under it
  * is tried. It throws, in words for the person, unless every one of them was shown. Nothing is asked of a model. Its answer: every MCP
- * server that Codex would start there, by Codex's own reading.
+ * server that Codex would start there, by Codex's own reading. The person is told what it means for the review; `log` gets the cause.
  */
-export async function codexReviewReady(launch: CodexReviewLaunch, cwd: string, id: string, ms: number = CHECK_MS): Promise<string[]> {
-    let version: string | null;
-    try { version = await versionOf(launch, cwd, ms); } catch { version = null; }
+export async function codexReviewReady(launch: CodexReviewLaunch, cwd: string, id: string, ms: number = CHECK_MS, log?: (line: string) => void): Promise<string[]> {
+    const failed = (error: unknown): void => { log?.(`A review with Codex did not start: ${causeOf(error, launch)}`); };
+    let version: string | null = null;
+    try {
+        version = await versionOf(launch, cwd, ms);
+        if (version === null) failed(new Error('no version in its answer'));
+    } catch (error) { failed(error); }
     if (version === null) throw new Error(CODEX_REVIEW.unknown);
     if (compareVersions(version, CODEX_REVIEW.from) < 0) throw new CodexTooOld(CODEX_REVIEW.old(version));
     const profile = codexReviewProfile(id);
@@ -133,20 +148,27 @@ export async function codexReviewReady(launch: CodexReviewLaunch, cwd: string, i
         peer.notify('initialized');
         const config = table(table(await peer.request('config/read', { cwd, includeLayers: false }))['config']);
         const servers = table(config['mcp_servers']);
-        if (config['default_permissions'] !== profile) return { why: CODEX_REVIEW.replaced, servers };
+        if (config['default_permissions'] !== profile) return { why: CODEX_REVIEW.replaced, servers, limits: ['the profile in the settings'] };
         // A command first: where Codex's sandbox cannot run, no conversation starts either, and this one says it plainly.
         const tried = table(await peer.request('command/exec', { command: ['/bin/sh', '-c', TRY, 'sh', String(home), cwd], cwd, timeoutMs: ms }));
         const said = String(tried['stdout'] ?? '').split('\n').map((line) => line.trim());
-        if (tried['exitCode'] !== 0 || !said.includes('reads-the-workspace')) return { why: CODEX_REVIEW.noSandbox, servers };
+        if (tried['exitCode'] !== 0 || !said.includes('reads-the-workspace')) return { why: CODEX_REVIEW.noSandbox, servers, limits: ['the sandbox does not run'] };
         // Checked at a moment when an empty answer can only mean it was kept out.
         const shown = typeof home === 'string' && readdirSync(home).length > 0;
-        const kept = FOR_CODEX.filter((name) => !FOR_ITS_COMMANDS.has(name)).every((name) => !said.some((line) => line.toUpperCase() === `HAS ${name}`));
-        if (!shown || !kept || said.includes('reads-outside') || said.includes('writes')) return { why: CODEX_REVIEW.notHeld, servers };
+        const through = FOR_CODEX.filter((name) => !FOR_ITS_COMMANDS.has(name) && said.some((line) => line.toUpperCase() === `HAS ${name}`));
+        const open = [...named({ 'own folder empty': !shown, 'reads outside': said.includes('reads-outside'), writes: said.includes('writes') }), ...through.map((name) => `variable ${name}`)];
+        if (open.length > 0) return { why: CODEX_REVIEW.notHeld, servers, limits: open };
         const thread = table(await peer.request('thread/start', { cwd, approvalPolicy: 'never', ephemeral: true, config: { mcp_servers: Object.fromEntries(Object.entries(servers).map(([name, server]) => [name, off(table(server))])) } }));
         const sandbox = table(thread['sandbox']);
-        const held = table(thread['activePermissionProfile'])['id'] === profile && sandbox['type'] === 'readOnly' && sandbox['networkAccess'] === false && thread['approvalPolicy'] === 'never';
-        return { why: held ? null : CODEX_REVIEW.replaced, servers };
-    }).catch(() => ({ why: CODEX_REVIEW.notHeld, servers: {} }));
+        const wider = named({
+            'the profile of the conversation': table(thread['activePermissionProfile'])['id'] !== profile,
+            'the sandbox of the conversation': sandbox['type'] !== 'readOnly',
+            'the network of the conversation': sandbox['networkAccess'] !== false,
+            'the approval of the conversation': thread['approvalPolicy'] !== 'never',
+        });
+        return { why: wider.length > 0 ? CODEX_REVIEW.replaced : null, servers, limits: wider };
+    }).catch((error: unknown) => { failed(error); return { why: CODEX_REVIEW.notHeld, servers: {}, limits: [] }; });
+    if (seen.limits.length > 0) log?.(`A review with Codex did not start, not shown: ${seen.limits.join(', ')}`);
     if (seen.why !== null) throw new Error(seen.why);
     return Object.keys(seen.servers);
 }

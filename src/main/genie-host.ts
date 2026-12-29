@@ -3973,7 +3973,7 @@ async function main(): Promise<void> {
                 driver: async (record, cwd, id) => {
                     const account = accounts.activeFor(record.provider), read = account.method === 'key' ? await accountKeys.forLaunch(account) : null;
                     if (read?.ok === false) throw new Error(read.reason);
-                    return reviewSessionFor(record, cwd, id, account, hostRegistry.listAgents().filter((a) => a.workspaceId === record.workspaceId && a.id !== record.id), read?.key);
+                    return reviewSessionFor(record, cwd, id, account, hostRegistry.listAgents().filter((a) => a.workspaceId === record.workspaceId && a.id !== record.id), read?.key, say);
                 },
             });
             void reviews.sweep();

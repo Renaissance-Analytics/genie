@@ -27,7 +27,7 @@ const SYSTEMS: Readonly<Record<string, string>> = { win32: 'Windows', darwin: 'm
 /** Why a review with Codex did not start (main/codex-review.ts), and from which Codex on one does. */
 export const CODEX_REVIEW = {
     from: '0.180.0',
-    old: (version: string): string => `Codex reviews need Codex 0.180.0 or newer, and this computer has ${version}. Update it in Settings, Toolchain.`,
+    old: (version: string): string => `Codex reviews need Codex ${CODEX_REVIEW.from} or newer, and this computer has ${version}. Update it in Settings, Toolchain.`,
     unknown: 'Codex did not say which version it is, so the review did not start.',
     replaced: 'This computer\'s own Codex settings replace the limits of a review, so it did not start.',
     noSandbox: 'Codex\'s sandbox does not run on this computer, so the review did not start.',

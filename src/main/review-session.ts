@@ -70,12 +70,12 @@ export function reviewDriverFor(record: Pick<AgentRecord, 'provider' | 'model'>,
 }
 
 /** The session of a review, ready to start. With Codex the launch is looked at first, and it rejects, saying why and who can, when it is not held. */
-export async function reviewSessionFor(record: Pick<AgentRecord, 'provider' | 'model'>, cwd: string, id: string, account: AccountRecord | undefined, others: readonly Pick<AgentRecord, 'name' | 'provider'>[], accountKey?: () => string): Promise<SessionDriverFactory> {
+export async function reviewSessionFor(record: Pick<AgentRecord, 'provider' | 'model'>, cwd: string, id: string, account: AccountRecord | undefined, others: readonly Pick<AgentRecord, 'name' | 'provider'>[], accountKey?: () => string, log?: (line: string) => void): Promise<SessionDriverFactory> {
     if (record.provider !== 'codex') return reviewDriverFor(record, cwd, id, { account, accountKey });
     const problem = providerStartProblem(record.provider);
     if (problem !== null) throw new Error(problem);
     const known = await codexServersOf(cwd, account?.configDir);
-    const seen = await codexReviewReady(codexReviewLaunch(id, account), cwd, id).catch((error: Error) => { throw new (error instanceof CodexTooOld ? CodexTooOld : Error)(`${error.message} ${whoCanReview(others)}`); });
+    const seen = await codexReviewReady(codexReviewLaunch(id, account), cwd, id, undefined, log).catch((error: Error) => { throw new (error instanceof CodexTooOld ? CodexTooOld : Error)(`${error.message} ${whoCanReview(others)}`); });
     return reviewDriverFor(record, cwd, id, { account, serversOff: [...known, ...seen] });
 }
 
