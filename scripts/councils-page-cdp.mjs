@@ -707,6 +707,7 @@ try {
     check(Boolean(await says(prompt, 'knows that it is you')) && Boolean(await says('[data-elevation-shows]', '→')) && !/administrator|sudo/.test(await textOf(prompt)), '10i-switching-it-on-asks-who-you-are', await textOf(prompt));
     await shot('22-second-check-prompt');
     check(await answer(`${PASSWORD}-not`) && Boolean(await says('[data-elevation-retry]', '4 tries left')), '10j-a-wrong-password-is-not-taken', await textOf('[data-elevation-retry]'));
+    check(Boolean(await until('the field to have the keyboard', () => ev(() => document.activeElement?.hasAttribute('data-elevation-password') === true), 5_000)), '10j-and-the-next-try-can-be-typed-at-once');
     await shot('23-second-check-wrong');
     check((await theCouncil())?.settings.version === before && await answer(PASSWORD) && Boolean(await until('it to be on', async () => (await theCouncil())?.settings.charter.owner_step_up.override === 'required')), '10k-the-right-one-switches-it-on');
     const soloRef = await propose({ title: 'A fix that cannot wait' });

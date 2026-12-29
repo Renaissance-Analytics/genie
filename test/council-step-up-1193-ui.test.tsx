@@ -136,7 +136,7 @@ describe('the prompt', () => {
         const answers: [string, string | null][] = [];
         const bridge: ElevationBridge = { onPrompt: (l) => { listener = l; return () => {}; }, answer: async (id, pw) => { answers.push([id, pw]); return true; } };
         act(() => root.render(<ElevationPrompt elevation={bridge} windowNumber={windowNumber} />));
-        return { answers, emit: (e: ElevationPromptEvent) => act(() => listener(e)) };
+        return { answers, emit: (e: ElevationPromptEvent) => act(() => listener(e)), together: (...events: ElevationPromptEvent[]) => act(() => { for (const e of events) listener(e); }) };
     };
 
     it('names what is decided, asks for this computer’s password, and speaks of no administrator, command or sudo', async () => {
@@ -158,6 +158,23 @@ describe('the prompt', () => {
         p.emit({ kind: 'close', id: 'p1' });
         p.emit(ask('p2', { attempt: 2, retry: 'That password was not accepted. 4 tries left' }));
         expect(at('[data-elevation-retry]').textContent).toBe('That password was not accepted. 4 tries left.');
+    });
+
+    it('AFTER A WRONG PASSWORD THE KEYBOARD IS IN THE FIELD AGAIN: the next try is typed, not clicked for first', async () => {
+        const p = shown(), focused: [string | undefined, boolean][] = [], was = HTMLInputElement.prototype.focus;
+        // A real page gives the keyboard to no field that is off, and says nothing of it.
+        HTMLInputElement.prototype.focus = function (this: HTMLInputElement) { focused.push([this.closest<HTMLElement>('[data-elevation-prompt]')?.dataset.elevationPrompt, this.disabled]); };
+        try {
+            p.emit(ask('p1'));
+            host.querySelector<HTMLInputElement>('[data-elevation-password]')!.value = TYPED;
+            await press('[data-action="elevation-allow"]');
+            // While it is looked at nothing more can be typed or pressed.
+            expect(at('[data-elevation-password]').disabled).toBe(true);
+            // The one over and the next one come in the same moment.
+            p.together({ kind: 'close', id: 'p1' }, ask('p2', { attempt: 2, retry: 'That password was not accepted. 4 tries left' }));
+            expect(focused).toEqual([['p1', false], ['p2', false]]);
+            expect(at('[data-elevation-password]').disabled).toBe(false);
+        } finally { HTMLInputElement.prototype.focus = was; }
     });
 
     it('where Windows asks: the same to read, nothing to type, and a button that goes on, saying which window this is', async () => {
