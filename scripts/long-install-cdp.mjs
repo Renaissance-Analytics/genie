@@ -1,0 +1,226 @@
+#!/usr/bin/env node
+/**
+ * Tynn #1369: a long install does not hold up the other buttons of the same window; what must wait says for what, and is taken back.
+ * Two real Genies over the relay, on a TEST MACHINE only. Node's download is real, and held on the line until the row lets it.
+ *   node scripts/long-install-cdp.mjs <out>
+ * One state a picture:
+ *   1 Node installs     2 a site started meanwhile in the same window runs     3 the removal of another Node waits, with Cancel
+ *   4 the same, seen from another machine     5 cancelled there: that Node is still here     6 the install is over
+ *   5e another Node is made the default meanwhile: a window opened during its wait says for what, at the button, with Cancel
+ *   (4b: both windows show the same time, though one of them has been on another page)
+ *   7 the Playwright browsers install, their download held     7b the same card in a window 1024 wide: step, time and Stop
+ *   8 stopped: its program is gone, and nothing of it is left
+ * `### long-install <check>=PASS|FAIL`, then `### long-install=`.
+ */
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { dirname, join, resolve } from 'node:path';
+import { click, has, uncover } from './cdp-hands.mjs';
+import { closeWhatsNew } from './cdp-whats-new.mjs';
+import { twoGenies, until } from './two-genies-relay.mjs';
+
+const WIN = process.platform === 'win32', OUT = resolve(process.argv[2] ?? 'ci-out/long-install');
+/** A Node Genie lists as its own, of a line it installs nothing beside. */
+const OTHER = '20.11.0', SITE = 'tracker.gen';
+const failures = [];
+const say = (t) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${t}`);
+const words = (s) => JSON.stringify(s);
+const check = (ok, name, detail = '') => { console.log(`### long-install ${name}=${ok ? 'PASS' : 'FAIL'}${detail === '' ? '' : `  ${String(detail).slice(0, 420)}`}`); if (!ok) failures.push(name); return ok; };
+
+let live = null;
+const over = async () => {
+    const g = live; live = null;
+    if (g) {
+        if (failures.length > 0) for (const s of [g.host, g.viewer]) { console.log(`--- ${s.name}'s host log`); for (const l of s.log().split('\n').slice(-30)) console.log(l.slice(0, 260)); }
+        await g.end().then((ok) => check(ok, 'z-everything-started-is-ended'), (e) => check(false, 'z-the-end', e.message));
+    }
+    console.log(`### long-install=${failures.length ? `FAIL  failed: ${failures.join(', ')}` : 'PASS'}`);
+    process.exit(failures.length ? 1 : 0);
+};
+if (process.env.CI !== 'true' && process.env.GENIE_TEST_MACHINE !== '1') { console.error('refused: this runs only on CI or a test machine'); process.exit(2); }
+setTimeout(() => { check(false, 'the-18-min-cap'); void over(); }, 18 * 60_000).unref();
+mkdirSync(OUT, { recursive: true });
+
+// THE LINE TO nodejs.org, and to the browsers' download: open, or held from the press until it is let. npm's registry is open: its small
+// package brings the program that downloads. Every other place outside is refused, as in every row.
+const HELD = ['nodejs.org', 'cdn.playwright.dev'];
+// Which Node versions there are is read from the second one as well (Tynn #984): without it there is none to install.
+const OPEN = ['registry.npmjs.org', 'raw.githubusercontent.com'];
+process.env.GENIE_PLAYWRIGHT_AUTO_INSTALL = '0';
+let held = false, waiting = 0, free = () => {};
+let gate = Promise.resolve();
+const hold = () => { held = true; gate = new Promise((done) => { free = () => { held = false; done(); }; }); };
+const outside = async (host) => { if (OPEN.includes(host)) return true; if (!HELD.includes(host)) return false; if (held) { waiting += 1; await gate; } return true; };
+
+const server = createServer((_req, res) => { res.setHeader('content-type', 'text/html'); res.end('<!doctype html><title>tracker</title><p>tracker</p>'); });
+await new Promise((r) => server.listen(0, '127.0.0.1', r)); server.unref();
+
+const go = async (p, route) => { await closeWhatsNew((e) => p.evaluate(e)); await p.evaluate((r) => { window.location.hash = r; return true; }, `#${route}`); };
+const ROW = `[data-node-version="${OTHER}"]`, REMOVE = `${ROW} button[aria-label^="Remove"]`;
+/** What the Toolchain page shows of Node. */
+const node = (p) => p.evaluate((row) => {
+    const li = document.querySelector(row), wait = li?.querySelector('[data-remove-waits]');
+    return { step: document.querySelector('[data-tool-card="node"] [data-card-progress]')?.textContent ?? null, waits: wait?.textContent ?? null, way: wait?.querySelector('[data-work-let-go]')?.textContent ?? null,
+        row: li?.textContent ?? null, here: [...document.querySelectorAll('[data-node-version]')].map((e) => e.getAttribute('data-node-version')), git: document.querySelector('[data-tool-card="git"] button[data-action]')?.disabled ?? null };
+}, ROW);
+const nodeIs = (p, is, ms) => until(async () => { const s = await node(p); return is(s) ? s : null; }, ms, 150);
+const site = (p) => p.evaluate((host) => { const li = [...document.querySelectorAll('[data-site]')].find((e) => e.textContent.includes(host)); return li ? { id: li.getAttribute('data-site'), status: li.querySelector('[data-site-status]')?.getAttribute('data-site-status') ?? null, start: li.querySelector('[data-site-action="start"]') !== null } : null; }, SITE);
+const siteIs = (p, is, ms) => until(async () => { const s = await site(p); return s !== null && is(s) ? s : null; }, ms, 100);
+const panelOf = (key) => `[data-toolchain-panel="${key}"]`;
+/** Every tool's card. In a window this wide an open tool stands in their place, and "All tools" brings them back (Tynn #1062). */
+const cards = async (p) => !(await has(p, '[data-panel-close]', 500)) || (await click(p, '[data-panel-close]') && await until(async () => !(await has(p, '[data-panel-close]', 100)), 5_000, 100));
+const tool = async (p, key) => await has(p, panelOf(key), 500) || (await cards(p) && await click(p, `[data-select-tool="${key}"]`) && await has(p, panelOf(key)));
+const panel = async (p) => { await go(p, 'genie://settings/toolchain'); return await has(p, '[data-select-tool="node"]', 180_000) && await tool(p, 'node'); };
+/** The programs that install browsers from this row's own Genie: the installer, and what it started. */
+let home = '';
+const programs = () => {
+    const all = WIN ? spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { $_.CommandLine }'], { encoding: 'utf8', windowsHide: true, maxBuffer: 2 ** 26 })
+        : spawnSync('ps', ['-eo', 'args', '-ww'], { encoding: 'utf8', maxBuffer: 2 ** 26 });
+    if (all.status !== 0) throw new Error(`the process list was not read: ${all.stderr}`);
+    const cli = join(home, 'genie2-toolchain', 'playwright', 'cli').toLowerCase();
+    return all.stdout.split('\n').map((line) => line.trim()).filter((line) => line.toLowerCase().includes(cli) && /cli[.]js"? install|oopDownload/.test(line));
+};
+/** What there is of the browsers on this Genie's disk. */
+const browsers = () => { const at = join(home, 'genie2-toolchain', 'playwright'), list = (d) => { try { return readdirSync(join(at, d)); } catch { return []; } }; return { browsers: list('browsers').filter((n) => !n.startsWith('.removing')), downloads: existsSync(join(at, '.downloads')), counted: existsSync(join(at, 'sets.json')) }; };
+const PLAY = '[data-tool-card="playwright"]', STOP = `${PLAY} [data-work-let-go="work.end"]`;
+const play = (p) => p.evaluate((card, stop) => ({ step: document.querySelector(`${card} [data-card-progress]`)?.textContent ?? null, stop: document.querySelector(stop)?.textContent ?? null, why: document.querySelector('[data-playwright-refusal]')?.textContent ?? null }), PLAY, STOP);
+const playIs = (p, is, ms) => until(async () => { const s = await play(p); return is(s) ? s : null; }, ms, 150);
+const inView = (p, selector) => p.evaluate(async (sel) => { document.querySelector(sel)?.scrollIntoView({ block: 'center' }); await new Promise((r) => setTimeout(r, 300)); return true; }, selector);
+
+try {
+    const g = live = await twoGenies({ out: OUT, say, outside, grant: { cap: 'control', scope: ['host:all'] }, host: { seed: ({ genieHome, workspace }) => {
+        home = genieHome;
+        writeFileSync(join(workspace, 'project.json'), JSON.stringify({ name: 'sample-project', sites: { trackeraaaaaaaa0: { repo: '', runMode: 'host', kind: 'http', enabled: true, name: 'tracker', genName: SITE, hostPort: server.address().port } } }, null, 2));
+        const file = join(genieHome, 'genie2-toolchain', 'node-versions', OTHER, ...(WIN ? ['node.exe'] : ['bin', 'node']));
+        mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, '', { mode: 0o755 });
+    } } });
+    await g.host.start(); await g.viewer.start();
+    const here = await g.connect(), there = g.host.page;
+    await go(there, 'genie://hosting');
+    // Its server is this row's own, so it is up from the start: stopped first.
+    const up = await siteIs(there, (s) => s.status === 'running', 90_000);
+    check(up !== null && await click(there, `[data-site="${up.id}"] [data-site-action="stop"]`), '0a-its-site-is-stopped', words(up ?? await site(there)));
+    const before = await siteIs(there, (s) => s.start && s.status === 'stopped', 30_000);
+    check(before !== null, '0-CONTROL-the-site-is-not-running', words(before ?? await site(there)));
+    check(await panel(there) && await panel(here), '0b-node-s-panel-is-open-in-both');
+    const rest = await nodeIs(there, (s) => s.here.includes(OTHER) && s.step === null, 120_000);
+    if (!check(rest !== null, '0c-CONTROL-the-other-node-is-listed-and-nothing-runs', words(rest ?? await node(there)))) throw new Error('nothing to press');
+
+    // THE INSTALL, from the panel; its download is held on the line.
+    hold();
+    await uncover(g.host);
+    check(await click(there, '[data-node-install]'), '1a-install-pressed');
+    const at = await nodeIs(there, (s) => s.step !== null, 30_000);
+    check(at !== null && await until(() => waiting > 0, 60_000), '1-node-installs', words(at ?? await node(there)));
+    await there.shot(join(OUT, '1-node-installs.png'));
+
+    // A SITE, in the same window.
+    await go(there, 'genie://hosting');
+    await siteIs(there, (s) => s.start, 20_000);
+    const pressed = Date.now();
+    check(await click(there, `[data-site="${before?.id}"] [data-site-action="start"]`), '2a-start-pressed');
+    const runs = await siteIs(there, (s) => s.status === 'running', 30_000), took = Date.now() - pressed;
+    check(runs !== null && held, '2-the-site-runs-while-the-install-still-waits-for-its-download', `${took} ms after the press; held: ${held}`);
+    await there.shot(join(OUT, '2-a-site-started-meanwhile.png'));
+
+    // THE REMOVAL OF THE OTHER NODE waits.
+    await panel(there);
+    await inView(there, ROW);
+    check(await click(there, REMOVE), '3a-remove-pressed');
+    const waits = await nodeIs(there, (s) => s.waits !== null, 10_000);
+    check(waits !== null && /Waits for the Node install/.test(waits.waits) && waits.way === 'Cancel' && waits.step !== null, '3-it-waits-says-for-what-and-can-be-taken-back', words(waits ?? await node(there)));
+    await inView(there, ROW);
+    await there.shot(join(OUT, '3-the-removal-waits.png'));
+    await uncover(g.viewer, here);
+    const same = await nodeIs(here, (s) => s.waits !== null, 10_000);
+    check(same !== null && /Waits for the Node install/.test(same.waits) && same.way === 'Cancel', '4-and-so-in-the-window-of-another-machine', words(same ?? await node(here)));
+    const times = await Promise.all([there, here].map((p) => p.evaluate(() => document.querySelector('[data-tool-card="node"] [data-card-elapsed]')?.textContent ?? null)));
+    const [a, b] = times.map((t) => (t ?? '').split(':').reduce((sum, n) => sum * 60 + Number(n), 0));
+    check(times.every(Boolean) && Math.min(a, b) >= 3 && Math.abs(a - b) <= 2, '4b-the-same-time-in-both-though-one-was-on-another-page', words(times));
+    await inView(here, ROW);
+    await here.shot(join(OUT, '4-seen-from-another-machine.png'));
+    check(await click(here, `${ROW} [data-work-let-go]`), '5a-cancel-pressed-there');
+    const back = await nodeIs(there, (s) => s.waits === null && s.here.includes(OTHER) && !/Waiting|Removing|Not removed/.test(s.row ?? ''), 15_000);
+    check(back !== null && back.step !== null && held, '5-taken-back-that-node-is-still-here-and-the-install-goes-on', words(back ?? await node(there)));
+    await uncover(g.host); await inView(there, ROW);
+    await there.shot(join(OUT, '5-taken-back.png'));
+
+    // A WINDOW OPENED DURING A WAIT says it too, at the button: nothing changes after it was drawn.
+    const DEFAULT = `[data-make-default="node:${OTHER}"]`;
+    const said = (p) => p.evaluate(() => { const all = [...document.querySelectorAll('[data-work-held]')]; return { says: all.map((e) => e.textContent), cancel: all[0]?.querySelector('[data-work-let-go="work.takeBack"]')?.textContent ?? null }; });
+    await uncover(g.viewer, here);
+    check(await click(here, DEFAULT), '5b-make-default-pressed-on-the-other-machine');
+    const waiting5 = await until(async () => { const s = await said(here); return s.says.length > 0 ? s : null; }, 10_000, 150);
+    check(waiting5 !== null && held, '5c-CONTROL-it-waits-there', words(waiting5));
+    await uncover(g.host);
+    await there.evaluate(() => { window.diesWithThisPage = true; });
+    await there.send('Page.reload');
+    const fresh = await until(() => there.evaluate(() => window.diesWithThisPage === undefined && document.readyState === 'complete').catch(() => false), 30_000, 250);
+    check(fresh && await panel(there), '5d-the-host-s-own-window-is-opened-anew');
+    const late5 = await until(async () => { const s = await said(there); return s.says.length > 0 ? s : null; }, 5_000, 150);
+    check(late5?.says.length === 1 && late5.says[0] === 'Waits for the Node installCancel' && late5.cancel === 'Cancel' && held, '5e-a-window-opened-during-the-wait-says-for-what', words(late5 ?? await said(there)));
+    await inView(there, DEFAULT);
+    await there.shot(join(OUT, '5e-opened-during-the-wait.png'));
+    check(await click(there, '[data-work-held] [data-work-let-go]'), '5f-cancel-pressed-in-it');
+    check(await until(async () => (await said(there)).says.length === 0 && (await said(here)).says.length === 0 && await has(there, DEFAULT, 100), 10_000, 150) && held, '5g-taken-back-in-both-and-that-node-is-not-the-default', words([await said(there), await said(here)]));
+
+    // LET GO: it ends as any install.
+    free();
+    const done = await nodeIs(there, (s) => s.step === null && s.here.length === 2, 6 * 60_000);
+    check(done !== null && done.here.includes(OTHER), '6-the-install-ends-and-the-other-node-is-untouched', words(done ?? await node(there)));
+    await there.shot(join(OUT, '6-installed.png'));
+
+    // STOP, on an install whose program runs: the browsers, their download held on the line.
+    check(await tool(there, 'playwright'), '7a-the-browsers-panel-is-open');
+    const INSTALL = '[data-playwright-install="stable"]';
+    check(await has(there, INSTALL, 120_000) && programs().length === 0, '7b-CONTROL-no-such-program-runs', words(programs()));
+    hold(); waiting = 0;
+    await inView(there, INSTALL);
+    check(await click(there, INSTALL) && await cards(there), '7c-install-pressed');
+    const goes = await playIs(there, (s) => s.stop !== null && /Downloading/.test(s.step), 180_000);
+    const running = await until(() => (waiting > 0 && programs().length > 0 ? programs() : null), 60_000, 500);
+    check(goes?.stop === 'Stop' && running, '7-its-program-runs-and-the-card-has-stop', words({ goes: goes ?? await play(there), programs: running?.length ?? 0 }));
+    await inView(there, PLAY);
+    await there.shot(join(OUT, '7-the-browsers-install.png'));
+    // The same card in a narrow window: its step, its time and Stop inside it and beside each other. A long step may be cut short.
+    const wide = await there.evaluate(() => [window.innerWidth, window.innerHeight]);
+    await there.size(1024, 768); await until(() => there.evaluate(() => window.innerWidth === 1024), 5_000, 100); await inView(there, PLAY);
+    const narrow = await there.evaluate((card, stop) => {
+        const box = (e) => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; };
+        const all = document.querySelector(card), time = all?.querySelector('[data-card-elapsed]'), press = document.querySelector(stop), step = time?.previousElementSibling;
+        if (!all || !time || !press || !step) return null;
+        const at = [step, time, press].map(box), of = box(all), text = step.lastElementChild;
+        return { width: window.innerWidth, inside: at.every((b) => b.left >= of.left && b.right <= of.right && b.top >= of.top && b.bottom <= of.bottom), apart: at[0].right <= at[1].left && at[1].right <= at[2].left,
+            step: text.textContent, whole: text.scrollWidth <= text.clientWidth, time: time.textContent, stop: press.textContent };
+    }, PLAY, STOP);
+    check(narrow?.width === 1024 && narrow.inside && narrow.apart && /[0-9]/.test(narrow.time) && narrow.stop === 'Stop', '7d-step-time-and-stop-are-in-the-card-at-1024', words(narrow));
+    await there.shot(join(OUT, '7b-the-card-at-1024.png'));
+    await there.size(...wide); await until(() => there.evaluate((w) => window.innerWidth === w, wide[0]), 5_000, 100); await inView(there, PLAY);
+    const stopped = Date.now();
+    check(await click(there, STOP), '8a-stop-pressed');
+    const none = await until(() => programs().length === 0, 20_000, 250);
+    check(none, '8b-its-program-is-gone', `${Date.now() - stopped} ms after the press; ${words(programs())}`);
+    await tool(there, 'playwright');
+    const why = await playIs(there, (s) => s.step === null && s.why !== null, 60_000), rest8 = browsers();
+    check(why !== null && /was stopped[.] Nothing was installed/.test(why.why) && held, '8-it-says-so-and-the-page-is-free', words(why ?? await play(there)));
+    check(rest8.browsers.length === 0 && !rest8.downloads && !rest8.counted, '8c-nothing-half-made-is-left-or-counted', words(rest8));
+    await inView(there, '[data-playwright-refusal]');
+    await there.shot(join(OUT, '8-stopped.png'));
+    // The same again, right after; and stopped from the other machine.
+    await inView(there, INSTALL);
+    check(await click(there, INSTALL) && await until(() => programs().length > 0, 60_000, 500), '9-the-same-install-begins-again');
+    await uncover(g.viewer, here);
+    check(await cards(here), '9a-every-card-is-shown-there');
+    const seen = await playIs(here, (s) => s.stop === 'Stop', 15_000);
+    const now9 = { there: await play(there), here: await play(here), cards: await here.evaluate(() => document.querySelectorAll('[data-tool-card]').length) };
+    await inView(here, PLAY);
+    await here.shot(join(OUT, '9b-seen-from-the-other-machine.png'));
+    check(seen !== null && await click(here, STOP) && await until(() => programs().length === 0, 20_000, 250), '9b-and-is-stopped-from-the-other-machine', words({ seen, now9, programs: programs().length }));
+    await here.shot(join(OUT, '9-stopped-from-the-other-machine.png'));
+} catch (error) {
+    check(false, 'the-row-ran-to-its-end', `${error.stack ?? error}`);
+    if (live) for (const s of [live.host, live.viewer]) await s.page?.shot(join(OUT, `at-the-failure-${s.name}.png`)).catch(() => {});
+}
+free();
+await over();

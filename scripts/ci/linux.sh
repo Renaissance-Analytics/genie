@@ -49,7 +49,7 @@ ROWS=(
     links
     logon
     full-control shared-listed link-end-date who-has-access only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers account-key
-    actions-show actions-everywhere feature-actions agent-key-renew-guest mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start
+    actions-show actions-everywhere feature-actions long-install agent-key-renew-guest mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start
     toolchain
     client-only-update
     host-update
@@ -789,6 +789,7 @@ row_account-key() { two_genies 1020 account-key scripts/account-key-cdp.mjs; }
 row_actions-show() { two_genies 780 actions-show scripts/actions-show-cdp.mjs; }
 row_actions-everywhere() { two_genies 960 actions-everywhere scripts/actions-everywhere-cdp.mjs; }
 row_feature-actions() { two_genies 900 feature-actions scripts/feature-actions-cdp.mjs; }
+row_long-install() { two_genies 1140 long-install scripts/long-install-cdp.mjs; }
 row_agent-key-renew-guest() { two_genies 660 agent-key-renew-guest scripts/agent-key-renew-guest-cdp.mjs; }
 row_mail-closed() { two_genies 900 mail-closed scripts/mail-closed-cdp.mjs; }
 row_machine-lock() { two_genies 1260 machine-lock scripts/machine-lock-cdp.mjs; }
@@ -1060,7 +1061,7 @@ ceiling() {
         who-has-access|browser-workstation|browser-windows|mail-closed|feature-actions) echo 960 ;;
         remote-long-chat|inbox-answers|actions-everywhere) echo 1020 ;;
         guest-sites|guest-mail|lock-this-machine|cloud-never-locks|account-key) echo 1080 ;;
-        full-control|only-look) echo 1200 ;;
+        full-control|only-look|long-install) echo 1200 ;;
         machine-lock) echo 1320 ;;
         phone-pages|phone-start) echo 960 ;;
         links) echo 1500 ;;
@@ -1258,7 +1259,7 @@ run_rows() {
     for name in "${selected[@]}"; do
         echo "=== $name"
         machine_line "$name"
-        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-still toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch composer-page dashboard-notices connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines chat-end ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon full-control shared-listed link-end-date who-has-access only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers account-key actions-show actions-everywhere feature-actions agent-key-renew-guest mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew links " in
+        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table dashboard-still toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch composer-page dashboard-notices connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines chat-end ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon full-control shared-listed link-end-date who-has-access only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers account-key actions-show actions-everywhere feature-actions long-install agent-key-renew-guest mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew links " in
             *" $name "*) reap_leftovers "$name" ;;
         esac
         from="$(now_ms)"
