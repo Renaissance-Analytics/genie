@@ -458,7 +458,8 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
                 break;
             }
             const activity = await tc.activity();
-            const risk = updateRisk(action.tool, activity, { installed: known ? known.installed !== null : true });
+            // A row still being checked, or whose tool did not answer, does not say that it is not there: what runs on it counts.
+            const risk = updateRisk(action.tool, activity, { installed: known ? known.installed !== null || known.unanswered === true : true });
             // Tynn #1067: agents on this CLI are drained around the update; with no drain wired it is refused, as before.
             const drain = risk.risk === 'drain' ? tc.cliDrain : undefined;
             if (risk.risk === 'blocked' || (risk.risk === 'drain' && !drain)) {
