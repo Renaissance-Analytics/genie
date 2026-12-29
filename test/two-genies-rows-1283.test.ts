@@ -5,12 +5,12 @@ import { linuxRow, linuxRows, linuxSh, windowsFunction, windowsPs1, windowsRows 
 
 /*
  * THE GATE RUNS EVERY CHECK THAT JOINS TWO REAL GENIES (Tynn #1283). They were run by hand before a release, so a change could
- * break share links with a green gate. Each script that starts two Genies (it imports two-genies-relay.mjs) is a row of both CI
+ * break share links with a green gate. Each script that starts two Genies (it imports `twoGenies`) is a row of both CI
  * scripts, by its own name; a new one makes this red until it is one. The two phone checks run beside them, on Linux.
  */
 const scripts = join(__dirname, '..', 'scripts');
 const read = (file: string) => readFileSync(join(scripts, file), 'utf8').replace(/\r\n/g, '\n');
-const pairs = readdirSync(scripts).filter((f) => f.endsWith('-cdp.mjs') && /from '\.\/two-genies-relay\.mjs'/.test(read(f))).map((f) => f.slice(0, -'-cdp.mjs'.length));
+const pairs = readdirSync(scripts).filter((f) => f.endsWith('-cdp.mjs') && /import \{[^}]*\btwoGenies\b[^}]*\} from '\.\/two-genies-relay\.mjs'/.test(read(f))).map((f) => f.slice(0, -'-cdp.mjs'.length));
 const phones = ['phone-pages', 'phone-start'];
 
 /** The seconds after which the script ends itself: its own `NN * 60_000` cap. */
@@ -32,6 +32,9 @@ describe('the readers', () => {
         expect(pairs.length).toBeGreaterThanOrEqual(18);
         expect(pairs).toContain('full-control');
         expect(pairs).not.toContain('sound-picker');
+        // One Genie: it takes two helpers from the same file.
+        expect(read('composer-page-cdp.mjs')).toContain("from './two-genies-relay.mjs'");
+        expect(pairs).not.toContain('composer-page');
         expect(linuxCeiling('sound-picker')).toBe(300);
         expect(windowsCeiling('sound-picker')).toBe(300);
         expect(reaped).toContain('sound-picker');
