@@ -813,6 +813,7 @@ interface RemoteHostUpdate {
     readonly dismiss: () => void;
 }
 
+/** An older Genie does not say what it is at. */
 /** Where the chat's remembered tabs are kept between launches. */
 const THREADS_KEY = 'genie.chat.threads';
 
@@ -1639,7 +1640,10 @@ function DesktopApp({ bridge }: AppProps) {
     const { detail: chatDetail, problem: chatProblem } = useAgentDetail(resolvedBridge, chatSubject, false);
     // What was pressed is over once the host shows its outcome, answered or not (Tynn #1285).
     const knownAccounts = useMemo(() => accountsSnapshot?.providers.flatMap((p) => p.accounts), [accountsSnapshot]);
-    useHostSays({ rows: snapshot.agents, flows: snapshot.signals.flowsLive, offers: accountsSnapshot?.offers, accounts: knownAccounts, atWork: accountsSnapshot ? accountsSnapshot.atWork ?? [] : undefined, mcp: features.integrations ? features.integrations.mcp.problem ?? null : undefined }, [detail, chatDetail], shownAt);
+    // An older host lists none: an empty list for each answer of its own, never one for all, which would stay the first computer's.
+    const accountsAtWork = useMemo(() => (accountsSnapshot ? accountsSnapshot.atWork ?? [] : undefined), [accountsSnapshot]);
+    const featuresAtWork = useMemo(() => features.atWork ?? [], [features]);
+    useHostSays({ rows: snapshot.agents, flows: snapshot.signals.flowsLive, offers: accountsSnapshot?.offers, accounts: knownAccounts, atWork: accountsAtWork, featuresAtWork, mcp: features.integrations ? features.integrations.mcp.problem ?? null : undefined }, [detail, chatDetail], shownAt);
 
     // The selected stream row — the Inspector's subject. Deliberately NOT in the URL: the
     // design says the Inspector is closed on arrival and does not remember being open across

@@ -93,10 +93,13 @@ export const HOST_ACTIONS = {
     // An entry of a .codex/config.toml that Genie switched off (Tynn #1246).
     // Asked again it is "back already", and nothing is written: safe.
     'codex.put-back': check,
+    // One of FeatureAction (core/feature-press.ts): `of` is its kind and a mark of which one.
+    'feature.act': check,
+    // ...one that may not run twice: a second install, run or restart is not the first one's answer.
+    'feature.once': answer,
     'flow.open': check,
     'flow.stop': answer,
     'github.open': check,
-    'github.refresh': check,
     // Asked again it names the same mail, or counts it again (Tynn #1431).
     'mail.whose': check,
     'mail.delete': check,
@@ -112,12 +115,6 @@ export const HOST_ACTIONS = {
     'setting.save': check,
     // Asked again with the same folder it is there already: safe.
     'workspace.locate': check,
-    'toolchain.check': check,
-    // Each asked again finds it done: the line is out already, the newest is there already, Genie's versions are on the PATH (Tynn #1396).
-    'toolchain.composer-alias': check,
-    'toolchain.composer-install': check,
-    'toolchain.machine-path': check,
-    'toolchain.read-versions': check,
     'tynn.recheck': check,
     'update.check': check,
     'update.download': progress,
