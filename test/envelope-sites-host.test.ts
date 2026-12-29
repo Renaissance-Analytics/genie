@@ -5,6 +5,7 @@ import { EnvelopeSites, type EnvelopeSitesPorts } from '../src/main/envelope-sit
 import { ProcessSupervisor } from '../src/main/process-supervisor.js';
 import { SiteManager } from '../src/main/site-manager.js';
 import type { PtyPort } from '../src/main/terminal-host.js';
+import { withProjectJson } from './helpers/project-json.js';
 
 /**
  * THE ENVELOPE'S SITES, MAIN-SIDE — the failure paths and what a write might LOOSEN. A write that fails
@@ -29,11 +30,11 @@ function harness(files: Record<string, string>, over: { failWrite?: boolean; sto
     let port = 4100;
     const sites = new SiteManager({ supervisor: new ProcessSupervisor(pty, { now: () => 0, schedule: () => () => {} }), allocatePort: () => ++port, caddyBin: '/opt/caddy', configDir: '/cfg', writeConfig: () => {}, phpWorkers: 1 });
     const ports: EnvelopeSitesPorts = {
-        fs: {
+        fs: withProjectJson({
             readText: async (p) => fs.get(p) ?? null,
             writeTextAtomic: async (p, text) => { if (over.failWrite) throw new Error('EROFS: read-only file system'); fs.set(p, text); },
-            exists: async (p) => dirs.has(p) || fs.has(p),
-        },
+            exists: async (p: string) => dirs.has(p) || fs.has(p),
+        }),
         runState: {
             load: async () => { if (over.stops instanceof Error) throw over.stops; return over.stops ?? []; },
             save: async (s) => { saved.push([...s]); },

@@ -1,34 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { aptRow, brewRow, composerLatest, dnfRow, goLatest, latestFromNodeIndex, npmLatest, phpLatestFromReleases, pythonLatest, rustLatest, wingetRow } from '../src/core/toolchain-indexes.js';
+import { aptRow, brewRow, composerLatest, dnfRow, notInstalledBy, npmLatest, phpLatestFromReleases, rustLatest, wingetRow } from '../src/core/toolchain-indexes.js';
 
 /**
  * WHERE "LATEST" COMES FROM — pure parsers over what each source actually returns, so the honest
  * `unknown` tone is earned: a source that cannot be parsed yields null, never a guessed version.
  * Fixtures are the documented shapes, trimmed. Each source answers for a tool that is CURRENT too (Tynn #1241).
  */
-
-describe('nodejs.org index.json', () => {
-    const index = [
-        { version: 'v23.1.0', lts: false, date: '2026-10-01' },
-        { version: 'v22.24.0', lts: 'Jod', date: '2026-09-28' },
-        { version: 'v22.23.2', lts: 'Jod', date: '2026-09-10' },
-        { version: 'v20.19.0', lts: 'Iron', date: '2026-08-01' },
-    ];
-
-    it('the latest LTS, by default — current releases are not what a workstation should be told to install', () => {
-        expect(latestFromNodeIndex(index)).toEqual({ version: '22.24.0', source: 'nodejs.org index (LTS)' });
-    });
-
-    it('the latest within an installed major when asked, so a 20.x machine is offered 20.19, not 22', () => {
-        expect(latestFromNodeIndex(index, { major: 20 })).toEqual({ version: '20.19.0', source: 'nodejs.org index (LTS)' });
-    });
-
-    it('garbage or an empty index → null', () => {
-        expect(latestFromNodeIndex([])).toBeNull();
-        expect(latestFromNodeIndex('nope' as never)).toBeNull();
-        expect(latestFromNodeIndex([{ version: 'v23.1.0', lts: false }])).toBeNull();
-    });
-});
 
 describe('php.net releases', () => {
     it('the newest stable version across the active branches', () => {
@@ -68,6 +45,18 @@ describe('the other package managers', () => {
         expect(brewRow('not json')).toBeNull();
     });
 
+    it('a package that is not installed is told apart from no answer (Tynn #984)', () => {
+        for (const exitCode of [2316632084, -1978335212]) expect(notInstalledBy('winget', { stdout: '', exitCode })).toBe(true);
+        // It is there, by a version winget does not know.
+        expect(notInstalledBy('winget', { stdout: 'Git Git.Git Unknown 2.51.0 winget', exitCode: 0 })).toBe(false);
+        expect(notInstalledBy('winget', { stdout: 'Failed when opening source(s)', exitCode: 2316632079 })).toBe(false);
+        expect(notInstalledBy('brew', { stdout: JSON.stringify({ formulae: [], casks: [{ version: '4.51.0', installed: null }] }), exitCode: 0 })).toBe(true);
+        for (const stdout of ['', 'not json', '{}', 'null']) expect(notInstalledBy('brew', { stdout, exitCode: 0 }), stdout).toBe(false);
+        expect(notInstalledBy('apt', { stdout: 'git:\n  Installed: 1:2.43.0-1\n  Candidate: 1:2.43.0-1\n', exitCode: 0 })).toBe(false);
+        expect(notInstalledBy('apt', { stdout: '', exitCode: 100 })).toBe(false);
+        expect(notInstalledBy('dnf', { stdout: 'error: rpmdb open failed', exitCode: 1 })).toBe(false);
+    });
+
     it('apt and dnf: the upstream version, without epoch and revision', () => {
         expect(aptRow('git:\n  Installed: 1:2.43.0-1ubuntu7.3\n  Candidate: 1:2.43.0-1ubuntu7.4\n')).toEqual({ installed: '2.43.0', latest: '2.43.0' });
         expect(aptRow('git:\n  Installed: (none)\n  Candidate: 1:2.43.0-1ubuntu7.4\n')).toBeNull();
@@ -86,15 +75,6 @@ describe('the vendors’ own lists', () => {
     it('Rust’s stable channel: the release’s number, not another package’s', () => {
         expect(rustLatest('[pkg.clippy]\nversion = "0.1.97 (a 2026-10-01)"\n\n[pkg.rustc]\nversion = "1.97.0 (a 2026-10-01)"\n')).toEqual({ version: '1.97.0', source: 'rust-lang.org' });
         expect(rustLatest('<html>')).toBeNull();
-    });
-
-    it('go.dev and python.org (one line, or all)', () => {
-        expect(goLatest([{ version: 'go1.26.10', stable: true }, { version: 'go1.27.3', stable: true }])).toEqual({ version: '1.27.3', source: 'go.dev' });
-        const python = [{ name: 'Python 3.15.1' }, { name: 'Python 3.13.9' }, { name: 'Python 3.13.15' }, { name: 'Python install manager 25.0' }];
-        expect(pythonLatest(python, '3.13')).toEqual({ version: '3.13.15', source: 'python.org' });
-        expect(pythonLatest(python, null)?.version).toBe('3.15.1');
-        expect(pythonLatest(python, '3.1')).toBeNull();
-        expect(goLatest({})).toBeNull();
     });
 
     it('the npm registry', () => {

@@ -1,5 +1,6 @@
 import { Button, Icon } from '@particle-academy/react-fancy';
 import { useState, type ReactNode } from 'react';
+import { FormRefused, useSend } from '../typed.js';
 import { LAYOUTS, PANEL_KINDS, type LayoutId, type Panel, type PanelKind, type WorkspaceTab } from '../../core/workspace-tabs.js';
 
 /**
@@ -26,7 +27,8 @@ export interface DesignedTabProps {
     readonly onLayout: (layout: LayoutId) => void;
     readonly onPlace: (cell: number, panel: Panel) => void;
     readonly onClear: (cell: number) => void;
-    readonly onRename: (name: string) => void;
+    /** The host's answer: the field closes after a yes. */
+    readonly onRename: (name: string) => unknown;
     readonly onRemove: () => void;
     /** It may only look (Tynn #1265): the tab as it is, with nothing to design. */
     readonly looking?: boolean | undefined;
@@ -38,6 +40,11 @@ export function DesignedTab({ tab, renderPanel, onLayout, onPlace, onClear, onRe
     const layout = LAYOUTS.find((l) => l.id === tab.layout) ?? LAYOUTS[0]!;
     const [naming, setNaming] = useState<string | null>(null);
     const areas = areaNames(layout.areas);
+    const { busy, refused, send } = useSend();
+    const rename = (name: string): void => {
+        if (name.trim() === '' || name.trim() === tab.name) { setNaming(null); return; }
+        void send(() => onRename(name), () => setNaming(null));
+    };
     return (
         <div data-designed-tab={tab.id} className="flex min-h-0 flex-1 flex-col">
             <div data-designer-bar="" className="flex h-9 shrink-0 items-center gap-2 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-3 text-[12px]">
@@ -49,11 +56,13 @@ export function DesignedTab({ tab, renderPanel, onLayout, onPlace, onClear, onRe
                         data-tab-name=""
                         value={naming}
                         onChange={(e) => setNaming(e.target.value)}
-                        onKeyDown={(e) => { if (e.key === 'Enter') { onRename(naming); setNaming(null); } if (e.key === 'Escape') setNaming(null); }}
-                        onBlur={() => { onRename(naming); setNaming(null); }}
+                        onKeyDown={(e) => { if (e.key === 'Enter') rename(naming); if (e.key === 'Escape') setNaming(null); }}
+                        aria-busy={busy || undefined}
+                        onBlur={() => rename(naming)}
                         className="rounded border border-[var(--border-1)] bg-transparent px-1.5 py-0.5"
                     />
                 )}
+                {naming === null ? null : <FormRefused reason={refused} />}
                 {looking ? null : <><span className="text-[var(--fg-4)]">·</span>
                 <span className="text-[var(--fg-3)]">Layout</span>
                 <div className="flex items-center gap-0.5">

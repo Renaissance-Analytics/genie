@@ -1,6 +1,7 @@
 import { join } from 'node:path';
-import { RUBY_BUILD_LIBRARIES, RUBY_INDEX, RUBY_PROOF_ARGS, RUBY_RECIPES, missingRubyLibrariesAdvice, parseRubyProof, RUBYINSTALLER_DOWNLOADS, rubyInstallerAsset, rubyInstallerShaFromPage, rubyInstallerTopFolder, rubyInstallerUrl, rubyPlatform, rubyShaFromIndex, rubySourceName, rubySourceUrl, rubyWindowsPlatform, type RubyArch, type RubyPlatform } from '../core/ruby-versions.js';
+import { RUBY_BUILD_LIBRARIES, RUBY_INDEX, RUBY_PROOF_ARGS, missingRubyLibrariesAdvice, parseRubyProof, RUBYINSTALLER_DOWNLOADS, rubyInstallerAsset, rubyInstallerShaFromPage, rubyInstallerTopFolder, rubyInstallerUrl, rubyPlatform, rubyShaFromIndex, rubySourceName, rubySourceUrl, rubyWindowsPlatform, type RubyArch, type RubyPlatform } from '../core/ruby-versions.js';
 import { managedVersions, type ManagedPhp } from '../core/php-versions.js';
+import { availableFrom, notOffered, offerOf, type AvailableVersion, type ListState } from '../core/language-releases.js';
 import { installArchive } from './archive-install.js';
 import { buildFromSource } from './source-build.js';
 import type { Fetched, PhpVersionsFs } from './php-versions.js';
@@ -32,7 +33,9 @@ export interface RubyVersionsPorts {
 export interface RubyVersionsView {
     readonly managed: ReadonlyArray<{ readonly version: string; readonly dir: string }>;
     readonly system: { readonly version: string } | null;
-    readonly available: ReadonlyArray<{ readonly version: string; readonly installed: boolean }>;
+    readonly available: readonly AvailableVersion[];
+    /** Who that list comes from and how old it is (Tynn #984). */
+    readonly list?: ListState;
     readonly installRefused?: string;
 }
 
@@ -69,15 +72,16 @@ export async function listRubyVersions(ports: RubyVersionsPorts): Promise<RubyVe
     }
     if (ports.platform === 'darwin') return { managed, system, available: [], installRefused: NOT_ON_MAC };
     const have = new Set(managed.map((m) => m.version));
-    return { managed, system, available: RUBY_RECIPES.map((r) => ({ version: r.version, installed: have.has(r.version) })) };
+    return { managed, system, available: availableFrom('ruby', have) };
 }
 
 export async function installRubyVersion(version: string, consent: boolean, ports: RubyVersionsPorts): Promise<RubyInstallOutcome> {
     if (consent !== true) return { kind: 'refused', reason: `Genie installs nothing without your go-ahead; Ruby ${version} was not installed` };
     if (ports.platform === 'darwin') return { kind: 'refused', reason: NOT_ON_MAC };
-    if (!RUBY_RECIPES.some((r) => r.version === version)) return { kind: 'refused', reason: `Genie has no installer for Ruby ${version}; this release installs ${RUBY_RECIPES.map((r) => r.version).join(', ')}` };
+    const offer = offerOf('ruby', version);
+    if (offer === null) return { kind: 'refused', reason: notOffered('ruby', 'Ruby', version) };
     if (ports.fs.exists(rubyOf(join(ports.root, version), ports.platform))) return { kind: 'already-installed', version };
-    if (ports.platform === 'win32') return installRubyOnWindows(version, ports);
+    if (ports.platform === 'win32') return installRubyOnWindows(version, offer.pkg ?? 1, ports);
     for (const tool of ['cc', 'make', 'pkg-config']) {
         try {
             if ((await ports.run(tool, ['--version'])).exitCode !== 0) return { kind: 'refused', reason: NO_BUILD_TOOLS };
@@ -138,15 +142,15 @@ export async function installRubyVersion(version: string, consent: boolean, port
  * person needs, is this version and platform, and RubyGems loads (asked of ruby itself: gem is a .cmd, which Node does
  * not run without a shell, and `ruby -S gem` finds no script while the new bin is not on PATH — measured). Native-extension gems need RubyInstaller's separate DevKit (MSYS2), which is not installed.
  */
-async function installRubyOnWindows(version: string, ports: RubyVersionsPorts): Promise<RubyInstallOutcome> {
-    const file = rubyInstallerAsset(version, ports.arch);
+async function installRubyOnWindows(version: string, pkg: number, ports: RubyVersionsPorts): Promise<RubyInstallOutcome> {
+    const file = rubyInstallerAsset(version, ports.arch, pkg);
     const platform = rubyWindowsPlatform(ports.arch);
     return installArchive({
-        label: `Ruby ${version}`, version, file, url: rubyInstallerUrl(version, ports.arch), publisher: 'RubyInstaller', topFolder: rubyInstallerTopFolder(version, ports.arch),
+        label: `Ruby ${version}`, version, file, url: rubyInstallerUrl(version, ports.arch, pkg), publisher: 'RubyInstaller', topFolder: rubyInstallerTopFolder(version, ports.arch, pkg),
         expectedSha: async () => {
             const listed = await ports.fetchText(RUBYINSTALLER_DOWNLOADS);
             if (!listed.ok) return { ok: false, reason: `RubyInstaller's downloads page (${RUBYINSTALLER_DOWNLOADS}) could not be read (${listed.error})` };
-            const sha = rubyInstallerShaFromPage(listed.body, version, ports.arch);
+            const sha = rubyInstallerShaFromPage(listed.body, version, ports.arch, pkg);
             return sha ? { ok: true, sha } : { ok: false, reason: `RubyInstaller's downloads page lists no sha256 for ${file}` };
         },
         prove: async (dir) => {

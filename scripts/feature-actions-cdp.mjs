@@ -86,7 +86,7 @@ try {
     await inView(there, '[data-tool-card="codex"]');
     await there.shot(join(OUT, '1-check-now-on-that-machine.png'));
     check(second !== null, '2-and-both-in-the-window-of-another-machine', words(second ?? await seen(here)));
-    await uncover(g.viewer);
+    await uncover(g.viewer, here);
     await inView(here, '[data-tool-card="codex"]');
     await here.shot(join(OUT, '2-the-same-check-seen-from-here.png'));
     const stop = (await seen(there)).stop;
@@ -99,7 +99,7 @@ try {
     await there.shot(join(OUT, '3-what-it-found.png'));
 
     // A SETTING, over a line whose answers are held back.
-    await uncover(g.viewer);
+    await uncover(g.viewer, here);
     await go(here, 'genie://settings/general');
     const ROW = '[data-setting="start_minimized"]', SWITCH = `${ROW} [role="switch"]`;
     const setting = () => here.evaluate((row, sw) => ({ on: document.querySelector(sw)?.getAttribute('aria-checked') ?? null, off: document.querySelector(sw)?.disabled ?? null, saving: document.querySelector(`${row} [data-choice-saving]`)?.textContent ?? null }), ROW, SWITCH);
@@ -114,7 +114,7 @@ try {
     const saved = await until(async () => { const s = await setting(); return s.saving === null && s.on !== was?.on ? s : null; }, 30_000);
     check(saved !== null, '5-saved-and-only-then-changed', words(saved ?? await setting()));
     // The machine's own console may have come over it meanwhile, and a covered window gives no picture.
-    await uncover(g.viewer);
+    await uncover(g.viewer, here);
     await here.shot(join(OUT, '5-the-setting-is-saved.png'));
 } catch (error) {
     check(false, 'the-row-ran-to-its-end', `${error.stack ?? error}`);

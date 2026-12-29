@@ -5,24 +5,20 @@
  * each zip's sha256, in `index-windows.json`. Measured on the Windows test VM (2026-10-24, 3.15.1): the zip is flat
  * (python.exe at its top), relocatable, carries venv, ensurepip and pip, and writes nothing to the registry — unlike the
  * .exe installer, which registers per user and repairs an existing install of the same version, and the embeddable zip,
- * which has no venv or pip. Genie installs from a STATIC list of the supported lines (the Node, PHP and Go managers'
- * rule) and reads each zip's checksum from that index at install time.
+ * which has no venv or pip. Genie offers what python.org names (core/language-releases.ts, Tynn #984) and reads each
+ * zip's checksum from that index at install time.
  *
  * LINUX (TC4b): python.org publishes source only, so Genie builds its gzipped tarball (the owner's decision 2: no
- * third-party builds), the sha256 read from python.org's release-files API for that recipe's release. macOS is refused
+ * third-party builds), the sha256 read from python.org's release-files API for that version's release. macOS is refused
  * until it can be proven on a Mac (Apple ships no OpenSSL, and there is no macOS test machine).
  */
 
 export type PythonArch = 'x64' | 'arm64';
 
-export interface PythonRecipe {
-    readonly version: string;
-    /** python.org's release id: its release-files API lists every file of the release with its sha256. */
-    readonly release: number;
-}
-
-/** The supported lines, newest first: python.org's three stable lines on 2026-10-24 (3.15.1, 3.14.9, 3.13.17). */
-export const PYTHON_RECIPES: readonly PythonRecipe[] = [{ version: '3.15.1', release: 1165 }, { version: '3.14.9', release: 1166 }, { version: '3.13.17', release: 1167 }];
+/** Every release of Python 3, each with python.org's number of it: its list of files is asked for by that. */
+export const PYTHON_RELEASES = 'https://www.python.org/api/v2/downloads/release/?version=3&is_published=true&pre_release=false';
+/** Which lines still get fixes, and when each one ends. */
+export const PYTHON_CYCLE = 'https://peps.python.org/api/release-cycle.json';
 
 /** python.org's Windows install-manager index: every package, with its url and sha256. */
 export const PYTHON_WIN_INDEX = 'https://www.python.org/ftp/python/index-windows.json';
