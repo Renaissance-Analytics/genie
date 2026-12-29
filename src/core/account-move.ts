@@ -1,5 +1,6 @@
 /**
- * A SWITCH OF ACCOUNTS MOVES EVERY AGENT (Tynn #1248): WHEN one goes, and the words for where it is.
+ * A SWITCH OF ACCOUNTS MOVES EVERY AGENT (Tynn #1248): WHEN one goes, and the words for where it is. One that works goes within moments;
+ * one that does not goes with its next work (Tynn #1480), so a switch starts nothing for an agent that has nothing to do.
  *
  * A move ends the agent's process and starts it again on the new account, on the same conversation. It goes at the end of the tool
  * call the agent is in, and {@link MOVE_BOUND_MS} after the switch at the latest; then a call that is still running is ended, and
@@ -20,9 +21,9 @@ export const MOVE_GAP_MS = 1_500;
  * `now`, or what it waits for: `step` (its call, or the first sign of a turn just opened), `edit`, `start` (it is still coming up),
  * `cooling` (Claude may still open a turn for what it took mid-turn); and, with no time limit: `answer` (the person's, to an
  * approval), `message` (nothing runs, and its failure is on screen), `account` (a sign-in or an update has the new account's folder) and
- * `quiet` (Genie goes back to an account by itself, and cuts nothing for it: Tynn #1428).
+ * `quiet` (Genie goes back to an account by itself, and cuts nothing for it: Tynn #1428) and `work` (it does nothing now: Tynn #1480).
  */
-export type MoveWhen = 'now' | 'step' | 'edit' | 'start' | 'cooling' | 'answer' | 'message' | 'account' | 'quiet';
+export type MoveWhen = 'now' | 'step' | 'edit' | 'start' | 'cooling' | 'answer' | 'message' | 'account' | 'quiet' | 'work';
 
 export interface MoveState {
     /** Its process is up and takes prompts. */
@@ -46,6 +47,8 @@ export interface MoveState {
     readonly last: boolean;
     /** Only on the way back (core/switch-back.ts): whether nothing of it runs, its background work included. Absent: somebody switched. */
     readonly quiet?: boolean | undefined;
+    /** It does nothing and nothing waits for it: no turn, no background agent of its own at work, no message, no turn the old account cut. */
+    readonly idle?: boolean | undefined;
 }
 
 export function moveWhen(s: MoveState): MoveWhen {
@@ -54,6 +57,7 @@ export function moveWhen(s: MoveState): MoveWhen {
     if (s.quiet === false && !s.limitIdle) return 'quiet';
     // The process that asked is the one the answer goes to: it is never ended with a question open.
     if (s.approval) return 'answer';
+    if (s.idle === true) return 'work';
     if (s.accountBusy) return 'account';
     if (s.editing && !s.last) return 'edit';
     if (s.limitIdle || s.due) return s.failedIdle ? 'message' : 'now';
@@ -70,9 +74,10 @@ export const moveAfter = (when: MoveWhen): MoveAfter | undefined => (when === 'a
 const AFTER: Record<MoveAfter, string> = { answer: ' after you answer', message: ' with your next message', account: ' once it is ready' };
 
 /** The account line of an agent that is not staying: the header's and the Dashboard's words, and what they mean, on hover. */
-export function accountLine(a: { readonly label: string; readonly movesTo?: string | undefined; readonly after?: MoveAfter | undefined; /** Genie went back by itself (Tynn #1428). Apart from `after`: an older window would read it as "undefined". */ readonly whenQuiet?: boolean | undefined; readonly restarting?: boolean | undefined }): { words: string; title: string; warn: boolean } {
+export function accountLine(a: { readonly label: string; readonly movesTo?: string | undefined; readonly after?: MoveAfter | undefined; /** Genie went back by itself (Tynn #1428). Apart from `after`: an older window would read it as "undefined". */ readonly whenQuiet?: boolean | undefined; /** It does nothing now (Tynn #1480). Apart from `after` for the same reason. */ readonly withWork?: boolean | undefined; readonly restarting?: boolean | undefined }): { words: string; title: string; warn: boolean } {
     if (a.restarting) return { words: `Restarting on ${a.label}`, title: `Its process starts again on ${a.label}, and it carries on by itself`, warn: true };
     if (a.movesTo === undefined) return { words: `On ${a.label}`, title: `Running on ${a.label}`, warn: false };
+    if (a.withWork) return { words: `Switching to ${a.movesTo} with its next work`, title: `It is not working, so it stays on ${a.label} until there is something for it to do. Its next message, mail or flow step runs on ${a.movesTo}, in this same chat`, warn: false };
     const why = a.after === 'answer' ? 'It moves once you have answered what it asks and that step is over'
         : a.after === 'message' ? 'It is not working. Your next message goes to the new account'
         : a.after === 'account' ? `A sign-in or an update is using ${a.movesTo}; it moves when that is over`
@@ -82,12 +87,13 @@ export function accountLine(a: { readonly label: string; readonly movesTo?: stri
 }
 
 /** The panel's line for the agents not yet on the active account. */
-export function switchingWords(count: number, to: string, after?: MoveAfter, whenQuiet = false): string {
+export function switchingWords(count: number, to: string, after?: MoveAfter, how: 'quiet' | 'work' | null = null): string {
     const agents = `${count} ${count === 1 ? 'agent' : 'agents'}`;
     if (after === 'answer') return `${agents} ${count === 1 ? 'switches' : 'switch'} to ${to} after you answer`;
     if (after === 'message') return `${agents} ${count === 1 ? 'switches' : 'switch'} to ${to} with your next message`;
     if (after === 'account') return `${agents} ${count === 1 ? 'switches' : 'switch'} to ${to} once it is ready`;
-    if (whenQuiet) return `${agents} ${count === 1 ? 'follows' : 'follow'} to ${to} when ${count === 1 ? 'it is' : 'they are'} quiet`;
+    if (how === 'work') return `${agents} ${count === 1 ? 'switches' : 'switch'} to ${to} with ${count === 1 ? 'its' : 'their'} next work`;
+    if (how === 'quiet') return `${agents} ${count === 1 ? 'follows' : 'follow'} to ${to} when ${count === 1 ? 'it is' : 'they are'} quiet`;
     return `${agents} switching to ${to}`;
 }
 

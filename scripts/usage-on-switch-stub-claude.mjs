@@ -15,6 +15,7 @@
  *    then runs one Bash call that takes HOLD_MS (the agent is busy: a switch ends the call after 30 seconds, Tynn #1248); one that asks
  *    it to "ask Claude Design" gets a tool call refused for want of `/design-login`, in Claude Code's own words (Tynn #1381); any other
  *    turn ends at once. What an agent is sent is a line in `said.jsonl` beside this file.
+ *  - `auth logout`: nobody is signed in to that folder any more; and `noStart` in its entry: an agent does not start there (Tynn #1480).
  * Every launch is written to `calls.jsonl` beside this file (its arguments and folder), which is how the row proves the probe
  * ran in the right folder with the right flags. prism-acp hands the child a filtered environment, so the place is beside the
  * file, never a variable.
@@ -48,10 +49,19 @@ if (args[0] === 'auth' && args[1] === 'login') {
     process.exit(0);
 }
 
+if (args[0] === 'auth' && args[1] === 'logout') {
+    const { [dir ?? '']: _gone, ...left } = status();
+    writeFileSync(join(HERE, 'status.json'), JSON.stringify(left));
+    console.log('Successfully logged out from your Anthropic account.');
+    process.exit(0);
+}
+if (!probe && status()[dir ?? '']?.noStart === true) { console.error('stand-in: it does not start here'); process.exit(1); }
+
 const PROBE_DELAY_MS = 4_000;
 const HOLD_MS = 240_000;
 const CLI_VERSION = '2.1.330';
-const SESSION = '5b0c6a1e-84d2-4c3f-9e7a-1084aaaa0001';
+/** The conversation it goes on with, else the one it always had. */
+const SESSION = args.includes('--resume') ? args[args.indexOf('--resume') + 1] : '5b0c6a1e-84d2-4c3f-9e7a-1084aaaa0001';
 const MODELS = [{ value: 'default', displayName: 'Default (recommended)', description: 'Use the default model', resolvedModel: 'claude-opus-5-5' }];
 /** What Claude Code answers a Design tool in a session with no terminal (test/no-design-login-1381.test.tsx has the measured one). */
 const DESIGN_REFUSED = 'DesignSync needs design-system authorization, and /design-login cannot run in this non-interactive session. Run claude in a terminal on this machine and use /design-login there, then retry.';
@@ -126,7 +136,7 @@ function handle(frame) {
         // What is asked now, not what Genie carried above it: a new chat opens with the record, the long piece of work in it (Tynn #1244).
         const asked = said.split('\n---\n').at(-1);
         const long = asked.includes('long piece of work'), design = asked.includes('ask Claude Design');
-        if (!probe) appendFileSync(join(HERE, 'said.jsonl'), `${JSON.stringify({ at: Date.now(), dir, text: said })}\n`);
+        if (!probe) appendFileSync(join(HERE, 'said.jsonl'), `${JSON.stringify({ at: Date.now(), dir, session: SESSION, text: said })}\n`);
         chain = chain.then(() => answer(n, long, design)).catch((e) => process.stderr.write(`[1084-stub] turn failed: ${e?.message ?? e}\n`));
     }
 }

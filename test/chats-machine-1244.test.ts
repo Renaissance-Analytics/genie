@@ -461,7 +461,7 @@ describe('a chat that is gone: the new one opens with what Genie recorded', { ti
         w.gone();
         w.host.start(w.record({ threadId: null, lastTurn: 0 }), dir);
         w.active = w.B;
-        w.host.accountChanged('claude');
+        expect(w.host.moveNow('claude')).toBe(1);
         await vi.waitFor(() => expect(w.runs).toHaveLength(2));
         await w.host.moved();
         expect([w.runs[1]!.account, w.runs[1]!.resume]).toEqual([w.B.id, null]);
@@ -551,6 +551,8 @@ describe('a chat that is gone: the new one opens with what Genie recorded', { ti
         w.found[w.B.configDir!] = 'indeterminate';
         w.active = w.B;
         w.host.accountChanged('codex');
+        // It does nothing, so nothing was looked for yet (Tynn #1480): the person's Restart now does.
+        expect(w.host.moveNow('codex', w.id)).toBe(1);
         await vi.waitFor(() => expect(w.host.stillOn('codex')).toMatchObject([{ stays: 'Genie could not look for its chat on this computer' }]));
         expect(w.notices().at(-1)).toMatch(/Its work is unchanged\. Restart on Account 2 now starts a new chat there with what Genie recorded\.$/);
         expect(w.host.moveNow('codex', w.id, { fresh: true })).toBe(1);

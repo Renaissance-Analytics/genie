@@ -2057,6 +2057,8 @@ async function main(): Promise<void> {
         agents: () => host.runningOf(own),
         // "Sign out and remove" never takes a folder a run is still in (after a switch an agent stays there until its turn ends).
         inUse: (configDir) => host.runningIn(configDir),
+        // Those that do nothing there move first: they would stay until they have work.
+        moveOut: (configDir) => host.leaveFolder(configDir),
         endTest: (id) => cloudTests.end(id),
         takeOversIn: (configDir) => takeOverHost.openIn(configDir),
         // The folder is free: the launches the sign-in refused start, and a move that waited on it is asked again.

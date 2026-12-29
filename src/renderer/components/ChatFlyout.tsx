@@ -90,7 +90,7 @@ export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'deli
 
 export interface ChatThread {
     /** Tynn #1084: the account the agent is really on, and the one it moves to (core/account-move.ts). */
-    account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly whenQuiet?: true; readonly restarting?: true; readonly stays?: string } | undefined;
+    account?: { readonly label: string; readonly movesTo?: string; readonly after?: MoveAfter; readonly whenQuiet?: true; readonly withWork?: true; readonly restarting?: true; readonly stays?: string } | undefined;
     /** Tynn #1089: the active account ran out — the line, and under Ask me the account `Switch to` names. */
     activeOut?: { readonly words: string; readonly switchTo?: { readonly id: string; readonly label: string }; readonly back?: true; readonly failed?: true; readonly moveNow?: true } | undefined;
     agentId: string;
@@ -877,7 +877,7 @@ function ChatFlyoutBody({
                         <span className="flex min-w-0 items-baseline gap-2">
                             {contextWords}
                             {/* THE ACCOUNT IT IS REALLY ON (Tynn #1084), and each step of a move to another (Tynn #1248). */}
-                            <span data-chat-account="" className={`shrink-0 truncate ${thread.account.movesTo || thread.account.restarting || thread.account.stays ? 'text-[var(--warning-text)]' : 'text-[var(--fg-3)]'}`}
+                            <span data-chat-account="" className={`shrink-0 truncate ${accountLine(thread.account).warn || thread.account.stays ? 'text-[var(--warning-text)]' : 'text-[var(--fg-3)]'}`}
                                 title={thread.account.stays ? `It stays on ${thread.account.label}: ${thread.account.stays}` : accountLine(thread.account).title}>
                                 {thread.account.stays ? `· stays on ${thread.account.label}: ${thread.account.stays}` : `· ${accountLine(thread.account).words.replace(/^./, (c) => c.toLowerCase())}`}
                             </span>

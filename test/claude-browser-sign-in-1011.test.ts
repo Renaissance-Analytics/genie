@@ -292,6 +292,47 @@ describe('Sign out and remove never pulls a folder from under a running agent (r
         expect(w.book.has(OWN.id)).toBe(true);
     });
 
+    /** Tynn #1480: an agent that does nothing stays on the account until it has work, so pressing this is what moves it. */
+    describe('those that do nothing there move first', () => {
+        type Left = Awaited<ReturnType<NonNullable<ClaudeSignInPorts['moveOut']>>>;
+        const leaving = (left: Left, there: { count: number }, then: () => void = () => {}) => {
+            const asked: string[] = [];
+            const w = world({ inUse: () => there.count, moveOut: async (dir) => { asked.push(dir); if (left.working === 0) there.count = left.stuck.length; then(); return left; } });
+            return { w, asked };
+        };
+
+        it('all of them left: it is signed out and removed', async () => {
+            const { w, asked } = leaving({ working: 0, stuck: [] }, { count: 3 });
+            expect(await w.s.signOut(OWN.id)).toEqual({ ok: true });
+            expect(asked).toEqual([OWN.configDir]);
+            expect(w.book.has(OWN.id)).toBe(false);
+        });
+
+        it('one works there: nothing is signed out, and it says how many work', async () => {
+            const { w } = leaving({ working: 1, stuck: [] }, { count: 3 });
+            expect(await w.s.signOut(OWN.id)).toEqual({ ok: false, reason: '1 agent is still using this account; it can be removed when it finishes its turn.' });
+            expect([w.calls, w.book.has(OWN.id)]).toEqual([[], true]);
+        });
+
+        it('two could not leave: nothing is signed out, and each is named with why', async () => {
+            const { w } = leaving({ working: 0, stuck: [{ name: 'atlas', why: 'it did not start on the other account' }, { name: 'vega', why: 'its old process did not end' }] }, { count: 3 });
+            expect(await w.s.signOut(OWN.id)).toEqual({ ok: false, reason: `${OWN.label} was not removed: atlas could not move off it, because it did not start on the other account; vega could not move off it, because its old process did not end.` });
+            expect([w.calls, w.book.has(OWN.id)]).toEqual([[], true]);
+        });
+
+        it('somebody makes it the active account meanwhile: it is kept', async () => {
+            const { w } = leaving({ working: 0, stuck: [] }, { count: 3 }, () => { w.setActive(OWN.id); });
+            expect((await w.s.signOut(OWN.id)).ok).toBe(false);
+            expect([w.calls, w.book.has(OWN.id)]).toEqual([[], true]);
+        });
+
+        it.each<[string, Parameters<typeof world>[0]]>([['nobody is there', { inUse: () => 0 }], ['a Take Over window is open on it', { inUse: () => 1, takeOversIn: () => 1 }]])('CONTROL: %s: nobody is asked to move', async (_what, over) => {
+            const moveOut = vi.fn(async () => ({ working: 0, stuck: [] }));
+            await world({ ...over, moveOut }).s.signOut(OWN.id);
+            expect(moveOut).not.toHaveBeenCalled();
+        });
+    });
+
     it('CONTROL: with nobody in the folder it is signed out and removed', async () => {
         const w = world({ inUse: () => 0 });
         expect(await w.s.signOut(OWN.id)).toEqual({ ok: true });
