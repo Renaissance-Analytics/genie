@@ -7,6 +7,7 @@ import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity
 import type { ProcessTree } from '../src/core/process-tree.js';
 import type { DriverEvents } from '../src/core/session.js';
 import { SessionHost } from '../src/main/session-host.js';
+import { ledgerRow } from '../src/core/stream-view.js';
 import { recordShutdown } from '../src/main/shutdown-record.js';
 import { Store } from '../src/main/store.js';
 
@@ -129,5 +130,13 @@ describe('who comes back after the restart', () => {
         expect([await store.readRunningAtQuit(), await store.readInterruptedAtQuit()]).toEqual([['idle', 'ready', 'cut'], ['cut']]);
         await store.dropFromAtQuit('cut');
         expect([await store.readRunningAtQuit(), await store.readInterruptedAtQuit()]).toEqual([['idle', 'ready'], []]);
+    });
+});
+
+describe('the stream of an agent whose message was kept', () => {
+    it('says that it is kept for the next run, not that it is an unsent draft', () => {
+        const says = (status: 'carried' | 'undelivered') => ledgerRow({ at: 0, event: { kind: 'prompt_delivery', id: 'p', status } }).main;
+        expect(says('carried')).toBe('Queued input kept for the next run');
+        expect(says('undelivered'), 'CONTROL: one that was not delivered is a draft').toBe('Queued input kept as an unsent draft');
     });
 });
