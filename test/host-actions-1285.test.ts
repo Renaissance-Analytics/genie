@@ -29,7 +29,7 @@ const NOT_YET = new Map<string, number>([
     ['components/ApprovalToasts.tsx', 2],
     ['components/BrowserQuestionModal.tsx', 1],
     ['components/BrowserSitesRow.tsx', 2],
-    ['components/ChatFlyout.tsx', 4],
+    ['components/ChatFlyout.tsx', 3],
     ['components/ChatNotSaved.tsx', 1],
     ['components/ChatQueueBar.tsx', 3],
     ['components/ClaudeSignIn.tsx', 2],

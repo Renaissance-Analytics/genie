@@ -50,6 +50,7 @@ import { doctorHoldNow } from './genie-running-file.js';
 import { genieRunningFile } from '../core/genie-running.js';
 import { noteEndedWrites, type WriterRecord } from './ended-writes.js';
 import { openLifecycleLog } from './lifecycle-log.js';
+import { trustRestart as trustRestartOf } from './trust-restart.js';
 import { chatHomesOf, sessionAccountsOf } from './session-accounts.js';
 import { genieRoot, legacyProviderHomes, osaHomeDir, runtimeDir, sessionsDir, userHome } from './paths.js';
 import { attachDataRoot, machineMarkOf } from './data-root.js';
@@ -2851,20 +2852,11 @@ async function main(): Promise<void> {
     waitingStarts = sessionStarts;
     host.setWaitingStarts(sessionStarts);
     const startAgent: AgentStart = sessionStarts.start;
-    const trustRestart = async (id: AgentId, why: 'signed-in' | 'mcp-recovery' | 'trust'): Promise<{ ok: true } | { ok: false; reason: string | null }> => {
-        const record = hostRegistry.find(id);
-        if (!record) return { ok: false, reason: null };
-        // Its workspace's folder is gone (P7): refused before the stop, so a running agent is left as it was.
-        const gone = missingFolderRefusal(missingWorkspaces, record);
-        if (gone !== null) return { ok: false, reason: gone };
-        host.stop(id);
-        const verdict = await host.ended(id);
-        if (verdict && !verdict.verified && verdict.survivors.length > 0) return { ok: false, reason: `${record.name}'s previous run did not end, so it was not started again: ${verdict.reason}` };
-        const started = await startAgent(record, hostRegistry.workspace(record.workspaceId)?.path ?? osaHome, { why });
-        if (!started.ok) return started;
-        await host.deliverOwed(id);
-        return { ok: true };
-    };
+    const trustRestart = trustRestartOf({
+        host, find: (id) => hostRegistry.find(id),
+        folderGone: (record) => missingFolderRefusal(missingWorkspaces, record),
+        start: (record, how) => startAgent(record, hostRegistry.workspace(record.workspaceId)?.path ?? osaHome, how),
+    });
     hostVerdicts = new TrustVerdicts({
         agentsOf: (workspaceId) => hostRegistry.listAgents().filter((a) => a.workspaceId === workspaceId).map((a) => a.id),
         untrustedNow: (id) => { const record = hostRegistry.find(id); return record ? hostUntrustedNow(record) : false; },

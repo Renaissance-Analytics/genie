@@ -2389,8 +2389,12 @@ function DesktopApp({ bridge }: AppProps) {
         const one = async (item: SendAllItem): Promise<SendOutcome> => {
             const message = thread.messages.find((m) => m.id === item.id);
             const draft = drafts.find((d) => d.id === item.id);
-            if (message?.resend !== 'send') return restart();
-            if (message.promptId) {
+            if (message?.resend !== 'send') {
+                const back = await restart();
+                // A Restart sends what was not delivered, and never by itself one that may have been read (Tynn #1214).
+                if (!back.ok || message?.unsure !== true) return back;
+            }
+            if (message?.promptId) {
                 const r = await bridge.resolvePrompt(agentId, message.promptId, 'send');
                 return r.ok ? { ok: true, ...((r as { waiting?: true }).waiting ? { waiting: true as const } : {}) } : r;
             }
