@@ -47,7 +47,8 @@ const proc = { thing: 'proc' as const, ids: (a: { processId: string }) => [a.pro
 const service = { thing: 'service' as const, ids: (a: { serviceId: string }) => [a.serviceId] };
 const tool = { ids: (a: { tool: string }) => [a.tool] };
 const version = { ids: (a: { version: string | null }) => [a.version] };
-const installs = { ...once, long: true as const, ...version };
+/** With the version it takes the place of: an Update is not the plain install of the same one. */
+const installs = { ...once, long: true as const, ids: (a: { version: string; replaces?: string }) => [a.version, a.replaces] };
 const removes = { ...once, ...version };
 
 /**
@@ -169,8 +170,9 @@ export const FEATURE_PRESSES = {
     // Another browser of the same version is another install.
     'toolchain.installPlaywright': { ...once, long: true, ids: (a) => [a.version, ...(a.browsers ?? [])], lanes: TOOLS },
     'toolchain.removeJava': { ...removes, lanes: TOOLS },
-    'toolchain.setDefault': { ids: (a) => [a.lang], lanes: TOOLS },
-    'toolchain.machinePath': { lanes: TOOLS },
+    // The system's own is one of the choices: never the same as a version, nor as a press without one.
+    'toolchain.setDefault': { ids: (a) => (a.version === null ? [a.lang, 'the system', 'its own'] : [a.lang, a.version]), lanes: TOOLS },
+    'toolchain.machinePath': { ids: (a) => [a.apply ? 'on' : 'off'], lanes: TOOLS },
     'deck.answer': { ids: (a) => [a.item.id], lanes: (a) => [`question ${a.item.id}`] },
     'deck.answerForm': { ids: (a) => [a.item.id], lanes: (a) => [`question ${a.item.id}`] },
     'deck.dismiss': { ids: (a) => [a.item.id], lanes: (a) => [`question ${a.item.id}`] },

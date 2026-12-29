@@ -1478,7 +1478,8 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
     // its panel, and one for a tool with no card (a prerequisite such as vcredist) is said above the cards, never dropped.
     const refusals = tc?.refusals ?? [];
     const toolRefusal = (tool: string) => refusals.find((r) => r.tool === tool && r.version === undefined) ?? null;
-    const rowless = refusals.filter((r) => r.version === undefined && !(tc?.tools ?? []).some((t) => t.tool === r.tool) && r.tool !== 'machine-path');
+    // One of a default is said at its row, while its language's panel is open.
+    const rowless = refusals.filter((r) => (r.tool.endsWith('-default') ? r.tool !== `${selectedCard?.lang}-default` : r.version === undefined && !(tc?.tools ?? []).some((t) => t.tool === r.tool) && r.tool !== 'machine-path'));
     const progressOf = (key: string): { step: string; elapsed: string | null; held?: AtWork | null } | null => {
         const own = atWork.get(key);
         if (own) return { step: own.step, elapsed: formatElapsed(Math.max(now, own.since) - own.since), held: held(own.work, true) };
@@ -1520,7 +1521,7 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
                     <div data-toolchain-main="" className={`min-h-0 min-w-0 flex-1 overflow-y-auto pb-4 ${selectedCard ? 'hidden @min-[860px]:block' : ''}`}>
                         {tc.warning ? <ToolchainUpdateWarning warning={tc.warning} busy={running} onAction={onAction} /> : null}
                         {rowless.map((r) => (
-                            <RefusalLine key={r.tool} reason={r.reason} attrs={{ 'data-tool-refusal': r.tool }} className="mx-4 mt-3 @min-[440px]:mx-6" busy={running} onAction={onAction} {...(r.tool in INSTALL_KIND ? { install: (version: string) => ({ kind: INSTALL_KIND[r.tool as LangKey], version, consent: true }) as FeatureAction } : {})} />
+                            <RefusalLine key={`${r.tool} ${r.version ?? ''}`} reason={r.reason} attrs={{ 'data-tool-refusal': r.tool }} className="mx-4 mt-3 @min-[440px]:mx-6" busy={running} onAction={onAction} {...(r.tool in INSTALL_KIND ? { install: (version: string) => ({ kind: INSTALL_KIND[r.tool as LangKey], version, consent: true }) as FeatureAction } : {})} />
                         ))}
                         {problems.length > 0 ? <ProblemsStrip problems={problems} busy={running} onAction={onAction} onOpen={setChosen} /> : null}
                         {machinePath}
@@ -1994,7 +1995,7 @@ function ToolPanel({ card, tc, busy, atWork, check, working, onAction, onClose }
                 </div>
             </div>
             {card.lang && view ? (
-                <LanguagePanel lang={card.lang} view={view} kept={tc.kept ?? {}} current={current} busy={busy} check={check} working={working} onAction={onAction} refusals={(tc.refusals ?? []).filter((r) => r.tool === card.lang && r.version !== undefined)} />
+                <LanguagePanel lang={card.lang} view={view} kept={tc.kept ?? {}} current={current} busy={busy} check={check} working={working} onAction={onAction} refusals={(tc.refusals ?? []).filter((r) => r.tool === card.lang && r.version !== undefined)} choices={(tc.refusals ?? []).filter((r) => r.tool === `${card.lang}-default`)} />
             ) : card.key === 'playwright' && tc.playwright ? (
                 <PlaywrightBrowsers playwright={tc.playwright} busy={busy} onAction={onAction} refusals={(tc.refusals ?? []).filter((r) => r.tool === 'playwright')} />
             ) : card.key === 'composer' && tc.composer ? (
@@ -2019,8 +2020,12 @@ function ToolPanel({ card, tc, busy, atWork, check, working, onAction, onClose }
  * its patch (which takes its place, Tynn #1237); and Install another version — or, where Genie installs none
  * here, why. Every handle is the one its section had before #962 (`data-<lang>-version`, `-install`, `-refusal`…).
  */
-function LanguagePanel({ lang, view, kept, current, busy, check, working, onAction, refusals }: { lang: LangKey; view: NonNullable<ReturnType<typeof langView>>; kept: NonNullable<ToolchainData['kept']>; current: string | null; busy: boolean; check: ToolCheckState | undefined; working: Working; onAction: SurfaceProps['onAction']; refusals: readonly ToolchainRefusal[] }) {
+function LanguagePanel({ lang, view, kept, current, busy, check, working, onAction, refusals, choices }: { lang: LangKey; view: NonNullable<ReturnType<typeof langView>>; kept: NonNullable<ToolchainData['kept']>; current: string | null; busy: boolean; check: ToolCheckState | undefined; working: Working; onAction: SurfaceProps['onAction']; refusals: readonly ToolchainRefusal[]; /** Which could not be made the default; without a version, the system's. */ choices: readonly ToolchainRefusal[] }) {
     const copy = LANG_COPY[lang];
+    const systemRow = Boolean(view.system) || lang !== 'php';
+    const notChosen = (r: ToolchainRefusal | undefined) => (r ? <RefusalLine key={`default ${r.version ?? ''}`} reason={r.reason} attrs={{ 'data-default-refusal': r.version ?? 'system' }} className="basis-full" busy={busy} onAction={onAction} /> : null);
+    // The row that was pressed says why; one whose row is gone is said above them.
+    const rowGone = choices.filter((r) => (r.version === undefined ? !systemRow : !view.managed.some((m) => m.version === r.version)));
     // Genie's own copy for whoever wants it, and never one below the version in use (Tynn #1239).
     const addable = view.available.filter((a) => !a.installed && notBelow(lang, current ?? view.system?.version ?? null, a.version));
     const attr = (suffix: string, value: string | number) => ({ [`data-${lang}-${suffix}`]: String(value) });
@@ -2034,6 +2039,7 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
             {refusals.map((r) => (
                 <RefusalLine key={r.version} reason={r.reason} attrs={attr('refusal', r.version ?? '')} busy={busy} onAction={onAction} install={(version) => ({ kind: INSTALL_KIND[lang], version, consent: true, ...(r.replaces ? { replaces: r.replaces } : {}) }) as FeatureAction} {...(lang === 'php' && r.version ? { vcRuntime: { kind: 'toolchain.installVcRuntime', version: r.version, ...(r.replaces ? { replaces: r.replaces } : {}) } } : {})} />
             ))}
+            {rowGone.map(notChosen)}
             <ul role="radiogroup" aria-label={`${copy.name}: the default`} className="flex flex-col gap-1.5">
                 {view.managed.map((m) => {
                     const usedBy = (m as { usedBy?: readonly string[] }).usedBy;
@@ -2063,11 +2069,12 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
                             {advisory ? <span {...attr('advisory', m.version)} className="basis-full text-xs text-[var(--danger)]">{advisory}</span> : null}
                             {held !== undefined ? <span data-patch-kept={`${lang}:${m.version}`} className="basis-full text-xs text-[var(--fg-3)]">{`Still here: ${held.why}.`}</span> : null}
                             {held?.use !== undefined && isDefault ? <ActButton size="xs" type="button" data-patch-use={`${lang}:${held.use}`} disabled={busy} title={`Make ${copy.name} ${held.use} the default; ${m.version} stays`} ask={{ kind: 'toolchain.setDefault', lang, version: held.use! }} onAction={onAction}>{`Use ${held.use}`}</ActButton> : null}
+                            {notChosen(choices.find((r) => r.version === m.version))}
                         </li>
                     );
                 })}
                 {/* No system PHP, no row to choose (Tynn #1066: "System · none on this machine" looked selectable). PHP only: the other languages keep Use system's, which clears Genie's default. */}
-                {view.system || lang !== 'php' ? (
+                {systemRow ? (
                 <li {...attr('system-row', '')} className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border-1)] bg-[var(--bg-2)] px-2.5 py-2 text-sm">
                     {current === null ? (
                         <span role="radio" aria-checked="true" data-system-default={lang} title="The default" className="grid size-4 shrink-0 place-items-center rounded-full border-2 border-[var(--primary)]"><span className="size-1.5 rounded-full bg-[var(--primary)]" /></span>
@@ -2079,6 +2086,7 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
                     {view.system ? <b className="font-semibold">{view.system.version}</b> : null}
                     <Badge variant="soft" size="sm" color="zinc" className="inline-flex items-center gap-1"><Icon name="monitor" size="xs" />System</Badge>
                     <HeldLine className="min-w-0 flex-1 text-[11px] text-[var(--fg-3)]" asks={[askOf({ kind: 'toolchain.setDefault', lang, version: null })]}>{view.system ? null : 'none on this machine'}</HeldLine>
+                    {notChosen(choices.find((r) => r.version === undefined))}
                 </li>
                 ) : null}
             </ul>

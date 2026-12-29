@@ -84,7 +84,7 @@ describe('the default of a language', () => {
         expect(now.querySelector('[data-node-version="24.1.0"] [data-is-default]')).not.toBeNull();
     });
     it('and with another tool’s panel open it is still said, above the tools', () => {
-        const now = drawn(page('git', { ...three, tools: [{ tool: 'git', installed: '2.51.0', latest: '2.51.0', tone: 'ok' }], refusals: [{ tool: 'node-default', version: '22.1.0', reason: 'The link could not be made' }] })());
+        const now = drawn(page('git', { ...three, tools: [{ tool: 'git', installed: '2.51.0', latest: '2.51.0', tone: 'up-to-date' }], refusals: [{ tool: 'node-default', version: '22.1.0', reason: 'The link could not be made' }] })());
         expect(now.querySelector('[data-toolchain-main] [data-tool-refusal="node-default"]')?.textContent).toContain('The link could not be made');
     });
 });

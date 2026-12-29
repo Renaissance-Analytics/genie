@@ -661,21 +661,25 @@ export async function applyToolchainCoreFeatureAction(services: ToolchainFeature
             const tc = ports.toolchain;
             const lang = action.lang;
             const label = LANG_LABEL[lang];
-            clearRefusal(next, `${lang}-default`);
+            // Said on the row that was pressed: this version's, or the system's.
+            const pressed = action.version ?? undefined;
+            clearRefusal(next, `${lang}-default`, pressed);
             if (!tc?.defaults) {
-                refuse(next, `${lang}-default`, `no default switch is wired into this Genie; ${label}'s default was not changed`);
+                refuse(next, `${lang}-default`, `no default switch is wired into this Genie; ${label}'s default was not changed`, pressed);
                 break;
             }
             const outcome = await tc.defaults.set(lang, action.version);
-            if (outcome.kind === 'refused') refuse(next, `${lang}-default`, outcome.reason);
-            else next.toolchainResult = outcome.kind === 'set'
-                ? `${label} ${outcome.version} is now the default — what \`${lang}\` means for Genie's terminals, processes and agents.`
-                : `${label}'s default is the one on your PATH again.`;
-            next.toolchainDefaults = tc.defaults.list();
             if (outcome.kind === 'set' && tc.older) {
                 await tc.older.chose(lang, outcome.version);
                 next.toolchainKept = tc.older.kept();
             }
+            // Read last: another version may have been chosen while this one was noted, and then nothing is said of this one.
+            const now = tc.defaults.list();
+            next.toolchainDefaults = now;
+            if (outcome.kind === 'refused') refuse(next, `${lang}-default`, outcome.reason, pressed);
+            else if ((now[lang] ?? null) === (outcome.kind === 'set' ? outcome.version : null)) next.toolchainResult = outcome.kind === 'set'
+                ? `${label} ${outcome.version} is now the default — what \`${lang}\` means for Genie's terminals, processes and agents.`
+                : `${label}'s default is the one on your PATH again.`;
             break;
         }
         case 'toolchain.installNode': {

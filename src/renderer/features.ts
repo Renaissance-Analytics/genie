@@ -784,6 +784,7 @@ export type FeatureAction =
 export function toolchainRefusalOf(action: FeatureAction, data: FeatureData): ToolchainRefusal | null {
     const refusals = data.toolchain?.refusals ?? [];
     if (action.kind === 'toolchain.update' || action.kind === 'toolchain.install') return refusals.find((r) => r.tool === action.tool && r.version === undefined) ?? null;
+    if (action.kind === 'toolchain.setDefault') return refusals.find((r) => r.tool === `${action.lang}-default` && r.version === (action.version ?? undefined)) ?? null;
     if (action.kind === 'toolchain.startDocker') return refusals.find((r) => r.tool === 'docker' && r.version === undefined) ?? null;
     if (action.kind === 'toolchain.installPhp' || action.kind === 'toolchain.removePhp' || action.kind === 'toolchain.installVcRuntime') return refusals.find((r) => r.tool === 'php' && r.version === action.version) ?? null;
     if (action.kind === 'toolchain.installNode' || action.kind === 'toolchain.removeNode') return refusals.find((r) => r.tool === 'node' && r.version === action.version) ?? null;

@@ -42,8 +42,8 @@ const TITLES: Readonly<Record<string, string>> = {
 };
 export const toolTitle = (key: string): string => TITLES[key] ?? key;
 
-/** The scan's tool name → its card (the Rust card is `rustc`'s row). */
-export const cardKeyOfTool = (tool: string): string => (tool === 'rustc' ? 'rust' : tool);
+/** The scan's tool name → its card (the Rust card is `rustc`'s row; `node-default` is a word about Node's default). */
+export const cardKeyOfTool = (tool: string): string => (tool === 'rustc' ? 'rust' : tool.replace(/-default$/, ''));
 
 /**
  * - `ok`: installed, current; `quiet`: installed, newest not known, or newer than Genie can go to (never the word "unknown", TC1);
