@@ -1,6 +1,6 @@
 /**
  * NOTHING ON A PAGE STAYS UNDER THE CARDS (Tynn #1435): what `notices-narrow-cdp.mjs --pages` asks of each page of the main window.
- * Runs in the page, in one go: nothing is drawn in between, and all it moves or adds is put back.
+ * Runs in the page; all it moves or adds is put back.
  *
  * `scrollers`: each scrolling area that reaches under the cards. It is made long (a test home has little in it, a person's a lot),
  * scrolled to its end with everything around it, and what stands last in it must be free of every card.
