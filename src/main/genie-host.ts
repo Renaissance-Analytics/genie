@@ -240,6 +240,7 @@ import { fileMigrationBook, hostVault } from './keychain-migration.js';
 import { podApproval, startProofOfDone } from './proof-of-done-host.js';
 import { GithubAccount } from './github-account.js';
 import { GithubAccountService } from './github-account-service.js';
+import { HostContacts } from './host-contacts.js';
 import { hostHttpsFetch } from './host-https-fetch.js';
 import { relayFetchOver } from './host-relay-fetch.js';
 import { agentSyncFile } from './agent-sync-file.js';
@@ -403,6 +404,7 @@ import { TYNN_ISSUES_FEED } from './tynn-issues-live.js';
 import { TYNN_FEATURES_FEED } from './tynn-features-live.js';
 import type { SocketLike } from './issue-watch-client.js';
 import { dialTynnSocket } from './tynn-socket.js';
+import { HOST_TYNN_TOO_OLD } from './tynn-too-old-latch.js';
 import { tynnProjectIdOf } from '../core/issue-watch.js';
 import { workspaceNameFor } from './workspace-names.js';
 import { workspaceVerdicts } from './workspace-verdict.js';
@@ -1641,6 +1643,8 @@ async function main(): Promise<void> {
     };
     /** Tynn's word on whether this is a cloud machine, given to the lock (Tynn #1323): set once the remote host is up, below. */
     let applyCloud: () => void = () => {};
+    /** Who this workstation is in contact with (Tynn #1555), heard on its own channel; set below, once this machine's identity can be read. */
+    let hostContactsNow: HostContacts | null = null;
     const relayHostService: RelayHostService = new RelayHostService({
         account: () => tynnAccountNow,
         workstation: workstationService,
@@ -1668,7 +1672,7 @@ async function main(): Promise<void> {
             log: (message) => say(`tynn relay: ${message}`),
             ...(hostSites ? { site: hostSites } : {}),
         }),
-        onChange: () => { featureChanged(); pokeSummary(); },
+        onChange: () => { featureChanged(); pokeSummary(); void hostContactsNow?.look(); },
         onCloud: () => applyCloud(),
     });
     /*
@@ -1703,6 +1707,24 @@ async function main(): Promise<void> {
         void relayHostService.register();
     }, () => {});
     setInterval(() => { void relayHostService.readRole(); }, 5 * 60_000).unref();
+    // THE CONTACTS (Tynn #1555), with this machine's own key: read and heard here with no window open and nobody signed in.
+    let contactsSend: ReturnType<typeof hostHttpsFetch> | undefined;
+    void HostContacts.open({
+        home,
+        tynnHost: TYNN_HOST,
+        identity: () => workstationService.standing(TYNN_HOST),
+        authHeader: () => workstationService.authHeader(TYNN_HOST),
+        fetch: async (url, init) => {
+            const memory = await proxyMemory;
+            contactsSend ??= hostHttpsFetch({ proxyRoutes: (target) => memory.routesFor(target), log: say });
+            return contactsSend(url, init);
+        },
+        tooOld: HOST_TYNN_TOO_OLD,
+        socket: (url) => dialTynnSocket(url, TYNN_HOST),
+        schedule: tynnTimer,
+        onChange: () => featureChanged(),
+        log: say,
+    }).then((contacts) => { hostContactsNow = contacts; return contacts.look(); }).catch((error: unknown) => say(`the contacts could not open: ${error instanceof Error ? error.message : String(error)}`));
     /** genie-host's own answers to a phone (Tynn #551): built once its session host is up, below. */
     let phoneApi: HostApi | null = null;
     /** The account book as every client asks it (Tynn #895): set once its parts are composed, below. */
@@ -4493,6 +4515,7 @@ async function main(): Promise<void> {
             stopping.step('services');
             files?.close();
             issueWatch.stop();
+            hostContactsNow?.stop();
             await mcp?.stop();
             approvals.cancelAll('Genie is shutting down');
             hostFeatures?.close();

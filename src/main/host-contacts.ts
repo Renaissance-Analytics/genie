@@ -1,0 +1,129 @@
+import { join } from 'node:path';
+import { withTynnVersion } from '../core/tynn-api-version.js';
+import { TynnTooOldError, tynnTooOldFromText, type TynnTooOldLatch } from '../core/tynn-too-old.js';
+import { ContactBook, type TynnAnswer } from './contact-book.js';
+import type { HostHttpsFetch } from './host-https-fetch.js';
+import type { SocketLike } from './issue-watch-client.js';
+import { WorkstationChannel } from './workstation-channel.js';
+
+/** One call may take this long. */
+const CALL_TIMEOUT_MS = 20_000;
+/** Read again without a push this often: a network may let calls through and no socket. */
+export const CONTACTS_RECHECK_MS = 5 * 60_000;
+
+export type WorkstationCall = (method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown) => Promise<TynnAnswer>;
+
+export interface WorkstationCallPorts {
+    readonly tynnHost: string;
+    /** This workstation in Tynn, or null while it is none. */
+    readonly workstation: () => string | null;
+    readonly authHeader: () => Promise<string>;
+    readonly fetch: HostHttpsFetch;
+    readonly tooOld: TynnTooOldLatch;
+}
+
+/** Calls under `/api/v1/workstations/{id}`, signed with this workstation's key: nobody has to be signed in. Throws when there is no answer. */
+export function workstationCalls(ports: WorkstationCallPorts): WorkstationCall {
+    const base = ports.tynnHost.replace(/\/+$/, '');
+    return async (method, path, body) => {
+        const id = ports.workstation();
+        if (id === null) throw new Error('This computer is no workstation in Tynn.');
+        const held = ports.tooOld.current();
+        if (held) throw new TynnTooOldError(held);
+        const res = await ports.fetch(`${base}/api/v1/workstations/${encodeURIComponent(id)}${path}`, {
+            method,
+            headers: withTynnVersion({ accept: 'application/json', authorization: await ports.authHeader(), ...(body === undefined ? {} : { 'content-type': 'application/json' }) }),
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+            credentials: 'omit',
+            redirect: 'error',
+            signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
+        });
+        const text = await res.text();
+        const refused = tynnTooOldFromText(res.status, text);
+        if (refused) {
+            ports.tooOld.note(refused);
+            throw new TynnTooOldError(refused);
+        }
+        try {
+            return { status: res.status, body: text === '' ? null : JSON.parse(text) as unknown };
+        } catch {
+            return { status: res.status, body: null };
+        }
+    };
+}
+
+export interface HostContactsPorts extends Omit<WorkstationCallPorts, 'workstation'> {
+    readonly home: string;
+    /** This machine's identity at Tynn. A key that cannot be read rejects: that is not having none. */
+    readonly identity: () => Promise<{ readonly workstationId: string } | null>;
+    readonly socket: (url: string) => SocketLike;
+    readonly schedule: (fn: () => void, ms: number) => () => void;
+    readonly onChange: () => void;
+    readonly log?: (line: string) => void;
+}
+
+/**
+ * THE CONTACTS OF A RUNNING HOST (Tynn #1555, #1556): the list, this workstation's channel, and when each is read again. It is
+ * the host's, so it goes on with every window closed. `look` is called whenever this machine may have become a workstation, or
+ * another one; the same one keeps its line.
+ */
+export class HostContacts {
+    readonly book: ContactBook;
+    readonly channel: WorkstationChannel;
+    readonly #ports: HostContactsPorts;
+    #workstation: string | null = null;
+    #cancelRecheck: (() => void) | null = null;
+    #looking: Promise<void> = Promise.resolve();
+    #stopped = false;
+
+    static async open(ports: HostContactsPorts): Promise<HostContacts> {
+        const contacts = new HostContacts(ports);
+        await contacts.book.load();
+        return contacts;
+    }
+
+    private constructor(ports: HostContactsPorts) {
+        this.#ports = ports;
+        const workstation = (): string | null => this.#workstation;
+        const call = workstationCalls({ ...ports, workstation });
+        this.book = new ContactBook({
+            file: join(ports.home, 'contacts.json'),
+            host: (method, path, body) => call(method, `/relationships${path}`, body),
+            onChange: ports.onChange,
+        });
+        this.channel = new WorkstationChannel({ workstation, request: call, socket: ports.socket, schedule: ports.schedule, ...(ports.log ? { log: ports.log } : {}) });
+        this.channel.on('relationship.changed', () => { void this.book.refresh(); });
+        this.channel.onLive(() => { void this.book.refresh(); });
+    }
+
+    look(): Promise<void> {
+        this.#looking = this.#looking.then(() => this.#look());
+        return this.#looking;
+    }
+
+    stop(): void {
+        this.#stopped = true;
+        this.#cancelRecheck?.();
+        this.#cancelRecheck = null;
+        this.channel.stop();
+    }
+
+    async #look(): Promise<void> {
+        if (this.#stopped) return;
+        this.#cancelRecheck?.();
+        this.#cancelRecheck = this.#ports.schedule(() => { void this.look().then(() => (this.#stopped ? undefined : this.book.refresh())); }, CONTACTS_RECHECK_MS);
+        let id: string | null;
+        try {
+            id = (await this.#ports.identity())?.workstationId ?? null;
+        } catch (error) {
+            this.#ports.log?.(`contacts: this workstation's key could not be read: ${error instanceof Error ? error.message : String(error)}`);
+            return;
+        }
+        if (this.#stopped || id === this.#workstation) return;
+        this.#workstation = id;
+        this.book.forget();
+        if (id === null) return this.channel.stop();
+        this.channel.start();
+        void this.book.refresh();
+    }
+}

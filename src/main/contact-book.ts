@@ -15,8 +15,6 @@ export interface ContactBookPorts {
     readonly file: string;
     /** A call signed with this workstation's key, under `/api/v1/workstations/{id}/relationships`. Throws when Tynn is not reached. */
     readonly host: (method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown) => Promise<TynnAnswer>;
-    /** Cuts in Tynn, as the person signed in here. */
-    readonly cut: (id: string) => Promise<TynnAnswer>;
     readonly onChange: () => void;
 }
 
@@ -32,6 +30,8 @@ export class ContactBook {
     readonly #cut = new Set<string>();
     #reading: Promise<void> | null = null;
     #again = false;
+    /** Bumped when this machine becomes another workstation: an answer asked for before says nothing any more. */
+    #whose = 0;
 
     constructor(ports: ContactBookPorts) {
         this.#ports = ports;
@@ -54,6 +54,14 @@ export class ContactBook {
     mayWrite(id: string, ours: ContactAgent, theirs: ContactAgent): boolean {
         const contact = this.#find(id);
         return contact !== null && mayWrite(contact, ours, theirs);
+    }
+
+    /** This machine is another workstation now, or none. The cuts stay: Tynn may still have to hear them. */
+    forget(): void {
+        this.#whose += 1;
+        if (this.#list === null) return;
+        this.#list = null;
+        this.#ports.onChange();
     }
 
     /** Reads the list. Asked for while a read is out, it reads once more after it, so an older answer never lands last. */
@@ -119,12 +127,14 @@ export class ContactBook {
     }
 
     async #read(): Promise<void> {
+        const whose = this.#whose;
         let answer: TynnAnswer;
         try {
             answer = await this.#ports.host('GET', '');
         } catch {
             return;
         }
+        if (whose !== this.#whose) return;
         if (answer.status === 404) {
             // Tynn does not know this workstation (any more): what it said before counts for nothing.
             this.#list = null;
@@ -147,7 +157,7 @@ export class ContactBook {
 
     async #tellCut(id: string): Promise<boolean> {
         try {
-            const { status } = await this.#ports.cut(id);
+            const { status } = await this.#ports.host('DELETE', `/${enc(id)}`);
             return good(status);
         } catch {
             return false;

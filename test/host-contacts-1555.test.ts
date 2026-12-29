@@ -5,7 +5,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { TYNN_VERSION_HEADER } from '../src/core/tynn-api-version.js';
 import { CONTACTS_RECHECK_MS, HostContacts, workstationCalls } from '../src/main/host-contacts.js';
 import type { SocketLike } from '../src/main/issue-watch-client.js';
-import { TynnTooOldLatch } from '../src/main/tynn-too-old-latch.js';
+import { TynnTooOldLatch } from '../src/core/tynn-too-old.js';
+import { generateHostKeypair } from '../src/main/workstation-identity.js';
+import { WorkstationService } from '../src/main/workstation-service.js';
 import { rmHome } from './helpers/mail.js';
 
 /**
@@ -61,6 +63,21 @@ describe("a call signed with this workstation's key", () => {
         expect(c.tooOld.current()).toMatchObject({ minGenie: '2.0.0' });
         await expect(c.call('GET', '/relationships')).rejects.toThrow();
         expect(c.sent).toHaveLength(1);
+    });
+});
+
+describe('which workstation this is', () => {
+    it('is none once Tynn has removed it, though its key is still here', async () => {
+        const { privateKeyPem } = generateHostKeypair();
+        let removed = false;
+        const service = new WorkstationService({
+            store: { canWrite: () => true, read: async () => ({ workstationId: 'ws-1', privateKeyPem }), write: async () => {}, removed: async () => removed },
+            request: async () => { throw new Error('not asked'); },
+            host: () => 'https://tynn.example', hostname: () => 'Harbour PC', machineKey: async () => null,
+        });
+        expect(await service.standing('https://tynn.example')).toMatchObject({ workstationId: 'ws-1' });
+        removed = true;
+        expect(await service.standing('https://tynn.example')).toBeNull();
     });
 });
 

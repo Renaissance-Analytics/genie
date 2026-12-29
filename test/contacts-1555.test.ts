@@ -124,11 +124,11 @@ describe('the contact store', () => {
         const ports: ContactBookPorts = {
             file,
             host: async (method, path, body) => {
+                if (method === 'DELETE' && !path.includes('/knocks/')) { cuts.push(path.slice(1)); return opts.cut ? opts.cut() : { status: 200, body: {} }; }
                 asked.push(`${method} ${path}${body === undefined ? '' : ` ${JSON.stringify(body)}`}`);
                 const a = answers[`${method} ${path}`] ?? (method === 'GET' ? { status: 200, body: { relationships: [row()] } } : { status: 200, body: {} });
                 return typeof a === 'function' ? a() : a;
             },
-            cut: async (id) => { cuts.push(id); return opts.cut ? opts.cut() : { status: 200, body: {} }; },
             onChange: () => { changed += 1; },
         };
         const store = new ContactBook(ports);
