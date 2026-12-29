@@ -19,9 +19,10 @@ export const MOVE_GAP_MS = 1_500;
 /**
  * `now`, or what it waits for: `step` (its call, or the first sign of a turn just opened), `edit`, `start` (it is still coming up),
  * `cooling` (Claude may still open a turn for what it took mid-turn); and, with no time limit: `answer` (the person's, to an
- * approval), `message` (nothing runs, and its failure is on screen) and `account` (a sign-in or an update has the new account's folder).
+ * approval), `message` (nothing runs, and its failure is on screen), `account` (a sign-in or an update has the new account's folder) and
+ * `quiet` (Genie goes back to an account by itself, and cuts nothing for it: Tynn #1428).
  */
-export type MoveWhen = 'now' | 'step' | 'edit' | 'start' | 'cooling' | 'answer' | 'message' | 'account';
+export type MoveWhen = 'now' | 'step' | 'edit' | 'start' | 'cooling' | 'answer' | 'message' | 'account' | 'quiet';
 
 export interface MoveState {
     /** Its process is up and takes prompts. */
@@ -43,10 +44,14 @@ export interface MoveState {
     /** {@link MOVE_BOUND_MS} is over; `last`: {@link MOVE_EDIT_MS} too. */
     readonly due: boolean;
     readonly last: boolean;
+    /** Only on the way back (core/switch-back.ts): whether nothing of it runs, its background work included. Absent: somebody switched. */
+    readonly quiet?: boolean | undefined;
 }
 
 export function moveWhen(s: MoveState): MoveWhen {
     if (!s.usable) return 'message';
+    // One the old account's limit holds has nothing to lose there.
+    if (s.quiet === false && !s.limitIdle) return 'quiet';
     // The process that asked is the one the answer goes to: it is never ended with a question open.
     if (s.approval) return 'answer';
     if (s.accountBusy) return 'account';
@@ -65,22 +70,24 @@ export const moveAfter = (when: MoveWhen): MoveAfter | undefined => (when === 'a
 const AFTER: Record<MoveAfter, string> = { answer: ' after you answer', message: ' with your next message', account: ' once it is ready' };
 
 /** The account line of an agent that is not staying: the header's and the Dashboard's words, and what they mean, on hover. */
-export function accountLine(a: { readonly label: string; readonly movesTo?: string | undefined; readonly after?: MoveAfter | undefined; readonly restarting?: boolean | undefined }): { words: string; title: string; warn: boolean } {
+export function accountLine(a: { readonly label: string; readonly movesTo?: string | undefined; readonly after?: MoveAfter | undefined; /** Genie went back by itself (Tynn #1428). Apart from `after`: an older window would read it as "undefined". */ readonly whenQuiet?: boolean | undefined; readonly restarting?: boolean | undefined }): { words: string; title: string; warn: boolean } {
     if (a.restarting) return { words: `Restarting on ${a.label}`, title: `Its process starts again on ${a.label}, and it carries on by itself`, warn: true };
     if (a.movesTo === undefined) return { words: `On ${a.label}`, title: `Running on ${a.label}`, warn: false };
     const why = a.after === 'answer' ? 'It moves once you have answered what it asks and that step is over'
         : a.after === 'message' ? 'It is not working. Your next message goes to the new account'
         : a.after === 'account' ? `A sign-in or an update is using ${a.movesTo}; it moves when that is over`
+        : a.whenQuiet ? `Genie went back to ${a.movesTo} by itself, so nothing is cut for it: it moves once its turn and what it runs in the background are over`
         : 'It moves when the step it is in is over, after 30 seconds at the latest, and carries on by itself. Many agents move one after another';
-    return { words: `Switching to ${a.movesTo}${a.after ? AFTER[a.after] : ''}`, title: `Running on ${a.label}. ${why}.`, warn: true };
+    return { words: `Switching to ${a.movesTo}${a.after ? AFTER[a.after] : a.whenQuiet ? ' when it is quiet' : ''}`, title: `Running on ${a.label}. ${why}.`, warn: true };
 }
 
 /** The panel's line for the agents not yet on the active account. */
-export function switchingWords(count: number, to: string, after?: MoveAfter): string {
+export function switchingWords(count: number, to: string, after?: MoveAfter, whenQuiet = false): string {
     const agents = `${count} ${count === 1 ? 'agent' : 'agents'}`;
     if (after === 'answer') return `${agents} ${count === 1 ? 'switches' : 'switch'} to ${to} after you answer`;
     if (after === 'message') return `${agents} ${count === 1 ? 'switches' : 'switch'} to ${to} with your next message`;
     if (after === 'account') return `${agents} ${count === 1 ? 'switches' : 'switch'} to ${to} once it is ready`;
+    if (whenQuiet) return `${agents} ${count === 1 ? 'follows' : 'follow'} to ${to} when ${count === 1 ? 'it is' : 'they are'} quiet`;
     return `${agents} switching to ${to}`;
 }
 

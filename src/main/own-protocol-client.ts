@@ -9,7 +9,7 @@ import { LOCAL_EVENTS, inMemoryPair, parseMessage, type PreAuth, type RemoteMeth
 
 /**
  * MAIN'S OWN PROTOCOL CLIENT (client/host split step 2b-2b, Tynn #898, story #896). What main itself asks of the host
- * (the tray's Log in, its Claude Design login, and later its scratch terminal) goes over the one protocol, like any
+ * (the tray's Log in, and later its scratch terminal) goes over the one protocol, like any
  * other client: a client is a dumb terminal, and genie-host answers.
  *
  * Each call is one connection: hello, welcome, one call, its result, close. The connection is opened on `door`, an

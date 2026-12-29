@@ -84,8 +84,8 @@ describe('a Take Over window bound to another host', () => {
         expect(app).toMatch(/const resolvedBridge = windowBridge\(\{ bound: remote\.bound, connected: remote\.state\?\.connected === true,/);
         expect(app).toMatch(/const askedRoute = routeFor\(address, addressContext\);/);
         expect(app).toMatch(/const route = routeInScope\(askedRoute, windowScope, snapshot\.agents\);/);
-        // The rewrite lives in its hook (Tynn #1023), still decided by rewrittenAddress alone.
-        expect(app).toMatch(/useAddressQualifier\(address, shownAddress, addressContext\);/);
+        // The rewrite lives in its hook (Tynn #1023), still decided by rewrittenAddress alone; what App adds only says that a removed workspace is gone (Tynn #1371).
+        expect(app).toMatch(/useAddressQualifier\(address, shownAddress, addressContext, \(place\) => \{ if \(!removedHere\.current\.has\(place\.workspaceId\) && windowScope\.kind !== 'workspace'\) setWorkspaceGone\(place\.name\); \}\);/);
         const hook = strip(readFileSync(new URL('../src/renderer/window-address.ts', import.meta.url), 'utf8'));
         expect(hook).toMatch(/const next = rewrittenAddress\(\w+, ctx, readBefore\.current\);/);
     });

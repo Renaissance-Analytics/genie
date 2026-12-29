@@ -30,6 +30,7 @@ import { useDashboardFilter, useNeedsYouFilter } from '../dashboard-filter.js';
 import { DAY_MS, deckBand, dismissableOlderThan, dismissableStale, signalStrip, type DeckItem, type SignalAction, type SignalKind, type SignalState } from '../../core/deck.js';
 import type { ApprovalAnswering } from '../../core/approval-answering.js';
 import { groupWaiting, needsYouChipCount, needsYouRows, waitingBadges, withoutGone, type WaitingBadge, type WaitingKind } from '../../core/waiting.js';
+import { firstCouncilDeckId } from '../../core/council-deck.js';
 import { DeckRow, type RowProps } from './DeckRow.js';
 import type { RefusedAnswer } from '../../core/sent-answers.js';
 import { activityTabCounts, type ActivityFilter } from '../../core/activity.js';
@@ -196,9 +197,9 @@ function DeliveryCell({ delivery, root }: { delivery: Delivery | null; root?: st
 /** The 32px agent row. */
 /** The badges' colours: an approval blocks an agent (amber), a question is the person's to answer (violet), the rest are quiet. */
 const BADGE_TONE: Record<WaitingKind, string> = {
-    approval: 'border-[var(--warning)]/50 bg-[var(--warning)]/10 text-[var(--warning)] dark:border-[var(--warning)]/50 dark:bg-[var(--warning)]/10 dark:text-[var(--warning)] dark:hover:bg-[var(--warning)]/20',
-    question: 'border-[var(--accent)]/50 bg-[var(--accent)]/10 text-[var(--accent)] dark:border-[var(--accent)]/50 dark:bg-[var(--accent)]/10 dark:text-[var(--accent)] dark:hover:bg-[var(--accent)]/20',
-    mail: 'border-[var(--success)]/40 bg-[var(--success)]/10 text-[var(--success)] dark:border-[var(--success)]/40 dark:bg-[var(--success)]/10 dark:text-[var(--success)] dark:hover:bg-[var(--success)]/20',
+    approval: 'border-[var(--warning)]/50 bg-[var(--warning)]/10 text-[var(--warning-text)] dark:border-[var(--warning)]/50 dark:bg-[var(--warning)]/10 dark:text-[var(--warning-text)] dark:hover:bg-[var(--warning)]/15',
+    question: 'border-[var(--accent)]/50 bg-[var(--accent)]/10 text-[var(--accent-text)] dark:border-[var(--accent)]/50 dark:bg-[var(--accent)]/10 dark:text-[var(--accent-text)] dark:hover:bg-[var(--accent)]/15',
+    mail: 'border-[var(--success)]/40 bg-[var(--success)]/10 text-[var(--success-text)] dark:border-[var(--success)]/40 dark:bg-[var(--success)]/10 dark:text-[var(--success-text)] dark:hover:bg-[var(--success)]/15',
     todo: 'border-[var(--border-2)] text-[var(--fg-2)]',
     genie: 'border-[var(--border-2)] text-[var(--fg-2)]',
     stale: 'border-[var(--border-2)] text-[var(--fg-3)]',
@@ -237,7 +238,7 @@ function WaitingItems({ owner, items, row }: { owner: string; items: readonly De
     return (
         <div data-waiting-items={owner} className={`${OPENED} border-b border-[var(--border-1)] bg-[var(--bg-1)]`}>
             <div className="ml-5 border-l-2 border-[var(--accent)]/50">
-                {items.map((item) => <DeckRow key={item.id} item={item} {...row} />)}
+                {items.map((item) => <DeckRow key={firstCouncilDeckId(item.id)} item={item} {...row} />)}
             </div>
         </div>
     );

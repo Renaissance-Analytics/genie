@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { JsonObject } from '@particle-academy/prism-mcp';
@@ -12,6 +12,7 @@ import { handleFeatureAction } from '../src/main/feature-ipc.js';
 import { InboxStore } from '../src/main/inbox-store.js';
 import { genieTools, type Caller } from '../src/main/mcp-tools.js';
 import type { PtyPort } from '../src/main/terminal-host.js';
+import { rmHome } from './helpers/mail.js';
 
 /**
  * A DONE ON THE PERSON'S LIST REACHES THE AGENT THAT ASKED (B23). An agent puts something only a person can do on the
@@ -39,7 +40,7 @@ describe('the attention store, when the PERSON marks a list item done', () => {
         inbox = await InboxStore.open(dir);
         store = await AttentionStore.open(dir, inbox);
     });
-    afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+    afterEach(async () => { await rmHome(dir, { recursive: true, force: true }); });
 
     it('mails the asking agent EXACTLY once, from the person, naming the item — and the inbox announces it (the wake)', async () => {
         const agent = mintAgentId();
@@ -100,7 +101,7 @@ describe('the Deck’s Done (deck.answer on a user-list item, through the featur
     });
     afterEach(async () => {
         await services.shutdown();
-        await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+        await rmHome(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
     });
 
     it('takes the item off the Deck and mails its asker once — even an asker Genie no longer knows (no throw)', async () => {
@@ -131,7 +132,7 @@ describe('the `lists` MCP tool — an agent marking done', () => {
         inbox = await InboxStore.open(dir);
         attention = await AttentionStore.open(dir, inbox);
     });
-    afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+    afterEach(async () => { await rmHome(dir, { recursive: true, force: true }); });
 
     it('its own checklist item and its own user-list item: done, and it is NOT mailed about itself', async () => {
         const tools = genieTools({

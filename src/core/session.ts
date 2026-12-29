@@ -16,9 +16,9 @@ import { callEndedNotice, callEndedText, callProcesses, stalledNotice, type Live
 import { describeProcesses, newChildrenOf, stillRunning, subtreeOf, systemProcessTree, unionOf, type ProcessInfo, type ProcessTree, type ReapResult, startTimeUnknown } from './process-tree.js';
 import { limitReadingsFromMeta, type LimitReading } from './rate-limit-gate.js';
 import { mcpReportsFromMeta, type McpServerReport } from './mcp-missing.js';
+import type { SaveNote } from './save-note.js';
 import { RATE_LIMIT_META, headroomFromMeta, rateLimitWarning, type Headroom } from './headroom.js';
 import { accountPauseOf, type AccountPause } from './account-pause.js';
-import { designLoginRefused } from './design-login.js';
 import { randomUUID } from 'node:crypto';
 import { SLEEPING_AFTER_IDLE_MS } from './agent-status.js';
 import { redockReorientation } from './redock.js';
@@ -512,6 +512,8 @@ export interface AgentSessionOptions {
      * for and holds the login on its stated backoff. `reason` is the provider's own.
      */
     onLimitBreach?: (reason: string) => void;
+    /** Whether the note about a nearly used limit goes with this prompt, and what it says (Tynn #1441). Absent = it goes, as it is. */
+    saveNote?: (room: Headroom | null) => SaveNote;
     /**
      * How a session reaps what the driver leaves behind. Injected so a test can assert the
      * reap happened without killing anything on the machine running the test.
@@ -593,8 +595,6 @@ export class AgentSession {
     #signedOut = false;
     /** The provider refused the ACCOUNT (billing, on hold, subscription access off — core/account-pause.ts): nothing here fixes it. */
     #accountPaused: AccountPause | null = null;
-    /** A tool was refused for want of Claude Design's `/design-login` (core/design-login.ts): the login window fixes it. */
-    #designLogin = false;
     /**
      * ONE PROMPT, ONE TURN. A prompt sent while a turn runs does not start a turn there. Claude Code takes it and usually
      * FOLDS it into the running turn (measured, the 2026-10-20 note in `onTurnEnd`), so no turn of its own may ever come;
@@ -816,16 +816,6 @@ export class AgentSession {
     get signedOut(): boolean { return this.#signedOut; }
     /** Its account is paused by the provider: the person puts the account right, then `Try again`. `null` = not paused. */
     get accountPaused(): AccountPause | null { return this.#accountPaused; }
-    /** Waiting on the Claude Design login (#1081): the header's `Log in to Claude Design`, once per login. */
-    get designLogin(): boolean { return this.#designLogin; }
-
-    /** The Claude Design login window ended: no longer waiting. Refused again, the next refusal raises it again. */
-    designLoginRan(): void {
-        if (!this.#designLogin) return;
-        this.#designLogin = false;
-        this.#changed();
-    }
-
     /** Hold an agent whose LOGIN is at its limit (another agent hit it): its next prompts wait too. */
     hold(): void {
         if (this.#held) return;
@@ -2079,8 +2069,8 @@ export class AgentSession {
         const carry = command ? null : this.#carryOver;
         const redockAt = this.#inTurn || command ? null : this.#redockAt;
         const redock = redockAt === null ? null : redockReorientation(redockAt);
-        // Recheck the newest reading and its reset at delivery, not when this turn's notice was armed.
-        const rateWarning = this.#rateWarningPending && !command ? rateLimitWarning(this.#latestHeadroom, this.#now()) : null;
+        // Recheck the newest reading, its reset and the other accounts at delivery, not when this turn's notice was armed.
+        const rateWarning = this.#rateWarningPending && !command ? rateLimitWarning(this.#latestHeadroom, this.#now(), this.#options.saveNote?.(this.#latestHeadroom)) : null;
         // The provider's last stop, named, goes FIRST (Tynn #859): one line, only on the next turn that opens.
         const stopNote = this.#inTurn || command ? null : this.#stopNote;
         // The account switch goes FIRST of all (Tynn #1011): the room the agent has now, before anything it might weigh it by.
@@ -3353,14 +3343,7 @@ export class AgentSession {
         // A subagent's row or a notice beside a reply set aside does not end that either.
         if (besideReply(event)) this.#interruptMessage(event);
         else this.#closeMessage();
-        const written = this.#writeRow(event);
-        // REFUSED FOR WANT OF /design-login (#1081): said ONCE per login, after the refused call, however many calls fail.
-        if (!this.#designLogin && designLoginRefused(event)) {
-            this.#designLogin = true;
-            void this.#emitRow({ kind: 'notice', level: 'warning', message: 'Claude Design needs its login on this machine, which an agent session cannot run. Use "Log in to Claude Design" above; Genie tells this agent to retry once it has run.' });
-            this.#changed();
-        }
-        return written;
+        return this.#writeRow(event);
     }
 
     /**
