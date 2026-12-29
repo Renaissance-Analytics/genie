@@ -80,6 +80,10 @@ try {
     const chat = () => inPage(() => document.querySelector('[data-chat="pinned"]')?.innerText ?? '');
     const lines = async () => (await chat()).split('\n').filter((l) => LINE.test(l));
 
+    /** The list above the message box, and what the chat says has ended: a helper that runs again is in the first, once, and not in the second. */
+    const helpers = () => inPage(() => ({ list: [...document.querySelectorAll('[data-chat-helpers] [data-helper-mark]')].map((e) => e.dataset.helperMark), ended: document.querySelectorAll('[data-chat="pinned"] [data-helper-end]').length }));
+    const oneAtWork = async () => { const h = await until(async () => { const now = await helpers(); return now.list.length === 1 && ['works', 'waits'].includes(now.list[0]) ? now : null; }, 30_000) ?? await helpers(); return [h.list.length === 1 && ['works', 'waits'].includes(h.list[0]) && h.ended === 0, JSON.stringify(h)]; };
+
     /** Whether the line says what the machine shows. The helper itself decides whether its own command is still needed. */
     const says = (line, word) => typeof line === 'string' && (waits('wait-for.sh', word).length > 0 ? line.includes('1 helper, 2 background commands')
         : line.includes('1 helper, 1 of 2 background commands') && /Not started again: .+ [(].+[)][.]/.test(line));
@@ -103,6 +107,7 @@ try {
     if (!check(Boolean(mainFirst && helperFirst), '1b. CONTROL: the agent’s wait and the helper’s own wait are processes of this machine', `${mainFirst} ${helperFirst}`)) console.log(`  why: ${await whyOf(cdp, added.id)}`);
     check(await until(async () => ((await said()).some((t) => t.includes('READY')) ? true : null), 120_000) === true, '1c. and its turn is over');
     await sleep(3_000);
+    check((await oneAtWork())[0], '1d. CONTROL: the helper is in the list above the message box', JSON.stringify(await helpers()));
     await shot('01-work-in-the-background');
 
     step('2', 'Restart, and a message at once');
@@ -135,6 +140,8 @@ try {
     check(await doubted() === 0, '3e. and it was asked once');
     const [asked] = await requests();
     check(asked?.line === 'Genie asked atlas to start its background work again' && asked.open === false && asked.whole.includes('Resume each one now') && !(await chat()).includes('Resume each one now'), '3f. the request is one closed line in the chat, with its whole text inside', JSON.stringify(asked ?? null).slice(0, 300));
+    const [listed, how] = await oneAtWork();
+    check(listed, '3h. the helper is in the list once, at work, and the chat says of none that it ended', how);
     await sleep(1_000);
     await shot('03-it-came-back');
     await press('[data-chat="pinned"] [data-chat-carried] summary');
@@ -176,6 +183,8 @@ try {
     const second = await until(async () => { const all = await lines(); return all.length > saidBefore ? all.at(-1) : null; }, 150_000);
     check(says(second, HELPER), '5c. and the chat says so', String(second));
     check(await doubted() === 0, '5d. and it was asked once');
+    const [stillListed, stillHow] = await oneAtWork();
+    check(stillListed, '5e. the helper is in the list once, at work, and the chat says of none that it ended', stillHow);
     await sleep(500);
     await shot('04-after-genie-was-started-again');
 

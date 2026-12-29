@@ -150,6 +150,22 @@ describe('a helper that comes back', { timeout: 30_000 }, () => {
         expect(chat()).toEqual([]);
     });
 
+    it('one that does not start it again with that message: told as finished ten minutes after it, once', async () => {
+        waitsForItsCommand();
+        await restart('start');
+        await vi.waitFor(() => { expect(host.probe(record.id)?.running).toBe(true); });
+        await new Promise((r) => { setTimeout(r, 50); });
+        host.prompt(record.id, 'go on', 'you');
+        expect(await asked()).toContain('h1');
+        endTurn();
+        pass(FINISHED_AFTER_MS - 1);
+        expect(chat()).toEqual([]);
+        pass(1);
+        expect(chat()).toEqual(['Helper finished: Fix the links. All links work.']);
+        pass(60 * MINUTE);
+        expect(chat()).toHaveLength(1);
+    });
+
     it('CONTROL: a failure is told as ever, and so is a finish that waited for nothing', async () => {
         say(helper('h1', 'Fix the links'), command('c1', 'h1'), helper('h2', 'Read the log'), over('h1', 'failed'), over('h2')); endTurn();
         await restart();
