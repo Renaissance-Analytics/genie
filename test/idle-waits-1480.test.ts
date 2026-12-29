@@ -70,7 +70,7 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
         await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
     });
 
-    function world(options: { provider?: Provider; failOn?: string | ((account: string | undefined, run: number) => boolean); keepsRunning?: boolean; oneAtATime?: boolean; chat?: () => 'present' | 'indeterminate'; reads?: (account: string) => boolean } = {}) {
+    function world(options: { provider?: Provider; failOn?: string | ((account: string | undefined, run: number) => boolean); keepsRunning?: boolean; oneAtATime?: boolean; chat?: () => 'present' | 'absent' | 'indeterminate'; reads?: (account: string) => boolean } = {}) {
         const provider = options.provider ?? 'claude';
         const acct = (n: string): AccountRecord => ({
             id: `account_${n.repeat(32)}`, provider, label: `Account ${n}`, labelEdited: true, home: `/home/.${provider}`, legacy: false,
@@ -235,6 +235,20 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
         expect(w.runs[1]!.prompts).toHaveLength(1);
         expect(w.said(w.runs[1])).toContain('npm run watch');
         expect(times(w.said(w.runs[0]), 'the next thing')).toBe(0);
+    });
+
+    it('its chat is not on the other account: it starts a new one there, and what cannot go on is told with the work, in the same turn', async () => {
+        fake();
+        const w = world({ chat: () => 'absent' }), id = w.start();
+        await worked(w, id, ...shell);
+        w.switchTo(w.B);
+        await step(LONG_MS);
+        expect(w.runs).toHaveLength(1);
+        w.host.prompt(id, 'the next thing', 'you');
+        await arrives(() => w.said(w.runs[1]), 'the next thing');
+        await step(COOLED_MS);
+        expect([w.runs[1]!.account, w.runs[1]!.resume, w.runs[1]!.prompts.length]).toEqual(['Account 2', null, 1]);
+        expect(times(w.said(w.runs[1]), 'None of it can be resumed from this conversation.')).toBe(1);
     });
 
     it('its own background agent at work is work: it moves within moments, though its turn is over', async () => {
@@ -465,6 +479,15 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
         await step(5_000);
         expect(w.runs.map((r) => [r.account, r.commands])).toEqual([['Account 1', []], ['Account 2', ['compact']]]);
         expect(w.runs[1]!.prompts).toEqual([]);
+        // It is done: the next move does not bring it along.
+        w.runs[1]!.events.onTurnEnd?.(REPLIED);
+        await step(COOLED_MS);
+        w.switchTo(w.A);
+        await step(5_000);
+        w.host.prompt(id, 'the next thing', 'you');
+        await arrives(() => w.said(w.runs[2]), 'the next thing');
+        await step(5_000);
+        expect(w.runs.map((r) => [r.account, r.commands])).toEqual([['Account 1', []], ['Account 2', ['compact']], ['Account 1', []]]);
     });
 
     it('the way back: its turn is not cut, and once that is over it waits for work like any other', async () => {
