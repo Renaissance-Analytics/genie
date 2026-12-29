@@ -264,7 +264,8 @@ const FAILED = { status: 1, signal: null, stdout: ':: Retrieving packages...\n g
 const INSTALLED = { status: 0, signal: null, stdout: ':: Processing package changes...\ninstalling git...\n', stderr: '' };
 /** The row's other harness controls that are a FAIL with no reason when they cannot be set up: untouched by this. */
 // 16 since Tynn #973: the keyring-elevation step's own control (gnome-keyring could not be removed) is one.
-const FAIL_NONE_ELSEWHERE = 16;
+// 18 since Tynn #1396: Composer comes without pacman, so its step's control and its result have no reason of pacman's.
+const FAIL_NONE_ELSEWHERE = 18;
 const URL_HELD = 'https://archive.example/packages/g/git/git-2.56.0-2-x86_64.pkg.tar.zst';
 
 describe('the held-back install: tried once more, its words kept, and never a FAIL of Genie\'s', () => {

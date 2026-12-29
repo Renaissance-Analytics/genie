@@ -156,6 +156,8 @@ export interface BringBackPorts {
     /** What waited goes now, into the turn that is running. */
     releaseIntoTurn(): void;
     say(words: string): void;
+    /** The agent has had its turn for it, or goes on without one: what stood back for it does so no longer. */
+    letGo(): void;
     /** Kept with the chat: what is still open, or `null` once it is over. */
     keep(open: CutWork | null): void;
     /** This run's rows. */
@@ -219,6 +221,8 @@ export class BringBack {
     step(): void {
         if (this.#asking) return;
         if (this.#phase === 'waiting' && this.#ports.ready()) this.#ask();
+        // Signed out, and the same process works again: nothing here asks any more. The next process does.
+        else if (this.#phase === 'parked' && this.#ports.lastEnd() === 'replied') this.#ports.letGo();
         else if (this.#phase === 'asked' && !this.#ports.inTurn() && this.#ports.turnsEnded() > this.#endedAtAsk) this.#turnOver();
     }
 
@@ -303,6 +307,7 @@ export class BringBack {
         this.#phase = failed ? 'failed' : 'over';
         const unsaid = this.#lastEnd === 'stopped' ? 'the turn was stopped' : failed ? 'the turn failed' : 'the agent did not say why';
         const helpers = new Set(this.#cut.subagents.map((s) => s.id));
+        this.#ports.letGo();
         this.#ports.say(reportWords(this.#cut, back, (i) => said.get(i.id)
             ?? (i.owner === undefined || helpers.has(i.id) ? unsaid
                 : !started.has(i.owner) ? 'its helper did not come back' : runs.has(i.owner) ? 'its helper has not started it yet' : 'its helper finished without it')));

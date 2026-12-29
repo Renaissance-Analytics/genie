@@ -138,7 +138,7 @@ export interface ActivityEvent {
     readonly key: string;
     readonly kind: CueKind;
     readonly newest: SoundCue;
-    /** Every event in the row, newest first: what its Clear marks seen. */
+    /** Every event in the row, newest first: what its Clear takes off the list. */
     readonly ids: readonly string[];
     readonly count: number;
     /** Any of its events unseen. */
@@ -167,7 +167,10 @@ export interface ActivityViewModel {
     readonly items: readonly (ActivityEvent | ActivityDayLine)[];
     /** Events per chip, of the workspace filtered to. */
     readonly counts: Record<ActivityKind, number>;
-    /** The workspace filter's entries: each workspace with events, by name, in the order of its newest; the machine last. */
+    /**
+     * The workspace filter's entries: each workspace with events, by name, in the order of its newest; the machine last. The one
+     * filtered to is there with none too: once its rows were cleared the filter would name another (Tynn #1481).
+     */
     readonly workspaces: readonly { id: string; name: string; count: number }[];
     /** Events shown (not rows): the footer's "N events"; how many are new; how many things in them need the person ({@link needsCount}). */
     readonly total: number;
@@ -178,8 +181,12 @@ export interface ActivityViewModel {
 const placeOf = (cue: SoundCue): string => cue.workspaceId ?? MACHINE;
 const subjectKey = (cue: SoundCue, subject: string): string => (cue.agentId ? `agent:${cue.agentId}` : cue.workspaceId ? `workspace:${cue.workspaceId}` : `machine:${subject}`);
 
+/** What is on the person's Activity list: all but what they cleared (Tynn #1481). */
+const listed = (cues: SoundCues): SoundCues => cues.filter((c) => c.cleared !== true);
+
 /** The tab's rows and totals for `filter`: newest first, a day line wherever the day changes (none for today at the top). */
-export function activityView(cues: SoundCues, filter: ActivityFilter, ctx: { now: number; names?: CueNames | undefined; waiting?: Waiting | undefined }): ActivityViewModel {
+export function activityView(log: SoundCues, filter: ActivityFilter, ctx: { now: number; names?: CueNames | undefined; waiting?: Waiting | undefined }): ActivityViewModel {
+    const cues = listed(log);
     const names = ctx.names ?? {};
     const waiting = ctx.waiting ?? null;
     const inPlace = filter.workspace === 'all' ? [...cues] : cues.filter((c) => placeOf(c) === filter.workspace);
@@ -218,6 +225,7 @@ export function activityView(cues: SoundCues, filter: ActivityFilter, ctx: { now
 
     const byPlace = new Map<string, number>();
     for (const c of [...cues].sort((a, b) => b.at - a.at)) byPlace.set(placeOf(c), (byPlace.get(placeOf(c)) ?? 0) + 1);
+    if (filter.workspace !== 'all' && !byPlace.has(filter.workspace)) byPlace.set(filter.workspace, 0);
     const workspaces = [...byPlace].filter(([id]) => id !== MACHINE).map(([id, count]) => ({ id, name: cueWorkspaceName(id, names), count }));
     if (byPlace.has(MACHINE)) workspaces.push({ id: MACHINE, name: MACHINE_NAME, count: byPlace.get(MACHINE)! });
 
@@ -229,8 +237,9 @@ export function activityView(cues: SoundCues, filter: ActivityFilter, ctx: { now
     };
 }
 
-/** The Activity tab's own words: how many events are new, and how many need the person, over everything kept. */
-export function activityTabCounts(cues: SoundCues, waiting: Waiting): { fresh: number; needs: number } {
+/** The Activity tab's own words: how many events are new, and how many need the person, over everything on the list. */
+export function activityTabCounts(log: SoundCues, waiting: Waiting): { fresh: number; needs: number } {
+    const cues = listed(log);
     return { fresh: cues.filter((c) => !c.seen).length, needs: needsCount(cues, waiting) };
 }
 

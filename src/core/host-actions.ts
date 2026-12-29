@@ -18,7 +18,7 @@ export interface HostAction {
 const answer: HostAction = { shows: 'answer', again: false };
 const check: HostAction = { shows: 'answer', again: true };
 const progress: HostAction = { shows: 'progress', again: false };
-/** The window that opens is brought up when it is open already. */
+/** What opens is brought up when it is open already, and what is being installed is not installed twice. */
 const opening: HostAction = { shows: 'progress', again: true };
 
 export const HOST_ACTIONS = {
@@ -35,6 +35,8 @@ export const HOST_ACTIONS = {
     // Asked again it is "settled already": safe.
     'agent.tynn-setting': check,
     'agent.take-over': opening,
+    // Cleared again it is off the list already: safe (Tynn #1481).
+    'activity.clear': check,
     'access.read': check,
     'access.new-link': answer,
     // Asked again it is gone at Tynn already, and the list says so: safe.
@@ -50,7 +52,12 @@ export const HOST_ACTIONS = {
     'accounts.dismiss-offer': answer,
     // Read again it may cost again (Tynn #1205). Answered at once; the reading is under way until its result is there.
     'accounts.read-usage': progress,
+    // It costs each time (Tynn #752). Answered at once; under way until the turn has ended.
+    'accounts.test': progress,
     'accounts.switch': answer,
+    'accounts.open-sign-in': check,
+    // Under way until the program is there; pressed again meanwhile it is the same install.
+    'accounts.install-program': opening,
     // An agent that is on its way already is left alone: safe.
     'accounts.move-now': check,
     // An entry of a .codex/config.toml that Genie switched off (Tynn #1246).
@@ -60,9 +67,20 @@ export const HOST_ACTIONS = {
     'flow.stop': answer,
     'github.open': check,
     'github.refresh': check,
+    // Asked again it names the same mail, or counts it again (Tynn #1431).
+    'mail.whose': check,
+    'mail.delete': check,
+    'mail.read-all': check,
+    'mail.keep': check,
+    'mail.save': check,
     'mcp.retry': progress,
     'repo.locate': check,
     'toolchain.check': check,
+    // Each asked again finds it done: the line is out already, the newest is there already, Genie's versions are on the PATH (Tynn #1396).
+    'toolchain.composer-alias': check,
+    'toolchain.composer-install': check,
+    'toolchain.machine-path': check,
+    'toolchain.read-versions': check,
     'tynn.recheck': check,
     'update.check': check,
     'update.download': progress,

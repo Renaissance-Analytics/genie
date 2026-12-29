@@ -2,12 +2,14 @@ import { Avatar, Badge, Button, Icon, Input, MultiSwitch } from '@particle-acade
 import { useEffect, useRef, useState } from 'react';
 import { PANEL_RECHECK_MS } from '../../core/usage-probe.js';
 import { chooseWords, type AccountView, type AccountsSnapshot, type AccountWindowRow } from '../../core/accounts-view.js';
-import { PaidUsageRead, PerUseBadge, PerUseConfirm, usageReadPaid } from './PerUseConfirm.js';
+import { CloudAccountTry, PaidUsageRead, PerUseBadge, PerUseConfirm, usageReadPaid } from './PerUseConfirm.js';
 import type { PerUseQuestion } from '../../core/account-payment.js';
 import { askedOf, confirmedAction, isYes, forgetRefusal, SWITCH_OFFER_WINDOW_CHOICES, type AccountsAction, type AccountsActResult } from '../../core/account-settings.js';
 import type { ClaudeSignInFailure, ClaudeSignInView } from '../../core/claude-accounts.js';
 import { shortDateTime } from '../../core/clock-words.js';
 import { usedWords } from '../../core/headroom.js';
+import { SAVE_NOTE_CHOICES, saveNoteChoice, SAVE_NOTE_SETTING } from '../../core/save-note.js';
+import { SETTINGS } from '../../core/settings.js';
 import { parseSwitchOfferWindows } from '../../core/switch-offer.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { PlanChip } from './AccountsChip.js';
@@ -41,12 +43,15 @@ export interface AccountsSettingsProps {
     /** The `when_active_account_out` setting as stored (Tynn #1089): `ask` (the default) or `switch`. */
     readonly whenOut?: unknown;
     readonly onSetWhenOut?: ((value: string) => void) | undefined;
+    /** The `tell_agents_to_save` setting as stored (Tynn #1441). */
+    readonly saveNote?: unknown;
+    readonly onSetSaveNote?: ((value: string) => void) | undefined;
     readonly onSwitch?: ((provider: string, choose?: string) => void) | undefined;
     readonly onAct?: ((action: AccountsAction) => Promise<AccountsActResult>) | undefined;
     readonly now?: number | undefined;
 }
 
-export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, whenOut, onSetWhenOut, onSwitch, onAct, now }: AccountsSettingsProps) {
+export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, whenOut, onSetWhenOut, saveNote, onSetSaveNote, onSwitch, onAct, now }: AccountsSettingsProps) {
     const at = now ?? Date.now();
     // Tynn #1084: open, this page asks for readings (under the probe's 15-min rules), and every 5 min while it stays open.
     const act = useRef(onAct);
@@ -77,6 +82,16 @@ export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, wh
                     </div>
                 ) : null}
             </div>
+            {onSetSaveNote ? (
+                <div data-save-note="" className="flex flex-col gap-1 text-xs text-[var(--fg-3)]">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span>Tell agents to save when the limit is nearly used</span>
+                        <MultiSwitch size="sm" className="max-sm:[&_button]:px-1.5" list={SAVE_NOTE_CHOICES.map((c) => ({ value: c.value, label: c.label }))}
+                            value={saveNoteChoice(saveNote)} onValueChange={(v) => onSetSaveNote(v)} aria-label="Tell agents to save when the limit is nearly used" />
+                    </div>
+                    <p>{SETTINGS.find((s) => s.key === SAVE_NOTE_SETTING)?.description}</p>
+                </div>
+            ) : null}
             {snapshot === undefined ? <p className="text-sm text-[var(--fg-3)]">Accounts show once Genie’s host answers.</p> : null}
             {snapshot?.providers.map((p) => (
                 <div key={p.provider} data-settings-accounts-provider={p.provider} className="flex flex-col">
@@ -87,7 +102,7 @@ export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, wh
                             failure={snapshot.signInFailures?.find((x) => x.accountId === a.id)} />)}
                     </ul>
                     {onAct
-                        ? <AddAccount provider={p.provider} onAct={onAct} failures={(snapshot.signInFailures ?? []).filter((f) => (f.provider ?? 'claude') === p.provider && !p.accounts.some((a) => a.id === f.accountId))} />
+                        ? <AddAccount provider={p.provider} clouds={snapshot.clouds} onAct={onAct} failures={(snapshot.signInFailures ?? []).filter((f) => (f.provider ?? 'claude') === p.provider && !p.accounts.some((a) => a.id === f.accountId))} />
                         /* USE ANOTHER ACCOUNT (Tynn #850): naming no account, even with one known. */
                         : <Button type="button" size="xs" variant="ghost" icon="user-plus" data-action="account-use-another" className="self-start" onClick={() => onSwitch?.(p.provider)}>Use another account</Button>}
                     {p.follow && onAct ? <AccountSettingsFollow provider={p.provider} view={p.follow} onAct={onAct} /> : null}
@@ -107,7 +122,7 @@ function usageWords(w: AccountWindowRow, now: number): string {
  * ADD ACCOUNT (Tynn #1181): the popover's form, here. A sign-in that failed for an account that is gone again (it was added for that
  * sign-in) is said here, since it has no row; its Retry carries the name.
  */
-function AddAccount({ provider, onAct, failures }: { provider: string; onAct: NonNullable<AccountsSettingsProps['onAct']>; failures: readonly ClaudeSignInFailure[] }) {
+function AddAccount({ provider, clouds, onAct, failures }: { provider: string; clouds?: boolean | undefined; onAct: NonNullable<AccountsSettingsProps['onAct']>; failures: readonly ClaudeSignInFailure[] }) {
     const [adding, setAdding] = useState(false);
     const [refused, setRefused] = useState<{ action: AccountsAction; reason: string } | null>(null);
     const [asking, setAsking] = useState<{ action: AccountsAction; question: PerUseQuestion } | null>(null);
@@ -119,9 +134,9 @@ function AddAccount({ provider, onAct, failures }: { provider: string; onAct: No
         <div data-settings-add-account="" className="flex flex-col gap-2 py-1 text-xs">
             {refused ? <AccountFailure reason={refused.reason} onRetry={() => act(refused.action)} onDismiss={() => setRefused(null)} mark={{ 'data-account-refused': refused.action.kind }} /> : null}
             {asking ? <PerUseConfirm key={askedOf(asking.action)} question={asking.question} of={askedOf(asking.action)} onCancel={() => setAsking(null)} onConfirm={() => act(confirmedAction(asking.action))} /> : null}
-            {failures.map((f) => <AccountFailure key={f.key} reason={f.reason} onRetry={() => act(f.retry)} onDismiss={() => act({ kind: 'cancel-sign-in', id: f.accountId })} mark={{ 'data-sign-in-failed': f.accountId }} />)}
+            {failures.map((f) => <AccountFailure key={f.key} reason={f.reason} of={f.key} install={f.install} installing={f.installing} onInstall={() => act({ kind: 'install-program', key: f.key })} onRetry={() => act(f.retry)} onDismiss={() => act({ kind: 'cancel-sign-in', id: f.accountId })} mark={{ 'data-sign-in-failed': f.accountId }} />)}
             {adding
-                ? <AddAccountForm provider={provider} onCancel={() => setAdding(false)} onAdd={(action) => { setAdding(false); act(action); }} />
+                ? <AddAccountForm provider={provider} clouds={clouds} onCancel={() => setAdding(false)} onAdd={(action) => { setAdding(false); act(action); }} />
                 : <Button type="button" size="xs" variant="ghost" icon="plus" data-action="account-add" className="self-start" onClick={() => setAdding(true)}>Add account</Button>}
         </div>
     );
@@ -207,16 +222,16 @@ function AccountRow({ account, now, onSwitch, onAct, signIn, failure }: { accoun
             <div className="flex flex-wrap gap-3 pl-7 text-xs text-[var(--fg-3)]">
                 {/* Tynn #1070: an account never read says so; one read lists the windows IT has, and only those. */}
                 {/* Tynn #1084: being read now, or why it could not be; "Check usage now" reads it at once. */}
-                {account.usage?.state === 'reading'
+                {account.cloud ? <CloudAccountTry account={account} onTest={onAct ? () => act({ kind: 'test-account', id: account.id }) : undefined} /> : account.usage?.state === 'reading'
                     ? <span data-account-usage-reading="" {...(account.read === false ? { 'data-account-usage-unknown': '' } : {})}>{account.read === false ? 'Usage unknown · Reading usage…' : 'Reading usage…'}</span>
                     : account.read === false && !usageReadPaid(account) ? <span data-account-usage-unknown="">Usage unknown: not read yet</span> : null}
-                {usageReadPaid(account) ? <PaidUsageRead of={account.id} perUse={account.perUse} unread={account.read === false} reading={account.usage?.state === 'reading'} onCheck={onAct && !signedOut ? () => act({ kind: 'read-usage', provider: account.provider, id: account.id, manual: true }) : undefined} /> : null}
+                {usageReadPaid(account) && !account.cloud ? <PaidUsageRead of={account.id} perUse={account.perUse} unread={account.read === false} reading={account.usage?.state === 'reading'} onCheck={onAct && !signedOut ? () => act({ kind: 'read-usage', provider: account.provider, id: account.id, manual: true }) : undefined} /> : null}
                 {account.usage?.state === 'again' ? <UsageReadAgain /> : null}
                 {/* Signed out is why it could not be read, and the line above says that. */}
                 {account.usage?.state === 'failed' && !signedOut ? <UsageFailureNote code={account.usage.code} reason={account.usage.reason} provider={account.provider} /> : null}
                 {account.windows.map((w) => <span key={w.window} data-account-usage={w.window}><span className="text-[var(--fg-2)]">{w.window}</span> {usageWords(w, now)}</span>)}
             </div>
-            {failure ? <div className="pl-7 text-xs"><AccountFailure reason={failure.reason} onRetry={() => act(failure.retry)} onDismiss={() => act({ kind: 'cancel-sign-in', id: failure.accountId })} mark={{ 'data-sign-in-failed': failure.accountId }} /></div> : null}
+            {failure ? <div className="pl-7 text-xs"><AccountFailure reason={failure.reason} of={failure.key} install={failure.install} installing={failure.installing} onInstall={() => act({ kind: 'install-program', key: failure.key })} onRetry={() => act(failure.retry)} onDismiss={() => act({ kind: 'cancel-sign-in', id: failure.accountId })} mark={{ 'data-sign-in-failed': failure.accountId }} /></div> : null}
             {asking ? <div className="pl-7"><PerUseConfirm key={askedOf(asking.action)} question={asking.question} of={askedOf(asking.action)} onCancel={() => setAsking(null)} onConfirm={() => act(confirmedAction(asking.action))} /></div> : null}
             {refused ? <div className="pl-7 text-xs"><AccountFailure reason={refused.reason} onRetry={retry} onDismiss={() => setRefused(null)} mark={{ 'data-account-refused': refused.kind }} /></div> : null}
         </li>

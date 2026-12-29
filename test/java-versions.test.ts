@@ -1,7 +1,8 @@
+import { JAVA_RECIPES, javaRelease, useJavaList } from './helpers/language-lists.js';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { JAVA_RECIPES, javaArchiveName, javaDownloadUrl, javaRelease, javaReleaseApiUrl, javaShaFromRelease, parseJavaVersion } from '../src/core/java-versions.js';
+import { javaArchiveName, javaDownloadUrl, javaReleaseApiUrl, javaShaFromRelease, parseJavaVersion } from '../src/core/java-versions.js';
 import { installJavaVersion, listJavaVersions, managedJava, removeJavaVersion, type JavaVersionsPorts } from '../src/main/java-versions.js';
 import type { Fetched, PhpVersionsFs } from '../src/main/php-versions.js';
 
@@ -46,7 +47,8 @@ function fakeFs(initial: string[] = []) {
 function ports(opts: { platform?: Os | 'darwin'; hash?: string; javaSays?: string; files?: string[] } = {}) {
     const platform = opts.platform ?? 'linux';
     const os: Os = platform === 'win32' ? 'win32' : 'linux';
-    const release = javaRelease(JAVA_RECIPES[0]!, os)!;
+    useJavaList(os);
+    const release = javaRelease(JAVA_RECIPES[0]!, os);
     const id = release.replace(/^jdk-/, '');
     const disk = fakeFs(opts.files ?? []);
     const ran: string[] = [];
@@ -69,12 +71,7 @@ function ports(opts: { platform?: Os | 'darwin'; hash?: string; javaSays?: strin
 }
 
 describe('what Genie installs', () => {
-    it('the LTS lines, each release pinned per OS; the archive and its url, the way Adoptium names them', () => {
-        expect(JAVA_RECIPES.map((r) => [r.line, javaRelease(r, 'win32'), javaRelease(r, 'linux')])).toEqual([
-            [25, 'jdk-25.0.4.1+1', 'jdk-25.0.5+8'],
-            [21, 'jdk-21.0.12.1+1', 'jdk-21.0.13+9'],
-            [17, 'jdk-17.0.20.1+1', 'jdk-17.0.21+9'],
-        ]);
+    it('the archive and its url, the way Adoptium names them', () => {
         expect(javaArchiveName(25, 'jdk-25.0.5+8', 'linux', 'x64')).toBe('OpenJDK25U-jdk_x64_linux_hotspot_25.0.5_8.tar.gz');
         expect(javaArchiveName(25, 'jdk-25.0.4.1+1', 'win32', 'x64')).toBe('OpenJDK25U-jdk_x64_windows_hotspot_25.0.4.1_1.zip');
         expect(javaArchiveName(21, 'jdk-21.0.13+9', 'linux', 'arm64')).toBe('OpenJDK21U-jdk_aarch64_linux_hotspot_21.0.13_9.tar.gz');

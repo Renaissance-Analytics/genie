@@ -15,7 +15,7 @@ import { AddAccountForm } from './AddAccountForm.js';
 import { LiveBadge, SignInPending, signInWords } from './ClaudeSignIn.js';
 import { PANEL_RECHECK_MS } from '../../core/usage-probe.js';
 import { MoveFreshConfirm } from './MoveFreshConfirm.js';
-import { PaidUsageRead, PerUseBadge, PerUseConfirm, perUseName, usageReadPaid } from './PerUseConfirm.js';
+import { CloudAccountTry, PaidUsageRead, PerUseBadge, PerUseConfirm, perUseName, usageReadPaid } from './PerUseConfirm.js';
 import { askedOf, confirmedAction, isYes, type AccountsAction, type AccountsActResult } from '../../core/account-settings.js';
 import type { ClaudeSignInFailure, ClaudeSignInView } from '../../core/claude-accounts.js';
 import { ProviderLogo, providerName } from './ProviderLogo.js';
@@ -43,6 +43,8 @@ export interface AccountsChipProps {
     readonly signIns?: readonly ClaudeSignInView[] | undefined;
     /** Tynn #1160: the sign-ins that did not finish, both providers', each with its reason and its Retry. */
     readonly signInFailures?: readonly ClaudeSignInFailure[] | undefined;
+    /** This host can add an account on somebody's cloud (Tynn #752). */
+    readonly clouds?: boolean | undefined;
     /** Tynn #1182: Settings → Providers, where what follows a switch is chosen. */
     readonly onOpenSettings?: (() => void) | undefined;
 }
@@ -66,7 +68,7 @@ function tightest(account: AccountView): LiveWindow | null {
     return live.reduce((a, b) => ((b.over ? -1 : b.leftPct) < (a.over ? -1 : a.leftPct) ? b : a));
 }
 
-export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAccountsAct: perform, signIns, signInFailures, onOpenSettings }: AccountsChipProps) {
+export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAccountsAct: perform, signIns, signInFailures, clouds, onOpenSettings }: AccountsChipProps) {
     const [open, setOpen] = useState(false);
     // Tynn #1084: the fresh restart of agents that cannot move is asked first.
     const [askFresh, setAskFresh] = useState(false);
@@ -147,7 +149,9 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
     const signingIn = (id: string): boolean => (signIns ?? []).some((x) => x.accountId === id);
     // The offer's Switch: the account it suggests BY ID (two accounts may share an email).
     const switchToOffer = (): unknown => (onAccountsAct && firstTarget ? onAccountsAct({ kind: 'switch', id: firstTarget.accountId }) : switchTo(offerChoose));
-    const other = (a: AccountView, rank?: number) => <OtherAccount key={a.id} account={a} rank={rank} now={now} action={choose(a)} signingIn={signingIn(a.id)} onCheck={onAccountsAct ? () => onAccountsAct({ kind: 'read-usage', provider, id: a.id, manual: true }) : undefined} />;
+    /** One on somebody's cloud has no usage to read; it is tried instead (Tynn #752). */
+    const ask = (a: AccountView): AccountsAction => (a.cloud ? { kind: 'test-account', id: a.id } : { kind: 'read-usage', provider, id: a.id, manual: true });
+    const other = (a: AccountView, rank?: number) => <OtherAccount key={a.id} account={a} rank={rank} now={now} action={choose(a)} signingIn={signingIn(a.id)} onCheck={onAccountsAct ? () => onAccountsAct(ask(a)) : undefined} />;
     return (
         <span data-accounts-chip-wrap="" className="flex min-w-0 items-center gap-2">
         <Popover placement="bottom-end" open={open} onOpenChange={setOpen}>
@@ -188,7 +192,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
                         <span className="text-[var(--fg-3)]">{name}</span>
                     </div>
                     {adding && onAccountsAct ? (
-                        <AddAccountForm provider={provider} onCancel={() => setAdding(false)} onAdd={(action) => { setAdding(false); void onAccountsAct(action); }} />
+                        <AddAccountForm provider={provider} clouds={clouds} onCancel={() => setAdding(false)} onAdd={(action) => { setAdding(false); void onAccountsAct(action); }} />
                     ) : <>
                     {offer ? (
                         <Callout color="amber" icon={<Icon name="arrow-right-left" size="sm" />} data-switch-offer={offer.id}>
@@ -207,7 +211,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
                         <AccountFailure reason={refused.reason} onRetry={refused.retry && onAccountsAct ? () => { void onAccountsAct?.(refused.retry!); } : undefined} onDismiss={() => setRefused(null)} mark={{ 'data-account-refused': refused.kind }} />
                     ) : null}
                     {onAccountsAct ? (signInFailures ?? []).filter(mine).map((f) => (
-                        <AccountFailure key={f.accountId} reason={f.reason} onRetry={() => { void onAccountsAct(f.retry); }} onDismiss={() => { void onAccountsAct({ kind: 'cancel-sign-in', id: f.accountId }); }} mark={{ 'data-sign-in-failed': f.accountId }} />
+                        <AccountFailure key={f.accountId} reason={f.reason} of={f.key} install={f.install} installing={f.installing} onInstall={() => onAccountsAct({ kind: 'install-program', key: f.key })} onRetry={() => { void onAccountsAct(f.retry); }} onDismiss={() => { void onAccountsAct({ kind: 'cancel-sign-in', id: f.accountId }); }} mark={{ 'data-sign-in-failed': f.accountId }} />
                     )) : null}
                     {(signIns ?? []).filter(mine).map((s) => <SignInPending key={s.accountId} signIn={s} onAct={onAccountsAct} />)}
                     {view.follow?.left && onAccountsAct ? (
@@ -239,7 +243,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
                             ) : null}
                         </Callout>
                     ) : null}
-                    <ActiveAccount account={active} now={now} onCheck={onAccountsAct ? () => onAccountsAct({ kind: 'read-usage', provider, id: active.id, manual: true }) : undefined} onSignIn={onAccountsAct && canSignIn(active) && !signingIn(active.id) ? () => { void onAccountsAct({ kind: 'sign-in', id: active.id }); } : undefined} />
+                    <ActiveAccount account={active} now={now} onCheck={onAccountsAct ? () => onAccountsAct(ask(active)) : undefined} onSignIn={onAccountsAct && canSignIn(active) && !signingIn(active.id) ? () => { void onAccountsAct({ kind: 'sign-in', id: active.id }); } : undefined} />
                     </>}
                 </div>
                 <div data-accounts-pane="others" className="flex w-60 shrink-0 flex-col border-l border-[var(--border-1)] bg-[var(--bg-1)]">
@@ -367,6 +371,7 @@ function BillingChip({ account }: { account: AccountView }) {
 function UsageState({ account, onCheck }: { account: AccountView; onCheck?: (() => unknown) | undefined }) {
     const reading = account.usage?.state === 'reading', paid = usageReadPaid(account);
     const ask = paid && account.live?.signedIn === false ? undefined : onCheck;
+    if (account.cloud) return <CloudAccountTry account={account} onTest={ask} />;
     // The button draws the work; the line does only where there is no button.
     // Being read replaces "not read yet"; a read that failed says why, under "Usage unknown" when the account was never read.
     return (

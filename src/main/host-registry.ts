@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { slugsFor } from '../core/address.js';
+import { AwakeSlugs, slugsFor } from '../core/address.js';
 import { couldBe, type DamagedRow, type Doubt, type LookedFor } from '../core/agent-whereabouts.js';
 import type { AgentId, AgentRecord } from '../core/identity.js';
 import { tynnProjectIdOf } from '../core/issue-watch.js';
@@ -89,6 +89,9 @@ export class HostRegistry {
         return this.#agents.filter((record) => this.workspace(record.workspaceId)?.asleep !== true);
     }
 
+    /** Every agent there is, those in a hibernated workspace too (Tynn #1286). */
+    everyAgent(): readonly AgentRecord[] { return this.#agents; }
+
     /** An agent by its id, in a hibernated workspace too: `find` knows only the awake ones. */
     anyAgent(id: string): AgentRecord | null { return this.#agents.find((a) => a.id === id) ?? null; }
 
@@ -98,6 +101,11 @@ export class HostRegistry {
 
     /** Whether Genie has this agent at all: one asleep in a hibernated workspace is still registered (Tynn #864). Null: it has an entry it cannot read (#866). */
     registered(id: string): boolean | null { return this.#agents.some((a) => a.id === id) || (this.#unread.has(id) ? null : false); }
+
+    /** Off this computer's list for good: its id comes back to no agent. Said only of a list that was read whole; one asleep is on it. */
+    goneForGood(id: string): boolean {
+        return this.#unreadList === null && this.#damaged.length === 0 && this.#unread.size === 0 && !this.#agents.some((a) => a.id === id);
+    }
 
     listWorkspaces(): readonly WorkspaceRecord[] {
         return this.#workspaces.filter((workspace) => workspace.asleep !== true);
@@ -117,8 +125,12 @@ export class HostRegistry {
         const visible = this.listAgents().filter((r) => workspaceScope === undefined || r.workspaceId === workspaceScope);
         if (resolveMailAddress(text, visible, this.workspaceSlugs()).kind !== 'none') return null;
         const asleep = new Set(this.#workspaces.filter((w) => w.asleep === true).map((w) => w.id));
-        const slugs = slugsFor(this.#workspaces.map((w) => ({ id: w.id, path: w.path, name: w.asleep === true ? w.hibernatedName ?? this.#names.get(w.id) ?? folderName(w.path) : this.#names.get(w.id) ?? workspaceNameFor(w.path) })));
-        return hibernatedRecipientRefusal(text, this.#agents, asleep, slugs, workspaceScope);
+        return hibernatedRecipientRefusal(text, this.#agents, asleep, slugsFor(this.#named()), workspaceScope);
+    }
+
+    /** Every workspace by the name its address is made of; a hibernated one by its last, for its folder is not read. */
+    #named(): { id: string; path: string; name: string; asleep: boolean }[] {
+        return this.#workspaces.map((w) => ({ id: w.id, path: w.path, asleep: w.asleep === true, name: w.asleep === true ? w.hibernatedName ?? this.#names.get(w.id) ?? folderName(w.path) : this.#names.get(w.id) ?? workspaceNameFor(w.path) }));
     }
 
     workspace(id: string): WorkspaceRecord | null {
@@ -147,7 +159,7 @@ export class HostRegistry {
         return !w || w.asleep === true || w.defaultAgentAuto === true ? null : w.defaultAgentId ?? null;
     }
 
-    workspaceSlugs(): Map<string, string> {
-        return slugsFor(this.listWorkspaces().map((w) => ({ id: w.id, path: w.path, name: this.#names.get(w.id) ?? workspaceNameFor(w.path) })));
+    workspaceSlugs(): AwakeSlugs {
+        return new AwakeSlugs(this.#named());
     }
 }

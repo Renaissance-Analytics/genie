@@ -49,6 +49,53 @@ fn a_program_is_made_only_by_the_layout() {
     assert_eq!(got, vec!["layout.rs".to_string()], "only layout.rs builds a Program");
 }
 
+/// ONE WAY TO CHANGE state.json (Tynn #1445): `state::change`, which holds the lock from the read to the write. A place
+/// that wrote what it had read earlier could undo what another thread or another `genie` had written since.
+#[test]
+fn state_json_is_changed_only_through_the_one_function_that_holds_its_lock() {
+    let mut changes = 0;
+    for (name, code) in sources() {
+        if name == "state.rs" {
+            assert!(!code.contains("pub fn write"), "state.rs lets nobody write without the lock");
+            continue;
+        }
+        assert!(!code.contains("write_atomic"), "{name} writes state.json itself");
+        for line in code.lines().filter(|l| l.contains("state_file()") || l.contains(r#""state.json""#)) {
+            let fine = line.contains("state::read(") || (name == "layout.rs" && line.contains(r#"self.code.join("state.json")"#)) || (name == "uninstall.rs" && line.contains("remove_file(&roots.state_file()"));
+            assert!(fine, "{name} uses state.json without state::read or state::change: {}", line.trim());
+        }
+        // Under the lock only the change itself: nothing that waits, and not the updates' lock (`busy`), which may be held
+        // when this one is taken and so is never taken inside it.
+        for (at, _) in code.match_indices("state::change(") {
+            changes += 1;
+            let call = call_text(&code[at..]);
+            let what = call.split_once('|').expect("a change is a closure").1;
+            for bad in ["busy", "ctx", "sleep", "host::", "spawn::", "verify_build", "ready_build", "state::read", "retain("] {
+                assert!(!what.contains(bad), "{name}: `{bad}` inside a change of state.json: {call}");
+            }
+        }
+    }
+    assert_eq!(changes, 9, "the places that change state.json, found by this scan");
+}
+
+/// The text of a call, from its name to its closing bracket.
+fn call_text(from: &str) -> &str {
+    let mut depth = 0;
+    for (i, c) in from.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return &from[..=i];
+                }
+            }
+            _ => {}
+        }
+    }
+    from
+}
+
 #[test]
 fn no_shell_no_git_no_path_search() {
     for (name, code) in sources() {

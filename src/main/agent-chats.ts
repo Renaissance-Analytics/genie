@@ -114,6 +114,8 @@ export interface AgentChatsOptions {
     readonly places: (provider: ChatProvider) => { readonly store: string; readonly others: readonly string[] };
     /** Make that account's folder lead to the machine's chats; `free`: nothing runs in it, so what is in the way may be set aside. */
     readonly join: (account: AccountRecord, free: boolean) => void;
+    /** Right before Claude Code goes on with that chat: its file gets a fresh date (Tynn #1286, chat-dates.ts). */
+    readonly fresh?: (threadId: string) => void;
     readonly log: (line: string) => void;
 }
 
@@ -133,6 +135,7 @@ export class AgentChats {
             const into = account.configDir === undefined ? store : join(account.configDir, CHAT_FOLDERS[provider][0]!);
             if (bringChat(provider, id, into, [store, ...others]) === 'brought') this.#o.log('chats: an agent\'s chat was put back where its CLI looks for it');
         });
+        if (provider === 'claude') this.#try('the date of a chat', () => { this.#o.fresh?.(id); });
     }
 
     #try(what: string, run: () => void): void {

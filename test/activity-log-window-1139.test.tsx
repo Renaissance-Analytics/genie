@@ -11,7 +11,7 @@ import { SoundCuesContext } from '../src/renderer/sound-cues-context.js';
 import { useActivityLog, type ActivityLogView } from '../src/renderer/use-activity-log.js';
 
 /*
- * TYNN #1139: THE WINDOW RENDERS THE HOST'S LOG, AND POSTS SEEN / CLEAR / CLEAR ALL TO THE HOST. It keeps no list of its
+ * TYNN #1139: THE WINDOW RENDERS THE HOST'S LOG, AND POSTS WHAT WAS SEEN OR CLEARED TO THE HOST. It keeps no list of its
  * own: what it draws is what the host last answered, a clear changes nothing until the host says the log changed, and a
  * change made in another window (or after the host restarted) is drawn when the host says so.
  */
@@ -24,13 +24,15 @@ function fakeHost(initial: SoundCues) {
     let log: SoundCues = initial;
     const listeners = new Set<() => void>();
     const sees: ActivitySee[] = [];
+    const clears: (readonly string[])[] = [];
     const bridge: ActivityLogBridge = {
         list: vi.fn(async () => log),
         see: vi.fn(async (what: ActivitySee) => { sees.push(what); return true; }),
+        clear: async (ids) => { clears.push(ids); return { ok: true }; },
         subscribe: (onChange) => { listeners.add(onChange); onChange(); return () => { listeners.delete(onChange); }; },
     };
     return {
-        bridge, sees,
+        bridge, sees, clears,
         set: (next: SoundCues) => { log = next; },
         changed: async () => { await act(async () => { for (const l of [...listeners]) l(); await Promise.resolve(); }); },
         listening: () => listeners.size,
@@ -44,7 +46,7 @@ afterEach(() => { act(() => root?.unmount()); host?.remove(); root = null; host 
 let view: ActivityLogView | null = null;
 function Probe({ log }: { log: ActivityLogBridge | undefined }) {
     view = useActivityLog(log);
-    return <SoundCuesContext.Provider value={{ cues: view.cues, osAgentId: null, onSee: (ids) => view!.see({ ids }), onSeeAll: () => view!.see({ all: true }) }}><ActivityTab /></SoundCuesContext.Provider>;
+    return <SoundCuesContext.Provider value={{ cues: view.cues, osAgentId: null, onSee: (ids) => view!.see({ ids }), onClear: view.clear }}><ActivityTab /></SoundCuesContext.Provider>;
 }
 async function draw(log: ActivityLogBridge | undefined) {
     host = document.createElement('div');
@@ -64,19 +66,19 @@ describe('the window renders the host\'s log', () => {
         expect(host!.querySelector('[data-activity-row][data-cue-seen="false"]')).not.toBeNull();
     });
 
-    it('a Clear is POSTED to the host and changes nothing here until the host says its log changed', async () => {
+    it('a Clear is POSTED to the host and changes nothing here until the host has it in its log', async () => {
         const h = fakeHost([row('r1', false)]);
         await draw(h.bridge);
         await act(async () => { (host!.querySelector('[data-activity-clear]') as HTMLButtonElement | null)?.click(); await Promise.resolve(); });
-        expect(h.sees).toEqual([{ ids: ['r1'] }]);
+        expect(h.clears).toEqual([['r1']]);
         // No second source of truth: the window still draws what the host last said.
-        expect(view!.cues.map((c) => c.seen)).toEqual([false]);
-        h.set([row('r1', true)]);
+        expect(view!.cues.map((c) => c.cleared)).toEqual([undefined]);
+        h.set([row('r1', true, { cleared: true })]);
         await h.changed();
-        expect(view!.cues.map((c) => c.seen)).toEqual([true]);
+        expect(view!.cues.map((c) => c.cleared)).toEqual([true]);
     });
 
-    it('Clear all is posted as one see of everything', async () => {
+    it('a see of everything is posted as one', async () => {
         const h = fakeHost([row('r2', false, { at: NOW - 1000 }), row('r1', false, { at: NOW - 2000, kind: 'flowdone' })]);
         await draw(h.bridge);
         act(() => { view!.see({ all: true }); });
@@ -126,7 +128,7 @@ describe('the wiring: App keeps no cue list of its own', () => {
         expect(app).toMatch(/activityLog\.see\(\{ route \}\)/);
         expect(app).toMatch(/activityLog\.see\(\{ agentId: id \}\)/);
         expect(app).toMatch(/onSee: \(ids: readonly string\[\]\) => activityLog\.see\(\{ ids \}\)/);
-        expect(app).toMatch(/onSeeAll: \(\) => activityLog\.see\(\{ all: true \}\)/);
+        expect(app).toMatch(/onClear: activityLog\.clear,/);
     });
     it('the test VMs\' probe doors hand their events to genie-host\'s recorder, as a real event reaches it', () => {
         expect(app).toMatch(/activityLog\?\.probe\?\.\(\{ action \}\)/);

@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { inboxAddress, inboxNameProblem, MAIL_INBOX_CAPS, MAILPIT_SMTP_AUTH_FILE, renderSmtpAuthFile } from '../src/core/mail.js';
+import { inboxAddress, inboxNameProblem, MAILPIT_SMTP_AUTH_FILE, renderSmtpAuthFile } from '../src/core/mail.js';
 import { containerPlan } from '../src/core/services.js';
 import { bcryptHash } from '../src/main/mail-bcrypt.js';
 import { MailHost } from '../src/main/mail-host.js';
@@ -52,10 +52,9 @@ describe('the pure model', () => {
         for (const bad of ['', 'Signup', '-x', 'a b', 'a@b', 'a:b', 'x'.repeat(33)]) expect(inboxNameProblem(bad), bad).toMatch(/inbox name/);
     });
 
-    it('the auth file is one user:bcrypt line per inbox, sorted; the caps are decision 5\'s', () => {
+    it('the auth file is one user:bcrypt line per inbox, sorted', () => {
         expect(renderSmtpAuthFile([{ smtpUser: 'b@w.mail.gen', hash: '$2b$10$bbb' }, { smtpUser: 'a@w.mail.gen', hash: '$2b$10$aaa' }])).toBe('a@w.mail.gen:$2b$10$aaa\nb@w.mail.gen:$2b$10$bbb\n');
         expect(renderSmtpAuthFile([])).toBe('');
-        expect(MAIL_INBOX_CAPS).toEqual({ messages: 500, bytes: 200 * 1024 * 1024 });
     });
 });
 

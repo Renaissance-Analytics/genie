@@ -185,6 +185,32 @@ describe('what the person chooses, Genie does', () => {
         expect([git('ls-files'), saved()]).toEqual(['', 1]);
     });
 
+    it('more goes than was said: the button keeps its own words, and says Retry only once the same thing did not work (Tynn #1225)', async () => {
+        await mkdir(inShop('.ai/compliance/reports'), { recursive: true });
+        await writeFile(inShop(PROFILE), '{"version":1,"answers":{}}');
+        git('add', '.');
+        await writeFile(inShop('.ai/compliance/reports/old.md'), 'old');
+        await page();
+        await warned();
+        expect(warning()!.textContent).not.toContain('with the reports already in git');
+        git('add', '.ai/compliance/reports/old.md');
+        const why = () => at('[data-waiting-failed]')?.textContent ?? '', button = () => at(option('untrack'))!;
+        const icon = button().querySelector('svg')?.outerHTML;
+        await click(option('untrack'));
+        await until('it comes back', () => why().includes('they would go too') && warning()!.textContent!.includes('with the reports already in git'));
+        expect([options(), button().getAttribute('aria-label'), button().querySelector('svg')?.outerHTML === icon]).toEqual([['Take out of git', 'Write anyway', 'Don’t save'], null, true]);
+        expect([git('ls-files').includes('old.md'), saved()]).toEqual([true, 0]);
+        // Agreed to now, and git is at work elsewhere: that did not work, and nothing else would go.
+        await writeFile(inShop('.git/index.lock'), '');
+        await click(option('untrack'));
+        await until('it did not work', () => why().includes('Git did not take these files out'));
+        expect([options(), button().getAttribute('aria-label')]).toEqual([['Retry', 'Write anyway', 'Don’t save'], 'Retry: Take out of git']);
+        await rm(inShop('.git/index.lock'));
+        await click(option('untrack'));
+        await until('it is saved', () => at('[data-compliance-settled="untrack"]') !== null);
+        expect([git('ls-files'), saved()]).toEqual(['', 1]);
+    });
+
     it('taken out where `.ai` is a repository of its own, the page names the folder the warning named', async () => {
         await mkdir(inShop('.ai/compliance'), { recursive: true });
         await writeFile(inShop(PROFILE), '{"version":1,"answers":{}}');

@@ -243,7 +243,7 @@ pub fn install_from(roots: &Roots, options: &InstallOptions, keys: &[VerifyingKe
 /// `install_from`, saying how far it is: every manifest is checked first, then each package unpacks.
 pub fn install_from_with(roots: &Roots, options: &InstallOptions, keys: &[VerifyingKey], progress: &mut dyn FnMut(Progress)) -> Result<Vec<Installed>, String> {
     sweep(roots);
-    let mut st = state::read(&roots.state_file())?;
+    let st = state::read(&roots.state_file())?;
     let mut tracks: Vec<Track> = options.profile.tracks().to_vec();
     if cfg!(unix) && find_package(&options.from, Track::Launcher).is_ok() {
         tracks.push(Track::Launcher);
@@ -253,6 +253,7 @@ pub fn install_from_with(roots: &Roots, options: &InstallOptions, keys: &[Verify
         checked.push(check_package(roots, options, keys, &st, *track)?);
     }
     host_ships_with_its_client(&checked, &st)?;
+    let _held = state::held(roots, "install");
     progress(Progress::Checked { files: checked.iter().map(|c| c.manifest.files.len()).sum() });
     let mut staged: Vec<Staged> = Vec::new();
     for c in checked {
@@ -276,14 +277,28 @@ pub fn install_from_with(roots: &Roots, options: &InstallOptions, keys: &[Verify
             }
             return Err(format!("{} {} could not be put in place: {e}", s.track.as_str(), s.manifest.build));
         }
-        st.point(s.track.as_str(), &s.manifest.build, &options.channel);
         keys::learn_next_key(roots, &s.manifest)?;
         done.push(Installed { track: s.track, build: s.manifest.build.clone() });
     }
-    st.profile = Some(options.profile.as_str().to_string());
-    state::write_atomic(&roots.state_file(), &st).map_err(|e| format!("state.json could not be written: {e}"))?;
+    // Only what was installed here is changed, in the state as it is by now: another `genie` may have applied an update while
+    // this one unpacked (Tynn #1445). A track that somebody moved since this one read the state, to a newer build, stays there.
+    let at_start = st;
+    let _pointed = state::change(roots, "installed", |st| {
+        st.profile = Some(options.profile.as_str().to_string());
+        let mut pointed = Vec::new();
+        for d in &done {
+            let now = st.installed(d.track.as_str());
+            let moved = now != at_start.installed(d.track.as_str());
+            let newer = now.map_or(false, |c| compare_track_builds(&c, &d.build) == std::cmp::Ordering::Greater);
+            if !(moved && newer) {
+                st.point(d.track.as_str(), &d.build, &options.channel);
+                pointed.push(d.track);
+            }
+        }
+        Ok(pointed)
+    })?;
     #[cfg(unix)]
-    if let Some(l) = done.iter().find(|d| d.track == Track::Launcher) {
+    if let Some(l) = done.iter().find(|d| d.track == Track::Launcher && _pointed.contains(&d.track)) {
         crate::desktop::write_entries(roots, &l.build)?;
     }
     Ok(done)

@@ -3,13 +3,14 @@ import { fileURLToPath } from 'node:url';
 import { OLD_WORDS, type Allow } from './helpers/tynn-cutover-guard.js';
 
 /**
- * WHERE THE CUTOVER GUARD LETS A RETIRED WORD STAND (PM GC-5, Tynn #1101; coordinator rulings 2026-12-16). Only four
+ * WHERE THE CUTOVER GUARD LETS A RETIRED WORD STAND (PM GC-5, Tynn #1101; coordinator rulings 2026-12-16). Only five
  * categories, each as exact tokens in named files, never a glob:
  *  (a) the work-in-progress keys and fields the pinned contracts name, read from them here, so a key the contract drops
  *      stops being allowed;
  *  (b) the Rules page's labels for them, in the Rules panel only;
  *  (c) the pull board's one WIP meter, in the board's panel and core only;
- *  (d) 'wish' as an issue source VALUE exchanged with Tynn (never shown: test/tynn-cutover-source-guard.test.tsx).
+ *  (d) 'wish' as an issue source VALUE exchanged with Tynn (never shown: test/tynn-cutover-source-guard.test.tsx);
+ *  (e) no word at all: letters inside a published key.
  * Anything else the guard finds is the old model, to be removed, not listed here.
  */
 const read = (rel: string) => JSON.parse(readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')) as Record<string, unknown>;
@@ -62,5 +63,10 @@ export const CUTOVER_ALLOW: readonly Allow[] = [
         files: ['src/core/tynn-issues.ts'],
         reason: '(d) an issue source value Tynn sends and filters by (workspace-ux issues.source); never shown to a person',
         tokens: surfaceTokens('issues'),
+    },
+    {
+        files: ['src/core/php-composer.ts'],
+        reason: '(e) letters inside the release key Composer publishes (base64); the key stands as it was published',
+        tokens: ['sHEq5ynIXd5lhv6tC5PBdHlWipDK'],
     },
 ];

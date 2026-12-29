@@ -20,6 +20,10 @@ export const COUNCIL_CHANGE_PREFIX = `${COUNCIL_DECK_PREFIX}change:`;
 export const isCouncilChange = (id: string): boolean => id.startsWith(COUNCIL_CHANGE_PREFIX);
 /** Which request such a card is of, whatever it says now. */
 export const councilChangeRequest = (id: string): string | null => (isCouncilChange(id) ? id.slice(COUNCIL_CHANGE_PREFIX.length).split(':')[0]! : null);
+/** An agent's request for a new council (council-request.ts); its id goes on the same way. */
+export const COUNCIL_ASK_PREFIX = `${COUNCIL_DECK_PREFIX}ask:`;
+export const isCouncilAsk = (id: string): boolean => id.startsWith(COUNCIL_ASK_PREFIX);
+export const councilAskRequest = (id: string): string | null => (isCouncilAsk(id) ? id.slice(COUNCIL_ASK_PREFIX.length).split(':')[0]! : null);
 /** The changes such a card shows up to here are never folded away; those after them are, and then it says how many. Kept here: a window reads it. */
 export const CHANGES_ALWAYS_SHOWN = 5;
 /** Its label for what the asker wants for itself, whatever it is. */
@@ -30,8 +34,8 @@ export const OPEN_VOTES = 'Open votes';
 export const WHAT_YOU_DECIDE = 'What you decide';
 /** The same item after an answer that did not go through: the person just pressed it, so it is not news (alert-diff.ts). */
 export const isCouncilAnswerAgain = (id: string): boolean => /^council_.+~\d+$/.test(id);
-/** The id it was first shown under: an answer that did not go through does not make it another item, nor does a council that changed under a request. */
-export const firstCouncilDeckId = (id: string): string => (isCouncilChange(id) ? `${COUNCIL_CHANGE_PREFIX}${councilChangeRequest(id)}` : isCouncilAnswerAgain(id) ? id.slice(0, id.lastIndexOf('~')) : id);
+/** The id it was first shown under: an answer that did not go through does not make it another item, nor does a request that says something else now: its council changed, or the person changed a vote weight on it. */
+export const firstCouncilDeckId = (id: string): string => (isCouncilChange(id) ? `${COUNCIL_CHANGE_PREFIX}${councilChangeRequest(id)}` : isCouncilAsk(id) ? `${COUNCIL_ASK_PREFIX}${councilAskRequest(id)}` : isCouncilAnswerAgain(id) ? id.slice(0, id.lastIndexOf('~')) : id);
 
 export const COUNCIL_APPROVE = 'approve';
 export const COUNCIL_REJECT = 'reject';

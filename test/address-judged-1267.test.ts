@@ -18,6 +18,8 @@ const PRESSES: readonly { readonly file: string; readonly has: string; readonly 
     { file: 'renderer/App.tsx', has: "window.history.replaceState(null, '', window.location.pathname)", why: 'the phone takes its spent PIN out of the address, before it draws a page' },
     { file: 'renderer/App.tsx', has: "onSelectWorkspace={(workspaceId) => { window.history.replaceState(", why: 'the person picked a workspace on the phone' },
 ];
+/** The address stays as it is: the workspace's id is put beside it (Tynn #1371). */
+const BESIDE = { file: 'renderer/window-address.ts', has: "window.history.replaceState({ ...(typeof beside === 'object' ? beside : null), genieAt: place }, '');" };
 const ITSELF = { file: 'renderer/window-address.ts', has: 'window.location.replace(`#${next}`);' };
 
 const files = readdirSync(SRC, { recursive: true, encoding: 'utf8' }).filter((f) => /\.(?:ts|tsx)$/.test(f)).map((f) => f.split(sep).join('/'));
@@ -27,13 +29,13 @@ const linesWith = (what: RegExp) => files.flatMap((file) => readFileSync(join(SR
 
 describe('what replaces the window’s address', () => {
     it('goes through replaceAddress, or is a press named here', () => {
-        const allowed = [ITSELF, ...PRESSES];
+        const allowed = [ITSELF, BESIDE, ...PRESSES];
         expect(linesWith(REPLACES).filter(({ file, line }) => !allowed.some((a) => a.file === file && line.includes(a.has)))).toEqual([]);
     });
 
     it('each one named here is there, once', () => {
         const found = linesWith(REPLACES);
-        for (const a of [ITSELF, ...PRESSES]) expect(found.filter(({ file, line }) => file === a.file && line.includes(a.has)), a.has).toHaveLength(1);
+        for (const a of [ITSELF, BESIDE, ...PRESSES]) expect(found.filter(({ file, line }) => file === a.file && line.includes(a.has)), a.has).toHaveLength(1);
     });
 
     it('its judge reads the address it is given', () => {

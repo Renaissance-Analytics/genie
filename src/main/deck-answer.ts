@@ -55,8 +55,8 @@ export interface DeckAnswerPorts {
     readonly accountStays?: { dismiss(id: string): boolean };
     /** A Playwright install Genie could not finish (Tynn #846): Retry installs it again, Dismiss puts it away. */
     readonly playwrightNotices?: { retry(id: string): Promise<boolean>; dismiss(id: string): boolean };
-    /** A PHP security patch Genie installed by itself, or could not (Tynn #1066): Dismiss puts it away. */
-    readonly phpPatchNotices?: { dismiss(id: string): boolean };
+    /** A PHP security patch Genie installed by itself, or could not (Tynn #1066): Dismiss puts it away; its other button installs the runtime it needs (Tynn #1437). */
+    readonly phpPatchNotices?: { dismiss(id: string): boolean; installRuntime?(id: string): Promise<boolean> };
     /** A security alert Genie raised (Tynn #1118): Dismiss puts it away. Its Open uses `openExternal`. */
     readonly securityNotices?: { dismiss(id: string): boolean };
     /** What this host could not restore (Tynn #419; attach-host.ts): the item's action or Dismiss; a refusal is thrown in words. */
@@ -69,6 +69,8 @@ export interface DeckAnswerPorts {
     readonly saveChat?: (agentId: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
     /** A turn Genie ended as stalled (Tynn #855): Stop or Restart the agent, or Dismiss; `false` when there is no such item. */
     readonly stalledTurns?: { act(agentId: string, action: 'stop' | 'restart' | 'dismiss'): Promise<boolean> };
+    /** What genie-host survived (Tynn #1362), as this caller is shown it; absent or undefined = this caller has none and may dismiss none. */
+    readonly hostErrors?: { items(): readonly DeckItem[]; dismiss(id: string): boolean } | undefined;
     /** `deckItems`: the window's own record of them, the items an answer to one is resolved against (Tynn #861). */
     readonly mainErrors?: { deckItems?(): readonly DeckItem[] | Promise<readonly DeckItem[]>; dismiss(id: string): boolean | Promise<boolean>; retryHostCopy?(id: string): Promise<{ ok: true } | { ok: false; reason: string }>; openLog?(id?: string): Promise<string | null>; report?(id: string): Promise<string | null>; openUpdates?(id: string): Promise<string | null> };
 }
@@ -83,6 +85,8 @@ async function ownItem(ports: DeckAnswerPorts, id: unknown): Promise<DeckItem | 
     if (typeof id !== 'string' || id === '') return null;
     const own = ports.deckItems().find((i) => i.id === id);
     if (own) return own;
+    const hosts = ports.hostErrors?.items().find((i) => i.id === id);
+    if (hosts) return hosts;
     // Genie's own record of an error its window's process caught (main-errors.ts) is that process's, asked of it.
     const errors = ports.mainErrors?.deckItems ? await ports.mainErrors.deckItems() : [];
     return (Array.isArray(errors) ? errors : []).find((i) => i.id === id) ?? null;
@@ -245,6 +249,10 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
         case 'dismiss-php-patch':
             if (!ports.phpPatchNotices?.dismiss(command.id)) throw new Error(`no PHP update item ${command.id}`);
             break;
+        case 'php-patch-runtime':
+            // What it came to is on the item: the release is installed, or why the runtime is not.
+            if (!(await ports.phpPatchNotices?.installRuntime?.(command.id))) throw new Error(`no PHP update item ${command.id} waits for the runtime`);
+            break;
         case 'answer-compliance':
             if (!ports.complianceDoor) throw new Error('only someone with full control of this Genie can answer this');
             await ports.complianceDoor.answer(command.id, command.optionId);
@@ -288,6 +296,21 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
             // Read, and put aside. Refused with its reason when nothing is wired or the item is already gone.
             if (!ports.mainErrors) throw new Error('the main process’s error record is not wired into this Genie; nothing was dismissed');
             if (!await ports.mainErrors.dismiss(command.id)) throw new Error(`no recorded error ${command.id}`);
+            break;
+        case 'dismiss-host-error':
+            // The host's own record, put away for everyone who sees it (Tynn #1362).
+            if (!ports.hostErrors?.dismiss(command.id)) throw new Error(DECK_ITEM_GONE);
+            break;
+        case 'open-host-log': {
+            if (!ports.mainErrors?.openLog) throw new Error(NEEDS_WINDOW('opening the log'));
+            const failed = await ports.mainErrors.openLog(command.id);
+            if (failed !== null) throw new Error(`Genie could not open the log: ${failed}`);
+            break;
+        }
+        case 'report-host-error':
+            // The draft, in the person's browser, from the window they clicked in. On another machine that window opens it itself (renderer/opened-here.ts).
+            if (!ports.openExternal) throw new Error(NEEDS_WINDOW('opening an issue draft'));
+            await ports.openExternal(command.url);
             break;
         case 'retry-host-copy': {
             // The copy is made by the window that starts the host; its failure comes back in words (Tynn #693).
