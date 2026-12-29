@@ -112,6 +112,9 @@ describe('a helper that comes back', { timeout: 30_000 }, () => {
         pass(60 * MINUTE);
         await restart();
         expect(await asked()).toContain('n1');
+        pass(MINUTE / 2);
+        expect(chat()).toEqual([]);
+        expect(list()).toEqual([]);
         answers(helper('n1', 'Read the log', 'h1'));
         pass(60 * MINUTE);
         expect(list()).toEqual(['Fix the links: waits, finished']);
