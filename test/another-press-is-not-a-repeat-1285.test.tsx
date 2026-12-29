@@ -126,7 +126,9 @@ describe('a form', () => {
             adding={{ kind: 'service', workspaceId: 'w', problems: [], consent: null, defaults: { workspaceId: 'w', engine: 'postgres', major: '17', scope: 'dedicated' } } as never} />,
             <HostingSurface tab="services" workspaces={workspaces} onAction={onAction} onNavigate={() => {}} data={data({ hosting: none, services: { instances: [], updating: null, docker: null, adding: null } })} />, 'services.create'],
     };
-    const send = (form: string) => act(async () => { const el = host.querySelector<HTMLFormElement>(`form[data-form="${form}"]`); if (!el) throw new Error(`no form ${form}`); el.requestSubmit(); await settle(); });
+    /** The one a person sees: another workspace's may be put aside. */
+    const seen = (form: string) => [...host.querySelectorAll<HTMLFormElement>(`form[data-form="${form}"]`)].find((el) => el.closest('[hidden]') === null) ?? null;
+    const send = (form: string) => act(async () => { const el = seen(form); if (!el) throw new Error(`no form ${form}`); el.requestSubmit(); await settle(); });
     const sent = (kind: string) => asked.filter((action) => action.kind === kind).length;
 
     it.each(Object.keys(FORMS))('for %s, sent by a double click, is sent once', async (name) => {
@@ -150,18 +152,40 @@ describe('a form', () => {
         refuses = null; await send(form);
         expect(why()).toBeNull();
     });
-    it.each(['a site', 'an engine'])('for %s: refused in one workspace and then opened for another, it says nothing of the first', async (name) => {
-        const [form, opened, , kind] = FORMS[name]!, one = opened as ReactElement<{ adding: object }>, no = () => host.querySelector('[data-form-refused]')?.textContent ?? null;
+    const TYPED: Record<string, string> = { 'a site': 'name', 'an engine': 'major' };
+    type Opened = ReactElement<{ adding: object }>;
+    const opens = (name: string, workspaceId: string) => { const one = FORMS[name]![1] as Opened; return cloneElement(one, { adding: { ...one.props.adding, workspaceId, repoPath: `/${workspaceId}` } }); };
+    const field = (name: string) => seen(FORMS[name]![0])?.elements.namedItem(TYPED[name]!) as HTMLInputElement;
+    const type = (name: string, text: string) => act(async () => { const el = field(name); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, text); el.dispatchEvent(new Event('input', { bubbles: true })); await settle(); });
+    const no = (name: string) => seen(FORMS[name]![0])?.querySelector('[data-form-refused]')?.textContent ?? null;
+    it.each(Object.keys(TYPED))('for %s: refused in one workspace and then opened for another, it says nothing of the first', async (name) => {
+        const [form, , , kind] = FORMS[name]!;
         refuses = 'docs.gen is taken';
-        await show(one); await send(form); expect(no()).toBe('docs.gen is taken');
-        await show(cloneElement(one, { adding: { ...one.props.adding, workspaceId: 'v', repoPath: '/v' } }));
-        expect(no()).toBeNull();
+        await show(opens(name, 'w')); await send(form); expect(no(name)).toBe('docs.gen is taken');
+        await show(opens(name, 'v')); expect(no(name)).toBeNull();
         await send(form); expect(sent(kind)).toBe(2);
+    });
+    it.each(Object.keys(TYPED))('for %s: what was typed for one workspace is not in the form of another, and is there again on the way back', async (name) => {
+        const [form, , closed] = FORMS[name]!, offered = (await show(opens(name, 'w')), field(name).value);
+        await type(name, 'mine'); refuses = 'not now'; await send(form);
+        await show(opens(name, 'v')); expect(field(name).value).toBe(offered);
+        await type(name, 'other');
+        await show(opens(name, 'w')); expect([field(name).value, no(name)]).toEqual(['mine', 'not now']);
+        await show(opens(name, 'v')); expect(field(name).value).toBe('other');
+        // Closed: that one begins anew, and the one put aside is not touched by it.
+        await show(closed); expect(seen(form)).toBeNull();
+        await show(opens(name, 'v')); expect(field(name).value).toBe(offered);
+        await show(opens(name, 'w')); expect(field(name).value).toBe('mine');
+    });
+    it('an engine half filled in is there again when a site was added in between', async () => {
+        await show(opens('an engine', 'w')); await type('an engine', '16');
+        await show(opens('a site', 'w')); expect([seen('add-service'), seen('add-site') === null]).toEqual([null, false]);
+        await show(opens('an engine', 'w')); expect(field('an engine').value).toBe('16');
     });
     it('CONTROL: the no of a site is not said at an engine', async () => {
         refuses = 'docs.gen is taken';
-        await show(FORMS['a site']![1]); await send('add-site'); await show(FORMS['an engine']![1]);
-        expect(host.querySelector('form[data-form="add-service"]')).not.toBeNull(); expect(host.querySelector('[data-form-refused]')).toBeNull();
+        await show(FORMS['a site']![1]); await send('add-site'); expect(no('a site')).toBe('docs.gen is taken'); await show(FORMS['an engine']![1]);
+        expect(seen('add-service')).not.toBeNull(); expect(no('an engine')).toBeNull();
     });
     it.each(Object.keys(FORMS))('CONTROL: for %s, closed and opened anew while the first is under way, is another one', async (name) => {
         const [form, opened, closed, kind] = FORMS[name]!;
