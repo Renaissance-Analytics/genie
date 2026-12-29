@@ -18,9 +18,25 @@ interface Press<K extends Kind> {
     readonly thing?: 'flow' | 'site' | 'proc' | 'service';
     /** It starts the thing: a Stop pressed while it still waits its turn takes it back. */
     readonly starts?: true;
+    /**
+     * WHAT IT WAITS FOR (Tynn #1369): the lanes it takes, and only what was asked before it in one of them holds it up. Written for every
+     * kind: `NONE` for what disturbs nothing. The Toolchain's own work takes its lanes where every door to it meets
+     * (main/toolchain-lanes.ts), so here it takes none.
+     */
+    readonly lanes: Lanes<K>;
     /** Which one it is about. Only ids: never a value, a path, a text, a code or a form. What is said of them is a mark (markOf). */
     readonly ids?: (action: Of<K>) => readonly (string | number | null | undefined)[];
 }
+
+type Lanes<K extends Kind> = readonly string[] | ((action: Of<K>) => readonly string[]);
+/** Beside anything. */
+const NONE: readonly string[] = [];
+/** The Toolchain takes its own. */
+const TOOLS = NONE;
+const on = (...lanes: readonly string[]) => lanes;
+/** This window's own, and no other's (features-host.ts). */
+const OWN = 'own ';
+const own = (lane: string) => [`${OWN}${lane}`];
 
 const quiet = { quiet: true } as const;
 const once = { once: true } as const;
@@ -39,176 +55,180 @@ const removes = { ...once, ...version };
  * kind without a row does not compile.
  */
 export const FEATURE_PRESSES = {
-    'mail.list': quiet,
-    'mail.read': quiet,
-    'mail.pictures': quiet,
-    'mail.source': quiet,
-    'mail.file': quiet,
-    'mail.setUp': { long: true },
-    'mail.whose': quiet,
+    // What waits is taken back, and what runs is ended, by whoever may change things here: never by waiting.
+    'work.takeBack': { ...quiet, now: true, lanes: NONE },
+    'work.end': { ...quiet, now: true, lanes: NONE },
+    'mail.list': { ...quiet, lanes: NONE },
+    'mail.read': { ...quiet, lanes: NONE },
+    'mail.pictures': { ...quiet, lanes: NONE },
+    'mail.source': { ...quiet, lanes: NONE },
+    'mail.file': { ...quiet, lanes: NONE },
+    'mail.setUp': { long: true, lanes: on('genie-mail') },
+    'mail.whose': { ...quiet, lanes: NONE },
     // In whatever order they were picked.
-    'mail.delete': { ids: (a) => [...a.ids].sort() },
-    'mail.readAll': {},
-    'issueWatch.refresh': workspace,
-    'storage.measure': workspace,
-    'storage.trash': { ids: (a) => [a.workspaceId, a.itemId] },
-    'storage.restore': { ids: (a) => [a.workspaceId, a.trashId] },
-    'storage.cleanUp': { ...workspace, long: true },
-    'storage.emptyTrash': { ...once, ...workspace, long: true },
-    'issueWatch.setRepo': { ids: (a) => [a.workspaceId, a.owner, a.repo] },
-    'whatsNew.show': quiet,
-    'safeMode.leave': {},
-    'hangNotice.dismiss': {},
-    'rendererNotice.dismiss': {},
-    'hangNotice.stopAll': {},
-    'whatsNew.close': {},
-    'knowledge.search': quiet,
-    'knowledge.openAdd': quiet,
-    'knowledge.cancelForm': quiet,
-    'knowledge.create': once,
-    'flows.arm': flow,
-    'flows.disarm': flow,
-    'flows.remove': flow,
-    'flows.runNow': { ...once, ...flow, starts: true },
+    'mail.delete': { ids: (a) => [...a.ids].sort(), lanes: on('genie-mail') },
+    'mail.readAll': { lanes: on('genie-mail') },
+    'issueWatch.refresh': { ...workspace, lanes: (a) => [`issues ${a.workspaceId}`] },
+    'storage.measure': { ...workspace, lanes: (a) => [`storage ${a.workspaceId}`] },
+    'storage.trash': { ids: (a) => [a.workspaceId, a.itemId], lanes: (a) => [`storage ${a.workspaceId}`] },
+    'storage.restore': { ids: (a) => [a.workspaceId, a.trashId], lanes: (a) => [`storage ${a.workspaceId}`] },
+    'storage.cleanUp': { ...workspace, long: true, lanes: (a) => [`storage ${a.workspaceId}`] },
+    'storage.emptyTrash': { ...once, ...workspace, long: true, lanes: (a) => [`storage ${a.workspaceId}`] },
+    'issueWatch.setRepo': { ids: (a) => [a.workspaceId, a.owner, a.repo], lanes: (a) => [`issues ${a.workspaceId}`] },
+    'whatsNew.show': { ...quiet, lanes: own('news') },
+    'safeMode.leave': { lanes: on('notices') },
+    'hangNotice.dismiss': { lanes: on('notices') },
+    'rendererNotice.dismiss': { lanes: own('notice') },
+    'hangNotice.stopAll': { lanes: on('notices') },
+    'whatsNew.close': { lanes: own('news') },
+    'knowledge.search': { ...quiet, lanes: own('knowledge') },
+    'knowledge.openAdd': { ...quiet, lanes: own('knowledge') },
+    'knowledge.cancelForm': { ...quiet, lanes: own('knowledge') },
+    'knowledge.create': { ...once, lanes: on('knowledge') },
+    'flows.arm': { ...flow, lanes: (a) => [`flow ${a.flowId}`] },
+    'flows.disarm': { ...flow, lanes: (a) => [`flow ${a.flowId}`] },
+    'flows.remove': { ...flow, lanes: (a) => [`flow ${a.flowId}`] },
+    'flows.runNow': { ...once, ...flow, starts: true, lanes: (a) => [`flow ${a.flowId}`] },
     // The run's own pill shows it in every window (FlowPills.tsx).
-    'flows.stop': { ...flow, quiet: true, now: true },
-    'flows.resumeLimit': flow,
-    'flows.add': quiet,
-    'flows.cancelForm': quiet,
-    'flows.create': once,
-    'flows.edit': { ...flow, quiet: true },
-    'flows.save': flow,
-    'flows.openEditor': { ids: (a) => [a.flowId, a.run], quiet: true },
-    'flows.newFlow': { ...workspace, quiet: true },
-    'flows.saveGraph': { ...once, ids: (a) => [a.workspaceId, a.flowId] },
-    'hosting.addSite': { ...workspace, quiet: true },
-    'hosting.cancelForm': quiet,
-    'hosting.createSite': { ...once, ...workspace },
-    'hosting.trustCertificate': {},
-    'hosting.syncHosts': {},
-    'hosting.setUpReach': {},
-    'hosting.retryFrontDoor': {},
-    'hosting.startSite': { ...site, starts: true },
-    'hosting.stopSite': { ...site, now: true },
-    'hosting.removeSite': site,
-    'hosting.restartSite': { ...once, ...site, starts: true },
-    'hosting.openSite': { ...site, quiet: true },
-    'hosting.openInYourBrowser': { ids: (a) => ['siteId' in a ? a.siteId : a.host] },
-    'hosting.editSite': { ...site, quiet: true },
-    'hosting.updateSite': site,
-    'hosting.restartProcess': { ...once, ...proc, starts: true },
-    'hosting.stopProcess': { ...proc, now: true },
-    'hosting.createProcess': { ...once, ...workspace },
-    'hosting.runScheduledNow': { ...once, ...proc, starts: true },
-    'hosting.enableSchedule': proc,
-    'hosting.pauseSchedule': proc,
-    'hosting.startProcess': { ...proc, starts: true },
-    'hosting.removeProcess': proc,
-    'hosting.openProcessLog': { ...proc, quiet: true },
-    'hosting.closeProcessLog': quiet,
-    'services.add': { ...workspace, quiet: true },
-    'services.cancelForm': quiet,
-    'services.create': { ...once, long: true },
-    'services.setActive': { ids: (a) => [a.workspaceId, a.engine, a.version] },
-    'services.use': { ids: (a) => [a.workspaceId, a.serviceId] },
-    'services.detach': { ids: (a) => [a.workspaceId, a.serviceId] },
-    'services.start': { ...service, long: true, starts: true },
-    'services.startDocker': {},
-    'services.stop': { ...service, now: true },
-    'services.update': { ...once, ...service, long: true },
-    'services.cancelUpdate': quiet,
-    'services.remove': { ...once, ...service },
-    'services.logs': { ...service, quiet: true },
-    'services.hideLogs': quiet,
-    'toolchain.check': { long: true },
-    'toolchain.checkUpdates': { ids: (a) => [a.tool], long: true },
-    'toolchain.stopCheck': { now: true },
-    'toolchain.readVersions': { ids: (a) => [a.lang], long: true },
-    'toolchain.update': { ...once, ids: (a) => [a.tool, a.version], long: true },
-    'toolchain.install': { ...once, ...tool, long: true },
-    // The line itself says which one it is: a file can hold two.
-    'toolchain.composerAlias': { ids: (a) => [a.file, a.text] },
-    'toolchain.login': tool,
-    'toolchain.startDocker': { long: true },
-    'toolchain.repairCli': { ...once, ...tool, long: true },
-    'toolchain.repair': { ...once, long: true },
-    'toolchain.installPhp': installs,
-    'toolchain.installVcRuntime': installs,
-    'toolchain.removePhp': removes,
-    'toolchain.installNode': installs,
-    'toolchain.removeNode': removes,
-    'toolchain.installGo': installs,
-    'toolchain.removeGo': removes,
-    'toolchain.installPython': installs,
-    'toolchain.removePython': removes,
-    'toolchain.installDotnet': installs,
-    'toolchain.removeDotnet': removes,
-    'toolchain.installRust': installs,
-    'toolchain.removeRust': removes,
-    'toolchain.installRuby': installs,
-    'toolchain.removeRuby': removes,
-    'toolchain.installJava': installs,
+    'flows.stop': { ...flow, quiet: true, now: true, lanes: (a) => [`flow ${a.flowId}`] },
+    'flows.resumeLimit': { ...flow, lanes: (a) => [`flow ${a.flowId}`] },
+    'flows.add': { ...quiet, lanes: own('flow form') },
+    'flows.cancelForm': { ...quiet, lanes: own('flow form') },
+    'flows.create': { ...once, lanes: on('flows') },
+    'flows.edit': { ...flow, quiet: true, lanes: own('flow form') },
+    'flows.save': { ...flow, lanes: (a) => [`flow ${a.flowId}`] },
+    'flows.openEditor': { ids: (a) => [a.flowId, a.run], quiet: true, lanes: own('flow editor') },
+    'flows.newFlow': { ...workspace, quiet: true, lanes: own('flow editor') },
+    'flows.saveGraph': { ...once, ids: (a) => [a.workspaceId, a.flowId], lanes: (a) => [a.flowId === undefined ? 'flows' : `flow ${a.flowId}`] },
+    'hosting.addSite': { ...workspace, quiet: true, lanes: own('site form') },
+    'hosting.cancelForm': { ...quiet, lanes: own('site form') },
+    'hosting.createSite': { ...once, ...workspace, lanes: on('sites') },
+    'hosting.trustCertificate': { lanes: on('certificate') },
+    'hosting.syncHosts': { lanes: on('certificate') },
+    'hosting.setUpReach': { lanes: on('certificate') },
+    'hosting.retryFrontDoor': { lanes: on('certificate') },
+    'hosting.startSite': { ...site, starts: true, lanes: (a) => [`site ${a.siteId}`] },
+    'hosting.stopSite': { ...site, now: true, lanes: (a) => [`site ${a.siteId}`] },
+    'hosting.removeSite': { ...site, lanes: (a) => ['sites', `site ${a.siteId}`] },
+    'hosting.restartSite': { ...once, ...site, starts: true, lanes: (a) => [`site ${a.siteId}`] },
+    'hosting.openSite': { ...site, quiet: true, lanes: own('browser') },
+    'hosting.openInYourBrowser': { ids: (a) => ['siteId' in a ? a.siteId : a.host], lanes: NONE },
+    'hosting.editSite': { ...site, quiet: true, lanes: own('site form') },
+    'hosting.updateSite': { ...site, lanes: (a) => ['sites', `site ${a.siteId}`] },
+    'hosting.restartProcess': { ...once, ...proc, starts: true, lanes: (a) => [`proc ${a.processId}`] },
+    'hosting.stopProcess': { ...proc, now: true, lanes: (a) => [`proc ${a.processId}`] },
+    'hosting.createProcess': { ...once, ...workspace, lanes: on('procs') },
+    'hosting.runScheduledNow': { ...once, ...proc, starts: true, lanes: (a) => [`proc ${a.processId}`] },
+    'hosting.enableSchedule': { ...proc, lanes: (a) => [`proc ${a.processId}`] },
+    'hosting.pauseSchedule': { ...proc, lanes: (a) => [`proc ${a.processId}`] },
+    'hosting.startProcess': { ...proc, starts: true, lanes: (a) => [`proc ${a.processId}`] },
+    'hosting.removeProcess': { ...proc, lanes: (a) => [`proc ${a.processId}`] },
+    'hosting.openProcessLog': { ...proc, quiet: true, lanes: own('process log') },
+    'hosting.closeProcessLog': { ...quiet, lanes: own('process log') },
+    'services.add': { ...workspace, quiet: true, lanes: own('service form') },
+    'services.cancelForm': { ...quiet, lanes: own('service form') },
+    'services.create': { ...once, long: true, lanes: (a) => [`engines ${a.form.workspaceId}`] },
+    'services.setActive': { ids: (a) => [a.workspaceId, a.engine, a.version], lanes: (a) => [`engines ${a.workspaceId}`] },
+    'services.use': { ids: (a) => [a.workspaceId, a.serviceId], lanes: (a) => [`engines ${a.workspaceId}`, `service ${a.serviceId}`] },
+    'services.detach': { ids: (a) => [a.workspaceId, a.serviceId], lanes: (a) => [`engines ${a.workspaceId}`, `service ${a.serviceId}`] },
+    'services.start': { ...service, long: true, starts: true, lanes: (a) => [`service ${a.serviceId}`] },
+    'services.startDocker': { lanes: on('docker') },
+    'services.stop': { ...service, now: true, lanes: (a) => [`service ${a.serviceId}`] },
+    'services.update': { ...once, ...service, long: true, lanes: (a) => [`service ${a.serviceId}`] },
+    'services.cancelUpdate': { ...quiet, lanes: own('service form') },
+    'services.remove': { ...once, ...service, lanes: (a) => [`service ${a.serviceId}`] },
+    'services.logs': { ...service, quiet: true, lanes: own('service log') },
+    'services.hideLogs': { ...quiet, lanes: own('service log') },
+    'toolchain.check': { long: true, lanes: on('scan') },
+    'toolchain.checkUpdates': { ids: (a) => [a.tool], long: true, lanes: NONE },
+    'toolchain.stopCheck': { now: true, lanes: NONE },
+    'toolchain.readVersions': { ids: (a) => [a.lang], long: true, lanes: (a) => [`versions ${a.lang}`] },
+    'toolchain.update': { ...once, ids: (a) => [a.tool, a.version], long: true, lanes: TOOLS },
+    'toolchain.install': { ...once, ...tool, long: true, lanes: TOOLS },
+    // The line itself says which one it is: a file can hold two. It writes a shell's startup file, as machinePath does.
+    'toolchain.composerAlias': { ids: (a) => [a.file, a.text], lanes: TOOLS },
+    'toolchain.login': { ...tool, lanes: NONE },
+    'toolchain.startDocker': { long: true, lanes: TOOLS },
+    'toolchain.repairCli': { ...once, ...tool, long: true, lanes: TOOLS },
+    'toolchain.repair': { ...once, long: true, lanes: TOOLS },
+    'toolchain.installPhp': { ...installs, lanes: TOOLS },
+    'toolchain.installVcRuntime': { ...installs, lanes: TOOLS },
+    'toolchain.removePhp': { ...removes, lanes: TOOLS },
+    'toolchain.installNode': { ...installs, lanes: TOOLS },
+    'toolchain.removeNode': { ...removes, lanes: TOOLS },
+    'toolchain.installGo': { ...installs, lanes: TOOLS },
+    'toolchain.removeGo': { ...removes, lanes: TOOLS },
+    'toolchain.installPython': { ...installs, lanes: TOOLS },
+    'toolchain.removePython': { ...removes, lanes: TOOLS },
+    'toolchain.installDotnet': { ...installs, lanes: TOOLS },
+    'toolchain.removeDotnet': { ...removes, lanes: TOOLS },
+    'toolchain.installRust': { ...installs, lanes: TOOLS },
+    'toolchain.removeRust': { ...removes, lanes: TOOLS },
+    'toolchain.installRuby': { ...installs, lanes: TOOLS },
+    'toolchain.removeRuby': { ...removes, lanes: TOOLS },
+    'toolchain.installJava': { ...installs, lanes: TOOLS },
     // Another browser of the same version is another install.
-    'toolchain.installPlaywright': { ...once, long: true, ids: (a) => [a.version, ...(a.browsers ?? [])] },
-    'toolchain.removeJava': removes,
-    'toolchain.setDefault': { ids: (a) => [a.lang] },
-    'toolchain.machinePath': {},
-    'deck.answer': { ids: (a) => [a.item.id] },
-    'deck.answerForm': { ids: (a) => [a.item.id] },
-    'deck.dismiss': { ids: (a) => [a.item.id] },
-    'deck.dismissStale': {},
-    'deck.dismissOlder': {},
-    'knowledge.add': once,
-    'inbox.send': { ...once, ids: (a) => [a.to] },
-    'inbox.markRead': { ids: (a) => [a.messageId], quiet: true },
-    'inbox.thread': quiet,
-    'inbox.search': quiet,
-    'inbox.question': quiet,
-    'inbox.markAllRead': {},
-    'inbox.attachment': { ids: (a) => [a.attachmentId], quiet: true },
-    'inbox.deleteThread': { ids: (a) => [a.key] },
-    'settings.set': { ids: (a) => [a.key] },
-    'settings.setSoundFile': { ids: (a) => [a.key] },
-    'settings.reset': { ids: (a) => [a.key] },
+    'toolchain.installPlaywright': { ...once, long: true, ids: (a) => [a.version, ...(a.browsers ?? [])], lanes: TOOLS },
+    'toolchain.removeJava': { ...removes, lanes: TOOLS },
+    'toolchain.setDefault': { ids: (a) => [a.lang], lanes: TOOLS },
+    'toolchain.machinePath': { lanes: TOOLS },
+    'deck.answer': { ids: (a) => [a.item.id], lanes: (a) => [`question ${a.item.id}`] },
+    'deck.answerForm': { ids: (a) => [a.item.id], lanes: (a) => [`question ${a.item.id}`] },
+    'deck.dismiss': { ids: (a) => [a.item.id], lanes: (a) => [`question ${a.item.id}`] },
+    'deck.dismissStale': { lanes: on('questions') },
+    'deck.dismissOlder': { lanes: on('questions') },
+    'knowledge.add': { ...once, lanes: on('knowledge') },
+    'inbox.send': { ...once, ids: (a) => [a.to], lanes: (a) => [`mail ${a.to}`] },
+    'inbox.markRead': { ids: (a) => [a.messageId], quiet: true, lanes: NONE },
+    'inbox.thread': { ...quiet, lanes: NONE },
+    'inbox.search': { ...quiet, lanes: NONE },
+    'inbox.question': { ...quiet, lanes: NONE },
+    'inbox.markAllRead': { lanes: on('inbox') },
+    'inbox.attachment': { ids: (a) => [a.attachmentId], quiet: true, lanes: NONE },
+    'inbox.deleteThread': { ids: (a) => [a.key], lanes: on('inbox') },
+    'settings.set': { ids: (a) => [a.key], lanes: (a) => [`setting ${a.key}`] },
+    'settings.setSoundFile': { ids: (a) => [a.key], lanes: (a) => [`setting ${a.key}`] },
+    'settings.reset': { ids: (a) => [a.key], lanes: (a) => [`setting ${a.key}`] },
     // The Genie Browser is this window's own.
-    'browser.navigate': quiet,
-    'browser.back': quiet,
-    'browser.forward': quiet,
-    'browser.reload': quiet,
-    'remote.issuePin': { ...once, ids: (a) => [a.replaces] },
-    'remote.answerPair': { ids: (a) => [a.id] },
-    'remote.revokeDevice': { ids: (a) => [a.deviceId] },
-    'remote.lock': { now: true },
-    'remote.setMode': { ids: (a) => [a.label] },
-    'remote.setAgentMail': { ids: (a) => [a.id] },
-    'remote.unlock': {},
-    'remote.askLock': quiet,
-    'remote.restart': once,
-    'remote.allowFirewall': {},
-    'remote.removeFirewall': {},
-    'remote.readFirewall': quiet,
-    'tailscale.up': {},
-    'tailscale.install': { ...once, long: true },
-    'tailscale.refresh': quiet,
-    'integrations.tynnSignIn': {},
-    'integrations.tynnCode': {},
-    'keyring.fix': { long: true },
-    'keyring.cancel': { now: true },
-    'integrations.tynnSignOut': {},
-    'integrations.githubSignIn': {},
-    'integrations.githubCancelSignIn': { now: true },
-    'integrations.githubRefresh': {},
-    'integrations.githubOpen': { ids: (a) => [a.target.page, 'installationId' in a.target ? a.target.installationId : null], quiet: true },
-    'integrations.githubSignOut': {},
-    'integrations.mcpRetry': {},
-    'workspace.syncAgentFiles': workspace,
-    'workspace.trust': workspace,
-    'workspace.untrust': workspace,
-    'plugins.setEnabled': { ids: (a) => [a.id] },
-    'plugins.setNetworkAllowed': { ids: (a) => [a.id] },
+    'browser.navigate': { ...quiet, lanes: own('browser') },
+    'browser.back': { ...quiet, lanes: own('browser') },
+    'browser.forward': { ...quiet, lanes: own('browser') },
+    'browser.reload': { ...quiet, lanes: own('browser') },
+    'remote.issuePin': { ...once, ids: (a) => [a.replaces], lanes: on('remote') },
+    'remote.answerPair': { ids: (a) => [a.id], lanes: (a) => [`pairing ${a.id}`] },
+    'remote.revokeDevice': { ids: (a) => [a.deviceId], lanes: on('remote') },
+    'remote.lock': { now: true, lanes: on('remote') },
+    'remote.setMode': { ids: (a) => [a.label], lanes: (a) => [`driver ${a.label}`] },
+    'remote.setAgentMail': { ids: (a) => [a.id], lanes: (a) => [`contact ${a.id}`] },
+    'remote.unlock': { lanes: on('remote') },
+    // Tynn is asked whether the machine is still locked, as the window comes back: a question, beside anything.
+    'remote.askLock': { ...quiet, lanes: NONE },
+    'remote.restart': { ...once, lanes: on('remote') },
+    'remote.allowFirewall': { lanes: on('firewall') },
+    'remote.removeFirewall': { lanes: on('firewall') },
+    'remote.readFirewall': { ...quiet, lanes: NONE },
+    'tailscale.up': { lanes: on('tailscale') },
+    'tailscale.install': { ...once, long: true, lanes: on('tailscale') },
+    'tailscale.refresh': { ...quiet, lanes: NONE },
+    'integrations.tynnSignIn': { lanes: on('tynn') },
+    'integrations.tynnCode': { lanes: on('tynn') },
+    'keyring.fix': { long: true, lanes: on('keyring') },
+    'keyring.cancel': { now: true, lanes: on('keyring') },
+    'integrations.tynnSignOut': { lanes: on('tynn') },
+    'integrations.githubSignIn': { lanes: on('github') },
+    'integrations.githubCancelSignIn': { now: true, lanes: on('github') },
+    'integrations.githubRefresh': { lanes: on('github') },
+    'integrations.githubOpen': { ids: (a) => [a.target.page, 'installationId' in a.target ? a.target.installationId : null], quiet: true, lanes: NONE },
+    'integrations.githubSignOut': { lanes: on('github') },
+    'integrations.mcpRetry': { lanes: on('own tools') },
+    'workspace.syncAgentFiles': { ...workspace, lanes: (a) => [`workspace ${a.workspaceId}`] },
+    'workspace.trust': { ...workspace, lanes: (a) => [`workspace ${a.workspaceId}`] },
+    'workspace.untrust': { ...workspace, lanes: (a) => [`workspace ${a.workspaceId}`] },
+    'plugins.setEnabled': { ids: (a) => [a.id], lanes: (a) => [`plugin ${a.id}`] },
+    'plugins.setNetworkAllowed': { ids: (a) => [a.id], lanes: (a) => [`plugin ${a.id}`] },
 } as const satisfies { readonly [K in Kind]: Press<K> };
 
-type AnyPress = { readonly thing?: string; readonly starts?: true; readonly once?: true; readonly quiet?: true; readonly now?: true; readonly long?: true; readonly ids?: (action: FeatureAction) => readonly unknown[] };
+type AnyPress = { readonly thing?: string; readonly starts?: true; readonly once?: true; readonly quiet?: true; readonly now?: true; readonly long?: true; readonly lanes: Lanes<Kind>; readonly ids?: (action: FeatureAction) => readonly unknown[] };
 const rowOf = (action: FeatureAction): AnyPress | null => (Object.hasOwn(FEATURE_PRESSES, action.kind) ? (FEATURE_PRESSES as unknown as Readonly<Record<string, AnyPress>>)[action.kind]! : null);
 /** The longest an install, a download or a build stays listed. */
 const LONG_MS = 60 * 60_000;
@@ -224,11 +244,11 @@ export function pressOfFeature(action: FeatureAction): AtWork {
 }
 
 /** What the host lists as under way, and for how long at most. `null`: nothing for the other windows, or not an action it knows. */
-export function listedFeature(action: FeatureAction): { readonly work: AtWork; readonly most: number | undefined } | null {
+export function listedFeature(action: FeatureAction): { readonly work: AtWork; readonly most: number | undefined; readonly stays: boolean } | null {
     const row = rowOf(action);
     if (row === null || row.quiet) return null;
     // One that lacks what it is about is refused by whoever does it, in its own words.
-    try { return { work: pressOfFeature(action), most: row.long ? LONG_MS : undefined }; } catch { return null; }
+    try { return { work: pressOfFeature(action), most: row.long ? LONG_MS : undefined, stays: row.long === true }; } catch { return null; }
 }
 
 /** A stop or a cancel, which waits for nothing asked before it. */
@@ -242,3 +262,25 @@ export function thingOf(action: FeatureAction): string | null {
 
 /** Whether it starts what it is about. */
 export const isStart = (action: FeatureAction): boolean => rowOf(action)?.starts === true;
+
+/** What it waits for: the lanes it takes, those of `window` alone named by it. One that lacks what it is about takes none, and is refused by whoever does it. */
+export function lanesOf(action: FeatureAction, window: string): readonly string[] {
+    const lanes = rowOf(action)?.lanes ?? NONE;
+    try { return (typeof lanes === 'function' ? lanes(action as never) : lanes).map((lane) => (lane.startsWith(OWN) ? `${window} ${lane}` : lane)); } catch { return NONE; }
+}
+
+/**
+ * The same long work on this machine's tools, asked for again, is that work: every one who asked gets its answer, and what follows it is
+ * done once. `null`: each press is its own.
+ */
+export function sameFeature(action: FeatureAction): string | undefined {
+    return action.kind === 'toolchain.check' || (action.kind.startsWith('toolchain.') && rowOf(action)?.once === true) ? JSON.stringify(Object.entries(action).sort(([a], [b]) => (a < b ? -1 : 1))) : undefined;
+}
+
+const LANE_WORDS: Readonly<Record<string, string>> = {
+    sites: 'the last change of a site', site: 'this site’s last action', proc: 'this process’s last action', procs: 'the last new process', service: 'this engine’s last action', engines: 'the last change of the workspace’s engines',
+    flow: 'this flow’s last action', flows: 'the last new flow', setting: 'this setting’s last change', storage: 'the workspace’s last clean-up', scan: 'the tool scan', versions: 'the last look for its versions', 'genie-mail': 'the last change of Genie Mail', certificate: 'the certificate work', question: 'your last answer',
+    tynn: 'the Tynn sign-in', github: 'the GitHub sign-in', tailscale: 'Tailscale', firewall: 'the firewall change', remote: 'the last remote access change', plugin: 'this plugin’s last change', keyring: 'the keyring',
+};
+/** What it is, for whoever waits for it in that lane. */
+export const waitWords = (action: FeatureAction) => (lane: string): string => (goesFirst(action) && thingOf(action) !== null ? 'its Stop' : LANE_WORDS[lane.split(' ')[0]!] ?? 'your last action');
