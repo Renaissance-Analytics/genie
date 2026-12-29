@@ -260,7 +260,8 @@ export function scanSource(source: string, file: string): Finding[] {
         };
         const add = (rule: Rule) => out.push({ ...base, rule });
         const MENU_ROLES = new Set(['tab', 'menuitem', 'menuitemradio', 'menuitemcheckbox']);
-        if ((tag === 'Button' || tag === 'button') && (attrs.has('aria-current') || attrs.has('data-current') || MENU_ROLES.has(literal(attrs.get('role'))))) add('menu-as-button');
+        // HostButton and ActButton draw a Button: one of them made into a menu item is the same thing.
+        if (['Button', 'button', 'HostButton', 'ActButton'].includes(tag) && (attrs.has('aria-current') || attrs.has('data-current') || MENU_ROLES.has(literal(attrs.get('role'))))) add('menu-as-button');
         if (!intrinsic) {
             // A component with cursor-pointer and no handler still looks clickable and is not.
             if (classes.has('cursor-pointer') && !hasPointerHandler) add('pointer-without-handler');

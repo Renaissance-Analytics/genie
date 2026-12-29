@@ -81,9 +81,12 @@ describe('the scanner (positive and negative controls: it can see each violation
             '  <Button role="tab" aria-selected onClick={go}>Files</Button>',
             '  <Sidebar.Item active onClick={go}>Deck</Sidebar.Item>',
             '  <Button onClick={go}>Save</Button>',
+            '  <HostButton aria-current="page" action="a" run={go}>Dashboard</HostButton>',
+            '  <ActButton role="menuitem" ask={it} onAction={go}>Files</ActButton>',
+            '  <HostButton action="a" run={go}>Save</HostButton>',
             '</>;',
         ].join('\n');
-        expect(rules(src)).toEqual(['menu-as-button', 'menu-as-button']);
+        expect(rules(src)).toEqual(['menu-as-button', 'menu-as-button', 'menu-as-button', 'menu-as-button']);
     });
 
     it('sees a hand-built menu: role="menu"/"listbox" on an element, and a <details> whose body is a popup (Tynn #1115)', () => {
