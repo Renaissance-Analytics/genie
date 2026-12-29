@@ -53,6 +53,22 @@ describe('the name', () => {
         expect(document.querySelector('[data-action-refused="agent.rename"]')?.textContent).toContain('already has an agent called nova');
         expect(field().value).toBe('nova');
     });
+    it('another name from another computer leaves what is being typed (Tynn #1287), and a field nobody typed in follows it', async () => {
+        const agentId = await draw(async () => ({ ok: true, name: 'nova' }));
+        await draw(async () => ({ ok: true, name: 'nova' }), { name: 'vega', id: agentId });
+        expect(field().value).toBe('vega');
+        await type('Nova Tw');
+        await draw(async () => ({ ok: true, name: 'nova' }), { name: 'orion', id: agentId });
+        expect([field().value, button() !== null]).toEqual(['Nova Tw', true]);
+    });
+    it('renamed: the field says the name it got, also when the press had no answer', async () => {
+        const agentId = await draw(async () => ({ ok: true, name: 'nova' })); await type('Nova'); await press();
+        await draw(async () => ({ ok: true, name: 'nova' }), { name: 'nova', id: agentId });
+        expect([field().value, button()]).toEqual(['nova', null]);
+        await type('Vega');
+        await draw(async () => ({ ok: true, name: 'vega' }), { name: 'vega', id: agentId });
+        expect([field().value, button()]).toEqual(['vega', null]);
+    });
     it('renamed with Tynn away: it says that Tynn hears of it later', async () => {
         const agentId = await draw(async () => ({ ok: true, name: 'nova', later: true })); await type('nova'); await press();
         await draw(async () => ({ ok: true, name: 'nova' }), { name: 'nova', id: agentId, waits: true });
