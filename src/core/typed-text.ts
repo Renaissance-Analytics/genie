@@ -28,6 +28,7 @@ export const TYPED_TEXT: Readonly<Record<string, Readonly<Record<string, TypedTe
     'components/AppWakeCapControl.tsx': { '`App mail turns an hour for ${agentName}`': 'open' },
     'components/ApprovalCard.tsx': { 'noteHint ?? \'Note with your answer\'': 'open' },
     'components/ArtBoardPanel.tsx': { '`Comment on ${p.title}`': 'open' },
+    'components/AwsProfileFields.tsx': { 'label': 'open' },
     'components/ChatFlyout.tsx': { '!thread ? \'Message this agent\' : mailOnly ? `send to ${thread.name}\'s inbox${elsewhere ? ` — in ${elsewhere}` : \'\'}` : approval && approvalKeys && lettersAnswer ? `Reply to ${addressee}, or answer with A / D` : `Message ${addressee}`': 'kept' },
     'components/ChipsRow.tsx': { 'data-find': 'search' },
     'components/ClaudeSignIn.tsx': { '`Sign-in code for ${signIn.label}`': 'secret' },

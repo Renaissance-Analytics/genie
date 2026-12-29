@@ -39,6 +39,7 @@ export function SignInPending({ signIn, onAct }: { signIn: ClaudeSignInView; onA
 
 function CloudSignInPage({ signIn, by, onAct }: { signIn: ClaudeSignInView; by: string; onAct: ((action: AccountsAction) => Promise<unknown> | void) | undefined }) {
     const { page } = signIn, { state, copy } = useCopyText();
+    if (signIn.settingUp !== undefined) return <p data-sign-in-setting-up="" className="break-words">Setting up the AWS profile {signIn.settingUp}. The sign-in goes on by itself.</p>;
     if (!page) return <p>Asking {by} for its sign-in page…</p>;
     return (
         <>
@@ -67,5 +68,5 @@ export function LiveBadge({ live }: { live: ClaudeAccountLive }) {
         : <Badge size="sm" variant="outline" color="zinc" data-account-live="signedOut">Not signed in</Badge>;
 }
 
-/** Sign in, or Sign in again for an account that has been signed in before (Claude Code has said who it is). */
-export const signInWords = (account: { readonly email: string | null }): string => (account.email ? 'Sign in again' : 'Sign in');
+/** Sign in, or Sign in again for an account that has been signed in before: Claude Code has said who it is, or a turn on it ended signed out. */
+export const signInWords = (account: { readonly email: string | null; readonly cloud?: unknown; readonly live?: { readonly signedIn: boolean } }): string => (account.email || (account.cloud !== undefined && account.live?.signedIn === false) ? 'Sign in again' : 'Sign in');

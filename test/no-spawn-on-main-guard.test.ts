@@ -68,8 +68,11 @@ describe('no process is created on Electron main (genie#1397)', () => {
     });
 
     it('a cloud provider’s sign-in program is started by genie-host alone (Tynn #752)', () => {
-        const users = [...files('src/main'), ...files('src/core')].filter((f) => /^import (?!type ).*[/]cloud-sign-in[.]js'/m.test(readFileSync(f, 'utf8')));
-        expect(users).toEqual(['src/main/genie-host.ts']);
+        const users = (module: string) => [...files('src/main'), ...files('src/core')].filter((f) => new RegExp(`^import (?!type ).*[/]${module}[.]js'`, 'm').test(readFileSync(f, 'utf8')));
+        // The AWS profile is written by the same program, given to it by genie-host, which alone uses it too (Tynn #1462).
+        expect(users('cloud-sign-in')).toEqual(['src/main/aws-profile.ts', 'src/main/genie-host.ts']);
+        expect(users('aws-profile')).toEqual(['src/main/genie-host.ts']);
+        expect(readFileSync('src/main/aws-profile.ts', 'utf8')).not.toMatch(/cloudProgramStarter|startCloudProgram/);
     });
 
     it('Electron main itself and the runner every Docker call goes through spawn nothing', () => {

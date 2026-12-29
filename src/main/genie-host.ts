@@ -232,6 +232,7 @@ import { GithubAccountService } from './github-account-service.js';
 import { hostHttpsFetch } from './host-https-fetch.js';
 import { relayFetchOver } from './host-relay-fetch.js';
 import { agentSyncFile } from './agent-sync-file.js';
+import { AwsProfiles, awsProfileNote } from './aws-profile.js';
 import { agentArchive } from './agent-archive.js';
 import { widerDeckItem } from '../core/agent-arrivals.js';
 import { agentFiles } from './agent-files.js';
@@ -2065,10 +2066,16 @@ async function main(): Promise<void> {
     /** One small paid turn on such an account, when the person asks. */
     const cloudTests = new CloudTests({
         turn: (run) => cliReadings.run('claude', run, undefined, false, READING_END_MS),
-        test: (account, reading) => testCloudAccount({ label: account.label, place: account.cloud!, configDir: account.configDir ?? null, cwd: join(home, 'usage-probe'), launch: realClaudeCliOptions(), reading }),
+        test: async (account, reading) => {
+            const result = await testCloudAccount({ label: account.label, place: account.cloud!, configDir: account.configDir ?? null, cwd: join(home, 'usage-probe'), launch: realClaudeCliOptions(), reading });
+            if (result.ok) refusedSignIns.turned(account, true);
+            return result;
+        },
         changed: () => { accountsChangedNow?.(); }, now: () => Date.now(),
     });
     const startCloud = cloudProgramStarter((binary) => cloudPrograms.own(binary));
+    /** The AWS profile such an account needs, written by Amazon's own program (Tynn #1462). */
+    const awsProfiles = new AwsProfiles({ run: startCloud, note: awsProfileNote(join(home, 'aws-profiles-begun.json')) });
     const claudeSignIns = new ClaudeSignIns({
         ...signInPorts('claude'),
         addCloud: (input) => accounts.addCloud(input),
@@ -2084,8 +2091,15 @@ async function main(): Promise<void> {
         // An account on somebody's cloud (Tynn #752): asked of, and signed in by, that provider's own program.
         cloudRefusal,
         cloudNotes: (place, label) => switchNotes(host.modelsOf('claude'), place, label),
-        cloudState: (account) => cloudSignedIn(account.cloud!, account.label, startCloud),
+        cloudState: async (account) => {
+            const now = await cloudSignedIn(account.cloud!, account.label, startCloud);
+            // Signed in outside Genie meanwhile.
+            if (now.state === 'ready') refusedSignIns.turned(account, true);
+            return now;
+        },
         cloudLogin: (place, label, how) => signInToCloud(place, label, how, startCloud),
+        cloudSetUp: (place, names, signal) => awsProfiles.setUp(place, names, signal),
+        cloudWorks: (place) => { awsProfiles.worked(place.profile); },
         // A Switch asks Claude Code about THAT account, fresh: active at once when signed in, a sign-in only when not. When a reading in
         // that folder does not leave in 3 seconds, what it was told as it began counts (Tynn #1378).
         signedInNow: (account) => refusedSignIns.signedInNow(account.id, () => claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => whoSignedIn.soon(dir, MESSAGE_WAIT_MS), defaultDir: () => claudeLaunchConfigDir({}) })),
@@ -2152,7 +2166,8 @@ async function main(): Promise<void> {
                 return switched;
             }
             else if (action.kind === 'use-another') return await (action.provider === 'codex' ? codexSignIns : claudeSignIns).useAnother(action.method, context, { label: action.label, activate: action.activate, perUse: action.perUse });
-            else if (action.kind === 'add-cloud') return await claudeSignIns.addCloud(action.label, action.place, context, { activate: action.activate, perUse: action.perUse });
+            else if (action.kind === 'add-cloud') return await claudeSignIns.addCloud(action.label, action.place, context, { activate: action.activate, perUse: action.perUse, setUp: action.setUp });
+            else if (action.kind === 'set-up-profile') return await claudeSignIns.setUpProfile(action.key, action.setUp, context);
             else if (action.kind === 'install-program') return await claudeSignIns.install(action.key, context);
             else if (action.kind === 'open-sign-in') return await claudeSignIns.openPage(action.id, context);
             else if (action.kind === 'cancel-sign-in') { if (!claudeSignIns.cancel(action.id)) codexSignIns.cancel(action.id); }
@@ -2212,7 +2227,7 @@ async function main(): Promise<void> {
     // The header's account chips (Tynn #483): the book, each account's readings from the board, and the standing offers.
     // Tynn #1089: the active-out line per provider, beside the Accounts chip (ActiveOutService below sets it).
     const activeOutViews = new Map<string, ActiveOutView>();
-    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), { ...claudeLive.current(20_000), ...codexLive.current(60_000) }, { usage: usageProbes.states(), tests: cloudTests.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider) ?? switchBackNow?.view(v.provider, activeOutHost?.following(v.provider)), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], signIns: [...claudeSignIns.view(), ...codexSignIns.view()], signInFailures: [...claudeSignIns.failures(), ...codexSignIns.failures()], ...(process.platform === 'darwin' ? {} : { clouds: true as const }) });
+    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), { ...claudeLive.current(20_000), ...codexLive.current(60_000) }, { usage: usageProbes.states(), tests: cloudTests.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider) ?? switchBackNow?.view(v.provider, activeOutHost?.following(v.provider)), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], signIns: [...claudeSignIns.view(), ...codexSignIns.view()], signInFailures: [...claudeSignIns.failures(), ...codexSignIns.failures()], ...(process.platform === 'darwin' ? {} : { clouds: true as const, awsSetUp: true as const }) });
     // ...the same book on the one protocol (Tynn #895), answered here for every client.
     accountsPortNow = { list: () => accountsSnapshot(), act: (action, context) => accountsAct(action, context), dismissOffer: (id) => switchOffersNow?.dismiss(id) ?? false };
     // WHOSE READING IT IS ACROSS A SIGN-IN (Tynn #753, core/reading-attribution.ts): while who is signed in is read, a provider's
@@ -2651,6 +2666,8 @@ async function main(): Promise<void> {
         onMovesChanged: () => { accountsChangedNow?.(); accountStays.changed(); },
         // An agent held on the limit, or let go (Tynn #1089): the active-out rule looks again.
         onHeldChanged: () => { checkActiveOut(); },
+        // A cloud account whose sign-in has run out says so on its card (Tynn #1462).
+        onTurnSignIn: (account, signedIn) => { refusedSignIns.turned(account, signedIn); },
         // Whether an agent is told to save its limit (Tynn #1441): asked as each prompt goes, so the setting and the readings are today's.
         saveNote: (provider, accountId, room) => saveNote({
             choice: saveNoteChoice(settings.snapshot()[SAVE_NOTE_SETTING]),

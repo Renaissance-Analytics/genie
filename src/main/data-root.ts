@@ -188,6 +188,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     // --- MACHINE: installed, downloaded or generated; made again when it is missing -----------------------------------
     machine('host/', 'the host’s own copy of its runtime and its code, made from the install', { live: true }),
     machine('genie2-toolchain/', 'the runtimes and browsers Genie installed', { names: ['sets.json', 'toolchain-env.json', 'cacert.pem', 'zz-genie-ca.ini', 'php-releases.json', 'language-releases.json', 'cli-update-failures.json', 'patch-failures.json', 'patch-marks.json', 'php-runtime-needs.json'] }),
+    machine('aws-profiles-begun.json', 'which AWS profiles Genie began to set up on this computer, to finish one that was cut off'),
     machine('runtime/caddy-bin/', 'the front door’s program, copied from the install'),
     machine('runtime/caddy/', 'the front door’s configuration and its own storage'),
     machine('runtime/prism-supervisor/', 'an older supervisor build'),
