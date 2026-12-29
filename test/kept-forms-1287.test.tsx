@@ -46,8 +46,10 @@ describe('what is typed in a form', () => {
         await act(async () => { await keepFormsWith(port()); });
         expect(field().value).toBe('From before');
         await draw(<Form key="r2" record="r2" />);
+        const read = structuredClone(disk);
         await type('New');
-        await act(async () => { await keepFormsWith(port()); });
+        // The disk answers with what it held before that was typed.
+        await act(async () => { await keepFormsWith({ ...port(), load: async () => read }); });
         expect(field().value).toBe('New');
     });
     it('never shows in another workspace, for another record, or on another machine', async () => {
@@ -97,6 +99,14 @@ describe('what is typed in a form', () => {
         await act(async () => { deleted(); });
         expect(field().value).toBe('There');
         expect(disk['']).toEqual({ [formKey(other, 'new-slice')]: { title: 'Stays' } });
+    });
+    it('goes on the machine it was deleted on, also when the one shown by then has nothing typed', async () => {
+        await draw(<Form />);
+        await type('Ship it');
+        const deleted = whenDeleted({ workspace: W });
+        await act(async () => { formsOf('studio'); });
+        await act(async () => { deleted(); });
+        expect(disk['']).toEqual({});
     });
     it('goes when the record it is about is deleted; the workspace’s other forms stay', async () => {
         await draw(<Form />);

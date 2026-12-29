@@ -175,6 +175,9 @@ describe('rules and Spikes: a newer revision does not close the form', () => {
         await rules(5, 6);
         expect(at(LIMIT).value).toBe('8');
         expect(offered()).toContain('6');
+        await rules(5, 6, { key: 'repository:other', phase: 'running' });
+        await rules(5, 6);
+        expect(has(LIMIT), 'another one was saved, not this one').toBe(true);
         await rules(5, 6, { key: 'repository:r1', phase: 'running' });
         await rules(5, 6, { key: 'repository:other', phase: 'running' });
         expect(has(LIMIT), 'another save says nothing about this one').toBe(true);
