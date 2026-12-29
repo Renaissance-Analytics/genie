@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TIGHT_HEIGHT, TIGHT_WIDTH, toastsTight } from '../src/core/approval-toasts.js';
 import { deckApproval } from '../src/core/approval-answering.js';
+import { COUNCIL_CHANGE_PREFIX } from '../src/core/council-deck.js';
 import { needsYouCount, type DeckItem } from '../src/core/deck.js';
 import type { RefusedAnswer } from '../src/core/sent-answers.js';
 import { sentKey } from '../src/core/sent-answers.js';
@@ -177,6 +178,24 @@ describe('the card a person is in', () => {
         show([notice(2), approval(1), notice(1, { priority: 'high' })]);
         expect(open()).toEqual(['genie:ask:2']);
         expect(lines()).toContain('appr_1');
+    });
+
+    it('a council’s request stays the open one, with its note, when it says something else (a vote weight changed on it, Tynn #1288)', () => {
+        const asks = (says: string) => approval(2, { id: `${COUNCIL_CHANGE_PREFIX}req_1:${says}`, title: 'kai asks to change the council' });
+        show([approval(1), asks('one')]);
+        openLine(asks('one').id);
+        expect(open()).toEqual([asks('one').id]);
+        const card = q(`[data-approval-toast="${asks('one').id}"]`)!;
+        show([approval(1), asks('two')]);
+        expect(open()).toEqual([asks('two').id]);
+        expect(q(`[data-approval-toast="${asks('two').id}"]`)).toBe(card);
+        // And its line opens it, whatever it says by then.
+        openLine('appr_1');
+        show([approval(1), asks('three')]);
+        expect(open()).toEqual(['appr_1']);
+        expect(q('[data-toast-line]')!.textContent).toContain('kai asks to change the council');
+        act(() => { q('[data-toast-line]')!.click(); });
+        expect(open()).toEqual([asks('three').id]);
     });
 
     it('keeps what is written in it when another is opened, and when the window gets smaller', () => {
