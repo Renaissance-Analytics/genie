@@ -9,7 +9,7 @@ import { unsavedRowsOf, type UnsavedRows } from './unsaved-chat.js';
 import { boundToolEvent, utf8Bytes } from './tool-row-bound.js';
 import { approvalFrom, type Approval } from './approval.js';
 import { approvalNoteText } from './approval-note.js';
-import { REPLAY_META, REPLAY_SUMMARY_META, toStreamEvent, type AttachmentRef, type NoticeMail, type StreamEvent } from './stream-event.js';
+import { MODEL_META, REPLAY_META, REPLAY_SUMMARY_META, toStreamEvent, type AttachmentRef, type NoticeMail, type StreamEvent } from './stream-event.js';
 import { extensionsFrom, type ProviderExtensions } from './provider-commands.js';
 import { planStepsKept, threadKeyFor, type AgentId, type PlanStepRecord } from './identity.js';
 import type { PromptBlock } from './prompt-content.js';
@@ -516,6 +516,8 @@ export interface AgentSessionOptions {
     onHeadroom?: (headroom: Headroom) => void;
     /** The account this run is on now (Tynn #1084): a rate-limit row keeps it, so it says whose limit it was. */
     readingAccountLabel?: () => string | null;
+    /** What the chat is told when the provider names the model it uses (Tynn #752): on a cloud account it may be another than was asked for. */
+    modelUsed?: (model: string) => { readonly level: 'info' | 'warning'; readonly message: string } | null;
     /** Each MCP server's state as the provider reports it (prism-acp 0.27.0, genie#1202): what a missing server is told by. */
     onMcpServers?: (reports: readonly McpServerReport[]) => void;
     /**
@@ -793,6 +795,7 @@ export class AgentSession {
     #carryInFlight: CarryOver | null = null;
     /** Per-agent provider reading; a turn end arms delivery with the next accepted input. */
     #latestHeadroom: Headroom | null = null;
+    #modelTold: string | null = null;
     #rateWarningPending = false;
     /** The account switch the next turn opens with (Tynn #1011): one line, once; `null` = none. */
     #accountNote: string | null = null;
@@ -3278,6 +3281,13 @@ export class AgentSession {
         if (replay !== null) {
             if (replay.summary !== null) void this.#emitRow({ kind: 'notice', level: 'debug', message: replay.summary, headroom: null, model: null, estimate: null });
             return;
+        }
+
+        const using = typeof meta === 'object' && meta !== null ? (meta as Record<string, unknown>)[MODEL_META] : undefined;
+        if (typeof using === 'string' && using !== '' && using !== this.#modelTold) {
+            this.#modelTold = using;
+            const said = this.#options.modelUsed?.(using) ?? null;
+            if (said !== null) void this.#emitRow({ kind: 'notice', level: said.level, message: said.message, chat: true });
         }
 
         const read = toStreamEvent(update);

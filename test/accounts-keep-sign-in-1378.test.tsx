@@ -1092,9 +1092,12 @@ describe('genie-host', () => {
     const host = readFileSync('src/main/genie-host.ts', 'utf8').replace(/\r\n/g, '\n');
     it('gives every run of Claude Code in an account’s folder that folder', () => {
         const all = host.split('\n').filter((l) => l.includes('cliReadings.run(') && !/^\s*(\/\/|\*)/.test(l));
-        // Codex's are not kept apart, and a program asked for its version is in nobody's folder: those two, and no other.
-        const none = all.filter((l) => l.includes("cliReadings.run('codex', ") || l.includes('cliReading: (provider, read) => cliReadings.run(provider, read), providerHealth'));
-        expect(none).toHaveLength(2);
+        // Codex's are not kept apart, and a program asked for its version is in nobody's folder: those two. The third is the
+        // test turn on a cloud account (Tynn #752): nobody is signed in in its folder, so nothing is renewed there, and an agent's start
+        // must not cut off a turn that is paid for. No other.
+        const none = all.filter((l) => l.includes("cliReadings.run('codex', ") || l.includes('cliReading: (provider, read) => cliReadings.run(provider, read), providerHealth')
+            || l.includes("turn: (run) => cliReadings.run('claude', run, undefined, false, READING_END_MS),"));
+        expect(none).toHaveLength(3);
         const runs = all.filter((l) => !none.includes(l));
         expect(runs.length).toBeGreaterThanOrEqual(7);
         for (const line of runs) expect(line).toMatch(/readingFolder\(|turn: \(dir, ask, waitMs\) => cliReadings\.run\('claude', ask, dir, false, waitMs\)|turn: \(configDir, work\) => cliReadings\.run\('claude', work, configDir, false, FOLDER_WAIT_MS\)/);

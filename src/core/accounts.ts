@@ -1,3 +1,4 @@
+import type { CloudPlace } from './cloud-accounts.js';
 import type { AcpProvider } from './engine.js';
 
 /** Provider-owned login material is deliberately not part of Genie's account book. */
@@ -25,14 +26,16 @@ export interface AccountRecord {
      */
     readonly configDir?: string;
     /** What the person chose to sign in with there: a claude.ai subscription, or a Console login billed per token. */
-    readonly method?: 'subscription' | 'console';
+    readonly method?: 'subscription' | 'console' | 'cloud';
+    /** Where its models come from, with `method: 'cloud'` (Tynn #752): names of a place, never a key. */
+    readonly cloud?: CloudPlace;
 }
 
 /**
  * The home a provider runs in. R2 (Tynn #753): ONE home per provider, the provider's own normal one, never an environment of
  * Genie's making; this describes an account, it is not a launch input.
  */
-export type ProviderAccountHome = Pick<AccountRecord, 'provider' | 'home' | 'legacy' | 'configDir'>;
+export type ProviderAccountHome = Pick<AccountRecord, 'provider' | 'home' | 'legacy' | 'configDir' | 'cloud'>;
 
 /** S4 supplies ONLY fields returned by the provider's own status command. */
 export function accountLabel(email: string | null, ordinal: number): string {

@@ -130,6 +130,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     state('compliance-runs.json', false, 'the reviews this Genie ran, and how each ended, also those that left no report'),
     state('compliance-choices.json', false, 'where the person let Genie save compliance files that git commits, on this machine'),
     state('runtime/accounts.json', false, 'the provider accounts and which is active', { atStart: true }),
+    state('runtime/claude-cloud-accounts.json', false, 'the Claude accounts on somebody\u2019s cloud, by the names of the place, and whether one is active'),
     // `.genie-follow.json` is what Genie last put in that folder from the main one (Tynn #1182): kept WITH the settings beside
     // it, or the next pass would take what it passed on for the person's own and never take it away again.
     state('accounts/', false, 'each provider account’s own folder: the provider keeps its login there, and Genie the settings that follow a switch', { names: ['.claude.json', '.genie-follow.json', 'keybindings.json', 'installed_plugins.json', 'known_marketplaces.json'], agentsWork: ['^[^/]+/[^/]+/(?:projects|plans|skills|commands)/', '^[^/]+/[^/]+/claude\\.md$'] }),
@@ -186,7 +187,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
 
     // --- MACHINE: installed, downloaded or generated; made again when it is missing -----------------------------------
     machine('host/', 'the host’s own copy of its runtime and its code, made from the install', { live: true }),
-    machine('genie2-toolchain/', 'the runtimes and browsers Genie installed', { names: ['sets.json', 'toolchain-env.json', 'cacert.pem', 'zz-genie-ca.ini', 'php-releases.json', 'language-releases.json', 'cli-update-failures.json', 'patch-failures.json', 'patch-marks.json'] }),
+    machine('genie2-toolchain/', 'the runtimes and browsers Genie installed', { names: ['sets.json', 'toolchain-env.json', 'cacert.pem', 'zz-genie-ca.ini', 'php-releases.json', 'language-releases.json', 'cli-update-failures.json', 'patch-failures.json', 'patch-marks.json', 'php-runtime-needs.json'] }),
     machine('runtime/caddy-bin/', 'the front door’s program, copied from the install'),
     machine('runtime/caddy/', 'the front door’s configuration and its own storage'),
     machine('runtime/prism-supervisor/', 'an older supervisor build'),

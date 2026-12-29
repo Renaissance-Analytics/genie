@@ -1,3 +1,6 @@
+import type { GenieMailDone, GenieMailGroup, GenieMailWhose, MailShow } from './genie-mail-keep.js';
+import type { MailBodies, MailHeader, MailSent } from './mail-source.js';
+
 /**
  * THE SIDEBAR INBOX IS GENIE MAIL (Tynn #1135; the owner, 2026-12-18: "The fucking Inbox is for the genie hosted
  * mailpit!!! Not a fucking user directed AgentInbox"). What the person's Inbox shows: the mail Genie's hosted
@@ -53,8 +56,33 @@ export interface GenieMailMessage extends GenieMailItem {
     readonly inline?: Readonly<Record<string, string>>;
     /** For an `htmlOnly` one: `mail.gen` leads to the Mailpit that holds it (Tynn #1242). Absent = it does not, and is not named. */
     readonly webInbox?: boolean;
-    readonly attachmentFiles: ReadonlyArray<{ readonly name: string; readonly size: number }>;
+    readonly attachmentFiles: ReadonlyArray<GenieMailAttachment>;
+    /** Its text is longer than MAIL_TEXT_MAX: this is the start of it. */
+    readonly textCut?: boolean;
+    /** What else it says of itself (Tynn #498). Absent = a host before it, which hands out no source and no files either. */
+    readonly details?: GenieMailDetails;
 }
+
+/** `part`: its name in the mail, to ask for it by. `inline`: the mail's own HTML can draw it. These and `type` are absent from a host before Tynn #498. */
+export interface GenieMailAttachment { readonly name: string; readonly size: number; readonly type?: string; readonly part?: string; readonly inline?: boolean }
+
+export interface GenieMailDetails {
+    readonly bcc: readonly string[];
+    readonly replyTo: readonly string[];
+    readonly returnPath: string;
+    readonly messageId: string;
+    /** Of the whole mail, in bytes. */
+    readonly size: number;
+    /** Which bodies the app wrote. */
+    readonly bodies: MailBodies;
+    /** Which of three headers the app sent; `null` = not known. */
+    readonly sent: MailSent | null;
+}
+
+/** A mail's source: the first MAIL_RAW_SHOWN of it (`cut`: there is more), and its headers in the order they came. */
+export interface GenieMailSource { readonly id: string; readonly raw: string; readonly cut: boolean; readonly headers: readonly MailHeader[] }
+/** One piece of a mail's file: of an attachment (`part`), or of the mail itself (`null`). `next`: where the next one starts; `null` = it was the last. */
+export interface GenieMailFile { readonly id: string; readonly part: string | null; readonly base64: string; readonly next: number | null }
 
 /**
  * GENIE MAIL BEING SET UP (Tynn #1242): Genie makes and starts its own shared Mailpit when the person opens the Inbox.
@@ -93,8 +121,16 @@ export interface GenieMailList {
     readonly items: readonly GenieMailItem[];
     /** How many Mailpit holds in all. */
     readonly total: number;
+    /** How many of those are unread. This and the next two are absent while there is no mail, and from a Genie before Tynn #1431. */
+    readonly unread?: number | undefined;
+    /** Whose mail the items are; `null` = all of it. */
+    readonly show?: MailShow | undefined;
+    /** The workspaces that have mail, and what is no workspace's: every mail counted, not only the items. */
+    readonly groups?: readonly GenieMailGroup[] | undefined;
     /** Why there is nothing to list, in words. Absent = it was read. */
     readonly problem?: string | undefined;
+    /** Nobody chose yet how long mail is kept (Tynn #1431): asked once, over the list. `older`: how many are older than `days`. Absent = chosen. */
+    readonly askKeep?: { readonly days: number; readonly older: number } | undefined;
     /** Genie Mail is not ready yet, and this is what stands in the way (Tynn #1242). */
     readonly setup?: GenieMailSetup | undefined;
 }
@@ -102,17 +138,23 @@ export interface GenieMailList {
 /** A mail's remote pictures, once the person asked for them: `data:` by the address the mail has. One that did not come is not in it. */
 export interface GenieMailPictures { readonly id: string; readonly pictures: Readonly<Record<string, string>> }
 
-/** The snapshot's mail section. `list`, `message` and `pictures` are answers to the action that asked, never pushed. */
+/** The snapshot's mail section. `list`, `message`, `pictures`, `source`, `file`, `whose` and `done` are answers to the action that asked, never pushed. */
 export interface GenieMailSection {
     /** Mailpit's unread count; null when it is not known (no Genie Mail, or not read yet) — never a made-up 0. */
     readonly unread: number | null;
     /** A shared Mailpit is there to read. */
     readonly available: boolean;
-    /** Bumped each time mail arrives, and when Genie Mail becomes ready: an open Inbox lists again. */
+    /** Bumped each time mail arrives or is deleted, and when Genie Mail becomes ready: an open Inbox lists again. */
     readonly changed: number;
     /** Genie Mail being set up, as it stands now (Tynn #1242); absent/null = nothing is under way or in the way. */
     readonly setup?: GenieMailSetup | null;
     readonly list?: GenieMailList | null;
     readonly message?: GenieMailMessage | null;
     readonly pictures?: GenieMailPictures | null;
+    readonly source?: GenieMailSource | null;
+    readonly file?: GenieMailFile | null;
+    /** Every mail, by workspace (Tynn #1431). */
+    readonly whose?: GenieMailWhose | null;
+    /** What came of deleting, or of marking read; `list` comes with it. */
+    readonly done?: GenieMailDone | null;
 }

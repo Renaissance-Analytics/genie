@@ -6,7 +6,7 @@ import { SecurityNoticeBook } from '../core/security-notices.js';
 import { SecurityAlertsHost } from './security-alerts-host.js';
 import { featureDownload } from './feature-download.js';
 import { HostFeatures } from './features-host.js';
-import { personMailPort } from './feature-mail.js';
+import { personMailPort, settingsMailKeep } from './feature-mail.js';
 import { pictureFetch } from './mail-pictures.js';
 import { launcherToolchain } from './launcher-toolchain.js';
 import { FeatureCallers } from './feature-callers.js';
@@ -29,7 +29,7 @@ import { whatsNewFor } from '../core/whats-new.js';
 import { RELEASE_NOTES } from './release-notes.js';
 import { signedOutGithubView } from '../core/github.js';
 import type { MachineFeaturePorts } from './feature-machine.js';
-import { getTailscaleStatus, installTailscale, tailscaleCommand, tailscaleUp } from './tailscale-cli.js';
+import { getTailscaleStatus, installTailscale, readAuthenticode, tailscaleCommand, tailscaleUp } from './tailscale-cli.js';
 import { tailscaleLive } from './tailscale-live.js';
 import { ensureFirewallRule, firewallReader, readFirewallRule, removeFirewallRule } from './remote-firewall.js';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
@@ -74,11 +74,18 @@ import { runningAgentNote } from '../core/crash-record.js';
 import { accountLaunchDir, claudeLaunchConfigDir, providerBinary, realProgramPorts, realClaudeCliOptions, realCodexCliOptions, realDescribeClaude, realListModels, SessionHost } from './session-host.js';
 import { accountsToOffer, ClaudeAccountsLive, claudeSignedInNow, CodexAccountsLive, usageReadRefusal, WhoSignedIn } from './claude-accounts-live.js';
 import { RefusedSignIns } from '../core/refused-sign-ins.js';
+import { switchNotes } from '../core/cloud-accounts.js';
+import { whoPaysProblem, whoPaysProblems } from './cloud-launch.js';
+import { CloudPrograms, installThroughToolchain, withCloudPrograms } from './cloud-programs.js';
+import { cloudProgramStarter, cloudSignedIn, signInToCloud } from './cloud-sign-in.js';
+import { CloudTests, testCloudAccount } from './cloud-test.js';
+import { unzip } from './unzip.js';
 import { claudeAccountNamed, claudeSignedInActive, ClaudeSignIns, CODEX_SIGN_IN, inItsFolder, realClaudeLogin, type ClaudeSignInPorts } from './claude-sign-ins.js';
 import { accountStartRefusal, removeCodexAccountDir } from './codex-account-dirs.js';
 import { describeCodexAccount, readCodexUsage, signInCodexAccount, signOutCodexAccount } from './codex-accounts.js';
 import { removeAccountDir, signInFolderRefusal } from './claude-account-dirs.js';
 import { AgentChats } from './agent-chats.js';
+import { CHAT_DATE_LOOK_MS, ChatDates, claudeRetentionFiles } from './chat-dates.js';
 import { HostRegistryStore } from './agent-stores-replica.js';
 import { ProviderModelCache } from '../core/provider-models.js';
 import { HeadroomFeed, headroomBufferMs } from '../core/headroom-board.js';
@@ -295,7 +302,7 @@ import { installPlaywrightBrowsers, nodePlaywrightFs, readyOnDisk } from './play
 import { PLAYWRIGHT_AUTO_INSTALL_ENV, autoInstallEnabled } from '../core/playwright-managed.js';
 import { applyPlaywrightEnv, nodeToolchainFs, processEnv } from './toolchain-ops.js';
 import { playwrightServerPort } from './playwright-server.js';
-import { nodePhpVersionsFs } from './php-versions.js';
+import { httpFetchOver, nodePhpVersionsFs } from './php-versions.js';
 import { keepPhpCache, PhpCacheKeeper } from './php-cache.js';
 import { toolchainTrash } from './tree-trash.js';
 import { checkProviderHealth, locateProviderProgram, ProviderHealthBook, realProviderHealthPorts } from './provider-health.js';
@@ -628,8 +635,16 @@ async function main(): Promise<void> {
     accounts.syncClaudeDirs();
     // Every Codex one too: its conversations still the main account's (Tynn #1190).
     for (const line of accounts.syncCodexDirs()) say(`accounts: ${line}`);
+    // Claude Code deletes old chats by itself: the dates of the agents' own are kept fresh (Tynn #1286).
+    const chatDates = new ChatDates({
+        store: () => accounts.chatPlaces('claude').store,
+        agents: () => hostRegistry.everyAgent(),
+        retention: () => claudeRetentionFiles([legacyProviderHomes().claude, ...accounts.list().flatMap((a) => (a.provider === 'claude' && a.configDir !== undefined ? [a.configDir] : []))]),
+        log: (line) => { say(line); },
+    });
     // Chats are the machine's (Tynn #1244): what a start, a move and Take Over do before they look for one.
     const agentChats = new AgentChats({
+        fresh: (id) => { void chatDates.before(id); },
         places: (provider) => accounts.chatPlaces(provider),
         join: (account, free) => { if (account.configDir !== undefined) (account.provider === 'codex' ? accounts.prepareCodexDir(account.configDir, free) : accounts.prepareClaudeDir(account.configDir, free)); },
         log: (line) => { say(line); },
@@ -655,6 +670,9 @@ async function main(): Promise<void> {
     let phoneRegistryNow: Registry | null = null;
     const hostRegistry = new HostRegistry(registryStore);
     await hostRegistry.refresh();
+    // Before any agent comes back, and again while Genie runs (Tynn #1286).
+    void chatDates.look();
+    setInterval(() => { void chatDates.look(); }, CHAT_DATE_LOOK_MS).unref();
     // A workspace whose folder is gone is flagged missing, never dropped (P7): looked at now, at each registry write and on a timer.
     const missingWorkspaces = nodeMissingWorkspaces(() => hostRegistry.workspaceStates(), say);
     missingWorkspaces.onChange(() => { phoneRegistryNow?.touch(); });
@@ -989,7 +1007,8 @@ async function main(): Promise<void> {
             if (refused !== null) return refused;
             settingsFollow.prepare(account);
             trustForLaunch(account, cwd);
-            return null;
+            // As its agents' starts do (Tynn #752): no settings there may change who pays.
+            return account.cloud ? whoPaysProblem({ label: account.label, place: account.cloud, cwd, configDir: account.configDir ?? null }) : null;
         },
         chatReady: (record) => { const account = accounts.activeFor(record.provider); agentChats.ready(record, account, chatFolderFree(account) && account.configDir !== undefined && host.runningIn(account.configDir) === 0); },
         terminals: terminalHost,
@@ -1857,7 +1876,7 @@ async function main(): Promise<void> {
     };
     const readHostTynnPage = async (workspaceId: string, page: unknown, query: unknown) => readTynnPage(await hostTynnBoard(), workspaceId, page, query);
     // ONE cache of each provider's models (core/provider-models.ts): a window's ask and a phone's read the same answer.
-    const providerModels = new ProviderModelCache(provider => cliReadings.run(provider, () => realListModels(provider, accounts.activeFor(provider)), readingFolder(accounts.activeFor(provider))));
+    const providerModels = new ProviderModelCache(provider => cliReadings.run(provider, () => realListModels(provider, accounts.activeFor(provider)), readingFolder(accounts.activeFor(provider))), { account: (provider) => accounts.activeFor(provider).id });
     // Tynn #698: each provider CLI MEASURED (the file the agent runs, its version, its own status call), when the host starts:
     // what "installed" and "signed in" read. A CLI that cannot run is said in the log by name.
     // Tynn #477: who each account is, as its provider reports it (never a credential file): at host start, after a login, and
@@ -1989,6 +2008,12 @@ async function main(): Promise<void> {
         activeOutHost?.goesBack(provider, null);
         if (provider === 'claude' && switchBackNow) await switchBackNow.leave(provider, id, set); else await set();
     };
+    /** Why the agents may not be moved to a cloud account now (Tynn #752): settings where they work that would change who pays. */
+    const cloudRefusal = (account: AccountRecord): string | null => {
+        if (account.cloud === undefined) return null;
+        const found = whoPaysProblems({ label: account.label, place: account.cloud, configDir: account.configDir ?? null }, host.foldersOf(account.provider));
+        return found.length === 0 ? null : found.map(({ workspace, problem }) => `${basename(hostRegistry.workspace(workspace)?.path ?? workspace)}: ${problem}`).join(' ');
+    };
     /** What a sign-in does around the provider's own CLI: the same for a Claude account and a Codex one (Tynn #1190). */
     const signInPorts = (own: AcpProvider) => ({
         get: (id) => accounts.get(id),
@@ -2002,7 +2027,7 @@ async function main(): Promise<void> {
             readLive(provider);
         },
         recordIdentity: (id, identity) => accounts.recordIdentity(id, identity),
-        forget: async (id) => { await accounts.forget(id); headroomFeedNow?.forget(id); refusedSignIns.forget(id); saveBoardNow?.(); },
+        forget: async (id) => { await accounts.forget(id); await cloudTests.forget(id); headroomFeedNow?.forget(id); refusedSignIns.forget(id); saveBoardNow?.(); },
         open: async (url, context) => {
             const ui = context ? featureCallers.presentation(context) : null;
             if (!ui?.openExternal) throw new Error('Open Genie on this machine to sign in: the sign-in page opens in this machine\'s browser.');
@@ -2017,6 +2042,7 @@ async function main(): Promise<void> {
         inUse: (configDir) => host.runningIn(configDir),
         // Those that do nothing there move first: they would stay until they have work.
         moveOut: (configDir) => host.leaveFolder(configDir),
+        endTest: (id) => cloudTests.end(id),
         takeOversIn: (configDir) => takeOverHost.openIn(configDir),
         // The folder is free: the launches the sign-in refused start, and a move that waited on it is asked again.
         ended: () => { host.launchUnblocked(); },
@@ -2032,8 +2058,24 @@ async function main(): Promise<void> {
             resumeLimit: (provider, id) => { host.resumeLimit(provider, id); },
         }),
     } satisfies Partial<ClaudeSignInPorts>);
+    /** The AWS and Google programs Genie installed for such an account (Tynn #752). Nothing is downloaded before the Toolchain below is up. */
+    const cloudDownload = httpFetchOver((url) => downloadFeature(url));
+    const cloudPrograms = new CloudPrograms({
+        platform: process.platform, arch: process.arch, root: join(home, 'genie2-toolchain', 'cloud'), systemRoot: process.env['SystemRoot'] ?? 'C:/Windows', localAppData: process.env['LOCALAPPDATA'],
+        fs: nodePhpVersionsFs(), run: (binary, args, options) => execFileRunner(binary, args, { timeoutMs: options?.timeoutMs ?? 30 * 60_000, ...(options?.env ? { env: options.env } : {}) }),
+        fetchBytes: cloudDownload.bytes, fetchText: cloudDownload.text, unzip, signature: readAuthenticode, progress: (step) => { hostFeatures?.busy(step); }, newestCame: (tool) => { hostFeatures?.toolFound(tool); },
+    });
+    /** One small paid turn on such an account, when the person asks. */
+    const cloudTests = new CloudTests({
+        turn: (run) => cliReadings.run('claude', run, undefined, false, READING_END_MS),
+        test: (account, reading) => testCloudAccount({ label: account.label, place: account.cloud!, configDir: account.configDir ?? null, cwd: join(home, 'usage-probe'), launch: realClaudeCliOptions(), reading }),
+        changed: () => { accountsChangedNow?.(); }, now: () => Date.now(),
+    });
+    const startCloud = cloudProgramStarter((binary) => cloudPrograms.own(binary));
     const claudeSignIns = new ClaudeSignIns({
         ...signInPorts('claude'),
+        addCloud: (input) => accounts.addCloud(input),
+        installProgram: (tool) => installThroughToolchain(hostFeatures, tool),
         addClaude: (input) => accounts.addClaude(input),
         removeDir: (configDir) => removeAccountDir(configDir, join(home, 'accounts', 'claude')),
         ...inItsFolder(realClaudeLogin(() => realClaudeCliOptions()), {
@@ -2042,6 +2084,11 @@ async function main(): Promise<void> {
             changes: () => { whoSignedIn.forget(); },
         }),
         describe: (configDir) => whoSignedIn.inTurn(configDir, FOLDER_WAIT_MS),
+        // An account on somebody's cloud (Tynn #752): asked of, and signed in by, that provider's own program.
+        cloudRefusal,
+        cloudNotes: (place, label) => switchNotes(host.modelsOf('claude'), place, label),
+        cloudState: (account) => cloudSignedIn(account.cloud!, account.label, startCloud),
+        cloudLogin: (place, label, how) => signInToCloud(place, label, how, startCloud),
         // A Switch asks Claude Code about THAT account, fresh: active at once when signed in, a sign-in only when not. When a reading in
         // that folder does not leave in 3 seconds, what it was told as it began counts (Tynn #1378).
         signedInNow: (account) => refusedSignIns.signedInNow(account.id, () => claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => whoSignedIn.soon(dir, MESSAGE_WAIT_MS), defaultDir: () => claudeLaunchConfigDir({}) })),
@@ -2108,6 +2155,9 @@ async function main(): Promise<void> {
                 return switched;
             }
             else if (action.kind === 'use-another') return await (action.provider === 'codex' ? codexSignIns : claudeSignIns).useAnother(action.method, context, { label: action.label, activate: action.activate, perUse: action.perUse });
+            else if (action.kind === 'add-cloud') return await claudeSignIns.addCloud(action.label, action.place, context, { activate: action.activate, perUse: action.perUse });
+            else if (action.kind === 'install-program') return await claudeSignIns.install(action.key, context);
+            else if (action.kind === 'open-sign-in') return await claudeSignIns.openPage(action.id, context);
             else if (action.kind === 'cancel-sign-in') { if (!claudeSignIns.cancel(action.id)) codexSignIns.cancel(action.id); }
             else if (action.kind === 'submit-code') { if (!claudeSignIns.submitCode(action.requestId, action.code)) return { ok: false, reason: 'That sign-in is no longer waiting for a code.' }; }
             else if (action.kind === 'sign-out') return await signInsOf(action.id).signOut(action.id);
@@ -2124,6 +2174,8 @@ async function main(): Promise<void> {
                 // One paid per use only with the person's yes to who is billed (Tynn #1205).
                 const asked = await signInsOf(target.id).perUseAsked(target.id, action.perUse === true);
                 if (asked) return asked;
+                // A cloud account goes by Switch (Tynn #752), which asks its provider and looks at the workspaces' settings first.
+                if (target.cloud !== undefined) { const switched = await claudeSignIns.switchTo(target.id, context, { perUse: action.perUse === true }); accountsChangedNow?.(); return switched; }
                 await makeActive(target.provider, target.id);
                 readingAttribution.signedIn(target.provider);
                 announceSwitch(target.provider, target.id);
@@ -2131,6 +2183,11 @@ async function main(): Promise<void> {
                 void providerHealth.refresh(target.provider);
                 readLive(target.provider);
                 accountsChangedNow?.();
+            }
+            else if (action.kind === 'test-account') {
+                const account = accounts.get(action.id);
+                if (!account) return { ok: false, reason: 'Genie does not know that account.' };
+                return account.configDir !== undefined && claudeSignIns.busy(account.configDir) ? { ok: false, reason: `${account.label} is being signed in or removed right now.` } : cloudTests.run(account);
             }
             else if (action.kind === 'read-usage') {
                 // Tynn #1084: the panel opening (each account under the 15-min rules), or "Check usage now" (that one, at once).
@@ -2149,7 +2206,7 @@ async function main(): Promise<void> {
                 if (moved === 0) return { ok: false, reason: 'No agent is waiting to move to the active account.' };
                 accountsChangedNow?.();
             }
-            else { await accounts.forget(action.id); headroomFeedNow?.forget(action.id); usageProbes.forget(action.id); refusedSignIns.forget(action.id); saveBoardNow?.(); }
+            else { await accounts.forget(action.id); await cloudTests.forget(action.id); headroomFeedNow?.forget(action.id); usageProbes.forget(action.id); refusedSignIns.forget(action.id); saveBoardNow?.(); }
             return { ok: true };
         } catch (error) {
             return { ok: false, reason: error instanceof Error ? error.message : String(error) };
@@ -2158,7 +2215,7 @@ async function main(): Promise<void> {
     // The header's account chips (Tynn #483): the book, each account's readings from the board, and the standing offers.
     // Tynn #1089: the active-out line per provider, beside the Accounts chip (ActiveOutService below sets it).
     const activeOutViews = new Map<string, ActiveOutView>();
-    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), { ...claudeLive.current(20_000), ...codexLive.current(60_000) }, { usage: usageProbes.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider) ?? switchBackNow?.view(v.provider, activeOutHost?.following(v.provider)), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], signIns: [...claudeSignIns.view(), ...codexSignIns.view()], signInFailures: [...claudeSignIns.failures(), ...codexSignIns.failures()] });
+    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), { ...claudeLive.current(20_000), ...codexLive.current(60_000) }, { usage: usageProbes.states(), tests: cloudTests.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider) ?? switchBackNow?.view(v.provider, activeOutHost?.following(v.provider)), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], signIns: [...claudeSignIns.view(), ...codexSignIns.view()], signInFailures: [...claudeSignIns.failures(), ...codexSignIns.failures()], ...(process.platform === 'darwin' ? {} : { clouds: true as const }) });
     // ...the same book on the one protocol (Tynn #895), answered here for every client.
     accountsPortNow = { list: () => accountsSnapshot(), act: (action, context) => accountsAct(action, context), dismissOffer: (id) => switchOffersNow?.dismiss(id) ?? false };
     // WHOSE READING IT IS ACROSS A SIGN-IN (Tynn #753, core/reading-attribution.ts): while who is signed in is read, a provider's
@@ -3185,7 +3242,7 @@ async function main(): Promise<void> {
         const provider = START_PROVIDERS.find((p) => PROVIDER_TOOL[p] === tool);
         return provider !== undefined && providerHold.words(provider) !== null ? `Genie is already checking or updating ${providerName(provider)}; try again when that is done` : null;
     };
-    const cliToolchain = withCliReadings(nativeToolchain);
+    const cliToolchain = withCliReadings(withCloudPrograms(nativeToolchain, cloudPrograms));
     const featureNative: typeof nativeToolchain = {
         ...cliToolchain,
         update: async (tool, ...rest) => { const held = heldTool(tool); return held !== null ? { kind: 'refused', reason: held } : cliToolchain.update(tool, ...rest); },
@@ -3194,8 +3251,8 @@ async function main(): Promise<void> {
     // PHP STAYS ON THE NEWEST PATCH OF ITS LINE (Tynn #1066): php.net read and the security patches due applied a minute
     // after start (the sites are up by then, so they are restarted onto it), then every six hours. Never rejects.
     // Then every language's older patches that earlier updates left behind (Tynn #1237).
-    const phpPatchPass = () => {
-        void (async () => {
+    const phpPatchPass = (): Promise<void> => {
+        return (async () => {
             await featureNative.php?.applyDue?.(() => {});
             await hostFeatures?.refreshToolchain(langsOf(await featureNative.older?.tidy() ?? []));
             // Composer after the PHP it runs on: the first one, or a newer one (Tynn #1396).
@@ -3203,9 +3260,9 @@ async function main(): Promise<void> {
         })().catch((error: unknown) => { say(`toolchain pass: ${error instanceof Error ? error.message : String(error)}`); });
     };
     // GENIE_PHP_PATCH_FIRST_MS: a test row photographs the panel BEFORE the pass (php-live-shots); default a minute.
-    const phpPatchFirst = setTimeout(phpPatchPass, Number(process.env.GENIE_PHP_PATCH_FIRST_MS) > 0 ? Number(process.env.GENIE_PHP_PATCH_FIRST_MS) : 60_000);
+    const phpPatchFirst = setTimeout(() => { void phpPatchPass(); }, Number(process.env.GENIE_PHP_PATCH_FIRST_MS) > 0 ? Number(process.env.GENIE_PHP_PATCH_FIRST_MS) : 60_000);
     phpPatchFirst.unref();
-    const phpPatchEvery = setInterval(phpPatchPass, 6 * 3_600_000);
+    const phpPatchEvery = setInterval(() => { void phpPatchPass(); }, 6 * 3_600_000);
     phpPatchEvery.unref();
     // A WORKSPACE'S STORAGE (Tynn #697): measured off this thread (main/dir-size.ts), pushed when done; every Move, Restore
     // and Empty re-validated by the host module and followed by a fresh measure, so the tab shows what is on disk now.
@@ -3277,7 +3334,7 @@ async function main(): Promise<void> {
         runFlow: id => hostFlows.runNow(id), stopFlow: id => hostFlows.stopRun(id), resumeAgentLimit: id => { const record = hostRegistry.find(id); if (record) host.resumeLimit(record.provider, host.probe(id as AgentId)?.account?.id); }, refreshPlugins: async () => { await pluginsService.call('refresh', []); }, applyRemote: () => remoteSwitch.apply(),
         // THE SIDEBAR INBOX IS GENIE MAIL (Tynn #1135): the `mail` tool's own port — the shared Mailpit, every workspace's inboxes.
         ...(hostingStack?.mail ? { mail: personMailPort(hostingStack.mail, () => hostRegistry.listWorkspaces().map((w) => ({ id: w.id, name: workspaceNameFor(w.path) })), hostingStack.mailSetup,
-            pictureFetch({ proxyRoutes: url => (proxyMemoryNow?.routesFor(url) ?? [{ kind: 'direct' }]) })) } : {}),
+            pictureFetch({ proxyRoutes: url => (proxyMemoryNow?.routesFor(url) ?? [{ kind: 'direct' }]) }), settingsMailKeep(settings)) } : {}),
         ...(hostingStack ? { hosting: { api: hostingStack, supervisor: processSupervisor, processes: hostBook,
             processScheduler: { runNow: id => hostBook.runNow(id) }, workspaceVisible: id => !hiddenWorkspaces().includes(id) } } : {}),
         machine: {
@@ -3308,7 +3365,7 @@ async function main(): Promise<void> {
             agentWider: async (id, choice, token) => { const agent = hostRegistry.find(id); return agent ? settingsQueue.decide(agent, choice, token) : { ok: false, reason: 'That agent is no longer here.' }; },
             attach: attachHost,
             playwrightNotices: { retry: (id) => playwrightInstaller.retry(id), dismiss: (id) => playwrightInstaller.dismiss(id) },
-            phpPatchNotices: { dismiss: (id) => phpPatchNotices.dismiss(id) },
+            phpPatchNotices: { dismiss: (id) => phpPatchNotices.dismiss(id), installRuntime: (id) => phpPatchNotices.installRuntime(id, { runtime: (version) => featureNative.php!.installVcRuntime!(version), pass: phpPatchPass }) },
             securityNotices: { dismiss: (id) => securityNotices.dismiss(id) },
             hostErrors,
             saveChat: (agentId) => host.saveChat(agentId as AgentId),
@@ -4286,7 +4343,7 @@ async function main(): Promise<void> {
             // A review first: it ends because Genie stops, and is told as that.
             flowsService.builtins()?.quit();
             // A reading of an account beside them: it may be renewing that sign-in, so it ends by itself when it can (Tynn #1378).
-            await Promise.all([Promise.race([host.stopAll().then(() => host.drained(2_000)), bound]).catch(() => undefined), cliReadings.close(QUIT_READING_MS)]);
+            await Promise.all([Promise.race([host.stopAll().then(() => host.drained(2_000)), bound]).catch(() => undefined), cliReadings.close(QUIT_READING_MS), claudeSignIns.quit(), cloudTests.quit()]);
             clearInterval(agentsLeft);
             stopping.step('terminals', terminalHost.list().length);
             // ITS TERMINALS (§7.1: nothing Genie spawned outlives it; Tynn #953): this host holds them, so it ends them, never

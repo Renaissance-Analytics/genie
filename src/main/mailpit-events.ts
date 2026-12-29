@@ -8,6 +8,8 @@ import type { MailpitSummary } from './mailpit-reader.js';
  * One socket, opened on the first listener and closed on the last: nothing stays connected while nobody waits. A socket
  * that will not open (or closes before opening) rejects its listeners' `ready`, so a wait says so instead of waiting
  * blind; a socket that closes later is opened again for the listeners still there.
+ *
+ * It also says when mail is deleted, by whoever did it (Tynn #1431): once per mail, so a burst of them is told as one.
  */
 export interface EventSocket {
     addEventListener(type: 'open' | 'message' | 'close' | 'error', listener: (event: any) => void): void;
@@ -22,10 +24,15 @@ export interface MailEventsSubscription {
 }
 
 export interface MailEventsSource {
-    subscribe(listener: (message: MailpitSummary) => void): MailEventsSubscription;
+    /** `gone`: mail was deleted, some or all of it. */
+    subscribe(listener: (message: MailpitSummary) => void, gone?: () => void): MailEventsSubscription;
 }
 
-interface Waiter { readonly listener: (message: MailpitSummary) => void; resolve(): void; reject(error: Error): void; settled: boolean }
+/** Mailpit's words for it: one by its id, those past its own limit, and all of it. */
+const GONE: readonly unknown[] = ['delete', 'prune', 'truncate'];
+const GONE_MS = 500;
+
+interface Waiter { readonly listener: (message: MailpitSummary) => void; readonly gone: (() => void) | undefined; resolve(): void; reject(error: Error): void; settled: boolean }
 
 const defaultConnect: SocketFactory = (url) => new WebSocket(url) as unknown as EventSocket;
 
@@ -42,6 +49,7 @@ export class MailpitEvents implements MailEventsSource {
     #socket: EventSocket | null = null;
     #open = false;
     #retry: ReturnType<typeof setTimeout> | null = null;
+    #gone: ReturnType<typeof setTimeout> | null = null;
 
     constructor(input: { url: () => string | null; connect?: SocketFactory; retryMs?: number }) {
         this.#url = input.url;
@@ -54,13 +62,13 @@ export class MailpitEvents implements MailEventsSource {
         return this.#waiters.size;
     }
 
-    subscribe(listener: (message: MailpitSummary) => void): MailEventsSubscription {
+    subscribe(listener: (message: MailpitSummary) => void, gone?: () => void): MailEventsSubscription {
         let resolve!: () => void;
         let reject!: (error: Error) => void;
         const ready = new Promise<void>((ok, fail) => { resolve = ok; reject = fail; });
         // A `ready` nobody awaits (the caller closed first) must not surface as an unhandled rejection.
         ready.catch(() => undefined);
-        const waiter: Waiter = { listener, resolve: () => { waiter.settled = true; resolve(); }, reject: (e) => { waiter.settled = true; reject(e); }, settled: false };
+        const waiter: Waiter = { listener, gone, resolve: () => { waiter.settled = true; resolve(); }, reject: (e) => { waiter.settled = true; reject(e); }, settled: false };
         this.#waiters.add(waiter);
         if (this.#open) waiter.resolve();
         else if (!this.#socket) this.#start();
@@ -96,6 +104,10 @@ export class MailpitEvents implements MailEventsSource {
             if (this.#socket !== socket) return;
             let parsed: { Type?: unknown; Data?: unknown };
             try { parsed = JSON.parse(typeof event?.data === 'string' ? event.data : String(event?.data)) as typeof parsed; } catch { return; }
+            if (GONE.includes(parsed.Type)) {
+                this.#gone ??= setTimeout(() => { this.#gone = null; for (const w of [...this.#waiters]) w.gone?.(); }, GONE_MS);
+                return;
+            }
             if (parsed.Type !== 'new' || !parsed.Data || typeof parsed.Data !== 'object') return;
             for (const w of [...this.#waiters]) w.listener(parsed.Data as MailpitSummary);
         });
@@ -117,6 +129,7 @@ export class MailpitEvents implements MailEventsSource {
 
     #stop(): void {
         if (this.#retry) { clearTimeout(this.#retry); this.#retry = null; }
+        if (this.#gone) { clearTimeout(this.#gone); this.#gone = null; }
         const socket = this.#socket;
         this.#socket = null;
         this.#open = false;

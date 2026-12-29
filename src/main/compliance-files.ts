@@ -2,7 +2,7 @@ import { lstat, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/pr
 import { existsSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { renameOver } from '../core/atomic-rename.js';
-import { COMPLIANCE_DROP_OPTION, COMPLIANCE_IGNORE_OPTION, COMPLIANCE_UNTRACK_OPTION, COMPLIANCE_WRITE_OPTION, WARNING, type RepoSeen } from '../core/compliance/consent.js';
+import { COMPLIANCE_DROP_OPTION, COMPLIANCE_IGNORE_OPTION, COMPLIANCE_UNTRACK_OPTION, COMPLIANCE_WRITE_OPTION, WARNING, type RepoSeen, type TakenOut } from '../core/compliance/consent.js';
 import { COMPLIANCE_DIR, FOLDER_AWAY, PROFILE_FILE } from '../core/compliance/profile.js';
 import { REPORTS_FOLDER } from '../core/compliance/report.js';
 import { DECK_ITEM_GONE } from '../core/deck-answer-wire.js';
@@ -83,8 +83,8 @@ type Planned = { readonly ok: false; readonly reason: string } | {
     readonly still: () => Promise<boolean>;
     readonly save: (path: string) => Promise<void>;
 };
-/** Why an answer did not do it, and whether the same answer may do it yet. */
-interface NotDone { readonly why: string; readonly again: boolean }
+/** Why an answer did not do it, and whether the same answer may do it yet. `tracked`: what "Take out of git" takes out now. */
+interface NotDone { readonly why: string; readonly again: boolean; readonly tracked?: TakenOut }
 interface Writing { readonly key: string; readonly what: string; /** compliance-held.ts. */ readonly said: Said | null; readonly asker: Asker | null; /** Its agent was promised a mail: what for (compliance-mail.ts). */ readonly note: string | null; readonly settled: Settled | null; readonly plan: (said: Said | null) => Promise<Planned> }
 
 export interface ComplianceFilePorts {
@@ -200,8 +200,8 @@ export class ComplianceFiles {
                 return;
             }
             if ((optionId === COMPLIANCE_IGNORE_OPTION && hold.line !== null) || (optionId === COMPLIANCE_UNTRACK_OPTION && hold.tracked)) {
-                const not = optionId === COMPLIANCE_UNTRACK_OPTION ? await this.#untrack(waiting) : await this.#ignore(waiting);
-                if (not !== null) { held.failed(workspaceId, not.why, not.again); throw new Error(not.why); }
+                const not = optionId === COMPLIANCE_UNTRACK_OPTION && hold.tracked ? await this.#untrack(waiting, hold.tracked) : await this.#ignore(waiting);
+                if (not !== null) { held.failed(workspaceId, not.why, not.again, not.tracked); throw new Error(not.why); }
             } else if (optionId === COMPLIANCE_WRITE_OPTION) {
                 await held.choose(workspaceId, hold).catch((error: unknown) => { throw new Error(`Genie could not remember your choice: ${codeOf(error)}. Nothing was saved, and it still waits.`); });
             } else throw new Error(`${optionId} is not an answer to this.`);
@@ -319,9 +319,14 @@ export class ComplianceFiles {
         const add = answer === 'not-ignored' ? ignoreLine(folder, from) : null;
         // Null: git cannot say, and then neither would do it.
         const tracked = add === null ? null : await this.#ports.tracked(from, file).catch(() => null);
-        // The whole folder goes, not only what waits. Where git cannot say what is in it, that is not offered either.
-        const reports = add !== null && tracked === true ? await this.#ports.tracked(add.root, `${takenOut(add)}/${REPORTS_FOLDER}`).catch(() => null) : null;
-        return { told: seen.visibility, repo: seen.repo, line: add !== null && tracked === false ? add.line : null, tracked: add !== null && reports !== null && { folder: `${takenOut(add)}/`, reports } };
+        // Where git cannot say what is in the folder, that is not offered either.
+        const out = add !== null && tracked === true ? await this.#out(add).catch(() => null) : null;
+        return { told: seen.visibility, repo: seen.repo, line: add !== null && tracked === false ? add.line : null, tracked: out ?? false };
+    }
+
+    /** What "Take out of git" takes out as git is now: the whole folder, not only what waits. Thrown when git cannot say. */
+    async #out(add: { readonly root: string; readonly line: string }): Promise<TakenOut> {
+        return { folder: `${takenOut(add)}/`, reports: await this.#ports.tracked(add.root, `${takenOut(add)}/${REPORTS_FOLDER}`) };
     }
 
     /** Adds the line, and asks git whether it did it. */
@@ -340,12 +345,19 @@ export class ComplianceFiles {
         return { why: 'A line in .gitignore does not help here any more. Nothing was saved.', again: false };
     }
 
-    /** Takes the folder out of git, and keeps it out. The line first: git is never left without the files and without it. */
-    async #untrack(waiting: readonly HeldWrite[]): Promise<NotDone | null> {
+    /**
+     * Takes the folder out of git, and keeps it out. The line first: git is never left without the files and without it.
+     * `told`: what the person was told goes. Git is read again before anything is touched: where more goes by now, they are asked again (Tynn #1225).
+     */
+    async #untrack(waiting: readonly HeldWrite[], told: TakenOut): Promise<NotDone | null> {
         for (const write of waiting) {
             const { from, file } = this.#askedOf(write.folder, write.name);
             const add = ignoreLine(write.folder, from);
             if (add === null || !(await this.#ports.tracked(from, file).catch(() => false))) continue;
+            const out = await this.#out(add).catch(() => null);
+            if (out === null) return { why: 'Git does not say now what it has in this folder. Nothing was taken out, and nothing was saved.', again: true };
+            if (out.folder !== told.folder) return { why: `Git has these files in another repository now, in ${out.folder}. Nothing was taken out, and nothing was saved.`, again: true, tracked: out };
+            if (out.reports && !told.reports) return { why: 'Git has reports in this folder now, and they would go too. Nothing was taken out, and nothing was saved.', again: true, tracked: out };
             const not = await this.#addLine(write.folder, add, true);
             if (not !== null) return not;
             const why = await this.#ports.untrack(add.root, takenOut(add));

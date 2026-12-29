@@ -177,6 +177,8 @@ describe('S11: the Accounts block in Settings → Providers', () => {
         const p = render({ offerWindows: 'both' });
         const choice = host.querySelector('[data-switch-offer-windows]')!;
         expect(choice).not.toBeNull();
+        // The number and its unit are on one line in a narrow window: the space between them does not break (Tynn #752).
+        expect([...choice.querySelectorAll('button, [role="radio"]')].map((b) => b.textContent?.trim())).toContain('5\u00a0h');
         const weekly = [...choice.querySelectorAll('button, [role="radio"]')].find((b) => b.textContent?.trim() === 'Weekly')!;
         await click(weekly);
         expect(p.onSetOfferWindows).toHaveBeenCalledWith('weekly');

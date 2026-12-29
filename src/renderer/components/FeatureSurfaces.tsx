@@ -42,6 +42,7 @@ import { clientSoundValues } from '../client-sound-settings.js';
 import { LIMIT_ALERTS_SETTING, LIMIT_WINDOW_CHOICES, limitAlertSound, newLimitAlertId, parseLimitAlerts, removeLimitAlert, serializeLimitAlerts, upsertLimitAlert, type LimitWindowChoice, type RateLimitAlert } from '../../core/limit-alerts.js';
 import type { GithubCapability } from '../../core/github.js';
 import type { ActOutcome, FeatureAction, FeatureData, InstallPreview, ProcessLogOpen, FirewallRuleFacts, FirewallRuleView, FrontDoorStatus, HostedSite, RemoteSection, SiteEditing, ToolCheckState, ToolchainRefusal } from '../features.js';
+import { toolchainRefusalOf } from '../features.js';
 import type { KeyringView } from '../../main/linux-keyring.js';
 import { useSiteActions, type SitePending, type SiteRefusal } from '../site-actions.js';
 import { useWorking, type Working } from '../working.js';
@@ -58,6 +59,7 @@ import type { Problem, ServiceForm, SiteFormDefaults } from '../../core/forms.js
 import { chooseEngines, switchActiveWarning, type ServiceInstance } from '../../core/services.js';
 import { INBOX_PAGE, mailpitInboxUrl, opensInInbox } from '../../core/mailpit-name.js';
 import { deleteDataVerdict, soleHolderOf } from '../../core/service-tenancy.js';
+import { useAddress, useSend } from '../typed.js';
 import { AddKnowledgeForm, AddProcessForm, AddServiceForm, AddSiteForm } from './AddForms.js';
 import { RowIconButton, RowMenu } from './RowMenu.js';
 import { siteReach, type SiteReach } from '../../core/site-reach.js';
@@ -845,8 +847,14 @@ export function ProcessLogView({ process: p, log }: { process: NonNullable<Featu
     );
 }
 
+/** The form, open until the host took the process; a no is said in it, with what was filled in still there (Tynn #1287). */
+function AddProcessAsk({ workspaces, onAction, onClose }: { workspaces: readonly { id: string; path: string; name?: string | undefined }[]; onAction: SurfaceProps['onAction']; onClose: () => void }) {
+    const { busy, refused, send } = useSend();
+    return <AddProcessForm workspaces={workspaces} busy={busy} refused={refused} onCancel={onClose} onSubmit={(a) => { void send(() => onAction(a), onClose); }} />;
+}
+
 /** "Add process": a button that opens the labelled form in a modal. The only hook in the Processes tab, kept out of the panel. */
-function AddProcessButton({ workspaces, onAction }: { workspaces: readonly { id: string; path: string; name?: string | undefined }[]; onAction: SurfaceProps['onAction'] }) {
+export function AddProcessButton({ workspaces, onAction }: { workspaces: readonly { id: string; path: string; name?: string | undefined }[]; onAction: SurfaceProps['onAction'] }) {
     const [open, setOpen] = useState(false);
     return (
         <>
@@ -854,7 +862,7 @@ function AddProcessButton({ workspaces, onAction }: { workspaces: readonly { id:
             <Modal open={open} onClose={() => setOpen(false)} size="md">
                 <Modal.Header>Add process</Modal.Header>
                 <Modal.Body>
-                    <AddProcessForm workspaces={workspaces} onCancel={() => setOpen(false)} onSubmit={(a) => { onAction(a); setOpen(false); }} />
+                    <AddProcessAsk workspaces={workspaces} onAction={onAction} onClose={() => setOpen(false)} />
                 </Modal.Body>
             </Modal>
         </>
@@ -1354,6 +1362,15 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
     const [inFlight, setInFlight] = useState<InFlight | null>(null);
     // `undefined`: nothing chosen yet; `null`: the person closed the panel; a key: the tool they chose.
     const [chosen, setChosen] = useState<string | null | undefined>(initial ?? undefined);
+    // The action the host answered last, until its refusal is seen: in this snapshot, or in a later one where a push overtook the answer.
+    const [answered, setAnswered] = useState<FeatureAction | null>(null);
+    useEffect(() => {
+        const refusal = answered ? toolchainRefusalOf(answered, data) : null;
+        // Tynn #1437: said in that tool's panel and nowhere on its card, so the panel opens, also when it was closed or another's is open.
+        if (refusal?.version === undefined) return;
+        setChosen(cardKeyOfTool(refusal.tool));
+        setAnswered(null);
+    }, [answered, data]);
     const [now, setNow] = useState(() => Date.now());
     // A removal shows on its row from the click (Tynn #1238), and goes on showing if the panel is closed and opened again.
     const working = useWorking();
@@ -1361,7 +1378,9 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
         if (action.kind === 'toolchain.update') setPending({ tool: action.tool, ...(action.version ? { version: action.version } : {}) });
         const card = cardOfAction(action);
         if (card !== null && action.kind !== 'toolchain.setDefault' && action.kind !== 'toolchain.login') setInFlight({ card, at: Date.now(), started: false });
-        return act(action);
+        const answer = act(action);
+        void Promise.resolve(answer).then(() => setAnswered(action), () => { /* thrown: said by whoever asked */ });
+        return answer;
     };
     const updating = tc?.updating ?? (pending ? { ...pending, step: 'Starting' } : null);
     const running = busy !== null || updating !== null;
@@ -1394,7 +1413,7 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
     // The panel opens when the person chooses a tool, and only then (Tynn #1062): at the owner's window size a panel that
     // opened by itself took the cards' room before anything was asked of it.
     // One exception: a refused action on a language's version is said in that language's panel, so the panel opens for it
-    // (a "Fix N problems" run starts such an install from the strip, with no panel open) unless the person closed it.
+    // (a "Fix N problems" run starts such an install from the strip, with no panel open). Closed after that, it stays closed.
     const refusedCard = (tc?.refusals ?? []).map((r) => (r.version !== undefined ? cardKeyOfTool(r.tool) : null)).find((key) => key !== null && cards.some((c) => c.key === key)) ?? null;
     const selectedKey = typeof chosen === 'string' && cards.some((c) => c.key === chosen) ? chosen : chosen === undefined ? refusedCard : null;
     const selectedCard = cards.find((c) => c.key === selectedKey) ?? null;
@@ -1637,6 +1656,9 @@ function RefusalLine({ reason, attrs, className = '', busy = false, onInstall, o
     );
 }
 
+/** A button and its lock, which no line breaks apart (Tynn #752). */
+const WITH_LOCK = 'inline-flex max-w-full shrink-0 items-center gap-1.5';
+
 /**
  * AN INSTALL THAT ASKS FOR THE PASSWORD: a lock, named for a screen reader and on hover (Tynn #1062: the words "asks
  * once" and "no password" beside every button were noise). Genie's own installs never ask, and show nothing.
@@ -1722,10 +1744,10 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
     const system = t ? ownFirst : card.systemTool;
     const sys = system && missing && install && 'label' in install ? system : null;
     const systemInstall = sys ? (
-        <>
+        <span className={WITH_LOCK}>
             <Button type="button" size="sm" data-action="toolchain-install" data-install-system={sys} title={install && 'label' in install ? install.label : undefined} disabled={busy} onClick={() => onAction({ kind: 'toolchain.install', tool: sys, consent: true })}>{`Install system ${card.title}`}</Button>
             {note ? <AsksPassword data-install-note={sys} /> : null}
-        </>
+        </span>
     ) : null;
     // The versions beside the one in use, said once each ("Also 8.3.26"); the one in use is on the line under the name.
     const others = card.chips.filter((c) => c.version !== card.version);
@@ -1766,10 +1788,10 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
         );
     } else if (t && t.installed === null && card.primary?.kind !== 'install' && !(card.unread && !(install && 'label' in install))) {
         actions = install && 'label' in install ? (
-            <>
+            <span className={WITH_LOCK}>
                 <Button type="button" size="sm" color={card.key === 'docker' ? 'red' : 'blue'} data-card-primary="install" data-action="toolchain-install" disabled={busy} title={install.label} onClick={() => onAction({ kind: 'toolchain.install', tool: t.tool, consent: true })}>Install</Button>
                 {note ? <AsksPassword data-install-note={t.tool} /> : null}
-            </>
+            </span>
         ) : install ? (
             <span data-install-refused={t.tool} className="text-xs text-[var(--fg-3)]">{install.refused}</span>
         ) : null;
@@ -3556,6 +3578,15 @@ function BrowserBox({ url, onBounds }: { url: string | null; onBounds: (b: { x: 
 
 const chromeButton = 'shrink-0 rounded-md p-1.5 text-[var(--fg-2)] hover:bg-[var(--bg-1)] disabled:opacity-40 disabled:hover:bg-transparent';
 
+function BrowserAddress({ url, site, onNavigate }: { url: string; site: boolean; onNavigate: (address: string) => void }) {
+    const address = useAddress(url);
+    return (
+        <form className="ml-1.5 flex-1" onSubmit={(e) => { e.preventDefault(); address.opened(); onNavigate(address.value); }}>
+            <Input name="url" type="url" data-browser-address {...address.props} placeholder="site.gen or localhost:3000" leading={site ? <Icon name="lock" size="xs" /> : <Icon name="globe" size="xs" />} />
+        </form>
+    );
+}
+
 export function BrowserSurface({ data, onAction, onBrowserBounds }: SurfaceProps) {
     const { url, routes, canGoBack, canGoForward, handedOff } = data.browser;
     const nav = url ? classifyNavigation(url, routes) : null;
@@ -3573,14 +3604,8 @@ export function BrowserSurface({ data, onAction, onBrowserBounds }: SurfaceProps
                 <Button size="xs" labelClassName="contents" type="button" data-browser-nav="reload" aria-label="Reload" title="Reload" disabled={url === null} onClick={() => onAction({ kind: 'browser.reload' })} className={chromeButton}>
                     <Icon name="rotate-cw" size="xs" />
                 </Button>
-                {/* Keyed by the url: the field shows the page the view reports (a link, a redirect, back), not a stale entry. */}
-                <form
-                    key={url ?? ''}
-                    className="ml-1.5 flex-1"
-                    onSubmit={(e) => { e.preventDefault(); onAction({ kind: 'browser.navigate', url: (new FormData(e.currentTarget).get('url') as string) ?? '' }); }}
-                >
-                    <Input name="url" type="url" data-browser-address defaultValue={url ?? ''} placeholder="site.gen or localhost:3000" leading={nav?.kind === 'site' ? <Icon name="lock" size="xs" /> : <Icon name="globe" size="xs" />} />
-                </form>
+                {/* It shows the page the view reports (a link, a redirect, back), and keeps what is being typed. */}
+                <BrowserAddress url={url ?? ''} site={nav?.kind === 'site'} onNavigate={(address) => onAction({ kind: 'browser.navigate', url: address })} />
                 {nav?.kind === 'site' ? <Badge variant="soft" size="sm" color="emerald">{nav.host}</Badge> : null}
                 {nav?.kind === 'no-site' ? <Badge variant="soft" size="sm" color="amber">no site at {nav.host}</Badge> : null}
                 {nav?.kind === 'refused' ? <Badge variant="soft" size="sm" color="red">{nav.reason}</Badge> : null}
