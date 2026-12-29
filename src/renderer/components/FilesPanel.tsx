@@ -1,4 +1,4 @@
-import { Button, ContextMenu, Dropdown, Icon, MultiSwitch, TreeNav, type TreeNodeData } from '@particle-academy/react-fancy';
+import { Button, ContextMenu, Dropdown, Icon, MultiSwitch, TreeNav, useEscapeKey, type TreeNodeData } from '@particle-academy/react-fancy';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { fileMenuItems, type FileMenuAction, type FileMenuTarget } from '../../core/file-menu.js';
 import { CodeEditor, FileViewer, resolveFileKind } from '@particle-academy/fancy-code';
@@ -12,6 +12,7 @@ import { EditorWand } from './EditorWand.js';
 import { EditorCursor, LanguageSync, PanelClickToEnd, WordWrapSync } from './EditorSync.js';
 import { COMPARE_MAX_CELLS, comparisonCells, leftOutWords } from '../../core/large-file.js';
 import { filesLanguage, PLAIN, useLeftOut, useOpening } from '../large-file.js';
+import { useMoreBeside } from '../use-more-beside.js';
 import { useWidth } from '../use-width.js';
 import { CopyAnnounce } from './CopyText.js';
 import { PreviewFullButton, PreviewFullFrame, usePreviewFull } from './PreviewFull.js';
@@ -278,6 +279,8 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
     useEffect(() => { if (!folds) setOver(false); }, [folds]);
     const bring = () => { if (folds) setOver(true); };
     const pick = (path: string) => { setOver(false); onSelect(path); };
+    // Fancy's own Esc layers: a menu opened since takes Esc first, and nothing else of the window has the same press.
+    useEscapeKey(() => { setOver(false); page.current?.querySelector<HTMLElement>('[data-action="toggle-tree"]')?.focus(); }, folds && over);
     const tabList = useRef<HTMLDivElement | null>(null);
     const activePlugin = pluginTabs.find((p) => p.path === activePath) ?? null;
     const maySave = activePlugin ? activePlugin.dirty === true : edit !== undefined && open?.ok === true && edit.dirty && !edit.conflict;
@@ -295,6 +298,7 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
     const button = 'rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]';
     // Single mode (§4.6): the one file this pane is about, and nothing else to pick from.
     const shownTabs = single ? tabs.filter((t) => t === single) : tabs;
+    const more = useMoreBeside(tabList, shownTabs.join('|'));
     const changed = changedCount(state);
     return (
         // SIZED BY ITS CONTAINER, NOT ITS CONTENT (Tynn story #382): in the Files tab's flex row an unsized panel was as wide as
@@ -415,10 +419,11 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                     )}
                 </aside>
                 )}
-                <div className="flex min-w-0 flex-1 flex-col">
+                <div className="flex min-w-0 flex-1 flex-col" {...(folds && over ? { onClickCapture: () => setOver(false) } : {})}>
                     <div data-file-tabs className="flex h-8 shrink-0 items-stretch border-b border-[var(--border-1)] bg-[var(--bg-1)]">
-                        {/* The tabs scroll by themselves, by a wheel too; Save stands beside them and never moves (Tynn #1497). */}
-                        <div ref={tabList} data-file-tabs-scroll="" onWheel={(e) => { if (e.deltaX === 0) e.currentTarget.scrollLeft += e.deltaY; }} className="flex min-w-0 flex-1 items-stretch overflow-x-auto overflow-y-hidden [scrollbar-width:none]">
+                        {/* The tabs scroll by themselves, by a wheel too, with a soft edge where there are more; Save stands beside them and never moves (Tynn #1497). */}
+                        <div className="relative flex min-w-0 flex-1">
+                        <div ref={tabList} data-file-tabs-scroll="" onWheel={(e) => { if (e.deltaX === 0) e.currentTarget.scrollLeft += e.deltaY; }} className="flex min-w-0 flex-1 items-stretch scroll-px-8 overflow-x-auto overflow-y-hidden [scrollbar-width:none]">
                         {shownTabs.map((t) => {
                             const active = activePath === t;
                             const mark = marks.get(t);
@@ -439,6 +444,9 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                                 </ContextMenu>
                             ) : tab;
                         })}
+                        </div>
+                        {more.left ? <span data-more-tabs="left" aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-0 w-8 bg-gradient-to-r from-[var(--bg-1)] to-transparent" /> : null}
+                        {more.right ? <span data-more-tabs="right" aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-[var(--bg-1)] to-transparent" /> : null}
                         </div>
                         {!maySave ? null : activePlugin ? (
                             <Button size="xs" type="button" data-action="save-file" onClick={() => activePlugin.onSave?.()} className="ml-2 mr-2 shrink-0 my-1 rounded-md border border-[var(--border-1)] px-2 py-0.5 text-xs hover:bg-[var(--bg-2)]">Save</Button>
