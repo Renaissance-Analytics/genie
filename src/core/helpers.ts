@@ -122,6 +122,7 @@ export class Helpers {
 
     /** The agent has had its turn for them: a finish they stay with is told, counted from now. */
     release(at: number): void {
+        if (this.#held.size === 0) return;
         for (const id of this.#held) { const h = this.#helpers.get(id); if (h) h.quietAt = at; }
         this.hold(new Set());
     }

@@ -740,6 +740,10 @@ interface Running {
     /** What it is told of it with its next message instead, and all that is held for that message. */
     heldCut?: CutWork | undefined;
     heldWords?: readonly string[] | undefined;
+    /** Genie's own word for that message: of trust, or its instructions. A newer one takes its place. */
+    heldGenie?: HeldWord | undefined;
+    /** The one line the chat shows of `heldWords`. */
+    heldShownAs?: string | undefined;
     /** How long this move has been waited for (Tynn #1248): `due` after MOVE_BOUND_MS, `last` after MOVE_EDIT_MS more. */
     moveWait?: { due: boolean; last: boolean; timer: ReturnType<typeof setTimeout> | undefined };
     /** The next look at whether it moves, one at a time. */
@@ -761,6 +765,9 @@ interface Running {
     /** The read of the verdict in flight for this run, if any: one at a time. */
     readingVerdict?: boolean;
 }
+
+/** `shownAs`: the line the chat shows in its place. */
+interface HeldWord { readonly text: string; readonly shownAs?: string; readonly sent?: () => void }
 
 /** Where the links to agents' helpers are kept. */
 export interface HelperKeep {
@@ -1561,7 +1568,10 @@ export class SessionHost {
                 // A prompt file does not reach a resumed thread (measured): one that began without Genie's words is given them with its next work, once.
                 if (untrusted) {
                     if (record.provider === 'claude' && record.threadId === null) this.#markGenieWords?.(record.id);
-                    else if ((this.#currentRecord?.(record.id) ?? record).genieWordsInThread !== true) current.session.holdForNextWork(record.provider === 'codex' ? untrusted.codexPromptText ?? untrusted.promptText : untrusted.promptText, () => this.#markGenieWords?.(record.id), INSTRUCTIONS_SENT);
+                    else if ((this.#currentRecord?.(record.id) ?? record).genieWordsInThread !== true) {
+                        current.heldGenie = { text: record.provider === 'codex' ? untrusted.codexPromptText ?? untrusted.promptText : untrusted.promptText, shownAs: INSTRUCTIONS_SENT, sent: () => this.#markGenieWords?.(record.id) };
+                        this.#holdAll(current);
+                    }
                 }
                 this.#emit(record.id);
             }
@@ -2657,7 +2667,8 @@ export class SessionHost {
                     ask: (words, again) => { const queued = session.prompt(words, 'genie', null, { foldedAs: askedLine(record.name, again) }); if (queued !== null) { session.discardPrompt(queued); throw new Error('it was not taken'); } },
                     release: (failed) => { session.releaseWork(); if (failed) void this.deliverOwed(record.id).catch(() => undefined); },
                     releaseIntoTurn: () => { session.releaseIntoTurn(); },
-                    say: (words) => { entry.helpers.release(this.#clock()); session.notice(words, { level: 'info', chat: true }); },
+                    say: (words) => { session.notice(words, { level: 'info', chat: true }); },
+                    letGo: () => { entry.helpers.release(this.#clock()); this.#helpersMoved(record.id, entry); },
                     keep: (open) => { session.noteCut(open); },
                     rows: () => entry.rows,
                     turnsEnded: () => session.turnsEndedThisRun,
@@ -2693,10 +2704,20 @@ export class SessionHost {
     /** Words that go ahead of the next message, after any held for it already. */
     #holdForNext(entry: Running, words: string, shownAs: string): void {
         entry.heldWords = [...entry.heldWords ?? [], words];
-        entry.session.holdForNextWork(entry.heldWords.join('\n\n'), () => {
+        entry.heldShownAs = shownAs;
+        this.#holdAll(entry);
+    }
+
+    /** All that goes ahead of the next message, as one text: Genie's own word first. */
+    #holdAll(entry: Running): void {
+        const own = entry.heldGenie, all = [...(own ? [own.text] : []), ...entry.heldWords ?? []];
+        if (all.length === 0) { entry.session.withdrawHeld(); return; }
+        entry.session.holdForNextWork(all.join('\n\n'), () => {
+            entry.heldGenie = undefined;
             entry.heldWords = undefined;
+            own?.sent?.();
             if (entry.heldCut !== undefined) { entry.heldCut = undefined; entry.helpers.release(this.#clock()); entry.session.noteCut(null); }
-        }, shownAs);
+        }, (entry.heldWords === undefined ? undefined : entry.heldShownAs) ?? own?.shownAs ?? null);
     }
 
     /** A move that did not come up: the agent runs again on the account it came from, on its thread, and is told. */
@@ -3195,13 +3216,18 @@ export class SessionHost {
     holdForNextWork(agentId: AgentId, text: string): boolean {
         const entry = this.#running.get(agentId);
         if (!entry || !entry.session.running) return false;
-        entry.session.holdForNextWork(text);
+        entry.heldGenie = { text };
+        this.#holdAll(entry);
         return true;
     }
 
     /** True = it was still held, and now it is not. */
     withdrawHeld(agentId: AgentId): boolean {
-        return this.#running.get(agentId)?.session.withdrawHeld() ?? false;
+        const entry = this.#running.get(agentId);
+        if (entry?.heldGenie === undefined) return false;
+        entry.heldGenie = undefined;
+        this.#holdAll(entry);
+        return true;
     }
 
     /** Work this run is holding (`AgentSession.workWaiting`); `false` when the agent has no session. */
