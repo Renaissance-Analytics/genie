@@ -53,11 +53,11 @@ describe('a version', () => {
         ['made the default', { kind: 'toolchain.setDefault', lang: 'node', version: '22.1.0' }],
         ['updated', { kind: 'toolchain.installNode', version: '22.1.1', consent: true, replaces: '22.1.0' }],
         ['removed', { kind: 'toolchain.removeNode', version: '22.1.0' }],
-    ])('%s: its words take the room of all that stands after the number, once', (_name, action) => {
+    ])('%s: its words lie over all that stands after the number, once', (_name, action) => {
         const before = drawn(draw()); expect(before.querySelector(`${row} [data-row-end]`)!.className).toBe('contents');
         hostSays({ featuresAtWork: [{ ...pressOfFeature(action as FeatureAction), waits: 'the Node install', back: true }] });
         const now = drawn(draw()), said = [...now.querySelectorAll('[data-work-held]')];
         expect(said.map((one) => [one.textContent, one.closest(row) !== null])).toEqual([['Waits for the Node install', true]]);
-        expect(now.querySelector(`${row} [data-row-end]`)!.className).toBe('hidden');
+        expect(now.querySelector(`${row} [data-row-end]`)!.className).toBe('invisible contents');
     });
 });

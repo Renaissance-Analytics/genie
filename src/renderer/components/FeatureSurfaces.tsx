@@ -1746,12 +1746,12 @@ function CardProgress({ card, progress }: { card: ToolCard; progress: { step: st
     const held = progress.held ?? null, waits = held?.waits !== undefined, late = held !== null && !waits && held.late === true;
     return (
         <div data-card-progress={card.key} {...(card.tool ? { 'data-tool-updating': card.tool.tool } : card.systemTool ? { 'data-tool-updating': card.systemTool } : {})}
-            className={`grid h-7 w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] content-center items-center gap-x-2 text-[11px] leading-[13px] [&_button]:col-start-2 [&_button]:row-start-1 ${late ? '[&_button]:row-span-2' : ''}`}>
-            <div className={`${waits ? 'hidden' : 'flex'} min-w-0 items-center justify-between gap-2 text-[var(--fg-2)]`}>
+            className={`grid h-7 w-full min-w-0 grid-cols-[auto_minmax(0,1fr)] content-center items-center gap-x-2 text-[11px] leading-[13px] [&_button]:col-start-1 @min-[440px]:[&_button]:col-start-2 [&_button]:row-start-1 @min-[440px]:grid-cols-[minmax(0,1fr)_auto] ${late ? '[&_button]:row-span-2' : ''}`}>
+            <div className={`${waits ? 'hidden' : 'flex'} col-start-2 min-w-0 items-center justify-between gap-2 text-[var(--fg-2)] @min-[440px]:col-start-1`}>
                 <span title={progress.step} className="flex min-w-0 items-center gap-1.5"><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" /><span className="truncate">{progress.step}</span></span>
                 {progress.elapsed !== null ? <span data-card-elapsed="" className="ml-auto shrink-0 font-mono">{progress.elapsed}</span> : null}
             </div>
-            {waits || late ? <div data-card-held={card.key} role="status" title={waits ? `Waits for ${held!.waits}` : undefined} className="contents [&>span]:col-start-1 [&>span]:line-clamp-2"><HeldUp held={held!} /></div> : held !== null ? <HeldUp held={held} /> : null}
+            {waits || late ? <div data-card-held={card.key} role="status" title={waits ? `Waits for ${held!.waits}` : undefined} className="contents [&>span]:col-start-2 [&>span]:line-clamp-2 @min-[440px]:[&>span]:col-start-1"><HeldUp held={held!} /></div> : held !== null ? <HeldUp held={held} /> : null}
             {/* On the card's lower edge, where it takes no room. */}
             <div className="absolute inset-x-3 bottom-0.5 @min-[440px]:bottom-1"><Progress indeterminate size="sm" color="blue" aria-label={`${card.title}: ${progress.step}`} /></div>
         </div>
@@ -2043,11 +2043,11 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
                     const pinned = usedBy !== undefined && usedBy.length > 0;
                     const held = kept[`${lang}:${m.version}`];
                     return (
-                        <li key={m.version} {...attr('version', m.version)} {...(usedBy !== undefined ? attr('used', usedBy.length) : {})} data-default={isDefault ? 'true' : 'false'} className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border-1)] bg-[var(--bg-2)] px-2.5 py-2 text-sm">
+                        <li key={m.version} {...attr('version', m.version)} {...(usedBy !== undefined ? attr('used', usedBy.length) : {})} data-default={isDefault ? 'true' : 'false'} className="relative flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border-1)] bg-[var(--bg-2)] px-2.5 py-2 text-sm">
                             <DefaultMark lang={lang} version={m.version} current={current} busy={busy} onAction={onAction} />
                             <b className="font-semibold">{m.version}</b>
-                            {advisory ? <Badge variant="soft" size="sm" color="red">{(m as { noFixes?: true }).noFixes ? 'no fixes' : 'security fix'}</Badge> : null}
                             <RowEnd asks={[{ kind: REMOVE_KIND[lang], version: m.version }, { kind: 'toolchain.setDefault', lang, version: m.version }, ...(patch !== null ? [{ kind: INSTALL_KIND[lang], version: patch, consent: true, replaces: m.version }] : [])] as FeatureAction[]}>
+                            {advisory ? <Badge variant="soft" size="sm" color="red">{(m as { noFixes?: true }).noFixes ? 'no fixes' : 'security fix'}</Badge> : null}
                             <span className="flex-1" />
                             {/* "Used by 2 sites" (Tynn #1062: "2 sites · Remove" read as one thing). */}
                             {pinned ? <span data-used-by={usedBy!.length} title={usedBy!.join(', ')} className="rounded bg-[var(--bg-3)] px-1.5 text-[11px] text-[var(--fg-2)]">{`Used by ${usedBy!.length === 1 ? usedBy![0] : `${usedBy!.length} sites`}`}</span> : null}
@@ -2107,26 +2107,27 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
 }
 
 /**
- * WHAT STANDS AFTER A VERSION'S NUMBER; and, while one of `asks` waits, what it waits for, with its Cancel, in all of that room (Tynn #1522).
- * As high as it was, in every window, so the versions below stay. Cancel comes first, away from the buttons: the second press of a double
- * click on one of them takes nothing back.
+ * WHAT STANDS AFTER A VERSION'S NUMBER; and, while one of `asks` waits, what it waits for, with its Cancel, over all of that room (Tynn #1522).
+ * What it covers stays in the row, unseen, so the row is as high as before in every window and at every width. Cancel comes first, away
+ * from the buttons: the second press of a double click on one of them takes nothing back.
  */
 function RowEnd({ asks, children }: { asks: readonly FeatureAction[]; children: ReactNode }) {
     const heldUp = useHeldUp(), waits = asks.map((ask) => heldUp(pressOfFeature(ask))).find((held) => held !== null) ?? null;
     // Its buttons, and "Make default" before it, then say nothing of it themselves.
     useCarried(asks.map(askOf));
-    const end = useRef<HTMLDivElement>(null), had = useRef(0);
+    const line = useRef<HTMLSpanElement>(null), waiting = waits !== null;
+    // From the number on, which is first in its row at any width: only its own length is asked for.
     useLayoutEffect(() => {
-        const each = waits === null ? [...end.current?.children ?? []].map((e) => e.getBoundingClientRect()).filter((r) => r.height > 0) : [];
-        if (each.length > 0) had.current = Math.max(...each.map((r) => r.bottom)) - Math.min(...each.map((r) => r.top));
-    });
+        const el = line.current, number = el?.previousElementSibling as HTMLElement | null | undefined;
+        if (el && number) { el.style.left = `${number.offsetLeft + number.offsetWidth + 8}px`; el.style.top = `${number.offsetTop + number.offsetHeight / 2 - 13}px`; }
+    }, [waiting]);
     return (
         <>
-            <div ref={end} data-row-end="" className={waits !== null ? 'hidden' : 'contents'}>{children}</div>
             {waits !== null ? (
-                <span data-remove-waits="" data-work-held={waits.waits !== undefined ? 'waits' : 'late'} role="status" title={waits.waits !== undefined ? `Waits for ${waits.waits}` : undefined} style={had.current > 0 ? { minHeight: had.current } : undefined}
-                    className="flex min-h-[26px] min-w-0 grow basis-0 items-center gap-1.5 text-[11px] leading-3 [&>button]:order-first [&>span]:line-clamp-2"><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" /><HeldUp held={waits} /></span>
+                <span ref={line} data-remove-waits="" data-work-held={waits.waits !== undefined ? 'waits' : 'late'} role="status" title={waits.waits !== undefined ? `Waits for ${waits.waits}` : undefined}
+                    className="absolute right-2.5 flex h-[26px] items-center gap-1.5 text-[11px] leading-3 [&>button]:order-first [&>span]:line-clamp-2"><Icon name="loader-circle" size="xs" className="shrink-0 animate-spin" /><HeldUp held={waits} /></span>
             ) : null}
+            <div data-row-end="" className={waiting ? 'invisible contents' : 'contents'}>{children}</div>
         </>
     );
 }
