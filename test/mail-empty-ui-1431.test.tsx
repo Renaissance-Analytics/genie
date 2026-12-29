@@ -378,8 +378,8 @@ describe('another computer shown in the same window', () => {
         expect(there('[data-action-refused="mail.delete"]')).toBe(false);
     });
 
-    it('the window says which computer it shows, as it does for the answers it keeps', () => {
-        expect(readFileSync('src/renderer/App.tsx', 'utf8')).toContain('mailAt={answersAt}');
+    it('the window says which computer it shows, by its address: two can have one name (Tynn #1438)', () => {
+        expect(readFileSync('src/renderer/App.tsx', 'utf8')).toContain('mailAt={shownAt}');
         expect(readFileSync('src/renderer/Shell.tsx', 'utf8')).toContain('at={mailAt}');
     });
 });

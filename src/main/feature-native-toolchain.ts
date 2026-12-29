@@ -25,7 +25,7 @@ import { installRubyVersion, listRubyVersions, managedRuby, removeRubyVersion, r
 import { installPlaywrightBrowsers, latestPlaywright, listPlaywrightBrowsers, nodePlaywrightFs, type PlaywrightBrowsersPorts } from './playwright-browsers.js';
 import { installJavaVersion, javaVersionsRoot, listJavaVersions, managedJava, removeJavaVersion, type JavaVersionsPorts } from './java-versions.js';
 import { installNodeVersion, listNodeVersions, managedNode, nodeVersionsRoot, removeNodeVersion, type NodeVersionsPorts } from './node-versions.js';
-import { httpFetchOver, installPhpVersion, listPhpVersions, managedPhp, nodePhpVersionsFs, phpVersionsRoot, refreshAllManagedInis, refreshManagedIni, removePhpVersion, resolvePhpCgi, type PhpCaPort, type PhpCgiPorts, type PhpVersionsPorts, type SitePin, type PhpVersionsView } from './php-versions.js';
+import { httpFetchOver, installPhpRuntime, installPhpVersion, listPhpVersions, managedPhp, nodePhpVersionsFs, phpVersionsRoot, refreshAllManagedInis, refreshManagedIni, removePhpVersion, resolvePhpCgi, type PhpCaPort, type PhpCgiPorts, type PhpVersionsPorts, type SitePin, type PhpVersionsView } from './php-versions.js';
 import { availableParallelism, userInfo } from 'node:os';
 import { dockerAccount, probeDockerHealth, startDocker, withDockerHealth } from './docker-engine.js';
 import type { ToolStatus } from '../core/toolchain.js';
@@ -40,8 +40,6 @@ import { LanguageReleaseFeed } from './language-release-feed.js';
 import { Soon } from './newest-soon.js';
 import type { DownloadLimits } from './feature-download.js';
 import { FEED_LANGS, VENDOR, isFeedLang, VENDOR_HOSTS, newestOfLines, offerLine, type FeedLang, type FeedMachine, type ListState } from '../core/language-releases.js';
-import { catalogLine, currentPhpCatalog } from '../core/php-releases.js';
-import { VC_RUNTIME_FOR_TOOLSET } from '../core/php-versions.js';
 import { dllVersion, ensureVcRuntimeAtLeast } from './vc-runtime.js';
 import { applyDuePhpUpdates, PhpPatchNotices, type PhpPatchSite } from './php-patch-keeper.js';
 import type { FeaturePorts } from './feature-ipc.js';
@@ -158,7 +156,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
     const longRunner: CommandRunner = (binary, args, options) => execFileRunner(binary, args, { timeoutMs: options?.timeoutMs ?? 30 * 60_000, ...(options?.env ? { env: options.env } : {}) });
     const phpCaPorts = () => ({ platform: process.platform as Platform, fs: nodeToolchainFs(), dataDir: toolchainDataDir(), run: ((binary, args) => execFileRunner(binary, args, { timeoutMs: 120_000 })) as CommandRunner });
     const phpCa: PhpCaPort = { current: () => phpCaBundleNow(phpCaPorts()), ensure: () => ensurePhpCaBundle(phpCaPorts()) };
-    const phpVersionsBase = (): Pick<PhpVersionsPorts, 'platform' | 'root' | 'fs' | 'ca' | 'dropCache'> => ({ platform: process.platform as PhpVersionsPorts['platform'], root: phpVersionsRoot(toolchainDataDir()), fs: nodePhpVersionsFs(), ca: phpCa, ...(deps.phpCache ? { dropCache: (version: string) => { deps.phpCache?.drop(version); } } : {}) });
+    const phpVersionsBase = (): Pick<PhpVersionsPorts, 'platform' | 'root' | 'fs' | 'ca' | 'dropCache' | 'runtimeNeeds'> => ({ platform: process.platform as PhpVersionsPorts['platform'], root: phpVersionsRoot(toolchainDataDir()), fs: nodePhpVersionsFs(), ca: phpCa, runtimeNeeds: patchFailuresFile(join(toolchainDataDir(), 'php-runtime-needs.json')), ...(deps.phpCache ? { dropCache: (version: string) => { deps.phpCache?.drop(version); } } : {}) });
     const toolchainOps = (): ToolchainOpsPorts => ({
         platform: process.platform as Platform,
         run: longRunner,
@@ -505,10 +503,7 @@ export function nativeFeatureToolchain(deps: { home: string; providerHealth: Pro
                 remove: (version, pins) => { removing('PHP', version); return removePhpVersion(version, pins, phpVersionsBase()); },
                 // Tynn #1066: the runtime a version's build needs, installed by the person's click (asks for administrator).
                 installVcRuntime: async (version) => {
-                    const toolset = catalogLine(currentPhpCatalog(), version.split('.').slice(0, 2).join('.'))?.toolset;
-                    const min = toolset ? VC_RUNTIME_FOR_TOOLSET[toolset] : undefined;
-                    if (!min) return { ok: false, outcome: 'failed' as const, reason: `Genie does not know which Visual C++ runtime PHP ${version} needs` };
-                    try { return await ensureVcRuntimeAtLeast(min, vcRuntimePorts(), { install: true }); } finally { deps.busy(null); }
+                    try { return await installPhpRuntime(version, phpVersionsBase(), (min) => ensureVcRuntimeAtLeast(min, vcRuntimePorts(), { install: true })); } finally { deps.busy(null); }
                 },
                 // Tynn #1066: the security patches due in each installed line, installed, the default and sites moved, told.
                 applyDue: async (progress) => {

@@ -55,8 +55,8 @@ export interface DeckAnswerPorts {
     readonly accountStays?: { dismiss(id: string): boolean };
     /** A Playwright install Genie could not finish (Tynn #846): Retry installs it again, Dismiss puts it away. */
     readonly playwrightNotices?: { retry(id: string): Promise<boolean>; dismiss(id: string): boolean };
-    /** A PHP security patch Genie installed by itself, or could not (Tynn #1066): Dismiss puts it away. */
-    readonly phpPatchNotices?: { dismiss(id: string): boolean };
+    /** A PHP security patch Genie installed by itself, or could not (Tynn #1066): Dismiss puts it away; its other button installs the runtime it needs (Tynn #1437). */
+    readonly phpPatchNotices?: { dismiss(id: string): boolean; installRuntime?(id: string): Promise<boolean> };
     /** A security alert Genie raised (Tynn #1118): Dismiss puts it away. Its Open uses `openExternal`. */
     readonly securityNotices?: { dismiss(id: string): boolean };
     /** What this host could not restore (Tynn #419; attach-host.ts): the item's action or Dismiss; a refusal is thrown in words. */
@@ -248,6 +248,10 @@ export async function answerDeck(action: DeckAnswerAction, ports: DeckAnswerPort
             break;
         case 'dismiss-php-patch':
             if (!ports.phpPatchNotices?.dismiss(command.id)) throw new Error(`no PHP update item ${command.id}`);
+            break;
+        case 'php-patch-runtime':
+            // What it came to is on the item: the release is installed, or why the runtime is not.
+            if (!(await ports.phpPatchNotices?.installRuntime?.(command.id))) throw new Error(`no PHP update item ${command.id} waits for the runtime`);
             break;
         case 'answer-compliance':
             if (!ports.complianceDoor) throw new Error('only someone with full control of this Genie can answer this');
