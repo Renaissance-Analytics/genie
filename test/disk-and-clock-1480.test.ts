@@ -24,6 +24,14 @@ describe('a faked clock beside a real disk', { timeout: 60_000 }, () => {
         expect(Date.now() - began).toBeGreaterThanOrEqual(300);
     });
 
+    it('a computer that stands still in the middle of a wait does not use it up', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        let looks = 0;
+        const stands = (ms: number) => { for (const end = performance.now() + ms; performance.now() < end;); };
+        await besideTheDisk(step, () => { if ((looks += 1) === 5) stands(900); return looks > 12; }, 600);
+        expect(looks).toBe(13);
+    });
+
     it('the limit of a read does not go with the clock, every other wait does', async () => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         const fired: string[] = [];
