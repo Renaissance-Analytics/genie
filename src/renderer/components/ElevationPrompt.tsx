@@ -27,8 +27,10 @@ export interface ElevationPromptProps {
 export function ElevationPrompt({ elevation, windowNumber }: ElevationPromptProps) {
     const [asks, setAsks] = useState<readonly Ask[]>([]);
     const ask = asks[0] ?? null, identity = ask?.purpose === 'identity';
-    const [sending, setSending] = useState(false);
-    const [failed, setFailed] = useState<string | null>(null);
+    // Each belongs to its prompt: the next one, which may come in the same moment, starts with its field on and nothing said.
+    const [sent, setSent] = useState<string | null>(null);
+    const [wentWrong, setWentWrong] = useState<{ readonly id: string; readonly says: string } | null>(null);
+    const sending = ask !== null && sent === ask.id, failed = ask !== null && wentWrong?.id === ask.id ? wentWrong.says : null;
     const field = useRef<HTMLInputElement | null>(null), reading = useRef<HTMLDListElement | null>(null);
 
     useEffect(() => {
@@ -39,16 +41,17 @@ export function ElevationPrompt({ elevation, windowNumber }: ElevationPromptProp
     }, [elevation]);
 
     // The field takes the keyboard when a prompt appears: the person clicked Install a moment ago and expects to type.
-    useEffect(() => { setSending(false); setFailed(null); if (ask) (field.current ?? reading.current)?.focus({ preventScroll: true }); }, [ask?.id]);
+    useEffect(() => { if (ask) (field.current ?? reading.current)?.focus({ preventScroll: true }); }, [ask?.id]);
 
     if (!ask || !elevation) return null;
 
     const send = (answer: string | null | Promise<string>): void => {
-        setSending(true);
-        setFailed(null);
-        void (answer instanceof Promise ? answer.then((said) => elevation.answer(ask.id, said)) : elevation.answer(ask.id, answer)).then((taken) => {
-            if (!taken) { setSending(false); setFailed('Genie did not take the answer: the prompt may have expired. Start it again.'); }
-        }, () => { setSending(false); setFailed('Your answer did not reach Genie; check the connection and try again.'); });
+        const { id } = ask, fails = (says: string): void => { setSent((now) => (now === id ? null : now)); setWentWrong({ id, says }); };
+        setSent(id);
+        setWentWrong(null);
+        void (answer instanceof Promise ? answer.then((said) => elevation.answer(id, said)) : elevation.answer(id, answer)).then((taken) => {
+            if (!taken) fails('Genie did not take the answer: the prompt may have expired. Start it again.');
+        }, () => fails('Your answer did not reach Genie; check the connection and try again.'));
     };
     const submit = (e: FormEvent): void => {
         e.preventDefault();
