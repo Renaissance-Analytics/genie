@@ -652,6 +652,9 @@ describe('what the card and the panel show (Tynn #984)', () => {
         for (const card of [claude, codex]) {
             expect(card.querySelector('[data-still-checking]')!.textContent).toBe('Still checking');
             expect(card.querySelector('[data-card-actions]')!.querySelector('button')).toBeNull();
+            // Not the red mark of one that did not answer.
+            expect(card.getAttribute('data-card-state')).toBe('quiet');
+            expect(card.querySelector('[data-card-status]')).toBeNull();
         }
         expect(claude.textContent).toContain('Version not known yet');
         expect(codex.textContent).toContain('0.44.0');

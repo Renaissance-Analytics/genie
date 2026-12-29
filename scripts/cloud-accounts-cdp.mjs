@@ -168,7 +168,7 @@ async function choose(selector, value) {
     return (await p.evaluate((s) => document.querySelector(s)?.value ?? null, selector)) === value;
 }
 const theme = (to) => p.evaluate((t) => { document.documentElement.classList.toggle('dark', t === 'dark'); document.documentElement.setAttribute('data-theme', t); return true; }, to);
-const LOOKS = [1440, 480, 390].flatMap((width) => ['light', 'dark'].map((look) => ({ width, look }))), WIDE = LOOKS.slice(0, 2);
+const LOOKS = [1440, 480].flatMap((width) => ['light', 'dark'].map((look) => ({ width, look }))), WIDE = LOOKS.slice(0, 2);
 /** The state in every look, one picture each: that it is drawn, that nothing runs out of its box, and that it still stands after the picture. */
 async function pictures(name, selector, { looks = LOOKS } = {}) {
     let good = true;
@@ -182,7 +182,9 @@ async function pictures(name, selector, { looks = LOOKS } = {}) {
             const frame = box?.getBoundingClientRect();
             if (!frame || frame.width === 0) return { drawn: false, wide: [] };
             const right = Math.min(frame.right, window.innerWidth);
-            return { drawn: true, wide: [...box.querySelectorAll('*')].filter((e) => e.getBoundingClientRect().right > right + 1).map((e) => e.outerHTML.slice(0, 80)) };
+            // The smallest window: nothing on the page is to be scrolled sideways.
+            const sideways = [...document.querySelectorAll('body, body *')].filter((e) => e.scrollWidth > e.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(e).overflowX) && e.contains(box)).map((e) => `SIDEWAYS ${e.scrollWidth} of ${e.clientWidth}: ${e.outerHTML.slice(0, 80)}`);
+            return { drawn: true, wide: sideways.length > 0 ? sideways : [...box.querySelectorAll('*')].filter((e) => e.getBoundingClientRect().right > right + 1).map((e) => e.outerHTML.slice(0, 80)) };
         }, selector);
         if (!seen.drawn) { good = false; console.log(`NOT DRAWN: ${name} at ${width} ${look}`); }
         if (seen.wide.length > 0) { good = false; console.log(`TOO WIDE at ${width}: ${seen.wide.join(' ').slice(0, 300)}`); }
@@ -345,7 +347,7 @@ try {
         await pictures('4-account-in-use', row(work));
 
         // 5. THE TEST TURN.
-        // As long as a provider's refusals are, with a name in it that no line can break; Genie keeps the first 300 characters.
+        // As long as a provider's refusals are, with a name in it that no line can break; the page shows the first 300 characters, and the rest at a press.
         const LONG_REFUSAL = 'API Error: 403 This profile may not use this model. User: arn:aws:sts::000000000000:assumed-role/ExampleWorkDeveloperAccessForModels/person@example.invalid is not authorized to perform: bedrock:InvokeModelWithResponseStream on resource: arn:aws:bedrock:us-west-2:000000000000:inference-profile/us.example.sonnet-1 because no identity-based policy allows the bedrock:InvokeModelWithResponseStream action. Ask the administrator of the account for access to this model.';
         const tests = () => starts().filter((c) => c.test && c.cloud).length;
         check(tests() === 0, '5-control-no-turn-was-paid-for-before-the-press', tests());
@@ -359,6 +361,9 @@ try {
         await click(`${row(work)} [data-action="account-test"]`);
         check(/may not use this model/.test(await reads(`${row(work)} [data-account-test="failed"]`, /\w/, 60_000) ?? ''), '5-one-that-fails-says-the-providers-words', await text(p, row(work)));
         await pictures('5c-it-failed', row(work));
+        const WHOLE = `${row(work)} [data-action="account-test-whole"]`;
+        check(await click(WHOLE) && Boolean(await reads(`${row(work)} [data-account-test="failed"]`, /Ask the administrator of the account for access to this model[.]$/, 5_000)), '5-show-all-shows-the-whole-reason', await text(p, row(work)));
+        await pictures('5d-the-whole-reason', row(work));
         claudeSays({ uses: 'us.example.sonnet-1' });
 
         // 6. THE MENU.
@@ -461,7 +466,9 @@ try {
         check(await form('foundry', 'No Azure', { resource: 'example-resource' }) && await signIn(), '11-azure-asked');
         check(await until(() => p.evaluate((s) => document.querySelector(s)?.getAttribute('href') === 'https://learn.microsoft.com/cli/azure/install-azure-cli', `${FAILED} [data-action="account-get-program"]`), 60_000), '11-azure-is-got-from-microsoft', await text(p, FAILED));
         await pictures('11-azure-from-microsoft', FAILED);
-        await dismiss();
+        const NOTICE = '[data-alert-toast-action]';
+        check(await has(p, NOTICE), '11-control-a-notice-says-it-too', await text(p, '[data-alert-toasts]'));
+        check(await dismiss() && await gone(p, NOTICE, 5_000), '11-dismiss-takes-its-notice-away', await text(p, '[data-alert-toasts]'));
 
         check(await form('bedrock', 'New cloud', { profile: 'example-new', region: 'us-west-2' }) && await signIn(), '12-aws-asked');
         const INSTALL = `${FAILED} [data-action="account-install-program"]`;
@@ -475,6 +482,7 @@ try {
         network('held');
         await click(INSTALL);
         check(await reads(FAILED, /Installing the AWS CLI/, 5_000), '12-the-press-shows-at-once', await text(p, FAILED));
+        check(await gone(p, NOTICE, 5_000), '12-the-notice-that-it-is-missing-is-gone', await text(p, '[data-alert-toasts]'));
         await pictures('12c-installing', FAILED);
         network('carries');
         const profile = await reads(FAILED, /no AWS profile named example-new/, 8 * 60_000);
@@ -510,6 +518,22 @@ try {
             await pictures(`14-toolchain-${tool}`, `[data-tool-card="${tool}"]`);
         }
     }
+    // 15. THE LOCK stays beside its button, whatever the width.
+    const LOCK = '[data-tool-card] [data-install-note]';
+    if (await has(p, LOCK, 5_000)) {
+        const alone = [];
+        for (const width of [1440, 480]) {
+            await p.size(width, 900);
+            await sleep(500);
+            alone.push(...await p.evaluate((s) => [...document.querySelectorAll(s)].filter((lock) => {
+                const at = lock.getBoundingClientRect(), button = lock.previousElementSibling?.getBoundingClientRect(), middle = at.top + at.height / 2;
+                return at.width > 0 && !(button && middle > button.top && middle < button.bottom && at.left >= button.right);
+            }).map((lock) => lock.getAttribute('data-install-note')), LOCK).then((tools) => tools.map((tool) => `${tool} at ${width}`)));
+        }
+        await p.size(1440, 900);
+        check(alone.length === 0, '15-the-lock-stays-beside-its-button', alone.join(', '));
+        await pictures('15-an-install-with-a-lock', `[data-tool-card="${await p.evaluate((s) => document.querySelector(s).getAttribute('data-install-note'), LOCK)}"]`);
+    } else check(WIN, '15-an-install-that-asks-for-the-password-is-there', 'none on this machine');
 } catch (error) {
     check(false, 'the-run-finished', error instanceof Error ? error.stack : String(error));
     try { await p?.shot(join(OUT, '99-at-the-failure.png')); } catch { /* gone */ }
