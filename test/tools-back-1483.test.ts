@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { chatMessages } from '../src/core/chat-view.js';
 import { agentRecord, mintAgentId, type AgentId, type AgentRecord } from '../src/core/identity.js';
 import type { McpServerReport } from '../src/core/mcp-missing.js';
-import { HOLD_MAX_MS, REFUSED_GAP_MS, REFUSED_SPREAD_MS, REFUSED_WAIT_MAX_MS, REFUSED_WAIT_MIN_MS, REFUSED_WAIT_MS, refusedWaitMs, TOOLS_BACK_BOUND_MS } from '../src/core/mcp-wait.js';
+import { HOLD_MAX_MS, REFUSED_GAP_MS, REFUSED_SPREAD_MS, REFUSED_WAIT_MAX_MS, REFUSED_WAIT_MIN_MS, REFUSED_WAIT_MS, refusedWaitMs, TOOLS_BACK_BOUND_MS, toolsBackWords } from '../src/core/mcp-wait.js';
 import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
 import type { DriverEvents, SessionDriver, TurnOutcomeLike } from '../src/core/session.js';
 import { restoreAfterRelaunch } from '../src/main/relaunch-restore.js';
@@ -194,12 +194,12 @@ describe('the wait for one address', () => {
 describe('Genie brings the tools back', () => {
     function world(options: { says?: () => Said | Error; inTurn?: boolean; both?: boolean } = {}) {
         const clock = clockwork(), s = toolServer(clock, options.says ?? (() => ({ status: 200 })));
-        const backs: string[] = [], notices: Array<[string, string]> = [], restarts: Array<{ id: string; at: number }> = [], between: Array<{ id: string; afterMs: number; may: (yes: boolean) => void }> = [];
+        const backs: Array<[string, readonly string[], boolean]> = [], notices: Array<[string, string]> = [], restarts: Array<{ id: string; at: number }> = [], between: Array<{ id: string; afterMs: number; may: (yes: boolean) => void }> = [];
         const runs = new Map<string, number>(), start = clock.now();
         const waits = new ServerWaits({ post: s.post, now: clock.now, later: clock.later, random: () => 0 });
         const state = { inTurn: options.inTurn ?? false };
         const recovery = hostMcpRecovery({
-            notice: (id, text) => { notices.push([id, text]); }, back: (id) => { backs.push(id); }, noteSeen: () => {}, now: clock.now, later: clock.later, waits,
+            notice: (id, text) => { notices.push([id, text]); }, back: (id, names, told) => { backs.push([id, names, told]); }, noteSeen: () => {}, now: clock.now, later: clock.later, waits,
             restart: async (id) => { restarts.push({ id, at: clock.now() - start }); runs.set(id, (runs.get(id) ?? 1) + 1); },
             serverOf: (id, name) => (name === 'tynn' ? server(id) : options.both ? server(id, `${URL_A}/second`) : null),
             inTurn: () => state.inTurn, runOf: (id) => runs.get(id) ?? 1,
@@ -256,15 +256,26 @@ describe('Genie brings the tools back', () => {
         expect(w.restarts).toHaveLength(1);
     });
 
-    it('that the tools are there again is noted once, and only where the chat was told that they were not', async () => {
+    it('that the tools are there again is said once, with the names of that case, and not before all of them are', async () => {
         const w = world({ says: () => ({ status: 429, header: '10' }) });
-        w.recovery.heard('a', [up()]);
-        expect(w.backs).toEqual([]);
-        w.recovery.heard('a', [failed()]);
+        w.recovery.heard('a', [failed(), failed('genie')]);
         await w.clock.settle();
-        expect([w.notices.length, w.backs]).toEqual([1, []]);
-        w.recovery.heard('a', [up()]); w.recovery.heard('a', [up()]);
-        expect(w.backs).toEqual(['a']);
+        w.recovery.heard('a', [up('genie'), failed()]);
+        w.recovery.heard('a', [up('genie'), { ...failed(), status: 'pending' }]);
+        w.recovery.heard('a', [up('genie')]);
+        expect(w.backs).toEqual([]);
+        w.recovery.heard('a', [up('genie'), up()]); w.recovery.heard('a', [up('genie'), up()]);
+        expect(w.backs).toEqual([['a', ['tynn', 'genie'], true]]);
+    });
+
+    it('Genie was started again meanwhile: what the first good report has is noted once, for the chat to read beside its last line', () => {
+        const w = world();
+        w.recovery.heard('a', [{ ...up(), status: 'pending' }]);
+        expect(w.backs).toEqual([]);
+        w.recovery.heard('a', [up('genie'), up(), up('other')]); w.recovery.heard('a', [up('genie'), up()]);
+        expect(w.backs).toEqual([['a', ['genie', 'tynn', 'other'], false]]);
+        w.recovery.heard('b', []);
+        expect(w.backs).toHaveLength(1);
     });
 
     it('two servers at one address: it comes back all the same', async () => {
@@ -482,24 +493,33 @@ describe('the moment it is restarted', { timeout: 30_000 }, () => {
         const w = world();
         const shown = () => chatMessages({ agent: { ...w.record, fidelity: 'declared' }, session: w.host.probe(w.id), rows: w.host.rowsFor(w.id) }).map((m) => m.text);
         w.host.notice(w.id, 'Only for the stream.');
-        for (const text of ['The tools of tynn are not there yet.', 'Still not there.']) w.host.notice(w.id, text, { chat: true, tools: 'missing' });
+        for (const text of ['The tools of tynn are not there yet.', 'Still not there.']) w.host.notice(w.id, text, { chat: true, tools: { state: 'missing', names: ['tynn'] } });
         expect(shown()).toEqual(['Still not there.']);
-        w.host.notice(w.id, '', { level: 'debug', chat: true, tools: 'back' });
-        w.host.notice(w.id, 'Gone again.', { chat: true, tools: 'missing' });
-        expect(shown()).toEqual(['Still not there.', 'Gone again.']);
+        w.host.notice(w.id, toolsBackWords(['tynn']), { level: 'info', chat: true, tools: { state: 'back', names: ['tynn'] } });
+        expect(shown()).toEqual(['The tools of tynn are there again.']);
         const host = await readFile(new URL('../src/main/genie-host.ts', import.meta.url), 'utf8');
         const wired = host.slice(host.indexOf('hostMcpRecovery({')).split('\n').slice(1, 3).join('\n');
-        expect(wired).toContain("host.notice(id as AgentId, text, { chat: true, tools: 'missing' })");
-        expect(wired).toContain("host.notice(id as AgentId, 'its tools are there again', { level: 'debug', chat: true, tools: 'back' })");
+        expect(wired).toContain("host.notice(id as AgentId, text, { chat: true, tools: { state: 'missing', names } })");
+        expect(wired).toContain("host.notice(id as AgentId, toolsBackWords(names), { level: told ? 'info' : 'debug', chat: true, tools: { state: 'back', names } })");
     });
 
-    it('one line for one case: over restarts and the person’s own messages the last one stands, until the tools were back', () => {
-        const w = world(), run: StreamEvent = { kind: 'run', resumed: true }, line = (message: string): StreamEvent => ({ kind: 'notice', level: 'warning', message, chat: true, tools: 'missing' });
+    it('one line for one case, and it is true: the last one while they are missing, that they are there again after that', () => {
+        const w = world(), run: StreamEvent = { kind: 'run', resumed: true };
+        const line = (message: string, ...names: string[]): StreamEvent => ({ kind: 'notice', level: 'warning', message, chat: true, tools: { state: 'missing', names: names.length > 0 ? names : ['tynn'] } });
+        const back = (told: boolean, ...names: string[]): StreamEvent => ({ kind: 'notice', level: told ? 'info' : 'debug', message: toolsBackWords(names), chat: true, tools: { state: 'back', names } });
         const you: StreamEvent = { kind: 'message', speaker: 'you', peerName: null, text: 'and now?' }, other: StreamEvent = { kind: 'notice', level: 'info', message: 'Another line.', chat: true };
-        const back: StreamEvent = { kind: 'notice', level: 'debug', message: 'its tools are there again', chat: true, tools: 'back' };
         const shown = (...events: StreamEvent[]) => chatMessages({ agent: { ...w.record, fidelity: 'declared' }, session: w.host.probe(w.id), rows: events.map((event, i) => ({ id: `r${i}`, event, at: i })) }).map((m) => m.text);
+        const again = 'The tools of tynn are there again.';
         expect(shown(line('first'), run, line('second'), other, you, run, line('third'))).toEqual(['Another line.', 'and now?', 'third']);
-        expect(shown(line('first'), run, line('second'), run, back, run, line('third'), run, line('fourth'))).toEqual(['second', 'fourth']);
+        expect(shown(line('first'), run, line('second'), run, back(true, 'tynn'), run, line('third'), run, line('fourth'))).toEqual([again, 'fourth']);
+        expect(shown(line('first'), back(true, 'tynn'), run, line('second'), back(true, 'tynn'))).toEqual([again, again]);
+        // Genie was started again meanwhile: what the good report has is read beside the last line, and only that.
+        expect(shown(line('first'), run, back(false, 'genie', 'tynn'))).toEqual([again]);
+        expect(shown(line('first'), run, back(false, 'genie'))).toEqual(['first']);
+        expect(shown(run, back(false, 'genie', 'tynn'), other)).toEqual(['Another line.']);
+        expect(shown(line('first', 'tynn'), run, line('second', 'genie'), run, back(false, 'genie', 'tynn'))).toEqual(['The tools of tynn and genie are there again.']);
+        // The line before it is on a page of the chat that is not here.
+        expect(shown(back(true, 'tynn'))).toEqual([again]);
     });
 
     it('its run ends meanwhile: no', async () => {

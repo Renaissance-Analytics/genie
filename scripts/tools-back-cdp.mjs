@@ -10,7 +10,7 @@
  *     when, and that the turn is not cut (shot 01). Genie asked once, with the key atlas was given.
  * T2  the time is over and the server answers: asked again, not before; atlas is still at its call, in the same process.
  * T3  the turn ends: one new process on the same conversation, and nothing was sent to it.
- * T4  the next message is answered there, once, and the chat does not say again that tools are missing (shot 02).
+ * T4  the next message is answered there, once, and the chat says that the tools are there again, in the place of the line before (shot 02).
  */
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
@@ -304,7 +304,7 @@ try {
     await waitFor('the answer', async () => saidTo('T1483 the next thing').length > 0 && (await busy()) === 'false' && (await chat()).split('working').length >= 3, 60_000);
     await sleep(3_000);
     const all = await chat();
-    check(saidTo('T1483 the next thing').length === 1 && all.split('are not there yet').length === 2 && !all.includes('came up without') && runs().length === 2 && tynn.asked.length === 2, 'T4-the-next-message-once-and-no-more-of-it', { said: lines('said.jsonl').length, runs: runs().length, asked: tynn.asked.length });
+    check(saidTo('T1483 the next thing').length === 1 && all.split('The tools of tynn are there again.').length === 2 && !all.includes('are not there yet') && !all.includes('came up without') && runs().length === 2 && tynn.asked.length === 2, 'T4-the-next-message-once-and-no-more-of-it', { said: lines('said.jsonl').length, runs: runs().length, asked: tynn.asked.length });
     await shot('02-back');
 } catch (error) {
     check(false, 'the-run', error instanceof Error ? error.stack?.slice(0, 600) ?? error.message : String(error));
