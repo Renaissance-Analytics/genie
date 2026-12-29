@@ -148,7 +148,7 @@ try {
     // TWO THAT ARE REFUSED: why lies over the page, names the version and stays until it is put away; no row moves as it comes or goes.
     const REFUSAL = '[data-version-refusals] [role="alert"]', PUT_AWAY = '[data-version-refusals] [data-action="version-refusal-dismiss"]', CHOOSE = `[data-make-default="node:${OTHER}"]`;
     const ask = (action) => there.evaluate((a) => (window.genieTest ?? window.genie).features.act(a).then(() => 'ok', (e) => String(e?.message ?? e)), action);
-    const isDefault = (yes) => until(async () => (await has(there, `[data-is-default="node:${OTHER}"]`, 100)) === yes, 15_000, 150);
+    const isDefault = (yes) => until(async () => Boolean(await has(there, `[data-is-default="node:${OTHER}"]`, 100)) === yes, 15_000, 150);
     const refusal = () => there.evaluate((s) => {
         const all = [...document.querySelectorAll(s)], el = all[0];
         if (!el) return null;
@@ -178,7 +178,7 @@ try {
         rmSync(FOLDER, { recursive: true, force: true });
         // It became the default since the page read which is: Remove is still there to press, and the host refuses it.
         symlinkSync(join(home, 'genie2-toolchain', 'node-versions', OTHER), FOLDER, WIN ? 'junction' : 'dir');
-        const was = await rowsOnPage(there), said = await refusedAt('remove', width, await click(there, REMOVE), /is the default|make another version/i), gone = await rowsOnPage(there);
+        const was = await rowsOnPage(there), said = await refusedAt('remove', width, await click(there, REMOVE), /was not removed.*is the default/s), gone = await rowsOnPage(there);
         check(Object.keys(was).length > 1 && words(said) === words(was) && words(gone) === words(was), `r-remove-${width}-no-row-moves`, words({ was, said, gone }));
         check(await ask({ kind: 'toolchain.setDefault', lang: 'node', version: null }) === 'ok' && await isDefault(false), `r-${width}-CONTROL-no-node-is-the-default-again`);
     }

@@ -2156,7 +2156,7 @@ function VersionRefusals({ tc, working, busy, onAction, putAway, onPutAway }: { 
     const told = (tc.refusals ?? []).filter((r) => liesOverPage(r, tc) && !putAway.includes(refusalKey(r))).map((r) => {
         const chosen = r.tool.endsWith('-default'), { name } = LANG_COPY[cardKeyOfTool(r.tool) as LangKey];
         const of = r.version === undefined ? `The system’s ${name}` : `${name} ${r.version}`;
-        return { key: refusalKey(r), names: chosen ? `${of} was not made the default` : r.reason.includes(of) ? null : of, reason: r.reason, attrs: (chosen ? { 'data-default-refusal': r.version ?? 'system' } : { [`data-${r.tool}-refusal`]: r.version ?? '' }) as Record<string, string>, end: () => { onPutAway(refusalKey(r)); } };
+        return { key: refusalKey(r), names: `${of} was not ${chosen ? 'made the default' : 'removed'}`, reason: r.reason, attrs: (chosen ? { 'data-default-refusal': r.version ?? 'system' } : { [`data-${r.tool}-refusal`]: r.version ?? '' }) as Record<string, string>, end: () => { onPutAway(refusalKey(r)); } };
     });
     // No answer came, or the call failed: only this window knows.
     const unheard = (Object.keys(REMOVE_KIND) as LangKey[]).flatMap((lang) => (langView(tc, lang)?.managed ?? []).flatMap(({ version }) => {
@@ -2170,7 +2170,7 @@ function VersionRefusals({ tc, working, busy, onAction, putAway, onPutAway }: { 
             {all.map(({ key, names, reason, attrs, end }) => (
                 <div key={key} role="alert" className="flex shrink-0 items-start gap-2 rounded-lg border border-[var(--danger)] bg-[var(--bg-1)] px-3 py-2 text-xs text-[var(--danger)] shadow-lg">
                     <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                        {names !== null ? <p className="font-semibold">{names}</p> : null}
+                        <p className="font-semibold">{names}</p>
                         <RefusalLine reason={reason} attrs={attrs} busy={busy} onAction={onAction} />
                     </div>
                     <Button size="xs" type="button" variant="ghost" icon="x" data-action="version-refusal-dismiss" aria-label="Dismiss" className="shrink-0" onClick={end} />
