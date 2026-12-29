@@ -1275,11 +1275,19 @@ export class AgentSession {
         return this.#exited && this.#turnState === 'failed' && startUnexplained(this.#failure, this.#startFailure);
     }
 
+    /** Its CLI is being checked, which may say why it did not start: what an alert says waits for that, START_REASON_MS at most. */
+    cliBeingChecked(): void {
+        this.#stopStartReasonWait();
+        this.#startReasonCancel = this.#later(START_REASON_MS, () => { this.#startReasonCancel = null; this.#changed(); });
+    }
+
     /**
      * WHAT A CHECK OF ITS CLI FOUND (Tynn #1525): `problem`, why it does not run at all, or `null`. A start nothing else explains then
      * says so and offers Repair. `now`: checked after this start; the finding of an earlier check may be out of date, and is taken back.
      */
     cliRuns(tool: InstallableCli, problem: string | null, now: boolean): void {
+        const waited = now && this.#startReasonCancel !== null;
+        if (now) this.#stopStartReasonWait();
         if (problem !== null) {
             if (this.startUnexplained) this.#asItSaid = { card: this.#startFailure, failure: this.#failure };
             else if (this.#startFailure?.broken === undefined) return;
@@ -1289,7 +1297,7 @@ export class AgentSession {
             this.#changed();
             return;
         }
-        if (this.#startFailure?.broken === undefined) return;
+        if (this.#startFailure?.broken === undefined) { if (waited) this.#changed(); return; }
         // It did not run after this start and does now: that was it, and it is put right.
         if (this.#cliSeenBroken) { this.#nothingWrong(); return; }
         this.#startFailure = this.#asItSaid.card;

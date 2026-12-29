@@ -380,7 +380,7 @@ export function providerStartProblem(provider: string, env: Record<string, strin
 
 /** Why Claude Code did not start, for its row and its card; or that this is not known yet. */
 export const startReasonOf = (session: Pick<AgentSession, 'startFailure' | 'startReasonComing'>): Pick<NonNullable<LiveSession['failure']>, 'start' | 'reasonComing'> =>
-    session.startFailure ? { start: session.startFailure } : session.startReasonComing ? { reasonComing: true } : {};
+    ({ ...(session.startFailure ? { start: session.startFailure } : {}), ...(session.startReasonComing ? { reasonComing: true as const } : {}) });
 
 /**
  * The session's events, in the shape `prism-acp` drivers take.
@@ -1982,10 +1982,10 @@ export class SessionHost {
                 if (session.inTurn !== turnBefore) { turnBefore = session.inTurn; if (turnBefore && entry.account) this.#launchWaits?.(entry.account); }
                 if (record.threadId !== null && session.startFailure?.cause === 'no-conversation') this.#refusedChat.set(record.id, record.threadId);
                 // NOTHING SAYS WHY IT DID NOT START (Tynn #1525): its CLI may not run at all. Asked once a run; what is known already is said at once.
-                if (!cliAsked && session.startUnexplained) {
+                if (!cliAsked && this.#startUnexplained !== undefined && session.startUnexplained) {
                     cliAsked = true;
-                    const cli = cliOf(record.provider), problem = this.#startUnexplained?.(record.provider) ?? null;
-                    if (cli !== null && problem !== null) session.cliRuns(cli, problem, false);
+                    const cli = cliOf(record.provider), problem = this.#startUnexplained(record.provider);
+                    if (cli !== null) { if (problem === null) session.cliBeingChecked(); else session.cliRuns(cli, problem, false); }
                 }
                 // HELD, OR NOT ANY MORE (Tynn #1089): said once per change, after the gate has the reading that held it.
                 if (session.held !== heldBefore) {
