@@ -184,7 +184,13 @@ async function pictures(name, lang, where, { before, still, looks = LOOKS } = {}
         if (wide.length > 0) { good = false; console.log(`TOO WIDE at ${width}: ${wide.join(' ').slice(0, 300)}`); }
         await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 896, button: 'none' });
         await p.shot(join(OUT, `${WIN ? 'windows' : 'linux'}-${name}-${width}-${look}.png`));
-        if (still && !(await still())) { good = false; console.log(`NOT IN THE PICTURE any more: ${name} at ${width} ${look}`); }
+        // What is under way can end while the picture is taken: then it is begun and taken again.
+        for (let n = 1; still && !(await still()); n += 1) {
+            console.log(`NOT IN THE PICTURE any more, time ${n}: ${name} at ${width} ${look}`);
+            if (n === 3) { good = false; break; }
+            good = (await before()) && good;
+            await p.shot(join(OUT, `${WIN ? 'windows' : 'linux'}-${name}-${width}-${look}.png`));
+        }
     }
     await p.size(1440, 900);
     await theme('dark');
