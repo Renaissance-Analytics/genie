@@ -48,7 +48,13 @@ pub fn turned(roots: &Roots, command: &str) -> Option<String> {
     if !(rest.is_empty() || rest.starts_with(' ')) || !names_a_build(roots, Path::new(program)) {
         return None;
     }
-    Some(format!("\"{}\"{rest}", forward::path(roots).display()))
+    // `-- "%1"`, as the client writes it: what follows the `--` is the one address. An older entry has none and gets it; one
+    // that has it keeps it.
+    let rest = rest.trim_start();
+    let has_separator = rest.split(' ').any(|t| t == "--");
+    let body = if rest.is_empty() || has_separator { rest.to_string() } else { format!("-- {rest}") };
+    let program = forward::path(roots);
+    Some(if body.is_empty() { format!("\"{}\"", program.display()) } else { format!("\"{}\" {body}", program.display()) })
 }
 
 /// The command in `key` corrected (its default value): `true` when it was, `false` when it needed nothing.

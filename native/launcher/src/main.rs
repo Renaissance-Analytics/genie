@@ -93,7 +93,12 @@ fn main() -> ExitCode {
             Ok(asked) => cmd_open(roots, asked),
             Err(why) => fail(&why),
         },
-        Some(link) if link.starts_with(control::GENIE_LINK) => cmd_open(roots, serde_json::json!({"url": link})),
+        // A link as the Linux desktop entry gives it: one address, alone. One Genie does not open from outside opens Genie.
+        Some(link) if link.starts_with(control::GENIE_LINK) => match text.len() {
+            1 if control::routed_host(link) => cmd_open(roots, serde_json::json!({"url": link})),
+            1 => cmd_open(roots, serde_json::Value::Null),
+            _ => fail("a link came with something beside it; nothing was opened"),
+        },
         Some("--doctor") => match control::start_doctor(&roots) {
             Ok(_) => ExitCode::SUCCESS,
             Err(why) => fail(&why),

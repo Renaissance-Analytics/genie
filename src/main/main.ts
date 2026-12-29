@@ -44,7 +44,7 @@ import { readIssueWatchSignal } from '../core/issue-watch-signal.js';
 import { installQuit, leaveForInstall, quitAnswer, quitPlan, quitSequence, runQuit, type QuitPorts, quitThroughLauncher } from '../core/quit.js';
 import { windowLaunchFlags } from '../core/launch-flags.js';
 import { hostHashOf } from '../core/update-kind.js';
-import { QUIT_DATA, answerSecondInstance, asksToQuit, hostAsked, launchDecision, type LaunchDecision } from '../core/quit-flag.js';
+import { QUIT_DATA, answerSecondInstance, asksToQuit, hostAsked, launchDecision, restartArgs, type LaunchDecision } from '../core/quit-flag.js';
 import { ActivationLedger, bringUp, onceShowable, showWhenReady, traceFirstShow, windowLabelOf, type Activation, type ActivationRequest } from '../core/window-activation.js';
 import { viewDelivery, viewReaches, type ViewRequest } from '../core/view-requests.js';
 import { genieUrlIn, signInCodeFrom, workstationOpenFrom } from '../core/tynn-sign-in.js';
@@ -231,6 +231,8 @@ configureWindowPages({ root: join(here, '../renderer'), portFile: join(app.getPa
 const launch: LaunchDecision = launchDecision({
     argv: process.argv,
     primary: app.requestSingleInstanceLock(asksToQuit(process.argv) ? { ...QUIT_DATA } : undefined),
+    // A development start names its app (`electron <path>`), and so does the entry it registers.
+    entry: process.defaultApp ? (process.argv[1] ?? null) : null,
 });
 if (launch.kind === 'exit') {
     console.log(`[genie] ${launch.reason}`);
@@ -422,7 +424,7 @@ function restartGenie(): void {
         void launcherCall('launcher.restart').then((r) => { if (!r.ok) rendererErrorLog?.(`restart: ${r.reason}`); });
         return;
     }
-    app.relaunch({ args: [...process.argv.slice(1).filter((a) => a !== HIDDEN_ARG), HIDDEN_ARG] });
+    app.relaunch({ args: restartArgs(process.argv, HIDDEN_ARG) });
     requestQuit('shut-down');
 }
 
@@ -1032,8 +1034,9 @@ function registerGenieProtocol(): void {
         if (process.argv.length >= 2 && process.argv[1]) app.setAsDefaultProtocolClient('genie', process.execPath, [resolvePath(process.argv[1])]);
     } else {
         const above = programForLinks(process.execPath, process.platform, existsSync);
-        if (above !== null) app.setAsDefaultProtocolClient('genie', above);
-        else app.setAsDefaultProtocolClient('genie');
+        // `-- "%1"`: what follows the `--` is read as the one address it is. The program above the builds takes it so too
+        // (native/launcher/src/forward.rs).
+        app.setAsDefaultProtocolClient('genie', above ?? process.execPath, ['--']);
     }
 }
 

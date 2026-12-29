@@ -54,8 +54,7 @@ pub fn copy_when_different(launcher: &Path, at: &Path) -> Result<bool, String> {
 /// or a page of the tray's. Anything else only opens Genie (Windows' own `-Embedding` too), and so does what the launcher
 /// would refuse: nobody waits here to read why.
 ///
-/// A link comes from outside, and what stands beside it may have been written into it: with one, nothing else is read.
-/// (The word after `--show` is the tray's page, not a link.)
+/// (The word after `--show` is the tray's page, not a link.) What stands beside a link is `more_than_a_link`'s.
 pub fn handed(args: &[String]) -> Vec<String> {
     let told = |option: &str, value: &str| match crate::control::window_args(&serde_json::json!({ (option): value })) {
         Ok(_) => vec!["open".to_string(), format!("--{option}"), value.to_string()],
@@ -74,6 +73,13 @@ pub fn handed(args: &[String]) -> Vec<String> {
         return told("host", host);
     }
     after("--show").map_or(Vec::new(), |page| told("show", page))
+}
+
+/// Whether something stands beside a link. A link is one address: the entry adds a `--` before it and nothing else, so a
+/// start that carries more opens nothing.
+pub fn more_than_a_link(args: &[String]) -> bool {
+    let link = |i: usize| args[i].to_ascii_lowercase().starts_with("genie:") && (i == 0 || args[i - 1] != "--show");
+    (0..args.len()).any(link) && args.iter().filter(|a| *a != "--").count() > 1
 }
 
 /// Where the installer puts the launcher.
@@ -99,6 +105,14 @@ pub fn launcher(roots: &Roots, installed: Option<PathBuf>) -> Option<PathBuf> {
 /// Start the launcher with what this program was started with. It is not waited for.
 pub fn run(args: &[String]) -> Result<(), String> {
     let roots = Roots::from_env()?;
+    if more_than_a_link(args) {
+        use std::io::Write;
+        let _ = std::fs::create_dir_all(roots.logs_dir());
+        if let Ok(mut log) = std::fs::OpenOptions::new().create(true).append(true).open(roots.logs_dir().join("genie-launcher.log")) {
+            let _ = writeln!(log, "genie: a link came with something beside it; nothing was opened");
+        }
+        return Ok(());
+    }
     let program = launcher(&roots, installed_place()).and_then(|p| launcher_at(&p)).ok_or_else(|| NOT_HERE.to_string())?;
     crate::spawn::start_window(&program, &handed(args), &[], &roots.logs_dir().join("genie-launcher.log"))
         .map(|_| ())

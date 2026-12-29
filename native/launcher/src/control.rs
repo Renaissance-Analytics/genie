@@ -336,6 +336,21 @@ pub fn start_doctor(roots: &Roots) -> Result<Value, String> {
 /// How a link of Genie's own begins.
 pub const GENIE_LINK: &str = "genie://";
 
+/// The genie:// HOSTS Genie opens from outside the app: the sign-in callback (`oauth`) and the workstation open link
+/// (`workstation`), and nothing else — in-app navigation between pages does not come through a genie:// launch. This is
+/// the same list the client reads in core/tynn-sign-in.ts; contracts/link-routes.json holds it, and a test on each side
+/// reads that file so the two cannot drift. An address whose host is not one of these forwards nothing.
+pub const ROUTED_HOSTS: &[&str] = &["oauth", "workstation"];
+
+pub fn routed_host(url: &str) -> bool {
+    let rest = match url.strip_prefix(GENIE_LINK) {
+        Some(r) => r,
+        None => return false,
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    ROUTED_HOSTS.iter().any(|h| host.eq_ignore_ascii_case(h))
+}
+
 /// The client's arguments for what a window is asked for: `{host}`, `{url}` (a genie:// link) or `{show}` (one of the
 /// tray's pages); nothing asked, Genie alone. What it cannot be is refused, never handed on as an option of the client's.
 pub fn window_args(asked: &Value) -> Result<Vec<String>, String> {
@@ -347,8 +362,8 @@ pub fn window_args(asked: &Value) -> Result<Vec<String>, String> {
     }
     let mut args = vec!["--open-window".to_string()];
     if let Some(url) = asked["url"].as_str() {
-        if !url.starts_with(GENIE_LINK) {
-            return Err(format!("only a {GENIE_LINK} link opens in Genie, not '{url}'"));
+        if !url.starts_with(GENIE_LINK) || !routed_host(url) {
+            return Err(format!("only a {GENIE_LINK} link Genie routes opens in Genie, not '{url}'"));
         }
         args.push(url.to_string());
     }
