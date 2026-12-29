@@ -130,8 +130,14 @@ describe('an old chat while the keychain does not answer (Tynn #1452)', () => {
         await keys.look(ACCOUNTS);
         // The second account's key is gone: that holds nothing up.
         expect(keys.states()).toMatchObject({ account_1: { state: 'kept' }, account_2: { state: 'missing' } });
+        expect(keys.allRead(ACCOUNTS)).toBe(true);
+        // The look that starts now is waited for to its end, so what it did not put back is missing at once.
+        const looks: Promise<void>[] = [], look = host.putBack.bind(host);
+        host.putBack = (...asked) => { const one = look(...asked); looks.push(one); return one; };
         host.keysAnswered();
-        await vi.waitFor(async () => expect(await chat.said()).toContain('it is [API key]'), { timeout: 10_000 });
+        expect(looks).toHaveLength(1);
+        await Promise.all(looks);
+        expect(await chat.said()).toContain('it is [API key]');
         expect(await chat.said()).not.toContain(KEY);
         await host.settled();
     });
