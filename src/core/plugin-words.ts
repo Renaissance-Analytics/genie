@@ -31,7 +31,7 @@ export const notStartedWords = (seen: PluginSeen): string => `${keptWords(seen)}
 export const heldWords = (seen: PluginSeen): string => `${keptWords(seen)} So new messages wait. ${wayOut(seen)}, or set the agent to “all tools”.`;
 
 /** At a start with only the person's own plugins. */
-export const leftOutWords = (names: readonly string[]): string =>
+export const pluginsLeftOutWords = (names: readonly string[]): string =>
     `Left out of this session under the agent’s tool setting: ${names.map((n) => `“${n}”`).join(', ')}. Genie could not tell from your own Claude settings where ${names.length === 1 ? 'that plugin comes' : 'those plugins come'} from, or it leads into this workspace.`;
 /** The same, for what the project brings; its other settings are loaded. */
 export const projectLeftOutWords = (names: readonly string[]): string =>

@@ -39,7 +39,7 @@ import { McpPreparationError, StartRefusal } from './mcp-preparation-error.js';
 import { mcpOffFor, sameMcpServer } from '../core/agent-mcp.js';
 import { skillPolicyOptions } from '../core/agent-skill-switches.js';
 import { CLAUDE_COMMAND_TOOLS } from '../core/claude-tools.js';
-import { addedWords, bypassOffWords, CHANGE_WAITS, CUT_BY_SETTING, CUT_BY_UNTRUST, GUARD_MISSING, heldWords, leftOutWords, LOOK_FAILED, MAY_BE_UNREAD, MAY_STILL_RUN, NOT_ENDED, notStartedAgain, notStartedWords, OUTSIDE_MAY_RUN, overrideWords, ownInsideWords, type PluginSeen, projectLeftOutWords, RELOAD_NOT_SENT, reloadsPlugins, STARTING_AGAIN, startsLater, startsWithoutWords, withoutProjectWords, WORK_STOPPED } from '../core/plugin-words.js';
+import { addedWords, bypassOffWords, CHANGE_WAITS, CUT_BY_SETTING, CUT_BY_UNTRUST, GUARD_MISSING, heldWords, LOOK_FAILED, MAY_BE_UNREAD, MAY_STILL_RUN, NOT_ENDED, notStartedAgain, notStartedWords, OUTSIDE_MAY_RUN, overrideWords, pluginsLeftOutWords, ownInsideWords, type PluginSeen, projectLeftOutWords, RELOAD_NOT_SENT, reloadsPlugins, STARTING_AGAIN, startsLater, startsWithoutWords, withoutProjectWords, WORK_STOPPED } from '../core/plugin-words.js';
 import { withToolSetting } from './tool-setting.js';
 import { keptPlugin, ownModule, ownPluginInside, personsForGuard, projectForGuard, workspacePlugin, type PersonsPlugins, type PluginLook, type ProjectPlugins } from './workspace-plugins.js';
 import { droppedWords, pluginOptions, SHELL_BLOCK_MISSING, shellPolicyWords, type PluginOptions } from '../core/plugin-guard.js';
@@ -1750,7 +1750,7 @@ export class SessionHost {
                 current.disabled = disabled.map(({ name }) => name);
                 current.leftOut = asks && (persons?.leftOut.length ?? 0) + (projects?.names.length ?? 0) > 0;
                 this.#sayPlugin(record.id, plugin !== null ? withoutProjectWords(plugin) : asks && projects && projects.names.length > 0 ? projectLeftOutWords(projects.names) : null);
-                if (asks && persons && persons.leftOut.length > 0) current.session.notice(leftOutWords(persons.leftOut), { chat: true });
+                if (asks && persons && persons.leftOut.length > 0) current.session.notice(pluginsLeftOutWords(persons.leftOut), { chat: true });
                 // A prompt file does not reach a resumed thread (measured): one that began without Genie's words is given them with its next work, once.
                 if (own) {
                     if (record.provider === 'claude' && record.threadId === null) this.#markGenieWords?.(record.id);

@@ -112,7 +112,7 @@ describe('the "too old" message offers Genie\'s own Update', () => {
         expect(failure.words).not.toMatch(/claude update|Settings|Toolchain/);
         const did: string[] = [];
         const said = (what: string) => { did.push(what); return Promise.resolve({ ok: true as const }); };
-        const answer = await fixStart('a1', startFixOf(failure).fix, { restart: () => said('restart'), fresh: () => said('fresh'), signIn: () => said('sign in'), act: (action) => { did.push(JSON.stringify(action)); return Promise.resolve({} as never); } });
+        const answer = await fixStart('a1', startFixOf(failure).fix, { restart: () => said('restart'), fresh: () => said('fresh'), signIn: () => said('sign in'), repair: () => { did.push('repair'); return Promise.resolve({} as never); }, switchOff: () => { did.push('switch off'); return Promise.resolve({} as never); }, act: (action) => { did.push(JSON.stringify(action)); return Promise.resolve({} as never); } });
         expect([answer, did]).toEqual([{ ok: true }, [JSON.stringify({ kind: 'toolchain.update', tool: 'claude-code' }), 'restart']]);
     });
 });
