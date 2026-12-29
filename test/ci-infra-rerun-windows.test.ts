@@ -56,6 +56,7 @@ function Block([string]$why) { $script:Blocked = $why; Write-Output "--- $why"; 
 function Ran([string]$n) { Add-Content -Path (Join-Path $Out "ran-$n") -Value x }
 function Count([string]$n) { @(Get-Content (Join-Path $Out "ran-$n")).Count }
 function Row-ok { Ran ok }
+function Row-counted { Ran counted; 'CHECKS counted 12 ran, 0 failed' }
 function Row-flaky { Ran flaky; if ((Count flaky) -lt 2) { throw 'flaky failed' } }
 function Row-broken { Ran broken; throw 'the broken row' }
 function Row-cached { Ran cached; Block 'npm ci failed' }
@@ -162,6 +163,16 @@ describe.skipIf(process.platform !== 'win32')('windows.ps1: stall-aware rows', (
         });
         it('the unit row is not judged on processes (they are its tests\', and vitest\'s)', () => {
             expect(out).toMatch(/^ROW unit PASS \d+$/m);
+        });
+    });
+
+    describe('a row that counts its checks (Tynn #1283)', () => {
+        let out = '';
+        beforeAll(() => { ({ out } = runLoop(samples(false), ['counted', 'ok'])); }, 120000);
+        it('says how many, in its log line and on its ROW line; a row that counts none has no number', () => {
+            expect(out).toMatch(/^CHECKS counted 12 ran, 0 failed$/m);
+            expect(out).toMatch(/^ROW counted PASS \d+ \(12 checks\)$/m);
+            expect(out).toMatch(/^ROW ok PASS \d+$/m);
         });
     });
 

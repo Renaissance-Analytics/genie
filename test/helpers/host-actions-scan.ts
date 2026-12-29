@@ -21,8 +21,8 @@ const isN = (v: unknown): v is N => !!v && typeof v === 'object' && typeof (v as
 const kids = (n: N): N[] => Object.entries(n).flatMap(([k, v]) => (k === 'type' || k === 'start' || k === 'end' ? [] : (Array.isArray(v) ? v : [v]).filter(isN)));
 const some = (n: N, test: (x: N) => boolean): boolean => test(n) || kids(n).some((k) => some(k, test));
 
-/** The bridge, by the names it goes by; a call on anything of it asks the host. */
-const BRIDGE = new Set(['bridge', 'resolvedBridge', 'ownBridge', 'localBridge', 'updates']);
+/** The bridge, by the names it goes by, and the window's one way to ask (use-features.ts, Tynn #1459); a call on anything of it asks the host. */
+const BRIDGE = new Set(['bridge', 'resolvedBridge', 'ownBridge', 'localBridge', 'shownHost', 'updates']);
 /** Reads and moves inside this window: pressing them starts nothing on the host. */
 const HARMLESS = /^(?:onNavigate|navigate|set[A-Z]\w*|onOpenChange|onClose|onToggle|subscribe\w*|on[A-Z]\w*Bounds|onCancelDelete|onCancelUnmount|onOpenSettings)$/;
 

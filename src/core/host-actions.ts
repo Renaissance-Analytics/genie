@@ -84,6 +84,11 @@ export const HOST_ACTIONS = {
     'flow.stop': answer,
     'github.open': check,
     'github.refresh': check,
+    // Asked again it names the same mail, or counts it again (Tynn #1431).
+    'mail.whose': check,
+    'mail.delete': check,
+    'mail.read-all': check,
+    'mail.keep': check,
     'mcp.retry': progress,
     // One that is no longer waiting is not discarded twice.
     'queue.discard': check,

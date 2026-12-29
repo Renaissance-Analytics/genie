@@ -1,3 +1,5 @@
+import type { GenieMailDone, GenieMailGroup, GenieMailWhose, MailShow } from './genie-mail-keep.js';
+
 /**
  * THE SIDEBAR INBOX IS GENIE MAIL (Tynn #1135; the owner, 2026-12-18: "The fucking Inbox is for the genie hosted
  * mailpit!!! Not a fucking user directed AgentInbox"). What the person's Inbox shows: the mail Genie's hosted
@@ -93,8 +95,16 @@ export interface GenieMailList {
     readonly items: readonly GenieMailItem[];
     /** How many Mailpit holds in all. */
     readonly total: number;
+    /** How many of those are unread. This and the next two are absent while there is no mail, and from a Genie before Tynn #1431. */
+    readonly unread?: number | undefined;
+    /** Whose mail the items are; `null` = all of it. */
+    readonly show?: MailShow | undefined;
+    /** The workspaces that have mail, and what is no workspace's: every mail counted, not only the items. */
+    readonly groups?: readonly GenieMailGroup[] | undefined;
     /** Why there is nothing to list, in words. Absent = it was read. */
     readonly problem?: string | undefined;
+    /** Nobody chose yet how long mail is kept (Tynn #1431): asked once, over the list. `older`: how many are older than `days`. Absent = chosen. */
+    readonly askKeep?: { readonly days: number; readonly older: number } | undefined;
     /** Genie Mail is not ready yet, and this is what stands in the way (Tynn #1242). */
     readonly setup?: GenieMailSetup | undefined;
 }
@@ -102,17 +112,21 @@ export interface GenieMailList {
 /** A mail's remote pictures, once the person asked for them: `data:` by the address the mail has. One that did not come is not in it. */
 export interface GenieMailPictures { readonly id: string; readonly pictures: Readonly<Record<string, string>> }
 
-/** The snapshot's mail section. `list`, `message` and `pictures` are answers to the action that asked, never pushed. */
+/** The snapshot's mail section. `list`, `message`, `pictures`, `whose` and `done` are answers to the action that asked, never pushed. */
 export interface GenieMailSection {
     /** Mailpit's unread count; null when it is not known (no Genie Mail, or not read yet) — never a made-up 0. */
     readonly unread: number | null;
     /** A shared Mailpit is there to read. */
     readonly available: boolean;
-    /** Bumped each time mail arrives, and when Genie Mail becomes ready: an open Inbox lists again. */
+    /** Bumped each time mail arrives or is deleted, and when Genie Mail becomes ready: an open Inbox lists again. */
     readonly changed: number;
     /** Genie Mail being set up, as it stands now (Tynn #1242); absent/null = nothing is under way or in the way. */
     readonly setup?: GenieMailSetup | null;
     readonly list?: GenieMailList | null;
     readonly message?: GenieMailMessage | null;
     readonly pictures?: GenieMailPictures | null;
+    /** Every mail, by workspace (Tynn #1431). */
+    readonly whose?: GenieMailWhose | null;
+    /** What came of deleting, or of marking read; `list` comes with it. */
+    readonly done?: GenieMailDone | null;
 }
