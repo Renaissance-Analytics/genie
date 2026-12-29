@@ -1,5 +1,5 @@
 import { Badge, Button, Card, Icon, Progress, Select, Skeleton, Timeline } from '@particle-academy/react-fancy';
-import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useState, type ComponentProps, type ReactNode } from 'react';
 import { complianceFile } from '../../core/compliance/profile.js';
 import type { LeftOut } from '../../core/compliance/report-check.js';
 import { FINDING_STATES } from '../../core/compliance/report.js';
@@ -196,7 +196,7 @@ function Report({ bridge, workspaceId, touch, id, title, onOpenFile }: Shared & 
     if (read.state === 'failed') {
         return (
             <Failed data-report-failed="" reason={read.reason} onAgain={() => { void again(); }} touch={touch}>
-                {onOpenFile ? <Button size={touch ? 'md' : 'xs'} type="button" icon="file-text" data-action="open-file" onClick={() => onOpenFile(complianceFile(`reports/${id}.md`))} className={thumb(touch)}>Open the file</Button> : null}
+                {onOpenFile ? <OpenFile open={onOpenFile} path={complianceFile(`reports/${id}.md`)} size={touch ? 'md' : 'xs'} icon="file-text" data-action="open-file" className={thumb(touch)}>Open the file</OpenFile> : null}
             </Failed>
         );
     }
@@ -219,11 +219,16 @@ function Report({ bridge, workspaceId, touch, id, title, onOpenFile }: Shared & 
     );
 }
 
+/** Shows a file in Genie's Files, at its line. */
+function OpenFile({ open, path, line, ...button }: { readonly open: (path: string, line?: number) => void; readonly path: string; readonly line?: number | undefined } & Omit<ComponentProps<typeof Button>, 'onClick' | 'href'>) {
+    return <Button type="button" {...button} onClick={() => open(path, line)} />;
+}
+
 /** Something to act on: the file it names may hold a real key. */
 function LeftOutNote({ left, touch, onOpenFile }: { readonly left: LeftOut; readonly touch: boolean; readonly onOpenFile: ((path: string, line?: number) => void) | undefined }) {
     const place = (at: string): ReactNode => {
         const cut = at.lastIndexOf(':'), line = Number(at.slice(cut + 1)), path = cut > 0 && Number.isInteger(line) ? at.slice(0, cut) : at;
-        return onOpenFile ? <Button variant="ghost" size="xs" type="button" data-action="open-place" onClick={() => onOpenFile(path, path === at ? undefined : line)} className={`${touch ? 'inline-flex min-h-11 items-center' : 'inline h-auto'} break-all p-0 align-baseline text-[13px] text-[var(--accent)] underline`}>{at}</Button> : at;
+        return onOpenFile ? <OpenFile open={onOpenFile} path={path} line={path === at ? undefined : line} variant="ghost" size="xs" data-action="open-place" className={`${touch ? 'inline-flex min-h-11 items-center' : 'inline h-auto'} break-all p-0 align-baseline text-[13px] text-[var(--accent)] underline`}>{at}</OpenFile> : at;
     };
     return (
         <p data-report-left-out="" role="status" className="flex items-start gap-2 text-[13px] text-[var(--warning)]">
