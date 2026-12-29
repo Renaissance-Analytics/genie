@@ -45,6 +45,7 @@ describe('a new key', () => {
         ca.leafFor(['docs.gen']);
         expect(ca.leafFor(['docs.gen', 'tynn.gen']).issued).toBe('hosts-changed');
         expect(inTheirs()).toEqual(['ca.key', 'leaf.key', 'leaf.key']);
+        await ca.settled(30_000);
         expect(readdirSync(join(own, 'new'))).toEqual([]);
         await vi.waitFor(async () => { expect(await both()).toEqual([true, true]); }, { timeout: 30_000, interval: 200 });
         if (process.platform !== 'win32') expect(statSync(join(own, 'new')).mode & 0o777).toBe(0o700);
