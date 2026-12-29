@@ -10,7 +10,7 @@ import { startFixOf, type StartFailure } from '../src/core/claude-start-failure.
 import { agentRecord, mintAgentId } from '../src/core/identity.js';
 import type { ProcessTree } from '../src/core/process-tree.js';
 import { checkProviderHealth, ProviderHealthBook, realProviderHealthPorts, type ProviderHealthPorts } from '../src/main/provider-health.js';
-import { SessionHost } from '../src/main/session-host.js';
+import { realDriverFor, SessionHost } from '../src/main/session-host.js';
 import { StartFailureCard } from '../src/renderer/components/StartFailureCard.js';
 import type { FeatureData } from '../src/renderer/features.js';
 import { fixStart, insteadOfButton, type StartFixActions } from '../src/renderer/start-fix.js';
@@ -71,6 +71,8 @@ function machine(options: { readonly checked?: () => Promise<void> } = {}) {
     });
     const asked: string[] = [];
     const host: SessionHost = new SessionHost({
+        // The driver starts none without the lists of its guard (Tynn #1192), which genie-host gives.
+        driverFor: (agent, cwd, thread, more) => realDriverFor(agent, cwd, thread, { ...more, plugins: { marketplaces: [], disabled: [], allowed: [], continueWithoutPolicy: true } }),
         userData: dir, processTree: noTree, stopGraceMs: 0, prepareMcpServers: async () => [],
         startUnexplained: (provider) => { asked.push(provider); void book.refresh(provider); return book.problem(provider); },
     });
