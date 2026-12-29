@@ -254,13 +254,25 @@ describe('Settings, Providers', () => {
     it('asks for the scan itself, once, and says it is checking', async () => {
         await providers(null);
         expect(sent).toEqual([{ kind: 'toolchain.check' }]);
-        expect(block().textContent).toContain('Checking what is installed');
+        expect(q('[data-tool-scan="checking"]')!.getAttribute('aria-label')).toBe('Checking what is installed');
         // Drawn again as the window draws it, with everything it is handed made anew.
         await providers(null);
         expect(sent).toHaveLength(1);
         await providers(section(tool({ installed: '2.1.300', tone: 'up-to-date' })));
         expect(q('[data-provider="claude"]')!.textContent).toContain('2.1.300');
         expect(q('[data-tool-scan]')).toBeNull();
+    });
+    it('has the same rows while it is checked as after, at work, so nothing below them moves when the answer comes', async () => {
+        await providers(null);
+        const rows = () => [...block().querySelectorAll('[data-provider-row]')], drawn = () => rows().map((r) => [r.getAttribute('data-provider-row'), r.className]);
+        const before = drawn();
+        expect(before.map(([provider]) => provider)).toEqual(['claude', 'codex']);
+        // One height whatever stands in it: a row with a button is not taller than one without.
+        for (const [, look] of before) expect(look).toContain('min-h-');
+        for (const r of rows()) expect([r.textContent, r.querySelectorAll('.animate-spin').length, r.querySelectorAll('button').length]).toEqual(['checking', 1, 0]);
+        await providers(section(missing, tool({ tool: 'codex', installed: '0.179.0', tone: 'up-to-date' })));
+        expect(q('[data-tool-scan]')).toBeNull();
+        expect(drawn()).toEqual(before);
     });
     it('a scan that fails, or comes to nothing, is not left turning', async () => {
         await providers(null);
