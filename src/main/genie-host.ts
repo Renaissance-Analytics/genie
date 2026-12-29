@@ -243,7 +243,7 @@ import { AwsProfiles, awsProfileNote } from './aws-profile.js';
 import { agentArchive } from './agent-archive.js';
 import { widerDeckItem } from '../core/agent-arrivals.js';
 import { agentFiles } from './agent-files.js';
-import { agentStart, ASKING_FIRST, orAboutToStart, placesTaken, takenOverFirst, type AgentStart, type AgentStarts } from './agent-start.js';
+import { agentStart, orAboutToStart, placesTaken, takenOverFirst, type AgentStart, type AgentStarts } from './agent-start.js';
 import { startWait } from './start-wait.js';
 import type { SyncAnswer, SyncedHere } from '../core/agent-sync-state.js';
 import { agentSyncQueue, type AgentSyncQueue } from './agent-sync-queue.js';
@@ -2868,6 +2868,7 @@ async function main(): Promise<void> {
             if (record) await settingsMoves.beforeStart(hostRegistry.workspace(record.workspaceId), hostUntrustedNow(record));
             await agentSettingsNow?.beforeStart(id);
         }, stopping: () => shuttingDown,
+        folder: (record) => { const dir = readingFolder(accounts.activeFor(record.provider)); return dir === undefined || cliReadings.wait('claude', dir) === null ? null : cliReadings.clear('claude', dir); },
         refusal: (record) => startRefusal({ registry: hostRegistry, missing: missingWorkspaces }, record),
         changed: (id) => phoneRegistryNow?.touchAgent(id),
     });
@@ -3013,7 +3014,7 @@ async function main(): Promise<void> {
         account.onChange(() => { const now = account.status().signedIn; if (now !== was) void archive.settle(); was = now; });
     }, () => {}).finally(() => { void archive.settle(); });
     // AN AGENT THIS HOST IS ABOUT TO START IS NOT STOPPED (Tynn #1164): said beside its row to every window, station and phone.
-    phoneRegistry.setComing((id) => (sessionStarts.starting(id) ? { phase: 'starting' as const, words: ASKING_FIRST, now: true as const } : null) ?? restoreStates.coming(id, { held: providerHold.words(hostRegistry.find(id)?.provider ?? '') ?? mcpHold.words(GENIE_MCP), refusal: host.refusals.get(id) ?? null, refusalHeld: host.startHeld(id) }));
+    phoneRegistry.setComing((id) => (sessionStarts.starting(id) ? { phase: 'starting' as const, words: sessionStarts.words(id) ?? '', now: true as const } : null) ?? restoreStates.coming(id, { held: providerHold.words(hostRegistry.find(id)?.provider ?? '') ?? mcpHold.words(GENIE_MCP), refusal: host.refusals.get(id) ?? null, refusalHeld: host.startHeld(id) }));
     // THE ACTIVITY RECORDER READS THE SAME ESTATE (Tynn #1139): an agent's row as it is when its event lands (a reply's first
     // line, a plan's step), and each snapshot against the last for the Deck's and the board's events, as a window's diff did.
     activityAgentNow = (agentId) => {

@@ -20,7 +20,7 @@
  *   - the stub's own event log: the session ended, the update ran with no session alive, a NEW session started after;
  *   - the agent runs again, the lifecycle log has the drain's lines in order, the row's result names who was started again;
  *   - A USAGE READING OF GENIE'S OWN IS MID-TURN AT THE CLICK (Tynn #1163): it is a run of the same program, so the update
- *     waits for it and then ends it, and it is read again after, with no failure ever shown for it;
+ *     waits until it has given its answer and left (never cut off, Tynn #1378), with no failure ever shown for it;
  *   - a failing update (the stub told to fail) still starts the agent again, and the row says why.
  * The Toolchain row is photographed during the drain and after each result, at 1280x800.
  *
@@ -246,7 +246,7 @@ async function partDrain() {
     // GENIE'S OWN USAGE READING, ON PURPOSE (Tynn #1163): asked for as the panel's "Check usage now" asks, and still in its turn
     // when Update is clicked and when the agent has been stopped: longer than the agent's 12 s and the update's wait together.
     const usage = () => inPage(cdp, () => window.genieTest.accounts().then((a) => (a?.providers ?? []).filter((p) => p.provider === 'claude').flatMap((p) => p.accounts.map((x) => ({ id: x.id, read: x.read, state: x.usage?.state ?? null })))));
-    await until(async () => (await usage()).some((a) => a.state === null || a.state === 'failed'), 30_000);
+    await until(async () => (await usage()).some((a) => (a.read && a.state === null) || a.state === 'failed'), 30_000);
     const readBefore = events(state).length;
     writeFileSync(join(state, 'reading-ms'), '45000');
     const account = (await usage())[0]?.id ?? null;
@@ -286,13 +286,13 @@ async function partDrain() {
     check(ended >= 0 && ok > ended && (turnEnded === -1 || turnEnded < ended), '4e. the stub’s order: its turn ended at the safe point, the session ended, THEN the update', ev.join(' | '));
     const runningAgain = await until(() => cdp.evaluate(`window.genieTest.agentDetail(${JSON.stringify(AGENT)}).then((d) => d?.session?.running === true)`), 60_000);
     check(runningAgain === true, '4f. the agent runs again', String(runningAgain));
-    // THE READING (Tynn #1163): cut short for the update (it never ended its turn), read again by itself after it, and the person
-    // was never told it failed.
-    const readAgain = await until(() => { const now = events(state).slice(mark); const done = now.findIndex((l) => / update ok/.test(l)); return done >= 0 && now.slice(done + 1).some((l) => / reading turn 1 ended/.test(l)); }, 60_000);
+    // THE READING (Tynn #1163, #1378): asked to leave for the update and never cut off, so it gave its answer and left before it, and
+    // the person was never told it failed.
+    const [saidAt, leftAt] = [/ reading turn 1 ended$/, / reading end$/].map((what) => ev.findIndex((l) => pidOf(l) === readingPid && what.test(l)));
     const readOk = await until(async () => { const a = (await usage()).find((x) => x.id === account); return a?.read === true && a.state === null ? a : null; }, 30_000);
     watching = false;
     await watch;
-    check(readAgain === true && !events(state).some((l) => pidOf(l) === readingPid && / reading turn 1 ended/.test(l)), '4k. that reading was ended for the update, and read again after it', events(state).slice(mark).filter((l) => / reading |update/.test(l)).map((l) => l.slice(0, 90)).join(' | '));
+    check(readingPid !== null && saidAt >= 0 && leftAt > saidAt && ok > leftAt, '4k. that reading gave its answer and left before the update, never cut off', ev.filter((l) => / reading |update/.test(l)).map((l) => l.slice(0, 90)).join(' | '));
     check(readOk !== null && readingStates.length > 0 && !readingStates.includes('failed'), '4l. it was never shown as failed, and the account’s usage is read', `${[...new Set(readingStates)].join(', ')}; now ${JSON.stringify(await usage())}`);
     check(/Stopped and started again: atlas/.test(String(result?.result ?? '')), '4g. the result names who was started again', String(result?.result ?? JSON.stringify(result)).slice(0, 300));
     const log = readOr(h.lifecycle);
@@ -318,6 +318,8 @@ async function partDrain() {
     check(/fail this update|exited 1/.test(refusal), '5a. the row says the update failed, and why', refusal || JSON.stringify(failed).slice(0, 300));
     const back = await until(() => cdp.evaluate(`window.genieTest.agentDetail(${JSON.stringify(AGENT)}).then((d) => d?.session?.running === true)`), 60_000);
     check(back === true && /cli drain provider=claude update=failed/.test(readOr(h.lifecycle)), '5b. the agent runs again after the failed update, and the log says it failed', String(back));
+    const last = lines(readOr(h.lifecycle)).filter((l) => /cli drain provider=claude restarted=/.test(l)).at(-1) ?? 'no such line';
+    check(/ restarted=atlas$/.test(last), '5c. and it is counted as started again', last.slice(0, 260));
     await shoot(cdp, 'cli-drain-manual-failed');
     await cdp.closed(2_000);
     await stopGenie(h, app);
