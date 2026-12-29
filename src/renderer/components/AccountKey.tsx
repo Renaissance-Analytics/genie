@@ -80,6 +80,8 @@ export function AccountKeyTry({ account, replacing, onReplacing, onKeepKey, onTe
 }) {
     if (replacing && onKeepKey) return <ReplaceKeyForm account={account} onKeepKey={onKeepKey} onClose={() => onReplacing(false)} />;
     const { key } = account, state = key?.state ?? 'kept';
+    // A test that worked was before Anthropic refused the key: one that works after it ends the refusal.
+    const tried = state === 'refused' && account.test?.state === 'works' ? { id: account.id } : account;
     return (
         <div className="flex min-w-0 flex-col items-start gap-1 text-[11px]">
             {key && key.state !== 'kept' ? <span data-account-key-problem={key.state} role="alert" className="break-words text-xs text-[var(--danger)]">{key.reason}</span> : null}
@@ -87,7 +89,7 @@ export function AccountKeyTry({ account, replacing, onReplacing, onKeepKey, onTe
                 {state === 'locked' && onCheck ? <HostButton action="accounts.check-key" of={account.id} type="button" size="xs" variant="ghost" icon="refresh-cw" data-action="account-key-again" run={onCheck}>Check again</HostButton> : null}
                 {(state === 'missing' || state === 'refused') && onKeepKey ? <Button type="button" size="xs" variant="ghost" icon="key-round" data-action="account-ask-key" onClick={() => onReplacing(true)}>Replace key</Button> : null}
             </Acts>
-            {state === 'kept' || state === 'refused' ? <CloudAccountTry account={account} onTest={onTest} /> : null}
+            {state === 'kept' || state === 'refused' ? <CloudAccountTry account={tried} onTest={onTest} /> : null}
         </div>
     );
 }

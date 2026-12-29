@@ -302,7 +302,7 @@ try {
     check(await reads(ON_DASHBOARD, /Key refused/), '8-and-the-dashboard', await text(p, ON_DASHBOARD));
     await pictures('8b-dashboard-refused', ON_DASHBOARD, { looks: WIDE, fits: false });
     await go(SETTINGS);
-    check(await reads(`${row(id)} [data-account-key-problem="refused"]`, /Anthropic refused this key/), '8-and-the-account', await text(p, row(id)));
+    check(await reads(`${row(id)} [data-account-key-problem="refused"]`, /Anthropic refused this key/) && !(await has(p, `${row(id)} [data-account-test]`, 500)), '8-and-the-account', await text(p, row(id)));
     await pictures('8c-account-refused', row(id));
 
     // 9. SOMEBODY ELSE, with full control of this computer: the reason, and nothing they may not do.
