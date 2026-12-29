@@ -209,6 +209,21 @@ const finish = async (code) => {
 setTimeout(() => { say('FAIL the run\'s own deadline, 7 minutes'); void finish(1); }, 7 * 60_000).unref?.();
 
 const targets = async () => { try { return await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json(); } catch { return []; } };
+/**
+ * A new window gets its place from the desktop first (1280 wide, then 1000 beside another one on the Linux test machine). A page
+ * that is held at a width before that goes on saying where the window's buttons were, and the bar leaves room for three.
+ */
+async function placed(cdp, label) {
+    const read = () => cdp.evaluate(() => { const o = navigator.windowControlsOverlay, r = o?.visible ? o.getTitlebarAreaRect() : null; return { page: window.innerWidth, window: window.outerWidth, right: r ? r.x + r.width : null }; });
+    let last = '', same = 0, now = null;
+    for (const end = Date.now() + 20_000; same < 4 && Date.now() < end;) {
+        now = await read().catch(() => null);
+        const settled = now !== null && (process.platform !== 'linux' || now.page === now.window) && (now.right === null || now.right <= now.page), text = JSON.stringify(now);
+        same = settled && text === last ? same + 1 : 0; last = text;
+        await sleep(250);
+    }
+    if (same < 4) throw new Error(`${label} did not come to rest: ${JSON.stringify(now)}`);
+}
 async function attach(pick, label, ms = 60_000) {
     const until = Date.now() + ms;
     while (Date.now() < until) {
@@ -217,6 +232,7 @@ async function attach(pick, label, ms = 60_000) {
             const cdp = await Cdp.connect(t.webSocketDebuggerUrl);
             await cdp.send('Runtime.enable');
             await cdp.send('Page.enable');
+            await placed(cdp, label);
             await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
             return cdp;
         }
