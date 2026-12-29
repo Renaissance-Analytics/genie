@@ -111,6 +111,11 @@ describe('renamed here, signed in', () => {
         expect(await g.rename('nova')).toMatchObject({ ok: false, reason: expect.stringMatching(/may not change/) });
         expect(g.name()).toBe('atlas');
     });
+    it('taken off the project’s maintainers between Genie’s look and its asking: refused all the same, and it is said', async () => {
+        const { t, g, remote } = await begun(); t.state.beforePatch = () => { t.state.maintainer = false; t.state.patchStatus = 404; };
+        expect(await g.rename('nova')).toMatchObject({ ok: false, reason: expect.stringMatching(/may not change/) });
+        expect([g.applied, g.name(), remote.name]).toEqual([[], 'atlas', 'atlas']);
+    });
     it('a Tynn from before revisions: renamed there too, and no setting is lost', async () => {
         const { t, g, remote } = await begun({}, { revisions: false }); remote.config = { ...CONFIG, model: 'opus' };
         expect(await g.rename('nova')).toEqual({ ok: true });

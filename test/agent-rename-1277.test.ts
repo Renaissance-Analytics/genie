@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +7,7 @@ import type { AgentId, AgentRecord } from '../src/core/identity.js';
 import type { SyncAnswer } from '../src/core/agent-sync-state.js';
 import { SCHEMA_REVISION } from '../src/core/workspace-model.js';
 import { Registry } from '../src/main/registry.js';
+import { runtimeDir } from '../src/main/paths.js';
 import { Store } from '../src/main/store.js';
 
 /*
@@ -44,7 +45,7 @@ async function computer() {
     await registry.addWorkspace({ id: 'ws', path: ws });
     for (const name of ['atlas', 'bolt']) await registry.register({ workspaceId: 'ws', name, provider: 'claude', instructions: `.agents/${name}/AGENT.md` });
     const say = { busy: false, open: [] as { path: string; by: string }[], takeOver: false, leaving: null as string | null, sacred: null as string | null, failAt: null as string | null, at: {} as { [step: string]: () => unknown }, gate: null as Promise<void> | null };
-    const tynn = { answer: null as SyncAnswer | null, later: false, asked: [] as string[] };
+    const tynn = { answer: null as SyncAnswer | null, later: false, asked: [] as string[], meanwhile: () => {} };
     const restarted: string[] = [], vault: string[] = [], log: string[] = [];
     const breaks = (step: string) => { say.at[step]?.(); if (say.failAt === step) throw Object.assign(new Error('in use'), { code: 'EBUSY' }); };
     const find = (name: string): Named => registry.agentsOf('ws').find((a) => a.name === name) as Named;
@@ -53,7 +54,7 @@ async function computer() {
         busy: () => say.busy, takenOver: () => say.takeOver, inUse: () => say.open,
         isLeaving: (_ws: string, name: string) => say.leaving === name, sacredName: async () => say.sacred,
         answers: async () => { await say.gate; },
-        tynn: { rename: async (_a: AgentRecord, to: string, apply: () => Promise<SyncAnswer>) => { tynn.asked.push(to); if (tynn.answer) return tynn.answer; const done = await apply(); return done.ok && tynn.later ? { ok: true, later: true } : done; } },
+        tynn: { rename: async (_a: AgentRecord, to: string, apply: () => Promise<SyncAnswer>) => { tynn.asked.push(to); if (tynn.answer) return tynn.answer; tynn.meanwhile(); const done = await apply(); return done.ok && tynn.later ? { ok: true, later: true } : done; } },
         vaultName: async (id: string, name: string) => { vault.push(`${id === find(name)?.id}:${name}`); },
         applyOnStart: (id: string) => { restarted.push(registry.find(id as AgentId)!.name); },
         log: (line: string) => { log.push(line); }, step: breaks,
@@ -106,6 +107,12 @@ describe('a rename', () => {
 });
 
 describe('refused, and nothing has changed', () => {
+    it('it began a turn while Tynn was asked: it keeps its name, and nothing is moved', async () => {
+        const c = await computer(); c.tynn.meanwhile = () => { c.say.busy = true; };
+        expect(await c.rename('nova')).toMatchObject({ ok: false, reason: expect.stringMatching(/in the middle of something/) });
+        expect([c.tynn.asked, c.restarted]).toEqual([['nova'], []]);
+        await untouched(c);
+    });
     it.each<[string, (c: Awaited<ReturnType<typeof computer>>) => unknown, string, RegExp]>([
         ['Tynn says the name is taken', (c) => { c.tynn.answer = { ok: false, reason: 'Tynn already has an agent called nova in this project.' }; }, 'nova', /Tynn already has an agent called nova/],
         ['another agent here has it', () => {}, 'bolt', /already has an agent named bolt/],
@@ -176,6 +183,14 @@ describe('Genie ended in the middle', () => {
         if (step > 1) await rename(at('.agents', 'atlas'), at('.agents', 'nova'));
         if (step > 2) { const m = await manifest(); await writeFile(at('project.json'), JSON.stringify({ ...m, agents: { nova: m.agents.atlas, bolt: m.agents.bolt }, workspace: { defaultAgent: 'nova' } })); }
     };
+    it('what is about to happen is on the disk before the first file is moved', async () => {
+        const c = await computer(), seen: unknown[] = [];
+        c.say.at.handoff = () => {
+            seen.push(JSON.parse(readFileSync(join(runtimeDir(join(dir, 'home')), 'agents.json'), 'utf8')).find((a: Named) => a.id === c.id)?.renaming, existsSync(at('.agents', 'atlas')));
+        };
+        expect(await c.rename('nova')).toMatchObject({ ok: true });
+        expect(seen).toEqual(['nova', true]);
+    });
     it.each([0, 1, 2, 3])('after %i of its steps: the next start finishes it', async (step) => {
         const c = await computer(); await halfway(c, step);
         await c.renaming.finish();
@@ -252,6 +267,12 @@ describe('a name given on another computer', () => {
         expect(c.find('nova')).toMatchObject({ id: c.id, instructions: '.agents/atlas/AGENT.md', formerNames: ['atlas'] });
         expect([existsSync(at('.agents', 'atlas')), existsSync(at('.agents', 'nova')), Object.keys((await manifest()).agents)]).toEqual([true, false, ['atlas', 'bolt']]);
         expect(c.restarted).toEqual(['nova']);
+    });
+    it('git brought the new folder first: with the name it goes over to that one at once', async () => {
+        const c = await computer(), { rename } = await import('node:fs/promises');
+        await rename(at('.agents', 'atlas'), at('.agents', 'nova'));
+        expect(await c.renaming.take(c.id, 'nova')).toEqual({ ok: true });
+        expect(c.find('nova').instructions).toBe('.agents/nova/AGENT.md');
     });
     it('git brings the new folder: it goes over to that one, and back when the old branch is checked out', async () => {
         const c = await computer(); await c.renaming.take(c.id, 'nova');
