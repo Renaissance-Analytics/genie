@@ -2,7 +2,7 @@ import './process-start.js';
 import { app } from 'electron';
 import { entryFor } from '../core/entry-mode.js';
 import { openedPastTheLauncher } from '../core/launcher-link.js';
-import { asksToQuit } from '../core/quit-flag.js';
+import { asksToQuit, moreThanAnAddress } from '../core/quit-flag.js';
 import { appUserModelIdFor } from './app-identity.js';
 
 /**
@@ -23,6 +23,10 @@ if (entry === 'doctor') {
     void import('./browser-process.js');
 } else if (entry === 'updater') {
     void import('./updater-process.js');
+} else if (entry === 'main' && openedPastTheLauncher(process.execPath, process.env) && moreThanAnAddress(process.argv)) {
+    // As the launcher's program above the builds does, a window open or not.
+    console.log('[genie] an address came with something beside it; nothing was opened');
+    app.exit(0);
 } else if (entry === 'main' && !asksToQuit(process.argv) && openedPastTheLauncher(process.execPath, process.env)) {
     // Started from the Start menu, a link or a notice, with no launcher behind it: the launcher opens Genie (Tynn #1456).
     void import('./through-launcher-process.js');

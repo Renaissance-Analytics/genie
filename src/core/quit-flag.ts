@@ -57,6 +57,15 @@ function extrasBesideLink(argv: readonly string[], link: string, entry: string |
 }
 
 /**
+ * Whether something stands beside an address, in a start with no launcher behind it: none of our own words belongs there.
+ * The entry adds a `--` before the address and nothing else, so a start that carries more opens nothing
+ * (native/launcher/src/forward.rs `more_than_a_link` reads it the same).
+ */
+export function moreThanAnAddress(argv: readonly string[]): boolean {
+    return protocolLinkIn(argv) !== null && argv.slice(1).filter((a) => a !== '--').length > 1;
+}
+
+/**
  * What Genie is started again with (the tray's Restart): what it was started with, less the address, which was opened
  * once and would otherwise stand beside the restart's own word.
  */
