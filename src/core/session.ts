@@ -1561,6 +1561,11 @@ export class AgentSession {
         return this.#afterTurn.map((p) => p.id);
     }
 
+    /** Those of them that are a provider's command and go alone (`promptCommand`): the next run is told, as their rows do not say it. */
+    get waitingCommandIds(): readonly string[] {
+        return this.#afterTurn.filter((p) => p.context.alone === true).map((p) => p.id);
+    }
+
     hasQueuedPrompt(id: string): boolean {
         return this.#afterTurn.some((p) => p.id === id);
     }

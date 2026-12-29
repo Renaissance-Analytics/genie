@@ -264,7 +264,8 @@ describe('the files Genie keeps for itself', () => {
         for (const path of ['runtime/agents.json', 'runtime/workspace-trust.json', 'runtime/accounts.json', 'runtime/host.token', 'accounts/claude/acct1/.credentials.json', 'accounts/codex/acct2/auth.json', 'secrets/a', 'host/genie-host.js', 'runtime/agents.json.tmp']) expect(await why(inData(path)), path).toBe(OWN_FILE_WORDS);
         // In other letters, and a way round.
         for (const path of [inData('RUNTIME/Agents.JSON'), `${join(ws, 'src')}/../../data/runtime/agents.json`]) expect(await why(path), path).toBe(OWN_FILE_WORDS);
-    });
+        // Some hundred looks at the disk, one after another: a second here, five on a slow machine that does other work too.
+    }, 30_000);
 
     it('its names are in small letters, as a path is compared', () => {
         expect(DATA_ROOT_RULES.map((r) => r.path).filter((p) => p !== p.toLowerCase())).toEqual([]);
@@ -684,7 +685,8 @@ describe('a stricter tool setting in the middle of a turn', () => {
             // The same turn, of the same session, and its files' own lines are blocked from here on.
             expect([host.inTurn(record.id), captured.length, prompts.length, changed]).toEqual([true, 1, 1, ['block']]);
         } finally { host.stopAll(); await host.settled(); }
-    });
+        // The first start on Windows brings up the PowerShell that writes Genie's files: five seconds on a busy machine.
+    }, 30_000);
 });
 
 describe('the built-in tools Genie knows', () => {

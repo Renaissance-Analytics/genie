@@ -404,6 +404,23 @@ describe('a Claude agent in a project that brings a plugin', () => {
                 expect(notices()).toEqual([`${CUT_BY_SETTING} ${ENDED} ${STARTING_AGAIN}`]);
             }, 40_000);
 
+            it('a command that still waits goes to the next session by itself, once, with nothing of Genie’s ahead of it', async () => {
+                await start('all', { genieWordsInThread: true, carryOver: { from: 'codex', text: 'Words from before', turns: 1, of: 1, plan: false } });
+                runs[0]!.events.onUpdate!({ sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'compact', description: 'd' }] } as never);
+                await tick(1_200);
+                expect(host.promptWith(record.id, '/compact', [], 'you')).toEqual({ ok: true });
+                expect(runs[0]!.prompts).toEqual([]);
+                set('ask');
+                await second();
+                await vi.waitFor(() => { expect(got(1)).toContain('/compact'); }, slow);
+                expect(runs[1]!.prompts).toHaveLength(1);
+                expect(got(1)).toMatch(/^\[(?:\[\{"type":"text","text":)?"\/compact"/);
+                endTurn(1);
+                await gaveIn(1, 'and then this');
+                expect(JSON.stringify(runs[1]!.prompts[1])).toContain('Words from before');
+                expect(times(1, '/compact')).toBe(1);
+            }, 40_000);
+
             it('the workspace is no longer trusted: the same, and the next session has nothing of the workspace’s', async () => {
                 await working();
                 expect(host.cutForSetting(record.id)).toBe(false);

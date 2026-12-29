@@ -949,6 +949,8 @@ export class SessionHost {
     readonly #cutByMove = new Map<AgentId, CutBefore & { readonly of: MoveCut }>();
     /** A provider's command typed to an agent that moves first (Tynn #1480): it runs where the agent is then. */
     readonly #commandAfterMove = new Map<AgentId, { readonly name: string; readonly text: string; readonly by: string | null }>();
+    /** Messages an ended run left that are a provider's command (Claude's `/compact`): the next run sends each alone, so it is run and not read. */
+    readonly #commandsLeft = new Set<string>();
     /** One agent starts moving every MOVE_GAP_MS on this machine: until then the others wait here, still working. */
     #moveGap: Promise<void> | null = null;
     #lastMoved: AgentId | null = null;
@@ -3779,7 +3781,8 @@ export class SessionHost {
                 if (entry.session.hasQueuedPrompt(p.id)) continue;
                 try {
                     // Held, then sent together below (Tynn #702): one at a time, each after the first waited for a turn of its own.
-                    entry.session.redeliver(p.id, p.text, p.by, p.content ? { content: p.content, attachments: p.attachments } : null, p.mail ? { mail: p.mail } : {}, { hold: true });
+                    entry.session.redeliver(p.id, p.text, p.by, p.content ? { content: p.content, attachments: p.attachments } : null, { ...(p.mail ? { mail: p.mail } : {}), ...(this.#commandsLeft.has(p.id) ? { alone: true as const } : {}) }, { hold: true });
+                    this.#commandsLeft.delete(p.id);
                     handed += 1;
                 } catch {
                     // The run ended under us: what was not handed over stays owed for the next Restart.
@@ -4254,6 +4257,7 @@ export class SessionHost {
         this.#neverBegan.delete(agentId);
         const unread = entry.session.noteUnread(entry.provider, entry.startRecord?.threadId ?? null);
         entry.restartAsk?.done(false);
+        for (const id of entry.session.waitingCommandIds) this.#commandsLeft.add(id);
         const ending = entry.session.stop('SIGTERM', { graceMs, now: options.now === true });
         this.#running.delete(agentId);
         // It was named as one that follows: it is not any more.
