@@ -113,6 +113,8 @@ describe('the card on a workspace’s Settings', () => {
         await press();
         expect(sent).toHaveLength(2);
         expect(box.querySelector('[data-agent-files-problem]')).toBeNull();
+        // Answered too: a sync still under way would be so in the next test's window.
+        await act(async () => { calls[1]!.settle(dataWith([report({ source: 'you' })])); });
     });
 
     it('a reason that is already on a row is not said twice', async () => {
