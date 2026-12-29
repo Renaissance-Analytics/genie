@@ -306,6 +306,7 @@ import { machineKeyOf, readMachineId } from './machine-key.js';
 import { execFileRunner, execFileText } from './toolchain-runner.js';
 import { PlaywrightHost, osConnections } from './playwright-host.js';
 import { PlaywrightInstaller, playwrightToolPort } from './playwright-auto.js';
+import { NotStarted } from './not-started.js';
 import { PhpPatchNotices } from './php-patch-keeper.js';
 import { keptProcessesUnder, programsUnder } from './patch-replace.js';
 import { langsOf } from './feature-toolchain.js';
@@ -1383,6 +1384,10 @@ async function main(): Promise<void> {
     const runningVersion = build.split('+')[0] ?? build;
     /** No flow and no schedule starts work while Genie stops, and what came due runs once after it (Tynn #1535). */
     const updateHold = new UpdateHold({ file: join(runtime, 'update-hold.json') });
+    /** What waits for its turn in a lane does not begin while Genie stops; the next host names it (Tynn #1535, #1369). */
+    const notStarted = new NotStarted(join(runtime, 'not-started.json'));
+    const holdWaiting = (): void => { toolLanes.hold(); hostFeatures?.hold((what) => { notStarted.waiting(what); }); };
+    const releaseWaiting = (): void => { toolLanes.release(); hostFeatures?.release(); };
     let endedOnList: Promise<unknown> = Promise.resolve();
     const agentShutdown = new AgentShutdownDrain({
         agents: () => hostRegistry.listAgents().map(({ id, name }) => {
@@ -1392,7 +1397,7 @@ async function main(): Promise<void> {
         // A queued shutdown notice is no longer relevant after restart; it must not become owed work.
         notify: (id, text) => { host.handOff(id as AgentId, text, 'genie', { retold: true }); },
         hold: () => host.holdForShutdown(),
-        release: () => { host.releaseAfterShutdown(); updateHold.over(); },
+        release: () => { host.releaseAfterShutdown(); updateHold.over(); releaseWaiting(); },
         end: (id, interrupted) => {
             // On the lists first: whoever records this shutdown finds it there, and it comes back.
             endedOnList = Promise.all([endedOnList, registryStore.addToAtQuit(id, interrupted).catch((error: unknown) => { say(`an agent stopped for the shutdown could not be recorded: ${error instanceof Error ? error.message : String(error)}`); })]);
@@ -1442,7 +1447,7 @@ async function main(): Promise<void> {
             agents: hostDrainAgents({
                 agents: () => hostRegistry.listAgents(),
                 probe: orAboutToStart((id) => host.probe(id), aboutToStart),
-                waitForSafe: (reason, progress) => { updateHold.begin(reason); return agentShutdown.begin(reason, progress).then(async (outcome) => {
+                waitForSafe: (reason, progress) => { updateHold.begin(reason); holdWaiting(); return agentShutdown.begin(reason, progress).then(async (outcome) => {
                     await endedOnList;
                     if (outcome.interrupted.length) {
                         const line = `${reason}: stopping mid-turn: ${outcome.interrupted.map((a) => a.name).join(', ')}${outcome.timedOut ? ' (120-second wait expired)' : outcome.forced ? ' (proceed now chosen)' : ' (early acknowledgement)'}`;
@@ -3160,7 +3165,7 @@ async function main(): Promise<void> {
         // What its hosting asks, and what waits for a window to ask it in (WindowElevation): before the split a window read the
         // latter from the hosting replica's dump; genie-host's own Deck says it now, to deck.watch and every client (2g-4d E2b).
         trust: [...(hostingStack?.trustDeckItems() ?? []), ...hostingElevation.deckItems()],
-        notices: [...attachHost.items(), ...limitNotices.items(Date.now()), ...playwrightInstaller.items(), ...phpPatchNotices.items(), ...stalledTurns.items(), ...chatsNotSaved(), ...mailClosed(), ...accountStays.items(), ...agentsWider(), ...securityNotices.items(), ...complianceHeld.items(), ...councilNotices.notices()],
+        notices: [...attachHost.items(), ...limitNotices.items(Date.now()), ...playwrightInstaller.items(), ...phpPatchNotices.items(), ...notStarted.items(), ...stalledTurns.items(), ...chatsNotSaved(), ...mailClosed(), ...accountStays.items(), ...agentsWider(), ...securityNotices.items(), ...complianceHeld.items(), ...councilNotices.notices()],
         attention: own.attention,
         inbox: own.inbox,
         agents: phoneAgents(), workspaceColor: path => workspaceColors.colorOf(path),
@@ -3172,6 +3177,7 @@ async function main(): Promise<void> {
     activityRecorder.deckReadable((id) => (id.startsWith(TYNN_APPROVAL_DECK_PREFIX) ? tynnApprovals.isRead(id) : id.startsWith(COUNCIL_DECK_PREFIX) ? councilNotices.isRead() : true));
     // A PHP security patch Genie installed by itself (Tynn #1066) is on the Deck at once, not at the next estate change.
     phpPatchNotices.onChange(() => phoneRegistry.touch());
+    notStarted.onChange(() => phoneRegistry.touch());
     // Open again: what an earlier run promised an agent is sent now, as at a start.
     own.inbox.onOpen((open) => { phoneRegistry.touch(); if (open) void complianceMail.tellLost(); });
     // A security alert raised, handled by an agent or dismissed (Tynn #1118) is on the Deck at once.
@@ -3470,7 +3476,7 @@ async function main(): Promise<void> {
         featureChanges.add(listener);
         const offs = [featureTynn.onEvent(listener), featureGithub.onEvent(listener), featureKeyring.onEvent(listener),
             pluginsService.onEvent(listener), catalogService.onEvent(listener), remoteAccessHost.onChange(listener),
-            own.attention.onChange(listener), limitNotices.onChange(listener), accountStays.onChange(listener), playwrightInstaller.onChange(listener), phpPatchNotices.onChange(listener), securityNotices.onChange(listener), tynnApprovals.onChange(listener), complianceHeld.onChange(listener), councilNotices.onChange(listener), stalledTurns.onChange(listener), attachHost.onChange(listener), approvals.onChange(listener), stores.onEvent(listener)];
+            own.attention.onChange(listener), limitNotices.onChange(listener), accountStays.onChange(listener), playwrightInstaller.onChange(listener), phpPatchNotices.onChange(listener), notStarted.onChange(listener), securityNotices.onChange(listener), tynnApprovals.onChange(listener), complianceHeld.onChange(listener), councilNotices.onChange(listener), stalledTurns.onChange(listener), attachHost.onChange(listener), approvals.onChange(listener), stores.onEvent(listener)];
         return () => { featureChanges.delete(listener); for (const off of offs) off(); };
     };
     hostFeatures = new HostFeatures({ lifecycleLog, signIn: (provider, context) => signIns.loginFor(provider, context), elevation: hostElevation, slowPart: { ms: 1_000, log: (part, ms) => lifecycleLog(`features slow part=${part} ms=${ms}`) }, settings, knowledge: own.knowledge, inbox: own.inbox, attention: own.attention, flows: hostFlows,
@@ -3510,6 +3516,7 @@ async function main(): Promise<void> {
             agentWider: async (id, choice, token) => { const agent = hostRegistry.find(id); return agent ? settingsQueue.decide(agent, choice, token) : { ok: false, reason: 'That agent is no longer here.' }; },
             attach: attachHost,
             playwrightNotices: { retry: (id) => playwrightInstaller.retry(id), dismiss: (id) => playwrightInstaller.dismiss(id) },
+            notStarted,
             phpPatchNotices: { dismiss: (id) => phpPatchNotices.dismiss(id), installRuntime: (id) => phpPatchNotices.installRuntime(id, { runtime: (version) => featureNative.php!.installVcRuntime!(version), pass: phpPatchPass }) },
             securityNotices: { dismiss: (id) => securityNotices.dismiss(id) },
             hostErrors,
@@ -4484,6 +4491,7 @@ async function main(): Promise<void> {
     async function shutdown(why: string): Promise<void> {
         if (shuttingDown) return;
         shuttingDown = true;
+        holdWaiting();
         try {
             hangWatchdog.shuttingDown();
             say(`shutting down: ${why}`);

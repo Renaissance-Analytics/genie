@@ -64,6 +64,8 @@ export class WorkLanes {
     readonly #jobs: Job[] = [];
     /** What the running code is inside of: work asked in there does not wait for the lanes its own work holds. */
     readonly #inside = new AsyncLocalStorage<readonly Job[]>();
+    /** Genie is about to stop (Tynn #1535): what had to wait does not start until this is over. */
+    #hold: { readonly over: Promise<void>; readonly end: () => void } | null = null;
 
     /** `said`: called for each one who asked, in the context it asked in. `log`: what is ours to read, and nobody else's. */
     constructor(private readonly said: (says: LaneSays) => void = () => {}, private readonly log: (line: string) => void = () => {}) {}
@@ -88,6 +90,16 @@ export class WorkLanes {
         return asked;
     }
 
+    /** What waits, or will have to, stays waiting. What runs goes on, and so does what is asked inside of it; a stop, and what waits for nothing, begins as ever. */
+    hold(): void {
+        if (this.#hold) return;
+        let end!: () => void;
+        this.#hold = { over: new Promise<void>((resolve) => { end = resolve; }), end };
+    }
+
+    /** Genie does not stop after all: what waited goes on, in the order it was asked. */
+    release(): void { const held = this.#hold; this.#hold = null; held?.end(); }
+
     /** Whether nothing holds it, and nothing waits for it. */
     free(lane: string): boolean { return !this.#jobs.some((job) => job.lanes.has(lane)); }
 
@@ -103,9 +115,16 @@ export class WorkLanes {
     async #go(job: Job, before: readonly Job[], inside: readonly Job[], work: LaneWork<unknown>): Promise<void> {
         // A stop asked later goes before one that has not started: it is looked for each time.
         const ahead = () => before.find((other) => !other.over) ?? (job.first ? undefined : this.#jobs.find((other) => other !== job && other.first && !other.over && shares(other.lanes, job.lanes)));
-        for (let other = ahead(); other !== undefined && !job.over; other = ahead()) {
+        const wait = (words: string, kind: string | undefined) => { if (words !== job.waitsFor || kind !== job.behind) { job.waitsFor = words; job.behind = kind; for (const asker of job.askers) asker.say(saysOf(job, asker)); } };
+        for (let other = ahead(); !job.over; other = ahead()) {
+            if (other === undefined) {
+                if (this.#hold === null || job.waitsFor === null || inside.length > 0) break;
+                wait('Genie to restart', 'restart');
+                await Promise.race([this.#hold.over, job.gone]);
+                continue;
+            }
             const lane = [...other.lanes].find((one) => job.lanes.has(one))!, words = typeof other.says === 'string' ? other.says : other.says(lane);
-            if (words !== job.waitsFor || other.kind !== job.behind) { job.waitsFor = words; job.behind = other.kind; for (const asker of job.askers) asker.say(saysOf(job, asker)); }
+            wait(words, other.kind);
             await other.gone;
         }
         if (job.over) return;
