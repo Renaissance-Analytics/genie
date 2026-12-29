@@ -70,9 +70,6 @@ export const pendingKeys = (s: Standing): SyncKey[] => SYNC_KEYS.filter((k) => s
 
 const PAIR: readonly SyncKey[] = ['provider', 'model'];
 
-/** What Tynn has is where Genie said the file is: nothing yet, the place this machine knew, or an agent's folder. */
-const filesPlace = (tynn: unknown, seen: unknown): boolean => (tynn ?? null) === null || sameValue(tynn, seen) || (typeof tynn === 'string' && /^[.]agents[/][^/]+[/]AGENT[.]md$/.test(tynn));
-
 /**
  * This machine's settings looked at again. `own`: what changed since the last look was changed under this entry's account.
  * One set here while Tynn's narrower value was in use is the person's newer choice: it goes to Tynn like any other change.
@@ -84,11 +81,7 @@ export function observed(s: Standing, now: Values, kept: readonly SyncKey[], own
         // Kept aside until now and set here since: what Tynn has was known, and this is the person's own.
         if (s.kept.includes(k) && !kept.includes(k) && s.tynn) here[k] = s.tynn[k] ?? null;
         if (sameValue(now[k], s.seen[k])) continue;
-        if (own && !clash[k]?.applied) {
-            // Its file has another place: Tynn hears of that where Genie wrote what stands there, and not over somebody's own words.
-            if (k === 'instructions' && s.tynn && !filesPlace(s.tynn[k], s.seen[k])) here[k] = now[k] ?? null;
-            continue;
-        }
+        if (own && !clash[k]?.applied) continue;
         // A name is the agent's, whoever is signed in when it goes (Tynn #1277).
         here[k] = (own || k === 'name' ? s.tynn?.[k] : now[k]) ?? null;
         delete clash[k];

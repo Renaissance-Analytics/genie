@@ -91,6 +91,12 @@ describe('renamed here, signed in', () => {
         await g.start(); await g.look();
         expect([remote.name, remote.config?.instructions, g.view()?.state]).toEqual(['nova', 'Answers questions about the maps.', 'synced']);
     });
+    it('...nor by one that was made while signed out', async () => {
+        const { t, g, remote } = await begun(); t.elsewhere(remote, { instructions: 'Answers questions about the maps.' }, {}, ME);
+        t.state.signedIn = false; expect(await g.rename('nova')).toEqual({ ok: true, later: true });
+        await g.signIn(); await g.look();
+        expect([remote.name, remote.config?.instructions, g.view()?.state]).toEqual(['nova', 'Answers questions about the maps.', 'synced']);
+    });
     it('a name another agent has there: nothing changes here, and the reason is said', async () => {
         const { t, g, remote } = await begun(); t.add('Nova', CONFIG);
         const said = await g.rename('nova');
