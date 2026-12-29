@@ -26,11 +26,26 @@ export const text = (p, sel) => p.evaluate((s) => document.querySelector(s)?.inn
 export const has = (p, sel, ms = 15_000) => until(() => p.evaluate((s) => document.querySelector(s) !== null, sel), ms);
 export const gone = (p, sel, ms = 15_000) => until(() => p.evaluate((s) => document.querySelector(s) === null, sel), ms);
 /**
+ * Windows PowerShell: whether process $at is $root or was started under it. Windows gives a number out again once its process has
+ * ended, so what a process names as its parent can be a later one: a real parent is never younger than its child.
+ */
+export const UNDER = `
+function Test-Under([int]$at, [int]$root, $parent, $born) {
+  for ($n = 0; $n -lt 32 -and $at; $n++) {
+    if ($at -eq $root) { return $true }
+    $up = $parent[$at]
+    if (-not $up -or -not $born.ContainsKey($up) -or $born[$up] -gt $born[$at]) { return $false }
+    $at = $up
+  }
+  return $false
+}
+`;
+/**
  * Windows PowerShell: the windows of the Genie started as `root` are brought back if minimised, and every other Genie's window is
  * minimised, as a press on its own minimise button does it. By whose window it is, not by which lies on top: the one wanted may
  * have been minimised itself, when the other one's turn came. `under`: the topmost of its own goes too, for the one behind it.
  */
-const ONLY = (root, under) => `
+const ONLY = (root, under) => `${UNDER}
 Add-Type -Namespace W -Name U -MemberDefinition @'
 [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
@@ -39,15 +54,14 @@ Add-Type -Namespace W -Name U -MemberDefinition @'
 [DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr h);
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
 '@
-$parent = @{}
-Get-CimInstance Win32_Process | ForEach-Object { $parent[[int]$_.ProcessId] = [int]$_.ParentProcessId }
+$parent = @{}; $born = @{}
+Get-CimInstance Win32_Process | ForEach-Object { $parent[[int]$_.ProcessId] = [int]$_.ParentProcessId; $born[[int]$_.ProcessId] = [long]$(if ($_.CreationDate) { $_.CreationDate.Ticks } else { 0 }) }
 $all = @(); $h = [IntPtr]::Zero
 while (($h = [W.U]::FindWindowEx([IntPtr]::Zero, $h, 'Chrome_WidgetWin_1', [NullString]::Value)) -ne [IntPtr]::Zero) { if ([W.U]::IsWindowVisible($h) -and [W.U]::GetWindowTextLength($h) -gt 0) { $all += $h } }
 $top = $${under ? 'true' : 'false'}
 foreach ($h in $all) {
   $owner = [uint32]0; $null = [W.U]::GetWindowThreadProcessId($h, [ref]$owner)
-  $at = [int]$owner; $mine = $false
-  for ($n = 0; $n -lt 32 -and $at; $n++) { if ($at -eq ${Number(root)}) { $mine = $true; break }; $at = $parent[$at] }
+  $mine = Test-Under ([int]$owner) ${Number(root)} $parent $born
   if ($mine -and $top) { $top = $false; $null = [W.U]::ShowWindow($h, 6); "window $h of $owner, on top, minimised" }
   elseif ($mine) { if ([W.U]::IsIconic($h)) { $null = [W.U]::ShowWindow($h, 9); "window $h of $owner brought back" } else { "window $h of $owner stays" } }
   elseif (-not [W.U]::IsIconic($h)) { $null = [W.U]::ShowWindow($h, 6); "window $h of $owner minimised" }
