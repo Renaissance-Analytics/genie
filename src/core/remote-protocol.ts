@@ -50,7 +50,7 @@ export type AccountsMethod = (typeof ACCOUNTS_METHODS)[number];
  * only, so it is a read like `list` (it changes nothing of the host but what this person has looked at, and a view-only
  * or read-only person may clear their own history). `probe` is the test VMs' door (GENIE_PAGE_PROBE): local only.
  */
-export const ACTIVITY_LOG_METHODS = ['activityLog.list', 'activityLog.see', 'activityLog.probe'] as const;
+export const ACTIVITY_LOG_METHODS = ['activityLog.list', 'activityLog.see', 'activityLog.clear', 'activityLog.probe'] as const;
 export type ActivityLogMethod = (typeof ACTIVITY_LOG_METHODS)[number];
 
 /**
@@ -282,6 +282,8 @@ export const REMOTE_METHODS = [
     'window.view',
     // A write to genie-host's registry, by main's window registry (Tynn #1007, 2g-4e): main's own client only.
     'registry.write',
+    // What a window's own passes put into a project.json, written by genie-host (Tynn #1370): main's own client only.
+    'projectJson.write',
     // genie-host asks Tynn again whether it is signed in: the machine woke, or an agent found IssueWatch signed out (Tynn #959).
     'tynn.recheck',
     ...LOCAL_FILES_METHODS,
@@ -364,6 +366,9 @@ export const ACTIVITY_LOG_EVENT = 'activity-log';
 
 /** That something of the councils changed (Tynn #867), to another machine's window or a phone: it reads them again. A signal, no rows. */
 export const COUNCILS_EVENT = 'councils';
+
+/** That the accounts of this host changed (Tynn #1285), to another machine's window that may read them now: it reads them again. A counter, and nothing of any account. */
+export const ACCOUNTS_EVENT = 'accounts';
 
 /** That a review of `workspaceId` started, went on or ended (Tynn #520), to another machine's window or a phone. A signal: what is so now is read. */
 export const COMPLIANCE_EVENT = 'compliance';
@@ -566,6 +571,7 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'approvals.gate': 'local',
     'window.view': 'local',
     'registry.write': 'local',
+    'projectJson.write': 'local',
     'tynn.recheck': 'local',
     ...Object.fromEntries(LOCAL_FILES_METHODS.map(method => [method, 'local'])) as Record<LocalFilesMethod, 'local'>,
     ...Object.fromEntries(LOCAL_DRAFT_METHODS.map(method => [method, 'local'])) as Record<LocalDraftMethod, 'local'>,
@@ -593,6 +599,7 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'councils.act': 'write',
     'activityLog.list': 'read',
     'activityLog.see': 'read',
+    'activityLog.clear': 'read',
     'activityLog.probe': 'local',
     // Compliance (Tynn #510): reading what concerns a workspace is a read, answering its questions a write; workspace-scoped.
     'compliance.scope': 'read',

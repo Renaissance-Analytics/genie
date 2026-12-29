@@ -32,14 +32,15 @@ beforeEach(async () => {
 afterEach(async () => { vi.useRealTimers(); vi.restoreAllMocks(); await rmHome(dir, { recursive: true, force: true }); });
 
 describe('story 394: a hibernated workspace supplies no data', () => {
-    it('a hidden duplicate name cannot shadow an active public mail address', async () => {
+    it('a hidden workspace keeps its name in addresses: mail for its agent is refused, and the other of that name keeps its number (Tynn #1372)', async () => {
         await store.writeWorkspaces([{ id: 'ghost', path: '/ghost', asleep: true }, { id: 'awake', path: '/awake' }]);
         await store.writeAgents([{ ...awake, name: 'Dormant' }, ghost]); await registry.refresh();
         registry.setWorkspaceNamer(() => 'ghost');
-        const refusal = (registry as unknown as { mailRefusal?: (text: string) => string | null }).mailRefusal;
-        expect(refusal?.call(registry, 'Dormant@ghost')).toBeNull();
         const host = new HostRegistry(store); await host.refresh(); host.setNames(new Map([['awake', 'ghost'], ['ghost', 'ghost']]));
-        expect((host as unknown as { mailRefusal?: (text: string) => string | null }).mailRefusal?.('Dormant@ghost')).toBeNull();
+        for (const its of [registry, host]) {
+            expect(its.mailRefusal('Dormant@ghost')).toBe("Dormant's workspace is hibernated; redock it first");
+            expect(its.mailRefusal('Dormant@ghost-2')).toBeNull();
+        }
     });
     it('child windows can follow workspace visibility without subscribing to every agent activity snapshot', async () => {
         const subscribe = (registry as unknown as { subscribeWorkspaceVisibility?: (listener: (snapshot: ReturnType<Registry['snapshot']>) => void) => () => void }).subscribeWorkspaceVisibility;

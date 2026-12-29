@@ -92,6 +92,8 @@ export interface SoundCue {
     readonly detail: string;
     readonly at: number;
     readonly seen: boolean;
+    /** This person took it off their Activity list (Tynn #1481). It is seen as well. */
+    readonly cleared?: true | undefined;
     /** What it is about, to show when its chip is opened (Tynn #1118): a security alert's title, repo, severity and link. */
     readonly about?: readonly CueAbout[] | undefined;
     /**
@@ -113,7 +115,7 @@ export interface SoundCue {
 export type CueAbout = SecurityAbout;
 
 export type SoundCues = readonly SoundCue[];
-export type NewCue = Omit<SoundCue, 'seen'>;
+export type NewCue = Omit<SoundCue, 'seen' | 'cleared'>;
 export const NO_CUES: SoundCues = Object.freeze([]);
 
 /**

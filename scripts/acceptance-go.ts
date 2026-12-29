@@ -13,7 +13,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { GO_RECIPES, goBinaryName } from '../src/core/go-versions.js';
+import { goBinaryName } from '../src/core/go-versions.js';
+import { liveVersions } from './live-languages.js';
 import { installGoVersion, listGoVersions, removeGoVersion, type GoVersionsPorts } from '../src/main/go-versions.js';
 import { httpFetchOver, nodePhpVersionsFs } from '../src/main/php-versions.js';
 const liveFetch = httpFetchOver(fetch);
@@ -33,7 +34,7 @@ async function main(): Promise<void> {
         platform, arch: process.arch === 'arm64' ? 'arm64' : 'x64', root, fs: nodePhpVersionsFs(), run,
         fetchBytes: liveFetch.bytes, fetchText: liveFetch.text, progress: (s) => { if (s) console.log(`    … ${s}`); },
     };
-    const V = GO_RECIPES[0]!.version;
+    const V = (await liveVersions('go'))[0]!;
 
     console.log('1. a tampered release index');
     const tampered = await installGoVersion(V, true, { ...ports, fetchText: async (u) => { const r = await liveFetch.text(u); return r.ok ? { ok: true, body: r.body.replace(/"sha256":\s*"[0-9a-f]{64}"/g, `"sha256":"${'f'.repeat(64)}"`) } : r; } });

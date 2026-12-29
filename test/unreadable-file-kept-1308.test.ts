@@ -23,6 +23,7 @@ import { GenCa } from '../src/main/gen-ca.js';
 import { applyMachinePath, machinePathStatus, nodeMachinePathFs, removeMachinePath } from '../src/main/machine-path.js';
 import { runOfficialTool } from '../src/main/official-tools.js';
 import { prepareQuestionVisuals, recordQuestionOnBoard } from '../src/main/question-visuals.js';
+import { changeProjectJson } from '../src/main/project-json.js';
 import { addRepoTo, listReposOf, removeRepoFrom } from '../src/main/repo-ops-host.js';
 import { WorkspaceColors } from '../src/main/workspace-color-host.js';
 import { addWorkspace, addWorkspaceFromTynn, createWorkspace, listTynnProjects, type WorkspaceOpsPorts } from '../src/main/workspace-ops-host.js';
@@ -178,7 +179,7 @@ describe('project.json', () => {
 
         it(`${name}: a colour is not kept, and the person reads why; no agent is made`, async () => {
             const same = spoil(join(ws, 'project.json'), content, code);
-            const colors = new WorkspaceColors({ fs: nodeEnvelopeFs(), onChanged: () => {} });
+            const colors = new WorkspaceColors({ fs: nodeEnvelopeFs(), change: changeProjectJson, onChanged: () => {} });
             const said = reasonOf(await colors.set(ws, '#336699'));
             expect(said).toMatch(says);
             expect(said).not.toMatch(/no project\.json/);
@@ -211,12 +212,9 @@ describe('project.json', () => {
         const theirs = GOOD.replace('"mine": true', '"mine": "changed"');
         let once = true;
         hook.read = (path) => { if (once && path === slashed(join(ws, 'project.json'))) { once = false; writeFileSync(path, theirs); } };
-        const said = reasonOf(await addRepoTo(repoOpsPorts(() => ({ id: 'shop', path: ws })), 'shop', { name: 'web', path: 'repos/web' }));
-        expect(once).toBe(false);
-        expect(said).toMatch(/changing/);
-        expect(bytes(join(ws, 'project.json')).toString('utf8')).toBe(theirs);
-        // Pressed again, it is done on what they saved.
+        // It is made again on what they saved (Tynn #1370); before that the person had to press once more.
         expect(await addRepoTo(repoOpsPorts(() => ({ id: 'shop', path: ws })), 'shop', { name: 'web', path: 'repos/web' })).toMatchObject({ ok: true });
+        expect(once).toBe(false);
         expect(JSON.parse(bytes(join(ws, 'project.json')).toString('utf8'))).toMatchObject({ hosting: { mine: 'changed' }, repos: [{ slug: 'api' }, { slug: 'web' }] });
     });
 
@@ -466,6 +464,7 @@ const SWALLOWS: Readonly<Record<string, readonly [times: number, why: typeof LOO
     'agent-engine.ts': [1, LOOKED],
     'artboard-host.ts': [2, LOOKED],
     'caddy-runtime.ts': [1, OWN],
+    'chat-dates.ts': [1, LOOKED],
     'chat-draft-store.ts': [1, OWN],
     'claude-account-dirs.ts': [1, LOOKED],
     'claude-config-repair.ts': [1, LOOKED],
@@ -488,6 +487,7 @@ const SWALLOWS: Readonly<Record<string, readonly [times: number, why: typeof LOO
     'genie-instructions.ts': [1, OWN],
     'genie-running-file.ts': [2, OWN],
     'github-account.ts': [2, OWN],
+    'helper-links.ts': [1, OWN],
     'host-directory-window.ts': [1, OWN],
     'host-identity.ts': [1, OWN],
     // The project of the workspace a damaged entry names: unread leaves it in doubt, and nothing is written (Tynn #1315).
@@ -500,6 +500,8 @@ const SWALLOWS: Readonly<Record<string, readonly [times: number, why: typeof LOO
     'launcher-failed-file.ts': [1, OWN],
     'legacy-host-start.ts': [1, OWN],
     'linux-keyring.ts': [1, OWN],
+    // The system's own numbers (/proc): a program that ended between two reads has none (Tynn #1439).
+    'linux-load.ts': [1, LOOKED],
     'machine-key.ts': [1, OWN],
     'machine-path.ts': [3, TOLD],
     'main.ts': [1, OWN],
@@ -518,7 +520,7 @@ const SWALLOWS: Readonly<Record<string, readonly [times: number, why: typeof LOO
     'v1-inbox.ts': [1, OWN],
     'window-pages.ts': [1, OWN],
     'workspace-clone-ports.ts': [1, LOOKED],
-    'workspace-color-host.ts': [2, TOLD],
+    'workspace-color-host.ts': [1, LOOKED],
     'workspace-lifecycle-api.ts': [3, LOOKED],
     'workspace-move-fixups.ts': [2, LOOKED],
     'workspace-names.ts': [1, LOOKED],

@@ -44,6 +44,8 @@ export interface TerminalsPort {
 export interface MoreToolsDeps {
     readonly knowledge: KnowledgeStore;
     readonly terminals: TerminalsPort;
+    /** This agent opened that terminal (Tynn #1439): what runs in it is the agent's. */
+    readonly openedBy?: (terminalId: string, agentId: string) => void;
     readonly approve: ApprovalGate;
     readonly resolveCaller: (terminalId: string) => Caller | null;
     /**
@@ -146,6 +148,7 @@ export function moreGenieTools(deps: MoreToolsDeps): Registration[] {
                     const env = deps.envFor?.(caller.workspaceId) ?? {};
                     const wanted = { workspaceId: caller.workspaceId, cwd: str(args.cwd) ?? caller.workspacePath, ...(command ? { command, shell: true } : {}), ...(Object.keys(env).length > 0 ? { env } : {}) };
                     const opened = deps.terminals.openReady ? await deps.terminals.openReady(wanted) : deps.terminals.open(wanted);
+                    deps.openedBy?.(opened.id, caller.agentId);
                     // THE PERSON, FOR WHAT NEEDS THEM (Tynn #722): asked for (`forPerson`), or the moment its output asks them for
                     // something (a 2FA code, a password, a yes/no). The result says plainly what was done: an agent that
                     // believed the terminal was on screen told the person so when it was not.

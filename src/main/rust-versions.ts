@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { RUST_RECIPES, parseRustcVersion, parseSha256File, rustTriple, rustupInitUrl, type RustArch, type RustPlatform } from '../core/rust-versions.js';
+import { parseRustcVersion, parseSha256File, rustTriple, rustupInitUrl, type RustArch, type RustPlatform } from '../core/rust-versions.js';
+import { availableFrom, notOffered, offerOf, type AvailableVersion, type ListState } from '../core/language-releases.js';
 import { managedVersions, type ManagedPhp } from '../core/php-versions.js';
 import type { Fetched, PhpVersionsFs } from './php-versions.js';
 import type { CommandRunner } from './toolchain-prober.js';
@@ -36,7 +37,9 @@ export interface RustVersionsView {
     readonly managed: ReadonlyArray<{ readonly version: string; readonly dir: string }>;
     /** The rustc on PATH, or `null` when none answers. */
     readonly system: { readonly version: string } | null;
-    readonly available: ReadonlyArray<{ readonly version: string; readonly installed: boolean }>;
+    readonly available: readonly AvailableVersion[];
+    /** Who that list comes from and how old it is (Tynn #984). */
+    readonly list?: ListState;
     readonly installRefused?: string;
 }
 
@@ -75,13 +78,13 @@ export async function listRustVersions(ports: RustVersionsPorts): Promise<RustVe
     }
     if (ports.platform === 'win32' && ports.arch === 'arm64') return { managed, system, available: [], installRefused: NOT_ON_ARM_WINDOWS };
     const have = new Set(managed.map((m) => m.version));
-    return { managed, system, available: RUST_RECIPES.map((r) => ({ version: r.version, installed: have.has(r.version) })) };
+    return { managed, system, available: availableFrom('rust', have) };
 }
 
 export async function installRustVersion(version: string, consent: boolean, ports: RustVersionsPorts): Promise<RustInstallOutcome> {
     if (consent !== true) return { kind: 'refused', reason: `Genie installs nothing without your go-ahead; Rust ${version} was not installed` };
     if (ports.platform === 'win32' && ports.arch === 'arm64') return { kind: 'refused', reason: NOT_ON_ARM_WINDOWS };
-    if (!RUST_RECIPES.some((r) => r.version === version)) return { kind: 'refused', reason: `Genie has no installer for Rust ${version}; this release installs ${RUST_RECIPES.map((r) => r.version).join(', ')}` };
+    if (offerOf('rust', version) === null) return { kind: 'refused', reason: notOffered('rust', 'Rust', version) };
     const dir = join(ports.root, version);
     if (ports.fs.exists(rustcOf(dir, ports.platform))) return { kind: 'already-installed', version };
     // The linker: the system's C compiler on Linux and macOS; the GNU toolchain carries its own on Windows.

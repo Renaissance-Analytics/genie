@@ -1,7 +1,8 @@
+import { PYTHON_RECIPES } from './helpers/language-lists.js';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { PYTHON_RECIPES, pythonReleaseFilesUrl, pythonSourceName, pythonSourceShaFromApi, pythonSourceUrl } from '../src/core/python-versions.js';
+import { pythonReleaseFilesUrl, pythonSourceName, pythonSourceShaFromApi, pythonSourceUrl } from '../src/core/python-versions.js';
 import { installPythonVersion, listPythonVersions, managedPython, removePythonVersion, type PythonVersionsPorts } from '../src/main/python-versions.js';
 import type { Fetched, PhpVersionsFs } from '../src/main/php-versions.js';
 
@@ -89,7 +90,6 @@ describe('what Genie builds', () => {
     it("python.org's gzipped source tarball, with the sha256 its release-files API publishes for EXACTLY that url", () => {
         expect(pythonSourceName('3.15.1')).toBe('Python-3.15.1.tgz');
         expect(pythonSourceUrl('3.15.1')).toBe('https://www.python.org/ftp/python/3.15.1/Python-3.15.1.tgz');
-        expect(PYTHON_RECIPES.map((r) => [r.version, r.release])).toEqual([['3.15.1', 1165], ['3.14.9', 1166], ['3.13.17', 1167]]);
         expect(pythonReleaseFilesUrl(1165)).toBe('https://www.python.org/api/v2/downloads/release_file/?release=1165');
         expect(pythonSourceShaFromApi(api('3.15.1', 'c'.repeat(64)), '3.15.1')).toBe('c'.repeat(64));
         expect(pythonSourceShaFromApi(api('3.15.1', 'c'.repeat(64)), '3.14.9')).toBeNull();

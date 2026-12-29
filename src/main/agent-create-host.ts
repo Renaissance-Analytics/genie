@@ -54,14 +54,9 @@ export async function createAgent(
         if (refusal !== null) return { ok: false, reason: refusal };
 
         await moveAgentFrontmatter(ports, workspace.path);
-        const manifestPath = join(workspace.path, 'project.json');
         const purpose = input.purpose.replace(/\s+/g, ' ').trim();
-        const config = agentConfigWrite(await ports.readText(manifestPath), { [name]: { purpose, provider: input.provider } });
+        const config = await ports.changeProjectJson(workspace.path, (text) => agentConfigWrite(text, { [name]: { purpose, provider: input.provider } }));
         if (!config.ok) return { ok: false, reason: `the agent was not created: ${config.reason}` };
-        if (config.changed) {
-            if (config.backup) await ports.writeTextAtomic(join(workspace.path, config.backup.name), config.backup.text);
-            await ports.writeTextAtomic(manifestPath, config.text);
-        }
         const dir = join(workspace.path, '.agents', name);
         const file = join(dir, 'AGENT.md');
         if (!(await ports.exists(file))) {

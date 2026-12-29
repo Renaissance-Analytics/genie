@@ -1,3 +1,7 @@
+import './helpers/language-lists.js';
+import { vendorWeb } from './helpers/vendor-lists.js';
+import { setLanguageList } from '../src/core/language-releases.js';
+import { LanguageReleaseFeed } from '../src/main/language-release-feed.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { bakedPhpCatalog, phpNetLineJson, setPhpCatalog, type PhpCatalog } from '../src/core/php-releases.js';
 import type { ToolStatus } from '../src/core/toolchain.js';
@@ -135,19 +139,16 @@ describe('#1130 — "latest" is read for the installed line', () => {
             [phpNetLineJson('8.4')]: { '8.4.29': { tags: [] }, '8.4.28': { tags: ['security'] } },
             'https://www.php.net/releases/index.php?json': { 8: { version: '8.6.0' } },
         });
-        const latest = await latestIndex({ run: noRun, fetchJson: f.fetchJson, fetchText: async () => '', platform: 'win32', packageManager: async () => null })('php', '8.4.28');
+        const latest = await latestIndex({ run: noRun, fetchJson: f.fetchJson, fetchText: async () => '', platform: 'win32', packageManager: async () => null, languages: async () => undefined })('php', '8.4.28');
         expect(latest).toEqual({ version: '8.4.29', source: 'php.net releases' });
         expect(f.asked).toEqual([phpNetLineJson('8.4')]);
     });
 
-    it('Node 22: the newest 22.x LTS, not 24', async () => {
-        const f = fetching({
-            'https://nodejs.org/dist/index.json': [
-                { version: 'v24.12.0', lts: 'Krypton' }, { version: 'v22.21.1', lts: 'Jod' }, { version: 'v22.20.0', lts: 'Jod' },
-            ],
-        });
-        const latest = await latestIndex({ run: noRun, fetchJson: f.fetchJson, fetchText: async () => '', platform: 'linux', packageManager: async () => null })('node', '22.20.0');
-        expect(latest).toEqual({ version: '22.21.1', source: 'nodejs.org index (LTS)' });
+    it('Node 22: the newest 22.x, not 24 or 26', async () => {
+        setLanguageList('node', null);
+        const feed = new LanguageReleaseFeed({ platform: 'linux', arch: 'x64', now: () => Date.UTC(2026, 11, 28), fetch: (_lang, url) => vendorWeb().download(url) });
+        const latest = await latestIndex({ run: noRun, fetchJson: fetching({}).fetchJson, fetchText: async () => '', platform: 'linux', packageManager: async () => null, languages: (lang, installed) => feed.latest(lang, installed) })('node', '22.20.0');
+        expect(latest).toEqual({ version: '22.24.0', source: 'nodejs.org' });
     });
 
     it('a source that only knows another line (brew’s python is 3.14 while 3.13 is installed) is no update', async () => {
