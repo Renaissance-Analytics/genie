@@ -27,11 +27,12 @@ const EDITORS: ReadonlyArray<readonly [app: string, folder: string]> = [['VS Cod
 const DESKTOP_PACKAGE = 'Packages\\Claude_pzs8sxrjxfjjc\\LocalCache';
 /**
  * Claude desktop's data folders: `Claude`, and `Claude-3p` when a company's gateway answers it instead of an account (Tynn #1531).
- * MEASURED (2026-12-29, the real app 18.57950.1 and 20.3155.2): Linux, `~/.config/Claude-3p/claude-code/<version>/<build id>/claude`.
- * DOCUMENTED, not measured: that layout on Windows and in the ordinary folder, which the app fills only once somebody has signed in
- * (claude.com/docs/third-party/claude-desktop/installation-troubleshooting, "Endpoint security software"); the places of `Claude-3p`
- * on Windows (/data-storage, "Where data lives"); and `Claude-Data` as a data folder (code.claude.com/docs/en/desktop, "Run the Code
- * tab on Windows virtual desktops"), where `claude-code` directly in it is taken from its neighbours.
+ * On Windows the ordinary one is today a folder in `%LOCALAPPDATA%/Claude-Data`, by the package's name.
+ * MEASURED (2026-12-29, the real app): `claude-code/<version>/<build id>/claude` directly in `Claude-3p`, which is in `~/.config` on
+ * Linux (18.57950.1 and 20.3155.2) and in `%LOCALAPPDATA%` on Windows (20.3155.2); and, with nobody signed in, that the app on
+ * Windows has `Claude-Data/claude_pzs8sxrjxfjjc` as its data folder.
+ * NOT MEASURED: `claude-code` in the ordinary data folder, which the app fills only once somebody has signed in: taken to be as in
+ * `Claude-3p`. The other places of `Claude-3p` on Windows are the vendor's words (claude.com/docs/third-party/claude-desktop/data-storage).
  */
 const DESKTOP_DATA = ['Claude', 'Claude-3p'];
 
@@ -47,7 +48,7 @@ export function ownCopies(provider: string, ports: OwnCopyPorts): OwnCopy[] {
         win ? ports.variable('APPDATA') : home && join(home, '.config'),
         ...(local ? [local, join(local, DESKTOP_PACKAGE, 'Roaming'), join(local, DESKTOP_PACKAGE, 'Local')] : []),
     ].filter((dir) => dir !== undefined && dir !== '') as string[];
-    const data = [...parents.flatMap((dir) => DESKTOP_DATA.map((name) => join(dir, name))), ...(local ? [join(local, 'Claude-Data')] : [])];
+    const data = [...parents.flatMap((dir) => DESKTOP_DATA.map((name) => join(dir, name))), ...(local ? ports.names(join(local, 'Claude-Data')).map((name) => join(local, 'Claude-Data', name)) : [])];
     const found: OwnCopy[] = [];
     const add = (app: string, files: readonly string[]): void => {
         const file = found.some((copy) => copy.app === app) ? undefined : files.find((path) => ports.isFile(path));
