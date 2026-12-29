@@ -119,21 +119,21 @@ try {
     const here = await g.connect(), there = g.host.page;
     for (const p of [here, there]) { await closeWhatsNew((e) => p.evaluate(e)); await go(p, 'genie://settings/providers'); }
     // Where Switch stands, under its page's top, each time that changes while the list above it is checked and once it has come.
+    // A window behind another one draws no frames on Windows, so each change of the page is looked at, not each frame.
     await there.evaluate((sel) => {
         window.stood = [];
-        const look = () => {
+        const look = window.lookAgain = () => {
             const button = document.querySelector(sel), page = document.querySelector('[data-settings-providers]'), checking = document.querySelector('[data-tool-scan="checking"]') !== null;
             if (button && page) {
                 const at = { checking, top: Math.round((button.getBoundingClientRect().top - page.getBoundingClientRect().top) * 10) / 10 }, last = window.stood.at(-1);
                 if (last?.checking !== at.checking || last.top !== at.top) window.stood.push(at);
-                if (!checking && window.stood.some((s) => s.checking)) return;
             }
-            requestAnimationFrame(look);
         };
+        new MutationObserver(look).observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
         look();
     }, SWITCH(WEEKLY));
     for (const p of [here, there]) if (!await until(() => p.evaluate(() => document.querySelector('[data-settings-account]') !== null && document.querySelector('[data-tool-scan="checking"]') === null), 90_000)) throw new Error('what is installed was still being checked after 90 s');
-    const stood = await there.evaluate(() => window.stood), asked = stood.filter((s) => s.checking);
+    const stood = await there.evaluate(() => { window.lookAgain(); return window.stood; }), asked = stood.filter((s) => s.checking);
     check(asked.length > 0 && stood.some((s) => !s.checking), '0a-CONTROL-seen-while-it-was-checked-and-after', words(stood));
     check(asked.length > 0 && stood.every((s) => s.top === asked.at(-1).top), '0b-Switch-stands-still-when-the-list-comes', words(stood));
     const rest = [await waitRow(there, WEEKLY, (s) => s.disabled === false, 90_000), await waitRow(here, WEEKLY, (s) => s.disabled === false, 90_000)];
