@@ -253,6 +253,11 @@ const clearOfCards = (selector) => ev((sel, card) => {
     const a = el.getBoundingClientRect(), column = document.querySelector('[data-toast-column]').getBoundingClientRect();
     return a.height > 0 && a.top >= 0 && a.bottom <= innerHeight && ![...document.querySelectorAll(card)].map((c) => c.getBoundingClientRect()).some((b) => a.left < b.right && b.left < a.right && a.top < Math.min(b.bottom, column.bottom) && Math.max(b.top, column.top) < a.bottom);
 }, selector, CARD);
+/** Where each of these stands and what lies on its middle: what a check that failed has to say. */
+const places = (...selectors) => ev((list, card) => JSON.stringify({ window: [innerWidth, innerHeight], at: Object.fromEntries([...list, '[data-toast-column]', card].map((s) => [s, [...document.querySelectorAll(s)].map((el) => {
+    const r = el.getBoundingClientRect(), on = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    return { box: [r.left, r.top, r.right, r.bottom].map(Math.round), under: on === null || el.contains(on) ? null : (on.closest(card) ?? on).textContent.slice(0, 60) };
+})])) }), selectors, CARD);
 const cardsOf = (part) => ev((p) => [...document.querySelectorAll('[data-approval-toast]')].filter((c) => c.getAttribute('data-approval-toast').includes(p)).length, part);
 const size = (width, height) => cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
 /** The same at a narrow window, then the window as it was. A chat in use then stands over the page: it is closed first, as a person would. */
@@ -527,7 +532,9 @@ try {
     await shot('10-council-end-clear-of-cards');
     await narrow(async () => {
         await top();
-        check(await clearOfCards('[data-council-says="suspended"]') && await onTop('[data-council-remove]'), '7d-the-notice-at-a-narrow-window');
+        // The page may still be laying itself out at its new width: as for a person, it has a moment.
+        const free = await until('the notice to stand free', async () => await clearOfCards('[data-council-says="suspended"]') && await onTop('[data-council-remove]'), 5_000);
+        check(Boolean(free), '7d-the-notice-at-a-narrow-window', free ? '' : await places('[data-council-says="suspended"]', '[data-council-remove]', '[data-councils-scroll]'));
         await shot('10-suspended-member-narrow');
         await top(true);
         check(await clearOfCards(LAST), '7e-and-the-end-of-the-page');
