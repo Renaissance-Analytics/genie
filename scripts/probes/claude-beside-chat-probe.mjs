@@ -96,8 +96,9 @@ function shape(body) {
     const rows = (body.messages ?? []).map((m) => {
         const blocks = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content ?? [];
         if (blocks.length === 0) wrong.push('an empty message');
-        // After compacting, Claude Code names the files it had read and that are still there. One that is gone is not named: no other difference is allowed.
-        const named = blocks.filter((b) => b.type === 'text' && b.text.includes('was read or changed before this conversation was summarized') && b.text.includes('tool-results')).length;
+        // After compacting, Claude Code names what is still there: a long result it had read, a helper that was written to. What is gone is not
+        // named, and a reminder of its own comes by the number of calls. No other difference is allowed.
+        const named = blocks.filter((b) => b.type === 'text' && (/tool-results[^]*was read or changed before this conversation was summarized/.test(b.text) || /^<system-reminder>\s*Task a[0-9a-f]+ \(type: local_agent\)/.test(b.text) || b.text.includes("The task tools haven't been used recently"))).length;
         if (m.role === 'user') { for (const b of blocks) if (b.type === 'tool_result' && !open.delete(b.tool_use_id)) wrong.push('a result without its call'); if (open.size > 0) { wrong.push('a call without its result'); open.clear(); } }
         for (const b of blocks) if (b.type === 'tool_use') open.add(b.id);
         return `${m.role}:${blocks.map((b) => b.type).slice(named).join('+')}`;
@@ -162,15 +163,21 @@ async function run(name, { files, restart }) {
     const one = helperId('one'), two = helperId('two');
 
     phase = 'the files go';
+    // In the open process what is finished has been still for a while, as with files days old: a line that is written late is no part of this.
+    await sleep(20_000);
     if (restart) await end();
     if (files === 'gone') { rmSync(join(folder, 'subagents'), { recursive: true }); rmSync(join(folder, 'tool-results'), { recursive: true }); }
     // Stopped halfway: one helper's chat without its description, the other's description without its chat, and empty folders.
     if (files === 'half') { for (const f of made) if (kept.includes(f) || f.endsWith(`agent-${one}.jsonl`) || f.endsWith(`agent-${two}.meta.json`)) rmSync(f); }
     const before = chat ? readFileSync(chat) : Buffer.alloc(0);
+    const left = () => (folder ? walk(folder) : []).map((f) => f.slice(folder.length + 1)).filter((f) => /agent-[^/\\]+\.jsonl$/.test(f)).length;
+    const after = left();
     if (restart) start();
 
     const said = {};
     said.on = await turn('goes on', 'GO_ON_ONE');
+    await sleep(5_000);
+    const still = left();
     said['a word to the first helper'] = await turn('a word to the first helper', `DO_SEND<${one}>`);
     said['a word to the background helper'] = await turn('a word to the background helper', `DO_SEND<${two}>`);
     said['reads the long result'] = await turn('reads the long result', `DO_READ<${kept[0]}>`);
@@ -197,6 +204,13 @@ async function run(name, { files, restart }) {
     check(`${name}: it still knows its words, what both helpers said and the start of the long result`, ['WORDS_KEPT_IN_THE_CHAT', 'HELPERSAID_one', 'HELPERSAID_two', 'LONG_three'].every((w) => sent.includes(w)));
     check(`${name}: CONTROL: both words to a finished helper reached the tool`, ['a word to the first helper', 'a word to the background helper'].every((at) => requests.some((r) => r.phase === at && r.a.tool === 'SendMessage')));
     fact(`${name}: the helpers answered again`, ['one', 'two'].map((w) => `${w} ${requests.some((r) => r.phase.startsWith('a word to') && JSON.stringify(r.body.messages?.[0] ?? '').includes(`HELPERWORDS_${w}`)) ? 'yes, with its chat' : 'no'}`).join(', '));
+    check(`${name}: no helper's chat came back by itself (${after}, then ${still})`, after === still && after === { kept: 2, gone: 0, half: 1 }[files]);
+    const told = (what) => (said[what] ?? []).map((r) => r.text).join(' ');
+    check(`${name}: a helper whose chat is gone is refused, one whose chat is there goes on with all of it`, ['one', 'two'].every((w) => {
+        const there = files === 'kept' || (files === 'half' && w === 'two'), t = told(w === 'one' ? 'a word to the first helper' : 'a word to the background helper');
+        const again = requests.some((r) => r.phase.startsWith('a word to') && JSON.stringify(r.body.messages?.[0] ?? '').includes(`HELPERWORDS_${w}`));
+        return there ? again && t.includes('Resuming agent') : !again && t.includes('No transcript found');
+    }));
     check(`${name}: it compacted`, did === 1);
     check(`${name}: what the chat held before is unchanged in it`, chat !== undefined && readFileSync(chat).subarray(0, before.length).equals(before));
     const now = folder ? walk(folder) : [];
