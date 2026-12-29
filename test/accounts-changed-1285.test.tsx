@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { act, type ReactNode } from 'react';
+import { act, useEffect, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccountsSnapshot } from '../src/core/accounts-view.js';
@@ -14,8 +14,9 @@ import { buildHostApi } from '../src/main/host-api.js';
 import { hostRemoteApi } from '../src/main/remote-access-host.js';
 import { DeviceStore } from '../src/main/remote-devices.js';
 import { RemoteHost } from '../src/main/remote-host.js';
-import { connectRemote } from '../src/renderer/remote-bridge.js';
+import { connectRemote, type RemoteClient } from '../src/renderer/remote-bridge.js';
 import { useAccounts, type AccountsSource } from '../src/renderer/use-accounts.js';
+import { windowBridge } from '../src/renderer/window-address.js';
 import { allowEveryPairing } from './support/allow-every-pairing.js';
 import { protocolContractDeps } from './support/protocol-contract-deps.js';
 
@@ -28,13 +29,13 @@ const settle = async () => { for (let i = 0; i < 8; i++) await tick(); };
 const ACCOUNTS = (id: string): AccountsSnapshot => ({ providers: [], offers: [], atWork: [{ action: 'accounts.switch', of: id }] }) as unknown as AccountsSnapshot;
 
 describe('the host says so', () => {
-    let dir: string, devices: DeviceStore, host: RemoteHost, accept: (connection: ServerConnection) => void, reads = 0;
+    let dir: string, devices: DeviceStore, host: RemoteHost, accept: (connection: ServerConnection) => void, reads = 0, current = 'account_a';
     const listeners = new Set<() => void>(), closes: Array<() => void> = [];
     const changed = async () => { for (const l of [...listeners]) l(); await settle(); };
     beforeEach(async () => {
-        dir = await mkdtemp(join(tmpdir(), 'accounts-changed-')); let seq = 0; reads = 0;
+        dir = await mkdtemp(join(tmpdir(), 'accounts-changed-')); let seq = 0; reads = 0; current = 'account_a';
         devices = await DeviceStore.open(dir, { now: Date.now, random: () => `changed-${++seq}` });
-        const own = accountsOwnAnswers({ list: () => { reads += 1; return ACCOUNTS(`account_${reads}`); }, act: () => ({ ok: true }), dismissOffer: () => true });
+        const own = accountsOwnAnswers({ list: () => { reads += 1; return ACCOUNTS(current); }, act: () => ({ ok: true }), dismissOffer: () => true });
         const api = hostRemoteApi({ hostName: 'studio', own, alone: buildHostApi(protocolContractDeps(dir)), accounts: { onChange: (l) => { listeners.add(l); return () => { listeners.delete(l); }; } } });
         host = new RemoteHost({ api, hostName: 'studio', baton: new Baton(), devices, pins: new PairingPins({ now: Date.now }), confirm: allowEveryPairing, transport: { onConnection: (l) => { accept = l; return () => {}; } } });
     });
@@ -115,19 +116,32 @@ describe('the host says so', () => {
         expect(bridge.bridge.onAccountsChanged).toBeUndefined();
     });
 
-    it('A LINE THAT WAS LOST AND CAME BACK: the window reads them once, for what it did not hear', async () => {
+    it('A LINE THAT WAS LOST AND CAME BACK: the same window shows the account that was switched to meanwhile, with nothing else to make it read', async () => {
         (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-        const box = document.createElement('div'), root = createRoot(box); let shown: AccountsSnapshot | undefined;
-        const Probe = ({ bridge }: { bridge: AccountsSource }) => { [shown] = useAccounts(bridge, null, null); return null; };
-        const line = async () => { const pair = inMemoryPair(); accept({ ...pair.server, preAuth: { kind: 'relay', label: 'Laptop', isOwner: true, workspaceId: null, readonly: false } }); const c = connectRemote(pair.client, { kind: 'relay' }, 'Laptop'); closes.push(() => c.close()); await c.ready; await settle(); return c; };
-        const first = await line();
-        await act(async () => { root.render(<Probe bridge={first.bridge} />); await settle(); });
-        expect(reads).toBe(1);
-        first.close(); await changed();
-        const again = await line();
-        await act(async () => { root.render(<Probe bridge={again.bridge} />); await settle(); });
-        expect(reads).toBe(2);
-        expect(shown).toEqual(ACCOUNTS('account_2'));
+        const box = document.createElement('div'), root = createRoot(box), ROOM = {}; let shown: AccountsSnapshot | undefined, connected = false;
+        // What App does: each dial is a new client, and a window of another machine whose line is away has no bridge.
+        const Window = ({ client }: { client: RemoteClient }) => {
+            const [state, setState] = useState(client.state());
+            useEffect(() => { const off = client.onState(setState); setState(client.state()); return off; }, [client]);
+            connected = state.connected;
+            [shown] = useAccounts(windowBridge({ bound: 'studio', connected: state.connected, remote: client.bridge, local: undefined }), ROOM, state.viewOnly === true);
+            return null;
+        };
+        const dial = async () => {
+            const pair = inMemoryPair(); accept({ ...pair.server, preAuth: { kind: 'relay', label: 'Laptop', isOwner: true, workspaceId: null, readonly: false } });
+            const c = connectRemote(pair.client, { kind: 'relay' }, 'Laptop'); closes.push(() => c.close());
+            await act(async () => { root.render(<Window client={c} />); await c.ready; await settle(); });
+            return pair;
+        };
+        const line = await dial();
+        expect([connected, shown, reads]).toEqual([true, ACCOUNTS('account_a'), 1]);
+        await act(async () => { line.server.close(); await settle(); });
+        expect(connected).toBe(false);
+        current = 'account_b';
+        await act(async () => { await changed(); });
+        expect([shown, reads]).toEqual([ACCOUNTS('account_a'), 1]);
+        await dial();
+        expect([connected, shown, reads]).toEqual([true, ACCOUNTS('account_b'), 2]);
         act(() => { root.unmount(); });
     });
 

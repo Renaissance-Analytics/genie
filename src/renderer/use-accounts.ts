@@ -10,9 +10,10 @@ const QUIET_MS = 100;
 const LONGEST_MS = 1_000;
 
 /**
- * EVERY KNOWN ACCOUNT of the host this window shows, and the standing offers (Tynn #483), read as the window opens and as its line
- * comes back, as `room` (the rate limits) or `watching` changes, and whenever the host says so: this machine's by its actions, another
- * machine's by its event (Tynn #1285), several of them close together as one. An answer that comes after a later read's is let go.
+ * EVERY KNOWN ACCOUNT of the host this window shows, and the standing offers (Tynn #483). Read for each new `bridge`: as the window
+ * opens, and as a lost line comes back, for every dial makes a bridge of its own. Read again as `room` (the rate limits) or `watching`
+ * changes, and whenever the host says so: this machine's by its actions, another machine's by its event (Tynn #1285), several of them
+ * close together as one. An answer that comes after a later read's is let go.
  */
 export function useAccounts(bridge: AccountsSource | undefined, room: unknown, watching: unknown): readonly [AccountsSnapshot | undefined, () => void] {
     const [shown, setShown] = useState<AccountsSnapshot | undefined>(undefined);
