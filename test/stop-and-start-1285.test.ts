@@ -48,12 +48,13 @@ describe('asked of the host', () => {
         expect(await engine()).toBe('running');
     });
     it('a Start that still waits its turn when Stop is pressed does not start later', async () => {
-        const wait = deferred(), entered = deferred(), set = f.settings.set.bind(f.settings), starts = docker('start');
-        vi.spyOn(f.settings, 'set').mockImplementationOnce(async (key, value) => { entered.resolve(); await wait.promise; return set(key, value); });
-        const first = f.act({ kind: 'settings.set', key: 'publisher_checks_off', value: true }); await entered.promise;
-        const starting = f.act(START()).then(() => 'started', (error: Error) => error.message);
-        await f.act(STOP()); wait.resolve(); await first;
-        expect([await starting, docker('start') - starts, await engine()]).toEqual(['It was stopped before it had started', 0, 'exited']);
+        await f.act(STOP());
+        // It waits for what another window asked of the same engine, and for nothing else (Tynn #1369).
+        const starts = docker('start'), release = hold('start'), first = f.act(START()).catch(() => undefined);
+        await vi.waitFor(() => { expect(docker('start') - starts).toBe(1); });
+        const starting = f.act(START(), CALLER_B).then(() => 'started', (error: Error) => error.message); await steps();
+        await f.act(STOP()); release(); await first;
+        expect([await starting, docker('start') - starts, await engine()]).toEqual(['It was stopped before it had started', 1, 'exited']);
     });
     it('a kept process: Start and Stop pressed at once end stopped, and it stays stopped', async () => {
         const { id: processId } = await f.seedProcess(); await f.act({ kind: 'hosting.stopProcess', processId });
@@ -73,9 +74,11 @@ describe('asked of the host', () => {
         await f.act(STOP());
         const starts = docker('start'), release = hold('start'), starting = f.act(START()).catch(() => undefined);
         await vi.waitFor(() => { expect(docker('start') - starts).toBe(1); });
-        await f.act(STOP()); const again = f.act(START(), CALLER_B); await vi.waitFor(() => { expect(docker('start') - starts).toBe(2); });
+        await f.act(STOP()); const again = f.act(START(), CALLER_B); await steps();
+        // The same engine's first Start is still at it: this one waits for its end (Tynn #1369), then starts it.
+        expect(docker('start') - starts).toBe(1);
         release(); await Promise.all([starting, again]);
-        expect(await engine()).toBe('running');
+        expect([docker('start') - starts, await engine()]).toEqual([2, 'running']);
     });
 });
 

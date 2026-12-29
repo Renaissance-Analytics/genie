@@ -133,6 +133,20 @@ describe('what came while a look ran', () => {
         }, 2_000);
     });
 
+    it('the same when that row says what it said before the update: the look does not leave "Still checking" over it', async () => {
+        const now = async () => (await probeToolNamed('codex', f.run, async () => null, 'linux'))!;
+        Object.assign(f.toolchain, { probe: async () => [await now()] });
+        const before = row(await act({ kind: 'toolchain.check', force: true }), 'codex');
+        expect(before).toMatchObject({ installed: '0.1.0' }); expect(before?.checking).toBeUndefined();
+        // The program answers the version it had: read again beside the look, its row is as it was.
+        Object.assign(f.toolchain, {
+            probe: async () => { f.service.toolFound('codex'); await f.settle(); return [waitingStill]; },
+            update: async () => ({ kind: 'repaired', from: '0.1.0', to: '0.1.0' }),
+        });
+        await act({ kind: 'toolchain.update', tool: 'codex', version: '0.2.0' });
+        await vi.waitFor(async () => { const codex = row(await read(), 'codex'); expect(codex).toMatchObject({ installed: '0.1.0' }); expect(codex?.checking).toBeUndefined(); }, 2_000);
+    });
+
     it('the update is over while that row is read again: a program that does not answer holds nobody up', async () => {
         const { answer } = await updateWhileLooking(async () => {
             f.service.toolFound('codex'); await f.settle();
