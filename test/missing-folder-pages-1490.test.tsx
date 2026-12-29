@@ -37,6 +37,13 @@ describe('the Dashboard, with every agent of the workspace stopped', () => {
     });
 });
 
+it('WHILE THE LIST OF WORKSPACES IS STILL COMING the Dashboard is drawn, as loading', () => {
+    let html = '', error: unknown = null;
+    try { html = renderToStaticMarkup(<Dashboard rows={[row()]} workspaces={null} onOpenAgent={noop} onAddAgent={noop} faults={{ shop: FOLDER }} />); } catch (e) { error = e; }
+    expect(error).toBeNull();
+    expect(html).toContain('data-dashboard="loading"');
+});
+
 describe('Settings of a workspace whose folder is missing', () => {
     const ops: WorkspaceOpsProps = {
         asleep: false, agentCount: 1, lastOutcome: null, removePreview: false,
