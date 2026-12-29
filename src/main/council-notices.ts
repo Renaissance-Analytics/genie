@@ -334,6 +334,12 @@ export class CouncilNotices {
         return { who: this.#name(v.member), title: null, held: await this.#held(v.member, wordsIn(v)), flagged: false };
     }
 
+    /** Another vote weight on a request that waits (Tynn #1288): only the councils page's own act asks. */
+    async weigh(itemId: string, member: string, was: number, weight: number): Promise<void> {
+        if (!this.#p.requests?.weigh) throw new Error(DECK_ITEM_GONE);
+        return this.#p.requests.weigh(itemId, member, was, weight);
+    }
+
     /** Why an item that is not on the Deck cannot be answered, when what it asked is still asked in other words; else null. */
     changed(itemId: string): string | null { return this.#p.requests?.changed?.(itemId) ?? null; }
 

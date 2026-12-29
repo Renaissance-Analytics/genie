@@ -14,12 +14,12 @@ const OWNED = 'org.freedesktop.secrets 1234 gnome-keyring-d genie :1.5 user@1000
 const ACTIVATABLE = 'org.freedesktop.secrets - - - (activatable) - -';
 
 function world() {
-    const w = { answers: true, listing: OWNED, installed: true, wakesOnRead: false, listings: 0, reads: 0 };
+    const w = { answers: true, listing: OWNED, installed: true, /** The read that wakes the service, counted from the start; 0: none does. */ wakesAt: 0, listings: 0, reads: 0 };
     const load = async (): Promise<KeyringModule> => ({
         AsyncEntry: class {
             async getPassword() {
                 w.reads += 1;
-                if (!w.answers && w.wakesOnRead) { w.answers = true; w.listing = OWNED; }
+                if (!w.answers && w.wakesAt > 0 && w.reads >= w.wakesAt) { w.answers = true; w.listing = OWNED; }
                 if (!w.answers) throw new Error('The name org.freedesktop.secrets was not provided by any .service files');
                 return 'value';
             }
@@ -131,12 +131,10 @@ describe('the keyring goes away while Genie runs', () => {
         const o = await opened();
         o.w.answers = false;
         o.w.listing = ACTIVATABLE;
-        o.w.wakesOnRead = true;
         const heardBefore = o.heard.length;
-        // The read itself fails here by having been made before the service woke; the re-check's own probe wakes it.
-        o.w.wakesOnRead = false;
-        await o.keychain.get(NAME);
-        o.w.wakesOnRead = true;
+        // The read itself fails, made before the service woke; the re-check's own probe, the read after it, wakes it.
+        o.w.wakesAt = o.w.reads + 2;
+        expect((await o.keychain.get(NAME)).kind).toBe('unavailable');
         await settle();
         expect(o.service.dump().view).toBeNull();
         expect(o.heard.slice(heardBefore).filter((v) => v !== null), 'no card flashes up').toEqual([]);
@@ -147,8 +145,8 @@ describe('the keyring goes away while Genie runs', () => {
         o.w.answers = false;
         o.w.listing = ACTIVATABLE;
         const heardBefore = o.heard.length;
-        await o.keychain.get(NAME);
-        o.w.wakesOnRead = true;
+        o.w.wakesAt = o.w.reads + 2;
+        expect((await o.keychain.get(NAME)).kind).toBe('unavailable');
         await settle();
         expect(o.w.answers, 'CONTROL: the re-check really ran, and woke it').toBe(true);
         expect(o.service.dump().view).toBeNull();
