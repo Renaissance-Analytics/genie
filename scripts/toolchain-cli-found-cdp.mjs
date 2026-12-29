@@ -31,6 +31,7 @@ import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew, seedWhatsNewSeen } from './cdp-whats-new.mjs';
 import { execFileSync, spawn } from 'node:child_process';
+import { createServer } from 'node:https';
 import { endOwnRun } from './end-own-tree.mjs';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -135,6 +136,26 @@ execFileSync(process.execPath, [resolve('scripts/smoke-seed.mjs')], { cwd: works
 const AGENT = JSON.parse(readFileSync(join(home, '.genie', 'runtime', 'agents.json'), 'utf8')).find((a) => a.provider === 'claude').id;
 const powershell = (command, vars = {}) => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8', env: { ...process.env, ...vars } }).trim();
 const electron = createRequire(import.meta.url)('electron');
+
+/**
+ * Windows: the npm copy in `bin` is damaged, and claude.ai, which is this machine, hands over an installer that puts a good one, an .exe as the
+ * real one is, in the vendor's place.
+ */
+let installer = null;
+const asked = [];
+async function windowsInstallerStandIn(pfx, bin) {
+    const good = join(root, 'claude-good');
+    claudeAt(join(root, 'claude-good-npm'), 'claude', INSTALLED);
+    mkdirSync(good, { recursive: true });
+    writeFileSync(join(good, 'node-path.txt'), process.execPath);
+    writeFileSync(join(good, 'stub-claude-cli-1067.mjs'), `await import(${JSON.stringify(pathToFileURL(join(root, `claude-${INSTALLED}`, 'cli.mjs')).href)});\n`);
+    execFileSync(join(process.env.SystemRoot ?? 'C:/Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'), ['/nologo', '/target:exe', '/platform:x64', `/out:${join(good, 'claude.exe')}`, resolve('scripts', 'stub-cli-exe-1067.cs')], { stdio: 'pipe', timeout: 120_000, windowsHide: true });
+    const to = join(home, '.local', 'bin');
+    const script = `Start-Sleep 4; New-Item -ItemType Directory -Force '${to}' | Out-Null; Copy-Item '${join(good, '*')}' '${to}' -Force`;
+    installer = createServer({ pfx: readFileSync(pfx), passphrase: 'stand-in' }, (req, res) => { asked.push(`${req.headers.host}${req.url}`); res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }); res.end(script); });
+    await new Promise((done, failed) => { installer.once('error', failed); installer.listen(443, '127.0.0.1', done); });
+    writeFileSync(join(bin, 'node_modules', '@anthropic-ai', 'claude-code', 'cli.js'), 'process.exit(1);');
+}
 
 function launch() {
     const out = openSync(log, 'a');
@@ -512,13 +533,20 @@ try {
     check(starts().length > 0 && starts()[0] >= pressedAt, '6j-the-press-started-it', JSON.stringify(started().map((x) => `${x.at - pressedAt} ms after the press: ${x.args.join(' ')}`)));
     await part(cdp, '[data-tool-card="codex"]', '16-card-installed');
 
-    // 7. DAMAGED UNDER A GENIE THAT LAST SAW IT RUN, AND REPAIRED FROM THE AGENT'S CARD (Tynn #1525). Not on Windows: there the vendor's
-    // installer comes through PowerShell itself. Here it comes through `curl`, and the one on this PATH hands over a stand-in of it.
-    if (!WIN) {
-        const copy = join(home, '.local', 'share', 'claude', 'versions', INSTALLED), good = join(root, 'claude-good');
-        copyFileSync(copy, good);
-        writeFileSync(copy, BROKEN_SCRIPT);
-        program(broken, 'curl', `require('node:fs').writeFileSync(process.argv[process.argv.indexOf('-o') + 1], ${JSON.stringify(`sleep 4; cp "${good}" "${copy}"`)});`);
+    // 7. DAMAGED UNDER A GENIE THAT LAST SAW IT RUN, AND REPAIRED FROM THE AGENT'S CARD (Tynn #1525). On Linux the vendor's installer comes
+    // through `curl`, and the one on this PATH hands over a stand-in of it. On Windows it comes through the system's own PowerShell, whatever
+    // PATH says, so there the vendor's address itself is a stand-in: a test machine that points claude.ai at itself and trusts the
+    // certificate in GENIE_STAND_IN_INSTALLER (a .pfx) has one. Without it nothing is pressed on Windows, and that is said.
+    const pfx = process.env.GENIE_STAND_IN_INSTALLER ?? '';
+    if (WIN && pfx === '') note('7 is left out: this machine has no stand-in of the installer (GENIE_STAND_IN_INSTALLER)');
+    else {
+        if (WIN) await windowsInstallerStandIn(pfx, bin);
+        else {
+            const copy = join(home, '.local', 'share', 'claude', 'versions', INSTALLED), good = join(root, 'claude-good');
+            copyFileSync(copy, good);
+            writeFileSync(copy, BROKEN_SCRIPT);
+            program(broken, 'curl', `require('node:fs').writeFileSync(process.argv[process.argv.indexOf('-o') + 1], ${JSON.stringify(`sleep 4; cp "${good}" "${copy}"`)});`);
+        }
         await goTo(`#genie://agent/${AGENT}?tab=stream`);
         await agentUntil((s) => s.canStart, 30_000);
         check(await pressStart(), '7a-restarted-with-a-damaged-cli');
@@ -529,13 +557,15 @@ try {
         await inThreeWidths('18-repairing');
         const mended = await agentUntil((s) => s.running, 120_000);
         check(mended.running && mended.card === null, '7e-repaired-and-the-agent-runs', JSON.stringify(mended));
-        await shot('19-repaired-agent-runs');
+        if (WIN) check(asked.includes('claude.ai/install.ps1') && existsSync(join(home, '.local', 'bin', 'claude.exe')), '7f-by-the-vendors-installer-in-its-own-place', asked.join(' '));
+        await inThreeWidths('19-repaired-agent-runs');
     }
 } catch (error) {
     check(false, 'the-run-finished', error instanceof Error ? error.message : String(error));
     try { if (cdp) await shot('error'); } catch { /* gone */ }
 } finally {
     if (saved !== null) powershell("[Environment]::SetEnvironmentVariable('Path', $env:WAS, 'User')", { WAS: saved });
+    installer?.close();
     if (cdp) cdp.close();
     await stop(app);
     for (const p of problems) check(false, 'ended-what-it-started', p);
