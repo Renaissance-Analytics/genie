@@ -210,6 +210,7 @@ describe('a switch while helpers are at work', { timeout: 60_000 }, () => {
         await step(2 * MIN);
         expect([w.runs.length, w.runs[0]!.killed]).toEqual([1, false]);
         expect(w.said(w.runs[0])).toContain('once your helpers and background commands are done');
+        expect(w.said(w.runs[0])).toContain('a command holds it for 30 minutes at the most, and helpers you start or continue from now on for 3 hours');
     });
 
     it('a command holds it for 30 minutes; at work then, it moves and is asked to start the command again', async () => {
@@ -239,17 +240,42 @@ describe('a switch while helpers are at work', { timeout: 60_000 }, () => {
         await arrives(() => w.said(w.runs[1]), 'the next thing');
     });
 
-    it('helpers started one after another do not put it off for ever', async () => {
+    /** Long waits, where nothing but time goes by. */
+    const pass = async (min: number) => { for (let s = 0; s < min * 60; s += 10) { await vi.advanceTimersByTimeAsync(10_000); await new Promise((r) => { setImmediate(r); }); } };
+
+    it('a coordinator that continues its helpers in turn for over an hour: none is cut, and it moves as soon as none is at work', async () => {
         fake();
         const w = world(), id = await with_(w, subagent);
         w.switchTo(w.B);
-        w.runs[0]!.events.onUpdate?.(helper('hfirst'));
-        w.runs[0]!.events.onUpdate?.(SUB_OVER);
-        w.host.prompt(id, 'go on', 'you');
-        await arrives(() => w.said(w.runs[0]), 'go on');
-        for (let n = 0; n < 40 && w.runs.length === 1; n += 1) { w.runs[0]!.events.onUpdate?.(helper(`h${n}`)); await step(MIN, () => w.runs.length === 2); }
+        const latest = Date.now() + 180 * MIN, send = (u: Parameters<NonNullable<DriverEvents['onUpdate']>>[0]) => { w.runs[0]!.events.onUpdate?.(u); };
+        const done = (h: string) => task({ event: 'ended', taskId: h, status: 'completed', summary: 'Done.' });
+        send(helper('h0')); send(SUB_OVER);
+        for (let n = 1; n <= 16; n += 1) { await pass(5); send(helper(`h${n % 3}`)); send(done(`h${(n - 1) % 3}`)); }
+        expect([w.runs.length, w.runs[0]!.killed]).toEqual([1, false]);
+        expect(goes(w, id)).toEqual({ helpers: 1, commands: 0, until: latest });
+        send(done('h1'));
+        send(says('All of it is done.'));
+        await step(40_000, () => w.runs.length === 2);
         expect(w.runs[1]?.account).toBe('Account 2');
-        await arrives(() => w.said(w.runs[1]), 'Work h');
+        await step(2_000);
+        expect(w.said(w.runs[1])).not.toContain('Work h');
+    });
+
+    it('one started after the switch that goes on past 3 hours: it moves then, and is started again, once', async () => {
+        fake();
+        const w = world(), id = await with_(w, subagent);
+        w.switchTo(w.B);
+        await pass(1);
+        w.runs[0]!.events.onUpdate?.(helper('hlong'));
+        w.runs[0]!.events.onUpdate?.(SUB_OVER);
+        for (let m = 1; m < 176; m += 25) { await pass(25); w.runs[0]!.events.onUpdate?.(beat('hlong')); }
+        expect([w.runs.length, goes(w, id)]).toEqual([1, { helpers: 1, commands: 0, until: expect.any(Number) }]);
+        await pass(5);
+        await step(3_000, () => w.runs.length === 2);
+        expect(w.runs[1]?.account).toBe('Account 2');
+        await arrives(() => w.said(w.runs[1]), 'hlong');
+        expect(w.runs[1]!.prompts).toHaveLength(1);
+        expect(w.said(w.runs[1])).not.toContain(SUB.id);
     });
 
     it('a helper that has stopped and waits on a command of its own: held for 30 minutes, then it is brought back with the command, by itself and once', async () => {

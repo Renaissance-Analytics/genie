@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { moveWhen, type MoveState } from '../src/core/account-move.js';
-import { HOLD_MS, moveHold, outOfRoom } from '../src/core/move-hold.js';
+import { HOLD_LATE_HELPER_MS, HOLD_MS, moveHold, outOfRoom } from '../src/core/move-hold.js';
 import type { StreamEvent } from '../src/core/stream-event.js';
 import type { TimedEvent } from '../src/core/stream-view.js';
 
 /**
- * WHAT HOLDS A MOVE TO ANOTHER ACCOUNT (Tynn #1542): the helpers that worked at the switch, until they are done; commands, and what was
- * started after the switch, for 30 minutes. Times are minutes from the switch. Fixtures name no person.
+ * WHAT HOLDS A MOVE TO ANOTHER ACCOUNT (Tynn #1542): the helpers that worked at the switch, until they are done; those started or continued
+ * after it, 3 hours from it at the most; commands, 30 minutes. Times are minutes from the switch. Fixtures name no person.
  */
 const T0 = 1_800_000_000_000, MIN = 60_000, at = (min: number): number => T0 + min * MIN;
 const row = (min: number, event: unknown): TimedEvent => ({ id: `r${min}`, at: at(min), event: event as StreamEvent });
@@ -71,25 +71,38 @@ describe('what holds a move', () => {
         expect(held(rows, 30)).toBeNull();
     });
 
-    it('new helpers cannot put it off for ever: 30 minutes after the switch, or after the last one from before it', () => {
-        const rows = [helper(1, 'n1')];
-        expect(held(rows, 29)).toEqual({ helpers: 1, commands: 0, until: at(30) });
-        rows.push(over(20, 'n1'), helper(20, 'n2'), step(29, 'n2'));
-        expect(held(rows, 30)).toBeNull();
-        const later = [helper(-1, 'a'), step(60, 'a'), over(80, 'a'), helper(75, 'n', {}), command(76, 'c')];
-        expect(held(later, 81)).toEqual({ helpers: 1, commands: 1, until: at(110) });
-        expect(held(later, 110)).toBeNull();
+    it('a helper started after the switch holds it while it works, 3 hours from the switch at the most', () => {
+        const rows = [helper(1, 'n')];
+        expect(moveHold(rows, T0, at(29))).toEqual({ hold: { helpers: 1, commands: 0, until: at(180) }, next: at(31) });
+        // No step for 30 minutes: it hangs, as any other.
+        expect(held(rows, 31)).toBeNull();
+        for (let m = 20; m <= 180; m += 20) rows.push(step(m, 'n'));
+        expect(moveHold(rows, T0, at(179))).toEqual({ hold: { helpers: 1, commands: 0, until: at(180) }, next: at(180) });
+        expect(held(rows, 180)).toBeNull();
+        // Beside one from before the switch there is no such time to say; once that is done there is.
+        const both = [helper(-1, 'a'), helper(1, 'n'), step(100, 'a'), step(100, 'n')];
+        expect(held(both, 101)).toEqual({ helpers: 2, commands: 0, until: null });
+        expect(held([...both, over(102, 'a')], 103)).toEqual({ helpers: 1, commands: 0, until: at(180) });
     });
 
-    it('a helper that was done and is continued counts as started then, however often', () => {
-        const rows = [helper(-60, 'a'), over(10, 'a')];
-        for (let m = 11; m < 60; m += 2) rows.push(helper(m, 'a'), over(m + 1, 'a'));
-        rows.push(helper(61, 'a'));
-        // 10 is when it was first done; what came after holds it until 40.
-        expect(held(rows.filter((r) => r.at! <= at(39)), 39)).toMatchObject({ until: at(40) });
-        expect(held(rows, 61)).toBeNull();
+    it('helpers that are done and continued in turn hold it only while one is at work: with none, nothing does', () => {
+        const rows = [helper(-60, 'a'), helper(-60, 'b'), over(10, 'a'), helper(11, 'a'), over(12, 'b')];
+        for (let m = 20; m < 100; m += 10) rows.push(helper(m, 'b'), over(m + 1, 'a'), helper(m + 5, 'a'), over(m + 6, 'b'));
+        for (const m of [15, 45, 70, 90]) expect(held(rows.filter((r) => r.at! <= at(m)), m)).toMatchObject({ until: at(180) });
+        expect(held([...rows, over(100, 'a')], 100)).toBeNull();
         // The provider's list says that it runs again before its own start does.
-        expect(held([helper(-60, 'a'), over(-1, 'a'), live(5, 'a'), helper(5, 'a')], 6)).toMatchObject({ until: at(30) });
+        expect(held([helper(-60, 'a'), over(-1, 'a'), live(5, 'a'), helper(5, 'a')], 6)).toMatchObject({ until: at(180) });
+    });
+
+    it('a command started after the switch does not get those 3 hours: 30 minutes after it, or after the last helper from before it', () => {
+        expect(held([command(5, 'c')], 29)).toEqual({ helpers: 0, commands: 1, until: at(30) });
+        expect(held([command(5, 'c')], 30)).toBeNull();
+        expect(held([command(40, 'c')], 41)).toBeNull();
+        const rows = [helper(-1, 'a'), step(60, 'a'), over(80, 'a'), command(76, 'c')];
+        expect(held(rows, 81)).toEqual({ helpers: 0, commands: 1, until: at(110) });
+        expect(held(rows, 110)).toBeNull();
+        // Beside a helper that works, the line has the helper's time.
+        expect(held([helper(20, 'n'), command(21, 'c')], 22)).toEqual({ helpers: 1, commands: 1, until: at(180) });
     });
 
     it('a new process has none of it, and Claude Code\'s own tasks are nobody\'s work', () => {
@@ -97,7 +110,7 @@ describe('what holds a move', () => {
         expect(held([helper(-1, 'a', { ambient: true })], 2)).toBeNull();
     });
 
-    it('it is 30 minutes', () => { expect(HOLD_MS).toBe(30 * MIN); });
+    it('it is 30 minutes, and 3 hours', () => { expect([HOLD_MS, HOLD_LATE_HELPER_MS]).toEqual([30 * MIN, 180 * MIN]); });
 });
 
 describe('whether the old account has room for it', () => {
