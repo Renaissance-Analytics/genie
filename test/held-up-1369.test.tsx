@@ -12,6 +12,7 @@ import { ActButton } from '../src/renderer/components/ActButton.js';
 import { hostSays, HostButton, useLetGo, type LetGo } from '../src/renderer/components/HostButton.js';
 import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from '../src/renderer/features.js';
 import { cardsAtWork, toolsAtWork } from '../src/renderer/toolchain-view.js';
+import { useRunningHeard } from '../src/renderer/use-running-heard.js';
 
 /** WHAT IS HELD UP SAYS SO (Tynn #1369): at its own button, for what it waits, with its way back; and each tool's card is its own. */
 let root: Root; let box: HTMLElement;
@@ -93,6 +94,42 @@ describe('the Toolchain page', () => {
         const since = new Map<string, number>(); cardsAtWork([{ tool: 'git', step: 'a' }], since, 100); const now = cardsAtWork([{ tool: 'git', step: 'b' }, { tool: 'php', step: 'c' }], since, 300);
         expect([now.get('git')?.since, now.get('php')?.since]).toEqual([100, 300]);
         cardsAtWork([], since, 400); expect(cardsAtWork([{ tool: 'git', step: 'a' }], since, 500).get('git')?.since).toBe(500);
+    });
+});
+
+describe('how long a tool has been at work', () => {
+    const tools = [{ tool: 'git', installed: '2.50', latest: '2.51', tone: 'update-available' as const, source: 'winget' }];
+    type Running = NonNullable<NonNullable<FeatureData['toolchain']>['running']>;
+    /** A window: it hears of the host on every page; the Toolchain page is one of them. */
+    const Window = ({ running, open }: { running: Running; open: boolean }) => { useRunningHeard(running); return open ? <ToolchainSurface data={{ ...EMPTY_FEATURES, toolchain: { tools, checkedAt: 1, running } }} onAction={() => {}} onNavigate={() => {}} /> : null; };
+    const shown = () => box.querySelector('[data-tool-card="git"] [data-card-elapsed]')?.textContent ?? null;
+    const draw = (running: Running, open: boolean) => act(async () => { root.render(<Window running={running} open={open} />); });
+    const later = (ms: number) => act(async () => { vi.advanceTimersByTime(ms); });
+    beforeEach(() => { vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] }); });
+    afterEach(() => { vi.useRealTimers(); });
+    it('the page left and opened again goes on counting, though the host said nothing new meanwhile', async () => {
+        const said: Running = [{ tool: 'git', step: 'Downloading', ran: 0 }];
+        await draw(said, true); await later(5_000); expect(shown()).toBe('0:05');
+        await draw(said, false); await later(40_000); await draw(said, true);
+        expect(shown()).toBe('0:45');
+        await later(2_000); expect(shown()).toBe('0:47');
+    });
+    it('a window opened later shows the same time as the first', async () => {
+        await draw([{ tool: 'git', step: 'Downloading', ran: 45_300 }], true);
+        expect(shown()).toBe('0:45');
+    });
+    it('a new step does not begin the count again, and the next work on the same card does', async () => {
+        await draw([{ tool: 'git', step: 'Downloading', ran: 30_000 }], true);
+        await draw([{ tool: 'git', step: 'Unpacking', ran: 31_000 }], true); expect(shown()).toBe('0:31');
+        await draw([{ tool: 'git', step: 'Removing', ran: 1_000 }], true); expect(shown()).toBe('0:01');
+    });
+    it('CONTROL: a host that does not say for how long: counted from when this page saw it, as before', async () => {
+        const said: Running = [{ tool: 'git', step: 'Downloading' }];
+        await draw(said, false); await later(40_000); await draw(said, true); expect(shown()).toBe('0:00');
+        await later(3_000); expect(shown()).toBe('0:03');
+    });
+    it('the app\'s own window hears of it on every page', () => {
+        expect(readFileSync(join(__dirname, '..', 'src/renderer/App.tsx'), 'utf8')).toContain('useRunningHeard(data.toolchain?.running);');
     });
 });
 

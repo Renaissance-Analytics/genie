@@ -6,6 +6,7 @@
  * One state a picture:
  *   1 Node installs     2 a site started meanwhile in the same window runs     3 the removal of another Node waits, with Cancel
  *   4 the same, seen from another machine     5 cancelled there: that Node is still here     6 the install is over
+ *   (4b: both windows show the same time, though one of them has been on another page)
  *   7 the Playwright browsers install, their download held     7b the same card in a window 1024 wide: step, time and Stop
  *   8 stopped: its program is gone, and nothing of it is left
  * `### long-install <check>=PASS|FAIL`, then `### long-install=`.
@@ -131,6 +132,9 @@ try {
     await uncover(g.viewer, here);
     const same = await nodeIs(here, (s) => s.waits !== null, 10_000);
     check(same !== null && /Waits for the Node install/.test(same.waits) && same.way === 'Cancel', '4-and-so-in-the-window-of-another-machine', words(same ?? await node(here)));
+    const times = await Promise.all([there, here].map((p) => p.evaluate(() => document.querySelector('[data-tool-card="node"] [data-card-elapsed]')?.textContent ?? null)));
+    const [a, b] = times.map((t) => (t ?? '').split(':').reduce((sum, n) => sum * 60 + Number(n), 0));
+    check(times.every(Boolean) && Math.min(a, b) >= 3 && Math.abs(a - b) <= 2, '4b-the-same-time-in-both-though-one-was-on-another-page', words(times));
     await inView(here, ROW);
     await here.shot(join(OUT, '4-seen-from-another-machine.png'));
     check(await click(here, `${ROW} [data-work-let-go]`), '5a-cancel-pressed-there');
