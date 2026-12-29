@@ -455,7 +455,7 @@ function providerStatuses(features: FeatureData, agents: readonly { id: string; 
     ].map(({ provider, name, tool }) => {
         const t = tools.find((x) => x.tool === tool);
         const out = agents.find((a) => a.provider === provider && a.signedOut === true);
-        return { provider, name, installed: t && !t.unchecked ? isHere(t) : null, ...(t?.unchecked ? { unchecked: t.problem ?? 'The check came to no answer.' } : {}), version: t?.installed ?? null, signedOut: out ? { agentId: out.id, agentName: out.name } : null, ...(onLogin ? { onLogin } : {}) };
+        return { provider, name, installed: t && !t.unchecked && !(t.checking && t.installed === null) ? isHere(t) : null, ...(t?.unchecked ? { unchecked: t.problem ?? 'The check came to no answer.' } : {}), version: t?.installed ?? null, signedOut: out ? { agentId: out.id, agentName: out.name } : null, ...(onLogin ? { onLogin } : {}) };
     });
 }
 

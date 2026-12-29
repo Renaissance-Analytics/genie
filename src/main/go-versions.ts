@@ -1,6 +1,7 @@
 import { join } from 'node:path';
-import { GO_DL_INDEX, GO_RECIPES, goArchiveName, goBinaryName, goDownloadUrl, goPlatformTag, goShaFromIndex, parseGoVersion, type GoArch, type GoPlatform } from '../core/go-versions.js';
+import { GO_DL_INDEX, goArchiveName, goBinaryName, goDownloadUrl, goPlatformTag, goShaFromIndex, parseGoVersion, type GoArch, type GoPlatform } from '../core/go-versions.js';
 import { managedVersions, type ManagedPhp } from '../core/php-versions.js';
+import { availableFrom, notOffered, offerOf, type AvailableVersion, type ListState } from '../core/language-releases.js';
 import { installArchive } from './archive-install.js';
 import type { Fetched, PhpVersionsFs } from './php-versions.js';
 import type { CommandRunner } from './toolchain-prober.js';
@@ -27,7 +28,9 @@ export interface GoVersionsView {
     readonly managed: ReadonlyArray<{ readonly version: string; readonly dir: string }>;
     /** The go on PATH, or `null` when none answers. */
     readonly system: { readonly version: string } | null;
-    readonly available: ReadonlyArray<{ readonly version: string; readonly installed: boolean }>;
+    readonly available: readonly AvailableVersion[];
+    /** Who that list comes from and how old it is (Tynn #984). */
+    readonly list?: ListState;
 }
 
 export type GoInstallOutcome =
@@ -60,13 +63,13 @@ export async function listGoVersions(ports: GoVersionsPorts): Promise<GoVersions
         // no go on PATH
     }
     const have = new Set(managed.map((m) => m.version));
-    return { managed, system, available: GO_RECIPES.map((r) => ({ version: r.version, installed: have.has(r.version) })) };
+    return { managed, system, available: availableFrom('go', have) };
 }
 
 /** INSTALL ONE VERSION — only on the person's click; through the shared installer, proven by `go version`. */
 export async function installGoVersion(version: string, consent: boolean, ports: GoVersionsPorts): Promise<GoInstallOutcome> {
     if (consent !== true) return { kind: 'refused', reason: `Genie installs nothing without your go-ahead; Go ${version} was not installed` };
-    if (!GO_RECIPES.some((r) => r.version === version)) return { kind: 'refused', reason: `Genie has no installer for Go ${version}; this release installs ${GO_RECIPES.map((r) => r.version).join(', ')}` };
+    if (offerOf('go', version) === null) return { kind: 'refused', reason: notOffered('go', 'Go', version) };
     if (ports.fs.exists(binOf(join(ports.root, version), ports.platform))) return { kind: 'already-installed', version };
     const file = goArchiveName(version, ports.platform, ports.arch);
     const want = goPlatformTag(ports.platform, ports.arch);

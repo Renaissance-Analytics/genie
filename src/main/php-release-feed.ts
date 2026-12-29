@@ -14,6 +14,7 @@ import {
 } from '../core/php-releases.js';
 import { PHP_RECIPES, PHP_WINDOWS_RELEASES_JSON, type PhpPlatform } from '../core/php-versions.js';
 import type { Fetched } from './php-versions.js';
+import type { ListState } from '../core/language-releases.js';
 
 /**
  * PHP'S LIVE RELEASE DATA, FETCHED (Tynn #1066) — the effectful half of core/php-releases.ts.
@@ -46,6 +47,7 @@ export class PhpReleaseFeed {
     readonly #p: PhpReleaseFeedPorts;
     #freshAt: number | null = null;
     #offlineSaid = false;
+    #failed = false;
     #inFlight: Promise<PhpCatalog> | null = null;
 
     constructor(ports: PhpReleaseFeedPorts) {
@@ -62,6 +64,12 @@ export class PhpReleaseFeed {
     /** The catalog in use now: live, stored, or baked. */
     catalog(): PhpCatalog {
         return currentPhpCatalog();
+    }
+
+    /** How that list stands on the page, as every other language's (Tynn #984). */
+    state(): ListState {
+        const { at, source } = currentPhpCatalog();
+        return { from: 'php.net', at, ...(source === 'baked' ? { baked: true as const } : {}), ...(this.#failed ? { problem: { why: 'unread' as const, host: 'php.net' } } : {}) };
     }
 
     /** Read php.net again unless the last read is inside the TTL (or `force`). Never rejects. One read at a time. */
@@ -87,6 +95,7 @@ export class PhpReleaseFeed {
         const lines = Object.fromEntries(lineTexts.map(([line, text]) => [line, text === null ? null : parsePhpNetLine(text, line)]));
         const windowsToolsets = windowsText === null ? null : parseWindowsToolsets(windowsText);
         const built = buildPhpCatalog({ platform: this.#p.platform, at: this.#p.now(), windows, windowsToolsets, supported, lines });
+        this.#failed = built.source !== 'live';
         if (built.source !== 'live') {
             if (!this.#offlineSaid) {
                 const using = currentPhpCatalog().source === 'live' ? 'the PHP release data it read last' : "this Genie release's baked PHP versions";

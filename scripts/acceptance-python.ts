@@ -21,7 +21,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PYTHON_RECIPES } from '../src/core/python-versions.js';
+import { liveVersions } from './live-languages.js';
 import { nodeLinkFs, restoreDefaultsEnv, setDefault } from '../src/main/toolchain-defaults.js';
 import { installPythonVersion, listPythonVersions, managedPython, removePythonVersion, type PythonVersionsPorts } from '../src/main/python-versions.js';
 import { httpFetchOver, nodePhpVersionsFs } from '../src/main/php-versions.js';
@@ -44,7 +44,7 @@ async function main(): Promise<void> {
         platform, arch: process.arch === 'arm64' ? 'arm64' : 'x64', root, fs: nodePhpVersionsFs(), run, cpus: availableParallelism(),
         fetchBytes: async (u) => { downloads += 1; return liveFetch.bytes(u); }, fetchText: liveFetch.text, progress: (s) => { if (s) console.log(`    … ${s}`); },
     };
-    const V = PYTHON_RECIPES[0]!.version;
+    const V = (await liveVersions('python'))[0] ?? 'none';
 
     if (platform === 'darwin') {
         console.log('macOS: refused by name until it can be proven on a Mac');

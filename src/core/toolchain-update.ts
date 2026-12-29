@@ -1,8 +1,7 @@
-import { GO_RECIPES } from './go-versions.js';
-import { NODE_RECIPES } from './node-versions.js';
+import { newestOfLines } from './language-releases.js';
+import { newestFirst, patchLine } from './patch-line.js';
 import { catalogVersions, currentPhpCatalog } from './php-releases.js';
 import { compareVersionsDesc } from './php-versions.js';
-import { PYTHON_RECIPES } from './python-versions.js';
 import { langManagedOn, type DefaultsPlatform } from './toolchain-defaults.js';
 
 /**
@@ -19,7 +18,7 @@ import { langManagedOn, type DefaultsPlatform } from './toolchain-defaults.js';
  * version with Genie's installer (checksum-verified), point `current/<lang>` at it, and measure what `<lang>` answers.
  *
  * WHICH VERSION: the PATCH in the installed line first (a security notice's fix is a patch: 8.4.24 → 8.4.27), and
- * another line only as a separate, secondary choice (8.5.12). Only versions this release can install are offered.
+ * another line only as a separate, secondary choice (8.5.12). Only versions Genie can install are offered.
  */
 
 export const LANGUAGE_TOOLS = ['php', 'node', 'python', 'go'] as const;
@@ -33,12 +32,12 @@ export const LANGUAGE_LABEL: Record<LanguageTool, string> = { php: 'PHP', node: 
 
 /**
  * The versions Genie installs, per language: PHP's from php.net's live release data (Tynn #1066, core/php-releases.ts —
- * the baked list offline), the others each installer's own static list.
+ * the baked list offline), the others from each vendor's list (Tynn #984, core/language-releases.ts). `another`: as another line than
+ * the installed one, which is never one that ended or that has no current build here.
  */
-export function installableVersions(tool: LanguageTool): readonly string[] {
+export function installableVersions(tool: LanguageTool, another = false): readonly string[] {
     if (tool === 'php') return catalogVersions(currentPhpCatalog());
-    const recipes = tool === 'node' ? NODE_RECIPES : tool === 'python' ? PYTHON_RECIPES : GO_RECIPES;
-    return recipes.map((r) => r.version);
+    return newestOfLines(tool).filter((o) => !another || (o.ended === undefined && o.ahead === undefined)).map((o) => o.version);
 }
 
 /** Whether an update of `tool` here is Genie's own install (never a package manager). */
@@ -118,22 +117,20 @@ export interface UpdateChoices {
 
 const newer = (a: string, b: string) => compareVersionsDesc(a, b) < 0;
 
-export function updateChoices(tool: LanguageTool, installed: string, available: readonly string[] = installableVersions(tool)): UpdateChoices {
+export function updateChoices(tool: LanguageTool, installed: string, available: readonly string[] = installableVersions(tool), others: readonly string[] = available): UpdateChoices {
     const line = languageLine(tool, installed);
-    const candidates = [...available].filter((v) => newer(v, installed)).sort(compareVersionsDesc);
+    const candidates = (from: readonly string[]) => from.filter((v) => newer(v, installed)).sort(compareVersionsDesc);
     return {
-        patch: candidates.find((v) => languageLine(tool, v) === line) ?? null,
-        upgrade: candidates.find((v) => languageLine(tool, v) !== line) ?? null,
+        patch: candidates(available).find((v) => languageLine(tool, v) === line) ?? null,
+        upgrade: candidates(others).find((v) => languageLine(tool, v) !== line) ?? null,
     };
 }
 
 /**
  * A SIDE-BY-SIDE LANGUAGE's patch for ONE installed version (Tynn #713): the newest version offered, not yet installed, on
- * the SAME line and newer than it — 8.4.24 → 8.4.27, never 8.5.12 (that is another line, an Install of its own). Java's
- * line is its major (21.0.5 → 21.0.9).
+ * the SAME line (core/patch-line.ts) and newer than it — 8.4.24 → 8.4.27, never 8.5.12 (that is another line, an Install of its
+ * own).
  */
-export function patchWithinLine(lang: 'php' | 'node' | 'python' | 'java', installed: string, offered: ReadonlyArray<{ readonly version: string; readonly installed: boolean }>): string | null {
-    const line = (v: string) => (lang === 'java' ? v.split(/[.+]/)[0]! : languageLine(lang, v));
-    const candidates = offered.filter((o) => !o.installed && line(o.version) === line(installed) && newer(o.version, installed)).map((o) => o.version).sort(compareVersionsDesc);
-    return candidates[0] ?? null;
+export function patchWithinLine(lang: VersionedLanguage, installed: string, offered: ReadonlyArray<{ readonly version: string; readonly installed: boolean }>): string | null {
+    return offered.filter((o) => !o.installed && patchLine(lang, o.version) === patchLine(lang, installed) && newestFirst(o.version, installed) < 0).map((o) => o.version).sort(newestFirst)[0] ?? null;
 }
