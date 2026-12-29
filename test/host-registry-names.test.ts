@@ -30,7 +30,7 @@ describe('the host names workspaces from their project.json', () => {
         await registry.refresh();
         // What the window computes for the same workspaces (main.ts workspaceNameFor → Registry.workspaceSlugs).
         const window = slugsFor([named, plain].map((path, i) => ({ id: `w${i + 1}`, path, name: workspaceDisplayName(path === named ? JSON.stringify({ name: 'Tynn.ai' }) : null, path) })));
-        expect(registry.workspaceSlugs()).toEqual(window);
+        expect([...registry.workspaceSlugs()]).toEqual([...window]);
         expect(registry.workspaceSlugs().get('w1')).not.toBe(slugsFor([{ id: 'w1', path: named, name: named.split(/[\\/]/).pop()! }]).get('w1')); // CONTROL: not the folder's
     });
 });

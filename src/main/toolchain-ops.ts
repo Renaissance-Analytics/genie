@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { putOnPath } from './cli-repair.js';
 import { join } from 'node:path';
-import { NODE_LTS_DEFAULT } from '../core/node-versions.js';
+import { availableFrom, mainOffer } from '../core/language-releases.js';
 import { HOST_TOOLS, PREREQUISITES, pacmanInstalls, pacmanSystemUpdateSteps, parseVersionOutput, planInstall, vcRuntimeFiles, type PackageManager, type Platform } from '../core/toolchain.js';
 import {
     PRECEDENCE_TOOLS,
@@ -450,10 +450,11 @@ async function checkGenieNode(ports: ToolchainOpsPorts): Promise<RepairFinding |
     const firstNode = firstOf(await whereAll('node', ports), /\.exe$/i);
     const firstNpm = firstOf(await whereAll('npm', ports), /\.(cmd|exe)$/i);
     if (genie === null) {
+        const node = mainOffer('node', availableFrom('node', new Set()));
         return {
             kind: 'genie-node',
             problem: `the node Genie runs is ${firstNode ?? 'none (no node on PATH)'}, not Genie's own`,
-            result: { kind: 'unchanged', reason: `Install Node ${NODE_LTS_DEFAULT} in Toolchain → Node versions, then run Check and repair again` },
+            result: { kind: 'unchanged', reason: `Install ${node ? `Node ${node.version}` : 'a Node'} in Toolchain → Node versions, then run Check and repair again` },
         };
     }
     let npmSaid = '';

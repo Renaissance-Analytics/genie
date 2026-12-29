@@ -5,6 +5,7 @@ import { SCHEMA_REVISION } from '../src/core/workspace-model.js';
 import { adoptAgent, readImportedAgents, type AgentAdoptionPorts } from '../src/main/agent-adoption-host.js';
 import { moveAgentFrontmatter } from '../src/main/agent-config-host.js';
 import { createAgent, type AgentCreatePorts } from '../src/main/agent-create-host.js';
+import { withProjectJson } from './helpers/project-json.js';
 
 /**
  * AN AGENT'S CONFIG LIVES IN project.json, ITS PERSONA IN AGENT.md (Tynn #694; the owner, 2026-11-13: "agent config should
@@ -142,7 +143,7 @@ function disk(files: Record<string, string>) {
         readText: async (path: string) => files[key(path)] ?? null,
         writeTextAtomic: async (path: string, text: string) => { writes.push(key(path)); files[key(path)] = text; },
     };
-    return fs;
+    return withProjectJson(fs);
 }
 
 const ROOT = '/w/example.agi';
@@ -212,6 +213,7 @@ describe('creating an agent writes its config to project.json and only its perso
             listDirs: fs.listDirs,
             readText: fs.readText,
             writeTextAtomic: fs.writeTextAtomic,
+            changeProjectJson: fs.changeProjectJson,
             register: async (input) => { registered.push(input); return { id: 'agent_new', name: input.name }; },
             sacredName: async () => null,
         };
@@ -255,6 +257,7 @@ describe('adopting reads the provider from project.json — after moving any fro
             listDirs: fs.listDirs,
             readText: fs.readText,
             writeTextAtomic: fs.writeTextAtomic,
+            changeProjectJson: fs.changeProjectJson,
             register: async (input) => { registered.push(input); return { id: `agent_${input.name}`, name: input.name }; },
             sacredName: async () => null,
         };

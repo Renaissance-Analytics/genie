@@ -2,6 +2,7 @@ import type { SessionModelState } from '@particle-academy/prism-acp';
 import type { JsonObject, SessionStore } from '@particle-academy/prism-harness';
 import type { CommandRunRef } from './command-run.js';
 import { keptCut, type CutWork } from './cut-work.js';
+import type { HelperEnd } from './helpers.js';
 import { BEGAN_FIELD, openAgentThread, readHistory, RUN_FIELD, ThreadStore } from './thread-store.js';
 import { lostWords, type NotSaved } from './not-saved.js';
 import { unsavedRowsOf, type UnsavedRows } from './unsaved-chat.js';
@@ -18,6 +19,7 @@ import { callEndedNotice, callEndedText, callProcesses, stalledNotice, type Live
 import { describeProcesses, newChildrenOf, stillRunning, subtreeOf, systemProcessTree, unionOf, type ProcessInfo, type ProcessTree, type ReapResult, startTimeUnknown } from './process-tree.js';
 import { limitReadingsFromMeta, type LimitReading } from './rate-limit-gate.js';
 import { mcpReportsFromMeta, type McpServerReport } from './mcp-missing.js';
+import type { SaveNote } from './save-note.js';
 import { RATE_LIMIT_META, headroomFromMeta, rateLimitWarning, type Headroom } from './headroom.js';
 import { accountPauseOf, type AccountPause } from './account-pause.js';
 import { randomUUID } from 'node:crypto';
@@ -526,6 +528,8 @@ export interface AgentSessionOptions {
      * for and holds the login on its stated backoff. `reason` is the provider's own.
      */
     onLimitBreach?: (reason: string) => void;
+    /** Whether the note about a nearly used limit goes with this prompt, and what it says (Tynn #1441). Absent = it goes, as it is. */
+    saveNote?: (room: Headroom | null) => SaveNote;
     /**
      * How a session reaps what the driver leaves behind. Injected so a test can assert the
      * reap happened without killing anything on the machine running the test.
@@ -536,6 +540,8 @@ export interface AgentSessionOptions {
      * (hosting plan 1.2). What the host writes into its spawn ledger, so a crash cannot orphan them unrecorded.
      */
     onSpawned?: (processes: readonly ProcessInfo[]) => void;
+    /** The provider's process was created this moment, and has started nothing itself yet (Tynn #1439): what is said here costs no reading of the machine. */
+    onLaunched?: (pids: readonly number[]) => void;
     /** The driver's declared `ready` settled: `true` up, `false` failed (Tynn #558). Never called for a driver with no `ready`. */
     onStartSettled?: (ok: boolean) => void;
     /** The machine could not be read after a spawn, twice: these pids are recorded with no start time. */
@@ -1898,6 +1904,7 @@ export class AgentSession {
                 });
                 this.#rootsReading = reading;
                 tree.capture(spawn, pids);
+                if (pids.length > 0) this.#options.onLaunched?.(pids);
                 return;
             }
             const before = tree.snapshot();
@@ -2127,8 +2134,8 @@ export class AgentSession {
         const carry = command ? null : this.#carryOver;
         const redockAt = this.#inTurn || command ? null : this.#redockAt;
         const redock = redockAt === null ? null : redockReorientation(redockAt);
-        // Recheck the newest reading and its reset at delivery, not when this turn's notice was armed.
-        const rateWarning = this.#rateWarningPending && !command ? rateLimitWarning(this.#latestHeadroom, this.#now()) : null;
+        // Recheck the newest reading, its reset and the other accounts at delivery, not when this turn's notice was armed.
+        const rateWarning = this.#rateWarningPending && !command ? rateLimitWarning(this.#latestHeadroom, this.#now(), this.#options.saveNote?.(this.#latestHeadroom)) : null;
         // The provider's last stop, named, goes FIRST (Tynn #859): one line, only on the next turn that opens.
         const stopNote = this.#inTurn || command ? null : this.#stopNote;
         // The account switch goes FIRST of all (Tynn #1011): the room the agent has now, before anything it might weigh it by.
@@ -2625,8 +2632,8 @@ export class AgentSession {
 
     /** A warning Genie says about this agent, in its Stream (the plan keepalive's stop, core/plan-keepalive.ts). Not a prompt.
      * `chat`: also a line in the agent's chat (Tynn #1248), where the person looks; `level`: `info` when nothing is wrong. */
-    notice(message: string, how: { readonly level?: 'info' | 'warning'; readonly chat?: boolean; readonly switchedOff?: string } = {}): void {
-        void this.#emitRow({ kind: 'notice', level: how.level ?? 'warning', message, ...(how.chat === true ? { chat: true } : {}), ...(how.switchedOff === undefined ? {} : { switchedOff: how.switchedOff }) });
+    notice(message: string, how: { readonly level?: 'info' | 'warning'; readonly chat?: boolean; readonly switchedOff?: string; readonly helper?: HelperEnd } = {}): void {
+        void this.#emitRow({ kind: 'notice', level: how.level ?? 'warning', message, ...(how.helper === undefined ? {} : { helper: how.helper }), ...(how.chat === true ? { chat: true } : {}), ...(how.switchedOff === undefined ? {} : { switchedOff: how.switchedOff }) });
         this.#changed();
     }
 

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { CouncilError, canonicalize, digest, generateKey, publicKeyOf, signText, verifyText } from '../core/council/index.js';
-import type { Keychain } from './keychain.js';
+import { notReadBack, type Keychain } from './keychain.js';
 
 /**
  * THE COUNCILS' EVENT LOG (Tynn #864, spec #499 §4.1): append-only, each row holding the hash of the one before it and
@@ -261,8 +261,8 @@ export class CouncilLog {
     async #keep(what: 'key' | 'head', value: string): Promise<void> {
         const name = `council/${what}/${this.#id}` as const;
         const kept = await this.#o.keychain.set(name, value);
-        const back = kept.ok ? await this.#o.keychain.get(name) : null;
-        if (back?.kind !== 'value' || back.value !== value) throw new CouncilError(`This computer’s keychain did not keep the council key, so no council was changed${kept.ok ? '' : `: ${kept.reason}`}`);
+        const why = kept.ok ? notReadBack(await this.#o.keychain.get(name), value) : kept.reason;
+        if (why !== null) throw new CouncilError(`This computer’s keychain did not keep the council key, so no council was changed: ${why}`);
     }
 
     /** What is wrong with the log or the tables beside it, or null. */

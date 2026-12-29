@@ -323,8 +323,7 @@ fn open_genie_at(ctx: &Context, route: Option<&str>) {
         args.push("--show".to_string());
         args.push(r.to_string());
     }
-    let started = crate::components::component("client").ok_or_else(|| "no client component".to_string()).and_then(|c| control::start_component(&ctx.roots, c, args));
-    if let Err(why) = started {
+    if let Err(why) = control::start_watched(ctx, "client", args) {
         eprintln!("genie: tray: Open Genie: {why}");
     }
 }
@@ -339,7 +338,7 @@ fn open_browser(ctx: &Context) {
     let roots = &ctx.roots;
     let has_host = state::read(&roots.state_file()).ok().and_then(|s| s.track("host").and_then(|t| t.current.clone())).is_some();
     if !has_host {
-        if let Err(why) = crate::components::component("browser").ok_or_else(|| "no browser component".to_string()).and_then(|c| control::start_component(roots, c, Vec::new())) {
+        if let Err(why) = control::start_watched(ctx, "browser", Vec::new()) {
             eprintln!("genie: tray: Open Genie Browser: {why}");
         }
         return;

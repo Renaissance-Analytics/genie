@@ -10,6 +10,7 @@ import { agentStatusStyle } from '../agent-status-color.js';
 import { rowHandled, useSoundCues, type CueHandled } from '../sound-cues-context.js';
 import { useNow } from '../use-now.js';
 import { useOnlyLook } from '../only-look.js';
+import { HostButton } from './HostButton.js';
 import { WorkspaceSwatch } from '../workspace-colors.js';
 import { ProviderLogo } from './ProviderLogo.js';
 import { CueDetail, CueIcon, HandledChip, inPlace } from './SoundCues.js';
@@ -24,6 +25,9 @@ import { CueDetail, CueIcon, HandledChip, inPlace } from './SoundCues.js';
  * The rows are the window's one record of what sounded (SoundCuesContext, core/sound-cues.ts) and every rule is
  * core/activity.ts; this file only draws. It is the HISTORY: what needs the person keeps its toast and its attention count
  * (Tynn #1068), whatever is done here.
+ *
+ * CLEAR TAKES ROWS OFF THE LIST (Tynn #1481; the owner: "Clear all" must empty it). Seen rows too, and with a filter on only
+ * the rows shown. genie-host keeps it for the person; its button works until the rows are gone, or says why they are not.
  */
 
 /** What the tab reads of the Deck: what still waits, and the doors to answer it (the Dashboard's own `waiting`). */
@@ -70,8 +74,10 @@ const ACTION_LABEL: Readonly<Record<ActivityNeeds['action'], string>> = { answer
 const ACTION_ICON: Readonly<Record<ActivityNeeds['action'], string>> = { answer: 'message-circle-question', review: 'shield-alert', retry: 'rotate-ccw' };
 const COLUMN_LABEL: Readonly<Record<ActivityColumn, string>> = { dot: '', when: 'When', agent: 'Agent', workspace: 'Workspace', what: 'What happened', context: 'Context', actions: 'Actions' };
 
+const KEEPS = 'What needs you keeps its notice and count until it is handled.';
+
 export function ActivityTab({ rows = [], workspaces = [], waiting, now: pinned, initialFilter, width: pinnedWidth }: ActivityTabProps) {
-    const { cues, names, onOpen, onSee, onSeeAll, onOpenLink, handledOf } = useSoundCues();
+    const { cues, names, onOpen, onClear, onOpenLink, handledOf } = useSoundCues();
     const now = useNow(true, pinned, 60_000);
     const looking = useOnlyLook() !== null;
     const [filter, setFilter] = useState<ActivityFilter>(() => ({ kind: initialFilter?.kind ?? 'all', workspace: initialFilter?.workspace ?? 'all' }));
@@ -80,7 +86,7 @@ export function ActivityTab({ rows = [], workspaces = [], waiting, now: pinned, 
     const items = waiting ? withoutGone(waiting.items, waiting.gone) : null;
     const still: Waiting = items ? new Map(items.map((i) => [i.id, i])) : null;
     const view = activityView(cues, filter, { now, names, waiting: still });
-    const shownUnseen = view.items.flatMap((i) => (i.type === 'event' ? i.ids : [])).filter((id) => cues.some((c) => c.id === id && !c.seen));
+    const shownIds = view.items.flatMap((i) => (i.type === 'event' ? i.ids : []));
     const filtered = filter.kind !== 'all' || filter.workspace !== 'all';
     const rowOf = (id: string | null) => (id === null ? undefined : rows.find((r) => r.id === id));
     const colorOf = (id: string | null) => (id === null ? undefined : workspaces.find((w) => w.id === id)?.color);
@@ -122,13 +128,14 @@ export function ActivityTab({ rows = [], workspaces = [], waiting, now: pinned, 
     return (
         <div data-activity="" className="flex min-h-0 flex-col">
             <div data-activity-filters="" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--border-1)] px-5 py-2.5">
-                <div role="group" aria-label="Kind" className="flex items-center overflow-hidden rounded-lg border border-[var(--border-1)] bg-[var(--bg-1)]">
+                {/* Too narrow for one line, the kinds go on to a second, each whole; the lines between them are the ground showing through (Tynn #1481). */}
+                <div role="group" aria-label="Kind" className="flex flex-wrap gap-px overflow-hidden rounded-lg border border-[var(--border-1)] bg-[var(--border-1)]">
                     {ACTIVITY_KINDS.map((k) => {
                         const on = filter.kind === k.kind;
                         return (
                             <Button key={k.kind} type="button" size="xs" variant="ghost" data-activity-kind={k.kind} aria-pressed={on}
                                 onClick={() => setFilter((f) => ({ ...f, kind: k.kind as ActivityKind }))}
-                                className={`h-[26px] gap-1 rounded-none border-r border-[var(--border-1)] px-2.5 text-xs last:border-r-0 ${on ? 'bg-[var(--bg-2)] text-[var(--fg-1)]' : 'text-[var(--fg-3)]'}`}>
+                                className={`h-[26px] shrink-0 grow gap-1 whitespace-nowrap rounded-none px-2.5 text-xs ${on ? 'bg-[var(--bg-2)] text-[var(--fg-1)]' : 'bg-[var(--bg-1)] text-[var(--fg-3)]'}`}>
                                 {k.icon ? <Icon name={k.icon} size="xs" className={`mr-1 ${k.kind === 'questions' ? 'text-[var(--warning)]' : k.kind === 'alerts' ? 'text-[var(--danger)]' : 'text-[var(--fg-3)]'}`} /> : null}
                                 {k.label}{' '}<span className="font-mono text-[10.5px] text-[var(--fg-4)]">{view.counts[k.kind]}</span>
                             </Button>
@@ -145,12 +152,12 @@ export function ActivityTab({ rows = [], workspaces = [], waiting, now: pinned, 
                     />
                 </span>
                 <span className="flex-1" />
-                {shownUnseen.length > 0 && (filtered ? onSee : onSeeAll) ? (
-                    <Button type="button" size="xs" variant="ghost" icon="check-check" data-activity-clear-all="" data-cue-see-all=""
-                        title={filtered ? 'Mark every row shown seen' : 'Mark every event seen'}
-                        onClick={() => (filtered ? onSee?.(shownUnseen) : onSeeAll?.())} className="text-xs text-[var(--fg-3)] hover:text-[var(--fg-1)]">
-                        Clear all <span className="ml-1 font-mono text-[11px] text-[var(--fg-4)]">{shownUnseen.length}</span>
-                    </Button>
+                {shownIds.length > 0 && onClear ? (
+                    <HostButton type="button" size="xs" variant="ghost" icon="trash-2" action="activity.clear" of="all" data-activity-clear-all=""
+                        title={`${filtered ? 'Take the rows shown off this list.' : 'Take every row off this list.'} ${KEEPS}`}
+                        run={() => onClear(shownIds)} className="text-xs text-[var(--fg-3)] hover:text-[var(--fg-1)]">
+                        Clear all <span className="ml-1 font-mono text-[11px] text-[var(--fg-4)]">{shownIds.length}</span>
+                    </HostButton>
                 ) : null}
             </div>
             <div ref={setTableEl} role="table" aria-label="Activity" data-activity-folded={fit.folded.join(' ')} style={{ gridTemplateColumns: activityGridTemplate(fit.columns) }} className={`${GRID} min-h-0 flex-1 content-start overflow-auto`}>
@@ -233,23 +240,25 @@ export function ActivityTab({ rows = [], workspaces = [], waiting, now: pinned, 
                                     </Popover>
                                 ) : null}
                                 {here ? null : open}
-                                {item.unseen && onSee ? (
-                                    <Button type="button" size="xs" variant="ghost" icon="x" data-activity-clear={cue.id} data-cue-see={cue.id} title="Clear" aria-label={`Clear: ${item.subject} · ${item.event}`}
-                                        onClick={() => onSee(item.ids)} className="w-6 justify-center px-0 text-[var(--fg-4)] opacity-60 group-hover:opacity-100 hover:text-[var(--fg-1)]" />
+                                {onClear ? (
+                                    <HostButton type="button" size="xs" variant="ghost" icon="x" action="activity.clear" of={cue.id} data-activity-clear={cue.id} aria-label={`Clear: ${item.subject} · ${item.event}`}
+                                        title={needs ? 'Take this row off the list. Its notice stays until it is handled.' : 'Take this row off the list'}
+                                        run={() => onClear(item.ids)} className="w-6 justify-center px-0 text-[var(--fg-4)] opacity-60 group-hover:opacity-100 hover:text-[var(--fg-1)]" />
                                 ) : null}
                             </span>
                         </div>
                     );
                 })}
             </div>
-            {cues.length === 0 ? <p data-activity-empty="" role="status" className="px-7 py-5 text-[13px] text-[var(--fg-3)]">Nothing has happened yet.</p>
-                : view.items.length === 0 ? <p data-activity-empty="" role="status" className="px-7 py-5 text-[13px] text-[var(--fg-3)]">Nothing here with this filter.</p> : null}
-            <div data-activity-footer="" className="flex h-[30px] shrink-0 items-center gap-3 border-t border-[var(--border-1)] px-5 text-[11.5px] text-[var(--fg-4)]">
-                <span>{`${view.total} event${view.total === 1 ? '' : 's'} · newest first`}</span>
-                <span>·</span>
-                <span>{`${view.fresh} new · ${view.needs} need you`}</span>
-                <span className="flex-1" />
-                <span className="truncate">Clear marks a row seen. What needs you keeps its notice and count until it is handled.</span>
+            {view.items.length === 0 ? (
+                <p data-activity-empty="" role="status" className="px-7 py-5 text-[13px] text-[var(--fg-3)]">
+                    {cues.length === 0 ? 'Nothing has happened yet.' : view.workspaces.some((w) => w.count > 0) ? 'Nothing here with this filter.' : 'Everything is cleared. What happens next shows here.'}
+                </p>
+            ) : null}
+            <div data-activity-footer="" className="flex h-[30px] shrink-0 items-center gap-2 overflow-hidden whitespace-nowrap border-t border-[var(--border-1)] px-5 text-[11.5px] text-[var(--fg-4)]">
+                <span className="truncate">{`${view.total} event${view.total === 1 ? '' : 's'}, newest first`}</span>
+                {view.fresh > 0 ? <><span>·</span><span className="shrink-0">{`${view.fresh} new`}</span></> : null}
+                {view.needs > 0 ? <><span>·</span><span className="shrink-0">{`${view.needs} need${view.needs === 1 ? 's' : ''} you`}</span></> : null}
             </div>
         </div>
     );

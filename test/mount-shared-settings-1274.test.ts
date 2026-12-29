@@ -10,6 +10,7 @@ import { buildHostApi } from '../src/main/host-api.js';
 import { Registry } from '../src/main/registry.js';
 import { Store } from '../src/main/store.js';
 import { tynnAgentIdentities } from '../src/main/tynn-agent-identities.js';
+import { withProjectJson } from './helpers/project-json.js';
 
 /**
  * MOUNTING A SHARED AGENT ASKS BEFORE IT MAY DO MORE HERE (Tynn #1274). The mount step names the settings; one click takes
@@ -194,7 +195,7 @@ async function workspace(t: ReturnType<typeof fakeTynn>) {
     const rel = (p: string) => p.replace(/\\/g, '/').slice(dir.replace(/\\/g, '/').length + 1);
     const ports: AgentAdoptionPorts = {
         workspace: () => ({ id: 'ws', path: dir }), agentsOf: (id) => registry.agentsOf(id),
-        listDirs: async () => ['atlas', 'bolt'], readText: async (p) => files[rel(p)] ?? null, writeTextAtomic: async () => {},
+        listDirs: async () => ['atlas', 'bolt'], ...withProjectJson({ readText: async (p: string) => files[rel(p)] ?? null, writeTextAtomic: async () => {} }),
         register: async (input) => registry.register(input as never),
         sharedSettings: async () => (await import('../src/main/tynn-shared-settings.js')).sharedAgentsOf({ projectId: PROJECT, tynn: t.tynn }),
         applyShared: async (id, wider) => { await registry.applyMountedSettings(id as never, wider); },

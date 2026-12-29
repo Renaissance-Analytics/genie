@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { adoptionRefusal, importedAgents, importedAgentsOffer, RESERVED_AGENT_NAMES, sacredNameOf } from '../src/core/agent-adoption.js';
 import { adoptAgent, readImportedAgents, type AgentAdoptionPorts } from '../src/main/agent-adoption-host.js';
+import { withProjectJson } from './helpers/project-json.js';
 
 /**
  * "IT CAME WITH AGENTS" (Add workspace parity item 6; Genie 1 genie#459 — AddWorkspaceModal.tsx :161-174, :629-660,
@@ -99,8 +100,7 @@ function fakes(over: { files?: Record<string, string>; dirs?: string[]; register
         workspace: (id) => (id === 'acme' ? { id, path: root } : null),
         agentsOf: (id) => agents.filter((a) => a.workspaceId === id),
         listDirs: async (p) => { if (key(p) !== `${root}/.agents`) throw new Error('ENOENT'); return dirs; },
-        readText: async (p) => files[key(p)] ?? null,
-        writeTextAtomic: async (p, text) => { files[key(p)] = text; },
+        ...withProjectJson({ readText: async (p) => files[key(p)] ?? null, writeTextAtomic: async (p, text) => { files[key(p)] = text; } }),
         register: async (input) => {
             // A tick between the check and the write, as the real store's disk write has.
             await new Promise((r) => setTimeout(r, 1));

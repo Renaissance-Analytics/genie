@@ -111,6 +111,15 @@ describe('knowledge', () => {
 });
 
 describe('manageTerminals', () => {
+    it('says whose terminal it is, and nothing for one that was denied (Tynn #1439)', async () => {
+        const told: Array<[string, string]> = [];
+        tools = moreGenieTools({ knowledge, terminals: terminals.port, approve: async () => verdict, resolveCaller: (id) => (id === 't-atlas' ? atlas : null), openedBy: (id, agent) => { told.push([id, agent]); } });
+        await call('manageTerminals', { terminalId: 't-atlas', action: 'create', command: 'npm test' });
+        verdict = 'denied';
+        await call('manageTerminals', { terminalId: 't-atlas', action: 'create', command: 'npm run other' });
+        expect(told).toEqual([['term_1', atlas.agentId]]);
+    });
+
     it('list shows the caller’s workspace terminals only', async () => {
         terminals.port.open({ workspaceId: 'tynn', cwd: '/w/tynn' });
         terminals.port.open({ workspaceId: 'fancy', cwd: '/w/fancy' });

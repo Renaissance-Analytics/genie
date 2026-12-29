@@ -309,6 +309,8 @@ describe('a message given to an agent whose run ends before it was read', { time
     it('what the person stopped is not begun again, and the agent is not told to carry on', async () => {
         const w = world();
         w.host.prompt(w.id, 'start with the tests', 'you');
+        // Its file is there, and says that it was not read: without a file nothing could be told, and nothing would be sent.
+        await waiting(w.last().prompts.at(-1));
         w.host.cancel(w.id);
         await w.again(w.id, 'mcp-recovery');
         await w.host.deliverOwed(w.id);

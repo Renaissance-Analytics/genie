@@ -83,6 +83,8 @@ export interface LiveSession {
     } | undefined;
     /** Background shells and tasks it still has running (core/background-count.ts); absent/`null` = not reported. */
     background?: number | null | undefined;
+    /** Its helpers, what each is doing (Tynn #1426, core/helpers.ts). Absent = none, or its provider says nothing about them. */
+    helpers?: readonly import('./helpers.js').HelperView[] | undefined;
     running: boolean;
     turnState: TurnState;
     /**

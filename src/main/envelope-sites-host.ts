@@ -3,6 +3,7 @@ import { rm, stat, writeFile } from 'node:fs/promises';
 import { basename, join, relative } from 'node:path';
 import { insideOrRoot } from './workspace-confine.js';
 import { readPersonsFile } from './persons-file.js';
+import { changeProjectJson, type ChangeProjectJson } from './project-json.js';
 import { nodeSaveFolders, type SaveFolders } from './workspace-save-folders.js';
 import { editedSiteEntry, firstStartWords, formatLike, parseTrustBook, readEnvelopeSites, siteEntryFor, siteKeyFor, siteRunFingerprint, withSiteEntry, type ServableSite, type TrustBook } from '../core/envelope-sites.js';
 import type { CreateSiteInput, SiteInfo, SiteManager } from './site-manager.js';
@@ -36,8 +37,8 @@ export interface EnvelopeSitesPorts {
     readonly fs: {
         /** The file's text, or `null` when it does not exist. */
         readText(path: string): Promise<string | null>;
-        /** Replace the file whole (temp + rename): it is the old file or the new one, never half of either. */
-        writeTextAtomic(path: string, text: string): Promise<void>;
+        /** The workspace's project.json, changed where it is written (project-json.ts, Tynn #1370). */
+        readonly changeProjectJson: ChangeProjectJson;
         exists(path: string): Promise<boolean>;
     };
     /** The person's machine-local stops, as `<workspaceId>/<key>` ids. */
@@ -59,7 +60,7 @@ let tmpCounter = 0;
  * a rename over it — atomic on NTFS and POSIX — with the rename retried briefly when Windows refuses it
  * because an indexer or an editor holds the file for a moment (the rule `store.ts` learned in the VM).
  */
-export function nodeEnvelopeFs(): EnvelopeSitesPorts['fs'] & SaveFolders {
+export function nodeEnvelopeFs(): EnvelopeSitesPorts['fs'] & SaveFolders & { writeTextAtomic(path: string, text: string): Promise<void> } {
     return {
         ...nodeSaveFolders(),
         // The person's files (project.json, .env, AGENT.md): one that is no UTF-8 text would be written back with its letters broken.
@@ -69,8 +70,20 @@ export function nodeEnvelopeFs(): EnvelopeSitesPorts['fs'] & SaveFolders {
             await writeFile(tmp, text, 'utf8');
             await renameOver(tmp, path);
         },
+        changeProjectJson,
         exists: async (path) => { try { await stat(path); return true; } catch { return false; } },
     };
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+const sitesOf = (manifest: Record<string, unknown>): Record<string, unknown> => (typeof manifest.sites === 'object' && manifest.sites !== null ? manifest.sites as Record<string, unknown> : {});
+/** The manifest in project.json's text; thrown, with why nothing was changed, when there is none in it. */
+function manifestIn(path: string, text: string | null): Record<string, unknown> {
+    if (text === null) throw new Error('this workspace has no project.json; a site is kept in the workspace’s envelope — convert it to an envelope first');
+    let manifest: unknown;
+    try { manifest = JSON.parse(text); } catch (error) { throw new Error(`${path} is not valid JSON and was not touched (${error instanceof Error ? error.message : String(error)})`); }
+    if (!isObject(manifest)) throw new Error(`${path} is not a JSON object and was not touched`);
+    return manifest;
 }
 
 export interface WorkspaceRef {
@@ -94,6 +107,9 @@ interface Tracked {
 export interface SiteActor {
     readonly person?: boolean;
 }
+
+/** The manifest as it was when the entry was set, and what was set (null = taken out). */
+interface ChangedSite { readonly manifest: Record<string, unknown>; readonly key: string; readonly entry: Record<string, unknown> | null }
 
 export class EnvelopeSites {
     readonly #sites: SiteManager;
@@ -495,25 +511,12 @@ export class EnvelopeSites {
         if (waiting !== undefined && by.person !== true) throw new Error(`${before.host} was not changed: it has not run on this machine yet, so the person edits and starts it from Hosting`);
         this.#sites.assertNameFree(input.name, siteId);
         const m = await this.#manifest(t.workspaceId);
-        // The SHARED lexical check (genie#1354, workspace-confine.ts): `..shop` is a folder inside, `../shop` is not. An agent's
-        // folder was already confined after links where it named it (mcp-tools-hosting.ts `folderIn`).
-        const inside = insideOrRoot(m.workspacePath, input.repoPath);
-        if (inside === null) throw new Error(`a site serves a folder inside its workspace; ${input.repoPath} is outside it`);
-        const rel = relative(m.workspacePath, inside).replace(/\\/g, '/');
-        const built = siteEntryFor(m.manifest, {
-            name: input.name.toLowerCase(),
-            repoDir: rel === '' ? '.' : rel,
-            serve: input.serve,
-            ...(input.devServer ? { devServer: input.devServer } : {}),
-            ...(input.hostPort !== undefined ? { hostPort: input.hostPort } : {}),
+        const { manifest, key, entry } = await this.#changeSite(m, (now) => {
+            const existing = sitesOf(now)[t.key], built = this.#entryFor(m, now, input);
+            return { key: t.key, entry: isObject(existing) ? editedSiteEntry(existing, built) : built };
         });
-        if (!built.ok) throw new Error(built.reason);
-        const sites = typeof m.manifest.sites === 'object' && m.manifest.sites !== null ? (m.manifest.sites as Record<string, unknown>) : {};
-        const existing = sites[t.key];
-        const entry = typeof existing === 'object' && existing !== null && !Array.isArray(existing) ? editedSiteEntry(existing as Record<string, unknown>, built.entry) : built.entry;
-        await this.#ports.fs.writeTextAtomic(m.path, formatLike(m.text, withSiteEntry(m.manifest, t.key, entry)));
         const wasUp = before.state === 'running' || before.state === 'starting' || before.state === 'restarting' || before.state === 'external';
-        const declared = this.#declaredAs(m.manifest, t.key, entry);
+        const declared = this.#declaredAs(manifest, key, entry!);
         const fingerprint = declared ? siteRunFingerprint(declared) : null;
         if (waiting === undefined) await this.#record(t.workspaceId, t.key, fingerprint);
         // Tracked under the new id from here on, with the same key: the remembered Stop and the next launch agree.
@@ -532,17 +535,46 @@ export class EnvelopeSites {
         }
     }
 
-    async #manifest(workspaceId: string): Promise<{ path: string; text: string; manifest: Record<string, unknown>; workspacePath: string }> {
+    /** What project.json is to say of the site `input` describes. Thrown, and nothing is written, when it cannot be one. */
+    #entryFor(m: { readonly workspacePath: string }, manifest: Record<string, unknown>, input: CreateSiteInput): Record<string, unknown> {
+        // The SHARED lexical check (genie#1354, workspace-confine.ts): `..shop` is a folder inside, `../shop` is not. An agent's
+        // folder was already confined after links where it named it (mcp-tools-hosting.ts `folderIn`).
+        const inside = insideOrRoot(m.workspacePath, input.repoPath);
+        if (inside === null) throw new Error(`a site serves a folder inside its workspace; ${input.repoPath} is outside it`);
+        const rel = relative(m.workspacePath, inside).replace(/\\/g, '/');
+        const built = siteEntryFor(manifest, {
+            name: input.name.toLowerCase(),
+            repoDir: rel === '' ? '.' : rel,
+            serve: input.serve,
+            ...(input.devServer ? { devServer: input.devServer } : {}),
+            ...(input.hostPort !== undefined ? { hostPort: input.hostPort } : {}),
+        });
+        if (!built.ok) throw new Error(built.reason);
+        return built.entry;
+    }
+
+    /**
+     * One entry of the workspace's `sites`, set as `pick` says of the manifest as it is at the write (null = taken out), so a site or a
+     * colour written at the same moment stays (Tynn #1370). Thrown when nothing was written.
+     */
+    async #changeSite(m: { readonly path: string; readonly workspacePath: string }, pick: (now: Record<string, unknown>) => { key: string; entry: Record<string, unknown> | null }): Promise<ChangedSite> {
+        let did: ChangedSite | null = null;
+        const written = await this.#ports.fs.changeProjectJson(m.workspacePath, (text) => {
+            const manifest = manifestIn(m.path, text), { key, entry } = pick(manifest);
+            did = { manifest, key, entry };
+            const changed = entry !== null || key in sitesOf(manifest);
+            return { ok: true, text: changed ? formatLike(text!, withSiteEntry(manifest, key, entry)) : text!, changed, backup: null };
+        });
+        if (!written.ok) throw new Error(written.reason);
+        return did!;
+    }
+
+    async #manifest(workspaceId: string): Promise<{ path: string; manifest: Record<string, unknown>; workspacePath: string }> {
         const w = this.#workspaces.get(workspaceId);
         if (!w) throw new Error(`no workspace ${workspaceId}`);
         if (w.asleep) throw new Error('workspace is hibernated; redock it first');
         const path = join(w.path, 'project.json');
-        const text = await this.#ports.fs.readText(path);
-        if (text === null) throw new Error('this workspace has no project.json; a site is kept in the workspace’s envelope — convert it to an envelope first');
-        let manifest: unknown;
-        try { manifest = JSON.parse(text); } catch (error) { throw new Error(`${path} is not valid JSON and was not touched (${error instanceof Error ? error.message : String(error)})`); }
-        if (typeof manifest !== 'object' || manifest === null || Array.isArray(manifest)) throw new Error(`${path} is not a JSON object and was not touched`);
-        return { path, text, manifest: manifest as Record<string, unknown>, workspacePath: w.path };
+        return { path, manifest: manifestIn(path, await this.#ports.fs.readText(path)), workspacePath: w.path };
     }
 
     /**
@@ -552,31 +584,22 @@ export class EnvelopeSites {
      */
     async create(input: CreateSiteInput): Promise<SiteInfo> {
         const m = await this.#manifest(input.workspaceId);
-        // The SHARED lexical check (genie#1354, workspace-confine.ts): `..shop` is a folder inside, `../shop` is not. An agent's
-        // folder was already confined after links where it named it (mcp-tools-hosting.ts `folderIn`).
-        const inside = insideOrRoot(m.workspacePath, input.repoPath);
-        if (inside === null) throw new Error(`a site serves a folder inside its workspace; ${input.repoPath} is outside it`);
-        const rel = relative(m.workspacePath, inside).replace(/\\/g, '/');
-        const entry = siteEntryFor(m.manifest, {
-            name: input.name.toLowerCase(),
-            repoDir: rel === '' ? '.' : rel,
-            serve: input.serve,
-            ...(input.devServer ? { devServer: input.devServer } : {}),
-            ...(input.hostPort !== undefined ? { hostPort: input.hostPort } : {}),
-        });
-        if (!entry.ok) throw new Error(entry.reason);
-        let key = siteKeyFor(input.workspaceId, input.name);
-        const existing = typeof m.manifest.sites === 'object' && m.manifest.sites !== null ? (m.manifest.sites as Record<string, unknown>) : {};
-        for (let n = 2; key in existing; n++) key = siteKeyFor(input.workspaceId, `${input.name}#${n}`);
+        // Refused before anything starts, and worked out again at the write, on what the file says then.
+        this.#entryFor(m, m.manifest, input);
 
         const info = this.#sites.create(input);
+        let kept: ChangedSite;
         try {
-            await this.#ports.fs.writeTextAtomic(m.path, formatLike(m.text, withSiteEntry(m.manifest, key, entry.entry)));
+            kept = await this.#changeSite(m, (now) => {
+                let key = siteKeyFor(input.workspaceId, input.name);
+                for (let n = 2; key in sitesOf(now); n++) key = siteKeyFor(input.workspaceId, `${input.name}#${n}`);
+                return { key, entry: this.#entryFor(m, now, input) };
+            });
         } catch (error) {
             this.#sites.remove(info.id);
             throw new Error(`${input.name}.gen was not kept: ${m.path} could not be written (${error instanceof Error ? error.message : String(error)})`);
         }
-        const declared = this.#declaredAs(m.manifest, key, entry.entry);
+        const { key } = kept, declared = this.#declaredAs(kept.manifest, key, kept.entry!);
         const fingerprint = declared ? siteRunFingerprint(declared) : null;
         this.#tracked.set(info.id, { workspaceId: input.workspaceId, key, enabled: true, servable: true, fingerprint });
         await this.#record(input.workspaceId, key, fingerprint);
@@ -590,9 +613,7 @@ export class EnvelopeSites {
     async remove(siteId: string): Promise<boolean> {
         const t = this.#tracked.get(siteId);
         if (t) {
-            const m = await this.#manifest(t.workspaceId);
-            const sites = typeof m.manifest.sites === 'object' && m.manifest.sites !== null ? (m.manifest.sites as Record<string, unknown>) : {};
-            if (t.key in sites) await this.#ports.fs.writeTextAtomic(m.path, formatLike(m.text, withSiteEntry(m.manifest, t.key, null)));
+            await this.#changeSite(await this.#manifest(t.workspaceId), () => ({ key: t.key, entry: null }));
             await this.#remember(siteId, false);
             this.#tracked.delete(siteId);
             if (this.#trust !== null && `${t.workspaceId}/${t.key}` in this.#trust.sites) {

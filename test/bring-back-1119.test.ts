@@ -194,6 +194,7 @@ describe('what waits for it', () => {
         let ended = 0;
         const released: boolean[] = [];
         const bring = new BringBack(cut, 'You were restarted, in a new Claude process.', {
+            letGo: () => {},
             ready: () => true, ask: () => undefined, release: (failed) => { released.push(failed); }, releaseIntoTurn: () => undefined,
             say: () => { throw new Error('the disk is full'); }, keep: () => undefined, rows: () => [],
             turnsEnded: () => ended, lastEnd: () => 'stopped', lastBegun: () => true, inTurn: () => false, later: () => () => undefined,
