@@ -116,6 +116,8 @@ const PROVEN: Readonly<Record<string, readonly [file: string, literal: string]>>
     stands: ['src/main/mcp-tools-council.ts', 'because: fault }), stands,'],
     state: ['src/main/mcp-tools-council.ts', 'stands, state: ruling.state'],
     approved: ['src/core/council/types.ts', "readonly state: 'approved' | 'rejected' | 'revoked';"],
+    // In the mail about a card the person changed.
+    weights_changed: ['src/core/council-weights.ts', '{ weights_changed: changed.map('],
     'proposal.digest': ['src/main/council-store.ts', '{ digest: approachDigest(proposal.approach) }'],
     // Flows: what the `flows` tool's own description does not spell out.
     waitForReply: ['src/core/flow-canvas.ts', "key: 'waitForReply'"],

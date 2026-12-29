@@ -147,7 +147,7 @@ describe('what a crash or a held file left goes at the next start', () => {
 /** EVERY OTHER SYNCHRONOUS TREE DELETE ON THE HOST (criterion c): each one here, and why it cannot hold the loop. */
 const SMALL: Readonly<Record<string, { readonly times: number; readonly why: string }>> = {
     'src/main/doctor-run.ts': { times: 1, why: 'the doctor\'s copy of Genie\'s JSON stores: one folder of files, no trees' },
-    'src/main/login-host.ts': { times: 2, why: 'a login\'s empty scratch folder' },
+    'src/main/scratch-area.ts': { times: 1, why: 'a login\'s empty scratch folder' },
     'src/main/tailscale-cli.ts': { times: 1, why: 'a folder with the one downloaded installer in it' },
 };
 describe('no other tree is deleted on the host\'s loop', () => {
