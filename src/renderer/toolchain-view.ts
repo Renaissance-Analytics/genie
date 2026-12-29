@@ -229,6 +229,8 @@ export function plainRefusal(reason: string): { text: string; install?: string; 
     if (stale) return { text: `${stale[1]} ${stale[3]} isn't available any more.`, install: stale[2]!, details: reason };
     const missing = /^(\w[\w.]*) ([\d.]+) is not a version Genie manages here/i.exec(reason);
     if (missing) return { text: `${missing[1]} ${missing[2]} isn't installed.`, details: reason };
+    // What it is for, and what to do first: "is the default" said neither (Tynn #1285).
+    if (/^(?:\.NET(?: SDK)?|\w+) [\d.]+ is the default; make another version the default/.test(reason)) return { text: 'Genie’s terminals and agents use it. Choose another version first, then remove it.', details: reason };
     if (reason.length <= 90) return { text: reason };
     const first = reason.split(/;\s/)[0]!.replace(/[.\s]+$/, '');
     return { text: `${first}.`, details: reason };

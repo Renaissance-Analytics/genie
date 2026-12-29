@@ -188,7 +188,7 @@ try {
         rmSync(FOLDER, { recursive: true, force: true });
         // It became the default since the page read which is: Remove is still there to press, and the host refuses it.
         symlinkSync(join(home, 'genie2-toolchain', 'node-versions', OTHER), FOLDER, WIN ? 'junction' : 'dir');
-        const was = await rowsOnPage(there), said = await refusedAt('remove', width, await click(there, REMOVE), /was not removed.*is the default/s), gone = await rowsOnPage(there);
+        const was = await rowsOnPage(there), said = await refusedAt('remove', width, await click(there, REMOVE), /was not removed.*Choose another version first/s), gone = await rowsOnPage(there);
         check(Object.keys(was).length > 1 && words(said) === words(was) && words(gone) === words(was), `r-remove-${width}-no-row-moves`, words({ was, said, gone }));
         check(await ask({ kind: 'toolchain.setDefault', lang: 'node', version: null }) === 'ok' && await isDefault(false), `r-${width}-CONTROL-no-node-is-the-default-again`);
     }
