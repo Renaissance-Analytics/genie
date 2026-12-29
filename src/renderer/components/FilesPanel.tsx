@@ -11,7 +11,7 @@ import type { PanelPrefs } from '../../core/files-panel-prefs.js';
 import { EditorWand } from './EditorWand.js';
 import { EditorCursor, LanguageSync, PanelClickToEnd, WordWrapSync } from './EditorSync.js';
 import { COMPARE_MAX_CELLS, comparisonCells, leftOutWords, MARKS_MAX_CELLS } from '../../core/large-file.js';
-import { filesLanguage, PLAIN, useLeftOut } from '../large-file.js';
+import { filesLanguage, PLAIN, useLeftOut, useOpening } from '../large-file.js';
 import { CopyAnnounce } from './CopyText.js';
 import { PreviewFullButton, PreviewFullFrame, usePreviewFull } from './PreviewFull.js';
 import type { CopyState } from './ChatProse.js';
@@ -260,7 +260,10 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
     const previewFull = usePreviewFull();
     const wordWrap = prefs?.wordWrap === true;
     // A large file is shown without what makes each key slow (Tynn #1488).
-    const out = useLeftOut(open?.ok ? open.path : null, open?.ok ? open.text : '', baseline);
+    const openKind = open?.ok ? resolveFileKind({ filename: open.path }) : null;
+    const ownLanguage = openKind?.kind === 'text' ? filesLanguage(openKind.language) : PLAIN;
+    const out = useLeftOut(open?.ok ? open.path : null, open?.ok ? open.text : '', baseline, ownLanguage);
+    const opening = useOpening(open?.ok && openKind?.kind === 'text' ? open.path : null, open?.ok ? open.text : '');
     const treeHidden = prefs?.treeHidden === true;
     // The tab in front: the container's word when it gives one (a plugin tab has no `open`), else the open text file.
     const activePath = activeProp !== undefined ? activeProp : (open?.path ?? null);
@@ -492,9 +495,9 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                                 <p>Genie’s window crashed while this file was open, so Genie did not open it again.</p>
                                 <Button type="button" size="sm" icon="rotate-ccw" data-action="open-file-again" onClick={held.onOpen}>Open again</Button>
                             </div>
-                        ) : activePlugin ? null : open === null ? (
-                            single ? (
-                                <p data-file-opening={single} className="p-4 text-sm text-[var(--fg-3)]">Opening {single}…</p>
+                        ) : activePlugin ? null : open === null || opening ? (
+                            activePath !== null || single ? (
+                                <p data-file-opening={activePath ?? single} role="status" className="p-4 text-sm text-[var(--fg-3)]">Opening {(activePath ?? single)!.split('/').pop()}…</p>
                             ) : tree === null ? null : (
                                 <p className="p-4 text-sm text-[var(--fg-3)]">No file open. Pick one in the tree.</p>
                             )
@@ -519,7 +522,7 @@ export function FilesPanel({ workspace, tree, state, tabs, open, pinned, onSelec
                                         const kind = resolveFileKind({ filename: open.path });
                                         // fancy-code 0.13+: an Office file is binary, never text. Unclaimed (its plugin off), it is said, not shown as bytes.
                                         if (kind.kind === 'office') return <p data-office-unclaimed={open.path} className="p-4 text-sm text-[var(--fg-3)]">No enabled plugin opens .{kind.officeKind} files here. Turn one on in Settings → Plugins.</p>;
-                                        const own = kind.kind === 'media' ? PLAIN : filesLanguage(kind.language), language = out.colours ? PLAIN : own;
+                                        const own = ownLanguage, language = out.colours ? PLAIN : own;
                                         const missing = leftOutWords(out, { hasColours: own !== PLAIN, hasMarks: baseline !== undefined, editable: edit !== undefined });
                                         return kind.kind === 'media' ? (
                                             // SEAMLESS (the owner, 2026-10-21: "they shouldn't have that stupid border"): no device frame, no rounded box.

@@ -3,14 +3,21 @@
  * file says what is missing. The numbers come from measurements in the real window.
  */
 
-/** Above this many characters the text has no colours. */
+/**
+ * THE COLOURS cost by the pieces that are coloured, each an element of its own on the page: 50 KB of dense code has five times as many
+ * as 50 KB of ordinary code, and is slower than 200 KB of it. At this many a key takes about 0.3 s.
+ */
+export const COLOURS_MAX_PIECES = 15_000;
+/** Above this many characters the text has no colours, and its pieces are not counted. */
 export const COLOURS_MAX_CHARS = 100_000;
 /** The marks of changed lines cost the old text's lines TIMES the new text's lines: above this product there are none. */
 export const MARKS_MAX_CELLS = 4_000_000;
 /** The same product, for a comparison somebody asks for once (Compare, Show diff). */
 export const COMPARE_MAX_CELLS = 16_000_000;
 /** Above this many characters even plain text takes about a second for each key, and the line says so. */
-export const SLOW_ABOVE_CHARS = 2_000_000;
+export const SLOW_ABOVE_CHARS = 1_800_000;
+/** Above this many characters the editor holds the window long enough to notice, so "Opening…" is on the screen before it begins. */
+export const OPENING_ABOVE_CHARS = 50_000;
 /** What was left out comes back only below this part of its limit, so that typing at the limit does not switch it to and fro. */
 export const BACK_BELOW = 0.8;
 
@@ -31,10 +38,10 @@ export const comparisonCells = (before: string, after: string): number => lineCo
 
 const over = (was: boolean, n: number, max: number): boolean => n > (was ? max * BACK_BELOW : max);
 
-/** What is left out for a text of this size. `was` = what was left out for the SAME file until now, `null` = just opened. */
-export function leftOut(was: LeftOut | null, size: { readonly chars: number; readonly cells: number }): LeftOut {
+/** What is left out for a text of this size. `pieces`: its coloured pieces, 0 where they are not counted. `was` = what was left out for the SAME file until now, `null` = just opened. */
+export function leftOut(was: LeftOut | null, size: { readonly chars: number; readonly pieces: number; readonly cells: number }): LeftOut {
     return {
-        colours: over(was?.colours ?? false, size.chars, COLOURS_MAX_CHARS),
+        colours: over(was?.colours ?? false, size.chars, COLOURS_MAX_CHARS) || over(was?.colours ?? false, size.pieces, COLOURS_MAX_PIECES),
         marks: over(was?.marks ?? false, size.cells, MARKS_MAX_CELLS),
         slow: over(was?.slow ?? false, size.chars, SLOW_ABOVE_CHARS),
     };
