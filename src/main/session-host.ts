@@ -3414,7 +3414,7 @@ export class SessionHost {
     }
 
     /** A warning in the agent's chat (`AgentSession.notice`); `false` when it has no session. */
-    notice(agentId: AgentId, message: string, how: { readonly chat?: boolean } = {}): boolean {
+    notice(agentId: AgentId, message: string, how: Parameters<AgentSession['notice']>[1] = {}): boolean {
         const entry = this.#running.get(agentId);
         if (!entry) return false;
         entry.session.notice(message, how);

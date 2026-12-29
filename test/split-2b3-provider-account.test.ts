@@ -32,6 +32,7 @@ const AGENT_A = 'agent_a' as AgentId;
 interface Recovery { heard(agentId: string, reports: readonly McpServerReport[]): void; dispose(): void }
 interface RecoveryPorts {
     notice(agentId: string, text: string): void;
+    back(agentId: string): void;
     restart(agentId: string): Promise<unknown>;
     noteSeen(agentId: string, names: readonly string[]): void;
     now(): number;
@@ -57,6 +58,7 @@ function fixture() {
     const later = (run: () => void, ms: number) => { const t = { at: clock + ms, run, live: true }; timers.push(t); return () => { t.live = false; }; };
     const ports: RecoveryPorts = {
         notice: (id, text) => { notices.push([id, text]); },
+        back: () => {},
         restart: async (id) => { restarts.push(id); },
         noteSeen: (id, names) => { seen.push([id, names]); },
         now: () => clock,

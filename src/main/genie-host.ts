@@ -2541,7 +2541,8 @@ async function main(): Promise<void> {
         now: () => Date.now(), later, random: Math.random, log: say,
     });
     const mcpRecovery = hostMcpRecovery({
-        notice: (id, text) => { host.notice(id as AgentId, text, { chat: true }); },
+        notice: (id, text) => { host.notice(id as AgentId, text, { chat: true, tools: 'missing' }); },
+        back: (id) => { host.notice(id as AgentId, 'its tools are there again', { level: 'debug', chat: true, tools: 'back' }); },
         restart: (id) => trustRestart(id as AgentId, 'mcp-recovery'),
         noteSeen: (id, names) => { void phoneRegistryNow?.noteMcpSeen(id as AgentId, names).catch(() => undefined); },
         now: () => Date.now(), later, waits: toolServerWaits,

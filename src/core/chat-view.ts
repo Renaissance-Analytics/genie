@@ -286,10 +286,23 @@ function inboxNotice(event: StreamEvent): boolean {
     );
 }
 
+/** The lines about tools that are not there which a newer one took the place of: one for each case, until the tools were back (Tynn #1483). */
+function replacedTools(rows: readonly TimedEvent[]): ReadonlySet<string> {
+    const out = new Set<string>();
+    let last: string | null = null;
+    for (const { id, event: e } of rows) {
+        if (e.kind !== 'notice' || e.tools === undefined) continue;
+        if (last !== null && e.tools === 'missing') out.add(last);
+        last = e.tools === 'missing' ? id : null;
+    }
+    return out;
+}
+
 export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []): ChatMessage[] {
     const out: ChatMessage[] = [];
     const waiting = waitingMessages(detail.rows);
     const deliveries = promptDeliveries(detail.rows);
+    const toolsReplaced = replacedTools(detail.rows);
     // Whether the row before was a thought: a reply (or any other row) between two thoughts splits them.
     let lastWasThink = false;
     // The row before, debug notices aside: a compaction repeating it is the same compaction (genie#1249).
@@ -333,6 +346,7 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
         }
         // Said by Genie in the chat itself (Tynn #1248): the steps of an account move.
         if (e.kind === 'notice' && e.chat === true) {
+            if (e.tools === 'back' || toolsReplaced.has(row.id)) continue;
             out.push({ id: row.id, who: 'system', from: '', text: e.message, delivered: true, at: row.at, ...(e.switchedOff === undefined ? {} : { switchedOff: e.switchedOff }) });
             continue;
         }

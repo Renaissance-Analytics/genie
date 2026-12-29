@@ -495,7 +495,7 @@ describe('the moment it is restarted', { timeout: 30_000 }, () => {
 
     it('one line for one case: over restarts and the person’s own messages the last one stands, until the tools were back', () => {
         const w = world(), run: StreamEvent = { kind: 'run', resumed: true }, line = (message: string): StreamEvent => ({ kind: 'notice', level: 'warning', message, chat: true, tools: 'missing' });
-        const you: StreamEvent = { kind: 'message', speaker: 'you', text: 'and now?', messageId: null }, other: StreamEvent = { kind: 'notice', level: 'info', message: 'Another line.', chat: true };
+        const you: StreamEvent = { kind: 'message', speaker: 'you', peerName: null, text: 'and now?' }, other: StreamEvent = { kind: 'notice', level: 'info', message: 'Another line.', chat: true };
         const back: StreamEvent = { kind: 'notice', level: 'debug', message: 'its tools are there again', chat: true, tools: 'back' };
         const shown = (...events: StreamEvent[]) => chatMessages({ agent: { ...w.record, fidelity: 'declared' }, session: w.host.probe(w.id), rows: events.map((event, i) => ({ id: `r${i}`, event, at: i })) }).map((m) => m.text);
         expect(shown(line('first'), run, line('second'), other, you, run, line('third'))).toEqual(['Another line.', 'and now?', 'third']);

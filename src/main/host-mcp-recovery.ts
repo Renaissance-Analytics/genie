@@ -17,8 +17,10 @@ import type { ServerWaits, ToolServer } from './mcp-server-waits.js';
  * named to the agent's record, so its Settings can list them while it is not running (Tynn #628).
  */
 export interface HostMcpRecoveryPorts {
-    /** A line in the agent's chat. */
+    /** A line in the agent's chat, in the place of the one before it about the same case. */
     readonly notice: (agentId: string, text: string) => void;
+    /** The tools the chat was told of are there: that case is over. */
+    readonly back: (agentId: string) => void;
     /** The graceful restart: stop, the old run ended, the same conversation started again. */
     readonly restart: (agentId: string) => Promise<unknown>;
     readonly noteSeen: (agentId: string, names: readonly string[]) => void;
@@ -51,6 +53,9 @@ export function hostMcpRecovery(ports: HostMcpRecoveryPorts): HostMcpRecovery {
     /** Its restart is on its way, one at a time and for that run only: another run reports for itself. A healthy report ends it. */
     const pending = new Map<string, { readonly run: number | null }>();
     const refusedRounds = new Map<string, number>();
+    /** Whose chat was told, and the tools have not been there since. */
+    const told = new Set<string>();
+    const tell = (agentId: string, text: string): void => { told.add(agentId); ports.notice(agentId, text); };
     let closed = false;
     const missingNow = (agentId: string): Array<{ name: string; why: string }> => missingServers(latest.get(agentId) ?? [], GENIE_MANAGED_MCP);
 
@@ -63,7 +68,7 @@ export function hostMcpRecovery(ports: HostMcpRecoveryPorts): HostMcpRecovery {
             refused = await ports.waits.ready(server, (untilMs) => {
                 if (said || !stillMine()) return;
                 said = true;
-                ports.notice(agentId, refusedWords(name, untilMs, ports.inTurn(agentId)));
+                tell(agentId, refusedWords(name, untilMs, ports.inTurn(agentId)));
             }) || refused;
             if (!stillMine()) return;
         }
@@ -72,12 +77,12 @@ export function hostMcpRecovery(ports: HostMcpRecoveryPorts): HostMcpRecovery {
         if (!refused || rounds > REFUSED_ROUNDS) {
             const said = missing.map((m) => `${m.name} (${m.why})`).join(', ');
             const decision = recovery.decide(agentId, ports.now());
-            if (decision.action === 'give-up') ports.notice(agentId, `Still without ${said} after ${decision.attempts} restarts. Genie has stopped retrying; restart this agent once the server answers.`);
+            if (decision.action === 'give-up') tell(agentId, `Still without ${said} after ${decision.attempts} restarts. Genie has stopped retrying; restart this agent once the server answers.`);
             if (decision.action === 'wait' && !recheck.has(agentId)) {
                 recheck.set(agentId, ports.later(() => { recheck.delete(agentId); recover(agentId); }, Math.max(0, decision.untilMs - ports.now())));
             }
             if (decision.action !== 'restart') return;
-            ports.notice(agentId, reconnectWords(said, decision.attempt, MCP_RECOVERY_ATTEMPTS, ports.inTurn(agentId)));
+            tell(agentId, reconnectWords(said, decision.attempt, MCP_RECOVERY_ATTEMPTS, ports.inTurn(agentId)));
         }
         const due = ports.now() + TOOLS_BACK_BOUND_MS;
         for (;;) {
@@ -106,6 +111,7 @@ export function hostMcpRecovery(ports: HostMcpRecoveryPorts): HostMcpRecovery {
             latest.set(agentId, reports);
             if (missingNow(agentId).length === 0) {
                 recovery.healthy(agentId);
+                if (told.delete(agentId)) ports.back(agentId);
                 refusedRounds.delete(agentId);
                 pending.delete(agentId);
                 recheck.get(agentId)?.();
