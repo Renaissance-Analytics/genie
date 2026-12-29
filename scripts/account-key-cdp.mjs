@@ -26,7 +26,7 @@ import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { HOST_NAME, HOST_WORKSTATION, Page, twoGenies, until } from './two-genies-relay.mjs';
 
 if (process.env.GENIE_TEST_MACHINE !== '1') { console.error('refusing: this starts Electron and writes to the keychain; test machines only (GENIE_TEST_MACHINE=1)'); process.exit(2); }
-const OUT = resolve(process.argv[2] ?? 'ci-out/account-key'), WIN = process.platform === 'win32', CAP = 32;
+const OUT = resolve(process.argv[2] ?? 'ci-out/account-key'), WIN = process.platform === 'win32';
 const FIRST = 'made-up-key-for-a-test-0001', SECOND = 'made-up-key-for-a-test-0002', LABEL = 'Console work', SILENT = /locked or did not answer/;
 const ATLAS = `agent_${'14520001'.repeat(4)}`, MAIN = 'account_legacy_claude', SESSION = '5b0c6a1e-84d2-4c3f-9e7a-0752aaaa0001';
 const failures = [];
@@ -189,7 +189,7 @@ async function over() {
     console.log(`### account-key=${failures.length === 0 ? 'PASS' : `FAIL  failed: ${failures.join(', ')}`}`);
     process.exit(failures.length === 0 ? 0 : 1);
 }
-setTimeout(() => { check(false, `the-${CAP}-min-cap`); void over(); }, CAP * 60_000).unref();
+setTimeout(() => { check(false, `the-16-min-cap`); void over(); }, 16 * 60_000).unref();
 
 /** What the host tells this window about keys: a list of accounts asked for in the window's own call. */
 const toldOfKeys = (page, far) => page.evaluate((there) => (there ? window.genieTestRemote.bridge : (window.genieTest ?? window.genie)).accounts().then((s) => ({ accounts: s.providers.flatMap((q) => q.accounts).length, keys: s.keys === true })), far);
