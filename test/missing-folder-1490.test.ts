@@ -16,7 +16,7 @@ import { syncWorkspaceFiles } from '../src/main/host-workspace-files.js';
 import { nodeIsDirectory } from '../src/main/missing-workspaces.js';
 import { runOfficialTool } from '../src/main/official-tools.js';
 import { writePersonsJson } from '../src/main/persons-json.js';
-import { writeWorkspaceConfig } from '../src/main/workspace-config-sync.js';
+import { removeEarlierStopHook, writeWorkspaceConfig } from '../src/main/workspace-config-sync.js';
 import { nodeWorkspaceFs } from '../src/main/workspace-fs.js';
 import { moveFolder } from './helpers/move-folder.js';
 
@@ -53,7 +53,7 @@ function host(start: { id: string; path: string; asleep?: boolean }[], over: { f
     };
     return {
         health, wrote,
-        begin: () => { stop = syncWorkspaceFiles({ workspaces: () => workspaces, tynnSignedIn: () => true, tynnProject: () => 'p1', log: () => {},
+        begin: () => { stop = syncWorkspaceFiles({ workspaces: () => workspaces, everyWorkspace: () => workspaces, removeEarlierHook: removeEarlierStopHook, tynnSignedIn: () => true, tynnProject: () => 'p1', log: () => {},
             onWorkspacesChanged: (l) => { registry.add(l); return () => { registry.delete(l); }; }, onTynnChanged: (l) => { tynn.add(l); return () => { tynn.delete(l); }; },
             onMcpServing: (l) => { serving.add(l); return () => { serving.delete(l); }; }, onMayWrite: (l) => made.onMayWrite(l),
             syncAgentDocs: (path) => docs.syncAgentDocs(path), syncConfig: config }); },
