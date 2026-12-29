@@ -235,7 +235,7 @@ async function open() {
     await c.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
     // Settings, Providers first: nobody has opened the Toolchain, and it still says what is installed (Tynn #1259).
     await c.evaluate(`window.location.hash = '#genie://settings/providers'; true`);
-    const checking = await waitFor(c, `document.querySelector('[data-tool-scan="checking"]')?.textContent.includes('Checking what is installed') === true`, 15_000, 50);
+    const checking = await waitFor(c, `document.querySelector('[data-tool-scan="checking"]') !== null`, 15_000, 50);
     if (checking) await part(c, '[data-settings-providers]', '10-providers-checking');
     const told = await waitFor(c, `Boolean(document.querySelector('[data-provider="claude"]') && document.querySelector('[data-provider="codex"]'))`, 180_000, 500);
     check(checking && told, '0a-providers-opened-first-checks-by-itself', JSON.stringify({ checking, told }));

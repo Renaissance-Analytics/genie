@@ -118,8 +118,24 @@ try {
     await g.host.start(); await g.viewer.start();
     const here = await g.connect(), there = g.host.page;
     for (const p of [here, there]) { await closeWhatsNew((e) => p.evaluate(e)); await go(p, 'genie://settings/providers'); }
-    // The list above the accounts is one line while it is checked, and two rows after: what is below it moves.
+    // Where Switch stands, under its page's top, each time that changes while the list above it is checked and once it has come.
+    await there.evaluate((sel) => {
+        window.stood = [];
+        const look = () => {
+            const button = document.querySelector(sel), page = document.querySelector('[data-settings-providers]'), checking = document.querySelector('[data-tool-scan="checking"]') !== null;
+            if (button && page) {
+                const at = { checking, top: Math.round((button.getBoundingClientRect().top - page.getBoundingClientRect().top) * 10) / 10 }, last = window.stood.at(-1);
+                if (last?.checking !== at.checking || last.top !== at.top) window.stood.push(at);
+                if (!checking && window.stood.some((s) => s.checking)) return;
+            }
+            requestAnimationFrame(look);
+        };
+        look();
+    }, SWITCH(WEEKLY));
     for (const p of [here, there]) if (!await until(() => p.evaluate(() => document.querySelector('[data-settings-account]') !== null && document.querySelector('[data-tool-scan="checking"]') === null), 90_000)) throw new Error('what is installed was still being checked after 90 s');
+    const stood = await there.evaluate(() => window.stood), asked = stood.filter((s) => s.checking);
+    check(asked.length > 0 && stood.some((s) => !s.checking), '0a-CONTROL-seen-while-it-was-checked-and-after', words(stood));
+    check(asked.length > 0 && stood.every((s) => s.top === asked.at(-1).top), '0b-Switch-stands-still-when-the-list-comes', words(stood));
     const rest = [await waitRow(there, WEEKLY, (s) => s.disabled === false, 90_000), await waitRow(here, WEEKLY, (s) => s.disabled === false, 90_000)];
     check(rest.every((s) => s !== null && !s.busy && !s.active), '0-CONTROL-at-rest-in-both', words(rest));
 
