@@ -190,7 +190,7 @@ import type { TimedEvent } from '../core/stream-view.js';
 import { randomUUID } from 'node:crypto';
 import { hasChatFile, readPrompts } from '../core/provider-chat.js';
 import { putBackMissed } from '../core/put-back.js';
-import { chatsNotSaved, saveChatNow } from '../core/unsaved-chat.js';
+import { chatsNotSaved, readOwedRows, saveChatNow } from '../core/unsaved-chat.js';
 import { providerChatFile } from './provider-chat-file.js';
 import { fateOf, givenWords, type GivenTo, type ReadPrompt } from '../core/unread-prompts.js';
 import type { NotSaved, SaveAnswer } from '../core/not-saved.js';
@@ -3333,7 +3333,7 @@ export class SessionHost {
                 // This agent's rows only: no other agent writes to its chat.
                 await this.settled(agentId);
                 const entry = this.#running.get(agentId);
-                return entry?.session.running ? { entry, ...await againWhenHeld(() => readPromptRows(this.#store(), agentId)) } : null;
+                return entry?.session.running ? { entry, ...await againWhenHeld(() => readOwedRows(this.#store(), agentId)) } : null;
             };
             let got: { entry: Running; rows: HistoryRow[] } | null;
             try {
