@@ -88,12 +88,16 @@ export async function fixStart(agentId: string, fix: StartFix, actions: StartFix
         };
         return step(null);
     }
-    // An install is what the Toolchain page's Install does; the press is the go-ahead.
+    // An install or a repair is what the Toolchain page's own button does; the press is the go-ahead.
     const tools: FeatureAction | null = fix === 'update' ? { kind: 'toolchain.update', tool: 'claude-code' }
         : fix === 'install-claude-code' ? { kind: 'toolchain.install', tool: 'claude-code', consent: true }
-        : fix === 'install-codex' ? { kind: 'toolchain.install', tool: 'codex', consent: true } : null;
+        : fix === 'install-codex' ? { kind: 'toolchain.install', tool: 'codex', consent: true }
+        : fix === 'repair-claude-code' ? { kind: 'toolchain.repairCli', tool: 'claude-code' }
+        : fix === 'repair-codex' ? { kind: 'toolchain.repairCli', tool: 'codex' } : null;
     if (tools !== null) {
-        const refused = toolchainRefusalOf(tools, await actions.act(tools));
+        const data = await actions.act(tools);
+        // A repair is refused on the same row of the Toolchain as an update of that CLI.
+        const refused = toolchainRefusalOf(tools.kind === 'toolchain.repairCli' ? { kind: 'toolchain.update', tool: tools.tool } : tools, data);
         if (refused) return { ok: false, reason: refused.reason };
         // The update restarts the agents it stopped; this one was not running, so it is started here.
     }
