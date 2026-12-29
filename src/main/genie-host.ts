@@ -355,6 +355,7 @@ import { TynnAccount } from './tynn-account.js';
 import { TynnAccountService } from './tynn-account-service.js';
 import { openSecretKeychain } from './file-secrets.js';
 import { TYNN_HOST } from '../core/tynn.js';
+import { MACHINE_ENV, MachineSignIn, machineTynnCalls, managedIdentityStore, managedMachineFrom, RemoteAccessReport } from './managed-machine.js';
 import { procStart, readPtyLedger, reapLeftoverPtys, realReapPorts, writePtyLedger } from './pty-ledger.js';
 import { AgentStoresService } from './agent-stores-host.js';
 import { APPROVAL_SWEEP_MS, ApprovalQueue, SWITCH_ANSWERS } from './approval-queue.js';
@@ -508,6 +509,16 @@ async function main(): Promise<void> {
         lifecycleLog(`host refused to start: ${secrets.reason}`);
         process.exit(1);
     }
+    // WHO THIS MACHINE WAS GIVEN TO BE (Tynn #1567; managed-machine.ts): a cloud workstation's identity, read before the endpoint
+    // as the secrets are, and taken out of what anything started here inherits. Null on a person's own computer.
+    const given = await managedMachineFrom(process.env);
+    if (given.kind === 'refused') {
+        say(given.reason);
+        lifecycleLog(`host refused to start: ${given.reason}`);
+        process.exit(1);
+    }
+    const managed = given.kind === 'machine' ? given.machine : null;
+    for (const name of MACHINE_ENV) delete process.env[name];
     const userKey = createHash('sha256').update(home).digest('hex').slice(0, 16);
     const endpoint = hostEndpoint(process.platform, runtime, userKey);
     // This machine's id (P7.3), read while the endpoint is bound: the attach below asks whether the root's machine files are this machine's.
@@ -1155,6 +1166,7 @@ async function main(): Promise<void> {
         file: join(home, 'credentials', 'tynn.json'),
         host: () => TYNN_HOST,
         secrets: keychain,
+        ...(managed ? { machine: true } : {}),
         genieVersion: hostGenieVersion,
         proxyRoutes: (url) => memory.routesFor(url),
         log: say,
@@ -1615,7 +1627,8 @@ async function main(): Promise<void> {
     remoteHub.add(protocolTunnels);
     // THIS MACHINE'S KEY IS HERE (P3.4), and the relay that signs with it (Tynn #410).
     const workstationService = new WorkstationService({
-        store: workstationKeyStore(join(home, 'workstation.json'), keychain),
+        store: managed ? managedIdentityStore(managed, TYNN_HOST) : workstationKeyStore(join(home, 'workstation.json'), keychain),
+        managed: managed !== null,
         log: (line) => say(line),
         request: async (path, init) => (await tynnOpening).request(path, init),
         host: () => TYNN_HOST,
@@ -1641,10 +1654,13 @@ async function main(): Promise<void> {
     };
     /** Tynn's word on whether this is a cloud machine, given to the lock (Tynn #1323): set once the remote host is up, below. */
     let applyCloud: () => void = () => {};
+    /** The switch; a cloud workstation is reached no other way, so there it is always on. */
+    const remoteOn = (): boolean => managed !== null || settings.snapshot().remote_access === true;
     const relayHostService: RelayHostService = new RelayHostService({
+        managed: managed !== null,
         account: () => tynnAccountNow,
         workstation: workstationService,
-        enabled: () => settings.snapshot().remote_access === true,
+        enabled: () => remoteOn(),
         // Each read says what Tynn answered, in the lifecycle log (beta.61.1).
         readRole: async (request) => {
             const outcome = await readWorkstationRoleOutcome(request);
@@ -1668,9 +1684,18 @@ async function main(): Promise<void> {
             log: (message) => say(`tynn relay: ${message}`),
             ...(hostSites ? { site: hostSites } : {}),
         }),
-        onChange: () => { featureChanged(); pokeSummary(); },
+        onChange: () => { featureChanged(); pokeSummary(); remoteReport.check(); },
         onCloud: () => applyCloud(),
     });
+    const inMs = (ms: number, fn: () => void): (() => void) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); };
+    const tynnCallsOf = (workstationId: string) => machineTynnCalls({ tynnHost: TYNN_HOST, workstationId, authHeader: () => workstationService.authHeader(TYNN_HOST), fetch: relayFetch });
+    // Its owner's list says why it is not connected (Tynn #1574): Tynn is told whether remote access is on here.
+    const remoteReport = new RemoteAccessReport({
+        workstationId: () => { const w = relayHostService.status().workstation; return w?.registered ? w.workstationId : null; },
+        on: () => remoteOn(), say: (workstationId, on) => tynnCallsOf(workstationId).remoteAccess(on), schedule: inMs,
+    });
+    // NOBODY SITS HERE (Tynn #1567): this machine signs in to Tynn by itself, and again whenever that sign-in ends.
+    if (managed) void tynnOpening.then((account) => { new MachineSignIn({ account, ask: () => tynnCallsOf(managed.workstationId).signIn(), schedule: inMs, log: (line) => { say(line); lifecycleLog(line); } }).start(); }, () => {});
     /*
      * WHAT THIS HOST RUNS, AS THIS MACHINE'S TRAY AND QUIT READ IT (Tynn #953, 2g-2): its live terminals, armed flows and
      * scheduled tasks, said to main's own client (summary.watch) when any of them changes; and this machine's host/client
@@ -1785,8 +1810,8 @@ async function main(): Promise<void> {
     // Whether this machine is locked (Tynn #1351): kept here, so a device paired by PIN, which Tynn knows nothing of, stays out too.
     const machineLock = await MachineLock.open(home, {
         account: () => { const a = tynnAccountNow; return a ? { host: () => a.host(), signedIn: () => a.status().signedIn === true, who: () => a.userId(), request: (path, init) => a.request(path, init) } : null; },
-        reachable: () => settings.snapshot().remote_access === true,
-        cloud: () => relayHostService.cloud(),
+        reachable: () => remoteOn(),
+        cloud: () => managed !== null || relayHostService.cloud(),
         schedule: (ms, fn) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); },
         log: say,
     });
@@ -1868,7 +1893,7 @@ async function main(): Promise<void> {
     });
     // The password prompt's way to a window (Tynn #973), from the moment there can be one.
     promptHost = remoteAccessHost.remote;
-    applyCloud = () => { cloudNeverLocks(remoteAccessHost, relayHostService.cloud(), say); machineLock.look(); };
+    applyCloud = () => { cloudNeverLocks(remoteAccessHost, managed !== null || relayHostService.cloud(), say); machineLock.look(); };
     applyCloud();
     // Before the tailnet listener starts: a machine locked when Genie closed lets no paired device in, whatever Tynn answers now.
     remoteAccessHost.remote.setLockAsk(() => machineLock.askNow());
@@ -1888,7 +1913,7 @@ async function main(): Promise<void> {
     const remoteWatch = remoteWatchFeed({ read: () => remoteWatchOf(remoteAccessHost.status()), onChange: (listener) => remoteAccessHost.onChange(listener) });
     // OFF BY DEFAULT (Tynn #820): the listener runs only while `remote_access` is on, applied at boot and on every change.
     let remoteAccessService: RemoteAccessService | null = null;
-    const remoteSwitch = remoteAccess({ listener: remoteListen, enabled: () => settings.snapshot().remote_access === true, onChange: () => { remoteAccessService?.pushStatus(); void relayHostService.apply(); if (settings.snapshot().remote_access === true) machineLock.start(); } });
+    const remoteSwitch = remoteAccess({ listener: remoteListen, enabled: () => settings.snapshot().remote_access === true, onChange: () => { remoteAccessService?.pushStatus(); void relayHostService.apply(); remoteReport.check(); if (settings.snapshot().remote_access === true) machineLock.start(); } });
     remoteAccessService = new RemoteAccessService(remoteAccessHost, {
         switch: { ...remoteSwitch, stop: () => remoteListen.stop() },
         send: (owner, event) => engineRef?.remoteAccessEvent(owner, event),

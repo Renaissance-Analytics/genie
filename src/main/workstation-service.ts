@@ -1,3 +1,4 @@
+import { GIVEN_IDENTITY } from './managed-machine.js';
 import { addWorkstationAgain, buildWorkstationAuthHeader, ensureWorkstation, identityFrom, REMOVED_FROM_TYNN, registerWorkstationAgain, type RegisterAgainResult, type EnsureWorkstationPorts, type EnsureWorkstationResult, type IdentityStore, type LegacyIdentity, type WorkstationIdentity } from './workstation-identity.js';
 
 /**
@@ -10,6 +11,8 @@ export interface WorkstationServiceOptions {
     readonly host: () => string;
     readonly hostname: () => string;
     readonly machineKey: () => Promise<string | null>;
+    /** This machine was given its identity when it was made (Tynn #1567; managed-machine.ts): it is that one, and is never registered. */
+    readonly managed?: boolean;
     /** The clock; absent = the system's. */
     readonly now?: () => number;
     /** What each registration sent and what Tynn answered, for the lifecycle log (beta.61.1). */
@@ -86,6 +89,10 @@ export class WorkstationService implements WorkstationPort {
     }
 
     async #ensureOne(options: { readonly host: string; readonly legacy?: LegacyIdentity | null }): Promise<EnsureWorkstationResult> {
+        if (this.#options.managed) {
+            const given = await this.recorded(options.host);
+            return given !== null ? { ok: true, status: 'exists', workstationId: given } : { ok: false, reason: GIVEN_IDENTITY };
+        }
         // Off Tynn until somebody adds it again (Tynn #1293): not asked, not registered.
         if (await this.#isRemoved(options.host)) return { ok: false, removed: true, reason: REMOVED_FROM_TYNN };
         const result = await ensureWorkstation(this.#ports(options));
@@ -142,6 +149,7 @@ export class WorkstationService implements WorkstationPort {
     }
 
     addAgain(host: string): Promise<EnsureWorkstationResult> {
+        if (this.#options.managed) return this.ensure({ host });
         const run = this.#registering.then(async (): Promise<EnsureWorkstationResult> => {
             // Pressed twice, or added elsewhere meanwhile: it is there.
             const there = (await this.#isRemoved(host)) ? null : await this.recorded(host);
@@ -156,6 +164,7 @@ export class WorkstationService implements WorkstationPort {
 
     /** This machine registered again with a new key, its old one gone (workstation-identity.ts `registerWorkstationAgain`); one registration at a time, as `ensure`. */
     registerAgain(host: string): Promise<RegisterAgainResult> {
+        if (this.#options.managed) return Promise.resolve({ ok: false, reason: GIVEN_IDENTITY });
         const run = this.#registering.then(async (): Promise<RegisterAgainResult> => (await this.#isRemoved(host)) ? { ok: false, reason: `${REMOVED_FROM_TYNN}.` } : registerWorkstationAgain({
             host: () => host,
             hostname: this.#options.hostname,
