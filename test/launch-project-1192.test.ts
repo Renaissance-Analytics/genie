@@ -484,9 +484,15 @@ describe('a Claude agent in a project that brings a plugin', () => {
                 const WHY = 'Genie ended your session because what this agent may do without asking has changed, and started it again in a new Claude process.';
                 await vi.waitFor(() => { expect(times(1, WHY)).toBe(1); }, slow);
                 expect([times(1, '- b1: dev server'), times(1, 'still runs somewhere else. Check that first')]).toEqual([1, 1]);
-                // Nothing else is said of it once that turn is over: asked twice it would start it twice.
-                endTurn(1); await tick(300);
-                expect([got(1).includes(CUT_TURN), notices()]).toEqual([false, [`${CUT_BY_SETTING} ${ENDED} ${STARTING_AGAIN}`]]);
+                expect(notices()).toEqual([`${CUT_BY_SETTING} ${ENDED} ${STARTING_AGAIN}`]);
+                // Nothing else is said of it once the agent has answered, which lets go what waited for that: asked twice it would start it twice.
+                host.prompt(record.id, 'second', 'you'); await tick(50);
+                expect(times(1, 'second')).toBe(0);
+                runs[1]!.events.onUpdate!({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '- b1: it is done' } });
+                endTurn(1);
+                await vi.waitFor(() => { expect(times(1, 'second')).toBe(1); }, slow);
+                await tick(300);
+                expect([times(1, WHY), times(1, CUT_TURN)]).toEqual([1, 0]);
             }, 40_000);
 
             it('with nothing running the person is told the same, and the agent gets no turn for it', async () => {
