@@ -87,7 +87,8 @@ try {
     const go = (to) => here.evaluate((hash) => { window.location.hash = hash; return true; }, `#genie://${to}`);
     const hash = () => here.evaluate(() => window.location.hash);
     const act = (action) => there.evaluate((a) => (window.genieTest ?? window.genie).features.act(a).then(() => true), action);
-    const type = async (sel, value) => { await click(here, sel); await here.send('Input.insertText', { text: value }); };
+    /** In the place of what is there: a refused try keeps its name. */
+    const type = async (sel, value) => { await click(here, sel); await here.evaluate((s) => { document.querySelector(s).select(); return true; }, sel); await here.send('Input.insertText', { text: value }); };
     const listed = (id, ms = 60_000) => has(here, `[data-rail] [data-workspace="${id}"]`, ms);
     const ADD = '[data-rail-tool="add-workspace"]', CARD = '[data-add-source="existing"]', PICK = '[data-host-path-picker] [data-action="pick-path"]', REFUSED = '[data-action-refused="workspace.read-source"]';
     const NEW = '[data-add-source="new"]', NAME = '[data-field="workspace-name"]', CREATE = '[data-action="create-workspace"]', LEAVE = '[data-action="cancel-add"]', GOES_ON = '[data-add-goes-on]', WHY = '[data-add-error]';
@@ -167,7 +168,9 @@ try {
     check((await at(here, EXISTING))?.says === 'Adding the workspace…' && (await at(here, LEAVE))?.off === false, '7b-it-says-so-and-can-be-closed', words([await at(here, EXISTING), await at(here, LEAVE)]));
     await here.shot(join(OUT, '7-an-existing-workspace-is-added.png')); on();
     check(await listed('ready') && await gone(here, '[data-wizard-existing]') && (await hash()).includes('ready'), '7c-it-is-there-and-open', await hash());
-    check(await chosen(join(others, 'recipes')) && await click(here, PICK) && await click(here, NEXT) && await click(here, NEXT) && await click(here, NEXT) && await is(here, BUILD, free, 15_000) !== null, '8a-CONTROL-the-last-step', words([await at(here, BUILD), await text(here, '[data-plan-problem]')]));
+    // Brought in from its folder; the new one lands beside it.
+    const recipes = await chosen(join(others, 'recipes')); await startsAt(others);
+    check(recipes && await click(here, PICK) && await click(here, NEXT) && await click(here, NEXT) && await click(here, NEXT) && await is(here, BUILD, free, 15_000) !== null, '8a-CONTROL-the-last-step', words([await at(here, BUILD), await text(here, '[data-plan-problem]')]));
     on = await whileHeld(g, here, '8-it-is-built', BUILD, () => is(here, BUILD, works));
     const built = [await at(here, BUILD), await at(here, NAME), await at(here, '[data-action="wizard-back"]'), await at(here, LEAVE)];
     check(built[0]?.says === 'Building the workspace…' && built[1]?.off && built[2]?.off && !built[3]?.off, '8b-its-steps-wait-and-it-can-be-closed', words(built));
