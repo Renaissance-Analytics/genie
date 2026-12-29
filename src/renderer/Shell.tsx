@@ -937,7 +937,7 @@ function ShellBody({
                     bridge={compliance}
                     workspaceId={workspaceId}
                     ask={agent && !readOnly ? { name: agent.name, run: (text) => askAgent(agent.id, text, 'Mend the compliance profile') } : undefined}
-                    onOpenFile={(path) => onNavigate(openFileRoute(workspaceId, path))}
+                    onOpenFile={(path, line) => onNavigate(openFileRoute(workspaceId, path, line))}
                     waiting={waitingHere(snapshot.deckItems, workspaceId)}
                     onAnswerWaiting={onAnswerCompliance}
                     readOnly={look === null ? null : COMPLIANCE_LOOKS[look]}
