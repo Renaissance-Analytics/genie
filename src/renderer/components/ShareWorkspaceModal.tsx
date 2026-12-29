@@ -4,6 +4,7 @@ import type { ConnectProgress } from '../../core/connect-machine.js';
 import type { ShareLink } from '../../main/tynn-share-links.js';
 import { dayWords, linkTitle, reachWords, type NewLinkAnswer, type NewLinkInput } from '../../core/who-has-access.js';
 import { CopyAnnounce, copyWords, useCopyText } from './CopyText.js';
+import { useShownComputer } from '../shown-computer.js';
 import { HostButton, hostSays } from './HostButton.js';
 import { LookOff, OnlyLookLine } from '../only-look.js';
 
@@ -135,7 +136,8 @@ const THIS_MACHINE = '*this machine*';
 
 /** A list of links was read: a link asked for from it that is there now ends its press (core/press-over.ts). */
 export function useLinksSaid(links: readonly { readonly id: string }[] | null, of: string = THIS_MACHINE): void {
-    useEffect(() => { if (links !== null) hostSays({ links: { of, ids: links.map((l) => l.id) } }); }, [links, of]);
+    const at = useShownComputer();
+    useEffect(() => { if (links !== null) hostSays({ links: { of, ids: links.map((l) => l.id) } }, at); }, [links, of, at]);
 }
 
 /** The link itself, shown this once, with what it gives in one sentence. */

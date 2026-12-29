@@ -1,5 +1,6 @@
 import { memo, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { WorkspaceColorsContext, WorkspaceSwatch } from '../workspace-colors.js';
+import { bytesOf, saveBytes } from '../save-bytes.js';
 import { Badge, Button, ContentRenderer, Drawer, Icon, Input, Modal, Select, Textarea } from '@particle-academy/react-fancy';
 import { genieClipboardWriter } from '../clipboard.js';
 import { composerKey } from '../../core/send-key.js';
@@ -581,17 +582,6 @@ export interface InboxFlyoutProps {
     onNavigate: (value: string | null) => void;
 }
 
-/** Save bytes as a download (Genie 1's attachment download: a Blob and `<a download>`, path-stripped name). */
-function download(name: string, base64: string): void {
-    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-    const url = URL.createObjectURL(new Blob([bytes]));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = name.split(/[\\/]/).pop() ?? 'attachment';
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1_000);
-}
-
 /** The thread on screen: the buffer (oldest first) and what lies beyond either end of it. */
 interface ThreadWin {
     readonly key: string;
@@ -825,7 +815,7 @@ export function InboxFlyout({ value, inbox, compose, loadThread, searchThread, l
                 onLoadOlder={onLoadOlder}
                 onDraft={setDraft}
                 onSend={onSend}
-                onDownload={(id, name) => { void attachment(id).then((a) => { if (a) download(a.name || name, a.base64); }).catch((e: unknown) => setError((e as Error).message)); }}
+                onDownload={(id, name) => { void attachment(id).then((a) => { if (a) saveBytes(a.name || name, [bytesOf(a.base64)]); }).catch((e: unknown) => setError((e as Error).message)); }}
                 onMarkAllRead={markAllRead}
                 onDelete={setConfirming}
                 onClose={() => onNavigate(null)}
