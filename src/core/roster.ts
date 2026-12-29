@@ -63,6 +63,8 @@ export interface LiveSession {
     limit?: GateView | undefined;
     /** Signed out of its provider (the login refused): `Log in` fixes it. Absent = not signed out, or not reported. */
     signedOut?: boolean | undefined;
+    /** The account whose API key Anthropic refused (Tynn #1452): it needs another key, and `signedOut` is false. Absent = not so. */
+    keyRefused?: { readonly id: string; readonly label: string } | undefined;
     /** Its account is paused by the provider (core/account-pause.ts): the account is put right, then `Try again`. */
     accountPaused?: AccountPause | null | undefined;
     /** Its chat is not being saved (Tynn #1251): why, and the one button. Absent / `null` = it is, or not reported. */
@@ -278,6 +280,7 @@ export function agentRowFor(
         contextSize: session?.contextSize ?? null,
         limit: session?.limit ?? null,
         signedOut: session?.signedOut === true,
+        ...(session?.keyRefused ? { keyRefused: session.keyRefused } : {}),
         accountPaused: session?.accountPaused ?? null,
         ...(session?.account ? { account: { label: session.account.label, ...(session.account.movesTo ? { movesTo: session.account.movesTo.label, ...(session.account.movesTo.after ? { after: session.account.movesTo.after } : {}), ...(session.account.movesTo.whenQuiet ? { whenQuiet: true as const } : {}) } : {}), ...(session.account.restarting ? { restarting: true as const } : {}), ...(session.account.stays ? { stays: session.account.stays.why } : {}) } } : {}),
         // Only a running process has work running: a process that exited leaves its last count behind, until its next `run`.

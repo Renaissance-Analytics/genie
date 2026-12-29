@@ -23,6 +23,13 @@ export function waitingFailures(failures: readonly { readonly key: string; reado
     return (failures ?? []).filter((f) => f.installing !== true).map((f) => f.key);
 }
 
+/** The button of a failed sign-in's notice (Tynn #1452): Show, where only its card can help; else Retry, when there is one. */
+export function failureButton(notice: { readonly about?: unknown; readonly card?: boolean | undefined }, show: (key: string) => void, retry: (() => void) | undefined): AlertToast['action'] {
+    const { about, card } = notice;
+    if (card === true && typeof about === 'string') return { label: 'Show', run: () => show(about) };
+    return retry && { label: 'Retry', run: retry };
+}
+
 /** What was there before and is there no more. */
 export function goneKeys(before: readonly string[], now: readonly string[]): string[] {
     return before.filter((k) => !now.includes(k));

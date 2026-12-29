@@ -18,7 +18,7 @@ const YES = { perUse: true } as const;
 const failing = (code: string, message = 'made-up words') => Object.assign(new Error(message), { code });
 
 function world(over: Partial<ClaudeSignInPorts> = {}) {
-    const book = new Map<string, AccountRecord>(), active: string[] = [], events: string[] = [], told: string[] = [];
+    const book = new Map<string, AccountRecord>(), active: string[] = [], events: string[] = [], told: string[] = [], shown: unknown[] = [];
     let n = 0, there = false;
     const setUp = vi.fn(async (_place: unknown, _names: AwsSetUp, _signal: AbortSignal): Promise<'written' | 'there'> => { events.push('set up'); there = true; return 'written'; });
     const add = (label: string, place: CloudPlace): AccountRecord => {
@@ -30,14 +30,29 @@ function world(over: Partial<ClaudeSignInPorts> = {}) {
     const s = new ClaudeSignIns({
         get: (id) => book.get(id) ?? null, activeId: () => active.at(-1) ?? 'none', addClaude: async () => { throw new Error('not this one'); }, addCloud: async ({ label, place }) => add(label, place),
         setActive: async (id) => { active.push(id); }, activated: () => {}, recordIdentity: async () => {}, forget: async (id) => { book.delete(id); }, removeDir: () => ({ ok: true }),
-        open: async () => {}, changed: () => {}, tell: (words) => { told.push(words); }, platform: 'linux', login: async () => { throw new Error('never Claude Code'); },
+        open: async () => {}, changed: () => {}, tell: (words, _retry, _about, card) => { told.push(words); shown.push(card ?? false); }, platform: 'linux', login: async () => { throw new Error('never Claude Code'); },
         cloudLogin: async () => { events.push('sign in'); if (!there) throw failing('no-profile', 'This machine has no AWS profile named example-work yet.'); return { signedIn: true }; },
         cloudState: async () => ({ state: 'signed-out', reason: 'x' }), cloudSetUp: setUp, cloudWorks: ({ profile }) => { events.push(`${profile} works`); },
         logout: async () => {}, describe: async () => ({ signedIn: false }), inUse: () => 0, payment: async () => ({ payment: 'perUse', billedTo: null }), agents: () => 0, signedInNow: async () => false,
         prepare: () => {}, ended: () => {}, signedInActive: () => {}, signedIn: () => {}, ...over,
     });
-    return { s, book, active, events, told, setUp, add, over: () => vi.waitFor(() => expect(s.view()).toEqual([])) };
+    return { s, book, active, events, told, shown, setUp, add, over: () => vi.waitFor(() => expect(s.view()).toEqual([])) };
 }
+
+describe('what its notice leads to (Tynn #1452)', () => {
+    const add = async (over: Partial<ClaudeSignInPorts>, how: { setUp?: AwsSetUp } = {}) => { const w = world(over); await w.s.addCloud('Work account', AWS, undefined, { ...YES, ...how }); await w.over(); return w; };
+    it('the card, where a second try can only fail again: no such profile, one that says something else, or the program missing', async () => {
+        const none = await add({}), other = await add({ cloudSetUp: async () => { throw failing('profile-taken', 'There is one.'); } }, { setUp: NAMES });
+        const missing = await add({ cloudLogin: async () => { throw failing('missing', 'The AWS CLI is not on this machine.'); } });
+        expect([none.told.length, other.told.length, missing.told.length]).toEqual([1, 1, 1]);
+        expect([none.shown, other.shown, missing.shown]).toEqual([[true], [true], [true]]);
+    });
+    it('CONTROL: Retry, where the same thing again can work', async () => {
+        const said = async () => { throw new Error('The AWS CLI did not sign Work account in.'); };
+        expect((await add({ cloudLogin: said })).shown).toEqual([false]);
+        expect((await add({ cloudLogin: said }, { setUp: NAMES })).shown).toEqual([false]);
+    });
+});
 
 describe('in the host (Tynn #1462)', () => {
     it('from the form: the person’s yes, then the profile, then the sign-in, and it is kept once that worked', async () => {

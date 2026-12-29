@@ -45,6 +45,7 @@ import type { SavePreview, SaveResult } from '../core/workspace-save.js';
 import { readTypingEvent } from '../core/typing-mirror.js';
 import { onlyLook } from '../core/only-look.js';
 import type { LockedOut } from '../core/machine-lock.js';
+import type { AccountKeyRequest, KeepKeyResult } from '../core/account-key.js';
 import type { AccountsSnapshot } from '../core/accounts-view.js';
 import type { CouncilAnswer, CouncilsView, ProposalView } from '../core/council-page.js';
 import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
@@ -644,6 +645,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         // says `unsupported`) is shown as nothing known, a refusal in its words, and an offer not dismissed.
         accounts: async () => { const r = await call('accounts.list'); return r.ok ? (r.value as AccountsSnapshot | null) : null; },
         accountsAct: (action: AccountsAction) => answer<AccountsActResult>('accounts.act', action),
+        keepAccountKey: (request: AccountKeyRequest, key: string) => answer<KeepKeyResult>('accounts.keepKey', request, key),
         dismissSwitchOffer: async (id: string) => { const r = await call('accounts.dismissOffer', id); return r.ok && r.value === true; },
         // THE COUNCILS (Tynn #867): what the host answers this caller; a refusal is thrown in the host's words. The host says they changed.
         ...(local ? { access: {

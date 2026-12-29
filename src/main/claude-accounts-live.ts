@@ -1,7 +1,7 @@
 import { claudeAccounts, type ClaudeAccountSelection, type ClaudeAccountStatus } from '@particle-academy/prism-acp';
 import { accountPayment, type PaymentFacts } from '../core/account-payment.js';
-import type { AccountIdentity, AccountRecord } from '../core/accounts.js';
-import { claudeLiveOf, type ClaudeAccountLive } from '../core/claude-accounts.js';
+import { withoutSignIn, type AccountIdentity, type AccountRecord } from '../core/accounts.js';
+import { claudeLiveOf, isClaudeLoginMethod, type ClaudeAccountLive } from '../core/claude-accounts.js';
 import { claudePlanName, MAX_UNSURE, planName, type ClaudePlanFacts } from '../core/plan-name.js';
 import { StillThere } from '../core/cli-readings.js';
 import { signedOutLive } from '../core/refused-sign-ins.js';
@@ -251,14 +251,14 @@ export class ClaudeAccountsLive extends AccountsLive {
     protected override alone(id: string): boolean { return this.#p.accounts().some((a) => a.id === id && a.provider === 'claude' && a.configDir !== undefined); }
 
     protected async read(since: number, only?: string): Promise<Record<string, ClaudeAccountLive>> {
-        // Nobody signs in to Claude on a cloud account (Tynn #752): Claude Code has nothing to say of it.
-        const claude = this.#p.accounts().filter((a) => a.provider === 'claude' && a.cloud === undefined);
+        // Nobody signs in to Claude on a cloud account (Tynn #752) or with an API key (Tynn #1452): Claude Code has nothing to say of it.
+        const claude = this.#p.accounts().filter((a) => a.provider === 'claude' && !withoutSignIn(a));
         const next: Record<string, ClaudeAccountLive> = {};
         const tell = async (account: AccountRecord, status: ClaudeAccountStatus & ClaudePlanFacts, configDir: string | null) => {
             const selection: ClaudeAccountSelection = {
                 configDir,
                 // What the person chose; a default-home account never chose, so the CLI's own answer is what it expects.
-                method: (account.method === 'cloud' ? undefined : account.method) ?? (status.method === 'console' ? 'console' : 'subscription'),
+                method: isClaudeLoginMethod(account.method) ? account.method : (status.method === 'console' ? 'console' : 'subscription'),
                 ...(account.identity.email ? { email: account.identity.email } : {}),
             };
             next[account.id] = claudeLiveOf(status, claudeAccounts.compare(selection, status));

@@ -1,3 +1,4 @@
+import { keyRefusedWords } from './account-key.js';
 import { lastTurnAt, openCallState, type CallsNow } from './call-state.js';
 import { isSleeping } from './agent-status.js';
 import { stalledWords } from './hung-call.js';
@@ -130,6 +131,7 @@ export function statePill(session: LiveSession | null, now: () => number, ctx: P
     // SIGNED OUT of its provider (the owner, 2026-10-18): what to do, never Broken — the header's `Log in` fixes it.
     if (session.accountPaused) return { word: `Account paused · ${session.accountPaused.words}`, elapsed: null, tone: 'bad' };
     if (session.signedOut) return { word: 'Signed out · log in to continue', elapsed: null, tone: 'warn' };
+    if (session.keyRefused) return { word: 'API key refused', elapsed: null, tone: 'warn', title: keyRefusedWords(session.keyRefused.label) };
     // ENDED AS STALLED (Tynn #855): said for what it is, never Working and never a quiet Idle.
     if (session.stalled && session.turnState !== 'working') return { word: stalledWords(session.stalled), elapsed: null, tone: 'bad' };
     if (session.failure !== null) {
@@ -198,6 +200,8 @@ export interface HeaderActions {
     resumeLimit: boolean;
     /** Signed out of its provider: `Log in to <provider>` opens the provider's own login in a window of its own. */
     login: boolean;
+    /** Its API key was refused (Tynn #1452): `Replace key`, for whoever may keep one on that host. */
+    replaceKey: boolean;
     /** Its account was paused by the provider: `Try again` brings every agent on that login back once it is put right. */
     retryAccount: boolean;
     /** Tynn #1084: it stays on another account than the active one: `Restart on <active> now`. One that moves does so by itself (Tynn #1248). */
@@ -222,9 +226,10 @@ export function headerActions(session: LiveSession | null, fidelity: Fidelity, p
     const restart = fidelity === 'declared' && !start;
     const held = managed && session.limit !== undefined && session.limit.state !== 'open';
     const login = (managed && session.signedOut === true) || (start && providerSignedOut);
+    const replaceKey = managed && session.keyRefused !== undefined;
     const retryAccount = managed && session.accountPaused != null;
     const moveNow = managed && session.account?.stays !== undefined;
-    return { stop: managed && turnStopOffered(session), restart, openTerminal: broken, resumeLimit: held, login, retryAccount, moveNow, start, takeOver: true, chat: true };
+    return { stop: managed && turnStopOffered(session), restart, openTerminal: broken, resumeLimit: held, login, replaceKey, retryAccount, moveNow, start, takeOver: true, chat: true };
 }
 
 export interface PlanPanel {

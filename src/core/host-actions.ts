@@ -55,6 +55,11 @@ export const HOST_ACTIONS = {
     // It costs each time (Tynn #752). Answered at once; under way until the turn has ended.
     'accounts.test': progress,
     'accounts.switch': answer,
+    // Asked again it is a second account with that key (Tynn #1452).
+    'accounts.keep-key': answer,
+    // Asked again it puts the same key where the first one did: safe.
+    'accounts.replace-key': check,
+    'accounts.check-key': check,
     'accounts.open-sign-in': check,
     // Under way until the program is there; pressed again meanwhile it is the same install.
     'accounts.install-program': opening,

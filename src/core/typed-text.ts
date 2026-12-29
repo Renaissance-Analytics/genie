@@ -16,6 +16,7 @@
 export type TypedText = 'kept' | 'open' | 'due' | 'file' | 'address' | 'search' | 'secret' | 'confirm';
 
 export const TYPED_TEXT: Readonly<Record<string, Readonly<Record<string, TypedText>>>> = {
+    'components/AccountKey.tsx': { 'label': 'secret' },
     'components/AccountsSettings.tsx': { '`New name for ${account.label}`': 'open' },
     'components/AddAccountForm.tsx': { 'Name': 'open', 'called': 'open' },
     'components/AddForms.tsx': { 'name': 'open', 'command': 'open', 'hostPort': 'open', 'root': 'open', 'image': 'open', 'port': 'open', 'env': 'secret', 'major': 'open', 'title': 'open', 'body': 'open', 'folder': 'open', 'scheduleCustom': 'open' },

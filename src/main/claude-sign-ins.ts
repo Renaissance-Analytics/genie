@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { claudeAccounts, claudeSignInUrl, type ClaudeAccountOptions } from '@particle-academy/prism-acp';
+import { KEY_NOTES, type AccountKeyState } from '../core/account-key.js';
 import type { AccountIdentity, AccountRecord } from '../core/accounts.js';
 import { forgetRefusal } from '../core/account-settings.js';
 import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
 import { cloudInstall, cloudToolOf, CLOUD_NAMES, type AwsSetUp, type BedrockPlace, type CloudInstall, type CloudPlace, type CloudTool } from '../core/cloud-accounts.js';
 import { perUseWords, type AccountPayment, type PerUseQuestion } from '../core/account-payment.js';
 import { isCodexSignInUrl } from '../core/codex-accounts.js';
-import { claudeEmailHint, isClaudeSignInUrl, type ClaudeSignInFailure, type ClaudeSignInView } from '../core/claude-accounts.js';
+import { claudeEmailHint, isClaudeLoginMethod, isClaudeSignInUrl, type ClaudeSignInFailure, type ClaudeSignInView } from '../core/claude-accounts.js';
 import { claudePlanName, type ClaudePlanFacts } from '../core/plan-name.js';
 import type { CallContext } from '../core/remote-protocol.js';
 import { signedInNotice } from '../core/signed-in-notice.js';
@@ -79,7 +80,8 @@ export interface ClaudeSignInPorts {
     readonly open: (url: string, context: CallContext | undefined) => Promise<void>;
     readonly changed: () => void;
     /** Say how one came out; `retry` when it failed: the same thing again (Tynn #1160). */
-    readonly tell: (words: string, retry?: AccountsAction, about?: string) => void;
+    /** `card`: only what its card asks for helps, so the notice leads there (Tynn #1452). */
+    readonly tell: (words: string, retry?: AccountsAction, about?: string, card?: boolean) => void;
     readonly platform: NodeJS.Platform;
     readonly login: (configDir: string, options: ClaudeLoginOptions) => Promise<{ readonly signedIn: boolean; readonly email?: string } & ClaudePlanFacts>;
     /** An account on somebody's cloud (Tynn #752): its provider's own program signs it in, never Claude Code. Throws, in words. */
@@ -94,6 +96,10 @@ export interface ClaudeSignInPorts {
     readonly cloudRefusal?: (account: AccountRecord) => string | null;
     /** What a switch to it changes for the agents that run, a sentence each. */
     readonly cloudNotes?: (place: CloudPlace, label: string) => readonly string[];
+    /** What is known of the key of an account that works with one (Tynn #1452), the keychain asked now. */
+    readonly keyState?: (account: AccountRecord) => Promise<AccountKeyState>;
+    /** That key deleted from the keychain, or why not, in words. */
+    readonly dropKey?: (id: string) => Promise<Result>;
     readonly logout: (configDir: string, options?: { signal?: AbortSignal }) => Promise<void>;
     readonly describe: (configDir: string) => Promise<{ readonly signedIn: boolean }>;
     /** The test turn on that account, which costs money, ended with its process (Tynn #752). False: it is still in the folder. */
@@ -250,6 +256,8 @@ export class ClaudeSignIns {
         const account = this.#p.get(id);
         if (!account || account.provider !== this.#cli.provider) return { ok: false, reason: 'Genie does not know that account.' };
         if (this.#leaving(account)) return { ok: false, reason: `${account.label} is being removed.` };
+        // Nobody signs in to one with an API key (Tynn #1452): another key is what it takes.
+        if (account.method === 'key') return { ok: false, reason: `${account.label} works with an API key, so there is no sign-in. Use Replace key in Settings, Providers.` };
         // A click that asks for it to become active, on one already signing in, is heard.
         const flying = this.#running.get(id);
         if (flying && how.activate === true) { flying.activate = true; flying.perUse ||= how.perUse === true; }
@@ -378,7 +386,10 @@ export class ClaudeSignIns {
         const cloud = account.cloud === undefined ? undefined : await this.#p.cloudState?.(account);
         // Its program is not there: the sign-in says so, with the way to get it.
         if (cloud?.state === 'unknown' || (cloud?.state === 'missing' && how.signIn === false)) return { ok: false, reason: cloud.reason };
-        const signedIn = cloud ? cloud.state === 'ready' : await this.#signedInNow(account);
+        // Nor is one whose key cannot be read (Tynn #1452). One that was refused may be good again: its Test says so.
+        const key = account.method !== 'key' ? undefined : await this.#p.keyState?.(account) ?? { state: 'locked' as const, reason: `Genie cannot read the key of ${account.label} here.` };
+        if (key?.state === 'locked' || key?.state === 'missing') return { ok: false, reason: key.reason };
+        const signedIn = key ? true : cloud ? cloud.state === 'ready' : await this.#signedInNow(account);
         if (signedIn === null) return { ok: false, reason: this.#cannotAsk(account) };
         if (!signedIn && how.signIn === false) return { ok: false, reason: `${account.label} is not signed in.` };
         if (how.signIn === false) {
@@ -405,7 +416,7 @@ export class ClaudeSignIns {
         if (confirmed) return null;
         const { payment, billedTo } = await this.#payment(account.id, false);
         if (payment === 'subscription' || (afterSignIn && payment === 'unknown')) return null;
-        return this.#question({ label: account.label, known: payment === 'perUse', billedTo, ...(afterSignIn ? { afterSignIn: true as const } : {}), ...(account.cloud ? { notes: this.#p.cloudNotes?.(account.cloud, account.label) } : {}) });
+        return this.#question({ label: account.label, known: payment === 'perUse', billedTo, ...(afterSignIn ? { afterSignIn: true as const } : {}), ...(account.cloud ? { notes: this.#p.cloudNotes?.(account.cloud, account.label) } : account.method === 'key' ? { notes: KEY_NOTES } : {}) });
     }
 
     #question(about: Pick<PerUseQuestion, 'label' | 'known' | 'billedTo' | 'afterSignIn' | 'notes'>): Extract<Result, { ok: false }> {
@@ -506,7 +517,7 @@ export class ClaudeSignIns {
         // Only an email prism-acp will take as the hint; any other and the sign-in runs without one.
         const email = this.#cli.emailHint(how.email ?? account.identity.email);
         const options: ClaudeLoginOptions = {
-            ...(account.method && account.method !== 'cloud' ? { method: account.method } : {}),
+            ...(isClaudeLoginMethod(account.method) ? { method: account.method } : {}),
             ...(email !== undefined ? { email } : {}),
             signal: running.abort.signal,
             onUrl: (url) => {
@@ -631,8 +642,10 @@ export class ClaudeSignIns {
         const other = setUp?.state === 'other';
         const retry = other && again.kind === 'add-cloud' ? (({ setUp: _names, ...asItIs }) => asItIs)(again) : again;
         this.#failures.set(how.intent, { key: how.intent, ...this.#whose(), accountId: running.accountId, label: running.label, reason, retry, ...(install ? { install } : {}), ...(setUp ? { setUp } : {}) });
-        // A notice only says Retry, which would not say what it does there.
-        this.#quietly(() => this.#p.tell(reason, other ? undefined : retry, how.intent));
+        // Where the program or the profile is missing, the same again could only fail again until the card has what it asks for; and where
+        // another profile is there, a notice's Retry would not say what it does.
+        const card = install !== undefined || (setUp !== undefined && setUp.typed === undefined);
+        this.#quietly(() => this.#p.tell(reason, other ? undefined : retry, how.intent, card));
     }
 
     #say(text: string, about?: string): void { this.#quietly(() => (about === undefined ? this.#p.tell(text) : this.#p.tell(text, undefined, about))); }
@@ -641,7 +654,8 @@ export class ClaudeSignIns {
     /**
      * SIGN OUT AND REMOVE: prism-acp logout() for that folder; then, only if Claude Code says it is signed out, its folder goes,
      * and only once the folder is gone is the account forgotten. Never under a running agent: after a switch an agent is still
-     * mid-turn in the old account's folder until its turn ends, so the folder is refused while any run is in it.
+     * mid-turn in the old account's folder until its turn ends, so the folder is refused while any run is in it. ONE WITH AN API KEY (Tynn
+     * #1452) has its key deleted instead, and Claude Code is not asked. When the keychain does not answer the account stays.
      */
     async signOut(id: string): Promise<Result> {
         if (this.#p.platform === 'darwin') return { ok: false, reason: MACOS };
@@ -649,7 +663,8 @@ export class ClaudeSignIns {
         if (!account || account.provider !== this.#cli.provider) return { ok: false, reason: 'Genie does not know that account.' };
         if (account.configDir === undefined) return { ok: false, reason: `${account.label} has no folder of its own. Forget it here; sign it out in ${this.#cli.name}.` };
         const configDir = account.configDir;
-        const refused = forgetRefusal({ label: account.label, active: this.#p.activeId() === id });
+        const keyed = account.method === 'key';
+        const refused = forgetRefusal({ label: account.label, active: this.#p.activeId() === id, ...(account.method ? { method: account.method } : {}) });
         if (refused) return { ok: false, reason: refused };
         if (this.#leaving(account)) return { ok: false, reason: `${account.label} is being removed.` };
         if (this.busy(configDir)) return { ok: false, reason: `${account.label} is signing in right now. Cancel that first.` };
@@ -657,8 +672,13 @@ export class ClaudeSignIns {
         if (using !== null) return { ok: false, reason: using };
         const testing: Result = { ok: false, reason: `The test turn on ${account.label} is still ending. Try again in a moment.` };
         if ((await this.#p.endTest?.(id)) === false) return testing;
-        let gone = false;
-        try { await this.#p.logout(configDir); } catch (error) {
+        let gone = keyed;
+        if (keyed) {
+            const dropped = await this.#p.dropKey?.(id) ?? { ok: false as const, reason: 'Genie cannot delete a key here.' };
+            if (!dropped.ok) return dropped;
+            // Its row says so from here on, should what follows not finish.
+            this.#p.changed();
+        } else try { await this.#p.logout(configDir); } catch (error) {
             // A folder that is not there holds no sign-in: what is left is to forget the account (a removal finished elsewhere).
             if ((error as { code?: unknown } | null)?.code === 'missingDirectory') gone = true;
             else return { ok: false, reason: `Signing ${account.label} out did not finish: ${words(error)}` };
@@ -678,12 +698,13 @@ export class ClaudeSignIns {
         const removed = await this.#takeAway(configDir);
         if (!removed.ok && removed.partial === true) {
             this.#p.changed();
-            this.#p.tell(`${account.label} is signed out, but its folder is not gone yet. ${removed.reason} Use Sign out and remove again to finish.`);
+            this.#p.tell(keyed ? `The key of ${account.label} is deleted, but its folder is not gone yet. ${removed.reason} Use Remove again to finish.` : `${account.label} is signed out, but its folder is not gone yet. ${removed.reason} Use Sign out and remove again to finish.`);
             return { ok: true };
         }
         await this.#p.forget(id);
         this.#p.changed();
-        this.#p.tell(removed.ok ? `${account.label} is signed out and removed. Your conversations are kept.` : `${account.label} is signed out and removed from Genie. ${removed.reason}`);
+        if (keyed) this.#p.tell(`${account.label} is removed, and its key is deleted from this computer\u2019s keychain. Your conversations are kept.${removed.ok ? '' : ` ${removed.reason}`}`);
+        else this.#p.tell(removed.ok ? `${account.label} is signed out and removed. Your conversations are kept.` : `${account.label} is signed out and removed from Genie. ${removed.reason}`);
         return { ok: true };
     }
 }

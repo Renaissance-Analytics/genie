@@ -313,7 +313,13 @@ try {
         check(await form('bedrock', 'Work cloud', { profile: 'example-work', region: 'US West' }) && await reads(FORM, /This cannot be a region/), '1-a-region-that-cannot-be-one-is-said', await text(p, FORM));
         await pictures('1d-form-field-error', FORM);
         check(await form('bedrock', 'Work cloud', { region: 'us-west-2', opus: 'us.example.opus-1' }), '1-bedrock-form');
-        check(!/\b(key|token|secret|password)\b/i.test(await text(p, FORM) ?? 'key'), '1-it-asks-for-no-secret');
+        // Beside "Paid by" stands what an API key is (Tynn #1452): a choice, not a question. The rest of the form has no such word, and no field for a secret.
+        const formSays = await p.evaluate((s) => {
+            const form = document.querySelector(s), said = [], walk = form ? document.createTreeWalker(form, NodeFilter.SHOW_TEXT) : null;
+            while (walk?.nextNode()) if (!walk.currentNode.parentElement.closest('[data-add-account-method]')) said.push(walk.currentNode.data);
+            return { words: said.join(' '), secretFields: form?.querySelectorAll('input[type=password], [data-account-key]').length ?? -1 };
+        }, FORM);
+        check(/AWS profile/.test(formSays.words) && formSays.secretFields === 0 && !/\b(key|token|secret|password)\b/i.test(formSays.words), '1-it-asks-for-no-secret', JSON.stringify(formSays));
         check(await tick(), '1-it-is-switched-to-only-when-that-is-asked-for');
         await pictures('1a-form-bedrock', FORM);
 
@@ -527,6 +533,18 @@ try {
         const profile = await reads(FAILED, /no AWS profile named example-new/, 8 * 60_000);
         check(profile !== null, '12-really-installed-the-sign-in-goes-on-by-itself-and-the-real-aws-has-no-such-profile', profile ?? await text(p, FAILED));
         await pictures('12d-profile-missing', FAILED);
+        // Its notice, pressed on another page in the smallest window (Tynn #1452): the card is in view, with nothing scrolled by this script.
+        await p.size(480, 900);
+        await theme('light');
+        await go('#genie://dashboard');
+        check(await gone(p, FAILED, 5_000), '12-control-another-page-has-no-such-card');
+        check(await clickWords(NOTICE, 'Show'), '12-its-notice-says-show', await text(p, '[data-alert-toasts]'));
+        const inView = () => p.evaluate((s) => { const at = document.querySelector(s)?.getBoundingClientRect(); return at !== undefined && at.top >= 0 && at.top < window.innerHeight / 3; }, FAILED);
+        check(await until(inView, 10_000), '12-show-brings-the-card-into-view');
+        await sleep(1_500);
+        check(await inView() && await gone(p, NOTICE, 2_000), '12-it-stays-there-and-the-notice-is-gone', await text(p, '[data-alert-toasts]'));
+        await p.shot(join(OUT, `${WIN ? 'windows' : 'linux'}-12f-shown-by-its-notice-480-light.png`));
+        await p.size(1440, 900);
         // Set up by the real one (Tynn #1462). The network is cut, so its sign-in then fails, and what was typed stands there to be put right.
         const config = join(home, '.aws', 'config');
         check(!existsSync(config), '12-control-this-machine-has-no-aws-profile-at-all');

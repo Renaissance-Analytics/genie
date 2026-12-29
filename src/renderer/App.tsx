@@ -13,7 +13,7 @@ import { FTQ_NUDGE_TEXT, bindingsFrom, hotkeyAction } from '../core/hotkeys.js';
 import { sendKeyFrom } from '../core/send-key.js';
 import { setSendKey } from './send-key-store.js';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { goneKeys, waitingFailures, withoutAbout } from './alert-list.js';
+import { failureButton, goneKeys, waitingFailures, withoutAbout } from './alert-list.js';
 import { signedInNoticesOver } from '../core/signed-in-notice.js';
 import { useAlerts, useAlertToasts } from './use-alerts.js';
 import { TERMINAL_NEEDS_YOU, showTerminalRoute } from '../core/terminal-surface.js';
@@ -79,6 +79,7 @@ import { alertVolume } from '../core/sound-volume.js';
 import { clientSoundValues } from './client-sound-settings.js';
 import { limitAlertSound } from '../core/limit-alerts.js';
 import { accountSwitchOutcomeOf, accountSwitchToast } from '../core/account-switch.js';
+import type { AccountKeyRequest, KeepKeyResult } from '../core/account-key.js';
 import type { AccountsSnapshot } from '../core/accounts-view.js';
 import { PAID_PER_USE, PAYMENT_UNKNOWN } from '../core/account-payment.js';
 import { accountsActionOf, confirmedAction, type AccountsAction, type AccountsActResult } from '../core/account-settings.js';
@@ -1496,6 +1497,15 @@ function DesktopApp({ bridge }: AppProps) {
         readAccounts();
         return r;
     }, [resolvedBridge, readAccounts]);
+    /** An API key goes from its field to the host and is kept nowhere on the way (Tynn #1452): no state, no notice, no Retry has it. */
+    const keepAccountKey = useCallback(async (request: AccountKeyRequest, key: string): Promise<KeepKeyResult> => {
+        const r = (await resolvedBridge?.keepAccountKey?.(request, key)) ?? { ok: false as const, reason: 'Genie’s host is not connected yet.' };
+        readAccounts();
+        return r;
+    }, [resolvedBridge, readAccounts]);
+    /** The failed sign-in whose card a notice's Show asked for (Tynn #1452), until it is in view. */
+    const [showFailureOf, setShowFailureOf] = useState<string | null>(null);
+    const failureShown = useCallback(() => setShowFailureOf(null), []);
     /** An account action from outside the Accounts popover: refused, it says why, with Retry (Tynn #1160). */
     const actOnAccounts = useCallback((action: AccountsAction, title: string): void => {
         const refused = (reason: string) => showAlert({ title, body: reason, action: { label: 'Retry', run: () => actOnAccounts(action, title) } });
@@ -1540,7 +1550,8 @@ function DesktopApp({ bridge }: AppProps) {
             if (action.kind === 'account-notice') {
                 // One that failed carries the same thing again as its Retry (Tynn #1160).
                 const retry = accountsActionOf(action.retry);
-                showAlert({ title: action.title ?? 'Accounts', body: action.body ?? '', ...(typeof action.about === 'string' ? { about: action.about } : {}), ...(retry ? { action: { label: 'Retry', run: () => actOnAccounts(retry, 'Accounts') } } : {}) });
+                const button = failureButton(action, (key) => { setShowFailureOf(key); navigateRef.current('genie://settings/providers'); }, retry ? () => actOnAccounts(retry, 'Accounts') : undefined);
+                showAlert({ title: action.title ?? 'Accounts', body: action.body ?? '', ...(typeof action.about === 'string' ? { about: action.about } : {}), ...(button ? { action: button } : {}) });
                 return;
             }
             // HOW AN ACCOUNT SWITCH CAME OUT (Tynn #482): the account now active, or nothing changed with Retry (one click, again).
@@ -2673,6 +2684,9 @@ function DesktopApp({ bridge }: AppProps) {
             onSwitchAccount={switchAccount}
             onDismissSwitchOffer={dismissSwitchOffer}
             onAccountsAct={accountsAct}
+            onKeepAccountKey={keepAccountKey}
+            showFailureOf={showFailureOf}
+            onFailureShown={failureShown}
             mailSignals={mailSignalList}
             route={route}
             address={shownAddress}

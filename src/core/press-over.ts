@@ -36,6 +36,7 @@ function outcome(action: HostActionName, of: string, now: HostSays): boolean | n
         case 'agent.account-retry': return row !== undefined && row.accountPaused == null;
         case 'accounts.dismiss-offer': return now.offers != null && !now.offers.some((o) => o.id === of);
         case 'accounts.switch': return now.accounts !== undefined && now.accounts.some((a) => (a.id === of ? a.active : askedOf({ kind: 'use-another', method: 'console', label: a.label }) === of));
+        case 'accounts.keep-key': return now.accounts !== undefined && now.accounts.some((a) => askedOf({ kind: 'use-another', method: 'console', label: a.label }) === of);
         case 'accounts.read-usage': return now.accounts !== undefined && now.accounts.some((a) => a.id === of && a.usage?.state === 'reading');
         case 'accounts.test': return now.accounts !== undefined && now.accounts.some((a) => a.id === of && a.test?.state === 'running');
         case 'mcp.retry': return now.mcp === null;

@@ -114,7 +114,7 @@ describe('the accounts family is on the remote wire, for every client', () => {
         expect(capabilityOf('accounts.list' as RemoteMethod)).toBe('read');
         expect(capabilityOf('accounts.act' as RemoteMethod)).toBe('write');
         expect(capabilityOf('accounts.dismissOffer' as RemoteMethod)).toBe('write');
-        expect([...ACCOUNTS_METHODS].sort()).toEqual([...METHODS].sort());
+        expect([...ACCOUNTS_METHODS].sort()).toEqual([...METHODS, 'accounts.keepKey'].sort());
     });
 
     it('this machine\'s window and a paired device get the same answers from the same host functions', async () => {
@@ -198,6 +198,57 @@ describe('the accounts family is on the remote wire, for every client', () => {
         expect(await client.bridge.accounts!()).toBeNull();
         expect(await client.bridge.accountsAct!(RENAME)).toEqual({ ok: false, reason: 'old-host does not support accounts.act' });
         expect(await client.bridge.dismissSwitchOffer!('offer_1')).toBe(false);
+    });
+});
+
+describe('an API key travels in a call of its own (Tynn #1452)', () => {
+    const KEY = 'made-up-key-1452', NEW = { kind: 'add', label: 'Work key' };
+    /** A host that keeps keys, and what it was given. */
+    const keeping = () => { const keepKey = vi.fn(async () => ({ ok: true, id: 'acct_9' })), accounts = Object.assign(port(), { keepKey }); return { accounts, keepKey, source: server(accounts) }; };
+
+    it('is a write, and the owner of the host may send one from this machine or another; the answer does not repeat it', async () => {
+        const { source, keepKey } = keeping();
+        expect(capabilityOf('accounts.keepKey' as RemoteMethod)).toBe('write');
+        for (const proof of [localProof, { ...localProof, kind: 'relay', label: 'relay owner' } as PreAuth]) {
+            const peer = source.raw(proof);
+            await peer.hello(); await peer.call('baton.take');
+            const answer = await peer.call('accounts.keepKey', NEW, KEY);
+            expect(answer).toMatchObject({ kind: 'result', ok: true, value: { ok: true, id: 'acct_9' } });
+            expect(JSON.stringify(answer)).not.toContain(KEY);
+        }
+        expect(keepKey.mock.calls).toEqual([[NEW, KEY], [NEW, KEY]]);
+    });
+    it('a guest never may, not even one with control of the whole host: whose bill it is, is the owner’s to say', async () => {
+        const { source, keepKey } = keeping();
+        const guest = source.raw({ kind: 'relay', label: 'host guest', isOwner: false, workspaceId: null, readonly: false });
+        await guest.hello(); await guest.call('baton.take');
+        // CONTROL: this guest may do the other account actions.
+        expect(await guest.call('accounts.act', RENAME)).toMatchObject({ ok: true });
+        const refused = await guest.call('accounts.keepKey', NEW, KEY);
+        expect(refused).toMatchObject({ kind: 'result', ok: false, reason: expect.stringMatching(/owner/i) });
+        expect(JSON.stringify(refused)).not.toContain(KEY);
+        expect(keepKey).not.toHaveBeenCalled();
+    });
+    it('only the owner is told that a key can be kept here: a guest with control of the whole host is not, and sees the rest', async () => {
+        const { source, accounts } = keeping(), all = { ...SNAPSHOT, clouds: true, keys: true };
+        accounts.list.mockResolvedValue(all);
+        const owners = [localProof, { ...localProof, kind: 'relay', label: 'relay owner' } as PreAuth];
+        for (const proof of owners) { const peer = source.raw(proof); await peer.hello(); expect(await peer.call('accounts.list')).toMatchObject({ ok: true, value: all }); }
+        const guest = source.raw({ kind: 'relay', label: 'host guest', isOwner: false, workspaceId: null, readonly: false });
+        await guest.hello(); await guest.call('baton.take');
+        const { value } = await guest.call('accounts.list') as unknown as { value: Record<string, unknown> };
+        expect(value).toEqual({ ...SNAPSHOT, clouds: true });
+        expect('keys' in value).toBe(false);
+    });
+    it('anything else than an account and a key is refused in words, which repeat nothing', async () => {
+        const { source, keepKey } = keeping(), peer = source.raw(localProof);
+        await peer.hello();
+        for (const args of [[{ kind: 'wipe' }, KEY], [NEW, 42], [NEW], [{ ...NEW, label: ' ' }, KEY]]) {
+            const answer = await peer.call('accounts.keepKey', ...args) as { value?: unknown };
+            expect(answer.value).toEqual({ ok: false, reason: expect.any(String) });
+            expect(JSON.stringify(answer)).not.toContain(KEY);
+        }
+        expect(keepKey).not.toHaveBeenCalled();
     });
 });
 

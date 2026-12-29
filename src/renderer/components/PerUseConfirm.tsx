@@ -53,12 +53,12 @@ function WhyItFailed({ reason }: { readonly reason: string }) {
     );
 }
 
-/** An account on somebody's cloud (Tynn #752) has no usage to read: where it is, and one turn to try it, which says that it costs. */
-export function CloudAccountTry({ account, onTest }: { readonly account: Pick<AccountView, 'id' | 'cloud' | 'test'>; readonly onTest?: (() => unknown) | undefined }) {
+/** An account on somebody's cloud (Tynn #752), or with an API key (Tynn #1452), has no usage to read: where it is, and one turn to try it, which says that it costs. */
+export function CloudAccountTry({ account, onTest }: { readonly account: Pick<AccountView, 'id' | 'test'> & Partial<Pick<AccountView, 'cloud'>>; readonly onTest?: (() => unknown) | undefined }) {
     const { test } = account;
     return (
         <div data-account-cloud="" className="flex min-w-0 flex-col items-start gap-1 text-[11px] text-[var(--fg-3)]">
-            <span className="max-w-full [overflow-wrap:anywhere]">{account.cloud}</span>
+            {account.cloud ? <span className="max-w-full [overflow-wrap:anywhere]">{account.cloud}</span> : null}
             {test?.state === 'works' ? <span data-account-test="works" role="status" className="max-w-full text-[var(--success)] [overflow-wrap:anywhere]">{`It works${test.model === null ? '.' : `. Claude Code started on ${test.model}.`}`}</span> : null}
             {test?.state === 'failed' ? <WhyItFailed key={test.at} reason={test.reason} /> : null}
             {onTest ? (

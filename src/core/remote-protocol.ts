@@ -41,7 +41,7 @@ export const REMOTE_SCHEMA = '2026.11.18';
  * THE ACCOUNT CHIPS (client/host split step 2a, Tynn #895): every known provider account and the standing switch offers,
  * renaming or forgetting one, and Not now on an offer. The host's account book, for every client (main/accounts-protocol.ts).
  */
-export const ACCOUNTS_METHODS = ['accounts.list', 'accounts.act', 'accounts.dismissOffer'] as const;
+export const ACCOUNTS_METHODS = ['accounts.list', 'accounts.act', 'accounts.dismissOffer', 'accounts.keepKey'] as const;
 export type AccountsMethod = (typeof ACCOUNTS_METHODS)[number];
 
 /**
@@ -590,6 +590,8 @@ const CAPABILITIES: Readonly<Record<RemoteMethod, RemoteCapability>> = {
     'accounts.list': 'read',
     'accounts.act': 'write',
     'accounts.dismissOffer': 'write',
+    // An API key for an account (Tynn #1452), in a call of its own: for the host's owner alone (remote-host.ts HOST_OWNER_ONLY).
+    'accounts.keepKey': 'write',
     // The activity history (Tynn #1139): reading it and marking what this person saw are reads; the probe is local.
     'councils.overview': 'read',
     'councils.proposal': 'read',
