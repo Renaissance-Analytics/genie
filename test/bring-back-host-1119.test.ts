@@ -50,8 +50,6 @@ describe('a new process and the background work of the one before (Tynn #1119)',
     let dir: string;
     const hosts: SessionHost[] = [];
     /** The agent has a question of its own open for the person. */
-    let question = false;
-    beforeEach(() => { question = false; });
     beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-1119b-')); });
     const end = async () => { for (const h of hosts.splice(0)) { h.stopAll(); await h.drained(0); await h.settled(); } };
     afterEach(async () => { await end(); await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
@@ -93,7 +91,7 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         const prepare = () => (answers === 'held' ? new Promise<SessionDriverFactory>((yes, no) => { gates.push((there) => { if (there) yes(made); else no(new Error('no connection')); }); }) : Promise.resolve(made));
         const driverFor: DriverFor = () => ((answers === 'prepared' || answers === 'held') && drivers.length > 0 ? deferredDriverFactory(prepare) : made);
         const readLater = (ms: number, fire: () => void) => { const t = { ms, fire }; timers.push(t); return () => { const at = timers.indexOf(t); if (at >= 0) timers.splice(at, 1); }; };
-        const host = new SessionHost({ userData: dir, driverFor, processTree: tree, stopGraceMs: 0, readLater, asksPerson: () => question,
+        const host = new SessionHost({ userData: dir, driverFor, processTree: tree, stopGraceMs: 0, readLater,
             retryLater: (ms, fire) => { const t = { ms, fire }; retries.push(t); return () => { const at = retries.indexOf(t); if (at >= 0) retries.splice(at, 1); }; },
             rateLimit: { gate: new RateLimitGate({ marginMs: 0 }), schedule: (ms, fire) => { const t = { ms, fire }; resets.push(t); return () => { const at = resets.indexOf(t); if (at >= 0) resets.splice(at, 1); }; } } });
         hosts.push(host);
@@ -805,7 +803,6 @@ describe('a new process and the background work of the one before (Tynn #1119)',
         });
 
         it('it has a question open with the person: told once all the same, to go on with what does not depend on the answer, and not to ask it again', async () => {
-            question = true;
             const w = busy();
             await w.restart();
             await asked(w);

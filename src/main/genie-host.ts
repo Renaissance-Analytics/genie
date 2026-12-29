@@ -2785,7 +2785,6 @@ async function main(): Promise<void> {
         },
         onTurnEnd: (agentId, cause) => { planKeepalive?.turnEnded(agentId, cause); },
         onPersonTurn: (agentId) => { planKeepalive?.personTurn(agentId); },
-        asksPerson: (agentId) => own.attention.pending().some((q) => q.agentId === agentId),
         serviceEnvFor: (workspaceId) => ({ ...engineHostOptions.serviceEnvFor(workspaceId), ...playwrightHost.envFor(workspaceId) }),
         // Interrupt or Stop this turn ends the agent's own Genie tool calls at once (Tynn #702).
         endToolCalls: (agentId, intent) => toolCalls.end(agentId, intent),

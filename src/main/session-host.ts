@@ -999,7 +999,6 @@ export class SessionHost {
     readonly #onAction: ((agentId: AgentId, kind: AgentActionKind | 'started' | 'replied' | 'limited' | 'resumed') => void) | undefined;
     readonly #onTurnEnd: ((agentId: AgentId, cause: 'interrupted' | 'restarted') => void) | undefined;
     readonly #onPersonTurn: ((agentId: AgentId) => void) | undefined;
-    readonly #asksPerson: ((agentId: AgentId) => boolean) | undefined;
     readonly #onHeadroom: ((provider: string, headroom: Headroom, stamp?: ReadingStamp) => void) | undefined;
     readonly #noteLeftOut: ((agentId: AgentId, left: readonly McpLeftOut[]) => Promise<readonly McpLeftOut[]>) | undefined;
     readonly #codexSwitchOffered: ((record: AgentRecord) => CodexSwitchOffered) | undefined;
@@ -1192,8 +1191,6 @@ export class SessionHost {
         saveNote?: (provider: string, accountId: string, room: Headroom | null) => SaveNote;
         /** The person wrote to an agent (a message of their own starts a turn): the plan keepalive's count starts again. */
         onPersonTurn?: (agentId: AgentId) => void;
-        /** The agent has a question of its own open for the person: its next move is theirs (Tynn #1537). */
-        asksPerson?: (agentId: AgentId) => boolean;
         /** Each agent's headroom reading, with its provider: the Dashboard header's one-per-provider indicator (main buffers). */
         onHeadroom?: (provider: string, headroom: Headroom, stamp?: ReadingStamp) => void;
         /** Each MCP server's state as an agent's provider reports it (genie#1202): main decides whether one is missing. */
@@ -1289,7 +1286,6 @@ export class SessionHost {
         this.#onAction = options.onAction;
         this.#onTurnEnd = options.onTurnEnd;
         this.#onPersonTurn = options.onPersonTurn;
-        this.#asksPerson = options.asksPerson;
         this.#onHeadroom = options.onHeadroom;
         this.#onMcpServers = options.onMcpServers;
         this.#noteLeftOut = options.noteLeftOut;
@@ -3254,7 +3250,7 @@ export class SessionHost {
                     release: (failed) => { session.releaseWork(); if (failed) void this.deliverOwed(record.id).catch(() => undefined); },
                     releaseIntoTurn: () => { session.releaseIntoTurn(); },
                     say: (words) => { session.notice(words, { level: 'info', chat: true }); },
-                    goesOn: () => !session.stoppedByYou && !session.stopAskedByYou && session.pendingApproval === null && this.#asksPerson?.(record.id) !== true,
+                    goesOn: () => !session.stoppedByYou && !session.stopAskedByYou && session.pendingApproval === null,
                     goOn: () => { this.#tellToGoOn(record.id, entry, record.name); },
                     letGo: () => { entry.helpers.release(this.#clock()); this.#helpersMoved(record.id, entry); },
                     keep: (open) => { session.noteCut(open); },

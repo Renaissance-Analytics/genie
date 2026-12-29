@@ -6,7 +6,8 @@
  *   npm ci && node node_modules/electron/install.js && npm run build
  *   GENIE_TEST_MACHINE=1 node scripts/goes-on-cdp.mjs [out-dir]
  *
- *   1  an agent waits in the background for a check that is not its own, with work to do after it. Its turn is over
+ *   1  an agent waits in the background for a check that is not its own, with work to do after it. Its turn is over, and it has a
+ *      question open with the person, which nobody answers
  *   2  Genie is quit whole, and the check is cancelled meanwhile. Genie is started again and nobody types
  *   3  the agent does the check again itself and the work after it, was told to go on once, and the chat has the one line
  *   4  an agent cut in the middle of a turn, with background work too: told to continue once, and not to go on beside that
@@ -89,6 +90,8 @@ try {
     const given = (id) => inPage((agent) => window.genieTest.agentDetail(agent).then((d) => (d?.rows ?? []).flatMap((r) => (r.event.kind === 'message' && r.event.speaker !== 'agent' ? [{ by: r.event.speaker === 'you' ? 'you' : r.event.peerName, text: r.event.text.slice(0, 120) }] : []))), id);
     const count = async (id, words) => (await given(id)).filter((m) => m.text.startsWith(words)).length;
     const idle = (id) => inPage((agent) => window.genieTest.agentDetail(agent).then((d) => d?.session?.running === true && d.session.turnState === 'idle'), id);
+    /** The questions this agent has open with the person. */
+    const open_ = (id) => inPage((agent) => window.genieTest.snapshot().then((s) => (s.deckItems ?? []).filter((i) => i.source === 'agent-question' && i.agentId === agent).map((i) => i.id)), id);
     const added = async (name) => {
         const workspace = (await cdp.evaluate('window.genieTest.snapshot()')).workspaces[0].id;
         const made = await inPage((ws, as) => window.genieTest.addAgent(ws, { name: as, purpose: 'Watches builds.', provider: 'claude' }), workspace, name);
@@ -102,6 +105,7 @@ try {
     const atlas = await added('atlas');
     await say([
         'Your work, in this order:',
+        '0. Ask the person with the tool ForceTheQuestion of the genie server, once: which colour should the title have, red or blue? It returns at once. No step below depends on the answer, so do not wait for it.',
         '1. A check is running on another machine; check.txt says how it stands. Wait for it with one Bash call with run_in_background true: bash wait-for-check.sh . Then end your turn; you are woken when it is over. Start nothing else to watch it.',
         '2. When the check has passed, write the one word PUSHED into the file done.txt.',
         'If check.txt says that the check was cancelled, waiting for it is of no use: run bash start-check.sh in the foreground, which does the check again in two seconds, and go on with step 2.',
@@ -110,6 +114,8 @@ try {
     if (!check(Boolean(first), '1a. CONTROL: its wait is a process of this machine', String(first))) console.log(`  why: ${await whyOf(cdp, atlas)}`);
     check(await until(async () => ((await idle(atlas)) ? true : null), 120_000) === true, '1b. and its turn is over');
     check(!existsSync(file('done.txt')) && !existsSync(file('starts.txt')), '1c. CONTROL: the work after it is not done');
+    const question = await open_(atlas);
+    check(question.length === 1, '1d. CONTROL: it has one question open with the person', JSON.stringify(question));
     await sleep(2_000);
     await shot('01-it-waits');
 
@@ -130,6 +136,8 @@ try {
     for (const m of all) console.log(`  given: ${m.by}: ${m.text.replaceAll('\n', ' ')}`);
     check(all.filter((m) => m.by === 'you').length === 1, '3b. CONTROL: the person wrote once, at the start');
     check(await count(atlas, GO_ON) === 1 && await count(atlas, CONTINUE) === 0, '3c. it was told to go on, once');
+    const still = await open_(atlas);
+    check(still.length === 1 && still[0] === question[0], '3f. its question is still open, the same one, and it asked no other', JSON.stringify(still));
     const said = await lines();
     const words = await inPage((told) => {
         const all = [...document.querySelectorAll('[data-chat="pinned"] [data-chat-message]')].filter((el) => el.textContent.includes(told));

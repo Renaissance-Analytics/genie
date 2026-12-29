@@ -89,6 +89,7 @@ export const GO_ON =
     'Go on now with the work you had open before the restart, up to its end, without waiting to be asked. ' +
     'Where you waited for something that was not started again, do that step again yourself: look first at what it left. ' +
     'If all that is left runs in the background now, end your turn: you are woken when it is over. ' +
+    'A question you have open with the person stays open: do not ask it again, and go on with what does not depend on the answer. ' +
     'If the person has written to you since, that comes first. If you had nothing open, say so in one line.';
 /** The line the chat has of it where no line says that the agent goes on. */
 export const toldLine = (name: string): string => `Genie told ${name} to go on with its work`;
