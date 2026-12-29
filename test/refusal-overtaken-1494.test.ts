@@ -22,11 +22,13 @@ afterEach(async () => { await f?.close(); vi.restoreAllMocks(); });
 const heldAnswer = (fails = false) => {
     const real = f.knowledge.search.bind(f.knowledge), started = deferred(), go = deferred();
     f.holds.push(() => go.resolve());
-    vi.spyOn(f.knowledge, 'search').mockImplementationOnce(async (...args: Parameters<typeof real>) => {
+    // The store answers at once; the host awaits it all the same, so a search may stand still here.
+    const held = async (...args: Parameters<typeof real>) => {
         started.resolve(); await go.promise;
         if (fails) throw new Error('fixture build unavailable');
         return real(...args);
-    });
+    };
+    vi.spyOn(f.knowledge, 'search').mockImplementationOnce(held as unknown as typeof real);
     return { started: started.promise, go: () => go.resolve() };
 };
 
