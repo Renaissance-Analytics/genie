@@ -96,7 +96,7 @@ export function useMenuWork(asks: readonly HostAsk[]) {
 export function HostSaid({ action, me, refused, onDismiss }: { action: HostActionName; me: string; refused: string | null; onDismiss: () => void }) {
     return (
         <Popover.Content {...(refused === null ? { 'data-action-waits': action, role: 'status' } : { 'data-action-refused': action, role: 'alert' })} className="flex max-w-80 items-start gap-2 px-2.5 py-1.5 text-xs">
-            <span id={`${me}why`} className={`min-w-0 break-words ${refused === null ? 'text-[var(--fg-2)]' : 'text-[var(--danger)]'}`}>{refused === null ? 'No answer yet' : wordsFor(refused)}</span>
+            <span id={`${me}why`} className={`min-w-0 break-words ${refused === null ? 'text-[var(--fg-2)]' : 'text-[var(--danger)]'}`}>{refused === null ? 'No answer yet' : refusalWords(refused)}</span>
             <Button size="xs" type="button" variant="ghost" icon="x" data-action="refusal-dismiss" aria-label="Dismiss" onClick={(event) => { event.stopPropagation(); onDismiss(); }} />
         </Popover.Content>
     );
