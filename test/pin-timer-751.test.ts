@@ -78,6 +78,14 @@ describe('the PIN ends at its expiry, and says why', () => {
         expect(pin.expiresAt).toBe(now + PIN_TTL_MS);
     });
 
+    it('one for a device that is replaced says which, one for a new device says none, and the last one asked for is the one on screen (Tynn #1547)', () => {
+        host.issuePin({ replaces: 'phone' });
+        const second = host.issuePin({ replaces: 'tablet' });
+        expect(host.activePin()).toEqual({ code: second.code, expiresAt: second.expiresAt, replaces: 'tablet' });
+        host.issuePin();
+        expect(host.activePin()).not.toHaveProperty('replaces');
+    });
+
     it('CONTROL: read after its time, the PIN is gone (the lazy read already did this)', () => {
         host.issuePin();
         now += PIN_TTL_MS + 1;

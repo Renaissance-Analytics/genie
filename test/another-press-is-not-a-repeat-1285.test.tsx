@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { GenieMailItem, GenieMailList } from '../src/core/genie-mail-inbox.js';
 import { HostingSurface, KnowledgeSurface, RemoteAccess } from '../src/renderer/components/FeatureSurfaces.js';
 import { GenieMailPage, type MailCame } from '../src/renderer/components/PersonInbox.js';
-import { EMPTY_FEATURES, type FeatureAction, type FeatureData, type RemoteSection } from '../src/renderer/features.js';
+import { EMPTY_FEATURES, newestSnapshot, type FeatureAction, type FeatureData, type RemoteSection } from '../src/renderer/features.js';
 import { settle } from './inbox-genie-mail-1135.fixtures.js';
 
 /**
@@ -31,6 +31,23 @@ describe('while a PIN is asked for one device', () => {
         await show(<RemoteAccess remote={remote} workspaces={[]} onAction={onAction} now={NOW} />);
         await press(again('phone')); await press(again('tablet'));
         expect(asked).toEqual([{ kind: 'remote.issuePin', replaces: 'phone' }, { kind: 'remote.issuePin', replaces: 'tablet' }]);
+    });
+    it.each([['in their order', false], ['the other way round', true]])('two answers come back %s: the PIN on screen is the last one asked for, with its own device beside it', async (_how, turned) => {
+        const answer = (seq: number, code: string, replaces: string) => ({ ...EMPTY_FEATURES, seq, remote: { ...remote, pin: { code, expiresAt: NOW + 60_000, replaces } } }) as unknown as FeatureData;
+        const first = answer(1, '111111', 'phone'), second = answer(2, '222222', 'tablet');
+        let now: FeatureData = { ...EMPTY_FEATURES, seq: 0, remote } as unknown as FeatureData;
+        const seen: string[] = [];
+        for (const next of turned ? [second, first] : [first, second]) {
+            now = newestSnapshot(now, next);
+            await show(<RemoteAccess remote={now.remote!} workspaces={[]} onAction={onAction} now={NOW} />);
+            seen.push(`${host.querySelector('[data-pin]')?.getAttribute('data-pin')} ${host.querySelector('[data-pin-for]')?.textContent}`);
+        }
+        expect(seen).toEqual(turned ? ['222222 For tablet', '222222 For tablet'] : ['111111 For phone', '222222 For tablet']);
+    });
+    it('CONTROL: a PIN for a new device, or from an older Genie, names none', async () => {
+        await show(<RemoteAccess remote={{ ...remote, pin: { code: '333333', expiresAt: NOW + 60_000 } }} workspaces={[]} onAction={onAction} now={NOW} />);
+        expect(host.querySelector('[data-pin="333333"]')).not.toBeNull();
+        expect(host.querySelector('[data-pin-for]')).toBeNull();
     });
     it('CONTROL: of the same device it is asked once', async () => {
         await show(<RemoteAccess remote={remote} workspaces={[]} onAction={onAction} now={NOW} />);
@@ -93,6 +110,14 @@ describe('a form', () => {
         const [form, opened, , kind] = FORMS[name]!;
         await show(opened); await send(form); await send(form);
         expect(sent(kind)).toBe(1);
+    });
+    it.each(Object.keys(FORMS))('for %s: its button is busy from the press, and can be pressed again after the answer', async (name) => {
+        const [form, opened, , kind] = FORMS[name]!, busy = () => host.querySelector(`form[data-form="${form}"] button[type="submit"][aria-busy="true"]`) !== null;
+        await show(opened); expect(busy()).toBe(false);
+        await send(form); expect(busy()).toBe(true);
+        await act(async () => { open.shift()!(); await settle(); });
+        expect(busy()).toBe(false);
+        await send(form); expect(sent(kind)).toBe(2);
     });
     it.each(Object.keys(FORMS))('CONTROL: for %s, closed and opened anew while the first is under way, is another one', async (name) => {
         const [form, opened, closed, kind] = FORMS[name]!;
