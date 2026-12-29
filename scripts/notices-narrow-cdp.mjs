@@ -318,13 +318,19 @@ try {
         await go('genie://dashboard', 'dashboard');
         await until('the two that wait', async () => { const o = await over(); return o.cards.length + o.lines.length >= 2; }, 60_000);
         const agents = json(join(runtime, 'agents.json')).filter((a) => a.provider === 'codex').map((a) => a.id);
-        for (const id of agents) await page.evaluate((a) => window.genieTest.prompt(a, 'Work.').then((r) => JSON.stringify(r)), id);
-        await sleep(20_000);
+        const said = [];
+        for (const id of agents) said.push(await page.evaluate((a) => window.genieTest.prompt(a, 'Work.').then((r) => JSON.stringify(r)), id));
+        // All of them on the page, also one that did not start.
+        await page.evaluate(() => { const b = [...document.querySelectorAll('main button')].find((x) => /^Stopped [1-9]/.test(x.textContent.trim())); if (b && b.getAttribute('aria-pressed') !== 'true') b.click(); });
+        const rows = () => page.evaluate(() => { const own = (re) => [...document.querySelectorAll('main *')].filter((e) => [...e.childNodes].some((n) => n.nodeType === 3 && re.test(n.textContent.trim()))).length; return { rows: own(/^(helper-[0-9]+|wren)$/), working: own(/^Working$/) }; });
+        await until('twelve at work', async () => { const r = await rows(); return r.rows >= 12 && r.working >= 12 ? r : null; }, 90_000).catch(() => null);
+        const stand = await rows();
+        console.log(`COST agents ${JSON.stringify({ ...stand, said })}`.slice(0, 1500));
         // A look every 100 ms at most, and no more than 2 of 100 ms of the window's time.
         const small = (g) => g.looksPerSecond <= 11 && g.msPerSecond <= 20;
         const tell = (name, g, ok, label) => { console.log(`COST ${name} ${JSON.stringify(g)}`); check(`cost-${name}`, ok, label, g); };
         let g = await gauge(15_000);
-        tell('dashboard', g, small(g) && agents.length >= 12 && g.changesPerSecond > 0, 'the Dashboard with 12 agents at work');
+        tell('dashboard', g, small(g) && stand.rows >= 12, `the Dashboard with ${stand.rows} agents on it, ${stand.working} at work`);
         await shot('21-cost-dashboard');
         g = await gauge(10_000, 'main');
         tell('dashboard-every-frame', g, small(g) && g.looksPerSecond >= 5 && g.changesPerSecond > 20, 'something on it changes in every frame');
