@@ -19,7 +19,7 @@ import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { twoGenies, until } from './two-genies-relay.mjs';
 
 const OUT = resolve(process.argv[2] ?? 'ci-out/workspace-buttons');
-const ATLAS = `agent_${'a7'.repeat(16)}`, BIRCH = `agent_${'b1'.repeat(16)}`, NOVA = `agent_${'c2'.repeat(16)}`, KESTREL = `agent_${'d3'.repeat(16)}`, ORCHARD = 'orchard', MEADOW = 'meadow', TWINS = ['harbour-1', 'harbour-2'];
+const ATLAS = `agent_${'a7'.repeat(16)}`, BIRCH = `agent_${'b1'.repeat(16)}`, NOVA = `agent_${'c2'.repeat(16)}`, KESTREL = `agent_${'d3'.repeat(16)}`, ORCHARD = 'orchard', MEADOW = 'meadow', TWINS = ['east', 'west'];
 const failures = [];
 const say = (t) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${t}`);
 const words = (s) => JSON.stringify(s);
@@ -173,7 +173,9 @@ try {
 
     // FROM AN AGENT'S ROW IN THE SIDEBAR.
     const DOOR = `[data-agent-open-terminal="${ATLAS}"]`;
-    check(await click(here, '[data-rail-view="agents"]') && await has(here, DOOR), '14a-the-agents-are-listed');
+    // Its agent stopped when its workspace moved; the sidebar lists the stopped ones when the Dashboard does.
+    await go('dashboard');
+    check(await click(here, '[data-dashboard-filter="stopped"]') && await click(here, '[data-rail-view="agents"]') && await has(here, DOOR), '14a-the-agents-are-listed');
     on = await whileHeld(g, here, '14-a-terminal-opens-from-its-row', DOOR, () => is(here, DOOR, works));
     await here.shot(join(OUT, '14-a-terminal-opens-from-a-row.png')); on();
     check(await is(here, DOOR, free, 30_000) !== null && !(await text(here, '[data-action-refused]')), '14b-it-opened', words([await at(here, DOOR), await text(here, '[data-action-refused]')]));

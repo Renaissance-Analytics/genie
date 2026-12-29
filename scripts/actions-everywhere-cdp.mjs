@@ -105,7 +105,8 @@ async function press(p, selector) {
 const go = (p, route) => p.evaluate((r) => { window.location.hash = r; return true; }, `#${route}`);
 
 try {
-    const g = live = await twoGenies({ out: OUT, say, host: { agents: [{ id: BIRCH, name: 'birch', provider: 'claude' }], seed } });
+    // The whole machine is shared: a window with one workspace of it has no Settings (Tynn #690).
+    const g = live = await twoGenies({ out: OUT, say, grant: { cap: 'control', scope: ['host:all'] }, host: { agents: [{ id: BIRCH, name: 'birch', provider: 'claude' }], seed } });
     await g.host.start(); await g.viewer.start();
     const here = await g.connect(), there = g.host.page;
     for (const p of [here, there]) { await closeWhatsNew((e) => p.evaluate(e)); await go(p, 'genie://settings/providers'); }

@@ -61,6 +61,7 @@ import { NOT_SAVED_DECK_PREFIX, SAVE_CHAT_OPTION } from '../core/not-saved.js';
 import { WorkInHand } from './work-in-hand.js';
 import { fixStart, phoneStartFixes } from './start-fix.js';
 import { switchedOffIds, type CodexPutBack } from '../core/codex-not-used.js';
+import { useRunningHeard } from './use-running-heard.js';
 import { EMPTY_FEATURES, forgetHost, newestSnapshot, toolchainRefusalOf, type ActOutcome, type FeatureAction, type FeatureData } from './features.js';
 import { refusalReason } from './site-actions.js';
 import { deckAnswerRoute } from '../core/deck-resolve.js';
@@ -245,6 +246,7 @@ function useFeatures(bridge: GenieBridge | undefined): [FeatureData, Dispatch<Se
         const off = features.subscribe((d) => { if (live) setData((cur) => newestSnapshot(cur, d)); });
         return () => { live = false; off(); };
     }, [bridge]);
+    useRunningHeard(data.toolchain?.running);
     return [data, setData];
 }
 
