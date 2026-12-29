@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node
 import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
 import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https';
 import { connect as netConnect, type AddressInfo } from 'node:net';
+import type { Duplex } from 'node:stream';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -40,8 +41,11 @@ const routed = Number(process.versions.node.split('.')[0]) >= 24;
 
 let dir: string;
 const open: Array<HttpServer | HttpsServer> = [];
+/** Both ends of every tunnel: closeAllConnections() does not know a connection that became one, and close() waits for it. */
+const ends: Duplex[] = [];
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'host-proxy-')); });
 afterEach(async () => {
+    for (const end of ends.splice(0)) end.destroy();
     for (const server of open.splice(0)) { server.closeAllConnections?.(); await new Promise((r) => server.close(r)); }
     rmSync(dir, { recursive: true, force: true });
 });
@@ -58,9 +62,11 @@ async function proxy(answer: 'tunnel' | 407 = 'tunnel') {
     const server = createHttpServer();
     server.on('connect', (req, client, head) => {
         tunnels.push(req.url ?? '');
+        ends.push(client);
         if (answer !== 'tunnel') { client.end(`HTTP/1.1 ${answer} Proxy Authentication Required\r\n\r\n`); return; }
         const [host, port] = (req.url ?? '').split(':');
         const up = netConnect(Number(port), host === 'localhost' ? '127.0.0.1' : host, () => { client.write('HTTP/1.1 200 OK\r\n\r\n'); up.write(head); up.pipe(client); client.pipe(up); });
+        ends.push(up);
         up.on('error', () => client.destroy());
         client.on('error', () => up.destroy());
     });

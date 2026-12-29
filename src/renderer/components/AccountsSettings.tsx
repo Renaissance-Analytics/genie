@@ -4,7 +4,7 @@ import { PANEL_RECHECK_MS } from '../../core/usage-probe.js';
 import { chooseWords, type AccountView, type AccountsSnapshot, type AccountWindowRow } from '../../core/accounts-view.js';
 import { CloudAccountTry, PaidUsageRead, PerUseBadge, PerUseConfirm, usageReadPaid } from './PerUseConfirm.js';
 import type { PerUseQuestion } from '../../core/account-payment.js';
-import { askedOf, confirmedAction, isYes, forgetRefusal, SWITCH_OFFER_WINDOW_CHOICES, type AccountsAction, type AccountsActResult } from '../../core/account-settings.js';
+import { askedOf, confirmedAction, isYes, forgetRefusal, pressOf, SWITCH_OFFER_WINDOW_CHOICES, type AccountsAction, type AccountsActResult } from '../../core/account-settings.js';
 import type { ClaudeSignInFailure, ClaudeSignInView } from '../../core/claude-accounts.js';
 import { shortDateTime } from '../../core/clock-words.js';
 import { usedWords } from '../../core/headroom.js';
@@ -17,8 +17,9 @@ import { AccountFailure } from './AccountFailure.js';
 import { AccountSettingsFollow } from './AccountSettingsFollow.js';
 import { AccountKeyBadge, AccountKeyTry, type OnKeepKey } from './AccountKey.js';
 import { AddAccountForm } from './AddAccountForm.js';
-import { HostButton } from './HostButton.js';
 import { LiveBadge, SignInPending, signInWords } from './ClaudeSignIn.js';
+import { HostButton, type HostAsk } from './HostButton.js';
+import { HostChoice } from './HostChoice.js';
 import { RowMenu } from './RowMenu.js';
 import type { RowAction } from './hosting-rows.js';
 import { UsageFailureNote, UsageReadAgain } from './UsageFailureNote.js';
@@ -40,14 +41,15 @@ export interface AccountsSettingsProps {
     readonly snapshot: AccountsSnapshot | undefined;
     /** The `switch_offer_windows` setting as stored. */
     readonly offerWindows: unknown;
-    readonly onSetOfferWindows: (value: string) => void;
+    /** Its answer is shown at the choice. */
+    readonly onSetOfferWindows: (value: string) => unknown;
     /** The `when_active_account_out` setting as stored (Tynn #1089): `ask` (the default) or `switch`. */
     readonly whenOut?: unknown;
-    readonly onSetWhenOut?: ((value: string) => void) | undefined;
+    readonly onSetWhenOut?: ((value: string) => unknown) | undefined;
     /** The `tell_agents_to_save` setting as stored (Tynn #1441). */
     readonly saveNote?: unknown;
-    readonly onSetSaveNote?: ((value: string) => void) | undefined;
-    readonly onSwitch?: ((provider: string, choose?: string) => void) | undefined;
+    readonly onSetSaveNote?: ((value: string) => unknown) | undefined;
+    readonly onSwitch?: ((provider: string, choose?: string) => unknown) | undefined;
     readonly onAct?: ((action: AccountsAction) => Promise<AccountsActResult>) | undefined;
     /** An API key for an account (Tynn #1452), in a call of its own. */
     readonly onKeepKey?: OnKeepKey | undefined;
@@ -88,15 +90,19 @@ export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, wh
                 <div className="text-sm font-medium">Accounts</div>
                 <div data-switch-offer-windows="" className="ml-auto flex items-center gap-2 text-xs text-[var(--fg-3)]">
                     <span>Offer a switch when</span>
-                    <MultiSwitch size="sm" list={SWITCH_OFFER_WINDOW_CHOICES.map((c) => ({ value: c.value, label: c.label }))}
-                        value={parseSwitchOfferWindows(offerWindows)} onValueChange={(v) => onSetOfferWindows(v)} aria-label="Offer a switch when this window is nearly used" />
+                    <HostChoice action="setting.save" of="switch_offer_windows" value={parseSwitchOfferWindows(offerWindows) as string} run={onSetOfferWindows}>
+                        {({ change, busy }) => <MultiSwitch size="sm" list={SWITCH_OFFER_WINDOW_CHOICES.map((c) => ({ value: c.value, label: c.label }))}
+                            value={parseSwitchOfferWindows(offerWindows)} disabled={busy} onValueChange={change} aria-label="Offer a switch when this window is nearly used" />}
+                    </HostChoice>
                 </div>
                 {onSetWhenOut ? (
                     // WHEN THE ACTIVE ACCOUNT RUNS OUT (Tynn #1089): the person's rule; never a silent switch.
                     <div data-when-active-out="" className="flex items-center gap-2 text-xs text-[var(--fg-3)]">
                         <span>When the active account runs out</span>
-                        <MultiSwitch size="sm" list={WHEN_OUT_CHOICES.map((c) => ({ value: c.value, label: c.label }))}
-                            value={whenOut === 'switch' ? 'switch' : 'ask'} onValueChange={(v) => onSetWhenOut(v)} aria-label="When the active account runs out" />
+                        <HostChoice action="setting.save" of="when_active_account_out" value={whenOut === 'switch' ? 'switch' : 'ask'} run={onSetWhenOut}>
+                            {({ change, busy }) => <MultiSwitch size="sm" list={WHEN_OUT_CHOICES.map((c) => ({ value: c.value, label: c.label }))}
+                                value={whenOut === 'switch' ? 'switch' : 'ask'} disabled={busy} onValueChange={(v) => change(v === 'switch' ? 'switch' : 'ask')} aria-label="When the active account runs out" />}
+                        </HostChoice>
                     </div>
                 ) : null}
             </div>
@@ -104,8 +110,10 @@ export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, wh
                 <div data-save-note="" className="flex flex-col gap-1 text-xs text-[var(--fg-3)]">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span>Tell agents to save when the limit is nearly used</span>
-                        <MultiSwitch size="sm" className="max-sm:[&_button]:px-1.5" list={SAVE_NOTE_CHOICES.map((c) => ({ value: c.value, label: c.label }))}
-                            value={saveNoteChoice(saveNote)} onValueChange={(v) => onSetSaveNote(v)} aria-label="Tell agents to save when the limit is nearly used" />
+                        <HostChoice action="setting.save" of="tell_agents_to_save" value={saveNoteChoice(saveNote) as string} run={onSetSaveNote}>
+                            {({ change, busy }) => <MultiSwitch size="sm" className="max-sm:[&_button]:px-1.5" list={SAVE_NOTE_CHOICES.map((c) => ({ value: c.value, label: c.label }))}
+                                value={saveNoteChoice(saveNote)} disabled={busy} onValueChange={change} aria-label="Tell agents to save when the limit is nearly used" />}
+                        </HostChoice>
                     </div>
                     <p>{SETTINGS.find((s) => s.key === SAVE_NOTE_SETTING)?.description}</p>
                 </div>
@@ -122,7 +130,7 @@ export function AccountsSettings({ snapshot, offerWindows, onSetOfferWindows, wh
                     {onAct
                         ? <AddAccount provider={p.provider} clouds={snapshot.clouds} awsSetUp={snapshot.awsSetUp} keys={snapshot.keys} onKeepKey={onKeepKey} onAct={onAct} failures={(snapshot.signInFailures ?? []).filter((f) => (f.provider ?? 'claude') === p.provider && !p.accounts.some((a) => a.id === f.accountId))} />
                         /* USE ANOTHER ACCOUNT (Tynn #850): naming no account, even with one known. */
-                        : <Button type="button" size="xs" variant="ghost" icon="user-plus" data-action="account-use-another" className="self-start" onClick={() => onSwitch?.(p.provider)}>Use another account</Button>}
+                        : <HostButton action="accounts.sign-in" of={p.provider} type="button" size="xs" variant="ghost" icon="user-plus" data-action="account-use-another" className="self-start" run={() => onSwitch?.(p.provider)}>Use another account</HostButton>}
                     {p.follow && onAct ? <AccountSettingsFollow provider={p.provider} view={p.follow} onAct={onAct} /> : null}
                 </div>
             ))}
@@ -151,13 +159,14 @@ function AddAccount({ provider, clouds, awsSetUp, keys, onKeepKey, onAct, failur
         setRefused(null); if (!isYes(action)) setAsking(null);
         return onAct(action).finally(() => setAsking((now) => (now && isYes(action, now.action) ? null : now))).then((r) => { if (!r.ok && r.confirm) setAsking({ action, question: r.confirm }); else if (!r.ok) setRefused({ action, reason: r.reason }); }, (e: unknown) => setRefused({ action, reason: e instanceof Error ? e.message : String(e) }));
     };
+    const askTo = (action: AccountsAction) => ({ action, run: () => act(action) });
     return (
         <div data-settings-add-account="" className="flex flex-col gap-2 py-1 text-xs">
-            {refused ? <AccountFailure reason={refused.reason} onRetry={() => act(refused.action)} onDismiss={() => setRefused(null)} mark={{ 'data-account-refused': refused.action.kind }} /> : null}
+            {refused ? <AccountFailure reason={refused.reason} retry={{ action: refused.action, run: () => act(refused.action) }} onDismiss={() => setRefused(null)} mark={{ 'data-account-refused': refused.action.kind }} /> : null}
             {asking ? <PerUseConfirm key={askedOf(asking.action)} question={asking.question} of={askedOf(asking.action)} onCancel={() => setAsking(null)} onConfirm={() => act(confirmedAction(asking.action))} /> : null}
-            {failures.map((f) => <AccountFailure key={f.key} reason={f.reason} of={f.key} install={f.install} installing={f.installing} onInstall={() => act({ kind: 'install-program', key: f.key })} setUp={f.setUp} onSetUp={(names) => act({ kind: 'set-up-profile', key: f.key, setUp: names })} onRetry={() => act(f.retry)} onDismiss={() => act({ kind: 'cancel-sign-in', id: f.accountId })} mark={{ 'data-sign-in-failed': f.accountId }} />)}
+            {failures.map((f) => <AccountFailure key={f.key} reason={f.reason} install={f.install} installing={f.installing} getIt={askTo({ kind: 'install-program', key: f.key })} setUp={f.setUp} setItUp={(names) => askTo({ kind: 'set-up-profile', key: f.key, setUp: names })} retry={{ action: f.retry, run: () => act(f.retry) }} putAway={askTo({ kind: 'cancel-sign-in', id: f.accountId })} mark={{ 'data-sign-in-failed': f.accountId }} />)}
             {adding
-                ? <AddAccountForm provider={provider} clouds={clouds} awsSetUp={awsSetUp} keys={keys} onKeepKey={onKeepKey} onCancel={() => setAdding(false)} onAdd={(action) => { setAdding(false); act(action); }} />
+                ? <AddAccountForm provider={provider} clouds={clouds} awsSetUp={awsSetUp} keys={keys} onKeepKey={onKeepKey} onCancel={() => setAdding(false)} onAdd={(action) => act(action).then(() => setAdding(false))} />
                 : <Button type="button" size="xs" variant="ghost" icon="plus" data-action="account-add" className="self-start" onClick={() => setAdding(true)}>Add account</Button>}
         </div>
     );
@@ -176,12 +185,12 @@ function AccountRow({ account, now, onSwitch, onAct, onKeepKey, replaceNow, onRe
         onReplaceShown?.();
     }, [replaceNow, keyed]);
     // A REFUSAL, WITH RETRY AND DISMISS, as in the popover (Tynn #1165). It stays until the row's next action, or Dismiss.
-    const [refused, setRefused] = useState<{ kind: AccountsAction['kind']; reason: string } | null>(null);
+    const [refused, setRefused] = useState<{ action: AccountsAction; reason: string } | null>(null);
     // Who is billed, asked before the switch (Tynn #1205).
     const [asking, setAsking] = useState<{ action: AccountsAction; question: PerUseQuestion } | null>(null);
     // Retry is what THIS drawing of the row would do: Forget refused for the active account looks again after a switch away.
     const refusedAction = useRef<AccountsAction | null>(null);
-    const refuse = (action: AccountsAction, reason: string) => { refusedAction.current = action; setRefused({ kind: action.kind, reason }); };
+    const refuse = (action: AccountsAction, reason: string) => { refusedAction.current = action; setRefused({ action, reason }); };
     const act = (action: AccountsAction) => {
         setRefused(null); if (!isYes(action)) setAsking(null);
         return onAct?.(action).finally(() => setAsking((now) => (now && isYes(action, now.action) ? null : now))).then((r) => { if (!r.ok && r.confirm) setAsking({ action, question: r.confirm }); else if (!r.ok) refuse(action, r.reason); else setRenaming(null); }, (e: unknown) => refuse(action, e instanceof Error ? e.message : String(e)));
@@ -191,10 +200,10 @@ function AccountRow({ account, now, onSwitch, onAct, onKeepKey, replaceNow, onRe
     const switchTo = (): unknown => (onAct ? act({ kind: 'switch', id: account.id }) : onSwitch?.(account.provider, chooseWords(account)));
     const forget = () => {
         const why = forgetRefusal(account);
-        if (why) { refuse({ kind: 'forget', id: account.id }, why); return; }
-        act({ kind: 'forget', id: account.id });
+        if (why) { refuse({ kind: 'forget', id: account.id }, why); return undefined; }
+        return act({ kind: 'forget', id: account.id });
     };
-    const retry = () => { const action = refusedAction.current; if (action?.kind === 'forget') forget(); else if (action) act(action); };
+    const retry = () => { const action = refusedAction.current; return action?.kind === 'forget' ? forget() : action ? act(action) : undefined; };
     // Only an account its provider SAID is signed out is said to be; one not asked yet has Switch, and the host asks (#2139).
     const signedOut = onAct !== undefined && account.live?.signedIn === false;
     // Codex's main account signs in again in Codex itself: here it would get a folder that takes its place (Tynn #1190).
@@ -217,13 +226,23 @@ function AccountRow({ account, now, onSwitch, onAct, onKeepKey, replaceNow, onRe
     // It takes a while: Claude Code is asked to sign out, and then whether it is. The row says so from the press.
     const [leaving, setLeaving] = useState(false);
     const run = (id: string) => {
-        if (id === 'sign-in') act({ kind: 'sign-in', id: account.id });
+        if (id === 'sign-in') return act({ kind: 'sign-in', id: account.id });
         else if (id === 'rename') { setRefused(null); setRenaming(account.label); }
-        else if (id === 'check-usage') act({ kind: 'read-usage', provider: account.provider, id: account.id, manual: true });
-        else if (id === 'forget') forget();
+        else if (id === 'check-usage') return act({ kind: 'read-usage', provider: account.provider, id: account.id, manual: true });
+        else if (id === 'forget') return forget();
         else if (id === 'replace-key') { setRefused(null); setReplacing(true); }
         else if (id === 'sign-out' && keyed && forgetRefusal(account) !== null) refuse({ kind: 'sign-out', id: account.id }, forgetRefusal(account)!);
-        else if (id === 'sign-out') { setLeaving(true); void Promise.resolve(act({ kind: 'sign-out', id: account.id })).finally(() => setLeaving(false)); }
+        else if (id === 'sign-out') {
+            setLeaving(true);
+            const left = Promise.resolve(act({ kind: 'sign-out', id: account.id }));
+            void left.finally(() => setLeaving(false));
+            return left;
+        }
+        return undefined;
+    };
+    const gone = pressOf({ kind: 'forget', id: account.id });
+    const asks: Readonly<Record<string, HostAsk>> = {
+        'sign-in': pressOf({ kind: 'sign-in', id: account.id }), 'check-usage': pressOf({ kind: 'read-usage', provider: account.provider, id: account.id }), forget: gone, 'sign-out': gone,
     };
     return (
         <li ref={place} data-settings-account={account.id} data-active={account.active ? 'true' : 'false'} className="flex min-w-0 flex-col gap-1 py-2 text-sm">
@@ -242,7 +261,7 @@ function AccountRow({ account, now, onSwitch, onAct, onKeepKey, replaceNow, onRe
                 {account.perUse ? <PerUseBadge perUse={account.perUse} /> : null}
                 {renaming !== null ? (
                     <span className="ml-auto flex items-center gap-1.5">
-                        <Button type="button" size="xs" data-action="account-rename-save" disabled={!renaming.trim()} onClick={() => act({ kind: 'rename', id: account.id, label: renaming.trim() })}>Save</Button>
+                        <HostButton action="accounts.rename" of={account.id} type="button" size="xs" data-action="account-rename-save" disabled={!renaming.trim()} run={() => act({ kind: 'rename', id: account.id, label: renaming.trim() })}>Save</HostButton>
                         <Button type="button" size="xs" variant="ghost" data-action="account-rename-cancel" onClick={() => setRenaming(null)}>Cancel</Button>
                     </span>
                 ) : signIn ? null : leaving ? (
@@ -250,9 +269,9 @@ function AccountRow({ account, now, onSwitch, onAct, onKeepKey, replaceNow, onRe
                 ) : (
                     <span className="ml-auto flex items-center gap-1.5">
                         {signedOut
-                            ? <Button type="button" size="xs" icon="log-in" data-action="account-sign-in" aria-label={`${signInWords(account)} to ${account.label}`} onClick={() => run('sign-in')}>{signInWords(account)}</Button>
+                            ? <HostButton action="accounts.sign-in" of={account.id} type="button" size="xs" icon="log-in" data-action="account-sign-in" aria-label={`${signInWords(account)} to ${account.label}`} run={() => run('sign-in')}>{signInWords(account)}</HostButton>
                             : !account.active ? <HostButton action="accounts.switch" of={account.id} type="button" size="xs" icon="arrow-right-left" data-action="account-switch" aria-label={`Switch to ${account.label}`} run={switchTo}>Switch</HostButton> : null}
-                        <RowMenu items={menu} onRun={(item) => run(item.id)} label={`More for ${account.label}`} />
+                        <RowMenu items={menu} asks={asks} onRun={(item) => run(item.id)} label={`More for ${account.label}`} />
                     </span>
                 )}
             </div>
@@ -271,9 +290,9 @@ function AccountRow({ account, now, onSwitch, onAct, onKeepKey, replaceNow, onRe
                 {account.usage?.state === 'failed' && !signedOut ? <UsageFailureNote code={account.usage.code} reason={account.usage.reason} provider={account.provider} /> : null}
                 {account.windows.map((w) => <span key={w.window} data-account-usage={w.window}><span className="text-[var(--fg-2)]">{w.window}</span> {usageWords(w, now)}</span>)}
             </div>
-            {failure ? <div className="pl-7 text-xs"><AccountFailure reason={failure.reason} of={failure.key} install={failure.install} installing={failure.installing} onInstall={() => act({ kind: 'install-program', key: failure.key })} setUp={failure.setUp} onSetUp={(names) => act({ kind: 'set-up-profile', key: failure.key, setUp: names })} onRetry={() => act(failure.retry)} onDismiss={() => act({ kind: 'cancel-sign-in', id: failure.accountId })} mark={{ 'data-sign-in-failed': failure.accountId }} /></div> : null}
+            {failure ? <div className="pl-7 text-xs"><AccountFailure reason={failure.reason} install={failure.install} installing={failure.installing} getIt={{ action: { kind: 'install-program', key: failure.key }, run: () => act({ kind: 'install-program', key: failure.key }) }} setUp={failure.setUp} setItUp={(names) => { const action: AccountsAction = { kind: 'set-up-profile', key: failure.key, setUp: names }; return { action, run: () => act(action) }; }} retry={{ action: failure.retry, run: () => act(failure.retry) }} putAway={{ action: { kind: 'cancel-sign-in', id: failure.accountId }, run: () => act({ kind: 'cancel-sign-in', id: failure.accountId }) }} mark={{ 'data-sign-in-failed': failure.accountId }} /></div> : null}
             {asking ? <div className="pl-7"><PerUseConfirm key={askedOf(asking.action)} question={asking.question} of={askedOf(asking.action)} onCancel={() => setAsking(null)} onConfirm={() => act(confirmedAction(asking.action))} /></div> : null}
-            {refused ? <div className="pl-7 text-xs"><AccountFailure reason={refused.reason} onRetry={retry} onDismiss={() => setRefused(null)} mark={{ 'data-account-refused': refused.kind }} /></div> : null}
+            {refused ? <div className="pl-7 text-xs"><AccountFailure reason={refused.reason} retry={{ action: refused.action, run: retry }} onDismiss={() => setRefused(null)} mark={{ 'data-account-refused': refused.action.kind }} /></div> : null}
         </li>
     );
 }

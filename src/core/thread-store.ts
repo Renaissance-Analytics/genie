@@ -1224,6 +1224,12 @@ const TASK = Buffer.from('"task":{');
 const TASKS = Buffer.from('"tasks":[');
 const CUT_WORK = Buffer.from('"cutWork":{');
 const PROMPT_KINDS = new Set(['run', 'message', 'prompt_delivery']);
+
+/** A row not in the file yet, as `readPromptRows` answers it; `null`: none of a prompt. */
+export function promptRowOf(message: JsonObject, at: string): HistoryRow | null {
+    const row = historyRow({ position: 0, message, recordedAt: at }, {});
+    return row === null || !PROMPT_KINDS.has(row.event.kind) || (row.event.kind === 'message' && !(row.event as { pending?: unknown }).pending) ? null : row;
+}
 const PENDING = Buffer.from('"pending":{');
 const KIND_RUN = Buffer.from('"kind":"run"');
 const KIND_DELIVERY = Buffer.from('"kind":"prompt_delivery"');

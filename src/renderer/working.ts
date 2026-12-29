@@ -28,7 +28,7 @@ export const NO_ANSWER_MS = 30_000;
  */
 export class Working {
     /** What runs, by key; `late` once NO_ANSWER_MS went by without an answer. */
-    readonly #on = new Map<string, Press & { late: boolean }>();
+    readonly #on = new Map<string, Press & { late: boolean; readonly wait: () => void }>();
     readonly #failed = new Map<string, Press & { reason: string }>();
     /** The buttons on screen, by key, in the order they came. */
     readonly #drawn = new Map<string, string[]>();
@@ -39,10 +39,10 @@ export class Working {
     start(key: string, send: (theirs: Theirs) => unknown, press: Press = {}): boolean {
         const running = this.#on.get(key);
         if (running && !(press.again && running.late)) return false;
-        const run = { ...press, late: false };
-        this.#on.set(key, run);
         let waited: ReturnType<typeof setTimeout> | undefined;
-        const wait = () => { waited = setTimeout(() => { run.late = true; this.#emit(); }, NO_ANSWER_MS); };
+        const wait = () => { clearTimeout(waited); waited = setTimeout(() => { run.late = true; this.#emit(); }, NO_ANSWER_MS); };
+        const run = { ...press, late: false, wait };
+        this.#on.set(key, run);
         wait();
         this.#failed.delete(key);
         this.#emit();
@@ -61,13 +61,16 @@ export class Working {
         return true;
     }
 
+    /** The host said it was at this until now: the wait for its answer starts again. */
+    heard(key: string): void { const run = this.#on.get(key); if (run) { run.late = false; run.wait(); this.#emit(); } }
+
     /** The host spoke: a press whose outcome it shows is over, and so is why one was refused. `at`: which computer spoke. */
     look(says: HostSays, at = ''): void {
         const before = this.#said.get(at) ?? null;
         // Each part of the window passes on what it reads; what it does not name stays as it was.
         const now: HostSays = { ...before, ...Object.fromEntries(Object.entries(says).filter(([, said]) => said !== undefined)) };
         this.#said.set(at, now);
-        let ended = false;
+        let ended = now.atWork !== before?.atWork;
         for (const kept of [this.#on, this.#failed]) for (const [key, press] of kept) if ((press.at ?? '') === at && press.over?.(before, now)) { kept.delete(key); ended = true; }
         if (ended) this.#emit();
     }
@@ -90,6 +93,8 @@ export class Working {
     }
 
     on(key: string): boolean { return this.#on.has(key); }
+    /** The host says it is at it (HostSays.atWork), whoever asked. `at`: which computer's. */
+    theirs(action: string, of: string, at = ''): boolean { return this.#said.get(at)?.atWork?.some((w) => w.action === action && w.of === of) === true; }
     /** No answer came for NO_ANSWER_MS, and none has since. */
     late(key: string): boolean { return this.#on.get(key)?.late === true; }
     /** The person read why it failed and put it away. */

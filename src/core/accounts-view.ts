@@ -61,6 +61,8 @@ export interface StillOnAccount {
     readonly after?: MoveAfter;
     /** They follow when they are quiet: Genie went back by itself (Tynn #1428). */
     readonly whenQuiet?: true;
+    /** They do nothing now and move with their next work (Tynn #1480). */
+    readonly withWork?: true;
     /** It cannot move to the active account: why, in plain words (Restart then starts it fresh, a new conversation). */
     readonly stays?: string;
 }
@@ -90,6 +92,8 @@ export interface AccountsSnapshot {
     readonly offers: readonly SwitchOffer[];
     /** The Claude sign-ins running now (Tynn #1011): in the browser, or waiting for a code the CLI asked for. Never a code. */
     readonly signIns?: readonly import('./claude-accounts.js').ClaudeSignInView[] | undefined;
+    /** What the host is doing with them now, for every window's buttons (Tynn #1285); absent from an older host. */
+    readonly atWork?: readonly import('./at-work.js').AtWork[] | undefined;
     /** The Claude sign-ins that did not finish (Tynn #1160), each with its reason and Retry; absent from an older host. */
     readonly signInFailures?: readonly import('./claude-accounts.js').ClaudeSignInFailure[] | undefined;
     /** Tynn #752: this host can add a Claude account on somebody's cloud. Absent from an older one. */

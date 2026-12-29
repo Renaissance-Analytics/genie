@@ -198,8 +198,8 @@ describe('the form (Tynn #1462)', () => {
 
 describe('at the failure (Tynn #1462)', () => {
     const draw = (setUp: NonNullable<ClaudeSignInFailure['setUp']>) => {
-        const onSetUp = vi.fn(async () => ({ ok: true })), onRetry = vi.fn();
-        act(() => root.render(<AccountFailure reason="made-up words" of="cloud:Work account" setUp={setUp} onSetUp={onSetUp} onRetry={onRetry} onDismiss={() => {}} mark={{}} />));
+        const onSetUp = vi.fn(async (_names: AwsSetUp) => ({ ok: true })), onRetry = vi.fn();
+        act(() => root.render(<AccountFailure reason="made-up words" setUp={setUp} setItUp={(names) => ({ action: { kind: 'set-up-profile', key: 'cloud:Work account', setUp: names }, run: () => onSetUp(names) })} retry={{ action: { kind: 'sign-in', id: 'account_1' }, run: onRetry }} onDismiss={() => {}} mark={{}} />));
         return { onSetUp, onRetry };
     };
     it('the four names, and one press that sets it up and signs in', async () => {

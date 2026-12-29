@@ -15,7 +15,8 @@
  *   U5 "Check usage now" on Aux reads Aux at once (shot 04)
  *   U6 (Tynn #1248) its call runs for longer than 30 seconds, so it is ended and atlas moves by itself, on its thread: the banner goes,
  *      the header says On Main, the chat says each step, and it carries on with no message from the person (shot 05)
- *   U7 Switch back to Aux, whose folder cannot lead to the chats (a file is in the way): atlas STAYS on Main and says why, in its
+ *   U7 Switch back to Aux, whose folder cannot lead to the chats (a file is in the way): atlas does nothing, so it switches with its next
+ *      message (Tynn #1480); given one, it STAYS on Main and says why, in its
  *      header, its chat line and the panel (shots 06, 07), never "switching"
  *   U9 (Tynn #1131) at 1000 and 760 px wide the header's account line and its buttons stay inside the page (shots 10)
  *   U8 Restart on Aux now asks first: a new chat (shot 08); Confirm starts atlas fresh on Aux, no --resume, with what Genie
@@ -222,6 +223,22 @@ try {
     await click(CHIP); await sleep(300);
     await shot('05-on-main-by-itself');
 
+    const call = async (fn, ...args) => {
+        const frame = await callFunction(async (m, p) => { try { return { result: await page.send(m, p) }; } catch (e) { return { error: { message: e.message } }; } }, fn, args);
+        if (frame?.error) throw new Error(frame.error.message);
+        if (frame?.result?.exceptionDetails) throw new Error(frame.result.exceptionDetails.exception?.description ?? 'page exception');
+        return frame?.result?.result?.value;
+    };
+    const focusOn = (field) => { const f = document.querySelector(field); f?.focus(); return Boolean(f) && document.activeElement === f; };
+    const pressSend = (button) => { const b = document.querySelector(button); if (!b || b.disabled) return false; b.click(); return true; };
+    const say = async (words) => {
+        await until('the composer', () => call(focusOn, FIELD), 30_000);
+        await page.send('Input.insertText', { text: words });
+        return call(pressSend, `${BOX} [data-react-fancy-prompt-input-send]`);
+    };
+    /** The header of an agent that does nothing: it moves with its next work (Tynn #1480). */
+    const waitsForWork = (label) => maybe('it waits for work', () => call((words) => document.querySelector('[data-agent-runs-on]')?.textContent.trim() === words, `Switching to ${label} with its next work`), 40_000);
+
     // U7: back to Aux, with a file where its folder leads to the chats: Genie cannot look for atlas's there, so it stays, and says why.
     // A link is taken off as a link (a junction on Windows with rmdir), never what it leads to.
     try { unlinkSync(auxChats); } catch { rmdirSync(auxChats); }
@@ -229,6 +246,10 @@ try {
     if (!(await page.evaluate(`Boolean(document.querySelector(${q(POP)}))`))) await click(CHIP);
     await until('the popover (U7)', () => page.evaluate(`Boolean(document.querySelector(${q(POP)}))`), 10_000);
     check('U7a', await press(`${POP} [data-account="${AUX}"] [data-action="account-switch"]`), 'Switch on Aux takes a click');
+    check('U7e', await waitsForWork('Aux'), 'it does nothing, so it switches with its next work', await text('[data-agent-runs-on]'));
+    await click(CHIP); await sleep(300);
+    await say('U1480 before it stays');
+    if (!(await call((sel) => Boolean(document.querySelector(sel)), POP))) await click(CHIP);
     const WHY = 'Genie could not look for its chat on this computer';
     const staysBanner = await maybe('the stays banner', async () => { const t = await text(`${POP} [data-accounts-still-on]`); return t && t.includes('stays on Main') ? t : null; }, 60_000);
     check('U7b', (staysBanner ?? '').includes(`1 agent stays on Main: ${WHY}`) && !(staysBanner ?? '').includes('switching') && (staysBanner ?? '').includes('Restart on Aux now'), 'the panel: 1 agent stays on Main, and why; Restart on Aux now', staysBanner);
@@ -243,18 +264,10 @@ try {
     // U9 (Tynn #1131): in a narrow window the header's account line stays on screen. Its words truncate (all of them in its
     // tooltip) and its buttons wrap whole onto the next line: nothing ends past the agent page's right edge. The page code
     // runs as a fixed function with its values as arguments (scripts/cdp-call.mjs).
-    const call = async (fn, ...args) => {
-        const frame = await callFunction(async (m, p) => { try { return { result: await page.send(m, p) }; } catch (e) { return { error: { message: e.message } }; } }, fn, args);
-        if (frame?.error) throw new Error(frame.error.message);
-        if (frame?.result?.exceptionDetails) throw new Error(frame.result.exceptionDetails.exception?.description ?? 'page exception');
-        return frame?.result?.result?.value;
-    };
     const measureBar = (runsOn) => {
         const box = (s) => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return { left: Math.round(b.left), right: Math.round(b.right), top: Math.round(b.top), width: Math.round(b.width) }; };
         return { page: box('[data-surface="agent"]'), words: box(`[data-agent-runs-on="${runsOn}"]`), restart: box('[data-surface="agent"] [data-action="move-now"]'), more: box('[data-surface="agent"] [data-action="agent-more"]') };
     };
-    const focusOn = (field) => { const f = document.querySelector(field); f?.focus(); return Boolean(f) && document.activeElement === f; };
-    const pressSend = (button) => { const b = document.querySelector(button); if (!b || b.disabled) return false; b.click(); return true; };
     for (const width of [1000, 760]) {
         await page.send('Emulation.setDeviceMetricsOverride', { width, height: 760, deviceScaleFactor: 1, mobile: false });
         await sleep(800);
@@ -309,27 +322,21 @@ try {
     // U10 (Tynn #1244): the file is gone. To Main and back to Aux, on its own chat each time: the machine's, not an account's.
     unlinkSync(auxChats);
     const launches = () => calls().filter((c) => !c.probe && c.args.includes('--print'));
-    const say = async (words) => {
-        await until('the composer', () => call(focusOn, FIELD), 30_000);
-        await page.send('Input.insertText', { text: words });
-        return call(pressSend, `${BOX} [data-react-fancy-prompt-input-send]`);
-    };
     const has = (selector) => Boolean(document.querySelector(selector));
-    const switchTo = async (id) => {
+    const switchTo = async (id, label, words) => {
         if (!(await call(has, POP))) await click(CHIP);
         await until('Switch', () => press(`${POP} [data-account="${id}"] [data-action="account-switch"]`), 30_000);
-        const there = await maybe('atlas there', () => call(has, `[data-agent-runs-on="${id}"]:not([data-stays]):not([data-moves-to]):not([data-restarting])`), 90_000);
+        const waited = await waitsForWork(label);
         await click(CHIP); await sleep(300);
-        return there;
+        await say(words);
+        return Boolean(await maybe('atlas there', () => call(has, `[data-agent-runs-on="${id}"]:not([data-stays]):not([data-moves-to]):not([data-restarting])`), 90_000)) && waited;
     };
     const resumedIn = (from, where) => maybe('atlas resumed', async () => launches().slice(from).find((c) => c.dir === where && c.args.includes('--resume') && c.args[c.args.indexOf('--resume') + 1] === SESSION) ?? null, 60_000);
     let from = launches().length;
-    check('U10a', await switchTo(MAIN), 'atlas moved to Main by itself');
-    await say('U1244 on Main');
+    check('U10a', await switchTo(MAIN, 'Main', 'U1244 on Main'), 'atlas moved to Main with its next message');
     check('U10b', await resumedIn(from, null), 'on its own chat there (--resume)', launches().slice(from).map((c) => [c.dir, c.args.slice(0, 6).join(' ')]));
     from = launches().length;
-    check('U10c', await switchTo(AUX), 'and back to Aux by itself: it does not stay');
-    await say('U1244 on Aux');
+    check('U10c', await switchTo(AUX, 'Aux', 'U1244 on Aux'), 'and back to Aux with the next one: it does not stay');
     check('U10d', await resumedIn(from, auxDir), 'on its own chat there too (--resume), in Aux\'s folder', launches().slice(from).map((c) => [c.dir, c.args.slice(0, 6).join(' ')]));
     await eachOnce('U12b', 'after the switches');
     check('U10e', linked(), 'whose folder leads to the machine\'s chats again');

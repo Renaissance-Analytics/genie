@@ -7,6 +7,7 @@ import type { AgentId } from '../src/core/identity.js';
 import { WINDOW_ENGINE_INVENTORY } from '../src/core/ipc-inventory.js';
 import { memoryPair } from '../src/core/line-transport.js';
 import { MCP_RECOVERY_ATTEMPTS, MCP_RECOVERY_SPACING_MS, type McpServerReport } from '../src/core/mcp-missing.js';
+import { ServerWaits, type ToolServer } from '../src/main/mcp-server-waits.js';
 import { SessionEngineClient } from '../src/main/session-engine-client.js';
 import { SessionEngineServer } from '../src/main/session-engine-server.js';
 
@@ -31,10 +32,16 @@ const AGENT_A = 'agent_a' as AgentId;
 interface Recovery { heard(agentId: string, reports: readonly McpServerReport[]): void; dispose(): void }
 interface RecoveryPorts {
     notice(agentId: string, text: string): void;
+    back(agentId: string): void;
     restart(agentId: string): Promise<unknown>;
     noteSeen(agentId: string, names: readonly string[]): void;
     now(): number;
     later(run: () => void, ms: number): () => void;
+    readonly waits: ServerWaits;
+    serverOf(agentId: string, name: string): ToolServer | null;
+    inTurn(agentId: string): boolean;
+    runOf(agentId: string): number | null;
+    between(agentId: string, afterMs: number): Promise<boolean>;
 }
 /** Dynamic: new in this step, so each case goes red on its own. */
 const recoveryModule = async () => { const file: string = '../src/main/host-mcp-recovery.js'; return import(file) as Promise<{ hostMcpRecovery: (ports: RecoveryPorts) => Recovery; withMcpRecovery: <Id extends string>(pass: (agentId: Id, reports: readonly McpServerReport[]) => void, recovery: Recovery) => (agentId: Id, reports: readonly McpServerReport[]) => void }>; };
@@ -48,15 +55,23 @@ function fixture() {
     const restarts: string[] = [];
     const seen: Array<[string, readonly string[]]> = [];
     const timers: Array<{ at: number; run: () => void; live: boolean }> = [];
+    const later = (run: () => void, ms: number) => { const t = { at: clock + ms, run, live: true }; timers.push(t); return () => { t.live = false; }; };
     const ports: RecoveryPorts = {
         notice: (id, text) => { notices.push([id, text]); },
+        back: () => {},
         restart: async (id) => { restarts.push(id); },
         noteSeen: (id, names) => { seen.push([id, names]); },
         now: () => clock,
-        later: (run, ms) => { const t = { at: clock + ms, run, live: true }; timers.push(t); return () => { t.live = false; }; },
+        later,
+        // No turn is under way, and no server is asked: test/tools-back-1483.test.ts has those.
+        waits: new ServerWaits({ post: () => Promise.reject(new Error('nothing is asked here')), now: () => clock, later, random: () => 0 }),
+        serverOf: () => null, inTurn: () => false, between: () => Promise.resolve(true),
+        // Every restart is another run, which reports for itself.
+        runOf: () => restarts.length,
     };
-    const advance = (ms: number) => { clock += ms; for (const t of timers) if (t.live && t.at <= clock) { t.live = false; t.run(); } };
-    return { ports, notices, restarts, seen, timers, advance };
+    const settled = async () => { for (let i = 0; i < 25; i += 1) await Promise.resolve(); };
+    const advance = async (ms: number) => { clock += ms; for (const t of timers) if (t.live && t.at <= clock) { t.live = false; t.run(); } await settled(); };
+    return { ports, notices, restarts, seen, timers, advance, settled };
 }
 
 describe('genie-host recovers a session that came up without its genie or tynn server (genie#1202)', () => {
@@ -65,9 +80,10 @@ describe('genie-host recovers a session that came up without its genie or tynn s
         const f = fixture();
         const r = hostMcpRecovery(f.ports);
         r.heard('agent_a', [ok('genie'), failed('tynn')]);
+        await f.settled();
         expect(f.restarts).toEqual(['agent_a']);
         expect(f.notices).toHaveLength(1);
-        expect(f.notices[0]![1]).toMatch(/without tynn \(failed: tools\/list timed out\)[\s\S]*restarting it on the same conversation[\s\S]*attempt 1 of 2/);
+        expect(f.notices[0]![1]).toMatch(/without tynn \(failed: tools\/list timed out\)[\s\S]*restarts it on the same conversation[\s\S]*attempt 1 of 2/);
         expect(f.seen).toEqual([['agent_a', ['genie', 'tynn']]]);
     });
 
@@ -76,10 +92,12 @@ describe('genie-host recovers a session that came up without its genie or tynn s
         const f = fixture();
         const r = hostMcpRecovery(f.ports);
         r.heard('agent_a', [failed('genie')]);
+        await f.settled();
         r.heard('agent_a', [failed('genie')]);
+        await f.settled();
         expect(f.restarts).toEqual(['agent_a']);
         expect(f.timers.filter((t) => t.live)).toHaveLength(1);
-        f.advance(MCP_RECOVERY_SPACING_MS);
+        await f.advance(MCP_RECOVERY_SPACING_MS);
         expect(f.restarts).toEqual(['agent_a', 'agent_a']);
         expect(f.notices.at(-1)![1]).toMatch(/attempt 2 of 2/);
     });
@@ -89,13 +107,17 @@ describe('genie-host recovers a session that came up without its genie or tynn s
         const f = fixture();
         const r = hostMcpRecovery(f.ports);
         r.heard('agent_a', [failed('genie')]);
+        await f.settled();
         r.heard('agent_a', [failed('genie')]);
+        await f.settled();
         r.heard('agent_a', [ok('genie'), ok('tynn')]);
+        await f.settled();
         // Cancelled, not left to fire later on a report that is no longer the latest.
         expect(f.timers.filter((t) => t.live)).toHaveLength(0);
-        f.advance(MCP_RECOVERY_SPACING_MS);
+        await f.advance(MCP_RECOVERY_SPACING_MS);
         expect(f.restarts).toEqual(['agent_a']);
         r.heard('agent_a', [failed('tynn')]);
+        await f.settled();
         expect(f.restarts).toEqual(['agent_a', 'agent_a']);
         expect(f.notices.at(-1)![1]).toMatch(/attempt 1 of 2/);
     });
@@ -104,7 +126,7 @@ describe('genie-host recovers a session that came up without its genie or tynn s
         const { hostMcpRecovery } = await recoveryModule();
         const f = fixture();
         const r = hostMcpRecovery(f.ports);
-        for (let i = 0; i < 4; i++) { r.heard('agent_a', [failed('tynn')]); f.advance(MCP_RECOVERY_SPACING_MS); }
+        for (let i = 0; i < 4; i++) { r.heard('agent_a', [failed('tynn')]); await f.settled(); await f.advance(MCP_RECOVERY_SPACING_MS); }
         expect(f.restarts).toHaveLength(MCP_RECOVERY_ATTEMPTS);
         expect(f.notices.filter(([, t]) => /stopped retrying/.test(t))).toHaveLength(1);
     });
@@ -114,7 +136,9 @@ describe('genie-host recovers a session that came up without its genie or tynn s
         const f = fixture();
         const r = hostMcpRecovery(f.ports);
         r.heard('agent_a', [ok('genie'), ok('tynn'), failed('someone-elses')]);
+        await f.settled();
         r.heard('agent_b', [{ name: 'tynn', status: 'pending' } as McpServerReport]);
+        await f.settled();
         expect({ restarts: f.restarts, notices: f.notices }).toEqual({ restarts: [], notices: [] });
         expect(f.seen.map(([id]) => id)).toEqual(['agent_a', 'agent_b']);
     });
@@ -124,9 +148,11 @@ describe('genie-host recovers a session that came up without its genie or tynn s
         const f = fixture();
         const r = hostMcpRecovery(f.ports);
         r.heard('agent_a', [failed('genie')]);
+        await f.settled();
         r.heard('agent_a', [failed('genie')]);
+        await f.settled();
         r.dispose();
-        f.advance(MCP_RECOVERY_SPACING_MS);
+        await f.advance(MCP_RECOVERY_SPACING_MS);
         expect(f.restarts).toEqual(['agent_a']);
     });
 });
@@ -141,6 +167,7 @@ describe('with NO window connected, the host still recovers (the gap this closes
         const f = fixture();
         const onMcpServers = withMcpRecovery(server.hostOptions().onMcpServers, hostMcpRecovery(f.ports));
         expect(() => onMcpServers(AGENT_A, [failed('tynn')])).not.toThrow();
+        await f.settled();
         expect(f.restarts).toEqual(['agent_a']);
     });
 

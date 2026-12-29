@@ -68,9 +68,13 @@ describe('the folded title', () => {
     };
 
     it('in the pop-up: two lines at most, never cut at the edge', () => {
-        const { button, label } = title(drawNoticeToasts([update()], NOW));
-        expect(button).not.toContain('truncate');
-        expect(label).toContain('line-clamp-2');
+        // Plain words, no button (Tynn #1435): "Show all" beside it opens it.
+        const found = [...drawNoticeToasts([update()], NOW).matchAll(/<([a-z]+)[^>]*data-deck-preview="[^"]*"[^>]*>/g)];
+        expect(found.map((m) => m[1])).toEqual(['span']);
+        const classes = (/class="([^"]*)"/.exec(found[0]![0])?.[1] ?? '').split(' ');
+        expect(classes).not.toContain('truncate');
+        expect(classes).toContain('line-clamp-2');
+        expect(classes).toContain('[overflow-wrap:anywhere]');
     });
 
     it('CONTROL: on the Deck it stays one line', () => {

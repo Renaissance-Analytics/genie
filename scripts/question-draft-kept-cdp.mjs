@@ -392,6 +392,14 @@ try {
     check('20. the agent is told which version was answered, with its wording and the pick', old !== null && /at version 2 now/.test(old) && /Which cache should the preview use\?/.test(old) && /Memory/.test(old) && old.includes(moved.want.text), old);
 
     // A CARD THAT LEAVES DOES NOT MOVE THE PAGE: at the end of it, everything slid down by the card's height, under the next press.
+    // Only a page with something under the cards has room to scroll (Tynn #1435), so the window is as low as puts this row's end there, on every system.
+    const low = await main.evaluate((sel) => {
+        const scroller = document.querySelector('[data-surface="dashboard"]').closest('main'), row = document.querySelector(sel);
+        const end = row.getBoundingClientRect().bottom + scroller.scrollTop - scroller.getBoundingClientRect().top;
+        return { width: window.innerWidth, height: Math.round(window.innerHeight - scroller.clientHeight + end + 24) };
+    }, REGION_ROW);
+    await main.send('Emulation.setDeviceMetricsOverride', { ...low, deviceScaleFactor: 0, mobile: false });
+    await sleep(500);
     await cardsUp([['Region', regionId], ['Region', regionId]]);
     const page = (go) => main.evaluate((sel, act) => {
         const scroller = document.querySelector('[data-surface="dashboard"]').closest('main');
@@ -400,8 +408,10 @@ try {
         return new Promise((done) => setTimeout(() => done({ note: Math.round(document.querySelector(sel).getBoundingClientRect().top), scrolled: Math.round(scroller.scrollTop), cards: document.querySelectorAll('[data-alert-toast]').length }), 400));
     }, `${REGION_ROW} [data-question-note="0"]`, go);
     await sleep(1_500);
-    const slide = proof.seen.slide = { with: await page('end'), without: await page('cards') };
+    const slide = proof.seen.slide = { low, with: await page('end'), without: await page('cards') };
     check('20b. the cards leave, and the page stays where it is', slide.with.cards > 0 && slide.without.cards === 0 && slide.with.scrolled > 0 && slide.with.note === slide.without.note, slide);
+    await main.send('Emulation.clearDeviceMetricsOverride');
+    await sleep(500);
 
     await watchRow(REGION_ROW);
     check('21. the cursor is in the other question\'s note', await click(main, `${REGION_ROW} [data-question-note="0"]`));

@@ -24,13 +24,13 @@ export function KeyField({ label, value, onValue, autoFocus = false }: { readonl
 }
 
 /** Sends a key once, and keeps what was typed when it was refused: the reason, or `null`. `true`: it is kept. */
-export function useKeepKey(onKeepKey: OnKeepKey | undefined, kept: (id: string) => void) {
+export function useKeepKey(onKeepKey: OnKeepKey | undefined, kept: (id: string) => unknown) {
     const [reason, setReason] = useState<string | null>(null);
     const send = async (request: AccountKeyRequest, key: string): Promise<void> => {
         setReason(null);
         let answer: KeepKeyResult;
         try { answer = await onKeepKey?.(request, key) ?? { ok: false, reason: 'Genie cannot keep a key here.' }; } catch (error) { answer = { ok: false, reason: error instanceof Error ? error.message : String(error) }; }
-        if (answer.ok) kept(answer.id); else setReason(answer.reason);
+        if (answer.ok) await kept(answer.id); else setReason(answer.reason);
     };
     return { reason, send };
 }

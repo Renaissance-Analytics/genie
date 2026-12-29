@@ -7,11 +7,14 @@ import { parseAst } from 'vite';
  * where asking begins; a function that makes one carries it, and so does a component's prop that is given such a function, as
  * far down as it is handed. A Button whose press calls one of those asks the host.
  *
- * - `shown`: an HostButton (its name is on src/core/host-actions.ts).
+ * - `shown`: a HostButton or a HostChoice (its name is on src/core/host-actions.ts).
  * - `loading`: a Button that draws its own work with Fancy's `loading`.
  * - `not-yet`: neither. test/host-actions-1285.test.ts holds their number, per file, to one that may only go down.
+ *
+ * Three kinds: a `button` (a menu's and a sidebar's item too), a `form` that is sent, also with Enter, and a `choice`: a switch, a
+ * checkbox or a list that asks the host when it is changed.
  */
-export interface Asking { file: string; line: number; label: string; how: 'shown' | 'loading' | 'not-yet'; asks: string }
+export interface Asking { file: string; line: number; label: string; kind: 'button' | 'form' | 'choice'; how: 'shown' | 'loading' | 'not-yet'; asks: string }
 
 type N = { type: string; start: number; end: number; [k: string]: unknown };
 const isN = (v: unknown): v is N => !!v && typeof v === 'object' && typeof (v as N).type === 'string';
@@ -21,7 +24,12 @@ const some = (n: N, test: (x: N) => boolean): boolean => test(n) || kids(n).some
 /** The bridge, by the names it goes by, and the window's one way to ask (use-features.ts, Tynn #1459); a call on anything of it asks the host. */
 const BRIDGE = new Set(['bridge', 'resolvedBridge', 'ownBridge', 'localBridge', 'shownHost', 'updates']);
 /** Reads and moves inside this window: pressing them starts nothing on the host. */
-const HARMLESS = /^(?:onNavigate|navigate|set[A-Z]\w*|on[A-Z]\w*Change|onClose|onToggle|subscribe\w*|on[A-Z]\w*Bounds)$/;
+const HARMLESS = /^(?:onNavigate|navigate|set[A-Z]\w*|onOpenChange|onClose|onToggle|subscribe\w*|on[A-Z]\w*Bounds|onCancelDelete|onCancelUnmount|onOpenSettings)$/;
+
+const SETS = /^set[A-Z]/;
+
+/** What a switch, a checkbox or a list calls when it is changed. */
+const CHANGED = /^on(?!Open)(?:[A-Z][A-Za-z]*)?Change$|^onSelect$/;
 
 /** `a?.b!.c` as its names from the root: ['a', 'b', 'c']. */
 function path(n: unknown): string[] {
@@ -76,6 +84,10 @@ export function scanAsking(files: ReadonlyMap<string, string>): Asking[] {
     const asks = new Map<string, Map<string, string>>([...components.keys()].map((k) => [k, new Map()]));
     let moved = true;
     const found = new Map<string, Asking>();
+    const add = (c: Component, open: N, attrs: ReadonlyMap<string, N | null>, kind: Asking['kind'], asked: string, how: Asking['how']) => {
+        const text = files.get(c.file)!, said = attrs.get('data-action') ?? attrs.get('action') ?? attrs.get('aria-label') ?? attrs.get('data-form') ?? attrs.get('label');
+        found.set(`${c.file}:${open.start}`, { file: c.file, line: text.slice(0, open.start).split('\n').length, asks: asked, label: said ? text.slice(said.start, said.end).slice(0, 60) : '', kind, how });
+    };
     const pass = (last: boolean) => {
         for (const c of components.values()) {
             const mine = asks.get(`${c.file}#${c.name}`)!;
@@ -85,8 +97,10 @@ export function scanAsking(files: ReadonlyMap<string, string>): Asking[] {
                 const p = path(n);
                 if (p.length === 0) return null;
                 const end = p[p.length - 1]!;
+                // `bridge.agents.setMode` asks the host, and so does a function of this component's own that is called `setMode`.
+                if (BRIDGE.has(p[0]!) && p.length > 1) return HARMLESS.test(end) && !SETS.test(end) ? null : p.join('.');
+                if (p.length === 1 && SETS.test(end) && names.has(end)) return names.get(end)!;
                 if (HARMLESS.test(end)) return null;
-                if (BRIDGE.has(p[0]!) && p.length > 1) return p.join('.');
                 if (names.has(p[0]!)) return names.get(p[0]!)!;
                 if ((p[0] === c.all || p[0] === c.rest) && p.length > 1 && mine.has(p[1]!)) return mine.get(p[1]!)!;
                 return null;
@@ -123,7 +137,7 @@ export function scanAsking(files: ReadonlyMap<string, string>): Asking[] {
                 if (x.type === 'FunctionDeclaration' && isN(x.id)) own.push([String(x.id.name), x]);
                 return false;
             });
-            for (let more = true; more;) { more = false; for (const [name, init] of own) if (!names.has(name) && !HARMLESS.test(name)) { const r = carried(init); if (r) { names.set(name, r); more = true; } } }
+            for (let more = true; more;) { more = false; for (const [name, init] of own) if (!names.has(name) && (!HARMLESS.test(name) || (SETS.test(name) && isFn(init)))) { const r = carried(init); if (r) { names.set(name, r); more = true; } } }
             some(c.fn.body as N, (x) => {
                 if (x.type !== 'JSXElement') return false;
                 const open = x.openingElement as N, tag = isN(open.name) && (open.name as N).type === 'JSXIdentifier' ? String((open.name as N).name) : '';
@@ -147,13 +161,19 @@ export function scanAsking(files: ReadonlyMap<string, string>): Asking[] {
                 if (last && (item || tag === 'Button' || tag === 'button' || tag === 'HostButton')) {
                     const what = carried(attrs.get(tag === 'HostButton' ? 'run' : 'onClick'));
                     if (what !== null || tag === 'HostButton') {
-                        const text = files.get(c.file)!, said = attrs.get('data-action') ?? attrs.get('action') ?? attrs.get('aria-label');
-                        found.set(`${c.file}:${open.start}`, {
-                            file: c.file, line: text.slice(0, open.start).split('\n').length, asks: what ?? '',
-                            label: said ? text.slice(said.start, said.end).slice(0, 60) : '',
-                            how: tag === 'HostButton' ? 'shown' : attrs.has('loading') ? 'loading' : 'not-yet',
-                        });
+                        add(c, open, attrs, 'button', what ?? '', tag === 'HostButton' ? 'shown' : attrs.has('loading') ? 'loading' : 'not-yet');
                     }
+                }
+                // Sent by its button or with Enter; its button draws the work.
+                if (last && tag === 'form') {
+                    const what = carried(attrs.get('onSubmit'));
+                    if (what !== null) add(c, open, attrs, 'form', what, some(x, (q) => q.type === 'JSXAttribute' && isN(q.name) && q.name.name === 'loading') ? 'loading' : 'not-yet');
+                }
+                // One of this renderer's own components hands it on: what it draws is what is counted.
+                if (last && tag === 'HostChoice') add(c, open, attrs, 'choice', carried(attrs.get('run')) ?? '', 'shown');
+                if (last && tag !== 'form' && tag !== 'HostChoice' && !target) for (const [k, v] of attrs) if (CHANGED.test(k)) {
+                    const what = carried(v);
+                    if (what !== null) { add(c, open, attrs, 'choice', what, attrs.has('aria-busy') ? 'loading' : 'not-yet'); break; }
                 }
                 return false;
             });

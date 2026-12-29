@@ -270,7 +270,7 @@ export function GenieMailPageView(p: GenieMailPageViewProps) {
                     {a.why === null ? null : <Button type="button" size="xs" variant="ghost" icon="x" data-action="mail-emptying-dismiss" aria-label="Dismiss" title="Dismiss" onClick={() => away.end(a.run)} />}
                 </div>
             ))}
-            {whole !== null ? <div className="min-h-0 flex-1 overflow-y-auto pb-[var(--toast-clear,0px)]">{whole}</div> : (
+            {whole !== null ? <div className="min-h-0 flex-1 overflow-y-auto">{whole}</div> : (
                 <div className="flex min-h-0 flex-1">
                     <div data-mail-list="" className={`${p.openId === null ? 'flex' : 'hidden @[1020px]:flex'} min-h-0 w-full min-w-0 flex-col border-[var(--border-1)] @[1020px]:w-[40%] @[1020px]:max-w-[380px] @[1020px]:shrink-0 @[1020px]:border-r`}>
                         {tools ? <Shows all={list?.total ?? 0} groups={groups!} tools={tools} /> : null}
@@ -284,7 +284,7 @@ export function GenieMailPageView(p: GenieMailPageViewProps) {
                             </div>
                         ) : null}
                         {coming ? none : (
-                            <ul className="min-h-0 flex-1 overflow-y-auto pb-[var(--toast-clear,0px)]">
+                            <ul className="min-h-0 flex-1 overflow-y-auto">
                                 {items.map((item) => <li key={item.id}><Row item={item} open={item.id === p.openId} now={p.now} tick={tools?.ticks?.has(item.id)} onOpen={tools?.ticks ? tools.onTick : p.onOpen} /></li>)}
                             </ul>
                         )}

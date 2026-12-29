@@ -1,7 +1,10 @@
 import { Button, Icon } from '@particle-academy/react-fancy';
 import { useEffect, useReducer, useRef } from 'react';
-import { noticeClass, type DeckItem } from '../../core/deck.js';
+import { deckPreview, noticeClass, type DeckItem } from '../../core/deck.js';
 import { EMPTY_NOTICES, NOTICE_INFO_MS, noticeReducer, noticeView, type NoticeStackView } from '../../core/genie-notices.js';
+import { CARD_HEIGHT } from '../../core/approval-toasts.js';
+import { personText } from '../../core/person-text.js';
+import { ToastFold } from '../toast-fold.js';
 import { DeckRow, type RowProps } from './DeckRow.js';
 
 /**
@@ -15,19 +18,21 @@ import { DeckRow, type RowProps } from './DeckRow.js';
 export function NoticeToastStack({ view, row, onExpand }: { view: NoticeStackView; row: RowProps; onExpand: (on: boolean) => void }) {
     if (view.total === 0) return null;
     return (
-        <div data-notice-toasts="" data-total={view.total} role="region" aria-label={`Genie notices: ${view.total}`} className="pointer-events-none flex flex-col-reverse gap-2">
+        <div data-notice-toasts="" data-total={view.total} role="region" aria-label={`Genie notices: ${view.total}`} className="pointer-events-none flex shrink-0 flex-col-reverse gap-2 has-[[data-toast-fold=card]]:-order-1">
             {view.shown.map((item) => {
                 const action = noticeClass(item) === 'action';
                 return (
-                    <div key={item.id} data-notice-toast={item.id} data-notice-class={action ? 'action' : 'info'}
-                        className={`pointer-events-auto overflow-hidden rounded-lg border bg-[var(--bg-1)] text-[13px] shadow-lg ${action ? 'border-[var(--warning)]/50' : 'border-[var(--border-1)]'}`}>
-                        <div className="flex items-center gap-1.5 px-3 pt-2 text-[11px] text-[var(--fg-3)]">
+                    <ToastFold key={item.id} id={item.id} needs={action} title={deckPreview(personText(item.title)).preview}>
+                    <div data-notice-toast={item.id} data-notice-class={action ? 'action' : 'info'}
+                        className={`flex ${CARD_HEIGHT} flex-col overflow-y-auto has-[[data-question-foot]]:scroll-pb-14 rounded-lg border bg-[var(--bg-1)] text-[13px] shadow-lg ${action ? 'border-[var(--warning)]/50' : 'border-[var(--border-1)]'}`}>
+                        <div className="flex shrink-0 items-center gap-1.5 px-3 pt-2 text-[11px] text-[var(--fg-3)]">
                             <Icon name={action ? 'hand' : 'sparkles'} size="xs" className={action ? 'text-[var(--warning)]' : ''} />
                             <span className="font-semibold text-[var(--fg-1)]">{item.agentName ?? 'Genie'}</span>
                             {action ? <span data-notice-needs="" className="text-[var(--warning)]">Needs you</span> : null}
                         </div>
                         <DeckRow item={item} {...row} stacked />
                     </div>
+                    </ToastFold>
                 );
             })}
             {view.more > 0 ? (

@@ -358,6 +358,8 @@ export interface GenieBridge {
     switchAccount?(provider: string, choose?: string): Promise<SignInResult>;
     /** Every known account with its readings, and the standing switch offers (Tynn #483); `null` while the host cannot answer. */
     accounts?(): Promise<AccountsSnapshot | null>;
+    /** That the accounts changed on the other machine this window shows (Tynn #1285). Absent on this machine's own: it hears `onAction`. */
+    onAccountsChanged?(listener: () => void): () => void;
     /** Rename or forget a known account (Tynn #484); a refusal comes back as its reason. */
     accountsAct?(action: AccountsAction): Promise<AccountsActResult>;
     /** An API key for an account (Tynn #1452), for the host's keychain: in no action, and in no answer. Absent on an older host. */

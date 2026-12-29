@@ -16,6 +16,7 @@
  *   await g.host.restart();                          its app and genie-host end and start again, on what they kept
  *   g.relay.hold('answers');                         the host hears the viewer, its answers wait; 'both': neither hears the other
  *   g.relay.release();                                what waited is carried, in order; g.relay.drop() loses it, and the link with it
+ *   g.relay.away();  g.relay.back();                the same, and no window is let in again until it is back
  *   g.revoke();                                       the grant is no longer active, and none is given
  *   tynn: (method, path, body, side) => [status, answer], 'drop' (no answer) or null, or a promise of one   what else the stand-in Tynn answers
  *   await g.end();                                    true when everything it started is gone
@@ -124,7 +125,7 @@ async function startRelay() {
     const hosts = new Map(), sessions = new Map();
     let nextSid = 0;
     // A slow line and one that breaks (Tynn #1285): what is held is carried later, or lost.
-    const held = { way: null, frames: [] }, asked = { frames: 0 };
+    const held = { way: null, frames: [], away: false }, asked = { frames: 0 };
     const carry = (answer, send) => { if (held.way === 'both' || (held.way === 'answers' && answer)) held.frames.push(send); else send(); };
     const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
     const largest = { bytes: 0 };
@@ -154,6 +155,7 @@ async function startRelay() {
             if (path !== '/ws/member') { socket.close(); return; }
             if (sid === null) {
                 if (msg.type !== 'member-hello') { socket.close(); return; }
+                if (held.away) { socket.terminate(); return; }
                 const host = hosts.get(String(msg.workstationId));
                 if (!host) { socket.send(JSON.stringify({ type: 'error', code: 'no-host', reason: 'workstation not connected' })); socket.close(); return; }
                 sid = `sid_${++nextSid}`;
@@ -185,6 +187,8 @@ async function startRelay() {
         hold: (way) => { held.way = way; },
         release: () => { held.way = null; for (const send of held.frames.splice(0)) send(); },
         drop: () => { held.way = null; held.frames.length = 0; for (const s of [...sessions.values()]) s.member.terminate(); },
+        away: () => { held.away = true; held.way = null; held.frames.length = 0; for (const s of [...sessions.values()]) s.member.terminate(); },
+        back: () => { held.away = false; },
         close: () => { clearInterval(beat); for (const c of server.clients) c.terminate(); server.close(); } };
 }
 

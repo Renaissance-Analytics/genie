@@ -65,7 +65,7 @@ export function NewAgentView({ workspaceName, name, purpose, provider, busy, err
             <OnlyLookLine />
             <div className="flex justify-end gap-2">
                 <Button size="xs" type="button" className={button} disabled={busy} onClick={onCancel}>Cancel</Button>
-                <LookOff><Button size="xs" color="violet" type="button" data-action="create-agent" className={primary} disabled={!ready} onClick={onCreate}>{busy ? 'Creating…' : 'Create agent'}</Button></LookOff>
+                <LookOff><Button size="xs" color="violet" type="button" data-action="create-agent" className={primary} disabled={!ready} loading={busy} onClick={onCreate}>{busy ? 'Creating…' : 'Create agent'}</Button></LookOff>
             </div>
         </div>
     );

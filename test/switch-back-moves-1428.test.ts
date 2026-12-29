@@ -9,6 +9,7 @@ import type { ProcessInfo, ProcessTree } from '../src/core/process-tree.js';
 import type { DriverEvents, SessionDriver, TurnOutcomeLike } from '../src/core/session.js';
 import { SessionHost, type DriverFor } from '../src/main/session-host.js';
 import type { AgentDetail } from '../src/renderer/bridge.js';
+import { besideTheDisk, readLimitInRealTime } from './helpers/disk-and-clock.js';
 
 /**
  * GENIE GOES BACK TO AN ACCOUNT, AND CUTS NOTHING FOR IT (Tynn #1428): each agent follows once it is quiet, however long that takes, and goes
@@ -52,10 +53,6 @@ const endHosts = async (hosts: SessionHost[]): Promise<void> => {
     vi.useRealTimers();
     await ended;
 };
-
-/** The machine's own time, whatever the clock says: what goes through the agent's record on disk takes as long as the disk does. */
-const realTimeout = setTimeout;
-const disk = (ms = 5) => new Promise((r) => { realTimeout(r, ms); });
 
 describe('the way back', { timeout: 60_000 }, () => {
     let dir: string, clock = 0;
@@ -109,7 +106,7 @@ describe('the way back', { timeout: 60_000 }, () => {
             return driver;
         };
         const host: SessionHost = new SessionHost({
-            userData: dir, driverFor, processTree: tree, stopGraceMs: 0, onMovesChanged: () => { changes += 1; }, activeAccount: () => active, threadInAccount: () => 'present',
+            userData: dir, driverFor, processTree: tree, stopGraceMs: 0, readLater: readLimitInRealTime, onMovesChanged: () => { changes += 1; }, activeAccount: () => active, threadInAccount: () => 'present',
             ...(options.blocked ? { launchBlocked: options.blocked } : {}),
         });
         hosts.push(host);
@@ -138,15 +135,15 @@ describe('the way back', { timeout: 60_000 }, () => {
             await new Promise((r) => { setImmediate(r); });
         }
     };
-    /** Something with no time of its own to keep: the clock goes on beside the disk, 20 s at the most, and then only the disk. */
-    const comes = async (done: () => boolean) => { for (let i = 0, end = Date.now() + 10_000; !done() && Date.now() < end; i += 1) { if (i < 400) await step(50); await disk(); } };
+    /** Something with no time of its own to keep. */
+    const comes = (done: () => boolean) => besideTheDisk(step, done);
     const arrives = async (read: () => string, words: string) => { await comes(() => read().includes(words)); expect(read()).toContain(words); };
 
     const SHELL_OVER = task({ event: 'updated', taskId: 'bsh1', toolUseId: 'toolu_sh', status: 'completed' });
     const SUB_OVER = task({ event: 'updated', taskId: SUB.id, toolUseId: 'toolu_sub', status: 'completed' });
     const row = (w: ReturnType<typeof world>, id: AgentId) => w.host.probe(id)?.activeOut;
 
-    it('in a turn: no call is cut, not after 30 seconds and not after minutes; it follows once the turn is over', async () => {
+    it('in a turn: no call is cut, not after 30 seconds and not after minutes; once the turn is over it follows with its next work', async () => {
         fake();
         const w = world(), id = w.start();
         w.host.prompt(id, 'work', 'you');
@@ -159,7 +156,11 @@ describe('the way back', { timeout: 60_000 }, () => {
         await step(LONG_MS);
         expect(w.runs).toHaveLength(1);
         w.runs[0]!.events.onTurnEnd?.(REPLIED);
-        await step(COOLED_MS + 2_000, () => w.runs.length === 2);
+        await step(COOLED_MS + 2_000);
+        // Quiet: it follows with its next work, like any other (Tynn #1480).
+        expect(w.runs).toHaveLength(1);
+        w.host.prompt(id, 'the next thing', 'you');
+        await arrives(() => w.said(w.runs[1]), 'the next thing');
         expect(w.runs.map((r) => [r.account, r.resume])).toEqual([['Account 1', THREAD], ['Account 2', THREAD]]);
         await step(1_000);
         expect(w.said(w.runs[1])).not.toMatch(/stopped part-way|carry on from where you left off/);
@@ -167,7 +168,7 @@ describe('the way back', { timeout: 60_000 }, () => {
 
     it.each([
         ['a command', shell, SHELL_OVER, 'runs a command'], ['a helper', [subagent], SUB_OVER, 'has a helper working'],
-    ] as const)('its turn over and %s still running: it waits for that, says so, and follows when it ends', async (_what, starts, over, does) => {
+    ] as const)('its turn over and %s still running: it waits for that, says so, and once it ends follows with its next work', async (_what, starts, over, does) => {
         fake();
         const w = world(), id = w.start();
         w.host.prompt(id, 'work', 'you');
@@ -184,7 +185,10 @@ describe('the way back', { timeout: 60_000 }, () => {
         expect(w.host.stillOn('claude')).toEqual([{ accountId: w.A.id, label: 'Account 1', count: 1, whenQuiet: true }]);
         const changes = w.changes();
         w.runs[0]!.events.onUpdate?.(over);
-        await step(COOLED_MS, () => w.runs.length === 2);
+        await step(COOLED_MS);
+        expect([w.runs.length, w.account(id)?.['movesTo']]).toEqual([1, { id: w.B.id, label: 'Account 2', withWork: true }]);
+        w.host.prompt(id, 'the next thing', 'you');
+        await comes(() => w.runs.length === 2);
         expect(w.runs[1]?.account).toBe('Account 2');
         await step(1_000);
         expect([w.host.following('claude'), row(w, id)]).toEqual([[], undefined]);
@@ -226,11 +230,14 @@ describe('the way back', { timeout: 60_000 }, () => {
         expect([w.runs.length, w.host.following('claude')]).toEqual([1, [{ name: 'atlas', does: 'waits for an answer' }]]);
     });
 
-    it('quiet ones follow at once, and a new one starts there', async () => {
+    it('quiet ones are named by nobody and follow with their next work, one after another; a new one starts there', async () => {
         fake();
         const w = world(), ids = [w.start('atlas'), w.start('wren')];
         w.goBack(w.B);
         expect(w.host.following('claude')).toEqual([]);
+        await step(COOLED_MS);
+        expect(w.runs).toHaveLength(2);
+        for (const id of ids) w.host.prompt(id, 'the next thing', 'you');
         await step(2 * GAP_MS + 1_000, () => w.runs.length === 4);
         expect(ids.map((id) => w.of(id).at(-1)?.account)).toEqual(['Account 2', 'Account 2']);
         const kora = w.start('kora');
@@ -271,7 +278,9 @@ describe('the way back', { timeout: 60_000 }, () => {
         expect(w.chat(id).filter((t) => t?.includes(WORDS))).toEqual([`${WORDS} This agent follows when it is quiet.`]);
         w.runs[0]!.events.onUpdate?.(called('build'));
         w.runs[0]!.events.onTurnEnd?.(REPLIED);
-        await step(COOLED_MS + 2_000, () => w.runs.length === 2);
+        await step(COOLED_MS + 2_000);
+        w.host.prompt(id, 'the next thing', 'you');
+        await arrives(() => w.said(w.runs[1]), 'the next thing');
         expect(w.chat(id).filter((t) => t?.includes(WORDS))).toHaveLength(1);
     });
 
@@ -306,8 +315,11 @@ describe('the way back', { timeout: 60_000 }, () => {
         await arrives(() => w.said(w.runs[1]), 'Your turn was cut mid-way');
         w.runs[1]!.events.onTurnEnd?.(REPLIED);
         w.goBack(w.B);
-        await step(COOLED_MS + 2_000, () => w.runs.length === 3);
+        await step(COOLED_MS + 2_000);
+        w.host.prompt(id, 'one more', 'you');
+        await arrives(() => w.said(w.runs[2]), 'one more');
         expect(w.runs[2]?.account).toBe('Account 2');
+        w.runs[2]!.events.onTurnEnd?.(REPLIED);
         await step(1_000);
         expect(w.host.probe(id)?.limit).toEqual({ state: 'open' });
         expect(w.chat(id).join(' ')).not.toContain('Held:');

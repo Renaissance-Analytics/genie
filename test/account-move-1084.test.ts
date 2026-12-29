@@ -166,8 +166,12 @@ describe('an agent whose chat Genie could not look for', () => {
         const w = makeWorld(dir, hosts, 'indeterminate');
         expect(w.host.start(w.record, dir)).toEqual({ ok: true });
         await vi.waitFor(() => expect(w.drivers).toHaveLength(1));
-        // Idle: the switch asks it to move now, and the look for its chat gives no answer.
+        // Its next work asks it to move, and the look for its chat gives no answer: the work is done where it is.
         w.switchTo(B);
+        w.host.prompt(w.record.id, 'the next thing', 'you');
+        // It is told that it stays, not that it moves with this message.
+        await vi.waitFor(() => expect(w.drivers[0]!.prompts).toEqual(["The active account is Account 2 now, but this agent stays on Account 1: Genie could not look for its chat on this computer. Rate-limit readings are Account 1's.\n\n---\n\nthe next thing"]));
+        w.drivers[0]!.events.onTurnEnd?.({ stopReason: 'end_turn', isError: false, raw: 'end_turn' });
         await new Promise((r) => setTimeout(r, 20));
         return w;
     }
@@ -188,6 +192,7 @@ describe('an agent whose chat Genie could not look for', () => {
         await vi.waitFor(() => expect(w.drivers).toHaveLength(1));
         const before = told;
         w.switchTo(B);
+        w.host.prompt(w.record.id, 'the next thing', 'you');
         await vi.waitFor(() => expect(w.host.stillOn('claude')[0]?.stays).toBeDefined());
         expect(told).toBeGreaterThan(before);
     });
@@ -197,6 +202,7 @@ describe('an agent whose chat Genie could not look for', () => {
         expect(w.host.start(w.record, dir)).toEqual({ ok: true });
         await vi.waitFor(() => expect(w.drivers).toHaveLength(1));
         w.switchTo(B);
+        w.host.prompt(w.record.id, 'the next thing', 'you');
         await vi.waitFor(() => expect(w.drivers).toHaveLength(2));
         expect([w.drivers[1]!.account?.id, w.drivers[1]!.resume]).toEqual([B.id, null]);
         await vi.waitFor(() => expect(w.host.probe(w.record.id)?.account).toEqual({ id: B.id, label: 'Account 2' }));

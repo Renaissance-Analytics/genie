@@ -103,7 +103,8 @@ import { saveNote, saveNoteChoice, SAVE_NOTE_SETTING } from '../core/save-note.j
 import { accountRoom, activeOutView, ActiveOutService, ACTIVE_OUT_SETTING, type AccountRoom, type ActiveOutView } from '../core/active-out.js';
 import { SwitchBackService } from '../core/switch-back.js';
 import { accountsView, type AccountsSnapshot } from '../core/accounts-view.js';
-import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
+import { pressOf, type AccountsAction, type AccountsActResult } from '../core/account-settings.js';
+import { WorkBook } from '../core/at-work.js';
 import type { AccountKeyRequest, KeepKeyResult } from '../core/account-key.js';
 import { accountPayment, usageReadCosts } from '../core/account-payment.js';
 import { paysThrough, withoutSignIn } from '../core/accounts.js';
@@ -150,6 +151,8 @@ import { codexConfigFiles, codexManagedFile } from './codex-server-names.js';
 import { TakeOverService } from './take-over-service.js';
 import { openCallersTerminalWindow, type TerminalWindowPorts } from './host-terminal-windows.js';
 import { hostMcpRecovery, withMcpRecovery } from './host-mcp-recovery.js';
+import { toolsBackWords } from '../core/mcp-wait.js';
+import { ServerWaits } from './mcp-server-waits.js';
 import { crashReportHost } from './crash-report-host.js';
 import { hostSignIns } from './host-sign-ins.js';
 import { takeOverRouteOf } from '../core/take-over-route.js';
@@ -240,7 +243,7 @@ import { AwsProfiles, awsProfileNote } from './aws-profile.js';
 import { agentArchive } from './agent-archive.js';
 import { widerDeckItem } from '../core/agent-arrivals.js';
 import { agentFiles } from './agent-files.js';
-import { agentStart, ASKING_FIRST, orAboutToStart, placesTaken, takenOverFirst, type AgentStart, type AgentStarts } from './agent-start.js';
+import { agentStart, orAboutToStart, placesTaken, takenOverFirst, type AgentStart, type AgentStarts } from './agent-start.js';
 import { startWait } from './start-wait.js';
 import type { SyncAnswer, SyncedHere } from '../core/agent-sync-state.js';
 import { agentSyncQueue, type AgentSyncQueue } from './agent-sync-queue.js';
@@ -1158,6 +1161,7 @@ async function main(): Promise<void> {
     });
     /** The councils page (Tynn #867), once what it asks is there; and who hears that something of theirs changed. */
     let councilPageNow: CouncilPage | null = null;
+    const accountChanges = new Set<() => void>();
     void tynnOpening.then((account) => { account.onChange(() => { void councils.recheck(); }); void councils.recheck(); }, () => {});
     workspacesListeners.add(() => { void councils.recheck(); });
     // GITHUB'S ACCOUNT (P3.4 cut c): its tokens and the authenticated git are here, and never cross to a window.
@@ -1822,6 +1826,7 @@ async function main(): Promise<void> {
                 ...complianceOwnAnswers(compliance) },
             // ...and the word to every client that it changed (activity-log, signal only), so each reads it again.
             activityLog,
+            accounts: { onChange: (listener) => { accountChanges.add(listener); return () => { accountChanges.delete(listener); }; } },
             councils: { onChange: (listener) => { councilChanges.add(listener); return () => { councilChanges.delete(listener); }; } },
             // ...and that a review of a workspace started, went on or ended (Tynn #520), the same way.
             complianceRuns,
@@ -2057,6 +2062,8 @@ async function main(): Promise<void> {
         agents: () => host.runningOf(own),
         // "Sign out and remove" never takes a folder a run is still in (after a switch an agent stays there until its turn ends).
         inUse: (configDir) => host.runningIn(configDir),
+        // Those that do nothing there move first: they would stay until they have work.
+        moveOut: (configDir) => host.leaveFolder(configDir),
         endTest: (id) => cloudTests.end(id),
         takeOversIn: (configDir) => takeOverHost.openIn(configDir),
         // The folder is free: the launches the sign-in refused start, and a move that waited on it is asked again.
@@ -2179,7 +2186,10 @@ async function main(): Promise<void> {
         accountsChangedNow?.();
         return switched;
     };
-    const accountsAct = async (action: AccountsAction, context?: CallContext): Promise<AccountsActResult> => {
+    /** What is under way, for every window's buttons (Tynn #1285). A read of usage says so on its account. */
+    const accountsAtWork = new WorkBook(() => { accountsChangedNow?.(); }, (line) => { say(line); lifecycleLog(line); });
+    const accountsAct = (action: AccountsAction, context?: CallContext): Promise<AccountsActResult> => (action.kind === 'read-usage' ? doAccounts(action, context) : accountsAtWork.during(pressOf(action), () => doAccounts(action, context)));
+    const doAccounts = async (action: AccountsAction, context?: CallContext): Promise<AccountsActResult> => {
         try {
             if (action.kind === 'rename') await accounts.rename(action.id, action.label);
             else if (action.kind === 'sign-in') return await signInsOf(action.id).signIn(action.id, context);
@@ -2279,7 +2289,7 @@ async function main(): Promise<void> {
     // The header's account chips (Tynn #483): the book, each account's readings from the board, and the standing offers.
     // Tynn #1089: the active-out line per provider, beside the Accounts chip (ActiveOutService below sets it).
     const activeOutViews = new Map<string, ActiveOutView>();
-    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), { ...claudeLive.current(20_000), ...codexLive.current(60_000) }, { usage: usageProbes.states(), tests: cloudTests.states(), keys: accountKeys.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider) ?? switchBackNow?.view(v.provider, activeOutHost?.following(v.provider)), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], signIns: [...claudeSignIns.view(), ...codexSignIns.view()], signInFailures: [...claudeSignIns.failures(), ...codexSignIns.failures()], ...(process.platform === 'darwin' ? {} : { clouds: true as const, awsSetUp: true as const }), ...(keysKept ? { keys: true as const } : {}) });
+    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), { ...claudeLive.current(20_000), ...codexLive.current(60_000) }, { usage: usageProbes.states(), tests: cloudTests.states(), keys: accountKeys.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider) ?? switchBackNow?.view(v.provider, activeOutHost?.following(v.provider)), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], signIns: [...claudeSignIns.view(), ...codexSignIns.view()], signInFailures: [...claudeSignIns.failures(), ...codexSignIns.failures()], atWork: accountsAtWork.list(), ...(process.platform === 'darwin' ? {} : { clouds: true as const, awsSetUp: true as const }), ...(keysKept ? { keys: true as const } : {}) });
     // ...the same book on the one protocol (Tynn #895), answered here for every client.
     accountsPortNow = { list: () => accountsSnapshot(), act: (action, context) => accountsAct(action, context), dismissOffer: (id) => switchOffersNow?.dismiss(id) ?? false, keepKey };
     // WHOSE READING IT IS ACROSS A SIGN-IN (Tynn #753, core/reading-attribution.ts): while who is signed in is read, a provider's
@@ -2548,7 +2558,8 @@ async function main(): Promise<void> {
     // process exiting (a site's own server is the site's), a site down or up again, a service started, a flow run finished.
     // This host runs them, so it says each to every window, agentless, as it says the mail.
     sayThings({ supervisor: processSupervisor, sites: hostingStack?.sites ?? null, engines: hostingStack?.engines ?? null, flows: hostFlows }, (thing) => { engine.callback({ name: 'toolSignal', signal: { kind: 'thing', thing } }); });
-    accountsChangedNow = () => { engine.callback({ name: 'toolSignal', signal: { kind: 'accounts-changed' } }); };
+    // This machine's windows by the engine, another machine's by the event (Tynn #1285).
+    accountsChangedNow = () => { engine.callback({ name: 'toolSignal', signal: { kind: 'accounts-changed' } }); for (const listener of [...accountChanges]) listener(); };
     // A BATCH OF ISSUEWATCH PLAYS ITS SOUNDS IN THE WINDOWS OPEN NOW (Tynn #806; a tool signal since Tynn #934 task #1474): one
     // per kind, agentless, as the mail and the things are said. With no window nothing plays, and nothing is kept for later.
     sayIssueWatchSounds(issueWatch, (signal) => { engine.callback({ name: 'toolSignal', signal }); });
@@ -2692,13 +2703,24 @@ async function main(): Promise<void> {
     };
     // A SESSION WITHOUT ITS GENIE OR TYNN SERVER (genie#1202) is recovered HERE (Tynn #896, 2b-3), window or no window: a
     // line in its chat, the graceful restart on the same conversation, spaced, given up on in words. The servers it saw are
-    // kept on its record (Tynn #628).
+    // kept on its record (Tynn #628). A server that says "too many requests" is waited for, and no turn is cut for it (Tynn #1483).
+    const later = (run: () => void, ms: number): (() => void) => { const timer = setTimeout(run, ms); timer.unref?.(); return () => clearTimeout(timer); };
+    const toolServerWaits = new ServerWaits({
+        post: async (url, headers, body, signal) => {
+            const memory = await proxyMemory;
+            return hostHttpsFetch({ proxyRoutes: (target) => memory.routesFor(target), log: say, maxResponseBytes: 65_536 })(url, { method: 'POST', headers: { ...headers }, body, credentials: 'omit', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) });
+        },
+        now: () => Date.now(), later, random: Math.random, log: say,
+    });
     const mcpRecovery = hostMcpRecovery({
-        notice: (id, text) => { host.notice(id as AgentId, text); },
+        notice: (id, text, names) => { host.notice(id as AgentId, text, { chat: true, tools: { state: 'missing', names } }); },
+        back: (id, names, told) => { host.notice(id as AgentId, toolsBackWords(names), { level: told ? 'info' : 'debug', chat: true, tools: { state: 'back', names } }); },
         restart: (id) => trustRestart(id as AgentId, 'mcp-recovery'),
         noteSeen: (id, names) => { void phoneRegistryNow?.noteMcpSeen(id as AgentId, names).catch(() => undefined); },
-        now: () => Date.now(),
-        later: (run, ms) => { const timer = setTimeout(run, ms); timer.unref?.(); return () => clearTimeout(timer); },
+        now: () => Date.now(), later, waits: toolServerWaits,
+        // Genie's own is on this computer, and is not asked.
+        serverOf: (id, name) => { const server = host.toolServerOf(id as AgentId, name); return server?.url.startsWith('https://') ? server : null; },
+        inTurn: (id) => host.inTurn(id as AgentId), runOf: (id) => host.runOf(id as AgentId), between: (id, afterMs) => host.whenBetween(id as AgentId, afterMs),
     });
     // Who stays after a switch that did not take (Tynn #1248): one card, however many.
     const accountStays = new AccountStaysNotices((): readonly FailedMove[] => host.failedMoves());
@@ -2846,6 +2868,7 @@ async function main(): Promise<void> {
             if (record) await settingsMoves.beforeStart(hostRegistry.workspace(record.workspaceId), hostUntrustedNow(record));
             await agentSettingsNow?.beforeStart(id);
         }, stopping: () => shuttingDown,
+        folder: (record) => { const dir = readingFolder(accounts.activeFor(record.provider)); return dir === undefined || cliReadings.wait('claude', dir) === null ? null : cliReadings.clear('claude', dir); },
         refusal: (record) => startRefusal({ registry: hostRegistry, missing: missingWorkspaces }, record),
         changed: (id) => phoneRegistryNow?.touchAgent(id),
     });
@@ -2991,7 +3014,7 @@ async function main(): Promise<void> {
         account.onChange(() => { const now = account.status().signedIn; if (now !== was) void archive.settle(); was = now; });
     }, () => {}).finally(() => { void archive.settle(); });
     // AN AGENT THIS HOST IS ABOUT TO START IS NOT STOPPED (Tynn #1164): said beside its row to every window, station and phone.
-    phoneRegistry.setComing((id) => (sessionStarts.starting(id) ? { phase: 'starting' as const, words: ASKING_FIRST, now: true as const } : null) ?? restoreStates.coming(id, { held: providerHold.words(hostRegistry.find(id)?.provider ?? '') ?? mcpHold.words(GENIE_MCP), refusal: host.refusals.get(id) ?? null, refusalHeld: host.startHeld(id) }));
+    phoneRegistry.setComing((id) => (sessionStarts.starting(id) ? { phase: 'starting' as const, words: sessionStarts.words(id) ?? '', now: true as const } : null) ?? restoreStates.coming(id, { held: providerHold.words(hostRegistry.find(id)?.provider ?? '') ?? mcpHold.words(GENIE_MCP), refusal: host.refusals.get(id) ?? null, refusalHeld: host.startHeld(id) }));
     // THE ACTIVITY RECORDER READS THE SAME ESTATE (Tynn #1139): an agent's row as it is when its event lands (a reply's first
     // line, a plan's step), and each snapshot against the last for the Deck's and the board's events, as a window's diff did.
     activityAgentNow = (agentId) => {
@@ -4383,6 +4406,8 @@ async function main(): Promise<void> {
                 await mcpTurn(GENIE_MCP);
                 await turn(record.provider);
                 await folderFree(accounts.activeFor(record.provider));
+                // A tool server that said "too many requests" to one started before it (Tynn #1483): not into the same full minute.
+                await toolServerWaits.hold(record.name);
                 // Still on the list the shutdown wrote or kept: the next host starts it.
                 if (shuttingDown) throw new Error('Genie is shutting down');
                 const started = await startAgent(record, phoneCwd(record), { why: 'boot-restore' });
@@ -4406,6 +4431,8 @@ async function main(): Promise<void> {
         try {
             hangWatchdog.shuttingDown();
             say(`shutting down: ${why}`);
+            mcpRecovery.dispose();
+            toolServerWaits.close();
             // ITS PROGRESS, SAID AS IT GOES (Tynn #1079): the launcher waits as long as this moves, and ends the host only when
             // it stands still. Written whole each time (core/stop-progress.ts).
             const stopping = stopProgress(runtime, { pid: process.pid, now: Date.now, write: (file, text) => { const temp = `${file}.${process.pid}.tmp`; writeFileSync(temp, text); renameOverSync(temp, file); } });
