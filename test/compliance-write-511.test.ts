@@ -379,6 +379,83 @@ describe('files git already has (Tynn #519)', () => {
         expect(git('ls-files')).toBe('shop.txt\n');
     });
 
+    describe('pressed, it reads git again (Tynn #1225)', () => {
+        /** A card that says nothing of reports: git had none when it was shown. */
+        const shown = async () => {
+            await had();
+            git('rm', '--cached', '--quiet', '.ai/compliance/reports/old.md');
+            const g = run({ 'example/shop': false });
+            await g.host.answer('shop', NO, 'person');
+            expect(outOf(g.held.items()[0])).not.toMatch(/report/i);
+            return { ...g, first: g.held.items()[0]! };
+        };
+        const files = () => git('ls-files').trim().split('\n');
+
+        it('a report added to git since the card: nothing is taken out, the card comes back and says that reports go too, and a second press does it', async () => {
+            const g = await shown();
+            git('add', '.ai/compliance/reports/old.md');
+            const before = files();
+            await expect(g.press('untrack')).rejects.toThrow(/reports.*would go too.*Nothing was taken out/);
+            expect([files(), await readFile(at(PROFILE), 'utf8'), existsSync(at('.gitignore'))]).toEqual([before, OLD, false]);
+            const [now, ...more] = g.held.items();
+            expect([more, now!.id === g.first.id, outOf(now).includes('with the reports already in git')]).toEqual([[], false, true]);
+            expect(now!.why).toMatch(/^Git has reports/);
+            expect(g.options()).toEqual(['Take out of git', 'Write anyway', 'Don’t save']);
+            // The old card asks nothing any more.
+            await expect(g.press('untrack', g.first)).rejects.toThrow();
+            expect(files()).toEqual(before);
+            await g.press('untrack');
+            expect([files(), g.held.items()]).toEqual([['shop.txt'], []]);
+            expect(JSON.parse(await readFile(at(PROFILE), 'utf8')).answers['Q-CARD-DATA'].answer).toBe('no');
+            expect(existsSync(at('.ai/compliance/reports/old.md'))).toBe(true);
+        });
+
+        it('one press is enough where no more goes than the card says: another file of the folder was added, or its reports are gone', async () => {
+            const g = await shown();
+            await writeFile(at('.ai/compliance/notes.txt'), 'x');
+            git('add', '.ai/compliance/notes.txt');
+            await g.press('untrack');
+            expect([files(), g.held.items()]).toEqual([['shop.txt'], []]);
+
+            await rm(at('.gitignore'));
+            git('add', '.ai');
+            const again = run({ 'example/shop': false });
+            await again.host.answer('shop', { 'Q-SOC2-ASKED': 'yes' }, 'person');
+            expect(outOf(again.held.items()[0])).toMatch(/reports/);
+            git('rm', '--cached', '--quiet', '.ai/compliance/reports/old.md');
+            await again.press('untrack');
+            expect([files(), again.held.items()]).toEqual([['shop.txt'], []]);
+        });
+
+        it('another folder than the card names: it comes back with that one', async () => {
+            const g = await shown();
+            expect(named(g.first)).toBe('.ai/compliance/');
+            // `.ai` became a repository of its own meanwhile.
+            gitIn(at('.ai'), 'init');
+            gitIn(at('.ai'), 'add', 'compliance/profile.json');
+            await expect(g.press('untrack')).rejects.toThrow(/another repository.*Nothing was taken out/);
+            expect(gitIn(at('.ai'), 'ls-files')).toBe('compliance/profile.json\n');
+            expect(named(g.held.items()[0])).toBe('compliance/');
+            await g.press('untrack');
+            expect([gitIn(at('.ai'), 'ls-files'), g.held.items()]).toEqual(['', []]);
+        });
+
+        it('git does not say what it has there: nothing is taken out, and it can be pressed again', async () => {
+            await mkdir(at('.git'));
+            let says: boolean | null = false;
+            const given: string[] = [], held = new ComplianceHeld({ file: null, workspaceName: () => 'Shop' });
+            const door = new ComplianceFiles({ held, gitIgnored: async () => 'not-ignored', seen: async () => ({ visibility: 'public', repo: 'r' }), untrack: async (_root, path) => { given.push(path); return 'busy'; },
+                tracked: async (_dir, file) => { if (!file.endsWith('reports')) return true; if (says === null) throw new Error('no answer'); return says; } });
+            await new ComplianceHost({ folderOf: () => folder, files: door, today: () => '2026-12-23' }).answer('shop', NO, 'person');
+            says = null;
+            await expect(door.answer(held.items()[0]!.id, 'untrack')).rejects.toThrow(/Git does not say.*Nothing was taken out/);
+            expect([given, existsSync(at('.gitignore'))]).toEqual([[], false]);
+            says = false;
+            await expect(door.answer(held.items()[0]!.id, 'untrack')).rejects.toThrow('busy');
+            expect(given).toHaveLength(1);
+        });
+    });
+
     it('is not offered when git cannot say whether it has reports (Tynn #1207)', async () => {
         await mkdir(at('.git'));
         const held = new ComplianceHeld({ file: null, workspaceName: () => 'Shop' });

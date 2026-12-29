@@ -49,6 +49,7 @@ stop_app() { :; }
 block() { blocked="$1"; blocked_here=1; echo "--- $1"; return 1; }
 ran() { echo x >> "$OUT/ran-$1"; }
 row_ok() { ran ok; }
+row_counted() { ran counted; echo "CHECKS counted 12 ran, 0 failed"; }
 row_flaky() { ran flaky; [ "$(wc -l < "$OUT/ran-flaky")" -ge 2 ]; }
 row_broken() { ran broken; echo "the broken row's own words"; return 1; }
 row_cached() { ran cached; blocked='npm ci failed'; return 1; }
@@ -61,7 +62,7 @@ row_needs() {
     block "$built_why"
 }
 ${loop}
-selected=(ok flaky broken cached needs)
+selected=(ok counted flaky broken cached needs)
 run_rows
 infra_summary
 echo "FAILED: \${failed[*]}"
@@ -103,6 +104,10 @@ describe.skipIf(process.platform !== 'linux')('linux.sh: stall-aware rows', () =
         it('a passing row runs once', () => {
             expect(count('ok')).toBe(1);
             expect(out).toMatch(/^ROW ok PASS \d+$/m);
+        });
+        it('a row that counts its checks says how many, in its log line and on its ROW line (Tynn #1283)', () => {
+            expect(out).toMatch(/^CHECKS counted 12 ran, 0 failed$/m);
+            expect(out).toMatch(/^ROW counted PASS \d+ \(12 checks\)$/m);
         });
         it('the summary names the INFRA rows and their reruns; the run fails on the rows that failed in the end', () => {
             expect(out).toMatch(/^INFRA ROWS: flaky \(rerun PASS\) broken \(rerun FAIL\) needs \(rerun PASS\)$/m);

@@ -1,9 +1,10 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Baton, PairingPins } from '../src/core/remote.js';
 import { ACTIVITY_LOG_EVENT, capabilityOf, inMemoryPair, LOCAL_EVENTS, REMOTE_METHODS, type PreAuth, type ServerConnection, type WireMessage } from '../src/core/remote-protocol.js';
+import { ACTIVITY_LOG_MAX_ROWS } from '../src/core/activity-log.js';
 import type { NewCue, SoundCues } from '../src/core/sound-cues.js';
 import { ACTIVITY_LOG_FILE, ACTIVITY_LOG_METHODS, ActivityLogStore, activityLogOwnAnswers, activityLogPortOf } from '../src/main/activity-log-host.js';
 import { buildHostApi } from '../src/main/host-api.js';
@@ -56,7 +57,10 @@ function server(store: ActivityLogStore) {
         pair.client.onMessage((text) => { frames.push(JSON.parse(text) as WireMessage); });
         accept({ ...pair.server, preAuth: { kind: 'relay', label: 'pat', isOwner: false, workspaceId, readonly: false } }); closes.push(() => pair.client.close());
         let id = 0;
-        const send = async (frame: unknown) => { frames.length = 0; pair.client.send(JSON.stringify(frame)); await settle(); return frames.filter((f) => f.kind !== 'event').at(-1) as { ok: boolean; value?: unknown }; };
+        const send = async (frame: unknown) => { frames.length = 0; pair.client.send(JSON.stringify(frame)); await settle();
+            // A clear is answered once it is on disk, which is longer than a few turns.
+            const answer = () => frames.filter((f) => f.kind !== 'event').at(-1) as { ok: boolean; value?: unknown } | undefined;
+            return vi.waitFor(() => { const said = answer(); if (!said) throw new Error('no answer yet'); return said; }, 5000); };
         await send({ kind: 'hello', auth: { kind: 'relay' } });
         return { call: (method: string, ...args: unknown[]) => send({ kind: 'call', id: ++id, method, args }), events: () => frames.filter((f) => f.kind === 'event') };
     };
@@ -72,11 +76,12 @@ afterEach(async () => {
 });
 
 describe('the activity history is on the one protocol', () => {
-    it('is in the protocol table: list and see are reads (a person clears their own history, even view-only); the probe is local', () => {
-        expect([...ACTIVITY_LOG_METHODS].sort()).toEqual(['activityLog.list', 'activityLog.probe', 'activityLog.see']);
+    it('is in the protocol table: list, see and clear are reads (a person clears their own history, even view-only); the probe is local', () => {
+        expect([...ACTIVITY_LOG_METHODS].sort()).toEqual(['activityLog.clear', 'activityLog.list', 'activityLog.probe', 'activityLog.see']);
         for (const m of ACTIVITY_LOG_METHODS) expect(REMOTE_METHODS).toContain(m);
         expect(capabilityOf('activityLog.list')).toBe('read');
         expect(capabilityOf('activityLog.see')).toBe('read');
+        expect(capabilityOf('activityLog.clear')).toBe('read');
         expect(capabilityOf('activityLog.probe')).toBe('local');
         expect(LOCAL_EVENTS.activityLog).toBe('local-activity-log');
         expect(ACTIVITY_LOG_EVENT).toBe('activity-log');
@@ -94,7 +99,53 @@ describe('the activity history is on the one protocol', () => {
         expect(a![1]).toMatchObject({ context: 'Rebased on main' });
     });
 
-    it('CLEARING ON ONE CLEARS ON THE OTHER: the host says it changed, and the other window reads the seen row', async () => {
+    it('CLEARED IN ONE WINDOW, GONE IN THE OTHER and on another machine, said to each; what happens next is new in all (Tynn #1481)', async () => {
+        const store = await openStore(join(dir, ACTIVITY_LOG_FILE));
+        store.add(cue('r1', 3000)); store.add(cue('r2', 2000));
+        const source = server(store);
+        const one = await source.local('window one'), two = await source.local('window two'), there = await source.paired();
+        const clearedOf = async (w: typeof one) => ((await w.bridge.activityLog!.list()) ?? []).filter((c) => c.cleared).map((c) => c.id);
+        let heard = 0;
+        two.bridge.activityLog!.subscribe(() => { heard += 1; });
+        await settle();
+        const boundAt = heard;
+        expect(await one.bridge.activityLog!.clear(['r1', 'r2'])).toEqual({ ok: true });
+        await settle();
+        expect(heard).toBeGreaterThan(boundAt);
+        for (const w of [one, two, there]) expect(await clearedOf(w)).toEqual(['r2', 'r1']);
+        store.add(cue('r3', 1000));
+        expect(seenOf(await two.bridge.activityLog!.list())).toEqual([['r3', false], ['r2', true], ['r1', true]]);
+        expect(await clearedOf(two)).toEqual(['r2', 'r1']);
+    });
+
+    it('A FULL LIST GOES IN ONE PRESS: 500 rows, every id through the connection and checked by the host (Tynn #1481)', async () => {
+        const store = await openStore(join(dir, ACTIVITY_LOG_FILE));
+        // One more than fits, so the log is at its cap.
+        for (let i = 0; i <= ACTIVITY_LOG_MAX_ROWS; i++) store.add(cue(`cue_mfull_4d2_${i}`, (ACTIVITY_LOG_MAX_ROWS - i + 1) * 1000, { context: 'Rebased on main; two conflicts resolved, tests green.' }));
+        const window = await server(store).local('the window');
+        const shown = (await window.bridge.activityLog!.list())!;
+        expect(shown).toHaveLength(500);
+        expect(await window.bridge.activityLog!.clear(shown.map((c) => c.id))).toEqual({ ok: true });
+        const after = (await window.bridge.activityLog!.list())!;
+        expect([after.length, after.filter((c) => c.cleared).length]).toEqual([500, 500]);
+        const again = await openStore(join(dir, ACTIVITY_LOG_FILE));
+        expect(again.cuesFor('owner').filter((c) => !c.cleared)).toEqual([]);
+    });
+
+    it('a guest clears its own list, of its workspace only; the owner\'s is as it was (Tynn #1481)', async () => {
+        const store = await openStore(join(dir, ACTIVITY_LOG_FILE));
+        store.add(cue('mine', 3000, { workspaceId: 'ledger' })); store.add(cue('theirs', 2000));
+        const source = server(store);
+        const guest = await source.guest('ledger');
+        expect((await guest.call('activityLog.clear', { ids: ['mine', 'theirs'] })).value).toEqual({ ok: true });
+        expect((await guest.call('activityLog.list')).value).toMatchObject([{ id: 'mine', cleared: true }]);
+        const owner = await source.local('the owner');
+        expect(((await owner.bridge.activityLog!.list()) ?? []).map((c) => [c.id, c.seen, c.cleared])).toEqual([['theirs', false, undefined], ['mine', false, undefined]]);
+        // Nothing named, or everything: refused in words, never a throw.
+        expect((await guest.call('activityLog.clear', { all: true })).value).toMatchObject({ ok: false, reason: expect.stringContaining('Nothing was cleared') });
+    });
+
+    it('SEEING ON ONE SEES ON THE OTHER: the host says it changed, and the other window reads the seen row', async () => {
         const store = await openStore(join(dir, ACTIVITY_LOG_FILE));
         store.add(cue('r1', 3000)); store.add(cue('r2', 2000)); store.add(cue('r3', 1000));
         const source = server(store);
@@ -108,7 +159,7 @@ describe('the activity history is on the one protocol', () => {
         await settle();
         expect(heard).toBeGreaterThan(boundAt);
         expect(seenOf(await two.bridge.activityLog!.list())).toEqual([['r3', false], ['r2', true], ['r1', false]]);
-        // Clear all on the second, read on the first.
+        // All seen on the second, read on the first.
         expect(await two.bridge.activityLog!.see({ all: true })).toBe(true);
         expect(seenOf(await one.bridge.activityLog!.list())).toEqual([['r3', true], ['r2', true], ['r1', true]]);
     });
@@ -170,5 +221,7 @@ describe('the activity history is on the one protocol', () => {
         expect(await client.ready).toEqual({ ok: true });
         expect(await client.bridge.activityLog!.list()).toBeNull();
         expect(await client.bridge.activityLog!.see({ all: true })).toBe(false);
+        // Its Clear is no dead button (Tynn #1481): it says what to do.
+        expect(await client.bridge.activityLog!.clear(['r1'])).toEqual({ ok: false, reason: expect.stringContaining('old-host') });
     });
 });

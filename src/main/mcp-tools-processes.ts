@@ -164,7 +164,7 @@ export function processTools(deps: ProcessToolsDeps): Registration[] {
                             const what = kind === 'agent-nudge' ? `nudges ${str(args.agent)} with “${str(args.prompt)}”` : `runs \`${ready.command}\` in ${ready.cwd}`;
                             const verdict = await deps.approve(caller, 'processes.add', `${ready.name}: ${describeSchedule(cron)} (${cron}) it ${what}. It will keep running on this schedule, without asking again, until you pause it.`, context);
                             if (verdict !== 'allowed') return err(refusalWords(verdict, `scheduling ${ready.name}`, 'nothing was kept'));
-                            const status = await port.book.create({ ...input, enabled: true });
+                            const status = await port.book.create({ ...input, enabled: true, by: caller.agentId });
                             const row = after(status.id);
                             return ok({ ok: true, process: row ? view(row) : { id: status.id, name: status.name } });
                         }
@@ -186,7 +186,7 @@ export function processTools(deps: ProcessToolsDeps): Registration[] {
                             : 'brings it back on every launch until it is stopped';
                         const verdict = await deps.approve(caller, 'processes.add', `${ready.name}: \`${ready.command}\` in ${ready.cwd}, restart ${ready.restart} — Genie starts it now and ${afterRestart}`, context);
                         if (verdict !== 'allowed') return err(refusalWords(verdict, `adding ${ready.name}`, 'nothing was started or kept'));
-                        const status = await port.book.create(input);
+                        const status = await port.book.create({ ...input, by: caller.agentId });
                         const row = after(status.id);
                         return ok({ ok: true, process: row ? view(row) : { id: status.id, name: status.name, state: status.state } });
                     }

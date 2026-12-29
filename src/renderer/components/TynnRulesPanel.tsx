@@ -8,6 +8,7 @@ import {
     formatRuleValue,
     overridableKeys,
     overrideSelectBody,
+    proposalIsForOwn,
     proposalNow,
     proposalRejectBody,
     ruleLabel,
@@ -26,7 +27,8 @@ import { inputClass, SendButton, WordButton } from './TynnBoardForms.js';
 /**
  * THE TYNN TAB'S RULES (PM GC-4, Tynn #935; workspace-ux 0.15.0 surface `rules`) — tynn.ai's Rules page, the project
  * owner's alone: agents' pending rule proposals (approve, or reject with a reason), each repository's and each agent's
- * ruleset (edited at the revision read, only what changed), the overrides in force (select, clear), and the effective
+ * ruleset (edited at the revision read, only what changed), the workspace's rules (read only: they are changed on tynn.ai;
+ * the workspace's own repository always uses them and has no card, Tynn #1416), the overrides in force (select, clear), and the effective
  * value of every rule for an agent in a repository with where it comes from. A preset is applied on tynn.ai: the page
  * links there. A stale revision says so and the rules are read again; any other refusal is Tynn's words and its rule.
  */
@@ -83,6 +85,7 @@ function Proposal({ p, view, busy, onAction }: { p: RuleProposal; view: RulesOwn
     const form = useFormHere('reject-proposal', p.id);
     const [reason, setReason] = form.field('reason', '');
     const [error, setError] = useState<string | null>(null);
+    const forOwn = proposalIsForOwn(view, p);
     const reject = (e: React.FormEvent) => {
         e.preventDefault();
         const built = proposalRejectBody(reason);
@@ -116,6 +119,7 @@ function Proposal({ p, view, busy, onAction }: { p: RuleProposal; view: RulesOwn
                 </ul>
             ) : null}
             {p.reason ? <p className="text-[12px] text-[var(--fg-2)]">{`“${p.reason}”`}</p> : null}
+            {forOwn ? <p data-proposal-own="" className="text-[12px] text-[var(--fg-2)]">This is the workspace's own repository. It always uses the workspace's rules, so this cannot be approved.</p> : null}
             {!p.canDecide ? <p className="text-[11px] text-[var(--fg-3)]">Only the project owner decides it.</p> : rejecting ? (
                 <form data-proposal-reject-form="" onSubmit={reject} className="flex flex-col gap-1.5">
                     <input data-proposal-reject-reason="" aria-label="Why you reject it" placeholder="Why you reject it" className={inputClass} value={reason} onChange={(e) => setReason(e.target.value)} />
@@ -128,7 +132,7 @@ function Proposal({ p, view, busy, onAction }: { p: RuleProposal; view: RulesOwn
             ) : (
                 <div className="flex justify-end gap-1.5">
                     <WordButton icon="circle-x" label="Reject" word="Reject" disabled={busy} onClick={() => setRejecting(true)} data={{ 'data-proposal-reject-open': '' }} tone="danger" />
-                    <WordButton icon="check" label="Approve" word="Approve" disabled={busy} onClick={() => onAction({ action: 'rule_proposal.approve', id: p.id })} data={{ 'data-proposal-approve': '' }} tone="accept" />
+                    {forOwn ? null : <WordButton icon="check" label="Approve" word="Approve" disabled={busy} onClick={() => onAction({ action: 'rule_proposal.approve', id: p.id })} data={{ 'data-proposal-approve': '' }} tone="accept" />}
                 </div>
             )}
         </div>
@@ -168,8 +172,8 @@ function RuleInput({ def, value, onChange }: { def: RuleKeyDef; value: string | 
     );
 }
 
-function RulesetForm({ of, keys, rules, revision, busy, onSave, onClose }: {
-    of: string; keys: readonly RuleKeyDef[]; rules: Readonly<Record<string, RuleValue>>; revision: number; busy: boolean;
+function RulesetForm({ of, keys, rules, revision, makesOwn, busy, onSave, onClose }: {
+    of: string; keys: readonly RuleKeyDef[]; rules: Readonly<Record<string, RuleValue>>; revision: number; makesOwn: boolean; busy: boolean;
     onSave: (body: Record<string, unknown>) => void; onClose: () => void;
 }) {
     const form = useFormHere('ruleset', of);
@@ -197,6 +201,7 @@ function RulesetForm({ of, keys, rules, revision, busy, onSave, onClose }: {
                 ))}
             </div>
             <input data-rules-reason="" aria-label="Why (optional)" placeholder="Why (optional)" className={inputClass} value={reason} onChange={(e) => setReason(e.target.value)} />
+            {makesOwn ? <p data-rules-makes-own="" className="text-[12px] text-[var(--fg-2)]">Saving gives this repository its own rules: later changes to the workspace's rules no longer reach it.</p> : null}
             {error ? <p data-rules-form-error="" className="text-[11px] text-[var(--warning)]">{error}</p> : null}
             <div className="flex justify-end gap-1.5">
                 <WordButton icon="x" label="Cancel" word="Cancel" onClick={() => { form.drop(); onClose(); }} data={{ 'data-rules-cancel': '' }} />
@@ -206,9 +211,23 @@ function RulesetForm({ of, keys, rules, revision, busy, onSave, onClose }: {
     );
 }
 
-function RulesetCard({ kind, id, name, sub, keys, view, set, op, onAction }: {
+/** A ruleset's values, one line a rule. */
+function RuleValues({ keys, rules }: { keys: readonly RuleKeyDef[]; rules: Readonly<Record<string, RuleValue>> }) {
+    return (
+        <dl className="grid grid-cols-[minmax(140px,max-content)_1fr] gap-x-3 gap-y-0.5">
+            {keys.map((k) => (
+                <div key={k.key} data-rule-value={k.key} className="contents">
+                    <dt className="text-[12px] text-[var(--fg-3)]" title={k.note ?? undefined}>{k.label}</dt>
+                    <dd className={`text-[12px] ${rules[k.key] === undefined || rules[k.key] === null ? 'text-[var(--fg-3)]' : 'text-[var(--fg-1)]'}`}>{formatRuleValue(rules[k.key])}</dd>
+                </div>
+            ))}
+        </dl>
+    );
+}
+
+function RulesetCard({ kind, id, name, sub, keys, view, set, makesOwn = false, op, onAction }: {
     kind: 'repository' | 'agent'; id: string; name: string; sub: React.ReactNode; keys: readonly RuleKeyDef[]; view: RulesOwnerView;
-    set: RulesRepository['ruleset']; op: RulesOp | null; onAction: (input: TynnPageActionInput) => void;
+    set: RulesRepository['ruleset']; makesOwn?: boolean; op: RulesOp | null; onAction: (input: TynnPageActionInput) => void;
 }) {
     const [editing, setEditing] = useState(false);
     const of = `${kind}:${id}`;
@@ -224,17 +243,10 @@ function RulesetCard({ kind, id, name, sub, keys, view, set, op, onAction }: {
                 {view.canManage && !editing ? <span className="ml-auto"><WordButton icon="pencil" label={`Edit ${name}'s rules`} word="Edit" onClick={() => setEditing(true)} data={{ 'data-rules-edit': '' }} /></span> : null}
             </div>
             {editing ? (
-                <RulesetForm of={of} keys={keys} rules={set.rules} revision={set.revision} busy={busy}
+                <RulesetForm of={of} keys={keys} rules={set.rules} revision={set.revision} makesOwn={makesOwn} busy={busy}
                     onSave={(body) => onAction(sentOn(body, { action: kind === 'repository' ? 'rules.repo.edit' : 'rules.agent.edit', id, body }))} onClose={() => setEditing(false)} />
             ) : (
-                <dl className="grid grid-cols-[minmax(140px,max-content)_1fr] gap-x-3 gap-y-0.5">
-                    {keys.map((k) => (
-                        <div key={k.key} data-rule-value={k.key} className="contents">
-                            <dt className="text-[12px] text-[var(--fg-3)]" title={k.note ?? undefined}>{k.label}</dt>
-                            <dd className={`text-[12px] ${set.rules[k.key] === undefined || set.rules[k.key] === null ? 'text-[var(--fg-3)]' : 'text-[var(--fg-1)]'}`}>{formatRuleValue(set.rules[k.key])}</dd>
-                        </div>
-                    ))}
-                </dl>
+                <RuleValues keys={keys} rules={set.rules} />
             )}
         </div>
     );
@@ -289,7 +301,8 @@ function Overrides({ view, op, onAction }: { view: RulesOwnerView; op: RulesOp |
     const [adding, setAdding] = useState(false);
     useSavedOnce(op, 'override:new', () => setAdding(false));
     const agent = (id: string) => view.agents.find((a) => a.id === id)?.name ?? id;
-    const repo = (id: string) => view.repositories.find((r) => r.id === id)?.name ?? id;
+    // An override in the workspace's own repository still counts there, so it is told and can be cleared.
+    const where = (id: string) => (view.ownRepositories.some((r) => r.id === id) ? "in the workspace's own repository" : `in ${view.repositories.find((r) => r.id === id)?.name ?? id}`);
     const live = view.overrides.filter((o) => o.revokedAt === null);
     const revoked = view.overrides.filter((o) => o.revokedAt !== null);
     return (
@@ -299,7 +312,7 @@ function Overrides({ view, op, onAction }: { view: RulesOwnerView; op: RulesOp |
                     {live.map((o) => (
                         <li key={o.id} data-rule-override={o.id} className="flex flex-wrap items-center gap-1.5 rounded border border-[var(--border-1)] px-2 py-1 text-[12px]">
                             <span className="font-medium text-[var(--fg-1)]">{ruleLabel(view.catalogue, o.key)}</span>
-                            <span className="text-[var(--fg-2)]">{`${agent(o.agentId)} in ${repo(o.repositoryId)}`}</span>
+                            <span className="text-[var(--fg-2)]">{`${agent(o.agentId)} ${where(o.repositoryId)}`}</span>
                             {o.reason ? <span className="text-[var(--fg-3)]">{`· ${o.reason}`}</span> : null}
                             {o.selectedBy ? <span className="text-[11px] text-[var(--fg-3)]">{`· ${o.selectedBy}${o.createdAt ? `, ${day(o.createdAt)}` : ''}`}</span> : null}
                             {view.canManage ? (
@@ -316,12 +329,12 @@ function Overrides({ view, op, onAction }: { view: RulesOwnerView; op: RulesOp |
                 <ul className="flex flex-col gap-0.5">
                     {revoked.map((o) => (
                         <li key={o.id} data-rule-override-revoked={o.id} className="text-[11px] text-[var(--fg-3)] line-through">
-                            {`${ruleLabel(view.catalogue, o.key)} · ${agent(o.agentId)} in ${repo(o.repositoryId)}${o.revokedBy ? ` · cleared by ${o.revokedBy}` : ''}`}
+                            {`${ruleLabel(view.catalogue, o.key)} · ${agent(o.agentId)} ${where(o.repositoryId)}${o.revokedBy ? ` · cleared by ${o.revokedBy}` : ''}`}
                         </li>
                     ))}
                 </ul>
             ) : null}
-            {!view.canManage ? null : adding ? (
+            {!view.canManage || view.repositories.length === 0 ? null : adding ? (
                 <OverrideForm view={view} busy={op?.key === 'override:new' && op.phase === 'running'} onAction={onAction} onClose={() => setAdding(false)} />
             ) : (
                 <span><WordButton icon="plus" label="Select an override" word="Select an override" onClick={() => setAdding(true)} data={{ 'data-override-new': '' }} /></span>
@@ -388,7 +401,7 @@ export function TynnRulesPanel({ state, op, onAction }: TynnRulesPanelProps) {
             <div className="flex flex-wrap items-start gap-3">
                 <div className="min-w-0 flex-1">
                     <h1 className="text-[18px] font-semibold text-[var(--fg-1)]">Rules</h1>
-                    <div className="text-[12px] text-[var(--fg-3)]">Work-in-progress limits, tiers, sign-offs and approvals, per repository and per agent.</div>
+                    <div className="text-[12px] text-[var(--fg-3)]">Work-in-progress limits, tiers, sign-offs and approvals, {view.workspace ? 'for the workspace, per repository and per agent.' : 'per repository and per agent.'}</div>
                 </div>
                 {view.rulesUrl ? (
                     <span className="flex flex-col items-end gap-0.5">
@@ -404,9 +417,21 @@ export function TynnRulesPanel({ state, op, onAction }: TynnRulesPanelProps) {
                     {view.proposals.map((p) => <Proposal key={p.id} p={p} view={view} busy={busyProposal(p.id)} onAction={onAction} />)}
                 </Section>
             ) : null}
+            {view.workspace ? (
+                <Section icon="layout-grid" title="Workspace" data={{ 'data-rules-workspace': '' }}>
+                    <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--border-1)] p-2.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                            <p className="min-w-0 flex-1 text-[12px] text-[var(--fg-3)]">These count for work without a repository, and in every repository that uses them.{view.rulesUrl ? null : ' They are changed in Tynn.'}</p>
+                            {view.rulesUrl ? <Button data-rules-workspace-change="" variant="default" size="sm" href={view.rulesUrl} target="_blank" rel="noreferrer" icon="external-link">Change in Tynn</Button> : null}
+                        </div>
+                        <RuleValues keys={repoKeys} rules={view.workspace.rules} />
+                    </div>
+                </Section>
+            ) : null}
             <Section icon="git-branch" title="Repositories" count={view.repositories.length} data={{ 'data-rules-repos': '' }}>
+                {view.repositories.length === 0 && view.workspace ? <p className="text-[12px] text-[var(--fg-3)]">No product repository yet. The workspace's rules count.</p> : null}
                 {view.repositories.map((r) => (
-                    <RulesetCard key={r.id} kind="repository" id={r.id} name={r.name} keys={repoKeys} view={view} set={r.ruleset} op={op} onAction={onAction}
+                    <RulesetCard key={r.id} kind="repository" id={r.id} name={r.name} keys={repoKeys} view={view} set={r.ruleset} makesOwn={r.usesWorkspace} op={op} onAction={onAction}
                         sub={<span data-rules-progress="" className="rounded-full bg-[var(--bg-2)] px-1.5 py-0.5 text-[11px] text-[var(--fg-2)]">{countLine(r)}</span>} />
                 ))}
             </Section>
@@ -417,7 +442,7 @@ export function TynnRulesPanel({ state, op, onAction }: TynnRulesPanelProps) {
                 ))}
             </Section>
             <Overrides view={view} op={op} onAction={onAction} />
-            <Effective view={view} />
+            {view.repositories.length === 0 && view.workspace ? null : <Effective view={view} />}
         </div>
     );
 }

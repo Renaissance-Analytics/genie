@@ -15,7 +15,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { JAVA_RECIPES, javaIdOf, javaRelease } from '../src/core/java-versions.js';
+import { liveVersions } from './live-languages.js';
 import { installJavaVersion, listJavaVersions, managedJava, removeJavaVersion, type JavaVersionsPorts } from '../src/main/java-versions.js';
 import { httpFetchOver, nodePhpVersionsFs } from '../src/main/php-versions.js';
 const liveFetch = httpFetchOver(fetch);
@@ -37,7 +37,7 @@ async function main(): Promise<void> {
         platform, arch: process.arch === 'arm64' ? 'arm64' : 'x64', root, fs: nodePhpVersionsFs(), run,
         fetchBytes: liveFetch.bytes, fetchText: liveFetch.text, progress: (s) => { if (s) console.log(`    … ${s}`); },
     };
-    const V = javaIdOf(javaRelease(JAVA_RECIPES[0]!, platform)!);
+    const V = (await liveVersions('java'))[0]!;
 
     console.log('1. a tampered release record');
     const tampered = await installJavaVersion(V, true, { ...ports, fetchText: async (u) => { const r = await liveFetch.text(u); return r.ok ? { ok: true, body: r.body.replace(/"checksum":\s*"[0-9a-f]{64}"/g, `"checksum":"${'f'.repeat(64)}"`) } : r; } });
@@ -64,7 +64,7 @@ async function main(): Promise<void> {
     const work = mkdtempSync(join(tmpdir(), 'genie-java-app-'));
     writeFileSync(join(work, 'Hello.java'), 'public class Hello { public static void main(String[] a) { System.out.println("Hello from Genie\'s Java " + Runtime.version().feature()); } }\n');
     const out = byName('javac Hello.java && java Hello', work);
-    check(out === `Hello from Genie's Java ${JAVA_RECIPES[0]!.line}`, 'javac compiles and java runs a program, by name', out);
+    check(out === `Hello from Genie's Java ${V.split('.')[0]}`, 'javac compiles and java runs a program, by name', out);
     check(setDefault('java', null, { ...linkPorts, managed: () => [] }).kind === 'cleared', 'the default cleared');
 
     console.log('4. list and Remove');

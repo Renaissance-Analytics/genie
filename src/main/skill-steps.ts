@@ -38,7 +38,7 @@ export const SKILL_STEP_WORDS = {
     hooks: 'the hooks in its file',
 } as const;
 
-const MANAGED: Partial<Record<NodeJS.Platform, string>> = { win32: 'C:\\Program Files\\ClaudeCode', darwin: '/Library/Application Support/ClaudeCode', linux: '/etc/claude-code' };
+export const MANAGED_SETTINGS_DIRS: Partial<Record<NodeJS.Platform, string>> = { win32: 'C:\\Program Files\\ClaudeCode', darwin: '/Library/Application Support/ClaudeCode', linux: '/etc/claude-code' };
 
 /** `changed` is when it last did, or 0 for a copy in a worktree, which is new whenever its worktree is. */
 interface SkillText { readonly text: string; readonly changed: number }
@@ -129,7 +129,7 @@ async function worktreeFolders(projects: readonly string[]): Promise<string[]> {
     return (await Promise.all(roots.map(async (root) => (await entriesOf(root)).map((w) => join(root, w, '.claude'))))).flat();
 }
 
-export const managedFolder = (places: SkillPlaces): string | undefined => places.managedDir ?? MANAGED[process.platform];
+export const managedFolder = (places: SkillPlaces): string | undefined => places.managedDir ?? MANAGED_SETTINGS_DIRS[process.platform];
 
 async function candidates(name: string, places: SkillPlaces): Promise<Candidate[]> {
     const projects = foldersAbove(places.cwd), managed = managedFolder(places);

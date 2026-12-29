@@ -451,6 +451,8 @@ function Waits({ waiting, asked, unsaved, touch }: { waiting: DeckItem | null; a
     // The host's item starts with why the last answer did not do it. That is said once, in its own line.
     const why = failed !== null && item.why?.startsWith(failed.why) ? item.why.slice(failed.why.length).trim() : item.why;
     const options = item.answer.kind === 'inline' ? item.answer.options : [];
+    // What would do more than was said is agreed to anew, in its own words.
+    const again = failed !== null && item.asksAnew !== failed.optionId ? failed.optionId : null;
     return (
         <div className="sticky top-0 z-10 rounded-lg bg-[var(--bg-0)]">
             <Callout color="amber" icon={<Icon name="pause" size="sm" />} role="alert" data-compliance-waiting={item.id} aria-busy={busy !== null}>
@@ -462,8 +464,8 @@ function Waits({ waiting, asked, unsaved, touch }: { waiting: DeckItem | null; a
                         <p className="text-[13px]">{why}</p>
                         <Actions>
                             {options.map((o) => (
-                                <Button key={o.id} size={size} type="button" icon={failed?.optionId === o.id ? 'refresh-cw' : OPTION_ICON[o.id] ?? 'circle-help'} data-waiting-option={o.id} aria-label={failed?.optionId === o.id ? `Retry: ${o.label}` : undefined}
-                                    disabled={busy !== null} loading={busy === o.id} aria-busy={busy === o.id} onClick={() => give(o.id)} className={thumb(touch)}>{failed?.optionId === o.id ? 'Retry' : o.label}</Button>
+                                <Button key={o.id} size={size} type="button" icon={again === o.id ? 'refresh-cw' : OPTION_ICON[o.id] ?? 'circle-help'} data-waiting-option={o.id} aria-label={again === o.id ? `Retry: ${o.label}` : undefined}
+                                    disabled={busy !== null} loading={busy === o.id} aria-busy={busy === o.id} onClick={() => give(o.id)} className={thumb(touch)}>{again === o.id ? 'Retry' : o.label}</Button>
                             ))}
                         </Actions>
                     </>
