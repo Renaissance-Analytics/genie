@@ -154,7 +154,10 @@ describe('a cloud account has no usage to read (Tynn #752)', () => {
         const read = vi.fn(async () => ({}) as never);
         const probes = new UsageProbes({ read, canRead: () => null, lastReadingAt: () => null, offer: () => {}, changed: () => {}, now: () => 0 });
         for (const ask of [{}, { manual: true }, { atOnce: true }]) expect(await probes.request(cloudAccount(), ask)).toBe('skipped');
-        expect(await probes.soon(cloudAccount(), async () => {})).toBe('skipped');
+        // Nor does its row say that one is coming: nothing is waited for.
+        const rests = vi.fn(async () => {});
+        expect(await probes.soon(cloudAccount(), rests)).toBe('skipped');
+        expect(rests).not.toHaveBeenCalled();
         expect(read).not.toHaveBeenCalled();
         const { cloud: _cloud, ...plain } = cloudAccount({ method: 'console' });
         await probes.request(plain, { manual: true });
