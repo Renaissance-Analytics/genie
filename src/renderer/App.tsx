@@ -80,7 +80,6 @@ import { clientSoundValues } from './client-sound-settings.js';
 import { limitAlertSound } from '../core/limit-alerts.js';
 import { accountSwitchOutcomeOf, accountSwitchToast } from '../core/account-switch.js';
 import type { AccountKeyRequest, KeepKeyResult } from '../core/account-key.js';
-import type { AccountsSnapshot } from '../core/accounts-view.js';
 import { PAID_PER_USE, PAYMENT_UNKNOWN } from '../core/account-payment.js';
 import { accountsActionOf, confirmedAction, type AccountsAction, type AccountsActResult } from '../core/account-settings.js';
 import { AgentWindows, connectRemote, type RemoteClient, type RemoteState, type BrowseAbout } from './remote-bridge.js';
