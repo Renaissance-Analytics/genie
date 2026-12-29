@@ -1,7 +1,7 @@
 import type { EngineChoice, ServiceInstance } from '../../core/services.js';
 import { INBOX_PAGE, mailpitInboxUrl, opensInInbox } from '../../core/mailpit-name.js';
 import type { SiteReach } from '../../core/site-reach.js';
-import type { FeatureAction, FeatureData, HostedSite } from '../features.js';
+import type { ActOutcome, FeatureAction, FeatureData, HostedSite } from '../features.js';
 
 /**
  * WHAT EACH HOSTING ROW OFFERS (Tynn #708). A row is one line: the primary action as an icon button, everything else in
@@ -37,6 +37,16 @@ export interface RowActions {
     readonly primary: readonly RowAction[];
     /** The "⋯" menu, destructive entries last. */
     readonly menu: readonly RowAction[];
+}
+
+/** Sends what an action holds, in order, and stops at the first no. Its answer is that no, or the last yes, for its button to show. */
+export async function sendAll(acts: readonly FeatureAction[], send: (action: FeatureAction) => void | Promise<ActOutcome>): Promise<ActOutcome> {
+    let answer: ActOutcome = { ok: true };
+    for (const act of acts) {
+        answer = (await send(act)) ?? { ok: true };
+        if (!answer.ok) return answer;
+    }
+    return answer;
 }
 
 type ProcessView = NonNullable<FeatureData['hosting']>['processes'][number];

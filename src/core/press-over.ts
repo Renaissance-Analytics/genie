@@ -22,6 +22,8 @@ export interface HostSays {
     readonly links?: { readonly of: string; readonly ids: readonly string[] } | undefined;
     /** What it is doing with the accounts now, asked here or anywhere else (core/at-work.ts). */
     readonly atWork?: readonly AtWork[] | undefined;
+    /** ...and with everything FeatureAction asks for. */
+    readonly featuresAtWork?: readonly AtWork[] | undefined;
     readonly update?: { readonly phase: string; readonly installing?: { readonly step: string } | undefined } | null | undefined;
 }
 

@@ -56,9 +56,11 @@ export async function groupTwoFixture(machine?: HostFeatureMachinePorts) {
         Mounts: Array<{ Type: string; Name: string; Destination: string; RW: boolean }>;
         State: { Status: string; StartedAt: string };
     }>();
-    const docker = { down: false };
+    /** `holding`: a docker command that waits before it does anything. */
+    const docker = { down: false, holding: new Map<string, Promise<void>>() };
     const runDocker: DockerRunner = async args => {
         dockerCalls.push(args);
+        await docker.holding.get(args[0]!);
         if (docker.down) return { stdout: 'fixture Docker daemon is unavailable', exitCode: 1 };
         const [command, sub] = args;
         if (command === 'image' && sub === 'inspect') return { stdout: images.has(args[2]!) ? '[{}]' : '', exitCode: images.has(args[2]!) ? 0 : 1 };

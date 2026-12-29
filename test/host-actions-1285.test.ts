@@ -33,7 +33,7 @@ const NOT_YET = new Map<string, number>([
     ['components/DeckRow.tsx', 5],
     ['components/DesignedTab.tsx', 4],
     ['components/ElevationPrompt.tsx', 2],
-    ['components/FeatureSurfaces.tsx', 90],
+    ['components/FeatureSurfaces.tsx', 1],
     ['components/FileOpModal.tsx', 1],
     ['components/FilesPanel.tsx', 11],
     ['components/FlowEditorWindow.tsx', 3],
@@ -66,7 +66,6 @@ const NOT_YET = new Map<string, number>([
     ['components/SilentCall.tsx', 1],
     ['components/SingleSiteBar.tsx', 5],
     ['components/SitePanel.tsx', 3],
-    ['components/SoundPicker.tsx', 1],
     ['components/StoragePanel.tsx', 5],
     ['components/TerminalCell.tsx', 1],
     ['components/TitleBar.tsx', 1],
@@ -92,8 +91,8 @@ describe('the whole renderer', () => {
         expect([...NOT_YET].filter(([f, n]) => count(f) < n).map(([f, n]) => `${f}: ${n}, now ${count(f)}`)).toEqual([]);
     });
     it('every action on the list has a button', () => {
-        // An account's button takes its name from the action it sends (pressOf).
-        const all = [...SOURCES.values(), readFileSync(join(__dirname, '..', 'src', 'core', 'account-settings.ts'), 'utf8')].join(' ');
+        // An account's button, and a feature's, take their names from the action they send (pressOf, pressOfFeature).
+        const all = [...SOURCES.values(), ...['account-settings.ts', 'feature-press.ts'].map((file) => readFileSync(join(__dirname, '..', 'src', 'core', file), 'utf8'))].join(' ');
         // An update's step is named through updateAction, which gives one of these for each.
         const unused = Object.keys(HOST_ACTIONS).filter((name) => !name.startsWith('update.') && !all.includes(`'${name}'`) && !all.includes(`"${name}"`));
         expect(unused).toEqual([]);

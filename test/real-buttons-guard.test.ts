@@ -81,9 +81,12 @@ describe('the scanner (positive and negative controls: it can see each violation
             '  <Button role="tab" aria-selected onClick={go}>Files</Button>',
             '  <Sidebar.Item active onClick={go}>Deck</Sidebar.Item>',
             '  <Button onClick={go}>Save</Button>',
+            '  <HostButton aria-current="page" action="a" run={go}>Dashboard</HostButton>',
+            '  <ActButton role="menuitem" ask={it} onAction={go}>Files</ActButton>',
+            '  <HostButton action="a" run={go}>Save</HostButton>',
             '</>;',
         ].join('\n');
-        expect(rules(src)).toEqual(['menu-as-button', 'menu-as-button']);
+        expect(rules(src)).toEqual(['menu-as-button', 'menu-as-button', 'menu-as-button', 'menu-as-button']);
     });
 
     it('sees a hand-built menu: role="menu"/"listbox" on an element, and a <details> whose body is a popup (Tynn #1115)', () => {
@@ -105,6 +108,20 @@ describe('the scanner (positive and negative controls: it can see each violation
             '</>;',
         ].join('\n');
         expect(rules(src)).toEqual([]);
+    });
+
+    it('sees a HostChoice whose `run` is handed on by name, or missing: it is called with a second argument (Tynn #1285)', () => {
+        const src = [
+            'const A = () => <>',
+            '  <HostChoice value={v} run={onSet}>{draw}</HostChoice>',
+            '  <HostChoice value={v} run={ops.color.onSet}>{draw}</HostChoice>',
+            '  <HostChoice value={v} {...rest}>{draw}</HostChoice>',
+            '  <HostChoice value={v} run={(to) => onSet(to)}>{draw}</HostChoice>',
+            '  <HostChoice value={v} run={(to, theirs) => pick(to, theirs)}>{draw}</HostChoice>',
+            '  <HostButton action="a" run={onSet}>Save</HostButton>',
+            '</>;',
+        ].join('\n');
+        expect(scanSource(src, 'x.tsx').filter((f) => f.rule === 'choice-by-name').map((f) => f.line)).toEqual([2, 3, 4]);
     });
 
     it('reports the line of the element, so a failure points at it', () => {
