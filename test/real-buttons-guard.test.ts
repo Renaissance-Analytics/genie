@@ -110,6 +110,20 @@ describe('the scanner (positive and negative controls: it can see each violation
         expect(rules(src)).toEqual([]);
     });
 
+    it('sees a HostChoice whose `run` is handed on by name, or missing: it is called with a second argument (Tynn #1285)', () => {
+        const src = [
+            'const A = () => <>',
+            '  <HostChoice value={v} run={onSet}>{draw}</HostChoice>',
+            '  <HostChoice value={v} run={ops.color.onSet}>{draw}</HostChoice>',
+            '  <HostChoice value={v} {...rest}>{draw}</HostChoice>',
+            '  <HostChoice value={v} run={(to) => onSet(to)}>{draw}</HostChoice>',
+            '  <HostChoice value={v} run={(to, theirs) => pick(to, theirs)}>{draw}</HostChoice>',
+            '  <HostButton action="a" run={onSet}>Save</HostButton>',
+            '</>;',
+        ].join('\n');
+        expect(scanSource(src, 'x.tsx').filter((f) => f.rule === 'choice-by-name').map((f) => f.line)).toEqual([2, 3, 4]);
+    });
+
     it('reports the line of the element, so a failure points at it', () => {
         const [f] = scanSource('const A = () => (\n  <div>\n    <button>x</button>\n  </div>\n);', 'x.tsx');
         expect(f).toMatchObject({ rule: 'raw-button', line: 3, owner: 'A' });

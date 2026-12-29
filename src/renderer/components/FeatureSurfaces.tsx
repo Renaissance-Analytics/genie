@@ -2276,11 +2276,11 @@ function SettingControl({ def, value, onAction, customPath }: { def: SettingDef;
     const save = (to: boolean | string) => onAction({ kind: 'settings.set', key: def.key, value: to });
     if (value === null) return <Skeleton shape="text" width={80} />;
     if (def.type === 'boolean') {
-        return <HostChoice {...pressOfSetting(def.key)} value={value === true} run={save}>{(at) => <Switch checked={value === true} disabled={at.busy} onCheckedChange={at.change} aria-label={def.label} />}</HostChoice>;
+        return <HostChoice {...pressOfSetting(def.key)} value={value === true} run={(to) => save(to)}>{(at) => <Switch checked={value === true} disabled={at.busy} onCheckedChange={at.change} aria-label={def.label} />}</HostChoice>;
     }
     if (def.type === 'enum') {
         if (!isAlertSoundKey(def.key)) {
-            return <HostChoice {...pressOfSetting(def.key)} value={String(value)} run={save}>{(at) => <Select list={def.options.map((o) => ({ value: o, label: def.optionLabels?.[o] ?? o }))} value={String(value)} disabled={at.busy} onValueChange={at.change} aria-label={def.label} />}</HostChoice>;
+            return <HostChoice {...pressOfSetting(def.key)} value={String(value)} run={(to) => save(to)}>{(at) => <Select list={def.options.map((o) => ({ value: o, label: def.optionLabels?.[o] ?? o }))} value={String(value)} disabled={at.busy} onValueChange={at.change} aria-label={def.label} />}</HostChoice>;
         }
         // An alert's sound (Tynn #711): a Button naming it opens a popover of the sounds in their groups, each with its own
         // play button that previews it WITHOUT choosing it. Custom file… opens the host's picker (Tynn #766 B2); the row
