@@ -20,7 +20,7 @@ const PAGE: ToolchainSection = {
 
 let host: HTMLDivElement, root: Root, sent: FeatureAction[], refusals: readonly ToolchainRefusal[], again: () => void, finish: (() => void) | null;
 /** What the host answers the next install with. */
-let answer: readonly ToolchainRefusal[], waits: boolean;
+let answer: readonly ToolchainRefusal[], waits: boolean, late: boolean;
 
 function Page() {
     const [data, setData] = useState<FeatureData>({ ...EMPTY_FEATURES, toolchain: { ...PAGE, refusals } });
@@ -31,7 +31,7 @@ function Page() {
         if (action.kind === 'toolchain.installPhp') {
             if (waits) await new Promise<void>((done) => { finish = done; });
             refusals = answer;
-            show();
+            if (!late) show();
         }
         return { ok: true };
     };
@@ -41,7 +41,7 @@ function Page() {
 beforeEach(async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     host = document.createElement('div'); document.body.append(host); root = createRoot(host);
-    sent = []; refusals = []; answer = [REFUSED]; waits = false; finish = null;
+    sent = []; refusals = []; answer = [REFUSED]; waits = false; late = false; finish = null;
     await act(async () => { root.render(<Page />); });
 });
 afterEach(async () => { await act(async () => { root.unmount(); }); host.remove(); });
@@ -89,6 +89,19 @@ describe('PHP’s Update on its card, refused for an old runtime', () => {
         expect(panel()).toBeNull();
         await act(async () => { finish!(); });
         expect(panel()).toBe('php');
+    });
+
+    // The window keeps the newer of two snapshots: a push that began during the action can be numbered after its answer, without the refusal.
+    it('the refusal comes a snapshot after the answer: it opens then, and once', async () => {
+        late = true;
+        await closedBefore();
+        await press(UPDATE);
+        expect(panel()).toBeNull();
+        await act(async () => { again(); });
+        expect(panel()).toBe('php');
+        await escape();
+        await act(async () => { again(); });
+        expect(panel()).toBeNull();
     });
 
     it('CONTROL: no panel was opened yet: it opens, as before', async () => {
