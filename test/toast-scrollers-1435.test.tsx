@@ -131,7 +131,49 @@ describe('what is marked', () => {
     });
 });
 
+describe('a page whose content runs out of its own box', () => {
+    /** As a workspace's page: as high as the window, and what is in it longer. */
+    const runsOut = (into: HTMLElement, box: Box, content: () => number, style = '') => {
+        const child = document.createElement('section'); child.setAttribute('style', style); boxes.set(child, box);
+        Object.defineProperty(child, 'scrollHeight', { get: content }); into.appendChild(child); return child;
+    };
+    const over = (el: HTMLElement) => el.style.getPropertyValue('--toast-over');
+    it('the room is after the content and not after the box, which would be under it', async () => {
+        await open();
+        const main = scroller({ top: 0, bottom: 800 }, 3000); runsOut(main, { top: 0, bottom: 800 }, () => 3000);
+        await stand(200);
+        expect([marked(main), over(main)]).toEqual(['end', '2200px']);
+        await stand(0);
+        expect([marked(main), over(main)]).toEqual([null, '']);
+    });
+    it('...wherever it is scrolled, and it follows the content', async () => {
+        await open();
+        let high = 3000; const box = { top: 0, bottom: 800 };
+        const main = scroller({ top: 0, bottom: 800 }, 3000), child = runsOut(main, box, () => high);
+        await stand(200); scrollTo(main, 500); box.top = -500; box.bottom = 300; await act(async () => resized());
+        expect(over(main)).toBe('2200px');
+        high = 1500; main.holds(1500); child.className = 'shorter'; await frame();
+        expect(over(main)).toBe('700px');
+    });
+    it('CONTROL: what scrolls in its own box, and a page that is as high as its content, need nothing more', async () => {
+        await open();
+        const main = scroller({ top: 0, bottom: 800 }, 3000); runsOut(main, { top: 0, bottom: 3000 }, () => 3000); runsOut(main, { top: 100, bottom: 700 }, () => 5000, 'overflow-y:auto');
+        await stand(200);
+        expect([marked(main), over(main)]).toEqual(['end', '']);
+    });
+});
+
 describe('it follows the page', () => {
+    it('a list that was made shorter and so ends above the cards keeps its mark: without it, it would be under them again', async () => {
+        await open();
+        const stream = scroller({ top: 100, bottom: 800 }, 2000);
+        boxes.set(stream, { top: 100, get bottom() { return 800 - (stream.hasAttribute('data-toast-room') ? room() : 0); } });
+        stream.setAttribute('data-react-fancy-virtual-list', ''); stream.setAttribute('data-react-fancy-virtual-list-following', 'true');
+        await stand(200);
+        for (let i = 0; i < 4; i++) { expect(marked(stream), `look ${i}`).toBe('list'); await act(async () => resized()); }
+        await stand(0);
+        expect(marked(stream)).toBeNull();
+    });
     it('an area that appears while cards stand, one that is opened, and another page', async () => {
         await open(); await stand(200);
         const first = scroller({ top: 0, bottom: 800 }, 2000); await frame();
@@ -252,7 +294,7 @@ describe('one place gives the room', () => {
     it('the rule: a block at the end, a strip under a row, a shorter list; and a key stops above the cards', () => {
         const css = readFileSync('src/renderer/styles.css', 'utf8').replace(/\s+/g, ' ');
         expect(css).toContain('[data-toast-room] { scroll-padding-bottom: var(--toast-clear, 0px); }');
-        expect(css).toMatch(/\[data-toast-room='end'\]::after, \[data-toast-room='list'\]\[data-react-fancy-virtual-list-following='false'\]::after \{ content: ''; display: block; flex: none; grid-column: 1 \/ -1; height: var\(--toast-clear, 0px\); \}/);
+        expect(css).toMatch(/\[data-toast-room='end'\]::after, \[data-toast-room='list'\]\[data-react-fancy-virtual-list-following='false'\]::after \{ content: ''; display: block; flex: none; grid-column: 1 \/ -1; height: calc\(var\(--toast-clear, 0px\) \+ var\(--toast-over, 0px\)\); \}/);
         expect(css).toContain("[data-toast-room='row'] { padding-bottom: calc(var(--toast-own, 0px) + var(--toast-clear, 0px)) !important; }");
         expect(css).toContain("[data-toast-room='list'][data-react-fancy-virtual-list-following='true'] { height: calc(100% - var(--toast-clear, 0px)) !important; }");
     });

@@ -234,13 +234,16 @@ try {
     const sorts = async () => {
         await size(1024, 768); await go('genie://dashboard', 'dashboard');
         const ROWS = 'height:3000px;background:linear-gradient(#0000,#0000)';
-        for (const [id, style, inner] of [['block', '', ROWS], ['column', 'display:flex;flex-direction:column', `${ROWS};flex:none`], ['row', 'display:flex;align-items:flex-start;padding-bottom:8px', `${ROWS};width:200px`], ['grid', 'display:grid;grid-template-columns:1fr 1fr;align-content:start', ROWS], ['fits', '', 'height:100%']]) {
-            await page.evaluate((s, i) => {
+        for (const [id, style, inner] of [['block', '', ROWS], ['column', 'display:flex;flex-direction:column', `${ROWS};flex:none`], ['row', 'display:flex;align-items:flex-start;padding-bottom:8px', `${ROWS};width:200px`], ['grid', 'display:grid;grid-template-columns:1fr 1fr;align-content:start', ROWS], ['fits', '', 'height:100%'], ['runs-out', '', 'height:100%']]) {
+            await page.evaluate((s, i, runsOut) => {
                 const box = document.createElement('div'), hold = document.createElement('div'), last = document.createElement('button');
                 box.id = 'sort-1435'; box.setAttribute('style', `position:absolute;inset:0;z-index:5;overflow-y:auto;background:var(--bg-1);${s}`);
                 hold.setAttribute('style', `${i};display:flex;align-items:flex-end;box-sizing:border-box`); last.textContent = 'The last one'; last.setAttribute('style', 'margin-left:40px;height:28px');
-                hold.appendChild(last); box.appendChild(hold); document.querySelector('[data-toast-region]').appendChild(box); return true;
-            }, style, inner);
+                hold.appendChild(last); box.appendChild(hold);
+                // As high as the page, and what it holds longer: a workspace's page.
+                if (runsOut) { const long = document.createElement('div'); long.setAttribute('style', 'height:3000px;flex:none;display:flex;align-items:flex-end'); long.appendChild(last); hold.style.alignItems = 'flex-start'; hold.appendChild(long); }
+                document.querySelector('[data-toast-region]').appendChild(box); return true;
+            }, style, inner, id === 'runs-out');
             await sleep(500);
             const at = await page.evaluate(() => {
                 const box = document.getElementById('sort-1435'), last = box.querySelector('button'), mark = box.getAttribute('data-toast-room'), start = box.scrollTop;
@@ -285,9 +288,12 @@ try {
         // Each turn answers and ends, so the next one goes.
         const reply = join(tmpdir(), 'genie-stub-codex-reply');
         writeFileSync(reply, JSON.stringify({ owner: process.pid, text: 'Done. The storefront is up to date.' }));
-        for (let i = 0; i < 14; i++) { await page.evaluate((id, n) => window.genieTest.prompt(id, `hello ${n}`).then((r) => JSON.stringify(r)), wren.id, i); await sleep(1_200); }
+        for (let i = 0; i < 26; i++) { await page.evaluate((id, n) => window.genieTest.prompt(id, `hello ${n}`).then((r) => JSON.stringify(r)), wren.id, i); await sleep(1_200); }
         const long = await until('a stream longer than its page', async () => { const r = await read(LIST); return r.of > 1_300 ? r : null; }, 90_000).finally(() => rmSync(reply, { force: true }));
         await sleep(2_000);
+        // One that lost its mark and got it again would never stand still.
+        const seen = new Set(); for (let i = 0; i < 20; i++) { seen.add(await page.evaluate((s) => { const el = document.querySelector(s); return `${el.getAttribute('data-toast-room')} ${el.clientHeight}`; }, LIST)); await sleep(50); }
+        check('the-stream-stands-still', seen.size === 1 && [...seen][0].startsWith('list '), 'the list is made shorter once, and stays so', [...seen]);
         const live = await round(LIST);
         check('the-stream-follows-above-the-cards', live.before.follows === 'true' && live.came.follows === 'true' && live.before.lastBottom <= live.before.cardsTop && live.came.lastBottom <= live.came.cardsTop && live.came.end <= 2, 'an agent’s stream that follows: its last row stays above the cards, also when one comes', live);
         await shot('19-the-stream-follows-1440');
