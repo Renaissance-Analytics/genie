@@ -119,7 +119,7 @@ const GAPS = { controls: [
 ] };
 /** A made-up key in what a review found: a report is checked for keys before it is saved (Tynn #514). */
 const MADE_UP = ['AK', 'IA', 'ABCDEFGHIJKLMNOP'].join('');
-const WITH_A_KEY = { id: 'CTRL-APP-01', gaps: [{ text: `The key ${MADE_UP} stands in this file`, where: 'src/pay.ts:1' }, { text: 'This payment is started without a limit', where: 'src/pay.ts:2' }] };
+const WITH_A_KEY = { id: 'CTRL-APP-01', gaps: [{ text: `The key ${MADE_UP} stands in this file`, where: 'src/pay.ts:1', line: "import Stripe from 'stripe'" }, { text: 'This payment is started without a limit', where: 'src/pay.ts:2', line: 'checkout.sessions.create' }] };
 const QUESTIONS = ['1. Do you ask for a second factor at sign-in?', '2. Is our data encrypted at rest?', '3. Do you offer single sign-on?'];
 const DRAFT = { answers: [
     { question: 1, implemented: [CODE] },

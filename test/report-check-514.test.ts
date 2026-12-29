@@ -250,6 +250,14 @@ describe('what a step answered', () => {
         expect(check.left).toEqual([{ step: 'look', file: 'src/a.ts:1' }, { step: 'look', file: 'src/b.ts:2' }]);
     });
 
+    it('one finding that two steps give is counted once, and the same words about another control are another', async () => {
+        const reply = JSON.stringify({ controls: ['CTRL-APP-01', 'CTRL-APP-02'].map((id) => ({ id, gaps: [{ text: `It has ${KEY}`, where: 'src/a.ts:1' }] })) });
+        const { outputs, check } = await withoutSecrets({ app: { reply }, tenant: { reply } }, [], look);
+        expect(check.left).toEqual([1, 2].map(() => ({ step: 'app', file: 'src/a.ts:1' })));
+        expect(JSON.stringify(outputs)).not.toContain(KEY);
+        expect(checkSaid(check)).toEqual(['Genie left out the words of 2 findings, because they may hold a secret: src/a.ts:1.']);
+    });
+
     it('a finding whose file is named like a key goes whole, and only a file that is there is named', async () => {
         const { reply, check } = await of({ seen: [{ text: 'A file', where: `src/${KEY}.ts:1` }, { text: KEY, where: 'elsewhere/a.ts:1' }, { text: KEY }, { text: 'Fine', where: 'src/a.ts:1' }] });
         expect(JSON.parse(reply)).toEqual({ seen: [{ text: WORDS_LEFT_OUT, where: 'elsewhere/a.ts:1' }, { text: WORDS_LEFT_OUT }, { text: 'Fine', where: 'src/a.ts:1' }] });
