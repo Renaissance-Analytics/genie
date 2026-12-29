@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ToolchainSurface } from '../src/renderer/components/FeatureSurfaces.js';
+import { PutAwayContext, usePutAwayOf } from '../src/renderer/put-away.js';
 import { EMPTY_FEATURES, type FeatureAction, type FeatureData, type ToolchainRefusal } from '../src/renderer/features.js';
 
 /**
@@ -99,5 +100,32 @@ describe('a refusal about one version', () => {
         await draw(tc({ tool: 'node', version: '26.0.0', reason: 'the current Node 26.0 build is 26.0.1, not 26.0.0' }));
         expect(over()).toBeNull();
         expect(box.querySelector(`${PANEL} [data-node-refusal="26.0.0"] [data-refusal-install="26.0.1"]`)).not.toBeNull();
+    });
+});
+
+describe('put away, and the page is left', () => {
+    /** A window: it holds what was put away, and shows the page or another one. */
+    function Window({ at, toolchain, page }: { at: string; toolchain: Tc | null; page: boolean }) {
+        const away = usePutAwayOf(at, toolchain);
+        return <PutAwayContext.Provider value={away}>{page ? <ToolchainSurface data={{ ...EMPTY_FEATURES, toolchain }} onAction={((_a: FeatureAction) => answer()) as never} onNavigate={() => {}} selected="node" /> : null}</PutAwayContext.Provider>;
+    }
+    const show = (toolchain: Tc | null, page = true, at = '') => act(async () => { root.render(<Window at={at} toolchain={toolchain} page={page} />); });
+    it('another page and back: it stays put away', async () => {
+        await show(tc(notDefault)); expect(said()).toHaveLength(1);
+        await press(DISMISS); await show(tc(notDefault), false); await show(tc(notDefault));
+        expect(box.querySelector(PANEL)).not.toBeNull();
+        expect(over()).toBeNull();
+    });
+    it('over on the host while another page is open, and there again: it is said', async () => {
+        await show(tc(notDefault)); await press(DISMISS);
+        await show(tc(notDefault), false); await show(tc(), false); await show(tc(notDefault), false); await show(tc(notDefault));
+        expect(said()).toHaveLength(1);
+    });
+    it('another computer says the same: it is said, and stays put away on the first', async () => {
+        await show(tc(notDefault)); await press(DISMISS);
+        await show(null, true, 'other'); await show(tc(notDefault), true, 'other');
+        expect(said()).toHaveLength(1);
+        await show(null); await show(tc(notDefault));
+        expect(over()).toBeNull();
     });
 });
