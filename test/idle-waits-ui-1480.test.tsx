@@ -20,8 +20,8 @@ import { ChatFlyout, type ChatThread } from '../src/renderer/components/ChatFlyo
  */
 const NEW = 'account_new', OLD = 'account_old';
 const KNOWN: KnownAccountRecord[] = [
-    { id: NEW, provider: 'claude', label: 'Account 2', identity: { email: null, plan: null } },
-    { id: OLD, provider: 'claude', label: 'Account 1', identity: { email: null, plan: null } },
+    { id: NEW, provider: 'claude', label: 'Account 2', identity: { email: 'two@example.invalid', plan: null } },
+    { id: OLD, provider: 'claude', label: 'Account 1', identity: { email: 'one@example.invalid', plan: null } },
 ];
 const still = (count: number, more: Partial<StillOnAccount> = {}): StillOnAccount => ({ accountId: OLD, label: 'Account 1', count, ...more });
 
