@@ -137,6 +137,27 @@ describe('a compaction is one line, there from its beginning', () => {
             expect(lines(auto, session({})).slice(-2)).toEqual(['Compacting was stopped', 'I stopped.']);
         });
 
+        // As Genie records one it hands to Claude or Codex: no message of the person, a row that says it was run, after its turn.
+        const ran = [turn('t', 3, 0), row('q', { kind: 'notice', level: 'info', message: 'Ran /compact', ran: 'compact' }, 5), row('c', update('in_progress'), 10), row('x', update('cancelled'), 4_000)];
+        it('the same for one Genie handed over as the provider’s own command', () => {
+            expect(lines([...ran, says('m', 'API Error: Request was aborted.', 4_005)], session({}))).toEqual(['Compacting was stopped']);
+            const next = [...ran, says('m', 'Aborted.', 4_005), turn('t2', 4, 9_005), row('c2', update('in_progress', 'c-2'), 9_100), row('x2', update('cancelled', 'c-2'), 9_200), says('m2', 'Aborted.', 9_500)];
+            expect(lines(next, working)).toEqual(['Compacting was stopped', 'Compacting was stopped', 'Aborted.']);
+        });
+
+        it('one that did nothing asks nothing of the turn after it', () => {
+            const rows = [...ran.slice(0, 2), turn('t2', 4, 9_005), row('c2', update('in_progress', 'c-2'), 9_100), row('x2', update('cancelled', 'c-2'), 9_200), says('m2', 'I stopped.', 9_500)];
+            expect(lines(rows, working)).toEqual(['Compacting was stopped', 'I stopped.']);
+        });
+
+        it('one that waited behind a turn is asked when it is handed over: a compaction of the turn before is not it', () => {
+            const queued = row('q', { kind: 'message', speaker: 'you', peerName: null, text: '/compact', pending: { id: 'p1', content: null } } as StreamEvent, 5);
+            const before = [turn('t', 3, 0), queued, row('c', update('in_progress'), 10), row('x', update('cancelled'), 20), says('m', 'I stopped.', 30)];
+            expect(lines(before, working)).toContain('I stopped.');
+            const sent = [...before, row('d', { kind: 'prompt_delivery', id: 'p1', status: 'sent' }, 40), turn('t2', 4, 41), row('c2', update('in_progress', 'c-2'), 50), row('x2', update('cancelled', 'c-2'), 60), says('m2', 'Aborted.', 61)];
+            expect(lines(sent, session({}))).not.toContain('Aborted.');
+        });
+
         it('one that was finished keeps the answer', () => {
             const done = [...stopped.slice(0, 3), row('x', update('completed'), 4_000), says('m', 'Compacted', 4_005)];
             expect(lines(done, session({}))).toEqual(['/compact', 'Compacted the context', 'Compacted']);

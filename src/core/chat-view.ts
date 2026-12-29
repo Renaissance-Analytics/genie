@@ -11,6 +11,7 @@ import type { LiveSession } from './roster.js';
 import type { ProviderStopState } from './provider-stops.js';
 import type { StartFailure } from './claude-start-failure.js';
 import { toolsBackWords } from './mcp-wait.js';
+import { compactionWords, joinCompactions, saidTwice } from './compaction.js';
 import { repeatsCompaction, type TimedEvent } from './stream-view.js';
 import type { AttachmentRef, StreamEvent, ToolKind } from './stream-event.js';
 import type { Attachment } from './prompt-content.js';
@@ -70,6 +71,8 @@ export interface ChatMessage {
     from: string;
     text: string;
     delivered: boolean;
+    /** A compaction that runs (Tynn #1549): since when, epoch ms. Its line moves and counts; absent = it does not run. */
+    runsSince?: number | null;
     /** Genie holds this message until the provider's current turn ends. */
     queued?: boolean;
     /** The turn has ended, but the provider is still paused. */
@@ -194,6 +197,9 @@ export function overloadRetryWords(at: number, now: number): string {
     return `Provider busy, retrying in ${Math.max(0, Math.ceil((at - now) / 1000))} s`;
 }
 
+/** `since`: epoch ms, `null` = not known. */
+export interface ChatActivity { readonly words: string; readonly since: number | null }
+
 export interface ChatThreadView {
     agentId: string;
     name: string;
@@ -202,6 +208,8 @@ export interface ChatThreadView {
     messages: readonly ChatMessage[];
     /** `null` until the agent's detail has been read — not "Idle". */
     context: ChatContext | null;
+    /** WHAT THE AGENT IS DOING, for the end of the chat (Tynn #1549), until it has answered. `null` = nothing, or its last line says it. */
+    activity?: ChatActivity | null;
     /** The subject's own conversation is loaded (the flyout's `data-chat-loaded`). `false` = nothing read for it yet. */
     loaded: boolean;
     /** Rows of the ledger lie before these messages ({@link chatTailStart}): earlier history, which pages in on request. */
@@ -267,6 +275,7 @@ export function chatContext(detail: ChatDetail, coming?: ComingAgent | null): Ch
     // A move to another account (Tynn #1248): between its two processes it is coming up, not stopped.
     if ((s.running || s.account?.restarting === true) && s.starting === true && s.turnState !== 'working') return { text: 'Starting', tone: 'muted' };
     if (s.running && s.turnState === 'working') {
+        if (s.compactingSince != null) return { text: 'Compacting the conversation', tone: 'ok' };
         if (!s.plan) return { text: 'Working', tone: 'ok' };
         const planView = chatPlanView(s.planSteps && s.planSteps.length > 0 ? s.planSteps : planSteps(detail.rows));
         return { text: `Working · Plan ${s.plan.step}/${s.plan.of} · ${s.plan.doing}`, tone: 'ok', ...(planView ? { planView } : {}) };
@@ -337,6 +346,9 @@ function replacedEnds(rows: readonly TimedEvent[]): ReadonlySet<string> {
     return out;
 }
 
+/** In a turn, by the protocol's word: what began and has no end yet runs. */
+const inTurnNow = (s: LiveSession | null): boolean => s?.running === true && (s.turnState === 'working' || s.compactingSince != null);
+
 export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []): ChatMessage[] {
     const out: ChatMessage[] = [];
     const waiting = waitingMessages(detail.rows);
@@ -355,8 +367,10 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
     // The agent's last sign of life: any row that is not the person's own message (Tynn #699).
     let lastOutputAt: number | null = null;
     for (const row of detail.rows) if (!(row.event.kind === 'message' && row.event.speaker === 'you') && row.at !== null && (lastOutputAt === null || row.at > lastOutputAt)) lastOutputAt = row.at;
-    for (const row of detail.rows) {
+    const rows = joinCompactions(detail.rows), twice = saidTwice(rows), live = inTurnNow(detail.session);
+    for (const row of rows) {
         const e = row.event;
+        if (twice.has(row.id)) continue;
         if (repeatsCompaction(previous, e)) continue;
         if (!(e.kind === 'notice' && e.level === 'debug')) previous = e;
         // Its turn is over, or somebody else's words went into it (one that waits has not yet): what follows is not the answer to Genie.
@@ -399,8 +413,8 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
         }
         if (e.kind === 'divider' && e.variant === 'compaction') {
             // `/compact`, said in one line where it happened (the owner, 2026-10-19) — the sizes only when reported.
-            const sizes = e.before !== null && e.after !== null ? ` from ${e.before.toLocaleString('en-US')} to ${e.after.toLocaleString('en-US')} tokens` : '';
-            out.push({ id: row.id, who: 'system', from: '', text: `Compacted the context${sizes}`, delivered: true, at: row.at });
+            // One that runs is there from its beginning, and the same line says how it ended (Tynn #1549).
+            out.push({ id: row.id, who: 'system', from: '', text: compactionWords(e, live), delivered: true, at: row.at, ...(e.phase === 'running' && live ? { runsSince: row.at } : {}) });
             continue;
         }
         // THE AGENT'S THINKING, IN THE CHAT (the owner, 2026-10-20: "the thinking content should be posting in the chat
@@ -548,7 +562,7 @@ export function chatTailStart(ledger: readonly TimedEvent[], lines: number): num
         const e = ledger[i]!.event;
         if (inboxNotice(e)) continue;
         if (e.kind === 'message' || e.kind === 'think') seen += messageLines(e);
-        else if (e.kind === 'stopped' || e.kind === 'divider') seen += 1;
+        else if (e.kind === 'stopped' || (e.kind === 'divider' && e.phase === undefined)) seen += 1;
         if (seen >= lines) break;
     }
     for (; i > 0; i -= 1) if (BOUNDARY.has(ledger[i]!.event.kind)) return i;
@@ -590,6 +604,7 @@ export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, row
         unread: null,
         messages,
         context: detail ? chatContext(detail, coming) : null,
+        activity: conversation ? chatActivity(conversation, messages) : null,
         loaded: conversation !== null && !waiting,
         earlier: start > 0 || more,
         ...(pages?.loading ? { earlierLoading: true } : {}),
@@ -600,6 +615,26 @@ export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, row
         ...(detail?.session?.activeOut ? { activeOut: detail.session.activeOut } : {}),
         ...(detail?.session?.account ? { account: { label: detail.session.account.label, ...(detail.session.account.movesTo ? { movesTo: detail.session.account.movesTo.label, ...(detail.session.account.movesTo.after ? { after: detail.session.account.movesTo.after } : {}), ...(detail.session.account.movesTo.whenQuiet ? { whenQuiet: true as const } : {}), ...(detail.session.account.movesTo.withWork ? { withWork: true as const } : {}) } : {}), ...(detail.session.account.restarting ? { restarting: true as const } : {}), ...(detail.session.account.stays ? { stays: detail.session.account.stays.why } : {}) } } : {}),
     };
+}
+
+/** When the newest row that `is` one came; `null` = there is none, or it carried no time. */
+const lastAt = (rows: readonly TimedEvent[], is: (e: StreamEvent) => boolean): number | null => rows.findLast((r) => is(r.event))?.at ?? null;
+const saidByGenie = (e: StreamEvent): boolean => e.kind === 'notice' && e.chat === true;
+
+/**
+ * WHAT THE AGENT IS DOING, FROM A MESSAGE TO ITS ANSWER (Tynn #1549; the owner: "I saw no activity until the response came"). What waits for
+ * the person, for a limit or on a failure has its own words, and so has a compaction that runs: its line.
+ */
+function chatActivity(detail: ChatDetail, messages: readonly ChatMessage[]): ChatActivity | null {
+    const s = detail.session;
+    if (!s || detail.agent.fidelity !== 'declared' || s.pendingApproval !== null || s.failure !== null || s.accountPaused || s.signedOut || s.keyRefused || s.overloadRetry || limitWords(s.limit)) return null;
+    if (messages.some((m) => m.runsSince !== undefined)) return null;
+    if (s.running && s.turnState === 'working') return { words: 'Working', since: lastAt(detail.rows, (e) => e.kind === 'turn') };
+    const since = lastAt(detail.rows, saidByGenie);
+    if (s.account?.restarting === true) return { words: `Switching to ${s.account.movesTo?.label ?? s.account.label}`, since };
+    if (s.starting === true) return { words: 'Starting', since };
+    // Up on its new account, and what was sent to it is about to go: Genie's own line is not the last word on it.
+    return s.running && messages.at(-1)?.who === 'system' && messages.some((m) => m.queued === true) ? { words: 'Starting', since } : null;
 }
 
 /** Rows that say nothing new about the conversation: they arrive beside a reply without ending it. */

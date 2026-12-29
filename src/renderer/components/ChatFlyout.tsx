@@ -52,6 +52,7 @@ import { TurnStop } from './TurnStop.js';
 import { ProviderLogo, providerName } from './ProviderLogo.js';
 import { FailureLine } from './FailureLine.js';
 import { ChatNotSaved } from './ChatNotSaved.js';
+import { ChatActivityLine, ChatRunning } from './ChatActivityLine.js';
 import { StartFailureCard, type StartFixAnswer } from './StartFailureCard.js';
 import { PutBackEntry } from './AgentSkills.js';
 import type { CodexPutBack } from '../../core/codex-not-used.js';
@@ -1065,6 +1066,7 @@ function ChatFlyoutBody({
                     } : undefined}
                     onDiscardAll={queue.undelivered.length > 0 && onDiscardDraft ? () => Promise.all(queue.undelivered.map((m) => onDiscardDraft(m.id))).then(() => undefined) : undefined}
                 />
+                {messages.length > 0 ? <ChatActivityLine activity={thread?.activity} /> : null}
                 {/* The board's error rule: a broken session ends the transcript with the failure, in red. */}
                 {thread?.context?.start ? (
                     <div data-chat-error="" className="border-y border-[var(--danger)] py-2">
@@ -1426,8 +1428,10 @@ export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, m
                 if (who === 'system') {
                     return (
                         <div key={m.id} data-chat-message={m.id} data-who="system" className="flex items-center gap-2 font-mono text-[11px] text-[var(--fg-3)]">
-                            <span className="text-[var(--violet-400)]"><Icon name="arrow-right-left" size="xs" /></span>
-                            <span>{personLine(m.text)}</span>
+                            {m.runsSince !== undefined ? <ChatRunning words={m.text} since={m.runsSince} /> : <>
+                                <span className="text-[var(--violet-400)]"><Icon name="arrow-right-left" size="xs" /></span>
+                                <span>{personLine(m.text)}</span>
+                            </>}
                         </div>
                     );
                 }

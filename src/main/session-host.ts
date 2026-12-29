@@ -4687,6 +4687,7 @@ export class SessionHost {
             // of this probe all read the same status. Display only: `turnState` is `idle` while it is true.
             cooling: session.cooling,
             idleSince: session.idleSince,
+            compactingSince: session.compactingSince,
             stoppedByYou: session.stoppedByYou,
             inTurn: session.inTurn,
             starting: session.starting,
