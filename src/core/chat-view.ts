@@ -78,6 +78,8 @@ export interface ChatMessage {
     queuedForStart?: boolean;
     /** It goes in a moment, once Genie's reading of the account's usage has left (Tynn #1378). */
     queuedForReading?: boolean;
+    /** Genie is about to stop for an update or a quit: this is kept, and sent after it (Tynn #1535). */
+    queuedForUpdate?: boolean;
     /** It goes right after the turn in which the agent starts its background work again (Tynn #1119). */
     queuedForBackground?: boolean;
     /** Tynn #1089: carried for the agent's next run while none is up: "Waiting · sent when <agent> is back". */
@@ -444,6 +446,7 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
             ...(delivery === 'unconfirmed' && who === 'you' ? { unsure: true } : {}),
             ...(promptId !== undefined && delivery !== undefined ? { promptId, queued, resend: detail.session?.running && detail.session.turnState !== 'failed' ? 'send' as const : 'restart' as const } : {}),
             ...(awaitsReturn ? { queuedForReturn: true }
+                : queued && detail.session?.waitsForUpdate === true ? { queuedForUpdate: true }
                 : queued && detail.session?.starting === true ? { queuedForStart: true }
                 : queued && detail.session?.waitsForReading === true ? { queuedForReading: true }
                 : queued && detail.session?.bringsBack === true ? { queuedForBackground: true }

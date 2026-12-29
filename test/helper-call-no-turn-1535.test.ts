@@ -14,7 +14,7 @@ import { SessionHost } from '../src/main/session-host.js';
  * finish, waited for, and told after the restart that its turn had been cut.
  */
 const noTree: ProcessTree = { snapshot: () => [], killTree: () => ({ killed: 0, refused: false }) };
-const END = { stopReason: 'end_turn', isError: false, raw: null };
+const END = { stopReason: 'end_turn' as const, isError: false, raw: null };
 let dir: string, host: SessionHost, events: DriverEvents, prompts: string[], id: AgentId;
 const helperCall = (toolCallId: string, status = 'pending') => { events.onUpdate?.({ sessionUpdate: status === 'pending' ? 'tool_call' : 'tool_call_update', toolCallId, title: 'Bash', kind: 'execute', status, rawInput: { command: 'npm test' }, _meta: { [META_PARENT_TOOL_CALL]: 'toolu_spawner' } } as never); };
 const turns = () => host.rowsFor(id).filter((r) => r.event.kind === 'turn').length;

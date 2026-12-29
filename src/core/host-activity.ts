@@ -22,6 +22,8 @@ export interface HostActivityCount {
      * tray shows its dot and "Needs you: N" (the owner, 2026-10-26: "the mark with a dot while anything waits on the person").
      */
     readonly needsYou: number;
+    /** An update waits for these agents, and this many are ready for it (Tynn #1535); `null` = none waits; absent = an older host. */
+    readonly waitingFor?: { readonly names: readonly string[]; readonly ready: number } | null;
     /** Where each agent the last host stopped is now (Tynn #1153); absent from an older host. */
     readonly restored?: readonly RestoredAgent[];
 }
@@ -34,6 +36,7 @@ export function hostActivityOf(input: {
     readonly browserUp: boolean;
     readonly needsYou: number;
     readonly restored?: readonly RestoredAgent[];
+    readonly waitingFor?: { readonly waiting: ReadonlyArray<{ readonly name: string }>; readonly ready: number } | null;
 }): HostActivityCount {
     return {
         agents: input.running.length,
@@ -44,6 +47,7 @@ export function hostActivityOf(input: {
         ...onTheClock(input.flows, input.kept),
         browser: input.browserUp,
         needsYou: input.needsYou,
+        ...(input.waitingFor === undefined ? {} : { waitingFor: input.waitingFor && { names: input.waitingFor.waiting.map((a) => a.name), ready: input.waitingFor.ready } }),
         ...(input.restored ? { restored: input.restored } : {}),
     };
 }

@@ -227,8 +227,9 @@ import { callLauncher, launcherReachable, launcherWire } from './launcher-contro
 import { launcherHostUpdate, launcherUpdaterPort } from './launcher-updates.js';
 import { launcherLink } from '../core/launcher-link.js';
 import { restoresAtBoot } from './boot-restore-owner.js';
+import { MAKE_UP_WAIT_MS, UpdateHold } from './update-hold.js';
 import { restoreAfterRelaunch } from './relaunch-restore.js';
-import { RESTORE_GAP_MS, RESUME_AFTER_RESTART } from '../core/upgrade-drain.js';
+import { RESTORE_GAP_MS, RESUME_AFTER_CALLED_OFF, RESUME_AFTER_RESTART } from '../core/upgrade-drain.js';
 import { providerName } from '../core/provider-health.js';
 import { FilesWatchHub } from './files-watch-hub.js';
 import { workerWatchSource } from './files-watch-worker.js';
@@ -1376,15 +1377,35 @@ async function main(): Promise<void> {
      * (the window's, so an AppImage's `APPIMAGE` reaches it). An install is a person's, from a window; never by itself.
      */
     const runningVersion = build.split('+')[0] ?? build;
+    /** No flow and no schedule starts work while Genie stops, and what came due runs once after it (Tynn #1535). */
+    const updateHold = new UpdateHold({ file: join(runtime, 'update-hold.json') });
+    let endedOnList: Promise<unknown> = Promise.resolve();
     const agentShutdown = new AgentShutdownDrain({
         agents: () => hostRegistry.listAgents().map(({ id, name }) => {
             const session = host.probe(id as AgentId);
-            return { id, name, running: session?.running === true, inTurn: session?.inTurn === true };
+            return { id, name, running: session?.running === true, inTurn: session?.inTurn === true, ...host.drainFacts(id as AgentId) };
         }),
         // A queued shutdown notice is no longer relevant after restart; it must not become owed work.
         notify: (id, text) => { host.handOff(id as AgentId, text, 'genie', { retold: true }); },
         hold: () => host.holdForShutdown(),
-        release: () => host.releaseAfterShutdown(),
+        release: () => { host.releaseAfterShutdown(); updateHold.over(); },
+        end: (id, interrupted) => {
+            // On the lists first: whoever records this shutdown finds it there, and it comes back.
+            endedOnList = Promise.all([endedOnList, registryStore.addToAtQuit(id, interrupted).catch((error: unknown) => { say(`an agent stopped for the shutdown could not be recorded: ${error instanceof Error ? error.message : String(error)}`); })]);
+            lifecycleLog(`${hostRegistry.find(id)?.name ?? id} is ready for the shutdown and stopped now`); host.endForShutdown(id as AgentId); phoneRegistryNow?.touch();
+        },
+        // Called off: each comes back as after a restart, with what was held for it; one cut in a turn is told to go on.
+        restart: (ended) => {
+            for (const { id, interrupted } of ended) void (async () => {
+                const record = hostRegistry.find(id);
+                if (!record) return;
+                await host.ended(record.id);
+                const started = await startAgent(record, phoneCwd(record), { why: 'boot-restore' });
+                if (!started.ok) throw new Error(started.reason);
+                await registryStore.dropFromAtQuit(id);
+                await host.deliverKept(record.id, interrupted ? { text: RESUME_AFTER_CALLED_OFF, by: 'genie', turn: true } : undefined);
+            })().catch((error: unknown) => { const line = `${hostRegistry.find(id)?.name ?? id} did not start again after the shutdown was called off: ${error instanceof Error ? error.message : String(error)}`; say(line); lifecycleLog(line); });
+        },
     });
     // A HOST THE LAUNCHER STARTED (Tynn #1058 L6) gets its updates from the launcher, never from the `--updater` helper,
     // which stays only in the bridge release; `host.update` from a paired owner is the launcher's too.
@@ -1417,13 +1438,14 @@ async function main(): Promise<void> {
             agents: hostDrainAgents({
                 agents: () => hostRegistry.listAgents(),
                 probe: orAboutToStart((id) => host.probe(id), aboutToStart),
-                waitForSafe: (reason, progress) => agentShutdown.begin(reason, progress).then((outcome) => {
+                waitForSafe: (reason, progress) => { updateHold.begin(reason); return agentShutdown.begin(reason, progress).then(async (outcome) => {
+                    await endedOnList;
                     if (outcome.interrupted.length) {
                         const line = `${reason}: stopping mid-turn: ${outcome.interrupted.map((a) => a.name).join(', ')}${outcome.timedOut ? ' (120-second wait expired)' : outcome.forced ? ' (proceed now chosen)' : ' (early acknowledgement)'}`;
                         say(line); lifecycleLog(line);
                     }
                     return outcome;
-                }),
+                }); },
                 force: () => agentShutdown.force(),
                 release: () => agentShutdown.release(),
                 readPending: async () => {
@@ -2440,6 +2462,8 @@ async function main(): Promise<void> {
             needsYou: needsYouCount(featureDeckItems()),
             // Where each agent the last host stopped is now (Tynn #1153): the launcher's rollback screen says this, not a guess.
             restored: restoreStates.now(),
+            // Whom an update waits for now (Tynn #1535): the launcher's window names those only.
+            waitingFor: agentShutdown.now(),
         }),
         heartbeat: hangWatchdog,
         crash: crashState,
@@ -3029,7 +3053,7 @@ async function main(): Promise<void> {
         account.onChange(() => { const now = account.status().signedIn; if (now !== was) void archive.settle(); was = now; });
     }, () => {}).finally(() => { void archive.settle(); });
     // AN AGENT THIS HOST IS ABOUT TO START IS NOT STOPPED (Tynn #1164): said beside its row to every window, station and phone.
-    phoneRegistry.setComing((id) => (sessionStarts.starting(id) ? { phase: 'starting' as const, words: sessionStarts.words(id) ?? '', now: true as const } : null) ?? restoreStates.coming(id, { held: providerHold.words(hostRegistry.find(id)?.provider ?? '') ?? mcpHold.words(GENIE_MCP), refusal: host.refusals.get(id) ?? null, refusalHeld: host.startHeld(id) }));
+    phoneRegistry.setComing((id) => (host.endedForShutdown(id) ? { phase: 'starting' as const, words: 'Stopped for Genie’s restart; it starts again by itself. What you write now is sent then.', now: true as const } : null) ?? (sessionStarts.starting(id) ? { phase: 'starting' as const, words: sessionStarts.words(id) ?? '', now: true as const } : null) ?? restoreStates.coming(id, { held: providerHold.words(hostRegistry.find(id)?.provider ?? '') ?? mcpHold.words(GENIE_MCP), refusal: host.refusals.get(id) ?? null, refusalHeld: host.startHeld(id) }));
     // THE ACTIVITY RECORDER READS THE SAME ESTATE (Tynn #1139): an agent's row as it is when its event lands (a reply's first
     // line, a plan's step), and each snapshot against the last for the Deck's and the board's events, as a window's diff did.
     activityAgentNow = (agentId) => {
@@ -3923,7 +3947,7 @@ async function main(): Promise<void> {
     let flowStoreNow: FlowStore | null = null;
     let processBookNow: ProcessBook | null = null;
     /** The host's clocks, once they exist: stopped first at "Shut down everything" (P5a.3, host-shutdown.ts). */
-    const clocks: Array<{ stop(): void }> = [marketplacePlugins];
+    const clocks: Array<{ stop(): void }> = [{ stop: () => updateHold.keep() }, marketplacePlugins];
     // This machine slept: Tynn may have changes from the time it was away (Tynn #1277).
     clocks.push({ stop: wallClockJumps(() => { void settingsQueue.look('back'); }) });
     void tynnOpening.then((account) => { clocks.push(startTynnApprovals(tynnApprovals, (listener) => account.onChange(listener))); }, () => {});
@@ -4028,6 +4052,7 @@ async function main(): Promise<void> {
             if (regs.length > 0) engineFlows.setToolCaller(createFlowToolCaller({ registrations: regs, callers: flowCallers }));
             flowsService.attach({ store, scheduler: engineFlows.scheduler, ...(engineFlows.builtins ? { builtins: engineFlows.builtins } : {}) });
             clocks.push(engineFlows);
+            updateHold.join(engineFlows.scheduler);
             planners.push(engineFlows.scheduler);
             // OUTSIDE MAIL STARTS FLOWS (Tynn #1111): a message another workstation's agent sent an agent here (its `origin`) fires
             // the armed `genie/outside_mail` flows that watch the recipient's workspace. Mail from here has no origin and fires none.
@@ -4097,6 +4122,7 @@ async function main(): Promise<void> {
             });
             scheduler.plan();
             clocks.push(scheduler);
+            updateHold.join(scheduler);
             planners.push(scheduler);
             // A workspace hibernated or woken changes what may fire: plan again on every registry write.
             let processVisibility = JSON.stringify(hiddenWorkspaces().sort());
@@ -4413,12 +4439,13 @@ async function main(): Promise<void> {
         const turn = spacedAfterHold(providerHold, RESTORE_GAP_MS);
         // So does every agent while Genie's own MCP does not serve (Tynn #1230).
         const mcpTurn = spacedAfterHold(mcpHold, RESTORE_GAP_MS);
+        const comingBack: Promise<void>[] = [];
         void restoreAfterRelaunch({
             safeMode: safeNow,
             pending: () => registryStore.beginRestore(),
             started: async (agentId) => { restoreStates.started(agentId); await registryStore.restoreStarted(agentId); },
             name: (agentId) => hostRegistry.find(agentId)?.name ?? agentId,
-            schedule: (fn, ms) => { setTimeout(fn, ms); },
+            schedule: (fn, ms) => { comingBack.push(new Promise((done) => { setTimeout(() => { void fn().finally(done); }, ms); })); },
             start: async (agentId, resume) => {
                 const record = hostRegistry.find(agentId);
                 if (!record) return;
@@ -4436,11 +4463,16 @@ async function main(): Promise<void> {
                     if (resume) await host.recordOwed(record.id, RESUME_AFTER_RESTART, 'genie');
                     throw new Error(started.reason);
                 }
-                if (resume && !host.prompt(record.id, RESUME_AFTER_RESTART, 'genie')) await host.recordOwed(record.id, RESUME_AFTER_RESTART, 'genie');
+                // What was held over the restart goes first, then the word to go on (Tynn #1535).
+                await host.deliverKept(record.id, resume ? { text: RESUME_AFTER_RESTART, by: 'genie' } : undefined);
             },
             log: (line) => { say(line); lifecycleLog(line); },
-        }).then((outcome) => { if (outcome === 'held') restoreStates.nothingStarts(); });
-    } else restoreStates.nothingStarts();
+        }).then(async (outcome) => {
+            if (outcome === 'held') restoreStates.nothingStarts();
+            // What came due over the update starts once its agents are back (Tynn #1535); one that waits long holds nobody up for ever.
+            await Promise.race([Promise.all(comingBack), sleepFor(MAKE_UP_WAIT_MS)]);
+        }).finally(() => { if (!shuttingDown) updateHold.back(); });
+    } else { restoreStates.nothingStarts(); updateHold.back(); }
     // Whoever connected before the list was read sees them starting now.
     phoneRegistryNow?.touch();
 

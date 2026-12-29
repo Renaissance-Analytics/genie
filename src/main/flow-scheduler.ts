@@ -1,3 +1,4 @@
+import type { HeldClock } from './update-hold.js';
 import { nextCronAfter } from '../core/cron.js';
 import { matchesFileTrigger, type FileAddedProps, type FileTriggerConfig } from '../core/file-trigger.js';
 import type { NodeOutcome } from '../core/flow-canvas.js';
@@ -74,6 +75,9 @@ export interface RunControl {
     stoppedBy(): string | null;
 }
 
+/** What would have started a flow during a hold (Tynn #1535). */
+export type Landed = { readonly file: FileAddedProps } | { readonly mail: OutsideMailProps };
+
 export interface FlowSchedulerDeps {
     readonly store: FlowStore;
     readonly now: () => number;
@@ -113,7 +117,7 @@ interface Planned {
     readonly flows: readonly DueFlow[];
 }
 
-export class FlowScheduler {
+export class FlowScheduler implements HeldClock {
     readonly #deps: FlowSchedulerDeps;
     #cancel: (() => void) | null = null;
     #next: Planned | null = null;
@@ -126,6 +130,8 @@ export class FlowScheduler {
     /** Each flow's latest slot the timer fired: never planned for that flow again (genie#1363). */
     readonly #fired = new Map<string, number>();
     #stopped = false;
+    /** An update or a quit is on (Tynn #1535): since when, what landed meanwhile, and what lets the runs under way go on. */
+    #held: { landed: Landed[]; on: Promise<void>; go: () => void } | null = null;
     readonly #offChange: () => void;
 
     constructor(deps: FlowSchedulerDeps) {
@@ -159,12 +165,50 @@ export class FlowScheduler {
         this.#next = null;
     }
 
+    /**
+     * NO FLOW MOVES WHILE GENIE STOPS FOR AN UPDATE OR A QUIT (Tynn #1535): no schedule fires, a file or a message that would start a
+     * flow is kept, and a run under way begins no further step (`mayStep`). `release` ends that here; the next host calls `makeUp`.
+     */
+    hold(): void {
+        if (this.#held) return;
+        let go!: () => void;
+        const on = new Promise<void>((resolve) => { go = resolve; });
+        this.#held = { landed: [], on, go };
+        this.plan();
+    }
+
+    /** What landed since the hold: the next host starts those flows. */
+    kept(): readonly Landed[] { return this.#held?.landed ?? []; }
+
+    release(): void {
+        const held = this.#held;
+        this.#held = null;
+        held?.go();
+        this.plan();
+    }
+
+    /** `null` = a step may begin; else it waits for this. */
+    mayStep(): Promise<void> | null { return this.#held?.on ?? null; }
+
+    /** What came due or landed while no flow could run: each flow whose schedule came due runs ONCE, however often it did. */
+    makeUp(since: number, landed: readonly Landed[] = []): void {
+        if (this.#stopped || this.#deps.safeMode?.() === true) return;
+        const now = this.#deps.now();
+        for (const flow of this.#deps.store.list()) {
+            if (!flow.armed || this.#untrusted(flow.workspaceId)) continue;
+            const from = Math.max(since, this.#fired.get(flow.id) ?? since);
+            const due = this.#deps.store.schedules(flow.id).find((t) => { const at = nextCronAfter(t.cron, from, t.timezone); return at !== null && at <= now; });
+            if (due) this.#startReported(flow, due, 'schedule');
+        }
+        for (const l of landed) if ('file' in l) this.fileAdded(l.file); else this.outsideMail(l.mail);
+    }
+
     /** Compute the nearest due across armed flows — and every flow due at it — and hold exactly one timer for it. */
     plan(): void {
         this.#cancel?.();
         this.#cancel = null;
         this.#next = null;
-        if (this.#stopped) return;
+        if (this.#stopped || this.#held) return;
         // SAFE MODE (Tynn #386): no schedule is armed; leaving plans again (genie-host), and Run now still runs.
         if (this.#deps.safeMode?.() === true) return; // safe mode holds
         const now = this.#deps.now();
@@ -242,6 +286,7 @@ export class FlowScheduler {
     async runNow(flowId: string, by: Actor = { kind: 'user' }): Promise<FlowRun> {
         const flow = this.#deps.store.get(flowId);
         if (!flow) throw new Error(`no flow ${flowId}`);
+        if (this.#held) throw new Error('Genie is updating or closing, so this flow did not start. Run it again once Genie is back.');
         const run = await this.#start(flow, this.#deps.store.schedules(flow.id)[0] ?? null, 'manual', by);
         if (!run) throw new Error(`flow ${flowId} was removed while it ran`);
         return run;
@@ -262,6 +307,7 @@ export class FlowScheduler {
             const hit = this.#deps.store.fileTriggers(flow.id).find((t) => matchesFileTrigger(t.config as unknown as FileTriggerConfig, event));
             if (!hit) continue;
             taken = true;
+            if (this.#held) { this.#held.landed.push({ file: event }); break; }
             this.#startReported(flow, { nodeId: hit.nodeId, file: event }, 'file');
         }
         return taken;
@@ -282,6 +328,7 @@ export class FlowScheduler {
             const hit = this.#deps.store.mailTriggers(flow.id).find((t) => matchesOutsideMailTrigger(t.config as OutsideMailTriggerConfig, mail));
             if (!hit) continue;
             taken = true;
+            if (this.#held) { this.#held.landed.push({ mail }); break; }
             this.#startReported(flow, { nodeId: hit.nodeId, mail }, 'mail');
         }
         return taken;
@@ -362,9 +409,9 @@ export class FlowScheduler {
         const fileOf = trigger !== null && 'file' in trigger ? { file: trigger.file.relPath } : {};
         let pause: { resumesAtMs: number | null; agentId: string; agent: string } | null = null;
         const observer: RunObserver = {
-            nodes: (outcomes) => {
+            nodes: (outcomes, notBegun = []) => {
                 nodes = outcomes;
-                void this.#deps.store.markInFlight(flow.id, { at, trigger: kind, ...fileOf, nodes: outcomes, outputs: { ...outputs }, ...(entry ? { entry } : {}), ...(pause ? { pause } : {}) }).catch(() => {});
+                void this.#deps.store.markInFlight(flow.id, { at, trigger: kind, ...fileOf, nodes: outcomes, ...(notBegun.length > 0 ? { notBegun } : {}), outputs: { ...outputs }, ...(entry ? { entry } : {}), ...(pause ? { pause } : {}) }).catch(() => {});
             },
             paused: (info) => { pause = info; },
             output: (nodeId, value) => { outputs[nodeId] = value; },

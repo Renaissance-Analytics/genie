@@ -7,13 +7,15 @@ import { agentRecord, mintAgentId, type AgentRecord } from '../src/core/identity
 import type { ProcessTree } from '../src/core/process-tree.js';
 import type { DriverEvents } from '../src/core/session.js';
 import { SessionHost } from '../src/main/session-host.js';
+import { recordShutdown } from '../src/main/shutdown-record.js';
+import { Store } from '../src/main/store.js';
 
 /**
  * WHAT IS SENT DURING AN UPDATE ARRIVES AFTER IT, ONCE AND IN ORDER (Tynn #1535). Before: what waited in a session at the update's stop
  * was written down as "not delivered", and the restore after the update never sent it: only the person's own Restart did.
  */
 const noTree: ProcessTree = { snapshot: () => [], killTree: () => ({ killed: 0, refused: false }) };
-const END = { stopReason: 'end_turn', isError: false, raw: null };
+const END = { stopReason: 'end_turn' as const, isError: false, raw: null };
 let dir: string, record: AgentRecord, hosts: SessionHost[];
 function genie() {
     const prompts: string[] = [], events: DriverEvents[] = [];
@@ -74,7 +76,7 @@ describe('an agent that was stopped because it is ready', () => {
         const old = genie();
         old.host.start(record, dir);
         old.host.holdForShutdown(); old.host.endForShutdown(record.id);
-        expect(old.host.promptWith(record.id, '/compact', [])).toMatchObject({ ok: false, reason: expect.stringMatching(/update/i) });
+        expect(old.host.promptWith(record.id, '/compact', [])).toMatchObject({ ok: false, reason: expect.stringMatching(/about to stop/) });
     });
 
     it('the update called off: it starts again, and gets what was kept', async () => {
@@ -108,5 +110,24 @@ describe('an idle agent that stays until the common stop', () => {
         expect(at('typed during the update', all)).toBeGreaterThanOrEqual(0);
         expect(at('mail during the update', all)).toBeGreaterThan(at('typed during the update', all));
         expect(all).not.toContain('an old draft');
+    });
+});
+
+describe('who comes back after the restart', () => {
+    it('an agent stopped before the others is on the lists at once, and whoever records the shutdown keeps it', async () => {
+        const store = new Store(dir);
+        await store.addToAtQuit('ready', false);
+        await store.addToAtQuit('cut', true);
+        await store.addToAtQuit('ready', false);
+        const roster = ['idle', 'ready', 'cut', 'stopped-by-you'].map((id) => ({ id }));
+        await recordShutdown({
+            agents: () => roster,
+            probe: (id) => ((id as string) === 'idle' ? { running: true, turnState: 'idle', inTurn: false } : null),
+            pending: async () => ({ running: await store.readRunningAtQuit(), interrupted: await store.readInterruptedAtQuit() }),
+            markRunningAtQuit: (ids) => store.writeRunningAtQuit(ids), markInterruptedAtQuit: (ids) => store.writeInterruptedAtQuit(ids),
+        });
+        expect([await store.readRunningAtQuit(), await store.readInterruptedAtQuit()]).toEqual([['idle', 'ready', 'cut'], ['cut']]);
+        await store.dropFromAtQuit('cut');
+        expect([await store.readRunningAtQuit(), await store.readInterruptedAtQuit()]).toEqual([['idle', 'ready'], []]);
     });
 });

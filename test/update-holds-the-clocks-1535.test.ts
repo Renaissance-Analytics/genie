@@ -39,7 +39,7 @@ async function flows(hold: UpdateHold) {
     return { store, scheduler, ran };
 }
 const hold = () => new UpdateHold({ file: join(dir, 'update-hold.json'), now });
-const landed = { workspaceId: 'example', path: resolve(dir, 'in/a.csv'), relPath: 'in/a.csv', name: 'a.csv', extension: 'csv', sizeBytes: 12 } as never;
+const landed = { workspaceId: 'example', path: resolve('in/a.csv'), relPath: 'in/a.csv', name: 'a.csv', extension: 'csv', sizeBytes: 12 } as never;
 
 describe('flows during an update', () => {
     it('a schedule that comes due three times starts nothing, and runs once in the new host; so does a file that landed', async () => {
@@ -58,14 +58,14 @@ describe('flows during an update', () => {
 
         const h2 = hold(), next = await flows(h2);
         expect(next.ran).toEqual([]);
-        h2.over();
+        h2.back();
         await next.scheduler.settled();
         expect(next.ran.sort()).toEqual(['inbox:in/a.csv', 'minutely:due']);
         until(utc(5, 7, 1));
         await next.scheduler.settled();
         expect(next.ran.filter((r) => r === 'minutely:due')).toHaveLength(2);
         expect(existsSync(join(dir, 'update-hold.json'))).toBe(false);
-        h2.over();
+        h2.back();
         await next.scheduler.settled();
         expect(next.ran).toHaveLength(3);
     });
@@ -89,7 +89,7 @@ describe('flows during an update', () => {
         expect(old.ran).toEqual([]);
         old.scheduler.stop();
         const h2 = hold(), next = await flows(h2);
-        h2.over();
+        h2.back();
         await next.scheduler.settled();
         expect(next.ran).toEqual([]);
     });
@@ -128,7 +128,7 @@ describe('flows during an update', () => {
 
         const h2 = hold(), next = await engine(h2);
         await next.scheduler.resumeInterrupted();
-        h2.over();
+        h2.back();
         await next.scheduler.settled();
         expect(commands).toEqual(['first', 'second']);
         expect(next.store.get(flow.id)!.runs.at(-1)).toMatchObject({ outcome: 'ran', resumed: true });
@@ -159,7 +159,7 @@ describe('scheduled commands and nudges during an update', () => {
         timers = [];
         const h2 = hold(), next = await open(h2);
         expect([started, nudged]).toEqual([[], []]);
-        h2.over();
+        h2.back();
         await expect.poll(() => nudged).toEqual(['look at the build']);
         expect(started).toEqual([report.id]);
         next.s.stop();
