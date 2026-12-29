@@ -7,7 +7,7 @@
  * that tells one from another] }; `around`: whose children are named when something moved. */
 export const watchStill = (p, watched, around) => p.evaluate((what, box) => {
     globalThis.genieStill?.stop();
-    const seen = new Map(), moves = [], began = performance.now();
+    const seen = new Map(), high = new Map(), moves = [], began = performance.now();
     let on = true;
     const named = () => [...document.querySelector(box)?.children ?? []].map((e) => {
         const own = [...e.attributes].find((a) => a.name.startsWith('data-')) ?? [...e.firstElementChild?.attributes ?? []].find((a) => a.name.startsWith('data-'));
@@ -16,11 +16,14 @@ export const watchStill = (p, watched, around) => p.evaluate((what, box) => {
     let was = [];
     const look = () => {
         if (!on) return;
-        const now = Math.round(performance.now() - began), here = [];
+        const now = Math.round(performance.now() - began), here = [], grew = [];
         for (const [name, [selector, by]] of Object.entries(what)) for (const e of document.querySelectorAll(selector)) {
             const b = e.getBoundingClientRect();
             if (b.width === 0) continue;
             const key = `${name} ${e.getAttribute(by) ?? ''}`;
+            const h = Math.round(b.height), stood = high.get(key) ?? h;
+            if (Math.abs(h - stood) > 1) grew.push(`${key} ${stood} to ${h}`);
+            high.set(key, h);
             const at = { x: Math.round(b.left), y: Math.round(b.top) }, before = seen.get(key);
             if (!before) seen.set(key, { ...at, since: now });
             else if (Math.abs(before.x - at.x) > 1 || Math.abs(before.y - at.y) > 1) {
@@ -29,7 +32,7 @@ export const watchStill = (p, watched, around) => p.evaluate((what, box) => {
             }
         }
         const around = named();
-        if (here.length > 0) moves.push({ at: now, moved: here, came: around.filter((n) => !was.includes(n)), went: was.filter((n) => !around.includes(n)) });
+        if (here.length > 0) moves.push({ at: now, moved: here, grew, came: around.filter((n) => !was.includes(n)), went: was.filter((n) => !around.includes(n)) });
         was = around;
     };
     // A window behind another one draws no frames on Windows: each change of the page is looked at too.
@@ -49,5 +52,5 @@ export const movesInWords = (moves, name = '') => moves.flatMap((m) => {
     const of = m.moved.filter((x) => x.key.startsWith(name));
     if (of.length === 0) return [];
     const far = of.reduce((a, b) => (Math.abs(b.y) + Math.abs(b.x) > Math.abs(a.y) + Math.abs(a.x) ? b : a));
-    return [`${of.length} moved ${far.ms} ms after their first drawing (${far.key}: ${far.x} px across, ${far.y} px down); came: ${m.came.join(', ') || 'nothing'}; went: ${m.went.join(', ') || 'nothing'}`];
+    return [`${of.length} moved ${far.ms} ms after their first drawing (${far.key}: ${far.x} px across, ${far.y} px down); came: ${m.came.join(', ') || 'nothing'}; went: ${m.went.join(', ') || 'nothing'}; other heights: ${m.grew.join(', ') || 'none'}`];
 }).join(' | ');

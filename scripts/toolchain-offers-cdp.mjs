@@ -233,6 +233,8 @@ async function open(width = 1440, height = 900) {
     if (!(await waitFor(c, `Boolean(document.querySelector('[data-route]'))`, 90_000))) throw new Error('the app did not come up');
     await closeWhatsNew((expression) => c.evaluate(expression));
     await c.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    // The window has taken the size before the page is looked at: a resize moves everything, and is not what this looks for.
+    await sleep(1_500);
     await watchStill(c, { card: ['[data-surface="toolchain"] [data-tool-card]', 'data-tool-card'], toolbar: ['[data-toolchain-actions] button[aria-label]', 'aria-label'], fix: ['[data-action="toolchain-fix-all"]', 'data-action'] }, '[data-toolchain-main]');
     await c.evaluate(`window.location.hash = '#genie://settings/toolchain'; true`);
     if (!(await waitFor(c, `Boolean(document.querySelector('[data-surface="toolchain"] [data-tool-card="git"]'))`, 180_000, 100))) throw new Error('the Toolchain never drew its cards');
