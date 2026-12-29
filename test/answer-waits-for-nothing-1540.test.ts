@@ -49,4 +49,41 @@ describe('a question answered while the tools are busy', () => {
         await vi.waitFor(() => { expect(heard).toBe(true); }); expect(working).toBe(true);
         read.resolve(); updated.resolve(); await Promise.all([work, answer]);
     });
+
+    describe('and the tools were never read', () => {
+        const update = { kind: 'toolchain.update', tool: 'git' } as unknown as FeatureAction;
+        /** An update held open, with its read of the tools counted. */
+        const started = async (broken = false) => {
+            const reads = { count: 0 }, own = f.toolchain.probe;
+            Object.assign(f.toolchain, { probe: async () => { reads.count += 1; const tools = await own(); if (broken) throw new Error('fixture read failed'); return tools; } });
+            const changes = f.changes(), work = f.invoke(update); await vi.waitFor(() => { expect(reads.count).toBe(1); });
+            return { reads, changes, work };
+        };
+        it('until they are read a window hears that they are not, never that none is there', async () => {
+            const { changes, work } = await started();
+            for (const caller of [CALLER_A, CALLER_B]) expect((await f.snapshot(caller)).toolchain).toBeNull();
+            expect(changes.snapshots.filter((data) => data.toolchain !== null)).toEqual([]);
+            read.resolve(); updated.resolve(); await work;
+        });
+        it('they are read once, and every window has them while the update still runs', async () => {
+            const { reads, changes, work } = await started(); await Promise.all([f.snapshot(CALLER_A), f.snapshot(CALLER_B)]);
+            read.resolve();
+            await vi.waitFor(() => { expect(changes.snapshots.at(-1)?.toolchain?.tools.some((t) => t.tool === 'git')).toBe(true); });
+            for (const caller of [CALLER_A, CALLER_B]) expect((await f.snapshot(caller)).toolchain).toMatchObject({ updating: { tool: 'git' } });
+            expect(reads.count).toBe(1); updated.resolve(); await work;
+        });
+        it('a read that fails is told once, refuses nobody, and is not tried again and again', async () => {
+            const { reads, changes, work } = await started(true); await f.settle(); const before = changes.snapshots.length;
+            read.resolve();
+            await vi.waitFor(() => { expect(changes.snapshots.length).toBeGreaterThan(before); }); await f.settle();
+            for (const caller of [CALLER_A, CALLER_B]) expect((await f.snapshot(caller)).toolchain).toBeNull();
+            await f.settle(); expect(reads.count).toBe(1); updated.resolve(); expect(await work).toMatchObject({ ok: true });
+        });
+        it('a look for newer versions finds nothing to look at, and does not make that "nothing is installed"', async () => {
+            read.resolve();
+            Object.assign(f.toolchain, { probeTool: async (tool: string) => (await f.toolchain.probe()).find((t) => t.tool === tool)! });
+            expect(await f.invoke({ kind: 'toolchain.checkUpdates' } as FeatureAction)).toMatchObject({ ok: true });
+            const { toolchain } = await f.snapshot(CALLER_B); expect(toolchain === null || toolchain.tools.length > 0).toBe(true);
+        });
+    });
 });
