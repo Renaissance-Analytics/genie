@@ -104,6 +104,7 @@ import { readV1Settings } from './v1-settings.js';
 import { readV1Catalog } from './v1-import.js';
 import { planV1Import, v1DefaultAgents } from '../core/v1-import.js';
 import { v1Leftovers } from '../core/v1-reap.js';
+import { windowNumber } from './window-number.js';
 import { TITLE_BAR_HEIGHT, hostDirectoryWindowOptions, mainWindowOptions, overlayColorsOk } from '../core/window.js';
 import { loginName } from './tray.js';
 import { needsYouCount, type DeckItem } from '../core/deck.js';
@@ -1530,6 +1531,11 @@ async function boot(): Promise<void> {
     });
     // What the window's buttons were last painted with — read by the real-window smoke and by diagnostics.
     ipcMain.handle('genie:window-overlay-colors-current', (event) => overlayApplied.get(event.sender.id) ?? null);
+    // Which window this is, for Windows Hello to ask over it (Tynn #1193).
+    ipcMain.handle('genie:window-number', (event) => {
+        const win = process.platform === 'win32' ? BrowserWindow.fromWebContents(event.sender) : null;
+        return win && !win.isDestroyed() ? windowNumber(win.getNativeWindowHandle()) : null;
+    });
 
 
     /*

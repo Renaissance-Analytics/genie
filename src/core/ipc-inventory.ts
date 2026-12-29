@@ -76,6 +76,7 @@ export const IPC_INVENTORY: readonly IpcInventoryEntry[] = [
 
     ['genie:window-overlay-colors', 'window:chrome'],
     ['genie:window-overlay-colors-current', 'window:chrome'],
+    ['genie:window-number', 'window:chrome'],
     ['genie:renderer-stall', 'window:stall-report'],
     // Take over from another machine (Tynn #529 part A): this machine's Take Over window, and its ticket read once.
     ['genie:remote-takeover-open', 'window:take-over-window'],

@@ -170,6 +170,7 @@ const bridge: PreloadBridge = {
         overlay: process.platform !== 'darwin',
         setOverlayColors: (color: string, symbolColor: string) => ipcRenderer.invoke('genie:window-overlay-colors', color, symbolColor) as Promise<boolean>,
         current: () => ipcRenderer.invoke('genie:window-overlay-colors-current') as Promise<{ color: string; symbolColor: string } | null>,
+        number: () => ipcRenderer.invoke('genie:window-number') as Promise<string | null>,
     },
     // This window's own track build (main/main.ts createWindow); null when no launcher started it.
     clientBuild: process.argv.find((a) => a.startsWith('--genie-client-build='))?.slice('--genie-client-build='.length) ?? null,

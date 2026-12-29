@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { WIN_LAUNCHER, winLauncherPath } from '../src/main/win-launcher.js';
+import { WIN_LAUNCHER, ownLauncherPath, winLauncherPath } from '../src/main/win-launcher.js';
 
 /*
  * genie-launch.exe (the launcher, native/launcher, built by scripts/build-win-launcher.mjs; #1628, #1639, Tynn #1058). Where Genie finds it, that CI really builds it (a
@@ -25,6 +25,32 @@ describe('where Genie finds genie-launch.exe', () => {
         const dev = join(at('src', 'genie'), 'build', 'win-launcher', WIN_LAUNCHER);
         expect(winLauncherPath({ platform: 'win32', resources: [], devRoot: at('src', 'genie'), exists: (p) => p === dev })).toBe(dev);
         expect(winLauncherPath({ platform: 'win32', resources: [], devRoot: at('src', 'genie'), exists: () => false })).toBeNull();
+    });
+});
+
+describe('Genie’s own program, found from where the host runs (Tynn #1193)', () => {
+    const at = (...p: string[]) => join('C:', 'Users', 'someone', ...p);
+    const places: readonly (readonly [string, string, string])[] = [
+        ['started by the launcher', at('AppData', 'Local', 'Genie', 'host', 'b1', 'app', 'dist', 'main'), at('AppData', 'Local', 'Programs', 'Genie', 'Genie.exe')],
+        ['the single app’s copy of its host', at('.genie', 'host', 'abc123', 'dist', 'main'), at('.genie', 'host', 'abc123', WIN_LAUNCHER)],
+        ['the single app itself', at('AppData', 'Local', 'Programs', 'Genie', 'resources', 'app.asar', 'dist', 'main'), at('AppData', 'Local', 'Programs', 'Genie', 'resources', 'bin', WIN_LAUNCHER)],
+        ['a tree it was built in', at('src', 'genie', 'dist', 'main'), at('src', 'genie', 'build', 'win-launcher', WIN_LAUNCHER)],
+    ];
+    it.each(places)('%s: that one place, and no other when it is not there', (_name, from, own) => {
+        expect(ownLauncherPath({ platform: 'win32', from, exists: () => true })).toBe(own);
+        const asked: string[] = [];
+        expect(ownLauncherPath({ platform: 'win32', from, exists: (p) => { asked.push(p); return false; } })).toBeNull();
+        expect(asked).toEqual([own]);
+    });
+    it('CONTROL: these are the folders the launcher and the installer really use', () => {
+        const layout = readFileSync('native/launcher/src/layout.rs', 'utf8');
+        expect(layout).toContain('HOST_ENTRY: &str = "app/dist/main/host.js"');
+        expect(layout).toMatch(/absolute_env[(]"LOCALAPPDATA"[)].*[.]join[(]"Genie"[)]/);
+        expect((JSON.parse(readFileSync('package.json', 'utf8')) as { name: string }).name).toBe('genie');
+        expect(readFileSync('electron-builder.yml', 'utf8')).toMatch(/oneClick: true[^]{0,4}perMachine: false/);
+    });
+    it('off Windows: nowhere', () => {
+        expect(ownLauncherPath({ platform: 'linux', from: places[0]![1], exists: () => true })).toBeNull();
     });
 });
 

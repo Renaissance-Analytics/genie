@@ -1,5 +1,5 @@
 import { Badge, Button, Icon, Input, Select, Textarea } from '@particle-academy/react-fancy';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
     NEW_COUNCIL, PRESET_LOOK, STATE_LOOK, barParts, councilRoute, councilSettingsRoute, isOpen, missingIn, needsReason, notYet, openCount, ruleLines, rulesFor, subjectsOf, toAcknowledge,
     type Bar, type CouncilAction, type CouncilAnswer, type CouncilCard, type CouncilDecision, type CouncilsView, type MemberFace, type NewCouncil, type ProposalRow, type ProposalView, type VoteRow,
@@ -49,6 +49,13 @@ export function CouncilsSurface({ bridge, ...page }: Omit<CouncilsPageProps, 'st
 const TOUCH = '[&_button]:min-h-11 [&_input]:text-[16px] [&_textarea]:text-[16px]';
 const when = (at: string): string => new Date(at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
+/** Said at the top, and brought there: what was pressed can be at the end of a long page. */
+function Refused({ why }: { why: string }) {
+    const at = useRef<HTMLDivElement>(null);
+    useEffect(() => { at.current?.scrollIntoView?.({ block: 'nearest' }); }, [why]);
+    return <div ref={at}><Said tone="bad" icon="triangle-alert" mark="refused">{why}</Said></div>;
+}
+
 export function CouncilsPage({ state, council: slug, proposal: ref, onNavigate, onAsk, waiting = [], onAnswerWaiting, refusedAnswer, onLeave }: CouncilsPageProps) {
     const [making, setMaking] = useState(false);
     const [asking, setAsking] = useState(false);
@@ -79,7 +86,7 @@ export function CouncilsPage({ state, council: slug, proposal: ref, onNavigate, 
             <div data-councils-scroll="" {...(onLeave ? { 'data-mobile-scroll': true } : {})} className="min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-pb-[var(--toast-clear,0px)]">
                 <div className={`mx-auto flex max-w-4xl flex-col gap-4 ${onLeave ? 'p-3 pb-[max(1rem,env(safe-area-inset-bottom))]' : 'p-6 pb-[calc(1.5rem+var(--toast-clear,0px))]'}`}>
                     <OnlyLookLine />
-                    {state.refused && !(ref === null && council !== null && refusedInRow(state, council.members)) ? <Said tone="bad" icon="triangle-alert" mark="refused">{state.refused}</Said> : null}
+                    {state.refused && !(ref === null && council !== null && refusedInRow(state, council.members)) ? <Refused why={state.refused} /> : null}
                     {state.said ? <Said tone="ok" icon="check" mark="done">{state.said}</Said> : null}
                     {state.failed ? <Said tone="bad" icon="triangle-alert" mark="failed" action={<Button type="button" size="xs" icon="rotate-ccw" onClick={state.again}>Try again</Button>}>{state.failed}</Said> : null}
                     {view === null ? (state.failed ? null : <Reading />)
@@ -420,7 +427,7 @@ function Proposal({ view: v, busy, act }: { view: ProposalView; busy: string | n
                             <div className="flex flex-wrap items-center gap-2">
                                 {v.can.map((d) => {
                                     const look = DECIDE[d], not = notYet(v, d, seen, reason);
-                                    return <Button key={d} type="button" size="sm" icon={look.icon} {...(look.color ? { color: look.color } : {})} data-council-decision={d} loading={busy === d} disabled={busy !== null || not !== null} title={not ?? undefined} onClick={() => decide(d)}>{busy === d ? look.doing : look.label}</Button>;
+                                    return <Button key={d} type="button" size="sm" icon={look.icon} {...(look.color ? { color: look.color } : {})} data-council-decision={d} loading={busy === d} disabled={busy !== null || not !== null} title={not ?? undefined} onClick={() => decide(d)}>{busy === d ? look.doing : d === 'approve' && v.state === 'awaiting_owner' ? 'Approve without a vote' : look.label}</Button>;
                                 })}
                                 {wait ? <span data-council-wait="" className="text-xs text-[var(--fg-3)]">{wait}</span> : null}
                             </div>

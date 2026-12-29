@@ -2996,7 +2996,7 @@ function DesktopApp({ bridge }: AppProps) {
             }}
         />
         {/* The host's password prompt for an elevated step clicked here (Tynn #973): over every page and modal. */}
-        <ElevationPrompt elevation={resolvedBridge?.elevation} />
+        <ElevationPrompt elevation={resolvedBridge?.elevation} windowNumber={resolvedBridge?.windowChrome?.number} />
         {/* What's New, once per version (Tynn #762): closing records the version as seen. */}
         {features.whatsNew && look === null && windowScope.kind === 'workstation' ? (
             <WhatsNewWindow
