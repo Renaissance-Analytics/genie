@@ -393,6 +393,8 @@ function finish() {
     if (run.failures.length) {
         // The whole of it: its last lines are of the host after the update.
         try { copyFileSync(HOST_LOG, join(OUT, 'genie-host.log')); } catch { /* no host ran */ }
+        // When the host stood still, and for how long (`host stall main ms=`).
+        try { copyFileSync(LIFECYCLE_LOG, join(OUT, 'lifecycle.log')); } catch { /* no host ran */ }
         console.log(`\n${ROW.toUpperCase()} (LAUNCHER L6) FAILED — ${run.failures.length} check(s):\n${run.failures.map((f) => `  - ${f}`).join('\n')}`);
         for (const log of [LAUNCHER_LOG, LAUNCHER_OWN_LOG, HOST_LOG, ...sessions.map((s) => s.app.log)]) {
             if (existsSync(log)) { console.log(`\n--- ${log} (last 50 lines) ---`); console.log(readOr(log).split('\n').slice(-50).join('\n')); }
