@@ -35,7 +35,7 @@ describe('a tool at work', () => {
         await draw(); high.mockReturnValue(0); await draw({ checkedAt: 2 }); await draw({ running });
         expect(foot().style.minHeight).toBe('62px');
     });
-    it.each([['at work', {}], ['that can be ended', { stops: true }], ['that waits', { waits: 'the Node install', back: true }], ['that has not answered', { late: true, stops: true }]])('%s: one block as high as a button, whatever it says', async (_, more) => {
+    it.each([['at work', {}], ['that can be ended', { stops: true }], ['that waits', { waits: 'the Node install', back: true }], ['that has not answered', { late: true, stops: true }]] as const)('%s: one block as high as a button, whatever it says', async (_, more) => {
         await act(async () => { hostSays({ featuresAtWork: [{ action: 'feature.once' as const, of: 'git', ...more }] }); });
         await draw({ running });
         expect(card().querySelectorAll('[data-card-progress]')).toHaveLength(1);

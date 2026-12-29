@@ -19,7 +19,7 @@ beforeEach(() => { (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REA
 afterEach(async () => { await act(async () => { root.unmount(); hostSays({ featuresAtWork: [] }); }); box.remove(); });
 
 const ASK: FeatureAction = { kind: 'toolchain.setDefault', lang: 'node', version: '24.1.0' };
-const at: HostAsk = { action: 'agent.stop', of: 'x' };
+const at = { action: 'agent.stop', of: 'x' } as const satisfies HostAsk;
 const never = () => new Promise<never>(() => {});
 const each: Record<string, [ReactNode, AtWork]> = {
     'a feature button': [<ActButton ask={ASK} onAction={never}>Make default</ActButton>, pressOfFeature(ASK)],
