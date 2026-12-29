@@ -67,6 +67,7 @@ export const HOST_ACTIONS = {
     'mail.delete': check,
     'mail.read-all': check,
     'mail.keep': check,
+    'mail.save': check,
     'mcp.retry': progress,
     'repo.locate': check,
     'toolchain.check': check,

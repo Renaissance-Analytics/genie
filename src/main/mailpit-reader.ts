@@ -57,6 +57,8 @@ export interface MailpitReader {
     message(id: string): Promise<MailpitMessage>;
     /** One part of a message (GET /api/v1/message/{ID}/part/{PartID}): its bytes. */
     part?(id: string, partId: string): Promise<Uint8Array>;
+    /** The mail as it was sent (GET /api/v1/message/{ID}/raw), no more than `max` bytes of it; `whole`: that was all. Does not mark it read. */
+    raw?(id: string, max: number): Promise<{ readonly bytes: Uint8Array; readonly whole: boolean }>;
     headers(id: string): Promise<Record<string, string[]>>;
     /** Deletes these. Refuses an empty list (`named`), and so does `markRead`. */
     remove(ids: readonly string[]): Promise<void>;
@@ -110,6 +112,19 @@ export function mailpitReader(baseUrl: string, fetchImpl: typeof fetch = fetch):
             const res = await fetchImpl(`${base}/api/v1/message/${id(messageId)}/part/${id(partId)}`);
             if (!res.ok) throw new Error(`Genie's Mailpit answered ${res.status} for a part of a message`);
             return new Uint8Array(await res.arrayBuffer());
+        },
+        raw: async (messageId, max) => {
+            const res = await fetchImpl(`${base}/api/v1/message/${id(messageId)}/raw`);
+            if (!res.ok || !res.body) throw new Error(`Genie's Mailpit answered ${res.status} for the source of a message`);
+            const pieces: Uint8Array[] = [];
+            let size = 0;
+            // Leaving the loop early stops the answer.
+            for await (const piece of res.body as unknown as AsyncIterable<Uint8Array>) {
+                pieces.push(piece);
+                size += piece.byteLength;
+                if (size > max) break;
+            }
+            return { bytes: new Uint8Array(Buffer.concat(pieces).subarray(0, max)), whole: size <= max };
         },
         headers: (messageId) => json<Record<string, string[]>>(`/api/v1/message/${id(messageId)}/headers`),
         remove: async (ids) => {
