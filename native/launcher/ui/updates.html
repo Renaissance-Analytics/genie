@@ -388,9 +388,9 @@ html,body{height:100%;overflow:hidden;user-select:none}
     // The host says whom it waits for (Tynn #1535): those are named, the others are a count. An older host does not say.
     var waiting = h.agents && Array.isArray(h.agents.waiting) ? h.agents.waiting : null;
     var ready = waiting && typeof h.agents.ready === 'number' ? h.agents.ready : 0;
-    if (waiting && phase === 'draining') $('host-lead').textContent = waiting.length > 0
+    if (waiting && n > 0) $('host-lead').textContent = phase === 'draining' && waiting.length > 0
       ? 'Genie waits until ' + (waiting.length === 1 ? 'this agent is' : 'these ' + waiting.length + ' agents are') + ' at a safe point, two minutes at most.'
-      : 'Your agents pick up right where they left off after it.';
+      : n === 1 ? 'Your agent picks up right where it left off.' : 'Your agents pick up right where they left off.';
     $('host-ready').hidden = !(ready > 0);
     if (ready > 0) $('host-ready').textContent = phase === 'draining'
       ? ready + (waiting.length > 0 ? ' other' : '') + (ready === 1 ? ' agent is' : ' agents are') + ' ready.'
