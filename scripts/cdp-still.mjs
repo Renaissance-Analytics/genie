@@ -31,15 +31,18 @@ export const watchStill = (p, watched, around) => p.evaluate((what, box) => {
         const around = named();
         if (here.length > 0) moves.push({ at: now, moved: here, came: around.filter((n) => !was.includes(n)), went: was.filter((n) => !around.includes(n)) });
         was = around;
-        requestAnimationFrame(look);
     };
-    globalThis.genieStill = { stop: () => { on = false; }, read: () => ({ things: seen.size, first: Math.min(...[...seen.values()].map((s) => s.since)), now: Math.round(performance.now() - began), moves }) };
-    requestAnimationFrame(look);
+    // A window behind another one draws no frames on Windows: each change of the page is looked at too.
+    const frame = () => { if (on) { look(); requestAnimationFrame(frame); } };
+    const changes = new MutationObserver(look);
+    changes.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+    globalThis.genieStill = { stop: () => { on = false; changes.disconnect(); }, read: (name) => ({ things: [...seen.keys()].filter((k) => k.startsWith(name)).length, first: Math.min(...[...seen].filter(([k]) => k.startsWith(name)).map(([, s]) => s.since)), now: Math.round(performance.now() - began), moves }) };
+    requestAnimationFrame(frame);
     return true;
 }, watched, around);
 
-/** What was seen so far. */
-export const readStill = (p) => p.evaluate(() => globalThis.genieStill.read());
+/** What was seen so far; `things` and `first` (when the first of them was drawn) are of those called `name`. */
+export const readStill = (p, name = '') => p.evaluate((of) => globalThis.genieStill.read(of), name);
 
 /** The moves in words: when, how far, how many things, and what came or went above them. */
 export const movesInWords = (moves, name = '') => moves.flatMap((m) => {

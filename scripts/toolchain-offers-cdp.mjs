@@ -259,16 +259,16 @@ const say = (c) => (c === null ? 'no card' : `${c.state}: ${c.words} [${c.button
 /** Part 0, on a page that was just opened. */
 async function still(as) {
     if (STILL) await shot(`${as}-1-first-drawing`);
-    const came = await readStill(cdp);
+    const came = await readStill(cdp, 'card');
     await sleep(Math.max(0, came.first + 5_500 - came.now));
-    const seen = await readStill(cdp);
-    check(seen.things > 5 && movesInWords(seen.moves, 'card') === '', `0a-no-card-moves-in-the-5-s-after-the-first-drawing-${as}`, movesInWords(seen.moves, 'card') || `${seen.things} things watched`);
+    const seen = await readStill(cdp, 'card');
+    check(seen.things > 5 && movesInWords(seen.moves, 'card') === '', `0a-no-card-moves-in-the-5-s-after-the-first-drawing-${as}`, movesInWords(seen.moves, 'card') || `${seen.things} cards, watched ${seen.now - came.first} ms`);
     if (movesInWords(seen.moves, 'toolbar') !== '') note(`the toolbar: ${movesInWords(seen.moves, 'toolbar')}`);
     if (STILL) await shot(`${as}-2-five-seconds-later`);
     // Any change on the host is sent to the window as a new picture of the whole: here a setting that nothing on this page shows.
     const told = await cdp.evaluate(() => (window.genieTest ?? window.genie).features.act({ kind: 'settings.set', key: 'dnd_question_sound', value: true }).then(() => 'ok', (e) => String(e)));
     await sleep(2_000);
-    const after = (await readStill(cdp)).moves.slice(seen.moves.length);
+    const after = (await readStill(cdp, 'card')).moves.slice(seen.moves.length);
     check(told === 'ok' && movesInWords(after, 'card') === '', `0b-and-none-when-the-host-sends-word-of-something-else-${as}`, told === 'ok' ? movesInWords(after, 'card') : told);
     if (STILL) await shot(`${as}-3-after-word-from-the-host`);
 }
