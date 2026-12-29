@@ -4,6 +4,7 @@ import { type BoardOp, type LiveState } from '../../core/tynn-board.js';
 import type { ReleaseKind } from '../../core/release-kind.js';
 import type { ActOutcome } from '../features.js';
 import { PageFollower, readTynnSection, writeTynnSection, TYNN_FIRST_SECTION, TYNN_SECTIONS, type HomeView, type ReleasesView, type TynnPageActionInput, type TynnPageQuery, type TynnPageState, type TynnSectionId, type TynnTabHost } from '../../core/tynn-pages.js';
+import { FormsOfWorkspace, wasSaved, whenDeleted } from '../kept-forms.js';
 import { TynnBoardTab } from './TynnBoardPanel.js';
 import { TynnFeaturesPanel } from './TynnFeaturesPanel.js';
 import { TynnHomePanel } from './TynnHomePanel.js';
@@ -144,8 +145,11 @@ export function TynnFeaturesTab({ workspaceId, host }: { workspaceId: string; ho
         setLastInput(input);
         if (!host.pageAct) { setOp({ action: input.action, phase: 'failed', reason: 'This Genie cannot write to Tynn here.' }); return; }
         setOp({ action: input.action, phase: 'running' });
+        const gone = input.action.endsWith('.delete') && input.id ? whenDeleted({ record: input.id }) : null;
         const r = await host.pageAct(workspaceId, input);
         if (r.ok) {
+            wasSaved(input);
+            gone?.();
             await read();
             setOp({ action: input.action, phase: 'done' });
         } else if (r.state === 'not-linked' || r.state === 'signed-out') { setOp(null); setState(r.state === 'not-linked' ? { state: 'not-linked' } : { state: 'signed-out', reason: r.reason }); }
@@ -204,7 +208,7 @@ export function TynnSpikesTab({ workspaceId, host }: { workspaceId: string; host
         if (!host.pageAct || chosen === null) return;
         setDecide({ phase: 'running' });
         const r = await host.pageAct(workspaceId, { action: 'spike_group.decide', id: String(chosen), body });
-        if (r.ok) { setDecide(null); await read(); } else setDecide({ phase: 'refused', refusal: r });
+        if (r.ok) { wasSaved(body); setDecide(null); await read(); } else setDecide({ phase: 'refused', refusal: r });
     };
     return <TynnSpikesPanel state={state} onGroup={pick} onDecide={(b) => { void onDecide(b); }} decide={decide} />;
 }
@@ -240,7 +244,7 @@ export function TynnRulesTab({ workspaceId, host }: { workspaceId: string; host:
         const key = rulesOpKey(input);
         setOp({ key, phase: 'running' });
         const r = await host.pageAct(workspaceId, input);
-        if (r.ok) { setOp(null); await read(); return; }
+        if (r.ok) { wasSaved(input); setOp(null); await read(); return; }
         setOp({ key, phase: 'refused', refusal: r });
         if (r.state !== 'mismatch' && r.code === 'stale_revision') await read();
     };
@@ -285,7 +289,7 @@ export function TynnTab({ workspaceId, host: rawHost, issues: rawIssues, initial
             {offered.length > 1 ? <TynnSectionNav current={section} onSection={choose} offered={offered} /> : null}
             <div className="flex min-h-0 min-w-0 flex-1 overflow-auto">
                 {mismatch ? <TynnMismatchNotice shown={mismatch} updates={updateControls} onRecheck={() => { setMismatch(null); setAttempt((n) => n + 1); }} />
-                    : <TynnSectionPage key={`${section} ${attempt}`} section={section} workspaceId={workspaceId} host={host} issues={issues} />}
+                    : <FormsOfWorkspace.Provider value={workspaceId}><TynnSectionPage key={`${section} ${attempt}`} section={section} workspaceId={workspaceId} host={host} issues={issues} /></FormsOfWorkspace.Provider>}
             </div>
         </div>
     );

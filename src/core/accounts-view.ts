@@ -1,4 +1,6 @@
+import type { AccountKeyState } from './account-key.js';
 import { accountPayment } from './account-payment.js';
+import type { AccountMethod } from './accounts.js';
 import type { MoveAfter } from './account-move.js';
 import type { AccountHeadroom } from './headroom-board.js';
 import type { Headroom, WindowReading } from './headroom.js';
@@ -36,7 +38,7 @@ export interface AccountView {
     /** Tynn #1011: a Claude account with a configuration directory of its own (switched with one click, no terminal). */
     readonly ownDirectory?: boolean;
     /** Tynn #1011: what the person chose to sign in with there. */
-    readonly method?: 'subscription' | 'console' | 'cloud';
+    readonly method?: AccountMethod;
     /** Tynn #1011: what Claude Code reports for it now (prism-acp `describe` + `compare`); absent = not known now. */
     readonly live?: ClaudeAccountLive;
     /** Tynn #1205: it is paid per use, or (`unknown`) Genie does not know how it is paid and treats it so. Absent: a subscription. */
@@ -44,6 +46,8 @@ export interface AccountView {
     /** Tynn #752: on somebody's cloud, and where. It has no usage to read; `test`: how its test turn went. */
     readonly cloud?: string;
     readonly test?: CloudTestState;
+    /** Tynn #1452: it works with an API key, and what is known of that key: never the key. Absent until the keychain was asked. */
+    readonly key?: AccountKeyState;
     /** Tynn #1084: its usage is being read now, or why the last read failed. Absent: nothing to say. */
     readonly usage?: UsageProbeState;
 }
@@ -76,6 +80,7 @@ export interface ProviderAccountsView {
 export interface AccountsViewExtras {
     readonly usage?: Readonly<Record<string, UsageProbeState>>;
     readonly tests?: Readonly<Record<string, CloudTestState>>;
+    readonly keys?: Readonly<Record<string, AccountKeyState>>;
     readonly stillOn?: Readonly<Record<string, readonly StillOnAccount[]>>;
 }
 
@@ -89,6 +94,10 @@ export interface AccountsSnapshot {
     readonly signInFailures?: readonly import('./claude-accounts.js').ClaudeSignInFailure[] | undefined;
     /** Tynn #752: this host can add a Claude account on somebody's cloud. Absent from an older one. */
     readonly clouds?: true;
+    /** Tynn #1462: and set up the AWS profile one needs. */
+    readonly awsSetUp?: true;
+    /** Tynn #1452: it can add one with an API key: it keeps its secrets in the computer's keychain. */
+    readonly keys?: true;
 }
 
 export interface KnownAccountRecord {
@@ -97,7 +106,7 @@ export interface KnownAccountRecord {
     readonly label: string;
     readonly identity: { readonly email: string | null; readonly plan: string | null };
     readonly configDir?: string;
-    readonly method?: 'subscription' | 'console' | 'cloud';
+    readonly method?: AccountMethod;
     readonly cloud?: CloudPlace;
 }
 
@@ -119,7 +128,7 @@ export function accountsView(known: readonly KnownAccountRecord[], readings: rea
             const pays = accountPayment({ live: live[a.id], plan: a.identity.plan ?? r?.room.plan, method: a.method });
             const nobody = live[a.id] ? live[a.id]!.signedIn === false : !listed(a);
             const perUse = pays === 'perUse' ? { perUse: 'known' as const } : pays === 'unknown' && !nobody ? { perUse: 'unknown' as const } : {};
-            return { id: a.id, provider, label: a.label, email: a.identity.email, plan: planName(a.identity.plan ?? r?.room.plan), active: active[provider] === a.id, read: r !== undefined, windows, ...own, ...perUse, ...(a.cloud ? { cloud: cloudWhere(a.cloud) } : {}), ...(extras.tests?.[a.id] ? { test: extras.tests[a.id]! } : {}), ...(live[a.id] ? { live: live[a.id]! } : {}), ...(extras.usage?.[a.id] ? { usage: extras.usage[a.id]! } : {}) };
+            return { id: a.id, provider, label: a.label, email: a.identity.email, plan: planName(a.identity.plan ?? r?.room.plan), active: active[provider] === a.id, read: r !== undefined, windows, ...own, ...perUse, ...(a.cloud ? { cloud: cloudWhere(a.cloud) } : {}), ...(extras.tests?.[a.id] ? { test: extras.tests[a.id]! } : {}), ...(a.method === 'key' && extras.keys?.[a.id] ? { key: extras.keys[a.id]! } : {}), ...(live[a.id] ? { live: live[a.id]! } : {}), ...(extras.usage?.[a.id] ? { usage: extras.usage[a.id]! } : {}) };
         });
         const stillOn = (extras.stillOn?.[provider] ?? []).filter((s) => s.count > 0 && s.accountId !== active[provider]);
         out.push({ provider, accounts: [...accounts.filter((a) => a.active), ...accounts.filter((a) => !a.active)], ...(stillOn.length > 0 ? { stillOn } : {}) });

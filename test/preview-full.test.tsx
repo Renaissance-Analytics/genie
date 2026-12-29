@@ -34,11 +34,11 @@ describe('the key and the size (core/preview-full.ts)', () => {
         expect(previewFullKey(press('Enter'), true)).toBeNull();
     });
 
-    it('full = fixed, edge to edge, below the window’s drag strip (question header h-11, main title bar h-9)', () => {
+    it('full = fixed, edge to edge, below the window’s drag strip (question header h-11, main title bar as tall as it says)', () => {
         const q = previewFullClass('question').split(/\s+/);
         expect(q).toEqual(expect.arrayContaining(['fixed', 'inset-x-0', 'bottom-0', 'top-11']));
         const m = previewFullClass('main').split(/\s+/);
-        expect(m).toEqual(expect.arrayContaining(['fixed', 'inset-x-0', 'bottom-0', 'top-9']));
+        expect(m).toEqual(expect.arrayContaining(['fixed', 'inset-x-0', 'bottom-0', 'top-[var(--title-bar-height,2.25rem)]']));
         expect(q).not.toContain('inset-0');
     });
 });
@@ -133,7 +133,7 @@ describe('the Files viewer', () => {
         const html = renderToStaticMarkup(<PreviewFullFrame full window="main" className="flex min-h-0 flex-1 flex-col"><p>x</p></PreviewFullFrame>);
         const frame = tagOf(html, 'data-preview-full="on"');
         expect(frame).toContain('fixed');
-        expect(frame).toContain('top-9');
+        expect(frame).toContain('top-[var(--title-bar-height,2.25rem)]');
     });
 
     it('Esc restores it from anywhere in the window, ahead of the window’s own Esc (capture phase)', () => {

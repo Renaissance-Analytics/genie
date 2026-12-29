@@ -595,7 +595,7 @@ export class SessionEngineServer {
                 await host.recordOwed(id(), str(1), by(2));
                 return true;
             case 'engine.deliverOwed':
-                return host.deliverOwed(id(), (args[1] as { text: string; by: string } | undefined) ?? undefined);
+                return host.deliverOwed(id(), (args[1] as { text: string; by: string; turn?: true } | undefined) ?? undefined);
             case 'engine.forgetShown':
                 host.forgetShown(id());
                 return true;
@@ -870,7 +870,7 @@ export class SessionEngineServer {
             signedOutProviders: host.signedOutProviders(),
             pausedProviders: host.pausedProviders(),
             pausedAgents: Object.fromEntries(host.pausedProviders().map((p) => [p, host.pausedAgents(p)])),
-            signedOutAgents: Object.fromEntries(host.signedOutProviders().map((p) => [p, host.signedOutAgents(p)])),
+            signedOutAgents: host.signedOutByProvider(),
         };
         const text = JSON.stringify(view);
         if (text === conn.lastGlobal) return;

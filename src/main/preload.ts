@@ -80,6 +80,11 @@ const bridge: PreloadBridge = {
         load: () => ipcRenderer.invoke('genie:question-answers') as Promise<never>,
         save: (host, id, draft) => { ipcRenderer.send('genie:question-answer', host, id, draft); },
     },
+    // What is typed in a form and not saved, kept on this device (Tynn #1287).
+    formDrafts: {
+        load: () => ipcRenderer.invoke('genie:form-drafts') as Promise<never>,
+        save: (host, key, words) => { ipcRenderer.send('genie:form-draft', host, key, words); },
+    },
     // The connected machine's questions in THIS machine's question window (Tynn #726): reported while driving it; an
     // answer main sends back is put to the host here, and how it went is said to main.
     remoteQuestions: {
@@ -170,6 +175,7 @@ const bridge: PreloadBridge = {
         overlay: process.platform !== 'darwin',
         setOverlayColors: (color: string, symbolColor: string) => ipcRenderer.invoke('genie:window-overlay-colors', color, symbolColor) as Promise<boolean>,
         current: () => ipcRenderer.invoke('genie:window-overlay-colors-current') as Promise<{ color: string; symbolColor: string } | null>,
+        number: () => ipcRenderer.invoke('genie:window-number') as Promise<string | null>,
     },
     // This window's own track build (main/main.ts createWindow); null when no launcher started it.
     clientBuild: process.argv.find((a) => a.startsWith('--genie-client-build='))?.slice('--genie-client-build='.length) ?? null,

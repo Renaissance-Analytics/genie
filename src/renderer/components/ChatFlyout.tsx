@@ -58,6 +58,7 @@ import type { NotSaved, SaveAnswer } from '../../core/not-saved.js';
 import type { StartFix } from '../../core/claude-start-failure.js';
 import { StartHeld } from './StartHeld.js';
 import { WorkspaceSwatch, useAgentColor, wsStyle } from '../workspace-colors.js';
+import { ReplaceKeyButton } from './AccountKey.js';
 import { DANGER_IN_DARK, WARNING_IN_DARK } from './button-tints.js';
 
 /**
@@ -85,7 +86,7 @@ import { DANGER_IN_DARK, WARNING_IN_DARK } from './button-tints.js';
  */
 
 /** One message as the chat draws it (`core/chat-view.ts`'s `ChatMessage`, its optional parts optional). */
-export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'delivered'> & Partial<Pick<ChatMessage, 'who' | 'at' | 'read' | 'attachments' | 'reason' | 'resend' | 'mailId' | 'mail' | 'waiting' | 'queued' | 'queuedForProvider' | 'queuedForStart' | 'queuedForReading' | 'queuedForBackground' | 'silentSince' | 'attachmentRefs' | 'promptId' | 'draftProblem' | 'draftHeld' | 'carried' | 'withdrawn' | 'movingTo' | 'queuedForReturn' | 'putBackFrom' | 'switchedOff' | 'helper'>>;
+export type ChatThreadMessage = Pick<ChatMessage, 'id' | 'from' | 'text' | 'delivered'> & Partial<Pick<ChatMessage, 'who' | 'at' | 'read' | 'attachments' | 'reason' | 'resend' | 'mailId' | 'mail' | 'waiting' | 'queued' | 'queuedForProvider' | 'queuedForStart' | 'queuedForReading' | 'queuedForBackground' | 'silentSince' | 'attachmentRefs' | 'promptId' | 'draftProblem' | 'draftHeld' | 'carried' | 'withdrawn' | 'unsure' | 'movingTo' | 'queuedForReturn' | 'putBackFrom' | 'switchedOff' | 'helper'>>;
 
 export interface ChatThread {
     /** Tynn #1084: the account the agent is really on, and the one it moves to (core/account-move.ts). */
@@ -371,6 +372,8 @@ export interface ChatFlyoutProps {
     onResumeLimit?: (() => unknown) | undefined;
     /** Signed out: `Log in` on the context line, with the provider's name. */
     onProviderLogin?: { provider: string; run: () => void } | undefined;
+    /** Its API key was refused (Tynn #1452): `Replace key` on the context line, for its account. */
+    onReplaceKey?: { readonly account: { readonly id: string; readonly label: string }; readonly run: (accountId: string) => void } | undefined;
     /** Claude Code did not start (Tynn #1218): the one button of its card. Absent = this window may not. */
     onFixStart?: ((agentId: string, fix: StartFix) => Promise<StartFixAnswer>) | undefined;
     /** The entries of the workspace's .codex/config.toml that are switched off now (Tynn #1246), their ids with a space between; the chat's line of one has Put it back. */
@@ -501,7 +504,7 @@ export const ChatFlyout = stableView(ChatFlyoutBody, 'ChatFlyout');
 function ChatFlyoutBody({
     busy = false, agentRunning = false, startRefusal = null, onChooseProviderProgram,
     thread, onWindowLines, onRetryEarlier, readProblem, contextUsage = null, approval, approvalInToast = false, approvalKeys = true, commands, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace,
-    onSend, onClose, onOpenFile, onOpenAgent, onOpenWorkspace, refs: refsIn, onOpenMail, onRestartAndSend, onDiscardDraft, onResolveQueued, onStopTurn, turnStopping, turnName, onInterruptAndSend, loadAttachment, onResumeLimit, onProviderLogin, onFixStart, startInstead, entriesOff, onPutBackEntry, onAccountRetry, notSaved, onSaveChat, onSwitchAccount, onSwitchNow, onSendAllKept, sending, widthStorage, scope, dockWidth, onDockWidth, drafts, onTyping, peerTyping, insert, onInserted,
+    onSend, onClose, onOpenFile, onOpenAgent, onOpenWorkspace, refs: refsIn, onOpenMail, onRestartAndSend, onDiscardDraft, onResolveQueued, onStopTurn, turnStopping, turnName, onInterruptAndSend, loadAttachment, onResumeLimit, onProviderLogin, onReplaceKey, onFixStart, startInstead, entriesOff, onPutBackEntry, onAccountRetry, notSaved, onSaveChat, onSwitchAccount, onSwitchNow, onSendAllKept, sending, widthStorage, scope, dockWidth, onDockWidth, drafts, onTyping, peerTyping, insert, onInserted,
     dockKeep, place = 'docked', onInUse, helpers, onOpenHelper,
 }: ChatFlyoutProps) {
     countRender('ChatFlyout');
@@ -637,7 +640,8 @@ function ChatFlyoutBody({
     const queue = (() => {
         const yours = messages.filter((m) => (m.who ?? (m.from === 'you' ? 'you' : 'agent')) === 'you');
         // A withdrawn message (Tynn #843) was taken back on purpose: not waiting, and not "not delivered".
-        const undelivered = yours.filter((m) => !m.delivered && !m.queued && !m.withdrawn);
+        // Nor is one that may have been read (Tynn #1214): sent again only by its own button.
+        const undelivered = yours.filter((m) => !m.delivered && !m.queued && !m.withdrawn && !m.unsure);
         return { waiting: yours.filter((m) => m.queued || (m.waiting !== undefined && m.delivered)).length, undelivered, sendable: undelivered.filter((m) => !m.reason) };
     })();
     // SEND ALL'S RESULTS SAY WHAT THE CHAT SAYS NOW (Tynn #1089): one handed over but waiting in the run (held on a limit)
@@ -648,7 +652,7 @@ function ChatFlyoutBody({
         if (!m) return r;
         return { id: r.id, text: r.text, outcome: m.delivered ? 'sent' as const : m.queued ? 'waiting' as const : r.outcome };
     }) } : sending;
-    const restartOn = [...messages].reverse().find((m) => (m.who ?? (m.from === 'you' ? 'you' : 'agent')) === 'you' && !m.delivered && !m.queued && !m.withdrawn && !m.reason && m.resend !== 'send')?.id ?? null;
+    const restartOn = [...messages].reverse().find((m) => (m.who ?? (m.from === 'you' ? 'you' : 'agent')) === 'you' && !m.delivered && !m.queued && !m.withdrawn && !m.unsure && !m.reason && m.resend !== 'send')?.id ?? null;
     /**
      * THE READER'S PLACE (Tynn #1252): the first messages in view and how far below the scroller's top each is, kept from the
      * last scroll and the last draw. Older messages arrive when they arrive, above what is being read, so the place is a
@@ -737,6 +741,8 @@ function ChatFlyoutBody({
      * WITHDRAW / EDIT A QUEUED MESSAGE (Tynn #843, core/queued-withdraw.ts): the host takes it out of the queue, or says it
      * was delivered first; only then do its words come back to this chat's composer. One press at a time per message.
      */
+    /** The one message sent again by its own button (Tynn #1214). */
+    const [again, setAgain] = useState<string | null>(null);
     const [queuedBusy, setQueuedBusy] = useState<ReadonlySet<string>>(() => new Set());
     const [queuedProblems, setQueuedProblems] = useState<Readonly<Record<string, string>>>({});
     const onQueuedAction = onResolveQueued ? (messageId: string, pressed: QueuedAction): void => {
@@ -864,7 +870,7 @@ function ChatFlyoutBody({
 
             {/* THE CONTEXT LINE: what the agent is doing, in the board's words. Absent until read — never "Idle" as a guess.
                 While a turn runs that can be stopped, `Stop this turn` sits at its end: with the turn, not under Send. */}
-            {thread?.context || thread?.account || onStopTurn || onResumeLimit || onProviderLogin || onAccountRetry ? (
+            {thread?.context || thread?.account || onStopTurn || onResumeLimit || onProviderLogin || onReplaceKey || onAccountRetry ? (
                 <div data-chat-context={thread?.context?.tone ?? 'ok'} {...(thread?.context?.title ? { title: thread.context.title } : {})} className={`flex shrink-0 items-center gap-2 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-4 py-1.5 text-[12px] ${CONTEXT_TONE[thread?.context?.tone ?? 'ok']}`}>
                     {thread?.account ? (
                         // Both on one line of text (Tynn #1379): the account stands on the first line of a long one, not halfway down it.
@@ -890,6 +896,7 @@ function ChatFlyoutBody({
                             Log in
                         </Button>
                     ) : null}
+                    {onReplaceKey ? <span className="ml-auto flex shrink-0"><ReplaceKeyButton account={onReplaceKey.account} onReplaceKey={onReplaceKey.run} /></span> : null}
                     {onAccountRetry ? (
                         <HostButton action="agent.account-retry" of={thread?.agentId ?? ''} size="xs"
                             type="button"
@@ -1024,6 +1031,9 @@ function ChatFlyoutBody({
                     mailOnly={mailOnly}
                     onOpenMail={onOpenMail}
                     onDiscardDraft={onDiscardDraft}
+                    onSendAgain={onSendAllKept ? (m) => { setAgain(m.id); onSendAllKept([{ id: m.id, text: m.text }]); } : undefined}
+                    sendingKept={sending?.running === true}
+                    sendingAgain={sending?.running === true ? again : null}
                     onQueuedAction={onQueuedAction}
                     queuedBusy={queuedBusy}
                     queuedProblems={queuedProblems}
@@ -1044,7 +1054,7 @@ function ChatFlyoutBody({
                     sending={liveSending}
                     onSendAll={queue.sendable.length > 0 && (onSendAllKept || onRestartAndSend) ? () => {
                         // Tynn #1089: each in the order written, with progress and a result each, at the bar.
-                        if (onSendAllKept) { onSendAllKept(queue.sendable.map((m) => ({ id: m.id, text: m.text }))); return; }
+                        if (onSendAllKept) { setAgain(null); onSendAllKept(queue.sendable.map((m) => ({ id: m.id, text: m.text }))); return; }
                         // While it runs, each in the order written; not running, the chat's one Restart, which sends them all.
                         if (queue.sendable.some((m) => m.resend === 'send')) for (const m of queue.sendable) onRestartAndSend!(m.id);
                         else onRestartAndSend!(restartOn ?? queue.sendable.at(-1)!.id);
@@ -1268,6 +1278,11 @@ function PutBack({ from }: { from: string | undefined }) {
     return <> · <span data-chat-put-back="" title={`This chat was not being saved when this was said. Genie put it back from ${from}’s own copy.`}>put back from {from}</span></>;
 }
 
+/** Takes one message of yours that was not sent, or may not have been read, out of the chat. */
+const RemoveMessage = ({ id, onRemove }: { id: string; onRemove: (id: string) => void }) => (
+    <Button size="xs" variant="ghost" type="button" data-action="remove-draft" data-draft={id} aria-label="Remove this message" title="Remove this message" onClick={() => onRemove(id)} className="h-auto px-1 py-0 text-[13px] leading-none text-[var(--fg-3)] hover:text-[var(--fg-1)]">×</Button>
+);
+
 export interface ChatMessagesProps {
     /** Tynn #1260: in place of the loading bars, why there is no conversation to show; under one that is, why it stands still. */
     readonly readProblem?: AgentReadProblem | undefined;
@@ -1278,6 +1293,11 @@ export interface ChatMessagesProps {
     readonly mailOnly: boolean;
     readonly onOpenMail?: ((messageId: string) => void) | undefined;
     readonly onDiscardDraft?: ((draftId: string) => void) | undefined;
+    /** Send again, on your message that may not have been read (Tynn #1214). Absent: not offered. */
+    readonly onSendAgain?: ((message: ChatThreadMessage) => void) | undefined;
+    /** Kept messages are being sent now, and which of them by its own button. */
+    readonly sendingKept?: boolean | undefined;
+    readonly sendingAgain?: string | null | undefined;
     /** Withdraw / Edit on your queued (or withdrawn) message (Tynn #843), by the message's id. Absent: not offered. */
     readonly onQueuedAction?: ((messageId: string, pressed: QueuedAction) => void) | undefined;
     /** Messages whose Withdraw / Edit is with the host now: their buttons are disabled until it answers. */
@@ -1342,7 +1362,7 @@ export function ChatEarlier({ thread, undrawn, behind, onShow, onRetry, touch = 
  * same rows as here, never a phone summary). The scroller, the history window, the queue bar and the composer are the
  * surface's own.
  */
-export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, mailOnly, onOpenMail, onDiscardDraft, onQueuedAction, queuedBusy, queuedProblems, loadAttachment, entriesOff, onPutBackEntry, onOpenHelper }: ChatMessagesProps) {
+export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, mailOnly, onOpenMail, onDiscardDraft, onSendAgain, sendingKept = false, sendingAgain = null, onQueuedAction, queuedBusy, queuedProblems, loadAttachment, entriesOff, onPutBackEntry, onOpenHelper }: ChatMessagesProps) {
     return (
         <>
             {/*
@@ -1436,16 +1456,25 @@ export function ChatMessages({ readProblem, messages, thread, refs: replyRefs, m
                             <span data-chat-withdrawn={m.id} className="flex items-center justify-end gap-1.5 font-mono text-[11px] text-[var(--fg-3)]">
                                 <span>Withdrawn · {thread?.name ?? 'the agent'} never got it</span>
                                 {onQueuedAction && m.promptId ? <ChatQueuedActions id={m.id} busy={queuedBusy?.has(m.id) === true} withdrawn onAction={onQueuedAction} /> : null}
-                                {onDiscardDraft ? <Button size="xs" variant="ghost" type="button" data-action="remove-draft" data-draft={m.id} aria-label="Remove this message" title="Remove this message" onClick={() => onDiscardDraft(m.id)} className="h-auto px-1 py-0 text-[13px] leading-none text-[var(--fg-3)] hover:text-[var(--fg-1)]">×</Button> : null}
+                                {onDiscardDraft ? <RemoveMessage id={m.id} onRemove={onDiscardDraft} /> : null}
                             </span>
                         ) : null}
-                        {m.delivered || m.queued || m.withdrawn ? null : (
+                        {/* Given to a run that ended (Tynn #1214): it may have been read, so only the person sends it again. */}
+                        {m.unsure ? (
+                            <div data-chat-unsure={m.id} className="flex flex-wrap items-center justify-end gap-1.5 text-[12px] text-[var(--fg-3)]">
+                                <span>Genie cannot tell whether {thread?.name ?? 'the agent'} read this.</span>
+                                {onSendAgain && m.promptId ? <Button size="xs" type="button" data-action="send-again" data-message={m.id} loading={sendingAgain === m.id} disabled={sendingKept} onClick={() => onSendAgain(m)}>Send again</Button> : null}
+                                {onDiscardDraft ? <RemoveMessage id={m.id} onRemove={onDiscardDraft} /> : null}
+                                {m.draftProblem ? <span role="alert" className="text-[var(--danger)]">{m.draftProblem}</span> : null}
+                            </div>
+                        ) : null}
+                        {m.delivered || m.queued || m.withdrawn || m.unsure ? null : (
                             <div data-chat-undelivered={m.id} className="flex flex-col items-end gap-1.5">
                                 {/* What is true NOW: an agent running again was not running when it was written — it is not "not running". */}
                                 <span className="text-[12px] text-[var(--danger)]">Not delivered. {m.reason ?? (m.promptId ? 'Kept for you to send again.' : m.resend === 'send' ? `${thread?.name ?? 'the agent'} was not running when you sent it.` : `${thread?.name ?? 'the agent'} is not running.`)}</span>
                                 {m.draftProblem && m.draftHeld ? (m.resend === 'send' ? null : <StartHeld words={m.draftProblem} />) : m.draftProblem ? <span role="alert" className="text-[12px] text-[var(--danger)]">{m.draftProblem}</span> : null}
                                 {/* One message sent by mistake comes out here; sending is the queue bar's one action (Tynn #702). */}
-                                {onDiscardDraft ? <Button size="xs" variant="ghost" type="button" data-action="remove-draft" data-draft={m.id} aria-label="Remove this message" title="Remove this message" onClick={() => onDiscardDraft(m.id)} className="h-auto px-1 py-0 text-[13px] leading-none text-[var(--fg-3)] hover:text-[var(--fg-1)]">×</Button> : null}
+                                {onDiscardDraft ? <RemoveMessage id={m.id} onRemove={onDiscardDraft} /> : null}
                             </div>
                         )}
                     </div>

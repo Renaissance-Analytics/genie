@@ -63,7 +63,7 @@ $Rows = @(
     'packed-tree-client', 'packed-tree-browser', 'packed-tree-host', 'track-manifest', 'launcher-install', 'client-no-host', 'quit-keeps-host',
     'logon',
     'launcher-unit',
-    'full-control', 'shared-listed', 'link-end-date', 'who-has-access', 'only-look', 'title-bar-menus', 'guest-sites', 'guest-mail', 'browser-workstation', 'browser-windows', 'remote-long-chat', 'inbox-answers',
+    'full-control', 'shared-listed', 'link-end-date', 'who-has-access', 'only-look', 'title-bar-menus', 'guest-sites', 'guest-mail', 'browser-workstation', 'browser-windows', 'remote-long-chat', 'inbox-answers', 'account-key',
     'actions-show', 'agent-key-renew-guest', 'mail-closed', 'machine-lock', 'lock-this-machine', 'cloud-never-locks',
     'client-only-update',
     'host-update',
@@ -355,6 +355,8 @@ function Row-unit-build { Need-Install; Need-Electron; Need-Rust; Run 'npm run b
 # release build, whose size is said. Cargo.lock is copied to ci-out so a run can be read against the crates it built.
 function Row-launcher-unit {
     Need-Rust
+    # Only on ours: one test asks this machine's own Windows Hello (native/launcher/tests/owner_check.rs, Tynn #1193).
+    if ($env:USERNAME -eq 'genie') { $env:GENIE_TEST_MACHINE = '1' }
     Push-Location (Join-Path $Repo 'native\launcher')
     try {
         $lockedArgs = @()
@@ -545,6 +547,7 @@ function Row-browser-workstation { Two-Genies 'browser-workstation' 'scripts/bro
 function Row-browser-windows { Two-Genies 'browser-windows' 'scripts/browser-windows-cdp.mjs' }
 function Row-remote-long-chat { Two-Genies 'remote-long-chat' 'scripts/remote-long-chat-cdp.mjs' }
 function Row-inbox-answers { Two-Genies 'inbox-answers' 'scripts/inbox-answers-cdp.mjs' }
+function Row-account-key { Two-Genies 'account-key' 'scripts/account-key-cdp.mjs' }
 function Row-actions-show { Two-Genies 'actions-show' 'scripts/actions-show-cdp.mjs' }
 function Row-agent-key-renew-guest { Two-Genies 'agent-key-renew-guest' 'scripts/agent-key-renew-guest-cdp.mjs' }
 function Row-mail-closed { Two-Genies 'mail-closed' 'scripts/mail-closed-cdp.mjs' }
@@ -871,7 +874,7 @@ function Ceiling([string]$name) {
         { $_ -in 'shared-listed', 'actions-show' } { return 840 }
         { $_ -in 'who-has-access', 'browser-workstation', 'browser-windows', 'mail-closed' } { return 960 }
         { $_ -in 'remote-long-chat', 'inbox-answers' } { return 1020 }
-        { $_ -in 'guest-sites', 'guest-mail', 'lock-this-machine', 'cloud-never-locks' } { return 1080 }
+        { $_ -in 'guest-sites', 'guest-mail', 'lock-this-machine', 'cloud-never-locks', 'account-key' } { return 1080 }
         { $_ -in 'full-control', 'only-look' } { return 1200 }
         { $_ -in 'machine-lock' } { return 1320 }
         default { return 600 }

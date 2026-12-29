@@ -23,8 +23,8 @@ export class McpPreparationError extends Error {
 }
 
 /**
- * WHY GENIE DOES NOT START THIS AGENT, in Genie's own words (Tynn #752): settings that would change who pays, say. They reach the agent's card
- * as they are, so what stands in one is written by Genie: never a provider's error, never a value.
+ * WHY GENIE DOES NOT START THIS AGENT, in Genie's own words (Tynn #1452): an account whose key cannot be read, or settings that would change who
+ * pays (Tynn #752). They reach the agent's card as they are, so what stands in one is written by Genie: never a provider's error, never a value.
  */
 export class StartRefusal extends Error {}
 

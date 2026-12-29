@@ -282,9 +282,14 @@ describe('proposing and releases from the board', () => {
         expect(onAction).toHaveBeenCalledWith({ action: 'slice.propose', ids: {}, body: { title: 'Dark mode', description: 'The app, dark.', release_id: 'r2' } });
         act(() => root.unmount());
         root = createRoot(host);
+        // Nobody said yes to it, so it is there as it was left, its release too (Tynn #1287). Cancelled, it starts as the board stands.
+        const release = () => ($('[data-tynn-propose-release]') as HTMLSelectElement).value;
         board(vi.fn(), { release: 'r1' });
         click($('[data-tynn-new="slice"]'));
-        expect(($('[data-tynn-propose-release]') as HTMLSelectElement).value).toBe('r1');
+        expect(release()).toBe('r2');
+        click($('[data-tynn-new-form="slice"] [data-tynn-cancel]'));
+        click($('[data-tynn-new="slice"]'));
+        expect(release()).toBe('r1');
     });
 
     it('New release: a title, why it ships, and its kind', () => {

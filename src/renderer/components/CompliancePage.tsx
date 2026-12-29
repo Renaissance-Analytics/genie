@@ -7,7 +7,6 @@ import type { DeckItem } from '../../core/deck.js';
 import type { Obligation, ObligationNature } from '../../core/compliance/types.js';
 import { complianceView, mendWords, nextQuestion, type AskedQuestion, type ComplianceBridge, type LeftOutGroup, type RecordReply } from '../../core/compliance-view.js';
 import { ComplianceFindingsTab, ComplianceGuidesTab, ComplianceRunsTab } from './ComplianceReviews.js';
-import type { Drafts } from './ComplianceTables.js';
 import { Actions, Failed, MUTED, ReadAgainButton, Reading, ROW, STALE, thumb, WHO, WHO_ICON } from './compliance-parts.js';
 import type { WaitingAnswered } from '../deck-answer.js';
 import { useOnPage } from '../on-page.js';
@@ -77,8 +76,6 @@ export function ComplianceBody(props: ComplianceBodyProps) {
 
 function Workspace({ bridge, workspaceId, readOnly = null, touch = false, onOpenFile, ask, waiting = null, onAnswerWaiting }: ComplianceBodyProps) {
     const [tab, setTab] = useState<Tab>('workspace');
-    /** What was typed for a Flow (Tynn #517): on another tab of the page it stays, and as long as the page is kept. */
-    const drafts = useRef<Drafts>(new Map());
     const host = useCompliance(bridge, workspaceId, tab === 'workspace');
     const asked = useWaiting(waiting, readOnly === null ? onAnswerWaiting : undefined, host, tab);
     const [report, setReport] = useState<string | null>(null);
@@ -106,7 +103,7 @@ function Workspace({ bridge, workspaceId, readOnly = null, touch = false, onOpen
                         {reading.scope.profile.state === 'not_known' ? <NotKnown reason={reading.scope.profile.reason} host={host} touch={touch} onOpenFile={onOpenFile} ask={readOnly === null ? ask : undefined} /> : <Scoped host={host} scope={reading.scope} readOnly={readOnly} touch={touch} />}
                     </div>
                 )
-            ) : tab === 'runs' ? <ComplianceRunsTab {...shared} after={asked.after} readOnly={readOnly !== null} drafts={drafts.current} onReport={open} />
+            ) : tab === 'runs' ? <ComplianceRunsTab {...shared} after={asked.after} readOnly={readOnly !== null} onReport={open} />
             : tab === 'findings' ? <ComplianceFindingsTab {...shared} after={asked.after} asked={report} onReport={setReport} onRuns={() => go('runs')} onOpenFile={onOpenFile} />
             : <ComplianceGuidesTab {...shared} />}
         </div>

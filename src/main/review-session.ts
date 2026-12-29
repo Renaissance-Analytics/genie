@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { ClaudeDriver, CodexDriver } from '@particle-academy/prism-acp';
-import type { AccountRecord } from '../core/accounts.js';
+import { coverKey } from '../core/account-key.js';
+import { paysThrough, type AccountRecord } from '../core/accounts.js';
 import type { CliReading } from '../core/cli-readings.js';
 import { codexServerNames, reviewPrompt, reviewRefusal, REVIEW_TOOLS } from '../core/compliance/review-rules.js';
 import type { AgentRecord } from '../core/identity.js';
@@ -40,7 +41,7 @@ import { writeJsonAtomic } from './store.js';
 export const REVIEW_STEP_MS = 20 * 60_000;
 const MAX_REPLY = 1_000_000;
 
-export interface ReviewExtras { readonly account?: AccountRecord | undefined; readonly serversOff?: readonly string[] }
+export interface ReviewExtras { readonly account?: AccountRecord | undefined; /** The key of an account that works with one (Tynn #1452). */ readonly accountKey?: (() => string) | undefined; readonly serversOff?: readonly string[] }
 
 /** The real launch, by provider. `id` is on its command line, for `sweep`. */
 export function reviewDriverFor(record: Pick<AgentRecord, 'provider' | 'model'>, cwd: string, id: string, extras: ReviewExtras = {}): SessionDriverFactory {
@@ -49,11 +50,12 @@ export function reviewDriverFor(record: Pick<AgentRecord, 'provider' | 'model'>,
     const { binaryArgs = [], ...launch } = providerLaunchOptions(providerBinary(record.provider), {}, { execPath: process.execPath, electron: Boolean(process.versions.electron) });
     const chosen = onCloud(record, extras.account).model, model = chosen ? { model: chosen } : {};
     if (record.provider === 'claude') {
+        const key = extras.account?.method === 'key' ? extras.accountKey?.() : undefined;
         return ({ events }) => new ClaudeDriver({
-            cwd, ...model, ...cloudLaunchOptions(extras.account?.cloud, launch), ...claudeDriverAccountOptions(extras.account),
+            cwd, ...model, ...cloudLaunchOptions(paysThrough(extras.account), launch), ...claudeDriverAccountOptions(extras.account, process.env, key),
             permissionMode: 'dontAsk', settingSources: [], strictMcpConfig: true,
             binaryArgs: [...binaryArgs, '--tools', REVIEW_TOOLS.join(','), '--no-session-persistence', '--session-id', id],
-        }, driverEvents(events));
+        }, key === undefined ? driverEvents(events) : coverKey(key, driverEvents(events)));
     }
     if (record.provider !== 'codex') throw new Error('There is no review with this provider.');
     return ({ events }) => new CodexDriver({

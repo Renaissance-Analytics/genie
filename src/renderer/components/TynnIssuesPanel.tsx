@@ -24,6 +24,7 @@ import {
     type TynnIssuesState,
 } from '../../core/tynn-issues.js';
 import { LiveMark } from './TynnBoardPanel.js';
+import { NewerValue, sentFrom, useFormHere, useKeptOvers, wasSaved, whenDeleted, type KeptForm } from '../kept-forms.js';
 import { genieClipboardWriter } from '../clipboard.js';
 
 /**
@@ -203,6 +204,7 @@ function FeaturePicks({ features, value, onChange, disabled }: { features: Issue
 }
 
 interface FormValue { title: string; description: string; type: string; priority: string; feature_ids: string[] }
+const NO_FEATURES: readonly string[] = [];
 
 /** What the issue became, each a link to it in Tynn (its text is never copied here). */
 function LinksBack({ links }: { links: readonly IssueLink[] }) {
@@ -225,13 +227,16 @@ function LinksBack({ links }: { links: readonly IssueLink[] }) {
 }
 
 type TriageFields = Record<string, string>;
+const NO_FIELDS: TriageFields = {};
 
 /** The chosen triage action's own fields (the contract's body for it), and its confirm button. */
-function TriageForm({ action, view, busy, op, onCancel, onSend }: {
-    action: string; view: IssueQueueView; busy: boolean; op: IssueOp | null; onCancel: () => void; onSend: (body: TriageFields) => void;
+function TriageForm({ action, issueId, view, busy, op, onCancel, onSend }: {
+    action: string; issueId: string; view: IssueQueueView; busy: boolean; op: IssueOp | null; onCancel: () => void; onSend: (body: TriageFields, form: KeptForm) => void;
 }) {
-    const [v, setV] = useState<TriageFields>(() => (action === 'issue.propose' ? { release_id: view.releases[0]?.id ?? '' } : {}));
-    const set = (k: string) => (e: { target: { value: string } }) => setV((x) => ({ ...x, [k]: e.target.value }));
+    const form = useFormHere(`triage ${action}`, issueId);
+    const [filled, setFilled] = form.field<TriageFields>('fields', NO_FIELDS);
+    const v: TriageFields = action === 'issue.propose' ? { release_id: view.releases[0]?.id ?? '', ...filled } : filled;
+    const set = (k: string) => (e: { target: { value: string } }) => setFilled((x) => { const { [k]: _was, ...rest } = x; return e.target.value === '' ? rest : { ...rest, [k]: e.target.value }; });
     const val = (k: string) => v[k] ?? '';
     const has = (k: string) => val(k).trim() !== '';
     const look = TRIAGE_LOOK[action]!;
@@ -285,7 +290,7 @@ function TriageForm({ action, view, busy, op, onCancel, onSend }: {
             <p className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--fg-1)]"><Icon name={look.icon} size="xs" />{look.label}</p>
             {fields}
             <div className="flex items-center justify-end gap-1">
-                <IconButton icon="x" label="Cancel" onClick={onCancel} disabled={busy} data={{ 'data-issue-cancel-triage': '' }} />
+                <IconButton icon="x" label="Cancel" onClick={() => { form.drop(); onCancel(); }} disabled={busy} data={{ 'data-issue-cancel-triage': '' }} />
                 <PrimaryButton
                     icon={look.icon}
                     label={look.confirm}
@@ -293,7 +298,7 @@ function TriageForm({ action, view, busy, op, onCancel, onSend }: {
                     busy={busy && op?.action === action}
                     disabled={busy || !ready}
                     data={{ 'data-issue-confirm-triage': action }}
-                    onClick={() => onSend(v)}
+                    onClick={() => onSend(v, form)}
                 />
             </div>
         </div>
@@ -306,24 +311,27 @@ function IssueForm({ view, issue, op, triaging, onTriaging, onAction, onClose, o
     onAction: (input: IssueActionInput) => void; onClose: () => void; onRetry?: (() => void) | undefined;
 }) {
     const isNew = issue === null;
-    const [form, setForm] = useState<FormValue>(() => ({
+    const kept = useFormHere('issue', issue?.id ?? '');
+    const over = useKeptOvers<string | readonly string[]>(kept, {
         title: issue?.title ?? '',
         description: issue?.description ?? '',
         type: issue?.type ?? ISSUES_FORM.defaults.type,
         priority: issue?.priority ?? ISSUES_FORM.defaults.priority,
-        feature_ids: [...(issue?.featureIds ?? [])],
-    }));
+        feature_ids: issue?.featureIds ?? NO_FEATURES,
+    });
+    const text = (name: string): string => over(name).value as string;
+    const form: FormValue = { title: text('title'), description: text('description'), type: text('type'), priority: text('priority'), feature_ids: [...over('feature_ids').value] };
     const busy = op?.phase === 'running';
     const triage = issue !== null ? triageActionsOf(view, issue) : [];
     const deletable = issue !== null && mayDelete(view, issue);
     const maySave = isNew || view.canTriage;
-    const set = <K extends keyof FormValue>(key: K, value: FormValue[K]) => setForm((f) => ({ ...f, [key]: value }));
+    const set = <K extends keyof FormValue>(key: K, value: FormValue[K]) => over(key).put(value);
     const save = (e?: FormEvent) => {
         e?.preventDefault();
         if (busy || form.title.trim() === '') return;
-        if (isNew) { onAction({ action: 'issue.create', issueId: null, body: form as unknown as Record<string, unknown> }); return; }
+        if (isNew) { onAction(sentFrom(kept, { action: 'issue.create', issueId: null, body: form as unknown as Record<string, unknown> })); return; }
         const changed = issueEditBody(issue, form);
-        if (changed) onAction({ action: 'issue.update', issueId: issue.id, body: changed });
+        if (changed) onAction(sentFrom(kept, { action: 'issue.update', issueId: issue.id, body: changed }));
     };
     const id = issue?.id ?? null;
     return (
@@ -340,6 +348,7 @@ function IssueForm({ view, issue, op, triaging, onTriaging, onAction, onClose, o
             {issue ? <LinksBack links={issue.links} /> : null}
             <form onSubmit={save} className="flex flex-col gap-2">
                 <input aria-label="Title" placeholder="Title" required value={form.title} disabled={busy || !maySave} onChange={(e) => set('title', e.target.value)} className={inputClass} />
+                <NewerValue over={over('title')} />
                 <div className="grid grid-cols-2 gap-2">
                     <select aria-label="Type" value={form.type} disabled={busy || !maySave} onChange={(e) => set('type', e.target.value)} className={inputClass}>
                         {Object.entries(ISSUE_TYPE_LOOK).map(([k, t]) => <option key={k} value={k}>{t.label}</option>)}
@@ -349,11 +358,12 @@ function IssueForm({ view, issue, op, triaging, onTriaging, onAction, onClose, o
                     </select>
                 </div>
                 <textarea aria-label="Description" placeholder="What happened, or what should exist…" rows={5} value={form.description} disabled={busy || !maySave} onChange={(e) => set('description', e.target.value)} className={inputClass} />
+                <NewerValue over={over('description')} />
                 <FeaturePicks features={view.features} value={form.feature_ids} onChange={(ids) => set('feature_ids', ids)} disabled={busy || !maySave} />
                 {op ? <OpLine op={op} onRetry={onRetry} /> : null}
                 {triaging !== null && id !== null && triage.includes(triaging) ? (
-                    <TriageForm key={triaging} action={triaging} view={view} busy={busy} op={op} onCancel={() => onTriaging(null)}
-                        onSend={(body) => onAction({ action: triaging, issueId: id, body })} />
+                    <TriageForm key={triaging} action={triaging} issueId={id} view={view} busy={busy} op={op} onCancel={() => onTriaging(null)}
+                        onSend={(body, from) => onAction(sentFrom(from, { action: triaging, issueId: id, body }))} />
                 ) : null}
                 {id !== null && triage.length > 0 ? (
                     <div data-issue-triage-row="" role="group" aria-label="Triage" className="flex flex-wrap items-center gap-1.5">
@@ -521,15 +531,20 @@ export function TynnIssuesTab({ workspaceId, host }: { workspaceId: string; host
     }, [host, workspaceId, read]);
     const act = async (input: IssueActionInput) => {
         setLastInput(input);
+        const gone = input.action === 'issue.delete' && input.issueId ? whenDeleted({ record: input.issueId }) : null;
         const r = await performIssueAction(host, workspaceId, input, setOp);
         if (!r.ok && (r.state === 'not-linked' || r.state === 'signed-out')) {
             setState(r.state === 'not-linked' ? { state: 'not-linked' } : { state: 'signed-out', reason: r.reason });
             return;
         }
+        // An edited issue's form stays open: its words are the issue's once the issue is read again.
+        const stays = input.action === 'issue.update';
+        if (r.ok && !stays) { wasSaved(input); gone?.(); }
         if (r.ok && ENDS_FORM.test(input.action)) { setOpen(null); setTriaging(null); }
         if (r.ok && TRIAGE_ID.test(input.action)) { setTriaging(null); setHeld(r.issue); }
         // Read again: a write lands in the queue as Tynn has it (a create among the newest, a close out of Open).
         if (r.ok) await read(filtersRef.current);
+        if (r.ok && stays) wasSaved(input);
     };
     return (
         <TynnIssuesPanel

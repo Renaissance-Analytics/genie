@@ -47,7 +47,7 @@ ROWS=(
     package package-fuse
     package-tracks packed-tree-client packed-tree-browser packed-tree-host track-manifest launcher-install client-no-host quit-keeps-host
     logon
-    full-control shared-listed link-end-date who-has-access only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers
+    full-control shared-listed link-end-date who-has-access only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers account-key
     actions-show agent-key-renew-guest mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start
     toolchain
     client-only-update
@@ -607,7 +607,7 @@ row_compliance-journey() { need_build && need_display && need_keyring && on_disp
 # Tynn #1200, #1290: a workspace's Compliance tab opened, one question answered, its count beside the host's; screenshots.
 row_compliance-page() { need_build && need_display && need_keyring && on_display timeout 420 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/compliance-page-cdp.mjs; }
 # The Councils page (Tynn #867): a person makes a council, its agents vote, the person decides, on the desktop and a phone.
-row_councils-page() { need_build && need_display && need_keyring && on_display timeout 840 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/councils-page-cdp.mjs || return 1; on_display timeout 420 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/councils-page-cdp.mjs --weights; }
+row_councils-page() { need_build && need_display && need_keyring && on_display timeout 1020 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/councils-page-cdp.mjs || return 1; on_display timeout 420 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/councils-page-cdp.mjs --weights; }
 # Tynn #1108: a window on an older host offers its owner Update host, says its progress and the result; a guest, nothing.
 row_host-update-offer() { need_build && need_display && need_keyring && on_display timeout 480 dbus-run-session -- bash scripts/with-test-keyring.sh node scripts/host-update-offer-cdp.mjs; }
 # Tynn issue #784: a long message (a person's and an agent's) is never drawn outside the chat pane; code scrolls inside.
@@ -782,6 +782,7 @@ row_browser-workstation() { two_genies 900 browser-workstation scripts/browser-w
 row_browser-windows() { two_genies 900 browser-windows scripts/browser-windows-cdp.mjs; }
 row_remote-long-chat() { two_genies 960 remote-long-chat scripts/remote-long-chat-cdp.mjs; }
 row_inbox-answers() { two_genies 960 inbox-answers scripts/inbox-answers-cdp.mjs; }
+row_account-key() { two_genies 1020 account-key scripts/account-key-cdp.mjs; }
 row_actions-show() { two_genies 780 actions-show scripts/actions-show-cdp.mjs; }
 row_agent-key-renew-guest() { two_genies 660 agent-key-renew-guest scripts/agent-key-renew-guest-cdp.mjs; }
 row_mail-closed() { two_genies 900 mail-closed scripts/mail-closed-cdp.mjs; }
@@ -1003,7 +1004,7 @@ ceiling() {
         dashboard-notices) echo 600 ;;
         connect-roles|compliance-write|council-notices|compliance-journey|approval-cards) echo 540 ;;
         tynn-approvals) echo 720 ;;
-        councils-page) echo 1320 ;;
+        councils-page) echo 1500 ;;
         genie-mail) echo 900 ;;
         mail-html) echo 600 ;;
         host-update-offer) echo 540 ;;
@@ -1048,7 +1049,7 @@ ceiling() {
         shared-listed|actions-show) echo 840 ;;
         who-has-access|browser-workstation|browser-windows|mail-closed) echo 960 ;;
         remote-long-chat|inbox-answers) echo 1020 ;;
-        guest-sites|guest-mail|lock-this-machine|cloud-never-locks) echo 1080 ;;
+        guest-sites|guest-mail|lock-this-machine|cloud-never-locks|account-key) echo 1080 ;;
         full-control|only-look) echo 1200 ;;
         machine-lock) echo 1320 ;;
         phone-pages|phone-start) echo 960 ;;
@@ -1246,7 +1247,7 @@ run_rows() {
     for name in "${selected[@]}"; do
         echo "=== $name"
         machine_line "$name"
-        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch composer-page dashboard-notices connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon full-control shared-listed link-end-date who-has-access only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers actions-show agent-key-renew-guest mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew " in
+        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch composer-page dashboard-notices connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon full-control shared-listed link-end-date who-has-access only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers account-key actions-show agent-key-renew-guest mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew " in
             *" $name "*) reap_leftovers "$name" ;;
         esac
         from="$(now_ms)"

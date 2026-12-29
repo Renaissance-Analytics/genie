@@ -24,6 +24,8 @@ export interface RunOptions {
     readonly cwd?: string;
     /** Added to the child's inherited environment for this call only (Genie's own is not changed). */
     readonly env?: Readonly<Record<string, string>>;
+    /** The child gets `env` alone, and nothing of Genie's own environment. */
+    readonly onlyEnv?: boolean;
     /** Run `binary` as a command line through the platform's shell (a provider's own status command). */
     readonly shell?: boolean;
     /** Written to the child's input (a JSON-RPC conversation, Tynn #477); without it the input ends at once. */
@@ -64,7 +66,7 @@ export function execInProcess(binary: string, args: readonly string[], options: 
         const child = execFile(
             options.shell === true ? binary : resolveProgram(binary),
             [...args],
-            { windowsHide: true, maxBuffer: 4 * 1024 * 1024, ...(options.cwd ? { cwd: options.cwd } : {}), ...(options.env ? { env: { ...process.env, ...options.env } } : {}), shell: options.shell === true },
+            { windowsHide: true, maxBuffer: 4 * 1024 * 1024, ...(options.cwd ? { cwd: options.cwd } : {}), ...(options.onlyEnv ? { env: { ...options.env } } : options.env ? { env: { ...process.env, ...options.env } } : {}), shell: options.shell === true },
             (error, stdout, stderr) => {
                 clearTimeout(timer);
                 if (grace) clearTimeout(grace);

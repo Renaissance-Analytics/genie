@@ -57,6 +57,16 @@ export class RefusedSignIns {
         if (was?.by !== by) this.#tell(was?.by === 'refused' || by === 'refused');
     }
 
+    /**
+     * A turn on that account ended signed out, or replied (Tynn #1462). For one on somebody's cloud only: nobody reads its usage, so a turn is
+     * the first to hear that its sign-in has run out. A reply, a sign-in, or its own provider's word ends that.
+     */
+    turned(account: { readonly id: string; readonly cloud?: unknown }, signedIn: boolean): void {
+        if (account.cloud === undefined) return;
+        if (!signedIn) this.ended(account.id, 'refused', this.mark());
+        else if (this.has(account.id)) this.signedIn(account.id);
+    }
+
     /** It was signed in, or a read of it worked. */
     signedIn(id: string): void {
         this.#inAt.set(id, this.mark());

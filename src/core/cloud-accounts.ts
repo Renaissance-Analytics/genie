@@ -28,21 +28,27 @@ export const CLOUD_PROGRAMS: Readonly<Record<CloudKind, { readonly binary: strin
 };
 
 /** Genie's own install of such a program, through the Toolchain, or its vendor's page where Genie has none. */
-export type CloudTool = 'aws-cli' | 'gcloud';
-export type CloudInstall = { readonly name: string; /** Whose it is, and where it comes from. */ readonly by: string } & ({ readonly tool: CloudTool } | { readonly page: string });
+export type CloudTool = 'aws-cli' | 'gcloud' | 'azure-cli';
+export type CloudInstall = { readonly name: string; /** Whose it is, and where it comes from. */ readonly by: string } & ({ readonly tool: CloudTool } | { readonly page: string; /** Why Genie does not install it here. */ readonly why?: string });
 export const CLOUD_TOOLS: Readonly<Record<CloudTool, { readonly kind: CloudKind; readonly name: string; readonly by: string }>> = {
     'aws-cli': { kind: 'bedrock', name: 'AWS CLI', by: 'Amazon' }, gcloud: { kind: 'vertex', name: 'Google Cloud CLI', by: 'Google' },
+    'azure-cli': { kind: 'foundry', name: 'Azure CLI', by: 'Microsoft' },
 };
 export const isCloudTool = (tool: string): tool is CloudTool => Object.hasOwn(CLOUD_TOOLS, tool);
 const VENDOR_PAGES: Readonly<Record<CloudKind, string>> = {
     bedrock: 'https://aws.amazon.com/cli/', vertex: 'https://cloud.google.com/sdk/docs/install', foundry: 'https://learn.microsoft.com/cli/azure/install-azure-cli',
 };
-/** Microsoft publishes no checksum for the one a person can install alone, so that one is not Genie's to install. */
-export function cloudInstall(kind: CloudKind, platform: string): CloudInstall {
-    if (kind === 'foundry') return { name: 'Azure CLI', by: 'Microsoft', page: VENDOR_PAGES.foundry };
-    const tool = kind === 'bedrock' ? 'aws-cli' : 'gcloud', { name, by } = CLOUD_TOOLS[tool];
-    return platform === 'linux' || platform === 'win32' ? { name, by, tool } : { name, by, page: VENDOR_PAGES[kind] };
+export const cloudToolOf = (kind: CloudKind): CloudTool => (Object.keys(CLOUD_TOOLS) as CloudTool[]).find((tool) => CLOUD_TOOLS[tool].kind === kind)!;
+/** `why`: what keeps Genie from installing it on this machine (main/cloud-programs.ts `notHere`). */
+export function cloudInstall(kind: CloudKind, platform: string, why: string | null = null): CloudInstall {
+    const tool = cloudToolOf(kind), { name, by } = CLOUD_TOOLS[tool];
+    return why === null && (platform === 'linux' || platform === 'win32') ? { name, by, tool } : { name, by, page: VENDOR_PAGES[kind], ...(why === null ? {} : { why }) };
 }
+
+export type BedrockPlace = Extract<CloudPlace, { readonly kind: 'bedrock' }>;
+/** What an AWS profile is set up from (Tynn #1462): where a company signs in at Amazon and where that is, whose account, and as what. None is a secret. */
+export interface AwsSetUp { readonly startUrl: string; readonly startRegion: string; readonly accountId: string; readonly role: string }
+export const AWS_SET_UP_FIELDS = ['startUrl', 'startRegion', 'accountId', 'role'] as const satisfies readonly (keyof AwsSetUp)[];
 
 /** Each becomes a variable and an argument of the provider's program: nothing that begins like an option, no line break. */
 const SHAPES: Readonly<Record<string, RegExp>> = {
@@ -50,6 +56,10 @@ const SHAPES: Readonly<Record<string, RegExp>> = {
     region: /^[a-z][a-z0-9-]{1,39}$/,
     project: /^[a-z][a-z0-9.:-]{3,99}$/,
     resource: /^[A-Za-z0-9][A-Za-z0-9-]{1,63}$/,
+    startUrl: /^(?=.{9,512}$)https:[/][/][A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?:[/#][A-Za-z0-9._~/#-]*)?$/,
+    startRegion: /^[a-z][a-z0-9-]{1,39}$/,
+    accountId: /^[0-9]{12}$/,
+    role: /^[A-Za-z0-9_+=,.@][A-Za-z0-9_+=,.@-]{0,63}$/,
 };
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,255}$/;
 
@@ -68,6 +78,22 @@ export function cloudPlaceOf(value: unknown): CloudPlace | null {
     const named = Object.entries(models);
     if (!named.every(([family, name]) => (MODEL_FAMILIES as readonly string[]).includes(family) && typeof name === 'string' && MODEL.test(name))) return null;
     return { kind, ...rest, ...(named.length > 0 ? { models: Object.fromEntries(named) } : {}) } as CloudPlace;
+}
+
+/** The four names as a window sent them, or `null`: anything else beside them could be a secret. */
+export function awsSetUpOf(value: unknown): AwsSetUp | null {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+    const names = value as Record<string, unknown>;
+    return Object.keys(names).length === AWS_SET_UP_FIELDS.length && AWS_SET_UP_FIELDS.every((f) => typeof names[f] === 'string' && cloudFieldFits(f, names[f])) ? { ...names } as unknown as AwsSetUp : null;
+}
+
+/**
+ * Why Genie sets up no profile of that name, or `null`. `default` is what every AWS program here goes by when it is told none. And the AWS CLI
+ * asks whether a name is IN the word "plugins" (2.44.8, configure/__init__.py), so a piece of that word is written to a place of its own.
+ */
+export function profileSetUpRefusal(profile: string): string | null {
+    if (profile === 'default') return 'Every AWS program on this machine uses the profile named default. Choose another profile name.';
+    return 'plugins'.includes(profile) ? `The AWS CLI keeps the name ${profile} for itself. Choose another profile name.` : null;
 }
 
 /** What Claude Code is started with on it. The first makes it ignore any other choice of provider in a settings file. */
@@ -106,14 +132,20 @@ function saidByAccount(place: CloudPlace): Record<string, string> {
     return { ...cloudEnv(place), ...same };
 }
 
-/** What in a settings file says something else than this account about who pays, by name and never by value; none = nothing. */
-export function payingSettings(settings: unknown, place: CloudPlace): string[] {
+/** Whether a variable of that name sends Claude Code to another provider, account or address, whichever account it runs on. */
+export const paysElsewhere = (name: string): boolean => PAYS_ANYWHERE.test(name.toUpperCase());
+
+/**
+ * What in a settings file says something else than this account about who pays, by name and never by value; none = nothing. `console`: an
+ * account with an API key (Tynn #1452), where any such name is something else: it is not compared, for it would be the key.
+ */
+export function payingSettings(settings: unknown, place: CloudPlace | 'console'): string[] {
     if (typeof settings !== 'object' || settings === null) return [];
     const { env } = settings as Record<string, unknown>;
-    const ours = saidByAccount(place);
+    const ours = place === 'console' ? {} : saidByAccount(place);
     const others = Object.entries(typeof env === 'object' && env !== null ? env : {}).filter(([written, value]) => {
         const name = written.toUpperCase();
-        if (!PAYS_ANYWHERE.test(name) && (!PAYS_THERE[place.kind].test(name) || HARMLESS.test(name))) return false;
+        if (!PAYS_ANYWHERE.test(name) && (place === 'console' || !PAYS_THERE[place.kind].test(name) || HARMLESS.test(name))) return false;
         return !Object.hasOwn(ours, name) || String(value) !== ours[name];
     });
     return [...CREDENTIAL_COMMANDS.filter((name) => Object.hasOwn(settings, name)), ...others.map(([written]) => written)];
@@ -148,9 +180,9 @@ export function modelUsedWords(chosen: string | undefined, used: string, place: 
     return { level: 'info', message: `On ${label} this agent uses ${used}. ${why}, so Claude Code chose it.` };
 }
 
-/** What to choose from there: Claude Code's own short names, with what the account calls them. Nobody is asked: a list costs a start. */
-export function cloudModels(place: CloudPlace): SessionModelState {
-    const named = MODEL_FAMILIES.map((family) => { const there = place.models?.[family]; return { modelId: family, name: `${family[0]!.toUpperCase()}${family.slice(1)}`, ...(there === undefined ? {} : { resolvedModel: there }) }; });
+/** What to choose from there: Claude Code's own short names, with what the account calls them, if it does. Nobody is asked: a list costs a start. */
+export function cloudModels(place?: CloudPlace): SessionModelState {
+    const named = MODEL_FAMILIES.map((family) => { const there = place?.models?.[family]; return { modelId: family, name: `${family[0]!.toUpperCase()}${family.slice(1)}`, ...(there === undefined ? {} : { resolvedModel: there }) }; });
     return { availableModels: [{ modelId: 'default', name: 'Default', isDefault: true }, ...named], currentModelId: null };
 }
 

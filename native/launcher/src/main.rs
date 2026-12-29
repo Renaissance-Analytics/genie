@@ -28,6 +28,7 @@
 //!                                 the VM rows' screenshots)
 //!   genie version                 this launcher's build
 //!   genie detach|job|pipe-owner-only ...   genie-launch.exe's modes (Windows), same contracts
+//!   genie owner-check ...         Windows Hello, asked for the host (Windows; src/owner_check.rs)
 //!   genie meter                   what every program Genie started costs, as JSON lines (Windows, Tynn #1439; src/meter.rs)
 
 use genie_launcher::{control, host, install, keys, layout::Roots, secure, LAUNCHER_BUILD, LAUNCH_FAILED};
@@ -50,7 +51,7 @@ fn main() -> ExitCode {
     }
     console_probe();
     match first {
-        "detach" | "job" | "pipe-owner-only" | "meter" => return code(compat(first, &args)),
+        "detach" | "job" | "pipe-owner-only" | "owner-check" | "meter" => return code(compat(first, &args)),
         _ => {}
     }
     let text: Vec<String> = match args.iter().skip(1).map(|a| a.to_str().map(str::to_owned)).collect::<Option<Vec<_>>>() {
@@ -620,6 +621,7 @@ fn compat(mode: &str, args: &[OsString]) -> i32 {
     match mode {
         "detach" => genie_launcher::win::detach_main(args),
         "job" => genie_launcher::win::job_main(args),
+        "owner-check" => genie_launcher::owner_check::owner_check_main(args),
         "meter" => genie_launcher::meter::main(),
         _ => genie_launcher::win::pipe_owner_only_main(args),
     }

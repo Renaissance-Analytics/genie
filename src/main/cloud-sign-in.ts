@@ -18,7 +18,13 @@ export interface CloudRunning {
     /** Ends it with everything it started, and nothing else. Resolves once that is done. */
     readonly stop: () => Promise<void>;
 }
-export type CloudProgram = (binary: string, args: readonly string[], options: { readonly env: Readonly<Record<string, string>>; readonly onText?: (text: string) => void }) => CloudRunning;
+export type CloudProgram = (binary: string, args: readonly string[], options: {
+    readonly env: Readonly<Record<string, string>>;
+    /** All it says, and it may be answered. */
+    readonly onText?: (text: string) => void;
+    /** Its answer alone, without what it says of errors. */
+    readonly onOut?: (text: string) => void;
+}) => CloudRunning;
 /** The provider's page to sign in on, and the code to type there; without a code the page gives one, to bring back. */
 export interface CloudPage { readonly url: string; readonly code?: string }
 export interface CloudSignInHow {
@@ -48,7 +54,7 @@ const signsIn = (place: CloudPlace): readonly string[] => place.kind === 'bedroc
     : ['login', '--use-device-code', '--output', 'none'];
 
 const PAGE_HOSTS: Readonly<Record<CloudKind, RegExp>> = {
-    bedrock: /(^|[.])(amazonaws[.]com|amazonaws[.]com[.]cn|awsapps[.]com|awsapps[.]cn|app[.]aws)$/,
+    bedrock: /(^|[.])(amazonaws[.]com|amazonaws[.]com[.]cn|awsapps[.]com|awsapps[.]cn|app[.]aws|sso[.][a-z0-9-]+[.]api[.]aws)$/,
     vertex: /^accounts[.]google[.]com$/,
     foundry: /^(aka[.]ms|(www[.]|login[.])?microsoft[.]com|login[.]microsoftonline[.](com|us)|login[.]partner[.]microsoftonline[.]cn)$/,
 };
@@ -75,18 +81,18 @@ export function signInPageOf(kind: CloudKind, said: string): CloudPage | null {
 }
 
 /** As the agents are started: this account's names, and nothing of Genie's own environment that says who is asking. */
-function asTheAgents(place: CloudPlace, parent: Readonly<Record<string, string | undefined>>): Record<string, string> {
+export function asTheAgents(place: CloudPlace, parent: Readonly<Record<string, string | undefined>>): Record<string, string> {
     const rest = Object.entries(parent).filter((entry): entry is [string, string] => entry[1] !== undefined && !choosesCloud(entry[0]) && !choosesProvider(entry[0]));
     return { ...Object.fromEntries(rest), ...cloudEnv(place) };
 }
 
-const missing = (place: CloudPlace): string => `${CLOUD_PROGRAMS[place.kind].name} is not on this machine, and signing in needs it. Install it, then sign in.`;
-const isMissing = (error: unknown): boolean => (error as NodeJS.ErrnoException | null)?.code === 'ENOENT';
+export const missing = (place: CloudPlace): string => `${CLOUD_PROGRAMS[place.kind].name} is not on this machine, and signing in needs it. Install it, then sign in.`;
+export const isMissing = (error: unknown): boolean => (error as NodeJS.ErrnoException | null)?.code === 'ENOENT';
 const noProfile = (place: CloudPlace, stderr: string): string | null => place.kind === 'bedrock' && /config profile .* could not be found/i.test(stderr)
-    ? `This machine has no AWS profile named ${place.profile}. Ask an agent that is signed in to set up the AWS profile ${place.profile} with you, then try again. If this machine has it by another name, add the account again with that name.` : null;
+    ? `This machine has no AWS profile named ${place.profile}. Genie can set it up, from four names of your company’s AWS sign-in. If this machine has it by another name, add the account again with that name.` : null;
 
 /** How it ended, or `cut`: the time was up or the person cancelled, and it has been ended with all it started. */
-async function endOf(running: CloudRunning, ms: number, signal?: AbortSignal): Promise<{ readonly exitCode: number; readonly stderr: string } | 'cut'> {
+export async function endOf(running: CloudRunning, ms: number, signal?: AbortSignal): Promise<{ readonly exitCode: number; readonly stderr: string } | 'cut'> {
     let timer: ReturnType<typeof setTimeout> | undefined, cut: () => void = () => {};
     const cutShort = new Promise<'cut'>((done) => { cut = () => done('cut'); timer = setTimeout(cut, ms); });
     signal?.addEventListener('abort', cut, { once: true });
@@ -136,7 +142,9 @@ export async function signInToCloud(place: CloudPlace, label: string, how: Cloud
         show();
         const end = await endOf(running, SIGN_IN_MS, how.signal);
         if (end === 'cut') throw Object.assign(new Error('It was ended'), { code: how.signal.aborted ? 'cancelled' : 'timeout' });
-        if (end.exitCode !== 0) throw new Error(noProfile(place, end.stderr) ?? `${CLOUD_PROGRAMS[place.kind].name} did not sign ${label} in. Sign in again when you are ready.`);
+        const none = end.exitCode === 0 ? null : noProfile(place, end.stderr);
+        if (none !== null) throw Object.assign(new Error(none), { code: 'no-profile' });
+        if (end.exitCode !== 0) throw new Error(`${CLOUD_PROGRAMS[place.kind].name} did not sign ${label} in. Sign in again when you are ready.`);
     } catch (error) {
         throw isMissing(error) ? Object.assign(new Error(missing(place)), { code: 'missing' }) : error;
     } finally { over.abort(); }
@@ -152,7 +160,7 @@ function awsInItsFolder(): string | null {
 }
 
 /** One of those programs, hidden, with exactly this environment: the one Genie installed (`own`), else the machine's. */
-export const cloudProgramStarter = (own: (binary: string) => readonly string[] | null): CloudProgram => (binary, args, { env, onText }) => {
+export const cloudProgramStarter = (own: (binary: string) => readonly string[] | null): CloudProgram => (binary, args, { env, onText, onOut }) => {
     const platform = process.platform as Platform, ours = own(binary) ?? (platform === 'win32' && binary === 'aws' && findProgram('aws') === null ? [awsInItsFolder()].filter((p) => p !== null) : []);
     // Two of them are batch files on Windows: asked by a name cmd cannot find, it would end as any other failure does.
     if (ours.length === 0 && platform === 'win32' && (binary === 'gcloud' || binary === 'az') && findBatchFile(binary) === null) {
@@ -164,7 +172,7 @@ export const cloudProgramStarter = (own: (binary: string) => readonly string[] |
     const child = spawn(resolveProgram(program), argv, { env: { ...env }, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     let stderr = '';
     child.stdin.on('error', () => {});
-    child.stdout.setEncoding('utf8').on('data', (text: string) => { onText?.(text); });
+    child.stdout.setEncoding('utf8').on('data', (text: string) => { onText?.(text); onOut?.(text); });
     child.stderr.setEncoding('utf8').on('data', (text: string) => { stderr = (stderr + text).slice(-4096); onText?.(text); });
     const ended = new Promise<{ exitCode: number; stderr: string }>((done, fail) => {
         child.once('error', fail);

@@ -35,6 +35,8 @@ export interface FoundPlace {
     readonly where: string;
     /** The words stand in a comment: they do nothing. */
     readonly comment: boolean;
+    /** The words are Genie's own, as it writes them into a file of the person's: seen there, but no gap of the project (Tynn #1432). */
+    readonly genies?: boolean;
 }
 
 /** A file that is written for people, or by agents about the work. What it says is a claim. A file of code may be called "security" too. */
@@ -42,6 +44,9 @@ const PROSE = /(?:^|\/)\.(?:ai|agents)\/|(?:\.(?:md|mdx|markdown|rst|txt|adoc|or
 /** The file in "src/file.ts:12", with `/` on every system. */
 export const fileOf = (where: string): string => where.replace(/[\x5c]/g, '/').replace(/:\d+(?:[-:]\d+)*$/, '');
 export const isProse = (where: string): boolean => PROSE.test(fileOf(where));
+
+/** Told to whoever is asked for places, so that none is named that Genie will not look at (main/repo-places.ts). */
+export const NOT_LOOKED_UP = 'Genie does not look at files that git ignores, nor at what it writes for itself: its instructions in .agents/_genie, its own skills and MCP entries, and its earlier reports. Name no place there.';
 
 /** What a control says to do, for whoever could take it for an order (the review of Tynn #506). */
 export const asProposal = (text: string): string => `A proposal of what a team could do, and nothing for you to do now: ${text}`;

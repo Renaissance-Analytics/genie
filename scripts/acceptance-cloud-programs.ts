@@ -8,6 +8,7 @@
  *   4. its row says it is current, and Update changes nothing.
  *
  * Usage (on the test machine, from the repo): GENIE_TEST_MACHINE=1 npx tsx scripts/acceptance-cloud-programs.ts
+ * What the AWS CLI does with a profile: scripts/acceptance-aws-profile.ts (Tynn #1462).
  */
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

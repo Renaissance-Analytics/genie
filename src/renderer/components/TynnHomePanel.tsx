@@ -1,6 +1,7 @@
 import { Button, Chart, Icon, Input, Progress, Select, Switch, Tabs, Textarea } from '@particle-academy/react-fancy';
-import { useEffect, useState, type ReactNode } from 'react';
-import { FormRefused, useSend, useTyped } from '../typed.js';
+import { useState, type ReactNode } from 'react';
+import { NewerValue, useFormHere, useKeptOver } from '../kept-forms.js';
+import { FormRefused, useSend } from '../typed.js';
 import type { LiveState } from '../../core/tynn-board.js';
 import { SLICE_STATE_LABEL } from '../../core/slice-state.js';
 import { HOME_FIELDS, HOME_RANGES, pickedRelease, type ChartData, type HomeDashboard, type HomeDetails, type HomeSection, type HomeView, type TynnPageActionInput, type TynnPageQuery, type TynnPageState } from '../../core/tynn-pages.js';
@@ -243,17 +244,17 @@ function Dashboard({ d, onQuery }: { d: HomeDashboard; onQuery: TynnHomePanelPro
 /** A text field shown as text, and edited in place by a person who may manage the project. */
 export function Editable({ field, title, value, canEdit, busy, onSave }: { field: 'vision' | 'ai_guidance'; title: string; value: string; canEdit: boolean; busy: boolean; onSave: TynnHomePanelProps['onSave'] }) {
     const [editing, setEditing] = useState(false);
-    const [draft, setDraft] = useState(value);
-    useEffect(() => { if (!editing) setDraft(value); }, [value, editing]);
+    const form = useFormHere('home', field), over = useKeptOver(form, 'text', value);
     const { busy: saving, refused, send } = useSend();
     return (
         <Panel title={title} data={{ 'data-home-field': field }}>
             {editing ? (
-                <form onSubmit={(e) => { e.preventDefault(); void send(() => onSave({ action: 'details.update', body: { [field]: draft } }), () => setEditing(false)); }} className="flex flex-col gap-2">
-                    <Textarea aria-label={title} rows={6} value={draft} onValueChange={setDraft} />
+                <form onSubmit={(e) => { e.preventDefault(); void send(() => onSave({ action: 'details.update', body: { [field]: over.value } }), () => setEditing(false), form.drop); }} className="flex flex-col gap-2">
+                    <Textarea aria-label={title} rows={6} value={over.value} onValueChange={over.put} />
+                    <NewerValue over={over} />
                     <FormRefused reason={refused} />
                     <div className="flex justify-end gap-2">
-                        <Button type="button" size="xs" variant="ghost" onClick={() => setEditing(false)}>Cancel</Button>
+                        <Button type="button" size="xs" variant="ghost" onClick={() => { form.drop(); setEditing(false); }}>Cancel</Button>
                         <Button type="submit" size="xs" icon="check" data-tynn-submit="" loading={saving} disabled={busy || saving}>Save</Button>
                     </div>
                 </form>
@@ -284,7 +285,7 @@ function rowText(r: unknown): string {
 function Workflow({ d, busy, onSave }: { d: HomeDetails; busy: boolean; onSave: TynnHomePanelProps['onSave'] }) {
     const w = d.workflow;
     const save = (body: Record<string, unknown>) => onSave({ action: 'details.update', body });
-    const { value: max, put: setMax } = useTyped(String(w.maxActiveReleases));
+    const over = useKeptOver(useFormHere('home', 'workflow'), 'max', String(w.maxActiveReleases)), { value: max, put: setMax } = over;
     const off = !d.canEdit || busy;
     const row = (label: string, field: string, control: ReactNode) => <div data-home-workflow={field} className="flex items-center justify-between gap-3 text-[12px] text-[var(--fg-2)]"><span>{label}</span>{control}</div>;
     const patterns = w.patterns.length > 0 ? w.patterns : [{ key: w.versioningPattern, label: w.versioningPattern }];
@@ -292,6 +293,7 @@ function Workflow({ d, busy, onSave }: { d: HomeDetails; busy: boolean; onSave: 
         <Panel title="Workflow" data={{ 'data-home-section-workflow': '' }}>
             {row('Versioning', 'versioning_pattern', <Select aria-label="Versioning" disabled={off} value={w.versioningPattern} onValueChange={(v) => save({ versioning_pattern: v })} list={patterns.map((p) => ({ value: p.key, label: p.label }))} />)}
             {row('Active releases at once', 'max_active_releases', <Input aria-label="Active releases at once" type="number" min={1} max={25} disabled={off} value={max} onValueChange={setMax} onBlur={() => { const n = Number(max); if (Number.isInteger(n) && n !== w.maxActiveReleases) save({ max_active_releases: n }); }} className="w-16" />)}
+            <NewerValue over={over} />
             {row('Auto-number releases', 'auto_version_number', <Switch aria-label="Auto-number releases" disabled={off} checked={w.autoVersionNumber} onCheckedChange={(on) => save({ auto_version_number: on })} />)}
             {row('Feature locking', 'feature_locking', <Switch aria-label="Feature locking" disabled={off} checked={w.featureLocking} onCheckedChange={(on) => save({ feature_locking: on })} />)}
             <div data-home-workflow="rules" className="flex items-center justify-between gap-3 border-t border-[var(--border-1)] pt-2 text-[12px] text-[var(--fg-3)]">

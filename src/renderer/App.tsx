@@ -13,7 +13,7 @@ import { FTQ_NUDGE_TEXT, bindingsFrom, hotkeyAction } from '../core/hotkeys.js';
 import { sendKeyFrom } from '../core/send-key.js';
 import { setSendKey } from './send-key-store.js';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { goneKeys, waitingFailures, withoutAbout } from './alert-list.js';
+import { failureButton, goneKeys, waitingFailures, withoutAbout } from './alert-list.js';
 import { signedInNoticesOver } from '../core/signed-in-notice.js';
 import { useAlerts, useAlertToasts } from './use-alerts.js';
 import { TERMINAL_NEEDS_YOU, showTerminalRoute } from '../core/terminal-surface.js';
@@ -79,6 +79,7 @@ import { alertVolume } from '../core/sound-volume.js';
 import { clientSoundValues } from './client-sound-settings.js';
 import { limitAlertSound } from '../core/limit-alerts.js';
 import { accountSwitchOutcomeOf, accountSwitchToast } from '../core/account-switch.js';
+import type { AccountKeyRequest, KeepKeyResult } from '../core/account-key.js';
 import type { AccountsSnapshot } from '../core/accounts-view.js';
 import { PAID_PER_USE, PAYMENT_UNKNOWN } from '../core/account-payment.js';
 import { accountsActionOf, confirmedAction, type AccountsAction, type AccountsActResult } from '../core/account-settings.js';
@@ -141,6 +142,8 @@ import { offerKeep, phonePlatform } from '../core/pairing-guide.js';
 import { answerDeckForm, answerWaiting } from './deck-answer.js';
 import { answerGoing, answersOf, keepAnswersWith, useWithLeftAnswers } from './kept-answers.js';
 import { deviceAnswers } from './kept-answers-device.js';
+import { formsOf, keepFormsWith, whenDeleted } from './kept-forms.js';
+import { deviceForms } from './kept-forms-device.js';
 import type { QuestionImageDraft } from '../core/question-images.js';
 import { ComplianceBody } from './components/CompliancePage.js';
 import { complianceLink, waitingHere } from '../core/compliance-view.js';
@@ -159,7 +162,7 @@ import { applyOutcome, providerSwitchAfter, switchOutcome, type DeletePlan, type
 import type { ModelChoices } from '../core/provider-models.js';
 import type { Diagnosis } from '../core/workspace-model.js';
 import type { RepoEntry } from '../core/repo-registry.js';
-import { comingOf, workspaceFault, type WorkspaceFault } from '../core/dashboard-view.js';
+import { comingOf, folderNotFound, workspaceFault, type WorkspaceFault } from '../core/dashboard-view.js';
 import { useFilesPopped } from './use-files-popped.js';
 import { useFilesWaiting } from './use-files-waiting.js';
 import { moveFilePanel } from './file-window-action.js';
@@ -851,6 +854,8 @@ export function App({ bridge }: AppProps) {
     );
     // What is written in a question is kept on this device, whichever app this is (Tynn #1250).
     useEffect(() => { const device = deviceAnswers(); if (device) void keepAnswersWith(device).catch((error: unknown) => { console.warn('[genie] what was written in questions could not be read:', error); }); }, []);
+    // And what is typed in a form (Tynn #1287).
+    useEffect(() => { const device = deviceForms(); if (device) void keepFormsWith(device).catch((error: unknown) => { console.warn('[genie] what was typed in forms could not be read:', error); }); }, []);
     // A request that has just come up is not answered by the second half of a press on the last one (Tynn #1332).
     const [hold] = useState(() => new ApprovalHold());
     return <ApprovalHoldContext.Provider value={hold}>{entry.kind === 'mobile' ? <MobileApp entry={entry} /> : <DesktopApp bridge={bridge} />}</ApprovalHoldContext.Provider>;
@@ -1308,7 +1313,7 @@ function DesktopApp({ bridge }: AppProps) {
     // What is written in a host's questions is that host's: another one's questions are not these gone (kept-answers.ts).
     // By its name: they are kept on disk under it.
     const answersAt = resolvedBridge === ownBridge ? '' : remote.state?.host ?? 'another host';
-    useLayoutEffect(() => { answersOf(answersAt); }, [answersAt]);
+    useLayoutEffect(() => { answersOf(answersAt); formsOf(answersAt); }, [answersAt]);
     // Which computer it shows, by its address: two can have one name (Tynn #1438). '' is this one.
     const shownAt = resolvedBridge === ownBridge ? '' : remote.shownAt ?? 'another host';
     const local = resolvedBridge?.localProtocol;
@@ -1496,6 +1501,15 @@ function DesktopApp({ bridge }: AppProps) {
         readAccounts();
         return r;
     }, [resolvedBridge, readAccounts]);
+    /** An API key goes from its field to the host and is kept nowhere on the way (Tynn #1452): no state, no notice, no Retry has it. */
+    const keepAccountKey = useCallback(async (request: AccountKeyRequest, key: string): Promise<KeepKeyResult> => {
+        const r = (await resolvedBridge?.keepAccountKey?.(request, key)) ?? { ok: false as const, reason: 'Genie’s host is not connected yet.' };
+        readAccounts();
+        return r;
+    }, [resolvedBridge, readAccounts]);
+    /** The failed sign-in whose card a notice's Show asked for (Tynn #1452), until it is in view. */
+    const [showFailureOf, setShowFailureOf] = useState<string | null>(null);
+    const failureShown = useCallback(() => setShowFailureOf(null), []);
     /** An account action from outside the Accounts popover: refused, it says why, with Retry (Tynn #1160). */
     const actOnAccounts = useCallback((action: AccountsAction, title: string): void => {
         const refused = (reason: string) => showAlert({ title, body: reason, action: { label: 'Retry', run: () => actOnAccounts(action, title) } });
@@ -1540,7 +1554,8 @@ function DesktopApp({ bridge }: AppProps) {
             if (action.kind === 'account-notice') {
                 // One that failed carries the same thing again as its Retry (Tynn #1160).
                 const retry = accountsActionOf(action.retry);
-                showAlert({ title: action.title ?? 'Accounts', body: action.body ?? '', ...(typeof action.about === 'string' ? { about: action.about } : {}), ...(retry ? { action: { label: 'Retry', run: () => actOnAccounts(retry, 'Accounts') } } : {}) });
+                const button = failureButton(action, (key) => { setShowFailureOf(key); navigateRef.current('genie://settings/providers'); }, retry ? () => actOnAccounts(retry, 'Accounts') : undefined);
+                showAlert({ title: action.title ?? 'Accounts', body: action.body ?? '', ...(typeof action.about === 'string' ? { about: action.about } : {}), ...(button ? { action: button } : {}) });
                 return;
             }
             // HOW AN ACCOUNT SWITCH CAME OUT (Tynn #482): the account now active, or nothing changed with Retry (one click, again).
@@ -1733,15 +1748,13 @@ function DesktopApp({ bridge }: AppProps) {
     };
     // "Locate folder" on a workspace whose own folder is not there (host split P7): the host's picker, then its registry is
     // told where the folder is. A refusal is said in the host's words.
-    const locateFolder = (workspaceId: string) => {
-        const workspace = snapshot.workspaces?.find((w) => w.id === workspaceId);
-        const name = workspace?.name ?? workspaceId;
-        const failed = (reason: string) => showAlert({ title: 'Could not locate folder', body: reason });
-        void pickFolder(`Where is ${name} now? Pick its folder`).then((path) => {
-            if (!path || !resolvedBridge) return;
-            const asked = resolvedBridge.workspaces.relocate?.(workspaceId, path);
-            if (!asked) { failed('this host cannot locate a workspace’s folder'); return; }
-            void asked.then((r) => { if (r.ok) setFaultsTick((t) => t + 1); else failed(r.reason); }, (error: unknown) => failed(error instanceof Error ? error.message : String(error)));
+    const locateFolder = (workspaceId: string, theirs: Theirs) => {
+        const name = snapshot.workspaces?.find((w) => w.id === workspaceId)?.name ?? workspaceId;
+        return theirs(pickFolder(`Where is ${name} now? Pick its folder`)).then(async (path) => {
+            if (!path || !resolvedBridge) return undefined;
+            const r = await (resolvedBridge.workspaces.relocate?.(workspaceId, path) ?? { ok: false as const, reason: 'This host cannot locate a workspace’s folder.' });
+            if (r.ok) setFaultsTick((t) => t + 1);
+            return r;
         });
     };
     // The workspace-scoped settings (§6.1) of the workspace on screen: its effective values and which it overrides.
@@ -1758,14 +1771,16 @@ function DesktopApp({ bridge }: AppProps) {
     const reloadRepos = (bridge: GenieBridge, id: string) => {
         void bridge.workspaces.listRepos(id).then((r) => {
             setRepos(r.ok ? r.repos : []);
-            if (!r.ok) setWsView((v) => ({ ...v, lastOutcome: r.reason }));
+            // Its folder was not there and is now: that line goes.
+            setWsView((v) => (!r.ok ? { ...v, lastOutcome: r.reason } : v.lastOutcome?.startsWith(folderNotFound('')) ? { ...v, lastOutcome: null } : v));
         });
     };
+    const folderMissing = workspaceId !== null && workspaceId !== undefined && workspaceFaults[workspaceId]?.kind === 'folder';
     useEffect(() => {
         setRepos(null);
         setWsSettings(null);
         if (resolvedBridge && workspaceId) { reloadRepos(resolvedBridge, workspaceId); reloadWsSettings(resolvedBridge, workspaceId); }
-    }, [resolvedBridge, workspaceId, localRevision]);
+    }, [resolvedBridge, workspaceId, localRevision, folderMissing]);
     // A workspace setting changed in main — the tabs an agent made (beta.35 item 36): the workspace on screen reloads its
     // settings at once. Pushed, never polled; a window driving another machine has no push and reloads as before.
     useEffect(() => {
@@ -2019,8 +2034,9 @@ function DesktopApp({ bridge }: AppProps) {
               ...(shares ? { onShare: () => { setShare({ workspaceId, name: workspaceLabel(snapshot.workspaces, workspaceId), links: null, minted: null, problem: null, busy: false }); readShares(workspaceId); } } : {}),
               onCancelRemove: () => setWsView((v) => ({ ...v, removePreview: false })),
               onConfirmRemove: () => {
+                  const gone = whenDeleted({ workspace: workspaceId });
                   void removeHere(workspaceId).then((r) => {
-                      if (r.ok) navigate(DEFAULT_ROUTE);
+                      if (r.ok) { gone(); navigate(DEFAULT_ROUTE); }
                       else setWsView((v) => ({ ...v, removePreview: false, lastOutcome: r.reason }));
                   });
               },
@@ -2142,8 +2158,9 @@ function DesktopApp({ bridge }: AppProps) {
               onConfirmDelete: (outcome, also, handoff) => {
                   // The handoff wait is bounded (45 s) but not instant: say what is happening while it runs.
                   if (handoff) setOpsView((v) => ({ ...v, lastOutcome: `asking ${detail?.agent.name ?? 'the agent'} for a handoff first — up to 45 s` }));
+                  const gone = whenDeleted({ record: agentId });
                   return resolvedBridge.agents.delete(agentId, outcome, also, handoff).then((r) => {
-                      if (r.ok) { setOpsView({ deletePreview: null, diagnosis: null, lastOutcome: null }); navigate(DEFAULT_ROUTE); }
+                      if (r.ok) { gone(); setOpsView({ deletePreview: null, diagnosis: null, lastOutcome: null }); navigate(DEFAULT_ROUTE); }
                       else setOpsView((v) => ({ ...v, lastOutcome: null }));
                       return r;
                   });
@@ -2372,8 +2389,12 @@ function DesktopApp({ bridge }: AppProps) {
         const one = async (item: SendAllItem): Promise<SendOutcome> => {
             const message = thread.messages.find((m) => m.id === item.id);
             const draft = drafts.find((d) => d.id === item.id);
-            if (message?.resend !== 'send') return restart();
-            if (message.promptId) {
+            if (message?.resend !== 'send') {
+                const back = await restart();
+                // A Restart sends what was not delivered, and never by itself one that may have been read (Tynn #1214).
+                if (!back.ok || message?.unsure !== true) return back;
+            }
+            if (message?.promptId) {
                 const r = await bridge.resolvePrompt(agentId, message.promptId, 'send');
                 return r.ok ? { ok: true, ...((r as { waiting?: true }).waiting ? { waiting: true as const } : {}) } : r;
             }
@@ -2673,6 +2694,9 @@ function DesktopApp({ bridge }: AppProps) {
             onSwitchAccount={switchAccount}
             onDismissSwitchOffer={dismissSwitchOffer}
             onAccountsAct={accountsAct}
+            onKeepAccountKey={keepAccountKey}
+            showFailureOf={showFailureOf}
+            onFailureShown={failureShown}
             mailSignals={mailSignalList}
             route={route}
             address={shownAddress}
@@ -2982,7 +3006,7 @@ function DesktopApp({ bridge }: AppProps) {
             }}
         />
         {/* The host's password prompt for an elevated step clicked here (Tynn #973): over every page and modal. */}
-        <ElevationPrompt elevation={resolvedBridge?.elevation} />
+        <ElevationPrompt elevation={resolvedBridge?.elevation} windowNumber={resolvedBridge?.windowChrome?.number} />
         {/* What's New, once per version (Tynn #762): closing records the version as seen. */}
         {features.whatsNew && look === null && windowScope.kind === 'workstation' ? (
             <WhatsNewWindow

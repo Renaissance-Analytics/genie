@@ -5,6 +5,7 @@ import { instructionShaped } from '../core/instruction-shape.js';
 import { secretIn, type EnvValues } from '../core/secret-scan.js';
 import type { Council, CouncilStore, Member, MembersChange, NewMember, NewProposal, PutTo, RoundView, Vote } from './council-store.js';
 import { notReadBack, type Keychain, type SecretName } from './keychain.js';
+import type { OwnerProof } from './owner-proof.js';
 
 /**
  * WHO MAY DO WHAT IN A COUNCIL (Tynn #865, spec #499 §4.2 to 4.4): the one caller of council-store.ts that acts for agents.
@@ -135,18 +136,18 @@ export class CouncilDesk implements Omit<CouncilsForAgents, 'request' | 'request
     }
 
     /** Admits an agent, with a ballot key of its own: made now, or one of `keysFor`. */
-    async admit(council: string, member: Omit<NewMember, 'ballot_key'>, made?: string, asked?: Parameters<CouncilStore['admit']>[2]): Promise<Member> {
+    async admit(council: string, member: Omit<NewMember, 'ballot_key'>, made?: string, asked?: Parameters<CouncilStore['admit']>[2], proof?: OwnerProof): Promise<Member> {
         const store = this.#store(), key = made ?? await this.#newKey();
         try {
-            return await store.admit(council, { ...member, ballot_key: key }, asked);
+            return await store.admit(council, { ...member, ballot_key: key }, asked, proof);
         } finally {
             await this.#dropUnused(store, council, [key]);
         }
     }
 
-    async remove(council: string, member: string): Promise<void> {
+    async remove(council: string, member: string, proof?: OwnerProof): Promise<void> {
         const store = this.#store(), publicKey = this.#keyOf(store, council, member);
-        await store.removeMember(council, member);
+        await store.removeMember(council, member, proof);
         if (publicKey !== null) await this.#p.keychain.delete(ballotKey(publicKey));
     }
 

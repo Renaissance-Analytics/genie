@@ -84,8 +84,8 @@ describe('is it signed in (Tynn #752)', () => {
         const r = await cloudSignedIn(AWS, label, program({ exitCode: 255, stderr: 'The config profile (example-work) could not be found' }).run, {});
         expect(r).toMatchObject({ state: 'signed-out' });
         expect((r as { reason: string }).reason).toContain('no AWS profile named example-work');
-        // What to do, and nobody is sent to a file.
-        expect((r as { reason: string }).reason).toContain('Ask an agent');
+        // What to do (Tynn #1462), and nobody is sent to a file.
+        expect((r as { reason: string }).reason).toMatch(/Genie can set it up.*four names/);
         expect((r as { reason: string }).reason).not.toMatch(/\bfiles?\b|configur|edit|~|[.]aws/i);
     });
 

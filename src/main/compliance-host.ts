@@ -1,6 +1,6 @@
 import { loadCompliance } from '../core/compliance/content/index.js';
 import { complianceFile, PROFILE_FILE, profileChangesOf, readProfile, withAnswers, type AnsweredBy, type Profile } from '../core/compliance/profile.js';
-import { readReport, reportInputOf, reportPlace, reportsIn, reportText, REPORTS_FOLDER, type EarlierReport, type ReportId } from '../core/compliance/report.js';
+import { NOT_LOOKED_AT, readReport, reportInputOf, reportPlace, reportsIn, reportText, REPORTS_FOLDER, type EarlierReport, type ReportId } from '../core/compliance/report.js';
 import { partsOf, rowsOf, tableInputOf, tableOf, tableText, tableView, type ReadRow } from '../core/compliance/tables.js';
 import { reportView } from '../core/compliance/report-view.js';
 import { historyOf, reviewOf } from '../core/compliance/runs.js';
@@ -119,8 +119,8 @@ export class ComplianceHost {
         }
     }
 
-    /** One of them, whole; `table`: its rows, where it is one (Tynn #517). An id is one `runs` gives, so nothing but a report of this workspace is ever opened. */
-    async result(workspaceId: string, id: string): Promise<{ readonly ok: true; readonly path: string; readonly report: ReportId; readonly bodies: ReadonlyMap<string, string>; readonly table: readonly ReadRow[] | null; readonly content: ComplianceContent; readonly today: IsoDate } | Refused> {
+    /** One of them, whole; `table`: its rows, where it is one (Tynn #517); `limited`: it says what was not looked at (Tynn #1432). An id is one `runs` gives, so nothing but a report of this workspace is ever opened. */
+    async result(workspaceId: string, id: string): Promise<{ readonly ok: true; readonly path: string; readonly report: ReportId; readonly bodies: ReadonlyMap<string, string>; readonly table: readonly ReadRow[] | null; readonly limited: boolean; readonly content: ComplianceContent; readonly today: IsoDate } | Refused> {
         const folder = this.#folderOf(workspaceId);
         const runs = await this.runs(workspaceId);
         if (folder === null || !runs.ok) return runs.ok ? NO_WORKSPACE : runs;
@@ -131,7 +131,7 @@ export class ComplianceHost {
         const read = readReport(name, found.state === 'text' ? found.text : null);
         const table = found.state === 'text' ? rowsOf(report.review, found.text) : null;
         if (read.state !== 'known' || (table === null && tableOf(report.review) !== null)) return { ok: false, reason: 'That report cannot be read whole, so what it found is not known. It was left as it is.' };
-        return { ok: true, path: complianceFile(name), report, bodies: read.bodies, table, content: this.#shown(), today: this.#today() };
+        return { ok: true, path: complianceFile(name), report, bodies: read.bodies, table, limited: found.state === 'text' && found.text.split(/\r?\n/).includes(NOT_LOOKED_AT), content: this.#shown(), today: this.#today() };
     }
 
     /** WHAT THE PAGE SHOWS OF THE REVIEWS (Tynn #520): each Genie brings, how it stands here, and every run by how it ended. */
@@ -161,7 +161,7 @@ export class ComplianceHost {
         const before = same[same.findIndex((r) => r.id === id) + 1];
         const last = before ? await this.result(workspaceId, before.id) : null;
         const view = reportView(now, before ? { report: before, bodies: last?.ok ? last.bodies : null } : null, now.content, now.today);
-        return { ok: true, view, ...(now.table === null ? {} : { table: tableView(now.report, now.table, last?.ok ? last.table : null, now.content, now.today) }) };
+        return { ok: true, view, ...(now.limited ? { not_looked_at: NOT_LOOKED_AT } : {}), ...(now.table === null ? {} : { table: tableView(now.report, now.table, last?.ok ? last.table : null, now.content, now.today) }) };
     }
 
     /** Every guide: each is for a task somebody has, so no answer leaves one out. One whole is a `record`. */

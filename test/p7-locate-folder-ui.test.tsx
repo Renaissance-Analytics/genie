@@ -174,19 +174,22 @@ describe('the row\'s layout', () => {
         expect(at('data-workspace-missing="moic"')).toBeLessThan(at('data-workspace-actions="moic"'));
     });
 
-    it('the buttons: together at the right, never shrinking, never wrapping their label', () => {
+    it('the button: at the right, never shrinking, never wrapping its label', () => {
         const html = render({ moic: LONG });
         const at = html.indexOf('data-workspace-actions="moic"');
         const actions = html.slice(html.lastIndexOf('<', at), html.indexOf('>', at) + 1);
         expect(classesOf(actions)).toEqual(expect.arrayContaining(['ml-auto', 'flex', 'shrink-0', 'items-center']));
         const inside = html.slice(at, html.indexOf('data-empty-workspace', at) < 0 ? undefined : html.indexOf('data-empty-workspace', at));
-        for (const attr of ['data-add-agent="moic"', 'data-action="locate-folder"']) {
-            const button = control(inside, attr)!;
-            expect(button, attr).toMatchObject({ tag: 'button', fancy: true });
-            expect(classesOf(button.open), attr).toEqual(expect.arrayContaining(['shrink-0', 'whitespace-nowrap']));
-        }
-        expect(control(inside, 'data-add-agent="moic"')!.text).toBe('Add an agent');
-        expect(control(inside, 'data-action="locate-folder"')!.text).toBe('Locate folder');
+        const button = control(inside, 'data-action="locate-folder"')!;
+        expect(button).toMatchObject({ tag: 'button', fancy: true, text: 'Locate folder' });
+        expect(classesOf(button.open)).toEqual(expect.arrayContaining(['shrink-0', 'whitespace-nowrap']));
+    });
+
+    it('IT LOOKS LIKE A BUTTON (Tynn #1490): as Add an agent does on the line of a workspace that is there', () => {
+        const locate = control(render({ moic: LONG }), 'data-action="locate-folder"')!, add = control(render({ moic: null }), 'data-add-agent="moic"')!;
+        // One that asks the host also has the limits of its width, for its answer (min-w-0, max-w-full); everything that is seen is the same.
+        const look = (open: string) => classesOf(open).filter((c) => c !== 'min-w-0' && c !== 'max-w-full').sort();
+        expect(look(locate.open)).toEqual(look(add.open));
     });
 
     it('CONTROL: a workspace with no fault keeps its line as it was: Add an agent beside the words, not pushed to the right, never wrapping', () => {
@@ -221,7 +224,7 @@ describe('clicking Locate folder', () => {
             const button = m.host.querySelector<HTMLButtonElement>('[data-action="locate-folder"]');
             expect(button).not.toBeNull();
             act(() => { button!.click(); });
-            expect(onLocateFolder).toHaveBeenCalledExactlyOnceWith('moic');
+            expect(onLocateFolder).toHaveBeenCalledExactlyOnceWith('moic', expect.any(Function));
             expect(onLocateRepo).not.toHaveBeenCalled();
             expect(onOpenAgent).not.toHaveBeenCalled();
         } finally { m.done(); }
@@ -237,7 +240,7 @@ describe('clicking Locate folder', () => {
             const button = line!.querySelector<HTMLButtonElement>('[data-action="locate-folder"]');
             expect(button).not.toBeNull();
             act(() => { button!.click(); });
-            expect(onLocateFolder).toHaveBeenCalledExactlyOnceWith('moic');
+            expect(onLocateFolder).toHaveBeenCalledExactlyOnceWith('moic', expect.any(Function));
             expect(onLocateRepo).not.toHaveBeenCalled();
         } finally { m.done(); }
     });
@@ -265,14 +268,15 @@ describe('the window wires it (read from the source: App is not mounted in a uni
         expect(app).toMatch(/const faultKey = [^\n]*w\.path[^\n]*w\.missing === true/);
     });
 
-    it('App\'s handler opens the window\'s folder picker, calls the bridge, and shows a refusal\'s reason', () => {
+    it('App opens the window’s folder picker, asks the host, and gives the button its answer', () => {
         const app = source('src/renderer/App.tsx');
         const handler = app.slice(app.indexOf('const locateFolder = '), app.indexOf('const [wsSettings, setWsSettings]'));
-        expect(handler).toContain('const locateFolder = (workspaceId: string) =>');
-        expect(handler).toMatch(/pickFolder\(/);
-        expect(handler).toMatch(/workspaces\.relocate\?\.\(workspaceId, path\)/);
-        expect(handler).toMatch(/showAlert\(\{ title: 'Could not locate folder', body: reason \}\)/);
-        expect(handler).toMatch(/else failed\(r\.reason\)/);
+        expect(handler).toContain('const locateFolder = (workspaceId: string, theirs: Theirs) =>');
+        expect(handler).toContain('return theirs(pickFolder(');
+        expect(handler).toContain('workspaces.relocate?.(workspaceId, path)');
+        // The button says a refusal (HostButton), so it is not said a second time.
+        expect(handler).toContain('return r;');
+        expect(handler).not.toContain('showAlert');
         expect(app).toContain('onLocateFolder={locateFolder}');
     });
 

@@ -98,12 +98,15 @@ import { featureWindow } from './feature-window.js';
 import { QuestionWindow } from './question-window.js';
 import { QuestionDraftStore } from './question-draft-store.js';
 import { readQuestionDraft } from '../core/kept-question-draft.js';
+import { FormDraftStore } from './form-draft-store.js';
+import { readFormWords } from '../core/form-drafts.js';
 import { RemoteQuestions } from './remote-questions.js';
 import { electronQuestionWindow } from './question-window-electron.js';
 import { readV1Settings } from './v1-settings.js';
 import { readV1Catalog } from './v1-import.js';
 import { planV1Import, v1DefaultAgents } from '../core/v1-import.js';
 import { v1Leftovers } from '../core/v1-reap.js';
+import { windowNumber } from './window-number.js';
 import { TITLE_BAR_HEIGHT, hostDirectoryWindowOptions, mainWindowOptions, overlayColorsOk } from '../core/window.js';
 import { loginName } from './tray.js';
 import { needsYouCount, type DeckItem } from '../core/deck.js';
@@ -1244,7 +1247,7 @@ async function boot(): Promise<void> {
             // Something about the accounts changed in the host: windows read them again.
             else if (signal.kind === 'accounts-changed') broadcast('genie:action', { agentId: null, kind: 'accounts-changed' });
             // How a Claude sign-in or sign-out came out (Tynn #1011): every window says it, and reads the accounts again.
-            else if (signal.kind === 'account-notice' && typeof signal.title === 'string' && typeof signal.body === 'string') broadcast('genie:action', { agentId: null, kind: 'account-notice', title: signal.title, body: signal.body, retry: (raw as { retry?: unknown }).retry, about: (raw as { about?: unknown }).about });
+            else if (signal.kind === 'account-notice' && typeof signal.title === 'string' && typeof signal.body === 'string') broadcast('genie:action', { agentId: null, kind: 'account-notice', title: signal.title, body: signal.body, retry: (raw as { retry?: unknown }).retry, about: (raw as { about?: unknown }).about, card: (raw as { card?: unknown }).card === true });
             else if (signal.kind === 'glow' && typeof signal.terminalId === 'string') broadcast('genie:glow', signal.terminalId);
             // Mail between agents (genie#1209, Tynn #766 C2a; Tynn #998): genie-host keeps the inbox and says each; only what reads goes on.
             else if (signal.kind === 'mail') { const mail = readMailSignal((raw as { mail?: unknown }).mail); if (mail) broadcast('genie:action', mail); }
@@ -1530,6 +1533,11 @@ async function boot(): Promise<void> {
     });
     // What the window's buttons were last painted with — read by the real-window smoke and by diagnostics.
     ipcMain.handle('genie:window-overlay-colors-current', (event) => overlayApplied.get(event.sender.id) ?? null);
+    // Which window this is, for Windows Hello to ask over it (Tynn #1193).
+    ipcMain.handle('genie:window-number', (event) => {
+        const win = process.platform === 'win32' ? BrowserWindow.fromWebContents(event.sender) : null;
+        return win && !win.isDestroyed() ? windowNumber(win.getNativeWindowHandle()) : null;
+    });
 
 
     /*
@@ -2002,6 +2010,16 @@ async function boot(): Promise<void> {
         if (typeof host !== 'string' || typeof id !== 'string') return;
         const draft = raw === null ? null : readQuestionDraft(id, raw);
         if (raw === null || draft) questionDrafts.save(`dashboard:${host}`, id, draft);
+    });
+    // What is typed in a form and not saved, on this device (Tynn #1287), written and ended as the questions' are.
+    const formDrafts = FormDraftStore.open(app.getPath('userData'));
+    process.on('exit', () => formDrafts.flush());
+    app.on('will-quit', () => formDrafts.flush());
+    ipcMain.handle('genie:form-drafts', () => formDrafts.all());
+    ipcMain.on('genie:form-draft', (_event, host: unknown, key: unknown, raw: unknown) => {
+        if (typeof host !== 'string' || typeof key !== 'string') return;
+        const words = raw === null ? null : readFormWords(raw);
+        if (raw === null || words) formDrafts.save(host, key, words);
     });
     let hostDeckKnown = false;
     questionWindow = new QuestionWindow({

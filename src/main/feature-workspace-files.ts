@@ -1,4 +1,4 @@
-import { copyFile, lstat, mkdir, readdir, readFile, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, readdir, readFile, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import type { AgentFilesHealth, AgentFilesStep, SyncSource } from '../core/agent-files-health.js';
 import type { WorkTracking } from '../core/genie-protocol.js';
@@ -9,6 +9,7 @@ import { writeAgentSkills } from './agent-skills.js';
 import { writeAgentProtocol } from './config-sync-targets.js';
 import { CHANGE_TRIES, ChangedMeanwhile, inTurn, readPersonsFile, replacePersonsFile, saidInWords, type Seen } from './persons-file.js';
 import type { SettingsStore } from './settings-store.js';
+import { makeFolders } from './workspace-folder.js';
 
 const NOTHING: Seen = { bytes: null, text: null };
 /** `otherwise` where there is nothing at the path; what cannot be looked at is thrown, never taken for nothing (Tynn #1307). */
@@ -38,11 +39,11 @@ function nodeFs(workspacePath: string, touched: (path: string) => void) {
         },
         write: async (p: string, text: string) => {
             if (persons(p)) await replacePersonsFile(workspacePath, p, seen.get(p) ?? NOTHING, text);
-            else await saidInWords('written', p, async () => { await mkdir(dirname(p), { recursive: true }); await writeFile(p, text, 'utf8'); });
+            else await saidInWords('written', p, async () => { await makeFolders(workspacePath, dirname(p)); await writeFile(p, text, 'utf8'); });
             touched(p);
         },
         copy: async (from: string, to: string) => {
-            await saidInWords('written', to, () => mkdir(dirname(to), { recursive: true }));
+            await saidInWords('written', to, () => makeFolders(workspacePath, dirname(to)));
             // One call reads one file and writes the other, and does not say which failed: only a disk that takes nothing is about the copy.
             await copyFile(from, to).catch((error: NodeJS.ErrnoException) => {
                 const full = ['ENOSPC', 'EDQUOT', 'EROFS'].includes(error.code ?? '');
@@ -94,6 +95,8 @@ export function featureWorkspaceFiles(deps: { mayWriteInto(folder: string, sourc
             // A failing step is recorded and does not stop the steps after it.
             const report = await agentFiles.run(workspacePath, steps, Date.now(), source);
             for (const f of report.failed) console.error(`[workspace-files] ${workspacePath} ${f.step}: ${f.error}`);
+            // Its folder went meanwhile (Tynn #1490): that is recorded, and it is written when it is back.
+            if (report.failed.length > 0) await mayWriteInto(workspacePath, source);
         }),
     };
 }

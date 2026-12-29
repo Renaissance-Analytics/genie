@@ -84,7 +84,31 @@ describe('one small paid turn (Tynn #752)', () => {
         expect(cut.endsWith('x…')).toBe(true);
     }, 60_000);
 
-    const tests = (test: (account: AccountRecord) => Promise<{ ok: true; model: string | null } | { ok: false; reason: string }>) => { const changed = vi.fn(); return { changed, t: new CloudTests({ turn: (run) => run({ signal: new AbortController().signal, gone: () => {} }), test, changed, now: () => 5 }) }; };
+    describe('on an account with an API key (Tynn #1452)', () => {
+        const KEY = 'made-up-key-one-1452';
+        const tried = (script: string, configDir = folder()) => testCloudAccount({ label: 'Work key', key: () => KEY, configDir, cwd: join(folder(), 'empty'), launch: { binary: process.execPath, binaryArgs: [script], parentEnv: { ...process.env, ANTHROPIC_API_KEY: 'somebody-else' } }, timeoutMs: 20_000 } as never);
+        it('Claude Code is given that key in its environment, in the account’s own folder, and never in its arguments', async () => {
+            const s = standIn(), home = folder();
+            expect(await tried(s.script, home)).toEqual({ ok: true, model: 'example.haiku-1' });
+            expect(s.starts()).toHaveLength(1);
+            const { args, env } = s.starts()[0]!;
+            expect(env).toMatchObject({ ANTHROPIC_API_KEY: KEY, CLAUDE_CONFIG_DIR: home });
+            expect(args.join(' ')).not.toContain(KEY);
+        }, 30_000);
+        it('why it failed does not repeat the key', async () => {
+            const r = await tried(standIn({ error: 'authentication_failed', text: `Invalid API key ${KEY}` }).script) as { ok: boolean; reason: string };
+            expect(r.ok).toBe(false);
+            expect(r.reason).toContain('Invalid API key');
+            expect(r.reason).not.toContain(KEY);
+        }, 30_000);
+        it('its Test is one such turn too', async () => {
+            const test = vi.fn(async () => ({ ok: true as const, model: null })), { t } = tests(test);
+            expect(t.run(cloudAccount({ method: 'key' as never, cloud: undefined as never }))).toEqual({ ok: true });
+            await vi.waitFor(() => expect(test).toHaveBeenCalledTimes(1));
+        });
+    });
+
+    const tests = (test: (account: AccountRecord) => Promise<{ ok: true; model: string | null } | { ok: false; reason: string; onItsRow?: boolean }>) => { const changed = vi.fn(); return { changed, t: new CloudTests({ turn: (run) => run({ signal: new AbortController().signal, gone: () => {} }), test, changed, now: () => 5 }) }; };
     it('is answered at once, shown while it runs, and two presses are one turn', async () => {
         let done: (r: { ok: true; model: string }) => void = () => {};
         const test = vi.fn(() => new Promise<{ ok: true; model: string }>((ok) => { done = ok; })), { t } = tests(test);
@@ -100,6 +124,17 @@ describe('one small paid turn (Tynn #752)', () => {
         await vi.waitFor(() => expect(t.states()).toEqual({ account_1: { state: 'failed', reason: 'Claude Code is not installed.', at: 5 } }));
         t.forget('account_1');
         expect(t.states()).toEqual({});
+    });
+    it('one that was never asked, because of what its account says already, leaves no failure of its own; any other reason is said (Tynn #1452)', async () => {
+        let answer: { ok: false; reason: string; onItsRow?: boolean } = { ok: false, reason: 'The keychain is locked.', onItsRow: true };
+        const { t, changed } = tests(async () => answer);
+        t.run(cloudAccount());
+        await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(2));
+        expect(t.states()).toEqual({});
+        // THE CONTROL: one nobody says anywhere else.
+        answer = { ok: false, reason: 'No keychain here.', onItsRow: false };
+        t.run(cloudAccount());
+        await vi.waitFor(() => expect(t.states()).toEqual({ account_1: { state: 'failed', reason: 'No keychain here.', at: 5 } }));
     });
     const runs = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
     /** A turn that goes on, on a real process, and the tests that asked for it. */

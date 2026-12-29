@@ -7,11 +7,20 @@
  *   A. (Linux) The form of each cloud; what a switch changes, said before it; Amazon's page and code, opened from this window, and Cancel, which
  *      ends the program with what it started; signed in, the agent goes on there with its chat; the test turn; the menu; the agent's model.
  *   B. (Linux) Settings of a workspace that say another profile stop the switch. Google's code, brought back. Microsoft's code.
- *   C. (also Windows) The programs are not there: Microsoft's page; Amazon's own installed FOR REAL, after one try with no network; the real AWS
+ *   C. (also Windows) The programs are not there: Amazon's own installed FOR REAL, after one try with no network; the real AWS
  *      CLI then says there is no such profile. Google's own installed for real, its real sign-in asks for a code, and Cancel ends it.
  *      Both have their row in the Toolchain.
  *
- *   GENIE_TEST_MACHINE=1 node scripts/cloud-accounts-cdp.mjs [out-dir]
+ *   D. (Linux; Tynn #1462) An AWS profile that is not there, set up from four names at the failure; one that is there with other names is left as it
+ *      is and used; the same names in the form. In C the real AWS CLI writes one, with the network cut: nobody's sign-in page is asked for.
+ *
+ *   With `run-out` (Linux; Tynn #1462), a run of its own instead of all that: a sign-in that has run out. The account says so with the first turn
+ *      that hears of it, and the agent goes on after one sign-in.
+ *
+ *   With `azure` (also Windows; Tynn #1460), a run of its own too: Microsoft's program installed FOR REAL, after one try with no network; its real
+ *      sign-in names a code, and Cancel ends it. On Linux first what an older system is told: `getconf` is a stand-in until then.
+ *
+ *   GENIE_TEST_MACHINE=1 node scripts/cloud-accounts-cdp.mjs [out-dir] [run-out|azure]
  *
  * One picture of each state in each look. `### cloud-accounts <check>=PASS|FAIL`, then `### cloud-accounts=`.
  */
@@ -33,7 +42,8 @@ if (process.env.GENIE_TEST_MACHINE !== '1') {
     process.exit(2);
 }
 const PORT = Number(process.env.CLOUD_ACCOUNTS_CDP_PORT ?? 9577), WIN = process.platform === 'win32', BEGAN = Date.now();
-const OUT = resolve(process.argv[2] ?? 'ci-out/cloud-accounts');
+const OUT = resolve(process.argv[2] ?? 'ci-out/cloud-accounts'), RUN_OUT = process.argv[3] === 'run-out', AZURE = process.argv[3] === 'azure', CAP = RUN_OUT ? 14 : AZURE ? 24 : 32;
+if (RUN_OUT && WIN) { console.error('run-out is a Linux run'); process.exit(2); }
 const failures = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const check = (ok, name, detail = '') => { console.log(`### cloud-accounts ${name}=${ok ? 'PASS' : 'FAIL'}${detail === '' || detail === null ? '' : `  ${String(detail).replace(/\s+/g, ' ').slice(0, 420)}`}`); if (!ok) failures.push(name); };
@@ -55,7 +65,11 @@ const starts = () => lines(join(bin, 'claude-calls.jsonl')), asks = () => lines(
 claudeSays({});
 const PROGRAMS = ['aws', 'gcloud', 'az'];
 if (!WIN) {
-    for (const name of PROGRAMS) writeFileSync(join(bin, name), `#!/bin/sh\nexec '${process.execPath}' '${cli}' ${name} "$@"\n`, { mode: 0o755 });
+    // An older system than Microsoft's program runs on.
+    if (AZURE) writeFileSync(join(bin, 'getconf'), `#!/bin/sh
+echo 'glibc 2.31'
+`, { mode: 0o755 });
+    else for (const name of PROGRAMS) writeFileSync(join(bin, name), `#!/bin/sh\nexec '${process.execPath}' '${cli}' ${name} "$@"\n`, { mode: 0o755 });
     // What the window opens in the person's browser is written down, and no browser starts.
     writeFileSync(join(bin, 'xdg-open'), `#!/bin/sh\nprintf '%s\\n' "$1" >> '${opened}'\n`, { mode: 0o755 });
 }
@@ -204,6 +218,15 @@ async function form(kind, label, fields = {}) {
     for (const [name, value] of Object.entries(fields)) if (!(await type(field(name), value))) return false;
     return true;
 }
+const SET_UP = { startUrl: 'https://example.awsapps.com/start', startRegion: 'us-east-1', accountId: '1234-5678-9012', role: 'ExampleRole' };
+/** What is written for a profile: its sign-in, which Amazon renews, and the profile that names it. */
+const signInOf = { sso_region: 'us-east-1', sso_registration_scopes: 'sso:account:access', sso_start_url: 'https://example.awsapps.com/start' };
+const profileOf = (profile) => ({ sso_session: `genie-${profile}`, sso_account_id: '123456789012', sso_role_name: 'ExampleRole' });
+/** The names an AWS profile is set up from, typed where they are asked for. */
+async function setUpNames(where, names) {
+    for (const [name, value] of Object.entries(names)) if (!(await type(`${where} input[data-cloud-field="${name}"]`, value))) return false;
+    return true;
+}
 /** Switch to it once it is signed in: not asked for by itself for an account paid per use, so it is one press. */
 async function tick() {
     const ticked = () => p.evaluate((s) => document.querySelector(s)?.checked ?? null, `${FORM} [data-add-account-activate] input[type="checkbox"]`);
@@ -211,6 +234,22 @@ async function tick() {
 }
 const signIn = () => click(`${FORM} [data-action="account-add-sign-in"]`);
 const dismiss = async () => { await click(`${FAILED} [data-action="account-dismiss"]`); return gone(p, FAILED); };
+const CHAT = `[data-chat="pinned"][data-chat-subject="${atlas.id}"]`, BOX = `${CHAT} [data-chat-composer] [data-react-fancy-prompt-input]`;
+const agentRuns = () => starts().filter((c) => c.args.includes('--print') && !c.test);
+const say = async (words) => { await click(`${BOX} textarea, ${BOX} [contenteditable="true"]`); await p.send('Input.insertText', { text: words }); return click(`${BOX} [data-react-fancy-prompt-input-send]`); };
+const PENDING = `${CLAUDE} [data-sign-in-pending]`;
+/** Atlas works on Main, and the accounts are shown. */
+async function atlasBegins() {
+    await go(`#genie://agent/${atlas.id}?tab=stream`);
+    await has(p, BOX, 60_000);
+    await say('Begin with the first item.');
+    if (!(await until(async () => agentRuns().length > 0, 20_000))) await click('[data-action="start-agent"]');
+    check(await until(async () => agentRuns().length > 0, 60_000), '0-the-agent-runs-on-main');
+    await reads(CHAT, /turn 1 done/, 60_000);
+
+    await go('#genie://settings/providers');
+    if (!(await has(p, `${ADD} [data-action="account-add"]`, 60_000))) throw new Error('the accounts never showed');
+}
 /** What is running, by its whole command, that has these words in it. */
 function running(words) {
     const said = WIN
@@ -220,7 +259,7 @@ function running(words) {
     return said.stdout.split('\n').filter((l) => words.every((w) => l.includes(w)));
 }
 
-setTimeout(() => { check(false, 'the-26-min-cap'); void stop().then(() => process.exit(1)); }, 26 * 60_000).unref();
+setTimeout(() => { check(false, `the-${CAP}-min-cap`); void stop().then(() => process.exit(1)); }, CAP * 60_000).unref();
 try {
     const target = await until(async () => mainWindow(await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()), 180_000, 500);
     if (!target) throw new Error('the window never appeared on its debugger port');
@@ -229,20 +268,44 @@ try {
     await p.size(1440, 900);
     await closeWhatsNew((e) => p.evaluate(e));
 
-    if (!WIN) {
-        // A. ATLAS WORKS ON MAIN, with Opus chosen.
-        const CHAT = `[data-chat="pinned"][data-chat-subject="${atlas.id}"]`, BOX = `${CHAT} [data-chat-composer] [data-react-fancy-prompt-input]`;
-        const agentRuns = () => starts().filter((c) => c.args.includes('--print') && !c.test);
-        const say = async (words) => { await click(`${BOX} textarea, ${BOX} [contenteditable="true"]`); await p.send('Input.insertText', { text: words }); return click(`${BOX} [data-react-fancy-prompt-input-send]`); };
-        await go(`#genie://agent/${atlas.id}?tab=stream`);
-        await has(p, BOX, 60_000);
-        await say('Begin with the first item.');
-        if (!(await until(async () => agentRuns().length > 0, 20_000))) await click('[data-action="start-agent"]');
-        check(await until(async () => agentRuns().length > 0, 60_000), '0-the-agent-runs-on-main');
-        await reads(CHAT, /turn 1 done/, 60_000);
-
+    if (RUN_OUT) {
+        await atlasBegins();
+        await form('bedrock', 'Work cloud', { profile: 'example-work', region: 'us-west-2', opus: 'us.example.opus-1' });
+        await tick();
+        await signIn();
+        await click(`${ASKS} [data-action="per-use-confirm"]`);
+        await reads(`${PENDING} [data-sign-in-page-code]`, /\w/);
+        writeFileSync(join(bin, 'aws.in'), '');
+        const work = await until(async () => (cloudBook().active !== null && cloudBook().active === idOf('Work cloud') ? cloudBook().active : null), 60_000);
+        if (work === null) throw new Error('the cloud account never became the active one');
+        check(await until(async () => agentRuns().some((c) => c.cloud), 60_000), '17-control-the-agent-runs-on-the-cloud-account');
+        // 17. THE SIGN-IN HAS RUN OUT: no usage is read of such an account, so the turn that hears of it is what says so.
         await go('#genie://settings/providers');
-        if (!(await has(p, `${ADD} [data-action="account-add"]`, 60_000))) throw new Error('the accounts never showed');
+        check(await has(p, row(work), 30_000) && !(await has(p, `${row(work)} [data-account-signed-out]`, 500)), '17-control-nothing-is-said-while-it-works', await text(p, row(work)));
+        rmSync(join(bin, 'aws.in'), { force: true });
+        claudeSays({ signedOut: true });
+        await go(`#genie://agent/${atlas.id}?tab=stream`);
+        await has(p, BOX, 30_000);
+        const runsBefore = agentRuns().length;
+        await say('The second item is the blue one.');
+        check(await has(p, '[data-action="provider-login"]', 60_000), '17-the-agent-waits-and-offers-the-sign-in', await text(p, CHAT));
+        await say('And the third is the green one.');
+        check(await until(async () => /third is the green one/.test(await text(p, CHAT) ?? ''), 20_000), '17-what-is-typed-meanwhile-stands-in-the-chat', await text(p, CHAT));
+        await pictures('17a-the-agent-waits', CHAT, { looks: WIDE });
+        await go('#genie://settings/providers');
+        check(/Sign in again before agents can use it/.test(await reads(`${row(work)} [data-account-signed-out]`, /\w/, 10_000) ?? ''), '17-the-account-says-sign-in-again', await text(p, row(work)));
+        await pictures('17b-sign-in-again', row(work));
+        claudeSays({ uses: 'us.example.sonnet-1' });
+        await click(`${row(work)} [data-action="account-sign-in"]`);
+        check(/BCDF-GHJK/.test(await reads(`${row(work)} [data-sign-in-page-code], ${PENDING} [data-sign-in-page-code]`, /\w/) ?? ''), '17-one-press-and-amazons-code-stands-there', await text(p, CLAUDE));
+        writeFileSync(join(bin, 'aws.in'), '');
+        check(await until(async () => agentRuns().slice(runsBefore).some((c) => c.cloud && c.args.includes('--resume')), 60_000), '17-signed-in-the-agent-goes-on-by-itself-on-its-chat', JSON.stringify(agentRuns().slice(runsBefore).map((c) => c.args.includes('--resume'))));
+        check(await gone(p, `${row(work)} [data-account-signed-out]`, 30_000), '17-and-the-account-says-it-no-more', await text(p, row(work)));
+        await go(`#genie://agent/${atlas.id}?tab=stream`);
+        check(await gone(p, '[data-action="provider-login"]', 60_000) && /third is the green one/.test(await text(p, CHAT) ?? ''), '17-nothing-typed-is-lost', await text(p, CHAT));
+    } else if (!WIN && !AZURE) {
+        // A. ATLAS WORKS ON MAIN, with Opus chosen.
+        await atlasBegins();
         check(await form('foundry', 'Third cloud'), '1-foundry-form');
         await pictures('1c-form-foundry', FORM);
         check(await form('vertex', 'Second cloud'), '1-vertex-form');
@@ -250,7 +313,13 @@ try {
         check(await form('bedrock', 'Work cloud', { profile: 'example-work', region: 'US West' }) && await reads(FORM, /This cannot be a region/), '1-a-region-that-cannot-be-one-is-said', await text(p, FORM));
         await pictures('1d-form-field-error', FORM);
         check(await form('bedrock', 'Work cloud', { region: 'us-west-2', opus: 'us.example.opus-1' }), '1-bedrock-form');
-        check(!/\b(key|token|secret|password)\b/i.test(await text(p, FORM) ?? 'key'), '1-it-asks-for-no-secret');
+        // Beside "Paid by" stands what an API key is (Tynn #1452): a choice, not a question. The rest of the form has no such word, and no field for a secret.
+        const formSays = await p.evaluate((s) => {
+            const form = document.querySelector(s), said = [], walk = form ? document.createTreeWalker(form, NodeFilter.SHOW_TEXT) : null;
+            while (walk?.nextNode()) if (!walk.currentNode.parentElement.closest('[data-add-account-method]')) said.push(walk.currentNode.data);
+            return { words: said.join(' '), secretFields: form?.querySelectorAll('input[type=password], [data-account-key]').length ?? -1 };
+        }, FORM);
+        check(/AWS profile/.test(formSays.words) && formSays.secretFields === 0 && !/\b(key|token|secret|password)\b/i.test(formSays.words), '1-it-asks-for-no-secret', JSON.stringify(formSays));
         check(await tick(), '1-it-is-switched-to-only-when-that-is-asked-for');
         await pictures('1a-form-bedrock', FORM);
 
@@ -262,7 +331,6 @@ try {
         await pictures('2-the-question', ASKS);
 
         // 3. AMAZON'S PAGE AND CODE; opened from here; Cancel ends what was started.
-        const PENDING = `${CLAUDE} [data-sign-in-pending]`;
         await click(`${ASKS} [data-action="per-use-confirm"]`);
         check(/BCDF-GHJK/.test(await reads(`${PENDING} [data-sign-in-page-code]`, /\w/) ?? ''), '3-the-code-stands-in-the-window', await text(p, PENDING));
         await pictures('3-sign-in-page-and-code', PENDING);
@@ -362,53 +430,150 @@ try {
         await pictures('10-microsofts-code', PENDING, { looks: LOOKS.slice(0, 3) });
         await click(`${PENDING} [data-action="sign-in-cancel"]`);
         check(await gone(p, PENDING, 20_000), '10-cancelled');
+
+        // D. THE AWS PROFILE IS NOT THERE.
+        const book = join(bin, 'aws-profiles.json'), others = { 'example-other': { sso_region: 'us-east-2' } };
+        rmSync(join(bin, 'aws.in'), { force: true });
+        writeFileSync(book, JSON.stringify(others));
+        check(await form('bedrock', 'Fourth cloud', { profile: 'example-set-up', region: 'us-west-2' }) && await signIn() && await reads(FAILED, /no AWS profile named example-set-up/) !== null, '15-no-profile-is-said', await text(p, FAILED));
+        const four = await p.evaluate((s) => ({ fields: document.querySelectorAll(`${s} input[data-cloud-field]`).length, secret: [...document.querySelectorAll(`${s} [data-cloud-field-says]`)].filter((e) => e.innerText.endsWith('Not a secret.')).length, off: document.querySelector(`${s} [data-action="account-set-up-profile"]`)?.disabled }), FAILED);
+        check(four.fields === 4 && four.secret === 4 && four.off === true, '15-four-names-are-asked-for-and-none-is-a-secret', JSON.stringify(four));
+        await pictures('15a-profile-missing', FAILED);
+        check(await setUpNames(FAILED, { ...SET_UP, startUrl: 'http://example.awsapps.com/start' }) && await reads(FAILED, /begins with https:/, 5_000) !== null, '15-an-address-without-https-is-said');
+        await pictures('15b-address-not-https', FAILED);
+        await setUpNames(FAILED, { startUrl: SET_UP.startUrl });
+        writeFileSync(join(bin, 'aws-slow'), '');
+        await click(`${FAILED} [data-action="account-set-up-profile"]`);
+        check(await has(p, `${PENDING} [data-sign-in-setting-up]`, 5_000), '15-one-press-and-it-says-what-it-does', await text(p, PENDING));
+        await pictures('15c-setting-up', `${PENDING}:has([data-sign-in-setting-up])`);
+        rmSync(join(bin, 'aws-slow'));
+        check(/BCDF-GHJK/.test(await reads(`${PENDING} [data-sign-in-page-code]`, /\w/, 60_000) ?? ''), '15-then-the-sign-in-goes-on-by-itself', await text(p, PENDING));
+        const made = json(book) ?? {}, signInsMade = json(join(bin, 'aws-sign-ins.json'));
+        check(JSON.stringify(made['example-set-up']) === JSON.stringify(profileOf('example-set-up')) && JSON.stringify(made['example-other']) === JSON.stringify(others['example-other']), '15-the-profile-is-there-and-the-other-one-is-as-it-was', JSON.stringify(made));
+        check(JSON.stringify(signInsMade) === JSON.stringify({ 'genie-example-set-up': signInOf }), '15-its-sign-in-is-one-amazon-renews', JSON.stringify(signInsMade));
+        await click(`${PENDING} [data-action="sign-in-cancel"]`);
+        await gone(p, PENDING, 20_000);
+
+        // The same names in the form, for a profile that is there and says something else.
+        check(await form('bedrock', 'Fifth cloud', { profile: 'default', region: 'us-west-2' }) && await click(`${FORM} [data-aws-set-up-choice] label`) && await has(p, `${FORM} [data-aws-set-up]`), '16-the-form-asks-for-them-when-the-profile-is-not-there');
+        check(await setUpNames(FORM, SET_UP) && await reads(FORM, /Choose another profile name/, 5_000) !== null, '16-a-name-that-cannot-be-set-up-is-said', await text(p, FORM));
+        await pictures('16a-form-name-not-to-be-set-up', FORM);
+        await type(field('profile'), 'example-other');
+        await pictures('16b-form-with-the-four-names', FORM);
+        await signIn();
+        const taken = await reads(FAILED, /already has an AWS profile named example-other/);
+        check(taken !== null && /Use it as it is/.test(taken) && !(await has(p, `${FAILED} [data-aws-set-up]`, 500)), '16-one-that-is-there-is-said-to-be', taken ?? await text(p, FAILED));
+        await pictures('16c-profile-is-there', FAILED);
+        await click(`${FAILED} [data-action="account-retry"]`);
+        check(/BCDF-GHJK/.test(await reads(`${PENDING} [data-sign-in-page-code]`, /\w/, 30_000) ?? '') && JSON.stringify(json(book)) === JSON.stringify(made), '16-it-is-used-and-was-never-changed', JSON.stringify(json(book)));
+        await click(`${PENDING} [data-action="sign-in-cancel"]`);
+        await gone(p, PENDING, 20_000);
         for (const name of PROGRAMS) rmSync(join(bin, name));
     } else {
         await go('#genie://settings/providers');
         if (!(await has(p, `${ADD} [data-action="account-add"]`, 120_000))) throw new Error('the accounts never showed');
     }
 
-    // C. THE PROGRAMS ARE NOT THERE.
-    check(await form('foundry', 'No Azure', { resource: 'example-resource' }) && await signIn(), '11-azure-asked');
-    check(await until(() => p.evaluate((s) => document.querySelector(s)?.getAttribute('href') === 'https://learn.microsoft.com/cli/azure/install-azure-cli', `${FAILED} [data-action="account-get-program"]`), 60_000), '11-azure-is-got-from-microsoft', await text(p, FAILED));
-    await pictures('11-azure-from-microsoft', FAILED);
     const NOTICE = '[data-alert-toast-action]';
-    check(await has(p, NOTICE), '11-control-a-notice-says-it-too', await text(p, '[data-alert-toasts]'));
-    check(await dismiss() && await gone(p, NOTICE, 5_000), '11-dismiss-takes-its-notice-away', await text(p, '[data-alert-toasts]'));
+    if (AZURE) {
+        // 11. MICROSOFT'S PROGRAM IS NOT THERE.
+        const INSTALL = `${FAILED} [data-action="account-install-program"]`, asked = () => form('foundry', 'New cloud', { resource: 'example-resource' });
+        const az = () => running(['azure-cli-', 'login']);
+        if (!WIN) {
+            check(await asked() && await signIn(), '11-azure-asked-on-an-older-system');
+            const said = await reads(FAILED, /needs glibc 2[.]34 or newer, and this machine has 2[.]31/, 60_000);
+            check(said !== null && !(await has(p, INSTALL, 500)), '11-an-older-system-is-told-why', said ?? await text(p, FAILED));
+            check(await until(() => p.evaluate((s) => document.querySelector(s)?.getAttribute('href') === 'https://learn.microsoft.com/cli/azure/install-azure-cli', `${FAILED} [data-action="account-get-program"]`), 5_000), '11-and-gets-microsofts-page');
+            await pictures('11a-older-system', FAILED);
+            check(await has(p, NOTICE), '11-control-a-notice-says-it-too', await text(p, '[data-alert-toasts]'));
+            check(await dismiss() && await gone(p, NOTICE, 5_000), '11-dismiss-takes-its-notice-away', await text(p, '[data-alert-toasts]'));
+            rmSync(join(bin, 'getconf'));
+        }
+        check(await asked() && await signIn(), '11-azure-asked');
+        check(/It comes from Microsoft and is installed only for you[.] No administrator is needed[.]/.test(await reads(FAILED, /Install the Azure CLI/, 60_000) ?? ''), '11-the-install-is-offered-with-whose-it-is-and-that-no-administrator-is-needed', await text(p, FAILED));
+        await pictures('11b-azure-missing', FAILED);
+        network('cut');
+        await click(INSTALL);
+        check(await reads(FAILED, /could not be (asked|downloaded)/, 120_000), '11-no-network-is-said', await text(p, FAILED));
+        check(await has(p, INSTALL), '11-it-can-be-pressed-again');
+        await pictures('11c-azure-install-failed', FAILED);
+        network('held');
+        await click(INSTALL);
+        check(await reads(FAILED, /Installing the Azure CLI/, 5_000), '11-the-press-shows-at-once', await text(p, FAILED));
+        check(await gone(p, NOTICE, 5_000), '11-the-notice-that-it-is-missing-is-gone', await text(p, '[data-alert-toasts]'));
+        await pictures('11d-azure-installing', FAILED);
+        network('carries');
+        const code = await reads(`${PENDING} [data-sign-in-page-code]`, /[A-Z0-9]{8,12}/, 12 * 60_000);
+        check(code !== null, '11-really-installed-the-sign-in-goes-on-by-itself-and-microsoft-names-a-code', code === null ? await text(p, FAILED) ?? await text(p, PENDING) : 'a code stands there');
+        check(az().length > 0, '11-control-microsofts-program-runs');
+        await pictures('11e-azure-names-a-code', PENDING);
+        await click(`${PENDING} [data-action="sign-in-cancel"]`);
+        check(await until(async () => az().length === 0, 20_000), '11-cancel-ends-microsofts-program', az().join(' | '));
 
-    check(await form('bedrock', 'New cloud', { profile: 'example-new', region: 'us-west-2' }) && await signIn(), '12-aws-asked');
-    const INSTALL = `${FAILED} [data-action="account-install-program"]`;
-    check(/It comes from Amazon and is installed only for you\. No administrator is needed\./.test(await reads(FAILED, /Install the AWS CLI/, 60_000) ?? ''), '12-the-install-is-offered-with-whose-it-is', await text(p, FAILED));
-    await pictures('12a-program-missing', FAILED);
-    network('cut');
-    await click(INSTALL);
-    check(await reads(FAILED, /could not be (asked|downloaded)/, 120_000), '12-no-network-is-said-and-it-can-be-pressed-again', await text(p, FAILED));
-    check(await has(p, INSTALL), '12-its-button-is-still-there');
-    await pictures('12b-install-failed', FAILED);
-    network('held');
-    await click(INSTALL);
-    check(await reads(FAILED, /Installing the AWS CLI/, 5_000), '12-the-press-shows-at-once', await text(p, FAILED));
-    check(await gone(p, NOTICE, 5_000), '12-the-notice-that-it-is-missing-is-gone', await text(p, '[data-alert-toasts]'));
-    await pictures('12c-installing', FAILED);
-    network('carries');
-    const profile = await reads(FAILED, /no AWS profile named example-new/, 8 * 60_000);
-    check(profile !== null, '12-really-installed-the-sign-in-goes-on-by-itself-and-the-real-aws-has-no-such-profile', profile ?? await text(p, FAILED));
-    await pictures('12d-profile-missing', FAILED);
-    await dismiss();
+        await go('#genie://settings/toolchain');
+        check(await reads('[data-tool-card="azure-cli"]', /Azure CLI.*[0-9]+[.][0-9]+[.][0-9]+/, 180_000), '14-the-toolchain-has-a-row-for-the-azure-cli', await text(p, '[data-tool-card="azure-cli"]'));
+        await pictures('14-toolchain-azure-cli', '[data-tool-card="azure-cli"]');
+    } else if (!RUN_OUT) {
+        // C. THE PROGRAMS ARE NOT THERE.
+        check(await form('bedrock', 'New cloud', { profile: 'example-new', region: 'us-west-2' }) && await signIn(), '12-aws-asked');
+        const INSTALL = `${FAILED} [data-action="account-install-program"]`;
+        check(/It comes from Amazon and is installed only for you\. No administrator is needed\./.test(await reads(FAILED, /Install the AWS CLI/, 60_000) ?? ''), '12-the-install-is-offered-with-whose-it-is', await text(p, FAILED));
+        await pictures('12a-program-missing', FAILED);
+        network('cut');
+        await click(INSTALL);
+        check(await reads(FAILED, /could not be (asked|downloaded)/, 120_000), '12-no-network-is-said-and-it-can-be-pressed-again', await text(p, FAILED));
+        check(await has(p, INSTALL), '12-its-button-is-still-there');
+        await pictures('12b-install-failed', FAILED);
+        network('held');
+        await click(INSTALL);
+        check(await reads(FAILED, /Installing the AWS CLI/, 5_000), '12-the-press-shows-at-once', await text(p, FAILED));
+        check(await gone(p, NOTICE, 5_000), '12-the-notice-that-it-is-missing-is-gone', await text(p, '[data-alert-toasts]'));
+        await pictures('12c-installing', FAILED);
+        network('carries');
+        const profile = await reads(FAILED, /no AWS profile named example-new/, 8 * 60_000);
+        check(profile !== null, '12-really-installed-the-sign-in-goes-on-by-itself-and-the-real-aws-has-no-such-profile', profile ?? await text(p, FAILED));
+        await pictures('12d-profile-missing', FAILED);
+        // Its notice, pressed on another page in the smallest window (Tynn #1452): the card is in view, with nothing scrolled by this script.
+        await p.size(480, 900);
+        await theme('light');
+        await go('#genie://dashboard');
+        check(await gone(p, FAILED, 5_000), '12-control-another-page-has-no-such-card');
+        check(await clickWords(NOTICE, 'Show'), '12-its-notice-says-show', await text(p, '[data-alert-toasts]'));
+        const inView = () => p.evaluate((s) => { const at = document.querySelector(s)?.getBoundingClientRect(); return at !== undefined && at.top >= 0 && at.top < window.innerHeight / 3; }, FAILED);
+        check(await until(inView, 10_000), '12-show-brings-the-card-into-view');
+        await sleep(1_500);
+        check(await inView() && await gone(p, NOTICE, 2_000), '12-it-stays-there-and-the-notice-is-gone', await text(p, '[data-alert-toasts]'));
+        await p.shot(join(OUT, `${WIN ? 'windows' : 'linux'}-12f-shown-by-its-notice-480-light.png`));
+        await p.size(1440, 900);
+        // Set up by the real one (Tynn #1462). The network is cut, so its sign-in then fails, and what was typed stands there to be put right.
+        const config = join(home, '.aws', 'config');
+        check(!existsSync(config), '12-control-this-machine-has-no-aws-profile-at-all');
+        network('cut');
+        await setUpNames(FAILED, SET_UP);
+        await click(`${FAILED} [data-action="account-set-up-profile"]`);
+        const after = await reads(FAILED, /did not sign New cloud in/, 6 * 60_000);
+        const wrote = existsSync(config) ? readFileSync(config, 'utf8').replace(/\r/g, '') : '';
+        const lined = (values) => Object.entries(values).map(([name, value]) => `${name} = ${value}`);
+        check(wrote.split('\n').filter((l) => l.trim() !== '').join('\n') === ['[sso-session genie-example-new]', ...lined(signInOf), '[profile example-new]', ...lined(profileOf('example-new'))].join('\n'), '12-amazons-own-program-wrote-the-profile-and-its-sign-in-and-nothing-else', wrote);
+        check(after !== null && await p.evaluate((s) => document.querySelector(s)?.value, `${FAILED} input[data-cloud-field="role"]`) === SET_UP.role, '12-a-sign-in-that-fails-then-gives-them-back', after ?? await text(p, CLAUDE));
+        await pictures('12e-sign-in-failed-after-set-up', FAILED);
+        network('carries');
+        await dismiss();
 
-    check(await form('vertex', 'New cloud', { project: 'example-project', region: 'us-east5' }) && await signIn(), '13-google-asked');
-    await reads(FAILED, /Install the Google Cloud CLI/, 60_000);
-    await click(INSTALL);
-    const REAL = `${CLAUDE} [data-sign-in-pending]`;
-    check(await has(p, `${REAL} [data-sign-in-code] input`, 10 * 60_000), '13-really-installed-googles-own-sign-in-asks-for-its-code', await text(p, REAL) ?? await text(p, FAILED));
-    check(running(['application-default', 'login', 'gcloud']).length > 0, '13-control-googles-program-runs');
-    await click(`${REAL} [data-action="sign-in-cancel"]`);
-    check(await until(async () => running(['application-default', 'login', 'gcloud']).length === 0, 20_000), '13-cancel-ends-googles-program', running(['application-default', 'login', 'gcloud']).join(' | '));
+        check(await form('vertex', 'New cloud', { project: 'example-project', region: 'us-east5' }) && await signIn(), '13-google-asked');
+        await reads(FAILED, /Install the Google Cloud CLI/, 60_000);
+        await click(INSTALL);
+        const REAL = `${CLAUDE} [data-sign-in-pending]`;
+        check(await has(p, `${REAL} [data-sign-in-code] input`, 10 * 60_000), '13-really-installed-googles-own-sign-in-asks-for-its-code', await text(p, REAL) ?? await text(p, FAILED));
+        check(running(['application-default', 'login', 'gcloud']).length > 0, '13-control-googles-program-runs');
+        await click(`${REAL} [data-action="sign-in-cancel"]`);
+        check(await until(async () => running(['application-default', 'login', 'gcloud']).length === 0, 20_000), '13-cancel-ends-googles-program', running(['application-default', 'login', 'gcloud']).join(' | '));
 
-    await go('#genie://settings/toolchain');
-    for (const [tool, name] of [['aws-cli', 'AWS CLI'], ['gcloud', 'Google Cloud CLI']]) {
-        check(await reads(`[data-tool-card="${tool}"]`, new RegExp(`${name}.*\\d+\\.\\d+\\.\\d+`), 180_000), `14-the-toolchain-has-a-row-for-the-${tool}`, await text(p, `[data-tool-card="${tool}"]`));
-        await pictures(`14-toolchain-${tool}`, `[data-tool-card="${tool}"]`);
+        await go('#genie://settings/toolchain');
+        for (const [tool, name] of [['aws-cli', 'AWS CLI'], ['gcloud', 'Google Cloud CLI']]) {
+            check(await reads(`[data-tool-card="${tool}"]`, new RegExp(`${name}.*\\d+\\.\\d+\\.\\d+`), 180_000), `14-the-toolchain-has-a-row-for-the-${tool}`, await text(p, `[data-tool-card="${tool}"]`));
+            await pictures(`14-toolchain-${tool}`, `[data-tool-card="${tool}"]`);
+        }
     }
     // 15. THE LOCK stays beside its button, whatever the width.
     const LOCK = '[data-tool-card] [data-install-note]';

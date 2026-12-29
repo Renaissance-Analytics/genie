@@ -8,6 +8,15 @@ export interface AccountIdentity {
     readonly plan: string | null;
 }
 
+export type AccountMethod = 'subscription' | 'console' | 'cloud' | 'key';
+/**
+ * An account Claude Code has no sign-in of its own for: on somebody's cloud (Tynn #752) or with an API key (Tynn #1452). Nobody asks it who is
+ * signed in there, and there are no limits to read.
+ */
+export const withoutSignIn = (account: { readonly method?: string | undefined; readonly cloud?: unknown }): boolean => account.cloud !== undefined || account.method === 'key';
+/** Who such an account pays, for a look at the settings that could change it; `null`: Claude Code's own sign-in says. */
+export const paysThrough = (account: Pick<AccountRecord, 'method' | 'cloud'> | undefined): CloudPlace | 'console' | null => account?.cloud ?? (account?.method === 'key' ? 'console' : null);
+
 export interface AccountRecord {
     readonly id: string;
     readonly provider: AcpProvider;
@@ -25,8 +34,8 @@ export interface AccountRecord {
      * A CODEX ACCOUNT OF ITS OWN (Tynn #1190) has one too, as its CODEX_HOME, and no method: Codex has one way to sign in here.
      */
     readonly configDir?: string;
-    /** What the person chose to sign in with there: a claude.ai subscription, or a Console login billed per token. */
-    readonly method?: 'subscription' | 'console' | 'cloud';
+    /** What the person chose to sign in with there: a claude.ai subscription, or a Console login billed per token. `key` (Tynn #1452): an API key, which is in the keychain and never here. */
+    readonly method?: AccountMethod;
     /** Where its models come from, with `method: 'cloud'` (Tynn #752): names of a place, never a key. */
     readonly cloud?: CloudPlace;
 }
@@ -35,7 +44,7 @@ export interface AccountRecord {
  * The home a provider runs in. R2 (Tynn #753): ONE home per provider, the provider's own normal one, never an environment of
  * Genie's making; this describes an account, it is not a launch input.
  */
-export type ProviderAccountHome = Pick<AccountRecord, 'provider' | 'home' | 'legacy' | 'configDir' | 'cloud'>;
+export type ProviderAccountHome = Pick<AccountRecord, 'provider' | 'home' | 'legacy' | 'configDir' | 'cloud'> & Partial<Pick<AccountRecord, 'method' | 'label'>>;
 
 /** S4 supplies ONLY fields returned by the provider's own status command. */
 export function accountLabel(email: string | null, ordinal: number): string {

@@ -1,5 +1,6 @@
 import { Button, Callout, Icon, Input, Modal, Select, Tabs, Textarea } from '@particle-academy/react-fancy';
 import { useState, type FormEvent, type ReactNode } from 'react';
+import { NewerValue, sentFrom, sentOn, useFormHere, useKeptOvers } from '../kept-forms.js';
 import type { LiveState } from '../../core/tynn-board.js';
 import { FEATURES_FORMS, REPOSITORY_KINDS, REPOSITORY_PATTERNS, type DomainRow, type FeatureRow, type FeaturesTab, type FeaturesView, type RepositoryRow } from '../../core/tynn-features.js';
 import type { TynnPageActionInput, TynnPageState } from '../../core/tynn-pages.js';
@@ -214,36 +215,38 @@ export interface TynnFeaturesFormProps {
 
 /** The web form for a feature, a domain or a repository, with its fields and limits (workspace-ux `features.data.forms`). */
 export function TynnFeaturesForm({ kind, row, view, container = false, onSubmit, onCancel, onDelete }: TynnFeaturesFormProps) {
-    const [values, setValues] = useState<Record<string, string>>(() => initialValues(kind, row, container));
+    const form = useFormHere(kind, row?.id ?? (container ? 'container' : ''));
+    const initial = initialValues(kind, row, container), over = useKeptOvers<string>(form, initial);
+    const values: Record<string, string> = Object.fromEntries(Object.keys(initial).map((name) => [name, over(name).value]));
     const [confirming, setConfirming] = useState(false);
-    const set = (field: string) => (v: string) => setValues((x) => ({ ...x, [field]: v }));
-    const field = (name: string) => ({ 'data-features-field': name, value: values[name] ?? '', onValueChange: set(name) });
+    const field = (name: string) => ({ 'data-features-field': name, value: values[name] ?? '', onValueChange: over(name).put });
+    const newer = (name: string) => <NewerValue over={over(name)} />;
     const max = (FEATURES_FORMS[kind].max as Readonly<Record<string, number>>);
-    const submit = (e: FormEvent) => { e.preventDefault(); onSubmit(values); };
+    const submit = (e: FormEvent) => { e.preventDefault(); onSubmit(sentFrom(form, values)); };
     const isNew = row === null;
     const submitLabel = isNew ? (kind === 'repository' ? 'Add repository' : `Create ${NOUN[kind]}`) : 'Save';
     return (
         <form onSubmit={submit} data-features-form={kind} className="flex flex-col gap-3">
             {kind === 'feature' ? (
                 <>
-                    <Input label="Title" description="Short: at most 24 characters (drives the slug)." maxLength={max.title} required {...field('title')} />
-                    <Textarea label="Description" rows={4} required {...field('description')} />
-                    <Select label="Domain" list={[{ value: '', label: 'No domain' }, ...view.domains.map((d) => ({ value: d.id, label: d.name }))]} {...field('domain_id')} />
-                    <Input label="Docs URL (optional)" placeholder="https://…" {...field('docs_url')} />
+                    <Input label="Title" description="Short: at most 24 characters (drives the slug)." maxLength={max.title} required {...field('title')} />{newer('title')}
+                    <Textarea label="Description" rows={4} required {...field('description')} />{newer('description')}
+                    <Select label="Domain" list={[{ value: '', label: 'No domain' }, ...view.domains.map((d) => ({ value: d.id, label: d.name }))]} {...field('domain_id')} />{newer('domain_id')}
+                    <Input label="Docs URL (optional)" placeholder="https://…" {...field('docs_url')} />{newer('docs_url')}
                 </>
             ) : kind === 'domain' ? (
                 <>
-                    <Input label="Name" description="Short: at most 24 characters (drives the slug)." maxLength={max.name} required {...field('name')} />
-                    <Textarea label="Description (optional)" rows={3} {...field('description')} />
+                    <Input label="Name" description="Short: at most 24 characters (drives the slug)." maxLength={max.name} required {...field('name')} />{newer('name')}
+                    <Textarea label="Description (optional)" rows={3} {...field('description')} />{newer('description')}
                 </>
             ) : (
                 <>
-                    <Input label="Repository URL" placeholder="https://github.com/owner/repo" required {...field('url')} />
+                    <Input label="Repository URL" placeholder="https://github.com/owner/repo" required {...field('url')} />{newer('url')}
                     <div className="grid gap-3 sm:grid-cols-2">
-                        <Select label="Kind" description="Products get a version line; the container repo does not." list={REPOSITORY_KINDS.map((k) => ({ value: k.value, label: k.label }))} {...field('kind')} />
-                        {values.kind !== 'envelope' ? <Select label="Versioning pattern" description="This product's own release cycle." list={REPOSITORY_PATTERNS.map((p) => ({ value: p.value, label: p.label }))} {...field('versioning_pattern')} /> : null}
+                        <Select label="Kind" description="Products get a version line; the container repo does not." list={REPOSITORY_KINDS.map((k) => ({ value: k.value, label: k.label }))} {...field('kind')} />{newer('kind')}
+                        {values.kind !== 'envelope' ? <div><Select label="Versioning pattern" description="This product's own release cycle." list={REPOSITORY_PATTERNS.map((p) => ({ value: p.value, label: p.label }))} {...field('versioning_pattern')} />{newer('versioning_pattern')}</div> : null}
                     </div>
-                    <Input label="Default branch" placeholder="main" {...field('default_branch')} />
+                    <Input label="Default branch" placeholder="main" {...field('default_branch')} />{newer('default_branch')}
                 </>
             )}
             <div className="flex items-center gap-2">
@@ -257,7 +260,7 @@ export function TynnFeaturesForm({ kind, row, view, container = false, onSubmit,
                     ) : <Button type="button" size="xs" variant="ghost" color="red" icon="trash-2" data-features-delete="" onClick={() => setConfirming(true)}>{DELETE_WORDS[kind].label}</Button>
                 ) : null}
                 <span className="flex-1" />
-                <Button type="button" size="sm" variant="ghost" onClick={onCancel}>Cancel</Button>
+                <Button type="button" size="sm" variant="ghost" onClick={() => { form.drop(); onCancel(); }}>Cancel</Button>
                 <Button type="submit" size="sm" data-tynn-submit="">{submitLabel}</Button>
             </div>
         </form>
@@ -284,7 +287,7 @@ export function TynnFeaturesPanel({ state, onAct, onRetry, live, initialTab = 'f
     const submit = (body: Record<string, string>) => {
         if (!editing) return;
         const action = `${editing.kind}.${editing.row ? 'update' : 'create'}`;
-        onAct({ action, ...(editing.row ? { id: editing.row.id } : {}), body });
+        onAct(sentOn(body, { action, ...(editing.row ? { id: editing.row.id } : {}), body }));
         close();
     };
     const remove = () => {

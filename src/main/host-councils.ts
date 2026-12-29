@@ -12,7 +12,7 @@ import { runtimeDir } from './paths.js';
  */
 export interface HostCouncilsOptions extends Omit<CouncilPorts, 'file' | 'log' | 'keychain' | 'changed' | 'proofs'>, Omit<DeskPorts, 'store'> {
     readonly home: string;
-    /** How the person is checked (Tynn #1193). Without it nothing that needs a proof can be done. */
+    /** How the person is checked (owner-check.ts, Tynn #1193). Without it nothing that needs a proof can be done. */
     readonly ownerCheck?: OwnerCheck;
     log(line: string): void;
 }
