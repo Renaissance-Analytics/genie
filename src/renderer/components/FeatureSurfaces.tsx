@@ -1309,7 +1309,7 @@ export function ToolchainUpdateWarning({ warning, busy, onAction }: { warning: N
 }
 
 /** One row's state in a "Check for updates" run (Tynn #714): an icon and a word, the reason when it failed. */
-export function CheckStateMark({ tool, check }: { tool: string; check: ToolCheckState }) {
+export function CheckStateMark({ tool, check, corner = false }: { tool: string; check: ToolCheckState; corner?: boolean }) {
     const look = {
         waiting: { icon: 'circle', word: 'Waiting', tone: 'text-[var(--fg-4)]' },
         checking: { icon: 'loader-circle', word: 'Checking', tone: 'text-[var(--fg-3)]' },
@@ -1317,6 +1317,14 @@ export function CheckStateMark({ tool, check }: { tool: string; check: ToolCheck
         'update-available': { icon: 'circle-arrow-up', word: 'Update available', tone: 'text-[var(--warning)]' },
         failed: { icon: 'circle-x', word: 'Failed', tone: 'text-[var(--danger)]' },
     }[check.state];
+    // ON A CARD, IN ITS CORNER (Tynn #1522): a line of its own made each card taller as the check reached it, and moved those below.
+    if (corner) {
+        return (
+            <span data-check-state={check.state} data-check-tool={tool} title={look.word} className={`absolute right-3 top-1.5 grid place-items-center @min-[440px]:top-3 @min-[440px]:size-5 ${look.tone}`}>
+                <Icon name={look.icon} size="xs" {...(check.state === 'checking' ? { className: 'animate-spin' } : {})} /><span className="sr-only">{look.word}</span>
+            </span>
+        );
+    }
     return (
         <span data-check-state={check.state} data-check-tool={tool} className={`inline-flex items-center gap-1 text-xs ${look.tone}`}>
             <Icon name={look.icon} size="xs" {...(check.state === 'checking' ? { className: 'animate-spin' } : {})} />
@@ -1338,11 +1346,11 @@ export function ToolchainCheckBar({ tc, busy, onAction }: { tc: ToolchainData | 
                 {at === null ? 'Not checked yet' : `Checked ${agoText(at, Date.now())}`}
             </span>
             {running ? (
-                <ActButton size="xs" type="button" color="red" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap @min-[540px]:min-w-32" data-action="toolchain-check-stop" aria-label="Stop" title="Stop the check" ask={{ kind: 'toolchain.stopCheck' }} onAction={onAction}>
+                <ActButton size="xs" type="button" color="red" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap @min-[540px]:min-w-36" data-action="toolchain-check-stop" aria-label="Stop" title="Stop the check" ask={{ kind: 'toolchain.stopCheck' }} onAction={onAction}>
                     <Icon name="square" size="xs" /><span className="hidden @min-[540px]:inline">Stop</span>
                 </ActButton>
             ) : (
-                <ActButton size="xs" type="button" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap @min-[540px]:min-w-32" data-action="toolchain-check-updates" aria-label="Check for updates" title={at === null ? 'Not checked yet' : `Checked ${agoText(at, Date.now())}`} disabled={busy} ask={{ kind: 'toolchain.checkUpdates' }} onAction={onAction}>
+                <ActButton size="xs" type="button" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap @min-[540px]:min-w-36" data-action="toolchain-check-updates" aria-label="Check for updates" title={at === null ? 'Not checked yet' : `Checked ${agoText(at, Date.now())}`} disabled={busy} ask={{ kind: 'toolchain.checkUpdates' }} onAction={onAction}>
                     <Icon name="refresh-cw" size="xs" /><span className="hidden @min-[540px]:inline">Check for updates</span>
                 </ActButton>
             )}
@@ -1478,7 +1486,7 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
                         </Button>
                     ) : null}
                     <ToolchainCheckBar tc={tc} busy={busy !== null} onAction={onAction} />
-                    <ActButton size="xs" type="button" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap @min-[540px]:min-w-32" aria-label="Check and repair" title="Check and repair" disabled={busy !== null} ask={{ kind: 'toolchain.repair' }} onAction={onAction}>
+                    <ActButton size="xs" type="button" labelClassName="contents" className="shrink-0 gap-1.5 whitespace-nowrap @min-[540px]:min-w-36" aria-label="Check and repair" title="Check and repair" disabled={busy !== null} ask={{ kind: 'toolchain.repair' }} onAction={onAction}>
                         <Icon name="stethoscope" size="xs" /><span className="hidden @min-[540px]:inline">Check and repair</span>
                     </ActButton>
                 </div>
@@ -1497,7 +1505,6 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
                         ))}
                         {problems.length > 0 ? <ProblemsStrip problems={problems} busy={running} onAction={onAction} onOpen={setChosen} /> : null}
                         {machinePath}
-                        {tally.notLooked.length > 0 ? <p data-not-looked={tally.notLooked.length} className="mx-4 mt-3 text-xs text-[var(--fg-3)] @min-[440px]:mx-6">{`Could not look for newer versions of ${tally.notLooked.length === 1 ? tally.notLooked[0] : `${tally.notLooked.length} tools`}.`}</p> : null}
                         {groups.map((g) => (
                             <section key={g.group} data-card-group={g.group} className="px-4 @min-[440px]:px-6">
                                 <h3 className="mb-2 mt-4 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--fg-3)]">
@@ -1524,6 +1531,8 @@ export function ToolchainSurface({ data, onAction: act, selected: initial }: Sur
                                 </ul>
                             </section>
                         ))}
+                        {/* Below the cards (Tynn #1522): it comes and goes with each answer, and moves none of them. */}
+                        {tally.notLooked.length > 0 ? <p data-not-looked={tally.notLooked.length} className="mx-4 mt-3 text-xs text-[var(--fg-3)] @min-[440px]:mx-6">{`Could not look for newer versions of ${tally.notLooked.length === 1 ? tally.notLooked[0] : `${tally.notLooked.length} tools`}.`}</p> : null}
                         <ActivityFeed tc={tc} />
                     </div>
                     {selectedCard ? (
@@ -1862,7 +1871,7 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
                     <InUse card={card} />
                 </span>
             </Button>
-            <CardStatus card={card} />
+            {check && check.state !== 'failed' && (card.state !== 'problem' || check.state === 'waiting' || check.state === 'checking') ? <CheckStateMark tool={t?.tool ?? card.key} check={check} corner /> : <CardStatus card={card} />}
             {others.length > 0 ? (
                 <span data-version-chips={card.key} className="hidden flex-wrap items-center gap-1 text-[11px] text-[var(--fg-3)] @min-[440px]:flex">
                     <span>Also</span>
@@ -1875,7 +1884,7 @@ export function ToolCardView({ card, selected, busy, updating, updated, refusal,
                 <span data-tool-copies={t.tool} title={`Used: ${t.copies!.path}\nOthers:\n${t.copies!.others.join('\n')}`} className="w-full text-[11px] text-[var(--fg-3)]">{copiesWords(t.copies)}</span>
             ) : null}
             {/* One that could not be checked says so above, and why below. */}
-            {check && !(check.state === 'failed' && (t?.unchecked || (card.looked && check.reason === COULD_NOT_LOOK))) ? <CheckStateMark tool={t?.tool ?? card.key} check={check} /> : null}
+            {check?.state === 'failed' && !(t?.unchecked || (card.looked && check.reason === COULD_NOT_LOOK)) ? <CheckStateMark tool={t?.tool ?? card.key} check={check} /> : null}
             {/* A SECURITY UPDATE is not a badge colour away from "update available" (PHP2Shell, 2026-10-22): the danger colour, and the advisory in words. */}
             {t?.tone === 'security-update' ? <span data-tool-security={t.tool} className="self-start rounded-md bg-[var(--danger)] px-1.5 py-0.5 text-xs font-medium text-white">{toneLabel(t.tone, t.noFixes)}</span> : null}
             {t?.advisory ? <span data-tool-advisory={t.tool} className="w-full text-xs text-[var(--danger)]">{t.advisory}</span> : null}
