@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { elevationPromptEvent, type ElevationPromptEvent } from '../src/core/elevation.js';
 import { classifyDataPath } from '../src/main/data-root.js';
 import { ElevationBroker } from '../src/main/elevation-broker.js';
@@ -108,6 +108,46 @@ describe('Linux: this account’s password, by the system’s own helper', () =>
         m.answers.length = 0; m.type(RIGHT);
         expect(await why(m.start().ask(ASK))).toContain('Too many wrong passwords');
         expect(m.ran).toHaveLength(TRIES);
+    });
+
+    it('FIVE WRONG TRIES AND NO MORE: closing the question and opening it again gives none back, nor does a second window, nor Genie started again', async () => {
+        expect(TRIES).toBe(5);
+        const m = machine(), two = { ...HERE, connectionId: 'conn_2' };
+        let proofs = new OwnerProofs(m.start());
+        const left: string[] = [];
+        // One wrong try, then the question is closed; every other time from the second window, the last two after a new start of Genie.
+        for (let i = 0; i < 4; i += 1) {
+            if (i === 2) proofs = new OwnerProofs(m.start());
+            m.type(WRONG);
+            expect(await why(proofs.prove(ACT, i % 2 ? two : HERE, 'x', READS))).toBe('you cancelled');
+            left.push(m.asked.at(-1)!.question.retry ?? '');
+            // Opened and closed with nothing typed: it takes none and gives none back.
+            await why(proofs.prove(ACT, HERE, 'x', READS));
+        }
+        expect(left).toEqual([4, 3, 2].map((n) => `That password was not accepted. ${n} tries left`).concat('That password was not accepted. 1 try left'));
+        m.type(WRONG);
+        expect(await why(proofs.prove(ACT, two, 'x', READS))).toContain('Too many wrong passwords');
+        m.type(RIGHT);
+        for (const by of [HERE, two]) expect(await why(proofs.prove(ACT, by, 'x', READS))).toContain('Too many wrong passwords');
+        expect(m.ran.map((r) => r.password)).toEqual([WRONG, WRONG, WRONG, WRONG, WRONG]);
+    });
+
+    it('TWO WINDOWS AT ONCE: while one is asked the other is refused, so the tries cannot be made side by side', async () => {
+        const m = machine();
+        let go!: () => void;
+        const held = new Promise<void>((resolve) => { go = resolve; });
+        m.during(() => held);
+        const proofs = new OwnerProofs(m.start());
+        m.type(WRONG);
+        const first = why(proofs.prove(ACT, HERE, 'x', READS));
+        await vi.waitFor(() => { expect(m.ran).toHaveLength(1); });
+        const second = await why(proofs.prove(ACT, { ...HERE, connectionId: 'conn_2' }, 'x', READS));
+        go();
+        await first;
+        expect(second).toMatch(/already asking/);
+        expect(new Set(m.asked.map((a) => a.by.connectionId))).toEqual(new Set([HERE.connectionId]));
+        // The one wrong try, and this one.
+        expect((await new OwnerTries(m.file, () => m.at.now).begin()).left).toBe(TRIES - 2);
     });
 
     it('A TRY COUNTS BEFORE IT IS CHECKED: Genie ended while the helper ran does not give it back', async () => {
