@@ -1,11 +1,12 @@
 import { Agent as SlideAgent } from '@particle-academy/dark-slide';
 import { Agent as SheetAgent } from '@particle-academy/holy-sheet';
-import { copyFile, mkdir, writeFile } from 'node:fs/promises';
+import { copyFile, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { BOARD_DIR, BOARD_INDEX, addPost, addReply, artboardItemRoute, nextVersionNumber, postStatus, questionOutcomeWords, trailOf, versionFile, type BoardPost, type PostKind } from '../core/artboard.js';
 import { bridgeAccess, type PluginManifest } from '../core/plugins.js';
 import { changeBoardIndex, readBoardIndex } from './artboard-index.js';
 import type { RunResult } from './plugin-runner.js';
+import { makeFolders } from './workspace-folder.js';
 
 /**
  * THE OFFICIAL PLUGINS' TOOLS, RUN INSIDE GENIE (beta.33 item 14; Genie 1 main/plugins/official.ts PRESENTATION_TOOLS /
@@ -45,7 +46,7 @@ function guarded(input: OfficialToolInput, rel: string): { ok: true; full: strin
 async function write(input: OfficialToolInput, rel: string, bytes: Uint8Array | string): Promise<{ ok: true; rel: string; bytes: number } | { ok: false; reason: string }> {
     const g = guarded(input, rel);
     if (!g.ok) return g;
-    await mkdir(dirname(g.full), { recursive: true });
+    await makeFolders(input.caller.workspacePath, dirname(g.full));
     await writeFile(g.full, bytes);
     return { ok: true, rel: g.rel, bytes: typeof bytes === 'string' ? Buffer.byteLength(bytes) : bytes.length };
 }
@@ -182,7 +183,7 @@ async function postToBoard(input: OfficialToolInput): Promise<RunResult> {
         const target = guarded(input, `${BOARD_DIR}/${file}`);
         if (!target.ok) return refuse(target.reason);
         // COPIED, not referenced: the reviewer still sees what was posted after the agent rewrites its own output.
-        await mkdir(dirname(target.full), { recursive: true });
+        await makeFolders(root, dirname(target.full));
         await copyFile(source.full, target.full);
     }
     // OPT-IN (genie#1275): only `askVerdict: true` asks. Written explicitly either way — on disk an absent field means a

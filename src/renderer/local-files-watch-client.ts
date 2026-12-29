@@ -31,6 +31,12 @@ export function localFilesWatchClient(port: {
             group.git = state.gitRevision; group.tree = tree ?? null;
         }
         group.revision = state.revision;
+        // A batch that names no path: anything may be different (Tynn #1490). Told as a change with no paths, apart from git's answer.
+        if (event.paths?.length === 0) {
+            delete event.paths;
+            for (const listener of changes) listener(id);
+            for (const view of group.views) view.listener({});
+        }
         if (event.paths) for (const listener of changes) listener(id, event.paths);
         if (event.paths || event.git) for (const view of group.views) view.listener(event);
     };

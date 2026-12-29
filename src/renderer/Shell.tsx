@@ -203,7 +203,7 @@ export interface ShellProps {
     /** The fault's fix: the host's folder picker and the manifest write. Absent = the registry door. */
     onLocateRepo?: ((workspaceId: string, repo: string, theirs: Theirs) => unknown) | undefined;
     /** "Locate folder" on a workspace whose own folder is not there (host split P7). Absent = the button does nothing. */
-    onLocateFolder?: ((workspaceId: string) => void) | undefined;
+    onLocateFolder?: ((workspaceId: string, theirs: Theirs) => unknown) | undefined;
     /** Which surfaces this build renders. The rail's rows are DERIVED from it, not parallel. */
     servable: readonly Surface[];
     /** The agent the route names, when it names one. `null` while loading or if unknown. */
@@ -1455,6 +1455,7 @@ function ShellBody({
                         <ErrorBoundary surface="Workspace" resetKeys={[parsed.workspaceId]}>
                         <Workspace
                             key={parsed.workspaceId}
+                            missing={workspaceFaults?.[parsed.workspaceId]?.kind === 'folder' ? (scoped || readOnly || !onLocateFolder ? {} : { onLocate: (theirs) => onLocateFolder(parsed.workspaceId, theirs) }) : null}
                             trustStep={features.trust?.find((row) => row.workspaceId === parsed.workspaceId) ?? null}
                             onTrust={scoped || readOnly ? undefined : () => Promise.resolve(onFeature({ kind: 'workspace.trust', workspaceId: parsed.workspaceId, workspacePath: workspaceFor(parsed.workspaceId)!.path }))}
                             // Offered once the trust steps are known (so a workspace not read yet is not offered an Untrust).

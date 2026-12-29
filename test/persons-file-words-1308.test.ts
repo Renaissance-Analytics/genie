@@ -88,9 +88,9 @@ describe('what the person reads, and what the log says', () => {
         expect([readFileSync(file(), 'utf8'), readdirSync(ws)]).toEqual(['secret.key\n', ['.gitignore']]);
     });
 
-    it('its folder cannot be made: in words too', async () => {
-        hook.fail.set('mkdir', { code: 'ENOSPC', syscall: 'mkdir' });
-        expect(await reason(changePersonsFile(ws, join(ws, 'made', 'RULES.md'), () => 'x'))).toBe(`RULES.md could not be written ${FULL}. Genie left it as it is.`);
+    it('its folder is not there: in words too, and none is made for it (Tynn #1490)', async () => {
+        expect(await reason(changePersonsFile(ws, join(ws, 'made', 'RULES.md'), () => 'x'))).toBe('RULES.md could not be written. Genie left it as it is.');
+        expect(readdirSync(ws)).not.toContain('made');
     });
 
     it('for a caller that cannot wait: a folder in its place has no code in its words', () => {
