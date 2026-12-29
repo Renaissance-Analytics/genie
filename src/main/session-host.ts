@@ -41,6 +41,7 @@ import { skillPolicyOptions } from '../core/agent-skill-switches.js';
 import { CLAUDE_COMMAND_TOOLS } from '../core/claude-tools.js';
 import { addedWords, bypassOffWords, CHANGE_WAITS, CUT_BY_SETTING, CUT_BY_UNTRUST, GUARD_MISSING, heldWords, LOOK_FAILED, MAY_STILL_RUN, NOT_ENDED, notStartedAgain, notStartedWords, OUTSIDE_MAY_RUN, overrideWords, pluginsLeftOutWords, ownInsideWords, type PluginSeen, projectLeftOutWords, RELOAD_NOT_SENT, reloadsPlugins, STARTING_AGAIN, startsLater, startsWithoutWords, withoutProjectWords, WORK_STOPPED } from '../core/plugin-words.js';
 import { withToolSetting } from './tool-setting.js';
+import { sayingFailedStart } from './failed-start.js';
 import { keptPlugin, ownModule, ownPluginInside, personsForGuard, projectForGuard, workspacePlugin, type PersonsPlugins, type PluginLook, type ProjectPlugins } from './workspace-plugins.js';
 import { droppedWords, pluginOptions, SHELL_BLOCK_MISSING, shellPolicyWords, type PluginOptions } from '../core/plugin-guard.js';
 import { NO_POLICY, type AdministratorsPolicy } from './admin-policy.js';
@@ -701,15 +702,17 @@ export const realDriverFor: DriverFor = (record, cwd, resumeSessionId, extras) =
                 // The driver ends a session that loads a plugin it was told nothing of (Tynn #1192), so no start may leave the lists out.
                 if (driverHasGuard() && !unasked && extras?.plugins === undefined) throw new Error('This start names no plugin lists for the driver.');
                 const { permissionPrompts, ...plain } = claudeOptionsFor(onCloud(record, extras?.account), cwd, resumeSessionId), mode = gate.launch(unasked ? 'bare' : extras?.untrusted ? 'block' : undefined);
-                return new ClaudeDriver({ ...plain, ...(unasked ? {} : permissionPromptsWith(permissionPrompts.tools, mode, extras?.plugins)), ...cloudLaunchOptions(place, launch), ...claudeDriverAccountOptions(extras?.account, process.env, key?.()), ...claudeTrustOptions(own), ...mcp, ...mcpPolicyOptions(record, extras?.mcpServers ?? [], extras?.workspaceMcpOff ?? []), ...skillPolicyOptions('claude', record) }, driverEvents(withToolSetting(covered(options.events), {
-                cwd,
-                home: userHome(),
-                root: genieRoot(),
-                configDir: claudeLaunchConfigDir(extras?.account ?? {}) ?? join(userHome(), '.claude'),
-                pluginDirs: own ? [own.pluginDir] : [],
-                since: Date.now(),
-                ...(extras?.later ? { later: true } : {}),
-            }, gate)));
+                const launched = (events: DriverEvents): ClaudeDriver => new ClaudeDriver({ ...plain, ...(unasked ? {} : permissionPromptsWith(permissionPrompts.tools, mode, extras?.plugins)), ...cloudLaunchOptions(place, launch), ...claudeDriverAccountOptions(extras?.account, process.env, key?.()), ...claudeTrustOptions(own), ...mcp, ...mcpPolicyOptions(record, extras?.mcpServers ?? [], extras?.workspaceMcpOff ?? []), ...skillPolicyOptions('claude', record) }, driverEvents(events));
+                const events = withToolSetting(covered(options.events), {
+                    cwd,
+                    home: userHome(),
+                    root: genieRoot(),
+                    configDir: claudeLaunchConfigDir(extras?.account ?? {}) ?? join(userHome(), '.claude'),
+                    pluginDirs: own ? [own.pluginDir] : [],
+                    since: Date.now(),
+                    ...(extras?.later ? { later: true } : {}),
+                }, gate);
+                return unasked ? sayingFailedStart(events, launched) : launched(events);
             };
 
         case 'codex':
