@@ -494,7 +494,8 @@ export class HostFeatures {
 
     /**
      * What an action read or changed of this machine's tools is every window's (Tynn #1066, #1237): the rows it changed, over the newest
-     * there are. What two changed at once is read again.
+     * there are. What two changed at once is read again. Told once, with all of it in:
+     * the rows and what stands above them come in one picture (Tynn #1522).
      */
     #toolchainChanged(change: FeatureChange): void {
         const { state, langs, tools } = withChange({ ...emptyState(), ...this.#shared, ...this.#toolFacts }, change);
@@ -774,7 +775,8 @@ export class HostFeatures {
         // A first repair can start before a scan. Read the owner's actual tools for its live row, never invent an empty scan.
         if ((this.#work.size > 0 || this.#busy.size > 0) && this.#toolFacts.toolStatuses === null && this.ports.machine?.effects.toolchain) {
             const tc = this.ports.machine.effects.toolchain;
-            this.#progressProbe ??= tc.probe().then(tools => {
+            this.#progressProbe ??= Promise.all([tc.probe(), tc.machinePath?.status()]).then(([tools, machinePath]) => {
+                if (machinePath && !this.#shared.toolchainMachinePath) this.#shared = { ...this.#shared, toolchainMachinePath: machinePath };
                 if (!this.#closed && this.#toolFacts.toolStatuses === null) { this.#toolFacts = { toolStatuses: tools, toolchainCheckedAt: tc.now() }; this.#toolsRead(tools); }
             }).finally(() => { this.#progressProbe = null; });
             await this.#progressProbe;
@@ -816,7 +818,9 @@ function needsPresentation(action: FeatureAction): boolean {
         || ((action.kind === 'deck.answer' || action.kind === 'deck.answerForm') && typeof action.item?.id === 'string' && action.item.id.startsWith(MAIN_ERROR_DECK_PREFIX));
 }
 
-const SHARED_TOOLCHAIN = ['toolchainPhp', 'toolchainNode', 'toolchainGo', 'toolchainPython', 'toolchainDotnet', 'toolchainRust', 'toolchainRuby', 'toolchainJava', 'toolchainDefaults', 'toolchainKept', 'toolchainComposer', 'toolchainPlaywright'] as const;
+const SHARED_TOOLCHAIN = ['toolchainPhp', 'toolchainNode', 'toolchainGo', 'toolchainPython', 'toolchainDotnet', 'toolchainRust', 'toolchainRuby', 'toolchainJava', 'toolchainDefaults', 'toolchainKept', 'toolchainComposer', 'toolchainPlaywright',
+    // Facts of the machine as well: missing from what is sent to every window, they went from the page at each word from the host and came back above its cards (Tynn #1522).
+    'toolchainMachinePath', 'toolchainInstalls'] as const;
 export type SharedToolchain = Partial<Pick<FeatureState, (typeof SHARED_TOOLCHAIN)[number]>>;
 
 /** A caller's state with the host's newest lists in place of its own, for each the host has one of (Tynn #1066, #1237). */

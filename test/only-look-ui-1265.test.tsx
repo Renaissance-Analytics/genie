@@ -198,6 +198,26 @@ describe('switched while the window is open', () => {
         expect(document.body.textContent).toContain(`${empty} ${add}`);
     });
 
+    /** Tynn #1522: a host of an earlier version, or the moment before View reaches the page, still has all of it. */
+    it('Settings, Toolchain: no Install, and nothing to change in the person’s own files', async () => {
+        const missing = (tool: string) => ({ tool, installed: null, latest: null, tone: 'not-installed', source: null });
+        const install = { label: 'pacman -S (as administrator)', elevated: true };
+        const toolchain = {
+            tools: [missing('php'), missing('docker'), missing('git')], checkedAt: 1, defaults: { php: null, node: null, go: null, python: null, dotnet: null, rust: null, ruby: null, java: null },
+            installs: { php: install, docker: install, git: install }, php: { managed: [], system: null, available: [{ version: '8.5.12', installed: false }] },
+            machinePath: { applied: false, where: [], entries: ['/h/tc/bin'], targets: ['/h/.profile'] },
+        };
+        const with_ = { ...features, toolchain } as unknown as FeatureData;
+        const offered = () => document.body.querySelectorAll('[data-action="toolchain-install"], [data-card-primary="install"], [data-machine-path]').length;
+        await render(shell('genie://settings/toolchain', 'control', WORKSTATION, { features: with_ }));
+        expect(offered(), 'CONTROL: with Control they are offered').toBeGreaterThan(3);
+        for (const how of ['view', 'link', 'locked'] as const) {
+            await render(shell('genie://settings/toolchain', how, WORKSTATION, { features: with_ }));
+            expect(document.body.querySelectorAll('[data-tool-card]').length, `${how}: the tools are there`).toBeGreaterThan(2);
+            expect(offered(), how).toBe(0);
+        }
+    });
+
     it('the badge says what this window may do', async () => {
         for (const [how, words] of [['view', 'view only'], ['link', 'read only'], ['locked', 'changes blocked']] as const) {
             await render(shell('genie://dashboard', how));

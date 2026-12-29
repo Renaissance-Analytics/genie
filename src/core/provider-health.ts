@@ -138,6 +138,9 @@ export const couldNotCheck = (provider: string, why: string): UncheckedProvider 
 /** Whether the CLI was seen to run: a `no-answer` one is there and was not. */
 export const cliAnswers = (health: Pick<ProviderHealth, 'installed' | 'fault'>): boolean => health.installed && health.fault !== 'no-answer';
 
+/** Why a CLI that is there does not run at all, in words; `null` when it runs, is not there, or did not answer yet. */
+export const cannotRunWords = (health: Pick<ProviderHealth, 'installed' | 'fault' | 'words'>): string | null => (health.installed || health.fault === 'missing' ? null : health.words);
+
 /** The verdict, from what was measured. Never claims what was not measured: an unanswered status call is `signedIn: null`. */
 export function judgeProviderHealth(input: ProviderHealthInput): ProviderHealth {
     const name = providerName(input.provider);

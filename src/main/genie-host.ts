@@ -232,7 +232,7 @@ import { restoresAtBoot } from './boot-restore-owner.js';
 import { MAKE_UP_WAIT_MS, UpdateHold } from './update-hold.js';
 import { restoreAfterRelaunch } from './relaunch-restore.js';
 import { RESTORE_GAP_MS, RESUME_AFTER_CALLED_OFF, RESUME_AFTER_RESTART } from '../core/upgrade-drain.js';
-import { providerName } from '../core/provider-health.js';
+import { cannotRunWords, providerName } from '../core/provider-health.js';
 import { FilesWatchHub } from './files-watch-hub.js';
 import { workerWatchSource } from './files-watch-worker.js';
 import { openHostKeychain, type HostKeychain } from './host-keychain.js';
@@ -2362,6 +2362,7 @@ async function main(): Promise<void> {
         const measure = () => measureProvider(provider);
         const health = own ? await measure() : await cliReadings.run(provider, measure, readingFolder(accounts.activeFor(provider)));
         hostForNotes?.cliMeasured(provider);
+        hostForNotes?.cliRuns(provider, cannotRunWords(health));
         void readIdentity(provider);
         return health;
     }, say);
@@ -2788,6 +2789,8 @@ async function main(): Promise<void> {
         onMovesChanged: () => { accountsChangedNow?.(); accountStays.changed(); },
         // An agent held on the limit, or let go (Tynn #1089): the active-out rule looks again.
         onHeldChanged: () => { checkActiveOut(); },
+        // Its CLI may be what does not run (Tynn #1525): checked now, and the last check's finding is said meanwhile.
+        startUnexplained: (provider) => { void providerHealth.refresh(provider); return providerHealth.problem(provider); },
         // A cloud account whose sign-in has run out says so on its card (Tynn #1462), and so does a key that was refused (Tynn #1452).
         onTurnSignIn: (account, signedIn, startedAt) => { refusedSignIns.turned(account, signedIn); accountKeys.turned(account, signedIn, startedAt); },
         accountKey: (account) => accountKeys.forLaunch(account),
