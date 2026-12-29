@@ -89,17 +89,18 @@ const playIs = (p, is, ms) => until(async () => { const s = await play(p); retur
 /** NOTHING MOVES WHILE A TOOL IS AT WORK (Tynn #1522): where the rows of Node's panel stand, from its top; and how high each card is, at each width. */
 const rowsAt = (p) => p.evaluate(() => { const top = document.querySelector('[data-toolchain-panel="node"]')?.getBoundingClientRect().top ?? 0; return Object.fromEntries([...document.querySelectorAll('[data-toolchain-panel="node"] :is([data-node-version],[data-install-another])')].map((e) => { const r = e.getBoundingClientRect(); return [e.getAttribute('data-node-version') ?? 'another', [Math.round(r.top - top), Math.round(r.height)]]; })); });
 const WIDTHS = [[1440, 900], [1024, 768], [480, 900]];
-const highs = async (p, name) => {
+const highs = async (p, name, at = null) => {
     const was = await p.evaluate(() => [window.innerWidth, window.innerHeight]), all = {};
     for (const [w, h] of WIDTHS) {
         await p.size(w, h); await until(() => p.evaluate((x) => window.innerWidth === x, w), 5_000, 100); await inView(p, PLAY);
-        all[w] = await p.evaluate(() => Object.fromEntries([...document.querySelectorAll('[data-tool-card]')].map((e) => [e.getAttribute('data-tool-card'), Math.round(e.getBoundingClientRect().height)])));
-        await p.shot(join(OUT, `${name}-${w}.png`));
+        all[w] = at === null ? await p.evaluate(() => Object.fromEntries([...document.querySelectorAll('[data-tool-card]')].map((e) => [e.getAttribute('data-tool-card'), Math.round(e.getBoundingClientRect().height)])))
+            : await p.evaluate((card, sel) => { const of = document.querySelector(card)?.getBoundingClientRect(), r = document.querySelector(sel)?.getBoundingClientRect(); return of && r ? [r.left - of.left, r.right - of.left].map(Math.round) : null; }, PLAY, at);
+        if (name) await p.shot(join(OUT, `${name}-${w}.png`));
     }
     await p.size(...was); await until(() => p.evaluate((x) => window.innerWidth === x, was[0]), 5_000, 100);
     return all;
 };
-/** The row of that version at each width: how high it is, where Remove is, and, while it waits, whether the words and Cancel are whole and inside it. */
+/** The row of that version at each width (a cut line would be 12 px more; letters reach 2 px out of their line): how high it is, where Remove is, and, while it waits, whether the words and Cancel are whole and inside it. */
 const waitRow = async (p, name) => {
     const was = await p.evaluate(() => [window.innerWidth, window.innerHeight]), all = {};
     for (const [w, h] of WIDTHS) {
@@ -108,7 +109,7 @@ const waitRow = async (p, name) => {
             const li = document.querySelector(row), of = li?.getBoundingClientRect(); if (!of || of.height === 0) return null;
             const at = (e) => { const r = e?.getBoundingClientRect(); return r && r.width > 0 ? [r.left - of.left, r.top - of.top, r.right - of.left, r.bottom - of.top].map(Math.round) : null; };
             const line = li.querySelector('[data-remove-waits]'), says = line && [...line.querySelectorAll('span')].find((e) => /^Waits for/.test(e.textContent));
-            return { high: Math.round(of.height), wide: Math.round(of.width), remove: at(document.querySelector(remove)), cancel: at(line?.querySelector('[data-work-let-go]')), words: at(says), whole: says ? says.scrollHeight <= says.clientHeight && says.scrollWidth <= says.clientWidth : null };
+            return { high: Math.round(of.height), wide: Math.round(of.width), remove: at(document.querySelector(remove)), cancel: at(line?.querySelector('[data-work-let-go]')), words: at(says), whole: says ? says.scrollHeight < says.clientHeight + 6 && says.scrollWidth <= says.clientWidth : null, tall: says ? [says.scrollHeight, says.clientHeight] : null };
         }, ROW, REMOVE);
         if (name) await p.shot(join(OUT, `${name}-${w}.png`));
     }
@@ -216,6 +217,7 @@ try {
     // STOP, on an install whose program runs: the browsers, their download held on the line.
     await uncover(g.host); await cards(there);
     const high = await highs(there, '7-cards-before');
+    const BROWSERS = `${PLAY} [data-open-panel="playwright"]`, pressAt = await highs(there, null, BROWSERS);
     check(await tool(there, 'playwright'), '7a-the-browsers-panel-is-open');
     const INSTALL = '[data-playwright-install="stable"]';
     check(await has(there, INSTALL, 120_000) && programs().length === 0, '7b-CONTROL-no-such-program-runs', words(programs()));
@@ -224,12 +226,14 @@ try {
     check(await click(there, INSTALL) && await cards(there), '7c-install-pressed');
     const goes = await playIs(there, (s) => s.stop !== null && /Downloading/.test(s.step), 180_000);
     const running = await until(() => (waiting > 0 && programs().length > 0 ? programs() : null), 60_000, 500);
+    const stopAt = await highs(there, null, STOP);
     check(goes?.stop === 'Stop' && running, '7-its-program-runs-and-the-card-has-stop', words({ goes: goes ?? await play(there), programs: running?.length ?? 0 }));
     await inView(there, PLAY);
     await there.shot(join(OUT, '7-the-browsers-install.png'));
     const higher = await highs(there, '7-cards-at-work');
     const other = WIDTHS.flatMap(([w]) => Object.keys(high[w]).filter((k) => high[w][k] !== higher[w][k]).map((k) => `${k} at ${w}: ${high[w][k]} to ${higher[w][k]}`));
     check(WIDTHS.every(([w]) => high[w].playwright > 0) && other.length === 0, '7e-no-card-is-higher-or-lower-than-before', words({ other, playwright: WIDTHS.map(([w]) => high[w].playwright) }));
+    check(WIDTHS.every(([w]) => pressAt[w] && stopAt[w] && (stopAt[w][1] <= pressAt[w][0] || stopAt[w][0] >= pressAt[w][1])), '7f-stop-is-not-where-the-card-s-button-was', words({ button: pressAt, stop: stopAt }));
     // The same card in a narrow window: its step, its time and Stop inside it and beside each other. A long step may be cut short.
     const wide = await there.evaluate(() => [window.innerWidth, window.innerHeight]);
     await there.size(1024, 768); await until(() => there.evaluate(() => window.innerWidth === 1024), 5_000, 100); await inView(there, PLAY);

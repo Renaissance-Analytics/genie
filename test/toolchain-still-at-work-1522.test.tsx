@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToolchainSurface } from '../src/renderer/components/FeatureSurfaces.js';
 import { pressOfFeature } from '../src/core/feature-press.js';
-import { hostSays } from '../src/renderer/components/HostButton.js';
+import { hostSays, useLetGo } from '../src/renderer/components/HostButton.js';
 import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from '../src/renderer/features.js';
 
 /**
@@ -15,10 +15,12 @@ let root: Root, box: HTMLElement;
 beforeEach(() => { (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true; box = document.createElement('div'); document.body.append(box); root = createRoot(box); });
 afterEach(async () => { await act(async () => { root.unmount(); hostSays({ featuresAtWork: [] }); }); box.remove(); vi.restoreAllMocks(); });
 
+/** The page in a window that can take back what waits, as the app is. */
+const Page = (props: Parameters<typeof ToolchainSurface>[0]) => { useLetGo(() => {}); return <ToolchainSurface {...props} />; };
 type Toolchain = NonNullable<FeatureData['toolchain']>;
 const tools = [{ tool: 'git', installed: '2.50', latest: '2.51', tone: 'update-available' as const, source: 'winget' }];
 const running: Toolchain['running'] = [{ tool: 'git', step: 'Installing', work: { action: 'feature.once', of: 'git' } }];
-const draw = (more: Partial<Toolchain> = {}) => act(async () => { root.render(<ToolchainSurface data={{ ...EMPTY_FEATURES, toolchain: { tools, checkedAt: 1, ...more } }} onAction={() => {}} onNavigate={() => {}} />); });
+const draw = (more: Partial<Toolchain> = {}) => act(async () => { root.render(<Page data={{ ...EMPTY_FEATURES, toolchain: { tools, checkedAt: 1, ...more } }} onAction={() => {}} onNavigate={() => {}} />); });
 const card = () => box.querySelector<HTMLElement>('[data-tool-card="git"]')!;
 const foot = () => card().querySelector<HTMLElement>('[data-card-progress]')!.parentElement!;
 
@@ -34,21 +36,26 @@ describe('a tool at work', () => {
         expect(foot().style.minHeight).toBe('62px');
     });
     it.each([['at work', {}], ['that can be ended', { stops: true }], ['that waits', { waits: 'the Node install', back: true }], ['that has not answered', { late: true, stops: true }]])('%s: one block as high as a button, whatever it says', async (_, more) => {
-        await act(async () => { hostSays({ featuresAtWork: [{ action: 'feature.once', of: 'git', ...more }] }); });
+        await act(async () => { hostSays({ featuresAtWork: [{ action: 'feature.once' as const, of: 'git', ...more }] }); });
         await draw({ running });
         expect(card().querySelectorAll('[data-card-progress]')).toHaveLength(1);
         expect(card().querySelector('[data-card-progress]')!.classList.contains('h-7')).toBe(true);
+        // Cards under each other have their button at the right: Stop comes up at the left there, not under a double click.
+        expect(card().querySelector('[data-card-progress]')!.className).toContain('[&_button]:col-start-1 @min-[440px]:[&_button]:col-start-2');
     });
     it('a version whose removal waits says so, with Cancel, in the whole room after its number, in a window where nobody pressed; Cancel stands before the words, never where Remove was', async () => {
         const node = { managed: [{ version: '24.1.0', dir: '/t/24.1.0' }, { version: '22.1.0', dir: '/t/22.1.0' }], available: [], system: null };
         await draw({ node });
         await act(async () => { box.querySelector<HTMLButtonElement>('[data-select-tool="node"]')!.click(); });
         const row = () => box.querySelector<HTMLElement>('[data-node-version="22.1.0"]')!;
+        const rest = row().querySelector('[data-row-end]')!.innerHTML;
         expect(row().querySelector('[data-row-end]')!.className).toBe('contents');
         await act(async () => { hostSays({ featuresAtWork: [{ ...pressOfFeature({ kind: 'toolchain.removeNode', version: '22.1.0' } as FeatureAction)!, waits: 'the Node install', back: true }] }); });
         const line = row().querySelector<HTMLElement>('[data-remove-waits]')!;
-        expect([line.textContent, line.title, row().querySelector('[data-row-end]')!.className]).toEqual(['Waits for the Node installCancel', 'Waits for the Node install', 'hidden']);
-        expect(line.className.split(' ')).toEqual(expect.arrayContaining(['basis-0', 'grow', 'min-w-0', '[&>button]:order-first']));
+        expect([line.textContent, line.title, row().querySelector('[data-row-end]')!.className]).toEqual(['Waits for the Node installCancel', 'Waits for the Node install', 'invisible contents']);
+        // What it covers stays in the row, unseen: the row is as high as before at every width, also when the window is made narrower meanwhile.
+        expect(row().querySelector('[data-row-end]')!.innerHTML).toBe(rest);
+        expect(line.className.split(' ')).toEqual(expect.arrayContaining(['absolute', '[&>button]:order-first']));
         await act(async () => { hostSays({ featuresAtWork: [] }); });
         expect([row().querySelector('[data-remove-waits]'), row().querySelector('[data-row-end]')!.className]).toEqual([null, 'contents']);
     });
