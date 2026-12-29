@@ -83,7 +83,8 @@ export interface MailTools {
     /** Each answers, or refuses in words. */
     readonly onEmpty: () => Promise<unknown>;
     readonly onReadAll: () => Promise<unknown>;
-    readonly onDelete: (ids: readonly string[]) => Promise<unknown>;
+    /** `picked`: from the picked ones' button, which says why one was refused. */
+    readonly onDelete: (ids: readonly string[], picked?: boolean) => Promise<unknown>;
     readonly onKeep: (value: string) => Promise<unknown>;
 }
 
@@ -279,7 +280,7 @@ export function GenieMailPageView(p: GenieMailPageViewProps) {
                             <div data-mail-picked="" className="flex min-h-11 shrink-0 items-center gap-2 border-b border-[var(--border-1)] bg-[var(--bg-1)] py-1.5 pl-3 pr-2 text-[13px]">
                                 <span className="font-semibold text-[var(--fg-1)]">{ticked.length} picked</span>
                                 <span className="ml-auto flex items-center gap-1">
-                                    <HostButton action="mail.delete" of={`picked ${markOf(...[...ticked].sort())}`} refusedOf={`picked ${tools.show ?? 'all'}`} during={tools.at} type="button" size="sm" color="red" icon="trash-2" data-action="mail-delete-picked" disabled={ticked.length === 0} run={() => tools.onDelete(ticked)}>Delete</HostButton>
+                                    <HostButton action="mail.delete" of={`picked ${markOf(...[...ticked].sort())}`} refusedOf={`picked ${tools.show ?? 'all'}`} during={tools.at} type="button" size="sm" color="red" icon="trash-2" data-action="mail-delete-picked" disabled={ticked.length === 0} run={() => tools.onDelete(ticked, true)}>Delete</HostButton>
                                     <Button type="button" size="sm" variant="ghost" icon="x" data-action="mail-pick-end" aria-label="Stop picking" title="Stop picking" onClick={() => tools.onPick(false)} />
                                 </span>
                             </div>
@@ -390,11 +391,11 @@ export interface GenieMailPageProps {
 const why = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** Another computer's mail is another page: no question, tick, row or workspace of the one shown before. */
-/** What stays picked when these are deleted: what was ticked meanwhile (Tynn #1547); picking ends with the last one. */
-const without = (ticks: ReadonlySet<string> | null, ids: readonly string[]): ReadonlySet<string> | null => {
+/** What stays picked when these are deleted: what was ticked meanwhile (Tynn #1547). Picking ends with the last one, but not while its button says why another was refused (`told`). */
+const without = (ticks: ReadonlySet<string> | null, ids: readonly string[], told: boolean): ReadonlySet<string> | null => {
     const left = new Set(ticks ?? []), were = left.size;
     for (const id of ids) left.delete(id);
-    return left.size === were ? ticks : left.size === 0 ? null : left;
+    return left.size === were ? ticks : left.size === 0 && !told ? null : left;
 };
 
 export function GenieMailPage(p: GenieMailPageProps) { return <MailOfOne key={p.at ?? ''} {...p} />; }
@@ -413,6 +414,8 @@ function MailOfOne(p: GenieMailPageProps) {
     const [view, setView] = useState(FIRST_VIEW);
     const [show, setShow] = useState<MailShow>(null);
     const [ticks, setTicks] = useState<ReadonlySet<string> | null>(null);
+    /** Why picked ones were not deleted is said at their button, since the last press of it. */
+    const told = useRef(false);
     const [emptying, setEmptying] = useState<Emptying | null>(null);
     const ports = useRef(p);
     ports.current = p;
@@ -481,7 +484,16 @@ function MailOfOne(p: GenieMailPageProps) {
             return true;
         },
         onReadAll: async () => { const c = await ports.current.readAll!(show); came(c); return c.done.problem === undefined ? true : stopped(c.done); },
-        onDelete: async (ids) => { const done = await remove(ids); if (done.problem !== undefined) return stopped(done); setTicks((t) => without(t, ids)); return true; },
+        onDelete: async (ids, picked = false) => {
+            // The button that says why is there while mails are picked.
+            const no = (): void => { if (!picked) return; told.current = true; if (showing.current === show) setTicks((t) => t ?? new Set()); };
+            if (picked) told.current = false;
+            let done: GenieMailDone;
+            try { done = await remove(ids); } catch (error) { no(); throw error; }
+            if (done.problem !== undefined) { no(); return stopped(done); }
+            setTicks((t) => without(t, ids, told.current));
+            return true;
+        },
         onKeep: async (value) => { await ports.current.keep!(value); setList((l) => (l ? { ...l, askKeep: undefined } : l)); return true; },
     } : undefined;
     const empty = async (): Promise<unknown> => {
