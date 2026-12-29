@@ -160,7 +160,7 @@ import { applyOutcome, providerSwitchAfter, switchOutcome, type DeletePlan, type
 import type { ModelChoices } from '../core/provider-models.js';
 import type { Diagnosis } from '../core/workspace-model.js';
 import type { RepoEntry } from '../core/repo-registry.js';
-import { comingOf, workspaceFault, type WorkspaceFault } from '../core/dashboard-view.js';
+import { comingOf, folderNotFound, workspaceFault, type WorkspaceFault } from '../core/dashboard-view.js';
 import { useFilesPopped } from './use-files-popped.js';
 import { useFilesWaiting } from './use-files-waiting.js';
 import { moveFilePanel } from './file-window-action.js';
@@ -1744,15 +1744,13 @@ function DesktopApp({ bridge }: AppProps) {
     };
     // "Locate folder" on a workspace whose own folder is not there (host split P7): the host's picker, then its registry is
     // told where the folder is. A refusal is said in the host's words.
-    const locateFolder = (workspaceId: string) => {
-        const workspace = snapshot.workspaces?.find((w) => w.id === workspaceId);
-        const name = workspace?.name ?? workspaceId;
-        const failed = (reason: string) => showAlert({ title: 'Could not locate folder', body: reason });
-        void pickFolder(`Where is ${name} now? Pick its folder`).then((path) => {
-            if (!path || !resolvedBridge) return;
-            const asked = resolvedBridge.workspaces.relocate?.(workspaceId, path);
-            if (!asked) { failed('this host cannot locate a workspace’s folder'); return; }
-            void asked.then((r) => { if (r.ok) setFaultsTick((t) => t + 1); else failed(r.reason); }, (error: unknown) => failed(error instanceof Error ? error.message : String(error)));
+    const locateFolder = (workspaceId: string, theirs: Theirs) => {
+        const name = snapshot.workspaces?.find((w) => w.id === workspaceId)?.name ?? workspaceId;
+        return theirs(pickFolder(`Where is ${name} now? Pick its folder`)).then(async (path) => {
+            if (!path || !resolvedBridge) return undefined;
+            const r = await (resolvedBridge.workspaces.relocate?.(workspaceId, path) ?? { ok: false as const, reason: 'This host cannot locate a workspace’s folder.' });
+            if (r.ok) setFaultsTick((t) => t + 1);
+            return r;
         });
     };
     // The workspace-scoped settings (§6.1) of the workspace on screen: its effective values and which it overrides.
@@ -1769,14 +1767,16 @@ function DesktopApp({ bridge }: AppProps) {
     const reloadRepos = (bridge: GenieBridge, id: string) => {
         void bridge.workspaces.listRepos(id).then((r) => {
             setRepos(r.ok ? r.repos : []);
-            if (!r.ok) setWsView((v) => ({ ...v, lastOutcome: r.reason }));
+            // Its folder was not there and is now: that line goes.
+            setWsView((v) => (!r.ok ? { ...v, lastOutcome: r.reason } : v.lastOutcome?.startsWith(folderNotFound('')) ? { ...v, lastOutcome: null } : v));
         });
     };
+    const folderMissing = workspaceId !== null && workspaceId !== undefined && workspaceFaults[workspaceId]?.kind === 'folder';
     useEffect(() => {
         setRepos(null);
         setWsSettings(null);
         if (resolvedBridge && workspaceId) { reloadRepos(resolvedBridge, workspaceId); reloadWsSettings(resolvedBridge, workspaceId); }
-    }, [resolvedBridge, workspaceId, localRevision]);
+    }, [resolvedBridge, workspaceId, localRevision, folderMissing]);
     // A workspace setting changed in main — the tabs an agent made (beta.35 item 36): the workspace on screen reloads its
     // settings at once. Pushed, never polled; a window driving another machine has no push and reloads as before.
     useEffect(() => {

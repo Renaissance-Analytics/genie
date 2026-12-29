@@ -1,5 +1,6 @@
 import { readFile, stat, unlink } from 'node:fs/promises';
 import type { HostApiDeps } from './host-api.js';
+import { nodeIsDirectory } from './missing-workspaces.js';
 import type { RepoOpsPorts } from './repo-ops-host.js';
 import type { SettingsStore } from './settings-store.js';
 import { nodeWorkspaceFs } from './workspace-fs.js';
@@ -25,6 +26,7 @@ export function repoOpsPorts(workspace: RepoOpsPorts['registry']['workspace']): 
     return {
         fs: {
             ...nodeWorkspaceFs(),
+            folderThere: nodeIsDirectory,
             // The repo chips read `.git/HEAD` and stat `.git/index.lock`; "Remove stale lock" unlinks it (only when stale).
             readText: async (p) => { try { return await readFile(p, 'utf8'); } catch { return null; } },
             mtime: async (p) => { try { return (await stat(p)).mtimeMs; } catch { return null; } },

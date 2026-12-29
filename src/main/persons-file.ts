@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { constants, readFileSync } from 'node:fs';
-import { access, chmod, lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { access, chmod, lstat, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
 import { renameOver } from '../core/atomic-rename.js';
 import { confinePathSync } from './workspace-confine.js';
@@ -157,7 +157,7 @@ async function replaceWhole(target: string, seen: Seen, text: string): Promise<v
     }
     const temp = `${target}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
     try {
-        if (seen.bytes === null) await mkdir(dirname(target), { recursive: true });
+        // No folder is made for it: the workspace's own, gone meanwhile, would be made again, empty (Tynn #1490).
         await writeFile(temp, text, { encoding: 'utf8', flag: 'wx' });
         if (mode !== null) await chmod(temp, mode);
         // Asked before each try: on Windows a held file is waited for, and it may be the person saving it.

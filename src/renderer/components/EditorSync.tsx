@@ -28,7 +28,7 @@ export function LanguageSync({ language: wanted }: { language: string }) {
 export function EditorCursor() {
     const { cursorPosition, selectionLength } = useCodeEditor();
     return (
-        <span data-editor-cursor="">
+        <span data-editor-cursor="" className="shrink-0 whitespace-nowrap">
             {`Ln ${cursorPosition.line}, Col ${cursorPosition.col}`}
             {selectionLength > 0 ? ` · ${selectionLength} selected` : ''}
         </span>

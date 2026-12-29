@@ -158,12 +158,12 @@ export async function savesSettled(withinMs: number): Promise<number> {
 
 /**
  * A secret in a file of its own text (host.token, mcp-endpoint.json, a workspace's MCP files): the new file beside it is the person's only before the text goes in, and whole before it has the name.
- * `onAnyDrive`: a drive that keeps no permissions stops the write no more than it stops makePrivate; it is said, and `notPrivate` is told.
+ * `folderThere`: its folder is there or the write fails; none is made. `onAnyDrive`: a drive that keeps no permissions stops the write no more than it stops makePrivate; it is said, and `notPrivate` is told.
  */
 export function writeTextPrivate(file: string, text: string, options: TextPrivateOptions = {}): Promise<void> { return saves(writeTextPrivateNow(file, text, options)); }
-interface TextPrivateOptions { readonly onAnyDrive?: boolean; readonly notPrivate?: () => void; readonly create?: (path: string) => Promise<void> }
-async function writeTextPrivateNow(file: string, text: string, { onAnyDrive = false, notPrivate, create = createPrivateFile }: TextPrivateOptions): Promise<void> {
-    await mkdir(dirname(file), { recursive: true });
+interface TextPrivateOptions { readonly folderThere?: boolean; readonly onAnyDrive?: boolean; readonly notPrivate?: () => void; readonly create?: (path: string) => Promise<void> }
+async function writeTextPrivateNow(file: string, text: string, { folderThere = false, onAnyDrive = false, notPrivate, create = createPrivateFile }: TextPrivateOptions): Promise<void> {
+    if (!folderThere) await mkdir(dirname(file), { recursive: true });
     const tmp = privateTemp(file);
     try {
         try { await create(tmp); } catch (error) {

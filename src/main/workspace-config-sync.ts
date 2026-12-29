@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { readdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { configSync, type SyncResult } from '../core/integrations.js';
 import { writeAgentGitignore } from './agent-gitignore.js';
@@ -6,6 +6,7 @@ import { configSyncTargets, withoutEarlierStopHook, type SyncFlags } from './con
 import { configFile, nodeConfigFs } from './agent-config-files.js';
 import { isOwnerOnlyFile } from './private-credentials.js';
 import { AGENT_MCP_FILES, reconcileLegacyTynnConfig } from './tynn-config-cleanup.js';
+import { makeFolders } from './workspace-folder.js';
 
 /**
  * ONE WRITER OF A WORKSPACE'S AGENT CONFIG (P3.4). The legacy cleanup and the normal sync read and rewrite the same files, and each must hold the same lock, or a sync
@@ -53,9 +54,14 @@ export async function writeWorkspaceConfig({ workspacePath, flags, endpoint }: W
     const fs = {
         read,
         write: async (p: string, text: string) => {
+            const folder = () => configFile('written', p, () => makeFolders(workspacePath, dirname(p)));
             if (mcpFiles.has(p)) {
                 const there = await own.read(p);
-                if (there !== text) { if (!await own.replace(p, text)) notPrivate.add(p); return; }
+                if (there !== text) {
+                    await folder();
+                    if (!await own.replace(p, text)) notPrivate.add(p);
+                    return;
+                }
                 if (await isOwnerOnlyFile(p)) return;
                 await own.tighten(p);
                 if (!await isOwnerOnlyFile(p)) notPrivate.add(p);
@@ -63,7 +69,8 @@ export async function writeWorkspaceConfig({ workspacePath, flags, endpoint }: W
             }
             // As it is already: a CLI that watches it hears nothing.
             if (await read(p) === text) return;
-            await configFile('written', p, async () => { await mkdir(dirname(p), { recursive: true }); await writeFile(p, text, 'utf8'); });
+            await folder();
+            await configFile('written', p, () => writeFile(p, text, 'utf8'));
         },
         remove: async (p: string) => { try { await unlink(p); } catch { /* not there: nothing to remove */ } },
         list: async (d: string) => { try { return await readdir(d); } catch { return []; } },

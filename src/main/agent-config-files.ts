@@ -109,7 +109,8 @@ export function nodeConfigFs(workspacePath: string): ConfigFs {
                 }
             }
             let own = true;
-            await writeTextPrivate(path, text, { onAnyDrive: true, notPrivate: () => { own = false; } });
+            // No folder is made for it: the workspace's own, gone meanwhile, would be made again (Tynn #1490).
+            await writeTextPrivate(path, text, { folderThere: true, onAnyDrive: true, notPrivate: () => { own = false; } });
             // Windows was asked as the file was made. Elsewhere a drive takes the mode and does not keep it.
             return own && (process.platform === 'win32' || await isOwnerOnlyFile(path));
         }),

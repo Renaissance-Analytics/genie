@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -62,6 +62,8 @@ describe('genie-host serves the plugin tools with no window', () => {
         await until(() => mcp!.endpoint() !== null);
         expect(mcp.status().tools.map((t) => t.name)).toContain(SHEET);
         const workspace = join(dir, 'ws');
+        // The workspace's own folder is never made by a tool (Tynn #1490).
+        await mkdir(workspace, { recursive: true });
         // Called as an agent's session calls it: the tool as this server serves it, the caller a Take Over genie-host knows.
         const tool = mcp.registrations().find((r) => r.definition.name === SHEET)!;
         const answer = await tool.handler({ title: 'Q3', rows: [['a', 1]], headers: ['k', 'v'] } as never, { server: 'genie', tool: SHEET, headers: { 'genie-session': 'take-over-1' } } as never);
