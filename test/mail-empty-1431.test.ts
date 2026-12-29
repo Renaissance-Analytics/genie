@@ -17,6 +17,7 @@ import { mailpitReader, type MailpitSummary } from '../src/main/mailpit-reader.j
 import { mailTools, type MailPort } from '../src/main/mcp-tools-mail.js';
 import type { Caller } from '../src/main/mcp-tools.js';
 import { SettingsStore } from '../src/main/settings-store.js';
+import { rmHome } from './helpers/mail.js';
 import { fakeMailpit, INBOXES, NAMES, settle, summary, who } from './inbox-genie-mail-1135.fixtures.js';
 
 /**
@@ -553,7 +554,7 @@ describe('5. who may, through the window’s own actions', () => {
         return service;
     };
     beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'genie-mail-1431-')); });
-    afterEach(async () => { service?.close(); service = null; knowledge?.close(); await rm(dir, { recursive: true, force: true }); });
+    afterEach(async () => { service?.close(); service = null; knowledge?.close(); await rmHome(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
 
     it.each([['a link to one workspace, with Control', oneWorkspace], ['somebody who may only look', looks]])('%s: refused in words, and Mailpit is not asked', async (_who, context) => {
         const f = fakeMailpit();
