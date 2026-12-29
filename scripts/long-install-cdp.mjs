@@ -63,7 +63,11 @@ const node = (p) => p.evaluate((row) => {
 const nodeIs = (p, is, ms) => until(async () => { const s = await node(p); return is(s) ? s : null; }, ms, 150);
 const site = (p) => p.evaluate((host) => { const li = [...document.querySelectorAll('[data-site]')].find((e) => e.textContent.includes(host)); return li ? { id: li.getAttribute('data-site'), status: li.querySelector('[data-site-status]')?.getAttribute('data-site-status') ?? null, start: li.querySelector('[data-site-action="start"]') !== null } : null; }, SITE);
 const siteIs = (p, is, ms) => until(async () => { const s = await site(p); return s !== null && is(s) ? s : null; }, ms, 100);
-const panel = async (p) => { await go(p, 'genie://settings/toolchain'); return await has(p, '[data-select-tool="node"]', 180_000) && ((await has(p, '[data-toolchain-panel="node"]', 500)) || (await click(p, '[data-select-tool="node"]') && await has(p, '[data-toolchain-panel="node"]'))); };
+const panelOf = (key) => `[data-toolchain-panel="${key}"]`;
+/** Every tool's card. In a window this wide an open tool stands in their place, and "All tools" brings them back (Tynn #1062). */
+const cards = async (p) => !(await has(p, '[data-panel-close]', 500)) || (await click(p, '[data-panel-close]') && await until(async () => !(await has(p, '[data-panel-close]', 100)), 5_000, 100));
+const tool = async (p, key) => await has(p, panelOf(key), 500) || (await cards(p) && await click(p, `[data-select-tool="${key}"]`) && await has(p, panelOf(key)));
+const panel = async (p) => { await go(p, 'genie://settings/toolchain'); return await has(p, '[data-select-tool="node"]', 180_000) && await tool(p, 'node'); };
 /** The programs that install browsers from this row's own Genie: the installer, and what it started. */
 let home = '';
 const programs = () => {
@@ -90,8 +94,11 @@ try {
     await g.host.start(); await g.viewer.start();
     const here = await g.connect(), there = g.host.page;
     await go(there, 'genie://hosting');
-    const before = await siteIs(there, (s) => s.start, 90_000);
-    check(before !== null && before.status !== 'running', '0-CONTROL-the-site-is-not-running', words(before ?? await site(there)));
+    // Its server is this row's own, so it is up from the start: stopped first.
+    const up = await siteIs(there, (s) => s.status === 'running', 90_000);
+    check(up !== null && await click(there, `[data-site="${up.id}"] [data-site-action="stop"]`), '0a-its-site-is-stopped', words(up ?? await site(there)));
+    const before = await siteIs(there, (s) => s.start && s.status === 'stopped', 30_000);
+    check(before !== null, '0-CONTROL-the-site-is-not-running', words(before ?? await site(there)));
     check(await panel(there) && await panel(here), '0b-node-s-panel-is-open-in-both');
     const rest = await nodeIs(there, (s) => s.here.includes(OTHER) && s.step === null, 120_000);
     if (!check(rest !== null, '0c-CONTROL-the-other-node-is-listed-and-nothing-runs', words(rest ?? await node(there)))) throw new Error('nothing to press');
@@ -139,12 +146,12 @@ try {
     await there.shot(join(OUT, '6-installed.png'));
 
     // STOP, on an install whose program runs: the browsers, their download held on the line.
-    check(await click(there, '[data-select-tool="playwright"]') && await has(there, '[data-toolchain-panel="playwright"]'), '7a-the-browsers-panel-is-open');
+    check(await tool(there, 'playwright'), '7a-the-browsers-panel-is-open');
     const INSTALL = '[data-playwright-install="stable"]';
     check(await has(there, INSTALL, 120_000) && programs().length === 0, '7b-CONTROL-no-such-program-runs', words(programs()));
     hold(); waiting = 0;
     await inView(there, INSTALL);
-    check(await click(there, INSTALL), '7c-install-pressed');
+    check(await click(there, INSTALL) && await cards(there), '7c-install-pressed');
     const goes = await playIs(there, (s) => s.stop !== null && /Downloading/.test(s.step), 180_000);
     const running = await until(() => (waiting > 0 && programs().length > 0 ? programs() : null), 60_000, 500);
     check(goes?.stop === 'Stop' && running, '7-its-program-runs-and-the-card-has-stop', words({ goes: goes ?? await play(there), programs: running?.length ?? 0 }));
@@ -168,6 +175,7 @@ try {
     check(await click(there, STOP), '8a-stop-pressed');
     const none = await until(() => programs().length === 0, 20_000, 250);
     check(none, '8b-its-program-is-gone', `${Date.now() - stopped} ms after the press; ${words(programs())}`);
+    await tool(there, 'playwright');
     const why = await playIs(there, (s) => s.step === null && s.why !== null, 60_000), rest8 = browsers();
     check(why !== null && /was stopped[.] Nothing was installed/.test(why.why) && held, '8-it-says-so-and-the-page-is-free', words(why ?? await play(there)));
     check(rest8.browsers.length === 0 && !rest8.downloads && !rest8.counted, '8c-nothing-half-made-is-left-or-counted', words(rest8));
@@ -177,6 +185,7 @@ try {
     await inView(there, INSTALL);
     check(await click(there, INSTALL) && await until(() => programs().length > 0, 60_000, 500), '9-the-same-install-begins-again');
     await uncover(g.viewer, here);
+    await cards(here);
     const seen = await playIs(here, (s) => s.stop === 'Stop', 15_000);
     await inView(here, PLAY);
     check(seen !== null && await click(here, STOP) && await until(() => programs().length === 0, 20_000, 250), '9b-and-is-stopped-from-the-other-machine', words({ seen, programs: programs().length }));
