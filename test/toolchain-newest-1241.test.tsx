@@ -1,3 +1,4 @@
+import './helpers/language-lists.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -57,7 +58,7 @@ function setup(m: Machine, web: Record<string, unknown> = WEB) {
     };
     const asked: string[] = [];
     const latest = latestIndex({
-        run, platform: m.platform, packageManager: async () => m.packageManager,
+        run, platform: m.platform, packageManager: async () => m.packageManager, languages: async () => undefined,
         fetchJson: async (url) => { asked.push(url); if (!(url in web)) throw new Error(`nothing at ${url}`); return web[url]; },
         fetchText: async (url) => { asked.push(url); if (url !== RUST_CHANNEL || web === NOTHING) throw new Error(`nothing at ${url}`); return RUST; },
     });
@@ -98,12 +99,12 @@ describe('#1241: a current tool is known to be current (the five of the picture,
         const envs: unknown[] = [];
         const latest = latestIndex({
             run: async (_binary, _args, options) => { envs.push(options?.env); return { stdout: apt('1:2.43.0-1ubuntu7.3'), exitCode: 0 }; },
-            platform: 'linux', packageManager: async () => 'apt', fetchJson: async () => null, fetchText: async () => '',
+            platform: 'linux', packageManager: async () => 'apt', languages: async () => undefined, fetchJson: async () => null, fetchText: async () => '',
         });
         expect(await latest('git', '2.43.0')).toMatchObject({ version: '2.51.0', installed: '2.43.0', source: 'apt' });
         expect(envs).toEqual([{ LC_ALL: 'C' }]);
         const linux = (commands: Record<string, string>, packageManager: PackageManager): Machine => ({ platform: 'linux', packageManager, versions: {}, commands });
-        expect(await setup(linux({ 'apt-cache policy git': apt('(none)') }, 'apt')).latest('git', '2.43.0')).toBeNull();
+        expect(await setup(linux({ 'apt-cache policy git': apt('(none)') }, 'apt')).latest('git', '2.43.0')).toEqual({ none: true });
         expect(await setup(linux({ 'rpm -q --qf': '2.47.0\n', 'dnf -q repoquery': '2.49.0\n2.51.0\n' }, 'dnf')).latest('git', '2.47.0')).toMatchObject({ version: '2.51.0', installed: '2.47.0', source: 'dnf' });
     });
 
@@ -155,7 +156,7 @@ describe('#1241: a first `winget list` on a fresh account asks about its source 
 
     it('each call accepts them and has a limit of a minute at most; one that runs into it is "not known"', async () => {
         const { run, calls } = asking(async () => { throw Object.assign(new Error('winget did not answer'), { code: 'ETIMEDOUT' }); });
-        const latest = latestIndex({ run, platform: 'win32', packageManager: async () => 'winget', fetchJson: never, fetchText: never });
+        const latest = latestIndex({ run, platform: 'win32', packageManager: async () => 'winget', languages: async () => undefined, fetchJson: never, fetchText: never });
         expect(await latest('git', '2.56.0')).toBeNull();
         expect(await latest('docker', '29.9.3')).toBeNull();
         expect(calls).toHaveLength(2);
@@ -201,7 +202,7 @@ describe('#1241: what a card says', () => {
         const html = card(render([t(tool, '2.11.3', 'unknown')]), tool);
         expect(html).not.toContain('data-action="toolchain-update"');
         expect(html).not.toMatch(/>Update</);
-        expect(words(html)).toMatch(/Newest version not known/);
+        expect(words(html)).toMatch(/Could not look for newer versions[.]/);
         expect(html).toMatch(/<button[^>]*data-action="toolchain-check-tool"/);
         expect(html).toContain('Check now');
     });

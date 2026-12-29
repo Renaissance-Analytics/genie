@@ -191,6 +191,8 @@ export interface FeaturePorts {
             installVcRuntime?(version: string): Promise<{ ok: true } | { ok: false; reason: string; outcome?: 'declined' | 'no-answer' | 'restart' | 'failed' | 'not-ready' }>;
             applyDue?(progress: (step: string | null) => void): Promise<{ updated: string[]; failed: Array<{ version: string; reason: string }> }>;
         };
+        /** The vendors' lists of versions, read again now (Tynn #984, main/language-release-feed.ts). Never rejects. */
+        languages?: { read(langs?: readonly DefaultLang[]): Promise<void> };
         /** Genie's own Node (main/node-versions.ts): nodejs.org zips, checksum-verified, under its toolchain directory. */
         node?: {
             list(): Promise<NodeVersionsView>;

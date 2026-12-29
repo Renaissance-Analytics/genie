@@ -2017,7 +2017,7 @@ async function main(): Promise<void> {
     const cloudPrograms = new CloudPrograms({
         platform: process.platform, arch: process.arch, root: cloudProgramsRoot(home), systemRoot: process.env['SystemRoot'] ?? 'C:/Windows', localAppData: process.env['LOCALAPPDATA'],
         fs: nodePhpVersionsFs(), run: (binary, args, options) => execFileRunner(binary, args, { timeoutMs: options?.timeoutMs ?? 30 * 60_000, ...(options?.env ? { env: options.env } : {}) }),
-        fetchBytes: cloudDownload.bytes, fetchText: cloudDownload.text, unzip, signature: readAuthenticode, progress: (step) => { hostFeatures?.busy(step); },
+        fetchBytes: cloudDownload.bytes, fetchText: cloudDownload.text, unzip, signature: readAuthenticode, progress: (step) => { hostFeatures?.busy(step); }, newestCame: (tool) => { hostFeatures?.toolFound(tool); },
     });
     // Nothing of an earlier host still runs, so nothing uses what an update replaced.
     cloudPrograms.sweep();
@@ -3157,6 +3157,9 @@ async function main(): Promise<void> {
     if (phpCache) keepPhpCache(phpCache);
     const nativeToolchain = nativeFeatureToolchain({ home, cliDrain: hostCliDrain, cliReading: (provider, read) => cliReadings.run(provider, read), providerHealth, savedPath, ...(phpCache ? { phpCache } : {}), download: downloadFeature, busy: step => hostFeatures?.busy(step),
         composerChanged: () => { void hostFeatures?.refreshComposer(); },
+        newestCame: (tool) => { hostFeatures?.toolFound(tool); },
+        languagesChanged: (langs) => { void hostFeatures?.refreshToolchain(langs).catch((error: unknown) => { say(`toolchain versions: ${String(error)}`); }); },
+        log: (line) => { say(line); lifecycleLog(line); },
         // PHP security patches within a line (Tynn #1066): the php sites, a restart onto the new patch, the person's Deck
         // and the agents of each workspace with a site on it, told by Genie (an app's message, read as data).
         phpPatch: {

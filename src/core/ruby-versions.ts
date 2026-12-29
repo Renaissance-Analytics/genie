@@ -2,8 +2,8 @@
  * GENIE'S OWN RUBY — the pure half (plan `.ai/plans/genie-2-toolchain-rest.md`, row TC6c).
  *
  * ruby-lang.org publishes source only, and every file's sha256 in `pub/ruby/index.txt` (tab-separated: name, url,
- * sha1, sha256, sha512). Genie builds the gzipped tarball on Linux (the owner's decision 2: no third-party builds). A
- * STATIC list of the supported lines: the newest of 4.0, 3.4 and 3.3 in that index on 2026-10-25.
+ * sha1, sha256, sha512). Genie builds the gzipped tarball on Linux (the owner's decision 2: no third-party builds). Which
+ * versions there are is read from that index (core/language-releases.ts, Tynn #984).
  *
  * WINDOWS (TC6e; the owner's pick, 2026-10-25): RubyInstaller, which ruby-lang.org points Windows users to — its portable
  * .7z per release (`RubyInstaller-<version>-1`), the SHA256 its own downloads page lists for exactly that file.
@@ -12,11 +12,8 @@
 export type RubyPlatform = 'win32' | 'linux' | 'darwin';
 export type RubyArch = 'x64' | 'arm64';
 
-export interface RubyRecipe {
-    readonly version: string;
-}
-
-export const RUBY_RECIPES: readonly RubyRecipe[] = [{ version: '4.0.9' }, { version: '3.4.12' }, { version: '3.3.13' }];
+/** ruby-lang.org's own list of its lines (its site is made from this file): which get fixes, and when the others ended. */
+export const RUBY_BRANCHES = 'https://raw.githubusercontent.com/ruby/www.ruby-lang.org/master/_data/branches.yml';
 
 export const RUBY_INDEX = 'https://cache.ruby-lang.org/pub/ruby/index.txt';
 
@@ -72,23 +69,23 @@ export function rubyPlatform(arch: RubyArch): string {
 
 const RI_ARCH: Record<RubyArch, string> = { x64: 'x64', arm64: 'arm' };
 
-/** RubyInstaller's release tag for a recipe: `RubyInstaller-4.0.9-1` (the first package of that Ruby). */
-export function rubyInstallerTag(version: string): string {
-    return `RubyInstaller-${version}-1`;
+/** RubyInstaller's release tag: `RubyInstaller-4.0.9-1`. `pkg`: its own number, for how often it packed that Ruby. */
+export function rubyInstallerTag(version: string, pkg = 1): string {
+    return `RubyInstaller-${version}-${pkg}`;
 }
 
 /** Its portable archive: `rubyinstaller-4.0.9-1-x64.7z`. */
-export function rubyInstallerAsset(version: string, arch: RubyArch): string {
-    return `rubyinstaller-${version}-1-${RI_ARCH[arch]}.7z`;
+export function rubyInstallerAsset(version: string, arch: RubyArch, pkg = 1): string {
+    return `rubyinstaller-${version}-${pkg}-${RI_ARCH[arch]}.7z`;
 }
 
 /** The archive's one top folder: its name without `.7z`. */
-export function rubyInstallerTopFolder(version: string, arch: RubyArch): string {
-    return rubyInstallerAsset(version, arch).replace(/\.7z$/, '');
+export function rubyInstallerTopFolder(version: string, arch: RubyArch, pkg = 1): string {
+    return rubyInstallerAsset(version, arch, pkg).replace(/\.7z$/, '');
 }
 
-export function rubyInstallerUrl(version: string, arch: RubyArch): string {
-    return `https://github.com/oneclick/rubyinstaller2/releases/download/${rubyInstallerTag(version)}/${rubyInstallerAsset(version, arch)}`;
+export function rubyInstallerUrl(version: string, arch: RubyArch, pkg = 1): string {
+    return `https://github.com/oneclick/rubyinstaller2/releases/download/${rubyInstallerTag(version, pkg)}/${rubyInstallerAsset(version, arch, pkg)}`;
 }
 
 /**
@@ -103,14 +100,25 @@ export const RUBYINSTALLER_DOWNLOADS = 'https://rubyinstaller.org/downloads/';
  * file's own details — read only up to the NEXT file's link, so a file listed without one is `null`, never its
  * neighbour's (measured 2026-10-25: 3.3.13's arm build has no entry). Never guessed.
  */
-export function rubyInstallerShaFromPage(html: string, version: string, arch: RubyArch): string | null {
-    const at = html.indexOf(`href="${rubyInstallerUrl(version, arch)}"`);
+export function rubyInstallerShaFromPage(html: string, version: string, arch: RubyArch, pkg = 1): string | null {
+    const at = html.indexOf(`href="${rubyInstallerUrl(version, arch, pkg)}"`);
     if (at < 0) return null;
     const rest = html.slice(at + 1);
     const next = rest.search(/class="downloadlink/);
     const own = next < 0 ? rest : rest.slice(0, next);
     const m = /SHA256:\s*<input[^>]*\bvalue="([0-9a-f]{64})"/i.exec(own);
     return m ? m[1]!.toLowerCase() : null;
+}
+
+/** Every Ruby the downloads page has a portable archive AND its SHA256 of, for this processor: the newest package of each. */
+export function rubyInstallerPackages(html: string, arch: RubyArch): Array<{ readonly version: string; readonly pkg: number }> {
+    const found = new Map<string, number>();
+    for (const m of html.matchAll(/rubyinstaller-(\d{1,4}\.\d{1,4}\.\d{1,4})-(\d{1,3})-([a-z0-9]+)\.7z"/g)) {
+        const version = m[1]!, pkg = Number(m[2]);
+        if (m[3] !== RI_ARCH[arch] || pkg <= (found.get(version) ?? 0) || rubyInstallerShaFromPage(html, version, arch, pkg) === null) continue;
+        found.set(version, pkg);
+    }
+    return [...found].map(([version, pkg]) => ({ version, pkg }));
 }
 
 /** What RUBY_PLATFORM says for RubyInstaller's build here. */

@@ -7,6 +7,7 @@ import { AWS_KEY, AWS_KEY_FINGERPRINT } from './aws-signing-key.js';
 import type { CallContext } from '../core/remote-protocol.js';
 import type { FeaturePorts } from './feature-ipc.js';
 import type { LauncherToolchainFeatures } from './launcher-toolchain.js';
+import { Soon } from './newest-soon.js';
 import { pgpKey, signatureProblem, type PgpKey } from './pgp-signature.js';
 import type { Fetched, PhpVersionsFs } from './php-versions.js';
 import { refusalOf, type AuthenticodeAnswer } from './tailscale-cli.js';
@@ -42,6 +43,8 @@ export interface CloudProgramPorts {
     /** Windows' own answer about a file's signature. */
     readonly signature: (file: string) => Promise<AuthenticodeAnswer>;
     readonly progress?: (step: string | null) => void;
+    /** What is newest came after the page had stopped waiting for it: that row is read again. */
+    readonly newestCame?: (tool: string) => void;
     /** Amazon's key, read when an archive of its is checked and never before: one that cannot be read refuses that archive, and no more. */
     readonly awsKey?: (() => PgpKey) | undefined;
 }
@@ -84,6 +87,8 @@ export class CloudPrograms {
     readonly #p: CloudProgramPorts;
     /** One of each at a time: a second press gets the first one's answer. */
     readonly #running = new Map<CloudTool, Promise<Done>>();
+    /** The page waits a few seconds for what is newest, one tool as long as its vendor takes (Tynn #984). */
+    readonly #news = new Soon<string>((tool) => this.#newest(tool as CloudTool), (tool) => this.#p.newestCame?.(tool));
     constructor(ports: CloudProgramPorts) { this.#p = ports; }
 
     /** How the one Genie installed is started, by the name the sign-in asks for; `null`: there is none. */
@@ -123,15 +128,15 @@ export class CloudPrograms {
     }
 
     /** Its row; `null` for one Genie did not install. */
-    async status(tool: CloudTool): Promise<ToolStatus | null> {
+    async status(tool: CloudTool, newest = this.#news.fully): Promise<ToolStatus | null> {
         const kept = this.#kept(tool);
         if (kept === null) return null;
-        const [installed, latest] = await Promise.all([this.#version(tool, kept), this.#newest(tool).catch(() => null)]);
+        const [installed, latest] = await Promise.all([this.#version(tool, kept), newest(tool)]);
         return toolStatus({ tool, installed, latest, source: latest === null ? null : CLOUD_TOOLS[tool].by });
     }
 
     async statuses(): Promise<ToolStatus[]> {
-        return (await Promise.all((Object.keys(CLOUD_TOOLS) as CloudTool[]).map((tool) => this.status(tool)))).filter((s) => s !== null);
+        return (await Promise.all((Object.keys(CLOUD_TOOLS) as CloudTool[]).map((tool) => this.status(tool, this.#news.soon)))).filter((s) => s !== null);
     }
 
     async install(tool: CloudTool, consent: boolean, progress?: (step: string | null) => void): Promise<InstallOutcome> {
