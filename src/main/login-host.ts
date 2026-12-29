@@ -55,7 +55,7 @@ export interface LoginHostOptions {
     /** Run a status command in `cwd` through the shell, in the provider's normal home; resolves with its exit code. */
     runStatus: (command: string, cwd: string) => Promise<number>;
     /** The host book's account, to refuse a provider it does not know; it sets no environment (Tynn #753). */
-    accountFor?: (provider: string, accountId?: string) => (ProviderAccountHome & { id?: string; label?: string; configDir?: string; method?: 'subscription' | 'console'; identity?: { readonly email: string | null } }) | null;
+    accountFor?: (provider: string, accountId?: string) => (ProviderAccountHome & { id?: string; label?: string; configDir?: string; method?: 'subscription' | 'console' | 'cloud'; identity?: { readonly email: string | null } }) | null;
     onSignedIn: (provider: string, accountId?: string) => void;
     /** The provider CLI's resolved path, when it is not simply on PATH (`providerBinary`). */
     binaryFor?: ((provider: string) => string | null) | undefined;

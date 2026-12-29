@@ -1,0 +1,325 @@
+import { agentShells } from './agent-shells.js';
+import { cutNothing, TEXT_KEPT, type CutSubagent, type CutTask, type CutWork } from './cut-work.js';
+import type { TimedEvent } from './stream-view.js';
+
+/**
+ * A NEW CLAUDE PROCESS STARTS ITS BACKGROUND WORK AGAIN (Tynn #1119). Measured with Claude Code 2.1.358 (2026-12-28): after a resume
+ * nothing that ran in the background goes on, and its protocol has no request that starts it. Only the agent can: a SendMessage to a
+ * helper's id resumes it, nested helpers and finished ones too, and a command is run again by whoever started it. So Genie ASKS, in a
+ * turn of its own before anything else that waits, checks what the provider then reports, asks once more for what is missing, and says
+ * in the chat what came back and what did not. It never runs a command itself.
+ *
+ * Here: the words, the check, and when each is said ({@link BringBack}). What was cut is core/cut-work.ts; the host feeds this
+ * (main/session-host.ts).
+ */
+
+/** How long what the person sent waits for the asking at most, and how long a helper has to start its own command again. */
+export const BRING_BACK_MS = 60_000;
+/** The most of a command's text, or of a description, that the agent is told. */
+const TEXT_SHOWN = 500;
+const CUT = '… [cut]';
+/** The agent is asked, and then once more. */
+const ASKS = 2;
+
+type CutItem = CutSubagent | CutTask;
+const NOTHING: CutWork = { subagents: [], tasks: [], jobs: [] };
+const itemsOf = (cut: CutWork): readonly CutItem[] => [...cut.subagents, ...cut.tasks];
+
+/** Whether none of it can be started again: scheduled jobs come back by themselves. */
+export const nothingToAsk = (cut: CutWork): boolean => cut.subagents.length === 0 && cut.tasks.length === 0;
+
+/** Both, each item once; `b` is the newer word on one that is in both. */
+export function mergeCut(a: CutWork, b: CutWork): CutWork {
+    const join = <T extends { readonly id: string | null }>(x: readonly T[], y: readonly T[]): T[] => {
+        const out = new Map(x.map((i) => [i.id, i]));
+        for (const i of y) out.set(i.id, i);
+        return [...out.values()];
+    };
+    const over = join(a.over ?? [], b.over ?? []);
+    return { subagents: join(a.subagents, b.subagents), tasks: join(a.tasks, b.tasks), jobs: join(a.jobs, b.jobs), ...(over.length > 0 ? { over } : {}) };
+}
+
+const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
+const short = (text: string): string => (text.length > TEXT_SHOWN ? `${text.slice(0, TEXT_SHOWN)}${CUT}` : text);
+const taskWords = (t: CutTask): string => [t.description === null ? null : short(t.description), t.command === null ? null : `command: ${short(t.command)}`].filter((x) => x !== null).join(', ') || '(no description)';
+
+/**
+ * What the agent is asked. `why`: what ended the old process. `again`: the second time, for these ids only. `withNext`: it goes ahead
+ * of the person's next message, for an agent they had stopped, so it is not a turn of its own.
+ */
+export function askWords(cut: CutWork, how: { readonly why: string; readonly again?: ReadonlySet<string>; readonly withNext?: boolean }): string {
+    const { again } = how;
+    const wanted = (id: string): boolean => again === undefined || again.has(id);
+    const own = cut.tasks.filter((t) => t.owner === undefined && wanted(t.id));
+    const helpers = [...cut.subagents, ...(cut.over ?? [])].filter((h) => wanted(h.id));
+    const out: string[] = again === undefined
+        ? [`${how.why} Your conversation is whole, but what you had running in the background ended with the old process.`,
+            how.withNext === true ? 'Start it again before you go on:' : 'In this turn do only this, and nothing else. What waits for you comes right after.']
+        : ['Genie sees no sign that these were started again. Do only this now, and nothing else:'];
+    if (helpers.length > 0) {
+        out.push('', 'Helpers (background agents). Resume each one now with SendMessage to its id, also one that another helper had started. It keeps its own transcript. Tell it that it was stopped part-way by a restart, to check what is there before it goes on, and to start its own commands below again if they are still needed:');
+        for (const h of helpers) {
+            out.push(`- ${h.id}: ${short(oneLine(h.description ?? '(no description)'))}${cut.subagents.includes(h) ? '' : ' (it had finished, but its command below had not)'}`);
+            for (const t of cut.tasks) if (t.owner === h.id) out.push(`  - its command: ${taskWords(t)}`);
+        }
+    }
+    const watches = own.filter((t) => t.watch === true), commands = own.filter((t) => t.watch !== true);
+    if (watches.length > 0) {
+        out.push('', 'Watches. Start each one again with Monitor:');
+        for (const t of watches) out.push(`- ${t.id}: ${taskWords(t)}`);
+    }
+    if (commands.length > 0) {
+        out.push('', 'Your background commands. Start each one again in the background, with the same command, unless what it was for is done or still runs somewhere else. Check that first:');
+        for (const t of commands) out.push(`- ${t.id}: ${taskWords(t)}`);
+    }
+    if (out.some((l) => l.includes(CUT))) out.push('', `Text that ends in "${CUT}" was too long to repeat here. The whole of it is in the call that started it, earlier in the conversation: use that, never the shortened text.`);
+    if (cut.jobs.length > 0 && again === undefined) out.push('', 'Your scheduled jobs come back by themselves. Do not create them again.');
+    out.push('', 'For each one you do not start again, end with a line of its own, its id and the reason: `- id: why`.');
+    return out.join('\n');
+}
+
+/** The line the person has of it in the chat: the words are the agent's. */
+export const askedLine = (name: string, again: boolean): string => `Genie asked ${name}${again ? ' once more' : ''} to start its background work again`;
+
+/** The tasks this run reported as started, or as running. A resumed Claude reports what it lost as `stopped`: that is no start. */
+function startedIn(rows: readonly TimedEvent[]): Set<string> {
+    return new Set(rows.flatMap(({ event: e }) => (e.kind !== 'notice' ? [] : [...(e.task?.event === 'started' ? [e.task.taskId] : []), ...(e.tasks ?? []).map((t) => t.taskId)])));
+}
+
+/**
+ * Which of it runs again, or did, by this run's rows: a helper under its own id; a command as a new task of the same owner with the same
+ * command, or the same words. A helper's own command is known by its description only, which the helper words anew: there the owner is
+ * enough, one for one.
+ */
+export function backIn(cut: CutWork, rows: readonly TimedEvent[]): Set<string> {
+    const started = startedIn(rows);
+    const back = new Set(cut.subagents.filter((s) => started.has(s.id)).map((s) => s.id));
+    const shells = agentShells(rows);
+    const free = new Set([...shells.running, ...shells.ended].filter((s) => started.has(s.key) && s.kind !== 'subagent' && !s.ambient && s.foreground !== true));
+    const same = (a: string | null, b: string | null): boolean => a !== null && b !== null && oneLine(a.slice(0, TEXT_KEPT)) === oneLine(b.slice(0, TEXT_KEPT));
+    const rules: readonly ((t: CutTask, s: { readonly command: string | null; readonly description: string | null }) => boolean)[] = [
+        (t, s) => same(t.command, s.command),
+        (t, s) => same(t.description, s.description),
+        (t) => t.owner !== undefined && t.command === null,
+    ];
+    for (const rule of rules) for (const t of cut.tasks) {
+        if (back.has(t.id)) continue;
+        const found = [...free].find((s) => s.owner === t.owner && rule(t, s));
+        if (found) { free.delete(found); back.add(t.id); }
+    }
+    return back;
+}
+
+/** Why the agent did not start one again, in its own words: its lines `- id: why`. */
+export function reasonsIn(ids: readonly string[], rows: readonly TimedEvent[]): Map<string, string> {
+    const out = new Map<string, string>();
+    for (const { event: e } of rows) {
+        if (e.kind !== 'message' || e.speaker !== 'agent') continue;
+        for (const line of e.text.split('\n')) {
+            const m = /^[\s`]*[-*]\s+[`*"]*([0-9A-Za-z_-]+)[`*"]*\s*:\s*(\S.*?)[\s`]*$/.exec(line);
+            if (m && ids.includes(m[1]!)) out.set(m[1]!, oneLine(m[2]!).replace(/[.]$/, '').slice(0, 200));
+        }
+    }
+    return out;
+}
+
+function nameOf(i: CutItem): string {
+    const name = oneLine(i.description ?? ('command' in i ? i.command : null) ?? i.id);
+    return name.length > 80 ? `${name.slice(0, 79)}…` : name;
+}
+const many = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+/** The one line in the agent's chat: how many came back, and each one that did not, by name, with the reason. */
+export function reportWords(cut: CutWork, back: ReadonlySet<string>, why: (item: CutItem) => string): string {
+    const missing = itemsOf(cut).filter((i) => !back.has(i.id)).map((i) => `${nameOf(i)} (${why(i)})`).join('; ');
+    if (back.size === 0) return `Nothing that ran in the background before the restart was started again: ${missing}.`;
+    const count = (all: readonly CutItem[], one: string): string[] => {
+        const n = all.filter((i) => back.has(i.id)).length;
+        return all.length === 0 ? [] : [n === all.length ? many(n, one) : `${n} of ${many(all.length, one)}`];
+    };
+    return `Started again after the restart: ${[...count(cut.subagents, 'helper'), ...count(cut.tasks, 'background command')].join(', ')}.${missing === '' ? '' : ` Not started again: ${missing}.`}`;
+}
+
+/** What a new conversation leaves behind, for its chat; `null` = nothing. */
+export function lostWords(cut: CutWork): string | null {
+    if (cutNothing(cut)) return null;
+    return `This is a new conversation, so what ran in the background before it is not started again: ${[...itemsOf(cut).map(nameOf), ...cut.jobs.map((j) => `scheduled job (${j.cron}) ${oneLine(j.prompt).slice(0, 80)}`)].join('; ')}.`;
+}
+
+export interface BringBackPorts {
+    /** The run can take a turn now, and nothing else holds its work. */
+    ready(): boolean;
+    /** Opens a turn with these words, ahead of what waits; throws when the provider did not take them. */
+    ask(words: string, again: boolean): void;
+    /** What waited goes now. `failed`: the turn failed, and what waited was put aside as not delivered. */
+    release(failed: boolean): void;
+    /** What waited goes now, into the turn that is running. */
+    releaseIntoTurn(): void;
+    say(words: string): void;
+    /** The agent has had its turn for it, or goes on without one: what stood back for it does so no longer. */
+    letGo(): void;
+    /** Kept with the chat: what is still open, or `null` once it is over. */
+    keep(open: CutWork | null): void;
+    /** This run's rows. */
+    rows(): readonly TimedEvent[];
+    turnsEnded(): number;
+    lastEnd(): 'replied' | 'stopped' | 'failed' | 'held' | 'signed-out' | null;
+    /** Something of the agent's was in the turn that ended last. */
+    lastBegun(): boolean;
+    inTurn(): boolean;
+    later(ms: number, fire: () => void): () => void;
+}
+
+/**
+ * ONE RUN'S BRINGING BACK, step by step: it waits until the run can take a turn, asks, looks when that turn is over, asks once more, and
+ * then lets go of what waited. A helper's own command is started by the helper, a moment later: only the line in the chat waits for it.
+ */
+export class BringBack {
+    readonly #ports: BringBackPorts;
+    readonly #why: string;
+    readonly #cut: CutWork;
+    /** `failed`: said, but still the next process's to ask for. */
+    #phase: 'waiting' | 'asked' | 'settling' | 'parked' | 'failed' | 'over' = 'waiting';
+    #holds = true;
+    #asking = false;
+    #asks = 0;
+    #endedAtAsk = 0;
+    /** The ids asked for this time: the second time, only what was missing. */
+    #again: ReadonlySet<string> | undefined;
+    #cancel: (() => void) | null = null;
+    #lastEnd: ReturnType<BringBackPorts['lastEnd']> = null;
+
+    constructor(cut: CutWork, why: string, ports: BringBackPorts) {
+        this.#cut = cut;
+        this.#why = why;
+        this.#ports = ports;
+        ports.keep(cut);
+    }
+
+    /** What anybody else sends waits. */
+    get holds(): boolean {
+        return this.#holds && !this.#asking;
+    }
+
+    /** What is not back and has no reason: the next process's to ask for, when this one ends first. */
+    stillOpen(): CutWork {
+        if (this.#phase === 'over') return NOTHING;
+        const rows = this.#ports.rows();
+        const back = backIn(this.#cut, rows), said = this.#reasons(rows);
+        const open = (i: CutItem): boolean => !back.has(i.id) && !said.has(i.id);
+        return { ...this.#cut, subagents: this.#cut.subagents.filter(open), tasks: this.#cut.tasks.filter(open) };
+    }
+
+    /** The run ended: nothing of this goes on. */
+    end(): void {
+        this.#stopTimer();
+        this.#phase = 'over';
+        this.#holds = false;
+    }
+
+    /** Something of the run changed. */
+    step(): void {
+        if (this.#asking) return;
+        if (this.#phase === 'waiting' && this.#ports.ready()) this.#ask();
+        // Signed out, and the same process works again: nothing here asks any more. The next process does.
+        else if (this.#phase === 'parked' && this.#ports.lastEnd() === 'replied') this.#ports.letGo();
+        else if (this.#phase === 'asked' && !this.#ports.inTurn() && this.#ports.turnsEnded() > this.#endedAtAsk) this.#turnOver();
+    }
+
+    /** One of its background tasks started or ended. */
+    taskChanged(): void {
+        if (this.#phase === 'settling') this.#settle(false);
+    }
+
+    #ask(): void {
+        this.#endedAtAsk = this.#ports.turnsEnded();
+        this.#asking = true;
+        let taken = true;
+        try { this.#ports.ask(askWords(this.#cut, { why: this.#why, ...(this.#again === undefined ? {} : { again: this.#again }) }), this.#again !== undefined); }
+        catch { taken = false; }
+        this.#asking = false;
+        if (!taken) {
+            // The provider took nothing: what waits is not held for it.
+            this.#lastEnd = 'failed';
+            this.#finish(false);
+            return;
+        }
+        this.#phase = 'asked';
+        this.#asks += 1;
+        this.#cancel ??= this.#ports.later(BRING_BACK_MS, () => { this.#cancel = null; this.#late(); });
+        // It can have ended while it was handed over.
+        this.step();
+    }
+
+    /** A minute: whatever the turn does, what waited goes. */
+    #late(): void {
+        if (!this.#holds) return;
+        if (this.#phase !== 'asked') { this.#finish(false); return; }
+        this.#holds = false;
+        this.#ports.releaseIntoTurn();
+    }
+
+    #turnOver(): void {
+        this.#lastEnd = this.#ports.lastEnd();
+        // Nothing in it: one the process took by itself as it came up (AgentSession.startReported), not the answer, which is still to come.
+        if (this.#lastEnd === 'replied' && !this.#ports.lastBegun()) { this.#endedAtAsk = this.#ports.turnsEnded(); return; }
+        // The limit: nothing reaches the agent until it resets, and then it is asked again. That time is not counted.
+        if (this.#lastEnd === 'held') { this.#stopTimer(); this.#asks -= 1; this.#phase = 'waiting'; return; }
+        // Signed out: the sign-in starts a new process, which is asked for all that is still open.
+        if (this.#lastEnd === 'signed-out') { this.#stopTimer(); this.#phase = 'parked'; this.#holds = false; this.#ports.release(false); return; }
+        if (this.#lastEnd === 'replied' && this.#holds && this.#asks < ASKS) {
+            const missing = this.#missing();
+            if (missing.size > 0) { this.#again = missing; this.#phase = 'waiting'; this.step(); return; }
+        }
+        this.#finish(this.#lastEnd === 'failed');
+    }
+
+    /** What the agent itself was to start, and did not, with no reason: helpers, also a finished one whose command was cut, and its own commands. */
+    #missing(): Set<string> {
+        const { subagents, tasks } = this.stillOpen();
+        const started = startedIn(this.#ports.rows());
+        const over = (this.#cut.over ?? []).filter((h) => !started.has(h.id) && tasks.some((t) => t.owner === h.id));
+        return new Set([...subagents, ...over, ...tasks.filter((t) => t.owner === undefined)].map((i) => i.id));
+    }
+
+    #finish(failed: boolean): void {
+        this.#stopTimer();
+        const held = this.#holds;
+        this.#holds = false;
+        this.#phase = 'settling';
+        // The line first, when all is known: it is of this turn, not of the one that what waited begins.
+        try { this.#settle(false); }
+        // Whatever became of the line, what waited goes.
+        finally { if (held) this.#ports.release(failed); }
+        if (this.#phase === 'settling') this.#cancel = this.#ports.later(BRING_BACK_MS, () => { this.#cancel = null; this.#settle(true); });
+    }
+
+    /** The line in the chat, once every helper that runs again has started its own command or is over, or has had its time. */
+    #settle(now: boolean): void {
+        if (this.#phase !== 'settling') return;
+        const rows = this.#ports.rows();
+        const back = backIn(this.#cut, rows), said = this.#reasons(rows), started = startedIn(rows);
+        const runs = new Set(agentShells(rows).running.map((s) => s.key));
+        const waits = this.#cut.tasks.some((t) => t.owner !== undefined && !back.has(t.id) && !said.has(t.id) && started.has(t.owner) && runs.has(t.owner));
+        if (waits && !now) return;
+        this.#stopTimer();
+        const failed = this.#lastEnd === 'failed';
+        this.#phase = failed ? 'failed' : 'over';
+        const unsaid = this.#lastEnd === 'stopped' ? 'the turn was stopped' : failed ? 'the turn failed' : 'the agent did not say why';
+        const helpers = new Set(this.#cut.subagents.map((s) => s.id));
+        this.#ports.letGo();
+        this.#ports.say(reportWords(this.#cut, back, (i) => said.get(i.id)
+            ?? (i.owner === undefined || helpers.has(i.id) ? unsaid
+                : !started.has(i.owner) ? 'its helper did not come back' : runs.has(i.owner) ? 'its helper has not started it yet' : 'its helper finished without it')));
+        if (!failed) this.#ports.keep(null);
+    }
+
+    #reasons(rows: readonly TimedEvent[]): Map<string, string> {
+        return reasonsIn(itemsOf(this.#cut).map((i) => i.id), rows);
+    }
+
+    #stopTimer(): void {
+        this.#cancel?.();
+        this.#cancel = null;
+    }
+}

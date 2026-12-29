@@ -16,18 +16,21 @@
  * - `provider-reload` / `overload-reload` — the provider ended its run (an unconfirmed interrupt, an overload), so Genie
  *   loads the same conversation again;
  * - `new-driver` — its provider changed, so a message to it starts a new driver;
- * - `tynn-recovery` — its Tynn connection was repaired.
+ * - `tynn-recovery` — its Tynn connection was repaired;
+ * - `cli-update` — its provider's CLI was updated;
+ * - `workspace-move` — its workspace's folder was moved.
  *
  * A start a sign-in held, let go later, keeps the reason it was asked with.
  */
 export type StartWhy =
     | 'start' | 'restart' | 'fresh' | 'settings' | 'mcp-recovery' | 'keepalive' | 'account-move' | 'account-move-back'
     | 'signed-in' | 'account-back' | 'trust' | 'boot-restore' | 'provider-reload' | 'overload-reload' | 'new-driver'
-    | 'tynn-recovery';
+    | 'tynn-recovery' | 'cli-update' | 'workspace-move';
 
 export const START_WHYS: readonly StartWhy[] = [
     'start', 'restart', 'fresh', 'settings', 'mcp-recovery', 'keepalive', 'account-move', 'account-move-back', 'signed-in',
     'account-back', 'trust', 'boot-restore', 'provider-reload', 'overload-reload', 'new-driver', 'tynn-recovery',
+    'cli-update', 'workspace-move',
 ];
 
 /** A reason read off the wire: one of ours, or `start`. */

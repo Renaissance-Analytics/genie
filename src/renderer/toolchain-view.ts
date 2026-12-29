@@ -38,7 +38,7 @@ export const CARD_GROUPS: readonly { readonly group: Exclude<CardGroupId, 'other
 
 const TITLES: Readonly<Record<string, string>> = {
     php: 'PHP', node: 'Node', python: 'Python', go: 'Go', rust: 'Rust', ruby: 'Ruby', java: 'Java', dotnet: '.NET',
-    composer: 'Composer', npm: 'npm', cargo: 'Cargo', git: 'Git', docker: 'Docker', 'claude-code': 'Claude Code', codex: 'Codex', playwright: 'Playwright',
+    composer: 'Composer', npm: 'npm', cargo: 'Cargo', git: 'Git', docker: 'Docker', 'claude-code': 'Claude Code', codex: 'Codex', playwright: 'Playwright', 'aws-cli': 'AWS CLI', gcloud: 'Google Cloud CLI',
 };
 export const toolTitle = (key: string): string => TITLES[key] ?? key;
 

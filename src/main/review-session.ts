@@ -10,9 +10,10 @@ import { processTreesOf } from '../core/leftover-providers.js';
 import { mcpReportsFromMeta } from '../core/mcp-missing.js';
 import type { SessionDriver, SessionDriverFactory } from '../core/session.js';
 import { USAGE_END_MS } from './claude-usage-read.js';
+import { cloudLaunchOptions } from './cloud-launch.js';
 import { systemSweepIoAsync, type SweepIoAsync } from './leftover-sweep.js';
 import { userHome } from './paths.js';
-import { claudeDriverAccountOptions, codexTrustOptions, driverEvents, gracefulEndFor, providerBinary, providerLaunchOptions, providerStartProblem } from './session-host.js';
+import { claudeDriverAccountOptions, codexTrustOptions, driverEvents, gracefulEndFor, onCloud, providerBinary, providerLaunchOptions, providerStartProblem } from './session-host.js';
 import { writeJsonAtomic } from './store.js';
 
 /**
@@ -46,10 +47,10 @@ export function reviewDriverFor(record: Pick<AgentRecord, 'provider' | 'model'>,
     const problem = providerStartProblem(record.provider);
     if (problem !== null) throw new Error(problem);
     const { binaryArgs = [], ...launch } = providerLaunchOptions(providerBinary(record.provider), {}, { execPath: process.execPath, electron: Boolean(process.versions.electron) });
-    const model = record.model ? { model: record.model } : {};
+    const chosen = onCloud(record, extras.account).model, model = chosen ? { model: chosen } : {};
     if (record.provider === 'claude') {
         return ({ events }) => new ClaudeDriver({
-            cwd, ...model, ...launch, ...claudeDriverAccountOptions(extras.account),
+            cwd, ...model, ...cloudLaunchOptions(extras.account?.cloud, launch), ...claudeDriverAccountOptions(extras.account),
             permissionMode: 'dontAsk', settingSources: [], strictMcpConfig: true,
             binaryArgs: [...binaryArgs, '--tools', REVIEW_TOOLS.join(','), '--no-session-persistence', '--session-id', id],
         }, driverEvents(events));

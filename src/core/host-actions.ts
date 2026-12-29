@@ -18,7 +18,7 @@ export interface HostAction {
 const answer: HostAction = { shows: 'answer', again: false };
 const check: HostAction = { shows: 'answer', again: true };
 const progress: HostAction = { shows: 'progress', again: false };
-/** The window that opens is brought up when it is open already. */
+/** What opens is brought up when it is open already, and what is being installed is not installed twice. */
 const opening: HostAction = { shows: 'progress', again: true };
 
 export const HOST_ACTIONS = {
@@ -67,6 +67,7 @@ export const HOST_ACTIONS = {
     // Each done already is done, and says so: a sign-in that ended, a name that is set, an account that went (Tynn #1285).
     'accounts.cancel-sign-in': check,
     'accounts.dismiss-left': check,
+    // An agent that is on its way already is left alone: safe.
     'accounts.move-now': check,
     'accounts.remove': check,
     'accounts.rename': check,
@@ -77,7 +78,12 @@ export const HOST_ACTIONS = {
     'accounts.dismiss-offer': answer,
     // Read again it may cost again (Tynn #1205). Answered at once; the reading is under way until its result is there.
     'accounts.read-usage': progress,
+    // It costs each time (Tynn #752). Answered at once; under way until the turn has ended.
+    'accounts.test': progress,
     'accounts.switch': answer,
+    'accounts.open-sign-in': check,
+    // Under way until the program is there; pressed again meanwhile it is the same install.
+    'accounts.install-program': opening,
     // An entry of a .codex/config.toml that Genie switched off (Tynn #1246).
     // Asked again it is "back already", and nothing is written: safe.
     'codex.put-back': check,
