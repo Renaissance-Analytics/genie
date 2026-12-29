@@ -45,7 +45,7 @@ async function computer() {
     await registry.addWorkspace({ id: 'ws', path: ws });
     for (const name of ['atlas', 'bolt']) await registry.register({ workspaceId: 'ws', name, provider: 'claude', instructions: `.agents/${name}/AGENT.md` });
     const say = { busy: false, open: [] as { path: string; by: string }[], takeOver: false, leaving: null as string | null, sacred: null as string | null, failAt: null as string | null, at: {} as { [step: string]: () => unknown }, gate: null as Promise<void> | null };
-    const tynn = { answer: null as SyncAnswer | null, later: false, asked: [] as string[], meanwhile: () => {} };
+    const tynn = { answer: null as SyncAnswer | null, later: false, asked: [] as string[], files: [] as (string | null)[], meanwhile: () => {} };
     const restarted: string[] = [], vault: string[] = [], log: string[] = [];
     const breaks = (step: string) => { say.at[step]?.(); if (say.failAt === step) throw Object.assign(new Error('in use'), { code: 'EBUSY' }); };
     const find = (name: string): Named => registry.agentsOf('ws').find((a) => a.name === name) as Named;
@@ -54,7 +54,7 @@ async function computer() {
         busy: () => say.busy, takenOver: () => say.takeOver, inUse: () => say.open,
         isLeaving: (_ws: string, name: string) => say.leaving === name, sacredName: async () => say.sacred,
         answers: async () => { await say.gate; },
-        tynn: { rename: async (_a: AgentRecord, to: string, apply: () => Promise<SyncAnswer>) => { tynn.asked.push(to); if (tynn.answer) return tynn.answer; tynn.meanwhile(); const done = await apply(); return done.ok && tynn.later ? { ok: true, later: true } : done; } },
+        tynn: { rename: async (_a: AgentRecord, to: string, file: string | null, apply: () => Promise<SyncAnswer>) => { tynn.asked.push(to); tynn.files.push(file); if (tynn.answer) return tynn.answer; tynn.meanwhile(); const done = await apply(); return done.ok && tynn.later ? { ok: true, later: true } : done; } },
         vaultName: async (id: string, name: string) => { vault.push(`${id === find(name)?.id}:${name}`); },
         applyOnStart: (id: string) => { restarted.push(registry.find(id as AgentId)!.name); },
         log: (line: string) => { log.push(line); }, step: breaks,
@@ -80,6 +80,7 @@ describe('a rename', () => {
         expect([existsSync(at('.agents', 'atlas')), existsSync(at('.ai', 'handoff', 'atlas.md'))]).toEqual([false, false]);
         expect(await manifest()).toMatchObject({ agents: { nova: { purpose: 'Maps.', provider: 'claude' }, bolt: { purpose: 'Bolts.' } }, workspace: { defaultAgent: 'nova' } });
         expect([c.tynn.asked, c.restarted, c.vault]).toEqual([['nova'], ['nova'], ['true:nova']]);
+        expect(c.tynn.files, 'Tynn is asked with where its file will be').toEqual(['.agents/nova/AGENT.md']);
     });
     it('is kept over a restart of Genie', async () => {
         const c = await computer(); await c.rename('nova');
