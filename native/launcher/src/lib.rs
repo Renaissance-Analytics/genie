@@ -15,6 +15,7 @@
 //! - `ui`: the setup window (direction C) in the platform webview, from assets bundled in `ui/`.
 //! - `feed`, `updates` (L6): the feed read with an ETag, updates made ready, and applied per track (client, browser,
 //!   host with its drain and rollback); the launcher's own update is `control::self_update`.
+//! - `meter`: what every program Genie started costs, counted by a job around each (Windows, Tynn #1439).
 //! - `win`: genie-launch.exe's three modes (`detach`, `job`, `pipe-owner-only`), folded in (Windows).
 
 pub mod archive;
@@ -33,6 +34,8 @@ pub mod layout;
 pub mod local;
 pub mod logon;
 pub mod manifest;
+#[cfg(windows)]
+pub mod meter;
 pub mod migrate;
 pub mod negotiate;
 pub mod notices;

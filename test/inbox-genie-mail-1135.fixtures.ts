@@ -54,15 +54,32 @@ export function fakeMailpit(options: { unread?: number | undefined; messages?: M
             return fullMessage(id, overrides.get(id));
         },
         headers: async () => ({}),
-        remove: async () => {},
+        // As Mailpit 1.30 has it (test/mailpit-measure/mail-empty-1431.accept.ts): an empty list is every mail, and one it does not hold spoils the rest.
+        remove: async (ids) => {
+            asked.push(`remove:${ids.join(',')}`);
+            if (ids.length === 0) { pool.length = 0; return; }
+            if (ids.some((id) => !pool.some((m) => m.ID === id))) throw new Error('Genie\'s Mailpit answered 400 deleting messages');
+            for (const id of ids) pool.splice(pool.findIndex((m) => m.ID === id), 1);
+        },
+        markRead: async (ids) => {
+            asked.push(`markRead:${ids.join(',')}`);
+            for (const [at, m] of pool.entries()) if (ids.length === 0 || ids.includes(m.ID)) pool[at] = { ...m, Read: true };
+        },
     };
     const listeners = new Set<(m: MailpitSummary) => void>();
+    const movers = new Set<() => void>();
     const events: MailEventsSource = {
-        subscribe: (listener) => { listeners.add(listener); return { ready: Promise.resolve(), close: () => { listeners.delete(listener); } }; },
+        subscribe: (listener, gone) => {
+            listeners.add(listener);
+            if (gone) movers.add(gone);
+            return { ready: Promise.resolve(), close: () => { listeners.delete(listener); if (gone) movers.delete(gone); } };
+        },
     };
     const arrive = (m: MailpitSummary) => { pool.unshift(m); for (const l of [...listeners]) l(m); };
+    /** Somebody else took one away: an agent, Mailpit's own limit, its web inbox. */
+    const vanish = (id: string) => { pool.splice(pool.findIndex((m) => m.ID === id), 1); for (const l of [...movers]) l(); };
     const port: PersonMailPort = { reader: () => reader, inboxes: () => INBOXES, workspaceName: (id) => NAMES[id] ?? null, events: () => events };
-    return { port, reader, asked, listeners, arrive, overrides, pool };
+    return { port, reader, asked, listeners, arrive, vanish, overrides, pool };
 }
 export const settle = async () => { for (let i = 0; i < 20; i++) await new Promise<void>((resolve) => setImmediate(resolve)); };
 

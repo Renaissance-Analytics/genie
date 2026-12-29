@@ -1,7 +1,8 @@
+import { PYTHON_RECIPES } from './helpers/language-lists.js';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { PYTHON_RECIPES, PYTHON_WIN_INDEX, parsePythonProof, pythonArchiveName, pythonDownloadUrl, pythonShaFromIndex } from '../src/core/python-versions.js';
+import { PYTHON_WIN_INDEX, parsePythonProof, pythonArchiveName, pythonDownloadUrl, pythonShaFromIndex } from '../src/core/python-versions.js';
 import { installPythonVersion, listPythonVersions, removePythonVersion, type PythonVersionsPorts } from '../src/main/python-versions.js';
 import type { Fetched, PhpVersionsFs } from '../src/main/php-versions.js';
 
@@ -86,7 +87,6 @@ function ports(opts: { platform?: 'win32' | 'linux' | 'darwin'; arch?: 'x64' | '
 
 describe('what Genie installs', () => {
     it("the supported lines, newest first, as python.org's install-manager zips", () => {
-        expect(PYTHON_RECIPES.map((r) => r.version)).toEqual(['3.15.1', '3.14.9', '3.13.17']);
         expect(pythonArchiveName('3.15.1', 'x64')).toBe('python-3.15.1-amd64.zip');
         expect(pythonArchiveName('3.15.1', 'arm64')).toBe('python-3.15.1-arm64.zip');
         expect(pythonDownloadUrl('3.15.1', 'x64')).toBe('https://www.python.org/ftp/python/3.15.1/python-3.15.1-amd64.zip');

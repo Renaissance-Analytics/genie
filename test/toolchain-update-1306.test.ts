@@ -1,3 +1,4 @@
+import './helpers/language-lists.js';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';

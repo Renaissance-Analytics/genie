@@ -2,8 +2,8 @@
  * CLAUDE'S BACKGROUND TASKS, as prism-acp hands them over: debug notices carrying `_meta` (spelled here as
  * RATE_LIMIT_META is, so this module needs nothing at runtime from the driver package).
  *
- * - `particle.academy/task` — one task's event: `started`, `updated` or `ended` (Claude's `task_started`,
- *   `task_updated`, `task_notification`).
+ * - `particle.academy/task` — one task's event: `started`, `progress`, `updated` or `ended` (Claude's `task_started`,
+ *   `task_progress`, `task_updated`, `task_notification`).
  * - `particle.academy/background_tasks` — the FULL live set (Claude's `background_tasks_changed`). Claude sends none
  *   at startup; a client starts from an empty set whenever the CLI process starts.
  *
@@ -24,7 +24,8 @@ export interface BackgroundTask {
 }
 
 export interface TaskEvent {
-    event: 'started' | 'updated' | 'ended';
+    /** `progress` (Tynn #1426): it works; never a start or an end, so what counts running tasks leaves it out. */
+    event: 'started' | 'progress' | 'updated' | 'ended';
     taskId: string;
     toolUseId: string | null;
     taskType: string | null;
@@ -36,6 +37,10 @@ export interface TaskEvent {
     outputFile: string | null;
     /** `updated`: the patch's `endTime` (epoch ms). */
     endTime: number | null;
+    /** The task that started this one, when the provider said; absent = it did not. */
+    parentTaskId?: string;
+    /** `progress`: the tool it used last, by the provider's name. */
+    lastTool?: string;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -63,10 +68,11 @@ export function taskEventOf(meta: unknown): TaskEvent | null {
     if (!isRecord(t)) return null;
     const event = t['event'];
     const taskId = str(t['taskId']);
-    if ((event !== 'started' && event !== 'updated' && event !== 'ended') || taskId === null) return null;
+    if ((event !== 'started' && event !== 'progress' && event !== 'updated' && event !== 'ended') || taskId === null) return null;
     const patch = isRecord(t['patch']) ? t['patch'] : {};
     // Claude's patch says `end_time`; prism-acp may camelCase it. Either is the same claim.
     const rawEnd = patch['endTime'] ?? patch['end_time'];
+    const parentTaskId = str(t['parentTaskId']), lastTool = str(t['lastToolName']);
     const endTime = typeof rawEnd === 'number' ? rawEnd : null;
     return {
         event,
@@ -79,5 +85,7 @@ export function taskEventOf(meta: unknown): TaskEvent | null {
         summary: str(t['summary']),
         outputFile: str(t['outputFile']),
         endTime,
+        ...(parentTaskId === null ? {} : { parentTaskId }),
+        ...(lastTool === null ? {} : { lastTool }),
     };
 }
