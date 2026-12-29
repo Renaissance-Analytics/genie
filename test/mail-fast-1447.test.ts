@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CallContext } from '../src/core/remote-protocol.js';
+import { LongWait } from '../src/main/feature-waits.js';
 import { HostFeatures, type HostFeaturesPorts } from '../src/main/features-host.js';
 import type { FeatureAction } from '../src/renderer/features.js';
 import { groupTwoFixture, type GroupTwoFixture } from './helpers/features-host-group2.js';
@@ -45,15 +46,21 @@ describe('reading mail while another action of the same window runs', () => {
         await other;
     });
 
-    it('CONTROL: what changes something still takes its turn, deleting mail too', async () => {
+    it('CONTROL: what changes the mail takes its turn behind what changes the mail, and behind nothing else (Tynn #1369)', async () => {
         const host = make();
         const other = host.act(HELD, owner);
-        const change = host.act({ kind: 'mail.delete', ids: ['m4'] }, owner);
-        expect(await byNow(change)).toBe('waits');
+        let answer!: () => void;
+        const slow = new Promise<void>((r) => { answer = r; }), remove = mailpit.reader.remove;
+        mailpit.reader.remove = async (ids) => { await slow; return remove(ids); };
+        const first = host.act({ kind: 'mail.delete', ids: ['m4'] }, owner), second = host.act({ kind: 'mail.readAll' }, owner);
+        expect(await byNow(second)).toBe('waits');
         expect(mailpit.pool).toHaveLength(4);
+        answer();
+        expect((await first).mail!.done).toEqual({ did: 'delete', asked: 1, left: 0 });
+        expect((await second).mail!.done).toMatchObject({ did: 'read' });
+        expect(await byNow(other)).toBe('waits');
         release();
         await other;
-        expect((await change).mail!.done).toEqual({ did: 'delete', asked: 1, left: 0 });
     });
 });
 
@@ -124,46 +131,70 @@ describe('who may, as before', () => {
 });
 
 describe('an action that waited long is said in the log: which, for which, how long, and nothing of what is in them', () => {
-    const SECRET = 'invented-words-of-a-person';
+    const SECRET = 'invented-words-of-a-person', NEW_LINE = String.fromCharCode(10);
+    /** About the same setting as `HELD`, so they wait for it. */
+    const SAME = { ...HELD, value: SECRET } as unknown as FeatureAction, RESET: FeatureAction = { kind: 'settings.reset', key: 'publisher_checks_off' };
     it('while it still waits, and when its turn comes', async () => {
         const said: string[] = [];
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
         const host = make({ lifecycleLog: (line) => { said.push(line); } });
         const other = host.act(HELD, owner);
-        const waits = host.act({ kind: 'knowledge.search', query: SECRET }, owner);
+        const waits = host.act(RESET, owner);
         await settle();
         vi.advanceTimersByTime(4_000);
         expect(said).toEqual([]);
         vi.advanceTimersByTime(2_000);
-        expect(said).toEqual(['features waiting action=knowledge.search behind=settings.set ms=5000']);
+        expect(said).toEqual(['features waiting action=settings.reset behind=settings.set ms=5000']);
         vi.advanceTimersByTime(60_000);
         release();
         await Promise.all([other, waits]);
-        expect(said.slice(1)).toEqual(['features waited action=knowledge.search behind=settings.set ms=66000']);
-        expect(said.join()).not.toContain(SECRET);
+        expect(said.slice(1)).toEqual(['features waited action=settings.reset behind=settings.set ms=66000']);
     });
 
-    it('of several before it, the one that took longest is named; a kind that is no word is not written as it came', async () => {
+    it('of several before it, the one that took longest is named; what is in them is not said', async () => {
         const said: string[] = [];
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
         const host = make({ lifecycleLog: (line) => { said.push(line); } });
-        const all = [host.act(HELD, owner), host.act({ kind: 'knowledge.search', query: '' }, owner), host.act({ kind: `x\n${SECRET} y` } as never, owner)];
+        const all = [host.act(HELD, owner), host.act(RESET, owner), host.act(SAME, owner)];
         all[2]!.catch(() => {});
         await settle();
         vi.advanceTimersByTime(9_000);
         release();
         await Promise.allSettled(all);
-        const last = said.filter((l) => l.startsWith('features waited')).at(-1)!;
-        expect(last).toContain('behind=settings.set ms=9000');
-        expect(last).not.toMatch(/\n/);
-        expect(last).not.toContain(SECRET);
+        expect(said.filter((l) => l.startsWith('features waited action=settings.set'))).toEqual(['features waited action=settings.set behind=settings.set ms=9000']);
+        expect(said.join()).not.toContain(SECRET);
+        expect(said.join()).not.toContain('publisher_checks_off');
     });
 
-    it('CONTROL: one that did not wait long is not said', async () => {
+    it('a kind that is no word is not written as it came', () => {
+        const said: string[] = [];
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+        const wait = new LongWait(`x${NEW_LINE}${SECRET} y`, (line) => { said.push(line); });
+        wait.waits(`y${NEW_LINE}${SECRET}`);
+        vi.advanceTimersByTime(6_000);
+        wait.over();
+        expect(said).toEqual(['features waiting action=unknown behind=unknown ms=5000', 'features waited action=unknown behind=unknown ms=6000']);
+    });
+
+    it('one that was taken back before its turn is not said to have had it', () => {
+        const said: string[] = [];
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+        const wait = new LongWait('settings.set', (line) => { said.push(line); });
+        wait.waits('settings.set');
+        vi.advanceTimersByTime(4_000);
+        wait.drop();
+        vi.advanceTimersByTime(60_000);
+        expect(said).toEqual([]);
+    });
+
+    it('CONTROL: one about something else does not wait, and one that did not wait long is not said', async () => {
         const said: string[] = [];
         const host = make({ lifecycleLog: (line) => { said.push(line); } });
+        const other = host.act(HELD, owner);
+        expect(await byNow(host.act({ kind: 'knowledge.search', query: '' }, owner))).not.toBe('waits');
+        const same = host.act(RESET, owner);
         release();
-        await Promise.all([host.act(HELD, owner), host.act({ kind: 'knowledge.search', query: '' }, owner)]);
+        await Promise.all([other, same]);
         expect(said).toEqual([]);
     });
 });

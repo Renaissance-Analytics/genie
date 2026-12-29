@@ -126,6 +126,7 @@ import { onlyLook, onlyLookWords, type OnlyLook } from '../core/only-look.js';
 import { OnlyLookLine, OnlyLookProvider, useOnlyLook } from './only-look.js';
 import { useWeighBy, WeighContext } from './request-weights.js';
 import { insteadOfButton } from './start-fix.js';
+import { toolsAtWork } from './toolchain-view.js';
 import type { StartFailure } from '../core/claude-start-failure.js';
 
 
@@ -1445,7 +1446,7 @@ function ShellBody({
                                 onResumeLimit={readOnly ? undefined : onResumeLimit}
                                 onProviderLogin={scoped ? undefined : onProviderLogin}
                                 onReplaceKey={onReplaceKey}
-                                onFixStart={onFixStart} programAtWork={features.toolchain?.updating?.tool} startInstead={startInstead(agentDetail.session?.failure?.start)}
+                                onFixStart={onFixStart} programsAtWork={toolsAtWork(features.toolchain)} startInstead={startInstead(agentDetail.session?.failure?.start)}
                                 onAccountRetry={scoped ? undefined : onAccountRetry}
                                 onSaveChat={scoped || readOnly ? undefined : onSaveChat}
                                 onMoveNow={scoped ? undefined : onMoveNow}
@@ -1714,7 +1715,7 @@ function ShellBody({
                         onResumeLimit={chatThread && onResumeLimit && !readOnly && chatSession?.limit && chatSession.limit.state !== 'open' ? () => onResumeLimit(chatThread.agentId) : undefined}
                         onProviderLogin={chatThread && onProviderLogin && !scoped && chatSession?.signedOut && !chatSession.failure?.start ? { provider: snapshot.agents.find((a) => a.id === chatThread.agentId)?.provider ?? '', run: () => onProviderLogin(chatThread.agentId) } : undefined}
                         onReplaceKey={chatThread && onReplaceKey && chatSession?.keyRefused ? { account: chatSession.keyRefused, run: onReplaceKey } : undefined}
-                        onFixStart={onFixStart} programAtWork={features.toolchain?.updating?.tool} startInstead={startInstead(chatSession?.failure?.start)}
+                        onFixStart={onFixStart} programsAtWork={toolsAtWork(features.toolchain)} startInstead={startInstead(chatSession?.failure?.start)}
                         entriesOff={entriesOff} onPutBackEntry={scoped || readOnly ? undefined : onPutBackEntry}
                         notSaved={chatSession?.notSaved ?? null}
                         onSaveChat={scoped || readOnly ? undefined : onSaveChat}
