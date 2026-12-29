@@ -1,6 +1,7 @@
 import type { SessionModelState } from '@particle-academy/prism-acp';
 import type { JsonObject, SessionStore } from '@particle-academy/prism-harness';
 import type { CommandRunRef } from './command-run.js';
+import { keptCut, type CutWork } from './cut-work.js';
 import type { HelperEnd } from './helpers.js';
 import { BEGAN_FIELD, openAgentThread, readHistory, RUN_FIELD, ThreadStore } from './thread-store.js';
 import { lostWords, type NotSaved } from './not-saved.js';
@@ -8,7 +9,7 @@ import { unsavedRowsOf, type UnsavedRows } from './unsaved-chat.js';
 import { boundToolEvent, utf8Bytes } from './tool-row-bound.js';
 import { approvalFrom, type Approval } from './approval.js';
 import { approvalNoteText } from './approval-note.js';
-import { REPLAY_META, REPLAY_SUMMARY_META, toStreamEvent, type AttachmentRef, type NoticeMail, type StreamEvent } from './stream-event.js';
+import { MODEL_META, REPLAY_META, REPLAY_SUMMARY_META, toStreamEvent, type AttachmentRef, type NoticeMail, type StreamEvent } from './stream-event.js';
 import { extensionsFrom, type ProviderExtensions } from './provider-commands.js';
 import { planStepsKept, threadKeyFor, type AgentId, type PlanStepRecord } from './identity.js';
 import type { PromptBlock } from './prompt-content.js';
@@ -192,6 +193,17 @@ export interface TurnOutcomeLike {
     /** prism-acp 0.44.0 (G-313): the driver's id for that self-started turn; a prompt folded into it names it in `foldedInto`. */
     readonly unsolicitedTurnId?: string;
 }
+
+/**
+ * How long the provider has to answer as it starts, how long it is quiet once it has said all it had to, and how often that is looked at; and how
+ * often while a turn of its own is still to come.
+ */
+const START_ANSWER_MS = 30_000;
+export const QUIET_MS = 1_000;
+const QUIET_LOOKS = 5;
+const OWN_TURN_LOOKS = 30;
+/** On the first frame of each of Claude's turns (prism-acp META_CLI_SESSION_ID). */
+const CLI_SESSION_META = 'particle.academy/cli_session_id';
 
 /** How a turn can end that is the provider's stop without being an error (ACP `stopReason`; Tynn #859). */
 const PROVIDER_STOP_REASONS: ReadonlySet<string> = new Set(['refusal', 'max_tokens', 'max_turn_requests']);
@@ -501,6 +513,8 @@ export interface AgentSessionOptions {
     onHeadroom?: (headroom: Headroom) => void;
     /** The account this run is on now (Tynn #1084): a rate-limit row keeps it, so it says whose limit it was. */
     readingAccountLabel?: () => string | null;
+    /** What the chat is told when the provider names the model it uses (Tynn #752): on a cloud account it may be another than was asked for. */
+    modelUsed?: (model: string) => { readonly level: 'info' | 'warning'; readonly message: string } | null;
     /** Each MCP server's state as the provider reports it (prism-acp 0.27.0, genie#1202): what a missing server is told by. */
     onMcpServers?: (reports: readonly McpServerReport[]) => void;
     /**
@@ -608,6 +622,9 @@ export class AgentSession {
      * owner, 2026-10-14).
      */
     #inTurn = false;
+    #lastTurnBegun = false;
+    /** The turn a resumed process takes by itself for what its last one left unfinished (`startReported`). */
+    #ownTurn: 'none' | 'to come' | 'begun' = 'none';
     /** The calls of the turn in flight that have not finished, by id (Tynn #855): what `runningCall` reads. */
     readonly #calls = new Map<string, { label: string | null; command: string | null; since: number; open: boolean; edit: boolean; sub: boolean }>();
     /** The provider has begun the turn in flight (its first word, thought or call): its prompt is in the conversation (Tynn #1248). */
@@ -773,6 +790,7 @@ export class AgentSession {
     #carryInFlight: CarryOver | null = null;
     /** Per-agent provider reading; a turn end arms delivery with the next accepted input. */
     #latestHeadroom: Headroom | null = null;
+    #modelTold: string | null = null;
     #rateWarningPending = false;
     /** The account switch the next turn opens with (Tynn #1011): one line, once; `null` = none. */
     #accountNote: string | null = null;
@@ -1439,8 +1457,8 @@ export class AgentSession {
     }
 
     /** Drain until the provider refuses another input. Codex runs one per turn; Claude accepts queued input itself. */
-    #flushAfterTurn(): void {
-        if (this.#afterTurn.length === 0 || !this.running || this.#needsNewDriver || this.#starting || this.#approval !== null || this.#inTurn || this.#held || this.#options.mayTakeWork?.() === false) return;
+    #flushAfterTurn(intoTurn = false): void {
+        if (this.#afterTurn.length === 0 || !this.running || this.#needsNewDriver || this.#starting || this.#approval !== null || (this.#inTurn && !intoTurn) || this.#held || this.#options.mayTakeWork?.() === false) return;
         this.#refreshSteers();
         while (this.#afterTurn.length > 0 && this.running && this.#approval === null && !this.#held) {
             // A prompt steered into the turn just ended is not sent again while it may still be seen (Tynn #440).
@@ -2051,6 +2069,33 @@ export class AgentSession {
         this.#changed();
     }
 
+    /** As `releaseWork`, into the turn that runs, for a provider that takes a message there (Claude); any other keeps it for the turn's end. */
+    releaseIntoTurn(): void {
+        this.#flushAfterTurn(true);
+        this.#changed();
+    }
+
+    /**
+     * THE PROVIDER HAS SAID WHAT ITS LAST PROCESS LEFT UNFINISHED (Tynn #1119). Measured with Claude Code 2.1.358: a resumed process that had
+     * background work reports it as stopped, and ends one or more turns of its own with nothing in them, whether or not it was handed
+     * anything. The driver gives the first of those ends to a prompt handed over before it: that turn reads as over while the agent has yet to
+     * begin, and a Stop then reaches nobody. So a prompt for such a process waits until it answers and has been quiet for a moment; and once
+     * it has reported something as stopped, until its own turn has begun, which was 3.3 s later in an agent of Genie's.
+     */
+    async startReported(later: (ms: number, fire: () => void) => unknown): Promise<void> {
+        const driver = this.#driver;
+        // One that is still being prepared cannot be asked: its `ping` comes with the provider (deferred-driver.ts). A start that failed is said elsewhere.
+        try { await driver?.ready; } catch { return; }
+        if (!driver?.ping || !(await driver.ping({ timeoutMs: START_ANSWER_MS }))) return;
+        let looks = 0, forTurn = 0;
+        while (this.running && !this.#ended) {
+            const last = driver.lastFrameAt;
+            await new Promise<void>((resolve) => { later(QUIET_MS, resolve); });
+            if (this.#ownTurn === 'to come') { if ((forTurn += 1) >= OWN_TURN_LOOKS) return; }
+            else if (driver.lastFrameAt === last || (looks += 1) >= QUIET_LOOKS) return;
+        }
+    }
+
     /** True = it was still held, and now it is not. */
     withdrawHeld(): boolean {
         const was = this.#heldForNextWork !== null;
@@ -2434,6 +2479,11 @@ export class AgentSession {
         return false;
     }
 
+    /** Something of the agent's was in the turn that ended last: a reply, a thought or a call. */
+    get lastTurnBegun(): boolean {
+        return this.#lastTurnBegun;
+    }
+
     /** The provider has begun the turn in flight, so the prompt that opened it is in the conversation. */
     get turnBegun(): boolean {
         return this.#inTurn && this.#begun;
@@ -2553,6 +2603,11 @@ export class AgentSession {
     notice(message: string, how: { readonly level?: 'info' | 'warning'; readonly chat?: boolean; readonly switchedOff?: string; readonly helper?: HelperEnd } = {}): void {
         void this.#emitRow({ kind: 'notice', level: how.level ?? 'warning', message, ...(how.helper === undefined ? {} : { helper: how.helper }), ...(how.chat === true ? { chat: true } : {}), ...(how.switchedOff === undefined ? {} : { switchedOff: how.switchedOff }) });
         this.#changed();
+    }
+
+    /** Kept with the chat, shown nowhere: the background work a process ended with, still to be started again; `null` = done with (Tynn #1119). */
+    noteCut(open: CutWork | null, paused = false): void {
+        void this.#emitRow({ kind: 'notice', level: 'debug', message: open === null ? 'background work: done with' : 'background work: to be started again', cutWork: { open: open === null ? null : keptCut(open), ...(paused ? { paused: true } : {}) } });
     }
 
     /** The driver's model state, or `null` when nothing is running or the driver cannot say (`SessionDriver.modelState`). */
@@ -2953,6 +3008,7 @@ export class AgentSession {
 
         this.#turns += 1;
         this.#endedThisRun += 1;
+        this.#lastTurnBegun = this.#inTurn && this.#begun;
         this.#inTurn = false;
         // Arm before queued mail is flushed. This never sends input or starts a turn by itself.
         this.#rateWarningPending = rateLimitWarning(this.#latestHeadroom, this.#now()) !== null;
@@ -3187,8 +3243,17 @@ export class AgentSession {
             return;
         }
 
+        const using = typeof meta === 'object' && meta !== null ? (meta as Record<string, unknown>)[MODEL_META] : undefined;
+        if (typeof using === 'string' && using !== '' && using !== this.#modelTold) {
+            this.#modelTold = using;
+            const said = this.#options.modelUsed?.(using) ?? null;
+            if (said !== null) void this.#emitRow({ kind: 'notice', level: said.level, message: said.message, chat: true });
+        }
+
         const read = toStreamEvent(update);
         if (!read) return; // Deliberately not a ledger row (e.g. the slash-command menu).
+        if (this.#ownTurn === 'none' && read.kind === 'notice' && read.task?.event === 'ended' && read.task.status === 'stopped') this.#ownTurn = 'to come';
+        else if (this.#ownTurn === 'to come' && typeof meta === 'object' && meta !== null && CLI_SESSION_META in meta) this.#ownTurn = 'begun';
         let event = this.#markSubagentCall(read);
         // WHOSE LIMIT (Tynn #1084): a rate-limit row keeps the account the run was on when it came.
         if (event.kind === 'notice' && event.headroom) {
@@ -3440,6 +3505,8 @@ export interface PromptContext {
      * it is discarded, never kept as a draft the next Restart owes (`#leaveQueuedAsDrafts`). Never written to the row.
      */
     readonly retold?: boolean | undefined;
+    /** Genie's words for the agent alone: the one line the chat shows for them (Tynn #1119). */
+    readonly foldedAs?: string | undefined;
 }
 
 /**
@@ -3474,7 +3541,7 @@ function promptRow(text: string, by: string | null, sent: { attachments: readonl
     const mail = context.mail && context.mail.length > 0 ? { mail: context.mail } : {};
     return by === null || by === 'you'
         ? { kind: 'message', speaker: 'you', peerName: null, text, ...attachments }
-        : { kind: 'message', speaker: 'peer', peerName: by, text, ...attachments, ...mail };
+        : { kind: 'message', speaker: 'peer', peerName: by, text, ...attachments, ...mail, ...(context.foldedAs === undefined ? {} : { foldedAs: context.foldedAs }) };
 }
 
 /**
