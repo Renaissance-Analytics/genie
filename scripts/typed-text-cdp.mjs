@@ -20,7 +20,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 
-const WIN = process.platform === 'win32', OUT = resolve(process.argv[2] ?? 'ci-out/typed-text-1287'), PORT = 9531, INSPECT = 9532, started = Date.now(), sessions = [], checks = [];
+const WIN = process.platform === 'win32', OUT = resolve(process.argv[2] ?? 'ci-out/typed-text-1287'), FIRST = { PORT: 9531, INSPECT: 9532 }, SECOND = { PORT: 9533, INSPECT: 9534 }, started = Date.now(), sessions = [], checks = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const demand = (ok, reason) => { if (!ok) throw new Error(reason); };
 const json = (path) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } };
@@ -59,11 +59,12 @@ class Cdp {
     }
 }
 
+let { PORT, INSPECT } = FIRST;
 let app, page, main, root, hostRecord, failure = null, code = 1;
 try {
     demand(process.env.CI === 'true' || process.env.GENIE_TEST_MACHINE === '1', 'refused: run only in CI or a test VM');
     demand(existsSync('dist/main/entry.js'), 'run from a built checkout');
-    for (const port of [PORT, INSPECT]) { let busy = false; try { await targets(port); busy = true; } catch (e) { if (e.name === 'TimeoutError') busy = true; } demand(!busy, `debugger port ${port} occupied; no app touched`); }
+    for (const port of [...Object.values(FIRST), ...Object.values(SECOND)]) { let busy = false; try { await targets(port); busy = true; } catch (e) { if (e.name === 'TimeoutError') busy = true; } demand(!busy, `debugger port ${port} occupied; no app touched`); }
     root = mkdtempSync(join(tmpdir(), 'genie-typed-text-')); const workspace = join(root, 'workspace'), runtime = join(root, '.genie', 'runtime'); mkdirSync(workspace); mkdirSync(OUT, { recursive: true });
     const env = { ...process.env, HOME: root, USERPROFILE: root, GENIE_HOME: join(root, '.genie'), GENIE_PAGE_PROBE: '1' };
     // Whoever runs this is not the one who commits here.
@@ -77,12 +78,12 @@ try {
     demand(atlas && wren, 'the two seeded agents');
     git('add', 'project.json');
     const electron = resolve('node_modules/electron', WIN ? 'dist/electron.exe' : 'dist/electron');
-    const args = ['.', `--remote-debugging-port=${PORT}`, `--inspect=${INSPECT}`, `--user-data-dir=${join(root, 'profile')}`]; if (!WIN) args.push('--no-sandbox');
-    if (process.platform === 'linux' && ['wayland', 'x11'].includes(process.env.XDG_SESSION_TYPE)) args.push(`--ozone-platform=${process.env.XDG_SESSION_TYPE}`);
+    const ozone = process.platform === 'linux' && ['wayland', 'x11'].includes(process.env.XDG_SESSION_TYPE) ? [`--ozone-platform=${process.env.XDG_SESSION_TYPE}`] : [];
+    const args = () => ['.', `--remote-debugging-port=${PORT}`, `--inspect=${INSPECT}`, `--user-data-dir=${join(root, 'profile')}`, ...(WIN ? [] : ['--no-sandbox']), ...ozone];
     const xvfb = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
     const boot = async () => {
     const fd = openSync(join(OUT, 'electron.log'), 'a');
-    app = spawn(xvfb ? 'xvfb-run' : electron, xvfb ? ['--auto-servernum', '--server-args=-screen 0 1440x900x24', electron, ...args] : args, { env, windowsHide: true, detached: !WIN, stdio: ['ignore', fd, fd] }); closeSync(fd); app.on('error', (e) => console.error(e.message));
+    app = spawn(xvfb ? 'xvfb-run' : electron, xvfb ? ['--auto-servernum', '--server-args=-screen 0 1440x900x24', electron, ...args()] : args(), { env, windowsHide: true, detached: !WIN, stdio: ['ignore', fd, fd] }); closeSync(fd); app.on('error', (e) => console.error(e.message));
     const target = await until('the main window', async () => mainWindow(await targets(PORT)), 240_000);
     page = await Cdp.connect(target.webSocketDebuggerUrl);
     main = await Cdp.connect((await until('the main inspector', async () => (await targets(INSPECT))[0])).webSocketDebuggerUrl);
@@ -218,6 +219,8 @@ try {
     process.kill(pid, 'SIGKILL');
     await until('the window to be gone', async () => { try { await targets(PORT); return false; } catch { return true; } });
     await sleep(1_500);
+    // Windows still has the first port in use for a while after its process was killed.
+    ({ PORT, INSPECT } = SECOND);
     await boot();
     demand((await main.evaluate('process.pid')) !== pid, 'Genie was opened again');
     demand(!(await show(QUESTIONS)), 'the form is not drawn before it is opened');
