@@ -71,7 +71,7 @@ describe('while picked mails are being deleted', () => {
         await show(<GenieMailPage changed={1} openId={null} now={0} onOpen={() => {}} list={async () => list()} whose={async () => ({ all: here, none: here, workspaces: [] })} remove={remove}
             readAll={async () => ({ done: { did: 'read', asked: 0, left: 0 }, list: list() })} read={async (id) => ({ ...item(id), cc: [], text: '', htmlOnly: false, attachmentFiles: [] })} />);
         await press('[data-action="mail-pick"]');
-        return { removed, answer: () => act(async () => { answers.shift()!(); await settle(); }) };
+        return { removed, answer: (last = false) => act(async () => { (last ? answers.pop() : answers.shift())!(); await settle(); }) };
     };
     const tick = (id: string) => press(`[data-mail-item="${id}"]`);
     const remove = '[data-action="mail-delete-picked"]';
@@ -105,6 +105,16 @@ describe('while picked mails are being deleted', () => {
         await answer(); expect(refusal()).toContain('fetch failed');
         await tick('m3'); await press(remove);
         expect(removed).toEqual([['m1'], ['m2'], ['m3']]); expect(refusal()).toBeNull();
+    });
+    it('one is refused after the next is done, and nothing is picked any more: it says why all the same', async () => {
+        const { answer } = await page('fetch failed');
+        await tick('m1'); await press(remove); await tick('m1'); await tick('m2'); await press(remove);
+        await answer(true); expect(host.querySelector(remove)).toBeNull();
+        await answer(); expect(refusal()).toContain('fetch failed');
+    });
+    it('CONTROL: with nothing refused, picking ends with the last one deleted', async () => {
+        const { answer } = await page();
+        await tick('m1'); await press(remove); await answer(); expect(host.querySelector(remove)).toBeNull();
     });
     it('CONTROL: the same selection is asked once', async () => {
         const { removed } = await page();
