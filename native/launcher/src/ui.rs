@@ -549,7 +549,7 @@ enum Resident {
     /// The install finished: the profile installed, or why not.
     Installed(Result<Profile, String>),
     /// The update by a downloaded installer ended (`run_over`), or why it did not happen.
-    OverEnded(Result<(), String>),
+    OverEnded(Result<(), crate::over::Failed>),
     /// The card's page has loaded: the window may be shown.
     CardLoaded,
     /// Not loaded within `CARD_LOAD_WAIT`: shown anyway, so a slow WebView2 never hides the card altogether.

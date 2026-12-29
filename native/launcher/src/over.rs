@@ -133,6 +133,31 @@ pub enum Step {
     Agents,
 }
 
+/// An update that did not end as it was asked, and what is known of the Genie that is here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failed {
+    /// Every part of it is the one of before.
+    NotChanged(String),
+    /// The parts in `new` are the new ones already, or it is not known how far it went.
+    Unfinished { why: String, new: Vec<Track> },
+}
+
+/// Why it stopped once Genie may be changed. `known`: what was not changed until then stays as it is. A plain error is not.
+struct Stop {
+    why: String,
+    known: bool,
+}
+
+impl From<String> for Stop {
+    fn from(why: String) -> Stop {
+        Stop { why, known: false }
+    }
+}
+
+fn known(why: impl Into<String>) -> Stop {
+    Stop { why: why.into(), known: true }
+}
+
 /// The launcher that answers now, by its build; `None` with none.
 fn answering(roots: &Roots) -> Result<Option<String>, String> {
     Ok(call_running(roots, "launcher.status", json!([]))?.and_then(|v| v["build"].as_str().map(str::to_string)))
@@ -161,19 +186,37 @@ pub fn open_genie(roots: &Roots, folder: Option<&Path>) -> Result<(), String> {
     crate::spawn::start_window(&installed_launcher(roots, folder)?, &[], &[], &roots.logs_dir().join("genie-launcher.log")).map(|_| ())
 }
 
-/// THE UPDATE, from the packages in `from`. `Err` says why it did not happen, or how far it went.
-pub fn update(roots: &Roots, from: &Path, keys: &[VerifyingKey], folder: Option<&Path>, say: &mut dyn FnMut(Step)) -> Result<(), String> {
+/// THE UPDATE, from the packages in `from`. `Err` says why it did not end as asked, and what is known of what is here now.
+pub fn update(roots: &Roots, from: &Path, keys: &[VerifyingKey], folder: Option<&Path>, say: &mut dyn FnMut(Step)) -> Result<(), Failed> {
+    let (running, new) = ready(roots, from, keys, folder, say).map_err(Failed::NotChanged)?;
+    let before = state::read(&roots.state_file()).map_err(Failed::NotChanged)?;
+    let mut launcher_is_new = false;
+    let result = match running {
+        Some(build) => by_the_running_launcher(roots, &new, &build, &mut launcher_is_new, say),
+        None => at_rest(roots, &new, keys, folder, &mut launcher_is_new, say),
+    };
+    result.map_err(|stop| {
+        let now = state::read(&roots.state_file()).ok();
+        // The host is not among them: state.json names a new one before it has come up.
+        let changed = |t: Track, build: &str| match t {
+            Track::Launcher => launcher_is_new,
+            Track::Client | Track::Browser => now.as_ref().map_or(false, |n| n.installed(t.as_str()).as_deref() == Some(build) && before.installed(t.as_str()).as_deref() != Some(build)),
+            Track::Host => false,
+        };
+        let parts: Vec<Track> = new.iter().filter(|(t, b)| changed(*t, b)).map(|(t, _)| *t).collect();
+        if stop.known && now.is_some() && parts.is_empty() { Failed::NotChanged(stop.why) } else { Failed::Unfinished { why: stop.why, new: parts } }
+    })
+}
+
+/// All that comes before Genie is changed: the launcher that runs, by its build, and the packages in their build folders.
+fn ready(roots: &Roots, from: &Path, keys: &[VerifyingKey], folder: Option<&Path>, say: &mut dyn FnMut(Step)) -> Result<(Option<String>, Vec<(Track, String)>), String> {
     let running = match answering(roots)? {
         Some(b) => Some(b),
         // A host without its launcher (one that was ended): the launcher that is here is started again, to do the update.
         None if host_runs(roots) => Some(started_again(roots, folder)?),
         None => None,
     };
-    let new = unpack_all(roots, from, keys, say)?;
-    match running {
-        Some(build) => by_the_running_launcher(roots, &new, &build, say),
-        None => at_rest(roots, &new, keys, folder, say),
-    }
+    Ok((running, unpack_all(roots, from, keys, say)?))
 }
 
 fn started_again(roots: &Roots, folder: Option<&Path>) -> Result<String, String> {
@@ -231,12 +274,12 @@ fn failed_since(before: &Value, now: &Value, track: Track) -> Option<String> {
     (f.is_object() && *f != row(before, track)["applyFailed"]).then(|| f["why"].as_str().unwrap_or("it stopped").to_string())
 }
 
-fn by_the_running_launcher(roots: &Roots, new: &[(Track, String)], running: &str, say: &mut dyn FnMut(Step)) -> Result<(), String> {
+fn by_the_running_launcher(roots: &Roots, new: &[(Track, String)], running: &str, launcher_is_new: &mut bool, say: &mut dyn FnMut(Step)) -> Result<(), Stop> {
     let of = |t: Track| new.iter().find(|(track, _)| *track == t).map(|(_, b)| b.as_str());
-    let to = of(Track::Launcher).ok_or("this installer brings no launcher")?;
+    let to = of(Track::Launcher).ok_or_else(|| known("this installer brings no launcher"))?;
     if compare_track_builds(to, running) == Ordering::Greater {
         say(Step::Launcher);
-        let answer = call_running(roots, "launcher.apply", json!([{"track": "launcher"}]))?.ok_or("Genie's launcher closed before it could update.")?;
+        let answer = call_running(roots, "launcher.apply", json!([{"track": "launcher"}]))?.ok_or_else(|| "Genie's launcher closed before it could update.".to_string())?;
         let bound = if answer["waitsForHost"] == true { LAUNCHER_WAIT_FOR_HOST } else { LAUNCHER_WAIT };
         let t = Instant::now();
         loop {
@@ -247,15 +290,16 @@ fn by_the_running_launcher(roots: &Roots, new: &[(Track, String)], running: &str
                 Ok(Some(_)) => {
                     let view = call_running(roots, "launcher.updates", json!([{"tools": false}])).ok().flatten().unwrap_or(Value::Null);
                     if let Some(why) = failed_since(&Value::Null, &view, Track::Launcher) {
-                        return Err(why);
+                        return Err(known(why));
                     }
                 }
                 _ => {}
             }
             if t.elapsed() >= bound {
-                return Err(format!("Genie's launcher did not change to {to} in time."));
+                return Err(format!("Genie's launcher did not change to {to} in time.").into());
             }
         }
+        *launcher_is_new = true;
     }
     say(Step::Programs);
     let before = call_running(roots, "launcher.updates", json!([])).ok().flatten().unwrap_or(Value::Null);
@@ -276,14 +320,16 @@ fn by_the_running_launcher(roots: &Roots, new: &[(Track, String)], running: &str
             heard = Instant::now();
         }
         let view = view.unwrap_or(Value::Null);
+        // Until then it may still be changing the other parts.
+        let at_rest_now = view["atWork"] == false;
         let h = &view["hostUpdate"];
         let news = h.is_object() && *h != before["hostUpdate"];
         if news && matches!(h["phase"].as_str(), Some("failed" | "rolled-back")) {
-            return Err(h["said"].as_str().unwrap_or("The host's update did not happen.").to_string());
+            return Err(Stop { why: h["said"].as_str().unwrap_or("The host's update did not happen.").to_string(), known: at_rest_now });
         }
         for (track, _) in &due {
             if let Some(why) = failed_since(&before, &view, *track) {
-                return Err(why);
+                return Err(Stop { why, known: at_rest_now });
             }
         }
         let under_way = news && h["phase"] != "done";
@@ -295,25 +341,25 @@ fn by_the_running_launcher(roots: &Roots, new: &[(Track, String)], running: &str
         if left.is_empty() && view.is_object() && !under_way {
             return Ok(());
         }
-        if view["atWork"] != false || under_way {
+        if !at_rest_now || under_way {
             busy = Instant::now();
         }
         // The launcher is done, and not with everything. What it did not take up it checked itself, and does not run.
         if busy.elapsed() >= IDLE {
             if let Some((track, build)) = left.first() {
                 let name = track.as_str();
-                return Err(if asked.iter().any(|a| a == name) {
+                return Err(known(if asked.iter().any(|a| a == name) {
                     format!("Genie's launcher ended the update without the {name} {build}. Its log is in {}.", roots.logs_dir().display())
                 } else {
                     not_as_signed(roots, &format!("the launcher that runs did not accept the {name} {build}: its files are not the ones its signed manifest names"))
-                });
+                }));
             }
         }
         if heard.elapsed() >= SILENCE {
-            return Err("Genie's launcher stopped answering in the middle of the update. Open Genie to see where it is.".to_string());
+            return Err("Genie's launcher stopped answering in the middle of the update.".to_string().into());
         }
         if t.elapsed() >= REST_WAIT {
-            return Err("The update has not ended after 30 minutes. Open Genie to see where it is.".to_string());
+            return Err("The update has not ended after 30 minutes.".to_string().into());
         }
     }
 }
@@ -332,13 +378,14 @@ fn ask_for_the_rest(roots: &Roots, host: Option<&str>) -> Result<Vec<String>, St
 }
 
 /// Nothing of Genie runs: its launcher first, since a launcher runs older builds and an older one may not run newer ones.
-fn at_rest(roots: &Roots, new: &[(Track, String)], keys: &[VerifyingKey], folder: Option<&Path>, say: &mut dyn FnMut(Step)) -> Result<(), String> {
+fn at_rest(roots: &Roots, new: &[(Track, String)], keys: &[VerifyingKey], folder: Option<&Path>, launcher_is_new: &mut bool, say: &mut dyn FnMut(Step)) -> Result<(), Stop> {
     say(Step::Programs);
     for (track, build) in new {
-        verify_build(roots, *track, build, keys, HashScope::All).map_err(|why| not_as_signed(roots, &why))?;
+        verify_build(roots, *track, build, keys, HashScope::All).map_err(|why| known(not_as_signed(roots, &why)))?;
     }
-    let launcher = new.iter().find(|(t, _)| *t == Track::Launcher).map(|(_, b)| b.clone()).ok_or("this installer brings no launcher")?;
+    let launcher = new.iter().find(|(t, _)| *t == Track::Launcher).map(|(_, b)| b.clone()).ok_or_else(|| known("this installer brings no launcher"))?;
     place_launcher(roots, &launcher, folder)?;
+    *launcher_is_new = true;
     state::change(roots, "over", |st| {
         for (track, build) in new {
             let channel = channel_of(st, *track);
@@ -349,19 +396,21 @@ fn at_rest(roots: &Roots, new: &[(Track, String)], keys: &[VerifyingKey], folder
             }
         }
         Ok(())
-    })
+    })?;
+    Ok(())
 }
 
+/// The rename is the last thing that can fail: until then Genie.exe is the one of before.
 #[cfg(windows)]
-fn place_launcher(roots: &Roots, build: &str, folder: Option<&Path>) -> Result<(), String> {
-    let folder = folder.ok_or("the folder Genie is installed in was not named")?;
-    let new = roots.program(Track::Launcher, build).ok_or("not a track build")?;
+fn place_launcher(roots: &Roots, build: &str, folder: Option<&Path>) -> Result<(), Stop> {
+    let folder = folder.ok_or_else(|| known("the folder Genie is installed in was not named"))?;
+    let new = roots.program(Track::Launcher, build).ok_or_else(|| known("not a track build"))?;
     let exe = folder.join(crate::layout::launcher_executable_name());
     let part = folder.join("Genie.exe.new");
     let put = std::fs::copy(new.path(), &part).and_then(|_| std::fs::OpenOptions::new().write(true).open(&part)?.sync_all()).and_then(|_| std::fs::rename(&part, &exe));
     if let Err(e) = put {
         let _ = std::fs::remove_file(&part);
-        return Err(format!("{} could not be replaced: {e}. Nothing was changed.", exe.display()));
+        return Err(known(format!("{} could not be replaced: {e}. Nothing was changed.", exe.display())));
     }
     for why in crate::notices::refresh(new.folder(), folder) {
         eprintln!("genie: {why}");
@@ -369,9 +418,10 @@ fn place_launcher(roots: &Roots, build: &str, folder: Option<&Path>) -> Result<(
     Ok(())
 }
 
+/// The link is moved before the desktop entry is written, so a failure here says nothing of the link.
 #[cfg(unix)]
-fn place_launcher(roots: &Roots, build: &str, _folder: Option<&Path>) -> Result<(), String> {
-    crate::desktop::write_entries(roots, build)
+fn place_launcher(roots: &Roots, build: &str, _folder: Option<&Path>) -> Result<(), Stop> {
+    Ok(crate::desktop::write_entries(roots, build)?)
 }
 
 // --- the installer around it (Windows) --------------------------------------------------------------------------------
@@ -435,14 +485,14 @@ impl Run {
     pub fn mend(&self) -> Result<(), String> {
         self.hand.as_ref().map_or(Ok(()), |h| h.ask("folder", FOLDER_WAIT))
     }
-    pub fn update(&self, say: &mut dyn FnMut(Step)) -> Result<(), String> {
+    pub fn update(&self, say: &mut dyn FnMut(Step)) -> Result<(), Failed> {
         say(Step::Unpack(0));
         if self.damaged {
-            self.mend()?;
+            self.mend().map_err(Failed::NotChanged)?;
         }
         let packages = match &self.hand {
             Some(h) => {
-                h.ask("packages", PACKAGES_WAIT)?;
+                h.ask("packages", PACKAGES_WAIT).map_err(Failed::NotChanged)?;
                 h.dir.join("files").join("packages")
             }
             None => self.from.clone(),
@@ -487,7 +537,7 @@ fn older_words(have: &Version, brings: &Version) -> String {
     format!("The Genie on this computer ({}) is newer than the one in this installer ({}). Genie never goes back to an older version.", have.beside(brings), brings.beside(have))
 }
 
-/// What each screen says. `screen` is ask, work, done, same or failed.
+/// What each screen says. `screen` is ask, work, done, same, failed or unfinished.
 pub fn screen_of(found: &Found, running: bool) -> Value {
     match found {
         Found::Newer { from, to } => json!({"screen": "ask", "title": "Update Genie?", "from": from.beside(to), "to": to.beside(from),
@@ -521,10 +571,27 @@ pub fn working(step: Step, running: bool) -> Value {
         "lead": if at == 2 { "Each agent stops at a safe point first. This can take a few minutes." } else { "You can go on working." }})
 }
 
-pub fn ended(result: &Result<(), String>, to: &str, running: bool) -> Value {
+/// What is known of a Genie whose update did not finish, and where to look.
+fn where_it_is(new: &[Track]) -> String {
+    let names: Vec<&str> = new.iter().map(|t| match t {
+        Track::Launcher => "launcher",
+        Track::Client => "window",
+        Track::Browser => "browser",
+        Track::Host => "host",
+    }).collect();
+    let look = "Open Genie to see where it is.";
+    match names.split_last() {
+        None => look.to_string(),
+        Some((one, [])) => format!("Genie's {one} is the new one already. {look}"),
+        Some((last, others)) => format!("Genie's {} and {last} are the new ones already. {look}", others.join(", ")),
+    }
+}
+
+pub fn ended(result: &Result<(), Failed>, to: &str, running: bool) -> Value {
     match result {
         Ok(()) => json!({"screen": "done", "title": "Genie is updated", "to": to, "lead": format!("Genie is now {to}."), "note": if running { "Your agents were restarted and go on." } else { "" }}),
-        Err(why) => json!({"screen": "failed", "title": "Genie was not updated", "lead": why, "note": "The Genie on this computer still works."}),
+        Err(Failed::NotChanged(why)) => json!({"screen": "failed", "title": "Genie was not updated", "lead": why, "note": "The Genie on this computer still works."}),
+        Err(Failed::Unfinished { why, new }) => json!({"screen": "unfinished", "title": "The update did not finish", "lead": why, "note": where_it_is(new)}),
     }
 }
 
@@ -545,8 +612,12 @@ pub fn silent(run: &Run) -> u8 {
                     run.said(&format!("Genie is updated to {to}."));
                     DONE
                 }
-                Err(why) => {
+                Err(Failed::NotChanged(why)) => {
                     run.said(&format!("Genie was not updated: {why}"));
+                    REFUSED
+                }
+                Err(Failed::Unfinished { why, new }) => {
+                    run.said(&format!("The update of Genie did not finish: {}. {}", why.trim_end_matches('.'), where_it_is(&new)));
                     REFUSED
                 }
             }

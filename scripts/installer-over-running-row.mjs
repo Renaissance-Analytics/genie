@@ -439,7 +439,7 @@ async function updatePressed(was, it) {
     await sleep(1_200);
     picture('working');
     let agentsSeen = false;
-    const done = await until(async () => { const s = await screen(); if (!agentsSeen && s?.steps?.[2]?.state === 'now') { agentsSeen = true; picture('restarting-agents'); } return s && ['done', 'failed'].includes(s.screen) ? s : it.ended !== null ? { screen: 'ended', code: it.ended } : null; }, 600_000, 500);
+    const done = await until(async () => { const s = await screen(); if (!agentsSeen && s?.steps?.[2]?.state === 'now') { agentsSeen = true; picture('restarting-agents'); } return s && ['done', 'failed', 'unfinished'].includes(s.screen) ? s : it.ended !== null ? { screen: 'ended', code: it.ended } : null; }, 600_000, 500);
     await sleep(1_500);
     picture(done?.screen === 'done' ? 'done' : 'not-done');
     check(done?.screen === 'done' && done.lead === `Genie is now ${COMES}.`, `${CASE}.4 it says that it is done, and which version Genie is now`, JSON.stringify(done).slice(0, 500));
@@ -575,11 +575,16 @@ const RUNS = {
         const there = await until(() => existsSync(join(host, '.complete')), 300_000, 20);
         if (!check(there === true, 'swapped.4 CONTROL: the new host was unpacked')) return;
         writeFileSync(program, 'not the file that was checked');
-        const s = await shows('failed', 600_000);
-        check(s?.lead === 'The files of the new version are not the ones Genie signed. Download Genie again from its own page.', 'swapped.4 it says that the update did not happen, and why', JSON.stringify(s ?? await screen()));
+        // The launcher, the window and the browser are the new ones by then, so it is no Genie that was not updated.
+        const s = await shows('unfinished', 600_000);
+        check(s?.lead === 'The files of the new version are not the ones Genie signed. Download Genie again from its own page.', 'swapped.4 it says why', JSON.stringify(s ?? await screen()));
+        check(s?.title === 'The update did not finish' && s.note === "Genie's launcher, window and browser are the new ones already. Open Genie to see where it is.", 'swapped.4 it says that the update did not finish, and which parts are new', JSON.stringify(s ?? await screen()));
+        const at = builds();
+        check(at.client === NEW && at.browser === NEW && programBuild() === NEW, 'swapped.4 those parts are the new ones', JSON.stringify(at));
         check(Boolean(saidLine(new RegExp(`did not accept the host ${NEW}`))), 'swapped.4 the exact reason is in the log', saidLog().slice(-300));
         await sleep(1_500);
-        picture('failed');
+        picture('unfinished');
+        if (WIN) check(await inPage("['close', 'open'].every((id) => document.getElementById(id).getBoundingClientRect().width > 0)") === true, 'swapped.4 Close and Open Genie are there');
         check(readOr(program).startsWith('not the file'), 'swapped.4 CONTROL: the changed file was the one looked at');
         await press('close');
         check(((await ended(it, 30_000))?.code ?? 0) !== 0, 'swapped.4 the installer says that it did not install', `exit ${it.ended}`);

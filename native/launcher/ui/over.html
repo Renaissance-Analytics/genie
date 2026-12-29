@@ -73,7 +73,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
   function $(id) { return document.getElementById(id); }
   function send(kind) { if (window.ipc) window.ipc.postMessage(JSON.stringify({ kind: kind })); }
   // The buttons of each screen, the one Enter presses last.
-  var BUTTONS = { ask: ['cancel', 'update'], work: [], done: ['close', 'open'], same: ['close', 'open'], failed: ['close'] };
+  var BUTTONS = { ask: ['cancel', 'update'], work: [], done: ['close', 'open'], same: ['close', 'open'], failed: ['close'], unfinished: ['close', 'open'] };
   var ALL = ['cancel', 'close', 'update', 'open'];
   var state = null;
   function text(id, words) { $(id).textContent = words || ''; $(id).hidden = !words; }
@@ -98,7 +98,7 @@ html,body{height:100%;overflow:hidden;user-select:none}
       $('versions').hidden = s.screen !== 'ask';
       if (s.screen === 'ask') { $('lead').hidden = true; version('from', s.from); version('to', s.to); }
       var works = s.screen === 'work', good = s.screen === 'done' || s.screen === 'same';
-      $('hero').className = 'hero' + (works ? ' working' : good ? ' ready' : s.screen === 'failed' ? ' bad' : '');
+      $('hero').className = 'hero' + (works ? ' working' : good ? ' ready' : s.screen === 'failed' || s.screen === 'unfinished' ? ' bad' : '');
       $('hero').style.setProperty('--p', String(works ? s.percent : s.screen === 'ask' ? 0 : 100));
       $('badge').hidden = !good;
       $('x').hidden = works;

@@ -5,10 +5,13 @@ mod common;
 
 use common::live::{browser_package, fake_client_package, fake_host_package, install_fakes, setup};
 use common::*;
-use genie_launcher::layout::{host_executable_name, launcher_executable_name, Roots};
-use genie_launcher::over::{self, look, Found, Hand, Run, Step};
+use genie_launcher::layout::{host_executable_name, launcher_executable_name, Roots, Track};
+use genie_launcher::local::LocalListener;
+use genie_launcher::over::{self, look, Failed, Found, Hand, Run, Step};
 use genie_launcher::release::{Version, BESIDE_PACKAGES, IN_HOST};
 use genie_launcher::state;
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
 const OLD: &str = "2026.11.25-1";
@@ -146,7 +149,7 @@ fn a_package_that_is_not_what_its_manifest_names_changes_nothing_that_is_install
     std::fs::write(folder.join(launcher_executable_name()), b"the launcher of before").unwrap();
     let before = text_of(&r);
     let why = over::update(&r, &from, &[verifying(&key)], Some(&folder), &mut |_| {}).unwrap_err();
-    assert_eq!(why, "The files of the new version are not the ones Genie signed. Download Genie again from its own page.");
+    assert_eq!(why, Failed::NotChanged("The files of the new version are not the ones Genie signed. Download Genie again from its own page.".into()));
     let log = std::fs::read_to_string(r.logs_dir().join("installer.log")).unwrap();
     assert!(log.contains("do not match its signed manifest") && log.contains(host_executable_name()), "the log says which file: {log}");
     assert_eq!(text_of(&r), before);
@@ -206,7 +209,126 @@ fn the_question_names_both_versions_and_says_that_agents_are_restarted_only_wher
     assert!(over::screen_of(&newer, false)["note"].as_str().unwrap().contains("no agent has to be restarted"));
     assert_eq!(over::working(Step::Unpack(50), true)["steps"].as_array().unwrap().len(), 3);
     assert_eq!(over::working(Step::Programs, false)["steps"].as_array().unwrap().len(), 2);
-    assert_eq!(over::ended(&Err("it stopped".into()), NEW, true)["lead"], "it stopped");
+    assert_eq!(over::ended(&Err(Failed::NotChanged("it stopped".into())), NEW, true)["lead"], "it stopped");
+}
+
+#[test]
+fn it_says_that_genie_was_not_updated_and_still_works_only_where_that_is_known() {
+    let v = over::ended(&Err(Failed::NotChanged("It stopped.".into())), NEW, true);
+    assert_eq!((v["screen"].as_str(), v["title"].as_str(), v["note"].as_str()), (Some("failed"), Some("Genie was not updated"), Some("The Genie on this computer still works.")));
+    let v = over::ended(&Err(Failed::Unfinished { why: "It stopped.".into(), new: vec![] }), NEW, true);
+    assert_eq!((v["screen"].as_str(), v["title"].as_str()), (Some("unfinished"), Some("The update did not finish")));
+    assert_eq!((v["lead"].as_str(), v["note"].as_str()), (Some("It stopped."), Some("Open Genie to see where it is.")));
+    let v = over::ended(&Err(Failed::Unfinished { why: "It stopped.".into(), new: vec![Track::Launcher, Track::Client, Track::Browser] }), NEW, true);
+    assert_eq!(v["note"], "Genie's launcher, window and browser are the new ones already. Open Genie to see where it is.");
+    let v = over::ended(&Err(Failed::Unfinished { why: "It stopped.".into(), new: vec![Track::Client] }), NEW, true);
+    assert_eq!(v["note"], "Genie's window is the new one already. Open Genie to see where it is.");
+}
+
+/// A launcher that runs, as far as the installer sees one: what it answers to a method is the test's (`None` closes the link).
+/// It has the process number of a program that does nothing.
+struct StandIn(std::process::Child);
+impl Drop for StandIn {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn stand_in(r: &Roots, name: &str, mut answers: impl FnMut(&str, &Value) -> Option<Value> + Send + 'static) -> StandIn {
+    let mut idle = std::process::Command::new(if cfg!(windows) { "ping" } else { "sleep" });
+    if cfg!(windows) { idle.args(["-n", "600", "127.0.0.1"]) } else { idle.arg("600") };
+    let child = idle.stdout(std::process::Stdio::null()).spawn().unwrap();
+    let runtime = r.runtime_dir();
+    std::fs::create_dir_all(&runtime).unwrap();
+    let endpoint = if cfg!(windows) { format!(r"\\.\pipe\genie-launcher-{name}-{}", std::process::id()) } else { runtime.join("launcher.sock").display().to_string() };
+    let listener = LocalListener::bind(&endpoint).unwrap();
+    std::fs::write(runtime.join("launcher.token"), "t").unwrap();
+    std::fs::write(runtime.join("launcher.json"), json!({"pid": child.id(), "endpoint": endpoint}).to_string()).unwrap();
+    std::thread::spawn(move || loop {
+        let Ok(stream) = listener.accept() else { continue };
+        let mut out = stream.try_clone().unwrap();
+        let mut lines = BufReader::new(stream).lines().map_while(Result::ok);
+        if lines.next().is_none() || writeln!(out, "{}", json!({"kind": "welcome"})).is_err() {
+            continue;
+        }
+        let Some(call) = lines.next().and_then(|l| serde_json::from_str::<Value>(&l).ok()) else { continue };
+        if let Some(value) = answers(call["method"].as_str().unwrap_or(""), &call["args"]) {
+            let _ = writeln!(out, "{}", json!({"kind": "result", "id": 1, "ok": true, "value": value}));
+        }
+    });
+    StandIn(child)
+}
+
+/// What the update ends with when the launcher that runs is `running`, and `then` is what it says and does once it was asked
+/// for the rest (`None`: it closes the link).
+fn asked_of(name: &str, running: &'static str, then: impl Fn(&Roots) -> Option<Value> + Send + 'static) -> Failed {
+    with_launcher(name, running, then, |base, r, from, key| over::update(r, from, &[verifying(key)], Some(&base.join("programs")), &mut |_| {}).unwrap_err())
+}
+
+fn with_launcher<T>(name: &str, running: &'static str, then: impl Fn(&Roots) -> Option<Value> + Send + 'static, test: impl FnOnce(&Path, &Roots, &Path, &ed25519_dalek::SigningKey) -> T) -> T {
+    let (base, r, key) = setup(name);
+    install_fakes(&r, &key, &base);
+    let from = carries(&base.join("new"), &key, NEW);
+    let (roots, mut build, mut now) = (r.clone(), running, json!({"tracks": [], "hostUpdate": null, "atWork": false}));
+    let _launcher = stand_in(&r, name, move |method, args| match method {
+        "launcher.status" => Some(json!({"build": build})),
+        "launcher.updates" => Some(now.clone()),
+        "launcher.apply" if args[0]["track"] == "launcher" => {
+            build = NEW;
+            Some(json!({}))
+        }
+        "launcher.apply" => {
+            now = then(&roots)?;
+            Some(json!({"asked": ["client", "browser", "host"]}))
+        }
+        _ => None,
+    });
+    test(&base, &r, &from, &key)
+}
+
+#[test]
+fn a_silent_run_says_that_the_update_did_not_finish_and_does_not_end_with_0() {
+    with_launcher("over-kind-silent", NEW, |_| Some(host_went_back(true)), |base, r, from, key| {
+        let run = Run { hand: None, damaged: false, ..run_with(base, r, key, from.to_path_buf(), std::process::id()) };
+        assert_eq!(over::silent(&run), over::REFUSED);
+        let log = std::fs::read_to_string(r.logs_dir().join("installer.log")).unwrap();
+        assert!(log.contains(&format!("The update of Genie did not finish: {WENT_BACK} Open Genie to see where it is.")) && !log.contains("was not updated"), "{log}");
+    });
+}
+
+const WENT_BACK: &str = "The new host did not start, so the one of before runs again.";
+fn host_went_back(at_work: bool) -> Value {
+    json!({"tracks": [], "hostUpdate": {"phase": "rolled-back", "said": WENT_BACK}, "atWork": at_work})
+}
+
+#[test]
+fn a_launcher_that_goes_away_after_it_was_asked_leaves_it_open_how_far_it_went() {
+    let Failed::Unfinished { new, .. } = asked_of("over-kind-away", NEW, |_| None) else { panic!("it is not known that nothing changed") };
+    assert!(new.is_empty(), "{new:?}");
+}
+
+#[test]
+fn a_host_that_went_back_after_other_parts_were_changed_is_no_genie_that_was_not_updated() {
+    let ended = asked_of("over-kind-parts", OLD, |r| {
+        state::change(r, "test", |st| {
+            st.point("client", NEW, "stable");
+            Ok(())
+        })
+        .unwrap();
+        Some(host_went_back(false))
+    });
+    assert_eq!(ended, Failed::Unfinished { why: WENT_BACK.into(), new: vec![Track::Launcher, Track::Client] });
+}
+
+#[test]
+fn a_host_that_went_back_with_nothing_else_changed_is_the_genie_of_before() {
+    assert_eq!(asked_of("over-kind-none", NEW, |_| Some(host_went_back(false))), Failed::NotChanged(WENT_BACK.into()));
+}
+
+#[test]
+fn while_the_launcher_is_still_at_work_nothing_is_said_of_the_other_parts() {
+    assert_eq!(asked_of("over-kind-at-work", NEW, |_| Some(host_went_back(true))), Failed::Unfinished { why: WENT_BACK.into(), new: vec![] });
 }
 
 /// The app's package.json for `release`, as the host's package holds it.
@@ -312,7 +434,7 @@ fn the_page_has_every_screen_and_its_buttons() {
     for id in ["update", "cancel", "open", "close"] {
         assert!(html.contains(&format!("id=\"{id}\"")), "{id}");
     }
-    for screen in ["ask", "work", "done", "same", "failed"] {
+    for screen in ["ask", "work", "done", "same", "failed", "unfinished"] {
         assert!(html.contains(&format!("{screen}: [")), "{screen}");
     }
     assert!(!html.contains("http://") && !html.contains("https://"), "it fetches nothing");
