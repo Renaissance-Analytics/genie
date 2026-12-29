@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { DeckItem } from '../core/deck.js';
 import { MANAGED_BROWSERS, OPTIONAL_MANAGED_BROWSERS, PLAYWRIGHT_NOTICE_DECK_PREFIX, PLAYWRIGHT_STABLE, isPlaywrightVersion, launchInstall, playwrightDirs } from '../core/playwright-managed.js';
 import { projectPlaywrightVersion, readManifest, readyOnDisk, type PlaywrightInstallOutcome } from './playwright-browsers.js';
@@ -43,6 +44,11 @@ export class PlaywrightInstaller {
     readonly #running = new Map<string, { readonly version: string; readonly done: Promise<PlaywrightInstallOutcome> }>();
     readonly #failures = new Map<string, Failure>();
     readonly #listeners = new Set<() => void>();
+    /**
+     * An install is no part of what asked for it (Tynn #1369): an agent that starts again inside of its CLI's update asks here, and that
+     * update's card, lanes and Stop are not this install's.
+     */
+    readonly #onItsOwn = AsyncLocalStorage.snapshot();
 
     constructor(ports: PlaywrightInstallerPorts) {
         this.#ports = ports;
@@ -81,7 +87,7 @@ export class PlaywrightInstaller {
         this.#ports.log?.(`playwright: installing Playwright ${version}'s ${browsers.join(', ')}`);
         let outcome: PlaywrightInstallOutcome;
         try {
-            outcome = await this.#ports.install(version, browsers);
+            outcome = await this.#onItsOwn(() => this.#ports.install(version, browsers));
         } catch (error) {
             outcome = { kind: 'not-installed', reason: error instanceof Error ? error.message : String(error) };
         }

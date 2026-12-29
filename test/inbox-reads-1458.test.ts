@@ -73,16 +73,17 @@ describe('reading the AgentInbox while another action of the same window runs', 
         await other;
     });
 
-    it('CONTROL: what changes something still takes its turn', async () => {
+    it('CONTROL: what is about the same thing still takes its turn, and marking all read is about another (Tynn #1369)', async () => {
         const host = make();
-        const other = host.act(HELD, owner), before = inbox.unread(HUMAN).length;
-        expect(before).toBeGreaterThan(0);
-        const change = host.act({ kind: 'inbox.markAllRead' }, owner);
-        expect(await byNow(change)).toBe('waits');
-        expect(inbox.unread(HUMAN)).toHaveLength(before);
-        release();
-        await Promise.all([other, change]);
+        const other = host.act(HELD, owner);
+        expect(inbox.unread(HUMAN).length).toBeGreaterThan(0);
+        const same = host.act({ ...HELD, value: false }, owner);
+        expect(await byNow(same)).toBe('waits');
+        expect(await byNow(host.act({ kind: 'inbox.markAllRead' }, owner))).not.toBe('waits');
         expect(inbox.unread(HUMAN)).toHaveLength(0);
+        expect(await byNow(same)).toBe('waits');
+        release();
+        await Promise.all([other, same]);
     });
 });
 
