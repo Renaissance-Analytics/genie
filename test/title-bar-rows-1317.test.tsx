@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { accountsView } from '../src/core/accounts-view.js';
+import { TITLE_BAR_HEIGHT } from '../src/core/window.js';
 import { previewFullClass } from '../src/core/preview-full.js';
 import { TitleBar, type TitleBarProps } from '../src/renderer/components/TitleBar.js';
 
@@ -68,6 +69,13 @@ describe('one row or two', () => {
         expect(q('[data-inbox-badge]').textContent).toBe('3');
         expect(q('[data-title-workspace]').textContent).toBe('shop.example');
         expect(q('[data-workstation-health]').textContent).toBe('station');
+    });
+
+    it.each([[700, 'end'], [480, 'place']])('at %i the second row begins under the window’s own buttons: the first is as tall as they are', (width, second) => {
+        window_ = width; draw();
+        expect(bar().getAttribute('data-title-second')).toBe(second);
+        // The icons never leave the first row, so what they are tall, the row is at least.
+        expect(q('[data-title-icons]').style.minHeight).toBe(`${TITLE_BAR_HEIGHT}px`);
     });
 
     it('what gives way is out of sight and out of the way: the version, the address, the word', () => {
