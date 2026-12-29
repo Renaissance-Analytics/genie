@@ -112,6 +112,7 @@ describe('an agent started where Claude Code is there and does not run', () => {
         await m.start();
         await vi.waitFor(() => { expect(m.button()).toBe('Repair Claude Code'); }, { timeout: 20_000, interval: 50 });
         expect(m.card()?.words).toMatch(DOES_NOT_RUN);
+        expect(m.told).toEqual([m.card()?.words]);
     }, 60_000);
 
     it('known from the last check: the first reason told, in the notice too, is that one', async () => {
