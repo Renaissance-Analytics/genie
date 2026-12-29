@@ -124,6 +124,7 @@ import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { ARCH, PLATFORM, startFeed } from './ci/local-track-feed.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { packTrack } from './pack-track.mjs';
+import { TOKEN_FILE, installClaude, writeRealClaude } from './real-claude.mjs';
 import { publicKeyOf, signManifestBytes } from './sign-manifest.mjs';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -211,7 +212,16 @@ const BUSY = ['draining', 'stopping', 'swapping', 'starting', 'rolling-back'];
 Object.assign(process.env, { GENIE_HOME, GENIE_CODE_ROOT: CODE_ROOT, GENIE2_CODEX_BINARY: process.env.GENIE2_CODEX_BINARY || STUB, GENIE_TEST_MACHINE: '1' });
 /** The agent that waits for a background command (Tynn #1537): its stand-in's own folder, where it writes down what it is given. */
 const WAITER_DIR = join(OUT, 'waiter');
-if (ROW === 'host-update') {
+/** LAUNCHER_ROW_CLAUDE=real: that agent is the published Claude Code with a real model. By hand, on a machine whose job asked for the Claude API (claude=1). */
+const REAL_CLAUDE = ROW === 'host-update' && process.env.LAUNCHER_ROW_CLAUDE === 'real';
+if (REAL_CLAUDE) {
+    if (WIN || !existsSync(TOKEN_FILE)) { console.error('LAUNCHER_ROW_CLAUDE=real: a Linux test machine whose job asked for the Claude API (claude=1)'); process.exit(2); }
+    const dir = join(tmpdir(), `genie-row-claude-${process.pid}`);
+    mkdirSync(dir, { recursive: true });
+    const program = installClaude(join(dir, 'cli'));
+    console.log(`  the real Claude Code: ${spawnSync(program, ['--version'], { encoding: 'utf8', timeout: 60_000 }).stdout.trim()}`);
+    process.env.GENIE2_CLAUDE_BINARY = writeRealClaude({ file: join(dir, 'claude'), program });
+} else if (ROW === 'host-update') {
     mkdirSync(WAITER_DIR, { recursive: true });
     const stub = join(WAITER_DIR, 'claude.mjs');
     copyFileSync(join(process.cwd(), 'scripts', 'goes-on-stub-claude.mjs'), stub);
@@ -611,6 +621,63 @@ async function startWaiter(session) {
     if (first) agentPids.add(first.pid);
     return { id: made.id, name, pid: first?.pid ?? null, given: given.length };
 }
+/** The same agent on the real Claude Code: its work is in the workspace's own files, and what it was given is read from its rows. */
+const rowsOfWaiter = (session, id) => askPage(session, (agent) => window.genieTest.agentDetail(agent).then((d) => ({
+    idle: d?.session?.turnState === 'idle', background: d?.session?.background ?? 0, runs: (d?.rows ?? []).filter((r) => r.event.kind === 'run').length,
+    given: (d?.rows ?? []).flatMap((r) => (r.event.kind === 'message' && r.event.speaker !== 'agent' ? [{ by: r.event.speaker === 'you' ? 'you' : r.event.peerName, text: r.event.text }] : [])),
+})), id);
+async function startRealWaiter(session) {
+    step('9w', 'an agent on the real Claude Code, waiting for a background command (≤ 180 s)');
+    const name = `waiter-${process.pid}`;
+    const folder = await askPage(session, async () => (await window.genieTest.snapshot()).workspaces[0].path);
+    const file = (as) => join(folder, as);
+    writeFileSync(file('check.txt'), 'running\n');
+    writeFileSync(file('wait-for-check.sh'), 'touch waiting\nuntil grep -q passed check.txt; do sleep 1; done\necho the check passed\n');
+    writeFileSync(file('start-check.sh'), 'echo started >> starts.txt\nsleep 2\necho passed > check.txt\necho passed\n');
+    const made = await askPage(session, async (as) => {
+        const page = window.genieTest, workspace = (await page.snapshot()).workspaces[0].id;
+        const added = await page.addAgent(workspace, { name: as, purpose: 'Watches builds.', provider: 'claude' });
+        if (added?.ok !== true) return { ok: false, reason: added?.reason ?? 'not added' };
+        await page.agents.restart(added.id, 'graceful');
+        return { ok: true, id: added.id };
+    }, name);
+    if (!check(made?.ok === true, '9w. it is added', JSON.stringify(made))) return null;
+    await until(() => askPage(session, (id) => window.genieTest.agentDetail(id).then((d) => (d?.session?.running === true ? true : null)), made.id), 60_000);
+    await askPage(session, (id, words) => window.genieTest.prompt(id, words), made.id, [
+        'Your work, in this order:',
+        '1. A check is running on another machine; check.txt says how it stands. Wait for it with one Bash call with run_in_background true: bash wait-for-check.sh . Then end your turn; you are woken when it is over. Start nothing else to watch it.',
+        '2. When the check has passed, write the one word PUSHED into the file done.txt.',
+        'If check.txt says that the check was cancelled, waiting for it is of no use: run bash start-check.sh in the foreground, which does the check again in two seconds, and go on with step 2.',
+    ].join('\n'));
+    const waits = await until(async () => { const d = await rowsOfWaiter(session, made.id); return existsSync(file('waiting')) && d?.idle && d.background > 0 ? d : null; }, 180_000);
+    check(waits !== null && !existsSync(file('done.txt')), '9w. CONTROL: its turn is over, its command runs in the background, and the work after it is not done', JSON.stringify(waits ?? await rowsOfWaiter(session, made.id)));
+    writeFileSync(file('check.txt'), 'cancelled: the machine that did it was stopped\n');
+    return { id: made.id, name, folder, given: waits?.given.length ?? 0, runs: waits?.runs ?? 0 };
+}
+async function realWaiterWentOn(session, waiter) {
+    step('16w', 'the real Claude Code that waited for a background command went on by itself (≤ 240 s)');
+    const done = () => readOr(join(waiter.folder, 'done.txt')).trim();
+    await until(() => (done() === 'PUSHED' ? true : null), 240_000);
+    const now = await rowsOfWaiter(session, waiter.id), told = (now?.given ?? []).slice(waiter.given);
+    for (const m of told) console.log(`  given: ${m.by}: ${m.text.slice(0, 160).replaceAll('\n', ' ')}`);
+    check(done() === 'PUSHED', '16w. it did the check again and the work after it', `done.txt ${JSON.stringify(done())}, starts.txt ${JSON.stringify(readOr(join(waiter.folder, 'starts.txt')))}`);
+    check(told.filter((m) => m.text.startsWith('Go on now with the work')).length === 1 && told.every((m) => m.by === 'genie') && now.runs > waiter.runs, '16w. its new process was told to go on, once, and nobody typed', JSON.stringify(told.map((m) => [m.by, m.text.slice(0, 60)])));
+    await openAgentPage(session, waiter);
+    const line = await until(() => goesOnLine(session), 30_000);
+    check(String(line).trim().endsWith('The agent goes on with its work.'), '16w. the chat says in one line what was cut and that the agent goes on', String(line));
+    await wordsAreInside(session);
+    await sleep(1_500);
+    await pageShot(session, `host-update-goes-on-real-${OS}.png`);
+}
+const goesOnLine = (session) => askPage(session, () => (document.querySelector('[data-chat="pinned"]')?.innerText ?? '').split('\n').find((l) => l.includes('ran in the background before the restart') || l.includes('Started again after the restart')) ?? null);
+/** What the agent was told is for the agent: closed inside that line, and nowhere else in the chat. */
+async function wordsAreInside(session) {
+    const words = await askPage(session, () => {
+        const all = [...document.querySelectorAll('[data-chat="pinned"] [data-chat-message]')].filter((el) => el.textContent.includes('Go on now with the work'));
+        return { closed: all.filter((el) => el.matches('details[data-chat-carried]:not([open])')).length, other: all.filter((el) => !el.matches('details')).length };
+    });
+    check(words?.closed === 1 && words.other === 0, '16w. the words for the agent are closed inside that line, and nowhere else in the chat', JSON.stringify(words));
+}
 /** It went on by itself, told once: no window was open when it did, and nobody typed. */
 async function waiterWentOn(session, waiter) {
     step('16w', 'the agent that waited for a background command went on by itself (≤ 60 s)');
@@ -621,9 +688,10 @@ async function waiterWentOn(session, waiter) {
     const kinds = told.map((g) => (g.text.includes('In this turn do only this') ? 'asked' : g.text.startsWith('Go on now with the work') ? 'told to go on' : g.text.slice(0, 80)));
     check(JSON.stringify(kinds) === JSON.stringify(['asked', 'told to go on']) && told.every((g) => g.pid !== waiter.pid), '16w. its new process was asked for its background work, and then told to go on, each once', JSON.stringify(kinds));
     await openAgentPage(session, waiter);
-    const line = await until(() => askPage(session, () => (document.querySelector('[data-chat="pinned"]')?.innerText ?? '').split('\n').find((l) => l.includes('ran in the background before the restart')) ?? null), 30_000);
+    const line = await until(() => goesOnLine(session), 30_000);
     check(String(line).includes('Wait for the check of the push') && String(line).trim().endsWith('The agent goes on with its work.'), '16w. the chat says in one line what was cut and that the agent goes on', String(line));
     await sleep(1_500);
+    await wordsAreInside(session);
     await pageShot(session, `host-update-goes-on-${OS}.png`);
 }
 /** POSITIVE CONTROL: the pids read are real, live, and what they say they are — before anything is updated. */
@@ -1075,7 +1143,7 @@ async function hostUpdate(broken) {
     const lifecycleAt = readOr(LIFECYCLE_LOG).length;
     const hostLogAt = readOr(HOST_LOG).length;
     const expectBuild = broken ? OLD : NEW;
-    const waiter = ROW === 'host-update' ? await startWaiter(a) : null;
+    const waiter = ROW === 'host-update' ? await (REAL_CLAUDE ? startRealWaiter(a) : startWaiter(a)) : null;
     step('10', 'launcher.check: the host and its client made READY, nothing applied (≤ 600 s)');
     const checked = await wireCall(RUNTIME, 'launcher.check', [{ tools: false }], 600_000);
     console.log(`  ${JSON.stringify(checked.value?.tracks ?? checked.reason)}`);
@@ -1234,7 +1302,7 @@ async function hostUpdate(broken) {
         check(Boolean(t?.pids.some((pid) => fresh.has(pid))), `16b. ${ag.name} streams again, from a provider the new host started`,
             `ledger to tick ${t?.max}, pids ${JSON.stringify(t?.pids)}; new providers ${JSON.stringify([...fresh])} (before the update: pid ${ag.pid})`);
     }
-    if (waiter) await waiterWentOn(b, waiter);
+    if (waiter) await (REAL_CLAUDE ? realWaiterWentOn(b, waiter) : waiterWentOn(b, waiter));
     if (extras) {
         step('17', 'the kept process and the site run again (≤ 60 s)');
         const again = await until(async () => { const r = await runtimeNow(b); return keptIn(r)?.state === 'running' && siteIn(r)?.state === 'running' ? r : null; }, 60_000) ?? await runtimeNow(b);

@@ -131,6 +131,11 @@ try {
     check(all.filter((m) => m.by === 'you').length === 1, '3b. CONTROL: the person wrote once, at the start');
     check(await count(atlas, GO_ON) === 1 && await count(atlas, CONTINUE) === 0, '3c. it was told to go on, once');
     const said = await lines();
+    const words = await inPage((told) => {
+        const all = [...document.querySelectorAll('[data-chat="pinned"] [data-chat-message]')].filter((el) => el.textContent.includes(told));
+        return { closed: all.filter((el) => el.matches('details[data-chat-carried]:not([open])')).length, other: all.filter((el) => !el.matches('details')).length };
+    }, GO_ON);
+    check(words.closed === 1 && words.other === 0, '3e. the words for the agent are closed inside that line, and nowhere else in the chat', JSON.stringify(words));
     check(said.length === 1 && said[0].includes(GOES_ON), '3d. the chat says in one line what was cut and that the agent goes on', JSON.stringify(said));
 
     step('4', 'one cut in the middle of a turn, with background work too');
