@@ -16,7 +16,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DOTNET_RECIPES, dotnetBinaryName } from '../src/core/dotnet-versions.js';
+import { dotnetBinaryName } from '../src/core/dotnet-versions.js';
+import { liveVersions } from './live-languages.js';
 import { installDotnetVersion, listDotnetVersions, managedDotnet, removeDotnetVersion, type DotnetVersionsPorts } from '../src/main/dotnet-versions.js';
 import { httpFetchOver, nodePhpVersionsFs } from '../src/main/php-versions.js';
 const liveFetch = httpFetchOver(fetch);
@@ -38,7 +39,7 @@ async function main(): Promise<void> {
         platform, arch: process.arch === 'arm64' ? 'arm64' : 'x64', root, fs: nodePhpVersionsFs(), run,
         fetchBytes: liveFetch.bytes, fetchText: liveFetch.text, progress: (s) => { if (s) console.log(`    … ${s}`); },
     };
-    const V = DOTNET_RECIPES[0]!.version;
+    const V = (await liveVersions('dotnet'))[0]!;
     const quiet = { DOTNET_CLI_TELEMETRY_OPTOUT: '1', DOTNET_NOLOGO: '1', DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1' };
 
     console.log('1. a tampered release list');

@@ -36,7 +36,7 @@ export interface CouncilPagePorts {
     store(): CouncilStore | null;
     /** The same, made when there is none: only a new council asks. */
     create(): CouncilStore;
-    readonly desk: Pick<CouncilDesk, 'admit' | 'remove'>;
+    readonly desk: Pick<CouncilDesk, 'admit' | 'remove' | 'keysFor' | 'dropKeys'>;
     readonly proofs: Pick<OwnerProofs, 'prove' | 'cannot'>;
     owner(): CouncilOwner;
     /** Why they stand still, and to look again. */
@@ -52,6 +52,8 @@ export interface CouncilPagePorts {
     /** The workspaces that are awake, by the name in their address. */
     workspaces(): readonly { readonly id: string; readonly slug: string }[];
     env: DeskPorts['env'];
+    /** Another vote weight on a request that waits on the Deck (council-notices.ts); thrown in words when it cannot be. */
+    weigh?(item: string, member: string, was: number, weight: number): Promise<void>;
 }
 
 /** Each workspace's env, read at most once for the ONE answer this is made for; never kept past it, so a changed secret counts in the next. */
@@ -142,6 +144,11 @@ export class CouncilPage {
                 return { ok: true, said: action.kind === 'save-copy' ? `A copy is in ${folder}` : `The councils that stopped are in ${folder}. You start with none.` };
             }
             if (stopped !== null) return no(`The councils have stopped: ${stopped}`);
+            if (action.kind === 'weigh-request') {
+                if (!this.#p.weigh) return no('Genie does not know that action.');
+                await this.#p.weigh(action.item, action.member, action.was, action.weight);
+                return { ok: true };
+            }
             if (action.kind === 'create') return await this.#create(action.council);
             const council = store?.council(action.council);
             if (!store || !council) return no('That council is not here any more.');
@@ -305,7 +312,7 @@ export class CouncilPage {
         return { ok: true };
     }
 
-    async #on(store: CouncilStore, council: Council, action: Exclude<CouncilAction, { kind: 'create' | 'check' | 'save-copy' | 'set-aside' }>, context: CallContext): Promise<CouncilAnswer> {
+    async #on(store: CouncilStore, council: Council, action: Exclude<CouncilAction, { kind: 'create' | 'check' | 'save-copy' | 'set-aside' | 'weigh-request' }>, context: CallContext): Promise<CouncilAnswer> {
         const no = (reason: string): CouncilAnswer => ({ ok: false, reason });
         const charter = store.charter(council.id)!, notMine = this.#mayNotIn(store, council.id, context);
         if (action.kind === 'set-charter' || action.kind === 'set-workflow') {
@@ -329,7 +336,7 @@ export class CouncilPage {
             } else if (action.kind === 'add-member') {
                 // It must vote on all the council's subjects, in each project the council works for.
                 const projects = [...new Set(store.workflows(council.id).map((w) => w.project))], member = { agent: action.member, subjects: Object.fromEntries(projects.map((p) => [p, council.subjects])) };
-                await this.#p.desk.admit(council.id, member, await prove({ action: 'add_member', member }, `Add ${name} to`, `${name} must vote on`, `${council.subjects.join(', ')}, in ${projects.join(', ')}`));
+                await this.#p.desk.admit(council.id, member, undefined, undefined, await prove({ action: 'add_member', member }, `Add ${name} to`, `${name} must vote on`, `${council.subjects.join(', ')}, in ${projects.join(', ')}`));
             } else await this.#p.desk.remove(council.id, action.member, await prove({ action: 'remove_member', member: action.member }, `Remove ${name} from`, 'It leaves', name));
             return { ok: true };
         }

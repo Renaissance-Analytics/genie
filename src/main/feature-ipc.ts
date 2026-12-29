@@ -1,5 +1,6 @@
 import { applyMachineFeatureAction, machineFeatureSnapshot } from './feature-machine.js';
-import type { GenieMailList, GenieMailMessage, GenieMailPictures } from '../core/genie-mail-inbox.js';
+import type { GenieMailList } from '../core/genie-mail-inbox.js';
+import type { GenieMailDone } from '../core/genie-mail-keep.js';
 import { applyToolchainCoreFeatureAction, toolchainSection } from './feature-toolchain.js';
 export { toolchainSection, toolchainStateFrom } from './feature-toolchain.js';
 import { applyHostingFeatureAction, hostingFeatureSnapshot } from './feature-hosting.js';
@@ -32,6 +33,8 @@ import type { JavaInstallOutcome, JavaRemoveOutcome, JavaVersionsView } from './
 import type { PlaywrightBrowsersView, PlaywrightInstallOutcome } from './playwright-browsers.js';
 import type { DefaultOutcome } from './toolchain-defaults.js';
 import type { MachinePathOutcome } from './machine-path.js';
+import type { AliasOutcome, ComposerPass } from './composer-tool.js';
+import type { ComposerView } from '../core/php-composer.js';
 import type { DefaultLang } from '../core/toolchain-defaults.js';
 import type { KeptPatch, PatchOutcome } from '../core/patch-line.js';
 import type { NodeInstallOutcome, NodeRemoveOutcome, NodeVersionsView } from './node-versions.js';
@@ -189,6 +192,8 @@ export interface FeaturePorts {
             installVcRuntime?(version: string): Promise<{ ok: true } | { ok: false; reason: string; outcome?: 'declined' | 'no-answer' | 'restart' | 'failed' | 'not-ready' }>;
             applyDue?(progress: (step: string | null) => void): Promise<{ updated: string[]; failed: Array<{ version: string; reason: string }> }>;
         };
+        /** The vendors' lists of versions, read again now (Tynn #984, main/language-release-feed.ts). Never rejects. */
+        languages?: { read(langs?: readonly DefaultLang[]): Promise<void> };
         /** Genie's own Node (main/node-versions.ts): nodejs.org zips, checksum-verified, under its toolchain directory. */
         node?: {
             list(): Promise<NodeVersionsView>;
@@ -256,6 +261,13 @@ export interface FeaturePorts {
             tidy(): Promise<PatchOutcome[]>;
             kept(): Readonly<Record<string, KeptPatch>>;
         };
+        /** Genie's own Composer (main/composer-tool.ts, Tynn #1396): what is here, and an old alias's line taken out of a startup file. */
+        composer?: {
+            view(): Promise<ComposerView>;
+            removeAlias(file: string, text: string, consent: boolean): Promise<AliasOutcome>;
+            /** Look whether one is due, and bring it: at each update check. Never rejects. */
+            pass?(): Promise<ComposerPass>;
+        };
         /** The machine's own PATH (main/machine-path.ts): the `current` entries, once, with consent; Undo restores it exactly. */
         machinePath?: {
             status(): Promise<MachinePathStatus>;
@@ -316,6 +328,7 @@ export interface FeatureState {
     toolchainPlaywright?: PlaywrightBrowsersView | null;
     toolchainDefaults?: Record<DefaultLang, string | null> | null;
     toolchainMachinePath?: MachinePathStatus | null;
+    toolchainComposer?: ComposerView | null;
     siteAdding?: SiteAdding | null;
     siteEditing?: SiteEditing | null;
     flowAdding?: FlowAdding | null;
@@ -342,12 +355,9 @@ export interface FeatureState {
     inboxSearch?: InboxSearchResult | null;
     /** Transient: a decided question's record an `inbox.question` action asked for, served once. */
     servedQuestion?: { id: string; record: AskedRecord | null } | null;
-    /** Transient (Tynn #1135): the Genie Mail list a `mail.list` action asked for, served in its answer only. */
+    /** Transient (Tynn #1431): what came of deleting mail or marking it read, and the list after it, served in the answer only. */
     mailList?: GenieMailList | null;
-    /** Transient (Tynn #1135): the message a `mail.read` action opened, served in its answer only. */
-    mailMessage?: GenieMailMessage | null;
-    /** Transient (Tynn #1247): the remote pictures a `mail.pictures` action asked for, served in its answer only. */
-    mailPictures?: GenieMailPictures | null;
+    mailDone?: GenieMailDone | null;
 }
 
 /** What the machine-PATH card shows: whether it is applied, where, and exactly what would change. */
@@ -356,6 +366,8 @@ export interface MachinePathStatus {
     readonly where: readonly string[];
     readonly entries: readonly string[];
     readonly targets: readonly string[];
+    /** It is on, and these came with a later Genie: not there until the person says so (Tynn #1396). */
+    readonly missing?: readonly string[];
 }
 
 /**

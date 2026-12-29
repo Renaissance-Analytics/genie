@@ -1,5 +1,6 @@
 import { Button, Input, Select } from '@particle-academy/react-fancy';
 import { useState, type ReactNode } from 'react';
+import { useTyped } from '../typed.js';
 import { PRESET_LOOK, STEP_LOOK, type CouncilAction, type CouncilCard, type CouncilsView, type MemberFace, type RuleLine } from '../../core/council-page.js';
 import { BLANK_WORKFLOW, draftOf, whole, withPreset, workflowOf, type CharterEdit, type WorkflowCard, type WorkflowDraft } from '../../core/council-settings.js';
 import { PRESETS } from '../../core/council/presets.js';
@@ -38,14 +39,14 @@ export function CouncilSettingsPage({ council: c, view, state }: Props) {
         <>
             {s.cannot ? <Said tone="neutral" icon="lock" mark="locked">{s.cannot}</Said> : <p className="text-xs text-[var(--fg-3)]">A vote that is open keeps the rules it started with.</p>}
             <Part title="Its own rules" mark="charter">
-                {may ? <CharterForm key={s.version} now={s.charter} check={s.check} members={c.members} busy={state.busy} onSave={(charter) => { void save({ kind: 'set-charter', council: c.id, version: s.version, charter }); }} /> : null}
+                {may ? <CharterForm now={s.charter} check={s.check} members={c.members} busy={state.busy} onSave={(charter) => { void save({ kind: 'set-charter', council: c.id, version: s.version, charter }); }} /> : null}
                 <Lines lines={may ? s.lines.filter((l) => !['Silent', 'Weight', 'Votes', ...(s.check === null ? ['Second check of you'] : [])].includes(l.label)) : s.lines} />
             </Part>
             {s.workflows.map((w) => {
                 const key = `${w.rules.project}/${w.rules.kind}`;
                 return (
                     <Part key={key} title={`${w.rules.kind} in ${w.rules.project}`} mark={key} action={may ? <Button type="button" size="xs" icon={open === key ? 'x' : 'pencil'} data-council-edit={key} onClick={() => setOpen(open === key ? null : key)}>{open === key ? 'Close' : 'Change'}</Button> : null}>
-                        {may && open === key ? <WorkflowForm key={w.version} council={c} view={view} from={w} state={state} onSave={save} onDone={() => setOpen(null)} /> : <Lines lines={w.lines} />}
+                        {may && open === key ? <WorkflowForm council={c} view={view} from={w} state={state} onSave={save} onDone={() => setOpen(null)} /> : <Lines lines={w.lines} />}
                     </Part>
                 );
             })}
@@ -62,9 +63,10 @@ const CHECK_IS = 'It asks this computer whether the person at it confirms; it do
 const STEPS = (Object.keys(STEP_LOOK) as (keyof typeof STEP_LOOK)[]).map((id) => ({ id, label: STEP_LOOK[id] }));
 
 function CharterForm({ now, check, members, busy, onSave }: { now: CharterEdit; check: string | null | undefined; members: readonly MemberFace[]; busy: string | null; onSave: (charter: CharterEdit) => void }) {
-    const [silence, setSilence] = useState(now.default_silence_policy), [votes, setVotes] = useState(now.ballot_visibility), [text, setText] = useState(`${now.default_weight}`);
-    const was = STEPS.map((s) => s.id).filter((id) => now.owner_step_up?.[id] === 'required'), [steps, setSteps] = useState<readonly (keyof typeof STEP_LOOK)[]>(was);
-    const stepped = steps.join() !== was.join();
+    // The council can change while this is filled in: what was picked or typed stays, the rest follows (Tynn #1287).
+    const { value: silence, put: setSilence } = useTyped(now.default_silence_policy), { value: votes, put: setVotes } = useTyped(now.ballot_visibility), { value: text, put: setText } = useTyped(`${now.default_weight}`);
+    const was = STEPS.map((s) => s.id).filter((id) => now.owner_step_up?.[id] === 'required').join(), { value: picked, put: setPicked } = useTyped(was);
+    const steps = STEPS.map((s) => s.id).filter((id) => picked.split(',').includes(id)), stepped = picked !== was;
     const weight = whole(text, 0), theirs = members.filter((m) => !m.own);
     const changed = silence !== now.default_silence_policy || votes !== now.ballot_visibility || weight !== now.default_weight || stepped;
     return (
@@ -75,8 +77,8 @@ function CharterForm({ now, check, members, busy, onSave }: { now: CharterEdit; 
             {weight === null || weight === now.default_weight ? null : theirs.length
                 ? <Said tone="warn" icon="scale" mark="weights">Their votes weigh this from the next round: {theirs.map((m) => `${m.name} ${m.weight} → ${weight}`).join(', ')}</Said>
                 : <Said tone="neutral" icon="scale" mark="weights">Nobody’s weight changes: each member has its own.</Said>}
-            {check === null ? <Some name="check" label="Genie checks that it is you before" value={steps} onChange={setSteps} options={STEPS} help={CHECK_IS} /> : check === undefined ? null : <Said tone="neutral" icon="lock" mark="check">No second check of you can be switched on or off here. {check}</Said>}
-            {check === null && steps.some((s) => !was.includes(s)) ? <Said tone="warn" icon="lock" mark="check-on">You can then do this only on this machine. If it can no longer check you, what is left is to let the members decide, or a new council.</Said> : null}
+            {check === null ? <Some name="check" label="Genie checks that it is you before" value={steps} onChange={(ids) => setPicked(ids.join())} options={STEPS} help={CHECK_IS} /> : check === undefined ? null : <Said tone="neutral" icon="lock" mark="check">No second check of you can be switched on or off here. {check}</Said>}
+            {check === null && steps.some((s) => now.owner_step_up?.[s] !== 'required') ? <Said tone="warn" icon="lock" mark="check-on">You can then do this only on this machine. If it can no longer check you, what is left is to let the members decide, or a new council.</Said> : null}
             {changed ? <div className="flex items-center gap-3"><Button type="submit" size="sm" icon="check" data-council-save="charter" loading={busy === 'set-charter'} disabled={busy !== null || weight === null}>Save</Button>{weight === null ? <span className="text-xs text-[var(--fg-3)]">The weight is a whole number from 0</span> : null}</div> : null}
         </form>
     );
@@ -104,7 +106,10 @@ const SEVERITIES: readonly { readonly id: Severity; readonly label: string }[] =
 const SILENT: readonly { readonly id: NoVote; readonly label: string }[] = [{ id: 'silent', label: 'It did not vote' }, { id: 'unreachable', label: 'It could not be reached' }, { id: 'undelivered', label: 'It never got the question' }, { id: 'invalid', label: 'Its vote was not valid' }];
 
 function WorkflowForm({ council: c, view, from, state, onSave, onDone }: Props & { from: WorkflowCard | null; onSave: (action: CouncilAction) => Promise<boolean>; onDone: () => void }) {
-    const [d, setDraft] = useState<WorkflowDraft>(() => (from ? draftOf(from.rules) : { ...BLANK_WORKFLOW, ...(view.projects.length === 1 ? { project: view.projects[0]! } : {}) }));
+    // Only what was changed here is kept: the rest is as the council has it now (Tynn #1287).
+    const [typed, setTyped] = useState<Partial<WorkflowDraft>>({});
+    const d: WorkflowDraft = { ...(from ? draftOf(from.rules) : { ...BLANK_WORKFLOW, ...(view.projects.length === 1 ? { project: view.projects[0]! } : {}) }), ...typed };
+    const setDraft = (next: WorkflowDraft): void => setTyped({ ...typed, ...Object.fromEntries(Object.entries(next).filter(([key, value]) => !Object.is(value, d[key as keyof WorkflowDraft]))) });
     const set = (change: Partial<WorkflowDraft>): void => setDraft({ ...d, ...change });
     const made = workflowOf(d), missing = 'missing' in made ? made.missing : null;
     const taken = from === null && c.settings.workflows.some((w) => w.rules.project === d.project && w.rules.kind === d.kind) ? 'It takes that kind already: change it above' : null;

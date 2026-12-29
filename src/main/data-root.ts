@@ -106,6 +106,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     state('runtime/councils-kept/', false, 'councils that stopped, copied or set aside by the person: the same file, under when that was', { names: ['councils.db'] }),
     state('runtime/council-requests.json', false, 'the councils agents asked for, until the person has answered'),
     state('runtime/council-changes.json', false, 'the changes of a council’s members that agents asked for, until the person has answered'),
+    state('runtime/helpers.json', false, 'the links to the agents’ helpers, and the ends their chats are not told yet: they belong to the conversations of this machine’s providers'),
     state('github.json', false, 'who is signed in to GitHub; the tokens are in the keychain'),
     state('agent-credentials/', false, 'the agents’ Tynn identities; their keys are in the keychain', { transient: [TEMPS] }),
     state('agent-sync/', false, 'the changes of agents’ settings still owed to Tynn, by the account they were made under', { names: ['changes.json'], transient: [TEMPS] }),
@@ -169,6 +170,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     machine('runtime/mobile-tls/', 'this machine’s tailnet certificate', { names: ['cert.pem', 'key.pem'] }),
 
     // --- MACHINE: what is running, and what the last run left ---------------------------------------------------------
+    machine('runtime/meter/', 'Windows: the counter’s own copy of the launcher’s program (Tynn #1439)'),
     machine('runtime/children.json', 'the processes this host started'),
     machine('runtime/ptys.json', 'the terminals this host holds'),
     machine('runtime/safe-mode.json', 'whether the last run ended cleanly', { atStart: true }),
@@ -185,7 +187,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
 
     // --- MACHINE: installed, downloaded or generated; made again when it is missing -----------------------------------
     machine('host/', 'the host’s own copy of its runtime and its code, made from the install', { live: true }),
-    machine('genie2-toolchain/', 'the runtimes and browsers Genie installed', { names: ['sets.json', 'toolchain-env.json', 'cacert.pem', 'zz-genie-ca.ini', 'php-releases.json', 'cli-update-failures.json', 'patch-failures.json', 'patch-marks.json'] }),
+    machine('genie2-toolchain/', 'the runtimes and browsers Genie installed', { names: ['sets.json', 'toolchain-env.json', 'cacert.pem', 'zz-genie-ca.ini', 'php-releases.json', 'language-releases.json', 'cli-update-failures.json', 'patch-failures.json', 'patch-marks.json'] }),
     machine('runtime/caddy-bin/', 'the front door’s program, copied from the install'),
     machine('runtime/caddy/', 'the front door’s configuration and its own storage'),
     machine('runtime/prism-supervisor/', 'an older supervisor build'),

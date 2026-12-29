@@ -117,9 +117,11 @@ export interface NewMember extends MemberSettings { readonly agent: string; read
 /** `request`: which one asked for it; `by`: the member that did. */
 export interface MembersChange {
     readonly request: string; readonly by: string;
-    readonly add: readonly NewMember[]; readonly remove: readonly string[];
-    readonly change: readonly ({ readonly member: string } & Pick<MemberSettings, 'weight' | 'subjects'>)[];
+    readonly add: readonly (NewMember & Asked)[]; readonly remove: readonly string[];
+    readonly change: readonly ({ readonly member: string } & Pick<MemberSettings, 'weight' | 'subjects'> & Asked)[];
 }
+/** What the member that asked wrote of this one, beside what was approved (Tynn #1288). */
+export interface Asked { readonly asked: Pick<MemberSettings, 'weight' | 'subjects'> }
 
 /** What an owner wants to do, as far as a check of who they are has to cover it. */
 export type OwnerAsk =
@@ -541,12 +543,13 @@ export class CouncilStore {
         });
     }
 
-    admit(council: string, input: NewMember, proof?: OwnerProof): Promise<Member> {
+    /** `asked`: who asked for it and with what weight, when an agent did. */
+    admit(council: string, input: NewMember, asked?: { readonly by: string; readonly weight: number }, proof?: OwnerProof): Promise<Member> {
         return this.#log.write((w) => {
             const { person } = this.#asOwner(council);
             const { ballot_key: _, ...member } = input;
             const checked = this.#checked(council, { action: 'add_member', member }, proof);
-            this.#admits(w, council, person, input, beside(checked));
+            this.#admits(w, council, person, input, { ...beside(checked), ...(asked ? { asked } : {}) });
             return this.#member(council, input.agent)!;
         });
     }
@@ -582,8 +585,8 @@ export class CouncilStore {
                 return m;
             };
             for (const id of change.remove) w.emit('member.removed', council, { member: member(id).member, ...more({}) });
-            for (const { member: id, ...to } of change.change) w.emit('member.updated', council, { member: id, ...settings(to, member(id), w.at), ...more(to) });
-            for (const input of change.add) this.#admits(w, council, person, input, more({ ...(input.weight === undefined ? {} : { weight: input.weight }), subjects: input.subjects ?? {} }));
+            for (const { member: id, asked, ...to } of change.change) w.emit('member.updated', council, { member: id, ...settings(to, member(id), w.at), ...more(asked) });
+            for (const { asked, ...input } of change.add) this.#admits(w, council, person, input, more(asked));
         });
     }
 

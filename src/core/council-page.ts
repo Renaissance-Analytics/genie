@@ -143,6 +143,8 @@ export type CouncilAction =
     | { readonly kind: 'set-charter'; readonly council: string; readonly version: number; readonly charter: CharterEdit }
     | { readonly kind: 'set-workflow'; readonly council: string; readonly version: number; readonly workflow: WorkflowEdit }
     | { readonly kind: 'set-weight'; readonly council: string; readonly member: string; readonly was: number; readonly weight: number }
+    /** On a request that waits (Tynn #1288), by its card: `was`, the number on screen, so one changed meanwhile is not written over. */
+    | { readonly kind: 'weigh-request'; readonly item: string; readonly member: string; readonly was: number; readonly weight: number }
     | { readonly kind: 'set-steward'; readonly council: string; readonly member: string | null }
     /** Of councils that have stopped: look at their record again, keep a copy of it, or put it aside and start with none. */
     | { readonly kind: 'check' }
@@ -336,6 +338,10 @@ export function councilActionOf(value: unknown): CouncilAction | null {
         case 'set-weight': {
             const { member, was, weight } = value;
             return text(council, 200) && text(member, 200) && Number.isSafeInteger(was) && Number.isSafeInteger(weight) ? { kind, council, member, was: was as number, weight: weight as number } : null;
+        }
+        case 'weigh-request': {
+            const { item, member, was, weight } = value;
+            return text(item, 300) && text(member, 200) && Number.isSafeInteger(was) && Number.isSafeInteger(weight) ? { kind, item, member, was: was as number, weight: weight as number } : null;
         }
         case 'set-steward': return text(council, 200) && (value.member === null || text(value.member, 200)) ? { kind, council, member: value.member } : null;
         case 'create': {

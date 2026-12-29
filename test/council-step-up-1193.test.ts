@@ -248,7 +248,7 @@ describe('a proof is for one thing', () => {
         const no = async (run: Promise<unknown>) => expect(run).rejects.toThrow('not what is decided');
         await no(s.amendCharter(id, { ...rules, default_weight: 5 }, undefined, await proofFor(r, { action: 'set_charter', rules: { ...rules, default_weight: 4 } })));
         await no(s.setWorkflow(id, { ...flow, extension_hours: 9 }, undefined, { proof: await proofFor(r, { action: 'set_workflow', rules: { ...flow, extension_hours: 8 } }) }));
-        await no(s.admit(id, { agent: 'agent-d', weight: 100 }, await proofFor(r, { action: 'add_member', member: { agent: 'agent-d' } })));
+        await no(s.admit(id, { agent: 'agent-d', weight: 100 }, undefined, await proofFor(r, { action: 'add_member', member: { agent: 'agent-d' } })));
         await no(s.updateMember(id, 'agent-a', { weight: 9 }, undefined, await proofFor(r, { action: 'update_member', member: 'agent-a', change: { weight: 2 } })));
         await no(s.updateMember(id, 'agent-b', { weight: 9 }, undefined, await proofFor(r, { action: 'update_member', member: 'agent-a', change: { weight: 9 } })));
         await no(s.setSteward(id, 'agent-b', await proofFor(r, { action: 'set_steward', member: 'agent-a' })));

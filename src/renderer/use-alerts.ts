@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { slugsFor } from '../core/address.js';
+import { addressed, slugsFor } from '../core/address.js';
 import { alertAgents, alertsBetween, finishAlerts, type Alert, type AlertSnapshot } from '../core/alert-diff.js';
 import { alertDelivery, alertSound, toastFor } from '../core/alerts.js';
 import { COUNCIL_DECK_PREFIX } from '../core/council-deck.js';
@@ -39,7 +39,7 @@ export function useAlerts(snapshot: GenieSnapshot, settings: Readonly<Record<str
         // What needs the person has a toast here that stays, so in front there is only its sound: a notice of Genie's own (Tynn
         // #1068), and what a council asks (Tynn #1199), whose card is not drawn under Do Not Disturb.
         const hasCard = alert.kind === 'genieneeds' || (alert.deckId?.startsWith(COUNCIL_DECK_PREFIX) === true && settings?.do_not_disturb !== true);
-        show({ ...toastFor(alert, slugsFor(snapshot.workspaces ?? [])), ...(color ? { color } : {}), ...(hasCard ? { osOnly: true } : {}), ...(alert.deckId ? { deckId: alert.deckId } : {}), ...(alert.kind === 'broken' && alert.agentId ? { brokenAgent: alert.agentId } : {}) });
+        show({ ...toastFor(alert, slugsFor(addressed({ workspaces: snapshot.workspaces ?? [], hibernatedWorkspaces: snapshot.hibernatedWorkspaces }))), ...(color ? { color } : {}), ...(hasCard ? { osOnly: true } : {}), ...(alert.deckId ? { deckId: alert.deckId } : {}), ...(alert.kind === 'broken' && alert.agentId ? { brokenAgent: alert.agentId } : {}) });
     };
     useEffect(() => {
         const next: AlertSnapshot = { deckItems: snapshot.deckItems, agents: alertAgents(snapshot.agents) };

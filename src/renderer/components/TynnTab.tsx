@@ -2,6 +2,7 @@ import { Icon, Sidebar } from '@particle-academy/react-fancy';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { type BoardOp, type LiveState } from '../../core/tynn-board.js';
 import type { ReleaseKind } from '../../core/release-kind.js';
+import type { ActOutcome } from '../features.js';
 import { PageFollower, readTynnSection, writeTynnSection, TYNN_FIRST_SECTION, TYNN_SECTIONS, type HomeView, type ReleasesView, type TynnPageActionInput, type TynnPageQuery, type TynnPageState, type TynnSectionId, type TynnTabHost } from '../../core/tynn-pages.js';
 import { TynnBoardTab } from './TynnBoardPanel.js';
 import { TynnFeaturesPanel } from './TynnFeaturesPanel.js';
@@ -84,24 +85,27 @@ export function TynnHomeTab({ workspaceId, host }: { workspaceId: string; host: 
         });
         return () => { stop(); follower.stop(); setLive(undefined); };
     }, [host, workspaceId, read]);
-    const save = async (input: TynnPageActionInput) => {
+    const save = async (input: TynnPageActionInput): Promise<ActOutcome> => {
         setLastInput(input);
-        if (!host.pageAct) { setOp({ action: input.action, phase: 'failed', reason: 'This Genie cannot save to Tynn here.' }); return; }
+        if (!host.pageAct) { setOp({ action: input.action, phase: 'failed', reason: 'This Genie cannot save to Tynn here.' }); return { ok: false, reason: 'This Genie cannot save to Tynn here.' }; }
         setOp({ action: input.action, phase: 'running' });
         const r = await host.pageAct(workspaceId, input);
         if (r.ok && r.page === 'home') {
             setState({ state: 'ready', view: r.view });
             setOp({ action: input.action, phase: 'done' });
-        } else if (r.ok) setOp({ action: input.action, phase: 'failed', reason: 'Tynn answered with a different workspace page.' });
+            return { ok: true };
+        }
+        if (r.ok) setOp({ action: input.action, phase: 'failed', reason: 'Tynn answered with a different workspace page.' });
         else if (r.state === 'not-linked' || r.state === 'signed-out') { setOp(null); setState(r.state === 'not-linked' ? { state: 'not-linked' } : { state: 'signed-out', reason: r.reason }); }
         else setOp({ action: input.action, phase: 'failed', reason: r.reason });
+        return { ok: false, reason: r.ok ? 'Tynn answered with a different workspace page.' : r.reason };
     };
     const shown: TynnPageState<HomeView> = state.state === 'ready' ? { ...state, op } : state;
     return (
         <TynnHomePanel
             state={shown}
             onQuery={(q) => { setOp(null); setQuery(q); }}
-            onSave={(input) => { void save(input); }}
+            onSave={save}
             onRetry={lastInput ? () => { void save(lastInput); } : undefined}
             live={live}
         />
