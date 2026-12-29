@@ -452,8 +452,14 @@ try {
     tynn.waiting = [request('ask-8', 'writer', 'Reviewer', 'The guide needs a second reader.')];
     await shown('ask-8');
     check((await noteBox('ask-8')) === true, '11b-CONTROL-the-request-itself-takes-a-note');
-    const asked8 = await until('the passing toast of the request', async () => { const t = await passing(); return t.some((x) => x.includes('Waits for approval') && x.includes('writer')) ? t : null; }, 6_000);
-    check(asked8 !== null, '11f-CONTROL-a-request-that-waits-has-its-passing-toast', JSON.stringify(asked8 ?? await alertsSeen()));
+    // One request, one notice (Tynn #1316): its card is there, and no passing toast says it too, now or in the seconds after it came.
+    const beside = new Set();
+    for (let i = 0; i < 10; i++) { for (const t of await passing()) if (t.includes('Waits for approval')) beside.add(t); await sleep(300); }
+    check((await toast('ask-8')) !== null && beside.size === 0, '11f-a-request-has-its-card-and-no-passing-toast-beside-it', JSON.stringify([...beside]));
+    // CONTROL: a passing toast of something with no card is drawn in this window, now, and seen by the same look.
+    await ev(() => { window.genieAlertProbe({ kind: 'finished', workspace: 'sample', agent: 'planner', agentId: null, detail: 'a control' }); return true; });
+    const another = await until('the control toast', async () => (await passing()).find((t) => t.includes('a control')) ?? null, 6_000);
+    check(another !== null, '11f-CONTROL-another-passing-toast-is-seen', another ?? JSON.stringify(await alertsSeen()));
     await press('ask-8', 'approve');
     const stuck = await until('the notice', async () => { const t = await toast('left_'); return t?.includes('writer is approved in Tynn, but it is not running here') ? t : null; });
     const writer = (await agents()).find((a) => a.name === 'writer');
