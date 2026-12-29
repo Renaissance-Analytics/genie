@@ -1,0 +1,48 @@
+// @vitest-environment happy-dom
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, describe, expect, it } from 'vitest';
+import { pressOfFeature } from '../src/core/feature-press.js';
+import { HostingSurface, ToolchainSurface } from '../src/renderer/components/FeatureSurfaces.js';
+import { hostSays } from '../src/renderer/components/HostButton.js';
+import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from '../src/renderer/features.js';
+
+/** EACH ROW SAYS IN ITS OWN LINE WHAT ONE OF ITS BUTTONS WAITS FOR (Tynn #1285), in a window where nobody pressed: and with it nothing is added beside that line. */
+const playwright = (ready: boolean, latest: string | null) => ({ browsersPath: '/data/browsers', totalBytes: 1, sets: [{ version: '1.61.0', ready, browsers: ['chromium'] }], stable: '1.61.0', latest, optional: ['firefox'] });
+const page = (selected: string, more: object) => () => renderToStaticMarkup(<ToolchainSurface selected={selected} onNavigate={() => {}} onAction={() => {}} data={{ ...EMPTY_FEATURES, toolchain: { tools: [], checkedAt: 1, ...more } } as unknown as FeatureData} />);
+const node = { node: { managed: [{ version: '24.1.0', dir: '/t/24.1.0' }, { version: '22.1.0', dir: '/t/22.1.0' }], system: null, available: [] }, defaults: { node: '24.1.0' } };
+const path = (applied: boolean) => page('node', { ...node, machinePath: { applied, where: ['/h/.profile'], entries: ['/t/bin'], targets: ['/h/.profile'] } });
+const pg = { id: 'svc_pg', engine: 'postgres', version: '17', scope: { kind: 'dedicated', workspaceId: 'w' }, publishedPort: 54301, credentials: {}, active: true };
+const off = { running: false, reason: 'off' };
+const hosting = (tab: 'sites' | 'services', more: object, services: object | null = null) => () => renderToStaticMarkup(<HostingSurface tab={tab} onNavigate={() => {}} onAction={() => {}} data={{ ...EMPTY_FEATURES, hosting: { sites: [], processes: [], adding: null, frontDoor: off, ...more }, services } as unknown as FeatureData} />);
+const engines = (status: string, docker: object | null) => hosting('services', {}, { instances: [{ instance: pg, status, note: null }], adding: null, updating: null, docker });
+const front = { running: true, caddyfile: '/c', hostsPath: '/etc/hosts', resolves: [], hosts: { changed: false, elevated: false }, authority: { source: 'created', thumbprint: 'AB' }, trusted: false, trustError: null, certificateError: null };
+
+const ROWS: Record<string, [draw: () => string, row: string, action: object]> = {
+    'a version, made the default': [page('node', node), '[data-node-version="22.1.0"]', { kind: 'toolchain.setDefault', lang: 'node', version: '22.1.0' }],
+    'the system’s own': [page('node', node), '[data-node-system-row]', { kind: 'toolchain.setDefault', lang: 'node', version: null }],
+    'browsers that are gone': [page('playwright', { playwright: playwright(false, null) }), '[data-playwright-version]', { kind: 'toolchain.installPlaywright', version: '1.61.0', browsers: ['chromium'], consent: true }],
+    'newer browsers': [page('playwright', { playwright: playwright(true, '1.62.1') }), '[data-playwright-version]', { kind: 'toolchain.installPlaywright', version: '1.62.1', browsers: ['chromium'], consent: true }],
+    'another browser': [page('playwright', { playwright: playwright(true, null) }), '[data-playwright-browsers]', { kind: 'toolchain.installPlaywright', version: '1.61.0', browsers: ['firefox'], consent: true }],
+    'the PATH, on': [path(false), '[data-machine-path]', { kind: 'toolchain.machinePath', apply: true, consent: true }],
+    'the PATH, off': [path(true), '[data-machine-path]', { kind: 'toolchain.machinePath', apply: false }],
+    'the front door': [hosting('sites', { frontDoor: { ...off, reason: 'Port 443 is taken', blocked: true } }), '[data-frontdoor-line="blocked"]', { kind: 'hosting.retryFrontDoor' }],
+    'sites in the own browser': [hosting('sites', { frontDoor: front }), '[data-frontdoor-line="set-up"]', { kind: 'hosting.setUpReach' }],
+    'Docker': [engines('docker-not-running', { state: 'down', why: 'failed', canStart: true, reason: 'it did not answer' }), '[data-services-docker]', { kind: 'services.startDocker' }],
+    'a service': [engines('running', null), '[data-service]', { kind: 'services.stop', serviceId: 'svc_pg' }],
+    'a site': [hosting('sites', { sites: [{ id: 's1', host: 'docs.gen', url: 'https://docs.gen', enabled: true, state: 'running', problem: null, port: 5173, workspaceId: 'w' }] }), '[data-site]', { kind: 'hosting.removeSite', siteId: 's1' }],
+};
+const drawn = (html: string) => { const box = document.createElement('div'); box.innerHTML = html; return box; };
+afterEach(() => { hostSays({ featuresAtWork: [] }); });
+
+describe.each(Object.keys(ROWS))('%s', (name) => {
+    const [draw, row, action] = ROWS[name]!;
+    it('says it in its line, once, and what stood there keeps its room', () => {
+        const before = drawn(draw()); expect(before.querySelector(row)).not.toBeNull(); expect(before.querySelector('[data-work-held]')).toBeNull();
+        hostSays({ featuresAtWork: [{ ...pressOfFeature(action as FeatureAction), waits: 'the Node install', back: true }] });
+        const now = drawn(draw()), said = [...now.querySelectorAll('[data-work-held]')];
+        expect(said.map((one) => [one.textContent, one.closest(row) !== null])).toEqual([['Waits for the Node install', true]]);
+        const line = said[0]!.parentElement!, index = [...now.querySelectorAll('[data-held-line]')].indexOf(line);
+        expect(line.querySelector('.invisible')!.innerHTML).toBe(before.querySelectorAll('[data-held-line]')[index]!.innerHTML);
+        expect(now.querySelector('[data-held-own-line]')).toBeNull();
+    });
+});
