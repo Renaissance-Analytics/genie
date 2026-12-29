@@ -1,6 +1,7 @@
 import { join } from 'node:path';
-import { DOTNET_RECIPES, dotnetArchiveName, dotnetBinaryName, dotnetDownloadUrl, dotnetReleasesUrl, dotnetRid, dotnetShaFromReleases, parseListSdks, type DotnetArch, type DotnetPlatform } from '../core/dotnet-versions.js';
+import { dotnetArchiveName, dotnetBinaryName, dotnetDownloadUrl, dotnetReleasesUrl, dotnetRid, dotnetShaFromReleases, parseListSdks, type DotnetArch, type DotnetPlatform } from '../core/dotnet-versions.js';
 import { managedVersions, type ManagedPhp } from '../core/php-versions.js';
+import { availableFrom, notOffered, offerOf, type AvailableVersion, type ListState } from '../core/language-releases.js';
 import { installArchive } from './archive-install.js';
 import type { Fetched, PhpVersionsFs } from './php-versions.js';
 import type { CommandRunner } from './toolchain-prober.js';
@@ -28,7 +29,9 @@ export interface DotnetVersionsView {
     readonly managed: ReadonlyArray<{ readonly version: string; readonly dir: string }>;
     /** The dotnet on PATH (its SDK version), or `null` when none answers. */
     readonly system: { readonly version: string } | null;
-    readonly available: ReadonlyArray<{ readonly version: string; readonly installed: boolean }>;
+    readonly available: readonly AvailableVersion[];
+    /** Who that list comes from and how old it is (Tynn #984). */
+    readonly list?: ListState;
 }
 
 export type DotnetInstallOutcome =
@@ -65,21 +68,21 @@ export async function listDotnetVersions(ports: DotnetVersionsPorts): Promise<Do
         // no dotnet on PATH
     }
     const have = new Set(managed.map((m) => m.version));
-    return { managed, system, available: DOTNET_RECIPES.map((r) => ({ version: r.version, installed: have.has(r.version) })) };
+    return { managed, system, available: availableFrom('dotnet', have) };
 }
 
 /** INSTALL ONE SDK — only on the person's click; through the shared installer (sha512), proven by its own --list-sdks. */
 export async function installDotnetVersion(version: string, consent: boolean, ports: DotnetVersionsPorts): Promise<DotnetInstallOutcome> {
     if (consent !== true) return { kind: 'refused', reason: `Genie installs nothing without your go-ahead; .NET SDK ${version} was not installed` };
-    const recipe = DOTNET_RECIPES.find((r) => r.version === version);
-    if (!recipe) return { kind: 'refused', reason: `Genie has no installer for .NET SDK ${version}; this release installs ${DOTNET_RECIPES.map((r) => r.version).join(', ')}` };
+    const offer = offerOf('dotnet', version);
+    if (offer === null) return { kind: 'refused', reason: notOffered('dotnet', '.NET SDK', version) };
     if (ports.fs.exists(binOf(join(ports.root, version), ports.platform))) return { kind: 'already-installed', version };
     const rid = dotnetRid(ports.platform, ports.arch);
     const file = dotnetArchiveName(version, rid);
     return installArchive({
         label: `.NET SDK ${version}`, version, file, url: dotnetDownloadUrl(version, file), publisher: 'Microsoft', topFolder: null, hash: 'sha512',
         expectedSha: async () => {
-            const url = dotnetReleasesUrl(recipe.channel);
+            const url = dotnetReleasesUrl(offer.line);
             const listed = await ports.fetchText(url);
             if (!listed.ok) return { ok: false, reason: `Microsoft's release list (${url}) could not be read (${listed.error})` };
             const sha = dotnetShaFromReleases(listed.body, version, rid);

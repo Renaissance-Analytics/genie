@@ -50,6 +50,8 @@ export interface CouncilPagePorts {
     /** The workspaces that are awake, by the name in their address. */
     workspaces(): readonly { readonly id: string; readonly slug: string }[];
     env: DeskPorts['env'];
+    /** Another vote weight on a request that waits on the Deck (council-notices.ts); thrown in words when it cannot be. */
+    weigh?(item: string, member: string, was: number, weight: number): Promise<void>;
 }
 
 /** Each workspace's env, read at most once for the ONE answer this is made for; never kept past it, so a changed secret counts in the next. */
@@ -112,6 +114,11 @@ export class CouncilPage {
                 return { ok: true, said: action.kind === 'save-copy' ? `A copy is in ${folder}` : `The councils that stopped are in ${folder}. You start with none.` };
             }
             if (stopped !== null) return no(`The councils have stopped: ${stopped}`);
+            if (action.kind === 'weigh-request') {
+                if (!this.#p.weigh) return no('Genie does not know that action.');
+                await this.#p.weigh(action.item, action.member, action.was, action.weight);
+                return { ok: true };
+            }
             if (action.kind === 'create') return await this.#create(action.council);
             const council = store?.council(action.council);
             if (!store || !council) return no('That council is not here any more.');
@@ -272,7 +279,7 @@ export class CouncilPage {
         return failed.length ? no(`The rules are kept, but these are not asked in ${workflow.project} yet: ${failed.join('; ')}`) : { ok: true };
     }
 
-    async #on(store: CouncilStore, council: Council, action: Exclude<CouncilAction, { kind: 'create' | 'check' | 'save-copy' | 'set-aside' }>, context: CallContext): Promise<CouncilAnswer> {
+    async #on(store: CouncilStore, council: Council, action: Exclude<CouncilAction, { kind: 'create' | 'check' | 'save-copy' | 'set-aside' | 'weigh-request' }>, context: CallContext): Promise<CouncilAnswer> {
         const no = (reason: string): CouncilAnswer => ({ ok: false, reason });
         const charter = store.charter(council.id)!, notMine = this.#mayNotIn(store, council.id, context);
         if (action.kind === 'set-charter' || action.kind === 'set-workflow') {

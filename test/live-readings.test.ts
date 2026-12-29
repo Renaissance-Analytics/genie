@@ -60,7 +60,7 @@ function ledger(seed: number, length: number, check: (rows: readonly TimedEvent[
         } else if (x < 0.55) {
             append(toolEvent(rand, `c${Math.floor(rand() * 12)}`));
         } else if (x < 0.7) {
-            append({ kind: 'message', speaker: pick(rand, ['agent', 'you', 'peer'] as const), text: pick(rand, ['', '\n', 'hi', '  \nsecond line', 'Do the thing']), peerName: rand() < 0.3 ? 'wren' : null });
+            append({ kind: 'message', speaker: pick(rand, ['agent', 'you', 'peer'] as const), text: pick(rand, ['', '\n', 'hi', 'No resp', 'No response requested.', '  \nsecond line', 'Do the thing']), peerName: rand() < 0.3 ? 'wren' : null });
         } else if (x < 0.76) {
             append({ kind: 'usage', used: Math.floor(rand() * 1e5), size: 200_000, cost: null });
         } else if (x < 0.82) {
@@ -73,7 +73,7 @@ function ledger(seed: number, length: number, check: (rows: readonly TimedEvent[
         } else if (x < 0.975) {
             append({ kind: 'divider', variant: 'compaction', before: 150_000, after: rand() < 0.2 ? null : Math.floor(rand() * 2e4) });
         } else {
-            append({ kind: 'turn', n: step, by: null } as StreamEvent);
+            append(rand() < 0.3 ? { kind: 'finished', n: step } : { kind: 'turn', n: step, by: pick(rand, [null, null, 'you']) });
         }
         check(rows, readings);
     }

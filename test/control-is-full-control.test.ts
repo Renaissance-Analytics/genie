@@ -28,7 +28,7 @@ const PLACED: Readonly<Record<string, readonly string[]>> = {
         'snapshot', 'agentDetail', 'agents.previewDelete', 'agents.models', 'agents.diagnose', 'agents.toolOutput', 'agents.attachment',
         'agents.olderMessages', 'activity', 'workspaces.listRepos', 'workspaces.commitsSince', 'workspaces.settings', 'terminals.list',
         'terminals.attach', 'files.children', 'files.open', 'files.readMedia', 'questions.files', 'questions.file', 'questions.visuals',
-        'questions.visualPart', 'host.listDir', 'host.home', 'activityLog.list', 'activityLog.see', 'compliance.scope', 'compliance.record',
+        'questions.visualPart', 'host.listDir', 'host.home', 'activityLog.list', 'activityLog.see', 'activityLog.clear', 'compliance.scope', 'compliance.record',
         'compliance.reviews', 'compliance.report', 'compliance.guides',
     ],
     'OCVR-': [

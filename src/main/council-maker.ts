@@ -10,7 +10,8 @@ import type { Council, CouncilStore } from './council-store.js';
  */
 export interface CouncilPlan {
     readonly name: string; readonly domain: string; readonly subjects: readonly string[];
-    readonly members: readonly { readonly id: string; readonly weight?: number | null }[];
+    /** `asked`: the vote weight an agent asked for, beside the one the person approved. */
+    readonly members: readonly { readonly id: string; readonly weight?: number | null; readonly asked?: { readonly by: string; readonly weight: number } }[];
     readonly steward?: string | null;
     readonly charter: CharterRules; readonly workflow: WorkflowRules;
 }
@@ -24,8 +25,8 @@ export async function makeCouncil(store: CouncilStore, desk: Pick<CouncilDesk, '
     const part = async (what: string, run: () => Promise<unknown>): Promise<void> => { try { await run(); } catch (error) { failed.push(`${what}: ${words(error)}`); } };
     await part('it takes no proposals yet', () => store.setWorkflow(council.id, plan.workflow));
     // Each must vote on all of it.
-    for (const [i, { id, weight }] of plan.members.entries()) {
-        await part(`${name(id)} is not a member`, () => desk.admit(council.id, { agent: id, subjects: { [plan.workflow.project]: council.subjects }, ...(weight == null ? {} : { weight }) }, keys[i]));
+    for (const [i, { id, weight, asked }] of plan.members.entries()) {
+        await part(`${name(id)} is not a member`, () => desk.admit(council.id, { agent: id, subjects: { [plan.workflow.project]: council.subjects }, ...(weight == null ? {} : { weight }) }, keys[i], asked));
     }
     const { steward } = plan;
     if (steward != null) await part(`${name(steward)} is not its steward`, () => store.setSteward(council.id, steward));

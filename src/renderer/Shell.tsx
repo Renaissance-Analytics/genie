@@ -25,6 +25,7 @@ import { useNarrowParts } from './use-narrow-parts.js';
 import { useViewportWidth } from './use-viewport-width.js';
 import { formatLanes, parseLanes } from '../core/lanes.js';
 import { formatRoute, parseRoute, routeWorkspace } from '../core/route.js';
+import { helperRoute } from '../core/helper-steps.js';
 import { WorkspaceColorsContext, workspaceColorMap } from './workspace-colors.js';
 import { folderName } from '../core/workspace-name.js';
 import { Button, Icon, useEscapeKey } from '@particle-academy/react-fancy';
@@ -120,6 +121,7 @@ import type { GAppListing, GAppsApi } from '../core/gapps.js';
 import { dndHeader, dndToggleAction } from '../core/dnd-header.js';
 import { onlyLook, onlyLookWords, type OnlyLook } from '../core/only-look.js';
 import { OnlyLookLine, OnlyLookProvider, useOnlyLook } from './only-look.js';
+import { useWeighBy, WeighContext } from './request-weights.js';
 import { insteadOfButton } from './start-fix.js';
 import type { StartFailure } from '../core/claude-start-failure.js';
 
@@ -459,7 +461,7 @@ function providerStatuses(features: FeatureData, agents: readonly { id: string; 
     ].map(({ provider, name, tool }) => {
         const t = tools.find((x) => x.tool === tool);
         const out = agents.find((a) => a.provider === provider && a.signedOut === true);
-        return { provider, name, installed: t && !t.unchecked ? isHere(t) : null, ...(t?.unchecked ? { unchecked: t.problem ?? 'The check came to no answer.' } : {}), version: t?.installed ?? null, signedOut: out ? { agentId: out.id, agentName: out.name } : null, ...(onLogin ? { onLogin } : {}) };
+        return { provider, name, installed: t && !t.unchecked && !(t.checking && t.installed === null) ? isHere(t) : null, ...(t?.unchecked ? { unchecked: t.problem ?? 'The check came to no answer.' } : {}), version: t?.installed ?? null, signedOut: out ? { agentId: out.id, agentName: out.name } : null, ...(onLogin ? { onLogin } : {}) };
     });
 }
 
@@ -981,11 +983,13 @@ function ShellBody({
     } : { apps: [] as readonly GAppListing[] }), [gapps, pickGappFolder, gappList, refreshGapps, onScreenId, onScreenName]);
 
     const dndView = dndHeader(features.settings.values);
+    const weigh = useWeighBy(readOnly ? undefined : councils);
 
     return (
         <WorkspaceColorsContext.Provider value={colorMap}>
         <TynnTooOldContext.Provider value={tynnTooOld}>
         <ApprovalsBehindContext.Provider value={behind}>
+        <WeighContext.Provider value={weigh}>
         <div className="flex h-full flex-col bg-[var(--bg-0)] text-[var(--fg-1)]">
             <TitleBar
                 route={scoped ? route : address ?? route}
@@ -1369,6 +1373,7 @@ function ShellBody({
                                 readCommits={readCommits}
                                 loadToolOutput={loadToolOutput}
                                 at={parsed.at}
+                                helper={parsed.helper ?? null}
                                 layout={parsed.layout}
                                 selectedId={selectedRowId}
                                 turns={agentDetail.turns}
@@ -1658,6 +1663,9 @@ function ShellBody({
                         refs={chatRefs}
                         onOpenAgent={onOpenAgent}
                         onOpenWorkspace={(workspaceId: string) => onNavigate(`genie://workspace/${encodeURIComponent(workspaceId)}`)}
+                        // What its helpers are doing (Tynn #1426); one opens on its own report and steps in the Agent view.
+                        helpers={chatSession?.helpers}
+                        onOpenHelper={(agentId, helperId) => onNavigate(helperRoute(agentId, helperId))}
                         // A piece of mail the chat shows opens the AgentInbox, this chat kept beside it (beta.33 item 18).
                         {...(featureAsk && !scoped ? { onOpenMail: (messageId: string) => openInbox(messageId) } : {})}
                         onRestartAndSend={onRestartAndSend}
@@ -1687,6 +1695,7 @@ function ShellBody({
                 </div>
             </div>
         </div>
+        </WeighContext.Provider>
         </ApprovalsBehindContext.Provider>
         </TynnTooOldContext.Provider>
         </WorkspaceColorsContext.Provider>

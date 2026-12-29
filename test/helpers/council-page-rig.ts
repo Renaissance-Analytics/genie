@@ -38,6 +38,8 @@ export async function councilPageRig(over: { charter?: Partial<NewCharter>; work
         agents: new Map(['a', 'b', 'c', 'd'].map((n) => [`agent-${n}`, { id: `agent-${n}`, name: `name-${n}`, provider: n === 'b' ? 'codex' : 'claude', workspaceId: `ws-${n}` }])),
         owner: { kind: 'person', id: PERSON } as CouncilOwner, now: Date.parse('2026-12-01T10:00:00Z'), stopped: null as string | null, checked: 0,
         env: async (_workspace: string): Promise<readonly (readonly [string, string])[]> => [],
+        /** A new vote weight on a card that waits (Tynn #1288); a test that has such cards sets it. */
+        weigh: async (_item: string, _member: string, _was: number, _weight: number): Promise<void> => { throw new Error('no card waits in this test'); },
     };
     const councils = new HostCouncils({
         home, ...(over.check ? { ownerCheck: over.check } : {}), registered: (id) => world.agents.has(id), owner: () => world.owner, now: () => world.now, log: () => {}, env: (workspace) => world.env(workspace),
@@ -51,7 +53,7 @@ export async function councilPageRig(over: { charter?: Partial<NewCharter>; work
     const page = new CouncilPage({
         store: () => councils.existing(), create: () => councils.store(), desk: councils.desk, proofs: councils.proofs, owner: () => world.owner, stopped: () => world.stopped, check: async () => { world.checked += 1; world.stopped = null; },
         saveCopy: () => councils.saveCopy(), setAside: () => councils.setAside(),
-        agent: (id) => world.agents.get(id) ?? null, agents: () => [...world.agents.values()], workspaces: () => [{ id: 'ws-a', slug: 'ui' }, { id: 'ws-b', slug: 'api' }, { id: 'ws-c', slug: 'docs' }], env: (workspace) => world.env(workspace),
+        agent: (id) => world.agents.get(id) ?? null, agents: () => [...world.agents.values()], weigh: (...args) => world.weigh(...args), workspaces: () => [{ id: 'ws-a', slug: 'ui' }, { id: 'ws-b', slug: 'api' }, { id: 'ws-c', slug: 'docs' }], env: (workspace) => world.env(workspace),
     });
     const store = () => councils.store();
     const council = over.empty ? null : await store().createCouncil({ name: 'UI kit', domain: 'the UI kit', subjects: ['style', 'icons'], charter: charter(over.charter) });

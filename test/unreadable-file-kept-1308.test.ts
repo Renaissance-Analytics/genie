@@ -486,6 +486,7 @@ const SWALLOWS: Readonly<Record<string, readonly [times: number, why: typeof LOO
     'genie-instructions.ts': [1, OWN],
     'genie-running-file.ts': [2, OWN],
     'github-account.ts': [2, OWN],
+    'helper-links.ts': [1, OWN],
     'host-directory-window.ts': [1, OWN],
     'host-identity.ts': [1, OWN],
     // The project of the workspace a damaged entry names: unread leaves it in doubt, and nothing is written (Tynn #1315).
@@ -498,6 +499,8 @@ const SWALLOWS: Readonly<Record<string, readonly [times: number, why: typeof LOO
     'launcher-failed-file.ts': [1, OWN],
     'legacy-host-start.ts': [1, OWN],
     'linux-keyring.ts': [1, OWN],
+    // The system's own numbers (/proc): a program that ended between two reads has none (Tynn #1439).
+    'linux-load.ts': [1, LOOKED],
     'machine-key.ts': [1, OWN],
     'machine-path.ts': [3, TOLD],
     'main.ts': [1, OWN],

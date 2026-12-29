@@ -48,8 +48,9 @@ import type { StartFix } from '../../core/claude-start-failure.js';
 import { questionRead } from '../../core/question-drafts.js';
 import { keepAnswer, letAnswerGo, useKeptAnswer } from '../kept-answers.js';
 import { Stream } from './Stream.js';
+import { ChatHelpers, HelperWorkHead, useHelperWork } from './ChatHelpers.js';
 import { personLine } from '../../core/person-text.js';
-import { readsOnPage } from '../../core/council-deck.js';
+import { firstCouncilDeckId, readsOnPage } from '../../core/council-deck.js';
 import { councilRoute, isCouncilRoute } from '../../core/council-page.js';
 import { CouncilsSurface } from './CouncilsPage.js';
 import { headroomOf } from '../../core/headroom.js';
@@ -223,7 +224,7 @@ export function MobileShell({ host, locked, refusal, items: reportedItems, answe
                 ) : (
                     <ul data-mobile-items={shownItems.length} className="flex flex-col gap-3">
                         {shownItems.map((item) => (
-                            <li key={item.id} data-mobile-item={item.id} className="rounded-xl border border-[var(--border-1)] bg-[var(--bg-1)] p-3">
+                            <li key={firstCouncilDeckId(item.id)} data-mobile-item={item.id} className="rounded-xl border border-[var(--border-1)] bg-[var(--bg-1)] p-3">
                                 <NeedsYou item={item} onOpenCouncils={onOpenCouncils} host={host} answering={answering} refused={refusedAnswer} onAnswer={onAnswer} onAnswerForm={onAnswerForm} onTell={onTell} label={item.agentName ?? wsLabel(item.workspaceId)} workspace={wsLabel(item.workspaceId)} />
                             </li>
                         ))}
@@ -250,7 +251,7 @@ function NeedsYou({ item, onOpenCouncils, host, answering, refused, onAnswer, on
                 <span className="font-mono">{personLine(workspace)}</span>
             </div>
             {item.answer.kind === 'inline' ? (
-                <ApprovalCard key={item.request} keys={false} heldAs={heldAs(item)} compact={item.source === 'agent-question'} noNote={item.noNote} noteHint={item.noteHint} {...refusedOn(refused, item)} approval={{ question: item.title, options: item.answer.options, why: whyBesides(item, refused) }} lines={item.lines} answering={answering} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} />
+                <ApprovalCard key={item.request} keys={false} heldAs={heldAs(item)} compact={item.source === 'agent-question'} noNote={item.noNote} noteHint={item.noteHint} {...refusedOn(refused, item)} approval={{ question: item.title, options: item.answer.options, why: whyBesides(item, refused) }} lines={item.lines} weights={item.weights && { item: item.id, members: item.weights }} answering={answering} onAnswer={(optionId, note) => onAnswer(item, optionId, note)} />
             ) : (
                 <p className="mt-1 text-[13px]">{personLine(read.title)}</p>
             )}
@@ -441,6 +442,7 @@ export function PendingAttachments({ files, onRemove }: { files: readonly { name
 }
 
 /** No links out of the phone's chat yet: a file, agent or workspace pill reads as its words. */
+const NO_ROWS: AgentDetail['rows'] = [];
 const PHONE_CHAT_REFS: ChatRefs = { files: false, agents: [], workspaces: [] };
 
 /** The three panels' tabs: an icon and one short word each. */
@@ -496,6 +498,12 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
     useEffect(() => { setHeldSend((h) => (h === null || h.started || h.down !== up ? h : up ? { ...h, started: true } : { ...h, down: true })); }, [up, heldSend]);
     const [panel, setPanel] = useState<MobilePanel>(initialPanel);
     const [selectedRow, setSelectedRow] = useState<string | null>(null);
+    // The helper opened (Tynn #1426): its report and its own steps, on the work page.
+    const [opened, setOpened] = useState<{ agentId: string; id: string } | null>(null);
+    // Of this agent alone: another one's page never shows it.
+    const helper = opened !== null && opened.agentId === detail?.agent.id ? opened.id : null;
+    const helped = useHelperWork(detail?.rows ?? NO_ROWS, helper, detail?.session?.helpers);
+    const openHelper = (id: string) => { if (detail) setOpened({ agentId: detail.agent.id, id }); setPanel('work'); };
     const touchFrom = useRef<{ x: number; y: number } | null>(null);
     const chatScroll = useRef<HTMLElement | null>(null);
     const following = useRef(true);
@@ -657,14 +665,16 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                     ) : (
                         <div data-chat-log="" className="flex min-h-full min-w-0 flex-col justify-end gap-3 px-3 py-3 text-[14px] [overflow-wrap:anywhere]">
                             <ChatEarlier thread={thread} undrawn={0} behind={thread.earlier} onShow={() => older?.showEarlier()} onRetry={older?.retry} touch />
-                            <ChatMessages messages={messages} thread={thread} refs={PHONE_CHAT_REFS} mailOnly={thread?.fidelity === 'observed'} loadAttachment={loadAttachment} />
+                            <ChatMessages messages={messages} thread={thread} refs={PHONE_CHAT_REFS} mailOnly={thread?.fidelity === 'observed'} loadAttachment={loadAttachment} onOpenHelper={openHelper} />
                         </div>
                     )}
                 </main>
             ) : (
                 <main data-mobile-panel="work" data-mobile-scroll className={`${SCROLL} flex flex-col`}>
+                    {helped && helper ? <HelperWorkHead id={helper} work={helped} onLeave={() => setOpened(null)} /> : null}
                     <div className="min-h-0 flex-1">
                         <Stream
+                            only={helped?.steps}
                             rows={detail.rows}
                             calls={calls}
                             lanes={null}
@@ -693,12 +703,14 @@ export function MobileAgent({ detail, coming: comingSaid = null, sending, onBack
                 <section data-mobile-waiting className="flex max-h-[40dvh] shrink-0 flex-col gap-2 overflow-y-auto overscroll-contain border-t border-[var(--warning)]/40 bg-[var(--warning)]/5 px-4 py-3">
                     <h2 className="text-xs font-semibold text-[var(--warning)]">Waiting on you</h2>
                     {needs.map((item) => (
-                        <div key={item.id} data-mobile-item={item.id}>
+                        <div key={firstCouncilDeckId(item.id)} data-mobile-item={item.id}>
                             <NeedsYou item={item} host={detail.agent.name} answering={answering} refused={refusedAnswer} onAnswer={(i, o, n) => onAnswer?.(i, o, n)} onAnswerForm={onAnswerForm} onTell={onTell} label={null} workspace={null} />
                         </div>
                     ))}
                 </section>
             ) : null}
+            {/* What its helpers are doing (Tynn #1426), right above the box; a chat read at its end stays there as the panel grows. */}
+            {panel === 'chat' ? <ChatHelpers agentId={detail.agent.id} helpers={detail.session?.helpers} phone onOpen={openHelper} onDrawn={() => { const el = chatScroll.current; if (el && following.current) el.scrollTop = el.scrollHeight; }} /> : null}
             {panel !== 'agents' && (running || unsent || startHere || readOnly) ? (
                 <footer className="shrink-0 border-t border-[var(--border-1)] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
                     <OnlyLookLine className="mb-2" />

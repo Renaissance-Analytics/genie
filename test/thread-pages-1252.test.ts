@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, open, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { restartingWords } from '../src/core/account-move.js';
 import { chatMessages, type ChatDetail } from '../src/core/chat-view.js';
 import { agentRecord, mintAgentId, type AgentId } from '../src/core/identity.js';
 import { memoryPair } from '../src/core/line-transport.js';
@@ -9,7 +10,7 @@ import { ledgerCut, OLDER_PAGE_BYTES } from '../src/core/older-chat.js';
 import type { ProcessTree } from '../src/core/process-tree.js';
 import type { SessionDriverFactory } from '../src/core/session.js';
 import type { TimedEvent } from '../src/core/stream-view.js';
-import { readMessagesBefore } from '../src/core/thread-pages.js';
+import { readLedgerBefore, readMessagesBefore } from '../src/core/thread-pages.js';
 import { openAgentThread, readWholeHistory, RUN_FIELD, threadLogFile, ThreadStore } from '../src/core/thread-store.js';
 import { sessionsDir } from '../src/main/paths.js';
 import { SessionEngineClient } from '../src/main/session-engine-client.js';
@@ -91,6 +92,8 @@ describe('a page of messages from before the ledger', { timeout: 60_000 }, () =>
             ...(n % 7 === 0 ? [{ kind: 'divider', variant: 'compaction', before: 9000, after: 1200 }, debug(n), { kind: 'divider', variant: 'compaction', before: 9000, after: 1200 }, tool(n), { kind: 'divider', variant: 'compaction', before: 9000, after: 1200 }] : []),
             ...(n % 5 === 0 ? [{ kind: 'stopped', n, by: 'you' }] : []),
             ...(n % 6 === 0 ? [{ kind: 'notice', level: 'info', message: 'Moved', carried: { text: `what was said ${n}` } }] : []),
+            // A helper's end (Tynn #1426).
+            ...(n % 7 === 0 ? [{ kind: 'notice', level: 'info', message: `Helper finished ${n}`, helper: { id: 'h1', call: null, on: 'x', outcome: 'finished', since: 1, at: 2, report: '' } }] : []),
             ...(n % 4 === 0 ? [{ ...said('you', `queued ${n}`), pending: { id: `q${n}`, content: [{ type: 'text', text: 'x' }] } }, tool(n), { kind: 'prompt_delivery', id: `q${n}`, status: 'sent' }] : []),
             ...tools(n % 11),
         ];
@@ -102,6 +105,25 @@ describe('a page of messages from before the ledger', { timeout: 60_000 }, () =>
         expect(chatOf(rows).map(({ who, text, delivered, at }) => ({ who, text, delivered, at }))).toEqual(whole);
         // And the content kept for sending a draft again stays on the host.
         expect(JSON.stringify(rows)).not.toContain('"type":"text"');
+    });
+
+    it('the lines Genie wrote into the chat are there, from the log and from the ledger, and no other notice (Tynn #1427)', async () => {
+        const id = mintAgentId();
+        const notice = (message: string, more: Row = {}): Row => ({ kind: 'notice', level: 'info', message, ...more });
+        const moved = restartingWords('the other account', false), off = 'Genie switched off an entry.';
+        const written: Row[] = [
+            turn(1), said('you', 'question'), notice(moved, { chat: true }), said('agent', 'answer'), notice(off, { chat: true, switchedOff: 'entry-1' }),
+            debug(1), notice('only in the Agent view'), notice('It says "chat":true, and "chat" is only a word in it'), notice('nested', { headroom: { chat: true } }), said('you', 'last'),
+        ];
+        await log(dir, id, written);
+        const store = new ThreadStore(dir);
+        const { rows } = await allPages(store, id, null);
+        const notices = (list: readonly { event: TimedEvent['event'] }[]) => list.flatMap((r) => (r.event.kind === 'notice' ? [r.event.message] : []));
+        expect(notices(rows)).toEqual([moved, off]);
+        expect(chatOf(rows).map((m) => m.text)).toEqual(['question', moved, 'answer', off, 'last']);
+        expect(chatOf(rows).find((m) => m.text === off)).toMatchObject({ switchedOff: 'entry-1' });
+        const ledger = written.map((event, i) => ({ id: `run:${i}`, event: event as unknown as TimedEvent['event'], at: i }));
+        expect(notices(readLedgerBefore(ledger, { before: 'run:9' })!.rows)).toEqual([moved, off]);
     });
 
     it('one call reads a bounded piece of the log, and says where the next goes on', async () => {

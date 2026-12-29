@@ -8,7 +8,11 @@ import { CUE_KINDS, type CueAbout, type CueKind, type NewCue, type SoundCue } fr
  * saw a different list. Clients are dumb terminals over genie-host, so the history is genie-host's: one log, capped and
  * aged, kept across the host's restarts in its own state store (main/activity-log-host.ts, a JSON file under Genie's home
  * written atomically, as the notices beside it are), with what each PERSON has seen kept per person. Every window renders
- * it and posts seen / clear / clear all back; none keeps a second copy.
+ * it and posts what was seen and what was cleared back; none keeps a second copy.
+ *
+ * CLEARED IS NOT SEEN (Tynn #1481; the owner: "Clear all" must empty the list). A row a person cleared is off THEIR Activity
+ * list, in every window and after a restart, and it is seen too, so no icon goes on about it. The log still has the row: another
+ * person's list, the workspace's own dashboard and what waits on the person (its notice, its count) are as they were.
  *
  * Each event's context (a reply's first line, a plan's step, a flow's result, the question's text, the alert) is captured
  * on the host WHEN THE EVENT HAPPENS, never read later from what an agent's row says by then.
@@ -42,6 +46,8 @@ export interface ActivityLogState {
     readonly rows: readonly NewCue[];
     /** By person ({@link activityPersonOf}): the ids of the rows that person has seen. */
     readonly seen: Readonly<Record<string, readonly string[]>>;
+    /** By person: the ids of the rows that person took off their Activity list (Tynn #1481). Each is in `seen` as well. */
+    readonly cleared: Readonly<Record<string, readonly string[]>>;
     /**
      * The rows whose Deck item left (answered anywhere, withdrawn, dismissed; Tynn #1188): seen by everyone, and still in the
      * history. Kept apart from `seen`, so an item that comes back is again what each person had made of it.
@@ -49,7 +55,7 @@ export interface ActivityLogState {
     readonly left: readonly string[];
 }
 
-export const EMPTY_ACTIVITY_LOG: ActivityLogState = Object.freeze({ version: ACTIVITY_LOG_VERSION, rows: Object.freeze([]) as readonly NewCue[], seen: Object.freeze({}), left: Object.freeze([]) as readonly string[] });
+export const EMPTY_ACTIVITY_LOG: ActivityLogState = Object.freeze({ version: ACTIVITY_LOG_VERSION, rows: Object.freeze([]) as readonly NewCue[], seen: Object.freeze({}), cleared: Object.freeze({}), left: Object.freeze([]) as readonly string[] });
 
 /** Who a caller is, for what it has seen: the host's owner (every one of the owner's windows), or a named guest. */
 export function activityPersonOf(caller: { readonly isOwner: boolean; readonly label: string }): string {
@@ -122,10 +128,19 @@ export function activitySeeOf(raw: unknown): ActivitySee | null {
     return null;
 }
 
+/** What a clear came to. Refused = nothing was cleared, and why, in the person's words. */
+export type ActivityCleared = { readonly ok: true } | { readonly ok: false; readonly reason: string };
+
+/** What a clear names: the rows the person was shown, by id. Never "all", so what happens meanwhile is not gone unread. `null` = nothing it can mean. */
+export function activityClearOf(raw: unknown): readonly string[] | null {
+    const what = activitySeeOf(raw);
+    return what !== null && 'ids' in what && what.ids.length > 0 ? what.ids : null;
+}
+
 /** The log as its file holds it, read defensively: what does not read is dropped, never thrown. */
 export function activityLogOf(raw: unknown): ActivityLogState {
     if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return EMPTY_ACTIVITY_LOG;
-    const r = raw as { rows?: unknown; seen?: unknown; left?: unknown };
+    const r = raw as { rows?: unknown; seen?: unknown; cleared?: unknown; left?: unknown };
     const rows: NewCue[] = [];
     const ids = new Set<string>();
     for (const row of Array.isArray(r.rows) ? r.rows : []) {
@@ -133,19 +148,23 @@ export function activityLogOf(raw: unknown): ActivityLogState {
         if (read && !ids.has(read.id)) { ids.add(read.id); rows.push(read); }
     }
     rows.sort((a, b) => b.at - a.at);
-    const seen: Record<string, readonly string[]> = {};
-    if (r.seen !== null && typeof r.seen === 'object' && !Array.isArray(r.seen)) {
-        for (const [person, list] of Object.entries(r.seen as Record<string, unknown>)) {
-            if (!Array.isArray(list)) continue;
-            const kept = list.filter((id): id is string => isText(id) && ids.has(id));
-            if (kept.length > 0) seen[person] = kept;
-        }
-    }
-    return { version: ACTIVITY_LOG_VERSION, rows: rows.slice(0, ACTIVITY_LOG_MAX_ROWS), seen, left: Array.isArray(r.left) ? r.left.filter((id): id is string => isText(id) && ids.has(id)) : [] };
+    return { version: ACTIVITY_LOG_VERSION, rows: rows.slice(0, ACTIVITY_LOG_MAX_ROWS), seen: perPerson(r.seen, ids), cleared: perPerson(r.cleared, ids), left: Array.isArray(r.left) ? r.left.filter((id): id is string => isText(id) && ids.has(id)) : [] };
 }
 
-/** Each person's seen list, kept to the rows that are left. */
-function keepSeen(seen: ActivityLogState['seen'], ids: ReadonlySet<string>): Record<string, readonly string[]> {
+/** Each person's list of rows, as a file has it: ids of rows that are there, anything else dropped. */
+function perPerson(raw: unknown, ids: ReadonlySet<string>): Record<string, readonly string[]> {
+    const out: Record<string, readonly string[]> = {};
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    for (const [person, list] of Object.entries(raw as Record<string, unknown>)) {
+        if (!Array.isArray(list)) continue;
+        const kept = list.filter((id): id is string => isText(id) && ids.has(id));
+        if (kept.length > 0) out[person] = kept;
+    }
+    return out;
+}
+
+/** Each person's list, kept to the rows that are left. */
+function keepOf(seen: ActivityLogState['seen'], ids: ReadonlySet<string>): Record<string, readonly string[]> {
     const out: Record<string, readonly string[]> = {};
     for (const [person, list] of Object.entries(seen)) {
         const kept = list.filter((id) => ids.has(id));
@@ -154,23 +173,23 @@ function keepSeen(seen: ActivityLogState['seen'], ids: ReadonlySet<string>): Rec
     return out;
 }
 
-/** What is older than the week and what is past the cap leave, and what anyone had seen of them; the same state back when nothing did. */
+/** What is older than the week and what is past the cap leave, and what anyone had seen or cleared of them; the same state back when nothing did. */
 export function logPrune(state: ActivityLogState, now: number): ActivityLogState {
     const floor = now - ACTIVITY_LOG_MAX_AGE_MS;
     const rows = state.rows.filter((r) => r.at >= floor).slice(0, ACTIVITY_LOG_MAX_ROWS);
     if (rows.length === state.rows.length) return state;
     const ids = new Set(rows.map((r) => r.id));
-    return { version: ACTIVITY_LOG_VERSION, rows, seen: keepSeen(state.seen, ids), left: state.left.filter((id) => ids.has(id)) };
+    return { version: ACTIVITY_LOG_VERSION, rows, seen: keepOf(state.seen, ids), cleared: keepOf(state.cleared, ids), left: state.left.filter((id) => ids.has(id)) };
 }
 
 /**
- * AN EVENT, KEPT: newest first. An id the log already has is not added again and keeps the seen it had: an alert's id is
+ * AN EVENT, KEPT: newest first. An id the log already has is not added again and stays as each person had it, seen or cleared: an alert's id is
  * the alert's (a Deck item's, a tool's), so the same thing heard again — after a host restart, say — is the same row.
  */
 export function logAdd(state: ActivityLogState, cue: NewCue, now: number): ActivityLogState {
     const row = activityCueOf(cue);
     if (row === null || state.rows.some((r) => r.id === row.id)) return state;
-    const added: ActivityLogState = { version: ACTIVITY_LOG_VERSION, rows: [row, ...state.rows].sort((a, b) => b.at - a.at), seen: state.seen, left: state.left };
+    const added: ActivityLogState = { ...state, rows: [row, ...state.rows].sort((a, b) => b.at - a.at) };
     const pruned = logPrune(added, now);
     // A row already older than the week is not kept: what is left is what was there.
     return pruned.rows.some((r) => r.id === row.id) ? pruned : state;
@@ -197,7 +216,18 @@ export function logSee(state: ActivityLogState, person: string, what: ActivitySe
     const had = new Set(state.seen[person] ?? []);
     const fresh = named(state, what, scope).map((r) => r.id).filter((id) => !had.has(id));
     if (fresh.length === 0) return state;
-    return { version: ACTIVITY_LOG_VERSION, rows: state.rows, seen: { ...state.seen, [person]: [...had, ...fresh] }, left: state.left };
+    return { ...state, seen: { ...state.seen, [person]: [...had, ...fresh] } };
+}
+
+/**
+ * THE ROWS `person` TOOK OFF THEIR LIST (Tynn #1481), of those the caller reaches: cleared, and seen. The same state back when
+ * none was new.
+ */
+export function logClear(state: ActivityLogState, person: string, ids: readonly string[], scope: ActivityScope = null): ActivityLogState {
+    const had = new Set(state.cleared[person] ?? []);
+    const fresh = named(state, { ids }, scope).map((r) => r.id).filter((id) => !had.has(id));
+    if (fresh.length === 0) return state;
+    return { ...logSee(state, person, { ids: fresh }, scope), cleared: { ...state.cleared, [person]: [...had, ...fresh] } };
 }
 
 /** A provider's permission request: one Deck id per agent, so the next request has the id of the last. */
@@ -226,16 +256,19 @@ export function logOver(state: ActivityLogState, over: (row: NewCue) => boolean)
 }
 
 /**
- * THE ROWS AS ONE CALLER HAS THEM: those it reaches, newest first, each seen or not by its person — at most `maxBytes` of
+ * THE ROWS AS ONE CALLER HAS THEM: those it reaches, newest first, each seen or not by its person, and marked when that person
+ * cleared it (left in, so a clear never brings up older rows that did not fit before; core/activity.ts leaves them out of the
+ * Activity list) — at most `maxBytes` of
  * them, the oldest left out first, so the answer always fits the frame it travels in.
  */
 export function logCuesFor(state: ActivityLogState, person: string, scope: ActivityScope = null, maxBytes = ACTIVITY_LOG_LIST_MAX_BYTES): SoundCue[] {
     const seen = new Set([...(state.seen[person] ?? []), ...state.left]);
+    const cleared = new Set(state.cleared[person] ?? []);
     const out: SoundCue[] = [];
     let bytes = 2;
     for (const row of state.rows) {
         if (!reaches(row, scope)) continue;
-        const cue: SoundCue = { ...row, seen: seen.has(row.id) };
+        const cue: SoundCue = { ...row, seen: seen.has(row.id), ...(cleared.has(row.id) ? { cleared: true as const } : {}) };
         const size = UTF8.encode(JSON.stringify(cue)).length + 1;
         if (bytes + size > maxBytes) break;
         bytes += size;

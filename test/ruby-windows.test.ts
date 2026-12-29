@@ -1,7 +1,8 @@
+import { RUBY_RECIPES } from './helpers/language-lists.js';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { RUBYINSTALLER_DOWNLOADS, RUBY_RECIPES, rubyInstallerAsset, rubyInstallerShaFromPage, rubyInstallerUrl } from '../src/core/ruby-versions.js';
+import { RUBYINSTALLER_DOWNLOADS, rubyInstallerAsset, rubyInstallerShaFromPage, rubyInstallerUrl } from '../src/core/ruby-versions.js';
 import { installRubyVersion, listRubyVersions, managedRuby, removeRubyVersion, type RubyVersionsPorts } from '../src/main/ruby-versions.js';
 import type { Fetched, PhpVersionsFs } from '../src/main/php-versions.js';
 
