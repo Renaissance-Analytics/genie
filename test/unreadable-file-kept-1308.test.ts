@@ -460,6 +460,7 @@ describe.skipIf(root)('with a file that is really held, or really not permitted'
  */
 const LOOKED = 'only looked at', OWN = 'Genie\'s own', BOTH = 'some only looked at, some Genie\'s own', TOLD = 'whoever asked is told why, and nothing is written';
 const SWALLOWS: Readonly<Record<string, readonly [times: number, why: typeof LOOKED | typeof OWN | typeof BOTH | typeof TOLD]>> = {
+    'admin-policy.ts': [2, LOOKED],
     'agent-adoption-host.ts': [1, LOOKED],
     'agent-engine.ts': [1, LOOKED],
     'artboard-host.ts': [2, LOOKED],
@@ -515,6 +516,8 @@ const SWALLOWS: Readonly<Record<string, readonly [times: number, why: typeof LOO
     'safe-mode-host.ts': [1, OWN],
     'session-host.ts': [1, LOOKED],
     'terminal-closing.ts': [1, LOOKED],
+    // The launcher's record (Tynn #1456): unread, the launcher is looked for where its installer puts it.
+    'through-launcher-process.ts': [1, OWN],
     'toolchain-ops.ts': [1, OWN],
     'trust-watch.ts': [1, LOOKED],
     'tynn-account.ts': [2, OWN],

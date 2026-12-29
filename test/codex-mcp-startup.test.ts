@@ -31,7 +31,7 @@ it.each(['start', 'resume'] as const)('the Codex app-server fixture supports rea
         expect(driver.cliSessionId).toBe('stub_thread_0001');
     } finally {
         const stopped = await driver.stop({ graceMs: 0 });
-        expect(stopped.empty).toBe(true);
+        expect(stopped.treeEmpty).toBe(true);
         if (dirname(resolve(dir)) !== resolve(tmpdir()) || !basename(dir).startsWith('genie-codex-mcp-startup-')) throw new Error('Refusing fixture cleanup outside its temporary root');
         await rm(dir, { recursive: true, force: true });
     }
@@ -49,7 +49,7 @@ it('the preparation fixture completes the pinned SDK config handshake with a pri
         expect(problems).toEqual([]);
         expect(driver.cliSessionId).toBe('prepared-native-thread');
     } finally {
-        const stopped = await driver.stop({ graceMs: 0 }); expect(stopped.empty).toBe(true);
+        const stopped = await driver.stop({ graceMs: 0 }); expect(stopped.treeEmpty).toBe(true);
         if (dirname(resolve(dir)) !== resolve(tmpdir()) || !basename(dir).startsWith('genie-prepared-sdk-')) throw new Error('Refusing fixture cleanup outside its temporary root');
         await rm(dir, { recursive: true, force: true });
     }

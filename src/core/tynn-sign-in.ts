@@ -57,3 +57,13 @@ export function workstationOpenFrom(url: string): { id: string; workspace: strin
     const name = parsed.searchParams.get('name');
     return { id, workspace: workspace || null, name: name || null };
 }
+
+/**
+ * EVERY genie:// ADDRESS GENIE ACTUALLY ROUTES — the one list, and the only one. main's openGenieUrl opens exactly two
+ * kinds: a Tynn share link (workstation/open) over the relay, and the sign-in callback (oauth/callback?token=…) into
+ * genie-host's Tynn account; anything else it logs and ignores. The strict command-line reading (core/quit-flag.ts)
+ * reuses THIS, so what is opened from outside and what is read there are one list. Do not grow a second one beside it.
+ */
+export function genieUrlRoutes(url: string): boolean {
+    return signInCodeFrom(url) !== null || workstationOpenFrom(url) !== null;
+}

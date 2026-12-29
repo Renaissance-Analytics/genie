@@ -40,7 +40,7 @@ function harness(stopBehaviour: 'ends-tree' | 'leaves-one' | 'rejects' | 'none')
                 if (stopBehaviour === 'rejects') throw new Error('supervisor gone');
                 t.exit(PROVIDER); t.exit(SUPERVISOR);
                 if (stopBehaviour === 'ends-tree') t.exit(MCP);
-                return { graceful: true, empty: stopBehaviour === 'ends-tree', survivors: stopBehaviour === 'ends-tree' ? 0 : 1, verified: true };
+                return { graceful: true, treeEmpty: stopBehaviour === 'ends-tree', treeSurvivors: stopBehaviour === 'ends-tree' ? 0 : 1, treeVerified: true, mayHaveUntrackedSurvivors: false, untrackedClasses: [] };
             },
         }),
     };

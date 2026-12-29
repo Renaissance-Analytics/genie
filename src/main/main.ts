@@ -45,7 +45,7 @@ import { readIssueWatchSignal } from '../core/issue-watch-signal.js';
 import { installQuit, leaveForInstall, quitAnswer, quitPlan, quitSequence, runQuit, type QuitPorts, quitThroughLauncher } from '../core/quit.js';
 import { windowLaunchFlags } from '../core/launch-flags.js';
 import { hostHashOf } from '../core/update-kind.js';
-import { QUIT_DATA, answerSecondInstance, asksToQuit, hostAsked, launchDecision, type LaunchDecision } from '../core/quit-flag.js';
+import { QUIT_DATA, answerSecondInstance, asksToQuit, hostAsked, launchDecision, restartArgs, type LaunchDecision } from '../core/quit-flag.js';
 import { ActivationLedger, bringUp, onceShowable, showWhenReady, traceFirstShow, windowLabelOf, type Activation, type ActivationRequest } from '../core/window-activation.js';
 import { viewDelivery, viewReaches, type ViewRequest } from '../core/view-requests.js';
 import { genieUrlIn, signInCodeFrom, workstationOpenFrom } from '../core/tynn-sign-in.js';
@@ -87,7 +87,7 @@ import { legacyHostFinder } from './legacy-host-start.js';
 import { HostDirectory, localHostState, readPairedHosts } from './host-directory-window.js';
 import { callLauncher, keepAttached, launcherReachable, launcherWire } from './launcher-control.js';
 import { materializeHostRuntime } from './host-runtime.js';
-import { CLIENT_BUILD_ARG, clientBuildOf, launcherLink, launcherShowRoute } from '../core/launcher-link.js';
+import { CLIENT_BUILD_ARG, clientBuildOf, launcherLink, launcherShowRoute, programForLinks } from '../core/launcher-link.js';
 import { HostRestart, HostWait } from './host-wait-window.js';
 import { readStartupProgress } from './startup-updates-file.js';
 import { scheduleScratchSweep } from './scratch-area.js';
@@ -225,15 +225,15 @@ configureWindowPages({ root: join(here, '../renderer'), portFile: join(app.getPa
  * shutdown, which ends by clearing the RUNNING Genie's genie-running file — in a process that owns nothing.
  */
 /*
- * PRISM-ACP'S APPROVAL HOOK never reaches this code (genie#1235). From prism-acp 0.30.0 the hook Claude runs on every Bash
- * and PowerShell call starts Genie's runtime with ELECTRON_RUN_AS_NODE=1 for the hook process alone, so Electron runs
- * approve.cjs as Node and this main — the lock, `second-instance` — never runs (test/prism-hook-runs-as-node.test.ts).
- * main.ts's own hook branch (genie#1237) is gone with it. A second launch that carries a script still never raises Genie
- * (core/quit-flag.ts `secondInstanceAction`), as defence in depth.
+ * PRISM-ACP STARTS NO GENIE (genie#1235). Its approval hook was once Genie's own program on a script, and a second Genie raised the
+ * running one's window. From 0.51.0 Claude Code asks on its own input and output (test/claude-approval-answers.test.ts). A second
+ * launch that carries a script still never raises Genie (core/quit-flag.ts `secondInstanceAction`), as defence in depth.
  */
 const launch: LaunchDecision = launchDecision({
     argv: process.argv,
     primary: app.requestSingleInstanceLock(asksToQuit(process.argv) ? { ...QUIT_DATA } : undefined),
+    // A development start names its app (`electron <path>`), and so does the entry it registers.
+    entry: process.defaultApp ? (process.argv[1] ?? null) : null,
 });
 if (launch.kind === 'exit') {
     console.log(`[genie] ${launch.reason}`);
@@ -425,7 +425,7 @@ function restartGenie(): void {
         void launcherCall('launcher.restart').then((r) => { if (!r.ok) rendererErrorLog?.(`restart: ${r.reason}`); });
         return;
     }
-    app.relaunch({ args: [...process.argv.slice(1).filter((a) => a !== HIDDEN_ARG), HIDDEN_ARG] });
+    app.relaunch({ args: restartArgs(process.argv, HIDDEN_ARG) });
     requestQuit('shut-down');
 }
 
@@ -1018,7 +1018,10 @@ function registerGenieProtocol(): void {
     if (process.defaultApp) {
         if (process.argv.length >= 2 && process.argv[1]) app.setAsDefaultProtocolClient('genie', process.execPath, [resolvePath(process.argv[1])]);
     } else {
-        app.setAsDefaultProtocolClient('genie');
+        const above = programForLinks(process.execPath, process.platform, existsSync);
+        // `-- "%1"`: what follows the `--` is read as the one address it is. The program above the builds takes it so too
+        // (native/launcher/src/forward.rs).
+        app.setAsDefaultProtocolClient('genie', above ?? process.execPath, ['--']);
     }
 }
 

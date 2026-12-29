@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const observed = vi.hoisted(() => ({
     launches: [] as { args: readonly string[]; env: NodeJS.ProcessEnv | undefined }[],
-    fault: null as 'exit-without-verification' | 'unexpected-output' | 'premature-verification' | 'replayed-nonce' | 'die-after-staging' | 'hang-after-staging' | 'closed-stdin' | 'stdin-eof' | 'another-account' | null,
+    fault: null as 'exit-without-verification' | 'unexpected-output' | 'premature-verification' | 'replayed-nonce' | 'die-after-staging' | 'hang-after-staging' | 'closed-stdin' | 'stdin-eof' | 'another-account' | 'owned-by-another' | 'owner-not-readable' | null,
     challenges: [] as string[],
     nativeFailures: [] as { killed: boolean; code: unknown; signal: unknown }[],
     nativeAliveAtEof: false,
@@ -35,7 +35,11 @@ vi.mock('node:child_process', async (original) => {
                 if (observed.fault === 'replayed-nonce' && !oldNonce) throw new Error('Replay requires a prior completed write');
                 const owners = '$owners=@($identity.User.Value,$identity.Owner.Value)';
                 if (observed.fault === 'another-account' && !originalScript.includes(owners)) throw new Error('The owner fault requires the actual clearing');
-                const script = observed.fault === 'another-account' ? originalScript.replace(owners, "$owners=@('S-1-5-18')")
+                const mine = "-eq $sid.Value } catch", asked = 'try { $mine=';
+                if ((observed.fault === 'owned-by-another' || observed.fault === 'owner-not-readable') && !(originalScript.includes(mine) && originalScript.includes(asked))) throw new Error('The owner fault requires the actual question');
+                const script = observed.fault === 'owned-by-another' ? originalScript.replaceAll(mine, "-eq 'S-1-5-18' } catch")
+                    : observed.fault === 'owner-not-readable' ? originalScript.replaceAll(asked, "try { throw 'not readable'; $mine=")
+                    : observed.fault === 'another-account' ? originalScript.replace(owners, "$owners=@('S-1-5-18')")
                     : observed.fault === 'exit-without-verification' ? 'exit 0'
                     : observed.fault === 'premature-verification'
                         ? "[Console]::Out.WriteLine('PRIVATE_CREDENTIAL_PREPARED');[Console]::Out.WriteLine('PRIVATE_CREDENTIAL_VERIFIED');exit 0"
@@ -103,7 +107,7 @@ vi.mock('node:fs/promises', async (original) => {
     } };
 });
 
-import { preparePrivateCredential, setPrivateCredentialFailureLog, useAclHelper, writePrivateCredential, writesEnded } from '../src/main/private-credentials.js';
+import { isOwnerOnlyFile, preparePrivateCredential, restrictPrivateDirectories, restrictPrivateFile, setPrivateCredentialFailureLog, useAclHelper, writePrivateCredential, writesEnded } from '../src/main/private-credentials.js';
 
 // These drive a launch per write, the path a helper falls back to. Its own count is in test/windows-helper-real.test.ts.
 useAclHelper(null);
@@ -269,6 +273,25 @@ describe.skipIf(process.platform !== 'win32')('credential write native launch bu
         observed.fault = null;
         await preparePrivateCredential(file);
         expect(await readdir(directory)).toEqual(['credential.json']);
+    }, 180_000);
+
+    // Where the person may change files and no more, an owner can be named by nobody: so whether one was named is seen there. An unprivileged test cannot give a file away.
+    it.each(['owned-by-another', 'owner-not-readable'] as const)('refuses a file or folder %s where no owner can be named, and one of this person is made theirs only', async (fault) => {
+        const root = await mkdtemp(join(tmpdir(), 'genie-acl-modify-')); roots.push(root);
+        const { execFileSync } = await vi.importActual<typeof import('node:child_process')>('node:child_process');
+        execFileSync('icacls', [root, '/inheritance:r', '/grant', `${process.env['USERNAME']}:(OI)(CI)M`, '*S-1-5-32-545:(OI)(CI)RX'], { stdio: 'ignore', windowsHide: true });
+        const file = join(root, 'entry.json'), folder = join(root, 'kept'); await writeFile(file, 'as it was'); await mkdir(folder);
+        observed.fault = fault;
+
+        await expect(restrictPrivateFile(file)).rejects.toThrow('Private Tynn credential permissions could not be secured.');
+        await expect(restrictPrivateDirectories([folder])).rejects.toThrow('Private Tynn credential permissions could not be secured.');
+
+        observed.fault = null;
+        expect(await isOwnerOnlyFile(file)).toBe(false);
+        expect(await readFile(file, 'utf8')).toBe('as it was');
+        // The control: the same two, asked truly.
+        await restrictPrivateFile(file); await restrictPrivateDirectories([folder]);
+        expect(await isOwnerOnlyFile(file)).toBe(true);
     }, 180_000);
 
     // Tynn #1338: known to be over, it is cleared by that same one process, and never read or adopted.

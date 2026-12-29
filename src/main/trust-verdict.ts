@@ -37,6 +37,8 @@ export interface TrustVerdictPorts {
     /** True = it was still held, and now it is not. */
     withdraw(agentId: AgentId): boolean;
     notice(agentId: AgentId, text: string): void;
+    /** Untrusted now: a run that asks nothing is ended at once and started again (true), and none of the rest is for it. */
+    cut(agentId: AgentId): boolean;
     restart(agentId: AgentId): Promise<{ ok: true } | { ok: false; reason: string | null }>;
 }
 
@@ -95,6 +97,7 @@ export class TrustVerdicts {
             return;
         }
         if (state.restarting || state.refused) return;
+        if (ports.cut(agentId)) return;
         const inTurn = ports.inTurn(agentId);
         if (!state.announced) {
             state.announced = true;

@@ -184,10 +184,10 @@ export type ApplyWhen =
      */
     | { readonly when: 'switched'; readonly timing: 'now' | 'next-turn' }
     /**
-     * LIVE, nothing restarts (genie#1188): a Claude agent's tool setting is answered per shell call by the permission
-     * hook, from the setting at that moment, so the next shell command follows the new one.
+     * LIVE (genie#1188): a Claude agent's tool setting is answered per call, from the setting at that moment. A session that
+     * asks nothing is ended at once by a stricter one and started again (Tynn #1192): `restarts`, and its chat says so too.
      */
-    | { readonly when: 'live' };
+    | { readonly when: 'live'; readonly restarts?: true };
 
 export function applyWhen(session: { running: boolean; turnState: string; pendingApproval: unknown; failure: unknown } | null, shellsRunning: number): ApplyWhen {
     if (session === null || !session.running) return { when: 'next-start' };
@@ -204,7 +204,7 @@ export function applyOutcome(agentName: string, what: string, apply: ApplyWhen):
         case 'after-turn': return `${what} — applies when ${agentName} finishes this turn (it restarts on the same conversation)`;
         case 'after-shells': return `${what} — applies when ${agentName}’s ${apply.shells === 1 ? 'background task ends' : `${apply.shells} background tasks end`}; restarting now would stop ${apply.shells === 1 ? 'it' : 'them'}`;
         case 'next-start': return `${what} — applies when ${agentName} next starts`;
-        case 'live': return `${what} — applies from ${agentName}’s next shell command, no restart`;
+        case 'live': return apply.restarts ? `${what} — ${agentName}’s run stops now, and Genie starts it again on the same conversation` : `${what} — applies at once; if ${agentName} has to start again for it, its chat says so`;
         case 'switched': return apply.timing === 'now'
             ? `${what} — switched now on the same conversation, no restart: ${agentName}’s next turn runs on it`
             : `${what} — applies from ${agentName}’s next turn, on the same conversation, no restart (a turn already running finishes on its model)`;

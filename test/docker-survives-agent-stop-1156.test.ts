@@ -100,7 +100,7 @@ describe.skipIf(process.platform !== 'win32')('Docker Desktop and an agent’s W
         // Why the lifecycle log's `ended=` count never showed Docker: Genie counts by parents, the job does not.
         expect(seen).toEqual([]);
         const verdict = await agent.stop({ graceMs: 2_000 });
-        expect(verdict).toMatchObject({ verified: true, empty: true });
+        expect(verdict).toMatchObject({ treeVerified: true, treeEmpty: true });
         expect(await goneSoon(pids)).toBe(true);
     }, 120_000);
 

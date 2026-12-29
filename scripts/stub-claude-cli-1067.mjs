@@ -10,7 +10,7 @@
  * Its state is the `state` folder BESIDE THIS FILE, never an environment variable: prism-acp hands a session a filtered
  * environment (as scripts/esc-unsend-stub-claude.mjs found), so the row copies this file into a folder of its own.
  *
- *   --version        `<version> (Claude Code)` from the state folder (2.1.300 at first: Genie needs 2.1.295 or later to start an agent)
+ *   --version        `<version> (Claude Code)` from the state folder (2.1.310 at first: Genie needs 2.1.310 or later to start an agent)
  *   auth status      exit 0: signed in with a subscription, and who, as the real one says it. One that says neither is treated
  *                    as paid per use (Tynn #1205): Genie reads no usage of it by itself, and does not list it
  *   update           refused (exit 1, EBUSY) while a session's pid is alive; otherwise the patch version + 1, after
@@ -34,7 +34,7 @@ const state = join(here, 'state');
 const sessions = join(state, 'sessions');
 mkdirSync(sessions, { recursive: true });
 const versionFile = join(state, 'version.txt');
-const version = () => (existsSync(versionFile) ? readFileSync(versionFile, 'utf8').trim() : '2.1.300');
+const version = () => (existsSync(versionFile) ? readFileSync(versionFile, 'utf8').trim() : '2.1.310');
 const event = (line) => appendFileSync(join(state, 'events.log'), `${Date.now()} pid=${process.pid} ${line}\n`);
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
 const args = process.argv.slice(2);
@@ -76,6 +76,8 @@ const mine = join(sessions, `${process.pid}.pid`);
 writeFileSync(mine, String(process.pid));
 // Genie's own usage reading (main/claude-usage-read.ts), not an agent.
 const reading = args.includes('--no-session-persistence');
+// The settings an agent's session was given, word for word: the text itself, or the path of a file (the log line below leaves text out).
+if (!reading && args.includes('--settings')) writeFileSync(join(state, 'settings.txt'), args[args.indexOf('--settings') + 1] ?? '');
 event(`${reading ? 'reading' : 'session'} start version=${version()} args=${args.filter((x) => !x.startsWith('{')).join(' ').slice(0, 1200)}`);
 process.on('exit', () => { event(`${reading ? 'reading' : 'session'} end`); try { rmSync(mine, { force: true }); } catch { /* gone */ } });
 for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => { event(`signal ${signal}`); process.exit(0); });

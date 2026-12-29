@@ -49,6 +49,9 @@ it('story394: the five-minute Sleeping boundary is pushed through the real engin
         const [h, w] = memoryPair(); server.accept(h); expect(await client.connect(w, 'sleep-link-token')).toMatchObject({ ok: true });
         const record = agentRecord({ id: mintAgentId(), workspaceId: 'awake', name: 'atlas', provider: 'claude' });
         await client.start(record, dir); await client.prompt(record.id, 'First work', 'you');
+        // The agent is prepared first, and is given its work then: a turn ends only after it began.
+        for (const until = performance.now() + 10_000; !host.inTurn(record.id) && performance.now() < until;) await new Promise((resolve) => setImmediate(resolve));
+        expect(host.inTurn(record.id)).toBe(true);
         events.onTurnEnd?.({ stopReason: 'end_turn' } as never); await settle();
         vi.advanceTimersByTime(15_000); await settle();
         expect(agentRowFor(record, client.probe(record.id), Date.now).state).toBe('idle');

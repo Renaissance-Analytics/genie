@@ -109,7 +109,7 @@ export interface HostMcpPorts {
     /** openFileForUser with no window: shown when the next window connects. */
     readonly openFileLater: (call: ForwardedToolCall) => void;
     /** A tool's moment for the window: a glow, a thumbs-up, an action signal. Dropped with no window. */
-    readonly signal: (signal: { kind: 'glow'; terminalId: string } | { kind: 'terminal-needs-you'; workspaceId: string; terminalId: string; agentName: string; reason: string } | { kind: 'action'; agentId: string; action: string; tool?: string; reason?: string }) => void;
+    readonly signal: (signal: { kind: 'glow'; terminalId: string } | { kind: 'terminal-needs-you'; workspaceId: string; terminalId: string; agentName: string; reason: string } | { kind: 'action'; agentId: string; action: string; tool?: string; reason?: string; context?: string }) => void;
     /** The agent's calls while forwarded to the window (shared with the stores' approval gate, genie#1360). */
     readonly forwardedCalls?: Map<string, import('./mcp-tools.js').McpCall>;
     /** Where the endpoint is remembered (`<genieHome>/mcp-endpoint.json`). */
@@ -227,7 +227,9 @@ export function startHostMcp(ports: HostMcpPorts): HostMcp {
         // The action signal (the Dashboard row's "what it just did") for what runs HERE only: a forwarded call runs in the
         // window, which signals it there — signalled here too, it would show twice. hostRegistrations replaces a window
         // tool's handler and calls a host tool's own for what runs here (every host tool's action, `sites open` too since Tynn #1046 D2).
-        const all = withActionSignal(tools0, resolveCaller, (agentId, kind, tool) => ports.signal({ kind: 'action', agentId, action: kind, tool }));
+        const all = withActionSignal(tools0, resolveCaller, (agentId, kind, tool) => ports.signal(kind === 'replied'
+            ? { kind: 'action', agentId, action: kind, context: 'In its Take Over window' }
+            : { kind: 'action', agentId, action: kind, tool }));
         // The plugins' tools run HERE (ADF A3): the host has their plugins, so nothing of theirs is forwarded to a window.
         const pluginNames = new Set((ports.plugins?.tools() ?? []).map((ref) => `${ref.pluginId}.${ref.tool.name}`));
         const offered = hostRegistrations(all, { native: (name) => pluginNames.has(name), resolveCaller, window: ports.window, openFileLater: ports.openFileLater, ...(ports.capabilities ? { capabilities: ports.capabilities } : {}), ...(ports.forwardedCalls ? { forwardedCalls: ports.forwardedCalls } : {}) });
@@ -251,12 +253,14 @@ export function startHostMcp(ports: HostMcpPorts): HostMcp {
             remember: {
                 read: () => {
                     try {
-                        const v = JSON.parse(readFileSync(ports.endpointFile, 'utf8')) as { port?: unknown; token?: unknown };
-                        return typeof v.port === 'number' && typeof v.token === 'string' && v.token.length >= 32 ? { port: v.port, token: v.token } : null;
+                        const v = JSON.parse(readFileSync(ports.endpointFile, 'utf8')) as { port?: unknown; key?: unknown };
+                        if (typeof v.port !== 'number') return null;
+                        // An earlier Genie's says `token`: its port is kept and the key made anew. That Genie finds none in this one's and takes its own.
+                        return typeof v.key === 'string' && v.key.length >= 32 ? { port: v.port, token: v.key } : { port: v.port };
                     } catch { return null; }
                 },
                 // Not waited for here (the server is already serving); stop() waits for it (Tynn #583).
-                write: (value) => { endpointWrite = endpointWrite.then(() => writeTextPrivate(ports.endpointFile, JSON.stringify(value))).catch((error: unknown) => ports.log(`mcp: could not remember its endpoint: ${error instanceof Error ? error.message : String(error)}`)); },
+                write: ({ port, token }) => { endpointWrite = endpointWrite.then(() => writeTextPrivate(ports.endpointFile, JSON.stringify({ port, key: token }))).catch((error: unknown) => ports.log(`mcp: could not remember its endpoint: ${error instanceof Error ? error.message : String(error)}`)); },
             },
         });
         return server.start({ otherPort });

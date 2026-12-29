@@ -162,6 +162,21 @@ describe('when it fails, nothing passes for done', () => {
         await b.completed;
     });
 
+    it('what a script works on goes beside it, so the script stays the same and PowerShell knows it', async () => {
+        const r = rig();
+        const names = ['C:/a folder/one, two.json', 'C:/\u00e9\u6587/it\u2019s.json'];
+        for (const given of [names, [names[1]!], []]) {
+            const request = r.helper.run('Do-Work $given', given);
+            await settle();
+            r.children[0]!.says(`DONE ${r.children[0]!.lastId()} 0\n`);
+            await request.completed;
+        }
+        const written = r.children[0]!.written.map((line) => line.trimEnd().split(' '));
+        expect(written.map((words) => words[1])).toEqual(Array(3).fill(Buffer.from('Do-Work $given', 'utf16le').toString('base64')));
+        expect(written.map((words) => (words[2] ?? '').split(',').map((word) => Buffer.from(word, 'base64').toString('utf16le')))).toEqual([names, [names[1]], ['']]);
+        expect(written.map((words) => words.length)).toEqual([3, 3, 2]);
+    });
+
     it('hung past the deadline: killed, and the request is lost', async () => {
         const r = rig({ deadlineMs: 5 });
         const request = r.helper.run('x');

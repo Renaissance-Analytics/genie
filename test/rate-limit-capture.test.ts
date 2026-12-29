@@ -22,7 +22,7 @@ async function harness(options: { missing?: boolean; timeout?: boolean; badStop?
             else events.onUpdate?.(frame);
             events.onTurnEnd?.({ stopReason: 'end_turn', isError: options.turnError ?? false, raw: null });
         },
-        stop: async () => { order.push(`stop:${provider}`); return { graceful: true, empty: !options.badStop, survivors: options.badStop ? null : 0, verified: !options.badStop }; },
+        stop: async () => { order.push(`stop:${provider}`); return { graceful: true, treeEmpty: !options.badStop, treeSurvivors: options.badStop ? null : 0, treeVerified: !options.badStop, mayHaveUntrackedSurvivors: false, untrackedClasses: [] }; },
     });
     return { directory, order, prompts, frames, createDriver };
 }

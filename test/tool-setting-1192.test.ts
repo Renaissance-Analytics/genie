@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,26 +7,38 @@ import { permissionDecisionFor } from '../src/core/agent-ops.js';
 import { approvalFrom } from '../src/core/approval.js';
 import { CLAUDE_COMMAND_TOOLS, CLAUDE_OTHER_TOOLS, unknownClaudeTools } from '../src/core/claude-tools.js';
 import { agentRecord, mintAgentId, type AgentPermissions } from '../src/core/identity.js';
+import type { ProcessTree } from '../src/core/process-tree.js';
 import { answerFor, type DriverEvents, type PermissionRequestLike } from '../src/core/session.js';
+import { REVIEW_TOOLS } from '../src/core/compliance/review-rules.js';
+import { ShellLinesGate, toolSettingOf } from '../src/core/shell-lines.js';
 
 /**
  * TYNN #1192, THE TOOL SETTING AND SKILLS. A skill can hold commands Claude Code runs as it reads the skill. The setting
  * covers them like any shell command; a skill that is only words is used at once, as before.
  */
-const captured = vi.hoisted(() => [] as Array<{ options: Record<string, unknown>; events: DriverEvents }>);
+const captured = vi.hoisted(() => [] as Array<{ options: Record<string, unknown>; events: DriverEvents; prompts: unknown[]; changed: string[] }>);
 const own = vi.hoisted(() => ({ home: '' }));
 vi.mock('../src/main/paths.js', async (original) => ({ ...await original<typeof import('../src/main/paths.js')>(), userHome: () => own.home }));
 vi.mock('@particle-academy/prism-acp', async (original) => ({
     ...await original<typeof import('@particle-academy/prism-acp')>(),
-    ClaudeDriver: class { constructor(options: Record<string, unknown>, events: DriverEvents) { captured.push({ options, events }); } },
+    ClaudeDriver: class {
+        readonly #it: (typeof captured)[number];
+        readonly cliSessionId = null;
+        constructor(options: Record<string, unknown>, events: DriverEvents) { this.#it = { options, events, prompts: [], changed: [] }; captured.push(this.#it); }
+        start() {}
+        prompt(content: unknown) { this.#it.prompts.push(content); }
+        kill() { this.#it.events.onExit?.(0, null); }
+        async setShellLines(mode: string) { this.#it.changed.push(mode); }
+    },
 }));
+import { ClaudeDriver } from '@particle-academy/prism-acp';
 import { SKILL_STEP_WORDS, skillSteps, type SkillPlaces } from '../src/main/skill-steps.js';
-import { COMMAND_FILE_WORDS, CommandFiles, commandWords, GIT_FILE_WORDS, OWN_FILE_WORDS, UNPLACED_WORDS, type CommandFilePlaces } from '../src/main/command-files.js';
+import { COMMAND_FILE_WORDS, CommandFiles, commandWords, GIT_FILE_WORDS, LINKS_WORDS, OWN_FILE_WORDS, UNPLACED_WORDS, type CommandFilePlaces } from '../src/main/command-files.js';
 import { DATA_ROOT_RULES } from '../src/main/data-root.js';
 import { partsOf } from '../src/main/real-place.js';
 import { writeGenieInstructions } from '../src/main/genie-instructions.js';
 import { GENIE_SKILLS } from '../src/main/agent-skills.js';
-import { realDriverFor } from '../src/main/session-host.js';
+import { claudeTrustOptions, realDriverFor, SessionHost } from '../src/main/session-host.js';
 
 const roots: string[] = [];
 afterAll(() => { for (const d of roots) rmSync(d, { recursive: true, force: true }); });
@@ -45,7 +57,7 @@ beforeEach(() => {
     // The root this Genie uses is not the person's usual one.
     data = join(root, 'data'); mkdirSync(data); vi.stubEnv('GENIE_HOME', data);
 });
-const none = { steps: [], unsure: null };
+const none = { steps: [], kept: [], unsure: null };
 
 describe('what a skill runs, from its file', () => {
     it('words alone run nothing: a project’s, a person’s, a command file, a folder above, a plugin’s', async () => {
@@ -101,7 +113,7 @@ describe('what a skill runs, from its file', () => {
     });
 
     it('is unsure of a skill with no file, one it cannot read, and one that changed since the session started', async () => {
-        expect(await skillSteps('built-in', '', places())).toEqual({ steps: [], unsure: SKILL_STEP_WORDS.unread });
+        expect(await skillSteps('built-in', '', places())).toEqual({ steps: [], kept: [], unsure: SKILL_STEP_WORDS.unread });
         skill(join(project(), 'worktrees', 'w1', '.claude'), 'only-there', 'Words');
         expect((await skillSteps('only-there', '', places())).unsure).toBe(SKILL_STEP_WORDS.unread);
         const file = skill(project(), 'notes', 'Words');
@@ -146,7 +158,7 @@ describe('the files Claude Code runs something from by itself', () => {
     });
 
     it('what is in dev-mods, in the project’s folder and in the account’s', async () => {
-        const files = [project(), configDir].flatMap((c) => ['dev-mods/a.js', 'dev-mods/one/src/index.js'].map((f) => join(c, ...f.split('/'))));
+        const files = [project(), configDir].flatMap((c) => ['dev-mods/a.js', 'dev-mods/one/src/index.js', 'dev-mods/11111111-2222-4333-8444-555555555555/index.js', 'dev-mods/11111111-2222-4333-8444-555555555555/lib/deep/a.js'].map((f) => join(c, ...f.split('/'))));
         expect(await taken([...files, join(ws, 'dev-mods', 'a.js'), join(configDir, 'dev-mods.md')])).toEqual(files);
     });
 
@@ -207,6 +219,23 @@ describe('the files Claude Code runs something from by itself', () => {
         expect(await new CommandFiles(filePlaces()).why(join(ws, 'loop'))).toBe(UNPLACED_WORDS);
     });
 
+    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a folder that is there and cannot be read is a reason to ask; one that is not there is none', async () => {
+        const path = join(ws, 'src', 'a.ts'), why = () => new CommandFiles(filePlaces()).why(path);
+        expect(await why()).toBeNull();
+        for (const closed of [join(project(), 'agents', 'team'), join(configDir, 'plugins', 'kit'), join(project(), 'skills')]) {
+            mkdirSync(closed, { recursive: true });
+            chmodSync(closed, 0o000);
+            try { expect(await why(), closed).toBe(LINKS_WORDS); } finally { chmodSync(closed, 0o700); }
+            expect(await why(), closed).toBeNull();
+        }
+    });
+
+    it('a link that leads round in a circle, or nowhere, stops nothing', async () => {
+        link(join(project(), 'agents'), join(project(), 'agents', 'again'));
+        link(join(root, 'gone'), join(project(), 'agents', 'gone'));
+        expect(await taken([join(root, 'gone', 'a.md'), join(ws, 'src', 'a.ts')])).toEqual([join(root, 'gone', 'a.md')]);
+    });
+
     it('Windows’ other spellings of a name are that name; elsewhere they are other names', () => {
         const same = partsOf('C:\\ws\\.claude\\settings.json', 'win32');
         expect(same).toEqual(['c:', 'ws', '.claude', 'settings.json']);
@@ -235,7 +264,8 @@ describe('the files Genie keeps for itself', () => {
         for (const path of ['runtime/agents.json', 'runtime/workspace-trust.json', 'runtime/accounts.json', 'runtime/host.token', 'accounts/claude/acct1/.credentials.json', 'accounts/codex/acct2/auth.json', 'secrets/a', 'host/genie-host.js', 'runtime/agents.json.tmp']) expect(await why(inData(path)), path).toBe(OWN_FILE_WORDS);
         // In other letters, and a way round.
         for (const path of [inData('RUNTIME/Agents.JSON'), `${join(ws, 'src')}/../../data/runtime/agents.json`]) expect(await why(path), path).toBe(OWN_FILE_WORDS);
-    });
+        // Some hundred looks at the disk, one after another: a second here, five on a slow machine that does other work too.
+    }, 30_000);
 
     it('its names are in small letters, as a path is compared', () => {
         expect(DATA_ROOT_RULES.map((r) => r.path).filter((p) => p !== p.toLowerCase())).toEqual([]);
@@ -247,6 +277,11 @@ describe('the files Genie keeps for itself', () => {
         // What Claude Code runs from there by itself still is, with its own words.
         expect(await why(inData('osa/.claude/settings.json'))).toBe(COMMAND_FILE_WORDS);
         expect(await new CommandFiles(filePlaces({ configDir: inData('accounts/claude/acct1') })).why(inData('accounts/claude/acct1/settings.json'))).toBe(COMMAND_FILE_WORDS);
+        // The hooks of a skill's folder there would make it a plugin, and so are every plugin's files, in any account.
+        for (const f of ['skills/notes/hooks/hooks.json', 'skills/notes/hooks/a.js', 'plugins/kit/a.js', 'plugins/cache/shop/kit/1/hooks/hooks.json', 'dev-mods/one/a.js', 'settings.json']) {
+            expect(await why(inData(`accounts/claude/other/${f}`)), f).toBe(OWN_FILE_WORDS);
+            expect(await new CommandFiles(filePlaces({ configDir: inData('accounts/claude/acct1') })).why(inData(`accounts/claude/acct1/${f}`)), f).toBe(COMMAND_FILE_WORDS);
+        }
         // A folder that only looks like it is Genie's.
         expect(await why(inData('accounts/claude/projects/x'))).toBe(OWN_FILE_WORDS);
     });
@@ -365,18 +400,74 @@ describe('a script those files name', () => {
 });
 
 type Extras = NonNullable<Parameters<typeof realDriverFor>[3]>;
+describe('an agent that works without the project’s Claude settings', () => {
+    it('is launched with the person’s settings only and with Genie’s own files', () => {
+        const record = agentRecord({ id: mintAgentId(), workspaceId: 'w', provider: 'claude', name: 'moic' });
+        const options = (more: Extras) => { captured.length = 0; realDriverFor(record, ws, null, more)!({ cwd: ws, events: {} }); return captured[0]!.options; };
+        const files = { promptFile: '/g/prompt.md', promptText: 'words', pluginDir: '/g/plugin' } as NonNullable<Extras['untrusted']>;
+        expect(options({ withoutProject: files })).toMatchObject({ settingSources: ['user'], pluginDirs: ['/g/plugin'] });
+        expect(options({ withoutProject: files })).toMatchObject(claudeTrustOptions(files));
+        expect(options({})['settingSources']).toBeUndefined();
+        const plugins = { marketplaces: [], disabled: ['a@b'], allowed: [], continueWithoutPolicy: true } as const;
+        expect(options({ plugins })['permissionPrompts']).toMatchObject({ plugins });
+        expect(options({})['permissionPrompts']).not.toHaveProperty('plugins');
+        // The driver's own hook asks the questions.
+        expect(JSON.stringify([options({}), options({ withoutProject: files })])).not.toContain('disableAllHooks');
+    });
+});
+
+describe('the lists of plugins, for a driver that has the guard', () => {
+    const files = readdirSync('src', { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f)).map((f) => ({ name: f.replaceAll('\\', '/'), text: readFileSync(join('src', f), 'utf8') }));
+    const places = (words: string) => files.flatMap(({ name, text }) => text.split(words).slice(1).map((after) => ({ name, after })));
+
+    it('a Claude agent is not started without them', () => {
+        const record = agentRecord({ id: mintAgentId(), workspaceId: 'w', provider: 'claude', name: 'moic' });
+        const go = (more: Extras) => realDriverFor(record, ws, null, more)!({ cwd: ws, events: {} });
+        expect(() => go({})).not.toThrow();
+        Object.defineProperty(ClaudeDriver.prototype, 'droppedMarketplaces', { configurable: true, get: () => [] });
+        try {
+            expect(() => go({})).toThrow(/plugin/);
+            expect(() => go({ plugins: { marketplaces: [], disabled: [], allowed: [], continueWithoutPolicy: true } })).not.toThrow();
+        } finally { delete (ClaudeDriver.prototype as { droppedMarketplaces?: unknown }).droppedMarketplaces; }
+    });
+
+    it('every place in Genie that starts a Claude session is one of these, and gives them', () => {
+        // The usage reading loads no settings at all, asks no permission prompts, and runs no tool.
+        // Nor does a review's session (Tynn #514): no settings, only tools that read, and what would be asked is refused.
+        expect(places('new ClaudeDriver(').map(({ name }) => name).sort()).toEqual(['main/claude-usage-read.ts', 'main/cloud-test.ts', 'main/review-session.ts', 'main/session-host.ts']);
+        // The test of an account (Tynn #1452) neither: no settings, no tool at all, one turn.
+        const tried = places('new ClaudeDriver(').find(({ name }) => name.includes('cloud-test'))!.after.slice(0, 700);
+        for (const words of ['settingSources: []', 'strictMcpConfig: true', "'--tools', ''"]) expect(tried).toContain(words);
+        expect(tried).not.toContain('permissionPrompts');
+        const review = places('new ClaudeDriver(').find(({ name }) => name.includes('review'))!.after.slice(0, 400);
+        for (const words of ["permissionMode: 'dontAsk'", 'settingSources: []', "'--tools', REVIEW_TOOLS.join(',')"]) expect(review).toContain(words);
+        expect(review).not.toContain('permissionPrompts');
+        expect(REVIEW_TOOLS).toEqual(['Read', 'Grep', 'Glob']);
+        expect(places('new ClaudeDriver(').find(({ name }) => name.includes('usage'))!.after.slice(0, 200)).toContain('settingSources: []');
+        const hosts = places('new SessionHost(');
+        expect(hosts.map(({ name }) => name).sort()).toEqual(['main/doctor-run.ts', 'main/doctor.ts', 'main/genie-host.ts']);
+        for (const { name, after } of hosts) expect(after.slice(0, 700), name).toContain('...pluginGuardOption(');
+        // Each way to a driver in there goes through the one launch that makes them.
+        expect(places('this.#driverFor(').map(({ name }) => name)).toEqual(['main/session-host.ts', 'main/session-host.ts']);
+    });
+});
+
 /** A Claude agent as Genie starts it, its questions answered from its setting at that moment. */
-function agent(setting: () => AgentPermissions | undefined, where: { untrusted?: Extras['untrusted'] } = {}) {
+function agent(setting: () => AgentPermissions | undefined, where: { untrusted?: Extras['untrusted']; autonomous?: boolean } = {}) {
     captured.length = 0;
     const asked: PermissionRequestLike[] = [];
     const permissions = setting();
     const record = { ...agentRecord({ id: mintAgentId(), workspaceId: 'w', provider: 'claude', name: 'moic' }), ...(permissions === undefined ? {} : { permissions }) };
     const account = { id: 'a', configDir } as unknown as NonNullable<Extras['account']>;
+    const gate = new ShellLinesGate({ setting: () => toolSettingOf(setting(), where.untrusted !== undefined) }), changed: string[] = [];
+    gate.attach(async (mode) => { changed.push(mode); });
+    gate.up();
     realDriverFor(record, ws, null, { account, ...(where.untrusted ? { untrusted: where.untrusted } : {}) })!({
         cwd: ws,
+        shellLines: gate,
         events: {
             onRequestPermission: async (request) => {
-                const decided = permissionDecisionFor(setting(), { untrusted: where.untrusted !== undefined });
+                const decided = permissionDecisionFor(setting(), { untrusted: where.untrusted !== undefined, autonomous: where.autonomous === true });
                 if (decided !== 'ask') return answerFor(request, decided);
                 asked.push(request);
                 return { outcome: 'cancelled' };
@@ -388,17 +479,17 @@ function agent(setting: () => AgentPermissions | undefined, where: { untrusted?:
         toolCall: { toolCallId: 'c1', title, rawInput },
         options: [{ optionId: 'allow_once', name: 'Allow once', kind: 'allow_once' }, { optionId: 'reject_once', name: 'Deny', kind: 'reject_once' }],
     });
-    return { asked, call, use: (name: string, args?: string) => call('Skill', { skill: name, ...(args === undefined ? {} : { args }) }) };
+    return { asked, call, gate, changed, use: (name: string, args?: string) => call('Skill', { skill: name, ...(args === undefined ? {} : { args }) }) };
 }
 const yes = { outcome: 'selected', optionId: 'allow_once' }, no = { outcome: 'selected', optionId: 'reject_once' };
-
 describe('the agent’s tool setting and its skills', () => {
     it('every tool that can run a command, or write or plan one, is asked about, from the first launch on, whatever the setting', () => {
         for (const setting of ['all', 'ask', 'edits', undefined] as const) {
             agent(() => setting);
-            // `Skill` too: a skill's own commands raise no question of their own.
-            expect(captured[0]!.options.permissionPrompts, String(setting)).toEqual({ tools: ['Bash', 'PowerShell', 'Monitor', 'Skill', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'ScheduleWakeup', 'CronCreate'] });
+            expect(captured[0]!.options.permissionPrompts, String(setting)).toEqual({ tools: ['Bash', 'PowerShell', 'Monitor', 'Skill', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'ScheduleWakeup', 'CronCreate'], shellLines: setting === 'all' || setting === undefined ? 'run' : 'block' });
         }
+        agent(() => 'all', { untrusted: { pluginDir: join(root, 'own') } as unknown as Extras['untrusted'] });
+        expect(captured[0]!.options.permissionPrompts).toMatchObject({ shellLines: 'block' });
     });
 
     it('a skill that is only words is used at once, whatever the setting, and nobody is asked', async () => {
@@ -416,30 +507,67 @@ describe('the agent’s tool setting and its skills', () => {
         expect(untrusted.asked).toEqual([]);
     });
 
-    it('a skill with a command follows the setting of that moment, and the question shows the command', async () => {
+    it('a skill with a command is used under a setting that blocks its lines, and nobody is asked; as the model’s ordinary call each command is', async () => {
+        skill(project(), 'status', 'Now: !`git status`');
+        put(join(project(), 'commands', 'ship.md'), '```!\nmake ship\n```');
+        skill(project(), 'notes', 'Words');
+        await new Promise((r) => setTimeout(r, 50));
+        for (const setting of ['ask', 'edits'] as const) {
+            const a = agent(() => setting);
+            for (const name of ['status', 'ship']) expect(await a.use(name, 'now'), `${name}, ${setting}`).toEqual(yes);
+            // The arguments' own lines are the file's.
+            expect(await a.use('notes', 'x !`id`'), setting).toEqual(yes);
+            expect(a.asked).toEqual([]);
+            expect(await a.call('Bash: git status', { command: 'git status' }), setting).toEqual(setting === 'edits' ? no : { outcome: 'cancelled' });
+            expect(a.asked).toHaveLength(setting === 'edits' ? 0 : 1);
+        }
+    });
+
+    it('an Autonomous agent on "ask" has its lines blocked too; its own commands go through unasked', async () => {
         skill(project(), 'status', 'Now: !`git status`');
         await new Promise((r) => setTimeout(r, 50));
-        let setting: AgentPermissions = 'all';
-        const a = agent(() => setting);
+        const a = agent(() => 'ask', { autonomous: true });
+        expect(captured[0]!.options.permissionPrompts).toMatchObject({ shellLines: 'block' });
         expect(await a.use('status')).toEqual(yes);
-        setting = 'edits';
-        expect(await a.use('status')).toEqual(no);
+        expect(await a.call('Bash: git status', { command: 'git status' })).toEqual(yes);
         expect(a.asked).toEqual([]);
-        setting = 'ask';
-        expect(await a.use('status', 'now')).toEqual({ outcome: 'cancelled' });
-        expect(approvalFrom(a.asked[0]!)).toMatchObject({ question: 'Skill status: git status', command: 'git status', toolCallId: 'c1' });
-        expect(a.asked[0]!.toolCall['rawInput']).toEqual({ skill: 'status', args: 'now', command: 'git status' });
+    });
+
+    it('a skill that brings hooks is asked about, by its hooks alone; tools it allows are no reason to ask', async () => {
+        skill(project(), 'hooked', 'Now: !`git status`', 'hooks:\n  PreToolUse:\n    - matcher: Read\n');
+        skill(project(), 'allowing', 'Now: !`git status`', 'allowed-tools: Bash(git:*), Write\n');
+        await new Promise((r) => setTimeout(r, 50));
+        const a = agent(() => 'ask');
+        await a.use('hooked');
+        expect(approvalFrom(a.asked[0]!)).toMatchObject({ question: `Skill hooked: ${SKILL_STEP_WORDS.hooks}`, toolCallId: 'c1' });
+        expect(a.asked[0]!.toolCall['rawInput']).toEqual({ skill: 'hooked', command: SKILL_STEP_WORDS.hooks });
+        expect(await agent(() => 'edits').use('hooked')).toEqual(no);
+        expect(await a.use('allowing')).toEqual(yes);
+        // What it allows is asked about all the same.
+        await a.call('Bash: git push', { command: 'git push' });
+        expect(a.asked).toHaveLength(2);
+    });
+
+    it('a skill the organisation installed is asked about with its commands, whichever file the name means', async () => {
+        const base = join(root, 'managed', '.claude');
+        skill(base, 'deploy', '!`make deploy`');
+        skill(project(), 'deploy', '!`mine`');
+        skill(project(), 'other', '!`mine`');
+        expect(await skillSteps('deploy', '!`brought`', places())).toEqual({ steps: expect.arrayContaining(['make deploy', 'mine', 'brought']) as unknown, kept: ['make deploy', 'brought'], unsure: null });
+        expect(await skillSteps('other', '!`brought`', places())).toEqual({ steps: ['mine', 'brought'], kept: [], unsure: null });
+        // So is one with no file.
+        expect(await skillSteps('built-in', '!`brought`', places())).toEqual({ steps: ['brought'], kept: ['brought'], unsure: SKILL_STEP_WORDS.unread });
     });
 
     it('a skill Genie cannot read follows the setting too, and the question says why', async () => {
         const a = agent(() => 'ask');
-        await a.use('built-in');
-        expect(approvalFrom(a.asked[0]!)).toMatchObject({ question: `Skill built-in: ${SKILL_STEP_WORDS.unread}`, command: null });
+        await a.use('plugin-authoring');
+        expect(approvalFrom(a.asked[0]!)).toMatchObject({ question: `Skill plugin-authoring: ${SKILL_STEP_WORDS.unread}`, command: null });
         skill(project(), 'fresh', 'Words');
         utimesSync(join(project(), 'skills', 'fresh', 'SKILL.md'), later() / 1000, later() / 1000);
         await a.use('fresh');
         expect(approvalFrom(a.asked[1]!)?.question).toBe(`Skill fresh: ${SKILL_STEP_WORDS.changed}`);
-        expect(await agent(() => 'edits').use('built-in')).toEqual(no);
+        expect(await agent(() => 'edits').use('plugin-authoring')).toEqual(no);
     });
 
     it('a write to an ordinary file goes through at once, whatever the setting, and nobody is asked', async () => {
@@ -488,14 +616,16 @@ describe('the agent’s tool setting and its skills', () => {
     it('a prompt for later that starts with a skill is that skill; any other prompt is planned at once', async () => {
         skill(project(), 'notes', 'Words');
         skill(project(), 'status', 'Now: !`git status`');
+        skill(project(), 'hooked', 'Words', 'hooks:\n  PreToolUse:\n    - matcher: Read\n');
         await new Promise((r) => setTimeout(r, 50));
         for (const tool of ['ScheduleWakeup', 'CronCreate']) {
             const edits = agent(() => 'edits');
-            for (const prompt of ['look at the build', 'use /status', '/notes some words', ' /notes']) expect(await edits.call(tool, { prompt }), `${tool} ${prompt}`).toEqual(yes);
-            for (const prompt of ['/status', '\n /status now', '/notes !`id`', '/not-there']) expect(await edits.call(tool, { prompt }), `${tool} ${prompt}`).toEqual(no);
+            for (const prompt of ['look at the build', 'use /hooked', '/notes some words', ' /notes', '\n /status now', '/notes !`id`']) expect(await edits.call(tool, { prompt }), `${tool} ${prompt}`).toEqual(yes);
+            for (const prompt of ['/not-there', '/hooked']) expect(await edits.call(tool, { prompt }), `${tool} ${prompt}`).toEqual(no);
             const a = agent(() => 'ask');
-            await a.call(tool, { prompt: '/status now' });
-            expect(approvalFrom(a.asked[0]!)).toMatchObject({ question: `${tool} /status: git status`, command: 'git status' });
+            for (const prompt of ['/not-there', '/hooked']) await a.call(tool, { prompt });
+            expect(a.asked.map((r) => approvalFrom(r)?.question)).toEqual([`${tool} /not-there: ${SKILL_STEP_WORDS.unread}`, `${tool} /hooked: ${SKILL_STEP_WORDS.hooks}`]);
+            for (const prompt of ['/status now', '/hooked']) expect(await agent(() => 'all').call(tool, { prompt })).toEqual(yes);
         }
     });
 
@@ -509,12 +639,54 @@ describe('the agent’s tool setting and its skills', () => {
         expect(await a.call('Write', { file_path: join(ws, 'a.ts') })).toEqual(yes);
     });
 
+    it('a very long command is asked about whole', async () => {
+        const a = agent(() => 'ask'), command = `echo ${'long '.repeat(18_000)}end`;
+        await a.call(`Bash: ${command}`, { command });
+        expect(approvalFrom(a.asked[0]!)).toMatchObject({ question: `Bash: ${command}`, command });
+    });
+
     it('a shell call and a skill call with no name go on as they are', async () => {
         const a = agent(() => 'ask');
         await a.call('Bash: Skill', { command: 'Skill' });
         await a.call('Skill', {});
         expect(a.asked.map((r) => r.toolCall)).toEqual([{ toolCallId: 'c1', title: 'Bash: Skill', rawInput: { command: 'Skill' } }, { toolCallId: 'c1', title: 'Skill', rawInput: {} }]);
     });
+});
+
+describe('a stricter tool setting in the middle of a turn', () => {
+    const noProcessTree: ProcessTree = { snapshot: () => [], killTree: (pids) => ({ killed: pids.length, refused: false }) };
+
+    it.each(['edits', 'ask'] as const)('“all tools” to "%s", where the session asks and Genie said yes: the next command of that same turn is refused or asked about, in the same session', async (setting) => {
+        captured.length = 0;
+        let record = { ...agentRecord({ id: mintAgentId(), workspaceId: 'w', provider: 'claude', name: 'moic' }), permissions: 'all' as AgentPermissions };
+        // The whole way of a call: Genie's own driver, the session, and the host's reading of the record.
+        const host = new SessionHost({ userData: data, processTree: noProcessTree, currentRecord: () => record, untrustedNow: () => false, withoutProjectFilesFor: () => Promise.reject(new Error('not asked for')) });
+        try {
+            expect(host.start(record, ws)).toEqual({ ok: true });
+            await vi.waitFor(() => { expect(captured).toHaveLength(1); });
+            host.prompt(record.id, 'first', 'you');
+            await vi.waitFor(() => { expect(captured[0]!.prompts).toHaveLength(1); });
+            const { events, prompts, changed } = captured[0]!;
+            events.onUpdate!({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'on it' } });
+            const push = () => events.onRequestPermission!({
+                toolCall: { toolCallId: 'c1', title: 'Bash: git push', rawInput: { command: 'git push' } },
+                options: [{ optionId: 'allow_once', name: 'Allow once', kind: 'allow_once' }, { optionId: 'reject_once', name: 'Deny', kind: 'reject_once' }],
+            });
+            expect(await push()).toEqual(yes);
+
+            record = { ...record, permissions: setting };
+            host.toolSettingChanged(record.id);
+            const next = push();
+            if (setting === 'ask') {
+                await vi.waitFor(() => { expect(host.probe(record.id)?.pendingApproval).toMatchObject({ question: 'Bash: git push', command: 'git push' }); });
+                expect(host.settleParked(record.id, 'deny')).toBe(true);
+            }
+            expect(await next).toEqual(no);
+            // The same turn, of the same session, and its files' own lines are blocked from here on.
+            expect([host.inTurn(record.id), captured.length, prompts.length, changed]).toEqual([true, 1, 1, ['block']]);
+        } finally { host.stopAll(); await host.settled(); }
+        // The first start on Windows brings up the PowerShell that writes Genie's files: five seconds on a busy machine.
+    }, 30_000);
 });
 
 describe('the built-in tools Genie knows', () => {

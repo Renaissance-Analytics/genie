@@ -35,13 +35,16 @@ beforeEach(() => { temporary = mkdtempSync(join(tmpdir(), 'batch-')); place = jo
 afterEach(() => { rmSync(temporary, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); });
 /** The words Take Over's command line is for the terminal, with SETTINGS for the settings file in `place`. */
 const SETTINGS = '(the settings file)';
-const started = async (provider: 'claude' | 'codex', configured: string | undefined, lookup: TakeOverLaunchPorts['lookup']) => {
+const started = async (provider: 'claude' | 'codex', configured: string | undefined, lookup: TakeOverLaunchPorts['lookup'], more: Partial<TakeOverLaunchPorts> = {}) => {
     const record = agentRecord({ id: mintAgentId(), workspaceId: 'w', provider, name: 'fixture' });
-    const launch = await takeOverLaunch(record, { configured: () => configured, lookup, tynn: async () => ({ server: null, why: null }), places: [place], restrict: async () => {} });
+    const launch = await takeOverLaunch(record, { configured: () => configured, lookup, tynn: async () => ({ server: null, why: null }), places: [place], restrict: async () => {}, ...more });
     if (!launch.ok) throw new Error(launch.reason);
     const { command: program, args } = parseCommandLine(launch.command);
     return [program, ...args].map((word) => (word.startsWith(place) && existsSync(word) ? SETTINGS : word));
 };
+
+/** A Linux or macOS machine with these programs on its PATH. */
+const unix = (...programs: string[]): TakeOverLaunchPorts['lookup'] => ({ platform: 'linux', env: { PATH: '/usr/local/bin:/usr/bin' }, isFile: (path) => programs.includes(path), readText: () => '' });
 
 describe('what Take Over starts on Windows, and with what', () => {
     it('npm’s claude, an .exe behind the batch file: that .exe, with the settings, whatever the folder is called', async () => {
@@ -62,6 +65,16 @@ describe('what Take Over starts on Windows, and with what', () => {
         expect(await started('claude', own, machine({ [own]: '' }))).toEqual([own, '--settings', SETTINGS]);
     });
 
+    it('with the person’s settings only: said before the files, so each file keeps its option, whatever the program is and is called', async () => {
+        const own = `${HOME}\\my tools\\claude.exe`, script = `${NPM}\\node_modules\\@anthropic-ai\\claude-code\\cli.js`, ONLY = ['--setting-sources', 'user', '--settings', SETTINGS];
+        expect(await started('claude', own, machine({ [own]: '' }), { ownSettingsOnly: true })).toEqual([own, ...ONLY]);
+        // A node and its script: two words.
+        expect(await started('claude', undefined, machine({ [`${NPM}\\claude.cmd`]: shim('node_modules\\@anthropic-ai\\claude-code\\cli.js'), [script]: '', 'C:\\node\\node.exe': '' }), { ownSettingsOnly: true })).toEqual(['C:\\node\\node.exe', script, ...ONLY]);
+        // The list of servers takes every word after it: it stays last.
+        expect(await started('claude', '/opt/my tools/claude', machine({}, 'linux'), { ownSettingsOnly: true, genie: () => 'http://127.0.0.1:9/mcp' })).toEqual(['/opt/my tools/claude', ...ONLY, '--mcp-config', SETTINGS]);
+        expect(await started('codex', undefined, unix('/usr/bin/codex'), { ownSettingsOnly: true })).toEqual(['codex']);
+    });
+
     it.each([
         ['a batch file nothing can be read from', { [`${NPM}\\claude.cmd`]: '@echo off\r\nsomething %*' }],
         ['its program is not there', { [`${NPM}\\claude.cmd`]: exeShim('node_modules\\gone.exe') }],
@@ -72,8 +85,6 @@ describe('what Take Over starts on Windows, and with what', () => {
         expect(await started('claude', undefined, machine(files))).toEqual(['claude', '--settings', SETTINGS]);
     });
 
-    /** A Linux or macOS machine with these programs on its PATH. */
-    const unix = (...programs: string[]): TakeOverLaunchPorts['lookup'] => ({ platform: 'linux', env: { PATH: '/usr/local/bin:/usr/bin' }, isFile: (path) => programs.includes(path), readText: () => '' });
     it('elsewhere there is no batch file: the name, or the path, as it is', async () => {
         expect(await started('codex', undefined, unix('/usr/bin/codex'))).toEqual(['codex']);
         expect(await started('codex', '/home/a person/bin/codex', machine({}, 'linux'))).toEqual(['/home/a person/bin/codex']);
@@ -86,7 +97,7 @@ describe('what Take Over starts on Windows, and with what', () => {
     });
 
     it('wired: genie-host asks it for Take Over', () => {
-        expect(readFileSync('src/main/genie-host.ts', 'utf8')).toMatch(/launchFor: [(]record, caller[)] => takeOverLaunch[(]record, [{][^}]*lookup: realProgramPorts[(]process[.]env[)]/);
+        expect(readFileSync('src/main/genie-host.ts', 'utf8')).toMatch(/launchFor: [(]record, caller, ownSettingsOnly[)] => takeOverLaunch[(]record, [{][^}]*lookup: realProgramPorts[(]process[.]env[)]/);
     });
 });
 

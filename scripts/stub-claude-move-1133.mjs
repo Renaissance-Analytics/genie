@@ -13,7 +13,7 @@
  * Its state is the `state` folder BESIDE THIS FILE, never an environment variable (prism-acp hands a session a filtered
  * environment); the row copies this file into a folder of its own.
  *
- *   --version        `2.1.300 (Claude Code)`
+ *   --version        `2.1.310 (Claude Code)`
  *   auth status      exit 0: signed in
  *   anything else    a session: every control request answered (initialize with its models); each `user` frame answered with
  *                    a turn, and a line appended to the conversation's file under the folder's key. A turn ends at once,
@@ -39,7 +39,7 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const state = join(here, 'state');
 mkdirSync(state, { recursive: true });
-const VERSION = '2.1.300';
+const VERSION = '2.1.310';
 const cwd = process.cwd();
 const event = (line) => appendFileSync(join(state, 'events.log'), `${Date.now()} pid=${process.pid} ${line} cwd=${cwd}\n`);
 const args = process.argv.slice(2);

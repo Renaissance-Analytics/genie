@@ -56,11 +56,11 @@ describe('the entry made for one window names it', () => {
         expect(await service.start(agent.id)).toMatchObject({ ok: true });
         expect(envs.map((env) => env?.['GENIE_TERMINAL_ID'])).toEqual(seen);
         expect(new Set(seen).size).toBe(2);
-        for (const id of seen) expect(host.callerFor(id)?.agentName).toBe('atlas');
+        expect(seen.map((id) => host.callerFor(id)?.agentName ?? null), 'the first ended with its TUI').toEqual([null, 'atlas']);
     });
 
     it('genie-host hands it on', () => {
-        expect(readFileSync('src/main/genie-host.ts', 'utf8')).toMatch(/launchFor: \(record, caller\) => takeOverLaunch\(record, \{\s*caller,/);
+        expect(readFileSync('src/main/genie-host.ts', 'utf8')).toMatch(/launchFor: \(record, caller, ownSettingsOnly\) => takeOverLaunch\(record, \{\s*caller,/);
     });
 });
 

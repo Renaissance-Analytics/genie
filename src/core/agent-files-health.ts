@@ -32,6 +32,8 @@ export interface AgentFilesReport {
     /** Workspace-relative paths the last run wrote or removed. */
     readonly changed: readonly string[];
     readonly failed: ReadonlyArray<{ step: string; error: string }>;
+    /** Files the last config sync wrote and could not make the person's only: no failure, agents have their tools. Absent = none. */
+    readonly notPrivate?: readonly string[];
     /** Genie writes nothing here now, and why; the time and the source are those of the last try. Absent = it may write. */
     readonly held?: FilesHold;
 }
@@ -43,7 +45,7 @@ export interface AgentFilesStep {
 
 export class AgentFilesHealth {
     readonly #runs = new Map<string, { at: number; source: SyncSource; changed: string[]; failed: Array<{ step: string; error: string }> }>();
-    readonly #config = new Map<string, { at: number; source: SyncSource; failed: Array<{ step: string; error: string }> }>();
+    readonly #config = new Map<string, { at: number; source: SyncSource; failed: Array<{ step: string; error: string }>; notPrivate: readonly string[] }>();
 
     /** Per workspace, per part of the sync (its instructions, its harness configs): why it was not written. */
     readonly #holds = new Map<string, Map<FilesPart, { why: FilesHold; at: number; source: SyncSource }>>();
@@ -68,8 +70,8 @@ export class AgentFilesHealth {
         return this.#report(workspacePath)!;
     }
 
-    config(workspacePath: string, results: ReadonlyArray<{ label: string; ok: boolean; error?: string }>, now = Date.now(), source: SyncSource = 'start'): void {
-        this.#config.set(workspacePath, { at: now, source, failed: results.filter((r) => !r.ok).map((r) => ({ step: r.label, error: r.error ?? 'failed' })) });
+    config(workspacePath: string, results: ReadonlyArray<{ label: string; ok: boolean; error?: string; notPrivate?: string }>, now = Date.now(), source: SyncSource = 'start'): void {
+        this.#config.set(workspacePath, { at: now, source, failed: results.filter((r) => !r.ok).map((r) => ({ step: r.label, error: r.error ?? 'failed' })), notPrivate: results.flatMap((r) => r.notPrivate ?? []) });
         this.onChange();
     }
 
@@ -110,7 +112,8 @@ export class AgentFilesHealth {
         const latest = !config || (run && run.at > config.at) ? run! : config;
         // Both write `.gitignore`: one file, said once.
         const failed = run?.failed ?? [], said = new Set(failed.map((f) => agentFilesStepName(f.step)));
-        return { workspacePath, at: latest.at, source: latest.source, changed: run?.changed ?? [], failed: [...failed, ...(config?.failed ?? []).filter((f) => !said.has(f.step))] };
+        return { workspacePath, at: latest.at, source: latest.source, changed: run?.changed ?? [], failed: [...failed, ...(config?.failed ?? []).filter((f) => !said.has(f.step))],
+            ...(config && config.notPrivate.length > 0 ? { notPrivate: config.notPrivate } : {}) };
     }
 }
 
@@ -120,6 +123,12 @@ export function agentFilesLine(r: AgentFilesReport): string {
     if (r.changed.length === 0) return 'current';
     const shown = r.changed.slice(0, 3).join(', ');
     return r.changed.length > 3 ? `upgraded: ${shown} (+${r.changed.length - 3} more)` : `upgraded: ${shown}`;
+}
+
+/** What a workspace's Settings say of files that could not be made private (`notPrivate`, one at least). */
+export function agentFilesNote(files: readonly string[]): string {
+    const one = files.length === 1, names = one ? files[0] : `${files.slice(0, -1).join(', ')} and ${files.at(-1)}`;
+    return `Genie could not make ${names} private, so other accounts on this computer may be able to read ${one ? 'it' : 'them'}, with the key to Genie that is in ${one ? 'it' : 'them'}.`;
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

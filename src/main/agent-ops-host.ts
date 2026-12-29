@@ -522,11 +522,13 @@ export async function setPermissions(ports: AgentOpsPorts, agentId: string, perm
     const record = ports.registry.find(agentId);
     if (!record) return UNKNOWN;
     if (record.provider !== 'claude') return { ok: false, reason: `${record.name} runs on ${record.provider}; Codex asks in the chat for each approval, so it has no tool setting` };
+    // Read before it is saved: saving it is what ends the run.
+    const running = ports.host?.probe?.(record.id), restarts = permissions !== 'all' && running?.running === true && running.asksNothing === true;
     const updated = await ports.registry.setPermissions(record.id, permissions);
     if (!updated) return UNKNOWN;
     const decision = permissionDecisionFor(permissions);
     if (decision !== 'ask') ports.host?.settleParked?.(record.id, decision);
-    return { ok: true, record: updated, apply: { when: 'live' } };
+    return { ok: true, record: updated, apply: { when: 'live', ...(restarts ? { restarts: true as const } : {}) } };
 }
 
 /**

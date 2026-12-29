@@ -136,6 +136,9 @@ export function ApprovalCard(props: ApprovalCardProps) {
     return <ApprovalCardView {...shown} onAnswer={answered} off={off} note={note} onNote={setNote} trust={trust} onTrust={pressTrust} noteOpen={noteOpen} onOpenNote={() => setNoteOpen(true)} whole={whole} onWhole={(on) => { if (on) setSeen(lines); setWhole(on); }} seenAll={whole || seen === lines} fields={fields} mayWeigh={!looking && fields !== null && fields.may} />;
 }
 
+/** From this many characters on, a card says how long the command is: more than its box shows at once (Tynn #1192). */
+const LONG_COMMAND = 2_000;
+
 /** All of an approval's text (core/approval-text.ts). The toast draws this too. */
 export function ApprovalText({ text, parts }: { text: string; parts?: readonly ApprovalTextPart[] | undefined }) {
     return <>{(parts ?? visibleApprovalText(text)).map((part, i) => (part.named ? <span key={i} data-approval-named="" className="rounded bg-[var(--warning)]/15 px-0.5 font-semibold text-[var(--warning)]">{part.text}</span> : part.text))}</>;
@@ -229,6 +232,8 @@ export function ApprovalCardView({ approval, lines: given, fields = null, mayWei
                     </div>
                 ) : null}
             </div>
+            {/* Outside the box that scrolls, so it is in view whatever part of the command is. */}
+            {(approval.command ?? approval.question).length > LONG_COMMAND ? <div data-approval-length="" className="mb-2 text-xs text-[var(--warning)]">This is {(approval.command ?? approval.question).length.toLocaleString('en-US')} characters long. Scroll to read all of it.</div> : null}
             {/* Asked although the agent is Autonomous (Tynn #439): why, in words, before the answer. */}
             {approval.why ? <div data-approval-why="" className="mb-2 text-xs text-[var(--fg-2)]">{approval.why}</div> : null}
             {canTrust && trust === 'trusted' ? (

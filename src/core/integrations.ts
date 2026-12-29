@@ -43,6 +43,8 @@ export interface SyncResult {
     readonly label: string;
     readonly ok: boolean;
     readonly error?: string;
+    /** The file (from the workspace) that was written and could not be made the person's only. Absent = it is, or it holds no key. */
+    readonly notPrivate?: string;
 }
 
 const TARGET_COUNT = 4;

@@ -13,12 +13,54 @@
  *    workspace's config is written then. It used to stay failed until Genie was restarted.
  *  - GENIE MAY WRITE AFTER ALL (Tynn #1231): a workspace nothing was written into, because it was not trusted or its trust
  *    could not be read, is written the moment that ends (agent-files-trust.ts). It used to wait for the next start too.
- * A failure is said, by workspace, and never stops the others.
+ *  - AN EARLIER GENIE'S STOP HOOK: looked for once at the start in every workspace Genie has, also one it writes nothing into now.
+ * A failure is said, by workspace, and never stops the others; the config is tried again by itself (`configAgain`).
  */
 import type { FilesPart } from '../core/agent-files-health.js';
 
+/** After a config that was not written: this long until the next try, then until the one after it, and so on; the last from then on. */
+export const CONFIG_AGAIN_MS: readonly number[] = [15_000, 60_000, 120_000, 300_000];
+/** The files that hold Genie's entry, by their target's id. */
+const ENTRIES = new Set(['claude', 'cursor', 'codex']);
+export interface NotWritten { readonly file: string; readonly why: string }
+
+/**
+ * TRIED AGAIN BY ITSELF: a file another program has open, or a person made read-only, is written once it can be. `heard` is told of
+ * every config that ran, whoever asked for it.
+ */
+export function configAgain(ports: { write(path: string): Promise<unknown>; there(path: string): boolean; /** What `notWritten` says of it is another now. */ changed(path: string): void }): {
+    heard(path: string, results: readonly { id: string; ok: boolean; label: string; error?: string }[]): void; notWritten(path: string): readonly NotWritten[]; stop(): void;
+} {
+    const open = new Map<string, { tries: number; timer: NodeJS.Timeout; not: readonly NotWritten[] }>();
+    let stopped = false;
+    const next = (path: string, tries: number, not: readonly NotWritten[]): void => {
+        const timer = setTimeout(() => {
+            if (stopped || !ports.there(path)) { open.delete(path); return; }
+            // A run that is heard of has set the next one itself.
+            void ports.write(path).catch(() => undefined).finally(() => { if (!stopped && open.get(path)?.timer === timer) next(path, tries + 1, not); });
+        }, CONFIG_AGAIN_MS[Math.min(tries, CONFIG_AGAIN_MS.length - 1)]);
+        timer.unref();
+        open.set(path, { tries, timer, not });
+    };
+    return {
+        heard: (path, results) => {
+            if (stopped) return;
+            const before = open.get(path), failed = results.filter((r) => !r.ok);
+            clearTimeout(before?.timer);
+            const not = failed.filter((r) => ENTRIES.has(r.id)).map((r) => ({ file: r.label, why: r.error ?? '' }));
+            if (failed.length === 0) open.delete(path); else next(path, before === undefined ? 0 : before.tries + 1, not);
+            if (JSON.stringify(not) !== JSON.stringify(before?.not ?? [])) ports.changed(path);
+        },
+        notWritten: (path) => open.get(path)?.not ?? [],
+        stop: () => { stopped = true; for (const { timer } of open.values()) clearTimeout(timer); open.clear(); },
+    };
+}
+
 export interface WorkspaceFilesSyncPorts {
     workspaces(): readonly { id: string; path: string }[];
+    /** Those too that are asleep. */
+    everyWorkspace(): readonly { id: string; path: string }[];
+    removeEarlierHook(path: string): Promise<boolean>;
     onWorkspacesChanged(listener: () => void): () => void;
     tynnSignedIn(): boolean;
     onTynnChanged(listener: () => void): () => void;
@@ -43,6 +85,7 @@ export function syncWorkspaceFiles(ports: WorkspaceFilesSyncPorts): () => void {
             (error: unknown) => { ports.log(`[workspace-files] ${w.id}: ${message(error)}`); },
         );
     };
+    for (const w of ports.everyWorkspace()) void ports.removeEarlierHook(w.path).catch((error: unknown) => { ports.log(`[workspace-files] ${w.id} Stop hook: ${message(error)}`); });
     const synced = new Set<string>();
     const syncNew = () => {
         for (const w of ports.workspaces()) {

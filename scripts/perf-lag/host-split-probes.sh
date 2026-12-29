@@ -193,11 +193,11 @@ probe "only-the-confirm-button-goes-on" src/core/tray-confirm.ts \
 
 # §13: plaintext files that hold secrets are the owner's alone
 probe "private-files-are-0600" src/main/store.ts \
-    "    const handle = await open(tmp, 'w', mode);" "    const handle = await open(tmp, 'w');" \
+    "        if (own) await createPrivateFile(tmp);" "        if (own) await writeFile(tmp, '');" \
     test/runtime-file-modes.test.ts "a fresh write is 0600"
 
 probe "open-files-are-tightened" src/main/store.ts \
-    "    await chmod(file, PRIVATE_FILE.mode).catch(" "    await Promise.resolve().catch(" \
+    "    await chmod(file, mode).catch(" "    await Promise.resolve().catch(" \
     test/runtime-file-modes.test.ts "tightened at open"
 
 # Decision 2: scrollback is not saved; an upgrade deletes what an older Genie left

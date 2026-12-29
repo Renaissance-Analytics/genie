@@ -140,9 +140,9 @@ for ($i = 0; $i -lt 30 -and (Test-Path (Join-Path $Prog 'packages')); $i++) { St
 # --- 2. what it put where ----------------------------------------------------------------------------------------------
 $nsis = @(Get-ChildItem -Recurse -File $Prog | ForEach-Object { $_.FullName.Substring($Prog.Length + 1) })
 Write-Output "the NSIS folder holds: $($nsis -join ', ')"
-$extra = @($nsis | Where-Object { $_ -notin @('Genie.exe', 'Uninstall Genie.exe', 'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES') })
+$extra = @($nsis | Where-Object { $_ -notin @('Genie.exe', 'Genie Doctor.exe', 'Uninstall Genie.exe', 'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES') })
 if (-not ($nsis -contains 'Genie.exe')) { Fail "the launcher is not at $Prog\Genie.exe" }
-if ($extra.Count -gt 0) { Fail "the NSIS folder holds more than the launcher and the licence files: $($extra -join ', ')" }
+if ($extra.Count -gt 0) { Fail "the NSIS folder holds more than the launcher, the doctor's copy of it and the licence files: $($extra -join ', ')" }
 # Installed, every part carries Genie's licence and the notices (Tynn #1202): the files of this tree, byte for byte.
 foreach ($f in @('LICENSE', 'NOTICE')) {
     foreach ($at in @((Join-Path $Prog $f), (Join-Path $Code "client\$build\resources\$f"), (Join-Path $Code "browser\$build\$f"), (Join-Path $Code "host\$build\$f"))) {
@@ -175,7 +175,9 @@ $wsh = New-Object -ComObject WScript.Shell
 $lnk = $wsh.CreateShortcut((Join-Path $StartMenu 'Genie.lnk'))
 if ($lnk.TargetPath -ne (Join-Path $Prog 'Genie.exe')) { Fail "the Start menu's Genie runs '$($lnk.TargetPath)'" }
 $doctor = $wsh.CreateShortcut((Join-Path $StartMenu 'Genie (doctor mode).lnk'))
-if ($doctor.TargetPath -ne (Join-Path $Prog 'Genie.exe') -or $doctor.Arguments -ne '--doctor') { Fail "Genie (doctor mode) runs '$($doctor.TargetPath) $($doctor.Arguments)'" }
+# A program of its own, a copy of the launcher (Tynn #1440): no shortcut that says doctor starts Genie.exe.
+if ($doctor.TargetPath -ne (Join-Path $Prog 'Genie Doctor.exe') -or $doctor.Arguments -ne '--doctor') { Fail "Genie (doctor mode) runs '$($doctor.TargetPath) $($doctor.Arguments)'" }
+if ((Get-FileHash (Join-Path $Prog 'Genie Doctor.exe')).Hash -ne (Get-FileHash (Join-Path $Prog 'Genie.exe')).Hash) { Fail 'Genie Doctor.exe is not the launcher' }
 Write-Output "Start menu: Genie -> $($lnk.TargetPath); Genie (doctor mode) -> $($doctor.TargetPath) $($doctor.Arguments)"
 
 # --- 3. Genie running, opened by the installer -------------------------------------------------------------------------
@@ -267,10 +269,11 @@ for ($i = 0; $i -lt 90 -and (Test-Path (Join-Path $Prog 'Genie.exe')); $i++) { S
 for ($i = 0; $i -lt 30 -and (Test-SameHost -Id $script:HostPid -Start $script:HostStart); $i++) { Start-Sleep -Seconds 1 }
 if (Test-SameHost -Id $script:HostPid -Start $script:HostStart) { Fail "genie-host (pid $($script:HostPid)) still runs after the uninstall" }
 if (Test-Path (Join-Path $Prog 'Genie.exe')) { Fail 'the launcher is still installed after the uninstall' }
+if (Test-Path (Join-Path $Prog 'Genie Doctor.exe')) { Fail 'the doctor is still installed after the uninstall' }
 if (Test-Path $Code) { Fail "the programs folder $Code is still there after the uninstall" }
 if (-not (Test-Path $Data)) { Fail 'the data root ~\.genie was removed by the uninstall' }
 $stopped = Select-String -Path (Join-Path $Data 'logs\genie-host.log') -Pattern 'shut|stopp' -Quiet
 Write-Output "the host's log says it stopped: $stopped"
 Cleanup
-Write-Output "### launcher-install=PASS the installer put the launcher at $Prog\Genie.exe alone, the launcher installed the client, browser and host ($build) verified, started the host from its own folder, the client window adopted it, the tray opened the Genie Browser through the launcher beside them, client-only installed no host, and the uninstaller stopped the host and removed the programs"
+Write-Output "### launcher-install=PASS the installer put the launcher at $Prog\Genie.exe with the doctor's copy beside it, the launcher installed the client, browser and host ($build) verified, started the host from its own folder, the client window adopted it, the tray opened the Genie Browser through the launcher beside them, client-only installed no host, and the uninstaller stopped the host and removed the programs"
 exit 0

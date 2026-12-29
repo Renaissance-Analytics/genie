@@ -56,6 +56,8 @@ export interface LiveSession {
      * An overloaded provider's retry waiting (Tynn #1060): `Provider busy, retrying in N s`, with Stop. Absent / `null` = none.
      */
     overloadRetry?: OverloadRetryState | null | undefined;
+    /** It asks the person nothing ("all tools" in a trusted workspace): a stricter tool setting stops this run and starts it again. */
+    asksNothing?: true | undefined;
     /**
      * The provider login's rate-limit gate as this agent sees it (Tynn #793/#794): `open`, or paused until a reset,
      * retrying on a stated backoff, or waiting for the person. Absent = not reported (an older snapshot).

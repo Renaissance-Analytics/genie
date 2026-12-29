@@ -39,7 +39,7 @@ function pass(trust: FilesTrustSource, hosting = true) {
     const docs = async () => { if (await made.may(W, 'docs')) written.push('docs'); };
     const config = async () => { if (!await made.may(W, 'config')) return []; written.push('config'); return []; };
     const lines: string[] = [];
-    const begin = () => { stop = syncWorkspaceFiles({ workspaces, onWorkspacesChanged: () => () => {}, tynnSignedIn: () => false, onTynnChanged: () => () => {}, onMcpServing: () => () => {},
+    const begin = () => { stop = syncWorkspaceFiles({ workspaces, everyWorkspace: () => [], removeEarlierHook: async () => false, onWorkspacesChanged: () => () => {}, tynnSignedIn: () => false, onTynnChanged: () => () => {}, onMcpServing: () => () => {},
         onMayWrite: (listener) => made.onMayWrite(listener), tynnProject: () => null, syncAgentDocs: docs, syncConfig: config, log: (line) => { lines.push(line); } }); };
     return { written, health, begin, docs, config, gate: made, held: () => health.list()[0]?.held ?? null, all: () => [...written].sort() };
 }

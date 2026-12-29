@@ -31,6 +31,7 @@ export class HostRegistry {
     #shown = 0;
     readonly #mailVisibility = new WorkspaceMailVisibility();
     #names: ReadonlyMap<string, string> = new Map();
+    readonly #recordListeners = new Set<(agentId: AgentId) => void>();
 
     constructor(store: RegistryFiles) {
         this.#store = store;
@@ -38,6 +39,7 @@ export class HostRegistry {
 
     async refresh(): Promise<void> {
         const read = ++this.#reads;
+        let changed: readonly AgentRecord[] = [];
         try {
             const workspaces = await this.#store.readWorkspaces();
             const agents = await this.#store.readAgents();
@@ -45,14 +47,23 @@ export class HostRegistry {
             if (read < this.#shown) return;
             this.#shown = read;
             this.#workspaces = workspaces;
+            const was = new Map<string, string>(this.#agents.map((a) => [a.id, JSON.stringify(a)]));
             this.#agents = agents;
             this.#unread = new Set(this.#store.unreadAgents ?? []);
             this.#damaged = this.#store.damagedAgents ?? [];
             this.#unreadList = null;
+            changed = agents.filter((a) => was.has(a.id) && was.get(a.id) !== JSON.stringify(a));
         } catch (error) {
             if (read > this.#shown) this.#unreadList = error instanceof Error ? error.message : String(error);
             throw error;
         }
+        for (const { id } of changed) for (const listener of this.#recordListeners) listener(id);
+    }
+
+    /** Which agent's record differs from the last read; told once this registry has the new one. */
+    subscribeAgentRecords(listener: (agentId: AgentId) => void): () => void {
+        this.#recordListeners.add(listener);
+        return () => { this.#recordListeners.delete(listener); };
     }
 
     /** The list is read again when it could not be read whole, or does not have this agent (Tynn #1315): what was wrong may be mended. */

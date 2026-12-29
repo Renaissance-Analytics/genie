@@ -14,7 +14,7 @@ export const STOP_PROGRESS_FILE = 'host-stopping.json';
 
 export interface StopProgressRecord {
     readonly pid: number;
-    /** The shutdown's step: agents, terminals, services, processes, hosting, exit. */
+    /** The shutdown's step: agents, terminals, services, processes, hosting, saves, exit. */
     readonly step: string;
     /** What is still to stop in that step (sessions, processes, ...); 0 when the step has nothing to count. */
     readonly remaining: number;

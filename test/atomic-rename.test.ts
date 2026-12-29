@@ -1,3 +1,4 @@
+import { whyNot } from '../src/main/persons-file.js';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -54,6 +55,8 @@ describe('renameOver', () => {
         expect((error as Error).message).toContain('EPERM');
         expect((error as Error).message).toContain('another program');
         expect((error as NodeJS.ErrnoException).code).toBe('EPERM');
+        // What the person reads of it: not that Genie may not write there.
+        expect(whyNot('written', error, 'win32')).toBe('could not be written because another program is using it');
     });
 
     it('a real failure is not retried: another code on Windows, or any of these off Windows (control: the same code on Windows is)', async () => {

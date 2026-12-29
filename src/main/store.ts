@@ -1,11 +1,12 @@
 import { renameOver } from '../core/atomic-rename.js';
-import { chmod, lstat, mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, open, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { randomInt } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { damagedRow, type DamagedRow } from '../core/agent-whereabouts.js';
 import { AGENT_RECORD_FIELDS, asAgentId, withoutAgentAccount, type AgentRecord } from '../core/identity.js';
 import { isOsAgent } from '../core/os-agent.js';
 import { runtimeDir } from './paths.js';
-import { restrictPrivateFile } from './private-credentials.js';
+import { createPrivateFile, restrictPrivateFile } from './private-credentials.js';
 
 /**
  * WHAT GENIE REMEMBERS BETWEEN RUNS — workspaces and agent records.
@@ -91,6 +92,16 @@ export async function readJson<T>(file: string, fallback: T): Promise<T> {
  */
 const inFlight = new Map<string, Promise<void>>();
 let tmpCounter = 0;
+/**
+ * The name a private file has on its way: its number is a random one, about as long as a pid, for a much longer name would not fit in a long path on Windows. It begins with a 0, as no pid does:
+ * that is how one a Genie left is known (leftByPrivateWrite).
+ */
+const privateTemp = (file: string): string => `${file}.0${randomInt(100_000, 1_000_000)}.${++tmpCounter}.tmp`;
+/** Is `name` one a private write of the file `fileName`, in the same folder, had on its way? */
+export function leftByPrivateWrite(name: string, fileName: string): boolean {
+    const [given, own] = process.platform === 'win32' ? [name.toLowerCase(), fileName.toLowerCase()] : [name, fileName];
+    return given.startsWith(`${own}.`) && /^0[1-9][0-9]{5}[.][0-9]+[.]tmp$/.test(given.slice(own.length + 1));
+}
 
 /**
  * The one way a fire-and-forget flush is written. A synchronous store method (`add`)
@@ -105,8 +116,8 @@ export function reportFlush(flush: Promise<void>, what: string): void {
 }
 
 /**
- * A file that holds a secret in the clear (host-split plan §13: services.json…): the owner's alone.
- * POSIX modes; on Windows the profile's ACL is the guard, and a mode does nothing.
+ * A file that holds a secret in the clear (host-split plan §13: services.json…): the owner's alone, by its mode on POSIX and by
+ * an ACL of its own on Windows, from its start (private-credentials.ts createPrivateFile).
  */
 export const PRIVATE_FILE = { mode: 0o600 } as const;
 
@@ -114,28 +125,58 @@ export const PRIVATE_FILE = { mode: 0o600 } as const;
  * A private file an older Genie left open is tightened when its store opens: it may not be rewritten for a long time. No
  * file yet is fine; a failure is said, never fatal (a store that cannot chmod still works, and no worse than before).
  */
-export async function makePrivate(file: string): Promise<void> {
+export async function makePrivate(file: string, mode: number = PRIVATE_FILE.mode): Promise<void> {
     if (process.platform === 'win32') {
         // A file that is not there yet is fine, as below. A store that cannot tighten an old file still opens; the ACL path has said why.
         if (!(await lstat(file).then(() => true, () => false))) return;
         await restrictPrivateFile(file).catch((error: unknown) => { console.error(`[genie] could not make ${file} private: ${error instanceof Error ? error.message : String(error)}`); });
         return;
     }
-    await chmod(file, PRIVATE_FILE.mode).catch((error: NodeJS.ErrnoException) => {
+    await chmod(file, mode).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== 'ENOENT') console.error(`[genie] could not make ${file} private: ${error.message}`);
     });
 }
 
+/** The saves on their way, every file's: what the host's stop waits for (Tynn #1397). */
+const saving = new Set<Promise<void>>();
+function saves(write: Promise<void>): Promise<void> {
+    saving.add(write);
+    const over = (): void => { saving.delete(write); };
+    write.then(over, over);
+    return write;
+}
+
+/** Every save begun so far, and those begun meanwhile, has ended, well or not; or `withinMs` is over. Answers how many are still on their way. */
+export async function savesSettled(withinMs: number): Promise<number> {
+    let bound: ReturnType<typeof setTimeout> | undefined, waiting = true;
+    const all = async (): Promise<void> => { while (waiting && saving.size > 0) await Promise.allSettled(saving); };
+    await Promise.race([all(), new Promise<void>((r) => { bound = setTimeout(r, withinMs); })]);
+    waiting = false;
+    clearTimeout(bound);
+    return saving.size;
+}
+
 /**
- * A small secret that is not JSON (host.token, mcp-endpoint.json's text), whole and private before its name appears. On POSIX the mode at create does that; on Windows the temp file is restricted
- * before the rename, so nobody can read it open under its real name.
+ * A secret in a file of its own text (host.token, mcp-endpoint.json, a workspace's MCP files): the new file beside it is the person's only before the text goes in, and whole before it has the name.
+ * `folderThere`: its folder is there or the write fails; none is made. `onAnyDrive`: a drive that keeps no permissions stops the write no more than it stops makePrivate; it is said, and `notPrivate` is told.
  */
-export async function writeTextPrivate(file: string, text: string): Promise<void> {
-    await mkdir(dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.${++tmpCounter}.tmp`;
+export function writeTextPrivate(file: string, text: string, options: TextPrivateOptions = {}): Promise<void> { return saves(writeTextPrivateNow(file, text, options)); }
+interface TextPrivateOptions { readonly folderThere?: boolean; readonly onAnyDrive?: boolean; readonly notPrivate?: () => void; readonly create?: (path: string) => Promise<void> }
+async function writeTextPrivateNow(file: string, text: string, { folderThere = false, onAnyDrive = false, notPrivate, create = createPrivateFile }: TextPrivateOptions): Promise<void> {
+    // One that is gone is said as that, before anything is to be made private in it.
+    if (folderThere) await stat(dirname(file));
+    else await mkdir(dirname(file), { recursive: true });
+    const tmp = privateTemp(file);
     try {
-        await writeFile(tmp, text, { encoding: 'utf8', mode: PRIVATE_FILE.mode });
-        await restrictPrivateFile(tmp);
+        try { await create(tmp); } catch (error) {
+            // Off Windows this is a folder nothing can be made in: no other way would help.
+            if (!onAnyDrive || process.platform !== 'win32') throw error;
+            console.error(`[genie] could not make ${file} private: ${error instanceof Error ? error.message : String(error)}`);
+            await rm(tmp, { force: true });
+            await writeFile(tmp, '', { flag: 'wx' });
+            notPrivate?.();
+        }
+        await writeFile(tmp, text, { encoding: 'utf8', flag: 'r+' });
         await renameOver(tmp, file);
     } catch (error) {
         await rm(tmp, { force: true }).catch(() => undefined);
@@ -145,7 +186,7 @@ export async function writeTextPrivate(file: string, text: string): Promise<void
 
 export function writeJsonAtomic(file: string, value: unknown, options?: { readonly mode?: number }): Promise<void> {
     const previous = inFlight.get(file) ?? Promise.resolve();
-    const mine = previous.catch(() => undefined).then(() => writeJsonAtomicNow(file, value, options?.mode));
+    const mine = saves(previous.catch(() => undefined).then(() => writeJsonAtomicNow(file, value, options?.mode)));
     inFlight.set(file, mine);
     const settle = (): void => { if (inFlight.get(file) === mine) inFlight.delete(file); };
     void mine.then(settle, settle);
@@ -159,25 +200,24 @@ export function writeJsonAtomic(file: string, value: unknown, options?: { readon
  */
 async function writeJsonAtomicNow(file: string, value: unknown, mode?: number): Promise<void> {
     await mkdir(dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.${++tmpCounter}.tmp`;
-    // The temp file gets the mode: the rename names it, so the secret is never on disk more open than this.
-    const handle = await open(tmp, 'w', mode);
+    // A private one is a new, empty file of the person's only, and the text goes into that (as writeTextPrivate). A refusal fails the write before there is a text on disk, and the old file stays.
+    const own = mode === PRIVATE_FILE.mode;
+    const tmp = own ? privateTemp(file) : `${file}.${process.pid}.${++tmpCounter}.tmp`;
     try {
-        await handle.writeFile(`${JSON.stringify(value, null, 2)}\n`, 'utf8');
-        await handle.sync();
-    } finally {
-        await handle.close();
-    }
-    // On Windows the mode above means nothing. The same ACL as a credential's, on the temp file, so the name never points at an open file. A refusal fails the write, and the old file stays.
-    if (mode === PRIVATE_FILE.mode) {
+        if (own) await createPrivateFile(tmp);
+        const handle = await open(tmp, own ? 'r+' : 'w', mode);
         try {
-            await restrictPrivateFile(tmp);
-        } catch (error) {
-            await rm(tmp, { force: true }).catch(() => undefined);
-            throw error;
+            await handle.writeFile(`${JSON.stringify(value, null, 2)}\n`, 'utf8');
+            await handle.sync();
+        } finally {
+            await handle.close();
         }
+        await renameOver(tmp, file);
+    } catch (error) {
+        // Its name is never used again, so nobody would clear it.
+        if (own) await rm(tmp, { force: true }).catch(() => undefined);
+        throw error;
     }
-    await renameOver(tmp, file);
     // After the rename, never inside its retries: a failed flush is not a failed rename.
     await syncDirectory(dirname(file));
 }

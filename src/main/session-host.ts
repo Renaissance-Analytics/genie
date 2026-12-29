@@ -13,6 +13,7 @@ import type { SessionStore } from '@particle-academy/prism-harness';
 import { MESSAGE_WAIT_MS } from '../core/cli-readings.js';
 import { LiveReadings, planStepsOf } from '../core/live-readings.js';
 import { BackgroundCount, touchesBackground } from '../core/background-count.js';
+import { BLOCK_FAILED, CUT_TURN, permissionPromptsWith, RUN_FAILED, SETTING_CUT, SETTING_RESTARTED, ShellLinesGate, toolSettingOf, type ToolSetting } from '../core/shell-lines.js';
 import { helperEndWords, Helpers, type HelperMemo, type HelperView } from '../core/helpers.js';
 import { MOVE_BOUND_MS, MOVE_EDIT_MS, MOVE_GAP_MS, MOVE_SETTLE_MS, moveAfter, moveWhen, restartingWords, runningWords, type MoveAfter, type MoveWhen } from '../core/account-move.js';
 import type { StillOnAccount } from '../core/accounts-view.js';
@@ -38,7 +39,13 @@ import { McpPreparationError, StartRefusal } from './mcp-preparation-error.js';
 import { mcpOffFor, sameMcpServer } from '../core/agent-mcp.js';
 import { skillPolicyOptions } from '../core/agent-skill-switches.js';
 import { CLAUDE_COMMAND_TOOLS } from '../core/claude-tools.js';
+import { addedWords, bypassOffWords, CHANGE_WAITS, CUT_BY_SETTING, CUT_BY_UNTRUST, GUARD_MISSING, heldWords, LOOK_FAILED, MAY_STILL_RUN, NOT_ENDED, notStartedAgain, notStartedWords, OUTSIDE_MAY_RUN, overrideWords, pluginsLeftOutWords, ownInsideWords, type PluginSeen, projectLeftOutWords, RELOAD_NOT_SENT, reloadsPlugins, STARTING_AGAIN, startsLater, startsWithoutWords, withoutProjectWords, WORK_STOPPED } from '../core/plugin-words.js';
 import { withToolSetting } from './tool-setting.js';
+import { sayingFailedStart } from './failed-start.js';
+import { keptPlugin, ownModule, ownPluginInside, personsForGuard, projectForGuard, workspacePlugin, type PersonsPlugins, type PluginLook, type ProjectPlugins } from './workspace-plugins.js';
+import { droppedWords, pluginOptions, SHELL_BLOCK_MISSING, shellPolicyWords, type PluginOptions } from '../core/plugin-guard.js';
+import { NO_POLICY, type AdministratorsPolicy } from './admin-policy.js';
+import { driverHasGuard, type PluginGuardMemory } from './plugin-guard-memory.js';
 import { CLAUDE_DRIVER_CAPABILITIES, CODEX_DRIVER_CAPABILITIES, ClaudeDriver, CodexDriver, claudeAccounts, probeSessionStore } from '@particle-academy/prism-acp';
 import { respawnDecision, stayedWords } from '../core/claude-accounts.js';
 import type { FailedMove } from '../core/account-stays.js';
@@ -233,7 +240,7 @@ import type { StartWhy } from '../core/start-why.js';
 
 /** Injected so a test can run this host without spawning a provider CLI. */
 /** `extras.mcpServers`: the MCP servers this session starts with (Genie's own, with the agent's caller key). */
-export type DriverFor = (record: AgentRecord, cwd: string, resumeSessionId: string | null, extras?: { account?: AccountRecord; /** The key of an account that works with one (Tynn #1452): a function, so nothing that is written down of a start has it. */ accountKey?: () => string; mcpServers?: readonly McpServer[]; untrusted?: GenieInstructionFiles; serviceEnv?: Readonly<Record<string, string>>; /** The MCP servers its workspace has off by default (Tynn #628). */ workspaceMcpOff?: readonly string[]; /** Codex's own entries of Genie's names, off for this run (codex-server-names.ts). */ mcpHeldOff?: readonly string[]; /** What Codex is told at its launch of the entries left out (codex-server-names.ts `codexLeftOutArgs`). */ codexArgs?: readonly string[] }) => SessionDriverFactory | null;
+export type DriverFor = (record: AgentRecord, cwd: string, resumeSessionId: string | null, extras?: { account?: AccountRecord; /** The key of an account that works with one (Tynn #1452): a function, so nothing that is written down of a start has it. */ accountKey?: () => string; mcpServers?: readonly McpServer[]; untrusted?: GenieInstructionFiles; withoutProject?: GenieInstructionFiles; /** The driver's guard against plugins (core/plugin-guard.ts). */ plugins?: PluginOptions; /** The driver asks nothing: “all tools” in a trusted workspace. */ unasked?: true; /** A run before this one asked nothing. */ later?: true; serviceEnv?: Readonly<Record<string, string>>; /** The MCP servers its workspace has off by default (Tynn #628). */ workspaceMcpOff?: readonly string[]; /** Codex's own entries of Genie's names, off for this run (codex-server-names.ts). */ mcpHeldOff?: readonly string[]; /** What Codex is told at its launch of the entries left out (codex-server-names.ts `codexLeftOutArgs`). */ codexArgs?: readonly string[] }) => SessionDriverFactory | null;
 
 /**
  * THE AGENT'S SERVICE VARIABLES, AS PRISM-ACP TAKES THEM (the owner, 2026-10-16: "ONLY let through Genie-managed
@@ -399,7 +406,7 @@ export function driverEvents(events: DriverEvents): {
     onProtocolError: (problem: string, detail?: { readonly recoverable: boolean }) => void;
     onStderr: (line: string) => void;
     onExit: (code: number | null, signal: NodeJS.Signals | null) => void;
-    onStopVerdict: (verdict: NativeStopVerdict) => void;
+    onStopVerdict: (verdict: unknown) => void;
     onSteerUpdate: (update: SteerRecordLike) => void;
 } {
     return {
@@ -432,6 +439,7 @@ export function driverEvents(events: DriverEvents): {
  * `bypassPermissions`, with every tool that can run a command routed through prism-acp's `permissionPrompts` hook — and each shell call's
  * question is answered from the agent's setting at that moment (`permissionDecisionFor`): all tools → allowed at once,
  * nobody asked; ask → the person answers inline, as before; edits only → refused. The hook's deny holds under bypass
+ * ("all tools" in a trusted workspace needs no question, so there the driver is given none of them: `unasked`, Tynn #1192)
  * (the mechanism `ask` has used since prism-acp 0.10). The agent's chosen MODEL rides along (`--model`).
  */
 export function claudeOptionsFor(record: AgentRecord, cwd: string, resumeSessionId: string | null): { cwd: string; resumeSessionId?: string; permissionMode: 'bypassPermissions'; permissionPrompts: { readonly tools: readonly string[] }; model?: string } {
@@ -687,14 +695,25 @@ export const realDriverFor: DriverFor = (record, cwd, resumeSessionId, extras) =
 
     switch (record.provider) {
         case 'claude':
-            return (options) => new ClaudeDriver({ ...claudeOptionsFor(onCloud(record, extras?.account), cwd, resumeSessionId), ...cloudLaunchOptions(place, launch), ...claudeDriverAccountOptions(extras?.account, process.env, key?.()), ...claudeTrustOptions(extras?.untrusted ?? null), ...mcp, ...mcpPolicyOptions(record, extras?.mcpServers ?? [], extras?.workspaceMcpOff ?? []), ...skillPolicyOptions('claude', record) }, driverEvents(withToolSetting(covered(options.events), {
-                cwd,
-                home: userHome(),
-                root: genieRoot(),
-                configDir: claudeLaunchConfigDir(extras?.account ?? {}) ?? join(userHome(), '.claude'),
-                pluginDirs: extras?.untrusted ? [extras.untrusted.pluginDir] : [],
-                since: Date.now(),
-            })));
+            return (options) => {
+                // A launch nobody gave a setting for is judged as "ask" (Tynn #1192).
+                const own = extras?.untrusted ?? extras?.withoutProject ?? null;
+                const unasked = extras?.unasked === true, gate = options.shellLines ?? new ShellLinesGate({ setting: () => toolSettingOf('ask', false) });
+                // The driver ends a session that loads a plugin it was told nothing of (Tynn #1192), so no start may leave the lists out.
+                if (driverHasGuard() && !unasked && extras?.plugins === undefined) throw new Error('This start names no plugin lists for the driver.');
+                const { permissionPrompts, ...plain } = claudeOptionsFor(onCloud(record, extras?.account), cwd, resumeSessionId), mode = gate.launch(unasked ? 'bare' : extras?.untrusted ? 'block' : undefined);
+                const launched = (events: DriverEvents): ClaudeDriver => new ClaudeDriver({ ...plain, ...(unasked ? {} : permissionPromptsWith(permissionPrompts.tools, mode, extras?.plugins)), ...cloudLaunchOptions(place, launch), ...claudeDriverAccountOptions(extras?.account, process.env, key?.()), ...claudeTrustOptions(own), ...mcp, ...mcpPolicyOptions(record, extras?.mcpServers ?? [], extras?.workspaceMcpOff ?? []), ...skillPolicyOptions('claude', record) }, driverEvents(events));
+                const events = withToolSetting(covered(options.events), {
+                    cwd,
+                    home: userHome(),
+                    root: genieRoot(),
+                    configDir: claudeLaunchConfigDir(extras?.account ?? {}) ?? join(userHome(), '.claude'),
+                    pluginDirs: own ? [own.pluginDir] : [],
+                    since: Date.now(),
+                    ...(extras?.later ? { later: true } : {}),
+                }, gate);
+                return unasked ? sayingFailedStart(events, launched) : launched(events);
+            };
 
         case 'codex':
             return (options) => new CodexDriver({ ...codexOptionsFor(codexRecordFor(record, extras?.untrusted ?? null), cwd, resumeSessionId, extras?.mcpServers ?? []), ...launch, ...(extras?.codexArgs?.length ? { binaryArgs: [...(launch.binaryArgs ?? []), ...extras.codexArgs] } : {}), ...codexDriverAccountOptions(extras?.account, launch), ...mcpPolicyOptions(record, extras?.mcpServers ?? [], extras?.workspaceMcpOff ?? [], extras?.mcpHeldOff ?? []), ...codexConfigOptions(extras?.untrusted ?? null, record) }, driverEvents(options.events));
@@ -704,12 +723,31 @@ export const realDriverFor: DriverFor = (record, cwd, resumeSessionId, extras) =
     }
 };
 
+/** What the driver's guard is told by name: the project's doing, and what of the person's leads into the workspace. */
+const toDisable = (persons: PersonsPlugins, project: ProjectPlugins | null): { readonly name: string; readonly where: string }[] =>
+    [...(project?.switchedOn ?? []), ...persons.leftOut.filter((name) => name.includes('@')).map((name) => ({ name, where: 'your own Claude settings' }))];
+
+/** Where the mode in which nothing is asked is switched off, or what of that could not be read. `null`: nowhere. */
+const bypassOffIn = (rules: AdministratorsPolicy, ...looks: readonly (PersonsPlugins | ProjectPlugins | PluginSeen | null)[]): string | null =>
+    rules.bypass ?? looks.flatMap((look) => (look === null ? [] : 'kind' in look ? [look.where] : look.bypass ?? []))[0] ?? null;
+
+/** The plugin a project brings, for a Take Over of an agent whose setting asks (Tynn #1192). Its workspace is trusted: no other is taken over. */
+export async function takeOverPlugin(record: AgentRecord, cwd: string, account: AccountRecord | undefined): Promise<PluginSeen | null> {
+    if (record.provider !== 'claude' || toolSettingOf(record.permissions, false).answer === 'allow') return null;
+    const look = await workspacePlugin({ cwd, home: userHome(), configDir: claudeLaunchConfigDir(account ?? {}) ?? join(userHome(), '.claude') });
+    return look.kind === 'none' ? null : look;
+}
+
 /** A rate-limit login: a provider's account (Tynn #478). Every agent of a provider is on its ACTIVE account (Tynn #751). */
 interface Login { readonly provider: string; readonly account: string }
 const loginKey = (login: Login): string => `${login.provider}:${login.account}`;
 
 interface Running {
     session: AgentSession;
+    /** A Claude run's shell-lines mode (Tynn #1192). */
+    shellLines?: ShellLinesGate | undefined;
+    /** A turn was under way when its session last ran: an exit ends the turn, and forgets it. */
+    midTurn?: boolean;
     /** What this run's launch read of the workspace's verdict; unset until it has. */
     launchedUntrusted?: boolean;
     /** The provider it runs on: whose rate-limit login holds it (Tynn #793). */
@@ -794,8 +832,43 @@ interface Running {
     freshTrust?: boolean;
     /** The read of the verdict in flight for this run, if any: one at a time. */
     readingVerdict?: boolean;
+    /** Its launch left the project's Claude settings out, for a plugin that comes with them (Tynn #1192). */
+    withoutProject?: boolean;
+    /** Whether its setting asked when it was launched (Claude): the plugins a session has are those of its launch. */
+    launchAsked?: boolean;
+    /** It asks nothing: "all tools" in a trusted workspace. A stricter setting ends it at once (`cutForSetting`). */
+    unasked?: boolean;
+    /** Where the settings have switched that off since: it is started again when it is quiet. */
+    bypassOff?: string | null;
+    /** The driver's guard against plugins (core/plugin-guard.ts): asked for at its launch, and whether Genie counts on it. */
+    guard?: 'counted-on' | 'asked' | 'missing';
+    /** The plugins that launch named to be left out, though their marketplace is one of the person's. */
+    disabled?: readonly string[];
+    /** One that would have been, had it been there. */
+    added?: { readonly name: string; readonly where: string } | null;
+    /** Plugins were left out of it that "all tools" has. */
+    leftOut?: boolean;
+    /** A plugin of the project's that came since this run's launch. */
+    projectPlugin?: PluginSeen | null;
+    /** The same for what `keptPlugin` finds. `gone`: a new start does not have it. */
+    module?: 'there' | 'gone';
+    /** Whether its setting asked when that was last followed: a record changes for many reasons. */
+    asks?: boolean;
+    /** When that look ended (ms): it covers the work of that moment, and a turn starting spends it. */
+    lookedAt?: number | undefined;
+    looking?: boolean;
+    /** The last look came to nothing, and the person was told. */
+    lookFailed?: boolean;
+    /** One of those holds its work; the words said about it. */
+    moduleSaid?: string | null;
 }
 
+/** How long one look at the plugins covers the work that waited for it. */
+const LOOK_COVERS_MS = 1_000;
+/** How soon a plugin that holds an agent's work is looked for again. */
+const MODULE_AGAIN_MS = 5_000;
+/** Its old run is known to have ended, but for a command it had started: a new one may start. */
+const hasEnded = (verdict: StopVerdict | null): boolean => verdict !== null && (verdict.verified || verdict.commandsOnly === true);
 /** `shownAs`: the line the chat shows in its place. */
 interface HeldWord { readonly text: string; readonly shownAs?: string; readonly sent?: () => void }
 
@@ -821,6 +894,7 @@ function endedWords(how: StartHow): string {
     if (how.why === 'account-move-back' && how.account) return `Genie could not move you to another account, so you run on ${how.account.label} again, in a new Claude process.`;
     if (how.why === 'boot-restore') return 'Genie was started again, and you with it, in a new Claude process.';
     if (how.why === 'cli-update') return 'Claude Code was updated, so Genie restarted you in a new process.';
+    if (how.why === 'settings') return 'Genie ended your session because what this agent may do without asking has changed, and started it again in a new Claude process.';
     return 'You were restarted, in a new Claude process.';
 }
 const NOT_TOLD = 'The agent was not told to carry on: ';
@@ -866,7 +940,11 @@ export class SessionHost {
     readonly #blockedStarts = new Map<AgentId, { readonly record: AgentRecord; readonly cwd: string; readonly how: StartHow; readonly reason: string; readonly held: boolean }>();
     /** The Claude folder of each run that is stopping, or that a stop could not end: its process is in that folder until it has ended. */
     readonly #stoppingIn = new Map<AgentId, { readonly provider: string; readonly dir: string | null }>();
-    /** Agents being moved to the active account now (Tynn #1011): one move at a time per agent. */
+    /** Agents whose run was ended for a stricter setting and is not started again yet. */
+    readonly #cutting = new Set<AgentId>();
+    /** Agents that had a run which asked nothing in this conversation (`later` in command-files.ts). */
+    readonly #ranUnasked = new Set<AgentId>();
+    /** Agents being moved to the active account now (Tynn #1011), or started again for a new tool setting: one at a time per agent. */
     readonly #moving = new Set<AgentId>();
     /** What the windows read of an agent between its two processes (Tynn #1248): restarting, on which account; never "stopped". */
     readonly #betweenRuns = new Map<AgentId, LiveSession>();
@@ -874,11 +952,13 @@ export class SessionHost {
     readonly #cutByMove = new Map<AgentId, CutBefore & { readonly of: MoveCut }>();
     /** A provider's command typed to an agent that moves first (Tynn #1480): it runs where the agent is then. */
     readonly #commandAfterMove = new Map<AgentId, { readonly name: string; readonly text: string; readonly by: string | null }>();
+    /** Messages an ended run left that are a provider's command (Claude's `/compact`): the next run sends each alone, so it is run and not read. */
+    readonly #commandsLeft = new Set<string>();
     /** One agent starts moving every MOVE_GAP_MS on this machine: until then the others wait here, still working. */
     #moveGap: Promise<void> | null = null;
     #lastMoved: AgentId | null = null;
     readonly #inLine = new Set<AgentId>();
-    /** Of the agents in `#moving`, those whose move has started its new run. */
+    /** Of the agents in `#moving`, those whose new run has been started. */
     readonly #moveStarted = new Set<AgentId>();
     /** What the agent's last run here ended with in the background (Tynn #1119), until its next one has it. Absent = no run of it ended here. */
     readonly #cutAtStop = new Map<AgentId, CutBefore>();
@@ -899,6 +979,13 @@ export class SessionHost {
     readonly #wayBack = new Map<AgentId, LiveSession>();
     readonly #mcpServersFor: ((record: AgentRecord) => readonly McpServer[]) | undefined;
     readonly #untrustedFilesFor: ((record: AgentRecord) => Promise<GenieInstructionFiles | null>) | undefined;
+    readonly #pluginGuard: PluginGuardMemory | undefined;
+    readonly #administratorsPolicy: ((configDir: string) => Promise<AdministratorsPolicy>) | undefined;
+    /** What each agent's chat was told of an administrator's settings: once. */
+    readonly #guardSaid = new Set<string>();
+    readonly #withoutProjectFilesFor: ((record: AgentRecord) => Promise<GenieInstructionFiles>) | undefined;
+    /** What was last said of a project's plugin, by agent: said once, not at every start. */
+    readonly #pluginSaid = new Map<AgentId, string>();
     readonly #endToolCalls: ((agentId: AgentId, intent: CancelIntent) => number) | undefined;
     readonly #workspaceMcpOffFor: ((record: AgentRecord) => readonly string[]) | undefined;
     readonly #untrustedNow: ((record: AgentRecord) => boolean) | undefined;
@@ -1018,6 +1105,15 @@ export class SessionHost {
         mcpServersFor?: (record: AgentRecord) => readonly McpServer[];
         /** Genie's own files when this agent's workspace is not trusted, or `null` when it is. Asked before each launch; a failure starts nothing. */
         untrustedFilesFor?: (record: AgentRecord) => Promise<GenieInstructionFiles | null>;
+        /**
+         * A PROJECT'S OWN CLAUDE PLUGINS LOAD UNDER "ALL TOOLS" (Tynn #1192; workspace-plugins.ts). Genie's own files for an agent that
+         * starts without the project's Claude settings. Absent = nobody looks.
+         */
+        withoutProjectFilesFor?: (record: AgentRecord) => Promise<GenieInstructionFiles>;
+        /** Where the driver's guard against plugins is not in force (core/plugin-guard.ts). Absent = the driver has none, and Genie does without. */
+        pluginGuard?: PluginGuardMemory;
+        /** What an administrator says about a session's rules, for that account's folder (admin-policy.ts). Absent = nothing. */
+        administratorsPolicy?: (configDir: string) => Promise<AdministratorsPolicy>;
         /** Ends every Genie tool call still running for the agent whose turn is cancelled (Tynn #702; main/mcp-interrupt.ts). */
         endToolCalls?: (agentId: AgentId, intent: CancelIntent) => number;
         /** The MCP servers this agent's workspace has off by default (Tynn #628). Asked before each launch. Absent = none. */
@@ -1174,6 +1270,9 @@ export class SessionHost {
         this.#saveNote = options.saveNote;
         this.#mcpServersFor = options.mcpServersFor;
         this.#untrustedFilesFor = options.untrustedFilesFor;
+        this.#pluginGuard = options.pluginGuard;
+        this.#administratorsPolicy = options.administratorsPolicy;
+        this.#withoutProjectFilesFor = options.withoutProjectFilesFor;
         this.#endToolCalls = options.endToolCalls;
         this.#workspaceMcpOffFor = options.workspaceMcpOffFor;
         this.#untrustedNow = options.untrustedNow;
@@ -1513,8 +1612,8 @@ export class SessionHost {
         // Changing accounts (Tynn #1190): the move itself starts the new run, and what is sent meanwhile is kept for it.
         // So does the way back, which may come while the move is still handing over what waited (Tynn #1248): taken for a start of
         // somebody else's, it started nothing and the agent stayed down. And so does a Restart that ended the move's own new run while the
-        // move still waited for its answer or handed over: no other run comes.
-        if (this.#moving.has(record.id) && !this.#moveStarted.has(record.id) && how.why !== 'account-move' && how.why !== 'account-move-back') return { ok: true };
+        // move still waited for its answer or handed over: no other run comes. The run for a new tool setting is started the same way (Tynn #1192).
+        if (this.#moving.has(record.id) && !this.#moveStarted.has(record.id) && how.why !== 'account-move' && how.why !== 'account-move-back' && how.why !== 'settings') return { ok: true };
 
         /*
          * ONE PROVIDER PER AGENT, IN-PROCESS, AT ALL TIMES (hosting plan 1.3; Tynn #796). A run that is still stopping,
@@ -1600,7 +1699,7 @@ export class SessionHost {
         // WHERE A START HAS GOT TO (Tynn #558): told to the lifecycle log, and to the person if it does not come up.
         const startPhase = (phase: AgentStartPhase): void => { const run = this.#running.get(record.id)?.run; if (run !== undefined) this.#lifecycle?.phase?.(record.id, run, phase); };
         const keyed = account?.method === 'key';
-        const deferred = this.#prepareMcpServers !== undefined || this.#untrustedFilesFor !== undefined || keyed;
+        const deferred = this.#prepareMcpServers !== undefined || this.#untrustedFilesFor !== undefined || this.#withoutProjectFilesFor !== undefined || this.#pluginGuard !== undefined || this.#administratorsPolicy !== undefined || keyed;
         let waitingFor = deferred ? 'its connections (MCP servers and sign-ins)' : 'the provider to answer';
         let startReport: ReturnType<typeof setTimeout> | null = null;
         // Read before each launch, not kept: a workspace trusted or changed since the last one counts now. A failure here starts nothing.
@@ -1614,6 +1713,35 @@ export class SessionHost {
             if (untrusted !== null && record.provider === 'codex') throw new McpPreparationError('codexUntrusted');
             const prepared = this.#prepareMcpServers ? withBuiltIn(await this.#prepareMcpServers(record, cwd, signal)) : mcpServers;
             if (signal.aborted) throw new Error('Preparation was cancelled.');
+            // Before the spawn. What the look could not read counts as one.
+            const starting = this.#running.get(record.id), looks = (this.#withoutProjectFilesFor !== undefined || this.#pluginGuard !== undefined) && record.provider === 'claude' && starting !== undefined;
+            const strict = record.provider === 'claude' && starting !== undefined && this.#settingAsks(starting), asks = looks && strict;
+            const places = { cwd, home: userHome(), configDir: this.#claudeFolder(account) };
+            const guard = looks ? this.#pluginGuard : undefined;
+            const rules = strict || guard ? await this.#administratorsPolicy?.(places.configDir) ?? null : null, policy = (strict ? rules : null) ?? NO_POLICY;
+            if (policy.shell !== null) { this.#sayPlugin(record.id, shellPolicyWords(policy.shell, 'the agent was not started')); throw new McpPreparationError('shellPolicy'); }
+            // With the driver's guard in force the project's settings stay on; without it Genie keeps such a plugin away itself.
+            const override = guard ? policy.override : null;
+            const counted = asks && guard !== undefined && override === null && !guard.missing(places.configDir);
+            const [look, stays, personsLook, projectLook] = await Promise.all([
+                asks && untrusted === null && !counted ? workspacePlugin(places) : null,
+                !asks ? null : counted ? ownModule(places, record.threadId) : keptPlugin(places, record.threadId),
+                guard ? personsForGuard(places) : null,
+                guard && untrusted === null && (counted || !asks) ? projectForGuard(places) : null,
+            ]);
+            const persons = personsLook === null || 'kind' in personsLook ? null : personsLook, projects = projectLook === null || 'kind' in projectLook ? null : projectLook;
+            const kept = asks && personsLook !== null && 'kind' in personsLook ? personsLook : stays, brought = asks && projectLook !== null && 'kind' in projectLook ? projectLook : look;
+            // Decided here, once for this launch: "all tools" in a trusted workspace asks nothing, unless the settings say it must or cannot be read.
+            const unasked = guard !== undefined && !strict && untrusted === null && rules !== null && bypassOffIn(rules, personsLook, projectLook) === null;
+            const disabled = asks && persons ? toDisable(persons, projects) : [];
+            // Every start that asks gives the driver its lists. "All tools" leaves nothing out.
+            const plugins = guard && !unasked ? pluginOptions({ marketplaces: persons?.marketplaces ?? [], disabled: disabled.map(({ name }) => name), allowed: [...(persons?.allowed ?? []), ...(asks ? [] : (projects?.skills ?? []).flatMap(({ where, source }) => (source === null ? [] : [{ path: where, source }])))] }) : undefined;
+            if (kept !== null && kept.kind !== 'none') { this.#sayPlugin(record.id, notStartedWords(kept)); throw new McpPreparationError('keptPlugin'); }
+            const plugin = brought === null || brought.kind === 'none' ? null : brought;
+            const own = untrusted ?? (plugin === null ? null : await this.#withoutProjectFilesFor!(record));
+            const inside = asks && own !== null ? await ownPluginInside(cwd, [own.pluginDir]) : null;
+            if (inside !== null) { this.#sayPlugin(record.id, ownInsideWords(inside)); throw new McpPreparationError('ownPlugin'); }
+            if (signal.aborted) throw new Error('Preparation was cancelled.');
             // THE KEY OF ITS ACCOUNT (Tynn #1452), read for this start alone. None: nothing starts, on this account or another.
             if (keyed) waitingFor = 'the keychain of this computer';
             const read = account && keyed ? await this.#accountKey?.(account) ?? { ok: false as const, reason: `Genie has no key for ${account.label}, so nothing was started on it.` } : null;
@@ -1625,18 +1753,29 @@ export class SessionHost {
             if (untrusted === null && this.#untrustedNow?.(record) === true) throw new McpPreparationError('trustMoved');
             if (account && (this.#accountReady?.(account) ?? null) !== null) throw new McpPreparationError('accountFolder');
             if (account && untrusted === null && this.#untrustedFilesFor !== undefined) this.#trustedLaunch?.(account, cwd);
-            const factory = this.#driverFor(record, cwd, record.threadId, { ...(account ? { account } : {}), ...(read ? { accountKey: read.key } : {}), ...handedOver(prepared), serviceEnv, workspaceMcpOff: this.#workspaceMcpOffFor?.(record) ?? [], ...(untrusted ? { untrusted } : {}) });
+            if (record.threadId === null) this.#ranUnasked.delete(record.id);
+            const factory = this.#driverFor(record, cwd, record.threadId, { ...(account ? { account } : {}), ...(read ? { accountKey: read.key } : {}), ...handedOver(prepared), serviceEnv, workspaceMcpOff: this.#workspaceMcpOffFor?.(record) ?? [], ...(untrusted ? { untrusted } : own ? { withoutProject: own } : {}), ...(plugins ? { plugins } : {}), ...(unasked ? { unasked } : this.#ranUnasked.has(record.id) ? { later: true as const } : {}) });
             if (!factory) throw new Error('The provider is unsupported.');
             const current = this.#running.get(record.id);
             if (current) {
                 current.mcp = prepared.map((server) => server.name);
                 current.servers = prepared;
                 current.launchedUntrusted = untrusted !== null;
+                current.withoutProject = plugin !== null;
+                if (looks) current.launchAsked = asks;
+                current.unasked = unasked;
+                if (unasked) this.#ranUnasked.add(record.id);
+                if (guard && asks) current.guard = counted ? 'counted-on' : 'asked';
+                if (override !== null) this.#sayGuard(record.id, current, overrideWords(override));
+                current.disabled = disabled.map(({ name }) => name);
+                current.leftOut = asks && (persons?.leftOut.length ?? 0) + (projects?.names.length ?? 0) > 0;
+                this.#sayPlugin(record.id, plugin !== null ? withoutProjectWords(plugin) : asks && projects && projects.names.length > 0 ? projectLeftOutWords(projects.names) : null);
+                if (asks && persons && persons.leftOut.length > 0) current.session.notice(pluginsLeftOutWords(persons.leftOut), { chat: true });
                 // A prompt file does not reach a resumed thread (measured): one that began without Genie's words is given them with its next work, once.
-                if (untrusted) {
+                if (own) {
                     if (record.provider === 'claude' && record.threadId === null) this.#markGenieWords?.(record.id);
                     else if ((this.#currentRecord?.(record.id) ?? record).genieWordsInThread !== true) {
-                        current.heldGenie = { text: record.provider === 'codex' ? untrusted.codexPromptText ?? untrusted.promptText : untrusted.promptText, shownAs: INSTRUCTIONS_SENT, sent: () => this.#markGenieWords?.(record.id) };
+                        current.heldGenie = { text: record.provider === 'codex' ? own.codexPromptText ?? own.promptText : own.promptText, shownAs: INSTRUCTIONS_SENT, sent: () => this.#markGenieWords?.(record.id) };
                         this.#holdAll(current);
                     }
                 }
@@ -1725,11 +1864,27 @@ export class SessionHost {
         let reportedTurns = record.lastTurn ?? 0;
         let heldBefore = false, turnBefore = false;
         let numberedTurn = record.lastTurn ?? 0;
+        // A Claude agent's tool setting, and whether a file's own shell lines run under it (Tynn #1192).
+        const setting = (): ToolSetting => toolSettingOf((this.#currentRecord?.(record.id) ?? record).permissions, this.#approvalWhere(record).untrusted);
+        const here = (): boolean => this.#running.get(record.id) === entry;
+        const shellLines = record.provider !== 'claude' ? undefined : new ShellLinesGate({
+            setting,
+            onChanged: () => { if (here()) this.#releaseWork(entry); },
+            onFailed: (mode, ended) => {
+                if (!here()) return;
+                // What waits goes to the new run, also when the driver ends this one.
+                if (mode === 'block' || ended) entry.session.carryToNextRun();
+                if (entry.session.running) entry.session.notice(mode === 'block' ? BLOCK_FAILED : RUN_FAILED, { chat: true });
+                this.#scheduleSetting(record.id);
+            },
+        });
+        entry.shellLines = shellLines;
         /** Whether this run may be given work now, whatever its background work does (`mayTakeWork` below says the rest). */
-        const takesWork = (): boolean => !this.#shutdownPending && !(this.#running.get(record.id)?.launchedUntrusted === false && this.#untrustedNow?.(record) === true) && this.#readNow(record) && this.#running.get(record.id)?.readingRecord !== true && this.#running.get(record.id)?.sayRunning !== true && !this.#waitsForMove(record.id) && this.#folderGiven(record.id);
+        const takesWork = (): boolean => !this.#shutdownPending && !(this.#running.get(record.id)?.launchedUntrusted === false && this.#untrustedNow?.(record) === true) && (shellLines?.takesWork() ?? true) && this.#readNow(record) && this.#running.get(record.id)?.readingRecord !== true && this.#running.get(record.id)?.sayRunning !== true && !this.#waitsForMove(record.id) && this.#folderGiven(record.id) && this.#pluginsNow(record.id);
         const session: AgentSession = new AgentSession({
             agentId: record.id,
             cwd,
+            ...(shellLines ? { shellLines } : {}),
             // The OS agent is never told to continue after a rate limit (Tynn #543).
             limitNudge: !isOsAgent(record),
             onSavedAgain: () => { void this.putBack(record.id, true); },
@@ -1760,7 +1915,10 @@ export class SessionHost {
                 if (ok && this.#running.get(record.id) === entry) this.#helpersMoved(record.id, entry);
                 if (ok && record.provider === 'codex') void this.#sayLeftOut(record.id, given?.left ?? [], session);
                 if (ok && entry.sayRunning === true && this.#running.get(record.id)?.session === session) this.#trackMove(this.#moveIsUp(record.id, entry));
-                else if (ok) this.#runAfterMove(record.id);
+                // Its setting changed while it started: a command that waits runs in the next run.
+                if (ok && here() && this.cutForSetting(record.id)) return;
+                if (ok) this.#runAfterMove(record.id);
+                if (ok && entry.launchAsked === true && session.droppedMarketplaces.length > 0) session.notice(droppedWords(session.droppedMarketplaces), { chat: true });
                 // A move to a new account that did not come up goes back to the account it came from, same thread (Tynn #1011).
                 if (!ok && entry.movedFrom && this.#running.get(record.id)?.session === session) this.#moveBack(record, cwd, entry.movedFrom, entry.account, session.failure ?? session.recentStderr.at(-1) ?? null);
             },
@@ -1787,7 +1945,10 @@ export class SessionHost {
             ...(record.provider === 'claude' || record.provider === 'codex' ? {
                 permissionDecision: () => {
                     const where = this.#approvalWhere(record);
-                    return record.provider === 'claude' ? permissionDecisionFor((this.#currentRecord?.(record.id) ?? record).permissions, where) : codexDecisionFor(where);
+                    if (record.provider !== 'claude') return codexDecisionFor(where);
+                    const decided = permissionDecisionFor((this.#currentRecord?.(record.id) ?? record).permissions, where);
+                    // No automatic yes while it is not known that the setting is in force (Tynn #1192).
+                    return decided === 'allow' && this.#settingUnsure(entry) ? 'ask' : decided;
                 },
                 askWhy: () => askedWhy(this.#approvalWhere(record)),
             } : {}),
@@ -1795,7 +1956,10 @@ export class SessionHost {
             // THE ONE PLACE THAT DECIDES IT: a run launched in a trusted workspace takes no work once it no longer is. It goes to the next run.
             // And READ NOW (Tynn #364): work for a run launched trusted waits for a fresh read unless the person's own yes stands.
             mayTakeWork: () => entry.readingCut === undefined && entry.bring?.holds !== true && takesWork(),
+            // A look that failed is made again at the next message, also when others wait before it (Tynn #1192).
+            onQueuedBehind: () => { if (this.#running.get(record.id)?.lookFailed === true) this.#pluginsNow(record.id); },
             onLimitBreach: (reason) => this.#limitBreach(record.id, this.#runLogin(entry), reason),
+            onGuardMissing: (unprotected) => this.#guardMissing(record.id, entry, unprotected),
             /*
              * A change the UI renders — a parked approval, an answered one, a turn ending.
              *
@@ -1820,6 +1984,7 @@ export class SessionHost {
                     // A REPLY that ended — not a failed, stopped or held turn; and the plan sounds again next turn.
                     if (session.lastTurnEnd === 'replied') {
                         this.#onAction?.(record.id, 'replied');
+                        if (entry.guard === 'asked') this.#pluginGuard?.foundInForce(this.#claudeFolder(entry.account));
                         // A turn that REPLIED went through: a no-reset backoff on its login is over, and the next breach
                         // starts at its first step (genie#1195: `ok` was never called). Only when the login is open — a
                         // reply from a turn that was already running never lets another agent's hold go.
@@ -1834,6 +1999,8 @@ export class SessionHost {
                 }
                 // If the active account changed under it, this may be the moment it moves (`#considerMove`).
                 if (this.#elsewhere(entry) !== null) this.#scheduleMove(record.id);
+                if (session.running) entry.midTurn = session.inTurn;
+                if (this.#awaitsSetting(entry)) this.#scheduleSetting(record.id);
                 this.#lookBetween(record.id, entry);
                 if (this.#running.get(record.id) === entry) entry.bring?.step();
                 this.#emit(record.id);
@@ -1857,9 +2024,10 @@ export class SessionHost {
                 // A TURN TOOK ITS NUMBER: kept on the record now, so a turn cut off before it ends is never numbered again.
                 if (event.kind === 'turn' && event.n > numberedTurn) {
                     numberedTurn = event.n;
+                    entry.midTurn = true;
                     // The fresh read covered the work that waited for it, which this turn now carries; the next work reads again.
                     const running = this.#running.get(record.id);
-                    if (running) running.freshTrust = false;
+                    if (running) { running.freshTrust = false; running.lookedAt = undefined; }
                     this.#onTurnNumbered?.(record.id, event.n);
                     // It works again: that it was not told to carry on is over.
                     if (this.refusals.get(record.id)?.startsWith(NOT_TOLD)) this.refusals.delete(record.id);
@@ -1901,6 +2069,7 @@ export class SessionHost {
                 // THE END OF A CALL, or the turn's first sign of life, is when a waiting move goes (Tynn #1248), and neither is a
                 // change of the session's state. Cheap: `#elsewhere` is null for every agent on the active account.
                 if (this.#elsewhere(entry) !== null) this.#scheduleMove(record.id, event.kind === 'tool' && (event.status === 'completed' || event.status === 'failed'));
+                if (touchesBackground(event) && this.#awaitsSetting(entry)) this.#scheduleSetting(record.id);
                 this.#lookBetween(record.id, entry);
                 if (touchesBackground(event)) entry.bring?.taskChanged();
                 this.#emit(record.id);
@@ -2021,7 +2190,9 @@ export class SessionHost {
             if (this.#running.has(id)) continue;
             if (this.refusals.get(id) === asked.reason) this.refusals.delete(id);
             const record = this.#currentRecord ? this.#currentRecord(id) : asked.record;
-            if (record) this.start(record, asked.cwd, asked.how);
+            const started = record ? this.start(record, asked.cwd, asked.how) : null;
+            // Genie itself had ended this one to start it again: it gets what waited, or the person is told.
+            if (started && asked.how.why === 'settings') void (started.ok ? this.deliverOwed(id) : this.#blockedStarts.has(id) ? Promise.resolve() : this.#didNotStart(id, started.reason)).catch(() => undefined);
             this.#emit(id);
         }
         for (const [id, entry] of [...this.#running]) {
@@ -2423,6 +2594,258 @@ export class SessionHost {
         if (active === null || active === undefined || accountLaunchDir(active) === (entry.launchedConfigDir ?? null)) return null;
         // Told it cannot move to this account: not asked again on every change (a switch, `accountChanged`, asks again).
         return this.#toldStayed.get(entry.session.agentId as AgentId) !== active.id ? active : null;
+    }
+
+    /**
+     * An agent's record changed: its running session follows the tool setting at once (Tynn #1192). A workspace's trust is not
+     * told here: every call and all new work read it as it is then, and follow.
+     */
+    toolSettingChanged(agentId: AgentId): void {
+        const entry = this.#running.get(agentId);
+        if (this.cutForSetting(agentId)) return;
+        entry?.shellLines?.sync();
+        if (!entry || this.#withoutProjectFilesFor === undefined || !entry.session.running || entry.session.starting) return;
+        const asks = this.#settingAsks(entry);
+        if (entry.asks === asks) return;
+        entry.asks = asks;
+        if (asks) { this.#lookAtPlugins(agentId, entry); return; }
+        // "All tools": what a plugin held goes, and a session without the project's settings gets them back when it is quiet.
+        this.#releaseWork(entry);
+        if (this.#awaitsSetting(entry)) this.#scheduleSetting(agentId);
+    }
+
+    /** Whether something is asked under its setting as it is now: every setting but "all tools" in a trusted workspace. */
+    #settingAsks(entry: Running): boolean {
+        const record = entry.startRecord!;
+        return toolSettingOf((this.#currentRecord?.(record.id) ?? record).permissions, this.#approvalWhere(record).untrusted).answer !== 'allow';
+    }
+
+    /**
+     * A RUN THAT ASKS NOTHING AND WHOSE SETTING NOW DOES IS ENDED AT ONCE (Tynn #1192), its turn and its background work with it, and
+     * started again on the same conversation with its questions. `true`: it was. One that still starts has no work, and is ended when it is up.
+     */
+    cutForSetting(agentId: AgentId): boolean {
+        const entry = this.#running.get(agentId);
+        if (!entry || entry.unasked !== true || !entry.session.running || entry.session.starting || !this.#settingAsks(entry)) return false;
+        const { session } = entry, inTurn = session.inTurn || session.runningCall !== null;
+        const why = this.#approvalWhere(entry.startRecord!).untrusted ? CUT_BY_UNTRUST : CUT_BY_SETTING;
+        this.#cutting.add(agentId);
+        session.carryToNextRun();
+        this.stop(agentId, { graceful: false, now: true });
+        void this.#startAfterCut(agentId, entry, why, inTurn).catch(() => { this.#cutting.delete(agentId); });
+        return true;
+    }
+
+    async #startAfterCut(agentId: AgentId, { session, startRecord, cwd }: Running, why: string, inTurn: boolean): Promise<void> {
+        const verdict = await this.ended(agentId).catch(() => null), commands = verdict?.verified === false && verdict.commandsOnly === true;
+        // Stopped by the person meanwhile, or Genie quits, or the agent is gone.
+        const record = this.#currentRecord ? this.#currentRecord(agentId) : startRecord, wanted = this.#cutting.delete(agentId);
+        if (!wanted || !record || cwd === undefined) return;
+        if (!hasEnded(verdict)) { await this.#staysStopped(agentId, NOT_ENDED, NOT_ENDED); return; }
+        // What ran in the background the new run is asked to start again, with why it ended (#bringBack).
+        const cut = inTurn ? { text: CUT_TURN, by: 'genie', turn: true as const } : undefined;
+        const did = `${why} ${commands ? MAY_STILL_RUN : verdict?.untracked ? `${WORK_STOPPED} ${OUTSIDE_MAY_RUN}` : WORK_STOPPED}`;
+        const started = this.start({ ...record, threadId: record.threadId ?? session.cliSessionId ?? null }, cwd, { quiet: true, why: 'settings' });
+        if (!started.ok) { await this.#didNotStart(agentId, started.reason, cut, `${did} `); return; }
+        this.notice(agentId, `${did} ${STARTING_AGAIN}`, { chat: true });
+        await this.deliverOwed(agentId, cut);
+    }
+
+    /** An agent Genie itself ended to start it again, and did not start: why, on the agent and in its chat. What waits is kept for the person's Start. */
+    async #staysStopped(agentId: AgentId, reason: string, words: string): Promise<void> {
+        this.refusals.set(agentId, reason);
+        this.#emit(agentId);
+        await this.tell(agentId, words);
+    }
+
+    /** Its new start was refused. One that only waits comes by itself (`launchUnblocked`): that is said as what it is, and it gets what waited then. */
+    async #didNotStart(agentId: AgentId, reason: string, then?: { text: string; by: string; turn?: true }, before = ''): Promise<void> {
+        const waits = this.#blockedStarts.has(agentId);
+        await this.#staysStopped(agentId, reason, `${before}${waits ? startsLater(reason) : notStartedAgain(reason)}`);
+        if (waits) await this.deliverOwed(agentId, then);
+    }
+
+    /** A message for an agent between the two runs of a cut: kept for the second, which gets it once. One its sender tells again is not. */
+    #keptForNextRun(agentId: AgentId, text: string, by: string | null, context: PromptContext): boolean {
+        if (!this.#cutting.has(agentId) || context.retold === true) return false;
+        if (by === 'you') this.#onPersonTurn?.(agentId);
+        // One that could not be written down goes to the second as it is, once that runs.
+        void this.recordOwed(agentId, text, by).catch(async () => { await this.ended(agentId); this.deliver(agentId, text, by); });
+        return true;
+    }
+
+    #claudeFolder(account: AccountRecord | undefined): string { return claudeLaunchConfigDir(account ?? {}) ?? join(userHome(), '.claude'); }
+
+    /** Its launch is not the one its tool setting needs: made under "all tools", or with a project's plugin; or things were left out that need not be. */
+    #wrongSettings(entry: Running): boolean {
+        const loaded = entry.module === 'gone' || (entry.added ?? null) !== null || entry.launchAsked === false || (entry.launchedUntrusted !== true && entry.withoutProject !== true && (entry.projectPlugin ?? null) !== null);
+        const less = entry.withoutProject === true || entry.leftOut === true || (entry.bypassOff ?? null) !== null;
+        // This is read at every change of state: no record is read for a run with neither.
+        if (!loaded && !less) return false;
+        // Launched in a trusted workspace that no longer is: `mayTakeWork` holds it, and the person starts it again.
+        if (entry.launchedUntrusted !== true && this.#approvalWhere(entry.startRecord!).untrusted) return false;
+        return this.#settingAsks(entry) ? loaded : less;
+    }
+
+    /** It is not known that the setting is in force on this run: nothing gets an automatic yes. */
+    #settingUnsure(entry: Running): boolean {
+        return entry.shellLines?.unsure === true || ((entry.module !== undefined || this.#wrongSettings(entry)) && this.#settingAsks(entry));
+    }
+
+    /**
+     * WORK UNDER A SETTING THAT ASKS LOOKS AT THE PLUGINS FIRST (Tynn #1192), and waits for that look: the project can have changed
+     * since the start. On a run that asks nothing the look is for whether the settings still allow that.
+     */
+    #pluginsNow(agentId: AgentId): boolean {
+        const entry = this.#running.get(agentId);
+        if (!entry || this.#withoutProjectFilesFor === undefined || entry.provider !== 'claude' || (entry.unasked !== true && !this.#settingAsks(entry))) return true;
+        if (!this.#wrongSettings(entry) && entry.lookedAt !== undefined && Date.now() - entry.lookedAt < LOOK_COVERS_MS) return true;
+        this.#lookAtPlugins(agentId, entry);
+        return false;
+    }
+
+    /** The driver says that its guard is not in force on this run: Genie does without, here and at the next starts on that account. */
+    #guardMissing(agentId: AgentId, entry: Running, unprotected: readonly string[]): string | null {
+        // An agent whose setting asks does not work without this part.
+        if (unprotected.includes('skill_shell_block') && this.#settingAsks(entry)) return SHELL_BLOCK_MISSING;
+        if (this.#running.get(agentId) !== entry || entry.guard === undefined || entry.guard === 'missing') return null;
+        this.#pluginGuard?.foundMissing(this.#claudeFolder(entry.account));
+        this.#withoutGuard(agentId, entry, 'missing', GUARD_MISSING);
+        return null;
+    }
+
+    #withoutGuard(agentId: AgentId, entry: Running, guard: 'asked' | 'missing', words: string): void {
+        entry.guard = guard;
+        entry.lookedAt = undefined;
+        this.#sayGuard(agentId, entry, words);
+        this.#lookAtPlugins(agentId, entry);
+    }
+
+    #sayGuard(agentId: AgentId, entry: Running, words: string): void {
+        const said = `${agentId} ${words}`;
+        if (this.#guardSaid.has(said)) return;
+        this.#guardSaid.add(said);
+        entry.session.notice(words, { chat: true });
+    }
+
+    #lookAtPlugins(agentId: AgentId, entry: Running): void {
+        if (entry.looking === true || entry.cwd === undefined || entry.provider !== 'claude') return;
+        entry.looking = true;
+        void this.#look(agentId, entry).then(() => { entry.lookFailed = false; }, () => {
+            // Nothing is known of them, so nothing goes; the next message looks again.
+            entry.looking = false;
+            entry.lookedAt = undefined;
+            if (this.#running.get(agentId) !== entry || !entry.session.running) return;
+            if (entry.lookFailed !== true) entry.session.notice(LOOK_FAILED, { chat: true });
+            entry.lookFailed = true;
+            this.#emit(agentId);
+        });
+    }
+
+    async #look(agentId: AgentId, entry: Running): Promise<void> {
+        const configDir = this.#claudeFolder(entry.account), thread = entry.session.cliSessionId ?? entry.startRecord?.threadId ?? null;
+        const places = { cwd: entry.cwd!, home: userHome(), configDir }, counted = entry.guard === 'counted-on', without = entry.launchedUntrusted === true || entry.withoutProject === true;
+        if (entry.unasked === true) {
+            await Promise.all([this.#administratorsPolicy!(configDir), personsForGuard(places), projectForGuard(places)]).then(([rules, persons, project]) => {
+                entry.looking = false;
+                if (this.#running.get(agentId) !== entry || !entry.session.running) return;
+                entry.bypassOff = bypassOffIn(rules, persons, project);
+                if (entry.bypassOff === null) { entry.lookedAt = Date.now(); this.#releaseWork(entry, true); } else {
+                    entry.session.carryToNextRun();
+                    this.#sayPlugin(agentId, bypassOffWords(entry.bypassOff));
+                    this.#scheduleSetting(agentId);
+                }
+                this.#emit(agentId);
+            });
+            return;
+        }
+        const look: Promise<[PluginLook | null, PluginLook]> = counted
+            ? Promise.all([without ? null : projectForGuard(places), personsForGuard(places)]).then(([project, persons]): [PluginLook | null, PluginLook] => {
+                if ('kind' in persons) return [null, persons];
+                if (project !== null && 'kind' in project) return [project, { kind: 'none' }];
+                // What the launch did not name: a new start leaves it out.
+                entry.added = toDisable(persons, project).find(({ name }) => entry.disabled?.includes(name) !== true) ?? null;
+                return [null, { kind: 'none' }];
+            })
+            : Promise.all([without ? null : workspacePlugin(places), keptPlugin(places, thread)]);
+        await Promise.all([look, this.#administratorsPolicy?.(configDir) ?? NO_POLICY]).then(([[plugin, module], { override, shell }]) => {
+            entry.looking = false;
+            if (this.#running.get(agentId) !== entry || !entry.session.running) return;
+            if (shell !== null && this.#settingAsks(entry)) { entry.session.endOver(shellPolicyWords(shell, 'the session was ended')); this.#emit(agentId); return; }
+            // The driver's report came meanwhile.
+            if (counted && entry.guard !== 'counted-on') { this.#lookAtPlugins(agentId, entry); return; }
+            if (counted && override !== null) { entry.added = null; this.#withoutGuard(agentId, entry, 'asked', overrideWords(override)); return; }
+            const { session } = entry, held = module.kind !== 'none' ? heldWords(module) : null;
+            if (plugin !== null && plugin.kind !== 'none') entry.projectPlugin = plugin;
+            if (held !== null) entry.module = 'there';
+            else if (entry.module === 'there') entry.module = 'gone';
+            if (!this.#settingAsks(entry)) { this.#releaseWork(entry, true); return; }
+            const again = this.#wrongSettings(entry);
+            if (again || held !== null) {
+                if (held !== null && entry.moduleSaid !== held) session.notice(held, { chat: true });
+                entry.moduleSaid = held;
+                if ((held !== null || entry.projectPlugin || entry.added) && session.discardWaiting(reloadsPlugins)) session.notice(RELOAD_NOT_SENT, { chat: true });
+                if (again) {
+                    session.carryToNextRun();
+                    if (entry.added) this.#sayPlugin(agentId, addedWords(entry.added.name, entry.added.where));
+                    else if (entry.projectPlugin && entry.withoutProject !== true) this.#sayPlugin(agentId, startsWithoutWords(entry.projectPlugin));
+                    else if (entry.launchAsked === false) this.#sayPlugin(agentId, CHANGE_WAITS);
+                    this.#scheduleSetting(agentId);
+                } else setTimeout(() => { if (this.#running.get(agentId) === entry && session.running) this.#lookAtPlugins(agentId, entry); }, MODULE_AGAIN_MS).unref?.();
+                this.#emit(agentId);
+                return;
+            }
+            entry.lookedAt = Date.now();
+            // Claude takes a message in the middle of its turn, as it did before this look.
+            this.#releaseWork(entry, true);
+            this.#emit(agentId);
+        });
+    }
+
+    /** `null`: nothing to say, and the next time is a new one. */
+    #sayPlugin(agentId: AgentId, words: string | null): void {
+        if (words === null) { this.#pluginSaid.delete(agentId); return; }
+        if (this.#pluginSaid.get(agentId) === words) return;
+        this.#pluginSaid.set(agentId, words);
+        this.#running.get(agentId)?.session.notice(words, { chat: true });
+    }
+
+    /**
+     * Its running session could not take the new tool setting, and a restart now cuts nothing (as for a move, above); or the
+     * driver ended the session over it, so nothing is left to cut. A session that ended for another reason stays ended.
+     */
+    #awaitsSetting(entry: Running): boolean {
+        const { session } = entry, failed = entry.shellLines?.restart ?? (this.#wrongSettings(entry) ? { ended: false } : null);
+        if (failed === null) return false;
+        if (!session.running) return failed.ended;
+        return session.quiet && session.runningCall === null && entry.background.count(entry.rows) === 0;
+    }
+
+    #scheduleSetting(agentId: AgentId): void {
+        setTimeout(() => { void this.#restartForSetting(agentId).catch(() => { /* what waited stays owed: the chat offers Send all now */ }); }, 0);
+    }
+
+    /** Started again on the same conversation, with the tool setting on its launch (Tynn #1192). */
+    async #restartForSetting(agentId: AgentId): Promise<void> {
+        const entry = this.#running.get(agentId);
+        if (!entry || !this.#awaitsSetting(entry) || this.#moving.has(agentId) || this.#shutdownPending) return;
+        const record = this.#currentRecord?.(agentId) ?? entry.startRecord ?? null, { cwd, session } = entry;
+        if (record === null || cwd === undefined) return;
+        const wasEnded = !session.running;
+        // A start that would be held now stops nothing: the next change asks again.
+        if ((entry.account && this.#launchBlocked?.(entry.account) != null) || this.#launchHeld?.(entry.provider) != null) return;
+        this.#moving.add(agentId);
+        try {
+            session.carryToNextRun();
+            this.stop(agentId, { graceful: false });
+            if (!hasEnded(await this.ended(agentId).catch(() => null))) { await this.#staysStopped(agentId, NOT_ENDED, NOT_ENDED); return; }
+            const cut = wasEnded && entry.midTurn === true ? { text: SETTING_CUT, by: 'genie' } : undefined;
+            const started = this.start({ ...record, threadId: record.threadId ?? session.cliSessionId ?? null }, cwd, { quiet: true, why: 'settings' });
+            if (!started.ok) { await this.#didNotStart(agentId, started.reason, cut); return; }
+            this.#moveStarted.add(agentId);
+            if (wasEnded) this.notice(agentId, SETTING_RESTARTED, { chat: true });
+            await this.deliverOwed(agentId, cut);
+        } finally { this.#moving.delete(agentId); this.#moveStarted.delete(agentId); }
     }
 
     /** When this run's move goes (core/account-move.ts), whether or not it was told that it stays. */
@@ -2855,9 +3278,9 @@ export class SessionHost {
     }
 
     /** Something this run's work waited for is over: its background work goes first, then the rest. */
-    #releaseWork(entry: Running): void {
+    #releaseWork(entry: Running, midTurn = false): void {
         entry.bring?.step();
-        entry.session.releaseWork();
+        entry.session.releaseWork(midTurn);
     }
 
     /** Words that go ahead of the next message, after any held for it already. */
@@ -3132,6 +3555,7 @@ export class SessionHost {
 
     settleParked(agentId: AgentId, decision: 'allow' | 'deny'): boolean {
         const entry = this.#running.get(agentId);
+        if (decision === 'allow' && entry && this.#settingUnsure(entry)) return false;
         if (!entry || !entry.session.settleApproval(decision)) return false;
         this.#emit(agentId);
         return true;
@@ -3140,7 +3564,7 @@ export class SessionHost {
     /** A message that must reach the agent, now or when its turn ends (AgentSession.deliver); false = no session. */
     deliver(agentId: AgentId, text: string, by: string | null = 'you'): boolean {
         const entry = this.#running.get(agentId);
-        if (!entry) return false;
+        if (!entry) return this.#keptForNextRun(agentId, text, by, {});
         if (by === 'you') this.#onPersonTurn?.(agentId);
         entry.session.deliver(text, by);
         this.#emit(agentId);
@@ -3360,7 +3784,8 @@ export class SessionHost {
                 if (entry.session.hasQueuedPrompt(p.id)) continue;
                 try {
                     // Held, then sent together below (Tynn #702): one at a time, each after the first waited for a turn of its own.
-                    entry.session.redeliver(p.id, p.text, p.by, p.content ? { content: p.content, attachments: p.attachments } : null, p.mail ? { mail: p.mail } : {}, { hold: true });
+                    entry.session.redeliver(p.id, p.text, p.by, p.content ? { content: p.content, attachments: p.attachments } : null, { ...(p.mail ? { mail: p.mail } : {}), ...(this.#commandsLeft.has(p.id) ? { alone: true as const } : {}) }, { hold: true });
+                    this.#commandsLeft.delete(p.id);
                     handed += 1;
                 } catch {
                     // The run ended under us: what was not handed over stays owed for the next Restart.
@@ -3537,7 +3962,7 @@ export class SessionHost {
         return true;
     }
 
-    /** A warning in the agent's chat (`AgentSession.notice`); `false` when it has no session. */
+    /** A warning among the agent's activity, with `chat` in its chat too (`AgentSession.notice`); `false` when it has no session. */
     notice(agentId: AgentId, message: string, how: Parameters<AgentSession['notice']>[1] = {}): boolean {
         const entry = this.#running.get(agentId);
         if (!entry) return false;
@@ -3556,6 +3981,15 @@ export class SessionHost {
     /** One line of Genie's in its chat, nothing being wrong (Tynn #1226). It is kept with the conversation, ended run or not. `switchedOff`: the entry its button puts back. */
     chatNotice(agentId: AgentId, words: string, switchedOff?: string): void {
         this.#running.get(agentId)?.session.notice(words, { level: 'info', chat: true, ...(switchedOff === undefined ? {} : { switchedOff }) });
+        this.#emit(agentId);
+    }
+
+    /** `notice` in the chat, also for an agent that does not run: into its record, where its chat reads it. */
+    async tell(agentId: AgentId, message: string): Promise<void> {
+        if (this.notice(agentId, message, { chat: true })) return;
+        await this.settled();
+        await openAgentThread(this.#store(), agentId).record([{ kind: 'notice', level: 'warning', message, chat: true, [RUN_FIELD]: randomUUID() }]);
+        this.#histories.delete(agentId);
         this.#emit(agentId);
     }
 
@@ -3720,7 +4154,8 @@ export class SessionHost {
      */
     handOff(agentId: AgentId, text: string, by: string | null = null, context: PromptContext = {}): { queued: string | null } | null {
         const entry = this.#running.get(agentId);
-        if (!entry?.session.running) return this.#keepForMove(agentId, text, [], by) ? { queued: null } : null;
+        if (!entry) return this.#keptForNextRun(agentId, text, by, context) || this.#keepForMove(agentId, text, [], by) ? { queued: null } : null;
+        if (!entry.session.running) return this.#keepForMove(agentId, text, [], by) ? { queued: null } : null;
         // The phone's text-only message comes this way: the same check as the composer's (Tynn #440).
         const command = this.#yourCommand(agentId, entry, text, by, false);
         if (command !== null) return command.ok ? { queued: null } : null;
@@ -3814,9 +4249,9 @@ export class SessionHost {
      * provider alive, so the owner had agents they could not stop AND a capacity figure that
      * never came back down.
      */
-    stop(agentId: AgentId, options: { graceful?: boolean; /** Genie ends: nothing is looked up or written behind it. */ ending?: boolean } = {}): boolean {
+    stop(agentId: AgentId, options: { graceful?: boolean; /** Kill first, look afterwards. */ now?: boolean; /** Genie ends: nothing is looked up or written behind it. */ ending?: boolean } = {}): boolean {
         const entry = this.#running.get(agentId);
-        if (!entry) return this.#waitingStarts?.stop(agentId) ?? false;
+        if (!entry) { this.#cutting.delete(agentId); return this.#waitingStarts?.stop(agentId) ?? false; }
 
         // A grace only for a provider that can end on its own, and never at quit or upgrade (`graceful: false`).
         const graceMs = options.graceful !== false && gracefulEndFor(entry.provider) ? this.#stopGraceMs : 0;
@@ -3825,7 +4260,8 @@ export class SessionHost {
         this.#neverBegan.delete(agentId);
         const unread = entry.session.noteUnread(entry.provider, entry.startRecord?.threadId ?? null);
         entry.restartAsk?.done(false);
-        const ending = entry.session.stop('SIGTERM', { graceMs });
+        for (const id of entry.session.waitingCommandIds) this.#commandsLeft.add(id);
+        const ending = entry.session.stop('SIGTERM', { graceMs, now: options.now === true });
         this.#running.delete(agentId);
         // It was named as one that follows: it is not any more.
         if (entry.saidDoes !== undefined) this.#movesChanged();
@@ -3836,7 +4272,7 @@ export class SessionHost {
         const done = (verdict: StopVerdict): void => {
             if (this.#ending.get(agentId) === ending) this.#ending.delete(agentId);
             this.#verdicts.set(agentId, verdict);
-            if (!verdict.verified && verdict.survivors.length > 0) this.#leftovers.set(agentId, verdict.survivors);
+            if (!verdict.verified && verdict.commandsOnly !== true && verdict.survivors.length > 0) this.#leftovers.set(agentId, verdict.survivors);
             else { this.#leftovers.delete(agentId); this.#stoppingIn.delete(agentId); }
             this.#lifecycle?.ended(agentId, entry.run, verdict);
             /*
@@ -4244,6 +4680,8 @@ export class SessionHost {
             // Its chat is not being saved (Tynn #1251): the chat says why, with the one button.
             notSaved: entry.session.notSaved,
             running: session.running,
+            // A stricter tool setting ends it (Tynn #1192): the control says so before the press.
+            ...(entry.unasked === true ? { asksNothing: true as const } : {}),
             turnState: session.turnState,
             // COOLING (core/session.ts COOLING_MS): derived here, once, so the window, the remote, the phone and a replica
             // of this probe all read the same status. Display only: `turnState` is `idle` while it is true.
@@ -4308,6 +4746,8 @@ export class SessionHost {
      * Stop everything, at once (quit, upgrade): no grace, so the kill and the reap have run when this returns.
      */
     stopAll(onLeft?: (left: number) => void): Promise<void> {
+        // One that is between two runs is not started again.
+        this.#cutting.clear();
         this.#waitingStarts?.stopAll();
         const ids = [...this.#running.keys()];
         for (const id of ids) this.stop(id, { graceful: false, ending: true });

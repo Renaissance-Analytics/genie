@@ -1,4 +1,5 @@
 import { PREPARATION_FAILED } from '../core/claude-start-failure.js';
+import { guardErrorWords } from '../core/plugin-guard.js';
 import { supervisorFailureWords } from '../core/supervisor-failure.js';
 
 const MESSAGES = {
@@ -15,6 +16,10 @@ const MESSAGES = {
     codexUntrusted: 'Codex agents start only in a trusted workspace: Codex reads the folder’s own .codex settings (MCP servers, hooks) and Genie cannot switch them off. Trust this workspace on its page, then start the agent.',
     // A Codex account whose folder changed while its start was prepared (Tynn #1190): asked again just before the spawn.
     accountFolder: 'The folder of the Codex account in use no longer leads to the chats on this computer, so nothing was started. Start this agent again.',
+    // Tynn #1192; the chat's own line names the folder.
+    keptPlugin: 'The agent was not started, because its tool setting does not allow a Claude plugin that is there. The line above says which, and what you can do.',
+    shellPolicy: 'An administrator’s settings on this computer do not let Genie keep this agent’s tool setting, so the agent was not started. The line above names the place.',
+    ownPlugin: 'Genie’s own plugin folder is in this workspace, or cannot be followed, so the agent was not started under its tool setting. The line above says which.',
 } as const;
 
 /** Only these fixed, main-process failure codes may cross the preparation boundary. */
@@ -33,6 +38,9 @@ export function mcpPreparationMessage(error: unknown): string {
     // The supervisor could not run (Tynn #575): that, naming the file. Its words are fixed, so nothing from the error crosses.
     const supervisor = supervisorFailureWords(error);
     if (supervisor !== null) return `${supervisor}.`;
+    // The driver's guard against plugins refused the start (Tynn #1192): by its code alone, in Genie's own words.
+    const guard = guardErrorWords(error);
+    if (guard !== null) return guard;
     return error instanceof McpPreparationError && Object.hasOwn(MESSAGES, error.code) ? MESSAGES[error.code]
         : PREPARATION_FAILED;
 }

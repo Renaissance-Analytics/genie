@@ -121,11 +121,13 @@ beforeAll(async () => {
     await mkdir(join(home, 'runtime', 'local-staging', OLD_STAGING), { recursive: true });
     await writeFile(join(home, 'runtime', 'local-staging', OLD_STAGING, 'left.txt'), 'left behind\n');
     await mkdir(join(home, 'runtime', 'local-staging', 'not-staging'), { recursive: true });
+    // A Take Over's TUI (the tools test): a program that takes any arguments and stays open, as a TUI does.
+    const tui = join(home, process.platform === 'win32' ? 'stays-open.cmd' : 'stays-open');
+    await writeFile(tui, process.platform === 'win32' ? '@ping -n 900 127.0.0.1 >nul\r\n' : '#!/bin/sh\nexec sleep 900\n', { mode: 0o755 });
     hostProcess = spawn(process.execPath, ['--import', TSX, 'src/main/genie-host.ts'], {
         // The spawn host's real entry, as TypeScript (the host forks it with its own --import tsx).
         env: { ...process.env, GENIE_HOME: home, GENIE_HOST_BUILD: 'test-build', GENIE2_CODEX_BINARY: STUB,
-            // A Take Over's TUI (the tools test): a plain node in the pty, quoted for a path with spaces.
-            GENIE2_CLAUDE_BINARY: `"${process.execPath}"`, GENIE_HOST_IDLE_MS: '600000', GENIE_SPAWN_HOST_ENTRY: resolve('src/main/spawn-host.ts') },
+            GENIE2_CLAUDE_BINARY: `"${tui}"`, GENIE_HOST_IDLE_MS: '600000', GENIE_SPAWN_HOST_ENTRY: resolve('src/main/spawn-host.ts') },
         stdio: ['ignore', 'pipe', 'pipe'],
     });
     hostProcess.stdout?.on('data', (d) => { hostLog += String(d); });
@@ -408,9 +410,19 @@ describe('genie-host as its own process', () => {
         // What happened while no window was there is in the adopted run.
         expect(second.client.rowsFor(agent.id).length).toBeGreaterThan(rowsAtCrash);
 
+        // A terminal and a kept process, still running when this host ends: neither runs on into the next one.
+        await writeFile(join(workspace, 'stays.cjs'), 'setInterval(() => {}, 1000);\n');
+        const terminal = await second.client.terminals().openReady({ workspaceId: 'ws', cwd: workspace, command: `"${process.execPath}" stays.cjs`, limited: false });
+        const own = ownOver(second.client);
+        expect(await ask(own.own, 'features.act', [{ kind: 'hosting.createProcess', workspaceId: 'ws', workspacePath: workspace, name: 'stays', command: `"${process.execPath}" stays.cjs`, restart: 'always' }])).toMatchObject({ ok: true });
+        const kept = await until('the kept process', async () => (await keptProcesses(own.own)).find((p) => p.name === 'stays' && p.pid !== null && pidAlive(p.pid)) ?? null, 30_000);
+        expect([pidAlive(terminal.pid), pidAlive(kept.pid!)]).toEqual([true, true]);
+
         // The graceful end: sessions stopped and verified, then the process exits and its providers are gone.
         expect(await second.client.shutdown()).toBe(true);
         await until('the host to exit', () => hostProcess.exitCode !== null, 30_000);
+        await until('its terminal and its kept process to be gone', () => !pidAlive(terminal.pid) && !pidAlive(kept.pid!), 15_000);
+        own.dispose();
         await until('the provider to be gone', () => pids.every((p) => !pidAlive(p)), 15_000);
         expect(await readText(join(home, 'runtime', 'host.json'))).toBeNull();
     }, 240_000);

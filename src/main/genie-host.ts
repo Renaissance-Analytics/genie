@@ -18,7 +18,7 @@ import { RestoreStates } from '../core/restore-states.js';
 import { startProgress } from '../core/start-progress.js';
 import { PROVIDER_TOOL } from '../core/cli-repair.js';
 import { featureWorkspaceFiles } from './feature-workspace-files.js';
-import { syncWorkspaceFiles } from './host-workspace-files.js';
+import { configAgain, syncWorkspaceFiles } from './host-workspace-files.js';
 import { AgentFilesHealth } from '../core/agent-files-health.js';
 import { alertAgents } from '../core/alert-diff.js';
 import { filesTrust, trustWithoutHosting } from './agent-files-trust.js';
@@ -71,7 +71,8 @@ import { HangWatchdog } from './hang-watchdog.js';
 import { CrashStateHost } from './crash-state-host.js';
 import { crashHeader, exitRecordOf, previousRunCause, previousRunRecord, readLifecycleTail, writeCrashRecord } from './crash-records.js';
 import { runningAgentNote } from '../core/crash-record.js';
-import { accountLaunchDir, claudeLaunchConfigDir, providerBinary, realProgramPorts, realClaudeCliOptions, realCodexCliOptions, realDescribeClaude, realListModels, SessionHost } from './session-host.js';
+import { pluginGuardOption } from './plugin-guard-memory.js';
+import { accountLaunchDir, claudeLaunchConfigDir, providerBinary, realProgramPorts, realClaudeCliOptions, realCodexCliOptions, realDescribeClaude, realListModels, SessionHost, takeOverPlugin } from './session-host.js';
 import { accountsToOffer, ClaudeAccountsLive, claudeSignedInNow, CodexAccountsLive, usageReadRefusal, WhoSignedIn } from './claude-accounts-live.js';
 import { RefusedSignIns } from '../core/refused-sign-ins.js';
 import { switchNotes } from '../core/cloud-accounts.js';
@@ -188,6 +189,7 @@ import { hostSummaryFeed, hostSummaryOf } from '../core/host-summary.js';
 import { remoteWatchFeed, remoteWatchOf } from '../core/remote-watch.js';
 import { settingsWatchFeed } from './settings-watch.js';
 import { hostRegistryAnswers, registryWatchFeed } from './registry-protocol.js';
+import { followToolSetting } from './tool-setting.js';
 import { frontDoorViewOf, frontDoorWatchFeed } from '../core/front-door-watch.js';
 import { mailSignalsOfRead, mailSignalsOfSend } from '../core/mail-actions.js';
 import { startFlowsOnOutsideMail } from './outside-mail-flows.js';
@@ -340,7 +342,7 @@ import { CAP_GUEST_MAIL } from '../core/guest-mail.js';
 import { stationLinkOver } from './cross-station-link.js';
 import { CAP_CROSS_STATION, CROSS_STATION_MAIL, sharedWorkspaceId } from '../core/cross-station.js';
 import { deviceSocket } from './device-socket.js';
-import { configWriter, writeWorkspaceConfig } from './workspace-config-sync.js';
+import { configWriter, removeEarlierStopHook, writeWorkspaceConfig } from './workspace-config-sync.js';
 import { deviceTokenStore } from './device-tokens.js';
 import { KeyringService, restartBrowserOnUnlock } from './keyring-service.js';
 import { hostTynnRecovery, wallClockJumps } from './host-tynn-recovery.js';
@@ -378,7 +380,7 @@ import { readV1Inbox } from './v1-inbox.js';
 import { SettingsStore } from './settings-store.js';
 import { ChatDraftStore } from './chat-draft-store.js';
 import { readV1Settings } from './v1-settings.js';
-import { PRIVATE_FILE, Store, writeJsonAtomic } from './store.js';
+import { PRIVATE_FILE, savesSettled, Store, writeJsonAtomic } from './store.js';
 import { HostRegistry } from './host-registry.js';
 import { HostCouncils, councilOwner } from './host-councils.js';
 import { ownerCheckHere } from './owner-check.js';
@@ -480,6 +482,9 @@ hostErrors.install(process, say);
 const toolCalls = new AgentToolCalls();
 
 const sleepFor = (ms: number): Promise<void> => (ms > 0 ? new Promise((done) => setTimeout(done, ms)) : Promise.resolve());
+
+/** Longer than a save whose Windows helper hangs (windows-helper.ts), shorter than the launcher's own limit for a step that stands still (native/launcher/src/host.rs StopBounds). */
+const SAVES_ON_STOP_MS = 30_000;
 
 async function main(): Promise<void> {
     // FTS5 FIRST (P10.1b): a Node whose node:sqlite has none (before 22.16) refuses here, in words, with nothing bound.
@@ -1067,8 +1072,9 @@ async function main(): Promise<void> {
         host: takeOverHost,
         find: (id) => hostRegistry.find(id),
         workspacePath: (record) => hostRegistry.workspace(record.workspaceId)?.path ?? null,
-        launchFor: (record, caller) => takeOverLaunch(record, {
+        launchFor: (record, caller, ownSettingsOnly) => takeOverLaunch(record, {
             caller,
+            ownSettingsOnly,
             configured: providerBinary,
             lookup: realProgramPorts(process.env),
             folder: (agent) => hostRegistry.workspace(agent.workspaceId)?.path,
@@ -1084,6 +1090,8 @@ async function main(): Promise<void> {
         untrustedNow: (record) => hostUntrustedNow(record),
         // ...and not in an account's folder that is being signed in, as no launch is (Tynn #1183).
         heldNow: (record) => providerHold.words(record.provider) ?? takeOverSignInWords(accounts.activeFor(record.provider), (dir) => claudeSignIns.busy(dir) || codexSignIns.busy(dir)) ?? mcpHold.words(GENIE_MCP),
+        projectPlugin: (record, cwd) => takeOverPlugin(record, cwd, accounts.activeFor(record.provider)),
+        say: (record, words) => { void host.tell(record.id, words).catch((error: unknown) => lifecycleLog(`a Take Over's notice was not kept: ${error instanceof Error ? error.message : String(error)}`)); },
         folderFree: (record) => folderFree(accounts.activeFor(record.provider)),
         onChange: (view) => engineRef?.takeOverEvent(view),
         opening: (record) => { waitingStarts?.stop(record.id, takenOverFirst); },
@@ -2725,6 +2733,7 @@ async function main(): Promise<void> {
     // Who stays after a switch that did not take (Tynn #1248): one card, however many.
     const accountStays = new AccountStaysNotices((): readonly FailedMove[] => host.failedMoves());
     const host = new SessionHost({
+        ...pluginGuardOption(runtime),
         // The active account: the same lookup doctor mode's loaded agent gets (session-accounts.ts, Tynn #1142).
         ...sessionAccountsOf(accounts),
         // Nothing launches in a folder a sign-in is running in (prism-acp: one process per folder; Tynn #1011).
@@ -2788,6 +2797,7 @@ async function main(): Promise<void> {
             const tools = (mcp?.registrations() ?? []).map((r) => ({ name: r.definition.name, description: r.definition.description ?? '' }));
             return writeGenieInstructions(join(runtime, 'untrusted-agent'), tools, hostTynn?.status().signedIn === true ? 'tynn' : 'files');
         },
+        withoutProjectFilesFor: async () => writeGenieInstructions(join(runtime, 'without-project-agent'), (mcp?.registrations() ?? []).map((r) => ({ name: r.definition.name, description: r.definition.description ?? '' })), hostTynn?.status().signedIn === true ? 'tynn' : 'files', 'plugin'),
         untrustedNow: (record) => hostUntrustedNow(record),
         // Work for a run launched trusted reads the verdict now (Tynn #364): the person's own yes as it is, else a fresh read.
         verdictNow: {
@@ -2834,14 +2844,16 @@ async function main(): Promise<void> {
             ended: (agentId, run, verdict) => {
                 hostingNow?.processEnded();
                 loadTold.agentEnded(agentId, run);
+                const untracked = verdict.untracked && verdict.untracked.length > 0 ? ` untracked=${verdict.untracked.join(',')}` : '';
                 if (verdict.verified) {
                     spawnLedger.forget('agent', agentId, run);
-                    lifecycleLog(`exit kind=agent owner=${agentId} run=${run} verified ended=${verdict.ended}`);
+                    lifecycleLog(`exit kind=agent owner=${agentId} run=${run} verified ended=${verdict.ended}${untracked}`);
                     return;
                 }
                 if (verdict.survivors.length > 0) spawnLedger.record({ kind: 'agent', ownerId: agentId, run, processes: verdict.survivors });
-                lifecycleLog(`refused kind=agent owner=${agentId} run=${run} survivors=${describeProcesses(verdict.survivors)} reason=${verdict.reason}`);
-                engine.callback({ name: 'stopUnverified', agentId, reason: verdict.reason });
+                lifecycleLog(`refused kind=agent owner=${agentId} run=${run} survivors=${describeProcesses(verdict.survivors)} reason=${verdict.reason}${untracked}`);
+                // The provider itself is gone: its chat says that a command may still run.
+                if (verdict.commandsOnly !== true) engine.callback({ name: 'stopUnverified', agentId, reason: verdict.reason });
             },
             straggler: (agentId, run) => lifecycleLog(`straggler kind=agent owner=${agentId} run=${run} output after stop, not recorded`),
             readingFailed: (agentId, run, pids) => { const line = `reading failed kind=agent owner=${agentId} run=${run} pids=${pids.join(',')}: the machine could not be read after the spawn, twice, so these are recorded with no start time`; say(line); lifecycleLog(line); },
@@ -2849,6 +2861,8 @@ async function main(): Promise<void> {
     });
     engine.attach(host);
     hostForNotes = host;
+    // A tool setting changed in any window or by a tool reaches the running session at once (Tynn #1192).
+    followToolSetting(hostRegistry, host);
     keysAnsweredNow = () => { if (accountKeys.allRead(accounts.list())) host.keysAnswered(); };
     // Now the host exists: the active-out rule reads its held agents, and looks once at what is already known (Tynn #1089).
     activeOutHost = host;
@@ -2892,6 +2906,7 @@ async function main(): Promise<void> {
         hold: (id, text) => host.holdForNextWork(id, text),
         withdraw: (id) => host.withdrawHeld(id),
         notice: (id, text) => { host.notice(id, text); },
+        cut: (id) => host.cutForSetting(id),
         restart: (id) => trustRestart(id, 'trust'),
     });
     host.subscribe((id) => hostVerdicts?.check(id));
@@ -3209,7 +3224,8 @@ async function main(): Promise<void> {
     if (withoutHosting) workspacesListeners.add(() => withoutHosting.workspacesChanged());
     const agentFilesTrust = filesTrust({ workspaces: () => hostRegistry.workspaceStates(), trust: hostingStack?.trust ?? withoutHosting!.trust, hosting: hostingStack !== null, health: featureFilesHealth, folderThere: nodeIsDirectory });
     const featureFiles = featureWorkspaceFiles({ mayWriteInto: (folder, source) => agentFilesTrust.may(folder, 'docs', source), settings, health: featureFilesHealth,
-        tools: () => mcp?.status().tools ?? [], tracking: () => tynnAccountNow?.status().signedIn ? 'tynn' : 'files' });
+        tools: () => mcp?.status().tools ?? [], tracking: () => tynnAccountNow?.status().signedIn ? 'tynn' : 'files', notWritten: (folder) => filesAgain.notWritten(folder) });
+    const filesAgain = configAgain({ write: (path) => featureConfig(path), there: (path) => hostRegistry.workspaceStates().some((w) => w.path === path && !w.asleep), changed: (path) => { void featureFiles.syncAgentDocs(path); } });
     const featureConfig = async (workspacePath: string, source: import('../core/agent-files-health.js').SyncSource = 'start') => {
         if (!await agentFilesTrust.may(workspacePath, 'config', source)) return [];
         const endpoint = mcp?.endpoint();
@@ -3225,6 +3241,7 @@ async function main(): Promise<void> {
         } }));
         if (results.some((r) => !r.ok)) await agentFilesTrust.may(workspacePath, 'config', source); // Its folder went meanwhile: written when it is back.
         featureFilesHealth.config(workspacePath, [...results], Date.now(), source);
+        filesAgain.heard(workspacePath, results);
         return results;
     };
     const featureIssueWatch = new IssueWatchReplica();
@@ -4290,11 +4307,13 @@ async function main(): Promise<void> {
     {
         let stopWorkspaceFiles: (() => void) | null = null;
         let stopped = false;
-        clocks.push({ stop: () => { stopped = true; stopWorkspaceFiles?.(); agentFilesTrust.close(); void withoutHosting?.close(); } });
+        clocks.push({ stop: () => { stopped = true; stopWorkspaceFiles?.(); filesAgain.stop(); agentFilesTrust.close(); void withoutHosting?.close(); } });
         void mcp.ready().then(() => {
             if (stopped) return;
             stopWorkspaceFiles = syncWorkspaceFiles({
                 workspaces: () => phoneRegistry.listWorkspaces(),
+                everyWorkspace: () => hostRegistry.workspaceStates(),
+                removeEarlierHook: (path) => withConfig(path, () => removeEarlierStopHook(path)),
                 onWorkspacesChanged: (listener) => phoneRegistry.subscribe(() => listener()),
                 tynnSignedIn: () => tynnAccountNow?.status().signedIn === true,
                 onTynnChanged: (listener) => {
@@ -4486,6 +4505,10 @@ async function main(): Promise<void> {
             await takeOverFilesGone();
             // After every door mail comes in by, and before the next host may open it (Tynn #1257).
             await own.inbox.close();
+            // What is still being saved lands before this host ends itself (Tynn #1397): a phone's last connection, a renewed sign-in.
+            stopping.step('saves');
+            const unsaved = await savesSettled(SAVES_ON_STOP_MS);
+            if (unsaved > 0) lifecycleLog(`host shutdown: ${unsaved} file(s) were still being saved after ${SAVES_ON_STOP_MS / 1000} s`);
             // From here nobody can reach this host and the next one may start, which takes this one's saves for over (Tynn #1338):
             // so a record that cannot be removed does not stop it from ending.
             server.close();

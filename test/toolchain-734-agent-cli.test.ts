@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest';
 const coreCli = async () => { const path: string = '../src/core/cli-repair.js'; return import(path) as Promise<any>; };
 const mainCli = async () => { const path: string = '../src/main/cli-repair.js'; return import(path) as Promise<any>; };
 const core = async () => { const path: string = '../src/core/toolchain.js'; return import(path) as Promise<any>; };
-const tooOld = async () => { const path: string = '../src/core/claude-cli-version.js'; return import(path) as Promise<any>; };
+const card = async () => { const path: string = '../src/core/claude-start-failure.js'; return import(path) as Promise<any>; };
 const healthMain = async () => { const path: string = '../src/main/provider-health.js'; return import(path) as Promise<any>; };
 
 const health = (over: Record<string, unknown>) => ({ provider: 'claude', ok: true, installed: true, signedIn: true, version: '2.1.316', program: NATIVE, fault: null, words: null, checkedAt: 1, copy: { using: 'genie', path: NATIVE, others: [] }, ...over });
@@ -106,10 +106,13 @@ describe('the sign-in read runs the agent\'s own program', () => {
 });
 
 describe('the "too old" message offers Genie\'s own Update', () => {
-    it('points at Toolchain > Update, and no longer at a command to run by hand', async () => {
-        const { CLAUDE_CLI_TOO_OLD } = await tooOld();
-        expect(CLAUDE_CLI_TOO_OLD).toContain('Update Claude Code to 2.1.296 or later');
-        expect(CLAUDE_CLI_TOO_OLD).toMatch(/Settings.*Toolchain.*Update/);
-        expect(CLAUDE_CLI_TOO_OLD).not.toContain('claude update');
+    it('has the button, which updates that program and starts the agent, and names no command or page to go to', async () => {
+        const { refusedStart, startFixOf } = await card(), { fixStart } = await import('../src/renderer/start-fix.js');
+        const failure = refusedStart({ code: 'unsupported_version', noToolRan: true, requiredVersion: '2.1.310', reportedVersion: '2.1.261' }, '');
+        expect(failure.words).not.toMatch(/claude update|Settings|Toolchain/);
+        const did: string[] = [];
+        const said = (what: string) => { did.push(what); return Promise.resolve({ ok: true as const }); };
+        const answer = await fixStart('a1', startFixOf(failure).fix, { restart: () => said('restart'), fresh: () => said('fresh'), signIn: () => said('sign in'), repair: () => { did.push('repair'); return Promise.resolve({} as never); }, switchOff: () => { did.push('switch off'); return Promise.resolve({} as never); }, act: (action) => { did.push(JSON.stringify(action)); return Promise.resolve({} as never); } });
+        expect([answer, did]).toEqual([{ ok: true }, [JSON.stringify({ kind: 'toolchain.update', tool: 'claude-code' }), 'restart']]);
     });
 });

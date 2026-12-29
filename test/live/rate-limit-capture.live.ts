@@ -78,7 +78,7 @@ export async function captureRateLimitTurns(options: CaptureOptions) {
                 catch (error) { fail(`provider stop: ${shortError(error)}`); }
             }
             if (report.sent !== 1 || report.turns !== 1 || report.outcome?.isError || report.outcome?.stopReason !== 'end_turn') fail('one successful real turn was not completed');
-            const stopped = report.stop?.empty === true && report.stop.verified === true && report.stop.survivors === 0;
+            const stopped = report.stop?.treeEmpty === true && report.stop.treeVerified === true && report.stop.treeSurvivors === 0;
             if (!stopped) { unsafeCleanup = true; fail('provider cleanup is unverified or survivors remain; second provider must not start'); }
             report.notices = notices.length;
             if (!notices.length) fail('no raw rate-limit notice was captured');
@@ -116,7 +116,7 @@ if (samePath) {
         const parent = resolve('artifacts', 'rate-limit-capture'); await mkdir(parent, { recursive: true });
         const directory = await mkdtemp(join(parent, 'run-'));
         const result = await captureRateLimitTurns({ directory, createDriver: realDriver });
-        for (const report of result.reports) console.log(`rate-limit-capture provider=${report.provider} turns=${report.turns} notices=${report.notices} bytes=${report.noticeBytes} stopVerified=${report.stop?.verified === true} failures=${report.failures.length}`);
+        for (const report of result.reports) console.log(`rate-limit-capture provider=${report.provider} turns=${report.turns} notices=${report.notices} bytes=${report.noticeBytes} stopVerified=${report.stop?.treeVerified === true} failures=${report.failures.length}`);
         console.log(`rate-limit-capture code=${result.code} failures=${result.failures.length} directory=${directory}`);
         process.exitCode = result.code;
         if (result.unsafeCleanup) process.exit(1); // Leave a bounded, failed VM job; never start a competing provider.

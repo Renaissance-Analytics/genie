@@ -28,7 +28,7 @@ const codeOf = (error: unknown): string | undefined => (error as NodeJS.ErrnoExc
 
 function namedFailure(file: string, error: unknown): Error {
     const code = codeOf(error);
-    return Object.assign(new Error(`could not write ${file}: ${code} after retrying; another program is holding it (${error instanceof Error ? error.message : String(error)})`), { code });
+    return Object.assign(new Error(`could not write ${file}: ${code} after retrying; another program is holding it (${error instanceof Error ? error.message : String(error)})`), { code, syscall: 'rename' });
 }
 
 export async function renameOver(temp: string, file: string, ports: AsyncPorts = {}): Promise<void> {

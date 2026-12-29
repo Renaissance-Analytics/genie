@@ -32,6 +32,8 @@ export type TakeOverLaunch = { readonly ok: true; readonly command: string; /** 
 export interface TakeOverLaunchPorts {
     /** What this one window is known by to Genie's server: its connection says it, not an id the model passes on. */
     readonly caller?: string;
+    /** Claude Code reads the person's own settings and none of the project's (Tynn #1192). */
+    readonly ownSettingsOnly?: boolean;
     /** The CLI's own file, found the way a session finds it, or `undefined`: its bare name. */
     readonly configured: (provider: string) => string | undefined;
     readonly lookup: Pick<ProviderProgramPorts, 'platform' | 'env' | 'isFile' | 'runs' | 'readText'>;
@@ -78,7 +80,9 @@ export async function takeOverLaunch(record: AgentRecord, ports: TakeOverLaunchP
         if (commandWord(place) === null || unsafeBatchArgument(program.file, [place]) !== null) { problems.push(`${place} has a character that cannot be given to ${program.file}`); continue; }
         try {
             const files = await privateFiles(place, key.server, ports);
-            return { ok: true, command: [...started, ...files.args.map(commandWord)].join(' '), ...(key.why === null ? {} : { noTynn: key.why }), ended: files.remove };
+            // Before the files: the last of those takes every word after it.
+            const sources = ports.ownSettingsOnly === true ? ['--setting-sources', 'user'] : [];
+            return { ok: true, command: [...started, ...sources, ...files.args.map(commandWord)].join(' '), ...(key.why === null ? {} : { noTynn: key.why }), ended: files.remove };
         } catch (error) { problems.push(`${place}: ${reasonOf(error)}`); }
     }
     return { ok: false, reason: `Take Over did not open: Genie found no folder for the private files Claude Code starts with. ${problems.join('; ')}.` };
