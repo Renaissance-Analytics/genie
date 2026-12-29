@@ -49,8 +49,8 @@ describe.each(Object.keys(each))('%s', (name) => {
         await show(<>{control}<HeldLine asks={[work]}>none here</HeldLine></>); const before = row().childElementCount;
         if (pressed) await act(async () => { row().querySelector('button')!.click(); });
         await waits(work);
-        expect(said().map((one) => [one.textContent, one.hasAttribute('data-held-line')])).toEqual([['Waits for the Node installCancel', true]]);
-        expect([row().childElementCount, row().textContent!.includes('none here')]).toEqual([before, false]);
+        expect(said().map((one) => [one.textContent, one.parentElement!.hasAttribute('data-held-line')])).toEqual([['Waits for the Node installCancel', true]]);
+        expect([row().childElementCount, row().querySelector('.invisible')?.textContent]).toEqual([before, 'none here']);
         await waits(null); expect([said().length, row().querySelector('[data-held-line]')!.textContent]).toEqual([0, 'none here']);
     });
 });

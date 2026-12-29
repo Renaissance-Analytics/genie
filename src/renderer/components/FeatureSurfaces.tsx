@@ -69,7 +69,7 @@ import { useAddress, useSend } from '../typed.js';
 import { AddKnowledgeForm, AddProcessForm, AddServiceForm, AddSiteForm } from './AddForms.js';
 import { RowIconButton, RowMenu } from './RowMenu.js';
 import { siteReach, type SiteReach } from '../../core/site-reach.js';
-import { engineChoiceActions, engineName, processActions, scheduledActions, sendAll, serviceActions, siteActions as siteRowActions, type RowAction, type SiteGuest } from './hosting-rows.js';
+import { engineChoiceActions, engineName, processActions, scheduledActions, sendAll, serviceActions, siteActions as siteRowActions, type RowAction, type RowActions, type SiteGuest } from './hosting-rows.js';
 import { workspaceLabel } from '../../core/workspace-label.js';
 import { flowReach } from '../../core/flow-reach.js';
 import { flowSummary } from '../../core/flow-canvas.js';
@@ -553,6 +553,7 @@ export function SiteRow({ site: s, editing, onAction, pending = null, refusal = 
                     {control('retry-refused', 'Retry', 'rotate-ccw', refusal.action, 'red')}
                 </span>
             ) : null}
+            <HeldLine className="-ml-3 min-w-0 flex-1 self-stretch" asks={asksOf(rowActions)} />
             {rowActions.primary.length + rowActions.menu.length === 0 ? null : (
                 <span className="ml-auto flex shrink-0 items-center gap-1.5">
                     {rowActions.primary.map((a) => control(a.id, a.label, a.icon, a.acts[0]!, undefined, a.disabled === true))}
@@ -688,6 +689,10 @@ export function HostingSurface({ data, onAction, onNavigate, adding: asked, onCl
     );
 }
 
+/** The press an action is, for the line of its row (HeldLine). */
+const askOf = (action: FeatureAction): HostAsk => pressOfFeature(action);
+const asksOf = (row: RowActions): HostAsk[] => [...row.primary, ...row.menu].flatMap((one) => one.acts.map(askOf));
+
 /**
  * THE FRONT DOOR'S LINES — each a fact with its fix beside it, shown ONLY when true (§4.5's signal
  * rule): Genie's CA read as untrusted (nothing while the store is still being read) and a declined hosts-file prompt
@@ -702,7 +707,7 @@ function FrontDoorLines({ frontDoor, onAction }: { frontDoor: FrontDoorStatus; o
         if (frontDoor.blocked) {
             return (
                 <div data-frontdoor-line="blocked" className="flex items-center gap-3 px-5 py-2 text-sm">
-                    <span className="flex-1">{frontDoor.reason}</span>
+                    <HeldLine className="min-w-0 flex-1" asks={[askOf({ kind: 'hosting.retryFrontDoor' })]}>{frontDoor.reason}</HeldLine>
                     <ActButton size="xs" type="button" className={button} ask={{ kind: 'hosting.retryFrontDoor' }} onAction={onAction}>Try again</ActButton>
                 </div>
             );
@@ -723,10 +728,10 @@ function FrontDoorLines({ frontDoor, onAction }: { frontDoor: FrontDoorStatus; o
         <>
             {due.length > 0 ? (
                 <div data-frontdoor-line="set-up" className="flex items-center gap-3 border-b border-[var(--border-1)] px-5 py-2 text-sm">
-                    <span>
+                    <HeldLine asks={[askOf({ kind: 'hosting.setUpReach' })]}>
                         Your sites work in Genie’s browser. Set up lets them open in your own browser too: it trusts Genie’s certificate and lists your sites in the hosts file, and your computer asks for permission once.
                         {due.map((d) => <span key={d} data-setup-due className="block text-[var(--fg-3)]">{d}</span>)}
-                    </span>
+                    </HeldLine>
                     <ActButton size="xs" type="button" icon="globe" className={button} title="Trust Genie’s certificate and add your sites to the hosts file, with one prompt" ask={{ kind: 'hosting.setUpReach' }} onAction={onAction}>Set up</ActButton>
                 </div>
             ) : null}
@@ -1024,7 +1029,7 @@ function DockerLine({ docker, onAction }: { docker: DockerView; onAction: Surfac
         : `${docker.reason}.`;
     return (
         <div data-services-docker={docker.why} className="flex items-center gap-2 border-b border-[var(--border-1)] px-5 py-2 text-sm text-[var(--warning)]">
-            <span>{said}</span>
+            <HeldLine className="min-w-0 flex-1" asks={[askOf({ kind: 'services.startDocker' })]}>{said}</HeldLine>
             <Acts><ActButton type="button" size="xs" color="blue" className="ml-auto shrink-0" data-action="services-start-docker" ask={{ kind: 'services.startDocker' }} onAction={onAction}>Start Docker</ActButton></Acts>
         </div>
     );
@@ -1086,6 +1091,7 @@ function ServicesPanel({ services, workspaces, onAction, onNavigate }: { service
                                     {i.active ? <Badge variant="soft" size="sm">active</Badge> : null}
                                     <span className="font-mono text-xs text-[var(--fg-4)]">127.0.0.1:{i.publishedPort}</span>
                                     {i.engine === 'custom' && i.image ? <span className="min-w-0 truncate font-mono text-xs text-[var(--fg-4)]">{i.image}</span> : null}
+                                    <HeldLine className="-ml-3 min-w-0 flex-1 self-stretch" asks={asksOf(acts)} />
                                     <Acts><span className="ml-auto flex shrink-0 items-center gap-1.5">
                                         {acts.primary.map((a) => <RowIconButton key={a.id} action={a} onRun={run} {...(a.id === 'open-inbox' ? { 'data-open-inbox': inbox ?? '' } : {})} />)}
                                         <RowMenu items={acts.menu} onRun={run} />
@@ -2042,7 +2048,7 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
                             <b className="font-semibold">{m.version}</b>
                             {advisory ? <Badge variant="soft" size="sm" color="red">{(m as { noFixes?: true }).noFixes ? 'no fixes' : 'security fix'}</Badge> : null}
                             {/* The room between the version and its buttons: what "Make default" or an update waits for stands there, and no row moves. Remove says it where its button is. */}
-                            <HeldLine className="flex-1" asks={[{ kind: 'toolchain.setDefault', lang, version: m.version }, ...(patch !== null ? [{ kind: INSTALL_KIND[lang], version: patch, consent: true, replaces: m.version }] : [])].map((ask) => pressOfFeature(ask as FeatureAction) as HostAsk)} />
+                            <HeldLine className="min-w-0 flex-1 self-stretch" asks={[{ kind: 'toolchain.setDefault', lang, version: m.version }, ...(patch !== null ? [{ kind: INSTALL_KIND[lang], version: patch, consent: true, replaces: m.version }] : [])].map((ask) => askOf(ask as FeatureAction))} />
                             {/* "Used by 2 sites" (Tynn #1062: "2 sites · Remove" read as one thing). */}
                             {pinned ? <span data-used-by={usedBy!.length} title={usedBy!.join(', ')} className="rounded bg-[var(--bg-3)] px-1.5 text-[11px] text-[var(--fg-2)]">{`Used by ${usedBy!.length === 1 ? usedBy![0] : `${usedBy!.length} sites`}`}</span> : null}
                             {patch !== null ? (
@@ -2071,7 +2077,7 @@ function LanguagePanel({ lang, view, kept, current, busy, check, working, onActi
                     )}
                     {view.system ? <b className="font-semibold">{view.system.version}</b> : null}
                     <Badge variant="soft" size="sm" color="zinc" className="inline-flex items-center gap-1"><Icon name="monitor" size="xs" />System</Badge>
-                    <HeldLine className="flex-1 text-[11px] text-[var(--fg-3)]" asks={[pressOfFeature({ kind: 'toolchain.setDefault', lang, version: null }) as HostAsk]}>{view.system ? null : 'none on this machine'}</HeldLine>
+                    <HeldLine className="min-w-0 flex-1 text-[11px] text-[var(--fg-3)]" asks={[askOf({ kind: 'toolchain.setDefault', lang, version: null })]}>{view.system ? null : 'none on this machine'}</HeldLine>
                 </li>
                 ) : null}
             </ul>
@@ -2193,6 +2199,8 @@ function PlaywrightBrowsers({ playwright, busy, onAction, refusals = [] }: { pla
     // Any version, typed (Tynn #846): a project pinned to an older Playwright gets its own set beside the others.
     const [chosen, setChosen] = useState('');
     const chosenAction = playwrightInstallChosen(chosen);
+    /** What the buttons below the list install: the line above says what one of them waits for. */
+    const installs = [{ version: null, browsers: ['chromium'] }, ...(newest !== null ? playwright.optional.map((b) => ({ version: newest, browsers: [b] })) : [])].map((what) => askOf({ kind: 'toolchain.installPlaywright', ...what, consent: true } as FeatureAction)).concat(chosenAction !== null ? [askOf(chosenAction)] : []);
     return (
         <section data-playwright-browsers={playwright.sets.length} className="border-b border-[var(--border-1)]">
             <div className="flex items-center gap-3 px-5 pt-3">
@@ -2200,7 +2208,7 @@ function PlaywrightBrowsers({ playwright, busy, onAction, refusals = [] }: { pla
                 <span data-playwright-size="" className="text-xs text-[var(--fg-3)]">{formatBytes(playwright.totalBytes)}</span>
                 <span data-playwright-stable={playwright.stable} className="text-xs text-[var(--fg-3)]">Stable: {playwright.stable}</span>
             </div>
-            <p className="px-5 py-1 text-xs text-[var(--fg-3)]">One install for every workspace and worktree, kept by Genie: it installs the stable version, and each version a project pins, by itself. <span className="font-mono">{playwright.browsersPath}</span></p>
+            <p className="px-5 py-1 text-xs text-[var(--fg-3)]"><HeldLine className="block" asks={installs}>One install for every workspace and worktree, kept by Genie: it installs the stable version, and each version a project pins, by itself. <span className="font-mono">{playwright.browsersPath}</span></HeldLine></p>
             {refusals.map((r) => (
                 <p key={r.version ?? 'latest'} data-playwright-refusal={r.version ?? 'latest'} className="px-5 py-1 text-xs text-[var(--danger)]">{r.reason}</p>
             ))}
@@ -2209,7 +2217,7 @@ function PlaywrightBrowsers({ playwright, busy, onAction, refusals = [] }: { pla
                     <li key={s.version} data-playwright-version={s.version} className="flex flex-wrap items-center gap-3 px-5 py-2 text-sm">
                         <span className="font-medium">Playwright {s.version}</span>
                         {s.version === playwright.stable ? <span data-playwright-stable-set={s.version} className="rounded bg-[var(--bg-3)] px-1.5 text-[11px] text-[var(--fg-2)]">stable</span> : null}
-                        <span className="text-xs text-[var(--fg-3)]">{s.browsers.join(', ')}</span>
+                        <HeldLine className="min-w-0 flex-1 text-xs text-[var(--fg-3)]" asks={(!s.ready ? [s.version] : s.version === newest && outdated && playwright.latest !== null ? [playwright.latest] : []).map((version) => askOf({ kind: 'toolchain.installPlaywright', version, browsers: s.browsers, consent: true }))}>{s.browsers.join(', ')}</HeldLine>
                         {!s.ready ? (
                             <ActButton size="xs" type="button" data-playwright-reinstall={s.version} disabled={busy} className="ml-auto shrink-0 text-[13px]" ask={{ kind: 'toolchain.installPlaywright', version: s.version, browsers: s.browsers, consent: true }} onAction={onAction}>Its browsers are gone: install again</ActButton>
                         ) : s.version === newest && outdated && playwright.latest !== null ? (
@@ -2290,10 +2298,10 @@ function MachinePathCard({ mp, busy, onAction, refusal }: { mp: NonNullable<NonN
         // button that names what it does. Where it is set, and what it adds, are the button's tooltip, never text.
         <section data-machine-path={mp.applied ? 'on' : 'off'} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3.5 py-2.5 text-sm">
             <Icon name="square-terminal" size="sm" className="shrink-0 text-[var(--fg-3)]" />
-            <span className="min-w-0 flex-1 basis-48">
+            <HeldLine className="min-w-0 flex-1 basis-48" asks={[true, false].map((apply) => askOf({ kind: 'toolchain.machinePath', apply, ...(apply ? { consent: true } : {}) } as FeatureAction))}>
                 {mp.applied ? 'Terminals outside Genie use these versions too.' : "Only Genie's own terminals and agents use these versions."}
                 {mp.applied && mp.missing ? ' Not Composer yet.' : null}
-            </span>
+            </HeldLine>
             {/* Tynn #1396: turned on before Genie had a Composer of its own. Never added without this press. */}
             {mp.applied && mp.missing ? (
                 <ActButton size="sm" type="button" color="blue" data-machine-path-add="" disabled={busy} title={`Adds ${mp.missing.join(', ')} to the front of ${mp.where.join(', ')}; nothing else changes`} ask={{ kind: 'toolchain.machinePath', apply: true, consent: true }} onAction={onAction}>

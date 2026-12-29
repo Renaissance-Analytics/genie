@@ -144,8 +144,14 @@ export function HeldLine({ asks, className = '', children }: { asks: readonly Ho
     const listed = (ask: HostAsk) => heldUp(work.listed(ask.action, ask.of ?? '', at));
     useLayoutEffect(() => { const gone = asks.map((ask, i) => work.carry(keys[i]!, () => listed(ask) !== null)); return () => { for (const go of gone) go(); }; }, [keys.join('|')]);
     const held = asks.flatMap((ask) => listed(ask) ?? [])[0] ?? null;
-    if (held === null) return <span data-held-line="" className={className}>{children}</span>;
-    return <span data-held-line="" data-work-held={held.waits !== undefined ? 'waits' : 'late'} role="status" className={`${className} flex min-w-0 items-center gap-2 text-xs [&>button]:-my-1.5 [&>span]:truncate`}><HeldUp held={held} /></span>;
+    if (held === null) return <span data-held-line="" className={`relative ${className}`}>{children}</span>;
+    // What stood there keeps its room, unseen: neither the height nor the width of the line changes, however long either text is.
+    return (
+        <span data-held-line="" className={`relative ${className}`}>
+            <span className="invisible">{children}</span>
+            <span data-work-held={held.waits !== undefined ? 'waits' : 'late'} role="status" className="absolute inset-0 flex min-w-0 items-center gap-2 text-xs [&>button]:-my-1.5 [&>span]:truncate"><HeldUp held={held} /></span>
+        </span>
+    );
 }
 
 /** "Waits for the PHP install", with its way back; or that it has not answered. Stop where it can be ended; alone while it goes as it should. */
