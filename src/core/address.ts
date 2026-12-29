@@ -196,6 +196,7 @@ function addressOfPage(r: Route, internal: string, ctx: AddressContext): string 
             if (range) params.set('range', range);
             if (r.at) params.set('at', r.at);
             if (r.layout === 'turns') params.set('layout', 'turns');
+            if (r.helper) params.set('helper', r.helper);
             const sub = r.tab === 'stream' ? '' : `/${r.tab}`;
             if (agent.workspaceId === OS_WORKSPACE) return withQuery(`${ws}/genie${sub}`, params);
             const slug = slugIn(ctx, agent.workspaceId);
@@ -268,7 +269,7 @@ function routeOfPage(address: string, ctx: AddressContext): string | null {
     const agentRoute = (agent: AddressAgent, tab: string | undefined): string | null => {
         if (tab !== undefined && !AGENT_TABS.includes(tab)) return null;
         const p = new URLSearchParams({ tab: tab ?? 'stream' });
-        for (const n of ['lane', 'range', 'at', 'layout']) { const v = params.get(n); if (v !== null) p.set(n, v); }
+        for (const n of ['lane', 'range', 'at', 'layout', 'helper']) { const v = params.get(n); if (v !== null) p.set(n, v); }
         return `genie://agent/${agent.id}?${p.toString()}`;
     };
     if (second === undefined) return null;

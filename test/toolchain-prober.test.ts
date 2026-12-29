@@ -1,3 +1,4 @@
+import './helpers/language-lists.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { platformArgv } from '../src/core/toolchain.js';
 import { shouldCheckUpdates } from '../src/core/toolchain-indexes.js';
@@ -155,7 +156,7 @@ describe('the "latest" lookup (latestIndex)', () => {
     // Tynn #1241: `npm outdated -g` named only what npm had installed AND was behind; a CLI from its vendor's installer, or a current one, read unknown.
     it.each(['win32', 'linux'] as const)('on %s claude-code and codex are read from the npm registry, and npm is never run', async (platform) => {
         const asked: string[] = [];
-        const latest = latestIndex({ run: noRun, fetchJson: async (url) => { asked.push(url); return { version: REGISTRY[url] }; }, fetchText: noFetch, platform, packageManager: async () => null });
+        const latest = latestIndex({ run: noRun, fetchJson: async (url) => { asked.push(url); return { version: REGISTRY[url] }; }, fetchText: noFetch, platform, packageManager: async () => null, languages: async () => undefined });
         expect(await latest('claude-code')).toEqual({ version: '2.2.0', source: 'npm registry' });
         expect(await latest('codex')).toEqual({ version: '0.41.0', source: 'npm registry' });
         expect(asked).toEqual(Object.keys(REGISTRY));
@@ -164,12 +165,12 @@ describe('the "latest" lookup (latestIndex)', () => {
     it('winget is a real .exe: on win32 a package-managed tool asks winget directly, not through cmd.exe, and only reads', async () => {
         const calls: Array<[string, readonly string[]]> = [];
         const run: CommandRunner = async (binary, args) => { calls.push([binary, [...args]]); return { stdout: '', exitCode: 0 }; };
-        await latestIndex({ run, fetchJson: noFetch, fetchText: noFetch, platform: 'win32', packageManager: async () => 'winget' })('git');
+        await latestIndex({ run, fetchJson: noFetch, fetchText: noFetch, platform: 'win32', packageManager: async () => 'winget', languages: async () => undefined })('git');
         expect(calls).toEqual([['winget', ['list', '--id', 'Git.Git', '--exact', '--source', 'winget', '--accept-source-agreements']]]);
     });
 
     it('a source that cannot be asked (offline, winget absent) is the honest null — never a crash', async () => {
-        const latest = latestIndex({ run: noRun, fetchJson: noFetch, fetchText: noFetch, platform: 'win32', packageManager: async () => 'winget' });
+        const latest = latestIndex({ run: noRun, fetchJson: noFetch, fetchText: noFetch, platform: 'win32', packageManager: async () => 'winget', languages: async () => undefined });
         for (const tool of ['claude-code', 'git', 'composer', 'cargo', 'npm', 'docker', 'go', 'python']) expect(await latest(tool), tool).toBeNull();
     });
 });

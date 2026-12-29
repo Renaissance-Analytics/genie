@@ -180,10 +180,12 @@ describe('the capability table', () => {
         for (const method of ['agents.switchOffCodexEntry', 'agents.putBackCodexEntry'] as const) { expect(capabilityOf(method)).toBe('write'); expect(AGENT_SCOPED_METHODS).toContain(method); }
         // 235 with `projectJson.write` (local, main's own client only: what a window's passes put into a project.json, Tynn #1370).
         expect(capabilityOf('projectJson.write')).toBe('local');
-        // 236 with an agent's name (Tynn #1277): a write, agent-scoped, with full control.
+        // 236 with `activityLog.clear` (rows off a person's own Activity list, Tynn #1481): a read, as `activityLog.see` is.
+        expect(capabilityOf('activityLog.clear')).toBe('read');
+        // 237 with an agent's name (Tynn #1277): a write, agent-scoped, with full control.
         expect(capabilityOf('agents.rename')).toBe('write');
         expect(AGENT_SCOPED_METHODS).toContain('agents.rename');
-        expect(REMOTE_METHODS.length).toBe(236);
+        expect(REMOTE_METHODS.length).toBe(237);
         for (const [m, is] of [['compliance.scope', 'read'], ['compliance.record', 'read'], ['compliance.answer', 'write'], ['compliance.reviews', 'read'], ['compliance.report', 'read'], ['compliance.guides', 'read'], ['compliance.run', 'write'], ['compliance.stop', 'write']] as const) {
             expect(capabilityOf(m)).toBe(is);
             expect(WORKSPACE_SCOPED_METHODS).toContain(m);

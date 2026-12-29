@@ -19,6 +19,8 @@
  * The OLD versions are fixtures. PHP 8.4.24 is archived, and windows.php.net publishes no checksum for archived builds
  * (the very thing #1306 found), so the fixture zip is unverified — it is never served, only asked for `php -v`.
  */
+import { isFeedLang } from '../../src/core/language-releases.js';
+import { liveVersions } from '../../scripts/live-languages.js';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
@@ -156,6 +158,7 @@ async function updateOne(lang: LanguageTool): Promise<void> {
     const from = await oldVersion(lang);
     const started = Date.now();
     console.log(`  before: ${answers(lang)}`);
+    if (isFeedLang(lang)) await liveVersions(lang);
     const choices = updateChoices(lang, from);
     const target = choices.patch ?? choices.upgrade;
     console.log(`  offered: patch ${choices.patch ?? '—'}, upgrade ${choices.upgrade ?? '—'}; target ${target}`);

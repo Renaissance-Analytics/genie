@@ -171,6 +171,14 @@ describe('processes: add and remove wait for the person', () => {
         expect(book.kept()).toEqual([expect.objectContaining({ workspaceId: 'example', name: 'queue', wanted: true })]);
     });
 
+    it('is kept with the agent that added it, and a person’s has none (Tynn #1439)', async () => {
+        const pending = call('t-example', { action: 'add', name: 'queue', command: 'php artisan queue:work' });
+        services.approvals.resolve((await asked()).id, 'allow');
+        await pending;
+        await keep('example', 'watcher');
+        expect(book.kept().map((k) => [k.name, k.by])).toEqual([['queue', callers['t-example']!.agentId], ['watcher', undefined]]);
+    });
+
     it('a DENIED add creates nothing: no pty, nothing kept, nothing written', async () => {
         const pending = call('t-example', { action: 'add', name: 'queue', command: 'php artisan queue:work' });
         services.approvals.resolve((await asked()).id, 'deny');

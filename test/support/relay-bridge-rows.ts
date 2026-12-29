@@ -202,6 +202,7 @@ export const FAMILIES: Record<string, readonly Row[]> = {
     'the activity history': [
         row('activityLog.list', 'allow'),
         row('activityLog.see', 'allow', [{ all: true }]),
+        row('activityLog.clear', 'allow', [{ ids: ['cue_1'] }]),
     ],
     // The councils (Tynn #867) hold what agents of other workspaces proposed and voted.
     'the councils': [

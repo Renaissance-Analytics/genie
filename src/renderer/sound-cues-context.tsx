@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react';
+import type { ActivityCleared } from '../core/activity-log.js';
 import { waitsOnPerson, type DeckItem } from '../core/deck.js';
 import { NO_CUES, type CueNames, type SoundCue, type SoundCues } from '../core/sound-cues.js';
 
@@ -38,8 +39,8 @@ export interface SoundCuesView {
     readonly handledOf?: ((deckId: string) => CueHandled | null) | undefined;
     /** Mark a chip's cues seen, where it is shown (the Deck's rule: cleared without navigating). */
     readonly onSee?: ((ids: readonly string[]) => void) | undefined;
-    /** Mark every cue seen. */
-    readonly onSeeAll?: (() => void) | undefined;
+    /** Take these off the person's Activity list (Tynn #1481): asked of the host, whose answer the button shows. */
+    readonly onClear?: ((ids: readonly string[]) => Promise<ActivityCleared>) | undefined;
 }
 
 export const NO_SOUND_CUES: SoundCuesView = Object.freeze({ cues: NO_CUES, osAgentId: null });

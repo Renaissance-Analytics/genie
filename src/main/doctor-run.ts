@@ -12,6 +12,7 @@ import type { ProcessTree } from '../core/process-tree.js';
 import { workspaceDisplayName } from '../core/workspace-name.js';
 import { AccountsHost } from './accounts-host.js';
 import { AgentChats } from './agent-chats.js';
+import { ChatDates, claudeRetentionFiles } from './chat-dates.js';
 import { AttentionStore } from './attention-store.js';
 import { askAndWait } from './doctor-mcp.js';
 import { genieToolDeps } from './genie-tool-deps.js';
@@ -129,7 +130,13 @@ export class DoctorRun {
             const book = await AccountsHost.open({ root: home, legacyHomes: legacyProviderHomes() });
             // The agent's chat is where its CLI looks for it here too (Tynn #1244). Beside a running Genie no folder is set aside: this
             // cannot see what runs in it.
+            // Only the chat this goes on with (Tynn #1286); the others' dates are the host's.
+            const dates = new ChatDates({
+                store: () => book.chatPlaces('claude').store, agents: () => [], log: () => {},
+                retention: () => claudeRetentionFiles([legacyProviderHomes().claude, ...book.list().flatMap((a) => (a.provider === 'claude' && a.configDir !== undefined ? [a.configDir] : []))]),
+            });
             const chats = new AgentChats({
+                fresh: (id) => { void dates.before(id); },
                 places: (provider) => book.chatPlaces(provider),
                 join: (account, free) => { if (account.configDir !== undefined) (account.provider === 'codex' ? book.prepareCodexDir(account.configDir, free) : book.prepareClaudeDir(account.configDir, free)); },
                 log: () => {},

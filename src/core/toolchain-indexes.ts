@@ -1,4 +1,4 @@
-import { compareVersions } from './toolchain.js';
+import { compareVersions, type PackageManager } from './toolchain.js';
 
 /**
  * WHERE "LATEST" COMES FROM — pure parsers over what each source actually returns.
@@ -19,21 +19,12 @@ export interface Latest {
     readonly product?: string;
 }
 
-interface NodeIndexEntry {
-    version?: unknown;
-    lts?: unknown;
-}
-
-export function latestFromNodeIndex(index: unknown, options: { major?: number } = {}): Latest | null {
-    if (!Array.isArray(index)) return null;
-    const candidates = (index as NodeIndexEntry[])
-        .filter((e) => typeof e.version === 'string' && typeof e.lts === 'string' && e.lts.length > 0)
-        .map((e) => (e.version as string).replace(/^v/, ''))
-        .filter((v) => /^\d+\.\d+\.\d+$/.test(v))
-        .filter((v) => options.major === undefined || Number(v.split('.')[0]) === options.major)
-        .sort((a, b) => compareVersions(b, a));
-    return candidates.length > 0 ? { version: candidates[0]!, source: 'nodejs.org index (LTS)' } : null;
-}
+/**
+ * THIS COPY HAS NO SOURCE (Tynn #984): it is not its package manager's, and nobody else is asked for it. Not `null`, which is a source
+ * that did not answer: asking that one again can help, and this never does.
+ */
+export const NO_SOURCE = { none: true } as const;
+export type Newest = Latest | typeof NO_SOURCE;
 
 export function phpLatestFromReleases(releases: unknown, options: { major?: number; minor?: number } = {}): Latest | null {
     if (typeof releases !== 'object' || releases === null) return null;
@@ -89,6 +80,27 @@ export function wingetRow(output: string, packageId: string): PackageRow | null 
     return null;
 }
 
+/** winget's "no installed package found matching input criteria". */
+const WINGET_HAS_IT_NOT = 0x8a150014;
+/**
+ * Whether the package manager SAID that it did not install this (Tynn #984). Anything else it answers, or an error, is no answer to that:
+ * winget has a code of its own, brew an empty list, apt "(none)" or nothing at all (it lists each package that is installed), rpm a sentence.
+ */
+export function notInstalledBy(manager: Exclude<PackageManager, 'pacman'>, said: { readonly stdout: string; readonly exitCode: number }): boolean {
+    switch (manager) {
+        case 'winget': return said.exitCode >>> 0 === WINGET_HAS_IT_NOT;
+        case 'apt': return said.exitCode === 0 && (said.stdout.trim() === '' || /^\s*Installed:\s*\(none\)/m.test(said.stdout));
+        case 'dnf': return said.exitCode !== 0 && said.stdout.includes('is not installed');
+        case 'brew':
+            try {
+                const { formulae, casks } = JSON.parse(said.stdout) as { formulae?: Array<{ installed?: unknown[] }>; casks?: Array<{ installed?: string | null }> };
+                return formulae?.[0]?.installed?.length === 0 || casks?.[0]?.installed === null;
+            } catch {
+                return false;
+            }
+    }
+}
+
 /** `brew info --json=v2 <name>`: a formula's stable version, or a cask's (`4.51.0,205023`: version, build). */
 export function brewRow(json: string): PackageRow | null {
     try {
@@ -136,24 +148,10 @@ export function composerLatest(versions: unknown): Latest | null {
     return newest(field((versions as { stable?: unknown } | null)?.stable, 'version'), 'getcomposer.org');
 }
 
-/** Rust's stable channel, the list rustup itself updates from. Cargo's version is Rust's: one release, one number. */
-export const RUST_STABLE_CHANNEL = 'https://static.rust-lang.org/dist/channel-rust-stable.toml';
+/** What Rust's stable channel names (rust-versions.ts RUST_STABLE_CHANNEL). Cargo's version is Rust's: one release, one number. */
 export function rustLatest(channel: string): Latest | null {
     const version = /^\[pkg\.rustc\]\s*version = "(\d+\.\d+\.\d+)[ "]/m.exec(channel)?.[1];
     return version ? { version, source: 'rust-lang.org' } : null;
-}
-
-/** go.dev's list of what it serves now: stable releases only. */
-export const GO_CURRENT = 'https://go.dev/dl/?mode=json';
-export function goLatest(releases: unknown): Latest | null {
-    return newest(field(releases, 'version').map((v) => v.replace(/^go/, '')), 'go.dev');
-}
-
-/** python.org's releases (`name`: "Python 3.13.15"), read for one line, or all of them. */
-export const PYTHON_RELEASES = 'https://www.python.org/api/v2/downloads/release/?version=3&is_published=true&pre_release=false';
-export function pythonLatest(releases: unknown, line: string | null): Latest | null {
-    const versions = field(releases, 'name').map((n) => n.replace(/^Python /, ''));
-    return newest(versions.filter((v) => line === null || v.startsWith(`${line}.`)), 'python.org');
 }
 
 /** The registry URL of a package's latest version, or null when the name is not one the registry could hold. */

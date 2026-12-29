@@ -37,9 +37,11 @@ if [ "${MOBILE_PROOF:-}" = confirm ]; then
     echo "=== screen: $(hyprctl monitors | grep -E 'x[0-9]+@' | head -1 | xargs) $(hyprctl monitors | grep scale | xargs)"
 fi
 
-echo "=== npm ci + build"
-npm ci --no-audit --no-fund >/tmp/npmci.log 2>&1 || { tail -30 /tmp/npmci.log; exit 1; }
-npm run build >/tmp/build.log 2>&1 || { tail -40 /tmp/build.log; exit 1; }
+# MOBILE_PROOF_BUILT=1: this tree is installed and built already (the phone rows of scripts/ci/linux.sh).
+if [ "${MOBILE_PROOF_BUILT:-}" != 1 ]; then
+    npm ci --no-audit --no-fund >/tmp/npmci.log 2>&1 || { tail -30 /tmp/npmci.log; exit 1; }
+    npm run build >/tmp/build.log 2>&1 || { tail -40 /tmp/build.log; exit 1; }
+fi
 npm i --no-save --no-audit --no-fund playwright-core@1 >/tmp/pw.log 2>&1 || { tail -20 /tmp/pw.log; exit 1; }
 CHROMIUM="$(command -v chromium || command -v chromium-browser || true)"
 [ -n "$CHROMIUM" ] || { echo "no chromium in the VM"; exit 1; }

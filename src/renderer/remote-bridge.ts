@@ -1,6 +1,7 @@
 import type { ApprovalAnswered } from '../core/approval-answering.js';
 import type { AnswerReply, GuidesReply, RecordReply, ReportReply, ReviewsReply, RunReply, ScopeReply } from '../core/compliance-view.js';
 import type { ActivityFeed } from '../core/activity-feed.js';
+import type { ActivityCleared } from '../core/activity-log.js';
 import { SHARED_SITES_EVENT, type SharedSitesAnswer } from '../core/shared-sites.js';
 import { hasFullControl } from '../core/full-control.js';
 import { fillDeferredVisuals, type VisualPartAnswer, type VisualPostOnWire } from '../core/question-visual-parts.js';
@@ -670,11 +671,12 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
          * THE ACTIVITY HISTORY (Tynn #1139): genie-host's log, read whole as this person has it, and what this person saw,
          * posted. The host says it changed (this machine's windows on their own channel); the window reads it again, and
          * once as it binds, so a window that reconnected to a restarted host reads what that host kept. A host that cannot
-         * answer (an older one says `unsupported`) is no history, and nothing is seen.
+         * answer (an older one says `unsupported`) is no history, and nothing is seen; a clear is refused in words, and the rows stay.
          */
         activityLog: {
             list: async () => { const r = await call('activityLog.list'); return r.ok && Array.isArray(r.value) ? (r.value as SoundCues) : null; },
             see: async (what) => { const r = await call('activityLog.see', what); return r.ok && r.value === true; },
+            clear: (ids) => answer<ActivityCleared>('activityLog.clear', { ids }),
             subscribe: (onChange) => {
                 let live = true;
                 const off = on(local ? LOCAL_EVENTS.activityLog : ACTIVITY_LOG_EVENT, () => { if (live) onChange(); });
