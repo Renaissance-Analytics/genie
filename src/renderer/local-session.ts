@@ -20,7 +20,7 @@ export type WorkspaceProtocolKey = 'listRepos' | 'addRepo' | 'removeRepo' | 'rem
     | 'hibernate' | 'wake' | 'remove';
 type Workspaces = GenieBridge['workspaces'];
 type Agents = GenieBridge['agents'];
-type HostFamily = Required<Pick<GenieBridge, 'updates' | 'tynnRecheck' | 'activity' | 'activityLog' | 'councils' | 'compliance' | 'access' | 'onHeadroom' | 'accountRetry' | 'accounts' | 'accountsAct' | 'dismissSwitchOffer' | 'marketplace' | 'gapps' | 'crashReport' | 'chooseProviderProgram' | 'scratchTerminal'>>;
+type HostFamily = Required<Pick<GenieBridge, 'updates' | 'tynnRecheck' | 'activity' | 'activityLog' | 'councils' | 'compliance' | 'access' | 'onHeadroom' | 'accountRetry' | 'accounts' | 'accountsAct' | 'keepAccountKey' | 'dismissSwitchOffer' | 'marketplace' | 'gapps' | 'crashReport' | 'chooseProviderProgram' | 'scratchTerminal'>>;
 type Refusal = { ok: false; reason: string };
 type Connected = { ok: true } | Refusal;
 
@@ -388,6 +388,8 @@ export function localSession(port: LocalFramePort | undefined): { control: Local
         // The account chips (Tynn #895), as the IPC answered them: nothing known while the link is down, its words, false.
         accounts: async () => { const r = await requestBridge((bridge) => bridge.accounts!()); return r !== null && 'ok' in r ? null : r; },
         accountsAct: (action) => requestBridge((bridge) => bridge.accountsAct!(action)),
+        // An API key never waits for the link (Tynn #1452): it would be sent after the form it was typed in was closed.
+        keepAccountKey: async (request, key) => (client && state.phase === 'ready' ? client.bridge.keepAccountKey!(request, key) : { ok: false, reason: state.reason ?? LINK_DOWN }),
         dismissSwitchOffer: async (id) => (await requestBridge((bridge) => bridge.dismissSwitchOffer!(id))) === true,
         agents: {
             restart: (id, kind) => requestAgent((agents) => agents.restart(id, kind)),

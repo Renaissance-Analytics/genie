@@ -115,6 +115,7 @@ describe('a press the host never answered ends when the host shows its outcome',
         'accounts.switch': [{ accounts: [{ id: 'a', label: 'One', active: false }] }, { accounts: [{ id: 'a', label: 'One', active: true }] }],
         'accounts.read-usage': [{ accounts: [{ id: 'a', label: 'One', active: false }] }, { accounts: [{ id: 'a', label: 'One', active: false, usage: { state: 'reading' } }] }],
         'accounts.test': [{ accounts: [{ id: 'a', label: 'One', active: false }] }, { accounts: [{ id: 'a', label: 'One', active: false, test: { state: 'running' } }] }],
+        'accounts.keep-key': [{ accounts: [] }, { accounts: [{ id: 'x', label: 'One', active: false }] }],
         'accounts.dismiss-offer': [{ offers: [{ id: 'a' }] }, { offers: [] }],
         'flow.stop': [{ flows: [{ flowId: 'a', at: '1' }] }, { flows: [{ flowId: 'a', at: '2' }] }],
         'mcp.retry': [{ mcp: { trying: true } }, { mcp: { trying: false } }],
@@ -129,7 +130,8 @@ describe('a press the host never answered ends when the host shows its outcome',
 
     it.each(Object.entries(ENDS) as [HostActionName, readonly [HostSays, HostSays]][])('%s: its outcome ends it; the same said again, another one’s, or nothing said, does not', (action, [before, now]) => {
         // An agent is mounted by its workspace and name: it has no id before.
-        const of = (id: string) => (action === 'agent.mount' ? `ws/${id}` : id);
+        // An account being added goes by the name it was given: it has no id before either (Tynn #1452).
+        const of = (id: string) => (action === 'agent.mount' ? `ws/${id}` : action === 'accounts.keep-key' ? `add ${id === 'a' ? 'One' : 'Other'}` : id);
         expect(pressOver(action, of('a'), before, now)).toBe(true);
         expect(pressOver(action, of('a'), before, before)).toBe(false);
         // Pressed while it already read so: that is not this press's outcome.

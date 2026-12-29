@@ -80,9 +80,16 @@ export const HOST_ACTIONS = {
     // It costs each time (Tynn #752). Answered at once; under way until the turn has ended.
     'accounts.test': progress,
     'accounts.switch': answer,
+    // Asked again it is a second account with that key (Tynn #1452).
+    'accounts.keep-key': answer,
+    // Asked again it puts the same key where the first one did: safe.
+    'accounts.replace-key': check,
+    'accounts.check-key': check,
     'accounts.open-sign-in': check,
     // Under way until the program is there; pressed again meanwhile it is the same install.
     'accounts.install-program': opening,
+    // Asked again it finds what the first one wrote (Tynn #1462).
+    'accounts.set-up-profile': check,
     // An entry of a .codex/config.toml that Genie switched off (Tynn #1246).
     // Asked again it is "back already", and nothing is written: safe.
     'codex.put-back': check,
@@ -103,6 +110,8 @@ export const HOST_ACTIONS = {
     'repo.locate': check,
     // Set again to the same, it is the same. `of` is the setting's key.
     'setting.save': check,
+    // Asked again with the same folder it is there already: safe.
+    'workspace.locate': check,
     'toolchain.check': check,
     // Each asked again finds it done: the line is out already, the newest is there already, Genie's versions are on the PATH (Tynn #1396).
     'toolchain.composer-alias': check,

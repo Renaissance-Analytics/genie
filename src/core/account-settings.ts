@@ -2,7 +2,7 @@ import { followProvider, isFollowMode, knownParts, type FollowMode, type FollowP
 import type { PerUseQuestion } from './account-payment.js';
 import type { AccountView } from './accounts-view.js';
 import { markOf } from './at-work.js';
-import { cloudPlaceOf, type CloudPlace } from './cloud-accounts.js';
+import { awsSetUpOf, cloudPlaceOf, type AwsSetUp, type CloudPlace } from './cloud-accounts.js';
 import type { HostActionName } from './host-actions.js';
 
 /** A switch pressed on the way back (Tynn #1428): no agent is cut for it. Absent: a switch like any other. */
@@ -40,11 +40,15 @@ export type AccountsAction =
      */
     | { readonly kind: 'use-another'; readonly method: 'subscription' | 'console'; /** Absent: Claude (Tynn #1190). */ readonly provider?: 'codex'; readonly label?: string; readonly activate?: false; readonly perUse?: true }
     /** Tynn #752: a Claude account on somebody's cloud, by the names of the place alone; signed in by that provider's own program. */
-    | { readonly kind: 'add-cloud'; readonly label: string; readonly place: CloudPlace; readonly activate?: false; readonly perUse?: true }
+    | { readonly kind: 'add-cloud'; readonly label: string; readonly place: CloudPlace; /** Its AWS profile is set up first (Tynn #1462). */ readonly setUp?: AwsSetUp; readonly activate?: false; readonly perUse?: true }
+    /** Tynn #1462: the AWS profile a sign-in did not find, set up from these names; the sign-in goes on after. By that failure's key. */
+    | { readonly kind: 'set-up-profile'; readonly key: string; readonly setUp: AwsSetUp }
     /** Tynn #752: the program a sign-in did not find, through the Toolchain; the sign-in goes on once it is there. By that failure's key. */
     | { readonly kind: 'install-program'; readonly key: string }
-    /** Tynn #752: one small paid turn on a cloud account, to see that it works. */
+    /** Tynn #752: one small paid turn on a cloud account, or on one with an API key (Tynn #1452), to see that it works. */
     | { readonly kind: 'test-account'; readonly id: string }
+    /** Tynn #1452: ask the keychain again whether that account's key can be read. The key itself has a call of its own (account-key.ts). */
+    | { readonly kind: 'check-key'; readonly id: string }
     /**
      * Tynn #1084: read the provider's accounts' usage. From the panel opening (and every 5 min while open): each account under
      * the probe's 15-min rules. With an id and `manual` ("Check usage now"): that account, at once.
@@ -79,6 +83,8 @@ export function pressOf(action: AccountsAction): { readonly action: HostActionNa
         case 'open-sign-in': return { action: 'accounts.open-sign-in', of: action.id };
         // The key of what failed has the account's name in it.
         case 'install-program': return { action: 'accounts.install-program', of: markOf(action.key) };
+        case 'set-up-profile': return { action: 'accounts.set-up-profile', of: markOf(action.key) };
+        case 'check-key': return { action: 'accounts.check-key', of: action.id };
         case 'cancel-sign-in': return { action: 'accounts.cancel-sign-in', of: action.id };
         // Which question the code answers; never the code.
         case 'submit-code': return { action: 'accounts.send-code', of: action.requestId };
@@ -105,7 +111,8 @@ export const SWITCH_OFFER_WINDOW_CHOICES: ReadonlyArray<{ value: '5h' | 'weekly'
 ];
 
 /** Why an account cannot be forgotten now, or `null` when it can. The host says the same words when it refuses. */
-export function forgetRefusal(account: Pick<AccountView, 'active' | 'label'>): string | null {
+export function forgetRefusal(account: Pick<AccountView, 'active' | 'label' | 'method'>): string | null {
+    if (account.active && account.method === 'key') return `Your agents use ${account.label}. Switch to another account first, then remove it.`;
     return account.active ? `${account.label} is signed in. Switch to another account first, then forget it.` : null;
 }
 
@@ -121,9 +128,15 @@ export function accountsActionOf(value: unknown): AccountsAction | null {
     }
     if (v['kind'] === 'add-cloud') {
         const label = typeof v['label'] === 'string' ? v['label'].trim() : '', place = cloudPlaceOf(v['place']);
-        return label === '' || place === null ? null : { kind: 'add-cloud', label, place, ...(v['activate'] === false ? { activate: false as const } : {}), ...yes };
+        const setUp = v['setUp'] === undefined ? undefined : awsSetUpOf(v['setUp']);
+        if (setUp === null || (setUp !== undefined && place?.kind !== 'bedrock')) return null;
+        return label === '' || place === null ? null : { kind: 'add-cloud', label, place, ...(setUp ? { setUp } : {}), ...(v['activate'] === false ? { activate: false as const } : {}), ...yes };
     }
     if (v['kind'] === 'install-program') return typeof v['key'] === 'string' && v['key'] !== '' ? { kind: 'install-program', key: v['key'] } : null;
+    if (v['kind'] === 'set-up-profile') {
+        const setUp = awsSetUpOf(v['setUp']);
+        return typeof v['key'] === 'string' && v['key'] !== '' && setUp !== null ? { kind: 'set-up-profile', key: v['key'], setUp } : null;
+    }
     if (v['kind'] === 'submit-code') {
         // A code is one short line: anything else is not a code, and is never handed on.
         const code = typeof v['code'] === 'string' ? v['code'].trim() : '';
@@ -152,7 +165,7 @@ export function accountsActionOf(value: unknown): AccountsAction | null {
         return { kind: 'read-usage', provider: v['provider'], ...id, ...('id' in id && v['manual'] === true ? { manual: true as const } : {}) };
     }
     if (typeof v['id'] !== 'string' || v['id'] === '') return null;
-    if (v['kind'] === 'sign-in' || v['kind'] === 'open-sign-in' || v['kind'] === 'cancel-sign-in' || v['kind'] === 'sign-out' || v['kind'] === 'test-account') return { kind: v['kind'], id: v['id'] };
+    if (v['kind'] === 'sign-in' || v['kind'] === 'open-sign-in' || v['kind'] === 'cancel-sign-in' || v['kind'] === 'sign-out' || v['kind'] === 'test-account' || v['kind'] === 'check-key') return { kind: v['kind'], id: v['id'] };
     if (v['kind'] === 'set-active') return { kind: 'set-active', id: v['id'], ...yes };
     if (v['kind'] === 'switch') return { kind: 'switch', id: v['id'], ...yes, ...(v['way'] === 'back' ? { way: 'back' as const } : {}) };
     if (v['kind'] === 'forget') return { kind: 'forget', id: v['id'] };

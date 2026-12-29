@@ -48,7 +48,7 @@ import {
 import { AnswerParts } from '../core/answer-parts.js';
 import { fitDetail, roomForRows } from '../core/window-fit.js';
 import { CAP_AGENT_WINDOW, CAP_ANSWER_PARTS, CAP_UNSUPPORTED_RESULT, SUPPORT_WINDOW_DAYS, negotiate, offerOf, remoteOffer, supports, type HostUpdateAnswer, type Negotiated, type ProtocolOffer } from '../core/protocol-version.js';
-import { CAP_ELEVATION_PROMPT, type ELEVATION_EVENT } from '../core/elevation.js';
+import { CAP_ELEVATION_PROMPT, CAP_IDENTITY_PROMPT, type ELEVATION_EVENT } from '../core/elevation.js';
 import type { Device, DeviceStore } from './remote-devices.js';
 import { guestRefusal, pairRefusal, type PairConfirm } from '../core/pair-confirm.js';
 import type { DriveMode } from '../core/connected-here.js';
@@ -181,9 +181,9 @@ const COMPANION_TERMINAL_METHODS: readonly string[] = ['terminals.write', 'termi
 // 'workspaces.create' too: New can create a repository under the host owner's GitHub and declare it on their Tynn (Add workspace parity 11).
 /**
  * The host's OWNER alone, whatever a guest was given: who else its links let in. The lock is the other one (host.lock,
- * and the same two asked through the settings).
+ * and the same two asked through the settings). And an API key for an account (Tynn #1452): it says who pays for the agents here.
  */
-const HOST_OWNER_ONLY: readonly string[] = ['tynnNetwork.shares.list', 'tynnNetwork.shares.mint', 'tynnNetwork.shares.revoke'];
+const HOST_OWNER_ONLY: readonly string[] = ['tynnNetwork.shares.list', 'tynnNetwork.shares.mint', 'tynnNetwork.shares.revoke', 'accounts.keepKey'];
 const neverLocked = (hostName: string): string => `${hostName} runs in the cloud and is only reached from somewhere else, so changes to it are never blocked. To keep somebody out, take their access away.`;
 const isLock = (args: unknown[]): boolean => { const kind = (args[0] as { kind?: unknown } | null | undefined)?.kind; return kind === 'remote.lock' || kind === 'remote.unlock'; };
 /** What takes FULL CONTROL of the host (core/full-control.ts): it adds to or changes the host itself (Tynn #835). */
@@ -543,10 +543,10 @@ export class RemoteHost {
         return true;
     }
 
-    /** Whether that connection can show Genie's password prompt: it said so in its hello, and it is not a phone (Tynn #973). */
-    canPrompt(connectionId: string): boolean {
+    /** Whether that connection can show Genie's password prompt: it said so in its hello, and it is not a phone (Tynn #973); for a check of who the person is, that it can say so (Tynn #1193). */
+    canPrompt(connectionId: string, purpose?: 'identity'): boolean {
         const c = this.#connections.get(connectionId);
-        return !!c && c.auth !== null && !c.stationLink && c.profile !== 'mobile' && c.outside === null && supports(c.negotiated, CAP_ELEVATION_PROMPT);
+        return !!c && c.auth !== null && !c.stationLink && c.profile !== 'mobile' && c.outside === null && supports(c.negotiated, purpose === 'identity' ? CAP_IDENTITY_PROMPT : CAP_ELEVATION_PROMPT);
     }
 
     /**

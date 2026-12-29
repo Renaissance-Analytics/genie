@@ -58,6 +58,8 @@ const PLACED: Readonly<Record<string, readonly string[]>> = {
     ],
     'O----': [
         'tynnNetwork.shares.list', 'tynnNetwork.shares.mint', 'tynnNetwork.shares.revoke',
+        // It says who pays for the agents here (Tynn #1452).
+        'accounts.keepKey',
     ],
     '-----': [
         'features.setBrowserBounds',

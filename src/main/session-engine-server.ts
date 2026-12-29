@@ -870,7 +870,7 @@ export class SessionEngineServer {
             signedOutProviders: host.signedOutProviders(),
             pausedProviders: host.pausedProviders(),
             pausedAgents: Object.fromEntries(host.pausedProviders().map((p) => [p, host.pausedAgents(p)])),
-            signedOutAgents: Object.fromEntries(host.signedOutProviders().map((p) => [p, host.signedOutAgents(p)])),
+            signedOutAgents: host.signedOutByProvider(),
         };
         const text = JSON.stringify(view);
         if (text === conn.lastGlobal) return;

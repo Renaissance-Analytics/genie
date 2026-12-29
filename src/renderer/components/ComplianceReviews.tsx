@@ -8,7 +8,7 @@ import type { Standing } from '../../core/compliance/scope.js';
 import type { Guide } from '../../core/compliance/types.js';
 import type { ComplianceBridge, GuidesReply, RecordReply, ReportReply, SeenReview } from '../../core/compliance-view.js';
 import { useHostRead, useReviews, type Reviews } from '../use-reviews.js';
-import { ComplianceForm, TableRows, type Drafts } from './ComplianceTables.js';
+import { ComplianceForm, TableRows } from './ComplianceTables.js';
 import { Failed, MUTED, Reading, ROW, STALE, thumb, WHO, WHO_ICON } from './compliance-parts.js';
 
 /**
@@ -57,7 +57,7 @@ const endWords = (end: RunEnd): string | null => {
     }
 };
 
-export function ComplianceRunsTab({ bridge, workspaceId, touch, after, readOnly, drafts, onReport }: Shared & { readonly readOnly: boolean; readonly drafts: Drafts; readonly onReport: (id: string) => void }) {
+export function ComplianceRunsTab({ bridge, workspaceId, touch, after, readOnly, onReport }: Shared & { readonly readOnly: boolean; readonly onReport: (id: string) => void }) {
     const reviews = useReviews(bridge, workspaceId, after);
     if (reviews.read.state !== 'ready') return <Panel id="runs"><NotRead reviews={reviews} touch={touch} /></Panel>;
     const { value } = reviews.read;
@@ -67,7 +67,7 @@ export function ComplianceRunsTab({ bridge, workspaceId, touch, after, readOnly,
             {value.reviews.length > 0 && value.agent === null && !readOnly ? (
                 <p data-reviews-no-agent="" className="flex items-center gap-2 text-[13px] text-[var(--fg-2)]"><Icon name="bot" size="sm" />An agent does a review, and this workspace has no agent yet.</p>
             ) : null}
-            {value.reviews.map((r) => <Review key={r.id} review={r} reviews={reviews} agent={readOnly ? null : value.agent} canStop={!readOnly} touch={touch} onReport={onReport} form={{ bridge, workspaceId, drafts }} />)}
+            {value.reviews.map((r) => <Review key={r.id} review={r} reviews={reviews} agent={readOnly ? null : value.agent} canStop={!readOnly} touch={touch} onReport={onReport} form={{ bridge, workspaceId }} />)}
             {value.unread !== null ? <p data-reports-unread="" className="flex items-center gap-2 text-[13px] text-[var(--warning)]"><Icon name="circle-alert" size="sm" />{`Reports are missing here. ${value.unread}`}</p> : null}
             {value.history.length > 0 ? (
                 <section className="flex flex-col gap-3">
@@ -88,7 +88,7 @@ const ReportButton = ({ id, on, touch, onReport }: { id: string; on: string; tou
 );
 
 /** One review: Run, how far it is, or how the last one ended. `agent`: who would do it; null offers no Run. */
-function Review({ review, reviews, agent, canStop, touch, onReport, form }: { review: SeenReview; reviews: Reviews; agent: string | null; canStop: boolean; touch: boolean; onReport: (id: string) => void; form: { bridge: ComplianceBridge | undefined; workspaceId: string; drafts: Drafts } }) {
+function Review({ review, reviews, agent, canStop, touch, onReport, form }: { review: SeenReview; reviews: Reviews; agent: string | null; canStop: boolean; touch: boolean; onReport: (id: string) => void; form: { bridge: ComplianceBridge | undefined; workspaceId: string } }) {
     const { id, running, last, report, needs } = review;
     /** What it needs is being filled in. It closes once it runs, and what was typed stays for the next time. */
     const [filling, setFilling] = useState(false);
@@ -199,7 +199,7 @@ function Report({ bridge, workspaceId, touch, id, title, onOpenFile }: Shared & 
             </Failed>
         );
     }
-    const { view, table } = read.value;
+    const { view, table, not_looked_at } = read.value;
     const same = table ? table.rows.every((r) => r.change === 'same') && table.gone.length === 0 : view.controls.every((c) => c.change === 'same') && view.gone.length === 0;
     const gone = table ? table.gone : view.gone.map((c) => c.title), others = table ? table.others : view.others;
     return (
@@ -207,6 +207,7 @@ function Report({ bridge, workspaceId, touch, id, title, onOpenFile }: Shared & 
             <header className="flex flex-col gap-1">
                 <h2 className="text-[15px] font-medium leading-snug">{title}</h2>
                 <p className="text-[13px] text-[var(--fg-2)]">{table ? table.says : 'What an agent saw in the repo that day. What was not found can be there under another name, or be done elsewhere. It does not say whether a law, a contract or a scheme is met; a person decides that.'}</p>
+                {not_looked_at === undefined ? null : <p data-report-not-looked="" className={MUTED}>{not_looked_at}</p>}
                 {table && !table.compared ? null : <p data-report-since={view.since.state} className={MUTED}>{sinceWords(view.since, same)}</p>}
             </header>
             {table ? <TableRows table={table} touch={touch} /> : view.controls.map((c) => <OneFinding key={c.id} control={c} touch={touch} />)}

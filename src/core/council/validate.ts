@@ -162,7 +162,7 @@ function rules(kind: RecordKind, value: Record<string, unknown>): Problem[] {
         const blocked = last !== undefined && (last.threshold === null ? last.blocking_weight > 0 : last.blocking_weight >= last.threshold);
         if (override?.decision === 'approve' && blocked && !override.acknowledged.length) bad('override.acknowledged', 'names none of the objections it was approved over');
         if (override && override.by !== decided_by) bad('override.by', 'is not who decided');
-        if (override && state === (override.decision === 'approve' ? 'rejected' : 'approved')) bad('override.decision', 'is not what was decided');
+        if (override && state !== ({ approve: 'approved', reject: 'rejected', revoke: 'revoked' } as const)[override.decision]) bad('override.decision', 'is not what was decided');
     }
     return out;
 }

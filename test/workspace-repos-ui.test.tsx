@@ -48,6 +48,19 @@ describe('repos on the Workspace surface', () => {
         expect(render({ ...ops, repos: undefined })).not.toContain('data-repos');
     });
 
+    it('its rows go on a second line where the column is narrow, so the page has no sideways scrolling (Tynn #1317)', () => {
+        const html = render({ ...ops, settings: { values: {}, overridden: [], onSet: () => {}, onReset: () => {} }, color: { current: null, onSet: () => {} } });
+        const row = html.match(/<li data-repo="genie2"[^>]*class="([^"]*)"/)![1]!.split(' ');
+        expect(row).toContain('flex-wrap');
+        // A long folder breaks inside its row.
+        expect(html).toMatch(/<span class="[^"]*min-w-0[^"]*break-all[^"]*">repos.genie2</);
+        const form = html.match(/<form data-form="add-repo"[^>]*class="([^"]*)"/)![1]!.split(' ');
+        expect(form).toContain('flex-wrap');
+        const input = (name: string) => html.match(/<input [^>]*>/g)!.find((tag) => tag.includes(` name="${name}"`))!;
+        for (const name of ['name', 'path']) expect(input(name).match(/ class="([^"]*)"/)![1]!.split(' ')).toContain('min-w-0');
+        expect(html.match(/<li data-ws-color=""[^>]*class="([^"]*)"/)![1]!.split(' ')).toContain('flex-wrap');
+    });
+
     it('null repos (not loaded yet) draws the section with a skeleton, not an empty list', () => {
         expect(render({ ...ops, repos: { ...ops.repos!, list: null } })).toContain('data-repos-skeleton');
     });

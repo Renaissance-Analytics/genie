@@ -74,7 +74,7 @@ import { accountLaunchDir, claudeLaunchConfigDir, providerBinary, realProgramPor
 import { accountsToOffer, ClaudeAccountsLive, claudeSignedInNow, CodexAccountsLive, usageReadRefusal, WhoSignedIn } from './claude-accounts-live.js';
 import { RefusedSignIns } from '../core/refused-sign-ins.js';
 import { switchNotes } from '../core/cloud-accounts.js';
-import { whoPaysProblem, whoPaysProblems } from './cloud-launch.js';
+import { cloudProgramsRoot, whoPaysProblem, whoPaysProblems } from './cloud-launch.js';
 import { CloudPrograms, installThroughToolchain, withCloudPrograms } from './cloud-programs.js';
 import { cloudProgramStarter, cloudSignedIn, signInToCloud } from './cloud-sign-in.js';
 import { CloudTests, testCloudAccount } from './cloud-test.js';
@@ -104,7 +104,10 @@ import { SwitchBackService } from '../core/switch-back.js';
 import { accountsView, type AccountsSnapshot } from '../core/accounts-view.js';
 import { pressOf, type AccountsAction, type AccountsActResult } from '../core/account-settings.js';
 import { WorkBook } from '../core/at-work.js';
+import type { AccountKeyRequest, KeepKeyResult } from '../core/account-key.js';
 import { accountPayment, usageReadCosts } from '../core/account-payment.js';
+import { paysThrough, withoutSignIn } from '../core/accounts.js';
+import { AccountKeys } from './account-keys.js';
 import { TrustVerdicts } from './trust-verdict.js';
 import { setGitReadPolicy, trustAwarePolicy } from './git-read-policy.js';
 import { writeGenieInstructions } from './genie-instructions.js';
@@ -233,6 +236,7 @@ import { GithubAccountService } from './github-account-service.js';
 import { hostHttpsFetch } from './host-https-fetch.js';
 import { relayFetchOver } from './host-relay-fetch.js';
 import { agentSyncFile } from './agent-sync-file.js';
+import { AwsProfiles, awsProfileNote } from './aws-profile.js';
 import { agentArchive } from './agent-archive.js';
 import { widerDeckItem } from '../core/agent-arrivals.js';
 import { agentFiles } from './agent-files.js';
@@ -245,7 +249,7 @@ import { hostAgentKeys } from './host-agent-keys.js';
 import { chmod, mkdir, readFile as readFileText, stat as statFile } from 'node:fs/promises';
 import { attachWebSocketServer } from '@particle-academy/fancy-ws';
 import { LOCAL_EVENTS, transportHub, type CallContext, type RemoteMethod } from '../core/remote-protocol.js';
-import { CAP_ELEVATION_PROMPT, ELEVATION_EVENT, type ElevatedBatch, type Elevate } from '../core/elevation.js';
+import { CAP_ELEVATION_PROMPT, CAP_IDENTITY_PROMPT, ELEVATION_EVENT, type ElevatedBatch, type Elevate } from '../core/elevation.js';
 import { ElevationBroker } from './elevation-broker.js';
 import { privilegedBatch, privilegedOutcome, realSudoPath, realSudoSpawn, runElevatedWithPassword, serialized, type AskPassword } from './linux-elevation.js';
 import { deviceLinkProtocol } from './device-link-protocol.js';
@@ -374,6 +378,7 @@ import { readV1Settings } from './v1-settings.js';
 import { PRIVATE_FILE, Store, writeJsonAtomic } from './store.js';
 import { HostRegistry } from './host-registry.js';
 import { HostCouncils, councilOwner } from './host-councils.js';
+import { ownerCheckHere } from './owner-check.js';
 import { CouncilPage, councilsOwnAnswers } from './council-page.js';
 import { accessOwnAnswers, whoHasAccess } from './who-has-access.js';
 import { makeCouncil } from './council-maker.js';
@@ -383,7 +388,7 @@ import { HelperLinks } from './helper-links.js';
 import { CouncilError } from '../core/council/types.js';
 import { workspaceEnv } from './workspace-env.js';
 import { dotEnvTargets } from '../core/dotenv.js';
-import { nodeMissingWorkspaces } from './missing-workspaces.js';
+import { nodeIsDirectory, nodeMissingWorkspaces } from './missing-workspaces.js';
 import { hostAgentWake, wireHostMailWake } from './host-mail-wake.js';
 import { wireHostPlanKeepalive, type HostPlanKeepalive } from './host-plan-keepalive.js';
 import { IssueWatchService, TynnBoardHub } from './issue-watch-host.js';
@@ -858,7 +863,7 @@ async function main(): Promise<void> {
     let promptHost: RemoteHost | null = null;
     const elevationBroker = new ElevationBroker({
         send: (connectionId, event) => promptHost?.promptTo(connectionId, ELEVATION_EVENT, event) ?? false,
-        capable: (connectionId) => promptHost?.canPrompt(connectionId) ?? false,
+        capable: (connectionId, purpose) => promptHost?.canPrompt(connectionId, purpose) ?? false,
     });
     const elevationRun = serialized((job: { batch: ElevatedBatch; ask: AskPassword }) => runElevatedWithPassword(job.batch, { ask: job.ask, spawn: realSudoSpawn, sudo: realSudoPath(), log: lifecycleLog }));
     const hostElevation = {
@@ -1008,7 +1013,8 @@ async function main(): Promise<void> {
             settingsFollow.prepare(account);
             trustForLaunch(account, cwd);
             // As its agents' starts do (Tynn #752): no settings there may change who pays.
-            return account.cloud ? whoPaysProblem({ label: account.label, place: account.cloud, cwd, configDir: account.configDir ?? null }) : null;
+            const place = paysThrough(account);
+            return place !== null ? whoPaysProblem({ label: account.label, place, cwd, configDir: account.configDir ?? null }) : null;
         },
         chatReady: (record) => { const account = accounts.activeFor(record.provider); agentChats.ready(record, account, chatFolderFree(account) && account.configDir !== undefined && host.runningIn(account.configDir) === 0); },
         terminals: terminalHost,
@@ -1143,13 +1149,15 @@ async function main(): Promise<void> {
     let tynnAccountNow: TynnAccount | null = null;
     void tynnOpening.then((account) => { tynnAccountNow = account; }, () => {});
     // THE COUNCILS (Tynn #864). A member's proof is its agent here and the person signed in, so each change of either is looked at.
+    const councilChanges = new Set<() => void>();
     const councils = new HostCouncils({ home, keychain, registered: (id) => hostRegistry.registered(id), owner: () => councilOwner(tynnAccountNow), log: say,
+        // A second check of who the owner is (Tynn #1193), asked in the window the decision came from.
+        ownerCheck: ownerCheckHere({ home, ask: (by, question) => elevationBroker.ask(by, question), changed: () => { for (const listener of [...councilChanges]) listener(); }, log: lifecycleLog }),
         // What no council may be told: the workspace's variables, and the .env files of its folders and its sites (Tynn #865).
         env: (workspaceId) => workspaceEnv(shellEnv(workspaceId), [...new Set([hostRegistry.workspace(workspaceId)?.path, ...dotEnvTargets(hostingNow?.sites.list() ?? [], workspaceId)].filter((dir) => dir !== undefined))]),
     });
     /** The councils page (Tynn #867), once what it asks is there; and who hears that something of theirs changed. */
     let councilPageNow: CouncilPage | null = null;
-    const councilChanges = new Set<() => void>();
     const accountChanges = new Set<() => void>();
     void tynnOpening.then((account) => { account.onChange(() => { void councils.recheck(); }); void councils.recheck(); }, () => {});
     workspacesListeners.add(() => { void councils.recheck(); });
@@ -1797,7 +1805,7 @@ async function main(): Promise<void> {
         // THE HOST'S OFFER (Tynn #894), read at each hello: its track and build, the wire's schema and the fixed window's
         // floor, and the catalog's elements as capabilities, so a client sees which elements this host has. `host.update`
         // is the launcher's on a host it started (L6); without one (genie-cloud, a dev run) RemoteHost's own answer stands.
-        protocol: () => remoteOffer('host', build, [...catalogCapabilities(catalogService.snapshot().definitions), `${CAP_CROSS_STATION}@1`, `${CAP_ELEVATION_PROMPT}@1`, `${CAP_GUEST_MAIL}@1`, `${CAP_HOST_ERRORS}@1`]),
+        protocol: () => remoteOffer('host', build, [...catalogCapabilities(catalogService.snapshot().definitions), `${CAP_CROSS_STATION}@1`, `${CAP_ELEVATION_PROMPT}@1`, `${CAP_IDENTITY_PROMPT}@1`, `${CAP_GUEST_MAIL}@1`, `${CAP_HOST_ERRORS}@1`]),
         ...(updatesFromLauncher ? { requestUpdate: launcherHostUpdate(updatesService, hostname()) } : {}),
         api: hostRemoteApi({
             hostName: hostname(),
@@ -2010,10 +2018,13 @@ async function main(): Promise<void> {
         activeOutHost?.goesBack(provider, null);
         if (provider === 'claude' && switchBackNow) await switchBackNow.leave(provider, id, set); else await set();
     };
-    /** Why the agents may not be moved to a cloud account now (Tynn #752): settings where they work that would change who pays. */
+    /** THE API KEYS OF CLAUDE ACCOUNTS (Tynn #1452), in this computer's keychain and nowhere else. */
+    const accountKeys = new AccountKeys({ secrets: keychain, backend: secrets.kind, add: (label, keep) => accounts.addKey({ label, keep }), get: (id) => accounts.get(id), changed: () => { accountsChangedNow?.(); keysAnsweredNow?.(); } });
+    /** Why the agents may not be moved to a cloud account, or one with an API key, now (Tynn #752): settings where they work that would change who pays. */
     const cloudRefusal = (account: AccountRecord): string | null => {
-        if (account.cloud === undefined) return null;
-        const found = whoPaysProblems({ label: account.label, place: account.cloud, configDir: account.configDir ?? null }, host.foldersOf(account.provider));
+        const place = paysThrough(account);
+        if (place === null) return null;
+        const found = whoPaysProblems({ label: account.label, place, configDir: account.configDir ?? null }, host.foldersOf(account.provider));
         return found.length === 0 ? null : found.map(({ workspace, problem }) => `${basename(hostRegistry.workspace(workspace)?.path ?? workspace)}: ${problem}`).join(' ');
     };
     /** What a sign-in does around the provider's own CLI: the same for a Claude account and a Codex one (Tynn #1190). */
@@ -2029,14 +2040,20 @@ async function main(): Promise<void> {
             readLive(provider);
         },
         recordIdentity: (id, identity) => accounts.recordIdentity(id, identity),
-        forget: async (id) => { await accounts.forget(id); await cloudTests.forget(id); headroomFeedNow?.forget(id); refusedSignIns.forget(id); saveBoardNow?.(); },
+        forget: async (id) => {
+            const keyed = accounts.get(id)?.method === 'key';
+            await accounts.forget(id);
+            // Once more now that it is gone: another window may have pressed Replace key meanwhile (Tynn #1452).
+            if (keyed) await accountKeys.drop(id);
+            await cloudTests.forget(id); headroomFeedNow?.forget(id); refusedSignIns.forget(id); saveBoardNow?.();
+        },
         open: async (url, context) => {
             const ui = context ? featureCallers.presentation(context) : null;
             if (!ui?.openExternal) throw new Error('Open Genie on this machine to sign in: the sign-in page opens in this machine\'s browser.');
             await ui.openExternal(url);
         },
         changed: () => { readLive(own); accountsChangedNow?.(); },
-        tell: (words, retry, about) => { say(`[accounts] ${words}`); engine.callback({ name: 'toolSignal', signal: { kind: 'account-notice', title: 'Accounts', body: words, ...(retry ? { retry } : {}), ...(about !== undefined ? { about } : {}) } }); },
+        tell: (words, retry, about, card) => { say(`[accounts] ${words}`); engine.callback({ name: 'toolSignal', signal: { kind: 'account-notice', title: 'Accounts', body: words, ...(retry ? { retry } : {}), ...(about !== undefined ? { about } : {}), ...(card ? { card: true } : {}) } }); },
         platform: process.platform,
         payment: paymentOf,
         agents: () => host.runningOf(own),
@@ -2058,24 +2075,36 @@ async function main(): Promise<void> {
             resumeLimit: (provider, id) => { host.resumeLimit(provider, id); },
         }),
     } satisfies Partial<ClaudeSignInPorts>);
-    /** The AWS and Google programs Genie installed for such an account (Tynn #752). Nothing is downloaded before the Toolchain below is up. */
+    /** The AWS, Google and Azure programs Genie installed for such an account (Tynn #752, #1460). Nothing is downloaded before the Toolchain below is up. */
     const cloudDownload = httpFetchOver((url) => downloadFeature(url));
     const cloudPrograms = new CloudPrograms({
-        platform: process.platform, arch: process.arch, root: join(home, 'genie2-toolchain', 'cloud'), systemRoot: process.env['SystemRoot'] ?? 'C:/Windows', localAppData: process.env['LOCALAPPDATA'],
+        platform: process.platform, arch: process.arch, root: cloudProgramsRoot(home), systemRoot: process.env['SystemRoot'] ?? 'C:/Windows', localAppData: process.env['LOCALAPPDATA'],
         fs: nodePhpVersionsFs(), run: (binary, args, options) => execFileRunner(binary, args, { timeoutMs: options?.timeoutMs ?? 30 * 60_000, ...(options?.env ? { env: options.env } : {}) }),
         fetchBytes: cloudDownload.bytes, fetchText: cloudDownload.text, unzip, signature: readAuthenticode, progress: (step) => { hostFeatures?.busy(step); }, newestCame: (tool) => { hostFeatures?.toolFound(tool); },
     });
+    // Nothing of an earlier host still runs, so nothing uses what an update replaced.
+    cloudPrograms.sweep();
     /** One small paid turn on such an account, when the person asks. */
     const cloudTests = new CloudTests({
         turn: (run) => cliReadings.run('claude', run, undefined, false, READING_END_MS),
-        test: (account, reading) => testCloudAccount({ label: account.label, place: account.cloud!, configDir: account.configDir ?? null, cwd: join(home, 'usage-probe'), launch: realClaudeCliOptions(), reading }),
+        test: async (account, reading) => {
+            const began = Date.now(), read = account.method === 'key' ? await accountKeys.forLaunch(account) : null;
+            if (read?.ok === false) return { ...read, onItsRow: (accountKeys.states()[account.id]?.state ?? 'kept') !== 'kept' };
+            const result = await testCloudAccount({ label: account.label, place: account.cloud, key: read?.key, configDir: account.configDir ?? null, cwd: join(home, 'usage-probe'), launch: realClaudeCliOptions(), reading });
+            if (result.ok) refusedSignIns.turned(account, true);
+            if (result.ok || result.refused) accountKeys.turned(account, result.ok, began);
+            return result;
+        },
         changed: () => { accountsChangedNow?.(); }, now: () => Date.now(),
     });
     const startCloud = cloudProgramStarter((binary) => cloudPrograms.own(binary));
+    /** The AWS profile such an account needs, written by Amazon's own program (Tynn #1462). */
+    const awsProfiles = new AwsProfiles({ run: startCloud, note: awsProfileNote(join(home, 'aws-profiles-begun.json')) });
     const claudeSignIns = new ClaudeSignIns({
         ...signInPorts('claude'),
         addCloud: (input) => accounts.addCloud(input),
         installProgram: (tool) => installThroughToolchain(hostFeatures, tool),
+        programNotHere: (tool) => cloudPrograms.notHere(tool),
         addClaude: (input) => accounts.addClaude(input),
         removeDir: (configDir) => removeAccountDir(configDir, join(home, 'accounts', 'claude')),
         ...inItsFolder(realClaudeLogin(() => realClaudeCliOptions()), {
@@ -2087,8 +2116,18 @@ async function main(): Promise<void> {
         // An account on somebody's cloud (Tynn #752): asked of, and signed in by, that provider's own program.
         cloudRefusal,
         cloudNotes: (place, label) => switchNotes(host.modelsOf('claude'), place, label),
-        cloudState: (account) => cloudSignedIn(account.cloud!, account.label, startCloud),
+        cloudState: async (account) => {
+            const now = await cloudSignedIn(account.cloud!, account.label, startCloud);
+            // Signed in outside Genie meanwhile.
+            if (now.state === 'ready') refusedSignIns.turned(account, true);
+            return now;
+        },
         cloudLogin: (place, label, how) => signInToCloud(place, label, how, startCloud),
+        cloudSetUp: (place, names, signal) => awsProfiles.setUp(place, names, signal),
+        cloudWorks: (place) => { awsProfiles.worked(place.profile); },
+        // One with an API key (Tynn #1452): the keychain is asked, never Claude Code.
+        keyState: (account) => accountKeys.state(account),
+        dropKey: (id) => accountKeys.drop(id),
         // A Switch asks Claude Code about THAT account, fresh: active at once when signed in, a sign-in only when not. When a reading in
         // that folder does not leave in 3 seconds, what it was told as it began counts (Tynn #1378).
         signedInNow: (account) => refusedSignIns.signedInNow(account.id, () => claudeSignedInNow(account, { accounts: () => accounts.list(), describe: (dir) => whoSignedIn.soon(dir, MESSAGE_WAIT_MS), defaultDir: () => claudeLaunchConfigDir({}) })),
@@ -2158,7 +2197,8 @@ async function main(): Promise<void> {
                 return switched;
             }
             else if (action.kind === 'use-another') return await (action.provider === 'codex' ? codexSignIns : claudeSignIns).useAnother(action.method, context, { label: action.label, activate: action.activate, perUse: action.perUse });
-            else if (action.kind === 'add-cloud') return await claudeSignIns.addCloud(action.label, action.place, context, { activate: action.activate, perUse: action.perUse });
+            else if (action.kind === 'add-cloud') return await claudeSignIns.addCloud(action.label, action.place, context, { activate: action.activate, perUse: action.perUse, setUp: action.setUp });
+            else if (action.kind === 'set-up-profile') return await claudeSignIns.setUpProfile(action.key, action.setUp, context);
             else if (action.kind === 'install-program') return await claudeSignIns.install(action.key, context);
             else if (action.kind === 'open-sign-in') return await claudeSignIns.openPage(action.id, context);
             else if (action.kind === 'cancel-sign-in') { if (!claudeSignIns.cancel(action.id)) codexSignIns.cancel(action.id); }
@@ -2177,8 +2217,9 @@ async function main(): Promise<void> {
                 // One paid per use only with the person's yes to who is billed (Tynn #1205).
                 const asked = await signInsOf(target.id).perUseAsked(target.id, action.perUse === true);
                 if (asked) return asked;
-                // A cloud account goes by Switch (Tynn #752), which asks its provider and looks at the workspaces' settings first.
-                if (target.cloud !== undefined) { const switched = await claudeSignIns.switchTo(target.id, context, { perUse: action.perUse === true }); accountsChangedNow?.(); return switched; }
+                // A cloud account, or one with an API key, goes by Switch (Tynn #752, #1452), which asks its provider or the keychain and looks at the
+                // workspaces' settings first.
+                if (withoutSignIn(target)) { const switched = await claudeSignIns.switchTo(target.id, context, { perUse: action.perUse === true }); accountsChangedNow?.(); return switched; }
                 await makeActive(target.provider, target.id);
                 readingAttribution.signedIn(target.provider);
                 announceSwitch(target.provider, target.id);
@@ -2191,6 +2232,12 @@ async function main(): Promise<void> {
                 const account = accounts.get(action.id);
                 if (!account) return { ok: false, reason: 'Genie does not know that account.' };
                 return account.configDir !== undefined && claudeSignIns.busy(account.configDir) ? { ok: false, reason: `${account.label} is being signed in or removed right now.` } : cloudTests.run(account);
+            }
+            else if (action.kind === 'check-key') {
+                const account = accounts.get(action.id);
+                if (account?.method !== 'key') return { ok: false, reason: 'That account does not work with an API key.' };
+                // The row says what is wrong; the button says that nothing changed.
+                if ((await accountKeys.state(account)).state === 'locked') return { ok: false, reason: 'The keychain still does not answer.' };
             }
             else if (action.kind === 'read-usage') {
                 // Tynn #1084: the panel opening (each account under the 15-min rules), or "Check usage now" (that one, at once).
@@ -2209,24 +2256,49 @@ async function main(): Promise<void> {
                 if (moved === 0) return { ok: false, reason: 'No agent is waiting to move to the active account.' };
                 accountsChangedNow?.();
             }
+            // Its key goes too (Tynn #1452).
+            else if (accounts.get(action.id)?.method === 'key') return await claudeSignIns.signOut(action.id);
             else { await accounts.forget(action.id); await cloudTests.forget(action.id); headroomFeedNow?.forget(action.id); usageProbes.forget(action.id); refusedSignIns.forget(action.id); saveBoardNow?.(); }
             return { ok: true };
         } catch (error) {
             return { ok: false, reason: error instanceof Error ? error.message : String(error) };
         }
     };
+    const keysKept = process.platform !== 'darwin' && secrets.kind === 'os';
+    const { signedInActive: keyReplaced } = signInPorts('claude');
+    /** An API key, in its own call (Tynn #1452): for a new account, or in place of the one an account has. */
+    const keepKey = async (request: AccountKeyRequest, key: string): Promise<KeepKeyResult> => {
+        if (!keysKept) return { ok: false, reason: 'Genie cannot keep an API key on this machine.' };
+        if (request.kind === 'add') return accountKeys.add(request.label, key);
+        const dir = accounts.get(request.id)?.configDir;
+        if (dir !== undefined && claudeSignIns.busy(dir)) return { ok: false, reason: 'That account is being removed.' };
+        const kept = await accountKeys.replace(request.id, key);
+        if (kept.ok) {
+            // What its last test said was about the key before.
+            void cloudTests.forget(request.id);
+            // The agents that key left signed out come back on the new one.
+            if (accounts.activeFor('claude').id === request.id) keyReplaced('claude', request.id);
+        }
+        return kept;
+    };
     // The header's account chips (Tynn #483): the book, each account's readings from the board, and the standing offers.
     // Tynn #1089: the active-out line per provider, beside the Accounts chip (ActiveOutService below sets it).
     const activeOutViews = new Map<string, ActiveOutView>();
-    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), { ...claudeLive.current(20_000), ...codexLive.current(60_000) }, { usage: usageProbes.states(), tests: cloudTests.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider) ?? switchBackNow?.view(v.provider, activeOutHost?.following(v.provider)), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], signIns: [...claudeSignIns.view(), ...codexSignIns.view()], signInFailures: [...claudeSignIns.failures(), ...codexSignIns.failures()], atWork: accountsAtWork.list(), ...(process.platform === 'darwin' ? {} : { clouds: true as const }) });
+    const accountsSnapshot = (): AccountsSnapshot => ({ providers: accountsView(accounts.list(), headroomFeedNow?.accounts() ?? [], Object.fromEntries(ACP_PROVIDERS.map((p) => [p, accounts.activeFor(p).id])), { ...claudeLive.current(20_000), ...codexLive.current(60_000) }, { usage: usageProbes.states(), tests: cloudTests.states(), keys: accountKeys.states(), stillOn: Object.fromEntries(ACP_PROVIDERS.map((p) => [p, host.stillOn(p)])) }).map((v) => { const out = activeOutViews.get(v.provider) ?? switchBackNow?.view(v.provider, activeOutHost?.following(v.provider)), follow = settingsFollow.view(v.provider); return { ...v, ...(out ? { activeOut: out } : {}), ...(follow ? { follow } : {}) }; }), offers: switchOffersNow?.offers() ?? [], signIns: [...claudeSignIns.view(), ...codexSignIns.view()], signInFailures: [...claudeSignIns.failures(), ...codexSignIns.failures()], atWork: accountsAtWork.list(), ...(process.platform === 'darwin' ? {} : { clouds: true as const, awsSetUp: true as const }), ...(keysKept ? { keys: true as const } : {}) });
     // ...the same book on the one protocol (Tynn #895), answered here for every client.
-    accountsPortNow = { list: () => accountsSnapshot(), act: (action, context) => accountsAct(action, context), dismissOffer: (id) => switchOffersNow?.dismiss(id) ?? false };
+    accountsPortNow = { list: () => accountsSnapshot(), act: (action, context) => accountsAct(action, context), dismissOffer: (id) => switchOffersNow?.dismiss(id) ?? false, keepKey };
     // WHOSE READING IT IS ACROSS A SIGN-IN (Tynn #753, core/reading-attribution.ts): while who is signed in is read, a provider's
     // readings are held, then shown under the account found; the first after a sign-in or a new active account keeps no earlier
     // window. A new active account tells the window, which re-reads its account chips.
     const readingAttribution = new ReadingAttribution();
     let offerReadingNow: ((provider: string, room: Headroom, stamp: ReadingStamp) => void) | null = null;
     let accountsChangedNow: (() => void) | null = null;
+    // Every API key read once the keychain is open (Tynn #1452), so none is repeated from an old chat, and again when it answers after it did not.
+    // Until each is read or known to be gone no old chat is put back; then those that waited are looked at.
+    let keysAnsweredNow: (() => void) | null = null;
+    const readKeys = (): Promise<void> => accountKeys.look(accounts.list()).then(() => { keysAnsweredNow?.(); });
+    const keysLooked = accounts.list().some((a) => a.method === 'key') ? keychainOpening.then(readKeys, readKeys) : Promise.resolve();
+    keychain.onAnswerChange((answers) => { if (answers) void readKeys(); });
     // A SIGN-IN DONE OUTSIDE GENIE (Tynn #854, identity-watch.ts): who is signed in is asked again, the provider's own way.
     // Every read of a CLI waits while that CLI may be being replaced (Tynn #1153): on Windows one that runs cannot be.
     const identityWatch = new IdentityWatch({ refresh: (provider) => readIdentity(provider), now: () => Date.now() });
@@ -2413,7 +2485,7 @@ async function main(): Promise<void> {
     // THE FILE PANEL, AS GENIE-HOST'S OWN ANSWERS WATCH IT (Tynn #898 step 2d-3b): the same hub, under its own owner; a
     // batch feeds its files host's record of disk changes, as a window's main fed its own.
     const hostFilesWatches = hostFilesWatch({ hub: () => files, workspace: (id) => hostRegistry.workspace(id) ?? null, recordDiskChanges: (id, changes) => phoneFiles.recordDiskChanges(id, changes), log: say });
-    files = new FilesWatchHub({ source: workerWatchSource({ log: say }), send: (owner, event) => { if (owner === HOST_LOCAL_OWNER) hostFilesWatches.deliver(event); }, workspaceVisible: (id) => { const w = hostRegistry.workspace(id); return !!w && w.asleep !== true; }, gitTree: gitTreeStatus, repoStatus, log: say });
+    files = new FilesWatchHub({ source: workerWatchSource({ log: say }), send: (owner, event) => { if (owner === HOST_LOCAL_OWNER) hostFilesWatches.deliver(event); }, workspaceVisible: (id) => { const w = hostRegistry.workspace(id); return !!w && w.asleep !== true; }, workspacePath: (id) => hostRegistry.workspace(id)?.path ?? null, gitTree: gitTreeStatus, repoStatus, log: say });
     stores.onEvent((event) => { if (event.store === 'registry') files?.visibilityChanged(); });
     const engineHostOptions = engine.hostOptions();
     // Every action and tool signal, to the activity recorder, whether or not a window is connected (Tynn #1139).
@@ -2658,6 +2730,10 @@ async function main(): Promise<void> {
         onMovesChanged: () => { accountsChangedNow?.(); accountStays.changed(); },
         // An agent held on the limit, or let go (Tynn #1089): the active-out rule looks again.
         onHeldChanged: () => { checkActiveOut(); },
+        // A cloud account whose sign-in has run out says so on its card (Tynn #1462), and so does a key that was refused (Tynn #1452).
+        onTurnSignIn: (account, signedIn, startedAt) => { refusedSignIns.turned(account, signedIn); accountKeys.turned(account, signedIn, startedAt); },
+        accountKey: (account) => accountKeys.forLaunch(account),
+        keysRead: async () => { await keysLooked; return accountKeys.allRead(accounts.list()); },
         // Whether an agent is told to save its limit (Tynn #1441): asked as each prompt goes, so the setting and the readings are today's.
         saveNote: (provider, accountId, room) => saveNote({
             choice: saveNoteChoice(settings.snapshot()[SAVE_NOTE_SETTING]),
@@ -2757,6 +2833,7 @@ async function main(): Promise<void> {
     });
     engine.attach(host);
     hostForNotes = host;
+    keysAnsweredNow = () => { if (accountKeys.allRead(accounts.list())) host.keysAnswered(); };
     // Now the host exists: the active-out rule reads its held agents, and looks once at what is already known (Tynn #1089).
     activeOutHost = host;
     checkActiveOut();
@@ -3122,7 +3199,7 @@ async function main(): Promise<void> {
     // word (Tynn #1231). With no hosting, the person's yeses are read from their record alone.
     const withoutHosting = hostingStack ? null : trustWithoutHosting({ recordFile: join(home, 'runtime', 'workspace-trust.json'), workspaces: () => hostRegistry.workspaceStates() });
     if (withoutHosting) workspacesListeners.add(() => withoutHosting.workspacesChanged());
-    const agentFilesTrust = filesTrust({ workspaces: () => hostRegistry.workspaceStates(), trust: hostingStack?.trust ?? withoutHosting!.trust, hosting: hostingStack !== null, health: featureFilesHealth });
+    const agentFilesTrust = filesTrust({ workspaces: () => hostRegistry.workspaceStates(), trust: hostingStack?.trust ?? withoutHosting!.trust, hosting: hostingStack !== null, health: featureFilesHealth, folderThere: nodeIsDirectory });
     const featureFiles = featureWorkspaceFiles({ mayWriteInto: (folder, source) => agentFilesTrust.may(folder, 'docs', source), settings, health: featureFilesHealth,
         tools: () => mcp?.status().tools ?? [], tracking: () => tynnAccountNow?.status().signedIn ? 'tynn' : 'files' });
     const featureConfig = async (workspacePath: string, source: import('../core/agent-files-health.js').SyncSource = 'start') => {
@@ -3138,6 +3215,7 @@ async function main(): Promise<void> {
             mcp_sync_claude: values.mcp_sync_claude !== false, mcp_sync_cursor: values.mcp_sync_cursor !== false,
             mcp_sync_codex: values.mcp_sync_codex !== false, mcp_sync_hooks: values.mcp_sync_hooks !== false,
         } }));
+        if (results.some((r) => !r.ok)) await agentFilesTrust.may(workspacePath, 'config', source); // Its folder went meanwhile: written when it is back.
         featureFilesHealth.config(workspacePath, [...results], Date.now(), source);
         return results;
     };
@@ -3867,7 +3945,11 @@ async function main(): Promise<void> {
                 // In its account's folder as an agent is (Tynn #1378), and that account is read after it.
                 run: (provider, read) => cliReadings.run(provider, (reading) => cliReadings.working(provider, () => (isAcpProvider(provider) ? readingFolder(accounts.activeFor(provider)) : undefined), reading, read))
                     .finally(() => { if (provider === 'claude') readAtRest(accounts.activeFor(provider)); }),
-                driver: async (record, cwd, id) => reviewDriverFor(record, cwd, id, { account: accounts.activeFor(record.provider), ...(record.provider === 'codex' ? { serversOff: await codexServersOf(cwd) } : {}) }),
+                driver: async (record, cwd, id) => {
+                    const account = accounts.activeFor(record.provider), read = account.method === 'key' ? await accountKeys.forLaunch(account) : null;
+                    if (read?.ok === false) throw new Error(read.reason);
+                    return reviewDriverFor(record, cwd, id, { account, accountKey: read?.key, ...(record.provider === 'codex' ? { serversOff: await codexServersOf(cwd) } : {}) });
+                },
             });
             void reviews.sweep();
             const engineFlows = startFlowsEngine({

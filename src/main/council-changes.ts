@@ -79,7 +79,7 @@ interface Kept {
 
 /** Waiting for the person at once, from all agents; each agent has one. */
 const AT_MOST = 20;
-const STEP_UP = 'This council’s charter asks for a second check of who its owner is before its members change, and Genie cannot do that yet';
+const STEP_UP = 'This council’s charter asks for a second check of who its owner is before its members change. The person does that on the council’s page';
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 export class CouncilChanges implements AskedOfPerson {

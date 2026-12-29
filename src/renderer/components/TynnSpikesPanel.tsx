@@ -3,6 +3,7 @@ import { Badge, Button, Icon } from '@particle-academy/react-fancy';
 import type { BoardRefusal, SliceRefusalDetail } from '../../core/tynn-board.js';
 import type { TynnPageState } from '../../core/tynn-pages.js';
 import { canDecide, decideBlockers, type Spike, type SpikeGroupDetail, type SpikeGroupRow, type SpikesView } from '../../core/tynn-spikes.js';
+import { sentFrom, useFormHere, useSavedOnce } from '../kept-forms.js';
 import { inputClass, SendButton, WordButton } from './TynnBoardForms.js';
 
 /**
@@ -87,12 +88,11 @@ function Refused({ refusal }: { refusal: BoardRefusal }) {
 
 /** Decide: the decision, the winner or none, a measured result per Spike, and the follow-on Slice or why there is none. */
 function DecideForm({ g, busy, onDecide, onClose }: { g: SpikeGroupDetail; busy: boolean; onDecide: (body: Record<string, unknown>) => void; onClose: () => void }) {
-    const [decision, setDecision] = useState('');
-    const [winner, setWinner] = useState('');
-    const [measured, setMeasured] = useState<Record<string, { metric: string; value: string; conditions: string }>>({});
-    const [followTitle, setFollowTitle] = useState('');
-    const [followDescription, setFollowDescription] = useState('');
-    const [noFollowReason, setNoFollowReason] = useState('');
+    const form = useFormHere('decide-spikes', String(g.number));
+    const [decision, setDecision] = form.field('decision', ''), [winner, setWinner] = form.field('winner', '');
+    const [measured, setMeasured] = form.field<Record<string, { metric: string; value: string; conditions: string }>>('measured', {});
+    const [followTitle, setFollowTitle] = form.field('followTitle', ''), [followDescription, setFollowDescription] = form.field('followDescription', '');
+    const [noFollowReason, setNoFollowReason] = form.field('noFollowReason', '');
     const row = (n: string) => measured[n] ?? { metric: '', value: '', conditions: '' };
     const setRow = (n: string, k: 'metric' | 'value' | 'conditions', v: string) => setMeasured((m) => ({ ...m, [n]: { ...row(n), [k]: v } }));
     const filled = g.spikes.map((s) => ({ slice: String(s.number), ...row(String(s.number)) })).filter((r) => r.metric.trim() !== '' || r.value.trim() !== '' || r.conditions.trim() !== '');
@@ -102,7 +102,7 @@ function DecideForm({ g, busy, onDecide, onClose }: { g: SpikeGroupDetail; busy:
         <form data-spike-decide-form="" onSubmit={(e) => {
             e.preventDefault();
             if (!ready || busy) return;
-            onDecide({ winner, decision, measured_results: filled, follow_on: { title: followTitle, description: followDescription }, no_follow_on_reason: noFollowReason, expected_revision: g.revision });
+            onDecide(sentFrom(form, { winner, decision, measured_results: filled, follow_on: { title: followTitle, description: followDescription }, no_follow_on_reason: noFollowReason, expected_revision: g.revision }));
         }} className="flex flex-col gap-2 rounded-md border border-[var(--border-1)] bg-[var(--bg-1)] p-2.5">
             <label className="flex flex-col gap-1 text-[11px] text-[var(--fg-3)]">Decision
                 <textarea data-spike-decision="" rows={3} value={decision} onChange={(e) => setDecision(e.target.value)} className={inputClass} />
@@ -134,7 +134,7 @@ function DecideForm({ g, busy, onDecide, onClose }: { g: SpikeGroupDetail; busy:
             </label>
             <p className="text-[11px] text-[var(--fg-3)]">{`Deciding drafts the memo; ${g.signoff.label ?? 'its signer'} signs it on tynn.ai.`}</p>
             <div className="flex items-center justify-end gap-1">
-                <WordButton icon="x" label="Cancel" word="Cancel" onClick={onClose} disabled={busy} data={{ 'data-spike-decide-cancel': '' }} />
+                <WordButton icon="x" label="Cancel" word="Cancel" onClick={() => { form.drop(); onClose(); }} disabled={busy} data={{ 'data-spike-decide-cancel': '' }} />
                 <SendButton icon="check-check" label="Decide" busyLabel="Deciding…" busy={busy} disabled={!ready} />
             </div>
         </form>
@@ -143,6 +143,7 @@ function DecideForm({ g, busy, onDecide, onClose }: { g: SpikeGroupDetail; busy:
 
 function GroupDetail({ g, decide, onDecide }: { g: SpikeGroupDetail; decide: SpikeDecideOp | null; onDecide: (body: Record<string, unknown>) => void }) {
     const [deciding, setDeciding] = useState(false);
+    useSavedOnce(decide, undefined, () => setDeciding(false));
     const blockers = decideBlockers(g);
     const winner = g.spikes.find((s) => s.winner) ?? null;
     return (
@@ -215,7 +216,7 @@ export function TynnSpikesPanel({ state, onGroup, onDecide, decide }: TynnSpikes
                     <nav aria-label="Spike groups" className="flex w-[240px] shrink-0 flex-col gap-1.5">
                         {view.groups.map((g) => <GroupRow key={g.id} g={g} chosen={g.number === view.chosen} onGroup={onGroup} />)}
                     </nav>
-                    {view.group ? <GroupDetail key={`${view.group.number}:${view.group.revision}`} g={view.group} decide={decide} onDecide={onDecide} />
+                    {view.group ? <GroupDetail key={view.group.number} g={view.group} decide={decide} onDecide={onDecide} />
                         : view.groupRefused ? <p data-spike-group-refused="" role="alert" className="flex-1 rounded bg-[var(--warning)]/10 px-2 py-1 text-[12px] text-[var(--warning)]">{view.groupRefused}</p> : null}
                 </div>
             )}

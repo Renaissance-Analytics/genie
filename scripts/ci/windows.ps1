@@ -355,6 +355,8 @@ function Row-unit-build { Need-Install; Need-Electron; Need-Rust; Run 'npm run b
 # release build, whose size is said. Cargo.lock is copied to ci-out so a run can be read against the crates it built.
 function Row-launcher-unit {
     Need-Rust
+    # Only on ours: one test asks this machine's own Windows Hello (native/launcher/tests/owner_check.rs, Tynn #1193).
+    if ($env:USERNAME -eq 'genie') { $env:GENIE_TEST_MACHINE = '1' }
     Push-Location (Join-Path $Repo 'native\launcher')
     try {
         $lockedArgs = @()

@@ -25,7 +25,7 @@ import { BATON_REFUSAL } from '../core/remote.js';
 import { refusalSkew, shownBuild, welcomeSkew, type HostSkew } from '../core/host-version.js';
 import { CAP_AGENT_WINDOW, CAP_ANSWER_PARTS, capability, hostUpdate, negotiate, offerOf, remoteOffer, supports, type HostUpdateAnswer, type HostUpdateView, type Negotiated, type ProtocolOffer } from '../core/protocol-version.js';
 import { CAP_HOST_ERRORS } from '../core/host-errors.js';
-import { CAP_ELEVATION_PROMPT, ELEVATION_ANSWER_METHOD, ELEVATION_EVENT, elevationPromptEvent } from '../core/elevation.js';
+import { CAP_ELEVATION_PROMPT, CAP_IDENTITY_PROMPT, ELEVATION_ANSWER_METHOD, ELEVATION_EVENT, elevationPromptEvent } from '../core/elevation.js';
 import { UPLOAD_CHUNK_BYTES, WindowReceiver, type WindowCursor, type WindowRows } from '../core/mobile-wire.js';
 import type { TimedEvent } from '../core/stream-view.js';
 import type { BlobClient, BlobInfo, BlobChunk } from '../core/local-blobs.js';
@@ -45,6 +45,7 @@ import type { SavePreview, SaveResult } from '../core/workspace-save.js';
 import { readTypingEvent } from '../core/typing-mirror.js';
 import { onlyLook } from '../core/only-look.js';
 import type { LockedOut } from '../core/machine-lock.js';
+import type { AccountKeyRequest, KeepKeyResult } from '../core/account-key.js';
 import type { AccountsSnapshot } from '../core/accounts-view.js';
 import type { CouncilAnswer, CouncilsView, ProposalView } from '../core/council-page.js';
 import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
@@ -235,7 +236,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
     /** Which method each pending call asked: an older host's bare refusal names the method, never the id (Tynn #894). */
     const pendingMethods = new Map<number, string>();
     let nextId = 0;
-    const offer = options.protocol ?? remoteOffer('client', null, options.elevationPrompt ? [capability(CAP_ELEVATION_PROMPT, 1), capability(CAP_HOST_ERRORS, 1)] : []);
+    const offer = options.protocol ?? remoteOffer('client', null, options.elevationPrompt ? [capability(CAP_ELEVATION_PROMPT, 1), capability(CAP_IDENTITY_PROMPT, 1), capability(CAP_HOST_ERRORS, 1)] : []);
     let closed = false;
     const events = new Map<string, Set<(payload: unknown) => void>>();
     const on = (channel: string, listener: (payload: unknown) => void): (() => void) => {
@@ -645,6 +646,7 @@ export function connectRemote(transport: ClientTransport, auth: AuthRequest, lab
         accounts: async () => { const r = await call('accounts.list'); return r.ok ? (r.value as AccountsSnapshot | null) : null; },
         ...(local ? {} : { onAccountsChanged: (listener: () => void) => on(ACCOUNTS_EVENT, () => { listener(); }) }),
         accountsAct: (action: AccountsAction) => answer<AccountsActResult>('accounts.act', action),
+        keepAccountKey: (request: AccountKeyRequest, key: string) => answer<KeepKeyResult>('accounts.keepKey', request, key),
         dismissSwitchOffer: async (id: string) => { const r = await call('accounts.dismissOffer', id); return r.ok && r.value === true; },
         // THE COUNCILS (Tynn #867): what the host answers this caller; a refusal is thrown in the host's words. The host says they changed.
         ...(local ? { access: {

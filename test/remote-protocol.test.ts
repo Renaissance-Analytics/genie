@@ -182,7 +182,9 @@ describe('the capability table', () => {
         expect(capabilityOf('projectJson.write')).toBe('local');
         // 236 with `activityLog.clear` (rows off a person's own Activity list, Tynn #1481): a read, as `activityLog.see` is.
         expect(capabilityOf('activityLog.clear')).toBe('read');
-        expect(REMOTE_METHODS.length).toBe(236);
+        // 237 with an API key for an account (Tynn #1452): a write, for the host's owner alone.
+        expect(capabilityOf('accounts.keepKey')).toBe('write');
+        expect(REMOTE_METHODS.length).toBe(237);
         for (const [m, is] of [['compliance.scope', 'read'], ['compliance.record', 'read'], ['compliance.answer', 'write'], ['compliance.reviews', 'read'], ['compliance.report', 'read'], ['compliance.guides', 'read'], ['compliance.run', 'write'], ['compliance.stop', 'write']] as const) {
             expect(capabilityOf(m)).toBe(is);
             expect(WORKSPACE_SCOPED_METHODS).toContain(m);

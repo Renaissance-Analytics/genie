@@ -10,6 +10,7 @@ import type { BoardActionInput, BoardLiveSignal, BoardScope, TynnBoardHost } fro
 import type { TynnPage, TynnPageActionInput, TynnPageQuery, TynnTabHost } from '../core/tynn-pages.js';
 import type { IssueActionInput, IssueFilters, TynnIssuesHost } from '../core/tynn-issues.js';
 import type { Headroom } from '../core/headroom.js';
+import type { AccountKeyRequest, KeepKeyResult } from '../core/account-key.js';
 import type { AccountsSnapshot } from '../core/accounts-view.js';
 import type { AccountsAction, AccountsActResult } from '../core/account-settings.js';
 import type { WorkspacePulse } from '../core/view-requests.js';
@@ -239,6 +240,8 @@ export interface GenieBridge {
     };
     /** What the person has written in a question on the Dashboard and not sent, kept on this device (Tynn #1250; main/question-draft-store.ts). */
     questionAnswers?: import('./kept-answers.js').AnswersPort;
+    /** What is typed in a form and not saved, kept on this device (Tynn #1287). A preload before it has none. */
+    formDrafts?: import('./kept-forms.js').FormsPort;
     /**
      * THE CONNECTED MACHINE'S QUESTIONS IN THIS MACHINE'S QUESTION WINDOW (Tynn #726; main/remote-questions.ts). `report`:
      * this window drives `host`, whose Deck is `items` (an empty list takes it back). `onAct`: answer or Dismiss one through
@@ -326,7 +329,7 @@ export interface GenieBridge {
      */
     onWorkspacePulse?(onPulse: (pulse: WorkspacePulse) => void): () => void;
     /** What an agent just did (Tynn #766 C), for its sound. Absent on a remote bridge for now: the host's own window plays it. */
-    onAction?(onAction: (action: { agentId: string | null; kind: string; to?: string; id?: string; ids?: readonly string[]; workspaceId?: string; terminalId?: string; agentName?: string; sound?: string; title?: string; body?: string; outcome?: unknown; retry?: unknown; about?: unknown; alerts?: readonly SecurityAbout[]; context?: string; from?: string; station?: string; person?: boolean }) => void): () => void;
+    onAction?(onAction: (action: { agentId: string | null; kind: string; to?: string; id?: string; ids?: readonly string[]; workspaceId?: string; terminalId?: string; agentName?: string; sound?: string; title?: string; body?: string; outcome?: unknown; retry?: unknown; about?: unknown; card?: boolean; alerts?: readonly SecurityAbout[]; context?: string; from?: string; station?: string; person?: boolean }) => void): () => void;
     /** Each provider's rate limit for the Dashboard header, buffered in main; the current ones at once, then each change. */
     onHeadroom?(onHeadroom: (limits: Readonly<Record<string, Headroom>>) => void): () => void;
 
@@ -359,6 +362,8 @@ export interface GenieBridge {
     onAccountsChanged?(listener: () => void): () => void;
     /** Rename or forget a known account (Tynn #484); a refusal comes back as its reason. */
     accountsAct?(action: AccountsAction): Promise<AccountsActResult>;
+    /** An API key for an account (Tynn #1452), for the host's keychain: in no action, and in no answer. Absent on an older host. */
+    keepAccountKey?(request: AccountKeyRequest, key: string): Promise<KeepKeyResult>;
     /** Not now on a switch offer (Tynn #481): it goes, and is not made again in that window. */
     dismissSwitchOffer?(id: string): Promise<boolean>;
     /** Try again for an agent whose ACCOUNT the provider paused: every agent on that login comes back. Absent on an older host. */
@@ -710,6 +715,8 @@ export interface GenieBridge {
         setOverlayColors(color: string, symbolColor: string): Promise<boolean>;
         /** What the buttons were last painted with; `null` before the first paint. */
         current(): Promise<{ color: string; symbolColor: string } | null>;
+        /** Which window this is, as Windows knows it; `null` elsewhere (main/window-number.ts). */
+        number?(): Promise<string | null>;
     } | undefined;
     /** This WINDOW's own track build, whichever Genie it reads; null when no launcher started it (Tynn #1129). */
     readonly clientBuild?: string | null | undefined;
@@ -843,7 +850,7 @@ export const NO_TERMINALS: GenieBridge['terminals'] = {
  */
 export type SignInResult = { ok: true; terminalId?: string; route?: string; ticket?: string } | { ok: false; reason: string };
 
-export type PreloadBridge = Omit<GenieBridge, 'snapshot' | 'subscribe' | 'agentDetail' | 'subscribeAgent' | 'workspaces' | 'agents' | 'localProtocol' | 'host' | 'features' | 'openAgent' | 'stopAgent' | 'resumeLimit' | 'cancelTurn' | 'prompt' | 'resolvePrompt' | 'answerApproval' | 'addAgent' | 'takeOver' | 'providerLogin' | 'switchAccount' | 'updates' | 'activity' | 'activityLog' | 'councils' | 'compliance' | 'onHeadroom' | 'accountRetry' | 'accounts' | 'accountsAct' | 'dismissSwitchOffer' | 'appInbox' | 'deviceLink' | 'tynnNetwork' | 'files' | 'repo' | 'chatDrafts' | 'artboard' | 'terminals' | 'marketplace' | 'gapps' | 'chooseProviderProgram' | 'scratchTerminal' | 'elevation'> & {
+export type PreloadBridge = Omit<GenieBridge, 'snapshot' | 'subscribe' | 'agentDetail' | 'subscribeAgent' | 'workspaces' | 'agents' | 'localProtocol' | 'host' | 'features' | 'openAgent' | 'stopAgent' | 'resumeLimit' | 'cancelTurn' | 'prompt' | 'resolvePrompt' | 'answerApproval' | 'addAgent' | 'takeOver' | 'providerLogin' | 'switchAccount' | 'updates' | 'activity' | 'activityLog' | 'councils' | 'compliance' | 'onHeadroom' | 'accountRetry' | 'accounts' | 'accountsAct' | 'keepAccountKey' | 'dismissSwitchOffer' | 'appInbox' | 'deviceLink' | 'tynnNetwork' | 'files' | 'repo' | 'chatDrafts' | 'artboard' | 'terminals' | 'marketplace' | 'gapps' | 'chooseProviderProgram' | 'scratchTerminal' | 'elevation'> & {
     files: Omit<GenieBridge['files'], import('./local-files-client.js').FilesProtocolKey>;
     features: Omit<GenieBridge['features'], 'snapshot' | 'subscribe' | 'soundData' | 'act' | 'picked'>;
     tynnNetwork?: Omit<TynnNetworkBridge, keyof LocalOwnerBridge['tynnNetwork']>;
@@ -909,7 +916,7 @@ export function pageBridge(preload: PreloadBridge): GenieBridge {
     const views = new AgentDetailViews<Omit<AgentDetail, 'rows'>, TimedEvent>(local.agentWire);
     const bridge: GenieBridge = { ...preload, workspaces: { ...preload.workspaces, ...local.workspaces }, agents: local.agents, localProtocol: local.control,
         updates: local.updates, tynnRecheck: local.tynnRecheck, activity: local.activity, activityLog: local.activityLog, councils: local.councils, compliance: local.compliance, access: local.access, onHeadroom: local.onHeadroom, accountRetry: local.accountRetry,
-        accounts: local.accounts, accountsAct: local.accountsAct, dismissSwitchOffer: local.dismissSwitchOffer,
+        accounts: local.accounts, accountsAct: local.accountsAct, keepAccountKey: local.keepAccountKey, dismissSwitchOffer: local.dismissSwitchOffer,
         crashReport: local.crashReport,
         chooseProviderProgram: local.chooseProviderProgram,
         scratchTerminal: local.scratchTerminal,

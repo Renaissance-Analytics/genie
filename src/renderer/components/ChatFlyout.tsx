@@ -58,6 +58,7 @@ import type { NotSaved, SaveAnswer } from '../../core/not-saved.js';
 import type { StartFix } from '../../core/claude-start-failure.js';
 import { StartHeld } from './StartHeld.js';
 import { WorkspaceSwatch, useAgentColor, wsStyle } from '../workspace-colors.js';
+import { ReplaceKeyButton } from './AccountKey.js';
 import { DANGER_IN_DARK, WARNING_IN_DARK } from './button-tints.js';
 
 /**
@@ -371,6 +372,8 @@ export interface ChatFlyoutProps {
     onResumeLimit?: (() => unknown) | undefined;
     /** Signed out: `Log in` on the context line, with the provider's name. */
     onProviderLogin?: { provider: string; run: () => unknown } | undefined;
+    /** Its API key was refused (Tynn #1452): `Replace key` on the context line, for its account. */
+    onReplaceKey?: { readonly account: { readonly id: string; readonly label: string }; readonly run: (accountId: string) => void } | undefined;
     /** Claude Code did not start (Tynn #1218): the one button of its card. Absent = this window may not. */
     onFixStart?: ((agentId: string, fix: StartFix) => Promise<StartFixAnswer>) | undefined;
     /** The entries of the workspace's .codex/config.toml that are switched off now (Tynn #1246), their ids with a space between; the chat's line of one has Put it back. */
@@ -503,7 +506,7 @@ export const ChatFlyout = stableView(ChatFlyoutBody, 'ChatFlyout');
 function ChatFlyoutBody({
     busy = false, agentRunning = false, startRefusal = null, onChooseProviderProgram,
     thread, onWindowLines, onRetryEarlier, readProblem, contextUsage = null, approval, approvalInToast = false, approvalKeys = true, commands, answeringApproval, approvalRefusal, onAnswerApproval, onTrustWorkspace,
-    onSend, onClose, onOpenFile, onOpenAgent, onOpenWorkspace, refs: refsIn, onOpenMail, onRestartAndSend, onDiscardDraft, onResolveQueued, onStopTurn, turnStopping, turnName, onInterruptAndSend, loadAttachment, onResumeLimit, onProviderLogin, programAtWork, onFixStart, startInstead, entriesOff, onPutBackEntry, onAccountRetry, notSaved, onSaveChat, onSwitchAccount, onSwitchNow, onSendAllKept, sending, widthStorage, scope, dockWidth, onDockWidth, drafts, onTyping, peerTyping, insert, onInserted,
+    onSend, onClose, onOpenFile, onOpenAgent, onOpenWorkspace, refs: refsIn, onOpenMail, onRestartAndSend, onDiscardDraft, onResolveQueued, onStopTurn, turnStopping, turnName, onInterruptAndSend, loadAttachment, onResumeLimit, onProviderLogin, onReplaceKey, programAtWork, onFixStart, startInstead, entriesOff, onPutBackEntry, onAccountRetry, notSaved, onSaveChat, onSwitchAccount, onSwitchNow, onSendAllKept, sending, widthStorage, scope, dockWidth, onDockWidth, drafts, onTyping, peerTyping, insert, onInserted,
     dockKeep, place = 'docked', onInUse, helpers, onOpenHelper,
 }: ChatFlyoutProps) {
     countRender('ChatFlyout');
@@ -866,7 +869,7 @@ function ChatFlyoutBody({
 
             {/* THE CONTEXT LINE: what the agent is doing, in the board's words. Absent until read — never "Idle" as a guess.
                 While a turn runs that can be stopped, `Stop this turn` sits at its end: with the turn, not under Send. */}
-            {thread?.context || thread?.account || onStopTurn || onResumeLimit || onProviderLogin || onAccountRetry ? (
+            {thread?.context || thread?.account || onStopTurn || onResumeLimit || onProviderLogin || onReplaceKey || onAccountRetry ? (
                 <div data-chat-context={thread?.context?.tone ?? 'ok'} {...(thread?.context?.title ? { title: thread.context.title } : {})} className={`flex shrink-0 items-center gap-2 border-b border-[var(--border-1)] bg-[var(--bg-1)] px-4 py-1.5 text-[12px] ${CONTEXT_TONE[thread?.context?.tone ?? 'ok']}`}>
                     {thread?.account ? (
                         // Both on one line of text (Tynn #1379): the account stands on the first line of a long one, not halfway down it.
@@ -892,6 +895,7 @@ function ChatFlyoutBody({
                             Log in
                         </HostButton>
                     ) : null}
+                    {onReplaceKey ? <span className="ml-auto flex shrink-0"><ReplaceKeyButton account={onReplaceKey.account} onReplaceKey={onReplaceKey.run} /></span> : null}
                     {onAccountRetry ? (
                         <HostButton action="agent.account-retry" of={thread?.agentId ?? ''} size="xs"
                             type="button"

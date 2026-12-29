@@ -463,6 +463,7 @@ const SWALLOWS: Readonly<Record<string, readonly [times: number, why: typeof LOO
     'agent-adoption-host.ts': [1, LOOKED],
     'agent-engine.ts': [1, LOOKED],
     'artboard-host.ts': [2, LOOKED],
+    'aws-profile.ts': [1, OWN],
     'caddy-runtime.ts': [1, OWN],
     'chat-dates.ts': [1, LOOKED],
     'chat-draft-store.ts': [1, OWN],

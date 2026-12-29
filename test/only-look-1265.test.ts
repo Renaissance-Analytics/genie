@@ -254,7 +254,7 @@ describe('what a window sends by itself', () => {
 
 /** Handlers of ShellProps that a window that may only look keeps: they read, or change this window alone. */
 const LOCAL = [
-    'onChatWindowLines', 'onChatRetryEarlier', 'onBrowserBounds', 'onNavigate', 'onDismissAlert', 'onCloseChat', 'onDiscardDraft', 'onOpenAgent', 'onChatAgent', 'onOpenBrowser',
+    'onChatWindowLines', 'onChatRetryEarlier', 'onBrowserBounds', 'onNavigate', 'onDismissAlert', 'onFailureShown', 'onCloseChat', 'onDiscardDraft', 'onOpenAgent', 'onChatAgent', 'onOpenBrowser',
     'onOpenSiteInYourBrowser', 'onToggleFilesPin', 'onPopOutFiles', 'onBringBackFiles', 'onDismissDockNotice', 'onDismissTakeOver', 'onDismissWorkspaceGone', 'onFilesDirtyChange', 'onOpenPalette', 'onSelectRow', 'onOpenConnectOther',
     'onReloadGitRepos', 'onCancelTynnPick', 'onCancelAddGit', 'onCancelAdd',
 ];

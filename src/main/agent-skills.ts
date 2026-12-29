@@ -385,6 +385,8 @@ With no agent in the loop: schedule the command itself (\`add\` with a \`schedul
 const RETIRED = ['genie-orientation', 'genie-handoff', 'genie-issuewatch', 'genie-workspaces', 'genie-gdw', 'genie/scripts'];
 
 const SKILL_ROOTS = [{ dir: '.claude/skills', key: 'claude' }, { dir: '.agents/skills', key: 'agents' }];
+/** Every file {@link writeAgentSkills} writes, in the workspace. */
+export const GENIE_SKILL_FILES: readonly string[] = SKILL_ROOTS.flatMap((root) => GENIE_SKILLS.map((s) => `${root.dir}/${s.name}/SKILL.md`));
 
 export function skillFile(s: GenieSkill): string {
     return `---\nname: ${s.name}\ndescription: ${s.description}\n---\n\n${s.body}`;

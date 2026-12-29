@@ -15,6 +15,7 @@ import type { TynnUpdateControls } from '../core/tynn-update-notice.js';
 import type { TynnIssuesHost } from '../core/tynn-issues.js';
 import { rateLimitAlert, type Headroom } from '../core/headroom.js';
 import { headerLimits, type AccountsSnapshot } from '../core/accounts-view.js';
+import type { OnKeepKey } from './components/AccountKey.js';
 import type { AccountsAction, AccountsActResult, SwitchWay } from '../core/account-settings.js';
 import { deviceExpiryAlert } from '../core/device-expiry.js';
 import { PairPrompt } from './components/PairPrompt.js';
@@ -186,6 +187,11 @@ export interface ShellProps {
     onSwitchAccount?: ((provider: string, choose?: string) => void) | undefined;
     /** Rename or forget a known account (Tynn #484). */
     onAccountsAct?: ((action: AccountsAction) => Promise<AccountsActResult>) | undefined;
+    /** An API key for an account (Tynn #1452). */
+    onKeepAccountKey?: OnKeepKey | undefined;
+    /** The failed sign-in whose card Settings brings into view, asked for by its notice (Tynn #1452). */
+    showFailureOf?: string | null | undefined;
+    onFailureShown?: (() => void) | undefined;
     /** Not now on a switch offer (S8). */
     onDismissSwitchOffer?: ((id: string) => unknown) | undefined;
     /** The clock the rate limits are read against (a window past its reset reads Refreshed); tests pin it. */
@@ -197,7 +203,7 @@ export interface ShellProps {
     /** The fault's fix: the host's folder picker and the manifest write. Absent = the registry door. */
     onLocateRepo?: ((workspaceId: string, repo: string, theirs: Theirs) => unknown) | undefined;
     /** "Locate folder" on a workspace whose own folder is not there (host split P7). Absent = the button does nothing. */
-    onLocateFolder?: ((workspaceId: string) => void) | undefined;
+    onLocateFolder?: ((workspaceId: string, theirs: Theirs) => unknown) | undefined;
     /** Which surfaces this build renders. The rail's rows are DERIVED from it, not parallel. */
     servable: readonly Surface[];
     /** The agent the route names, when it names one. `null` while loading or if unknown. */
@@ -502,7 +508,7 @@ const NO_DECK_ITEMS: readonly DeckItem[] = [];
  * ShellProps goes here or on the test's list of those that only read or stay on this machine (only-look-1265.test.tsx).
  */
 export const SHELL_WRITES = [
-    'onTyping', 'onSwitchAccount', 'onAccountsAct', 'onDismissSwitchOffer', 'onLocateRepo', 'onLocateFolder', 'featureAsk', 'pickFiles',
+    'onTyping', 'onSwitchAccount', 'onAccountsAct', 'onKeepAccountKey', 'onDismissSwitchOffer', 'onLocateRepo', 'onLocateFolder', 'featureAsk', 'pickFiles',
     'onAnswerDeckForm', 'onRestartAndSend', 'onResolveQueued', 'onAddAgent', 'onSaveToRepo', 'cloneOffers', 'onAddWorkspace', 'onWakeWorkspace', 'onAnswerCompliance',
     'onPauseAgent', 'onResumeAgent', 'onTynnRecheck', 'onTakeOver', 'onOpenScratchTerminal', 'onChooseProviderProgram', 'onRestartAgent',
     'onStopAgent', 'onCancelTurn', 'onStopToolCall', 'onResumeLimit', 'onProviderLogin', 'onFixStart', 'onPutBackEntry', 'onAccountRetry', 'onSaveChat', 'onMoveNow',
@@ -544,6 +550,9 @@ function ShellBody({
     onSwitchAccount,
     onDismissSwitchOffer,
     onAccountsAct,
+    onKeepAccountKey,
+    showFailureOf,
+    onFailureShown,
     now,
     mailSignals,
     workspaceFaults,
@@ -689,6 +698,13 @@ function ShellBody({
     const scoped = windowScope.kind === 'workspace' ? windowScope : null;
     // It may only look (Tynn #1265): `lookingProps` has left out most of what writes; what is left is decided below.
     const readOnly = look !== null;
+    /*
+     * REPLACE KEY (Tynn #1452): from an agent whose API key was refused to its account's form in Settings. Which account that is, is
+     * no place to come back to, so it is not in the route: the form opens once.
+     */
+    const [replaceKeyOf, setReplaceKeyOf] = useState<string | null>(null);
+    const toReplaceKey = useCallback((accountId: string): void => { setReplaceKeyOf(accountId); onNavigate('genie://settings/providers'); }, [onNavigate]);
+    const onReplaceKey = accounts?.keys && onKeepAccountKey && !scoped && !readOnly ? toReplaceKey : undefined;
     const lookWords = useOnlyLook();
     // What is the machine's own takes full control of it: one that may only look, or was given one workspace, is told who can.
     const startInstead = (failure: StartFailure | undefined) => failure && insteadOfButton(failure, remote?.host ?? 'the other machine', readOnly ? 'look' : scoped ? 'workspace' : 'all');
@@ -1024,7 +1040,7 @@ function ShellBody({
                 // written through its feature channel — so a window on another machine shows and sets that machine's.
                 dnd={dndView && !scoped && !readOnly ? { view: dndView, onToggle: () => onFeature(dndToggleAction(dndView.on)) } : undefined}
                 // THE ACCOUNT PILLS (Tynn #949): in the title bar, beside the workstation name, so they are on every view.
-                accountPills={scoped ? undefined : { limits: rateLimits ?? {}, accounts, onSwitchAccount, onDismissSwitchOffer, onAccountsAct, onOpenSettings: () => onNavigate('genie://settings/providers'), now }}
+                accountPills={scoped ? undefined : { limits: rateLimits ?? {}, accounts, onSwitchAccount, onDismissSwitchOffer, onAccountsAct, onKeepAccountKey, onOpenSettings: () => onNavigate('genie://settings/providers'), now }}
             />
             {remoteShown?.onTakeControl ? (
                 <RemoteRefusalBar refusal={remoteShown.refusal ?? null} needsBaton={remoteShown.needsBaton === true && !remoteShown.driving} driver={remoteShown.driver} onTakeControl={remoteShown.onTakeControl} onDismiss={() => remoteShown.onDismissRefusal?.()} />
@@ -1319,7 +1335,7 @@ function ShellBody({
                     {canServe && parsed.surface === 'councils' ? <ErrorBoundary surface="Councils" resetKeys={[parsed.council, parsed.ref]}><CouncilsSurface bridge={councils} council={parsed.council} proposal={parsed.ref} onNavigate={onNavigate} onAsk={readOnly ? undefined : askForCouncil} waiting={councilWaiting} onAnswerWaiting={readOnly ? undefined : (item, optionId, note) => onAnswerDeckItem(item, optionId, note)} refusedAnswer={refusedAnswer} /></ErrorBoundary> : null}
                     {/* A link that names no workspace, before they are read (Tynn #1290): the window opens the tab once they are. */}
                     {parsed.surface === 'compliance' && !listProblem ? <div className="px-7 py-5"><Reading /></div> : null}
-                    {canServe && parsed.surface === 'settings' ? <ErrorBoundary surface="Settings" resetKeys={[parsed.section]}><SettingsSurface data={features} onAction={onFeature} onNavigate={onNavigate} section={parsed.section} providers={providerStatuses(features, snapshot.agents, onProviderLogin)} workspaces={snapshot.workspaces ?? []} remoteConnect={remoteConnect} update={{ state: updaterSays, onCheck: () => updates.check() }} marketplace={marketplace} access={access} accountsSettings={{ snapshot: accounts, onSwitch: onSwitchAccount, onAct: onAccountsAct }} /></ErrorBoundary> : null}
+                    {canServe && parsed.surface === 'settings' ? <ErrorBoundary surface="Settings" resetKeys={[parsed.section]}><SettingsSurface data={features} onAction={onFeature} onNavigate={onNavigate} section={parsed.section} providers={providerStatuses(features, snapshot.agents, onProviderLogin)} workspaces={snapshot.workspaces ?? []} remoteConnect={remoteConnect} update={{ state: updaterSays, onCheck: () => updates.check() }} marketplace={marketplace} access={access} accountsSettings={{ snapshot: accounts, onSwitch: onSwitchAccount, onAct: onAccountsAct, onKeepKey: onKeepAccountKey, replaceKeyOf, onReplaceShown: () => setReplaceKeyOf(null), showFailureOf, onFailureShown }} /></ErrorBoundary> : null}
                     {canServe && parsed.surface === 'browser' ? <ErrorBoundary surface="Browser"><BrowserSurface data={features} onAction={onFeature} onNavigate={onNavigate} onBrowserBounds={onBrowserBounds} /></ErrorBoundary> : null}
 
 
@@ -1415,6 +1431,7 @@ function ShellBody({
                                 onStopToolCall={readOnly ? undefined : onStopToolCall}
                                 onResumeLimit={readOnly ? undefined : onResumeLimit}
                                 onProviderLogin={scoped ? undefined : onProviderLogin}
+                                onReplaceKey={onReplaceKey}
                                 onFixStart={onFixStart} programAtWork={features.toolchain?.updating?.tool} startInstead={startInstead(agentDetail.session?.failure?.start)}
                                 onAccountRetry={scoped ? undefined : onAccountRetry}
                                 onSaveChat={scoped || readOnly ? undefined : onSaveChat}
@@ -1438,6 +1455,7 @@ function ShellBody({
                         <ErrorBoundary surface="Workspace" resetKeys={[parsed.workspaceId]}>
                         <Workspace
                             key={parsed.workspaceId}
+                            missing={workspaceFaults?.[parsed.workspaceId]?.kind === 'folder' ? (scoped || readOnly || !onLocateFolder ? {} : { onLocate: (theirs) => onLocateFolder(parsed.workspaceId, theirs) }) : null}
                             trustStep={features.trust?.find((row) => row.workspaceId === parsed.workspaceId) ?? null}
                             onTrust={scoped || readOnly ? undefined : () => Promise.resolve(onFeature({ kind: 'workspace.trust', workspaceId: parsed.workspaceId, workspacePath: workspaceFor(parsed.workspaceId)!.path }))}
                             // Offered once the trust steps are known (so a workspace not read yet is not offered an Untrust).
@@ -1618,7 +1636,7 @@ function ShellBody({
                         <ChatStrip
                             name={chatThread?.name ?? 'genie'}
                             approvals={chatApproval && !readOnly ? 1 : 0}
-                            waits={chatThread !== null && !readOnly && Boolean(chatRefusal || chatSession?.notSaved || chatSession?.accountPaused || (chatSession?.signedOut && !chatSession.failure?.start))}
+                            waits={chatThread !== null && !readOnly && Boolean(chatRefusal || chatSession?.notSaved || chatSession?.accountPaused || chatSession?.keyRefused || (chatSession?.signedOut && !chatSession.failure?.start))}
                             unread={chatThread?.unread ?? 0}
                             working={chatSession?.running === true && chatSession.turnState === 'working' && !chatApproval}
                             hidden={chatPlace === 'over'}
@@ -1682,6 +1700,7 @@ function ShellBody({
                         loadAttachment={loadAttachment}
                         onResumeLimit={chatThread && onResumeLimit && !readOnly && chatSession?.limit && chatSession.limit.state !== 'open' ? () => onResumeLimit(chatThread.agentId) : undefined}
                         onProviderLogin={chatThread && onProviderLogin && !scoped && chatSession?.signedOut && !chatSession.failure?.start ? { provider: snapshot.agents.find((a) => a.id === chatThread.agentId)?.provider ?? '', run: () => onProviderLogin(chatThread.agentId) } : undefined}
+                        onReplaceKey={chatThread && onReplaceKey && chatSession?.keyRefused ? { account: chatSession.keyRefused, run: onReplaceKey } : undefined}
                         onFixStart={onFixStart} programAtWork={features.toolchain?.updating?.tool} startInstead={startInstead(chatSession?.failure?.start)}
                         entriesOff={entriesOff} onPutBackEntry={scoped || readOnly ? undefined : onPutBackEntry}
                         notSaved={chatSession?.notSaved ?? null}

@@ -1,7 +1,7 @@
 import { Button, Input, Select } from '@particle-academy/react-fancy';
 import { useState, type ReactNode } from 'react';
 import { useTyped } from '../typed.js';
-import { PRESET_LOOK, type CouncilAction, type CouncilCard, type CouncilsView, type MemberFace, type RuleLine } from '../../core/council-page.js';
+import { PRESET_LOOK, STEP_LOOK, type CouncilAction, type CouncilCard, type CouncilsView, type MemberFace, type RuleLine } from '../../core/council-page.js';
 import { BLANK_WORKFLOW, draftOf, whole, withPreset, workflowOf, type CharterEdit, type WorkflowCard, type WorkflowDraft } from '../../core/council-settings.js';
 import { PRESETS } from '../../core/council/presets.js';
 import type { NoVote, Severity } from '../../core/council/types.js';
@@ -39,8 +39,8 @@ export function CouncilSettingsPage({ council: c, view, state }: Props) {
         <>
             {s.cannot ? <Said tone="neutral" icon="lock" mark="locked">{s.cannot}</Said> : <p className="text-xs text-[var(--fg-3)]">A vote that is open keeps the rules it started with.</p>}
             <Part title="Its own rules" mark="charter">
-                {may ? <CharterForm now={s.charter} members={c.members} busy={state.busy} onSave={(charter) => { void save({ kind: 'set-charter', council: c.id, version: s.version, charter }); }} /> : null}
-                <Lines lines={may ? s.lines.filter((l) => !['Silent', 'Weight', 'Votes'].includes(l.label)) : s.lines} />
+                {may ? <CharterForm now={s.charter} check={s.check} members={c.members} busy={state.busy} onSave={(charter) => { void save({ kind: 'set-charter', council: c.id, version: s.version, charter }); }} /> : null}
+                <Lines lines={may ? s.lines.filter((l) => !['Silent', 'Weight', 'Votes', ...(s.check === null ? ['Second check of you'] : [])].includes(l.label)) : s.lines} />
             </Part>
             {s.workflows.map((w) => {
                 const key = `${w.rules.project}/${w.rules.kind}`;
@@ -59,29 +59,42 @@ export function CouncilSettingsPage({ council: c, view, state }: Props) {
     );
 }
 
-function CharterForm({ now, members, busy, onSave }: { now: CharterEdit; members: readonly MemberFace[]; busy: string | null; onSave: (charter: CharterEdit) => void }) {
+const CHECK_IS = 'It asks this computer whether the person at it confirms; it does not protect against a program that already changes Genie’s own files under your account.';
+const STEPS = (Object.keys(STEP_LOOK) as (keyof typeof STEP_LOOK)[]).map((id) => ({ id, label: STEP_LOOK[id] }));
+
+function CharterForm({ now, check, members, busy, onSave }: { now: CharterEdit; check: string | null | undefined; members: readonly MemberFace[]; busy: string | null; onSave: (charter: CharterEdit) => void }) {
     // The council can change while this is filled in: what was picked or typed stays, the rest follows (Tynn #1287).
     const { value: silence, put: setSilence } = useTyped(now.default_silence_policy), { value: votes, put: setVotes } = useTyped(now.ballot_visibility), { value: text, put: setText } = useTyped(`${now.default_weight}`);
+    const was = STEPS.map((s) => s.id).filter((id) => now.owner_step_up?.[id] === 'required').join(), { value: picked, put: setPicked } = useTyped(was);
+    const steps = STEPS.map((s) => s.id).filter((id) => picked.split(',').includes(id)), stepped = picked !== was;
     const weight = whole(text, 0), theirs = members.filter((m) => !m.own);
-    const changed = silence !== now.default_silence_policy || votes !== now.ballot_visibility || weight !== now.default_weight;
+    const changed = silence !== now.default_silence_policy || votes !== now.ballot_visibility || weight !== now.default_weight || stepped;
     return (
-        <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (changed && weight !== null && busy === null) onSave({ default_silence_policy: silence, ballot_visibility: votes, default_weight: weight }); }}>
+        <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (changed && weight !== null && busy === null) onSave({ default_silence_policy: silence, ballot_visibility: votes, default_weight: weight, ...(stepped ? { owner_step_up: Object.fromEntries(STEPS.map(({ id }) => [id, steps.includes(id) ? 'required' : 'not_required'])) as NonNullable<CharterEdit['owner_step_up']> } : {}) }); }}>
             <Choice name="silence" label="When a member who must vote stays silent" value={silence} onPick={setSilence} options={[{ id: 'escalate', label: 'I decide', icon: 'hand' }, { id: 'proceed_and_notify', label: 'It goes on without that member', icon: 'circle-play' }]} />
             <Choice name="votes" label="Who sees each vote" value={votes} onPick={setVotes} options={[{ id: 'members', label: 'The members', icon: 'eye' }, { id: 'owner_only', label: 'Only I', icon: 'eye-off' }]} />
             <span className="w-64 max-w-full"><Input label="Weight of a member without its own" name="council-weight" inputMode="numeric" value={text} onValueChange={setText} /></span>
             {weight === null || weight === now.default_weight ? null : theirs.length
                 ? <Said tone="warn" icon="scale" mark="weights">Their votes weigh this from the next round: {theirs.map((m) => `${m.name} ${m.weight} → ${weight}`).join(', ')}</Said>
                 : <Said tone="neutral" icon="scale" mark="weights">Nobody’s weight changes: each member has its own.</Said>}
+            {check === null ? <Some name="check" label="Genie checks that it is you before" value={steps} onChange={(ids) => setPicked(ids.join())} options={STEPS} help={CHECK_IS} /> : check === undefined ? null : <Said tone="neutral" icon="lock" mark="check">No second check of you can be switched on or off here. {check}</Said>}
+            {check === null && steps.some((s) => now.owner_step_up?.[s] !== 'required') ? <Said tone="warn" icon="lock" mark="check-on">You can then do this only on this machine. If it can no longer check you, what is left is to let the members decide, or a new council.</Said> : null}
             {changed ? <div className="flex items-center gap-3"><Button type="submit" size="sm" icon="check" data-council-save="charter" loading={busy === 'set-charter'} disabled={busy !== null || weight === null}>Save</Button>{weight === null ? <span className="text-xs text-[var(--fg-3)]">The weight is a whole number from 0</span> : null}</div> : null}
         </form>
     );
 }
 
 /** Some of a few: each can be on or off. */
-function Some<T extends string>({ name, label, options, value, onChange }: { name: string; label: string; options: readonly { readonly id: T; readonly label: ReactNode }[]; value: readonly T[]; onChange: (value: readonly T[]) => void }) {
+function Some<T extends string>({ name, label, options, value, onChange, help }: { name: string; label: string; /** One sentence behind a ?. */ help?: string; options: readonly { readonly id: T; readonly label: ReactNode }[]; value: readonly T[]; onChange: (value: readonly T[]) => void }) {
+    const [helped, setHelped] = useState(false);
     return (
         <div role="group" aria-label={label} className="flex flex-col gap-1.5">
-            <span className={LABEL}>{label}</span>
+            {help ? (
+                <span className="flex items-center gap-1"><span className={LABEL}>{label}</span>
+                    <Button type="button" size="xs" variant="ghost" icon="circle-help" data-council-ask-help={name} aria-expanded={helped} aria-label="What this is" title="What this is" onClick={() => setHelped(!helped)} />
+                </span>
+            ) : <span className={LABEL}>{label}</span>}
+            {help && helped ? <p data-council-help={name} className="text-xs text-[var(--fg-3)]">{help}</p> : null}
             <div className="flex flex-wrap gap-2">
                 {options.map((o) => { const on = value.includes(o.id); return <Button key={o.id} type="button" size="sm" aria-pressed={on} data-council-some={`${name}/${o.id}`} className={on ? ON : ''} onClick={() => onChange(on ? value.filter((v) => v !== o.id) : options.map((x) => x.id).filter((id) => id === o.id || value.includes(id)))}>{o.label}</Button>; })}
             </div>

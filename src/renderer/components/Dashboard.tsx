@@ -20,6 +20,7 @@ import { useSoundCues } from '../sound-cues-context.js';
 import { AccountsChip } from './AccountsChip.js';
 import type { AccountsSnapshot } from '../../core/accounts-view.js';
 import type { AccountsAction, AccountsActResult } from '../../core/account-settings.js';
+import type { OnKeepKey } from './AccountKey.js';
 import type { Theirs } from '../working.js';
 import { offerWords, type SwitchOffer } from '../../core/switch-offer.js';
 import { WORKSPACE_PULSE } from './Sidebar.js';
@@ -315,7 +316,7 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
     workspaceFault?: WorkspaceFault | null | undefined;
     workspacePulsed?: boolean | undefined;
     onLocateRepo?: ((workspaceId: string, repo: string, theirs: Theirs) => unknown) | undefined;
-    onLocateFolder?: ((workspaceId: string) => void) | undefined;
+    onLocateFolder?: ((workspaceId: string, theirs: Theirs) => unknown) | undefined;
     onOpenWorkspace?: ((workspaceId: string) => void) | undefined;    /** What the agent just did with Genie (genie#1209), shown beside its name for a moment. */
     emoji?: string | undefined;
     onOpen: (id: string) => void;
@@ -388,7 +389,7 @@ function AgentRowView({ row, columns, workspaceName, workspaceColor, workspaceFa
                 ) : <span className="max-w-[16rem] truncate text-xs text-[var(--fg-3)]" title={workspaceName}>{workspaceName}</span>}
                 {workspaceFault && looking ? <span data-workspace-fault-seen="" role="img" aria-label={workspaceFault.text} title={workspaceFault.text} className="shrink-0 text-[var(--warning)]"><Icon name="triangle-alert" size="xs" /></span>
                     : workspaceFault?.kind === 'folder'
-                    ? <Button type="button" variant="ghost" size="xs" icon="triangle-alert" data-workspace-missing={row.workspaceId} data-action="locate-folder" aria-label="Locate folder" title={`Locate folder (${workspaceFault.text})`} className="shrink-0 px-1 text-[var(--warning)]" onClick={(event) => { event.stopPropagation(); onLocateFolder?.(row.workspaceId); }} />
+                    ? <HostButton action="workspace.locate" of={row.workspaceId} type="button" variant="ghost" size="xs" icon="triangle-alert" data-workspace-missing={row.workspaceId} data-action="locate-folder" aria-label="Locate folder" title={`Locate folder (${workspaceFault.text})`} className="shrink-0 px-1 text-[var(--warning)]" run={(theirs) => onLocateFolder?.(row.workspaceId, theirs)} />
                     : workspaceFault ? <HostButton action="repo.locate" of={`${row.workspaceId}/${workspaceFault.repo}`} type="button" variant="ghost" size="xs" icon="triangle-alert" data-workspace-fault={workspaceFault.repo} data-action="locate-repo" aria-label="Locate repo" title={workspaceFault.text} className="shrink-0 px-1 text-[var(--warning)]" run={(theirs) => onLocateRepo?.(row.workspaceId, workspaceFault.repo, theirs)} /> : null}
             </div> : null}
             <div data-column="status" className="flex min-w-0 items-center gap-1.5">
@@ -545,7 +546,7 @@ export interface DashboardProps {
     /** The fault's fix: the workspace's registry, where the path is edited. */
     onLocateRepo?: ((workspaceId: string, repo: string, theirs: Theirs) => unknown) | undefined;
     /** The fix for a workspace whose own folder is not there (host split P7): the host's picker, then its registry is told. */
-    onLocateFolder?: ((workspaceId: string) => void) | undefined;
+    onLocateFolder?: ((workspaceId: string, theirs: Theirs) => unknown) | undefined;
     /** A broken row's fix button (`core/dashboard-view.ts` `fixRoute`); absent = the button opens the agent. */
     onFix?: ((route: FixRoute) => void) | undefined;
     /** Genie's own agent's row; `null` = none. Alphabetical alongside workspace agents. */
@@ -752,6 +753,10 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
     const tabCounts = activityTabCounts(cues, waiting ? new Map(items.map((item) => [item.id, item])) : null);
     // "Needs you": only the agents with something waiting - the Sleeping / Stopped filters do not hide one that needs the person.
     const shown = waiting && needsYou.on ? dashboardRows(needsYouRows(all, items), { sleeping: true, stopped: true }) : dashboardRows(all, filter);
+    // A WORKSPACE'S OWN LINE: one without agents, and one whose folder is not there while a filter hides all its agents. What a person
+    // must act on is never behind a filter (Tynn #1490); with an agent on the board, that row says it.
+    const lines = (workspaces ?? []).map((workspace) => ({ workspace, empty: !rows.some((row) => row.workspaceId === workspace.id), missing: faults?.[workspace.id]?.kind === 'folder' }))
+        .filter((l) => l.empty || (l.missing && !shown.some((row) => row.workspaceId === l.workspace.id)));
     const groups = groupWaiting(items, new Set(shown.map((row) => row.id)));
     // Which rows are open: a click on a badge opens one; the item the reader was sent to is open; under "Needs you" all are.
     const focusItem = waiting?.focusItemId ?? null;
@@ -1000,21 +1005,22 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
             </div>
             </div>
             {workspaces.length === 0 ? <p data-dashboard-no-active-workspaces="" role="status" className="px-7 py-5 text-[13px] text-[var(--fg-3)]">No active workspaces. Redock a hibernated workspace from the sidebar to see it here.</p>
-                : waiting && needsYou.on && shown.length === 0 ? <p data-needs-you="empty" role="status" className="px-7 py-5 text-[13px] text-[var(--fg-3)]">Nothing needs you.</p>
+                : waiting && needsYou.on && shown.length === 0 && !lines.some((l) => l.missing) ? <p data-needs-you="empty" role="status" className="px-7 py-5 text-[13px] text-[var(--fg-3)]">Nothing needs you.</p>
                 : shown.length === 0 && !(waiting && needsYou.on) ? <p role="status" className="px-7 py-5 text-[13px] text-[var(--fg-3)]">No agents shown. Use Sleeping or Stopped to include those agents.</p> : null}
-            {workspaces.filter((workspace) => !rows.some((row) => row.workspaceId === workspace.id)).map((workspace) => <div key={workspace.id} data-empty-workspace={workspace.id} data-workspace={workspace.id} {...(pulsing?.has(workspace.id) ? { 'data-workspace-pulse': 'true' } : {})} className={`@container flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-[var(--border-1)] px-7 py-3 text-xs text-[var(--fg-3)]${pulsing?.has(workspace.id) ? ` ${WORKSPACE_PULSE}` : ''}`}>
+            {lines.map(({ workspace, empty, missing }) => <div key={workspace.id} {...(empty ? { 'data-empty-workspace': workspace.id } : { 'data-workspace-line': workspace.id })} data-workspace={workspace.id} {...(pulsing?.has(workspace.id) ? { 'data-workspace-pulse': 'true' } : {})} className={`@container flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-[var(--border-1)] px-7 py-3 text-xs text-[var(--fg-3)]${pulsing?.has(workspace.id) ? ` ${WORKSPACE_PULSE}` : ''}`}>
                 {workspace.color ? <WorkspaceSwatch color={workspace.color} /> : null}
-                <span className="min-w-0 truncate">{workspace.name ?? workspace.id} has no agents yet.</span>
+                <span className="min-w-0 truncate">{workspace.name ?? workspace.id}{empty ? ' has no agents yet.' : ''}</span>
                 {/* The folder is not there: the message takes the width that is left, its path cut in the middle (the whole text
                     is its title); in a narrow Dashboard it drops to its own line under the name, the buttons at the right. */}
-                {faults?.[workspace.id]?.kind === 'folder' ? (() => { const text = faults[workspace.id]!.text; const parts = faultTextParts(text); return (
+                {missing ? (() => { const text = faults![workspace.id]!.text; const parts = faultTextParts(text); return (
                     <span data-workspace-missing={workspace.id} title={text} className="order-last flex min-w-0 flex-1 basis-full text-[var(--warning)] @2xl:order-none @2xl:basis-0"><span className="truncate">{parts.head}</span><span className="shrink-0 whitespace-nowrap">{parts.tail}</span></span>
                 ); })() : null}
-                {looking ? null : <span data-workspace-actions={workspace.id} className={`flex shrink-0 items-center gap-2${faults?.[workspace.id]?.kind === 'folder' ? ' ml-auto' : ''}`}>
-                    <Button type="button" size="xs" icon="plus" data-add-agent={workspace.id} className="shrink-0 whitespace-nowrap" onClick={() => onAddAgent?.(workspace.id)}>Add an agent</Button>
-                    {faults?.[workspace.id]?.kind === 'folder' ? <Button type="button" size="xs" variant="ghost" icon="triangle-alert" data-action="locate-folder" title="Locate folder" className="shrink-0 whitespace-nowrap" onClick={() => onLocateFolder?.(workspace.id)}>Locate folder</Button> : null}
+                {looking ? null : <span data-workspace-actions={workspace.id} className={`flex shrink-0 items-center gap-2${missing ? ' ml-auto' : ''}`}>
+                    {/* With its folder gone there is no place for an agent’s files: the host refuses it, so it is not offered (Tynn #1490). */}
+                    {empty && !missing ? <Button type="button" size="xs" icon="plus" data-add-agent={workspace.id} className="shrink-0 whitespace-nowrap" onClick={() => onAddAgent?.(workspace.id)}>Add an agent</Button> : null}
+                    {missing ? <HostButton action="workspace.locate" of={workspace.id} type="button" size="xs" icon="triangle-alert" data-action="locate-folder" title="Locate folder" className="shrink-0 whitespace-nowrap" run={(theirs) => onLocateFolder?.(workspace.id, theirs)}>Locate folder</HostButton> : null}
                 </span>}
-                {faults?.[workspace.id]?.kind === 'folder' ? null
+                {missing ? null
                     : faults?.[workspace.id] ? <><span data-workspace-fault={faults[workspace.id]!.repo} className="text-[var(--warning)]">{faults[workspace.id]!.text}</span><Acts><HostButton action="repo.locate" of={`${workspace.id}/${faults[workspace.id]!.repo}`} type="button" size="xs" variant="ghost" icon="triangle-alert" data-action="locate-repo" run={(theirs) => onLocateRepo?.(workspace.id, faults[workspace.id]!.repo, theirs)}>Locate repo</HostButton></Acts></> : null}
             </div>)}
             <MailSignalLayer signals={mailSignals ?? []} />
@@ -1040,19 +1046,21 @@ export interface RateLimitPillsProps {
     onOpenSettings?: (() => void) | undefined;
     /** Tynn #1011: add a Claude account of its own, or make one active. */
     onAccountsAct?: ((action: AccountsAction) => Promise<AccountsActResult>) | undefined;
+    /** An API key for an account (Tynn #1452). */
+    onKeepAccountKey?: OnKeepKey | undefined;
 }
 
-export function RateLimitPills({ limits, now: pinned, accounts, onSwitchAccount, onDismissSwitchOffer, onAccountsAct, onOpenSettings }: RateLimitPillsProps) {
+export function RateLimitPills({ limits, now: pinned, accounts, onSwitchAccount, onDismissSwitchOffer, onAccountsAct, onKeepAccountKey, onOpenSettings }: RateLimitPillsProps) {
     // Re-read twice a minute: a window that resets while the header is open turns Refreshed without a new reading.
     const now = useNow(true, pinned, 30_000);
     const viewOf = (p: string) => accounts?.providers.find((v) => v.provider === p) ?? null;
     const providers = [...new Set([...Object.keys(limits), ...(accounts?.providers.map((v) => v.provider) ?? [])])].sort();
     if (providers.length === 0) return null;
     return (
-        <div data-rate-limits="" className="flex items-center gap-1.5">
+        <div data-rate-limits="" className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-1.5 gap-y-1">
             {providers.map((p) => {
                 const view = viewOf(p);
-                if (view) return <AccountsChip key={p} view={view} offer={accounts?.offers.find((o) => o.provider === p) ?? null} now={now} onSwitch={onSwitchAccount} onDismissOffer={onDismissSwitchOffer} onAccountsAct={onAccountsAct} signIns={accounts?.signIns} signInFailures={accounts?.signInFailures} clouds={accounts?.clouds} onOpenSettings={onOpenSettings} />;
+                if (view) return <AccountsChip key={p} view={view} offer={accounts?.offers.find((o) => o.provider === p) ?? null} now={now} onSwitch={onSwitchAccount} onDismissOffer={onDismissSwitchOffer} onAccountsAct={onAccountsAct} signIns={accounts?.signIns} signInFailures={accounts?.signInFailures} clouds={accounts?.clouds} awsSetUp={accounts?.awsSetUp} keys={accounts?.keys} onKeepKey={onKeepAccountKey} onOpenSettings={onOpenSettings} />;
                 return limits[p] ? <RateLimitPill key={p} provider={p} limit={limits[p]!} now={now} /> : null;
             })}
         </div>

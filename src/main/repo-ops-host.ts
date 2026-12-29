@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { addRepo, listRepos, relocateRepo, removeRepo, type RepoEntry } from '../core/repo-registry.js';
 import { branchFromHead, lockState, type LockState } from '../core/repo-status.js';
 import type { RepoCommit } from '../core/commits.js';
+import { folderNotFound } from '../core/dashboard-view.js';
 import { GitDidNotAnswer, gitLogSince } from './git-ports.js';
 
 /**
@@ -15,6 +16,8 @@ import { GitDidNotAnswer, gitLogSince } from './git-ports.js';
 export interface RepoOpsPorts {
     readonly fs: {
         exists(path: string): Promise<boolean>;
+        /** Whether the workspace's own folder is there; a look that fails says nothing about it. Absent = not asked. */
+        folderThere?(path: string): Promise<boolean>;
         readJson(path: string): Promise<unknown>;
         writeJson(path: string, value: unknown, was?: object | null): Promise<void>;
         /** The repo chips (`core/repo-status.ts`) read `.git/HEAD` and stat `.git/index.lock`; absent = no status, never a guess. */
@@ -86,6 +89,8 @@ async function manifestOf(ports: RepoOpsPorts, workspaceId: string): Promise<Man
     const path = join(ws.path, 'project.json');
     let raw: unknown;
     try { raw = await ports.fs.readJson(path); } catch (error) { return leftAsItIs(error); }
+    // A folder that is not there has no project.json either: nothing about converting is said of it (Tynn #1490).
+    if (raw === null && (await ports.fs.folderThere?.(ws.path).catch(() => true)) === false) return { ok: false, reason: folderNotFound(ws.path) };
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { ok: false, reason: 'this workspace has no project.json; convert it to an envelope first' };
     return { ok: true, path, manifest: raw as Record<string, unknown> };
 }

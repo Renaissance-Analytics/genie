@@ -16,6 +16,7 @@ export interface DirtyFs {
 export const DIRTY_IGNORES: readonly string[] = ['.ai/_dirty/**', '!.ai/_dirty/.gitkeep'];
 
 const HEADING = '# Files dropped into the workspace: kept here, never committed.';
+export const DIRTY_LINES: IgnoreLines = { heading: HEADING, lines: DIRTY_IGNORES };
 
 /**
  * AN EXISTING ENVELOPE GETS .ai/_dirty/ (the owner, 2026-11-17; new envelopes have had it since genie#2033, Tynn #818).
@@ -38,7 +39,7 @@ export async function ensureEnvelopeDirty(input: { workspacePath: string; fs: Di
     const ignoreKind = await fs.kind(at('.gitignore'));
     if (ignoreKind !== 'file' && ignoreKind !== 'missing') return;
 
-    await fs.ignore(input.workspacePath, at('.gitignore'), { heading: HEADING, lines: DIRTY_IGNORES });
+    await fs.ignore(input.workspacePath, at('.gitignore'), DIRTY_LINES);
     await fs.mkdir(at('.ai/_dirty'));
     await fs.write(at('.ai/_dirty/.gitkeep'), '');
 }

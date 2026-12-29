@@ -1,3 +1,4 @@
+import { keyRefusedWords } from './account-key.js';
 import type { MoveAfter } from './account-move.js';
 import { limitTitle, limitWords } from './limit-words.js';
 import { chatPlanView, type ChatPlanView } from './chat-plan.js';
@@ -245,6 +246,7 @@ export function chatContext(detail: ChatDetail, coming?: ComingAgent | null): Ch
     // CLAUDE CODE DID NOT START (Tynn #1218): its card says why and has the one button, signed out or not.
     if (s.failure?.start) return { text: `Broken · ${s.failure.start.words}`, tone: 'bad', start: s.failure.start };
     if (s.signedOut) return { text: 'Signed out · log in to continue', tone: 'warn' };
+    if (s.keyRefused) return { text: keyRefusedWords(s.keyRefused.label), tone: 'warn' };
     if (s.pendingApproval !== null) return { text: 'Parked · waiting on you', tone: 'warn' };
     // Held for its provider's limit (Tynn #794): until when, never Idle.
     const held = limitWords(s.limit);
