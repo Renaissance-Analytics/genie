@@ -25,26 +25,30 @@ const GONE = Symbol('gone');
 /** What each step answered, without keys and passwords. `env` null: it could not be read. `own`: a key of Genie. An answer that is no JSON is no finding, and stays. */
 export async function withoutSecrets(outputs: Readonly<Record<string, unknown>>, env: EnvValues | null, look: LookUp, own: EnvValues = []): Promise<{ readonly outputs: Readonly<Record<string, unknown>>; readonly check: SecretCheck }> {
     const left: { step: string; file: string | null }[] = [];
+    /** A finding that several steps give is one, and is counted once. */
+    const counted = new Set<string>();
     /** As it was written, and as a report writes it: a character that shows nothing can split a key. */
     const holds = (said: unknown): boolean => {
         const texts = (Array.isArray(said) ? said : [said]).filter((t) => typeof t === 'string');
         return secretIn(texts.flatMap((t) => [t, oneLine(t), oneLine(t.normalize('NFKC'))]), [...own, ...(env ?? [])]) !== null;
     };
-    const clean = async (value: unknown, step: string): Promise<unknown> => {
+    const clean = async (value: unknown, step: string, of: unknown): Promise<unknown> => {
         if (Array.isArray(value)) {
             const kept: unknown[] = [];
-            for (const item of value) { const now = await clean(item, step); if (now !== GONE) kept.push(now); }
+            for (const item of value) { const now = await clean(item, step, of); if (now !== GONE) kept.push(now); }
             return kept;
         }
         if (!isRecord(value)) return value;
         const now: Record<string, unknown> = {};
-        for (const [key, item] of Object.entries(value)) { const read = await clean(item, step); now[key] = read === GONE ? null : read; }
+        for (const [key, item] of Object.entries(value)) { const read = await clean(item, step, value.id ?? of); now[key] = read === GONE ? null : read; }
         // What has no text is no finding, and no review writes it.
         if (typeof value.text !== 'string') return now;
         const { where } = value, named = holds(where);
         if (!named && !holds(value.text) && !holds(value.quotes)) return now;
         const there = named || typeof where !== 'string' ? null : (await look(where, typeof value.line === 'string' ? value.line : '').catch(() => null))?.where ?? null;
-        left.push({ step, file: there === null || holds(there) ? null : there });
+        const finding = JSON.stringify([of, value]);
+        if (!counted.has(finding)) left.push({ step, file: there === null || holds(there) ? null : there });
+        counted.add(finding);
         // A quote stays one: a place that only a text speaks of is no place where it is done.
         return named ? GONE : { ...now, text: WORDS_LEFT_OUT, ...(value.quotes === undefined ? {} : { quotes: '…' }) };
     };
@@ -53,8 +57,8 @@ export async function withoutSecrets(outputs: Readonly<Record<string, unknown>>,
         all[step] = output;
         let said: unknown;
         try { said = readReply((output as { reply: string }).reply); } catch { continue; }
-        const before = left.length, now = await clean(said, step);
-        if (left.length > before) all[step] = { ...(output as object), reply: JSON.stringify(now) };
+        const now = await clean(said, step, null);
+        if (JSON.stringify(now) !== JSON.stringify(said)) all[step] = { ...(output as object), reply: JSON.stringify(now) };
     }
     return { outputs: all, check: { left, env: env !== null } };
 }
