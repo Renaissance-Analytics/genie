@@ -40,5 +40,7 @@ export const whenBack = (inTurn: boolean): string => (inTurn ? ', after this tur
 
 export const refusedWords = (name: string, untilMs: number, inTurn: boolean): string =>
     `The tools of ${name} are not there yet: too many requests. Genie connects again at ${clock(untilMs)}${whenBack(inTurn)}.`;
+/** In the place of the line before it, once they are. */
+export const toolsBackWords = (names: readonly string[]): string => `The tools of ${names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`} are there again.`;
 export const reconnectWords = (said: string, attempt: number, attempts: number, inTurn: boolean): string =>
     `This session came up without ${said}. Genie restarts it on the same conversation to reconnect${inTurn ? whenBack(true) : ' now'} (attempt ${attempt} of ${attempts}).`;

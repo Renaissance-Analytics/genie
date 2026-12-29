@@ -2625,7 +2625,7 @@ export class AgentSession {
 
     /** A warning Genie says about this agent, in its Stream (the plan keepalive's stop, core/plan-keepalive.ts). Not a prompt.
      * `chat`: also a line in the agent's chat (Tynn #1248), where the person looks; `level`: `info` when nothing is wrong. */
-    notice(message: string, how: { readonly level?: 'info' | 'warning' | 'debug'; readonly chat?: boolean; readonly switchedOff?: string; readonly tools?: 'missing' | 'back' } = {}): void {
+    notice(message: string, how: { readonly level?: 'info' | 'warning' | 'debug'; readonly chat?: boolean; readonly switchedOff?: string; readonly tools?: { readonly state: 'missing' | 'back'; readonly names: readonly string[] } } = {}): void {
         void this.#emitRow({ kind: 'notice', level: how.level ?? 'warning', message, ...(how.chat === true ? { chat: true } : {}), ...(how.switchedOff === undefined ? {} : { switchedOff: how.switchedOff }), ...(how.tools === undefined ? {} : { tools: how.tools }) });
         this.#changed();
     }

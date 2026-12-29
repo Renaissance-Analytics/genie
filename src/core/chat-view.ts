@@ -9,6 +9,7 @@ import type { ComingAgent } from './restore-states.js';
 import type { LiveSession } from './roster.js';
 import type { ProviderStopState } from './provider-stops.js';
 import type { StartFailure } from './claude-start-failure.js';
+import { toolsBackWords } from './mcp-wait.js';
 import { repeatsCompaction, type TimedEvent } from './stream-view.js';
 import type { AttachmentRef, StreamEvent, ToolKind } from './stream-event.js';
 import type { Attachment } from './prompt-content.js';
@@ -286,14 +287,28 @@ function inboxNotice(event: StreamEvent): boolean {
     );
 }
 
-/** The lines about tools that are not there which a newer one took the place of: one for each case, until the tools were back (Tynn #1483). */
-function replacedTools(rows: readonly TimedEvent[]): ReadonlySet<string> {
-    const out = new Set<string>();
-    let last: string | null = null;
+/**
+ * ONE LINE FOR ONE CASE OF MISSING TOOLS (Tynn #1483): what each of its rows says in the chat; `null` = nothing. The last one stands while they
+ * are missing, and that they are there again takes its place. A run that says only for the record which tools it has (level debug: Genie was
+ * started again meanwhile) ends a case that is still open, when it has all of them.
+ */
+function toolLines(rows: readonly TimedEvent[]): ReadonlyMap<string, string | null> {
+    const out = new Map<string, string | null>();
+    let open: { id: string; readonly names: Set<string> } | null = null;
     for (const { id, event: e } of rows) {
         if (e.kind !== 'notice' || e.tools === undefined) continue;
-        if (last !== null && e.tools === 'missing') out.add(last);
-        last = e.tools === 'missing' ? id : null;
+        const { state, names } = e.tools;
+        if (state === 'missing') {
+            if (open !== null) out.set(open.id, null);
+            open = { id, names: new Set([...open?.names ?? [], ...names]) };
+            out.set(id, e.message);
+            continue;
+        }
+        if (e.level === 'debug' && (open === null || ![...open.names].every((name) => names.includes(name)))) { out.set(id, null); continue; }
+        if (open !== null) out.set(open.id, null);
+        // What the host said names what it looked at; the other is read here, against what was missing.
+        out.set(id, open === null || e.level !== 'debug' ? e.message : toolsBackWords([...open.names]));
+        open = null;
     }
     return out;
 }
@@ -302,7 +317,7 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
     const out: ChatMessage[] = [];
     const waiting = waitingMessages(detail.rows);
     const deliveries = promptDeliveries(detail.rows);
-    const toolsReplaced = replacedTools(detail.rows);
+    const ofTools = toolLines(detail.rows);
     // Whether the row before was a thought: a reply (or any other row) between two thoughts splits them.
     let lastWasThink = false;
     // The row before, debug notices aside: a compaction repeating it is the same compaction (genie#1249).
@@ -346,8 +361,9 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
         }
         // Said by Genie in the chat itself (Tynn #1248): the steps of an account move.
         if (e.kind === 'notice' && e.chat === true) {
-            if (e.tools === 'back' || toolsReplaced.has(row.id)) continue;
-            out.push({ id: row.id, who: 'system', from: '', text: e.message, delivered: true, at: row.at, ...(e.switchedOff === undefined ? {} : { switchedOff: e.switchedOff }) });
+            const text = ofTools.has(row.id) ? ofTools.get(row.id)! : e.message;
+            if (text === null) continue;
+            out.push({ id: row.id, who: 'system', from: '', text, delivered: true, at: row.at, ...(e.switchedOff === undefined ? {} : { switchedOff: e.switchedOff }) });
             continue;
         }
         if (e.kind === 'divider' && e.variant === 'compaction') {

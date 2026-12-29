@@ -136,6 +136,7 @@ import { codexConfigFiles, codexManagedFile } from './codex-server-names.js';
 import { TakeOverService } from './take-over-service.js';
 import { openCallersTerminalWindow, type TerminalWindowPorts } from './host-terminal-windows.js';
 import { hostMcpRecovery, withMcpRecovery } from './host-mcp-recovery.js';
+import { toolsBackWords } from '../core/mcp-wait.js';
 import { ServerWaits } from './mcp-server-waits.js';
 import { crashReportHost } from './crash-report-host.js';
 import { hostSignIns } from './host-sign-ins.js';
@@ -2541,8 +2542,8 @@ async function main(): Promise<void> {
         now: () => Date.now(), later, random: Math.random, log: say,
     });
     const mcpRecovery = hostMcpRecovery({
-        notice: (id, text) => { host.notice(id as AgentId, text, { chat: true, tools: 'missing' }); },
-        back: (id) => { host.notice(id as AgentId, 'its tools are there again', { level: 'debug', chat: true, tools: 'back' }); },
+        notice: (id, text, names) => { host.notice(id as AgentId, text, { chat: true, tools: { state: 'missing', names } }); },
+        back: (id, names, told) => { host.notice(id as AgentId, toolsBackWords(names), { level: told ? 'info' : 'debug', chat: true, tools: { state: 'back', names } }); },
         restart: (id) => trustRestart(id as AgentId, 'mcp-recovery'),
         noteSeen: (id, names) => { void phoneRegistryNow?.noteMcpSeen(id as AgentId, names).catch(() => undefined); },
         now: () => Date.now(), later, waits: toolServerWaits,

@@ -18,9 +18,9 @@ import type { ServerWaits, ToolServer } from './mcp-server-waits.js';
  */
 export interface HostMcpRecoveryPorts {
     /** A line in the agent's chat, in the place of the one before it about the same case. */
-    readonly notice: (agentId: string, text: string) => void;
-    /** The tools the chat was told of are there: that case is over. */
-    readonly back: (agentId: string) => void;
+    readonly notice: (agentId: string, text: string, names: readonly string[]) => void;
+    /** These tools are there. `told`: the chat was told that they were not, and that case is over; else what the first good report of it since Genie started has. */
+    readonly back: (agentId: string, names: readonly string[], told: boolean) => void;
     /** The graceful restart: stop, the old run ended, the same conversation started again. */
     readonly restart: (agentId: string) => Promise<unknown>;
     readonly noteSeen: (agentId: string, names: readonly string[]) => void;
@@ -53,9 +53,23 @@ export function hostMcpRecovery(ports: HostMcpRecoveryPorts): HostMcpRecovery {
     /** Its restart is on its way, one at a time and for that run only: another run reports for itself. A healthy report ends it. */
     const pending = new Map<string, { readonly run: number | null }>();
     const refusedRounds = new Map<string, number>();
-    /** Whose chat was told, and the tools have not been there since. */
-    const told = new Set<string>();
-    const tell = (agentId: string, text: string): void => { told.add(agentId); ports.notice(agentId, text); };
+    /** Whose chat was told of which servers, and they have not all been there since. */
+    const told = new Map<string, Set<string>>();
+    const noted = new Set<string>();
+    const tell = (agentId: string, text: string): void => {
+        const names = told.get(agentId) ?? new Set<string>();
+        for (const m of missingNow(agentId)) names.add(m.name);
+        told.set(agentId, names);
+        ports.notice(agentId, text, [...names]);
+    };
+    /** Said only of what is really there: a server still on its way, or not given to this run, is not. */
+    const there = (agentId: string, reports: readonly McpServerReport[]): void => {
+        const up = reports.filter((r) => r.status === 'connected' && r.toolCount !== 0).map((r) => r.name), mine = told.get(agentId);
+        if (mine ? ![...mine].every((name) => up.includes(name)) : noted.has(agentId) || up.length === 0) return;
+        noted.add(agentId);
+        told.delete(agentId);
+        ports.back(agentId, mine ? [...mine] : up, mine !== undefined);
+    };
     let closed = false;
     const missingNow = (agentId: string): Array<{ name: string; why: string }> => missingServers(latest.get(agentId) ?? [], GENIE_MANAGED_MCP);
 
@@ -111,7 +125,7 @@ export function hostMcpRecovery(ports: HostMcpRecoveryPorts): HostMcpRecovery {
             latest.set(agentId, reports);
             if (missingNow(agentId).length === 0) {
                 recovery.healthy(agentId);
-                if (told.delete(agentId)) ports.back(agentId);
+                there(agentId, reports);
                 refusedRounds.delete(agentId);
                 pending.delete(agentId);
                 recheck.get(agentId)?.();
