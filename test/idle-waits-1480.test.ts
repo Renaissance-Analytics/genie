@@ -45,7 +45,7 @@ const WENT_BACK = 'Back on Account 2: its 5-hour limit has reset.';
 const signedOut = { stopReason: null, isError: true, raw: 'error_during_execution', failure: { kind: 'auth', reason: 'authentication_failed' } } as TurnOutcomeLike;
 const byLimit = { stopReason: null, isError: true, raw: 'error_during_execution', failure: { kind: 'rate_limit', reason: 'rate_limit' } } as TurnOutcomeLike;
 
-interface Run { agent: string; account: string | undefined; resume: string | null; prompts: unknown[]; events: DriverEvents; killed: boolean; commands: string[]; at: number }
+interface Run { agent: string; account: string | undefined; resume: string | null; prompts: unknown[]; events: DriverEvents; killed: boolean; commands: string[]; at: number; /** In a turn that takes no second prompt (`oneAtATime`). */ busy: boolean }
 
 /** Ends every host. While the clock is faked it goes on: a write waiting for the thread's lock waits on it, and would wait for ever on a clock put away. */
 const endHosts = async (hosts: SessionHost[]): Promise<void> => {
@@ -70,7 +70,7 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
         await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
     });
 
-    function world(options: { provider?: Provider; failOn?: string | ((account: string | undefined, run: number) => boolean); keepsRunning?: boolean } = {}) {
+    function world(options: { provider?: Provider; failOn?: string | ((account: string | undefined, run: number) => boolean); keepsRunning?: boolean; oneAtATime?: boolean } = {}) {
         const provider = options.provider ?? 'claude';
         const acct = (n: string): AccountRecord => ({
             id: `account_${n.repeat(32)}`, provider, label: `Account ${n}`, labelEdited: true, home: `/home/.${provider}`, legacy: false,
@@ -90,14 +90,14 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
         const driverFor: DriverFor = (agent, _cwd, resume, extras) => ({ events }) => {
             const pid = process.pid + 6_000_000 + runs.length + 1;
             let running = false;
-            const run: Run = { agent: agent.id, account: extras?.account?.label, resume, prompts: [], events, killed: false, commands: [], at: clock };
+            const run: Run = { agent: agent.id, account: extras?.account?.label, resume, prompts: [], events, killed: false, commands: [], at: clock, busy: false };
             runs.push(run);
             const driver: SessionDriver = {
                 start: () => {
                     if (typeof options.failOn === 'function' ? options.failOn(run.account, runs.length) : options.failOn === run.account) throw new Error('its command was not found');
                     running = true; processes.push({ pid, ppid: process.pid, started: 3, name: 'cli-fixture' });
                 },
-                prompt: (content) => { run.prompts.push(content); }, cancel: () => Promise.resolve(),
+                prompt: (content) => { if (run.busy) throw new Error('a turn is running'); run.busy = options.oneAtATime === true; run.prompts.push(content); }, cancel: () => Promise.resolve(),
                 kill: () => { run.killed = true; if (!options.keepsRunning) { running = false; processes = processes.filter((p) => p.pid !== pid); } },
                 get running() { return running; }, get cliSessionId() { return THREAD; },
                 ...(provider === 'codex' ? { runCommand: (name: string) => { run.commands.push(name); return Promise.resolve(); } } : {}),
@@ -356,6 +356,46 @@ describe('an agent that does nothing when the account is switched', { timeout: 6
         w.host.promptWith(id, 'go on', [], 'you');
         await arrives(() => w.said(w.runs[1]), 'go on');
         expect([w.runs[1]!.account, times(w.said(w.runs[0]), 'go on')]).toEqual(['Account 2', 0]);
+    });
+
+    describe('Stop with messages waiting, and then the switch', () => {
+        const stop = (w: World, id: AgentId) => {
+            expect(w.host.workWaiting(id)).toBe(true);
+            w.host.cancel(id);
+            w.runs[0]!.busy = false;
+            w.runs[0]!.events.onTurnEnd?.({ stopReason: 'cancelled', isError: false, raw: 'cancelled' });
+        };
+
+        it('messages of others: Stop leaves none of them waiting, so the switch starts nothing and sends nothing', async () => {
+            fake();
+            const w = world({ provider: 'codex', oneAtATime: true }), id = w.start();
+            w.host.prompt(id, 'work', 'you');
+            w.host.deliver(id, 'news from vega', 'vega');
+            w.host.deliverFlowPrompt(id, 'the step of a flow', 'genie', null);
+            stop(w, id);
+            expect([w.host.stoppedByYou(id), w.host.workWaiting(id)]).toEqual([true, false]);
+            w.switchTo(w.B);
+            await step(LONG_MS);
+            expect([w.runs.length, w.runs[0]!.prompts.length, w.host.stoppedByYou(id)]).toEqual([1, 1, true]);
+            waits(w, id);
+        });
+
+        it("the person's own two: the first goes at the Stop itself, before any switch, so the agent is not stopped when it comes; the second goes once, on the new account", async () => {
+            fake();
+            const w = world({ provider: 'codex', oneAtATime: true }), id = w.start();
+            w.host.prompt(id, 'work', 'you');
+            w.host.promptWith(id, 'the first of two', [], 'you');
+            w.host.promptWith(id, 'the second of two', [], 'you');
+            stop(w, id);
+            expect([w.runs.length, times(w.said(w.runs[0]), 'the first of two'), times(w.said(w.runs[0]), 'the second of two')]).toEqual([1, 1, 0]);
+            expect([w.host.stoppedByYou(id), w.host.workWaiting(id), w.host.inTurn(id)]).toEqual([false, true, true]);
+            w.runs[0]!.events.onUpdate?.(says('On it.'));
+            w.switchTo(w.B);
+            // The turn it is given there first ends, and then the next message goes.
+            await comes(() => w.runs[1]?.busy === true);
+            for (let i = 0; i < 3 && !w.said(w.runs[1]).includes('the second of two'); i += 1) { w.runs[1]!.busy = false; w.runs[1]!.events.onTurnEnd?.(REPLIED); await step(1_000); }
+            expect([w.runs.length, times(w.said(w.runs[0]), 'the second of two'), times(w.said(w.runs[1]), 'the second of two')]).toEqual([2, 0, 1]);
+        });
     });
 
     it('Codex: /compact is work too: it moves first and runs it there once, and does not say that it is busy', async () => {
