@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GenieMailItem, GenieMailList } from '../src/core/genie-mail-inbox.js';
 import { HostingSurface, KnowledgeSurface, RemoteAccess } from '../src/renderer/components/FeatureSurfaces.js';
 import { GenieMailPage, type MailCame } from '../src/renderer/components/PersonInbox.js';
@@ -26,6 +26,10 @@ describe('while a PIN is asked for one device', () => {
     const device = (id: string) => ({ id, label: id, pairedAt: when(-80), lastSeenAt: when(-1), expiresAt: when(5) });
     const remote = { host: 'station', url: 'wss://station:7421/genie', unavailable: null, locked: false, pin: null, devices: [device('phone'), device('tablet')], connections: [], enabled: true, firewall: false, pairRequests: [] } as unknown as RemoteSection;
     const again = (id: string) => `[data-device="${id}"] [data-action="repair-device"]`;
+
+    // A PIN on screen counts down by the clock itself.
+    beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NOW); });
+    afterEach(() => { vi.useRealTimers(); });
 
     it('Re-pair of another device is asked too, so the PIN is for the one pressed last', async () => {
         await show(<RemoteAccess remote={remote} workspaces={[]} onAction={onAction} now={NOW} />);
