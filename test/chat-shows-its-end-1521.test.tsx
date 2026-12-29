@@ -40,10 +40,38 @@ afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(
 const messages = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `m${i}`, who: 'agent' as const, from: 'atlas', text: `reply ${i}`, delivered: true, at: null }));
 const desk = (n: number) => { const thread: ChatThread = { agentId: 'agent_a', name: 'atlas', fidelity: 'declared', unread: null, messages: messages(n) }; return <ChatFlyout thread={thread} onSend={noop} onClose={noop} widthStorage={null} />; };
 const rows = (n: number): TimedEvent[] => Array.from({ length: n }, (_, i) => ({ id: `agent_a:h${i}`, event: { kind: 'message', speaker: 'agent', peerName: null, text: `reply ${i}` }, at: 1_000 + i }));
-const phone = (n: number) => <MobileAgent detail={{
+const phone = (n: number, pending = false) => <MobileAgent detail={{
     agent: { id: 'agent_a', name: 'atlas', provider: 'claude', fidelity: 'declared', cwd: '/w' }, session: { running: true, turnState: 'idle', pendingApproval: null, failure: null, plan: null, startedAt: null },
-    rows: rows(n), comms: [], turns: 1, cost: null, refusal: null,
+    rows: rows(n), comms: [], turns: 1, cost: null, refusal: null, ...(pending ? { rowsPending: true } : {}),
 } as unknown as AgentDetail} sending={false} onBack={noop} onSend={noop} onStart={noop} onResumeLimit={noop} />;
+
+/** What is watched directly in the scroller: a scroller itself keeps its size when what is in it grows, so it says nothing then. */
+const grown = (el: Element) => act(() => { for (const o of [...observers]) if (o.seen.has(el)) o.say(); });
+
+describe('what is in the scroller takes the place of what was there', () => {
+    it('the phone’s chat comes after “Loading the chat…”: a card that grows in it comes into view', async () => {
+        await act(async () => { root.render(phone(0, true)); });
+        const el = host.querySelector<HTMLElement>('[data-mobile-panel="chat"]')!;
+        Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => height });
+        Object.defineProperty(el, 'clientHeight', { configurable: true, get: () => box });
+        Object.defineProperty(el, 'scrollTop', { configurable: true, get: () => top, set: (v: number) => { top = Math.max(0, Math.min(v, height - box)); } });
+        expect(host.querySelector('[data-mobile-chat-loading]')).not.toBeNull();
+        await act(async () => { root.render(phone(40)); });
+        const log = host.querySelector('[data-chat-log]')!;
+        expect([log.parentElement === el, host.querySelector('[data-mobile-chat-loading]')]).toEqual([true, null]);
+        height += 300; grown(log);
+        expect(top).toBe(height - box);
+    });
+
+    it('in both chats all that comes and goes is inside one element, which is watched', async () => {
+        for (const [draw, selector] of [[desk, '[data-chat-scroll]'], [phone, '[data-mobile-panel="chat"]']] as const) {
+            await act(async () => { root.render(draw(40)); });
+            const el = host.querySelector(selector)!;
+            expect([...el.children].map((c) => c.hasAttribute('data-chat-log'))).toEqual([true]);
+            expect([...observers].some((o) => o.seen.has(el) && o.seen.has(el.children[0]!))).toBe(true);
+        }
+    });
+});
 
 describe.each([['the chat', desk, '[data-chat-scroll]'], ['the phone’s chat', phone, '[data-mobile-panel="chat"]']] as const)('%s', (_name, draw, selector) => {
     const scroller = () => host.querySelector<HTMLElement>(selector)!;
