@@ -5,7 +5,7 @@
 
 /**
  * THE COLOURS cost by the pieces that are coloured, each an element of its own on the page: 50 KB of dense code has five times as many
- * as 50 KB of ordinary code, and is slower than 200 KB of it. At this many a key takes about 0.3 s.
+ * as 50 KB of ordinary code, and is slower than 200 KB of it. At this many a key takes 0.25 to 0.5 s.
  */
 export const COLOURS_MAX_PIECES = 15_000;
 /** Above this many characters the text has no colours, and its pieces are not counted. */
