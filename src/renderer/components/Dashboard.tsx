@@ -1015,8 +1015,9 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                     <span data-workspace-missing={workspace.id} title={text} className="order-last flex min-w-0 flex-1 basis-full text-[var(--warning)] @2xl:order-none @2xl:basis-0"><span className="truncate">{parts.head}</span><span className="shrink-0 whitespace-nowrap">{parts.tail}</span></span>
                 ); })() : null}
                 {looking ? null : <span data-workspace-actions={workspace.id} className={`flex shrink-0 items-center gap-2${missing ? ' ml-auto' : ''}`}>
-                    {empty ? <Button type="button" size="xs" icon="plus" data-add-agent={workspace.id} className="shrink-0 whitespace-nowrap" onClick={() => onAddAgent?.(workspace.id)}>Add an agent</Button> : null}
-                    {missing ? <HostButton action="workspace.locate" of={workspace.id} type="button" size="xs" variant="ghost" icon="triangle-alert" data-action="locate-folder" title="Locate folder" className="shrink-0 whitespace-nowrap" run={(theirs) => onLocateFolder?.(workspace.id, theirs)}>Locate folder</HostButton> : null}
+                    {/* With its folder gone there is no place for an agent’s files: the host refuses it, so it is not offered (Tynn #1490). */}
+                    {empty && !missing ? <Button type="button" size="xs" icon="plus" data-add-agent={workspace.id} className="shrink-0 whitespace-nowrap" onClick={() => onAddAgent?.(workspace.id)}>Add an agent</Button> : null}
+                    {missing ? <HostButton action="workspace.locate" of={workspace.id} type="button" size="xs" icon="triangle-alert" data-action="locate-folder" title="Locate folder" className="shrink-0 whitespace-nowrap" run={(theirs) => onLocateFolder?.(workspace.id, theirs)}>Locate folder</HostButton> : null}
                 </span>}
                 {missing ? null
                     : faults?.[workspace.id] ? <><span data-workspace-fault={faults[workspace.id]!.repo} className="text-[var(--warning)]">{faults[workspace.id]!.text}</span><Acts><HostButton action="repo.locate" of={`${workspace.id}/${faults[workspace.id]!.repo}`} type="button" size="xs" variant="ghost" icon="triangle-alert" data-action="locate-repo" run={(theirs) => onLocateRepo?.(workspace.id, faults[workspace.id]!.repo, theirs)}>Locate repo</HostButton></Acts></> : null}
