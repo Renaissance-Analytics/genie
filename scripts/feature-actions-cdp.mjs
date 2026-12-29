@@ -8,7 +8,7 @@
  *   3 over in both, with the version it found     4 a setting that is saving     5 the setting saved
  * `### feature-actions <check>=PASS|FAIL`, then `### feature-actions=`.
  */
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { click, uncover } from './cdp-hands.mjs';
@@ -40,7 +40,16 @@ mkdirSync(OUT, { recursive: true });
 // Codex there is first a link that leads to itself, which no computer opens; later a program that answers when it is let.
 const bin = mkdtempSync(join(tmpdir(), 'stand-in-codex-')), held = join(bin, 'held'), barred = join(bin, WIN ? 'codex.cmd' : 'codex');
 symlinkSync(barred, barred, 'junction');
-process.env.PATH = `${bin}${delimiter}${process.env.PATH ?? process.env.Path ?? ''}`;
+// A test machine may have a Codex of its own further along PATH, which would answer in its place: that folder is taken by its other programs only.
+const codexIn = (dir) => ['codex', 'codex.cmd', 'codex.exe', 'codex.ps1'].some((name) => existsSync(join(dir, name)));
+const withoutCodex = (dir) => {
+    if (dir === '' || !codexIn(dir)) return [dir];
+    if (WIN) return [];
+    const others = mkdtempSync(join(tmpdir(), 'without-codex-'));
+    for (const name of readdirSync(dir)) if (name !== 'codex') symlinkSync(join(dir, name), join(others, name));
+    return [others];
+};
+process.env.PATH = [bin, ...(process.env.PATH ?? process.env.Path ?? '').split(delimiter).flatMap(withoutCodex)].join(delimiter);
 const release = () => rmSync(held, { force: true });
 
 const CARD = '[data-tool-card="codex"] [data-action="toolchain-check-again"]', LIST = '[data-problem-action="codex"]';
