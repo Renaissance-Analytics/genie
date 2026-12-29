@@ -372,6 +372,17 @@ function withoutPairRequests(value: unknown): unknown {
     return { ...value, remote: { ...remote, pairRequests: [] } };
 }
 
+/**
+ * The same for one that may only look (Tynn #1522): the tools, and neither how a missing one would be installed nor what a switch would
+ * change in the person's own files. Both are for whoever may press them.
+ */
+function withoutToolOffers(value: unknown): unknown {
+    const toolchain = (value as { toolchain?: unknown } | null)?.toolchain;
+    if (typeof toolchain !== 'object' || toolchain === null) return value;
+    const { installs: _installs, machinePath: _machinePath, ...rest } = toolchain as Record<string, unknown>;
+    return { ...(value as object), toolchain: rest };
+}
+
 /** What these ask for is in the reply alone (features-host.ts), never in the features a revision has the window read. */
 const ANSWERED_ALONE: readonly unknown[] = ['inbox.thread', 'inbox.search', 'inbox.question', 'inbox.attachment', 'mail.list', 'mail.read', 'mail.pictures', 'mail.whose', 'mail.source', 'mail.file', 'mail.delete', 'mail.readAll'];
 
@@ -810,6 +821,7 @@ export class RemoteHost {
             for (const c of this.#connections.values()) if (c.auth !== null && !c.local && c.auth.label === label) this.#baton.release(c.id);
         }
         this.#batonChanged(null, null);
+        this.#mayPressChanged(label);
     }
 
     /** Whether a guest's agents may message those here (Tynn #1268); nothing for a connection that never carries such mail. */
@@ -886,12 +898,14 @@ export class RemoteHost {
         this.#locked = true;
         this.#baton.lock();
         this.#batonChanged(except, null);
+        this.#mayPressChanged(null);
     }
 
     unlock(except: string | null = null): void {
         this.#locked = false;
         this.#baton.unlock();
         this.#batonChanged(except, null);
+        this.#mayPressChanged(null);
     }
 
     neverLocks(): boolean { return this.#neverLocks; }
@@ -1633,8 +1647,7 @@ export class RemoteHost {
             // device's window gets the snapshot without pairing requests when it fits, else a revision it reads. Sent raw,
             // a busy host's snapshot was over the frame cap, and a done answer came back to the phone as "too large".
             if (method === 'features.act') return ok(this.#actReply(connection, args[0], value));
-            if (method === 'features.snapshot' && !auth.isOwner) return ok(withoutRemoteSecrets(value));
-            if (method === 'features.snapshot') return ok(withoutPairRequests(value));
+            if (method === 'features.snapshot') return ok(this.#featuresFor(connection, auth.isOwner ? value : withoutRemoteSecrets(value)));
             // The TUI started (or was open): a ticket for another machine's own Take Over window, which presents it (Tynn #529
             // A). This machine's windows need none: genie-host asks the caller's window process to open it (Tynn #896).
             if ((method === 'takeOver' || isSignIn(method) || method === 'terminals.scratch') && !connection.local) {
@@ -1976,24 +1989,9 @@ export class RemoteHost {
             if (channel === 'features' && this.#api.ownsFeatures && !c.local) {
                 // Each admitted reader gets its own retained view, coalesced; no other caller's form/query is broadcast.
                 if (!c.auth.isOwner && c.auth.workspaceId !== null) continue;
-                let push = this.#featurePushes.get(c.id);
-                if (!push) {
-                    push = new LatestPush({ build: () => this.#api.invoke('features.snapshot', [], this.#callContext(c)), deliver: value => {
-                        if (this.#connections.get(c.id) !== c || c.auth === null) return;
-                        let answer = withoutPairRequests(value);
-                        if (!c.auth.isOwner) answer = this.#forNonOwner(c, 'features', answer, c.auth.workspaceId);
-                        if (answer !== NOT_SENT && c.profile === 'mobile') answer = this.#forPhone(c, 'features', answer);
-                        if (answer !== NOT_SENT) {
-                            const payload = Buffer.byteLength(JSON.stringify(answer)) > this.#frameBytes(c) - 4 * 1024
-                                ? { revision: ++this.#featuresRevision } : answer;
-                            this.#send(c, { kind: 'event', channel: 'features', payload });
-                        }
-                    } });
-                    this.#featurePushes.set(c.id, push);
-                }
-                push.request(); continue;
+                this.#pushFeatures(c); continue;
             }
-            let out: unknown = channel === 'features' ? withoutPairRequests(payload) : channel === 'snapshot' ? this.#withHostErrors(c, payload) : payload;
+            let out: unknown = channel === 'features' ? this.#featuresFor(c, payload) : channel === 'snapshot' ? this.#withHostErrors(c, payload) : payload;
             // Every non-owner, whatever its scope, through ONE deny-by-default filter (pairing vs share link, H2).
             if (!c.auth.isOwner) out = this.#forNonOwner(c, channel, out, c.auth.workspaceId);
             if (out !== NOT_SENT && c.profile === 'mobile') out = this.#forPhone(c, channel, out);
@@ -2011,6 +2009,38 @@ export class RemoteHost {
             }
             this.#send(c, { kind: 'event', channel, payload: out });
         }
+    }
+
+    /** Its own features, read for this connection and as it stands when they are there; several asked for at once are one. */
+    #pushFeatures(c: Connection): void {
+        let push = this.#featurePushes.get(c.id);
+        if (!push) {
+            push = new LatestPush({ build: () => this.#api.invoke('features.snapshot', [], this.#callContext(c)), deliver: value => {
+                if (this.#connections.get(c.id) !== c || c.auth === null) return;
+                let answer = this.#featuresFor(c, value);
+                if (!c.auth.isOwner) answer = this.#forNonOwner(c, 'features', answer, c.auth.workspaceId);
+                if (answer !== NOT_SENT && c.profile === 'mobile') answer = this.#forPhone(c, 'features', answer);
+                if (answer !== NOT_SENT) {
+                    const payload = Buffer.byteLength(JSON.stringify(answer)) > this.#frameBytes(c) - 4 * 1024
+                        ? { revision: ++this.#featuresRevision } : answer;
+                    this.#send(c, { kind: 'event', channel: 'features', payload });
+                }
+            } });
+            this.#featurePushes.set(c.id, push);
+        }
+        push.request();
+    }
+
+    /** The host's features for another device: no pair request, and for one that may only look nothing that is there to be pressed. */
+    #featuresFor(c: Connection, value: unknown): unknown {
+        const bare = withoutPairRequests(value);
+        return !c.local && (this.#locked || !this.#fullControl(c)) ? withoutToolOffers(bare) : bare;
+    }
+
+    /** Who may press has changed (View, the lock): what they are shown of the features goes with it. */
+    #mayPressChanged(label: string | null): void {
+        if (!this.#api.ownsFeatures) return;
+        for (const c of this.#connections.values()) if (c.auth !== null && !c.local && !c.stationLink && !c.deckOnly && c.auth.workspaceId === null && c.profile !== 'mobile' && c.companion === null && (label === null || c.auth.label === label)) this.#pushFeatures(c);
     }
 
     /**
