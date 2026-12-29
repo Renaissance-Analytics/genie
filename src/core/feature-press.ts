@@ -69,7 +69,7 @@ export const FEATURE_PRESSES = {
     'mail.whose': { ...quiet, lanes: NONE },
     // In whatever order they were picked.
     'mail.delete': { ids: (a) => [...a.ids].sort(), lanes: on('genie-mail') },
-    'mail.readAll': { lanes: on('genie-mail') },
+    'mail.readAll': { ids: (a) => [a.show], lanes: on('genie-mail') },
     'issueWatch.refresh': { ...workspace, lanes: (a) => [`issues ${a.workspaceId}`] },
     'storage.measure': { ...workspace, lanes: (a) => [`storage ${a.workspaceId}`] },
     'storage.trash': { ids: (a) => [a.workspaceId, a.itemId], lanes: (a) => [`storage ${a.workspaceId}`] },
