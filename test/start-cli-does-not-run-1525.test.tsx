@@ -181,7 +181,7 @@ describe('its card', () => {
         expect(drawn.match(/<button/g)).toHaveLength(1);
         expect(drawn).toContain('data-start-fix="repair-claude-code"');
         expect(drawn).toContain('Repair Claude Code');
-        expect(renderToStaticMarkup(<StartFailureCard failure={card} programAtWork="claude-code" onFix={async () => ({ ok: true })} />)).toContain('Repairing…');
+        expect(renderToStaticMarkup(<StartFailureCard failure={card} programsAtWork={['claude-code']} onFix={async () => ({ ok: true })} />)).toContain('Repairing…');
     });
 
     it('it is of the machine: a window with one workspace, or one that only looks, is told who may instead', () => {
