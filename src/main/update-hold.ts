@@ -8,7 +8,8 @@ export const MAKE_UP_WAIT_MS = 5 * 60_000;
 
 /** Something that starts work at its time (the flows, the scheduled commands), held while Genie stops. */
 export interface HeldClock {
-    hold(): void;
+    /** `landed`: called as something is kept (`kept`), so it is written down at once. */
+    hold(landed: () => void): void;
     release(): void;
     /** What would have started a flow since the hold. */
     kept?(): readonly Landed[];
@@ -40,7 +41,7 @@ export class UpdateHold {
     /** A clock of this host. One that comes after `back` makes up for what is owed at once. */
     join(clock: HeldClock): void {
         this.#clocks.push(clock);
-        if (this.#held) clock.hold();
+        if (this.#held) clock.hold(() => this.keep());
         else if (this.#late) clock.makeUp(this.#late.since, clock.kept ? this.#late.landed : []);
     }
 
@@ -48,11 +49,11 @@ export class UpdateHold {
         if (this.#held) return;
         // An update that comes before the last one was made up for: both.
         this.#held = { since: this.#owed?.since ?? this.#now(), upgrade: reason === 'upgrade' };
-        for (const clock of this.#clocks) clock.hold();
+        for (const clock of this.#clocks) clock.hold(() => this.keep());
         this.keep();
     }
 
-    /** Write down what landed; the last time is as this host ends. */
+    /** Write down what landed, as it lands: a host that is ended by force in the swap has no last word. */
     keep(): void {
         if (!this.#held?.upgrade) return;
         const landed = [...(this.#owed?.landed ?? []), ...this.#clocks.flatMap((c) => c.kept?.() ?? [])];

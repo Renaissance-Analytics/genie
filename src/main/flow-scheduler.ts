@@ -131,7 +131,7 @@ export class FlowScheduler implements HeldClock {
     readonly #fired = new Map<string, number>();
     #stopped = false;
     /** An update or a quit is on (Tynn #1535): since when, what landed meanwhile, and what lets the runs under way go on. */
-    #held: { landed: Landed[]; on: Promise<void>; go: () => void } | null = null;
+    #held: { landed: Landed[]; told: () => void; on: Promise<void>; go: () => void } | null = null;
     readonly #offChange: () => void;
 
     constructor(deps: FlowSchedulerDeps) {
@@ -169,11 +169,11 @@ export class FlowScheduler implements HeldClock {
      * NO FLOW MOVES WHILE GENIE STOPS FOR AN UPDATE OR A QUIT (Tynn #1535): no schedule fires, a file or a message that would start a
      * flow is kept, and a run under way begins no further step (`mayStep`). `release` ends that here; the next host calls `makeUp`.
      */
-    hold(): void {
+    hold(landed: () => void): void {
         if (this.#held) return;
         let go!: () => void;
         const on = new Promise<void>((resolve) => { go = resolve; });
-        this.#held = { landed: [], on, go };
+        this.#held = { landed: [], told: landed, on, go };
         this.plan();
     }
 
@@ -307,7 +307,7 @@ export class FlowScheduler implements HeldClock {
             const hit = this.#deps.store.fileTriggers(flow.id).find((t) => matchesFileTrigger(t.config as unknown as FileTriggerConfig, event));
             if (!hit) continue;
             taken = true;
-            if (this.#held) { this.#held.landed.push({ file: event }); break; }
+            if (this.#held) { this.#held.landed.push({ file: event }); this.#held.told(); break; }
             this.#startReported(flow, { nodeId: hit.nodeId, file: event }, 'file');
         }
         return taken;
@@ -328,7 +328,7 @@ export class FlowScheduler implements HeldClock {
             const hit = this.#deps.store.mailTriggers(flow.id).find((t) => matchesOutsideMailTrigger(t.config as OutsideMailTriggerConfig, mail));
             if (!hit) continue;
             taken = true;
-            if (this.#held) { this.#held.landed.push({ mail }); break; }
+            if (this.#held) { this.#held.landed.push({ mail }); this.#held.told(); break; }
             this.#startReported(flow, { nodeId: hit.nodeId, mail }, 'mail');
         }
         return taken;
