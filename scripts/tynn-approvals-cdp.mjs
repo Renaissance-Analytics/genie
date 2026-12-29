@@ -244,6 +244,7 @@ async function launch(tag) {
     await cdp.send('Runtime.enable');
     await cdp.send('Page.enable');
     await waitForPageProbe(cdp);
+    await recordAlerts();
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
     if (await waitFor("the What's new window (if it shows)", `Boolean(document.querySelector('[data-action="whats-new-close"]'))`, 5_000)) await closeWhatsNew(ev);
     return await waitFor('the account to be signed in', '(window.genieTest ?? window.genie).features.snapshot().then((d) => d?.integrations?.tynn?.user?.name ?? null)', 60_000);
@@ -262,6 +263,20 @@ const toast = (id) => ev(async (want) => {
 }, id);
 /** Whether that toast has a box for a note; null when it is not there. */
 const noteBox = (id) => ev((want) => { const t = document.querySelector(`[data-approval-toast^="tynnreq_${want}"]`); return t ? t.querySelector('[data-approval-note], [data-approval-note-open]') !== null : null; }, id);
+/**
+ * What became of each alert, from the launch on, with its time: a passing toast that came or went, or the system's own notification,
+ * which Genie makes instead while its window is not in front (core/alerts.ts alertDelivery). A check that misses one says this.
+ */
+const recordAlerts = () => ev(() => {
+    const seen = window.rowAlerts = [], add = (what, said) => { seen.push(`${new Date().toISOString().slice(11, 23)} ${what}, in front ${document.hasFocus()}: ${String(said).slice(0, 80)}`); };
+    const each = (nodes, what) => { for (const n of nodes) if (n instanceof Element) for (const t of [...(n.matches('[data-alert-toast]') ? [n] : []), ...n.querySelectorAll('[data-alert-toast]')]) add(what, t.textContent); };
+    new MutationObserver((all) => { for (const m of all) { each(m.addedNodes, 'toast came'); each(m.removedNodes, 'toast went'); } }).observe(document, { childList: true, subtree: true });
+    window.Notification = new Proxy(window.Notification, { construct: (real, args) => { add('system notification', args[0]); return new real(...args); } });
+    for (const type of ['focus', 'blur']) window.addEventListener(type, () => add(`window ${type}`, ''));
+    add('recording', '');
+    return true;
+});
+const alertsSeen = () => ev(() => window.rowAlerts.slice(-12));
 /** The passing toasts, the ones behind "+N more" too. */
 const passing = () => ev(() => { document.querySelector('[data-alert-more]')?.click(); return new Promise((r) => setTimeout(() => r([...document.querySelectorAll('[data-alert-toast]')].map((t) => t.textContent)), 300)); });
 /** A notice asks for no approval (Tynn #1210): for a while after it came, no passing toast says it again; it is on the Deck once. */
@@ -438,7 +453,7 @@ try {
     await shown('ask-8');
     check((await noteBox('ask-8')) === true, '11b-CONTROL-the-request-itself-takes-a-note');
     const asked8 = await until('the passing toast of the request', async () => { const t = await passing(); return t.some((x) => x.includes('Waits for approval') && x.includes('writer')) ? t : null; }, 6_000);
-    check(asked8 !== null, '11f-CONTROL-a-request-that-waits-has-its-passing-toast', JSON.stringify(asked8));
+    check(asked8 !== null, '11f-CONTROL-a-request-that-waits-has-its-passing-toast', JSON.stringify(asked8 ?? await alertsSeen()));
     await press('ask-8', 'approve');
     const stuck = await until('the notice', async () => { const t = await toast('left_'); return t?.includes('writer is approved in Tynn, but it is not running here') ? t : null; });
     const writer = (await agents()).find((a) => a.name === 'writer');
