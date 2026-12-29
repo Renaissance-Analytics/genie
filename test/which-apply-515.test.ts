@@ -395,7 +395,10 @@ describe('the person is asked the rest', () => {
         const g = await host();
         await g.look([NO_HEALTH]);
         const kept = await readFile(join(g.home, 'questions.json'), 'utf8');
+        const first = g.card().id;
         await g.answer((id) => (id === PHI ? 'No' : 'Not sure'));
+        // The next card is there before the answered one is put away: that write comes last, and would take back the next line's.
+        await until('the answered card is put away', async () => !(await readFile(join(g.home, 'questions.json'), 'utf8').catch(() => first)).includes(first));
         // As it was on disk when Genie went away under that answer.
         await rm(shop(PROFILE)); await writeFile(join(g.home, 'questions.json'), kept);
         const rest = g.idsOn(g.card()).length;
