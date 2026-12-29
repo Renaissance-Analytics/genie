@@ -3,6 +3,7 @@ import { Children, isValidElement, useEffect, useId, useLayoutEffect, useReducer
 import { HOST_ACTIONS, type HostActionName } from '../../core/host-actions.js';
 import { pressOver, type HostSays } from '../../core/press-over.js';
 import type { LiveSession } from '../../core/roster.js';
+import { useReadHere, useShownComputer } from '../shown-computer.js';
 import { Working, type Theirs } from '../working.js';
 import { SaidAtButton } from './SaidAt.js';
 
@@ -27,14 +28,17 @@ export interface HostButtonProps extends Omit<ComponentProps<typeof Button>, 'on
 const work = new Working();
 
 /** The host spoke: what it shows as done ends the press that asked for it. */
-export function hostSays(says: HostSays): void { work.look(says); }
+export function hostSays(says: HostSays, at = ''): void { work.look(says, at); }
 type OnScreen = { readonly agent: { readonly id: string }; readonly session: LiveSession | null } | null;
 const NONE: readonly OnScreen[] = [];
 /** Passed on each time it changes, by what reads it: the window, its shell, the phone. `onScreen`: the agents shown, always as many. */
-export function useHostSays({ rows, flows, offers, accounts, atWork, mcp, update }: Omit<HostSays, 'sessions' | 'links'>, onScreen: readonly OnScreen[] = NONE): void {
+export function useHostSays({ rows, flows, offers, accounts, atWork, mcp, update }: Omit<HostSays, 'sessions' | 'links'>, onScreen: readonly OnScreen[] = NONE, on?: string): void {
+    const shown = useShownComputer(), at = on ?? shown, here = useReadHere(at);
     useEffect(() => {
-        hostSays({ ...(onScreen.length > 0 ? { sessions: new Map(onScreen.flatMap((d) => (d ? [[d.agent.id, d.session] as const] : []))) } : {}), rows, flows, offers, accounts, atWork, mcp, update });
-    }, [rows, flows, offers, accounts, atWork, mcp, update, ...onScreen]);
+        const says: HostSays = { ...(onScreen.length > 0 ? { sessions: new Map(onScreen.flatMap((d) => (d ? [[d.agent.id, d.session] as const] : []))) } : {}), rows, flows, offers, accounts, atWork, mcp, update };
+        // Right after a switch the window still holds the lists of the computer before: they say nothing of this one.
+        hostSays(Object.fromEntries(Object.entries(says).filter(([, said]) => said === null || typeof said !== 'object' || here(said))), at);
+    }, [here, rows, flows, offers, accounts, atWork, mcp, update, ...onScreen]);
 }
 
 /** What a remote bridge answers for every call it was still waiting on when its connection went (remote-bridge.ts). */
@@ -49,41 +53,43 @@ export function useHostWork(action: HostActionName, of: string | undefined, duri
     const [, draw] = useReducer((n: number) => n + 1, 0);
     // Before it is counted as on screen: that may make it the one that says why.
     useLayoutEffect(() => work.subscribe(draw), []);
-    const key = keyOf({ action, of, during }), me = useId();
+    const at = useShownComputer(), key = keyOf(at, { action, of, during }), me = useId();
     useLayoutEffect(() => work.draw(key, me), [key, me]);
     return {
         me, on: work.on(key), late: work.late(key),
         /** The host is at it, whoever asked: in this window, in another, on another machine. */
-        theirs: work.theirs(action, of ?? ''),
+        theirs: work.theirs(action, of ?? '', at),
         refused: work.says(key) === me ? work.failed(key) : null,
         clear: () => work.clear(key),
         heard: () => work.heard(key),
         /** Asks it; its answer is shown. */
-        start: (run: (theirs: Theirs) => unknown) => work.start(key, async (theirs) => { const answer = await run(theirs); return answer === false ? { ok: false, reason: 'It did not start. Try again.' } : answer; }, { again: HOST_ACTIONS[action].again, by: me, over: (before, now) => pressOver(action, of ?? '', before, now) }),
+        start: (run: (theirs: Theirs) => unknown) => work.start(key, async (theirs) => { const answer = await run(theirs); return answer === false ? { ok: false, reason: 'It did not start. Try again.' } : answer; }, { again: HOST_ACTIONS[action].again, at, by: me, over: (before, now) => pressOver(action, of ?? '', before, now) }),
     };
 }
 
 /** One thing a menu can ask. */
 export interface HostAsk { readonly action: HostActionName; readonly of?: string | undefined; readonly during?: string | number | null | undefined }
-const keyOf = ({ action, of, during }: HostAsk): string => `${action} ${of ?? ''} ${during ?? ''}`;
+/** The same on another computer is another piece of work (Tynn #1438). */
+const keyOf = (at: string, { action, of, during }: HostAsk): string => `${at} ${action} ${of ?? ''} ${during ?? ''}`;
 
 /** Whether something is under way, asked for here or anywhere: for a control that has to wait for another one. */
 export function useAtWork(): (ask: HostAsk) => boolean {
     const [, draw] = useReducer((n: number) => n + 1, 0);
     useLayoutEffect(() => work.subscribe(draw), []);
-    return (ask) => work.theirs(ask.action, ask.of ?? '') || (work.on(keyOf(ask)) && !work.late(keyOf(ask)));
+    const at = useShownComputer();
+    return (ask) => work.theirs(ask.action, ask.of ?? '', at) || (work.on(keyOf(at, ask)) && !work.late(keyOf(at, ask)));
 }
 
 /** What a menu's items asked, shown at the button that opens it: the menu closes with the press (HostMenu.tsx). */
 export function useMenuWork(asks: readonly HostAsk[]) {
     const [, draw] = useReducer((n: number) => n + 1, 0);
     useLayoutEffect(() => work.subscribe(draw), []);
-    const me = useId(), keys = asks.map(keyOf);
+    const at = useShownComputer(), me = useId(), keys = asks.map((ask) => keyOf(at, ask));
     useLayoutEffect(() => { const gone = keys.map((key) => work.draw(key, me)); return () => { for (const go of gone) go(); }; }, [keys.join('|'), me]);
-    const said = asks.find((ask) => work.says(keyOf(ask)) === me && work.failed(keyOf(ask)) !== null) ?? null;
+    const said = asks.find((ask) => work.says(keyOf(at, ask)) === me && work.failed(keyOf(at, ask)) !== null) ?? null;
     /** An entry's press, when the entry is gone with its menu. */
-    const start = (ask: HostAsk, run: (theirs: Theirs) => unknown) => work.start(keyOf(ask), run, { again: HOST_ACTIONS[ask.action].again, by: me, over: (before, now) => pressOver(ask.action, ask.of ?? '', before, now) });
-    return { me, start, busy: asks.some((ask) => work.theirs(ask.action, ask.of ?? '')) || keys.some((key) => work.on(key) && !work.late(key)), late: asks.some((ask) => work.late(keyOf(ask)) && !work.theirs(ask.action, ask.of ?? '')), said, refused: said === null ? null : work.failed(keyOf(said)), clear: () => { if (said !== null) work.clear(keyOf(said)); } };
+    const start = (ask: HostAsk, run: (theirs: Theirs) => unknown) => work.start(keyOf(at, ask), run, { again: HOST_ACTIONS[ask.action].again, at, by: me, over: (before, now) => pressOver(ask.action, ask.of ?? '', before, now) });
+    return { me, start, busy: asks.some((ask) => work.theirs(ask.action, ask.of ?? '', at)) || keys.some((key) => work.on(key) && !work.late(key)), late: asks.some((ask) => work.late(keyOf(at, ask)) && !work.theirs(ask.action, ask.of ?? '', at)), said, refused: said === null ? null : work.failed(keyOf(at, said)), clear: () => { if (said !== null) work.clear(keyOf(at, said)); } };
 }
 
 /** What is said at the control: why not, or that no answer came. Only its own button closes it. */

@@ -93,6 +93,29 @@ export function vcRuntimeFor(file: string): string | null {
     return vs ? VC_RUNTIME_FOR_TOOLSET[vs] ?? null : null;
 }
 
+/**
+ * WHAT A BUILD REALLY NEEDS (Tynn #1437). The toolset's first is only a floor: PHP 8.6.1 is vs18 and linked with 14.52. PHP
+ * says so itself when it does not start, and Genie keeps that per build, by its zip's name: a re-issue has its own.
+ */
+export type VcRuntimeNeeds = Readonly<Record<string, string>>;
+
+/** The version a PHP that did not start says it was linked with (`14.52`), or `null` when it says nothing of the kind. */
+export function vcRuntimeAsked(said: string): string | null {
+    return /is not compatible with this PHP build linked with ([0-9]+[.][0-9]+)/.exec(said)?.[1] ?? null;
+}
+
+const higher = (a: string | null, b: string | undefined): string | null => (b === undefined || !/^[0-9]+[.][0-9]+$/.test(b) || (a !== null && vcRuntimeAtLeast(a, b)) ? a : b);
+
+/** The runtime this build needs: its toolset's first, or what it asked for itself. */
+export function vcRuntimeForBuild(file: string, needs: VcRuntimeNeeds): string | null {
+    return higher(vcRuntimeFor(file), needs[file]);
+}
+
+/** The same for a version whose build is not looked up yet: every build of it that is known counts. */
+export function vcRuntimeForVersion(version: string, toolset: string | undefined, needs: VcRuntimeNeeds): string | null {
+    return Object.entries(needs).filter(([file]) => file.startsWith(`php-${version}-`)).reduce((min, [, need]) => higher(min, need), (toolset ? VC_RUNTIME_FOR_TOOLSET[toolset] : undefined) ?? null);
+}
+
 /** Is a runtime version (`14.44.35211.0`) at least `min` (`14.50`)? Numeric per segment. */
 export function vcRuntimeAtLeast(version: string, min: string): boolean {
     return compareVersionsDesc(version, min) <= 0;
@@ -109,6 +132,8 @@ export function vcRuntimeOutcomeText(version: string, result: { readonly ok: fal
         case 'declined': return `${lead}: administrator approval was declined.`;
         case 'no-answer': return `${lead}: no administrator approval came.`;
         case 'restart': return `The Microsoft Visual C++ runtime is installed. Restart Windows, then install PHP ${version}.`;
+        // Nothing to install helps (Tynn #1437), so no button: the words are the card's.
+        case 'none-newer': return `PHP ${version} cannot run here yet: ${result.reason}.`;
         default: return `${lead}: ${result.reason.replace(/[.\s]+$/, '')}.`;
     }
 }

@@ -1,5 +1,6 @@
 import { useEffect, useReducer, useState } from 'react';
 import type { HostSays } from '../core/press-over.js';
+import { useShownComputer } from './shown-computer.js';
 import { refusalReason } from './site-actions.js';
 
 /** Wraps what the PERSON does first (picking a folder): the wait for the host starts when they have. */
@@ -12,6 +13,8 @@ export interface Press {
     readonly by?: string;
     /** Whether the host shows its outcome now, and did not before. */
     readonly over?: (before: HostSays | null, now: HostSays) => boolean;
+    /** The computer it was asked of: only what that one says ends it. */
+    readonly at?: string;
 }
 
 /** How long a button works before it says that no answer came (Tynn #1285). */
@@ -29,7 +32,7 @@ export class Working {
     readonly #failed = new Map<string, Press & { reason: string }>();
     /** The buttons on screen, by key, in the order they came. */
     readonly #drawn = new Map<string, string[]>();
-    #said: HostSays | null = null;
+    readonly #said = new Map<string, HostSays>();
     readonly #listeners = new Set<() => void>();
 
     /** Start it; `false` when it is already running. */
@@ -61,13 +64,14 @@ export class Working {
     /** The host said it was at this until now: the wait for its answer starts again. */
     heard(key: string): void { const run = this.#on.get(key); if (run) { run.late = false; run.wait(); this.#emit(); } }
 
-    /** The host spoke: a press whose outcome it shows is over, and so is why one was refused. */
-    look(says: HostSays): void {
-        const before = this.#said;
+    /** The host spoke: a press whose outcome it shows is over, and so is why one was refused. `at`: which computer spoke. */
+    look(says: HostSays, at = ''): void {
+        const before = this.#said.get(at) ?? null;
         // Each part of the window passes on what it reads; what it does not name stays as it was.
-        const now: HostSays = this.#said = { ...before, ...Object.fromEntries(Object.entries(says).filter(([, said]) => said !== undefined)) };
+        const now: HostSays = { ...before, ...Object.fromEntries(Object.entries(says).filter(([, said]) => said !== undefined)) };
+        this.#said.set(at, now);
         let ended = now.atWork !== before?.atWork;
-        for (const kept of [this.#on, this.#failed]) for (const [key, press] of kept) if (press.over?.(before, now)) { kept.delete(key); ended = true; }
+        for (const kept of [this.#on, this.#failed]) for (const [key, press] of kept) if ((press.at ?? '') === at && press.over?.(before, now)) { kept.delete(key); ended = true; }
         if (ended) this.#emit();
     }
 
@@ -89,8 +93,8 @@ export class Working {
     }
 
     on(key: string): boolean { return this.#on.has(key); }
-    /** The host says it is at it (HostSays.atWork), whoever asked. */
-    theirs(action: string, of: string): boolean { return this.#said?.atWork?.some((w) => w.action === action && w.of === of) === true; }
+    /** The host says it is at it (HostSays.atWork), whoever asked. `at`: which computer's. */
+    theirs(action: string, of: string, at = ''): boolean { return this.#said.get(at)?.atWork?.some((w) => w.action === action && w.of === of) === true; }
     /** No answer came for NO_ANSWER_MS, and none has since. */
     late(key: string): boolean { return this.#on.get(key)?.late === true; }
     /** The person read why it failed and put it away. */
@@ -100,9 +104,15 @@ export class Working {
     #emit(): void { for (const listener of this.#listeners) listener(); }
 }
 
-/** One per surface, so work goes on being shown when the part that started it is closed and opened again. */
-export function useWorking(): Working {
-    const [working] = useState(() => new Working());
+/**
+ * One per surface, so work goes on being shown when the part that started it is closed and opened again; and one per computer
+ * there, so what was asked of one is not another's (Tynn #1438).
+ */
+export function useWorking(on?: string): Working {
+    const shown = useShownComputer(), at = on ?? shown;
+    const [all] = useState(() => new Map<string, Working>());
+    const working = all.get(at) ?? new Working();
+    all.set(at, working);
     const [, draw] = useReducer((n: number) => n + 1, 0);
     useEffect(() => working.subscribe(draw), [working]);
     return working;

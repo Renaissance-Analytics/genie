@@ -189,7 +189,7 @@ export interface FeaturePorts {
              * rejects; offline it does nothing. main/php-patch-keeper.ts.
              */
             /** Tynn #1066: install the Visual C++ runtime PHP `version`'s build needs — Microsoft's signed redistributable, elevated. */
-            installVcRuntime?(version: string): Promise<{ ok: true } | { ok: false; reason: string; outcome?: 'declined' | 'no-answer' | 'restart' | 'failed' | 'not-ready' }>;
+            installVcRuntime?(version: string): Promise<{ ok: true } | { ok: false; reason: string; outcome?: 'declined' | 'no-answer' | 'restart' | 'failed' | 'not-ready' | 'none-newer' }>;
             applyDue?(progress: (step: string | null) => void): Promise<{ updated: string[]; failed: Array<{ version: string; reason: string }> }>;
         };
         /** The vendors' lists of versions, read again now (Tynn #984, main/language-release-feed.ts). Never rejects. */
