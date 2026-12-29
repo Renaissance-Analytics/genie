@@ -203,7 +203,7 @@ fn after_a_client_update_the_links_name_no_build() {
     let old = r.code.join("client").join(OLD).join(genie_launcher::layout::client_executable_name());
     let _entry = LinkEntry::set(&format!("\"{}\" \"%1\"", old.display()));
     ok(&w.call("launcher.apply", json!([{"track": "client"}])));
-    let above = format!("\"{}\" \"%1\"", genie_launcher::forward::path(&r).display());
+    let above = format!("\"{}\" -- \"%1\"", genie_launcher::forward::path(&r).display());
     wait_for("the links name no build", 15, || key_says(genie_launcher::entries::LINK_KEY).as_deref() == Some(above.as_str()));
 }
 
