@@ -64,7 +64,7 @@ export function useHostWork(action: HostActionName, of: string | undefined, duri
     // Before it is counted as on screen: that may make it the one that says why.
     useLayoutEffect(() => work.subscribe(draw), []);
     const at = useShownComputer(), key = keyOf(at, { action, of, during }), me = useId();
-    useLayoutEffect(() => work.draw(key, me), [key, me]);
+    useLayoutEffect(() => work.draw(key, me, () => heldUp(work.listed(action, of ?? '', at)) !== null), [key, me]);
     return {
         me, on: work.on(key), late: work.late(key),
         /** The host is at it, whoever asked: in this window, in another, on another machine. */
@@ -108,7 +108,7 @@ export function useMenuWork(asks: readonly HostAsk[]) {
     const [, draw] = useReducer((n: number) => n + 1, 0);
     useLayoutEffect(() => work.subscribe(draw), []);
     const at = useShownComputer(), me = useId(), keys = asks.map((ask) => keyOf(at, ask));
-    useLayoutEffect(() => { const gone = keys.map((key) => work.draw(key, me)); return () => { for (const go of gone) go(); }; }, [keys.join('|'), me]);
+    useLayoutEffect(() => { const gone = asks.map((ask, i) => work.draw(keys[i]!, me, () => heldUp(work.listed(ask.action, ask.of ?? '', at)) !== null)); return () => { for (const go of gone) go(); }; }, [keys.join('|'), me]);
     const said = asks.find((ask) => work.says(keyOf(at, ask)) === me && work.failed(keyOf(at, ask)) !== null) ?? null;
     /** An entry's press, when the entry is gone with its menu. */
     const start = (ask: HostAsk, run: (theirs: Theirs) => unknown) => work.start(keyOf(at, ask), run, { again: HOST_ACTIONS[ask.action].again, at, by: me, work: { action: ask.action, of: ask.of ?? '' }, over: (before, now) => pressOver(ask.action, ask.of ?? '', before, now) });

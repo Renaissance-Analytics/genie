@@ -13,6 +13,7 @@ import { hostSays, HostButton, useLetGo, type LetGo } from '../src/renderer/comp
 import { EMPTY_FEATURES, type FeatureAction, type FeatureData } from '../src/renderer/features.js';
 import { cardsAtWork, toolsAtWork } from '../src/renderer/toolchain-view.js';
 import { useRunningHeard } from '../src/renderer/use-running-heard.js';
+import { Working } from '../src/renderer/working.js';
 
 /** WHAT IS HELD UP SAYS SO (Tynn #1369): at its own button, for what it waits, with its way back; and each tool's card is its own. */
 let root: Root; let box: HTMLElement;
@@ -53,6 +54,14 @@ describe('at its own button', () => {
         await says({ waits: 'the PHP install', back: true });
         await act(async () => { root.render(<Page ask={INSTALL} letGo={async () => undefined} />); });
         expect([heldUp().map((e) => e.textContent), way()?.textContent]).toEqual([['Waits for the PHP installCancel'], 'Cancel']);
+    });
+    it('one more button of the same work, or one drawn again, tells nobody: the same one says the same', () => {
+        const rows = new Working(), told = vi.fn(), held = () => true;
+        const gone = rows.draw('k', 'first', held); rows.subscribe(told);
+        const second = rows.draw('k', 'second', held); second(); rows.draw('k', 'second', held)();
+        expect(told).not.toHaveBeenCalled();
+        gone(); expect(told).toHaveBeenCalledTimes(1);
+        rows.draw('quiet', 'first', () => false)(); expect(told).toHaveBeenCalledTimes(1);
     });
     it('the button that said it goes: the one that is left says it', async () => {
         const Two = ({ first }: { first: boolean }) => <>{first ? <ActButton key="1" ask={INSTALL} onAction={() => new Promise(() => {})}>One</ActButton> : null}<ActButton key="2" ask={INSTALL} onAction={() => new Promise(() => {})}>Two</ActButton></>;

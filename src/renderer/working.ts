@@ -85,16 +85,16 @@ export class Working {
         if (ended) this.#emit();
     }
 
-    /** A button of this key is on screen, until the returned call. */
-    draw(key: string, button: string): () => void {
-        const drawn = this.#drawn.get(key) ?? [];
-        this.#drawn.set(key, [...drawn, button]);
-        if (this.#failed.has(key)) this.#emit();
-        return () => {
-            const left = (this.#drawn.get(key) ?? []).filter((b) => b !== button);
-            if (left.length > 0) this.#drawn.set(key, left); else this.#drawn.delete(key);
-            if (this.#failed.has(key)) this.#emit();
-        };
+    /** A button of this key is on screen, until the returned call. `held`: whether its work has something to say now, that it waits or is late. */
+    draw(key: string, button: string, held: () => boolean = () => false): () => void {
+        this.#place(key, held, (drawn) => [...drawn, button]);
+        return () => { this.#place(key, held, (drawn) => drawn.filter((b) => b !== button)); };
+    }
+    /** Told only when another button is the one to say something: a button drawn again tells nobody, so this never goes round. */
+    #place(key: string, held: () => boolean, change: (drawn: readonly string[]) => string[]): void {
+        const said = this.says(key), spoke = this.speaks(key), now = change(this.#drawn.get(key) ?? []);
+        if (now.length > 0) this.#drawn.set(key, now); else this.#drawn.delete(key);
+        if ((this.#failed.has(key) && this.says(key) !== said) || (this.speaks(key) !== spoke && held())) this.#emit();
     }
     /** The one button that says why: the pressed one, or the first there is when that is gone. */
     says(key: string): string | null {

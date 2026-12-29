@@ -6,6 +6,7 @@
  * One state a picture:
  *   1 Node installs     2 a site started meanwhile in the same window runs     3 the removal of another Node waits, with Cancel
  *   4 the same, seen from another machine     5 cancelled there: that Node is still here     6 the install is over
+ *   5e another Node is made the default meanwhile: a window opened during its wait says for what, at the button, with Cancel
  *   (4b: both windows show the same time, though one of them has been on another page)
  *   7 the Playwright browsers install, their download held     7b the same card in a window 1024 wide: step, time and Stop
  *   8 stopped: its program is gone, and nothing of it is left
@@ -144,6 +145,25 @@ try {
     check(back !== null && back.step !== null && held, '5-taken-back-that-node-is-still-here-and-the-install-goes-on', words(back ?? await node(there)));
     await uncover(g.host); await inView(there, ROW);
     await there.shot(join(OUT, '5-taken-back.png'));
+
+    // A WINDOW OPENED DURING A WAIT says it too, at the button: nothing changes after it was drawn.
+    const DEFAULT = `[data-make-default="node:${OTHER}"]`;
+    const said = (p) => p.evaluate(() => { const all = [...document.querySelectorAll('[data-work-held]')]; return { says: all.map((e) => e.textContent), cancel: all[0]?.querySelector('[data-work-let-go="work.takeBack"]')?.textContent ?? null }; });
+    await uncover(g.viewer, here);
+    check(await click(here, DEFAULT), '5b-make-default-pressed-on-the-other-machine');
+    const waiting5 = await until(async () => { const s = await said(here); return s.says.length > 0 ? s : null; }, 10_000, 150);
+    check(waiting5 !== null && held, '5c-CONTROL-it-waits-there', words(waiting5));
+    await uncover(g.host);
+    await there.evaluate(() => { window.diesWithThisPage = true; });
+    await there.send('Page.reload');
+    const fresh = await until(() => there.evaluate(() => window.diesWithThisPage === undefined && document.readyState === 'complete').catch(() => false), 30_000, 250);
+    check(fresh && await panel(there), '5d-the-host-s-own-window-is-opened-anew');
+    const late5 = await until(async () => { const s = await said(there); return s.says.length > 0 ? s : null; }, 5_000, 150);
+    check(late5?.says.length === 1 && late5.says[0] === 'Waits for the Node installCancel' && late5.cancel === 'Cancel' && held, '5e-a-window-opened-during-the-wait-says-for-what', words(late5 ?? await said(there)));
+    await inView(there, DEFAULT);
+    await there.shot(join(OUT, '5e-opened-during-the-wait.png'));
+    check(await click(there, '[data-work-held] [data-work-let-go]'), '5f-cancel-pressed-in-it');
+    check(await until(async () => (await said(there)).says.length === 0 && (await said(here)).says.length === 0 && await has(there, DEFAULT, 100), 10_000, 150) && held, '5g-taken-back-in-both-and-that-node-is-not-the-default', words([await said(there), await said(here)]));
 
     // LET GO: it ends as any install.
     free();
