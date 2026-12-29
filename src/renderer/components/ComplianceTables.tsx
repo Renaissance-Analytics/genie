@@ -1,10 +1,12 @@
 import { Badge, Button, Card, Checkbox, Icon, Input, Select, Textarea } from '@particle-academy/react-fancy';
-import { useCallback, useState } from 'react';
+import { useCallback } from 'react';
 import type { FlowNeeds } from '../../core/builtin-flows.js';
 import { questionsIn, type PersonsState } from '../../core/compliance/questionnaire.js';
 import type { WorkStanding } from '../../core/compliance/scope.js';
 import type { TableView } from '../../core/compliance/tables.js';
 import type { ComplianceBridge, FlowGiven, ScopeReply } from '../../core/compliance-view.js';
+import { formKey } from '../../core/form-drafts.js';
+import { useKeptForm } from '../kept-forms.js';
 import { useHostRead } from '../use-reviews.js';
 import { Failed, MUTED, Reading, STALE, thumb } from './compliance-parts.js';
 
@@ -13,22 +15,17 @@ import { Failed, MUTED, Reading, STALE, thumb } from './compliance-parts.js';
  * out, column by column. The host checks what is filled in, puts each thing in its column and says what a report is; nothing here
  * decides that, and nothing is sent to anybody.
  */
-interface PlanDraft { readonly chosen: readonly string[]; readonly owners: Readonly<Record<string, string>> }
 /** An answer goes by its question's words: a line put in or taken out above it does not move it to another question. */
-interface QuestionsDraft { readonly text: string; readonly answers: Readonly<Record<string, { readonly state: PersonsState | 'look'; readonly text: string }>> }
-/** What was typed and not run yet, or run before, by workspace and Flow; in this window only. */
-export type Drafts = Map<string, PlanDraft | QuestionsDraft>;
-
-function useDraft<T extends PlanDraft | QuestionsDraft>(drafts: Drafts, key: string, empty: T): readonly [T, (change: (now: T) => T) => void] {
-    const [draft, setDraft] = useState<T>(() => (drafts.get(key) as T | undefined) ?? empty);
-    const change = useCallback((to: (now: T) => T) => setDraft((now) => { const next = to(now); drafts.set(key, next); return next; }), [drafts, key]);
-    return [draft, change];
-}
+type Answers = Readonly<Record<string, { readonly state: PersonsState | 'look'; readonly text: string }>>;
+const NO_CHOICE: readonly string[] = [];
+const NO_OWNERS: Readonly<Record<string, string>> = {};
+const NO_ANSWERS: Answers = {};
+/** What is filled in for a Flow stays after a run too: the next one begins with it (Tynn #1287). */
+const useFlowForm = (workspaceId: string, flow: string) => useKeptForm(formKey(workspaceId, 'compliance', flow));
 
 interface FormProps {
     readonly bridge: ComplianceBridge | undefined;
     readonly workspaceId: string;
-    readonly drafts: Drafts;
     readonly flow: string;
     readonly touch: boolean;
     /** Who looks at the repo for it. */
@@ -47,8 +44,9 @@ const RunButton = ({ touch, agent, busy, running, given, onRun }: Pick<FormProps
 /** A long list scrolls in itself, so Run stays in reach; on the phone one scroll inside another is a trap. */
 const listBox = (touch: boolean): string => `flex flex-col gap-1 ${touch ? '' : 'max-h-96 overflow-auto pr-2'}`;
 
-function PlanForm({ bridge, workspaceId, drafts, flow, touch, ...run }: FormProps) {
-    const [draft, change] = useDraft<PlanDraft>(drafts, `${workspaceId} ${flow}`, { chosen: [], owners: {} });
+function PlanForm({ bridge, workspaceId, flow, touch, ...run }: FormProps) {
+    const form = useFlowForm(workspaceId, flow);
+    const [picked, setPicked] = form.field('chosen', NO_CHOICE), [owners, setOwners] = form.field('owners', NO_OWNERS);
     const ask = useCallback(() => bridge!.scope(workspaceId), [bridge, workspaceId]);
     const { read, again } = useHostRead<ScopeReply>(bridge ? ask : undefined);
     if (read.state === 'reading') return <Reading />;
@@ -56,21 +54,21 @@ function PlanForm({ bridge, workspaceId, drafts, flow, touch, ...run }: FormProp
     const controls = read.value.scope.work.filter((w) => w.kind === 'controls');
     const applies = controls.filter((w) => w.standing === 'applies'), others = controls.filter((w) => w.standing !== 'applies');
     // What stopped applying since it was chosen is not planned for unseen.
-    const chosen = controls.filter((w) => draft.chosen.includes(w.id));
-    const given: FlowGiven | null = chosen.length === 0 ? null : { controls: chosen.map(({ id }) => { const owner = (draft.owners[id] ?? '').trim(); return owner === '' ? { id } : { id, owner }; }) };
-    const pick = (id: string, on: boolean) => change((now) => ({ ...now, chosen: on ? [...now.chosen, id] : now.chosen.filter((c) => c !== id) }));
+    const chosen = controls.filter((w) => picked.includes(w.id));
+    const given: FlowGiven | null = chosen.length === 0 ? null : { controls: chosen.map(({ id }) => { const owner = (owners[id] ?? '').trim(); return owner === '' ? { id } : { id, owner }; }) };
+    const pick = (id: string, on: boolean) => setPicked((now) => (on ? [...now, id] : now.filter((c) => c !== id)));
     const list = (work: readonly WorkStanding[]) => work.map(({ id, title }) => {
-        const on = draft.chosen.includes(id);
+        const on = picked.includes(id);
         return (
             <div key={id} data-form-control={id} className={`flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 py-1 ${touch ? 'min-h-11' : 'min-h-8'}`}>
                 <Checkbox size={touch ? 'xl' : 'md'} checked={on} label={title} onCheckedChange={(checked) => pick(id, checked)} className={`min-w-48 flex-1 items-center ${touch ? '[&_label]:py-3' : ''}`} />
-                {on ? <Input size={touch ? 'md' : 'sm'} data-form-owner={id} aria-label={`Who has it in hand: ${title}`} placeholder="Who has it in hand?" maxLength={80} autoComplete="off" value={draft.owners[id] ?? ''} onValueChange={(name) => change((now) => ({ ...now, owners: { ...now.owners, [id]: name } }))} className={touch ? '' : 'max-w-56'} /> : null}
+                {on ? <Input size={touch ? 'md' : 'sm'} data-form-owner={id} aria-label={`Who has it in hand: ${title}`} placeholder="Who has it in hand?" maxLength={80} autoComplete="off" value={owners[id] ?? ''} onValueChange={(name) => setOwners((now) => { const { [id]: _was, ...rest } = now; return name === '' ? rest : { ...rest, [id]: name }; })} className={touch ? '' : 'max-w-56'} /> : null}
             </div>
         );
     });
     return (
         <div data-review-form="controls" className="flex flex-col gap-3 border-t border-[var(--border-1)] pt-3">
-            {applies.length > 0 ? <div><Button size={touch ? 'md' : 'xs'} type="button" icon="list-checks" data-action="choose-applying" onClick={() => change((now) => ({ ...now, chosen: [...new Set([...now.chosen, ...applies.map((w) => w.id)])] }))} className={thumb(touch)}>Select all that apply</Button></div> : null}
+            {applies.length > 0 ? <div><Button size={touch ? 'md' : 'xs'} type="button" icon="list-checks" data-action="choose-applying" onClick={() => setPicked((now) => [...new Set([...now, ...applies.map((w) => w.id)])])} className={thumb(touch)}>Select all that apply</Button></div> : null}
             <div className={listBox(touch)}>
                 {applies.length > 0 ? <p className={MUTED}>These apply here</p> : null}
                 {list(applies)}
@@ -87,17 +85,18 @@ function PlanForm({ bridge, workspaceId, drafts, flow, touch, ...run }: FormProp
 
 const STATES: readonly { readonly value: PersonsState | 'look'; readonly label: string }[] = [{ value: 'look', label: 'Look in the repo' }, { value: 'works', label: 'It works today' }, { value: 'planned', label: 'It is planned' }];
 
-function QuestionsForm({ workspaceId, drafts, flow, touch, bridge: _, ...run }: FormProps) {
-    const [draft, change] = useDraft<QuestionsDraft>(drafts, `${workspaceId} ${flow}`, { text: '', answers: {} });
-    const questions = questionsIn(draft.text);
-    const answerTo = (question: string) => (Object.hasOwn(draft.answers, question) ? draft.answers[question]! : { state: 'look' as const, text: '' });
-    const answer = (question: string, to: Partial<QuestionsDraft['answers'][string]>) => change((now) => ({ ...now, answers: { ...now.answers, [question]: { ...answerTo(question), ...to } } }));
+function QuestionsForm({ workspaceId, flow, touch, bridge: _, ...run }: FormProps) {
+    const form = useFlowForm(workspaceId, flow);
+    const [asked, setAsked] = form.field('questions', ''), [said, setSaid] = form.field('answers', NO_ANSWERS);
+    const questions = questionsIn(asked);
+    const answerTo = (question: string) => (Object.hasOwn(said, question) ? said[question]! : { state: 'look' as const, text: '' });
+    const answer = (question: string, to: Partial<Answers[string]>) => setSaid((now) => ({ ...now, [question]: { ...answerTo(question), ...to } }));
     const answers = questions.flatMap((question, i) => { const { state, text } = answerTo(question); return state === 'look' ? [] : [{ question: i + 1, state, text: text.trim() }]; });
-    const given: FlowGiven | null = questions.length === 0 ? null : { questions: draft.text, ...(answers.length > 0 ? { answers } : {}) };
+    const given: FlowGiven | null = questions.length === 0 ? null : { questions: asked, ...(answers.length > 0 ? { answers } : {}) };
     const size = touch ? 'md' : 'sm';
     return (
         <div data-review-form="questions" className="flex flex-col gap-3 border-t border-[var(--border-1)] pt-3">
-            <Textarea size={size} label="The customer's questions, one on a line" minRows={5} value={draft.text} onValueChange={(text) => change((now) => ({ ...now, text }))} />
+            <Textarea size={size} label="The customer's questions, one on a line" minRows={5} value={asked} onValueChange={setAsked} />
             {questions.length > 0 ? (
                 <>
                     <p aria-live="polite" className={MUTED}>{`${questions.length} ${questions.length === 1 ? 'question' : 'questions'}. Answer what you know; what you say is marked as yours.`}</p>

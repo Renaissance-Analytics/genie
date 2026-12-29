@@ -1,6 +1,7 @@
 import { Badge, Button, Icon } from '@particle-academy/react-fancy';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { stepLook, taskSteps, type BoardActionInput, type BoardDetail, type BoardOp, type ReleaseOption } from '../../core/tynn-board.js';
+import { NewerValue, sentFrom, useFormHere, useKeptOver } from '../kept-forms.js';
 import { inputClass, opFor, ReleaseSelect, SendButton, WordButton, WriteLine } from './TynnBoardForms.js';
 
 export type { ReleaseOption };
@@ -65,8 +66,8 @@ function Refusal({ op }: { op: BoardOp }) {
 /** The review: Tynn's checklist, what is missing, and Accept / Reject as the person — or why this person may not. */
 function Review({ detail, op, onAction }: { detail: BoardDetail; op: BoardOp | null; onAction: TynnSlicePanelProps['onAction'] }) {
     const [rejecting, setRejecting] = useState(false);
-    const [reason, setReason] = useState('');
-    const [changes, setChanges] = useState(false);
+    const form = useFormHere('reject-slice', detail.id);
+    const [reason, setReason] = form.field('reason', ''), [changes, setChanges] = form.field('changes', false);
     const a = detail.acceptance;
     const mine = opFor(op, 'slice.accept', 'slice.reject');
     const busy = mine?.phase === 'running';
@@ -100,14 +101,14 @@ function Review({ detail, op, onAction }: { detail: BoardDetail; op: BoardOp | n
                             onSubmit={(e) => {
                                 e.preventDefault();
                                 if (busy || reason.trim() === '') return;
-                                onAction({ action: 'slice.reject', ids: { sliceId: detail.id }, body: { reason: reason.trim(), changes_requested: changes, ...revision } });
+                                onAction(sentFrom(form, { action: 'slice.reject', ids: { sliceId: detail.id }, body: { reason: reason.trim(), changes_requested: changes, ...revision } }));
                             }}>
                             <textarea aria-label="Why it is rejected" placeholder="Why" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} className={inputClass} autoFocus />
                             <label className="flex items-center gap-1.5 text-[12px] text-[var(--fg-2)]">
                                 <input type="checkbox" checked={changes} onChange={(e) => setChanges(e.target.checked)} /> Changes requested (it goes back to running)
                             </label>
                             <div className="flex items-center justify-end gap-1">
-                                <WordButton icon="x" label="Cancel" word="Cancel" onClick={() => setRejecting(false)} disabled={busy} data={{ 'data-tynn-cancel': '' }} />
+                                <WordButton icon="x" label="Cancel" word="Cancel" onClick={() => { form.drop(); setRejecting(false); }} disabled={busy} data={{ 'data-tynn-cancel': '' }} />
                                 <SendButton icon={stepLook('reject').icon} label="Reject" busyLabel="Rejecting…" busy={busy} disabled={reason.trim() === ''} />
                             </div>
                         </form>
@@ -192,25 +193,27 @@ function History({ detail }: { detail: BoardDetail }) {
 
 /** Edit the Slice's own fields: its title, description and acceptance criteria (one per line). */
 function EditForm({ detail, op, onAction, onClose }: { detail: BoardDetail; op: BoardOp | null; onAction: TynnSlicePanelProps['onAction']; onClose: () => void }) {
-    const [title, setTitle] = useState(detail.title);
-    const [description, setDescription] = useState(detail.description);
-    const [criteria, setCriteria] = useState(detail.acceptanceCriteria.join('\n'));
+    const form = useFormHere('edit-slice', detail.id);
+    const title = useKeptOver(form, 'title', detail.title), description = useKeptOver(form, 'description', detail.description), criteria = useKeptOver(form, 'criteria', detail.acceptanceCriteria.join('\n'));
     const mine = opFor(op, 'slice.edit');
     const busy = mine?.phase === 'running';
     return (
         <form data-tynn-edit-form="" className="flex flex-col gap-1.5 rounded-md border border-[var(--border-1)] p-2"
             onSubmit={(e) => {
                 e.preventDefault();
-                if (busy || title.trim() === '') return;
-                onAction({ action: 'slice.edit', ids: { sliceId: detail.id }, body: { title: title.trim(), description: description.trim(), acceptance_criteria: lines(criteria) } });
+                if (busy || title.value.trim() === '') return;
+                onAction(sentFrom(form, { action: 'slice.edit', ids: { sliceId: detail.id }, body: { title: title.value.trim(), description: description.value.trim(), acceptance_criteria: lines(criteria.value) } }));
             }}>
-            <input aria-label="Title" value={title} onChange={(e) => setTitle(e.target.value)} className={inputClass} autoFocus />
-            <textarea aria-label="Description" rows={3} value={description} onChange={(e) => setDescription(e.target.value)} className={inputClass} />
-            <textarea aria-label="Acceptance criteria" placeholder="One per line" rows={3} value={criteria} onChange={(e) => setCriteria(e.target.value)} className={inputClass} />
+            <input aria-label="Title" value={title.value} onChange={(e) => title.put(e.target.value)} className={inputClass} autoFocus />
+            <NewerValue over={title} />
+            <textarea aria-label="Description" rows={3} value={description.value} onChange={(e) => description.put(e.target.value)} className={inputClass} />
+            <NewerValue over={description} />
+            <textarea aria-label="Acceptance criteria" placeholder="One per line" rows={3} value={criteria.value} onChange={(e) => criteria.put(e.target.value)} className={inputClass} />
+            <NewerValue over={criteria} />
             {mine ? <WriteLine op={mine} /> : null}
             <div className="flex items-center justify-end gap-1">
-                <WordButton icon="x" label="Cancel" word="Cancel" onClick={onClose} disabled={busy} data={{ 'data-tynn-cancel': '' }} />
-                <SendButton icon="check" label="Save" busyLabel="Saving…" busy={busy} disabled={title.trim() === ''} />
+                <WordButton icon="x" label="Cancel" word="Cancel" onClick={() => { form.drop(); onClose(); }} disabled={busy} data={{ 'data-tynn-cancel': '' }} />
+                <SendButton icon="check" label="Save" busyLabel="Saving…" busy={busy} disabled={title.value.trim() === ''} />
             </div>
         </form>
     );
@@ -247,19 +250,25 @@ type Task = BoardDetail['tasks'][number];
 /** One task: its number, title and status, the steps its status offers, and an in-place edit of its title. */
 function TaskRow({ task, op, onAction }: { task: Task; op: BoardOp | null; onAction: TynnSlicePanelProps['onAction'] }) {
     const [editing, setEditing] = useState(false);
-    const [title, setTitle] = useState(task.title);
-    const busy = opFor(op, 'task.edit')?.phase === 'running';
+    const form = useFormHere('edit-task', task.id);
+    const over = useKeptOver(form, 'title', task.title), { value: title, put: setTitle } = over;
+    const phase = opFor(op, 'task.edit')?.phase, busy = phase === 'running';
+    // Saved: this row shows its new title, and another one being edited stays open.
+    const sent = useRef(false);
+    useEffect(() => { if (sent.current && phase === 'done') { sent.current = false; setEditing(false); } }, [phase]);
     return (
         <li data-tynn-task={task.id} data-status={task.status} className="flex flex-col gap-1 rounded border border-[var(--border-1)] px-2 py-1 text-[12px]">
             {editing ? (
-                <form className="flex items-center gap-1" onSubmit={(e) => {
+                <form className="flex flex-wrap items-center gap-1" onSubmit={(e) => {
                     e.preventDefault();
                     if (busy || title.trim() === '' || title.trim() === task.title) return;
-                    onAction({ action: 'task.edit', ids: { taskId: task.id }, body: { title: title.trim() } });
+                    sent.current = true;
+                    onAction(sentFrom(form, { action: 'task.edit', ids: { taskId: task.id }, body: { title: title.trim() } }));
                 }}>
                     <input aria-label="Task title" value={title} onChange={(e) => setTitle(e.target.value)} className={inputClass} autoFocus />
                     <SendButton icon="check" label="Save" busyLabel="Saving…" busy={busy} disabled={title.trim() === ''} />
-                    <WordButton icon="x" label="Cancel" onClick={() => { setEditing(false); setTitle(task.title); }} data={{ 'data-tynn-cancel': '' }} />
+                    <WordButton icon="x" label="Cancel" onClick={() => { setEditing(false); form.drop(); }} data={{ 'data-tynn-cancel': '' }} />
+                    <NewerValue over={over} />
                 </form>
             ) : (
                 <div className="flex items-center gap-1.5">
@@ -284,8 +293,8 @@ function TaskRow({ task, op, onAction }: { task: Task; op: BoardOp | null; onAct
 /** The Slice's tasks, each steppable and editable, and Add task (a title and a description, on this Slice). */
 function Tasks({ detail, op, onAction }: { detail: BoardDetail; op: BoardOp | null; onAction: TynnSlicePanelProps['onAction'] }) {
     const [adding, setAdding] = useState(false);
-    const [title, setTitle] = useState('');
-    const [description, setDescription] = useState('');
+    const form = useFormHere('add-task', detail.id);
+    const [title, setTitle] = form.field('title', ''), [description, setDescription] = form.field('description', '');
     const mine = opFor(op, 'task.create');
     const busy = mine?.phase === 'running';
     return (
@@ -296,13 +305,13 @@ function Tasks({ detail, op, onAction }: { detail: BoardDetail; op: BoardOp | nu
                     onSubmit={(e) => {
                         e.preventDefault();
                         if (busy || title.trim() === '' || description.trim() === '') return;
-                        onAction({ action: 'task.create', ids: {}, body: { slice_id: detail.id, title: title.trim(), description: description.trim() } });
+                        onAction(sentFrom(form, { action: 'task.create', ids: {}, body: { slice_id: detail.id, title: title.trim(), description: description.trim() } }));
                     }}>
                     <input aria-label="Title" placeholder="Task title" value={title} onChange={(e) => setTitle(e.target.value)} className={inputClass} autoFocus />
                     <textarea aria-label="Description" placeholder="What done looks like" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} className={inputClass} />
                     {mine ? <WriteLine op={mine} /> : null}
                     <div className="flex items-center justify-end gap-1">
-                        <WordButton icon="x" label="Cancel" word="Cancel" onClick={() => setAdding(false)} disabled={busy} data={{ 'data-tynn-cancel': '' }} />
+                        <WordButton icon="x" label="Cancel" word="Cancel" onClick={() => { form.drop(); setAdding(false); }} disabled={busy} data={{ 'data-tynn-cancel': '' }} />
                         <SendButton icon="plus" label="Add task" busyLabel="Adding…" busy={busy} disabled={title.trim() === '' || description.trim() === ''} />
                     </div>
                 </form>

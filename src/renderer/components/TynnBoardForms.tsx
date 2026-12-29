@@ -1,5 +1,6 @@
 import { Button, Icon } from '@particle-academy/react-fancy';
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
+import { NewerValue, sentFrom, useFormHere, useKeptOver } from '../kept-forms.js';
 import { Flash } from './Flash.js';
 import type { BoardActionInput, BoardOp, ReleaseOption } from '../../core/tynn-board.js';
 
@@ -137,15 +138,15 @@ function FormFrame({ data, onSubmit, op, onClose, send, children }: {
 export function ProposeForm({ release, releases, op, onAction, onClose }: {
     release: string | undefined; releases: readonly ReleaseOption[] | 'loading' | null | undefined; op: BoardOp | null; onAction: (input: BoardActionInput) => void; onClose: () => void;
 }) {
-    const [title, setTitle] = useState('');
-    const [description, setDescription] = useState('');
-    const [releaseId, setReleaseId] = useState(release ?? '');
+    const form = useFormHere('propose-slice');
+    const [title, setTitle] = form.field('title', ''), [description, setDescription] = form.field('description', '');
+    const [releaseId, setReleaseId] = form.field('release', release ?? '');
     const mine = opFor(op, 'slice.propose');
     const busy = mine?.phase === 'running';
     const ready = title.trim() !== '' && description.trim() !== '' && releaseId !== '';
     return (
-        <FormFrame data={{ 'data-tynn-new-form': 'slice' }} op={mine} onClose={onClose} send={{ icon: 'plus', label: 'Propose', busyLabel: 'Proposing…', disabled: !ready }}
-            onSubmit={() => { if (!busy && ready) onAction({ action: 'slice.propose', ids: {}, body: { title: title.trim(), description: description.trim(), release_id: releaseId } }); }}>
+        <FormFrame data={{ 'data-tynn-new-form': 'slice' }} op={mine} onClose={() => { form.drop(); onClose(); }} send={{ icon: 'plus', label: 'Propose', busyLabel: 'Proposing…', disabled: !ready }}
+            onSubmit={() => { if (!busy && ready) onAction(sentFrom(form, { action: 'slice.propose', ids: {}, body: { title: title.trim(), description: description.trim(), release_id: releaseId } })); }}>
             <input aria-label="Title" placeholder="Title" value={title} disabled={busy} onChange={(e) => setTitle(e.target.value)} className={inputClass} autoFocus />
             <textarea aria-label="Description" placeholder="What it does, for whom" rows={3} value={description} disabled={busy} onChange={(e) => setDescription(e.target.value)} className={inputClass} />
             <ReleaseSelect releases={releases} value={releaseId} onChange={setReleaseId} data={{ 'data-tynn-propose-release': '' }} />
@@ -160,9 +161,10 @@ export function ProposeForm({ release, releases, op, onAction, onClose }: {
 export function ReleaseForm({ editing, op, onAction, onClose }: {
     editing: ReleaseOption | null; op: BoardOp | null; onAction: (input: BoardActionInput) => void; onClose: () => void;
 }) {
-    const [title, setTitle] = useState(editing?.title ?? '');
-    const [why, setWhy] = useState('');
-    const [kind, setKind] = useState<'roadmap' | 'hotfix'>('roadmap');
+    const form = useFormHere('release', editing?.id ?? '');
+    const over = useKeptOver(form, 'title', editing?.title ?? ''), { value: title, put: setTitle } = over;
+    const [why, setWhy] = form.field('why', '');
+    const [kind, setKind] = form.field<'roadmap' | 'hotfix'>('kind', 'roadmap');
     const action = editing ? 'release.edit' : 'release.create';
     const mine = opFor(op, action);
     const busy = mine?.phase === 'running';
@@ -171,15 +173,16 @@ export function ReleaseForm({ editing, op, onAction, onClose }: {
     const send = () => {
         if (busy || !ready) return;
         if (editing) {
-            onAction({ action, ids: { releaseId: editing.id }, body: { ...(changedTitle ? { title: title.trim() } : {}), ...(why.trim() !== '' ? { why: why.trim() } : {}) } });
+            onAction(sentFrom(form, { action, ids: { releaseId: editing.id }, body: { ...(changedTitle ? { title: title.trim() } : {}), ...(why.trim() !== '' ? { why: why.trim() } : {}) } }));
         } else {
-            onAction({ action, ids: {}, body: { title: title.trim(), why: why.trim(), release_kind: kind } });
+            onAction(sentFrom(form, { action, ids: {}, body: { title: title.trim(), why: why.trim(), release_kind: kind } }));
         }
     };
     return (
-        <FormFrame data={{ 'data-tynn-release-form': editing ? editing.id : 'new' }} onSubmit={send} op={mine} onClose={onClose}
+        <FormFrame data={{ 'data-tynn-release-form': editing ? editing.id : 'new' }} onSubmit={send} op={mine} onClose={() => { form.drop(); onClose(); }}
             send={{ icon: editing ? 'check' : 'plus', label: editing ? 'Save release' : 'Create release', busyLabel: editing ? 'Saving…' : 'Creating…', disabled: !ready }}>
             <input aria-label="Title" placeholder={editing ? editing.title : 'Title, e.g. 0.6.0'} value={title} disabled={busy} onChange={(e) => setTitle(e.target.value)} className={inputClass} autoFocus />
+            <NewerValue over={over} />
             <textarea aria-label="Why" placeholder={editing ? 'Why it ships (leave empty to keep it)' : 'Why it ships'} rows={2} value={why} disabled={busy} onChange={(e) => setWhy(e.target.value)} className={inputClass} />
             {editing ? null : (
                 <select aria-label="Kind" value={kind} onChange={(e) => setKind(e.target.value === 'hotfix' ? 'hotfix' : 'roadmap')} className={inputClass}>
