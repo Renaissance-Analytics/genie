@@ -2046,7 +2046,7 @@ async function main(): Promise<void> {
         turn: (run) => cliReadings.run('claude', run, undefined, false, READING_END_MS),
         test: async (account, reading) => {
             const began = Date.now(), read = account.method === 'key' ? await accountKeys.forLaunch(account) : null;
-            if (read?.ok === false) return read;
+            if (read?.ok === false) return { ...read, onItsRow: (accountKeys.states()[account.id]?.state ?? 'kept') !== 'kept' };
             const result = await testCloudAccount({ label: account.label, place: account.cloud, key: read?.key, configDir: account.configDir ?? null, cwd: join(home, 'usage-probe'), launch: realClaudeCliOptions(), reading });
             if (result.ok) refusedSignIns.turned(account, true);
             if (result.ok || result.refused) accountKeys.turned(account, result.ok, began);

@@ -13,6 +13,8 @@ export type CloudTestResult = { readonly ok: true; readonly model: string | null
     readonly ok: false; readonly reason: string;
     /** Its provider did not take the sign-in, or the key. */
     readonly refused?: true;
+    /** Nobody was asked, and the account's row says why for as long as it is so: said here too, it would stay when that is over (Tynn #1452). */
+    readonly onItsRow?: boolean;
 };
 
 export interface CloudTestOptions {
@@ -35,8 +37,8 @@ const CUT_MS = 2_000;
 /** How long whoever needs the account's folder waits for that process, at most. */
 const GONE_MS = 15_000;
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
-/** The smallest model the account names; none named, Claude Code's own choice. Anthropic itself has them all. */
-const smallest = (place: CloudPlace | undefined): string | undefined => place === undefined ? 'haiku' : [...MODEL_FAMILIES].reverse().find((family) => place.models?.[family] !== undefined);
+/** The smallest model the account names, by its family; none named, Claude Code's own choice. Anthropic itself has them all. */
+const smallest = (place: CloudPlace | undefined): string | undefined => [...MODEL_FAMILIES].reverse().find((family) => place === undefined || place.models?.[family] !== undefined);
 
 /**
  * ONE SMALL PAID TURN ON A CLOUD ACCOUNT (Tynn #752), or on one with an API key (Tynn #1452), when the person asks: the one way to know that its names, its sign-in and its models
@@ -122,7 +124,8 @@ export class CloudTests {
             void turn.left.then(() => { this.#turns.delete(turn); });
             // Ended meanwhile, for its account goes or Genie quits.
             if (this.#states.get(id) !== running) return;
-            this.#states.set(id, result.ok ? { state: 'works', model: result.model, at: this.#p.now() } : { state: 'failed', reason: result.reason, at: this.#p.now() });
+            if (!result.ok && result.onItsRow) this.#states.delete(id);
+            else this.#states.set(id, result.ok ? { state: 'works', model: result.model, at: this.#p.now() } : { state: 'failed', reason: result.reason, at: this.#p.now() });
             this.#p.changed();
         })();
         return { ok: true };

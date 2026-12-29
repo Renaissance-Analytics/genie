@@ -157,7 +157,7 @@ const SETTINGS = '#genie://settings/providers', AGENT = `#genie://agent/${ATLAS}
 const CLAUDE = '[data-settings-accounts-provider="claude"]', ADD = `${CLAUDE} [data-settings-add-account]`, FORM = `${ADD} [data-add-account]`, KEY = `${FORM} input[data-account-key]`, ASKS = '[data-per-use-confirm]';
 const METHOD = `${FORM} [data-add-account-method] [role="radio"]`;
 const row = (id) => `[data-settings-account="${id}"]`, REPLACE = '[data-replace-key]';
-const PAGE = '[data-surface="agent"]', CHAT = `[data-chat="pinned"][data-chat-subject="${ATLAS}"]`, BOX = `${CHAT} [data-chat-composer] [data-react-fancy-prompt-input]`, FROM_AGENT = '[data-action="replace-key"]', START = `${PAGE} [data-action="start"]`, ON_DASHBOARD = `[data-agent="${ATLAS}"]:has([data-agent-name])`;
+const PAGE = '[data-surface="agent"]', CHAT = `[data-chat="pinned"][data-chat-subject="${ATLAS}"]`, BOX = `${CHAT} [data-chat-composer] [data-react-fancy-prompt-input]`, FROM_AGENT = '[data-action="replace-key"]', START = `${PAGE} [data-action="start"]`, RESTART = `${PAGE} [data-action="restart"]`, ON_DASHBOARD = `[data-agent="${ATLAS}"]:has([data-agent-name])`;
 const tell = async (words) => { await click(`${BOX} textarea, ${BOX} [contenteditable="true"]`); await p.send('Input.insertText', { text: words }); return click(`${BOX} [data-react-fancy-prompt-input-send]`); };
 const menu = async (id, item) => await click(`${row(id)} [data-row-menu]`) && await click(`[data-row-item="${item}"]`);
 const runWith = (after, last4) => until(() => agentRuns().slice(after).find((c) => keyOf(c) === last4) ?? null, 60_000);
@@ -375,9 +375,11 @@ try {
         await go(SETTINGS);
         await click(`${row(id)} [data-action="account-key-again"]`);
         check(await gone(p, `${row(id)} [data-account-key-problem]`, 30_000), '11-check-again-reads-it', await text(p, row(id)));
+        check(!/keychain/.test(await text(p, row(id))), '11-and-nothing-of-it-stays-on-the-row', await text(p, row(id)));
         await go(AGENT);
         await has(p, BOX, 30_000);
-        if (!(await until(() => agentRuns().length > before, 5_000))) await click(START);
+        // It is Broken now: what starts it again is Restart.
+        if (!(await until(() => agentRuns().length > before, 5_000))) await click(RESTART);
         check(await runWith(before, '0002'), '11-and-the-agent-starts-again', await text(p, CHAT));
         await go(SETTINGS);
     }
