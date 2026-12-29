@@ -53,7 +53,7 @@ describe('a host and a window of this release', () => {
         expect(answer.remote?.pairRequests).toEqual([]);
     });
 
-    it.each(['mail.list', 'mail.read', 'mail.pictures', 'mail.whose', 'mail.delete', 'mail.readAll'])('%s is answered whole; another action’s large reply is still a revision', async (kind) => {
+    it.each(['mail.list', 'mail.read', 'mail.pictures', 'mail.whose', 'mail.source', 'mail.file', 'mail.delete', 'mail.readAll'])('%s is answered whole; another action’s large reply is still a revision', async (kind) => {
         await host(LARGE);
         expect((await ask(OWNER, {}, { kind, id: 'm2', urls: [] })).mail?.message?.text === LARGE).toBe(true);
         g.end();
