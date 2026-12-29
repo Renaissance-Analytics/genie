@@ -47,6 +47,8 @@ ROWS=(
     package package-fuse
     package-tracks packed-tree-client packed-tree-browser packed-tree-host track-manifest launcher-install client-no-host quit-keeps-host
     logon
+    full-control shared-listed link-end-date who-has-access only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers
+    actions-show agent-key-renew-guest mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start
     toolchain
     client-only-update
     host-update
@@ -58,8 +60,8 @@ ROWS=(
     version-skew
 )
 
-# ROWS ASKED FOR BY NAME ONLY (--only; as windows.ps1's $OptInRows): in the gate they would be as green as php.net is reachable.
-OPT_IN_ROWS=(toolchain-patch)
+# ROWS ASKED FOR BY NAME ONLY (--only; as windows.ps1's $OptInRows): in the gate they would be as green as php.net and getcomposer.org are reachable.
+OPT_IN_ROWS=(toolchain-patch composer-page)
 
 # TRACKED RED ROWS (Tynn #967). An acceptance row that lands RED ahead of the stories that fix it, with the reasons it
 # may be red for, each with its story. The row prints `TRACK <check> PASS|RED|BLOCKED|FAIL <reason> <what a person
@@ -572,6 +574,16 @@ row_dashboard-table() { need_build && need_display && on_display timeout 600 nod
 row_toolchain-remove() { need_build && need_display && on_display timeout 1080 node scripts/toolchain-remove-cdp.mjs; }
 # Tynn #1237: a new PHP patch takes the older one's place while its sites are asked ten times a second; one that does not serve goes again.
 row_toolchain-patch() { need_build && need_display && npx tsx scripts/fetch-caddy.ts && on_display timeout 2400 node scripts/toolchain-patch-cdp.mjs; }
+# Tynn #1396, #1283: Composer in the Toolchain, against the real getcomposer.org, on a PHP Genie's own installer makes (php.net's source).
+row_composer-page() {
+    need_build && need_display || return 1
+    local dir php code=0
+    dir="$(mktemp -d /tmp/genie-ci-php-XXXXXX)"
+    php="$(timeout 1500 npx tsx scripts/ci/test-php.ts "$dir")" || { echo "no PHP to test Composer with (see test-php above)"; rm -rf "$dir"; return 1; }
+    PATH="$php:$PATH" on_display timeout 960 node scripts/ci/counted-row.mjs composer-page node scripts/composer-page-cdp.mjs "$OUT/composer-page" || code=$?
+    rm -rf "$dir"
+    return "$code"
+}
 # Tynn #1239, #1241: nothing older than the version in use is offered, and Update only with a newer version.
 row_toolchain-cli-found() { need_build && need_display && on_display timeout 900 node scripts/toolchain-cli-found-cdp.mjs; }
 row_toolchain-offers() { need_build && need_display && on_display timeout 480 node scripts/toolchain-offers-cdp.mjs; }
@@ -751,6 +763,46 @@ row_package-fuse() {
     npx --yes @electron/fuses read --app "$app" | tee "$OUT/fuses.txt"
     grep -q "EnableCookieEncryption is Enabled" "$OUT/fuses.txt"
 }
+
+# TWO REAL GENIES JOINED OVER THE RELAY (Tynn #1283): the share link checks and the others that start a second Genie, each with its
+# stand-in relay and Tynn (scripts/two-genies-relay.mjs), a home, a session bus and a keyring of its own. They ran by hand before a
+# release; now each is a row, counted: a row in which no check ran is red. All of them open their windows on the same two debugger
+# ports, one row after the other: each checks that everything it started has ended, and what is left is ended before the next.
+# test/two-genies-rows-1283.test.ts is red until a new script of this kind is a row here and in windows.ps1.
+two_genies() { need_build && need_display && need_keyring && on_display timeout "$1" node scripts/ci/counted-row.mjs "$2" node "$3" "$OUT/$2"; }
+row_full-control() { two_genies 1140 full-control scripts/full-control-cdp.mjs; }
+row_shared-listed() { two_genies 780 shared-listed scripts/shared-listed-cdp.mjs; }
+row_link-end-date() { two_genies 660 link-end-date scripts/link-end-date-cdp.mjs; }
+row_who-has-access() { two_genies 900 who-has-access scripts/who-has-access-cdp.mjs; }
+row_only-look() { two_genies 1140 only-look scripts/only-look-cdp.mjs; }
+row_title-bar-menus() { two_genies 660 title-bar-menus scripts/title-bar-menus-cdp.mjs; }
+row_guest-sites() { two_genies 1020 guest-sites scripts/guest-sites-cdp.mjs; }
+row_guest-mail() { two_genies 1020 guest-mail scripts/guest-mail-cdp.mjs; }
+row_browser-workstation() { two_genies 900 browser-workstation scripts/browser-workstation-cdp.mjs; }
+row_browser-windows() { two_genies 900 browser-windows scripts/browser-windows-cdp.mjs; }
+row_remote-long-chat() { two_genies 960 remote-long-chat scripts/remote-long-chat-cdp.mjs; }
+row_inbox-answers() { two_genies 960 inbox-answers scripts/inbox-answers-cdp.mjs; }
+row_actions-show() { two_genies 780 actions-show scripts/actions-show-cdp.mjs; }
+row_agent-key-renew-guest() { two_genies 660 agent-key-renew-guest scripts/agent-key-renew-guest-cdp.mjs; }
+row_mail-closed() { two_genies 900 mail-closed scripts/mail-closed-cdp.mjs; }
+row_machine-lock() { two_genies 1260 machine-lock scripts/machine-lock-cdp.mjs; }
+row_lock-this-machine() { two_genies 1020 lock-this-machine scripts/lock-this-machine-cdp.mjs; }
+row_cloud-never-locks() { two_genies 1020 cloud-never-locks scripts/cloud-never-locks-cdp.mjs; }
+# A PHONE ON THE MACHINE'S OWN PAGE, over a slow line (scripts/mobile-proof): in a home of its own, on the build that is there. Node is
+# resolved under the real home first, as need_app does (mise refuses under another one).
+phone_row() {
+    need_build && need_display || return 1
+    local home node_bin code=0
+    node_bin="$( (command -v mise >/dev/null 2>&1 && mise which node 2>/dev/null) || readlink -f "$(command -v node)")"
+    [ -x "$node_bin" ] || { block "node could not be resolved to its own binary (got '$node_bin')"; return 1; }
+    home="$(mktemp -d /tmp/genie-ci-phone-XXXXXX)"
+    HOME="$home" XDG_CONFIG_HOME="$home/.config" PATH="$(dirname "$node_bin"):$PATH" MOBILE_PROOF="$1" \
+        MOBILE_PROOF_BUILT=1 timeout 900 node scripts/ci/counted-row.mjs "phone-$1" bash scripts/mobile-proof/run.sh || code=$?
+    mkdir -p "$OUT/phone-$1" && cp -r mobile-evidence/. "$OUT/phone-$1/" && rm -rf mobile-evidence
+    return "$code"
+}
+row_phone-pages() { phone_row pages; }
+row_phone-start() { phone_row start; }
 
 # THE TOOLCHAIN AS A PERSON GETS IT (Tynn #967): scripts/toolchain-real-cdp.mjs drives the real app and genie-host
 # through Settings → Toolchain with real pacman installs and updates, Docker, and the in-client password prompt, under
@@ -945,7 +997,7 @@ ceiling() {
         plan-popover|ftq-survives-restart) echo 480 ;;
         dashboard-table) echo 720 ;;
         toolchain-remove) echo 1200 ;;
-        toolchain-patch) echo 2700 ;;
+        toolchain-patch|composer-page) echo 2700 ;;
         toolchain-cli-found) echo 1020 ;;
         toolchain-offers) echo 600 ;;
         dashboard-notices) echo 600 ;;
@@ -992,6 +1044,14 @@ ceiling() {
         launcher-self-update) echo 2400 ;;
         migrate-single-install) echo 3300 ;;
         version-skew) echo 1680 ;;
+        link-end-date|title-bar-menus|agent-key-renew-guest) echo 720 ;;
+        shared-listed|actions-show) echo 840 ;;
+        who-has-access|browser-workstation|browser-windows|mail-closed) echo 960 ;;
+        remote-long-chat|inbox-answers) echo 1020 ;;
+        guest-sites|guest-mail|lock-this-machine|cloud-never-locks) echo 1080 ;;
+        full-control|only-look) echo 1200 ;;
+        machine-lock) echo 1320 ;;
+        phone-pages|phone-start) echo 960 ;;
         *) echo 600 ;;
     esac
 }
@@ -1057,6 +1117,13 @@ needs_reset_failed_here() {
     done
 }
 
+# HOW MANY CHECKS A ROW MADE, for its ROW line and so for the gate's summary: from its own CHECKS line (scripts/ci/counted-row.mjs).
+checks_said() {
+    local n
+    n="$(sed -n 's/^CHECKS [^ ]* \([0-9][0-9]*\) ran.*/\1/p' "$OUT/$1.log" | tail -1)"
+    [ -z "$n" ] || printf ' (%s checks)' "$n"
+}
+
 # ONE RUN OF ONE ROW, its output appended to ci-out/<name>.log and the end of it printed when it fails. Sets row_verdict
 # (PASS, FAIL or SKIP), row_line (its ROW line, printed by run_rows) and row_own (0 when an earlier row's need stopped it).
 run_row() {
@@ -1079,12 +1146,12 @@ run_row() {
     if [ -f "$mark" ] && [ "$(cat -- "$mark")" = "$token" ] && [ $((SECONDS - started)) -ge $((limit - 5)) ]; then timed_out=1; fi
     if [ "$row_status" = 0 ] && [ -z "$timed_out" ]; then
         kill "$watch_pid" 2>/dev/null; wait "$watch_pid" 2>/dev/null
-        grep -E '^(UNIT|DOCKER|UI_LAG MEASURED|ARTBOARD MEASURED) ' "$OUT/$name.log" || true
+        grep -E '^(UNIT|DOCKER|UI_LAG MEASURED|ARTBOARD MEASURED|CHECKS) ' "$OUT/$name.log" || true
         if [ -n "$skip_reason" ]; then
             # Not needed by this change: said as such, and neither a pass nor a fail.
             row_verdict=SKIP; row_line="ROW $name SKIP ($skip_reason)"
         else
-            row_verdict=PASS; row_line="ROW $name PASS $((SECONDS - started))"
+            row_verdict=PASS; row_line="ROW $name PASS $((SECONDS - started))$(checks_said "$name")"
             is_tracked "$name" && tracked_verdict "$name" 0 "$((SECONDS - started))"
         fi
     elif [ -n "$timed_out" ]; then
@@ -1110,7 +1177,7 @@ run_row() {
             echo "--- the end of ci-out/electron.log"
             tail -30 "$OUT/electron.log"
         fi
-        grep -E '^(UNIT|DOCKER|UI_LAG MEASURED|ARTBOARD MEASURED) ' "$OUT/$name.log" || true
+        grep -E '^(UNIT|DOCKER|UI_LAG MEASURED|ARTBOARD MEASURED|CHECKS) ' "$OUT/$name.log" || true
         row_verdict=FAIL; row_line="ROW $name FAIL $((SECONDS - started))"
         is_tracked "$name" && tracked_verdict "$name" "$row_status" "$((SECONDS - started))"
     fi
@@ -1179,7 +1246,7 @@ run_rows() {
     for name in "${selected[@]}"; do
         echo "=== $name"
         machine_line "$name"
-        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch dashboard-notices connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew " in
+        case " local-door-break local-door files-watch chat-drafts gapp-open artboard ui-lag plan-popover dashboard-table toolchain-remove toolchain-cli-found toolchain-offers toolchain-patch composer-page dashboard-notices connect-roles tynn-approvals compliance-write council-notices compliance-journey approval-cards councils-page compliance-page genie-mail mail-html host-update-offer chat-long-lines ftq-survives-restart trust-step accounts-popover claude-accounts codex-accounts signed-out-says-so usage-on-switch limit-hold account-switch-truth sound-picker sound-cues esc-unsend question-maximize question-visuals question-window-fills question-note-images question-draft-kept site-panel site-panel-locked browser-process safe-mode hang renderer-crash quit-keeps-host cli-drain move-workspace host-late-ready package-fuse launcher-install client-no-host logon full-control shared-listed link-end-date who-has-access only-look title-bar-menus guest-sites guest-mail browser-workstation browser-windows remote-long-chat inbox-answers actions-show agent-key-renew-guest mail-closed machine-lock lock-this-machine cloud-never-locks phone-pages phone-start toolchain client-only-update host-update host-update-rollback host-update-slow-tools host-update-rollback-hung launcher-self-update migrate-single-install version-skew " in
             *" $name "*) reap_leftovers "$name" ;;
         esac
         from="$(now_ms)"

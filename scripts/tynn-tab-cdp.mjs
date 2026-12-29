@@ -374,9 +374,11 @@ const RULES_CATALOGUE = {
     wip_states: ['running', 'blocked', 'awaiting_review'],
     permissions: [{ key: 'permissions.start', action: 'start', label: 'Start work' }, { key: 'permissions.finish', action: 'finish', label: 'Finish work' }],
     approval_surfaces: [{ surface: 'work.slice', label: 'Slices' }],
-    approval_actions: ['start', 'accept'],
+    // Tynn #1400: not every action is asked on every surface; `overridable` names each approval there is.
+    approval_actions: ['start', 'finish', 'restart'],
     approval_levels: [{ value: 'none', label: 'No approval' }, { value: 'owner', label: 'The owner approves' }],
-    overridable: ['tier.ceiling', 'wip.limit', 'wip.per_agent', 'permissions.*', 'approvals.*'],
+    overridable: ['tier.ceiling', 'wip.limit', 'wip.per_agent', 'permissions.start', 'permissions.finish',
+        'approvals.default', 'approvals.work.slice.default', 'approvals.work.slice.start', 'approvals.work.slice.finish'],
 };
 // What each agent asked for; "from" and what widens are computed at every read, against the rules as they are then,
 // as tynn's RuleProposalView::present() does (from = the ruleset's stored value; widens = RuleProposals::widening).
@@ -413,9 +415,17 @@ function rulesBody() {
     const override = r.overrides.find((o) => o.key === 'wip.limit' && o.revoked_at === null);
     return {
         schema: 'rules.v1', project_id: PROJECT, can_manage_rules: true, overrides_revision: r.overridesRevision,
-        repositories: [{ id: 'rp-1', name: 'sample-app', url: 'https://git.example.test/sample-app', kind: 'github',
-            ruleset: { id: 'rs-1', revision: r.repo.revision, rules: r.repo.rules, preset_id: 'balanced', updated_at: isoIn(-1), history: [] },
-            wip: { count: 2, limit: r.repo.rules['wip.limit'] ?? null, counts: ['running', 'blocked', 'awaiting_review'] } }],
+        // Tynn #1416: the workspace's rules, and its own repository, which always uses them and takes no edit.
+        workspace: { ruleset: { id: 'rs-ws', revision: 2, rules: { 'wip.limit': 9, 'claim.mode': 'optional' }, preset_id: null, updated_at: isoIn(-1), history: [] } },
+        repositories: [{ id: 'rp-0', name: 'sample-space.agi', url: 'https://git.example.test/sample-space.agi', kind: 'envelope',
+            ruleset: { id: 'rs-0', revision: 2, rules: { 'wip.limit': 9, 'claim.mode': 'optional' }, uses: 'workspace', preset_id: null, updated_at: isoIn(-1), history: [] },
+            wip: { count: 0, limit: 9, counts: ['running', 'blocked', 'awaiting_review'] } },
+        { id: 'rp-1', name: 'sample-app', url: 'https://git.example.test/sample-app', kind: 'github',
+            ruleset: { id: 'rs-1', revision: r.repo.revision, rules: r.repo.rules, uses: 'own', preset_id: 'balanced', updated_at: isoIn(-1), history: [] },
+            wip: { count: 2, limit: r.repo.rules['wip.limit'] ?? null, counts: ['running', 'blocked', 'awaiting_review'] } },
+        { id: 'rp-2', name: 'sample-site', url: 'https://git.example.test/sample-site', kind: 'code',
+            ruleset: { id: 'rs-2', revision: 2, rules: { 'wip.limit': 9, 'claim.mode': 'optional' }, uses: 'workspace', preset_id: null, updated_at: isoIn(-1), history: [] },
+            wip: { count: 0, limit: 9, counts: ['running', 'blocked', 'awaiting_review'] } }],
         agents: [{ id: 'ag-1', name: 'builder', status: 'active', ruleset: { id: 'as-1', revision: r.agent.revision, rules: r.agent.rules, preset_id: null, updated_at: isoIn(-2), history: [] } }],
         overrides: r.overrides.map((o) => ({ ...o, created_at: isoIn(-1) })),
         effective: [{ agent_id: 'ag-1', repository_id: 'rp-1', rules: {
@@ -913,6 +923,10 @@ try {
     const rulesSent = () => tynn.rules.sent.map((x) => ({ method: x.method, path: x.path, body: x.body, version: x.version }));
     const rulesSeen = () => ev(`JSON.stringify({
         nav: [...document.querySelectorAll('[data-tynn-section]')].map((x) => x.getAttribute('data-tynn-section')).join(','),
+        cards: [...document.querySelectorAll('[data-rules-repo]')].map((el) => el.getAttribute('data-rules-repo')).join(','),
+        choices: [...document.querySelectorAll('[data-effective-repo] option')].map((el) => el.value).join(','),
+        workspace: (document.querySelector('[data-rules-workspace] [data-rule-value="wip.limit"]')?.innerText ?? '').replace(/\\s+/g, ' ').trim(),
+        workspaceEdit: Boolean(document.querySelector('[data-rules-workspace] [data-rules-edit]')),
         wip: (document.querySelector('[data-rules-repo="rp-1"] [data-rules-progress]')?.innerText ?? '').trim(),
         repoRevision: (document.querySelector('[data-rules-repo="rp-1"] [data-rules-revision]')?.innerText ?? '').trim(),
         repoValues: Object.fromEntries([...document.querySelectorAll('[data-rules-repo="rp-1"] [data-rule-value]')].map((el) => [el.getAttribute('data-rule-value'), (el.innerText ?? '').replace(/\\s+/g, ' ').trim()])),
@@ -936,8 +950,22 @@ try {
         && f1.proposals[1].changes[0] === 'Claiming: optional → off' && f1.proposals[1].now.length === 0 && f1.proposals[1].widens && f1.proposals[1].widensLines.join('|') === 'claim.mode: optional → off (looser claiming)'
         && f1.openTynn?.href === RULES_URL && f1.openTynn?.target === '_blank' && !f1.preset,
         'F1-rules-shows-repositories-agents-overrides-effective-and-pending-proposals-with-open-in-tynn', JSON.stringify(f1));
+    check(f1.cards === 'rp-1,rp-2' && f1.choices === 'rp-1,rp-2' && /WIP limit\s*9/.test(f1.workspace) && !f1.workspaceEdit,
+        'F1b-the-workspaces-rules-are-shown-and-its-own-repository-has-no-card-and-no-choice', JSON.stringify(f1));
     await ev(`document.querySelector('[data-tynn-page="rules"]')?.scrollTo?.(0, 0)`); await sleep(200);
     await shot('14-rules');
+    await ev(`document.querySelector('[data-rules-workspace]')?.scrollIntoView({ block: 'start' })`); await sleep(200);
+    const change = await ev(`(() => { const a = document.querySelector('[data-rules-workspace] a[data-rules-workspace-change]'); return a ? { href: a.href, target: a.target, text: a.innerText.trim() } : null; })()`);
+    check(change?.href === RULES_URL && change?.target === '_blank' && change?.text === 'Change in Tynn', 'F1d-the-workspaces-rules-have-a-button-to-where-they-are-changed', JSON.stringify(change));
+    await shot('14-1416-rules-workspace');
+    // A repository that uses the workspace's rules: its form says, before Save, that it gets its own.
+    await spikePress('[data-rules-repo="rp-2"] [data-rules-edit]');
+    await waitFor('the form of a repository that uses the workspace rules', `Boolean(document.querySelector('[data-rules-form="repository:rp-2"]'))`, 10_000);
+    const makesOwn = await ev(`(document.querySelector('[data-rules-form="repository:rp-2"] [data-rules-makes-own]')?.innerText ?? '').trim()`);
+    check(/its own rules/.test(makesOwn ?? ''), 'F1c-the-form-says-that-a-save-gives-the-repository-its-own-rules', JSON.stringify(makesOwn));
+    await ev(`document.querySelector('[data-rules-form="repository:rp-2"]')?.scrollIntoView({ block: 'center' })`); await sleep(200);
+    await shot('14-1416-rules-makes-own');
+    await spikePress('[data-rules-form="repository:rp-2"] [data-rules-cancel]');
 
     await spikePress('[data-rules-repo="rp-1"] [data-rules-edit]');
     await waitFor('the repository form', `Boolean(document.querySelector('[data-rules-form="repository:rp-1"]'))`, 10_000);
@@ -974,6 +1002,9 @@ try {
     await spikeFill('[data-override-form] [data-override-repo]', 'rp-1');
     await spikeFill('[data-override-form] [data-override-key]', 'permissions.start');
     await spikeFill('[data-override-form] [data-override-reason]', 'Lets it start its own Slices here');
+    const offered = JSON.parse(await ev(`JSON.stringify([...document.querySelectorAll('[data-override-form] [data-override-key] option')].map((o) => o.value))`) ?? '[]');
+    check(offered.includes('approvals.work.slice.finish') && !offered.includes('approvals.work.slice.restart'),
+        'F2d-only-the-names-tynn-lists-are-offered-for-an-override', JSON.stringify(offered));
     await sleep(300);
     await ev(`document.querySelector('[data-override-form]')?.scrollIntoView({ block: 'center' })`); await sleep(200);
     await shot('14c-rules-override-select');

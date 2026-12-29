@@ -116,6 +116,8 @@ export const HOST_LAST_METHODS: ReadonlySet<RemoteMethod> = new Set<RemoteMethod
     'keychain.adoptLegacy', 'tynn.recheck', 'approvals.gate', 'window.view',
     // A write to genie-host's registry, by main's window registry (Tynn #1007, 2g-4e).
     'registry.write',
+    // What a window's passes put into a project.json (Tynn #1370): written here, by the one process that writes it.
+    'projectJson.write',
 ]);
 
 /** Every method genie-host answers itself, for every remote client: since step 2d-2b no remote method needs a window. */
@@ -188,6 +190,7 @@ export interface HostAlonePorts {
     readonly windowView?: HostApiDeps['windowView'];
     /** genie-host's registry and its writes, for main's window registry (Tynn #1007, 2g-4e). Absent = refused. */
     readonly registryFiles?: HostApiDeps['registryFiles'];
+    readonly projectJson?: HostApiDeps['projectJson'];
     /** Ask Tynn again whether this host is signed in (Tynn #959, 2g-3b). Absent = refused. */
     readonly tynnRecheck?: HostApiDeps['tynnRecheck'];
     readonly attention: DeckAnswerPorts['attention'] & { finished(): readonly Finished[] };
@@ -374,6 +377,7 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
         ...(ports.approvalsGate ? { approvalsGate: ports.approvalsGate } : {}),
         ...(ports.windowView ? { windowView: ports.windowView } : {}),
         ...(ports.registryFiles ? { registryFiles: ports.registryFiles } : {}),
+        ...(ports.projectJson ? { projectJson: ports.projectJson } : {}),
         ...(ports.tynnRecheck ? { tynnRecheck: ports.tynnRecheck } : {}),
         startForYourMessage: (record) => startForYourMessage({
             startForWork: startOnDemand,

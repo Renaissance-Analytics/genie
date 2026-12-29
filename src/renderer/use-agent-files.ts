@@ -1,7 +1,8 @@
-import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useState } from 'react';
 import { whyNot } from './components/HostButton.js';
 import type { WorkspaceOpsProps } from './components/Workspace.js';
-import { newestSnapshot, type FeatureAction, type FeatureData } from './features.js';
+import type { FeatureData } from './features.js';
+import type { AskedHost } from './use-features.js';
 
 /**
  * WHAT A WORKSPACE'S AGENT FILES CARD IS GIVEN (Tynn #1233): the host's record of the workspace on the page, and its Sync now.
@@ -9,7 +10,7 @@ import { newestSnapshot, type FeatureAction, type FeatureData } from './features
  * sync's file-by-file result to the window that asked and to no other, and its next push carries none, so it is kept here:
  * until Genie's own later run makes the record its own. A host that says nothing of agent files (an older one) has no card.
  */
-export function useAgentFiles(host: { act(action: FeatureAction): Promise<FeatureData> } | undefined, features: FeatureData, setFeatures: Dispatch<SetStateAction<FeatureData>>,
+export function useAgentFiles(host: AskedHost | undefined, features: FeatureData,
     workspace: { readonly id: string; readonly path: string } | null): WorkspaceOpsProps['agentFiles'] {
     const [problems, setProblems] = useState<Readonly<Record<string, string | null>>>({});
     const [last, setLast] = useState<NonNullable<FeatureData['integrations']>['lastSync']>(null);
@@ -29,7 +30,6 @@ export function useAgentFiles(host: { act(action: FeatureAction): Promise<Featur
             try {
                 const answer = await host.act({ kind: 'workspace.syncAgentFiles', workspaceId: id, workspacePath: path });
                 setLast(answer.integrations?.lastSync ?? null);
-                setFeatures((current) => newestSnapshot(current, answer));
             } catch (error) { setProblems((all) => ({ ...all, [id]: whyNot(error) })); }
         },
     };

@@ -1,7 +1,8 @@
+import { GO_RECIPES, NODE_RECIPES } from './language-lists.js';
 import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
-import { GO_DL_INDEX, GO_RECIPES, goArchiveName, goDownloadUrl } from '../../src/core/go-versions.js';
-import { NODE_RECIPES, nodeArchiveName, nodeBinaryRel, nodeDownloadSources, nodeNpmCliRel, nodeTopFolder } from '../../src/core/node-versions.js';
+import { GO_DL_INDEX, goArchiveName, goDownloadUrl } from '../../src/core/go-versions.js';
+import { nodeArchiveName, nodeBinaryRel, nodeDownloadSources, nodeNpmCliRel, nodeTopFolder } from '../../src/core/node-versions.js';
 import { currentLinkDir, type DefaultLang } from '../../src/core/toolchain-defaults.js';
 import { installGoVersion, listGoVersions, managedGo, removeGoVersion, type GoVersionsPorts } from '../../src/main/go-versions.js';
 import { installNodeVersion, listNodeVersions, managedNode, removeNodeVersion, type NodeVersionsPorts } from '../../src/main/node-versions.js';

@@ -40,7 +40,7 @@ export const FEATURE_PARTS: { readonly [K in keyof Required<FeatureState>]: Part
     toolchainMachinePath: whole,
     siteAdding: later, siteEditing: later, flowAdding: later, serviceAdding: later, serviceLogs: later, processLogOpen: later, serviceUpdating: later,
     firewallOutcome: whole, tailscaleOutcome: whole, lastSync: whole,
-    flowSaved: answer, inboxThread: answer, servedAttachment: answer, inboxSearch: answer, servedQuestion: answer, mailList: answer, mailMessage: answer, mailPictures: answer,
+    flowSaved: answer, inboxThread: answer, servedAttachment: answer, inboxSearch: answer, servedQuestion: answer, mailList: answer, mailDone: answer,
 };
 
 const langsIn = (names: readonly string[]): DefaultLang[] => DEFAULT_LANGS.filter((lang) => names.includes(lang));

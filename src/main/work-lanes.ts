@@ -11,7 +11,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
  */
 
 /** What a wait says, and how to end it. */
-export interface LaneWait { readonly for: string; /** Absent: the wait is inside of work that has begun. */ readonly takeBack?: () => void; /** That work can be ended. */ readonly end?: () => void }
+export interface LaneWait { readonly for: string; /** The kind of what it waits for, where that has one: for the log. */ readonly behind?: string; /** Absent: the wait is inside of work that has begun. */ readonly takeBack?: () => void; /** That work can be ended. */ readonly end?: () => void }
 /** Told to whoever asked: it waits; it runs (`end` where the work can be ended); it is over. */
 export type LaneSays = { readonly waits: LaneWait } | { readonly runs: { readonly end?: () => void } } | null;
 
@@ -19,6 +19,8 @@ export interface LaneWork<T> {
     readonly lanes: readonly string[];
     /** What it is, for whoever waits for it: "the PHP install". Of a lane it holds, where one text does not fit them all. */
     readonly says: string | ((lane: string) => string);
+    /** Its kind, a word of ours: for the log. */
+    readonly kind?: string;
     /** Two with the same words here are one piece of work. */
     readonly same?: string | undefined;
     /** A stop: it waits for nothing, and what is asked after it waits for it. */
@@ -40,6 +42,7 @@ interface Asker { readonly say: (says: LaneSays) => void }
 interface Job {
     readonly lanes: ReadonlySet<string>;
     readonly says: LaneWork<unknown>['says'];
+    readonly kind: string | undefined;
     readonly same: string | undefined;
     readonly first: boolean;
     readonly endable: boolean;
@@ -49,6 +52,8 @@ interface Job {
     /** Settled when it is over, whatever it came to. */
     readonly gone: Promise<void>;
     waitsFor: string | null;
+    /** The kind of that. */
+    behind: string | undefined;
     started: boolean;
     over: boolean;
     finish(result: () => unknown): void;
@@ -100,7 +105,7 @@ export class WorkLanes {
         const ahead = () => before.find((other) => !other.over) ?? (job.first ? undefined : this.#jobs.find((other) => other !== job && other.first && !other.over && shares(other.lanes, job.lanes)));
         for (let other = ahead(); other !== undefined && !job.over; other = ahead()) {
             const lane = [...other.lanes].find((one) => job.lanes.has(one))!, words = typeof other.says === 'string' ? other.says : other.says(lane);
-            if (words !== job.waitsFor) { job.waitsFor = words; for (const asker of job.askers) asker.say(saysOf(job, asker)); }
+            if (words !== job.waitsFor || other.kind !== job.behind) { job.waitsFor = words; job.behind = other.kind; for (const asker of job.askers) asker.say(saysOf(job, asker)); }
             await other.gone;
         }
         if (job.over) return;
@@ -126,7 +131,7 @@ export class WorkLanes {
             // What waits inside of other work is that work waiting: it cannot be taken back alone, and it goes on when the wait is over.
             const outer = inside[0];
             const say = AsyncLocalStorage.bind((says: LaneSays) => {
-                try { this.said(outer === undefined ? says : says !== null && 'waits' in says ? { waits: { for: says.waits.for, ...(outer.endable ? { end: () => { outer.ending.abort(); } } : {}) } } : saysOf(outer, NOBODY)); } catch { /* whoever listens: its failure is not the work's */ }
+                try { this.said(outer === undefined ? says : says !== null && 'waits' in says ? { waits: { for: says.waits.for, ...(says.waits.behind !== undefined ? { behind: says.waits.behind } : {}), ...(outer.endable ? { end: () => { outer.ending.abort(); } } : {}) } } : saysOf(outer, NOBODY)); } catch { /* whoever listens: its failure is not the work's */ }
             });
             const asker = { say, leave: () => {
                 if (job.started || !job.askers.delete(asker)) return;
@@ -147,7 +152,7 @@ const NOBODY = { leave: () => {} };
 const shares = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean => [...a].some((lane) => b.has(lane));
 
 function saysOf(job: Job, asker: { readonly leave: () => void }): LaneSays {
-    if (job.waitsFor !== null) return { waits: { for: job.waitsFor, takeBack: asker.leave } };
+    if (job.waitsFor !== null) return { waits: { for: job.waitsFor, ...(job.behind !== undefined ? { behind: job.behind } : {}), takeBack: asker.leave } };
     return { runs: job.endable ? { end: () => { job.ending.abort(); } } : {} };
 }
 
@@ -157,7 +162,7 @@ function newJob(work: LaneWork<unknown>, lanes: ReadonlySet<string>): Job {
     // It may be that nobody waits for it any more.
     answer.catch(() => {});
     return {
-        lanes, says: work.says, same: work.same, first: work.first === true, endable: work.endable === true, ending: new AbortController(), askers: new Set(), answer,
+        lanes, says: work.says, kind: work.kind, behind: undefined, same: work.same, first: work.first === true, endable: work.endable === true, ending: new AbortController(), askers: new Set(), answer,
         gone: new Promise<void>((resolve) => { gone = resolve; }), waitsFor: null, started: false, over: false,
         finish: (result) => { try { yes(result()); } catch (error) { no(error); } gone(); },
     };
