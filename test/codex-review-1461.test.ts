@@ -35,7 +35,8 @@ process.stdin.on('data', (chunk) => {
         keep({ method, params });
         if (id === undefined || s.silent) continue;
         const answer = (result) => console.log(JSON.stringify({ jsonrpc: '2.0', id, result }));
-        if (method === 'initialize') answer({ codexHome: s.home, capabilities: {} });
+        if (s.fails && method === 'config/read') console.log(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: s.fails } }));
+        else if (method === 'initialize') answer({ codexHome: s.home, capabilities: {} });
         else if (method === 'config/read') answer({ config: { default_permissions: 'config' in s ? s.config : own, mcp_servers: s.servers ?? {}, shell_environment_policy: {} } });
         else if (method === 'command/exec') answer({ exitCode: 0, stdout: 'reads-the-workspace\\nhas PATH\\nhas PWD\\n', stderr: '', ...s.exec });
         else if (method === 'thread/start') answer({ thread: { id: 't1' }, approvalPolicy: 'never', sandbox: { type: 'readOnly', networkAccess: false }, activePermissionProfile: { id: own }, ...s.thread });
@@ -212,6 +213,54 @@ describe('before it starts, Codex shows that it is held, or there is no start', 
         await until('its end', () => !runs(pid));
     }, 40_000);
 
+    it('why it was not seen is in the log of the host, without a value of the environment or a setting', async () => {
+        const proxy = 'http://planted-name:planted-word@127.0.0.1:9';
+        vi.stubEnv('HTTPS_PROXY', proxy);
+        const log: string[] = [], cause = async (scenario: Record<string, unknown>): Promise<string> => {
+            await is(scenario); log.length = 0;
+            await expect(sessionFor(agent('Bo', 'codex'), shop, ID, undefined, CLAUDE, undefined, (line) => { log.push(line); })).rejects.toThrow(scenario['version'] ? 'did not say which version' : NOT_HELD);
+            expect(log).toHaveLength(1);
+            return log[0]!;
+        };
+        const said = await cause({ fails: `unknown field, over ${proxy}\nin ${home} with default_permissions="${PROFILE}"` });
+        expect(said).toMatch(/^A review with Codex did not start: .*unknown field, over .* in .* with /);
+        for (const hidden of ['planted', home, PROFILE]) expect(said).not.toContain(hidden);
+        const given = Object.values((await launches())[0]!.env!).filter((value) => value.length > 3);
+        expect(given).toEqual(expect.arrayContaining([proxy, home]));
+        for (const value of given) expect(said).not.toContain(value);
+        expect(await cause({ leaves: true })).toContain('it ended');
+        expect(await cause({ version: 'hello' })).toContain('no version in its answer');
+    });
+
+    it.each<readonly [string, Record<string, unknown>]>([
+        ['reads outside', { exec: { stdout: 'reads-the-workspace\nreads-outside\n' } }],
+        ['writes', { exec: { stdout: 'reads-the-workspace\nwrites\n' } }],
+        ['variable HTTPS_PROXY', { exec: { stdout: 'reads-the-workspace\nhas https_proxy\n' } }],
+        ['variable HOME, variable CODEX_HOME', { exec: { stdout: 'reads-the-workspace\nhas HOME\nhas CODEX_HOME\n' } }],
+        ['own folder empty', { home: 'EMPTY' }],
+        ['the sandbox does not run', { exec: { exitCode: 1, stdout: '' } }],
+        ['the profile in the settings', { config: ':workspace' }],
+        ['the profile of the conversation', { thread: { activePermissionProfile: null } }],
+        ['the sandbox of the conversation', { thread: { sandbox: { type: 'workspaceWrite', networkAccess: false } } }],
+        ['the network of the conversation', { thread: { sandbox: { type: 'readOnly', networkAccess: true } } }],
+        ['the approval of the conversation', { thread: { approvalPolicy: 'on-request' } }],
+    ])('the log names the limit that was not shown: %s', async (limit, scenario) => {
+        const log: string[] = [], empty = join(dir, 'empty');
+        await mkdir(empty);
+        await is(scenario['home'] === 'EMPTY' ? { home: empty } : scenario);
+        await expect(sessionFor(agent('Bo', 'codex'), shop, ID, undefined, CLAUDE, undefined, (line) => { log.push(line); })).rejects.toThrow('did not start');
+        expect(log).toEqual([`A review with Codex did not start, not shown: ${limit}`]);
+    });
+
+    it('one that never answers says so in the log; one that starts, nothing', async () => {
+        const { codexReviewLaunch, codexReviewReady } = await import('../src/main/codex-review.js'), log: string[] = [], keep = (line: string): void => { log.push(line); };
+        await codexReviewReady(codexReviewLaunch(ID), shop, ID, undefined, keep);
+        expect(log).toEqual([]);
+        await is({ silent: true });
+        await expect(codexReviewReady(codexReviewLaunch(ID), shop, ID, 6_000, keep)).rejects.toThrow(NOT_HELD);
+        expect(log).toEqual(['A review with Codex did not start: no answer in time']);
+    }, 40_000);
+
     it('what was looked at is ended before the session starts', async () => {
         expect(await refused({})).toBe('it started');
         const all = await launches();
@@ -254,7 +303,7 @@ describe('where there is none', () => {
 
     it('Genie starts every review this way, on the account that is chosen, and names the others of that workspace', () => {
         const host = readFileSync(resolve('src/main/genie-host.ts'), 'utf8');
-        expect(host).toMatch(/new ReviewSessions\(\{(?:(?!\n {4}\}\);)[^])*driver: async \(record, cwd, id\) => \{\s+const account = accounts\.activeFor\(record\.provider\)[^\n]*\n[^\n]*\n\s+return reviewSessionFor\(record, cwd, id, account, [^\n]*a\.workspaceId === record\.workspaceId && a\.id !== record\.id\), read\?\.key\);/);
+        expect(host).toMatch(/new ReviewSessions\(\{(?:(?!\n {4}\}\);)[^])*driver: async \(record, cwd, id\) => \{\s+const account = accounts\.activeFor\(record\.provider\)[^\n]*\n[^\n]*\n\s+return reviewSessionFor\(record, cwd, id, account, [^\n]*a\.workspaceId === record\.workspaceId && a\.id !== record\.id\), read\?\.key, say\);/);
         expect(host).not.toContain('reviewDriverFor');
     });
 });
