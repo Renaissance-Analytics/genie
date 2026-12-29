@@ -100,6 +100,8 @@ describe('an agent started where Claude Code is there and does not run', () => {
         expect(m.card()?.words).toMatch(DOES_NOT_RUN);
         expect(m.host.probe(m.record.id)?.failure?.reason).toBe(m.card()?.words);
         expect(m.asked).toEqual(['claude']);
+        // Not known before: what an alert says waits for the check, so it is never that no reason was given.
+        expect(m.told).toEqual([m.card()?.words]);
     }, 60_000);
 
     it.skipIf(WIN)('also when the system could not start it at all', async () => {
