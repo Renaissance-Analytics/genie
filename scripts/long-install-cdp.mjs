@@ -144,7 +144,7 @@ try {
 
     // THE INSTALL, from the panel; its download is held on the line.
     const stood = await rowsAt(there);
-    const rowWas = await waitRow(there); await uncover(g.viewer, here); const rowWasHere = await waitRow(here);
+    await uncover(g.host); const rowWas = await waitRow(there); await uncover(g.viewer, here); const rowWasHere = await waitRow(here);
     hold();
     await uncover(g.host);
     check(await click(there, '[data-node-install]'), '1a-install-pressed');
@@ -213,6 +213,8 @@ try {
     await there.shot(join(OUT, '5e-opened-during-the-wait.png'));
     // It stands in its row: at no width, on neither machine, does it lie over anything that can be pressed.
     for (const [who, p] of [['this-machine', there], ['another-machine', here]]) {
+        // A covered window is not laid out anew at another width.
+        await (p === there ? uncover(g.host) : uncover(g.viewer, here));
         const was = await p.evaluate(() => [window.innerWidth, window.innerHeight]);
         for (const [name, width, height] of [['wide', ...was], ['narrow', 1024, 768], ['slim', 480, 900]]) {
             if (name !== 'wide') await p.size(width, height);
@@ -233,6 +235,7 @@ try {
         }
         await p.size(...was); await until(() => p.evaluate((w) => window.innerWidth === w, was[0]), 5_000, 100);
     }
+    await uncover(g.host);
     await still('5j-no-row-moved-in-either-window-as-this-wait-began', was3);
     check(await click(there, '[data-work-held] [data-work-let-go]'), '5f-cancel-pressed-in-it');
     check(await until(async () => (await said(there)).says.length === 0 && (await said(here)).says.length === 0 && await has(there, DEFAULT, 100), 10_000, 150) && held, '5g-taken-back-in-both-and-that-node-is-not-the-default', words([await said(there), await said(here)]));
