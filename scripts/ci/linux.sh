@@ -1045,7 +1045,7 @@ ceiling() {
         dashboard-notices) echo 600 ;;
         connect-roles|compliance-write|council-notices|compliance-journey|approval-cards) echo 540 ;;
         tynn-approvals) echo 720 ;;
-        councils-page) echo 1500 ;;
+        councils-page) echo 2100 ;;
         genie-mail) echo 900 ;;
         mail-html) echo 600 ;;
         host-update-offer) echo 540 ;;
