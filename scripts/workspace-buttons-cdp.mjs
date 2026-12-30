@@ -7,7 +7,6 @@
  *   1 a colour is being saved     2 a setting is     3 a colour that was refused     4 a new tab is being saved     5 it is open
  *   6 a terminal opens from the header     7 a folder is looked at for a move     8 the move begins     9 it is moved
  *   10 it is being hibernated     10c its page then, with who left a handoff     11 it is being woken from the sidebar     12 it is being removed     13 it is gone
- *   14 a terminal opens from an agent's row in the sidebar
  *   15 of two with the same name, the first is hibernated: its own page, never the other one
  * 3, 10c and 11 also at 1024, where the sidebar is its icons.
  * `### workspace-buttons <check>=PASS|FAIL`, then `### workspace-buttons=`.
@@ -170,15 +169,6 @@ try {
     await here.shot(join(OUT, '12-it-is-removed.png')); on();
     check(await gone(here, ROW, 60_000) && existsSync(join(others, MEADOW, 'project.json')), '13-it-is-gone-and-its-folder-is-not', await text(here, '[data-rail]'));
     await here.shot(join(OUT, '13-it-is-gone.png'));
-
-    // FROM AN AGENT'S ROW IN THE SIDEBAR.
-    const DOOR = `[data-agent-open-terminal="${ATLAS}"]`;
-    // Its agent stopped when its workspace moved; the sidebar lists the stopped ones when the Dashboard does.
-    await go('dashboard');
-    check(await click(here, '[data-dashboard-filter="stopped"]') && await click(here, '[data-rail-view="agents"]') && await has(here, DOOR), '14a-the-agents-are-listed');
-    on = await whileHeld(g, here, '14-a-terminal-opens-from-its-row', DOOR, () => is(here, DOOR, works));
-    await here.shot(join(OUT, '14-a-terminal-opens-from-a-row.png')); on();
-    check(await is(here, DOOR, free, 30_000) !== null && !(await text(here, '[data-action-refused]')), '14b-it-opened', words([await at(here, DOOR), await text(here, '[data-action-refused]')]));
 
     // TWO OF THE SAME NAME: this window is on the first one's Settings, the other machine's own window on the second's.
     const place = (p) => p.evaluate(() => ({ hash: window.location.hash.slice(1), workspace: document.querySelector('[data-surface="workspace"]')?.getAttribute('data-workspace') ?? null }));

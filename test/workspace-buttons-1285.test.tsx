@@ -3,7 +3,6 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AtWork } from '../src/core/at-work.js';
-import type { AgentRow } from '../src/core/dashboard-view.js';
 import { pressOfFeature, workspacePress } from '../src/core/feature-press.js';
 import type { RailItem } from '../src/core/rail-view.js';
 import type { MovePreview, MoveStatus } from '../src/core/workspace-move.js';
@@ -284,11 +283,10 @@ describe('a stopped agent on its dashboard', () => {
 
 describe('the sidebar', () => {
     const rail = (over: Partial<RailItem> & { id: string }): RailItem => ({ path: `/w/${over.id}`, name: over.id, count: 1, alert: null, working: 0, ...over } as RailItem);
-    const agent = (id: string, workspaceId: string): AgentRow => ({ id, name: id, provider: 'claude', workspaceId, fidelity: 'declared', state: 'idle', duration: null, ask: null, reason: null, fixes: [], step: null, target: null, activity: null, delivery: null, collaborators: null, commsAgeSeconds: null, contextUsed: null, contextSize: null });
-    const side = (over: Partial<Parameters<typeof Sidebar>[0]>, view = 'workspaces', collapsed = false) => { for (const [key, value] of [['showHibernated', '1'], ['view', view], ['collapsed', collapsed ? '1' : '0']] as const) window.localStorage.setItem(`genie.rail.${key}`, value); return draw(<Sidebar route="genie://dashboard" deckCount={0} workspaces={[rail({ id: 'awake' }), rail({ id: 'one', asleep: true }), rail({ id: 'two', asleep: true })]} available={['dashboard', 'workspace', 'browser']} onNavigate={noop} {...over} />); };
+    const side = (over: Partial<Parameters<typeof Sidebar>[0]>, collapsed = false) => { for (const [key, value] of [['showHibernated', '1'], ['collapsed', collapsed ? '1' : '0']] as const) window.localStorage.setItem(`genie.rail.${key}`, value); return draw(<Sidebar route="genie://dashboard" deckCount={0} workspaces={[rail({ id: 'awake' }), rail({ id: 'one', asleep: true }), rail({ id: 'two', asleep: true })]} available={['dashboard', 'workspace', 'browser']} onNavigate={noop} {...over} />); };
     const ROW = (id: string) => `[data-workspace="${id}"]`, busy = (selector: string) => find(selector)?.getAttribute('aria-busy') === 'true';
     it.each([['whole', false], ['as icons', true]] as const)('%s: a hibernated workspace says it is being woken, on its row alone, takes one press, and says why not there', async (_how, collapsed) => {
-        const h = held(), went: string[] = []; await side({ onWakeWorkspace: h.ask, onNavigate: (r) => { went.push(r); } }, 'workspaces', collapsed);
+        const h = held(), went: string[] = []; await side({ onWakeWorkspace: h.ask, onNavigate: (r) => { went.push(r); } }, collapsed);
         await click(ROW('one')); await click(ROW('one'));
         expect([busy(ROW('one')), busy(ROW('two')), h.asked, went]).toEqual([true, false, [['one']], []]);
         await h.answer(NO);
@@ -306,17 +304,6 @@ describe('the sidebar', () => {
         expect(busy(DOOR)).toBe(true);
         await h.answer(NO);
         expect([busy(DOOR), refusal()]).toEqual([false, NO.reason]);
-    });
-    it('Terminal and Files work on the row that was pressed, not on every agent of that workspace', async () => {
-        const t = held(), f = held(); await side({ agents: [agent('a', 'awake'), agent('b', 'awake')], onChatAgent: noop, onOpenWorkspaceTerminal: t.ask as never, onOpenWorkspaceFiles: f.ask }, 'agents');
-        const T = (id: string) => `[data-agent-open-terminal="${id}"]`, F = (id: string) => `[data-rail-agent="${id}"]`;
-        await click(T('a'));
-        expect([state(T('a')), state(T('b')), t.asked, document.querySelector(F('a')) !== null]).toEqual([WORKS, FREE, [['awake']], true]);
-        await t.answer(NO);
-        expect([state(T('a')), refusal()]).toEqual([FREE, NO.reason]);
-        await click('[data-agent-open-workspace="awake"]');
-        expect([...document.querySelectorAll<HTMLButtonElement>('[data-agent-open-workspace="awake"]')].map((b) => b.disabled)).toEqual([true, false]);
-        await f.answer();
     });
 });
 

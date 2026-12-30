@@ -1189,15 +1189,6 @@ function ShellBody({
                     rateLimitAlert={rateLimitAlert(headerLimits(rateLimits ?? {}, accounts), limitsNow)}
                     // A paired device close to expiring: a yellow ! on Settings, naming it and the date (q_8c07b142).
                     settingsAlert={deviceExpiryAlert(features.remote?.devices ?? [], Date.now())}
-                    // THE AGENT LIST (Tynn #687): every agent of an awake workspace — a hibernated one's are ghosts — and a
-                    // click picks the chat, as a Dashboard row does, without leaving the page on screen.
-                    agents={snapshot.agents.filter((agent) => !hiddenWorkspaces.has(agent.workspaceId))}
-                    onChatAgent={onChatAgent}
-                    // The row's terminal and folder buttons open WINDOWS, never navigate (Tynn #733): a shell in the agent's
-                    // WORKSPACE — the workspace header's Terminal button's opener, never the agent's TUI (Tynn #851: that is a
-                    // diagnostics tool in the agent's Settings) — and the workspace's popped-out Files panel.
-                    onOpenWorkspaceTerminal={onOpenScratchTerminal && !readOnly ? onOpenScratchTerminal : undefined}
-                    onOpenWorkspaceFiles={onPopOutFiles}
                     // Genie Mail's unread count, on the Inbox row (Tynn #742).
                     unreadMail={features.mail?.unread ?? null}
                 />
@@ -1286,7 +1277,7 @@ function ShellBody({
                             onNavigate={onNavigate}
                             onOpenWorkspace={(id) => onNavigate(`genie://workspace/${id}`)}
                             // The windows column (Tynn #706): new windows, never a navigation; a share window offers its own workspace only.
-                            // Open window → Terminal (Tynn #706, #851): a SHELL in the row's workspace, the sidebar button's and the
+                            // Open window → Terminal (Tynn #706, #851): a SHELL in the row's workspace, the
                             // workspace header's opener — not a second Genie window on an empty Terminals view (the owner's screenshot).
                             onOpenTerminalWindow={onOpenScratchTerminal && !readOnly ? onOpenScratchTerminal : undefined}
                             onOpenFilesWindow={onPopOutFiles}

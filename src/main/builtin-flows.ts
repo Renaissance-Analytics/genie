@@ -60,7 +60,7 @@ export interface BuiltinFlowsDeps {
     readonly answers: Pick<ComplianceAsking, 'refusal' | 'save'>;
     /** Whether a place a review names is in that workspace's repo (Tynn #516). */
     readonly look: (workspaceId: string) => LookUp;
-    readonly mail: Pick<HeldMail, 'waits' | 'ended'>;
+    readonly mail: Pick<HeldMail, 'waits' | 'saving' | 'ended'>;
     readonly runs: Pick<ComplianceRuns, 'begin' | 'progress' | 'end'>;
     /** The session a run is done in. The ports of `run` ask it. */
     readonly review: Pick<ReviewSessions, 'refusal' | 'open' | 'end' | 'endAll'>;
@@ -162,14 +162,15 @@ export class BuiltinFlows {
         if (note === null && by === 'agent') { over(); return refuse('Genie could not write down that you are to hear how it ends.'); }
         const run = going.run = this.#deps.runs.begin(workspaceId, { flow: flow.id, title: flow.title, by, agent: agent.name }, promptsOf(flow).length);
         this.#changed();
-        void this.#run(workspaceId, flow, agent, by, going, run).catch(() => noReport('It failed, and Genie cannot say why. There is no report.'))
+        void this.#run(workspaceId, flow, agent, by, going, run, note).catch(() => noReport('It failed, and Genie cannot say why. There is no report.'))
             .then(async ({ end, told }) => {
                 // Over first: an agent that reads the mail may run it again.
                 this.#running.delete(key);
-                // Genie is stopping: the run and the promise stay as they are, and the next start says that it was interrupted. What was saved is there.
-                if (!this.#quitting || end.kind === 'report' || end.kind === 'answers') this.#deps.runs.end(run, end);
+                // Genie is stopping: the run and the promise stay as they are, and the next start says that it was interrupted. What was saved is there, and is told.
+                const stays = this.#quitting && end.kind !== 'report' && end.kind !== 'answers';
+                if (!stays) this.#deps.runs.end(run, end);
                 this.#changed();
-                if (!this.#quitting) await this.#deps.mail.ended(note, { told });
+                if (!stays) await this.#deps.mail.ended(note, { told });
             }).catch(() => undefined);
         return { ok: true, title: flow.title };
     }
@@ -193,7 +194,7 @@ export class BuiltinFlows {
     quit(): void { this.#quitting = true; void this.#deps.review.endAll(); }
 
     /** One run, whole. */
-    async #run(workspaceId: string, flow: BuiltinFlow, agent: RunFor, by: AnsweredBy, going: Going, run: string): Promise<Ended> {
+    async #run(workspaceId: string, flow: BuiltinFlow, agent: RunFor, by: AnsweredBy, going: Going, run: string, note: string | null): Promise<Ended> {
         const { runs, review } = this.#deps, { signal } = going.abort;
         const outputs: Record<string, unknown> = {}, prompts = promptsOf(flow);
         const at = new Date().toISOString();
@@ -230,6 +231,7 @@ export class BuiltinFlows {
         if (held) return noReport('It ended, and what it found still held what looks like a secret. Nothing was saved.');
         if (flow.hands_in === 'answers') {
             going.saving = true;
+            await this.#deps.mail.saving(note);
             let later: RunEnd | null = null;
             const { end, told } = await this.#deps.answers.save(workspaceId, given, agent, by, (now) => { later = now; runs.end(run, now); });
             return { end: later ?? end, told: ['It ended.', told, ...checkSaid(check)].join(' ') };
@@ -237,6 +239,7 @@ export class BuiltinFlows {
         // Compared with the last of its own name, so a report of another name is no report of this review.
         if ((given as { flow?: unknown } | null)?.flow !== reviewOf(flow.id)) return noReport('It ended, and what came back is the report of another review. Nothing was saved.');
         going.saving = true;
+        await this.#deps.mail.saving(note);
         let settled: RunEnd | null = null;
         const saved = await this.#deps.report(workspaceId, given, by !== 'agent' ? null : agent.id, (end) => {
             settled = end === 'dropped' ? { kind: 'no_report', reason: 'A person chose not to save its report.' }

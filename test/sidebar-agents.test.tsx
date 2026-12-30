@@ -7,7 +7,8 @@ import { Sidebar } from '../src/renderer/components/Sidebar.js';
 /**
  * THE SIDEBAR LISTS WORKSPACES, NOT AGENTS (the owner, 2026-10-19: "why is the workspace sidebar opening an agent tree?
  * I never asked for this"). The agent list under the workspace you are in came from a nav proposal's extras, never from
- * the owner; it is gone. On an agent's page the sidebar still says where you are: that agent's workspace stays marked.
+ * the owner; it is gone, and so is the list of agents that stood in its place for a while (Tynn #687, taken back by #1594).
+ * On an agent's page the sidebar still says where you are: that agent's workspace stays marked.
  */
 const agents = [
     { id: 'a1', name: 'atlas', workspaceId: 'tynn', state: 'working' },
