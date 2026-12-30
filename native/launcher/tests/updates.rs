@@ -762,6 +762,8 @@ fn a_new_host_that_never_answers_is_ended_and_the_old_one_comes_back_with_the_ag
     assert_eq!(j[8].1, j[7].1, "the old build restored the agents, once (the record was not spent by the host that hung)");
     assert_eq!(current(&r, "host"), OLD);
     assert_eq!(current(&r, "client"), OLD, "its client went back with it");
+    // The old host restores as it starts; the launcher says that it went back a moment later, once that host has answered.
+    wait_for("the swap said that it went back", 20, || ok(&w.call("launcher.updates", json!([])))["hostUpdate"]["phase"] != "rolling-back");
     let updates = ok(&w.call("launcher.updates", json!([]))).clone();
     assert_eq!(updates["hostUpdate"]["phase"], "rolled-back", "{updates}");
     assert_eq!(updates["hostUpdate"]["steps"], json!(["draining", "stopping", "swapping", "starting", "rolling-back", "rolled-back"]), "every step, in order: {updates}");
