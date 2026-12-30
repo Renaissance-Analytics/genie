@@ -61,8 +61,11 @@ async function openProcessLog(state: FeatureState, ports: HostingFeaturePorts): 
  * when Genie has just started a dozen sites and every supervisor transition asked for another snapshot. Now: one read at
  * a time (a snapshot asked for while one is in flight joins it), and a snapshot waits at most this long for it before it
  * goes out with the LAST read Docker gave; when the read lands, `onEngineStatusesLate` asks for a fresh push.
+ *
+ * A quarter of a second (Tynn #1629). It was one and a half, and on a machine whose Docker takes one to two seconds for each answer nearly
+ * every picture waited that long: of 5,238 that took over a second in two days, 4,815 took between 1 and 2 s.
  */
-export const ENGINE_STATUS_WAIT_MS = 1_500;
+export const ENGINE_STATUS_WAIT_MS = 250;
 const engineReads = new WeakMap<object, { last?: EngineStatusView[]; inFlight?: Promise<EngineStatusView[]> }>();
 
 async function engineStatusesWithin(services: HostingFeatureServices, ports: HostingFeaturePorts): Promise<EngineStatusView[]> {

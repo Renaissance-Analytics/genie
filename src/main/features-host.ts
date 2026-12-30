@@ -794,7 +794,7 @@ export class HostFeatures {
             }
         };
         const personal = await measured('knowledge/inbox/flows', () => personalFeatureSnapshot(this.#services, state));
-        const hosting = this.#hosting ? await measured('hosting/services', () => hostingFeatureSnapshot(this.#hosting!, state, this.#hostingPorts))
+        const hosting = this.#hosting ? await measured('hosting/services', () => hostingFeatureSnapshot(this.#hosting!, state, this.#hostingPorts, (part, work) => measured(`hosting/services/${part}`, work)))
             : { hosting: null, services: null, browser: { url: null, routes: [], canGoBack: false, canGoForward: false } };
         const machine = this.#machine ? machineFeatureSnapshot(this.#machine, state, this.ports.machine!.effects)
             : { remote: null, integrations: null, plugins: null, issueWatch: null };
