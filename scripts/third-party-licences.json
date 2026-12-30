@@ -140,15 +140,6 @@
         "sha256": "9c194b64f52c76e677eb84a3e30f369c82727ea58abe50670d5de3f9ccd23270"
       }
     },
-    "npm:@particle-academy/fancy-git-ui@0.5.0": {
-      "licence": "MIT",
-      "reason": "Its publisher shortened the MIT text; it is below as the publisher wrote it.",
-      "upstream": {
-        "file": "fancy-git-ui.txt",
-        "from": "https://github.com/Particle-Academy/fancy-git-ui/blob/0488ea0f39a0730efd5c947a9b70c238dbd4f1e7/LICENSE",
-        "sha256": "ee791cf17fb23c2784908b11f94e62d23087403c4e34bf77ac9aa62e8ac11516"
-      }
-    },
     "npm:@particle-academy/fancy-git@0.3.3": {
       "licence": "MIT",
       "reason": "Its publisher shortened the MIT text; it is below as the publisher wrote it.",
