@@ -741,7 +741,8 @@ const TAB_PILL = 'relative rounded-full bg-[var(--bg-2)] px-1 text-[var(--fg-2)]
  * says no more than how many there are (`total`) is left out where the bar is narrow; what is new, and what needs the person, never is.
  */
 const TAB_PLACE = 'shrink-0 gap-1 font-mono text-[11px] leading-[17px]';
-const ONE_COUNT = 'w-[calc(3ch+0.5rem)] @lg:w-[calc(3ch+0.75rem)]', TWO_COUNTS = 'w-[calc(6ch+1.25rem)] @lg:w-[calc(6ch+1.75rem)]';
+/** Of the two, the one that needs the person has a hand before it, as its filter has: told apart alone or together, and not by colour only. */
+const ONE_COUNT = 'w-[calc(3ch+0.5rem)] @lg:w-[calc(3ch+0.75rem)]', TWO_COUNTS = 'w-[calc(6ch+2rem)] @lg:w-[calc(6ch+2.5rem)]';
 function TabPlace({ two, total, children }: { two?: boolean; total?: boolean; children: ReactNode }) {
     return <span data-tab-place="" className={`${total ? 'hidden @lg:inline-flex' : 'inline-flex'} ${two ? TWO_COUNTS : ONE_COUNT} ${TAB_PLACE}`}>{children}</span>;
 }
@@ -1033,7 +1034,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                         <Icon name="activity" size="sm" className="hidden @2xl:inline-flex" /><TabName>Activity</TabName>
                         <TabPlace two>
                         {tabCounts.fresh > 0 ? <span data-activity-new={tabCounts.fresh} title={`${tabCounts.fresh} new`} className={TAB_PILL}>{upTo99(tabCounts.fresh)}<span className="sr-only"> new</span></span> : null}
-                        {tabCounts.needs > 0 ? <span data-activity-needs={tabCounts.needs} title={`${tabCounts.needs} need you`} className={`${TAB_PILL} bg-[color-mix(in_srgb,var(--warning)_18%,transparent)] text-[var(--warning)]`}>{upTo99(tabCounts.needs)}<span className="sr-only"> need you</span></span> : null}
+                        {tabCounts.needs > 0 ? <span data-activity-needs={tabCounts.needs} title={`${tabCounts.needs} need you`} className={`${TAB_PILL} inline-flex items-center gap-0.5 bg-[color-mix(in_srgb,var(--warning)_18%,transparent)] text-[var(--warning)]`}><Icon name="hand" size="xs" className="size-2.5 shrink-0" />{upTo99(tabCounts.needs)}<span className="sr-only"> need you</span></span> : null}
                         </TabPlace>
                     </Tabs.Tab>
                     {pins !== null ? (
