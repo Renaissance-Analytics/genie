@@ -7,7 +7,7 @@ import { contactAddress, contactWord, doorOf, parseContacts, type Contact } from
 import { DefiniteRefusal, peerShown } from '../src/core/cross-station.js';
 import { agentRecord, asAgentId, type AgentId, type AgentRecord } from '../src/core/identity.js';
 import { ContactMail } from '../src/main/contact-mail.js';
-import { StationRefused, type StationLink } from '../src/main/cross-station-host.js';
+import { StationLater, StationRefused, type StationLink } from '../src/main/cross-station-host.js';
 import { GuestMailHost } from '../src/main/guest-mail-host.js';
 import { HostRegistry } from '../src/main/host-registry.js';
 import { InboxStore } from '../src/main/inbox-store.js';
@@ -77,6 +77,8 @@ async function side(ws: string, which: 'desk' | 'harbour', names: [[string, Agen
                     s.calls.push({ method, arg });
                     try { return await to.mail.handle(method, JSON.parse(JSON.stringify(arg)), { station: s.ws, relationship: contact.id }); } catch (error) {
                         if (error instanceof DefiniteRefusal) throw new StationRefused(error.message);
+                        // The wire carries the word for "not now, for this message" (contact-mail-door-1556.test.ts).
+                        if ((error as { code?: unknown }).code === 'later') throw new StationLater((error as Error).message);
                         throw error;
                     }
                 },
@@ -294,7 +296,7 @@ async function registryOf(s: Side) {
         get damagedAgents() { return files.damagedAgents; }, get unreadAgents() { return files.unreadAgents; },
     };
     s.registry = new HostRegistry(store as unknown as ConstructorParameters<typeof HostRegistry>[0]);
-    const set = async (over: Partial<typeof files>) => { Object.assign(files, over); await s.registry!.refresh().catch(() => {}); s.mail.changed(); await s.mail.idle(); };
+    const set = async (over: Partial<typeof files>, say = () => s.mail.changed()) => { Object.assign(files, over); await s.registry!.refresh().catch(() => {}); say(); await s.mail.idle(); };
     await set({});
     return set;
 }
@@ -371,6 +373,118 @@ describe('an agent that is only away', () => {
     it('asleep is said only between connected agents: to others the words are the same', async () => {
         await (await registryOf(harbour))({ asleep: true });
         await expect(harbour.mail.handle('xstation.deliver', { id: 'm', from: { id: id('2') }, to: KEEPER, text: 'x', sentAt: new Date().toISOString() }, { station: DESK, relationship: 'rel1' })).rejects.toThrow('These two agents are not connected. Knock first.');
+    });
+});
+
+/** The agent here is connected with both of theirs. */
+function withBoth(which: 'desk' | 'harbour', over: Partial<Said> = {}): Contact[] {
+    const [c] = told(which, over), prices = { id: PRICES, name: 'price-list', workspace: 'yard' };
+    return [{ ...c!, knocks: [...c!.knocks, { ...told(which)[0]!.knocks[0]!, id: 'k2', ...(which === 'desk' ? { theirs: prices } : { ours: prices }) }] }];
+}
+const TO_PRICES = 'price-list@yard@mara-lindqvist.harbour-pc';
+const delivers = (s: Side, to: string) => s.calls.filter((c) => c.method === 'xstation.deliver' && (c.arg as { to: string }).to === to).length;
+
+describe('one agent that cannot take its mail holds up nobody else', () => {
+    /** Why the one there does not take it now, and how that ends. */
+    const WHY: Array<[string, () => void | Promise<void>, () => void]> = [
+        ['its workspace is hibernated', () => { harbour.asleep.add(harbour.one.workspaceId); harbour.two = { ...harbour.two, workspaceId: 'id-other' }; }, () => { harbour.asleep.clear(); }],
+        ['it cannot receive', () => { harbour.paused.add(KEEPER); }, () => { harbour.paused.clear(); }],
+        ['its connection is paused, which only they know yet', () => { harbour.contacts = withBoth('harbour', { pausedKnock: 'you' }); }, () => { harbour.contacts = withBoth('harbour'); }],
+        ['they asked Tynn a moment ago, and it had not heard the yes', async () => {
+            harbour.contacts = withBoth('harbour', { knock: 'waiting' });
+            expect(await desk.mail.send(desk.one, TO, 'too early')).toMatchObject({ ok: false });
+            now += 1_000;
+        }, () => { harbour.contacts = withBoth('harbour'); }],
+    ];
+    beforeEach(() => { desk.contacts = withBoth('desk'); harbour.contacts = withBoth('harbour'); });
+
+    it.each(WHY)('%s: what waits for the other one arrives, and its own stays', async (_n, begin, end) => {
+        await begin();
+        harbour.online = false;
+        await desk.mail.send(desk.one, TO, 'for the keeper');
+        await desk.mail.send(desk.one, TO_PRICES, 'for the prices');
+        harbour.online = true;
+        await later(desk);
+        expect(got(harbour, harbour.two).map((m) => m.text)).toEqual(['for the prices']);
+        expect(waitingOf(desk, 'for the keeper')?.state).toBe('queued');
+        end();
+        await later(desk);
+        expect(got(harbour, harbour.one).map((m) => m.text)).toEqual(['for the keeper']);
+        expect(desk.timers).toEqual([]);
+    });
+
+    it.each(WHY)('%s: a NEW message to the other one goes at once, while the next try for the first is still to come', async (_n, begin) => {
+        await begin();
+        expect(await desk.mail.send(desk.one, TO, 'for the keeper')).toMatchObject({ ok: true, delivered: false, queued: true });
+        expect(desk.timers).toHaveLength(1);
+        expect(await desk.mail.send(desk.one, TO_PRICES, 'for the prices')).toMatchObject({ ok: true, delivered: true, queued: false });
+        expect(waitingOf(desk, 'for the keeper')?.state).toBe('queued');
+        expect(desk.timers).toHaveLength(1);
+    });
+
+    it('what was read here is told there all the same, and soon', async () => {
+        await harbour.mail.send(harbour.two, 'front-desk@shop@tobias-renner.studio-pc', 'new prices');
+        expect(got(desk, desk.one).map((m) => m.text)).toEqual(['new prices']);
+        harbour.paused.add(KEEPER);
+        await desk.mail.send(desk.one, TO, 'for the keeper');
+        await desk.inbox.receive({ participant: desk.one.id });
+        // A wait of its own, beside the next try for the keeper.
+        expect(desk.timers).toHaveLength(2);
+        await later(desk);
+        expect(harbour.inbox.all().find((m) => m.text === 'new prices')?.readAt).not.toBeNull();
+        expect(waitingOf(desk, 'for the keeper')?.state).toBe('queued');
+    });
+
+    it('its own messages keep their order: after the first that was not taken, the next is not tried before it', async () => {
+        harbour.online = false;
+        for (const text of ['first', 'second']) await desk.mail.send(desk.one, TO, text);
+        harbour.online = true;
+        harbour.paused.add(KEEPER);
+        await later(desk);
+        expect(delivers(desk, KEEPER)).toBe(1);
+        const dials = desk.dials;
+        // Nor is it dialled for again by a third one to the same agent.
+        expect(await desk.mail.send(desk.one, TO, 'third')).toMatchObject({ delivered: false, queued: true });
+        expect(desk.dials).toBe(dials);
+        harbour.paused.clear();
+        await later(desk);
+        expect(got(harbour, harbour.one).map((m) => m.text)).toEqual(['first', 'second', 'third']);
+    });
+
+    it('a workstation that is not reached, or cannot ask Tynn, still ends the try for all: a new message waits for the next', async () => {
+        harbour.online = false;
+        await desk.mail.send(desk.one, TO, 'for the keeper');
+        const dials = desk.dials;
+        expect(await desk.mail.send(desk.one, TO_PRICES, 'for the prices')).toMatchObject({ delivered: false, queued: true });
+        expect(desk.dials).toBe(dials);
+        harbour.online = true;
+        harbour.fresh = harbour.reached = false;
+        await later(desk);
+        expect([delivers(desk, KEEPER), delivers(desk, PRICES)]).toEqual([1, 0]);
+    });
+});
+
+describe('something was written about the agents here', () => {
+    const waits = async () => {
+        const set = await registryOf(desk);
+        harbour.online = false;
+        await desk.mail.send(desk.one, TO, 'waits');
+        await desk.mail.idle();
+        return set;
+    };
+    it('that changes nothing for mail: nobody is dialled, and the next try stays where it was', async () => {
+        const set = await waits();
+        const [dials, timers] = [desk.dials, [...desk.timers]];
+        for (let i = 0; i < 3; i += 1) await set({}, () => desk.mail.agentsChanged());
+        expect(desk.dials).toBe(dials);
+        expect(desk.timers).toEqual(timers);
+    });
+    it('its sender was put to sleep and is woken: it goes at once', async () => {
+        const set = await waits();
+        await set({ asleep: true });
+        harbour.online = true;
+        await set({ asleep: false }, () => desk.mail.agentsChanged());
+        expect(got(harbour, harbour.one).map((m) => m.text)).toEqual(['waits']);
     });
 });
 
