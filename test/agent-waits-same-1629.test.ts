@@ -102,6 +102,10 @@ function part(c: Case, seed: number): { how: 'same' | 'out' | 'sooner' | 'other'
 }
 
 describe('the answers are those of before, but where nobody was ever told', () => {
+    it('one that waits for another only while its turn lasts: looking for a way out does not end that wait', () => {
+        // d is not automated. The old rule had not come to its wait for e when e rested; e worked again, and d with it.
+        expect(part(byMail(35_212 * 7_919), 35_212).how).not.toBe('other');
+    });
     for (const [kind, make] of [['waits from mail', byMail], ['any waits', any]] as const) it(kind, () => {
         const CASES = 40_000, n = { same: 0, out: 0, sooner: 0, other: 0 }, first: Record<'sooner' | 'other', string[]> = { sooner: [], other: [] }, lines: string[] = [], asked: string[] = [];
         let said = 0, circles = 0;

@@ -326,10 +326,14 @@ export class AgentWaits {
     }
 
     #inItsTurn(wait: Wait): boolean {
-        if (this.#over.has(wait.mail!)) return false;
-        if (wait.read ? this.#ports.busy(wait.on!) : wait.since + UNREAD_MS > this.#ports.now()) return true;
+        if (this.#stillInItsTurn(wait)) return true;
         this.#over.add(wait.mail!);
         return false;
+    }
+
+    /** The same, and nothing is kept of it: whoever only looks on must not end a wait that the rule has not come to. */
+    #stillInItsTurn(wait: Wait): boolean {
+        return !this.#over.has(wait.mail!) && (wait.read ? this.#ports.busy(wait.on!) : wait.since + UNREAD_MS > this.#ports.now());
     }
 
     /** The first rule: every way through the waits. */
@@ -475,7 +479,7 @@ export class AgentWaits {
             on.set(id, mine);
             for (const w of this.#waits(id, look)) {
                 if (w.on === null) { if ((w.until ?? w.since + OUTSIDE_MS) > now) live.add(id); continue; }
-                if (w.onlyWhileItWorks) { if (this.#inItsTurn(w)) live.add(id); continue; }
+                if (w.onlyWhileItWorks) { if (this.#stillInItsTurn(w)) live.add(id); continue; }
                 const at = this.#helper(w.on, look);
                 // Mail on its way starts one that failed or was stopped, too.
                 if (at === 'works' || at === 'asks' || (!FOR_GOOD.includes(at) && !w.read && w.since + UNREAD_MS > now)) { live.add(id); continue; }
