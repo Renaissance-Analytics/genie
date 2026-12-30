@@ -14,7 +14,7 @@ export type MenuStart = (ask: HostAsk, run: (theirs: Theirs) => unknown) => unkn
 export function HostMenu({ asks, children }: { asks: readonly HostAsk[]; children: (at: { busy: boolean; start: MenuStart }) => ReactNode }) {
     const { me, start, busy, late, held, said, refused, clear } = useMenuWork(asks);
     return (
-        <Popover open={refused !== null || held !== null} onOpenChange={() => {}} placement="bottom">
+        <Popover open={refused !== null} onOpenChange={() => {}} placement="bottom">
             <SaidAt className="inline-flex min-w-0 shrink-0 items-center gap-1.5">
                 {children({ busy, start })}
                 {late ? <span data-menu-late="" role="status" className="text-[11px] text-[var(--fg-3)]">No answer yet</span> : null}

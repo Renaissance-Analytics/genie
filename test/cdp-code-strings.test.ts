@@ -15,7 +15,6 @@ import { findSplicedEvaluations } from '../scripts/ci/cdp-code-strings.mjs';
  * and lower (or delete) its number here.
  */
 const LEGACY = new Map<string, number>([
-    ['agent-key-no-window-cdp.mjs', 1],
     ['agent-never-minted-cdp.mjs', 1],
     ['agent-reads-measure.mjs', 14],
     ['agent-reads-probes.mjs', 1],

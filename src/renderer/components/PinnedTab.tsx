@@ -1,6 +1,6 @@
 import { Button, Icon } from '@particle-academy/react-fancy';
 import { useEffect, useRef, useState } from 'react';
-import { shortDateTime } from '../../core/clock-words.js';
+import { clockOrDay, shortDateTime } from '../../core/clock-words.js';
 import { holdPins, pinMark, stepsMarkdown, type HeldPin, type PinMark, type PinView } from '../../core/pins.js';
 import { Acts, OnlyLookLine, useOnlyLook } from '../only-look.js';
 import { PERSON_TEXT } from '../prose-contain.js';
@@ -27,13 +27,14 @@ const MARK: Record<PinMark, string> = { new: 'new', changed: 'changed', withdraw
 /** One the person ticks, rather than takes off: a to-do its agent still has pinned. */
 const ticks = (pin: PinView): boolean => pin.kind === 'todo' && pin.withdrawnAt === undefined;
 
-function From({ pin, className = '' }: { pin: PinView; className?: string }) {
+/** `inList`: one narrow line, where the whole date would be cut before its time. */
+function From({ pin, inList = false, className = '' }: { pin: PinView; inList?: boolean; className?: string }) {
     const color = useWorkspaceColor(pin.workspaceId);
     const who = pin.who === 'you' ? `you to ${pin.agentName}` : pin.from ?? pin.agentName;
     return (
         <span data-pin-from="" className={`flex min-w-0 items-center gap-1.5 text-xs text-[var(--fg-3)] ${className}`}>
             <WorkspaceSwatch color={color} />
-            <span className="truncate">{[who, pin.workspaceName, shortDateTime(pin.at)].filter((w) => w !== '').join(' · ')}</span>
+            <span className="truncate">{[who, pin.workspaceName, inList ? clockOrDay(pin.at, Date.now()) : shortDateTime(pin.at)].filter((w) => w !== '').join(' · ')}</span>
         </span>
     );
 }
@@ -99,7 +100,7 @@ export function PinnedTab({ hibernated, onPhone = false }: { hibernated: Readonl
                                     <span role="img" aria-label={kind.words} title={kind.words} className={`flex justify-center ${gone ? 'text-[var(--success)]' : kind.tone}`}><Icon name={gone ? (ticks(p) ? 'check' : 'pin-off') : kind.icon} size="sm" /></span>
                                     <span data-pin-title="" title={p.title} className={`truncate text-[13px] font-medium ${gone ? 'text-[var(--fg-3)] line-through' : 'text-[var(--fg-1)]'}`}>{p.title}</span>
                                     <span className="flex">{gone ? null : <Mark mark={marks.current.get(p.id) ?? null} />}</span>
-                                    <From pin={p} className="col-span-2 col-start-2" />
+                                    <From pin={p} inList className="col-span-2 col-start-2" />
                                 </Button>
                             </li>
                         );

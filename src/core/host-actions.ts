@@ -100,6 +100,14 @@ export const HOST_ACTIONS = {
     'flow.open': check,
     'flow.stop': answer,
     'github.open': check,
+    // The list of hosts, in a window of its own: a second press while one goes on is that one.
+    'host-directory.add-host': check,
+    'host-directory.open-log': check,
+    'host-directory.start': check,
+    // Thrown away already, it is.
+    'marketplace.discard': check,
+    // The host takes one at a time, and lists it for as long as it downloads or installs.
+    'marketplace.install': check,
     // Asked again it names the same mail, or counts it again (Tynn #1431).
     'mail.whose': check,
     'mail.delete': check,

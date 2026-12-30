@@ -103,7 +103,8 @@ describe('C4 local-window Marketplace protocol', () => {
         expect(source).toContain('MarketplaceHost.open(');
         expect(source).toMatch(/registry:\s*marketplacePlugins\.registry/);
         expect(source).toMatch(/streamResponse:\s*true/);
-        expect(source).toMatch(/marketplace:\s*marketplaceHost/);
+        expect(source).toContain('const marketplace = marketplaceHost && marketplaceAtWork(marketplaceHost, (work, run) => (hostFeatures ? hostFeatures.during(work, run) : run()));');
+        expect(source).toMatch(/\n {8}marketplace,\n/);
         expect(source).toMatch(/await marketplaceHost\.close\(\)/);
     });
     it('the packaged host includes its ZIP reader and the locked runtime dependency closure', () => {

@@ -87,6 +87,14 @@ describe('the Pinned tab', () => {
         expect(reader()!.querySelector('[data-action="pin-off"]')!.textContent).toBe('Done');
     });
 
+    it('its time has room in the list: the clock of today, the day of any other; over the text both', async () => {
+        const at = new Date(); at.setHours(9, 5, 0, 0);
+        await draw({ bridge: hosted([pin('today', { at: at.getTime(), pinnedAt: AT + MIN }), pin('older', { at: new Date(2025, 9, 31, 15, 40).getTime() })]).bridge });
+        expect(all('[data-pins-list] [data-pin-from]').map((e) => e.textContent!.split(' · ').at(-1))).toEqual(['9:05 AM', 'Oct 31']);
+        await click(q('[data-pin="older"]'));
+        expect(reader()!.querySelector('[data-pin-from]')!.textContent).toBe('atlas · storefront · Fri, Oct 31, 3:40 PM');
+    });
+
     it('HAS ITS OWN COUNT, on the tab and in the sidebar, apart from what needs the person', async () => {
         const h = hosted(THREE);
         await draw({ bridge: h.bridge, tab: 'agents' });

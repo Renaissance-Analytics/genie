@@ -1,4 +1,4 @@
-import type { FilesWaiting, UnsavedFile } from '../core/unsaved-files.js';
+import type { FilesWaiting } from '../core/unsaved-files.js';
 import type { ApprovalAnswered } from '../core/approval-answering.js';
 import type { ComplianceBridge } from '../core/compliance-view.js';
 import type { SecurityAbout } from '../core/security-notices.js';
@@ -251,6 +251,8 @@ export interface GenieBridge {
     questionAnswers?: import('./kept-answers.js').AnswersPort;
     /** What is typed in a form and not saved, kept on this device (Tynn #1287). A preload before it has none. */
     formDrafts?: import('./kept-forms.js').FormsPort;
+    /** What is typed in a file and not saved, kept on this device (Tynn #1360; main/unsaved-file-store.ts). */
+    unsavedFiles?: import('./kept-files.js').UnsavedFilesPort;
     /**
      * THE CONNECTED MACHINE'S QUESTIONS IN THIS MACHINE'S QUESTION WINDOW (Tynn #726; main/remote-questions.ts). `report`:
      * this window drives `host`, whose Deck is `items` (an empty list takes it back). `onAct`: answer or Dismiss one through
@@ -693,14 +695,9 @@ export interface GenieBridge {
             bringBack(workspaceId: string): Promise<void>;
             list(): Promise<readonly string[]>;
             onChange(listener: (popped: readonly string[]) => void): () => void;
-            /** What was typed and not saved, when a panel goes and another comes (Tynn #1312, core/unsaved-files.ts). */
+            /** The plugins' documents that are not saved, which keep their window open (Tynn #1312, core/unsaved-files.ts). */
             unsaved: {
-                /** Both answer before they return: a window that closes has no time to wait. */
-                leave(workspaceId: string, files: readonly UnsavedFile[]): void;
-                take(workspaceId: string): readonly UnsavedFile[];
-                /** Something was left for the panel in this window. */
-                onLeft(listener: (workspaceId: string) => void): () => void;
-                /** The documents in this window that would be lost with it, which keep it open. */
+                /** The documents in this window that would be lost with it, which keep it open. Answers before it returns: a window that closes has no time to wait. */
                 hold(workspaceId: string, paths: readonly string[]): void;
                 /** This window was asked to close and stayed open for them. */
                 onAsked(listener: (workspaceId: string) => void): () => void;

@@ -168,6 +168,8 @@ try {
     await both('1-empty');
 
     // 2. PINNED WHILE THE PERSON IS ELSEWHERE
+    // While this one is there, the stand-in ends each turn without a word.
+    rmSync(RECORD, { force: true });
     writeFileSync(REPLY, JSON.stringify({ owner: process.pid, text: 'The staging copy runs at `https://store.example.com`. The test login is in the README, under **Staging**.' }));
     await page((id) => window.genieTest.prompt(id, 'Where can I look at the new checkout?').then(() => true), AGENTS.atlas.id);
     await goTo('genie://settings');
