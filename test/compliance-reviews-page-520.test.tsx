@@ -129,7 +129,9 @@ describe('a review goes to an agent that can do one on this system (Tynn #1551)'
         // The agent is another one now, on Codex.
         const wren = g.agents.findIndex((a) => a.name === 'wren');
         g.agents[wren] = { ...g.agents[wren]!, provider: 'codex' };
-        await press(g);
+        await click(`${card()} [data-action="run-review"]`);
+        await until('it runs, or is refused', () => at(`${card()} [data-review-running], ${card()} [data-review-refused]`) !== null);
+        expect(at(`${card()} [data-review-refused]`)?.textContent ?? 'not refused').toBe('not refused');
         expect(g.prompts.map((p) => p.to)).toEqual(['agent-lark']);
         expect(at('[data-reviews-by]')?.textContent).toBe(LARK);
     });

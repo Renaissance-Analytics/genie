@@ -305,7 +305,7 @@ try {
         check(another.by === 'juniper does the reviews here: Codex cannot on Windows.' && another.cannot === null && another.codex === 1 && [...another.cards].sort((a, b) => b.localeCompare(a)).join() === BUTTONS, '0e-the-default-agent-cannot-so-another-does-it-said-once-and-every-review-has-its-button', JSON.stringify(another));
         await pictures('another-does-it', '[data-reviews-by]');
         const does = await personRuns('kiosk', GAP, GAPS);
-        const kept = JSON.stringify(JSON.parse(readFileSync(join(h.genie, 'runtime', 'compliance-runs.json'), 'utf8')));
+        const kept = readFileSync(join(h.genie, 'compliance-runs.json'), 'utf8').replace(/[ ]/g, '');
         check(does.run.end === 'report' && onlyReport('repo-gap-review', does.was) && kept.includes('"agent":"juniper"') && !kept.includes('"agent":"cedar"'), '0f-a-click-on-run-there-and-that-agent-does-it', `${JSON.stringify(does)} ${kept}`);
         await openTab('depot');
         await runsTab();
