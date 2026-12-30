@@ -9,8 +9,9 @@
  *   1  atlas has two helpers and a command of its own at work. The person switches to the other account
  *   2  nothing is cut; its header, its chat and the panel say what holds it, with "Move now"; then the same of its command
  *   3  all of it is done: atlas goes on on the other account, and each helper did its work once
- *   4  corvus has two helpers at work, the person switches, and the old account comes to 3 % left: it moves by itself, each helper goes on and is done
- *   5  boreas the same, and the old account refuses, which ends the helpers it refuses (last: Genie remembers a refusal until the limit resets)
+ *   4  dunlin waits for a helper in its own turn, and the person switches: it is not cut, also when a command beside it is over meanwhile
+ *   5  corvus has two helpers at work, the person switches, and the old account comes to 3 % left: it moves by itself, each helper goes on and is done
+ *   6  boreas the same, and the old account refuses, which ends the helpers it refuses (last: Genie remembers a refusal until the limit resets)
  * Exit 0 all proven, 1 not, 2 not a machine for it.
  */
 import { spawnSync } from 'node:child_process';
@@ -104,7 +105,7 @@ CLAUDE_CODE_OAUTH_TOKEN="stand-in-$who" ANTHROPIC_BASE_URL="${relay.url}/$who" A
         idle: d?.session?.running === true && d.session.turnState === 'idle', account: d?.session?.account ?? null,
         rows: (d?.rows ?? []).map((r) => ({
             at: r.at, kind: r.event.kind, left: r.event.headroom ? r.event.headroom.windows.map((w) => `${w.window} ${w.leftPct}`).join(', ') : undefined,
-            task: r.event.task ? `${r.event.task.event} ${r.event.task.taskType ?? ''} ${r.event.task.status ?? ''} ${r.event.task.taskId}` : undefined,
+            task: r.event.task ? `${r.event.task.event} ${r.event.task.taskType ?? ''} ${r.event.task.status ?? ''} ${r.event.task.taskId}` : undefined, waited: r.event.task?.backgrounded === false, listed: r.event.tasks?.map((t) => t.taskId),
             by: r.event.kind === 'message' && r.event.speaker !== 'agent' ? (r.event.speaker === 'you' ? 'you' : r.event.peerName) : undefined, text: typeof r.event.text === 'string' ? r.event.text.slice(0, 300) : undefined,
         })),
     })), id);
@@ -185,6 +186,37 @@ CLAUDE_CODE_OAUTH_TOKEN="stand-in-$who" ANTHROPIC_BASE_URL="${relay.url}/$who" A
     await shot('04-moved');
     await history(atlas);
 
+    step('4', 'an agent waits for a helper in its own turn, and the person switches');
+    const dunlin = await added('dunlin');
+    await say([
+        'Do exactly these steps in one turn, each with the tool it names, and do not end your turn before the last one.',
+        '1. Bash with run_in_background true: bash wait-for.sh dunlin-flag',
+        `2. Agent tool, subagent_type general-purpose, run_in_background false, so that you wait for it, description "Part 1", with this prompt: ${HELPER('dunlin-1')}`,
+        '3. Write the one word ALL into the file dunlin.all with one Bash call.',
+        "Do none of the helper's work yourself and start nothing else.",
+    ].join('\n'));
+    check(await until(() => (steps('dunlin-1') >= 2 ? true : null), 180_000, 1_000) === true, '4. CONTROL: its helper works', `${steps('dunlin-1')} steps`);
+    const helperOf = async () => (await detail(dunlin)).rows.find((r) => r.waited && r.task?.startsWith('started local_agent'))?.task.split(' ').at(-1);
+    const waited = await helperOf();
+    check(Boolean(waited) && !(await detail(dunlin)).rows.some((r) => r.kind === 'finished'), '4. CONTROL: the agent waits for it, in its first turn', waited ?? 'no helper it waits for');
+    await switchTo(AUX);
+    await popover(false);
+    const own = (await detail(dunlin)).account;
+    check(own?.movesTo?.holds?.helpers === 1 && own.movesTo.holds.commands === 1, '4a. its helper and its command hold it', JSON.stringify(own));
+    await shot('05-in-its-turn');
+    const flagAt = Date.now();
+    writeFileSync(file('dunlin-flag'), 'now');
+    const list = await until(async () => (await detail(dunlin)).rows.find((r) => r.at >= flagAt && r.listed) ?? null, 30_000);
+    check(list !== null && !list.listed.includes(waited), '4. CONTROL: the command is over, and the list that says so does not name the helper', JSON.stringify(list?.listed ?? null));
+    const at = steps('dunlin-1');
+    await sleep(15_000);
+    const on = (await detail(dunlin)).account;
+    check(at < 8 && on?.id === MAIN && on.movesTo?.holds?.helpers === 1 && on.movesTo.holds.commands === 0, '4b. the helper still holds it', `${at} steps then; ${JSON.stringify(on)}`);
+    check(await until(() => (allOf('dunlin') ? true : null), 300_000) === true && dones('dunlin-1') === 1 && steps('dunlin-1') === 8, '4c. the helper did its work once and was not cut, and the agent went on after it', `${steps('dunlin-1')} steps, done ${dones('dunlin-1')}`);
+    if ((await until(async () => { const t = await text(HEADER); return t === 'On Aux' || /next work/.test(t ?? '') ? t : null; }, 60_000)) !== 'On Aux') await say('Say the one word READY.');
+    check(await until(async () => ((await text(HEADER)) === 'On Aux' ? true : null), 90_000) === true, '4d. then it moved', await text(HEADER));
+    await history(dunlin);
+
     /** An agent on Main, the switch to Aux, and what the old account does then. */
     const limited = async (n, name, how, what) => {
         step(n, what);
@@ -212,8 +244,8 @@ CLAUDE_CODE_OAUTH_TOKEN="stand-in-$who" ANTHROPIC_BASE_URL="${relay.url}/$who" A
         await shot(`0${Number(n) + 1}-${name}-done`);
         await history(id);
     };
-    await limited('4', 'corvus', () => { limits.main.used = 0.97; }, '3 % left while its helpers work');
-    await limited('5', 'boreas', () => { limits.main.refused = true; }, 'the old account refuses while its helpers work');
+    await limited('5', 'corvus', () => { limits.main.used = 0.97; }, '3 % left while its helpers work');
+    await limited('6', 'boreas', () => { limits.main.refused = true; }, 'the old account refuses while its helpers work');
     code = failures.length ? 1 : 0;
 } catch (error) {
     console.log(`  FAIL  the run ended early — ${error instanceof Error ? error.message : String(error)}`);
