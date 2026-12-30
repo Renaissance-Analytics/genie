@@ -169,7 +169,7 @@ describe('the rows the host really writes', () => {
         await flush();
         host.prompt(record.id, 'still there?', 'you');
         await flush();
-        const stream = async (): Promise<string[]> => { await host.settled(); return words((await readPromptRows(store, record.id)).rows); };
+        const stream = async (): Promise<string[]> => { await host.settled(); return words((await readPromptRows(store, record.id)).rows.map((r) => ({ id: `h${r.position}`, event: r.event, at: r.at }))); };
         const told = (): string => JSON.stringify(drivers.at(-1)!.prompts);
         const switchTo = (a: AccountRecord) => { active = a; host.accountChanged('claude'); host.accountSwitched('claude', { account: a, headroom: null }); };
         return { host, record, drivers, stream, told, switchTo };
