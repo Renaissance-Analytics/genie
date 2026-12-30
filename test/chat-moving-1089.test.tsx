@@ -6,13 +6,14 @@ import { ChatFlyout } from '../src/renderer/components/ChatFlyout.js';
 
 /**
  * WAITING, AND WHY (Tynn #1089). A message sent to an agent held on a spent account that is about to move (or already moving)
- * waits, and the chat says so — "Waiting · moving to <account>" — never "Not delivered. Kept for you to send again.".
+ * waits, and the chat says so — its last line "Switching to <account>", and "Waiting" under the message (Tynn #1549) — never "Not delivered. Kept for
+ * you to send again.". Without that line the message says it all: "Waiting · moving to <account>".
  */
 
 const T0 = 1_795_800_000_000;
 const detail = (session: Record<string, unknown>, delivery?: string): AgentDetail => ({
     agent: { id: 'a1', name: 'tynn', provider: 'claude', fidelity: 'declared', cwd: '/w' },
-    session: { running: true, turnState: 'idle', inTurn: false, cancelTurn: true, failure: null, ...session } as never,
+    session: { running: true, turnState: 'idle', inTurn: false, cancelTurn: true, pendingApproval: null, failure: null, ...session } as never,
     turns: 1, cost: null, refusal: null,
     rows: [
         { id: 'r1', event: { kind: 'message', speaker: 'agent', peerName: null, text: "You've hit your weekly limit" }, at: T0 },
@@ -24,13 +25,35 @@ const held = { limit: { state: 'paused', window: '7d', resetsAtMs: T0 + 6 * 86_4
 const moving = { account: { id: 'acct_a', label: 'Account 1', movesTo: { id: 'acct_b', label: 'Account 2' } } };
 
 describe('a message held for a move', () => {
-    it('queued on the held run about to move: "Waiting · moving to Account 2"', () => {
+    it('queued on the held run about to move: the last line names the switch, and the message says "Waiting"', () => {
         const thread = chatThreadFrom(detail({ ...held, ...moving }), 'a1', [], () => T0);
         const m = thread.messages.find((x) => x.promptId === 'p1');
         expect(m).toMatchObject({ queued: true, movingTo: 'Account 2' });
         const html = renderToStaticMarkup(<ChatFlyout thread={thread} onSend={() => {}} onClose={() => {}} onRestartAndSend={() => {}} />);
-        expect(html).toContain('Waiting · moving to Account 2');
+        expect(html).toContain('data-chat-activity="Switching to Account 2"');
+        expect(html).toMatch(/data-chat-queued="r2"[^>]*><span>Waiting<[/]span>/);
+        // Named once: by the last line. The bar above the chat keeps its own words of the agent's account.
+        const bar = /<span data-chat-account=""[^>]*>[^<]*<[/]span>/;
+        expect(html).toMatch(bar);
+        const chat = html.replace(bar, '');
+        expect(chat.split('Account 2')).toHaveLength(chat.split('Switching to Account 2').length);
         expect(html).not.toContain('Not delivered');
+    });
+
+    it('between the two runs too, and Withdraw and Edit stay', () => {
+        const thread = chatThreadFrom(detail({ ...held, running: false, starting: true, account: { id: 'acct_b', label: 'Account 2', restarting: true } }, 'carried'), 'a1', [], () => T0);
+        const html = renderToStaticMarkup(<ChatFlyout thread={thread} onSend={() => {}} onClose={() => {}} onRestartAndSend={() => {}} onResolveQueued={() => Promise.resolve({ ok: true })} />);
+        expect(html).toContain('data-chat-activity="Switching to Account 2"');
+        expect(html).toMatch(/data-chat-queued="r2"[^>]*><span>Waiting<[/]span>/);
+        expect(html).toContain('data-action="withdraw-queued"');
+        expect(html).toContain('data-action="edit-queued"');
+    });
+
+    it('with no such line (it asks the person something first) the message says what it waits for', () => {
+        const thread = chatThreadFrom(detail({ ...moving, pendingApproval: { question: 'May I?', options: [] } }), 'a1', [], () => T0);
+        const html = renderToStaticMarkup(<ChatFlyout thread={thread} onSend={() => {}} onClose={() => {}} onRestartAndSend={() => {}} />);
+        expect(html).toContain('Waiting · moving to Account 2');
+        expect(html).not.toContain('Switching to Account 2');
     });
 
     it('carried across the move into the new run: waiting, never "Not delivered"', () => {

@@ -16,6 +16,7 @@ import { ownProtocolClient, type OwnCallAnswer, type OwnProtocolClient } from '.
 import { tunnelDoor, tunnelLinkOf } from '../src/main/window-tunnel.js';
 import type { HostedProcess } from '../src/main/process-book.js';
 import type { FeatureData } from '../src/renderer/features.js';
+import { newRunSince } from '../scripts/host-record.mjs';
 
 // By its whole address: on Windows a process entry moves to the home folder first (process-start.ts), where a bare 'tsx' does not resolve for what the host starts.
 const TSX = import.meta.resolve('tsx');
@@ -312,12 +313,13 @@ describe('genie-host as its own process', () => {
         // What the snapshot showed, as it changed, and the supervisor's own log of the process: a restart that does not come
         // says whether the exit was seen ("exited with code …; restarting") or only found by the liveness check.
         const seen: string[] = [];
-        const restarted = await until('a new worker pid, in the snapshot', async () => {
+        const restarted = await until('a new run of the worker, in the snapshot', async () => {
             const answer = await secondOwn.own.call('features.snapshot', []);
             const p = answer.ok ? ((answer.value as FeatureData).hosting?.processes ?? []).find((q) => q.workspaceId === 'ws' && q.name === 'worker') ?? null : null;
             const now = answer.ok ? `${p?.state}/${p?.pid}/${p?.restarts}` : `refused: ${answer.reason}`;
             if (seen[seen.length - 1]?.endsWith(` ${now}`) !== true) seen.push(`+${Date.now() - killedAt}ms ${now}`);
-            return p && p.id === kept.id && p.state === 'running' && p.pid !== null && p.pid !== firstPid ? p : null;
+            // By its start, not its number: Windows can give the new worker the number of the one that was killed.
+            return p && p.id === kept.id ? newRunSince(kept, p) : null;
         }, 30_000).catch(async (error: Error) => {
             await ask(secondOwn.own, 'features.act', [{ kind: 'hosting.openProcessLog', processId: kept.id }]);
             const snap = await ask(secondOwn.own, 'features.snapshot', []);

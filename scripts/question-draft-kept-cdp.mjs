@@ -473,14 +473,14 @@ try {
     // Longer than the pause after which it is written.
     await sleep(1_000);
     ask.close(); ask = undefined; main.close();
-    const was = app.pid;
+    const was = app;
     app.kill('SIGKILL');
     for (const until = Date.now() + 20_000; app.exitCode === null && app.signalCode === null && Date.now() < until;) await sleep(100);
     app = launch();
     await mainOpened('27. Genie was killed and is open again');
     ask = await questionOpened() ?? undefined;
     const back = proof.seen.back = ask && await has(ask, 'its form', `[data-question-window="${queueId}"] [data-question-note="0"]`) ? await seen(ask, WINDOW) : null;
-    check('28. the question window has the text and the pick', app.pid !== was && back?.text === 'one less thing to run' && back.picked[0] === 'Database' && back.left === null, back);
+    check('28. the question window has the text and the pick', app !== was && was.pid !== undefined && (was.exitCode !== null || was.signalCode !== null) && back?.text === 'one less thing to run' && back.picked[0] === 'Database' && back.left === null, back);
     if (ask) await shot(ask, '07-window-after-restart');
     await has(main, "the agent's badge", BADGE);
     if (!(await main.evaluate((sel) => Boolean(document.querySelector(sel)), QUEUE_ROW))) await click(main, BADGE);

@@ -8,6 +8,7 @@
  * refuse to run anywhere but CI or a test VM (CRASH_CDP_ALLOW=1).
  */
 import { mainWindow } from './cdp-main-window.mjs';
+import { WHICH_RUN } from './host-record.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -118,6 +119,10 @@ export function makeHome(label) {
         },
     };
 }
+/** host.json as it is now, or null: with `newHostSince`, one host told from the next. */
+export function hostRun(h) {
+    try { return JSON.parse(readFileSync(h.hostRecord, 'utf8')); } catch { return null; }
+}
 export function hostPid(h) {
     try { const raw = JSON.parse(readFileSync(h.hostRecord, 'utf8')); return typeof raw.pid === 'number' ? raw.pid : null; } catch { return null; }
 }
@@ -194,7 +199,7 @@ export async function attach({ port, inspect, label }) {
     if (!node) throw new Error(`${label}: no inspector on ${inspect} within 30 s`);
     const inspector = await Cdp.connect(node.webSocketDebuggerUrl, `${label} inspector`);
     const windowPid = await inspector.evaluate('process.pid', 10_000);
-    return { cdp, inspector, windowPid };
+    return { cdp, inspector, windowPid, windowRun: await inspector.evaluate(WHICH_RUN, 10_000) };
 }
 
 // ---------------------------------------------------------------- agents
