@@ -164,6 +164,8 @@ export interface HostAlonePorts {
     readonly withConfig?: AgentOpsWiring['withConfig'];
     /** Starts a session on what Tynn has for the agent (agent-start.ts, Tynn #1277). */
     readonly startSession?: AgentOpsWiring['startSession'];
+    /** The person's Stop of an agent: it is not on the lists of a restart any more (comes-back.ts). */
+    readonly stopForPerson?: (id: AgentId) => boolean;
     /** How an agent's settings stand with Tynn, and the person's choice where two differ (Tynn #1005). */
     readonly tynnSync?: (NonNullable<AgentOpsWiring['tynnSync']> & { view(agentId: string): AgentSyncView | null; serve?(put: (agentId: string, settings: SyncedHere) => Promise<SyncAnswer>): void }) | undefined;
     /** The host's lifecycle log, for the agents' operations: a changed setting is one line (Tynn #1053). */
@@ -389,7 +391,7 @@ export function hostAloneApi(ports: HostAlonePorts): HostApi {
         }, record),
         host: {
             start: startSession,
-            stop: (id) => engine().stop(id),
+            stop: (id) => ports.stopForPerson?.(id) ?? engine().stop(id),
             cancel: (id, intent) => engine().cancel(id, 'you', intent),
             stopToolCall: (id, toolCallId) => engine().stopToolCall(id, toolCallId, 'you'),
             resumeLimit: (provider, accountId) => engine().resumeLimit(provider, accountId),
