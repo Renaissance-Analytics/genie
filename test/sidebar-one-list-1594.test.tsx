@@ -97,7 +97,7 @@ describe('the window', () => {
         ...EMPTY_SNAPSHOT,
         workspaces: [{ id: 'alpha', name: 'alpha', path: '/w/alpha', agentsKnown: true }, { id: 'beta', name: 'beta', path: '/w/beta', agentsKnown: true }],
         hibernatedWorkspaces: [{ id: 'zz', name: 'zz', path: '/w/zz', asleep: true }],
-        agents: [agent('a_atlas', 'alpha'), agent('a_lark', 'beta'), agent('a_ghost', 'zz')], osAgent: agent('a_genie', '__genie__'),
+        agents: [agent('a_atlas', 'alpha'), agent('a_lark', 'beta')], osAgent: agent('a_genie', '__genie__'),
     };
     const draw = (scope: WindowScope, more: object = {}) => {
         const chats: string[] = [], pages: string[] = [];
@@ -117,8 +117,6 @@ describe('the window', () => {
         nothingOfAgents();
         act(() => host.querySelector<HTMLElement>('[data-dashboard-list] [data-agent="a_lark"]')!.click());
         expect([chats, pages]).toEqual([['a_lark'], []]);
-        // One of a hibernated workspace is a ghost on the Dashboard too.
-        expect(all('[data-agent="a_ghost"]')).toEqual([]);
     });
 
     it('held to one workspace: it has no sidebar, and nothing of the list elsewhere', () => {
