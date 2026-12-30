@@ -46,6 +46,7 @@ describe.each([
     ['plan-popover (Tynn #1021)', 'plan-popover'],
     ['dashboard-table (Tynn #769)', 'dashboard-table'],
     ['dashboard-still (Tynn #1525)', 'dashboard-still'],
+    ['pinned (Tynn #1611)', 'pinned'],
     ['deck-card (Tynn #1536)', 'deck-card'],
     ['toolchain-remove (Tynn #1240)', 'toolchain-remove'],
     ['toolchain-cli-found (a CLI that is not there, or does not run)', 'toolchain-cli-found'],

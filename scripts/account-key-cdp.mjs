@@ -17,11 +17,12 @@
  * One picture of each state in each look. `### account-key <check>=PASS|FAIL`, then `### account-key=`.
  */
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { click as press, gone, has, text, uncover } from './cdp-hands.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
+import { filesUnder } from './files-under.mjs';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
 import { HOST_NAME, HOST_WORKSTATION, Page, twoGenies, until } from './two-genies-relay.mjs';
 
@@ -167,14 +168,9 @@ const runWith = (after, last4) => until(() => agentRuns().slice(after).find((c) 
 /** Where a key stands in a file under these folders, as text of one byte or two. */
 function filesWith(folders, key) {
     const found = [], forms = [Buffer.from(key, 'utf8'), Buffer.from(key, 'utf16le')];
-    const walk = (dir) => {
-        for (const e of readdirSync(dir, { withFileTypes: true })) {
-            const at = join(dir, e.name);
-            if (e.isDirectory()) walk(at);
-            else if (e.isFile()) { try { const bytes = readFileSync(at); if (forms.some((f) => bytes.includes(f))) found.push(at); } catch { /* held by the app, or gone */ } }
-        }
-    };
-    for (const dir of folders) if (existsSync(dir)) walk(dir);
+    for (const dir of folders) if (existsSync(dir)) for (const { path: at, file } of filesUnder(dir)) {
+        if (file) { try { const bytes = readFileSync(at); if (forms.some((f) => bytes.includes(f))) found.push(at); } catch { /* held by the app, or gone */ } }
+    }
     return found;
 }
 

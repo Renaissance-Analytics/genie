@@ -33,6 +33,8 @@ import {
     COMPLIANCE_EVENT,
     ACCOUNTS_EVENT,
     COUNCILS_EVENT,
+    PINS_EVENT,
+    PINS_METHODS,
     COUNCILS_METHODS,
     SIGN_IN_METHODS,
     type BatonEvent,
@@ -76,11 +78,16 @@ import { isMarketplaceMethod, type MarketplaceApi } from '../core/marketplace.js
 import { isGappMethod, type GAppsApi } from '../core/gapps.js';
 import { dispatchGapps } from './gapps-api.js';
 import { MarketplaceSession } from './marketplace-session.js';
-import { CAP_CROSS_STATION, DefiniteRefusal, deliveryAdmission, isCrossStationMethod, type CrossStationMethod } from '../core/cross-station.js';
+import { CAP_CROSS_STATION, DefiniteRefusal, deliveryAdmission, isCrossStationMethod, NotNow, type CrossStationMethod } from '../core/cross-station.js';
 
 /** Where an admitted `xstation.*` call goes (main/cross-station-host.ts `handle`), with the station the grant proved. */
 export interface CrossStationPort {
     handle(method: CrossStationMethod, arg: unknown, from: { readonly station: string }): Promise<unknown>;
+}
+
+/** Where the same calls go when a contact's workstation makes them (main/contact-mail.ts, Tynn #1556): never to the one above. */
+export interface ContactMailPort {
+    handle(method: CrossStationMethod, arg: unknown, from: { readonly station: string; readonly relationship: string }): Promise<unknown>;
 }
 
 /** Where a guest's `guestmail.*` goes (main/guest-mail-host.ts), with the connection it came by; `left`: that one ended. */
@@ -194,6 +201,8 @@ const FULL_CONTROL_ONLY: readonly string[] = ['workspaces.previewAdd', 'workspac
     'elevation.answer',
     // A council's decisions, members and rules (Tynn #867).
     'councils.act',
+    // What is pinned for this host's person (Tynn #1611).
+    'pins.act',
     // Where a workspace's folder is (host split P7): it points the workspace at any folder of the host's disk, as
     // adding a folder does. Never a one-workspace link's, the shared workspace's own included.
     'workspaces.relocate',
@@ -464,6 +473,7 @@ export class RemoteHost {
     #snapshotRevision = 0;
     #featuresRevision = 0;
     #crossStation: CrossStationPort | null = null;
+    readonly #contactMail: ContactMailPort | null;
     readonly #guestMail: GuestMailPort | null;
     /** The people whose agents' mail the person here turned off (Tynn #1268), by who their grant proves. Absent = everybody's is. */
     readonly #mailOff: GuestMailOff | null;
@@ -474,10 +484,11 @@ export class RemoteHost {
      * `confirm`: the desktop's "Pair this device?" (core/pair-confirm.ts). Required — a correct PIN pairs nothing until the
      * person presses Allow on this machine (q_8c07b142; Genie 1's confirmPair).
      */
-    constructor(deps: { api: HostApi; hostName: string; baton: Baton; pins: PairingPins; devices: DeviceStore; confirm: PairConfirm; transport: ServerTransport; now?: () => number; build?: string; openBlob?: BlobOpener; openPage?: PageOpener; createLocalUploads?: () => LocalUploads | Promise<LocalUploads>; localSnapshot?: (connectionId: string) => Readonly<Record<string, unknown>> | null; hostErrors?: (here: boolean) => readonly unknown[]; schedule?: (ms: number, fn: () => void) => () => void; protocol?: ProtocolOffer | (() => ProtocolOffer); requestUpdate?: (who: { label: string; connectionId: string }) => Promise<HostUpdateAnswer>; crossStation?: CrossStationPort; guestMail?: GuestMailPort; guestMailOff?: GuestMailOff }) {
+    constructor(deps: { api: HostApi; hostName: string; baton: Baton; pins: PairingPins; devices: DeviceStore; confirm: PairConfirm; transport: ServerTransport; now?: () => number; build?: string; openBlob?: BlobOpener; openPage?: PageOpener; createLocalUploads?: () => LocalUploads | Promise<LocalUploads>; localSnapshot?: (connectionId: string) => Readonly<Record<string, unknown>> | null; hostErrors?: (here: boolean) => readonly unknown[]; schedule?: (ms: number, fn: () => void) => () => void; protocol?: ProtocolOffer | (() => ProtocolOffer); requestUpdate?: (who: { label: string; connectionId: string }) => Promise<HostUpdateAnswer>; crossStation?: CrossStationPort; contactMail?: ContactMailPort; guestMail?: GuestMailPort; guestMailOff?: GuestMailOff }) {
         this.#api = deps.api;
         // Given at construction (the review of #2180, finding 1): no call can arrive before it is here.
         this.#crossStation = deps.crossStation ?? null;
+        this.#contactMail = deps.contactMail ?? null;
         this.#guestMail = deps.guestMail ?? null;
         this.#mailOff = deps.guestMailOff ?? null;
         const protocol = deps.protocol;
@@ -1270,10 +1281,14 @@ export class RemoteHost {
             // the sender keeps them until changes are allowed again (the review of #2180).
             if (this.#locked && method !== 'xstation.roster') return refuse(`changes are blocked on ${this.#hostName}: it takes no agent mail until they are allowed again`);
             // Not definite either: the sender keeps the mail (the review of #2180, finding 1).
-            if (!this.#crossStation) return refuse(`${this.#hostName} carries no agent mail between workstations yet`);
-            try { return ok(await this.#crossStation.handle(method, args[0], { station: station! })); } catch (error) {
-                // Only a DEFINITE refusal carries its code; anything else (a disk error, too much mail) the sender retries.
-                if (error instanceof DefiniteRefusal) return { kind: 'result', id, ok: false, reason: error.message, code: error.code };
+            const relationship = connection.socket.preAuth?.relationship;
+            const own = this.#crossStation;
+            const contacts = this.#contactMail;
+            const take = relationship === undefined ? own && (() => own.handle(method, args[0], { station: station! })) : contacts && (() => contacts.handle(method, args[0], { station: station!, relationship }));
+            if (!take) return refuse(`${this.#hostName} carries no agent mail between workstations yet`);
+            try { return ok(await take()); } catch (error) {
+                // Only a DEFINITE refusal, and one for this message alone, carries its code; anything else (a disk error, too much mail) the sender retries.
+                if (error instanceof DefiniteRefusal || error instanceof NotNow) return { kind: 'result', id, ok: false, reason: error.message, code: error.code };
                 return refuse(error instanceof Error ? error.message : String(error));
             }
         }
@@ -1795,7 +1810,7 @@ export class RemoteHost {
     #forPhone(connection: Connection, channel: string, payload: unknown): unknown {
         // That the councils changed (Tynn #867): a signal; the phone's page reads them again.
         // It has the Compliance page too (Tynn #520): a signal, no more than a workspace's id.
-        if (channel === 'snapshot' || channel === COUNCILS_EVENT || channel === COMPLIANCE_EVENT) return payload;
+        if (channel === 'snapshot' || channel === COUNCILS_EVENT || channel === PINS_EVENT || channel === COMPLIANCE_EVENT) return payload;
         return channel.startsWith('agent:') ? this.#forWatcher(connection, channel, payload) : NOT_SENT;
     }
 
@@ -1836,6 +1851,8 @@ export class RemoteHost {
         if (method === 'features.snapshot') return `the settings and the services of ${this.#hostName} are its own, not part of the workspace this link shares`;
         // The councils (Tynn #867) hold what agents of other workspaces proposed and voted.
         if ((COUNCILS_METHODS as readonly string[]).includes(method)) return `the councils are ${this.#hostName}'s own, not part of the workspace this link shares`;
+        // The pins (Tynn #1611) are this host's person's own, from the agents of every workspace.
+        if ((PINS_METHODS as readonly string[]).includes(method)) return `what is pinned on ${this.#hostName} is its own, not part of the workspace this link shares`;
         // The workstation's roster: hibernating, waking or removing a workspace, or making one govern others.
         if (GUEST_ROSTER_METHODS.includes(method)) return needsFullControl(this.#hostName);
         // By terminal id: one the host places in this workspace, never another's or one it cannot place.
@@ -2064,7 +2081,7 @@ export class RemoteHost {
         if (channel === ACCOUNTS_EVENT) return payload;
         if (channel === 'snapshot' || channel === 'activity' || channel === 'terminal-data' || channel === 'terminal-exit' || channel === TYPING_EVENT || channel.startsWith('agent:')) return payload;
         // That the activity history (Tynn #1139) or the councils (Tynn #867) changed: a signal with no rows; the read answers this guest its own.
-        if (channel === ACTIVITY_LOG_EVENT || channel === COUNCILS_EVENT) return payload;
+        if (channel === ACTIVITY_LOG_EVENT || channel === COUNCILS_EVENT || channel === PINS_EVENT) return payload;
         // That a review went on (Tynn #520): of which workspace, and no more.
         if (channel === COMPLIANCE_EVENT) return payload;
         return NOT_SENT;

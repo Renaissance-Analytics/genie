@@ -288,16 +288,16 @@ describe('the doctor window sends its files too', () => {
     it('a pasted image goes to the session with the text — one call, one file', async () => {
         const { doctorPrompt } = await doctorPromptModule();
         const h = host();
-        expect(doctorPrompt(h, id, 'see [Pasted image 1]', [file])).toBe(true);
+        expect(await doctorPrompt(h, id, 'see [Pasted image 1]', [file])).toBe(true);
         expect(h.calls).toEqual([{ text: 'see [Pasted image 1]', names: ['Pasted image 1.png'] }]);
     });
 
     it('CONTROL: text alone still sends, with no files; nothing at all and malformed files send nothing (counted)', async () => {
         const { doctorPrompt } = await doctorPromptModule();
         const h = host();
-        expect(doctorPrompt(h, id, 'hello genie', undefined)).toBe(true);
+        expect(await doctorPrompt(h, id, 'hello genie', undefined)).toBe(true);
         expect(h.calls).toEqual([{ text: 'hello genie', names: [] }]);
-        const refused = [doctorPrompt(h, id, '   ', []), doctorPrompt(h, id, 42, []), doctorPrompt(h, id, 'x', [{ name: '', type: '', bytes: PNG }])];
+        const refused = await Promise.all([doctorPrompt(h, id, '   ', []), doctorPrompt(h, id, 42, []), doctorPrompt(h, id, 'x', [{ name: '', type: '', bytes: PNG }])]);
         expect(refused.filter((r) => r !== false)).toEqual([]);
         expect(h.calls).toHaveLength(1);
     });

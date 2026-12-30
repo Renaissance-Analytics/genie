@@ -27,6 +27,8 @@ export interface AlertToast {
     readonly deckId?: string | undefined;
     /** The agent it calls broken: it goes when that agent no longer is (use-alerts.ts). */
     readonly brokenAgent?: string | undefined;
+    /** It says what a person has to act on, and nothing else keeps it: it goes with its own close button alone. */
+    readonly stays?: true | undefined;
 }
 
 export function AlertToasts({ toasts, onDismiss }: { toasts: readonly AlertToast[]; onDismiss: (id: string) => void }) {
@@ -40,7 +42,7 @@ export function AlertToasts({ toasts, onDismiss }: { toasts: readonly AlertToast
                 <div data-alert-toast={t.id} className="flex items-start gap-2 rounded-lg border border-[var(--border-1)] bg-[var(--bg-1)] px-3 py-2 text-[13px] shadow-lg">
                     <div className="min-w-0 flex-1">
                         <p className="flex items-center gap-1.5 truncate font-medium"><WorkspaceSwatch color={t.color} /><span className="truncate">{personLine(t.title)}</span></p>
-                        <p className="line-clamp-3 text-[var(--fg-3)]">{personLine(t.body)}</p>
+                        <p className={`${t.stays ? 'max-h-40 overflow-y-auto [overflow-wrap:anywhere]' : 'line-clamp-3'} text-[var(--fg-3)]`}>{personLine(t.body)}</p>
                         {t.action ? <Button size="xs" type="button" data-alert-toast-action={t.id} className="mt-1" onClick={() => { t.action?.run(); onDismiss(t.id); }}>{t.action.label}</Button> : null}
                     </div>
                     <Button size="xs" type="button" data-alert-toast-dismiss={t.id} aria-label="Dismiss" className="shrink-0 text-[var(--fg-4)] hover:text-[var(--fg-2)]" onClick={() => onDismiss(t.id)}>×</Button>

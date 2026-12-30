@@ -66,7 +66,7 @@ export const ICON_NAMES: readonly string[] = [
     'hand', 'user-plus',
     // A Claude account's Sign in, and Sign out and remove (Tynn #1011).
     'log-in', 'log-out',
-    'settings', 'folder', 'x', 'square-terminal', 'pin',
+    'settings', 'folder', 'x', 'square-terminal', 'pin', 'pin-off',
     // The rail's Hosting / AgentInbox rows (Toolchain uses 'wrench'), and a hibernated workspace's row.
     'server', 'mail', 'moon',
     // The workspace row's background-process indicator (Genie 1's runtime pill, 2026-10-19).
@@ -162,6 +162,8 @@ export const ICON_NAMES: readonly string[] = [
     'loader',
     // A chat message queued behind the agent's current step.
     'clock',
+    // Settings, Storage (Tynn #1526): the page, and an organisation's own rule.
+    'hard-drive', 'building-2',
     // The Tynn tab's live board (genie#1295 B4): following Tynn, or reconnecting to it.
     'radio', 'wifi-off',
     // The Tynn tab's Issues (genie#1295 I1): each issue type's icon (named in data, ISSUE_TYPE_LOOK; tynn.ai's `broom` is

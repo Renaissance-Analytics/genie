@@ -58,6 +58,9 @@ export class WorkstationService implements WorkstationPort {
         return identity ? { workstationId: identity.workstationId, fingerprint: identity.fingerprint } : null;
     }
 
+    /** The identity while Tynn still has this machine: one that was removed there is no workstation, though its key is still here (Tynn #1293). */
+    async standing(host: string): Promise<{ workstationId: string; fingerprint: string } | null> { return (await this.#isRemoved(host)) ? null : this.identity(host); }
+
     async sign(host: string, data: Buffer): Promise<Buffer> { return (await this.#must(host)).sign(data); }
     async authHeader(host: string): Promise<string> { return (await this.#must(host)).authHeader(); }
 

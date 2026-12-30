@@ -32,7 +32,7 @@ const PLACED: Readonly<Record<string, readonly string[]>> = {
         'compliance.reviews', 'compliance.report', 'compliance.guides',
     ],
     'OCVR-': [
-        'features.snapshot', 'councils.overview', 'councils.proposal',
+        'features.snapshot', 'councils.overview', 'councils.proposal', 'pins.list',
     ],
     'OC--W': [
         'openAgent', 'stopAgent', 'cancelTurn', 'stopToolCall', 'resumeLimit', 'prompt', 'resolvePrompt', 'addAgent', 'answerApproval',
@@ -54,7 +54,7 @@ const PLACED: Readonly<Record<string, readonly string[]>> = {
         'workspaces.tynnBoardAction', 'workspaces.tynnPage', 'workspaces.tynnIssues', 'workspaces.tynnIssueAction', 'workspaces.tynnPageAction',
         'accounts.list', 'accounts.act', 'accounts.dismissOffer', 'logins.design', 'accounts.switch', 'logins.provider', 'crashReport.draft',
         'crashReport.send', 'providers.chooseProgram', 'files.openExternal', 'files.reveal', 'host.mkdir', 'features.act', 'elevation.answer',
-        'updates.state', 'updates.check', 'updates.download', 'updates.install', 'updates.forceDrain', 'councils.act',
+        'updates.state', 'updates.check', 'updates.download', 'updates.install', 'updates.forceDrain', 'councils.act', 'pins.act',
     ],
     'O----': [
         'tynnNetwork.shares.list', 'tynnNetwork.shares.mint', 'tynnNetwork.shares.revoke',

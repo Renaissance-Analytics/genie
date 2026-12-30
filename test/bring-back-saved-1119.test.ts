@@ -100,6 +100,6 @@ describe('the saved chat', () => {
 
     it('every start that is not a person\'s names itself, so its agents are asked at once', async () => {
         const host = await readFile(join(__dirname, '..', 'src', 'main', 'genie-host.ts'), 'utf8');
-        for (const why of ['cli-update', 'workspace-move', 'boot-restore']) expect(host).toContain(`startAgent(record, phoneCwd(record), { why: '${why}' })`);
+        for (const why of ['cli-update', 'workspace-move', 'boot-restore', 'called-off']) expect(host).toContain(`startAgent(record, phoneCwd(record), { why: '${why}' })`);
     });
 });

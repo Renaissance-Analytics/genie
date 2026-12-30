@@ -116,6 +116,8 @@ export interface FlowInFlight {
     readonly nodes: Readonly<Record<string, NodeOutcome>>;
     /** Each finished step's output (genie#1204): what a resumed run hands on instead of running the step again. */
     readonly outputs?: Readonly<Record<string, unknown>>;
+    /** Steps that had come to their turn and were held back by an update before they began (Tynn #1535): run after it, whatever they do. */
+    readonly notBegun?: readonly string[];
     /** The trigger node that started the run, so a resume starts from the same entry. */
     readonly entry?: string;
     /** The run is PAUSED at an agent's provider limit (Tynn #749): when it resumes (`null` = no time is stated) and whose agent holds it. */
@@ -480,8 +482,9 @@ function resumable(flow: FlowRecord): boolean {
     const going = flow.inFlight;
     if (!going || !going.outputs) return false;
     const kinds = new Map(flowNodes(flow.document).map((n) => [String(n.id), n.kind]));
-    const running = Object.entries(going.nodes).filter(([, o]) => o === 'running' || o === 'queued' || o === 'paused').map(([id]) => id);
-    if (running.length === 0) return false;
+    const waiting = new Set(going.notBegun ?? []);
+    const running = Object.entries(going.nodes).filter(([id, o]) => !waiting.has(id) && (o === 'running' || o === 'queued' || o === 'paused')).map(([id]) => id);
+    if (running.length === 0 && waiting.size === 0) return false;
     if (!running.every((id) => safeToRerun(kinds.get(id) ?? ''))) return false;
     return Object.entries(going.nodes).filter(([, o]) => o === 'ran').every(([id]) => id in going.outputs!);
 }
