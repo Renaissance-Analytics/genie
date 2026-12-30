@@ -289,7 +289,8 @@ try {
     await pictures('5a-dashboard', [1440]);
     // At 480 the open chat lies over the board: shut, as a person does who wants to see it.
     await p.size(480, 900);
-    await p.evaluate((sel) => { document.querySelector(`${sel} [aria-label*="lose"], ${sel} [data-action*="close"]`)?.click(); return true; }, CHAT(wren.id));
+    check(Boolean(await until(() => press('[aria-label="Close chat"]'), 10_000)), '5b-CONTROL-the-chat-is-shut');
+    await sleep(1_000);
     await pictures('5a-dashboard-chat-shut', [480]);
     check(Boolean(said), '5a-the-dashboard-says-that-it-compacts');
 } catch (error) {
