@@ -42,6 +42,8 @@ export interface PagePlace {
     readonly unmanaged: boolean;
     /** What is done to it now. */
     readonly working: boolean;
+    /** What it is, as it was last asked for here. Null: not known. */
+    readonly kind: ServiceKind | null;
 }
 /** A plan that waits for the person. */
 export interface PagePlan { readonly id: string; readonly placeId: string; readonly at: number; readonly title: string; readonly said: string | null; readonly mine: boolean; readonly view: DeployPlanView }
@@ -136,12 +138,15 @@ export interface NewPlace {
     /** Settings and passwords its code reads. They go to the provider with the plan, and are held in memory only until then. */
     readonly variables: Readonly<Record<string, string>>;
 }
+export type Change = Pick<NewPlace, 'kind' | 'build' | 'start' | 'fields' | 'variables'>;
 export type DeployAct =
     | { readonly do: 'connect'; readonly provider: CloudName; readonly how: ConnectHow; readonly key?: string; readonly expiresAt?: string; readonly workspaces: readonly string[] }
     | { readonly do: 'stop-connecting' }
     | { readonly do: 'check' | 'disconnect'; readonly accountId: string }
     | { readonly do: 'share'; readonly accountId: string; readonly workspaces: readonly string[] }
     | { readonly do: 'add'; readonly place: NewPlace }
+    /** Only what is given is another; the rest stays as it is. */
+    | { readonly do: 'change'; readonly placeId: string; readonly change: Change }
     | { readonly do: 'forget' | 'stop-managing'; readonly placeId: string }
     /** `commit` null: the newest of its branch. */
     | { readonly do: 'deploy'; readonly placeId: string; readonly commit: string | null }

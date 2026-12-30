@@ -119,6 +119,18 @@ describe('the host', () => {
         expect(b.did.wants.at(-1)).toMatchObject({ kind: 'be', spec: { repo: { url: ENGINES_REPO }, start: 'node .' } });
     });
 
+    it('changing one that is there asks for only what is given, and holds a password nowhere', async () => {
+        const w = pageWorld(), accountId = await w.connect();
+        await w.act({ do: 'add', place: { ...w.place, accountId, repo: SHOP_REPO, folder: null, serviceId: 'app-1', name: 'shop', fields: {} } });
+        const { id, kind } = (await w.page()).places[0]!;
+        expect(kind).toBeNull();
+        expect(await w.act({ do: 'change', placeId: id, change: { kind: 'worker', build: null, start: null, fields: { size: 's-2' }, variables: { TOKEN: `${KEY}-two` } } })).toMatchObject({ ok: true, planId: expect.any(String) as string });
+        expect(w.did.wants.at(-1)).toMatchObject({ kind: 'be', spec: { name: 'shop', kind: 'worker', start: null, fields: { size: 's-2' }, env: [{ name: 'TOKEN', secret: true }] } });
+        expect((await w.page()).places[0]!.kind).toBe('worker');
+        expect([JSON.stringify(w.said), filesText(w.home)].filter((x) => x.includes(KEY))).toEqual([]);
+        expect((await w.act({ do: 'change', placeId: id, change: { kind: 'web', build: null, start: null, fields: {}, variables: {} } }, 'ws-2')).ok).toBe(false);
+    });
+
     it('a service that is there is offered with the workspace\'s own address of its repository', async () => {
         const w = pageWorld(), accountId = await w.connect();
         expect(await w.host.ask('ws-1', { ask: 'services', accountId })).toMatchObject({ ok: true, services: [{ id: 'app-1', repo: { url: SHOP_REPO } }] });

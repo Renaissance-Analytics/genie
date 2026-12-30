@@ -9,7 +9,7 @@ import { OnlyLookProvider } from '../src/renderer/only-look.js';
 /** THE DEPLOYMENT TAB (Tynn #883; pictures f1, f1b, f2, f2b, c0 to c4), over a bridge that is no host. */
 const NOW = Date.now(), SHOP = 'https://git.example/team/shop.git', ENGINES = 'https://git.example/team/engines.git', KEY = 'a-pasted-key-31c9';
 const account = (over: Partial<PageAccount> = {}): PageAccount => ({ id: 'a-1', provider: 'render', label: 'Main team', how: 'key', status: 'ok', may: [{ capability: 'deploy', access: 'allowed', needs: [] }, { capability: 'costs', access: 'denied', needs: [] }], warnings: [], expiresAt: null, workspaces: ['ws-1'], costs: true, ...over });
-const place = (over: Partial<PagePlace> = {}): PagePlace => ({ id: 'p-1', accountId: 'a-1', provider: 'render', name: 'shop', environment: 'Production', repo: { name: 'shop', url: SHOP, branch: 'main', folder: null }, made: true, managed: null, unmanaged: false, working: false, ...over });
+const place = (over: Partial<PagePlace> = {}): PagePlace => ({ id: 'p-1', accountId: 'a-1', provider: 'render', name: 'shop', environment: 'Production', repo: { name: 'shop', url: SHOP, branch: 'main', folder: null }, made: true, managed: null, unmanaged: false, kind: null, working: false, ...over });
 const now = (over: Partial<PlaceNow> = {}): PlaceNow => ({ health: { state: 'green', why: 'It answers.', at: NOW }, deploys: [{ id: 'd-2', commit: '4f2a91c0', state: 'live', at: NOW - 60_000, why: null, goBack: false }, { id: 'd-1', commit: '91b47b04', state: 'replaced', at: NOW - 90_000, why: null, goBack: true }], url: null, pageUrl: null, logs: { build: true, run: true }, own: [{ id: 'app-1', kind: 'app', name: 'shop' }], ...over });
 const pageOf = (over: Partial<DeployPage> = {}): DeployPage => ({
     places: [place()], accounts: [account()], repos: [{ name: 'shop', url: SHOP, branch: 'main' }, { name: 'engines', url: ENGINES, branch: 'trunk' }], plans: [], ended: [],
@@ -176,6 +176,15 @@ describe('deploying a repository', () => {
         expect(field('Region')).toBeNull();
         await click(seePlan());
         expect(w.acts[0]).toMatchObject({ do: 'add', place: { serviceId: 's-1', fields: {}, variables: {} } });
+    });
+
+    it('changing one that is there: only what is given is sent, and nothing without a change', async () => {
+        const w = await open();
+        await click(q('[data-action="place-menu"]')); await click(button('Change its settings')); await act(flush);
+        expect([q('[data-deploy-add] h2')!.textContent, field('Repository'), seePlan().disabled]).toEqual(['Change shop, Production', null, true]);
+        await type(field('Region'), 'fra');
+        await click(seePlan());
+        expect(w.acts).toEqual([{ do: 'change', placeId: 'p-1', change: { kind: 'web', fields: { region: 'fra' }, build: null, start: null, variables: {} } }]);
     });
 
     it('another service: what is replaced is said in red before the plan', async () => {

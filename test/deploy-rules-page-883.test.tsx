@@ -14,7 +14,7 @@ import { OnlyLookProvider } from '../src/renderer/only-look.js';
  */
 const ENGINES = 'https://git.example/team/engines.git', SHOP = 'https://git.example/team/shop.git';
 const WORKSPACE: RulesOf = { of: 'workspace' }, REPO: RulesOf = { of: 'repo', repo: ENGINES }, PLACE: RulesOf = { of: 'place', placeId: 'p-1' };
-const placeOf = (over: Partial<PagePlace> = {}): PagePlace => ({ id: 'p-1', accountId: 'a-1', provider: 'render', name: 'pricing', environment: 'Production', repo: { name: 'engines', url: ENGINES, branch: 'main', folder: null }, made: true, managed: null, unmanaged: false, working: false, ...over });
+const placeOf = (over: Partial<PagePlace> = {}): PagePlace => ({ id: 'p-1', accountId: 'a-1', provider: 'render', name: 'pricing', environment: 'Production', repo: { name: 'engines', url: ENGINES, branch: 'main', folder: null }, made: true, managed: null, unmanaged: false, kind: null, working: false, ...over });
 const rulesOf = (over: Partial<PageRules> = {}): PageRules => ({ workspace: {}, repos: {}, places: {}, ...over });
 const pageOf = (over: Partial<DeployPage> = {}): DeployPage => ({
     places: [placeOf(), placeOf({ id: 'p-2', name: 'mail', repo: null })], accounts: [], plans: [], ended: [], providers: [], workspaces: [], connecting: null, problem: null,

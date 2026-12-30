@@ -1,6 +1,6 @@
 import type { ConnectHow } from '../core/deploy-account.js';
 import { CLOUD_NAMES } from '../core/deploy-account.js';
-import type { DeployAct, DeployPage, DeployQuestion, NewPlace, RulesOf, ServiceKind } from '../core/deploy-page.js';
+import type { Change, DeployAct, DeployPage, DeployQuestion, NewPlace, RulesOf, ServiceKind } from '../core/deploy-page.js';
 import { readOwnRules } from '../core/deploy-rules.js';
 import { DEPLOY_METHODS, RESTRICTED_CALL_CONTEXT, type CallContext, type DeployMethod, type RemoteMethod } from '../core/remote-protocol.js';
 import type { DeployPageHost } from './deploy-page-host.js';
@@ -42,6 +42,11 @@ function readPlace(v: unknown): NewPlace | null {
     return isText(accountId) && isText(repo) && isText(branch) && isTextOrNull(folder) && isTextOrNull(serviceId) && isText(name) && isText(environment) && isKind(kind) && isTextOrNull(build) && isTextOrNull(start) && isTextByName(fields) && isTextByName(variables)
         ? { accountId, repo, branch, folder, serviceId, name, environment, kind, build, start, fields, variables } : null;
 }
+function readChange(v: unknown): Change | null {
+    if (!isFields(v)) return null;
+    const { kind, build, start, fields, variables } = v;
+    return isKind(kind) && isTextOrNull(build) && isTextOrNull(start) && isTextByName(fields) && isTextByName(variables) ? { kind, build, start, fields, variables } : null;
+}
 function readRulesOf(v: unknown): RulesOf | null {
     if (!isFields(v)) return null;
     return v.of === 'workspace' ? { of: 'workspace' } : v.of === 'repo' && isText(v.repo) ? { of: 'repo', repo: v.repo } : v.of === 'place' && isText(v.placeId) ? { of: 'place', placeId: v.placeId } : null;
@@ -58,6 +63,7 @@ export function readAct(v: unknown): DeployAct | null {
         case 'check': case 'disconnect': return isText(accountId) ? { do: v.do, accountId } : null;
         case 'share': return isText(accountId) && areTexts(v.workspaces) ? { do: v.do, accountId, workspaces: v.workspaces } : null;
         case 'add': { const place = readPlace(v.place); return place === null ? null : { do: v.do, place }; }
+        case 'change': { const change = readChange(v.change); return isText(placeId) && change !== null ? { do: v.do, placeId, change } : null; }
         case 'forget': case 'stop-managing': return isText(placeId) ? { do: v.do, placeId } : null;
         case 'deploy': return isText(placeId) && isTextOrNull(v.commit) ? { do: v.do, placeId, commit: v.commit } : null;
         case 'go-back': return isText(placeId) && isText(v.deployId) ? { do: v.do, placeId, deployId: v.deployId } : null;

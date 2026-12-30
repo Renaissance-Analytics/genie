@@ -35,7 +35,7 @@ export interface DeployTabProps {
     /** Saves a table for the person. Absent: this window cannot. */
     readonly onSave?: ((name: string, text: string) => void) | undefined;
 }
-type View = { readonly at: 'list' } | { readonly at: 'connect'; readonly provider: CloudName | null; readonly how?: ConnectHow; readonly back: 'list' | 'add' } | { readonly at: 'add' } | { readonly at: 'rules'; readonly of: RulesOf };
+type View = { readonly at: 'list' } | { readonly at: 'connect'; readonly provider: CloudName | null; readonly how?: ConnectHow; readonly back: 'list' | 'add' } | { readonly at: 'add'; readonly change?: string } | { readonly at: 'rules'; readonly of: RulesOf };
 
 const LINE = 'border-[var(--border-1)]', MUTED = 'text-xs text-[var(--fg-3)]';
 const DOT: Readonly<Record<Light, string>> = { green: 'bg-[var(--success)]', red: 'bg-[var(--danger)]', amber: 'bg-[var(--warning)]', grey: 'bg-[var(--fg-3)]' };
@@ -65,7 +65,8 @@ export function DeployTab({ bridge, workspaceId, touch = false, open, ask, onSav
     const { page, here, guest } = reading.is, may = looking === null && !guest;
     if (may && view.at === 'rules') return <DeployPageFrame bare={touch} title="Rules" right={<Button type="button" size={touch ? 'md' : 'sm'} variant="ghost" icon="x" aria-label="Close" data-action="close" onClick={() => go({ at: 'list' })} />}><DeployRules page={page} start={view.of} act={host.act} onClose={() => go({ at: 'list' })} touch={touch} /></DeployPageFrame>;
     if (may && view.at === 'connect') return <DeployPageFrame bare={touch}><DeployConnect page={page} here={here} workspaceId={workspaceId} act={host.act} start={view.provider} how={view.how} touch={touch} onClose={() => go({ at: view.back })} /></DeployPageFrame>;
-    if (may && view.at === 'add') return <DeployPageFrame bare={touch}><DeployAdd page={page} bridge={bridge!} workspaceId={workspaceId} act={host.act} touch={touch} onConnect={() => go({ at: 'connect', provider: null, back: 'add' })} onClose={() => go({ at: 'list' })} /></DeployPageFrame>;
+    const changed = view.at === 'add' && view.change !== undefined ? page.places.find((p) => p.id === view.change) ?? null : undefined;
+    if (may && view.at === 'add' && changed !== null) return <DeployPageFrame bare={touch}><DeployAdd change={changed} page={page} bridge={bridge!} workspaceId={workspaceId} act={host.act} touch={touch} onConnect={() => go({ at: 'connect', provider: null, back: 'add' })} onClose={() => go({ at: 'list' })} /></DeployPageFrame>;
     if (page.accounts.length === 0 && page.places.length === 0) return may ? <DeployPageFrame bare={touch}><Empty page={page} touch={touch} onPick={(provider) => go({ at: 'connect', provider, back: 'list' })} /></DeployPageFrame> : <DeployPageFrame bare={touch}><p className="text-[13px] text-[var(--fg-3)]">Nothing is deployed from this workspace.</p></DeployPageFrame>;
     return <List at={open} host={host} page={page} may={may} guest={guest} looking={looking} bridge={bridge!} workspaceId={workspaceId} touch={touch} ask={may ? ask : undefined} onSave={guest ? undefined : onSave} go={go} />;
 }
@@ -112,7 +113,7 @@ function List({ at, host, page, may, guest, looking, bridge, workspaceId, touch,
                     {places.map((place) => {
                         const account = page.accounts.find((a) => a.id === place.accountId), twin = account !== undefined && page.accounts.some((a) => a.id !== account.id && a.provider === account.provider);
                         return <Row key={place.id} place={place} account={twin && account.label !== '' ? account.label : null} state={states.get(place.id)!} now={host.now.get(place.id)} costs={guest ? null : costOf(host.costs.get(place.accountId), place.id)} clock={clock} may={may} guest={guest} touch={touch} press={press} open={open === place.id}
-                            onOpen={() => setOpen((was) => (was === place.id ? null : place.id))} onRules={() => go({ at: 'rules', of: { of: 'place', placeId: place.id } })} bridge={bridge} workspaceId={workspaceId} ask={ask} ended={page.ended.find((e) => e.placeId === place.id)?.said ?? null} />;
+                            onOpen={() => setOpen((was) => (was === place.id ? null : place.id))} onRules={() => go({ at: 'rules', of: { of: 'place', placeId: place.id } })} onChange={() => go({ at: 'add', change: place.id })} bridge={bridge} workspaceId={workspaceId} ask={ask} ended={page.ended.find((e) => e.placeId === place.id)?.said ?? null} />;
                     })}
                 </ul>
                 {places.length === 0 ? <p data-deploy-none="" className="px-3 py-6 text-center text-[13px] text-[var(--fg-3)]">Nothing runs from here yet.</p> : null}
@@ -165,8 +166,8 @@ function Waiting({ plan, workspaceId, press, touch }: { plan: PagePlan; workspac
     );
 }
 
-interface RowProps { place: PagePlace; account: string | null; state: PlaceState; now: PlaceNow | string | undefined; costs: Cost | null; clock: number; may: boolean; guest: boolean; touch: boolean; press: Pressing; open: boolean; onOpen: () => void; onRules: () => void; bridge: DeployBridge; workspaceId: string; ask: DeployTabProps['ask']; ended: string | null }
-function Row({ place, account, state, now, costs, clock, may, guest, touch, press, open, onOpen, onRules, bridge, workspaceId, ask, ended }: RowProps) {
+interface RowProps { place: PagePlace; account: string | null; state: PlaceState; now: PlaceNow | string | undefined; costs: Cost | null; clock: number; may: boolean; guest: boolean; touch: boolean; press: Pressing; open: boolean; onOpen: () => void; onRules: () => void; onChange: () => void; bridge: DeployBridge; workspaceId: string; ask: DeployTabProps['ask']; ended: string | null }
+function Row({ place, account, state, now, costs, clock, may, guest, touch, press, open, onOpen, onRules, onChange, bridge, workspaceId, ask, ended }: RowProps) {
     const seen = typeof now === 'object' ? now : null, live = liveDeploy(seen), last = live ?? seen?.deploys?.[0] ?? null, asked = now !== undefined || !place.made, bad = state.light === 'red';
     const refused = press.refused?.key.endsWith(`:${place.id}`) ? press.refused.reason : null;
     return (
@@ -187,7 +188,7 @@ function Row({ place, account, state, now, costs, clock, may, guest, touch, pres
                 </span>
                 <span className={`flex flex-col whitespace-nowrap text-[13px] ${NARROW_OFF}`}>{last?.commit ? <Commit of={last.commit} /> : null}<span className={MUTED}>{agoWords(last?.at ?? null, clock)}</span></span>
                 <span className={`flex flex-col items-end gap-1 ${NARROW_OFF}`}>{costs === null ? null : <><span className={`text-[13px] tabular-nums ${costs.known ? '' : 'text-[var(--fg-3)]'}`}>{costs.says}</span>{costs.days.length > 1 ? <Chart.Sparkline data={[...costs.days]} width={80} height={14} color="var(--fg-3)" /> : null}</>}</span>
-                {guest ? <span /> : <Menu place={place} now={seen} may={may} touch={touch} press={press} onOpen={onOpen} onRules={onRules} />}
+                {guest ? <span /> : <Menu place={place} now={seen} may={may} touch={touch} press={press} onOpen={onOpen} onRules={onRules} onChange={onChange} />}
             </div>
             {refused === null ? null : <p role="alert" data-deploy-refused="" className="px-3 pb-3 text-[13px] text-[var(--danger)]">{refused}</p>}
             {open ? <Detail place={place} state={state} now={now} may={may} guest={guest} touch={touch} press={press} bridge={bridge} workspaceId={workspaceId} ask={ask} ended={ended} clock={clock} /> : null}
@@ -196,7 +197,7 @@ function Row({ place, account, state, now, costs, clock, may, guest, touch, pres
 }
 
 /** What can be done with it; what cannot be done with this one is not in it. */
-function Menu({ place, now, may, touch, press, onOpen, onRules }: { place: PagePlace; now: PlaceNow | null; may: boolean; touch: boolean; press: Pressing; onOpen: () => void; onRules: () => void }) {
+function Menu({ place, now, may, touch, press, onOpen, onRules, onChange }: { place: PagePlace; now: PlaceNow | null; may: boolean; touch: boolean; press: Pressing; onOpen: () => void; onRules: () => void; onChange: () => void }) {
     const back = backTo(now), at = CLOUD_NAMES[place.provider], open = (url: string): void => { window.open(url, '_blank', 'noreferrer'); }, acts = may && !place.working, own = now?.own[0];
     return (
         <HostMenu asks={[{ action: 'deploy.plan', of: place.id }, { action: 'deploy.forget', of: place.id }]}>{({ busy }) => (
@@ -206,6 +207,7 @@ function Menu({ place, now, may, touch, press, onOpen, onRules }: { place: PageP
                     {acts ? <HostItem action="deploy.plan" of={place.id} run={() => press.run({ do: 'deploy', placeId: place.id, commit: null })}><MenuLine icon="rocket">{place.made ? 'Deploy the newest version' : 'Make a plan'}</MenuLine></HostItem> : null}
                     {acts && back ? <HostItem action="deploy.plan" of={place.id} run={() => press.run({ do: 'go-back', placeId: place.id, deployId: back.id })}><MenuLine icon="undo-2">Go back to {back.commit?.slice(0, 7) ?? 'the one before'}</MenuLine></HostItem> : null}
                     <Dropdown.Item onClick={onOpen}><MenuLine icon="scroll-text">Log and versions</MenuLine></Dropdown.Item>
+                    {acts && place.made ? <Dropdown.Item onClick={onChange}><MenuLine icon="settings">Change its settings</MenuLine></Dropdown.Item> : null}
                     {may ? <Dropdown.Item onClick={onRules}><MenuLine icon="sliders-horizontal">Rules</MenuLine></Dropdown.Item> : null}
                     {now?.url ? <Dropdown.Item onClick={() => open(now.url!)}><MenuLine icon="globe">Open it</MenuLine></Dropdown.Item> : null}
                     {now?.pageUrl ? <Dropdown.Item onClick={() => open(now.pageUrl!)}><MenuLine icon="external-link">Open at {at}</MenuLine></Dropdown.Item> : null}

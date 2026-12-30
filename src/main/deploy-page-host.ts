@@ -1,5 +1,5 @@
 import { CLOUD_NAMES, accountWarnings, type CloudName } from '../core/deploy-account.js';
-import { monthEnd, type AccountCosts, type Acted, type DeployAct, type DeployAnswer, type DeployPage, type DeployQuestion, type LogLines, type NewPlace, type PageAccount, type PageConnecting, type PageEnded, type PagePlace, type PagePlan, type PageRepo, type PageRules, type PlaceNow, type RulesOf, type Said } from '../core/deploy-page.js';
+import { monthEnd, type AccountCosts, type Acted, type Change, type DeployAct, type DeployAnswer, type DeployPage, type DeployQuestion, type LogLines, type NewPlace, type PageAccount, type PageConnecting, type PageEnded, type PagePlace, type PagePlan, type PageRepo, type PageRules, type PlaceNow, type RulesOf, type Said } from '../core/deploy-page.js';
 import { sumMoney } from '../core/deploy-estimate.js';
 import { deployPlanView, deployTitle } from '../core/deploy-view.js';
 import type { CloudAccount } from './deploy-accounts.js';
@@ -61,6 +61,9 @@ export function costsOf(reading: CostReading, readAt: number, places: readonly {
     };
 }
 
+/** Every typed setting is taken for a secret: its name is in the plan, its value never. */
+const asked = ({ kind, build, start, fields, variables }: Change) => ({ kind, build, start, fields, resources: [], env: Object.keys(variables).map((name) => ({ name, mark: '', secret: true })) });
+
 export class DeployPageHost {
     readonly #ports: DeployPagePorts;
     readonly #now: () => number;
@@ -90,7 +93,7 @@ export class DeployPageHost {
                     id: t.id, accountId: t.accountId, provider: t.provider, name: t.name, environment: t.environment, made: t.service !== null,
                     repo: t.repo === null ? null : { ...repoNamed(repos, t.repo.url), branch: t.repo.branch, folder: t.repo.folder },
                     managed: t.adopted && t.managed && t.managedSince ? { since: t.managedSince.at, by: whoWords(t.managedSince.by) } : null,
-                    unmanaged: t.adopted && !t.managed, working: items.some((i) => i.targetId === t.id && i.state === 'running'),
+                    kind: items.filter((i) => i.targetId === t.id).sort((a, b) => b.at - a.at).flatMap((i) => (i.want.kind === 'be' ? [i.want.spec.kind] : []))[0] ?? null, unmanaged: t.adopted && !t.managed, working: items.some((i) => i.targetId === t.id && i.state === 'running'),
                 })),
                 accounts: accounts.forWorkspace(workspaceId).map((a) => this.#account(a, now)),
                 repos,
@@ -187,6 +190,7 @@ export class DeployPageHost {
                 return accounts.update(act.accountId, { workspaces }) === null ? no('This account is not connected any more.') : { ok: true };
             }
             case 'add': return this.#add(workspaceId, act.place);
+            case 'change': { const want = desk.beWant(workspaceId, act.placeId, asked(act.change)); return want.ok ? this.#propose(workspaceId, act.placeId, want.want, act.change.variables) : want; }
             case 'forget': {
                 if (!desk.target(workspaceId, act.placeId)) return no(NOT_HERE);
                 if (runner.items(workspaceId).some((i) => i.targetId === act.placeId && i.state === 'running')) return no('Genie is working on it. Wait until that ends.');
@@ -236,10 +240,9 @@ export class DeployPageHost {
         const { desk, targets } = this.#ports.deployment, { accountId, repo, branch, folder, serviceId, name, environment, kind, build, start, fields, variables } = place;
         const made: Said<{ readonly target: KeptTarget; readonly asItWas?: boolean }> = serviceId === null ? desk.add(workspaceId, { accountId, name, environment, repo, branch, folder }) : await desk.adopt(workspaceId, accountId, serviceId, { repo, branch, folder });
         if (!made.ok) return made;
-        const env = Object.keys(variables).map((variable) => ({ name: variable, mark: '', secret: true }));
         // One that runs this repository already is only deployed; anything else has to become it.
-        const want = serviceId !== null && made.asItWas === true && env.length === 0 && build === null && start === null && Object.keys(fields).length === 0 ? await desk.deployWant(workspaceId, made.target.id, null)
-            : desk.beWant(workspaceId, made.target.id, { kind, build, start, fields, resources: [], env });
+        const want = serviceId !== null && made.asItWas === true && Object.keys(variables).length === 0 && build === null && start === null && Object.keys(fields).length === 0 ? await desk.deployWant(workspaceId, made.target.id, null)
+            : desk.beWant(workspaceId, made.target.id, asked({ kind, build, start, fields, variables }));
         const done = want.ok ? await this.#propose(workspaceId, made.target.id, want.want, variables) : want;
         // What could not even be planned leaves nothing in the list; the person mends the form and asks again.
         if (!done.ok) targets.remove(made.target.id);
