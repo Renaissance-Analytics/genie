@@ -350,6 +350,22 @@ describe('what Tynn hears', () => {
         expect(m.steps()).toEqual(['ready done']);
     });
 
+    it('that it failed, again until Tynn takes it, also while the next try is not due', async () => {
+        const m = machine();
+        let up = false;
+        m.tynn.takes = () => (up ? 200 : 503);
+        m.git.fails = { at: 'clone', error: new Error('fatal: early EOF') };
+        await m.start();
+        await m.look();
+        expect(m.steps()).toEqual([]);
+        up = true;
+        await m.look();
+        expect(m.git.cloned).toHaveLength(1);
+        expect(m.steps()).toEqual(['cloning error']);
+        await m.look();
+        expect(m.steps()).toEqual(['cloning error']);
+    });
+
     it('no more than it takes, and the end of it', () => {
         expect(fitMessage('short')).toBe('short');
         const fitted = fitMessage(`${'🌊'.repeat(700)}fatal: the reason`);
@@ -472,8 +488,8 @@ describe('the access to its repositories', () => {
     });
 
     it('goes to GitHub and nowhere that only looks like it', () => {
-        expect(['https://github.com/Quay/a.git', 'git@github.com:Quay/a.git', 'ssh://git@github.com/Quay/a', 'https://github.com.example/Quay/a', 'https://example.com/github.com/Quay/a', '../a.git'].map(githubOwnerIn))
-            .toEqual(['Quay', 'Quay', 'Quay', null, null, null]);
+        expect(['https://github.com/Quay/a.git', 'git@github.com:Quay/a.git', 'ssh://git@github.com/Quay/a', 'https://github.com.example/Quay/a', 'https://github.example.com/Quay/a', 'https://githubxcom/Quay/a', 'https://example.com/github.com/Quay/a', '../a.git'].map(githubOwnerIn))
+            .toEqual(['Quay', 'Quay', 'Quay', null, null, null, null, null]);
         expect(gitAccess([{ owner: 'quay', token: TOKEN }], ['https://github.com.example/quay/a']).config).toEqual([]);
         expect(gitAccess(null, [HARBOUR.cloneUrl]).covers('Quay')).toBe(false);
     });
