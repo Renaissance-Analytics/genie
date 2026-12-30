@@ -46,6 +46,7 @@ export const TYPED_TEXT: Readonly<Record<string, Readonly<Record<string, TypedTe
     'components/FeatureSurfaces.tsx': { 'q': 'search', 'Playwright version to install': 'open', 'def.label': 'open', 'data-settings-search': 'search', 'Threshold, percent of the window used': 'open', 'Prompt name': 'open', '`Text of ${prompt.label}`': 'open', 'New prompt name': 'open', 'New prompt text': 'open', 'host': 'open', 'pin': 'secret', 'label': 'open', 'code': 'secret', 'url': 'address' },
     'components/FileOpModal.tsx': { 'name': 'open' },
     'components/FlowEditorWindow.tsx': { 'Flow name': 'open', 'Editor': 'file' },
+    'components/DeployRules.tsx': { 'Amount': 'open', 'Currency, three letters': 'open' },
     'components/FrontMatterDrawer.tsx': { 'title: My document\ntags:\n  - draft': 'file', '`Key ${f.key}`': 'file', 'New key': 'file', '`Value of ${field.key}`': 'file' },
     'components/GenieBrowserChrome.tsx': { 'address': 'address' },
     'components/InboxFlyout.tsx': { 'Search the AgentInbox': 'search', 'Search this thread': 'search', 'Message': 'open' },
