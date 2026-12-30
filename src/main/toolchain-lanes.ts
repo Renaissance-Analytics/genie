@@ -77,7 +77,7 @@ export function laneToolchain(tc: Toolchain, lanes: WorkLanes, platform: Platfor
                 return consent !== true ? run() : lanes.run({ lanes: ['playwright'], says: 'the install of Playwright’s browsers', same: `playwright ${version ?? PLAYWRIGHT_STABLE} ${[...new Set(browsers.length > 0 ? browsers : MANAGED_BROWSERS)].sort().join(' ')}`, endable: true, run: (signal) => unlessStopped(signal, `Playwright ${version ?? PLAYWRIGHT_STABLE}`, run) });
             },
         } } : {}),
-        ...(tc.defaults ? { defaults: { ...tc.defaults, free: (lang) => lanes.free(langLane(lang)), set: (lang, version) => change(langLane(lang), `the change of ${LANG_LABEL[lang]}’s default`, () => tc.defaults!.set(lang, version)) } } : {}),
+        ...(tc.defaults ? { defaults: { ...tc.defaults, free: (lang) => lanes.free(langLane(lang)), set: (lang, version) => lanes.run({ lanes: [langLane(lang)], says: `the change of ${LANG_LABEL[lang]}’s default`, same: `default ${lang} ${JSON.stringify(version)}`, last: true, run: () => tc.defaults!.set(lang, version) }) } } : {}),
         ...(tc.older ? { older: {
             ...tc.older,
             replace: (lang, installed, replaces) => change(langLane(lang), `the older ${LANG_LABEL[lang]} being replaced`, () => tc.older!.replace(lang, installed, replaces)),

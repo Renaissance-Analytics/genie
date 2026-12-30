@@ -24,6 +24,8 @@ export interface LaneWork<T> {
     readonly kind?: string;
     /** Two with the same words here are one piece of work. */
     readonly same?: string | undefined;
+    /** With `same`: only while nothing was asked after it in its lanes. The last one asked decides, so the first of A, B, A is not the third. */
+    readonly last?: boolean;
     /** A stop: it waits for nothing, and what is asked after it waits for it. */
     readonly first?: boolean;
     /** It does not begin while Genie is about to stop, also when it waits for nothing. */
@@ -92,7 +94,7 @@ export class WorkLanes {
             this.log(`${[...lanes].join(', ')} was asked for by work that holds ${inside.flatMap((job) => [...job.lanes]).join(', ')}: refused`);
             return Promise.reject(new Error('Genie could not do this now'));
         }
-        const twin = work.same === undefined ? undefined : this.#jobs.find((job) => job.same === work.same && !job.over);
+        const twin = work.same === undefined ? undefined : this.#jobs.find((job, i) => job.same === work.same && !job.over && !(work.last === true && this.#jobs.slice(i + 1).some((other) => !other.over && shares(other.lanes, lanes))));
         if (twin) return this.#ask<T>(twin, inside);
         const before = work.first === true ? [] : this.#jobs.filter((job) => shares(job.lanes, lanes));
         const job = newJob(work, lanes, inside.length > 0);
