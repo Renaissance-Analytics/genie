@@ -10,13 +10,15 @@
  *            closed and opened once more: gone, and so is the record
  *   error    an error is thrown in the window's own process: said as information with Open the log, Report and Dismiss, once
  *            however often it comes, with how often
+ *   copy     the copy of the background host cannot be made (a file stands where its folder goes): said with Try again, which tries it
+ *            and says that it still could not. Only an installed Genie makes that copy, so this one runs under a name of its own
  * Only the last step of "Open the log" is held: which file it opens is read, and no editor is started. Exit 0 all proven, 1 not.
  */
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { spawn, execFileSync } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { waitForPageProbe } from './page-probe-cdp.mjs';
@@ -60,7 +62,7 @@ class Cdp {
     }
 }
 
-let app, page, main, root, hostRecord, failure = null, code = 1, runs = 0;
+let app, page, main, root, installed = null, hostRecord, failure = null, code = 1, runs = 0;
 try {
     demand(process.env.CI === 'true' || process.env.GENIE_TEST_MACHINE === '1', 'refused: run only in CI or a test VM');
     demand(existsSync('dist/main/entry.js'), 'run from a built checkout');
@@ -79,7 +81,7 @@ try {
     writeFileSync(LOG, `updater: the update was not installed: ${WHY}\n`);
     writeFileSync(RECORD, JSON.stringify({ at: Date.now() - 60_000, reason: WHY, log: LOG, to: NEXT, from: running }));
 
-    const electron = resolve('node_modules/electron', WIN ? 'dist/electron.exe' : 'dist/electron');
+    let electron = resolve('node_modules/electron', WIN ? 'dist/electron.exe' : 'dist/electron');
     const args = ['.', `--remote-debugging-port=${PORT}`, `--inspect=${INSPECT}`, `--user-data-dir=${join(root, 'profile')}`]; if (!WIN) args.push('--no-sandbox');
     if (process.platform === 'linux' && ['wayland', 'x11'].includes(process.env.XDG_SESSION_TYPE)) args.push(`--ozone-platform=${process.env.XDG_SESSION_TYPE}`);
     const xvfb = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
@@ -216,6 +218,26 @@ try {
     await shot('error-2-three-times');
     if (again.length > 0) { await pressOn(again[0].id, 'dismiss').catch((e) => console.log(`NOTE ${e.message}`)); await sleep(1_000); }
     check('error-dismissed', again.length === 1 && (await drawn()).length === 0, 'Dismiss puts it away', await drawn());
+
+    // ---- The background host's copy (Tynn #693): an installed Genie is one whose program is not named electron.
+    await close();
+    installed = resolve('node_modules/electron/dist', WIN ? 'genie-own-errors.exe' : 'genie-own-errors');
+    rmSync(installed, { force: true }); linkSync(electron, installed); electron = installed;
+    rmSync(join(home, 'host'), { recursive: true, force: true }); writeFileSync(join(home, 'host'), 'in the way');
+    await open(); await go('#genie://settings', 'settings');
+    const copyCard = () => page.evaluate(() => { const el = [...document.querySelectorAll('[data-notice-toast]')].find((e) => e.textContent.includes('could not copy its background host')); return el ? { id: el.getAttribute('data-notice-toast'), kind: el.getAttribute('data-notice-class'), text: el.textContent, buttons: [...el.querySelectorAll('[data-approval-option]')].map((b) => b.textContent.trim()) } : null; });
+    const copy = await until('the copy that was not made', copyCard, 20_000).catch(() => null);
+    check('copy-said', copy !== null && copy.kind === 'action' && copy.text.includes('its next update will stop running agents, terminals and sites') && same(copy.buttons, ['Try again', 'Open the log', 'Dismiss']), 'it says so and what it means, with Try again, Open the log and Dismiss', copy);
+    await shot('copy-1-said');
+    if (copy !== null) { await showAll(copy.id); await shot('copy-2-why'); }
+    const copyWhy = await copyCard();
+    check('copy-why', /EEXIST|ENOTDIR/.test(copyWhy?.text ?? '') && copyWhy.text.includes('Try again makes the copy now.'), 'Show all says why, and what Try again does', copyWhy);
+    if (copy !== null) await pressOn(copy.id, 'retry').catch((e) => console.log(`NOTE ${e.message}`));
+    const still = await until('its answer', () => page.evaluate(() => /Genie still could not make the copy[.]/.test(document.body.textContent)), 20_000).catch(() => false), copyAfter = await copyCard();
+    check('copy-tried-again', still === true && same(copyAfter?.buttons, copy?.buttons), 'Try again tries it, says that it still could not, and can be pressed again', copyAfter);
+    await shot('copy-3-tried-again');
+    if (copy !== null) { await pressOn(copy.id, 'dismiss').catch((e) => console.log(`NOTE ${e.message}`)); await until('it to go', async () => (await copyCard()) === null, 10_000).catch(() => null); }
+    check('copy-dismissed', copy !== null && (await copyCard()) === null, 'Dismiss puts it away', await copyCard());
     code = checks.every((c) => c.ok) ? 0 : 1;
 } catch (e) {
     failure = e.stack ?? String(e); console.error(failure);
@@ -226,6 +248,7 @@ finally {
     try { await main?.evaluate("process.getBuiltinModule('node:module').createRequire(process.execPath)('electron').app.exit(0);true"); } catch {}
     for (const s of sessions) try { s.socket.close(); } catch {}
     await sleep(1000); if (app?.exitCode === null) { try { app.kill('SIGTERM'); } catch {} }
+    if (installed !== null) try { rmSync(installed, { force: true }); } catch { /* it still runs: the machine goes with it */ }
     const record = root ? json(join(root, '.genie', 'runtime', 'host.json')) : null;
     if (hostRecord && record?.pid === hostRecord.pid && record.startedAt === hostRecord.startedAt && Number.isFinite(record.startedAt) && record.startedAt >= started) { try { process.kill(record.pid, 'SIGTERM'); } catch {} }
     const head = (() => { try { return execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', stdio: 'pipe' }).trim(); } catch { return null; } })();
