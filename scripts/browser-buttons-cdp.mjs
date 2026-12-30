@@ -15,7 +15,7 @@ import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
-import { click, gone, has, text, uncover } from './cdp-hands.mjs';
+import { click, drawn, gone, has, text, uncover } from './cdp-hands.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { hold } from './hold-still.mjs';
 import { quietDesktop } from './launcher-row-lib.mjs';
@@ -159,7 +159,7 @@ try {
         check(free(await at(p, POP)), '1b-it-can-be-popped-out-meanwhile', words(await at(p, POP)));
         await p.shot(join(OUT, '1-the-panels-site-is-opened.png'));
     });
-    check(await has(p, WHY) && await is(p, YOURS, free) !== null, '2-why-not-is-said-at-its-button', await text(p, WHY));
+    check(await drawn(p, WHY) && await is(p, YOURS, free) !== null, '2-why-not-is-said-at-its-button', await text(p, WHY));
     const why = await fits(p, WHY);
     check(why?.fits && /Caddy/.test(why.says), '2b-whole', words(why));
     await p.shot(join(OUT, '2-why-it-was-not.png')); snap('2-the-whole-screen.png');
@@ -232,7 +232,7 @@ try {
         check(await click(p, YOURS) && await has(p, PROMPT, 30_000), '9e-the-host-asks-first', await text(p, PROMPT));
         check(await is(browser, OPEN, opens) !== null, '9-asked-in-the-panel-seen-in-the-browser', words(await at(browser, OPEN)));
         await browser.shot(join(OUT, '9-asked-in-the-panel.png'));
-        check(await click(p, CANCEL) && await has(p, WHY) && await is(browser, OPEN, free) !== null, '9f-over-in-both', words([await text(p, WHY), await at(browser, OPEN)]));
+        check(await click(p, CANCEL) && await drawn(p, WHY) && await is(browser, OPEN, free) !== null, '9f-over-in-both', words([await text(p, WHY), await at(browser, OPEN)]));
         check(!(await has(browser, LINE, 500)), '9g-why-not-only-where-it-was-asked');
         await click(p, `${WHY} [data-action="refusal-dismiss"]`);
         check(await click(browser, OPEN) && await has(p, PROMPT, 30_000) && await is(p, YOURS, opens) !== null, '9h-asked-in-the-browser-seen-in-the-panel', words(await at(p, YOURS)));

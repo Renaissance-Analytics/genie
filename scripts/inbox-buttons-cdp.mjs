@@ -12,7 +12,7 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { click, gone, has, text, uncover } from './cdp-hands.mjs';
+import { click, drawn, gone, has, text, uncover } from './cdp-hands.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { hold } from './hold-still.mjs';
 import { twoGenies, until } from './two-genies-relay.mjs';
@@ -131,7 +131,7 @@ try {
     check(await has(p, `${note(2)}[data-focus="true"]`) && await value(SEARCH) === '', '3c-it-is-shown-in-its-thread');
 
     // WHY A FILE WAS NOT SAVED: it is not on the disk any more.
-    check(await click(p, MISSING) && await has(p, WHY), '4-why-not-is-said-at-its-button', await text(p, WHY));
+    check(await click(p, MISSING) && await drawn(p, WHY), '4-why-not-is-said-at-its-button', await text(p, WHY));
     const why = await fits(p, WHY);
     check(why?.fits && why.says.includes('is not kept any more') && !/ENOENT|att_/.test(why.says), '4b-it-can-be-read', words(why));
     await p.shot(join(OUT, '4-a-file-was-not-saved.png'));
