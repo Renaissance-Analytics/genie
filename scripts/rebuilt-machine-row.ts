@@ -191,7 +191,9 @@ function entriesOf(): string[] {
 
 async function startWorking(w: Window, record: AgentRecord): Promise<void> {
     const started = await w.client.start(record, workspace);
-    if (!(started as { ok?: boolean }).ok) throw new Error(`${record.name} did not start: ${JSON.stringify(started)}`);
+    // Held while Genie looks for an update of Codex: it starts by itself, and is waited for below like any other.
+    const { ok, held } = started as { ok?: boolean; held?: boolean };
+    if (!ok && held !== true) throw new Error(`${record.name} did not start: ${JSON.stringify(started)}`);
     await until(`${record.name} to take a prompt`, 90_000, () => w.client.promptable(record.id) !== null);
     if (!(await w.client.prompt(record.id, 'work', 'you'))) throw new Error(`${record.name} did not take the prompt`);
     await until(`${record.name} to stream`, 90_000, () => w.client.rowsFor(record.id).length > 3);
