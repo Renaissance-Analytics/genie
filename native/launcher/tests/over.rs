@@ -361,7 +361,9 @@ fn started_with(name: &str, moment: impl Fn(Step) -> bool, starting: impl Fn(&Ro
             "launcher.status" => Some(json!({"build": build})),
             "launcher.updates" => Some(json!({"tracks": [], "hostUpdate": null, "atWork": false})),
             "launcher.apply" if args[0]["track"] == "launcher" => {
-                asked.lock().unwrap().push("the launcher".to_string());
+                // As the launcher does with its own new build too.
+                let whole = genie_launcher::folder::verify_build(&roots, Track::Launcher, NEW, &[public], genie_launcher::folder::HashScope::All).is_ok();
+                asked.lock().unwrap().push(if whole { "the launcher" } else { "a launcher that is not whole" }.to_string());
                 build = NEW;
                 Some(json!({}))
             }
