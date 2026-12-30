@@ -734,11 +734,18 @@ const HEADER_BUTTON = 'rounded-md border border-[var(--border-1)] px-2 py-1 text
 /** A tab: 38 px, a 2 px underline when it is the one shown (mockup A). Beside genie's chat the row is ~400 px: no icon then, so a signal fits. */
 const TAB_BUTTON = (on: boolean) => `-mb-px flex h-[38px] items-center gap-1 rounded-none border-b-2 px-1.5 text-[13px] shadow-none @lg:gap-[7px] @lg:px-3 ${on ? 'border-[var(--accent)] font-medium text-[var(--fg-1)] dark:text-[var(--fg-1)]' : 'border-transparent font-normal text-[var(--fg-3)] dark:text-[var(--fg-3)]'}`;
 const SIGNAL_ICON: Readonly<Record<SignalKind, string>> = { flows: 'workflow', mail: 'mail', github: 'triangle-alert', 'os-agent': 'bot', update: 'download' };
-const TAB_PILL = 'relative rounded-full bg-[var(--bg-2)] px-1.5 font-mono text-[11px] leading-[17px] text-[var(--fg-2)]';
-/** Four tabs with every count do not fit a narrow Dashboard: there a count is its number, and its words are its title and a reader's. */
-const TAB_WORDS = 'sr-only @3xl:not-sr-only @3xl:whitespace-nowrap';
-/** ...and how many there are of a thing is not said there at all: what is new and what needs the person has the room. By the width only, so that nothing coming or going moves a tab. */
-const TAB_TOTAL = `${TAB_PILL} hidden @lg:inline`;
+const TAB_PILL = 'relative rounded-full bg-[var(--bg-2)] px-1 text-[var(--fg-2)] @lg:px-1.5';
+/**
+ * A TAB'S COUNT HAS A PLACE OF ITS OWN, there or not, and as wide for 0 as for 9, 99 and more (Tynn #1555): a count that comes, goes or grows
+ * moves no tab under the mouse. `3ch`: "99+", which is said from a hundred on; the exact number is its title. By the width of the bar only, what
+ * says no more than how many there are (`total`) is left out where the bar is narrow; what is new, and what needs the person, never is.
+ */
+const TAB_PLACE = 'shrink-0 gap-1 font-mono text-[11px] leading-[17px]';
+const ONE_COUNT = 'w-[calc(3ch+0.5rem)] @lg:w-[calc(3ch+0.75rem)]', TWO_COUNTS = 'w-[calc(6ch+1.25rem)] @lg:w-[calc(6ch+1.75rem)]';
+function TabPlace({ two, total, children }: { two?: boolean; total?: boolean; children: ReactNode }) {
+    return <span data-tab-place="" className={`${total ? 'hidden @lg:inline-flex' : 'inline-flex'} ${two ? TWO_COUNTS : ONE_COUNT} ${TAB_PLACE}`}>{children}</span>;
+}
+const upTo99 = (count: number): string => (count > 99 ? '99+' : String(count));
 
 /** Something in it the person has not seen. */
 const PILL_FRESH = 'bg-[color-mix(in_srgb,var(--accent)_16%,transparent)] text-[var(--violet-400)]';
@@ -1016,26 +1023,28 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
              */}
             <div ref={setTabsRow} data-dashboard-top="" className="@container flex h-[38px] shrink-0 items-end border-b border-[var(--border-1)] px-5">
             {/* Where even that is too wide, the tabs scroll by themselves: never under what stands beside them. */}
-            <div data-dashboard-tabs="" className="-mb-px min-w-0 overflow-x-auto overflow-y-hidden whitespace-nowrap pb-px [scrollbar-width:none]">
+            <div data-dashboard-tabs="" className="-mb-px -mr-3 min-w-0 @lg:mr-0 overflow-x-auto overflow-y-hidden whitespace-nowrap pb-px [scrollbar-width:none]">
             <Tabs className="w-max" activeTab={tab} onTabChange={(next) => setTab(next === 'activity' || next === 'pinned' || next === 'contacts' ? next : 'agents')}>
                 <Tabs.List className="flex w-max shrink-0 items-end gap-0.5 border-b-0 bg-transparent dark:bg-transparent">
                     <Tabs.Tab value="agents" data-dashboard-tab="agents" data-selected={String(tab === 'agents')} className={TAB_BUTTON(tab === 'agents')}>
-                        <Icon name="users" size="sm" className="hidden @2xl:inline-flex" /><TabName>Agents</TabName><span data-agents-count={all.length} className={TAB_TOTAL}>{all.length}</span>
+                        <Icon name="users" size="sm" className="hidden @2xl:inline-flex" /><TabName>Agents</TabName><TabPlace total><span data-agents-count={all.length} title={`${all.length} agent${all.length === 1 ? '' : 's'}`} className={TAB_PILL}>{upTo99(all.length)}</span></TabPlace>
                     </Tabs.Tab>
                     <Tabs.Tab value="activity" data-dashboard-tab="activity" data-selected={String(tab === 'activity')} className={TAB_BUTTON(tab === 'activity')}>
                         <Icon name="activity" size="sm" className="hidden @2xl:inline-flex" /><TabName>Activity</TabName>
-                        {tabCounts.fresh > 0 ? <span data-activity-new={tabCounts.fresh} title={`${tabCounts.fresh} new`} className={TAB_PILL}>{tabCounts.fresh}<span className={TAB_WORDS}> new</span></span> : null}
-                        {tabCounts.needs > 0 ? <span data-activity-needs={tabCounts.needs} title={`${tabCounts.needs} need you`} className={`${TAB_PILL} bg-[color-mix(in_srgb,var(--warning)_18%,transparent)] text-[var(--warning)]`}>{tabCounts.needs}<span className={TAB_WORDS}> need you</span></span> : null}
+                        <TabPlace two>
+                        {tabCounts.fresh > 0 ? <span data-activity-new={tabCounts.fresh} title={`${tabCounts.fresh} new`} className={TAB_PILL}>{upTo99(tabCounts.fresh)}<span className="sr-only"> new</span></span> : null}
+                        {tabCounts.needs > 0 ? <span data-activity-needs={tabCounts.needs} title={`${tabCounts.needs} need you`} className={`${TAB_PILL} bg-[color-mix(in_srgb,var(--warning)_18%,transparent)] text-[var(--warning)]`}>{upTo99(tabCounts.needs)}<span className="sr-only"> need you</span></span> : null}
+                        </TabPlace>
                     </Tabs.Tab>
                     {pins !== null ? (
                         <Tabs.Tab value="pinned" data-dashboard-tab="pinned" data-selected={String(tab === 'pinned')} className={TAB_BUTTON(tab === 'pinned')}>
                             <Icon name="pin" size="sm" className="hidden @2xl:inline-flex" /><TabName>Pinned</TabName>
-                            {pinsProblem !== null ? <span role="img" aria-label="The pins cannot be read" className="text-[var(--danger)]"><Icon name="triangle-alert" size="xs" /></span>
-                                : pins.length > 0 ? <span data-pins-count={pins.length} data-pins-fresh={pinsFresh(pins) ? '' : undefined} className={pinsFresh(pins) ? `${TAB_PILL} ${PILL_FRESH}` : TAB_PILL}>{pins.length}</span> : null}
+                            <TabPlace>{pinsProblem !== null ? <span role="img" aria-label="The pins cannot be read" className="text-[var(--danger)]"><Icon name="triangle-alert" size="xs" /></span>
+                                : pins.length > 0 ? <span data-pins-count={pins.length} data-pins-fresh={pinsFresh(pins) ? '' : undefined} title={`${pins.length} pinned`} className={pinsFresh(pins) ? `${TAB_PILL} ${PILL_FRESH}` : TAB_PILL}>{upTo99(pins.length)}</span> : null}</TabPlace>
                         </Tabs.Tab>
                     ) : null}
                     {people ? <Tabs.Tab value="contacts" data-dashboard-tab="contacts" data-selected={String(tab === 'contacts')} className={TAB_BUTTON(tab === 'contacts')}>
-                        <Icon name="contact" size="sm" className="hidden @2xl:inline-flex" /><TabName>Contacts</TabName>{people.view?.contacts ? <span data-contacts-count={people.view.contacts.length} className={TAB_TOTAL}>{people.view.contacts.length}</span> : null}
+                        <Icon name="contact" size="sm" className="hidden @2xl:inline-flex" /><TabName>Contacts</TabName><TabPlace total>{people.view?.contacts ? <span data-contacts-count={people.view.contacts.length} title={`${people.view.contacts.length} contact${people.view.contacts.length === 1 ? '' : 's'}`} className={TAB_PILL}>{upTo99(people.view.contacts.length)}</span> : null}</TabPlace>
                     </Tabs.Tab> : null}
                 </Tabs.List>
             </Tabs>
