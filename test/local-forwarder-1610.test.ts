@@ -102,6 +102,9 @@ describe('groups of tools, which LM Studio does not know', () => {
         expect(giveBack(line, groups)).toBe(line.replace('"name":"mcp__genie__agentinbox"', '"name":"agentinbox","namespace":"mcp__genie"'));
         // The rule for such streams allows a line without the space.
         expect(giveBack(line.replace('data: ', 'data:'), groups)).toBe(line.replace('data: ', 'data:').replace('"name":"mcp__genie__agentinbox"', '"name":"agentinbox","namespace":"mcp__genie"'));
+        // The last event says them all again.
+        const last = 'data: {"type":"response.completed","response":{"id":"r","output":[{"type":"message","content":[]},{"type":"function_call","name":"mcp__genie__plan","arguments":"{}"},{"name":"mcp__genie__agentinbox","type":"function_call"}]}}';
+        expect(giveBack(last, groups)).toBe(last.replace('"name":"mcp__genie__plan"', '"name":"plan","namespace":"mcp__genie"').replace('"name":"mcp__genie__agentinbox"', '"name":"agentinbox","namespace":"mcp__genie"'));
         for (const same of ['', 'event: x', 'data: [DONE]', 'data: {"type":"function_call","name":"exec_command"}', 'data: {"delta":"mcp__genie__plan"}', 'data: {broken mcp__genie__plan']) expect(giveBack(same, groups)).toBe(same);
     });
 });
@@ -242,10 +245,13 @@ describe('the forwarder', () => {
     });
 
     // The forwarder lives in Genie's own process: what is thrown there would end Genie, and here the test run.
-    it('an answer nested without measure breaks this answer off, and the next request goes on', async () => {
+    // Genie's own process reads it: a line that takes long to look through holds up every agent and the window.
+    it('an answer nested without measure holds nothing up: it goes on as it is, and so does the next request', async () => {
         const deep = `data: {"type":"function_call","x":${'['.repeat(200_000)}${']'.repeat(200_000)}}\n\n`;
         const { at } = await local((_q, res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.end(deep); }), f = await forward(at, 'lmstudio');
-        expect((await send(f, { body: JSON.stringify({ input: [], tools: GROUPS }) })).cut).toBe(true);
+        const t = Date.now(), got = await send(f, { body: JSON.stringify({ input: [], tools: GROUPS }) });
+        expect(got.body.toString()).toBe(deep);
+        expect(Date.now() - t).toBeLessThan(2_000);
         expect((await send(f)).status).toBe(200);
     });
 
