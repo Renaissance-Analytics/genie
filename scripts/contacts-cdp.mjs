@@ -349,6 +349,32 @@ try {
     const full = await bar();
     check(full.needSeen && full.tabs.every((t) => t.whole), '5d3-the-same-with-contacts-chosen-at-480', JSON.stringify(full));
     await pictures(p, '5d-four-tabs-contacts');
+    const byKeys = async (name) => {
+        // By the keyboard, and the focus put there without a scroll: what brings it into view is Genie's own doing.
+        await p.evaluate((x) => { document.querySelector(`[data-dashboard-tab="${x}"]`).focus({ preventScroll: true }); return true; }, name);
+        for (const type of ['keyDown', 'keyUp']) await p.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' ? { text: String.fromCharCode(13) } : {}) });
+    };
+    // CHOOSING A TAB MOVES NO TAB: whichever is chosen, each begins where it began, though one page scrolls and another does not.
+    const edges = () => p.evaluate(() => {
+        const main = document.querySelector('main');
+        return { left: [...document.querySelectorAll('[data-dashboard-tab]')].map((e) => Math.round(e.getBoundingClientRect().left * 10) / 10), scrolls: main.scrollHeight > main.clientHeight + 1, chat: document.querySelector('[data-chat-strip]') === null ? 'docked' : 'folded' };
+    });
+    for (const [width, over] of [[1440, false], [1100, false], [480, false], [480, true]]) {
+        const seen = {};
+        await p.size(width, 900); await sleep(400);
+        for (const name of ['agents', 'activity', 'pinned', 'contacts', 'agents']) {
+            await byKeys(name);
+            await until(() => p.evaluate((x) => document.querySelector(`[data-dashboard-tab="${x}"]`)?.dataset.selected === 'true', name), 5_000);
+            await sleep(400);
+            if (over) { await click(p, '[data-chat-strip]'); await sleep(500); }
+            const at = await edges();
+            (seen[name] ??= []).push(at);
+            if (over) { for (const type of ['keyDown', 'keyUp']) await p.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }); await sleep(400); }
+        }
+        const all = Object.values(seen).flat(), same = all.every((x) => x.left.length === 4 && x.left.every((v, i) => Math.abs(v - all[0].left[i]) < 0.15));
+        check(same, `5d8-choosing-a-tab-moves-no-tab-at-${width}-chat-${over ? 'opened' : all[0].chat}`, JSON.stringify(seen));
+        check(seen.agents[0].scrolls && !seen.contacts[0].scrolls, `5d8-CONTROL-one-page-scrolls-and-the-other-does-not-at-${width}${over ? '-chat-opened' : ''}`);
+    }
     // A BAR TOO NARROW FOR THEM: it scrolls, and the chosen tab is whole in it, whatever was scrolled by hand before.
     await p.size(1100, 900);
     await p.evaluate(() => { document.querySelector('[data-dashboard-tabs]').style.maxWidth = '200px'; return true; });
@@ -358,9 +384,7 @@ try {
     });
     const byHand = (end) => p.evaluate((x) => { const strip = document.querySelector('[data-dashboard-tabs]'); strip.scrollLeft = x ? strip.scrollWidth : 0; return true; }, end);
     for (const name of ['agents', 'contacts', 'pinned', 'activity', 'contacts']) {
-        // By the keyboard, and the focus put there without a scroll: what brings it into view is Genie's own doing.
-        await p.evaluate((x) => { document.querySelector(`[data-dashboard-tab="${x}"]`).focus({ preventScroll: true }); return true; }, name);
-        for (const type of ['keyDown', 'keyUp']) await p.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' ? { text: String.fromCharCode(13) } : {}) });
+        await byKeys(name);
         const ok = await until(async () => { const c = await chosen(); return c.tab === name && c.whole; }, 5_000);
         const c = await chosen();
         check(ok && c.scrolls, `5d4-the-chosen-tab-is-whole-in-a-bar-too-narrow-${name}`, JSON.stringify(c));

@@ -33,6 +33,16 @@ const $ = (sel: string) => document.querySelector<HTMLElement>(sel);
 const blocks = () => [...$('[data-surface="dashboard"]')!.children].map((el) => el.className);
 const mail = () => $('[data-signal="mail"]');
 
+describe('choosing a tab moves none of them (Tynn #1555)', () => {
+    it('each name keeps the room of its heavier letters, chosen or not', () => {
+        draw({});
+        const names = [...document.querySelectorAll<HTMLElement>('[data-dashboard-tab] [data-tab-name]')];
+        expect(names.map((e) => e.dataset.tabName)).toEqual(names.map((e) => e.textContent));
+        expect(names.map((e) => e.textContent)).toEqual(expect.arrayContaining(['Agents', 'Activity']));
+        for (const e of names) expect(e.className.split(' ')).toEqual(expect.arrayContaining(['inline-grid', 'after:font-medium', 'after:invisible', 'after:content-[attr(data-tab-name)]']));
+    });
+});
+
 describe('the chosen tab is whole in view where the tabs are wider than their bar (Tynn #1555)', () => {
     /** The bar shows 100 px; `at` is where the chosen tab starts and ends in it before any scroll. */
     const laidOut = (at: readonly [number, number]) => {
