@@ -210,7 +210,7 @@ try {
     await sleep(3_000);
     await watch(atlas.id, 'And what is next', 'got: And what is next');
     await send(atlas.id, 'And what is next');
-    if (await state((s) => s.sent && s.line === 'Starting')) await pictures('2-starting');
+    if (await state((s) => s.sent && s.line === 'Working')) await pictures('2-started-and-working');
     await answered('2');
     await told('2', [/^Starting$/, /^Working$/]);
 
