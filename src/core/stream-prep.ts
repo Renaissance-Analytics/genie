@@ -1,4 +1,5 @@
 import { activityRows, joinToolFrame, repeatsCompaction, resolveThinkTokens, resolveToolDurations, resolveTurnCosts, type TimedEvent } from './stream-view.js';
+import { compactionStep, type OpenCompaction } from './compaction.js';
 import type { StreamEvent } from './stream-event.js';
 import { grewTogether } from './agent-push-wire.js';
 
@@ -61,6 +62,7 @@ interface Undo {
     turnsSoFar: number;
     summarisedAdded: string | null;
     lastActivity: StreamEvent | undefined;
+    compaction: { readonly open: OpenCompaction | null; readonly at: number; readonly gone: number };
     open: readonly OpenCall[];
 }
 
@@ -87,6 +89,8 @@ export class StreamPrep {
     #summarised = new Map<string, number>();
     /** The newest ACTIVITY row read (activityRows' last, before its tool updates fold): a compaction repeating it is not a row (genie#1249). */
     #lastActivity: StreamEvent | undefined;
+    /** joinCompactions: the newest compaction, its row in `#out`, and how many of those rows stand for nothing (too little to compact). */
+    #compaction: Undo['compaction'] = { open: null, at: -1, gone: 0 };
     /** What the fold has read: how many ledger rows, the first, the newest and the one before it, and the mark the list came with (agent-push-wire.ts). */
     #length = 0;
     #first: TimedEvent | undefined;
@@ -133,7 +137,7 @@ export class StreamPrep {
             this.#process(ledger, this.#length);
         }
         // The fold's own array and maps, read by the caller now (a copy would cost the whole history again).
-        return { rows: this.#out, durations: this.#durations, summarised: this.#summarised };
+        return { rows: this.#compaction.gone > 0 ? this.#out.filter((r) => r.event.kind !== 'divider' || r.event.phase !== 'nothing') : this.#out, durations: this.#durations, summarised: this.#summarised };
     }
 
     /** A row before the newest that is not the row read there: only the open calls' are looked at, a handful a push. */
@@ -156,6 +160,7 @@ export class StreamPrep {
         this.#turnsSoFar = 0;
         this.#summarised = new Map();
         this.#lastActivity = undefined;
+        this.#compaction = { open: null, at: -1, gone: 0 };
         this.#length = 0;
         this.#first = undefined;
         this.#last = undefined;
@@ -179,7 +184,7 @@ export class StreamPrep {
         const undo: Undo = {
             outLength: this.#out.length, replaced: [], joinAdded: null, lastThink: this.#lastThink,
             usageSeen: this.#usageSeen, lastUsed: this.#lastUsed, pending: this.#pending.slice(), previous: { ...this.#previous },
-            started: [], durations: [], turnsSoFar: this.#turnsSoFar, summarisedAdded: null, lastActivity: this.#lastActivity, open: this.#open,
+            started: [], durations: [], turnsSoFar: this.#turnsSoFar, summarisedAdded: null, lastActivity: this.#lastActivity, compaction: this.#compaction, open: this.#open,
         };
         const replace = (i: number, next: TimedEvent) => { undo.replaced.push([i, this.#out[i]!]); this.#out[i] = next; };
         const e = row.event;
@@ -197,6 +202,13 @@ export class StreamPrep {
                 if (from !== undefined) { undo.durations.push([id, this.#durations.get(id)]); this.#durations.set(id, row.at - from); }
             }
         }
+
+        // joinCompactions: what more is said of a compaction goes into the row it began with.
+        const step = compactionStep(this.#compaction.open, e);
+        const { at: began, gone } = this.#compaction;
+        if (step.change) replace(began, { ...this.#out[began]!, event: step.change });
+        this.#compaction = { open: step.open, at: began, gone: gone + (step.joined && step.change?.phase === 'nothing' ? 1 : 0) };
+        if (step.joined) return undo;
 
         // activityRows: messages are the chat's; a debug notice is not a row, its estimate goes on the newest thought.
         if (e.kind === 'message') return undo;
@@ -252,7 +264,8 @@ export class StreamPrep {
             return undo;
         }
 
-        this.#out.push({ ...row });
+        if (e.kind === 'divider') this.#compaction = { ...this.#compaction, at: outAt, gone: gone + (step.open?.event.phase === 'nothing' ? 1 : 0) };
+        this.#out.push(e.kind === 'divider' && step.open ? { ...row, event: step.open.event } : { ...row });
         if (e.kind === 'think') {
             this.#pending.push(outAt);
             this.#lastThink = outAt;
@@ -278,6 +291,7 @@ export class StreamPrep {
         this.#turnsSoFar = u.turnsSoFar;
         if (u.summarisedAdded !== null) this.#summarised.delete(u.summarisedAdded);
         this.#lastActivity = u.lastActivity;
+        this.#compaction = u.compaction;
         this.#open = u.open;
         this.#undo = null;
     }

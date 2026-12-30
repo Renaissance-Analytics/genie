@@ -44,6 +44,7 @@ export function WorkspaceRuntimeModal({ kind, workspace, data, onAction, onClose
                             {shared?.refusal ? <p data-shared-sites-refusal="" className="px-5 py-2 text-sm text-[var(--fg-3)]">{shared.refusal}</p> : null}
                             {adding ? (
                                 <AddSiteForm
+                                    keptAs={{ workspaceId: adding.workspaceId, record: adding.repoPath }}
                                     root={adding.repoPath}
                                     defaults={adding.defaults}
                                     existingHosts={(hosting?.sites ?? []).map((s) => s.host)}
