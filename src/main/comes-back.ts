@@ -29,9 +29,9 @@ export class ComesBack {
 
     constructor(ports: ComesBackPorts) {
         this.#ports = ports;
-        ports.host.setReturns((id, comes) => {
+        ports.host.setReturns((id, comes, cut = false) => {
             // Stopped by the person: no turn of it is to go on.
-            if (comes) { ports.drain().add({ id, interrupted: false }); this.#write(() => ports.lists.addToAtQuit(id, false)); }
+            if (comes) { ports.drain().add({ id, interrupted: cut }); this.#write(() => ports.lists.addToAtQuit(id, cut)); }
             else { ports.drain().drop(id); this.#write(() => ports.lists.dropFromAtQuit(id)); }
             ports.changed();
         });

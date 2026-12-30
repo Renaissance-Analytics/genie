@@ -4,7 +4,7 @@ import { useWorking } from '../working.js';
 import { HostButton } from './HostButton.js';
 import { MCP_WORDS, type McpRow } from '../../core/agent-mcp.js';
 import { notUsedWhy, PUT_IT_BACK, type CodexNotUsed, type CodexPutBack } from '../../core/codex-not-used.js';
-import { commandGroups, type ProviderExtensions } from '../../core/provider-commands.js';
+import { commandGroups, notHereWords, type ProviderExtensions } from '../../core/provider-commands.js';
 import { SKILL_WORDS, skillRows } from '../../core/agent-skill-switches.js';
 
 type Outcome = { name: string; ok: boolean; text: string };
@@ -173,6 +173,9 @@ export function SkillsAndCommands({ extensions: reported, provider, initialQuery
                 <p data-rail-plugins={extensions.plugins.length} className="mt-2 text-[11px] leading-normal text-[var(--fg-3)]">
                     Plugins: {extensions.plugins.map((p) => (p.version ? `${p.name} ${p.version}` : p.name)).join(', ')}
                 </p>
+            ) : null}
+            {extensions.notHere && extensions.notHere.length > 0 ? (
+                <p data-plugins-not-here={extensions.notHere.length} className="mt-1 break-words text-[11px] leading-normal text-[var(--fg-3)]">{notHereWords(extensions.notHere)}</p>
             ) : null}
             {extensions.subagents && extensions.subagents.length > 0 ? (
                 <p data-rail-subagents={extensions.subagents.length} className="mt-1 text-[11px] leading-normal text-[var(--fg-3)]">
