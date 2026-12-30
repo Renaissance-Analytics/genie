@@ -193,7 +193,7 @@ describe('"I have an invitation"', () => {
     it('says first who invites and as what, then every right, then what is given, all before Accept', async () => {
         await start();
         const said = words(q('[data-invitation-offer]'));
-        const at = ['Tobias Renner invites you to be their Client', 'Tobias becomes your Service Member. From Workshop laptop.', 'If you accept, Tobias can, on Studio PC:', 'open and change what you tick below', 'start and stop agents and terminals there', 'without asking you each time', 'see your agents there and knock on them', 'not see who else has access, lock or remove Studio PC, or add account keys', 'Tobias asks for the whole workstation. You can give less.', 'The whole of Studio PC', 'Ask me every time'].map((w) => said.indexOf(w));
+        const at = ['Tobias Renner invites you to be their Client', 'Tobias becomes your Service Member. From Workshop laptop.', 'If you accept, Tobias can, on Studio PC:', 'open and change what you tick below', 'start and stop agents and terminals there', 'without asking you each time', 'see your agents there and knock on them', 'Not allowed: see who else has access, lock or remove Studio PC, or add account keys', 'Tobias asks for the whole workstation. You can give less.', 'The whole of Studio PC', 'Ask me every time'].map((w) => said.indexOf(w));
         expect(at).not.toContain(-1);
         expect(at).toEqual([...at].sort((a, b) => a - b));
     });
@@ -215,8 +215,19 @@ describe('"I have an invitation"', () => {
         await start({ ...comesHere, control: false });
         const said = words(q('[data-invitation-offer]'));
         expect(said).toContain('look at what you tick below');
-        expect(said).toContain('not change anything there');
+        expect(said).toContain('Not allowed: change anything there, see who else has access');
         expect(said).not.toMatch(/open and change|start and stop/);
+    });
+    it.each<[string, Offer]>([
+        ['my Service Member', comesHere], ['my Team Member', { ...comesHere, control: false }], ['me, where I go', goThere], ['me, where I only look', { ...goThere, control: false }],
+    ])('what is not allowed is said once, the same to eye and ear: %s', async (_, offer) => {
+        await start(offer);
+        const rows = [...document.querySelectorAll('[data-invitation-offer] li')], crossed = rows.filter((r) => words(r).startsWith('Not allowed: '));
+        expect(crossed).toHaveLength(1);
+        // The cross stands for the word, and the word is there for who does not see the cross; after it no second "not".
+        expect(crossed[0]!.querySelector('.sr-only')?.textContent).toBe('Not allowed: ');
+        expect(words(crossed[0]!).replace('Not allowed: ', '')).toMatch(/^(see who else has access|change anything there)/);
+        expect(rows.map((r) => words(r).replace('Not allowed: ', '')).filter((w) => /\bnot\b/i.test(w))).toEqual([]);
     });
     it('where I go there: what I can do, as offered, and which of my agents they can write to', async () => {
         const { api } = await start({ ...goThere, whole: false, workspaces: [{ id: 'w9', name: 'Workshop site' }] });

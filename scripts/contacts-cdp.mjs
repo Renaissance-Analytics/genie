@@ -245,7 +245,7 @@ try {
     await click(p, act('open-invitation'));
     check(await has(p, '[data-invitation-offer]'), '3b-its-code-alone-opens-it');
     const offer = await text(p, '[data-invitation-offer]') ?? '';
-    const order = ['Tobias Renner invites you to be their Client', 'If you accept, Tobias can', 'without asking you each time', 'not see who else has access', 'You can give less', 'Ask me every time'].map((w) => offer.indexOf(w));
+    const order = ['Tobias Renner invites you to be their Client', 'If you accept, Tobias can', 'without asking you each time', 'Not allowed: see who else has access', 'You can give less', 'Ask me every time'].map((w) => offer.indexOf(w));
     check(!order.includes(-1) && order.every((n, i) => i === 0 || n > order[i - 1]), '3c-who-then-every-right-then-what-is-given', offer);
     await pictures(p, '4-accept');
     release = holding();
