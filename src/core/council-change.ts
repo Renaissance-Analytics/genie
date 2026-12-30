@@ -205,7 +205,7 @@ export function sayIn(c: CouncilChange, now: CouncilNow, face: (id: string) => C
 
 /** How a round ends that would have been approved, in words. */
 const THEN: Readonly<Record<TallyReason, string>> = {
-    not_enough_approval: 'it can no longer be approved by the vote, since too few are left to approve it', no_quorum: 'it can no longer reach its quorum, so it goes to you', silence: 'that silence sends it to you',
+    not_enough_approval: 'it can no longer be approved by the vote, since too few are left to approve it', no_quorum: 'it can no longer reach its quorum, so it goes to you', silence: 'that silence sends it to you', not_asked: 'it goes to you, since not everyone could be asked',
     blocking_objections: 'it can no longer be approved by the vote', stale_declarations: 'it goes to you', unopposed: 'nobody is left who must vote', approved: 'it can still be approved',
 };
 

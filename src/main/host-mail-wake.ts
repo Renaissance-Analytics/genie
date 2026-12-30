@@ -39,6 +39,12 @@ export interface HostWakePorts {
     readonly starting?: (agentId: string) => boolean;
 }
 
+/** How many places of its workspace are taken, and how many there are. */
+const placesOf = (p: HostWakePorts, record: AgentRecord): { readonly running: number; readonly cap: number } => ({
+    running: placesTaken(p.registry.listAgents(), record, (id) => p.host.probe(id)?.running === true, p.starting ?? (() => false)),
+    cap: agentCapFrom(p.settings.snapshotFor(record.workspaceId)),
+});
+
 /**
  * THE HOST'S ONE WAKE (lifted out of the mail wake for Tynn #860; the owner, 2026-11-18: "a scheduled nudge WAKES its
  * agent through the host's one wake path, the same as mail"). Start a stopped agent for work that has arrived for it, under
@@ -49,10 +55,7 @@ export interface HostWakePorts {
 export function hostAgentWake(p: HostWakePorts): (agentId: string) => Promise<HostWake> {
     const cwdFor = (record: AgentRecord): string => (record.workspaceId === OS_WORKSPACE ? p.osaDir : p.registry.workspace(record.workspaceId)?.path ?? p.osaDir);
     // The SAME refusal a person's start gets (workspace-ops-host.ts): an asleep workspace, the agent cap.
-    const refusal = (record: AgentRecord): string | null => startRefusal({ registry: p.registry }, record, {
-        running: placesTaken(p.registry.listAgents(), record, (id) => p.host.probe(id)?.running === true, p.starting ?? (() => false)),
-        cap: agentCapFrom(p.settings.snapshotFor(record.workspaceId)),
-    });
+    const refusal = (record: AgentRecord): string | null => startRefusal({ registry: p.registry }, record, placesOf(p, record));
     return async (agentId) => {
         if (!p.registry.mailParticipantVisible(agentId)) return { ok: false, reason: 'its workspace is hibernating, so nothing is started' };
         const record = p.registry.find(agentId);
@@ -69,7 +72,17 @@ export function hostAgentWake(p: HostWakePorts): (agentId: string) => Promise<Ho
 }
 
 /** Why an agent with no session cannot be started for what has arrived for it, or null (Tynn #1442). It starts nothing. */
-export function hostCannotWake(_p: HostWakePorts): (agentId: string) => Unasked | null { return () => null; }
+export function hostCannotWake(p: HostWakePorts): (agentId: string) => Unasked | null {
+    return (agentId) => {
+        if (!p.registry.mailParticipantVisible(agentId)) return 'asleep';
+        const record = p.registry.find(agentId);
+        if (!record) return 'not_here';
+        if (p.host.probe(record.id as AgentId) !== null) return null;
+        if (p.safeMode?.() === true) return 'safe_mode';
+        const { running, cap } = placesOf(p, record);
+        return running >= cap ? 'places' : startRefusal({ registry: p.registry }, record) === null ? null : 'not_here';
+    };
+}
 
 export function wireHostMailWake(p: {
     readonly inbox: InboxStore;

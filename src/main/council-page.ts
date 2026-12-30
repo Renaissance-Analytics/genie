@@ -12,7 +12,8 @@ import { COUNCILS_METHODS, type CallContext, type CouncilsMethod, type RemoteMet
 import { secretIn } from '../core/secret-scan.js';
 import { flagsIn, heldBack, wordsIn, wordsOf, type CouncilDesk, type DeskPorts } from './council-desk.js';
 import { makeCouncil } from './council-maker.js';
-import { noteRefusal, REASONS } from './council-notices.js';
+import { waitsWords } from '../core/council-unasked.js';
+import { noteRefusal, reasonWords } from './council-notices.js';
 import type { CannotCheck, OwnerAct, OwnerProof, OwnerProofs } from './owner-proof.js';
 import type { Council, CouncilOwner, CouncilStore, Member, OwnerAsk, SaidVote } from './council-store.js';
 
@@ -240,17 +241,17 @@ export class CouncilPage {
     }
 
     async #view(store: CouncilStore, council: Council, p: Proposal, context: CallContext): Promise<ProposalView> {
-        const { seats, workflow, visibility, blocking, reason, silent } = store.standing(council.id, p.ref);
+        const { seats, workflow, visibility, blocking, reason, silent, not_asked: unasked } = store.standing(council.id, p.ref);
         const round = store.round(council.id, p.ref), charter = store.charter(council.id)!;
         const open = this.#mayRead(store, council.id, visibility, context);
         const asked = store.askedFor(council.id, p.ref), whyOf = new Map(asked?.seats.map((s) => [s.member, whyIt(s.because)]));
         const more = { ...(p.evidence.length ? { evidence: p.evidence } : {}), ...p.kind_data };
         const raw = wordsOf(p), env = readOnce((id) => this.#p.env(id));
         const said: ProposalSaid = { title: oneLine(p.title), summary: p.summary, approach: p.approach, pros: p.pros, cons: p.cons, links: p.links, more: Object.keys(more).length ? JSON.stringify(more, null, 2) : null };
-        const votes = await Promise.all(seats.map(async ({ member, tier, weight, vote }): Promise<VoteRow> => ({
+        const votes = await Promise.all(seats.map(async ({ member, tier, weight, vote, waits }): Promise<VoteRow> => ({
             member: this.#face(store, member), tier, weight, verdict: vote?.verdict ?? null, ballot_id: vote?.ballot_id ?? null,
             words: vote && this.#spoke(vote) ? await this.#said(member, wordsIn(vote), { impacts: vote.impacts, reason: vote.reason, alternative: vote.alternative } satisfies VoteSaid, env) : null,
-            blocking: vote !== null && blocking.includes(vote.ballot_id), ...(whyOf.get(member) ? { because: whyOf.get(member)! } : {}),
+            blocking: vote !== null && blocking.includes(vote.ballot_id), ...(whyOf.get(member) ? { because: whyOf.get(member)! } : {}), ...(waits ? { waits: waitsWords(waits, p.state === 'round_open') } : {}),
         })));
         const found = isOpen(p.state) || p.state === 'withdrawn' ? null : await store.ruling(council.id, p.ref);
         const byOwner = found !== null && found.ruling.decided_by !== 'tally';
@@ -267,8 +268,8 @@ export class CouncilPage {
             ...(asked && p.state === 'awaiting_owner' ? { would: asked.seats.map((s) => ({ member: this.#face(store, s.member), because: whyIt(s.because) })) } : {}),
             words: wrote, round: round && { round: round.number, digest: round.digest, of: workflow.rounds, deadline: round.deadline },
             // With its votes the owner's to see, another reader has the bar and who was asked.
-            votes: open ? votes : votes.map((v) => ({ ...v, verdict: null, ballot_id: null, words: null, blocking: false })), hidden: !open && round !== null, bar: barOf(votes), rule: ruleOf(workflow),
-            because: p.state === 'escalated' && reason ? `${REASONS[reason]}${open && silent.length ? ` Silent: ${silent.map((m) => this.#face(store, m).name).join(', ')}.` : ''}` : null,
+            votes: open ? votes : votes.map(({ waits: _, ...v }) => ({ ...v, verdict: null, ballot_id: null, words: null, blocking: false })), hidden: !open && round !== null, bar: barOf(votes), rule: ruleOf(workflow),
+            because: p.state === 'escalated' && reason ? `${reasonWords(reason, unasked)}${open && silent.length ? ` Silent: ${silent.map((m) => this.#face(store, m).name).join(', ')}.` : ''}` : null,
             outcome: found && { by: byOwner ? 'owner' : 'council', at: found.ruling.decided_at, reason: byOwner ? store.ownerDecision(council.id, p.ref)?.reason ?? null : null, fault: found.fault },
             can: mayNot !== null || (step && unable) ? [] : possible.filter((d) => !(unseen && (d === 'approve' || d === 'start')) && !(solo && unable && d === 'approve')), cannot,
         };

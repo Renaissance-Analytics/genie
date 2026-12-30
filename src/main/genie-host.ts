@@ -411,7 +411,7 @@ import { CouncilError } from '../core/council/types.js';
 import { workspaceEnv } from './workspace-env.js';
 import { dotEnvTargets } from '../core/dotenv.js';
 import { nodeIsDirectory, nodeMissingWorkspaces } from './missing-workspaces.js';
-import { hostAgentWake, wireHostMailWake } from './host-mail-wake.js';
+import { hostAgentWake, hostCannotWake, type HostWakePorts, wireHostMailWake } from './host-mail-wake.js';
 import { wireHostPlanKeepalive, type HostPlanKeepalive } from './host-plan-keepalive.js';
 import { IssueWatchService, TynnBoardHub } from './issue-watch-host.js';
 import { TYNN_ISSUES_FEED } from './tynn-issues-live.js';
@@ -3269,6 +3269,9 @@ async function main(): Promise<void> {
      * THE COUNCILS' MAIL AND THE PERSON'S DECISIONS (Tynn #866). Its `answer` is handed to the features' deck alone, as
      * tynnApprovals' is. The mail is Genie's own and wakes its agent as another agent's mail does.
      */
+    // Who must vote and could not be started is started when a place is free (Tynn #1442), through the host's one wake.
+    const councilWakes: HostWakePorts = { host: { probe: (id) => host.probe(id), start: startAgent }, starting: aboutToStart, registry: hostRegistry, settings, osaDir: osaHome, safeMode: safeNow };
+    const wakeForVote = hostAgentWake(councilWakes);
     const councilNotices = new CouncilNotices({
         store: () => councils.existing(),
         owner: () => councilOwner(tynnAccountNow),
@@ -3278,6 +3281,7 @@ async function main(): Promise<void> {
         env: (workspaceId) => councils.env(workspaceId),
         send: councilMail, requests: askedTogether(councilRequests, memberChanges),
         remove: (council, member) => councils.desk.remove(council, member),
+        asking: { receipt: (key) => own.inbox.keptAs(key), why: hostCannotWake(councilWakes), start: async (id) => { const woke = await wakeForVote(id); return woke.ok && woke.started; } },
         log: say,
     });
     // A chat that is not being saved (Tynn #1251), while its agent is here; its session's change touches the estate (`host.subscribe`).

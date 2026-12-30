@@ -331,7 +331,7 @@ function Impacts({ rows }: { rows: readonly Impact[] }) {
 }
 
 function Vote({ vote: v, seen, onSeen }: { vote: VoteRow; seen: boolean; /** Absent: there is nothing to confirm. */ onSeen?: (() => void) | undefined }) {
-    const look = VERDICT[v.verdict ?? 'none'], said = v.words?.said ?? null;
+    const look = v.waits ? { icon: 'hourglass', tone: TONE.warn, label: v.waits.label } as const : VERDICT[v.verdict ?? 'none'], said = v.words?.said ?? null;
     return (
         <li data-council-vote={v.member.id} data-verdict={v.verdict ?? 'none'} {...(v.blocking ? { 'data-blocking': '' } : {})} className={`flex flex-col gap-2 px-4 py-3 ${v.blocking ? 'border-l-2 border-[var(--danger)]' : ''}`}>
             <div className="flex items-center gap-2 text-sm">
@@ -342,6 +342,7 @@ function Vote({ vote: v, seen, onSeen }: { vote: VoteRow; seen: boolean; /** Abs
                 <span className={`inline-flex items-center gap-1 text-xs font-medium ${look.tone}`}><Icon name={look.icon} size="xs" />{look.label}</span>
             </div>
             {v.because ? <p data-council-because="" className="text-xs text-[var(--fg-3)] [overflow-wrap:anywhere]">{sentence(v.because)}</p> : null}
+            {v.waits ? <p data-council-waits="" className="text-xs text-[var(--fg-2)] [overflow-wrap:anywhere]">{v.waits.why}</p> : null}
             {v.words?.held ? <p className="text-sm text-[var(--fg-3)]">Not shown: {v.words.held}.</p> : null}
             {v.words?.flagged.length ? <Careful who={v.member.name} /> : null}
             {said?.impacts.length ? <Impacts rows={said.impacts} /> : null}

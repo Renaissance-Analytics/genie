@@ -4,7 +4,7 @@ import {
 } from '../core/council-deck.js';
 import { appSenderId, appSenderLabel, type AppSource } from '../core/app-inbox.js';
 import { COUNCIL_SOURCE, type CouncilMail, type Frame, type MailRole } from '../core/council-mail.js';
-import type { Unasked } from '../core/council-unasked.js';
+import { notAskedWords, type Unasked } from '../core/council-unasked.js';
 import { whyYou } from '../core/council-uses.js';
 import type { DeckItem } from '../core/deck.js';
 import { DECK_ITEM_GONE } from '../core/deck-answer-wire.js';
@@ -13,7 +13,7 @@ import { secretIn, type EnvValues } from '../core/secret-scan.js';
 import { flagsIn, heldBack, wordsIn, wordsOf } from './council-desk.js';
 import type { InboxStore } from './inbox-store.js';
 import type { AskedOfPerson } from './council-changes.js';
-import type { CouncilOwner, CouncilStore, News, Owed, SaidVote } from './council-store.js';
+import type { CouncilOwner, CouncilStore, Found, News, Owed, SaidVote } from './council-store.js';
 
 /**
  * WHO IS TOLD, AND WHAT THE PERSON DECIDES (Tynn #866, spec #499 §6). One pass (`tick`) ends the rounds whose time is up,
@@ -35,6 +35,10 @@ import type { CouncilOwner, CouncilStore, News, Owed, SaidVote } from './council
  *
  * WHAT AN AGENT WROTE is under `written_by` in mail and on a line with its name on the Deck, and is scanned for secrets
  * again here: its workspace may hold one now that it did not when it was stored.
+ *
+ * A MEMBER THAT WAS NOT ASKED IS NOT SILENT (Tynn #1442): each pass looks whether the requests of the open rounds reached who
+ * must vote. One whose agent could not be started, since too many ran, is started when a place is free: one after another, each
+ * once, so nothing is spent on trying. A look costs no turn.
  *
  * NO AGENT DECIDES. `answer` has one caller, the Deck's own answer (deck-answer.ts), given to the owner's windows alone.
  */
@@ -72,8 +76,12 @@ const words = (error: unknown): string => (error instanceof Error ? error.messag
 export const REASONS: Readonly<Record<TallyReason, string>> = {
     approved: 'It was approved.', unopposed: 'Nobody has to vote on it, and this council asks you then.', stale_declarations: 'Nobody has to vote on it, and what its members said they depend on is too old to rely on.',
     blocking_objections: 'There are objections that stop it, and no round is left to answer them.', not_enough_approval: 'Too few approved it, and no round is left.',
-    silence: 'A member who must vote did not, also not in the extra time.', no_quorum: 'Too few of those who must vote did.',
+    silence: 'A member who must vote did not, also not in the extra time.', not_asked: 'Not everyone who must vote could be asked.', no_quorum: 'Too few of those who must vote did.',
 };
+/** The same, with how many could not be asked and why when that was it. */
+export const reasonWords = (reason: TallyReason, notAsked: readonly Unasked[]): string => (reason === 'not_asked' ? notAskedWords(notAsked) : '') || REASONS[reason];
+/** A request that has not reached its member after this long waits for something. */
+const ASKED_WITHIN_MS = 60_000;
 const instantWords = (at: string): string => at.replace('T', ' ').replace(/:\d\dZ$/, ' UTC');
 
 interface Asked { readonly owed: Owed; readonly input: CouncilItemInput }
@@ -113,6 +121,8 @@ export class CouncilNotices {
     /** Whose decisions `#asked` is all of; null while it is nobody's or not all. */
     #readFor: string | null = null;
     #stop: Stop | null = null;
+    /** The members this Genie started for a round, each once. */
+    readonly #started = new Set<string>();
     /** What failed in this pass, and in the one before. */
     #faults = new Set<string>();
     #before: ReadonlySet<string> = new Set();
@@ -182,7 +192,11 @@ export class CouncilNotices {
         await this.#try('the members could not be checked', () => store.recheck());
         await this.#try('the members’ names could not be kept', () => { for (const { id } of store.councils()) for (const { member } of store.members(id)) { const now = this.#p.agent(member); if (now) store.call(member, now.name); } });
         await this.#try('the open votes could not be read', async () => {
-            for (const { council, ref } of store.open()) await this.#try(`the vote on ${ref} could not be closed`, async () => { if (store.proposal(council, ref)!.state === 'round_open') await store.settle(council, ref); });
+            for (const { council, ref } of store.open()) await this.#try(`the vote on ${ref} could not be closed`, async () => {
+                if (store.proposal(council, ref)!.state !== 'round_open') return;
+                await this.#askThem(store, council, ref);
+                await store.settle(council, ref);
+            });
         });
         // THE PERSON FIRST, THEN THE MAIL (Tynn #1255): mail to a large council takes as long as it takes, and what was
         // decided or is newly asked does not wait for it. Read again after, for what happened meanwhile.
@@ -190,6 +204,28 @@ export class CouncilNotices {
         await this.#try('what happened could not be read', () => this.#tellAll(store));
         if (this.#stopped) return;
         await this.#ask(store, owner.id);
+    }
+
+    /** Whether each request of this round reached its member, written before the round is weighed; and starts who waits for a place. */
+    async #askThem(store: CouncilStore, council: string, ref: string): Promise<void> {
+        const asking = this.#p.asking, open = asking ? store.awaited(council, ref) : null;
+        if (!asking || !open) return;
+        const now = (this.#p.now ?? Date.now)(), last = !open.extended && now >= Date.parse(open.ask_by), early = now < Date.parse(open.opened_at) + ASKED_WITHIN_MS;
+        const found: Found[] = [];
+        for (const { member, waits } of open.members) {
+            const mail = asking.receipt(`council:${council}:${open.seq}:${member}`);
+            if (mail?.readAt) { if (waits) found.push({ member, at: mail.readAt }); continue; }
+            if (early && !last) continue;
+            const because = asking.why(member), once = `${council}/${ref}/${open.round}/${member}`;
+            if (because === null && mail && !last && !this.#started.has(once)) {
+                this.#started.add(once);
+                let started = false;
+                await this.#try(`${this.#name(member)} could not be started for its vote on ${ref}`, async () => { started = await asking.start(member); });
+                if (started) continue;
+            }
+            found.push({ member, because: because ?? 'not_taken' });
+        }
+        if (found.some((f) => 'at' in f || open.members.find((m) => m.member === f.member)!.waits !== f.because)) await store.noteAsking(council, ref, found);
     }
 
     /** Reads what waits for the owner, and shows it: not when it was overtaken by an answer or a later reading. */
@@ -306,7 +342,7 @@ export class CouncilNotices {
             case 'escalated': case 'below': return {
                 subject: news.kind === 'escalated' ? `${p.ref} goes to a person` : `${p.ref} was approved over objections`, level: 'info',
                 body: start(news.kind === 'escalated' ? 'escalated' : 'approved_below_threshold', {
-                    round: news.round.number, because: REASONS_FOR_AGENTS[news.reason], what_now: news.kind === 'escalated' ? 'A person decides now. You are told what they decide.' : 'It is approved: the objections were too few to stop it, and a person is asked to read them.',
+                    round: news.round.number, because: notAskedWords(news.not_asked).replace(/[.]$/, '') || REASONS_FOR_AGENTS[news.reason], what_now: news.kind === 'escalated' ? 'A person decides now. You are told what they decide.' : 'It is approved: the objections were too few to stop it, and a person is asked to read them.',
                     silent: news.silent, objections: news.against, votes: await byVoters(news.votes), ...(news.open ? {} : { hidden: HIDDEN }), ...read, written_by: await byInitiator({ approach: news.round.approach }),
                 }),
             };
@@ -334,7 +370,7 @@ export class CouncilNotices {
         const found = owed.kind === 'start' ? this.#p.store()?.askedFor(owed.council.id, p.ref) ?? null : null;
         const ask: CouncilAsk = owed.kind === 'start' ? { kind: 'start', ...(found ? { voters: { names: found.seats.map((s) => this.#name(s.member)), others: found.not_asked.length } } : {}) } : owed.kind === 'below' ? { kind: 'below' }
             : owed.kind === 'quorum' ? { kind: 'quorum', lapsed: owed.lapsed.map((m) => this.#name(m)), deadline: instantWords(owed.deadline) }
-                : { kind: 'escalated', because: `${REASONS[owed.reason]}${owed.silent.length ? ` Silent: ${owed.silent.map((m) => this.#name(m)).join(', ')}.` : ''}` };
+                : { kind: 'escalated', because: `${reasonWords(owed.reason, owed.not_asked)}${owed.silent.length ? ` Silent: ${owed.silent.map((m) => this.#name(m)).join(', ')}.` : ''}` };
         const votes = 'votes' in owed ? owed.votes : [];
         return { ...base, ref: p.ref, ask, words: [await this.#proposalWords(p), ...await Promise.all(votes.map((v) => this.#voteWords(v)))] };
     }
@@ -427,7 +463,7 @@ export function councilMailer(inbox: Pick<InboxStore, 'send'>, workspaceOf: (age
 const HIDDEN = 'This council shows its members’ votes to its owner only.';
 const REASONS_FOR_AGENTS: Readonly<Record<TallyReason, string>> = {
     approved: 'approved', unopposed: 'nobody has to vote on it', stale_declarations: 'nobody has to vote on it, and what the members named is too old', blocking_objections: 'there are objections that stop it',
-    not_enough_approval: 'too few approved it', silence: 'a member who must vote stayed silent', no_quorum: 'too few of those who must vote did',
+    not_enough_approval: 'too few approved it', silence: 'a member who must vote stayed silent', not_asked: 'not everyone who must vote could be asked', no_quorum: 'too few of those who must vote did',
 };
 
 /** How often the councils are looked at when nothing happens: a deadline is noticed within this, and at once after a start. */

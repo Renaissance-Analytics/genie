@@ -17,7 +17,8 @@
  * its owner and by somebody who is not.
  *
  * With `--users` it does a third thing alone (Tynn #1442): a council of twelve with fourteen subjects, each member in a workspace
- * of its own with manifests of its own; a proposal names a package, and only who uses it is asked.
+ * of its own with manifests of its own; a proposal names a package, and only who uses it is asked. One of them cannot be started at
+ * first, since another agent holds the only place of its workspace: the page says so, and it is asked when that one stops.
  *
  * One picture of each state. Prints a PASS/FAIL line per check, then `### councils-page=PASS|FAIL`; exits non-zero on FAIL.
  */
@@ -89,8 +90,11 @@ chmodSync(stub, 0o755);
 /** planner proposes; all three vote; none of them runs yet. */
 const ELEVEN = ['Release planner', 'Interface builder', 'Accessibility checker', 'Database migration writer', 'Documentation editor', 'Payments integration', 'Search and indexing', 'Performance measurements', 'Security reviewer', 'Translations and wording', 'Support answers'];
 const AGENTS = Object.fromEntries((USERS ? TWELVE.map(([name]) => name) : WEIGHTS ? ELEVEN : ['planner', 'builder', 'checker']).map((name, i) => [name, `agent_${(i + 1).toString(16).repeat(32)}`]));
-writeFileSync(join(runtime, 'agents.json'), JSON.stringify(Object.entries(AGENTS).map(([name, id], i) => ({ id, workspaceId: USERS ? `own-${i}` : WORKSPACE, provider: 'codex', name, instructions: null, threadId: null, createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'none' })), null, 2));
-writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark', default_agent: 'codex' }, null, 2));
+/** `--users`: no member, in the workspace of the third one, which runs one agent at a time. */
+const NIGHT = 'agent_'.padEnd(38, 'e');
+const EVERY = USERS ? [...Object.entries(AGENTS), ['Night shift', NIGHT]] : Object.entries(AGENTS);
+writeFileSync(join(runtime, 'agents.json'), JSON.stringify(EVERY.map(([name, id], i) => ({ id, workspaceId: !USERS ? WORKSPACE : id === NIGHT ? 'own-2' : `own-${i}`, provider: 'codex', name, instructions: null, threadId: null, createdAt: new Date().toISOString(), lastUsedAt: null, mode: 'manual', accessScope: 'none' })), null, 2));
+writeFileSync(join(runtime, 'settings.json'), JSON.stringify({ theme: 'dark', default_agent: 'codex', ...(USERS ? { __workspaces: { 'own-2': { agent_cap: '1' } } } : {}) }, null, 2));
 seedWhatsNewSeen(genieHome);
 writeFileSync(join(genieHome, 'credentials', 'tynn.json'), JSON.stringify({ version: 1, state: 'signed-in', host: 'https://tynn.ai', userId: USER.id, scopes: SCOPES }), { mode: 0o600 });
 
@@ -422,6 +426,7 @@ async function onlyItsUsers() {
     check(await press('[data-council-make]') && Boolean(await seen('[data-council-member]', 60_000)), 'u0-a-council-of-twelve-with-fourteen-subjects', (await textOf('[data-council-missing]')) ?? '');
     const { slug } = (await ev(`window.genieTest.councils.overview()`)).councils[0];
     for (const name of [maker, direct, unread, bystander]) await startAgent(name);
+    await ev((id) => window.genieTest.agents.restart(id, 'graceful').then(() => true), NIGHT);
     const mailOf = async (name) => ((await tool(name, 'agentinbox', { action: 'receive', limit: 100, acknowledge: false })).messages ?? []).length;
     const propose = (packages, title) => tool(maker, 'council', { action: 'propose', project, kind: 'convention', title, summary: 'A letter that cannot be sent is kept and tried again.', approach: 'Keep each letter until the mail server has taken it, and say so where it was written.', subjects: ['mail'], ...packages });
     const unknown = await propose({ packages: ['@example/kit-mial'] }, 'Keep what could not be sent');
@@ -442,6 +447,14 @@ async function onlyItsUsers() {
     check((await mailOf(direct)) > 0 && (await mailOf(bystander)) === 0, 'u7-a-user-got-mail-and-who-does-not-use-it-got-none', `${await mailOf(direct)} and ${await mailOf(bystander)}`);
     check((await ev(`document.querySelectorAll('[data-council-because]').length`)) === 4, 'u8-each-vote-says-why-it-was-asked', `${await ev(() => [...document.querySelectorAll('[data-council-because]')].map((e) => e.textContent).join(' | '))}`);
     await pictures('u3-the-vote-is-open');
+    // NOT ASKED IS NOT SILENT: its agent cannot be started while another holds the only place there.
+    const waits = `[data-council-vote="${AGENTS[through]}"]`;
+    const waiting = await until('the page to say who was not asked yet', () => textOf(`${waits} [data-council-waits]`), 150_000);
+    check(Boolean(waiting?.startsWith('Too many agents are running')) && ((await textOf(waits)) ?? '').includes('Not asked yet') && (await ev(`document.querySelectorAll('[data-council-waits]').length`)) === 1, 'u8b-who-could-not-be-started-is-not-asked-yet-and-the-page-says-why', waiting ?? 'nothing');
+    await pictures('u3b-one-is-not-asked-yet', waits);
+    const keys = genieKeys().length;
+    await ev((id) => Promise.resolve(window.genieTest.stopAgent(id)).then(() => true), NIGHT);
+    check(Boolean(await until('it to be asked', async () => !(await has('[data-council-waits]')), 120_000)) && genieKeys().length === keys + 1, 'u8c-when-the-place-is-free-genie-starts-it-once-and-it-is-asked', `${genieKeys().length - keys} started`);
     // THE FILES CHANGE: nobody kept a list, and the next proposal asks who uses it by then.
     put(bystander, { 'package.json': { name: 'documentation-editor', dependencies: { [MAIL]: '^2.0.0' } } });
     put(direct, { 'package.json': { name: 'shop-front', dependencies: { [BASE]: '^1.0.0' } } });

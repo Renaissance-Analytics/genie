@@ -15,6 +15,8 @@ import { isInstant, validateRecord } from './validate.js';
  *  - an informed member can hold a proposal back and never carry one: its objection blocks under consent and counts
  *    against a majority, its approval adds nothing;
  *  - `unanimous` and `all_required` are by head, so a required member of weight 0 is one of them;
+ *  - a required member that was NEVER ASKED (Tynn #1442) is not silent, whatever counts as silence: the round is not decided
+ *    without it, and when it cannot be asked by the round's first deadline the person decides;
  *  - a quorum or threshold that is a fraction is never less than 1 while there is a required member to meet it.
  */
 
@@ -29,7 +31,11 @@ export interface Seat {
     readonly silence_policy?: SilencePolicy;
     /** This petition's nonce. */
     readonly nonce: string;
-    readonly delivery: 'delivered' | 'unreachable' | 'undelivered';
+    readonly delivery: 'delivered' | 'unreachable' | 'undelivered'
+        /** Its request never reached it, through nothing it did. It is counted as `undelivered`. */
+        | 'not_asked'
+        /** Its workspace hibernates and is not woken for a vote. It is counted as `unreachable`, and decides what a silence does. */
+        | 'asleep';
 }
 
 /**
@@ -49,6 +55,8 @@ export interface Round {
     readonly number: number;
     readonly digest: string;
     readonly closes_at: string;
+    /** Until when a member can be asked; `closes_at` when absent, which moves for one that was asked late. */
+    readonly ask_by?: string;
     readonly extended_until: string | null;
     /** What closed it. A closed round is never weighed again: `tally` gives this back as it is. */
     readonly result: RoundResult | null;
@@ -68,7 +76,7 @@ export interface TallyInput {
 }
 
 export type TallyReason =
-    | 'approved' | 'unopposed' | 'stale_declarations' | 'blocking_objections' | 'not_enough_approval' | 'silence' | 'no_quorum';
+    | 'approved' | 'unopposed' | 'stale_declarations' | 'blocking_objections' | 'not_enough_approval' | 'silence' | 'no_quorum' | 'not_asked';
 
 export interface SeatResult {
     readonly member: string;
@@ -143,17 +151,19 @@ export function tally(input: TallyInput): TallyResult {
     }));
     const ignored = count(rows, input);
     const outcomeOf = (r: Row): Outcome =>
-        r.vote ? r.vote.ballot.verdict : r.delivery !== 'delivered' ? r.delivery : r.invalid ? 'invalid' : 'silent';
+        r.vote ? r.vote.ballot.verdict : r.delivery === 'not_asked' ? 'undelivered' : r.delivery === 'asleep' ? 'unreachable' : r.delivery !== 'delivered' ? r.delivery : r.invalid ? 'invalid' : 'silent';
     const required = rows.filter((r) => r.tier === 'required');
-    const silent = required.filter((r) => !r.vote && workflow.silence_outcomes.includes(outcomeOf(r) as NoVote));
+    const unasked = required.filter((r) => !r.vote && r.delivery === 'not_asked');
+    const silent = required.filter((r) => !r.vote && !unasked.includes(r) && workflow.silence_outcomes.includes(r.delivery === 'asleep' ? 'silent' : (outcomeOf(r) as NoVote)));
+    const tooLate = unasked.length > 0 && ms(now) >= ms(round.ask_by ?? round.closes_at);
 
     if (round.extended_until !== null) {
-        if (ms(now) < ms(round.extended_until) && silent.length) return { status: 'waiting' };
+        if (ms(now) < ms(round.extended_until) && silent.length && !tooLate) return { status: 'waiting' };
     } else if (ms(now) < ms(round.closes_at)) {
         // Under a workflow of the second version nobody waits for one who only watches (Tynn #1442).
         const awaited = workflow.schema === 'council/workflow.v2' && required.length ? required : rows;
-        if (!awaited.length || awaited.some((r) => !r.vote)) return { status: 'waiting' };
-    } else if (silent.length && workflow.extension_hours > 0) {
+        if (!tooLate && (!awaited.length || awaited.some((r) => !r.vote))) return { status: 'waiting' };
+    } else if (silent.length && !unasked.length && workflow.extension_hours > 0) {
         return { status: 'extended', until: instant(ms(now) + workflow.extension_hours * HOUR), silent: silent.map((r) => r.member) };
     }
 
@@ -182,9 +192,11 @@ export function tally(input: TallyInput): TallyResult {
 
     /** The decision, in the spec's order. */
     function decide(): [RoundResult['state'], TallyReason] {
-        if (weighed.stopped) {
+        // Under a majority the missing votes can still turn it; an objection that stops it alone does not wait for them.
+        if (weighed.stopped && (!unasked.length || (workflow.decision_method !== 'majority' && weighed.against))) {
             return [round.number < workflow.rounds ? 'awaiting_revision' : 'escalated', workflow.decision_method === 'consent' ? 'blocking_objections' : 'not_enough_approval'];
         }
+        if (unasked.length) return ['escalated', 'not_asked'];
         if (escalate.length) return ['escalated', 'silence'];
         if (!required.length) {
             if (workflow.unopposed_rule === 'escalate') return ['escalated', 'unopposed'];
@@ -247,7 +259,7 @@ function weigh(rows: readonly Row[], required: readonly Row[], workflow: TallyIn
         below_threshold: below.length, advisory: advisory.length, approve_weight: approve, counted: sum(required.filter((r) => r.vote)), quorum,
         required_weight: requiredWeight, majority_of: majorityOf,
     };
-    return { stopped, weighing, blocking: idsOf(blocking), below_threshold: idsOf(below), advisory: idsOf(advisory), notes: idsOf(notes) };
+    return { stopped, against: against.length > 0, weighing, blocking: idsOf(blocking), below_threshold: idsOf(below), advisory: idsOf(advisory), notes: idsOf(notes) };
 }
 
 /** Gives each seat the ballot that counts, and says why each other ballot does not. */

@@ -179,12 +179,13 @@ const SCHEMA = `
         extended_until TEXT, charter_version INTEGER NOT NULL, workflow_version INTEGER NOT NULL, result TEXT, PRIMARY KEY (council, ref, number));
     CREATE TABLE IF NOT EXISTS petitions (council TEXT NOT NULL, nonce TEXT NOT NULL, ref TEXT NOT NULL, round INTEGER NOT NULL, member TEXT NOT NULL, tier TEXT NOT NULL,
         weight INTEGER NOT NULL, silence_policy TEXT NOT NULL, PRIMARY KEY (council, nonce), UNIQUE (council, ref, round, member));
+    CREATE TABLE IF NOT EXISTS waits (council TEXT NOT NULL, ref TEXT NOT NULL, round INTEGER NOT NULL, member TEXT NOT NULL, because TEXT NOT NULL, PRIMARY KEY (council, ref, round, member));
     CREATE TABLE IF NOT EXISTS ballots (id INTEGER PRIMARY KEY, council TEXT NOT NULL, ref TEXT NOT NULL, round INTEGER NOT NULL, member TEXT NOT NULL, message_id TEXT NOT NULL, received_at TEXT NOT NULL,
         verified INTEGER NOT NULL, record TEXT NOT NULL, UNIQUE (council, message_id));
 `;
 
 interface RoundRow {
-    readonly number: number; readonly digest: string; readonly approach: string; readonly closes_at: string; readonly extended_until: string | null;
+    readonly number: number; readonly digest: string; readonly approach: string; readonly opened_at: string; readonly closes_at: string; readonly extended_until: string | null;
     readonly charter_version: number; readonly workflow_version: number; readonly result: string | null;
 }
 interface SeatRow { readonly nonce: string; readonly member: string; readonly tier: 'required' | 'informed'; readonly weight: number; readonly silence_policy: SilencePolicy }
@@ -262,6 +263,14 @@ function apply(db: DatabaseSync, event: CouncilEvent): void {
         case 'round.extended':
             run('UPDATE rounds SET extended_until = ? WHERE council = ? AND ref = ? AND number = ?', b.until!, council, b.ref!, b.number!);
             break;
+        // Written only of a request that did not reach its member at once (Tynn #1442).
+        case 'request.waits':
+            run('INSERT OR REPLACE INTO waits VALUES (?, ?, ?, ?, ?)', council, b.ref!, b.number!, b.member!, b.because!);
+            break;
+        case 'request.arrived':
+            run('DELETE FROM waits WHERE council = ? AND ref = ? AND round = ? AND member = ?', council, b.ref!, b.number!, b.member!);
+            run('UPDATE rounds SET closes_at = max(closes_at, ?) WHERE council = ? AND ref = ? AND number = ?', b.until!, council, b.ref!, b.number!);
+            break;
         case 'round.closed': {
             const result = b.result! as RoundResult;
             run('UPDATE rounds SET result = ? WHERE council = ? AND ref = ? AND number = ?', json(result), council, b.ref!, b.number!);
@@ -277,7 +286,7 @@ function apply(db: DatabaseSync, event: CouncilEvent): void {
     }
 }
 
-const TABLES: LogTables = { schema: SCHEMA, names: ['councils', 'charters', 'workflows', 'members', 'proposals', 'rounds', 'petitions', 'ballots', 'admissions', 'rulings', 'noted'], apply };
+const TABLES: LogTables = { schema: SCHEMA, names: ['councils', 'charters', 'workflows', 'members', 'proposals', 'rounds', 'petitions', 'waits', 'ballots', 'admissions', 'rulings', 'noted'], apply };
 
 const HOUR = 3_600_000;
 const BASE32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
@@ -315,7 +324,7 @@ export interface Standing {
     readonly seats: readonly { readonly member: string; readonly tier: 'required' | 'informed'; readonly weight: number; readonly vote: SaidVote | null; /** The request has not reached it, and why. */ readonly waits?: Unasked }[];
     /** The rules it was opened under; of now when it had no round. */
     readonly workflow: Workflow; readonly visibility: Charter['ballot_visibility'];
-    readonly blocking: readonly number[]; readonly reason: TallyReason | null; readonly silent: readonly string[];
+    readonly blocking: readonly number[]; readonly reason: TallyReason | null; readonly silent: readonly string[]; /** Why each member that could not be asked was not, when that decided it. */ readonly not_asked: readonly Unasked[];
 }
 
 /** An approval over the members needs a round that closed: its objections are what is acknowledged. */
@@ -345,7 +354,7 @@ interface OnProposal extends NewsOf { readonly proposal: Proposal }
 interface Closed extends OnProposal {
     readonly round: NewsRound; readonly reason: TallyReason;
     /** The objections, when `open`; how many there are in any case. */
-    readonly votes: readonly SaidVote[]; readonly against: number; readonly open: boolean; readonly silent: readonly string[];
+    readonly votes: readonly SaidVote[]; readonly against: number; readonly open: boolean; readonly silent: readonly string[]; readonly not_asked: readonly Unasked[];
 }
 /** One event, for those it is told to (spec §6). */
 export type News =
@@ -362,7 +371,7 @@ interface OwedOf { readonly about: string; readonly council: Council; /** Why th
 /** One thing a person has to decide or read. `about` names it for as long as it is the same thing. */
 export type Owed =
     | (OwedOf & { readonly kind: 'start'; readonly proposal: Proposal })
-    | (OwedOf & { readonly kind: 'escalated' | 'below'; readonly proposal: Proposal; readonly round: number; readonly reason: TallyReason; readonly silent: readonly string[]; readonly blocking: readonly number[]; readonly votes: readonly SaidVote[] })
+    | (OwedOf & { readonly kind: 'escalated' | 'below'; readonly proposal: Proposal; readonly round: number; readonly reason: TallyReason; readonly silent: readonly string[]; readonly not_asked: readonly Unasked[]; readonly blocking: readonly number[]; readonly votes: readonly SaidVote[] })
     | (OwedOf & { readonly kind: 'quorum'; readonly proposal: Proposal; readonly round: number; readonly lapsed: readonly string[]; readonly deadline: string })
     | (OwedOf & { readonly kind: 'member'; readonly member: string; readonly because: string; readonly subjects: readonly (readonly [project: string, subjects: readonly string[]])[]; /** The projects that ask who uses a package, or everyone. */ readonly by_use: readonly string[]; readonly waiting: readonly string[] });
 
@@ -443,14 +452,15 @@ export class CouncilStore {
         const { project, kind } = this.#proposal(council, ref);
         const round = this.#round(council, ref);
         const result = round?.result ? (JSON.parse(round.result) as RoundResult) : null;
-        const cast = round ? this.#ballots(council, ref, round.number).filter((b) => b.verified) : [];
+        const cast = round ? this.#ballots(council, ref, round.number).filter((b) => b.verified) : [], waits = round ? this.#waits(council, ref, round.number) : null;
         return {
             seats: (round ? this.#seats(council, ref, round.number) : []).map(({ member, tier, weight, nonce }) => {
                 const last = cast.filter((b) => b.member === member && b.signed.ballot.nonce === nonce).at(-1);
-                return { member, tier, weight, vote: last ? voteOf(last) : null };
+                const because = last ? undefined : waits?.get(member);
+                return { member, tier, weight, vote: last ? voteOf(last) : null, ...(because ? { waits: because } : {}) };
             }),
             workflow: this.workflow(council, project, kind, round?.workflow_version)!, visibility: this.charter(council, round?.charter_version)!.ballot_visibility,
-            blocking: result?.blocking ?? [], reason: result?.reason ?? null, silent: result?.escalate ?? [],
+            blocking: result?.blocking ?? [], reason: result?.reason ?? null, silent: result?.escalate ?? [], not_asked: this.#notAsked(council, ref, round?.number ?? 0, result),
         };
     }
 
@@ -844,14 +854,65 @@ export class CouncilStore {
     }
 
     /** What was found of the requests of the open round (Tynn #1442). `because`: why one has not reached its member; `at`: when it did, after all. */
-    async noteAsking(_council: string, _ref: string, _found: readonly Found[]): Promise<void> {}
+    noteAsking(council: string, ref: string, found: readonly Found[]): Promise<void> {
+        return this.#log.write((w) => {
+            const round = this.#round(council, ref);
+            if (!round || round.result !== null || this.#proposal(council, ref).state !== 'round_open') return;
+            const waits = this.#waits(council, ref, round.number), seats = this.#seats(council, ref, round.number);
+            for (const f of found) {
+                if (!seats.some((s) => s.member === f.member)) continue;
+                const on = { ref, number: round.number, member: f.member };
+                if ('because' in f) {
+                    if (waits.get(f.member) !== f.because) w.emit('request.waits', council, { ...on, because: f.because });
+                    continue;
+                }
+                // Only one that waited: every other had its time from the start.
+                if (!waits.has(f.member)) continue;
+                const arrived = Math.min(Date.parse(w.at), Math.max(Date.parse(round.opened_at), Date.parse(f.at)));
+                const askBy = this.#askBy(council, ref, round);
+                w.emit('request.arrived', council, { ...on, until: arrived < Date.parse(askBy) ? instant(arrived + Date.parse(askBy) - Date.parse(round.opened_at)) : askBy });
+            }
+        });
+    }
+
+    /**
+     * Those who must vote in the open round and have not, for whoever looks whether their request reached them. `seq`: the event
+     * it was sent for. `waits`: what is written of it now.
+     */
+    awaited(council: string, ref: string): { readonly seq: number; readonly round: number; readonly opened_at: string; readonly ask_by: string; readonly extended: boolean; readonly members: readonly { readonly member: string; readonly waits: Unasked | null }[] } | null {
+        const round = this.#round(council, ref);
+        if (!round || round.result !== null || this.#proposal(council, ref).state !== 'round_open') return null;
+        const waits = this.#waits(council, ref, round.number), cast = this.#ballots(council, ref, round.number);
+        const members = this.#seats(council, ref, round.number)
+            .filter((s) => s.tier === 'required' && !cast.some((b) => b.verified && b.member === s.member && b.signed.ballot.nonce === s.nonce))
+            .map(({ member }) => ({ member, waits: waits.get(member) ?? null }));
+        return { seq: this.#log.lastAt('round.opened', council, { ref, number: round.number })!.seq, round: round.number, opened_at: round.opened_at, ask_by: this.#askBy(council, ref, round), extended: round.extended_until !== null, members };
+    }
+
+    /** The round's first deadline: until then a member can be asked. */
+    #askBy(council: string, ref: string, round: RoundRow): string {
+        const { project, kind } = this.#proposal(council, ref);
+        return instant(Date.parse(round.opened_at) + this.workflow(council, project, kind, round.workflow_version)!.round_hours[round.number - 1]! * HOUR);
+    }
+
+    #waits(council: string, ref: string, round: number): ReadonlyMap<string, Unasked> {
+        return new Map(this.#all<{ member: string; because: Unasked }>('SELECT member, because FROM waits WHERE council = ? AND ref = ? AND round = ? ORDER BY rowid', council, ref, round).map((r) => [r.member, r.because]));
+    }
+
+    /** Why, for each member that could not be asked, in a round that went to the person for that. */
+    #notAsked(council: string, ref: string, round: number, result: RoundResult | null): readonly Unasked[] {
+        if (result?.reason !== 'not_asked') return [];
+        const without = new Set(result.seats.filter((s) => s.tier === 'required' && s.ballot_id === null).map((s) => s.member));
+        return [...this.#waits(council, ref, round)].filter(([member, because]) => without.has(member) && because !== 'asleep').map(([, because]) => because);
+    }
 
     /** `publicKey` null: for a forecast, which takes a ballot's own mark for it. */
     #tallyInput(publicKey: string | null, proposal: Proposal, council: string, round: RoundRow, now: string): TallyInput {
+        const waits = this.#waits(council, proposal.ref, round.number);
         return {
             charter: this.charter(council, round.charter_version)!, workflow: this.workflow(council, proposal.project, proposal.kind, round.workflow_version)!, proposal,
-            round: { number: round.number, digest: round.digest, closes_at: round.closes_at, extended_until: round.extended_until, result: round.result === null ? null : (JSON.parse(round.result) as RoundResult) },
-            seats: this.#seats(council, proposal.ref, round.number).map((s) => ({ ...s, delivery: 'delivered' })),
+            round: { number: round.number, digest: round.digest, closes_at: round.closes_at, ask_by: this.#askBy(council, proposal.ref, round), extended_until: round.extended_until, result: round.result === null ? null : (JSON.parse(round.result) as RoundResult) },
+            seats: this.#seats(council, proposal.ref, round.number).map((s) => { const because = waits.get(s.member); return { ...s, delivery: because === undefined ? 'delivered' : because === 'asleep' ? 'asleep' : 'not_asked' }; }),
             ballots: this.#ballots(council, proposal.ref, round.number).map((b) => ({
                 ballot_id: b.ballot_id, member: b.member, verified: b.verified && (publicKey === null || this.#admitted(publicKey, council, b) !== null), ballot_seq: b.signed.ballot_seq, signed_at: b.signed.signed_at, ballot: b.signed.ballot,
             })),
@@ -1182,7 +1243,7 @@ export class CouncilStore {
                 const result = b.result! as RoundResult;
                 const against = [...new Set([...result.blocking, ...result.notes])];
                 const votes = open ? this.#ballots(id, ref, row.number).filter((c) => against.includes(c.ballot_id)).map(voteOf) : [];
-                const closed = { ...on, round, votes, against: against.length, open, reason: result.reason, silent: open ? result.escalate : [] };
+                const closed = { ...on, round, votes, against: against.length, open, reason: result.reason, silent: open ? result.escalate : [], not_asked: this.#notAsked(id, ref, row.number, result) };
                 if (result.state === 'awaiting_revision') return { ...closed, kind: 'revise', to: to(starter, steward) };
                 if (result.state !== 'escalated' && !result.flags.blocking_below_threshold) return null;
                 const named = this.workflow(id, proposal.project, proposal.kind, row.workflow_version)!.escalate_to.agents ?? [];
@@ -1225,7 +1286,7 @@ export class CouncilStore {
                 const about = (what: string): string => `${ref}/${round.number}/${what}`;
                 if (result && (state === 'escalated' || (result.state === 'approved' && state === 'approved' && result.flags.blocking_below_threshold))) {
                     const kind = state === 'escalated' ? 'escalated' : 'below';
-                    return noted.has(about(kind)) ? [] : [{ ...on, kind, about: about(kind), round: round.number, reason: result.reason, silent: result.escalate, blocking: result.blocking, votes: votes([...new Set([...result.blocking, ...result.notes])]), cannot: kind === 'below' ? null : cannot, at: result.closed_at }];
+                    return noted.has(about(kind)) ? [] : [{ ...on, kind, about: about(kind), round: round.number, reason: result.reason, silent: result.escalate, not_asked: this.#notAsked(council.id, ref, round.number, result), blocking: result.blocking, votes: votes([...new Set([...result.blocking, ...result.notes])]), cannot: kind === 'below' ? null : cannot, at: result.closed_at }];
                 }
                 if (state !== 'round_open' || noted.has(about('quorum'))) return [];
                 const required = this.#seats(council.id, ref, round.number).filter((s) => s.tier === 'required');
