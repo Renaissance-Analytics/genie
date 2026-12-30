@@ -104,3 +104,8 @@ it('letting go of destroying says that data can be lost for good, and each rule 
     expect(LOOSER_WORDS.destroy).toMatch(/without asking you.*lost for good/);
     for (const text of Object.values(LOOSER_WORDS)) expect(text).toContain('without asking you');
 });
+
+it('at the start each kind of step asks the person, a deletion and a price nobody knows too', () => {
+    expect(USUAL.deeds).toEqual(Object.fromEntries(DEEDS.map((deed) => [deed, 'ask'])));
+    expect([USUAL.notKnown, USUAL.over]).toEqual(['ask', { amount: { amount: '0', currency: 'USD' }, then: 'ask' }]);
+});
