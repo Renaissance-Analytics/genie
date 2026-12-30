@@ -20,6 +20,13 @@ export const REST_MS = 2 * 60_000;
 export const UNREAD_MS = 10 * 60_000;
 /** Something Genie cannot see (a test run, an agent on another computer), with no time given. */
 export const OUTSIDE_MS = 30 * 60_000;
+/**
+ * A LOOK THAT NEEDS MORE STEPS THAN THIS IS DECIDED BY THE SECOND RULE (Tynn #1629). The first one follows every way through the waits: the
+ * right thing among a few, and without end when many agents all wrote to each other. Six that all wait for each other need 1,950.
+ */
+export const MOST_STEPS = 20_000;
+/** The first rule decides again once a look needs no more than this: not at every small change around the border. */
+export const FEW_STEPS = 5_000;
 /** Never looked at again sooner than this. */
 const LOOK_MS = 1_000;
 /** A silence of this length ends an exchange: whoever writes next opens a new one. */
@@ -155,9 +162,74 @@ export interface AgentWaitsPorts {
     readonly resume: (id: string) => void;
     /** What its page says changed. */
     readonly changed?: ((id: string) => void) | undefined;
+    /** Which rule decides from now on; counts only. */
+    readonly log?: ((line: string) => void) | undefined;
+}
+
+/** The parts of a graph in which each reaches each other, those that lead nowhere further first (Tarjan). */
+function parts<T>(ids: readonly T[], next: (id: T) => readonly T[]): T[][] {
+    const at = new Map<T, number>(), low = new Map<T, number>(), open: T[] = [], isOpen = new Set<T>(), out: T[][] = [];
+    const visit = (id: T): void => {
+        at.set(id, at.size); low.set(id, at.get(id)!); open.push(id); isOpen.add(id);
+        for (const o of next(id)) {
+            if (!at.has(o)) { visit(o); low.set(id, Math.min(low.get(id)!, low.get(o)!)); } else if (isOpen.has(o)) low.set(id, Math.min(low.get(id)!, at.get(o)!));
+        }
+        if (low.get(id) !== at.get(id)) return;
+        const part = open.splice(open.indexOf(id));
+        for (const o of part) isOpen.delete(o);
+        out.push(part);
+    };
+    for (const id of ids) if (!at.has(id)) visit(id);
+    return out;
+}
+
+/** `me` and those on a way from `b` back to it. */
+function around(b: Node, below: readonly Node[], me: string): Set<string> {
+    const on = new Set(below.filter((n) => n.circle));
+    for (let more = on.size > 0; more;) { more = false; for (const n of below) if (!on.has(n) && n.on.some((o) => on.has(o))) { on.add(n); more = true; } }
+    return new Set([me, ...(on.has(b) ? [...on].map((n) => n.id) : [])]);
+}
+
+/** One way from `n` back to the one that asks, by the waits nobody was told of. */
+function way(n: Node, seen: Set<Node>): string[] | null {
+    seen.add(n);
+    if (n.tells) for (const o of [...n.untold].reverse()) {
+        const further = !o.circle || seen.has(o) ? null : way(o, seen);
+        if (further !== null) return [n.id, ...further];
+    }
+    return n.back ? [n.id] : null;
 }
 
 type Judged = { readonly is: 'works' | 'asks' } | { readonly is: 'soon'; readonly at: number } | { readonly is: 'over'; readonly why: OverWhy; readonly circle?: readonly string[] };
+
+/** One look: what each agent waits for and how it stands, read once, however many wait for it (Tynn #1629). */
+interface Look { readonly waiters: ReadonlySet<string>; readonly waits: Map<string, readonly Wait[]>; readonly helper: Map<string, HelperAt> }
+
+/** An agent at rest that somebody waits for, in one look, as the one that asks sees it. */
+interface Node {
+    readonly id: string;
+    /** Its rest, as the one that asks sees it. */
+    readonly seen: string;
+    /** It can be told that a wait of its own is over. */
+    readonly tells: boolean;
+    /** The wait of its own goes on, or it hears that it ended whatever way leads here. */
+    busy: boolean;
+    /** Those at rest that it waits for and that have its mail; not the one that asks. */
+    readonly on: Node[];
+    /** The same without those it was told of. */
+    readonly untold: Node[];
+    /** Those at rest that have not taken its mail. */
+    readonly unread: Node[];
+    /** It waits for the one that asks, and was not told. */
+    back: boolean;
+    /** What was found from one that is waited for, `at` it: they are found anew from each. */
+    at: Node | null;
+    by: Node | null;
+    /** Those that wait for it, of the ones found with it. */
+    ups: Node[];
+    works: boolean;
+    circle: boolean;
+}
 
 export class AgentWaits {
     readonly #ports: AgentWaitsPorts;
@@ -168,6 +240,8 @@ export class AgentWaits {
     readonly #over = new Set<string>();
     #words = new Map<string, string>();
     #timer: (() => void) | null = null;
+    /** The second rule decides. */
+    #second = false;
 
     constructor(ports: AgentWaitsPorts) { this.#ports = ports; }
 
@@ -177,10 +251,60 @@ export class AgentWaits {
     /** What its page says while it waits. */
     words(id: string): string | null { return this.#words.get(id) ?? null; }
 
-    read(id: string, waiters: readonly string[] = this.#ports.waiters()): Reading {
+    read(id: string): Reading {
+        const look = this.#look();
+        if (!this.#second) this.#choose([id], look);
+        return this.#read(id, look);
+    }
+
+    /** Which rule decides this look, before anything in it is judged: one for all its answers. */
+    #choose(ids: readonly string[], look: Look): void {
+        const most = this.#second ? FEW_STEPS : MOST_STEPS, steps = this.#steps(ids, look, most);
+        if (steps > most === this.#second) return;
+        this.#second = !this.#second;
+        const waits = [...look.waits.values()].reduce((n, w) => n + w.length, 0);
+        this.#ports.log?.(`waits decided by the ${this.#second ? 'second' : 'first'} rule: agents=${look.waits.size} waits=${waits} steps${this.#second ? '>' : '='}${this.#second ? most : steps}`);
+    }
+
+    /** How many waits the first rule judges at most, whatever it finds; counted no further than one over `most`. */
+    #steps(ids: readonly string[], look: Look, most: number): number {
+        const path = new Set<string>(), further = new Map<string, readonly { readonly on: string; readonly goes: boolean }[]>();
+        const of = (id: string): readonly { readonly on: string; readonly goes: boolean }[] => {
+            let f = further.get(id);
+            if (f === undefined) further.set(id, f = this.#waits(id, look).flatMap((w) => (w.on === null || w.onlyWhileItWorks ? [] : [{ on: w.on, goes: w.read && this.#helper(w.on, look) === 'rests' }])));
+            return f;
+        };
+        let n = 0;
+        const go = (id: string): void => {
+            path.add(id);
+            for (const w of of(id)) {
+                if (path.has(w.on)) continue;
+                n += 1;
+                if (n > most) break;
+                if (w.goes) go(w.on);
+            }
+            path.delete(id);
+        };
+        for (const id of ids) if (n <= most) go(id);
+        return n;
+    }
+
+    #look(): Look { return { waiters: new Set(this.#ports.waiters()), waits: new Map(), helper: new Map() }; }
+    #waits(id: string, look: Look): readonly Wait[] {
+        let w = look.waits.get(id);
+        if (w === undefined) look.waits.set(id, w = this.#ports.waits(id));
+        return w;
+    }
+    #helper(id: string, look: Look): HelperAt {
+        let h = look.helper.get(id);
+        if (h === undefined) look.helper.set(id, h = this.#ports.helper(id));
+        return h;
+    }
+
+    #read(id: string, look: Look): Reading {
         const now = this.#ports.now(), ended: Array<{ wait: Wait; why: OverWhy; circle?: readonly string[] | undefined }> = [], on: string[] = [];
-        let again = Infinity, outside: string | null = null;
-        for (const wait of this.#ports.waits(id)) {
+        let again = Infinity, outside: string | null = null, nodes: ReadonlyMap<string, Node> | null = null;
+        for (const wait of this.#waits(id, look)) {
             if (wait.on === null) {
                 const until = wait.until ?? wait.since + OUTSIDE_MS;
                 if (until > now) { again = Math.min(again, until); on.push(wait.what!); } else outside = wait.what;
@@ -188,7 +312,7 @@ export class AgentWaits {
             }
             const name = this.#ports.name(wait.on);
             if (wait.onlyWhileItWorks) { if (this.#inItsTurn(wait)) { on.push(name); again = Math.min(again, now + REST_MS); } continue; }
-            const j = this.#judge(wait, [id], waiters);
+            const j = this.#second ? this.#judge(wait, id, look, () => (nodes ??= this.#nodes(id, look))) : this.#follow(wait, [id], look);
             // Told of it before: only its work keeps this one waiting.
             if (wait.told) { if (j.is === 'works' || j.is === 'asks') { on.push(name); again = Math.min(again, now + REST_MS); } continue; }
             if (j.is === 'over') { ended.push({ wait, why: j.why, circle: j.circle?.filter((c) => c !== id).map((c) => this.#ports.name(c)) }); continue; }
@@ -206,8 +330,9 @@ export class AgentWaits {
         return false;
     }
 
-    #judge(wait: Wait, path: readonly string[], waiters: readonly string[]): Judged {
-        const b = wait.on!, at = this.#ports.helper(b), now = this.#ports.now();
+    /** The first rule: every way through the waits. */
+    #follow(wait: Wait, path: readonly string[], look: Look): Judged {
+        const b = wait.on!, at = this.#helper(b, look), now = this.#ports.now();
         const seen = `${path[0]!} ${b}`;
         if (at !== 'rests') this.#rest.delete(seen);
         if (at === 'works' || at === 'asks') return { is: at };
@@ -218,42 +343,141 @@ export class AgentWaits {
         // It waits itself: it works as long as that goes on, and when that ends it hears of it first. Its rest begins after that.
         const goesOn = (): Judged => { this.#rest.delete(seen); return { is: 'works' }; };
         let circle: readonly string[] | null = null;
-        for (const w of this.#ports.waits(b)) {
+        for (const w of this.#waits(b, look)) {
             if (w.on === null) { if ((w.until ?? w.since + OUTSIDE_MS) > now) return goesOn(); continue; }
             if (w.onlyWhileItWorks) { if (this.#inItsTurn(w)) return goesOn(); continue; }
             const back = path.indexOf(w.on);
             if (back >= 0) { if (!w.told) circle = [...path.slice(back), b]; continue; }
-            const further = this.#judge(w, [...path, b], waiters);
+            const further = this.#follow(w, [...path, b], look);
             if (further.is === 'works' || further.is === 'asks') return goesOn();
-            if (!w.told && waiters.includes(b)) { if (further.is !== 'over' || further.why !== 'circle') return goesOn(); circle = further.circle ?? null; }
+            if (!w.told && look.waiters.has(b)) { if (further.is !== 'over' || further.why !== 'circle') return goesOn(); circle = further.circle ?? null; }
         }
         const since = this.#rest.get(seen)?.since ?? now;
         this.#rest.set(seen, { on: b, since });
         const over = since + REST_MS <= now;
         if (circle !== null && circle.includes(path[0]!)) {
             // Nobody in it works. The one that waits longest hears of it, and goes on for all of them.
-            const first = [...circle].map((id) => ({ id, since: Math.min(...this.#ports.waits(id).filter((w) => w.on !== null && circle!.includes(w.on) && !w.told).map((w) => w.since)) }))
-                .sort((x, y) => x.since - y.since || (x.id < y.id ? -1 : 1))[0]!.id;
-            if (first !== path[0] && waiters.includes(first)) return { is: 'works' };
+            const first = this.#first(new Set(circle), look);
+            if (first !== path[0] && look.waiters.has(first)) return { is: 'works' };
             if (over) return { is: 'over', why: 'circle', circle };
         }
         return over ? { is: 'over', why: 'rest' } : { is: 'soon', at: since + REST_MS };
+    }
+
+    /** Who of those that wait for each other waits longest. */
+    #first(circle: ReadonlySet<string>, look: Look): string {
+        return [...circle].map((id) => ({ id, since: Math.min(...this.#waits(id, look).filter((w) => w.on !== null && circle.has(w.on) && !w.told).map((w) => w.since)) }))
+            .sort((x, y) => x.since - y.since || (x.id < y.id ? -1 : 1))[0]!.id;
+    }
+
+    /** The second rule: the same questions, each agent looked at once for each that asks. */
+    #judge(wait: Wait, me: string, look: Look, nodes: () => ReadonlyMap<string, Node>): Judged {
+        const b = wait.on!, at = this.#helper(b, look), now = this.#ports.now(), seen = `${me} ${b}`;
+        if (at !== 'rests') this.#rest.delete(seen);
+        if (at === 'works' || at === 'asks') return { is: at };
+        if (FOR_GOOD.includes(at)) return { is: 'over', why: at as OverWhy };
+        // Its mail is on its way to it, and starts it.
+        if (!wait.read) return wait.since + UNREAD_MS > now ? { is: 'soon', at: wait.since + UNREAD_MS } : { is: 'over', why: 'unread' };
+        if (at !== 'rests') return { is: 'over', why: at as OverWhy };
+        // It waits itself: it works as long as that goes on, and when that ends it hears of it first. Its rest begins after that.
+        const node = nodes().get(b)!, below = this.#below(node);
+        if (node.works) return { is: 'works' };
+        // Nobody in a circle works. The one that waits longest hears of it, and goes on for all of them.
+        const circle = around(node, below, me);
+        if (circle.size > 1) {
+            const first = this.#first(circle, look);
+            if (first !== me && look.waiters.has(first)) return { is: 'works' };
+        }
+        const since = this.#rest.get(seen)!.since;
+        if (since + REST_MS > now) return { is: 'soon', at: since + REST_MS };
+        return node.circle ? { is: 'over', why: 'circle', circle: [me, ...way(node, new Set()) ?? [b]] } : { is: 'over', why: 'rest' };
+    }
+
+    /** Everybody at rest whom `me` waits for, itself or through others. Each is read once, however many ways lead to it. */
+    #nodes(me: string, look: Look): ReadonlyMap<string, Node> {
+        const now = this.#ports.now(), all = new Map<string, Node>();
+        const nodeOf = (id: string): Node => {
+            let n = all.get(id);
+            if (n === undefined) all.set(id, n = { id, seen: `${me} ${id}`, tells: look.waiters.has(id), busy: false, on: [], untold: [], unread: [], back: false, at: null, by: null, ups: [], works: false, circle: false });
+            return n;
+        };
+        for (const w of this.#waits(me, look)) if (w.on !== null && !w.onlyWhileItWorks && w.read && this.#helper(w.on, look) === 'rests') nodeOf(w.on);
+        // A map goes on over what is added to it meanwhile.
+        for (const node of all.values()) for (const w of this.#waits(node.id, look)) {
+            if (w.on === null) { if ((w.until ?? w.since + OUTSIDE_MS) > now) node.busy = true; continue; }
+            if (w.onlyWhileItWorks) { if (this.#inItsTurn(w)) node.busy = true; continue; }
+            if (w.on === node.id) continue;
+            if (w.on === me) { if (!w.told) node.back = true; continue; }
+            const at = this.#helper(w.on, look);
+            if (at !== 'rests') { if (at === 'works' || at === 'asks' || (!w.told && node.tells)) node.busy = true; continue; }
+            if (w.read) { node.on.push(nodeOf(w.on)); if (!w.told) node.untold.push(nodeOf(w.on)); } else if (!w.told && node.tells) node.unread.push(nodeOf(w.on));
+        }
+        return all;
+    }
+
+    /**
+     * Which of `b` and those it waits for work all the same: the wait of its own goes on, or it hears before `me` that it ended. One that
+     * every way from `b` leads through is asked already when its turn comes: a wait for it says nothing new.
+     */
+    #below(b: Node): readonly Node[] {
+        const now = this.#ports.now(), below = [b];
+        b.at = b; b.by = null; b.ups = [];
+        for (const n of below) {
+            n.works = n.busy; n.circle = false;
+            for (const o of n.on) {
+                if (o.at !== b) { o.at = b; o.by = n; o.ups = []; below.push(o); }
+                o.ups.push(n);
+            }
+        }
+        /** A way from `b` to `n` that does not lead through `o`. */
+        const around = (n: Node, o: Node): boolean => {
+            let up: Node | null = n;
+            while (up !== null && up !== o) up = up.by;
+            if (up === null) return true;
+            if (o === b) return false;
+            const seen = new Set([o, b]);
+            for (const x of seen) if (x !== o) for (const y of x.on) { if (y === n) return true; seen.add(y); }
+            return false;
+        };
+        const spread = (from: Node[]): void => { for (const n of from) for (const up of n.ups) if (!up.works) { up.works = true; from.push(up); } };
+        const over = (n: Node): boolean => { const r = this.#rest.get(n.seen); return r !== undefined && r.since + REST_MS <= now; };
+        spread(below.filter((n) => n.works));
+        // Its mail lies there unread, or the other one has not rested long enough: it hears of that first.
+        if (!b.works) for (const n of below) if (!n.works && (n.unread.some((o) => around(n, o)) || (n.tells && n.untold.some((o) => !over(o) && around(n, o))))) { n.works = true; spread([n]); if (b.works) break; }
+        // Of the others, one that can be told hears first, unless all it waits for ends at `me`. From the ends inwards.
+        if (!b.works) {
+            const further = new Map<Node, Node[]>();
+            for (const n of below) further.set(n, n.tells ? n.untold.filter((o) => around(n, o)) : []);
+            for (const part of parts(below.filter((n) => !n.works), (n) => further.get(n)!.filter((o) => !o.works))) {
+                const out = part.flatMap((n) => further.get(n)!.filter((o) => !part.includes(o))), back = part.some((n) => n.back);
+                if (part.length === 1 && out.length === 0) { part[0]!.circle = back; continue; }
+                if ((back || out.length > 0) && out.every((o) => o.circle && !o.works)) { for (const n of part) n.circle = true; continue; }
+                for (const n of part) n.works = true;
+                spread([...part]);
+            }
+        }
+        for (const n of below) if (n.works) this.#rest.delete(n.seen); else if (!this.#rest.has(n.seen)) this.#rest.set(n.seen, { on: n.id, since: now });
+        return below;
     }
 
     /** Look at everybody who waits: after a change, and when a time has come. */
     check(): void {
         this.#timer?.();
         this.#timer = null;
-        for (const [seen, { on }] of [...this.#rest]) if (this.#ports.helper(on) !== 'rests') this.#rest.delete(seen);
-        const waiters = this.#ports.waiters(), words = new Map<string, string>();
+        const look = this.#look(), words = new Map<string, string>();
+        this.#choose([...look.waiters], look);
+        for (const [seen, { on }] of [...this.#rest]) if (this.#helper(on, look) !== 'rests') this.#rest.delete(seen);
         let next = Infinity;
-        for (const id of [...this.#kept]) if (!waiters.includes(id)) this.#kept.delete(id);
-        for (const id of waiters) {
-            const r = this.read(id, waiters);
+        for (const id of [...this.#kept]) if (!look.waiters.has(id)) this.#kept.delete(id);
+        // One that was given something stands otherwise from then on.
+        const given = (id: string): void => { look.waits.delete(id); look.helper.delete(id); };
+        for (const id of look.waiters) {
+            const r = this.#read(id, look);
             if (r.state === 'quiet') { this.#kept.add(id); words.set(id, r.words); next = Math.min(next, r.again); continue; }
-            if (r.state === 'none') { if (this.#kept.delete(id)) this.#ports.resume(id); continue; }
+            if (r.state === 'none') { if (this.#kept.delete(id)) { this.#ports.resume(id); given(id); } continue; }
             if (!this.#ports.tell(id, overText(r.ended.map((e) => ({ name: this.#ports.name(e.wait.on!), why: e.why, circle: e.circle }))))) { this.#kept.add(id); next = Math.min(next, this.#ports.now() + REST_MS); continue; }
             for (const e of r.ended) this.#ports.markTold(id, e.wait);
+            given(id);
             this.#kept.delete(id);
         }
         const before = this.#words;

@@ -143,6 +143,7 @@ export function wireHostPlanKeepalive(p: {
         },
         resume: (id) => { keepalive.turnEnded(id); },
         changed: (id) => { p.waitingChanged?.(id as AgentId); },
+        log: p.log,
     });
     const read = (id: string): KeepGoingState | null => {
         const s = plain(id);
