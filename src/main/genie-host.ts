@@ -276,6 +276,7 @@ import { ComplianceAsking } from './compliance-asking.js';
 import { ComplianceFiles } from './compliance-files.js';
 import { ComplianceHeld } from './compliance-held.js';
 import { HeldMail, toInbox } from './compliance-mail.js';
+import { reviewerOf } from '../core/compliance/review-rules.js';
 import { ComplianceHost } from './compliance-host.js';
 import { ComplianceRuns } from './compliance-runs.js';
 import { repoPlaces } from './repo-places.js';
@@ -1869,8 +1870,8 @@ async function main(): Promise<void> {
     const complianceDoor = new ComplianceFiles({ held: complianceHeld, mail: complianceMail, isPrivate: async (owner, repo) => githubAccountNow?.repoIsPrivate(owner, repo) ?? null });
     const complianceRuns = new ComplianceRuns({ file: join(home, 'compliance-runs.json'), log: say });
     const compliance = new ComplianceHost({ folderOf: (workspaceId) => hostRegistry.workspace(workspaceId)?.path ?? null, files: complianceDoor, flows: () => flowsService.builtins(), runs: complianceRuns,
-        // A review a person starts goes to the workspace's agent: its default, else its first.
-        agentFor: (workspaceId) => { const id = hostRegistry.defaultAgentOf(workspaceId); const agent = id === null ? undefined : hostRegistry.find(id); return agent ? { id: agent.id, name: agent.name } : null; } });
+        // A review a person starts goes to the workspace's default agent, or to its first that can do one on this system.
+        agentFor: (workspaceId) => reviewerOf(hostRegistry.defaultAgentOf(workspaceId), hostRegistry.listAgents().filter((a) => a.workspaceId === workspaceId), process.platform) });
     // What the repo does not answer about what applies is asked of the person, as the running agent's question (Tynn #515).
     const complianceAsking = new ComplianceAsking({ compliance, folderOf: (workspaceId) => hostRegistry.workspace(workspaceId)?.path ?? null, attention: own.attention, tell: complianceTell, file: join(home, 'compliance-questions.json'), log: say });
     // Whether this machine is locked (Tynn #1351): kept here, so a device paired by PIN, which Tynn knows nothing of, stays out too.
