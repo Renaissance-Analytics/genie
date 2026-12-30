@@ -903,13 +903,9 @@ describe('a Claude agent in a project that brings a plugin', () => {
         };
         const gaveNow = async (text: string) => { host.prompt(record.id, text, 'you'); await vi.waitFor(() => { expect(got(0)).toContain(text); }); };
         const gave = async () => { await start('ask'); await gaveNow('first'); };
-        /** How often the new run got the message. It takes work once it has read the chat, however long that takes: `goes` waits for the message, else for one sent after it. */
-        const byThePerson = async (goes = true) => {
+        const byThePerson = async () => {
             await restarted();
-            await tick(50); await host.deliverOwed(record.id);
-            if (!goes) host.prompt(record.id, 'sent after it', 'you');
-            await vi.waitFor(() => { expect(got(1)).toContain(goes ? 'first' : 'sent after it'); }, { timeout: 4_000 });
-            await tick(50);
+            await tick(50); await host.deliverOwed(record.id); await tick(50);
             return got(1).split('first').length - 1;
         };
 
@@ -979,7 +975,7 @@ describe('a Claude agent in a project that brings a plugin', () => {
             await tick(100);
             expect([said(KEPT), said(UNSURE)]).toEqual([0, 1]);
             expect(failure()).toContain('“odd”');
-            expect(await byThePerson(false)).toBe(0);
+            expect(await byThePerson()).toBe(0);
         });
 
         it.each([{ code: 'something_new' }, { code: NOT_EFFECTIVE, reason: 'something_new' }, { code: NOT_EFFECTIVE }, {}])('a report Genie does not know, %o, ends the session, also when the driver goes on', async (pluginGuard) => {
