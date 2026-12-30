@@ -134,8 +134,8 @@ describe('removing', () => {
 
 describe('what comes over the protocol', () => {
     it('only whole requests are taken; nothing that is not named goes on', () => {
-        expect(serverFieldsOf({ name: 'A', address: 'b', key: 'c', context: 5, atOnce: 2, stopAfterMs: null, hasKey: true, id: 'x' })).toEqual({ name: 'A', address: 'b', key: 'c', context: 5, atOnce: 2, stopAfterMs: null });
-        for (const wrong of [null, 'a', [], { name: 5 }, { address: {} }, { key: 1 }, { context: '5' }, { atOnce: null }, { stopAfterMs: 'never' }]) expect(serverFieldsOf(wrong), JSON.stringify(wrong)).toBeNull();
+        expect(serverFieldsOf({ name: 'A', address: 'b', key: 'c', context: 5, atOnce: 2, stopAfterMs: null, unloadAfterMs: null, hasKey: true, id: 'x' })).toEqual({ name: 'A', address: 'b', key: 'c', context: 5, atOnce: 2, stopAfterMs: null, unloadAfterMs: null });
+        for (const wrong of [null, 'a', [], { name: 5 }, { address: {} }, { key: 1 }, { context: '5' }, { atOnce: null }, { stopAfterMs: 'never' }, { unloadAfterMs: '5' }]) expect(serverFieldsOf(wrong), JSON.stringify(wrong)).toBeNull();
         expect(serverActOf({ kind: 'check', id: 'x', model: MODEL, more: 1 })).toEqual({ kind: 'check', id: 'x', model: MODEL, second: false });
         for (const wrong of [null, {}, { kind: 'check', id: 'x' }, { kind: 'look' }, { kind: 'add', id: 'x' }, { kind: 'remove', id: '' }]) expect(serverActOf(wrong), JSON.stringify(wrong)).toBeNull();
     });

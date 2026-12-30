@@ -7,11 +7,11 @@ import { FarLmStudio } from '../src/main/lmstudio-far.js';
 
 const MODEL = 'maker/one', OTHER = 'maker/two', WANT = 65_536, KEY = ['made', 'up', 'key'].join('-');
 interface Loaded { id: string; context: number }
-let models: Map<string, Loaded[]>, asked: { what: string; body: Record<string, unknown> | null; auth: string | undefined }[], most: number, wrong: boolean, down: boolean, server: Server, address: string;
+let models: Map<string, Loaded[]>, asked: { what: string; body: Record<string, unknown> | null; auth: string | undefined }[], most: number, wrong: boolean, down: boolean, old: boolean, server: Server, address: string;
 const loads = (): unknown[] => asked.filter((a) => a.what === 'POST /api/v1/models/load').map((a) => a.body);
 const far = (key?: string): FarLmStudio => new FarLmStudio({ address, ...(key === undefined ? {} : { key }) });
 beforeEach(async () => {
-    models = new Map([[MODEL, []], [OTHER, []]]); asked = []; most = Infinity; wrong = false; down = false;
+    models = new Map([[MODEL, []], [OTHER, []]]); asked = []; most = Infinity; wrong = false; down = false; old = false;
     server = createServer((req, res) => {
         let text = '';
         req.on('data', (c: Buffer) => { text += c.toString(); });
@@ -21,6 +21,7 @@ beforeEach(async () => {
             if (down) { res.destroy(); return; }
             if (req.url === '/api/v1/models') { say(200, { models: [...models].map(([key, list]) => ({ key, type: 'llm', size_bytes: 5_000, loaded_instances: list.map((c) => ({ id: c.id, config: { context_length: c.context } })) })) }); return; }
             if (req.url !== '/api/v1/models/load') { say(200, { error: 'Unexpected endpoint' }); return; }
+            if (old && body && 'ttl_seconds' in body) { say(400, { error: { type: 'invalid_request', message: "Unrecognized key(s) in object: 'ttl_seconds'", code: 'unrecognized_keys' } }); return; }
             const name = String(body?.['model']), list = models.get(name), context = Number(body?.['context_length']);
             if (!list) { say(404, { error: { type: 'model_not_found', message: 'Not found' } }); return; }
             if (wrong) { say(500, { error: { type: 'model_load_failed', message: 'Error: the engine ended' } }); return; }
@@ -109,5 +110,29 @@ describe('"Load and check"', () => {
         most = 0;
         expect(await far().check(MODEL, WANT, { second: false })).toMatchObject({ ok: false, why: 'room', fits: null });
         expect(loads().length).toBeLessThan(20);
+    });
+});
+
+describe('how long a copy stays without work', () => {
+    const idle = (unloadAfterMs: number | null): FarLmStudio => new FarLmStudio({ address, unloadAfterMs });
+
+    it('the person typed a time: LM Studio is told with the load, in its own seconds; without one nothing is said', async () => {
+        await idle(30 * 60_000).beforeTurn(MODEL, WANT); models.set(MODEL, []); await idle(null).beforeTurn(MODEL, WANT);
+        expect(loads()).toEqual([{ model: MODEL, context_length: WANT, ttl_seconds: 1_800 }, { model: MODEL, context_length: WANT }]);
+    });
+
+    it('an LM Studio that does not know the word loads it all the same', async () => {
+        old = true;
+        expect(await idle(60_000).beforeTurn(MODEL, WANT)).toMatchObject({ ok: true });
+        expect(loads()).toHaveLength(2);
+    });
+
+    it('what was loaded only to find the largest that fits goes by itself a minute later', async () => {
+        most = 20_000;
+        await idle(null).check(MODEL, WANT, { second: false });
+        const [first, ...tries] = loads() as { ttl_seconds?: number }[];
+        expect(first).not.toHaveProperty('ttl_seconds');
+        expect(tries.length).toBeGreaterThan(0);
+        expect(tries.every((l) => l.ttl_seconds === 60)).toBe(true);
     });
 });

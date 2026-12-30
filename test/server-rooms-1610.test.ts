@@ -27,6 +27,7 @@ class Fake {
     max = 262_144; deaf = false;
     /** These get no answer. */
     hang: RegExp | null = null;
+    ttl: number | undefined;
     server!: Server; address = '';
     constructor(private readonly kind: 'ollama' | 'lmstudio') {}
     async start(): Promise<this> {
@@ -34,14 +35,14 @@ class Fake {
             let body = '';
             req.on('data', (c: Buffer) => { body += c.toString(); });
             req.on('end', () => {
-                const b = (body === '' ? {} : JSON.parse(body)) as { model?: string; from?: string; parameters?: { num_ctx: number }; context_length?: number; input?: unknown };
+                const b = (body === '' ? {} : JSON.parse(body)) as { model?: string; from?: string; parameters?: { num_ctx: number }; context_length?: number; ttl_seconds?: number; input?: unknown };
                 const say = (it: unknown, status = 200): void => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(it)); }, call = `${req.method} ${req.url}`;
                 this.asked.push({ what: call, model: b.model ?? '', auth: req.headers.authorization });
                 if (this.hang?.test(call)) return;
                 if (call === 'POST /v1/responses') { say({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: this.deaf ? 'I do not know.' : /heron-[0-9]+/.exec(JSON.stringify(b.input))?.[0] ?? '' }] }] }); return; }
                 if (this.kind === 'lmstudio') {
                     if (call === 'GET /api/v1/models') say({ models: [{ key: MODEL, type: 'llm', size_bytes: 5_000, max_context_length: this.max, loaded_instances: this.loaded.map((c) => ({ id: c.id, config: { context_length: c.context } })) }] });
-                    else if (call === 'POST /api/v1/models/load') { this.loaded.push({ id: this.loaded.length === 0 ? MODEL : `${MODEL}:${this.loaded.length + 1}`, context: b.context_length! }); say({ status: 'loaded' }); }
+                    else if (call === 'POST /api/v1/models/load') { this.ttl = b.ttl_seconds; this.loaded.push({ id: this.loaded.length === 0 ? MODEL : `${MODEL}:${this.loaded.length + 1}`, context: b.context_length! }); say({ status: 'loaded' }); }
                     else say({ error: 'Unexpected endpoint' });
                     return;
                 }
@@ -197,4 +198,10 @@ describe('called off while it loads', () => {
         expect((await going).ok).toBe(false);
         expect(fake.did('responses')).toEqual([]);
     });
+});
+
+it('the time a copy stays in LM Studio without work is the one the person typed for that server', async () => {
+    const fake = await new Fake('lmstudio').start(), one = await saved(fake, { unloadAfterMs: 600_000 });
+    await rooms().beforeTurn(one.id, MODEL);
+    expect(fake.ttl).toBe(600);
 });

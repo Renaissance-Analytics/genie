@@ -28,7 +28,7 @@ afterEach(() => { rmSync(folder, { recursive: true, force: true }); });
 describe('adding one', () => {
     it('is kept with options that work, and is there after a restart', async () => {
         const one = await added(servers());
-        expect(one).toEqual({ id: expect.any(String), name: 'Studio machine', address: STUDIO, hasKey: false, context: 65_536, atOnce: 1, stopAfterMs: null });
+        expect(one).toEqual({ id: expect.any(String), name: 'Studio machine', address: STUDIO, hasKey: false, context: 65_536, atOnce: 1, stopAfterMs: null, unloadAfterMs: null });
         expect(servers().all).toEqual([one]);
         expect(secrets.size).toBe(0);
     });
