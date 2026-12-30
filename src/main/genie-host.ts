@@ -4512,6 +4512,8 @@ async function main(): Promise<void> {
             await gappServer?.close().catch(() => undefined);
             await takeOverFilesGone();
             // After every door mail comes in by, and before the next host may open it (Tynn #1257).
+            // A step of its own: on a slow disk its copy takes a while, and the launcher ends a host that stands still in one (Tynn #1577).
+            stopping.step('mail');
             await own.inbox.close();
             // What is still being saved lands before this host ends itself (Tynn #1397): a phone's last connection, a renewed sign-in.
             stopping.step('saves');
