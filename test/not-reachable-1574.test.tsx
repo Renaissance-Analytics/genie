@@ -83,8 +83,17 @@ describe('the list', () => {
     });
     it('CONTROL: connected, or shared with you, is as it was', () => {
         expect(row({ online: true }).text).toBe('Loft PC Open');
-        expect(row({ mine: false }).text).toBe('Shared with you Loft PC Open');
-        expect(row({ mine: false }).html).not.toContain('data-not-reachable');
+        expect(row({ mine: false, online: true }).text).toBe('Shared with you Loft PC Open');
+        expect(row({ mine: false, online: true }).html).not.toContain('data-not-reachable');
+    });
+    it('shared with you: the mark of one that is off, and no Open, only when it is known to be off; never why', () => {
+        const off = row({ mine: false, online: false, notReachable: 'signed_out' });
+        expect(off.html).toContain('data-online="offline"');
+        expect(off.text).toBe('Shared with you Loft PC cannot be opened now');
+        expect(off.html).not.toContain('data-not-reachable');
+        const unknown = row({ mine: false, online: null });
+        expect(unknown.html).toContain('data-online="unknown"');
+        expect(unknown.text).toBe('Shared with you Loft PC Open');
     });
 });
 

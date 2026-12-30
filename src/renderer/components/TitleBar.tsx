@@ -138,7 +138,7 @@ export interface TitleBarProps {
      * beside the workstation name, so they are on every view. A workspace-share window has none. Absent = no pills.
      */
     accountPills?: RateLimitPillsProps | undefined;
-    /** Remote access is off here and the person was never asked (Tynn #1550): opens the offer. Absent = answered, or nothing to offer. */
+    /** This machine cannot be reached (Tynn #1550): opens the offer, or why not. Absent = it can, or the person chose to leave it off. */
     reach?: { readonly onShow: () => void } | undefined;
     connect?: {
         /** This machine's own row, on top. */

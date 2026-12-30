@@ -185,7 +185,7 @@ describe('the calls this machine signs', () => {
         });
         await vi.waitFor(() => expect(removed).toHaveBeenCalledTimes(1));
         await new Promise((r) => setTimeout(r, 30));
-        expect([asked, opened, link.status()]).toEqual([2, 1, { state: 'unavailable', reason: 'removed' }]);
+        expect([asked, opened, link.status()]).toEqual([2, 1, { state: 'unavailable', reason: 'removed', last: true }]);
         link.stop();
         expect(removed).toHaveBeenCalledTimes(1);
     });

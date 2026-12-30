@@ -90,7 +90,7 @@ try {
     await click(p, MENU);
     check(await has(p, '[data-not-reachable="remote_access_off"]') && await has(p, `${OWN} [data-action="reach-turn-on"]`), '4-the-list-says-why-and-this-computer-is-on-top', await text(p, '[data-connect-menu]'));
     const rows = await p.evaluate(() => [...document.querySelectorAll('[data-tynn-workstation-row]')].map((r) => [r.getAttribute('data-tynn-workstation-row'), r.querySelector('[data-not-reachable]')?.getAttribute('data-not-reachable') ?? null, r.querySelector('[data-action="open-workstation"]') !== null]));
-    check(JSON.stringify(rows) === JSON.stringify([['ws_garden', null, true], ['ws_loft', 'remote_access_off', false], ['ws_attic', 'not_running', false], ['ws_porch', 'signed_out', false], ['ws_old', 'unknown', false], ['ws_box', 'signed_out', false], ['ws_pine', null, true]]), '4b-each-with-its-own-reason-and-none-for-the-shared-one', JSON.stringify(rows));
+    check(JSON.stringify(rows) === JSON.stringify([['ws_garden', null, true], ['ws_loft', 'remote_access_off', false], ['ws_attic', 'not_running', false], ['ws_porch', 'signed_out', false], ['ws_old', 'unknown', false], ['ws_box', 'signed_out', false], ['ws_pine', null, false]]), '4b-each-with-its-own-reason-and-none-for-the-shared-one', JSON.stringify(rows));
     bad = await pictures(p, '02-list', '[data-connect-menu]');
     check(bad.length === 0, '4c-whole-in-every-width-and-theme', bad.join(' '));
 
@@ -108,6 +108,13 @@ try {
     check(bad.length === 0, '5d-whole-in-every-width-and-theme', bad.join(' '));
     await sleep(14_000);
     check((await card(p)) === 'failed', '5e-it-stays', await card(p));
+    check(/Genie tries again by itself\./.test(await text(p, CARD) ?? '') && (await text(p, HEAD)) === 'Not reachable', '5f-says-what-happens-next-and-the-header-says-it-too', await text(p, CARD));
+    await click(p, '[data-action="reach-close"]');
+    check(await gone(p, CARD) && (await text(p, HEAD)) === 'Not reachable', '5g-closed-the-header-still-says-it');
+    bad = await pictures(p, '05-closed', HEAD);
+    check(bad.length === 0, '5h-whole-in-every-width-and-theme', bad.join(' '));
+    await click(p, HEAD);
+    check(await cardIs(p, 'failed') && /takes no more machines/.test(await text(p, CARD) ?? ''), '5i-and-a-click-on-it-says-why', await text(p, CARD));
 
     // ── TYNN LETS IT ── nothing is pressed again.
     g.state.ticketRefused = null;
@@ -115,6 +122,7 @@ try {
     check(g.relay.hosts.has(HOST_WORKSTATION), '6b-and-the-relay-has-it');
     await p.shot(join(OUT, '04-reachable-1440-dark.png'));
     check(await gone(p, CARD, 20_000), '6c-and-the-card-goes');
+    check(await gone(p, HEAD, 5_000), '6e-and-the-headers-word');
     await click(p, MENU);
     check(await has(p, '[data-connect-menu]') && await gone(p, OWN, 2_000), '6d-no-row-of-its-own-any-more');
 

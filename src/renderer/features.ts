@@ -252,13 +252,14 @@ export type TynnRelayState =
     | { readonly state: 'reachable'; readonly relay: string }
     /** The link was up and was lost at `since` (epoch ms), for `reason`; it is being redialled (Tynn #940). */
     | { readonly state: 'reconnecting'; readonly since: number; readonly reason: string }
-    | { readonly state: 'unavailable'; readonly reason: string };
+    /** `last`: Genie does not try again by itself; the reason says what has to be done. */
+    | { readonly state: 'unavailable'; readonly reason: string; readonly last?: true | undefined };
 
 /** Whether this machine is registered with Tynn as a workstation, and with which Tynn; or why not. */
 export type TynnWorkstationState =
     | { readonly registered: true; readonly host: string; readonly workstationId: string; readonly relay?: TynnRelayState | undefined; readonly role?: TynnRole | null | undefined }
-    /** `removed`: taken off Tynn, and not put back by itself (Tynn #1293). */
-    | { readonly registered: false; readonly reason: string; readonly removed?: true | undefined; readonly role?: TynnRole | null | undefined };
+    /** `removed`: taken off Tynn, and not put back by itself (Tynn #1293). `signedOut`: nobody is signed in to Tynn here. `last`: not tried again by itself. */
+    | { readonly registered: false; readonly reason: string; readonly removed?: true | undefined; readonly signedOut?: true | undefined; readonly last?: true | undefined; readonly role?: TynnRole | null | undefined };
 
 /** §6.9 as the Settings surface sees it. `lastSync` is the most recent config sync's four results. */
 export interface IntegrationsSection {

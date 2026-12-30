@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NOTICE_INFO_MS } from '../src/core/genie-notices.js';
-import { reachHere } from '../src/core/reach-here.js';
+import { LOST_QUIET_MS, reachHere } from '../src/core/reach-here.js';
 import { SETTINGS } from '../src/core/settings.js';
 import { NOT_DRAWN } from '../src/core/settings-nav.js';
 import { ConnectMenu } from '../src/renderer/components/ConnectMenu.js';
@@ -37,9 +37,30 @@ describe('where this machine stands', () => {
         const at = (relay: TynnRelayState) => reachHere(machine({ enabled: true }, relay), true);
         expect(at({ state: 'connecting' })).toEqual({ kind: 'starting' });
         expect(at({ state: 'off' })).toEqual({ kind: 'starting' });
-        expect(at({ state: 'reconnecting', since: 1, reason: 'lost' })).toEqual({ kind: 'starting' });
         expect(at({ state: 'reachable', relay: FROM })).toEqual({ kind: 'reachable' });
-        expect(at({ state: 'unavailable', reason: 'the relay refused' })).toEqual({ kind: 'failed', reason: 'the relay refused' });
+        expect(at({ state: 'unavailable', reason: 'the relay refused' })).toEqual({ kind: 'failed', reason: 'the relay refused', retries: true });
+    });
+    it('on, and not reachable: said whatever the reason is, and whether Genie goes on by itself', () => {
+        const at = (over: object, now?: number) => reachHere(machine({ enabled: true, tynnWorkstation: { ...machine().tynnWorkstation, ...over } as never }), true, now);
+        const gone = (over: object) => reachHere(machine({ enabled: true, tynnWorkstation: { registered: false, reason: 'why', ...over } }), true);
+        expect(at({ relay: { state: 'unavailable', reason: 'update Genie', last: true } })).toEqual({ kind: 'failed', reason: 'update Genie', retries: false });
+        // Tynn did not even say what this machine is.
+        expect(at({ role: null, relay: { state: 'unavailable', reason: 'no answer' } })).toEqual({ kind: 'failed', reason: 'no answer', retries: true });
+        expect(gone({})).toEqual({ kind: 'failed', reason: 'why', retries: true });
+        expect(gone({ removed: true })).toEqual({ kind: 'failed', reason: 'why', retries: false });
+        expect(gone({ last: true })).toEqual({ kind: 'failed', reason: 'why', retries: false });
+        // Lost for a moment is not said; for longer it is.
+        const lost = { relay: { state: 'reconnecting', since: 1_000, reason: 'the relay closed the link' } };
+        expect(at(lost, 1_000 + LOST_QUIET_MS - 1)).toEqual({ kind: 'starting' });
+        expect(at(lost, 1_000 + LOST_QUIET_MS)).toEqual({ kind: 'failed', reason: 'the relay closed the link', retries: true });
+    });
+    it('CONTROL: off, signed out, locked, restricted or a cloud machine is not said to have failed', () => {
+        const bad = { state: 'unavailable', reason: 'x' } as const, tynnWorkstation = { ...machine().tynnWorkstation, relay: bad } as never;
+        expect(reachHere(machine({ tynnWorkstation }), true)).toEqual({ kind: 'off' });
+        for (const over of [
+            { tynnWorkstation: { registered: false, reason: 'sign in', signedOut: true } }, { tynnWorkstation, machineLock: {} }, { tynnWorkstation, neverLocks: true }, { tynnWorkstation, alwaysOn: true },
+            { tynnWorkstation: { ...machine().tynnWorkstation, relay: bad, role: 'drone' } },
+        ]) expect(reachHere(machine({ enabled: true, ...over } as never), true)).toEqual({ kind: 'none' });
     });
     it('nothing to offer: not signed in, not known yet, locked, restricted, a cloud machine', () => {
         const registered = machine().tynnWorkstation as { registered: true };
@@ -88,7 +109,7 @@ describe('the offer', () => {
         expect(words()).toContain('Remote access is off');
         expect(words()).toContain('Reach Studio PC from your other workstations?');
         expect(words()).toContain('You are signed in to Tynn. Your workstations and their agents can then open Studio PC and write to its agents.');
-        expect(reach?.waiting).toBe(true);
+        expect(reach?.mark).toBe(true);
     });
     it('Not now: kept on the host, the card and the header’s word go, the way back is this machine’s own row', async () => {
         const r = rig();
@@ -96,7 +117,7 @@ describe('the offer', () => {
         expect(r.asked).toEqual([ASKED]);
         r.now({ asked: true });
         expect(card()).toBeNull();
-        expect(reach?.waiting).toBe(false);
+        expect(reach?.mark).toBe(false);
         expect(reach?.here.kind).toBe('off');
     });
     it('Not now that was refused says so and stays', async () => {
@@ -110,14 +131,14 @@ describe('the offer', () => {
         await press('[data-action="reach-close"]');
         expect(card()).toBeNull();
         expect(r.asked).toEqual([]);
-        expect(reach?.waiting).toBe(true);
+        expect(reach?.mark).toBe(true);
         act(() => reach!.show());
         expect(card()).toBe('offer');
     });
     it('Do not disturb: the card waits, the header’s word is there', () => {
         const r = rig({ dnd: true });
         expect(card()).toBeNull();
-        expect(reach?.waiting).toBe(true);
+        expect(reach?.mark).toBe(true);
         r.now({ dnd: false });
         expect(card()).toBe('offer');
     });
@@ -143,9 +164,11 @@ describe('Turn on', () => {
         expect(words()).toContain('Studio PC is reachable');
         act(() => { vi.advanceTimersByTime(NOTICE_INFO_MS + 10); });
         expect(card()).toBeNull();
-        // Losing the relay later is not this card's to say.
+        expect(reach?.mark).toBe(false);
+        // Losing the relay later opens no card by itself; the header says it.
         r.now({ remote: on({ state: 'unavailable', reason: 'gone' }) });
         expect(card()).toBeNull();
+        expect(reach?.mark).toBe(true);
     });
     it('not reachable: the reason, which stays until it is closed, also while it is tried again', async () => {
         const r = rig();
@@ -159,6 +182,56 @@ describe('Turn on', () => {
         await press('[data-action="reach-close"]');
         expect(card()).toBeNull();
     });
+    it('not reachable, and the card is closed: the header says it until it is reachable, and opens the reason', async () => {
+        const r = rig(), down = on({ state: 'unavailable', reason: 'the relay refused this machine' });
+        await press('[data-action="reach-turn-on"]');
+        r.now({ remote: down, asked: true });
+        expect(reach?.mark).toBe(true);
+        await press('[data-action="reach-close"]');
+        expect(card()).toBeNull();
+        expect(reach?.mark).toBe(true);
+        act(() => reach!.show());
+        expect(card()).toBe('failed');
+        expect(words()).toContain('the relay refused this machine');
+        r.now({ remote: on({ state: 'reachable', relay: FROM }) });
+        expect(card()).toBe('reachable');
+        expect(reach?.mark).toBe(false);
+        act(() => { vi.advanceTimersByTime(NOTICE_INFO_MS + 10); });
+        expect(card()).toBeNull();
+        // The next time it is the header again, not a card.
+        r.now({ remote: down });
+        expect(card()).toBeNull();
+        expect(reach?.mark).toBe(true);
+    });
+    it('not reachable from the start of the window: the header says it, with no card', () => {
+        rig({ remote: on({ state: 'unavailable', reason: 'no answer' }), asked: true });
+        expect(card()).toBeNull();
+        expect(reach?.mark).toBe(true);
+    });
+    it('a link that is lost: said after a while, by itself, and not when it is back before', () => {
+        const lost = () => on({ state: 'reconnecting', since: Date.now(), reason: 'the relay closed the link' });
+        const r = rig({ remote: lost(), asked: true });
+        act(() => { vi.advanceTimersByTime(LOST_QUIET_MS - 100); });
+        expect(reach?.mark).toBe(false);
+        r.now({ remote: on({ state: 'reachable', relay: FROM }) });
+        act(() => { vi.advanceTimersByTime(LOST_QUIET_MS); });
+        expect(reach?.mark).toBe(false);
+        r.now({ remote: lost() });
+        act(() => { vi.advanceTimersByTime(LOST_QUIET_MS); });
+        expect(reach?.mark).toBe(true);
+        act(() => reach!.show());
+        expect(words()).toContain('the relay closed the link');
+    });
+    it('says what happens next: Genie tries again by itself, only when it does', async () => {
+        const next = () => q('[data-reach-next]')?.textContent ?? null;
+        const r = rig();
+        await press('[data-action="reach-turn-on"]');
+        r.now({ remote: on({ state: 'unavailable', reason: 'busy' }), asked: true });
+        expect(next()).toBe('Genie tries again by itself.');
+        r.now({ remote: on({ state: 'unavailable', reason: 'This Genie is too old for Tynn. Update Genie to keep using Tynn.', last: true }) });
+        expect(words()).toContain('Update Genie');
+        expect(next()).toBeNull();
+    });
     it('it got through after all: reachable takes the reason’s place', async () => {
         const r = rig();
         await press('[data-action="reach-turn-on"]');
@@ -171,6 +244,11 @@ describe('Turn on', () => {
         await press('[data-action="reach-turn-on"]');
         expect(card()).toBe('failed');
         expect(words()).toContain('the settings could not be written');
+        expect(q('[data-reach-next]')).toBeNull();
+        // Chosen to be off before, and still off: no word in the header.
+        r.now({ asked: true });
+        expect(card()).toBe('failed');
+        expect(reach?.mark).toBe(false);
         await press('[data-action="reach-turn-on"]');
         expect(r.asked).toHaveLength(2);
     });
@@ -219,8 +297,8 @@ describe('this machine’s own row, on top of the list', () => {
         menu({ host: 'Studio PC', at: { kind: 'starting' }, onTurnOn: () => {} });
         expect(q('[data-this-workstation]')!.textContent).toContain('Connecting to Tynn');
         expect(q('[data-this-workstation] [data-action="reach-turn-on"]')).toBeNull();
-        menu({ host: 'Studio PC', at: { kind: 'failed', reason: 'the relay refused' }, onTurnOn: () => {} });
-        expect(q('[data-this-workstation]')!.textContent).toContain('the relay refused');
+        menu({ host: 'Studio PC', at: { kind: 'failed', reason: 'the relay refused', retries: true }, onTurnOn: () => {} });
+        expect(q('[data-this-workstation]')!.textContent).toContain('This computer: not reachable. the relay refused. Genie tries again by itself.');
     });
     it('CONTROL: reachable, or nothing to say, there is no such row', () => {
         for (const at of [{ kind: 'reachable' }, { kind: 'none' }] as const) { menu({ host: 'Studio PC', at, onTurnOn: () => {} }); expect(q('[data-this-workstation]')).toBeNull(); }
@@ -251,7 +329,7 @@ describe('wired', () => {
         expect(read('renderer/App.tsx')).toMatch(/useReach\(features\.remote, features\.settings\.values, remote\.bound === null && remote\.state\?\.connected !== true && resolvedBridge \? featureAct : null\)/);
         const shell = read('renderer/Shell.tsx');
         expect(shell).toContain('<ReachCard');
-        expect(shell).toMatch(/reach=\{reach\?\.waiting/);
+        expect(shell).toMatch(/reach=\{reach\?\.mark/);
     });
     it('the host: a cloud workstation says its remote access is on, and the agents’ list has the same words as the person’s', () => {
         const genie = read('main/genie-host.ts');

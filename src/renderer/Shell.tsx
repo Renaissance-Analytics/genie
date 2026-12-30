@@ -1036,7 +1036,7 @@ function ShellBody({
                 controlsInset={controlsInset}
                 workstation={snapshot.workstation}
                 remote={remoteShown}
-                reach={reach?.waiting ? { onShow: reach.show } : undefined}
+                reach={reach?.mark ? { onShow: reach.show } : undefined}
                 scopedHome={scoped ? workspaceHome(scoped.workspaceId) : undefined}
                 share={onShareWorkstation && !scoped ? { onShare: onShareWorkstation } : undefined}
                 onNavigate={toPage}

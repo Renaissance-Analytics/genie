@@ -306,7 +306,7 @@ describe('the relay: its own Tynn calls', () => {
         await settle();
         expect(asks).toBe(1);
         const last = statuses.at(-1)!;
-        expect(last).toEqual({ state: 'unavailable', reason: tooOldReason('2.0.0-beta.68') });
+        expect(last).toEqual({ state: 'unavailable', reason: tooOldReason('2.0.0-beta.68'), last: true });
         host.stop();
     });
 });

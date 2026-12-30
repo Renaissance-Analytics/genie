@@ -116,6 +116,8 @@ export function TynnWorkstationRows({ list, onOpenWorkstation, opening = {}, onR
         const state = opening[w.id] ?? { kind: 'idle' as const };
         // Its owner is told why it is not reachable (Tynn #1574). Only one that is too old still opens: that offers its update.
         const why = whyNotReachable(w), away = why !== null && why !== 'too_old';
+        // Somebody else's that is off now: its owner is told why, this person only that it does not open now.
+        const off = w.mine !== true && w.online === false;
         return (
             <li key={w.id} data-tynn-workstation-row={w.id} className="flex flex-col gap-1 rounded-lg px-2 py-1.5 text-[13px] hover:bg-[var(--bg-2)]">
                 <div className="flex items-center gap-2">
@@ -133,13 +135,13 @@ export function TynnWorkstationRows({ list, onOpenWorkstation, opening = {}, onR
                     {w.mine !== true ? <span title="Shared with you" aria-label="Shared with you" className="flex shrink-0 text-[var(--fg-4)]"><Icon name="link" size="xs" /></span> : null}
                     {away ? (
                         w.tynnUrl ? <Button size="xs" icon="external-link" href={w.tynnUrl} target="_blank" rel="noreferrer" data-action="workstation-on-tynn" className="shrink-0 whitespace-nowrap">Open on Tynn</Button> : null
-                    ) : w.connectable && onOpenWorkstation ? (
+                    ) : w.connectable && onOpenWorkstation && !off ? (
                         // Its step is the button's spinner and "opened" a Flash on it: no line under the row (the owner, 2026-11-16).
                         <Flash note={state.kind === 'done' ? state.note : null}>
                             <Button size="xs" color="blue" type="button" data-action="open-workstation" title={state.kind === 'working' ? state.step : `Open ${w.name} in its own window`} loading={state.kind === 'working'} aria-busy={state.kind === 'working' ? true : undefined} onClick={() => onOpenWorkstation(w)} className={`shrink-0 whitespace-nowrap ${OPEN_BUTTON}`}>Open</Button>
                         </Flash>
                     ) : (
-                        <span className="shrink-0 text-[11px] whitespace-nowrap text-[var(--fg-3)]">{!w.active ? 'not active' : w.sessionOnly === true ? 'cannot be opened now' : 'not shared with you'}</span>
+                        <span className="shrink-0 text-[11px] whitespace-nowrap text-[var(--fg-3)]">{!w.active ? 'not active' : w.sessionOnly === true || (off && w.connectable) ? 'cannot be opened now' : 'not shared with you'}</span>
                     )}
                 </div>
                 {onOpenWorkstation && state.kind === 'failed' ? <Progress state={state} onRetry={() => onOpenWorkstation(w)} retryAction="retry-workstation" /> : null}
@@ -204,7 +206,7 @@ function ThisWorkstation({ host, at, onTurnOn }: HereRow) {
             <span className="flex min-w-0 flex-1 flex-col">
                 <span className="font-semibold break-words">{host}</span>
                 <span className="text-[11px] break-words text-[var(--fg-3)]">
-                    {off ? 'This computer: not reachable from your other workstations' : at.kind === 'starting' ? 'This computer: Connecting to Tynn…' : `This computer: not reachable. ${at.reason}`}
+                    {off ? 'This computer: not reachable from your other workstations' : at.kind === 'starting' ? 'This computer: Connecting to Tynn…' : `This computer: not reachable. ${/[.!?]$/.test(at.reason) ? at.reason : `${at.reason}.`}${at.retries ? ' Genie tries again by itself.' : ''}`}
                 </span>
             </span>
             {off ? <Button size="xs" color="blue" type="button" data-action="reach-turn-on" onClick={onTurnOn} className={`shrink-0 whitespace-nowrap ${OPEN_BUTTON}`}>Turn on</Button> : null}

@@ -62,7 +62,7 @@ describe('the relay host, in genie-host, with no window', () => {
     it('signed out: not registered, no link, no role; signed in with no answer from Tynn: a drone (fail closed)', async () => {
         const out = rig({}, { signedIn: false });
         await out.service.register();
-        expect(out.service.status()).toMatchObject({ workstation: { registered: false, reason: 'sign in to Tynn to register this machine' }, role: null });
+        expect(out.service.status()).toMatchObject({ workstation: { registered: false, signedOut: true, reason: 'sign in to Tynn to register this machine' }, role: null });
         expect(out.calls).toEqual([]);
         const silent = rig({}, { role: null });
         await silent.service.register();

@@ -118,7 +118,7 @@ export class RelayHostService {
         const now = account.status();
         if (!now.signedIn && !this.#ports.managed) {
             // Too old for Tynn (Tynn #1106) is said as that: signing in again would not help.
-            this.#workstation = { registered: false, reason: now.tooOld?.reason ?? 'sign in to Tynn to register this machine', role: null };
+            this.#workstation = { registered: false, reason: now.tooOld?.reason ?? 'sign in to Tynn to register this machine', ...(now.tooOld ? { last: true as const } : { signedOut: true as const }), role: null };
         } else {
             // Kept until a registration WITH it succeeds (the security review of #2120): one that fails tries it again.
             const legacy = this.#legacy;

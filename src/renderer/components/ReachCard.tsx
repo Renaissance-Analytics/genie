@@ -35,6 +35,7 @@ export function ReachCard({ card, reach }: { card: ReachCardState; reach: Reach 
                     ) : (
                         <>
                             <p data-reach-reason="" className="break-words text-[var(--fg-2)]">{card.reason}</p>
+                            {card.retries ? <p data-reach-next="" className="break-words text-[var(--fg-3)]">Genie tries again by itself.</p> : null}
                             {card.again ? <div className="mt-1">{turnOn}</div> : null}
                         </>
                     )}
