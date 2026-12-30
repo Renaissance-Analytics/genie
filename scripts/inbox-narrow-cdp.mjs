@@ -77,7 +77,7 @@ const look = (p) => p.evaluate(() => {
 });
 
 try {
-    const g = live = await twoGenies({ out: OUT, say, host: { port: 9498, agents: NAMES.map((name, n) => ({ id: id(n), name })), seed: ({ runtime }) => seedMail(runtime) } });
+    const g = live = await twoGenies({ out: OUT, say, host: { port: 9503, agents: NAMES.map((name, n) => ({ id: id(n), name })), seed: ({ runtime }) => seedMail(runtime) } });
     await g.host.start();
     const p = g.host.page;
     await uncover(g.host, p);
