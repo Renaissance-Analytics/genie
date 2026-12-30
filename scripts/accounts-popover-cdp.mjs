@@ -518,6 +518,12 @@ async function phase789() {
             failedRead = await waitFor(c, present(`${ORG_CARD} [data-account-usage-failed]`), 30_000);
         }
         check(failedRead, `${tag} 6. Org's usage read failed (the stand-in's oauth_org_not_allowed), and its card says so`);
+        // The card says it on one line (Tynn #1591); Why opens the rest.
+        const WHY = `${ORG_CARD} [data-usage-why] > summary`;
+        const said = await c.evaluate((sel) => document.querySelector(sel)?.innerText ?? null, WHY);
+        check(/organization/i.test(said ?? '') && !/oauth_org_not_allowed|[{]|"reason"/.test(said ?? ''), `${tag} 6b. the card's one line says why in plain words`, said);
+        await c.evaluate((sel) => document.querySelector(sel)?.scrollIntoView({ block: 'nearest' }), WHY);
+        await click(c, WHY);
         await sleep(300);
         const measure = [(POP, ORG_CARD) => JSON.stringify((() => {
             const pop = document.querySelector(POP);

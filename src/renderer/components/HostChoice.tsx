@@ -20,7 +20,9 @@ export interface HostChoiceProps<V> {
     /** For the box around the control: `flex-1` in a row it should fill. */
     className?: string | undefined;
     /** Draws the control: `change` with the new value, and off while `busy`. */
-    children: (at: { change: (value: V) => void; busy: boolean }) => ReactNode;
+    children: (at: { change: (value: V) => void; busy: boolean; says: ReactNode }) => ReactNode;
+    /** The control is a whole page of buttons: it puts `says`, what is said of the work, where it belongs itself. */
+    open?: boolean | undefined;
 }
 
 /** An answer for `run`: no, and why is said elsewhere on the page already. */
@@ -36,7 +38,7 @@ const same = (a: unknown, b: unknown): boolean => Object.is(a, b) || JSON.string
  * SHOWS what was asked for: its yes comes first, and the control would jump back in between. A no is said beside it; no answer for
  * 30 s is too, and then it can be changed again.
  */
-export function HostChoice<V>({ action, of, during, value, run, className = '', children }: HostChoiceProps<V>) {
+export function HostChoice<V>({ action, of, during, value, run, className = '', children, open = false }: HostChoiceProps<V>) {
     const work = useHostWork(action, of, during), late = work.late && !work.theirs, busy = work.theirs || (work.on && !late);
     const now = useRef(value), shown = useRef<(() => void) | null>(null);
     useEffect(() => {
@@ -56,14 +58,16 @@ export function HostChoice<V>({ action, of, during, value, run, className = '', 
             return answer;
         });
     };
-    return (
+    const said = (control: ReactNode, at: string) => (
         <Popover open={work.refused !== null} onOpenChange={() => {}} placement="bottom">
-            <SaidAt className={`inline-flex min-w-0 max-w-full items-center gap-2 ${className}`}>
-                {children({ change, busy })}
+            <SaidAt className={at}>
+                {control}
                 {busy ? <span data-choice-saving="" role="status" className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--fg-3)]"><Icon name="loader" size="xs" className="animate-spin" />Saving…</span> : null}
                 {late ? <span data-choice-late="" role="status" className="shrink-0 text-[11px] text-[var(--fg-3)]">No answer yet</span> : null}
             </SaidAt>
             <HostSaid action={action} me={work.me} refused={work.refused} held={work.held} onDismiss={work.clear} />
         </Popover>
     );
+    if (open) return <>{children({ change, busy, says: said(null, 'inline-flex shrink-0 items-center') })}</>;
+    return said(children({ change, busy, says: null }), `inline-flex min-w-0 max-w-full items-center gap-2 ${className}`);
 }

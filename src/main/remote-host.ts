@@ -33,6 +33,8 @@ import {
     COMPLIANCE_EVENT,
     ACCOUNTS_EVENT,
     COUNCILS_EVENT,
+    PINS_EVENT,
+    PINS_METHODS,
     COUNCILS_METHODS,
     SIGN_IN_METHODS,
     type BatonEvent,
@@ -58,7 +60,7 @@ import type { BlobOpener } from '../core/local-blobs.js';
 import { LocalBlobs } from './local-blobs.js';
 import type { PageOpener } from '../core/local-content.js';
 import { LocalUploads } from './local-uploads.js';
-import { LocalPages } from './local-pages.js';
+import { LocalPages, NoRoomError } from './local-pages.js';
 import { LocalFilesContent } from './local-files-content.js';
 
 import { lockedWords, noPairingWords, type MachineLockView } from '../core/machine-lock.js';
@@ -199,6 +201,8 @@ const FULL_CONTROL_ONLY: readonly string[] = ['workspaces.previewAdd', 'workspac
     'elevation.answer',
     // A council's decisions, members and rules (Tynn #867).
     'councils.act',
+    // What is pinned for this host's person (Tynn #1611).
+    'pins.act',
     // Where a workspace's folder is (host split P7): it points the workspace at any folder of the host's disk, as
     // adding a folder does. Never a one-workspace link's, the shared workspace's own included.
     'workspaces.relocate',
@@ -467,6 +471,7 @@ export class RemoteHost {
     /** Take over tickets not yet presented (Tynn #529 part A): by ticket, the window that asked and its terminal. */
     readonly #tickets = new Map<string, { parentId: string; terminalId: string; started: boolean; expiresAt: number; cancel: () => void }>();
     readonly #schedule: (ms: number, fn: () => void) => () => void;
+    readonly #log: (line: string) => void;
     #stopLocalAgents: (() => void) | null = null;
     #snapshotRevision = 0;
     #featuresRevision = 0;
@@ -482,7 +487,8 @@ export class RemoteHost {
      * `confirm`: the desktop's "Pair this device?" (core/pair-confirm.ts). Required — a correct PIN pairs nothing until the
      * person presses Allow on this machine (q_8c07b142; Genie 1's confirmPair).
      */
-    constructor(deps: { api: HostApi; hostName: string; baton: Baton; pins: PairingPins; devices: DeviceStore; confirm: PairConfirm; transport: ServerTransport; now?: () => number; build?: string; openBlob?: BlobOpener; openPage?: PageOpener; createLocalUploads?: () => LocalUploads | Promise<LocalUploads>; localSnapshot?: (connectionId: string) => Readonly<Record<string, unknown>> | null; hostErrors?: (here: boolean) => readonly unknown[]; schedule?: (ms: number, fn: () => void) => () => void; protocol?: ProtocolOffer | (() => ProtocolOffer); requestUpdate?: (who: { label: string; connectionId: string }) => Promise<HostUpdateAnswer>; crossStation?: CrossStationPort; contactMail?: ContactMailPort; guestMail?: GuestMailPort; guestMailOff?: GuestMailOff }) {
+    constructor(deps: { api: HostApi; hostName: string; baton: Baton; pins: PairingPins; devices: DeviceStore; confirm: PairConfirm; transport: ServerTransport; now?: () => number; build?: string; openBlob?: BlobOpener; openPage?: PageOpener; createLocalUploads?: () => LocalUploads | Promise<LocalUploads>; localSnapshot?: (connectionId: string) => Readonly<Record<string, unknown>> | null; hostErrors?: (here: boolean) => readonly unknown[]; schedule?: (ms: number, fn: () => void) => () => void; protocol?: ProtocolOffer | (() => ProtocolOffer); requestUpdate?: (who: { label: string; connectionId: string }) => Promise<HostUpdateAnswer>; crossStation?: CrossStationPort; contactMail?: ContactMailPort; guestMail?: GuestMailPort; guestMailOff?: GuestMailOff; log?: (line: string) => void }) {
+        this.#log = deps.log ?? (() => {});
         this.#api = deps.api;
         // Given at construction (the review of #2180, finding 1): no call can arrive before it is here.
         this.#crossStation = deps.crossStation ?? null;
@@ -1241,6 +1247,7 @@ export class RemoteHost {
     }
 
     async #call(connection: Connection, id: number, method: RemoteMethod | ControlMethod, args: unknown[]): Promise<WireMessage> {
+        connection.content?.heard(method.startsWith('blob.') || method.startsWith('page.') || method === 'content.release');
         const auth = connection.auth!;
         const ok = (value: unknown): WireMessage => ({ kind: 'result', id, ok: true, value });
         const refuse = (reason: string): WireMessage => ({ kind: 'result', id, ok: false, reason });
@@ -1708,7 +1715,7 @@ export class RemoteHost {
 
     #content(connection: Connection): LocalFilesContent {
         if (!this.#connections.has(connection.id)) throw new Error('the local content connection closed');
-        return connection.content ??= new LocalFilesContent({ now: this.#now, ...(this.#openBlob ? { openBlob: this.#openBlob } : {}), ...(this.#openPage ? { openPage: this.#openPage } : {}) });
+        return connection.content ??= new LocalFilesContent({ now: this.#now, ...(this.#openBlob ? { openBlob: this.#openBlob } : {}), ...(this.#openPage ? { openPage: this.#openPage } : {}), freed: () => { connection.agentPush?.roomFreed(); }, waiting: () => connection.agentPush?.waiting ?? 0, log: this.#log });
     }
 
     /**
@@ -1810,7 +1817,7 @@ export class RemoteHost {
     #forPhone(connection: Connection, channel: string, payload: unknown): unknown {
         // That the councils changed (Tynn #867): a signal; the phone's page reads them again.
         // It has the Compliance page too (Tynn #520): a signal, no more than a workspace's id.
-        if (channel === 'snapshot' || channel === COUNCILS_EVENT || channel === COMPLIANCE_EVENT) return payload;
+        if (channel === 'snapshot' || channel === COUNCILS_EVENT || channel === PINS_EVENT || channel === COMPLIANCE_EVENT) return payload;
         return channel.startsWith('agent:') ? this.#forWatcher(connection, channel, payload) : NOT_SENT;
     }
 
@@ -1851,6 +1858,8 @@ export class RemoteHost {
         if (method === 'features.snapshot') return `the settings and the services of ${this.#hostName} are its own, not part of the workspace this link shares`;
         // The councils (Tynn #867) hold what agents of other workspaces proposed and voted.
         if ((COUNCILS_METHODS as readonly string[]).includes(method)) return `the councils are ${this.#hostName}'s own, not part of the workspace this link shares`;
+        // The pins (Tynn #1611) are this host's person's own, from the agents of every workspace.
+        if ((PINS_METHODS as readonly string[]).includes(method)) return `what is pinned on ${this.#hostName} is its own, not part of the workspace this link shares`;
         // The workstation's roster: hibernating, waking or removing a workspace, or making one govern others.
         if (GUEST_ROSTER_METHODS.includes(method)) return needsFullControl(this.#hostName);
         // By terminal id: one the host places in this workspace, never another's or one it cannot place.
@@ -1901,7 +1910,9 @@ export class RemoteHost {
         if (!source) return false;
         connection.agentPush ??= new AgentPush<LocalAgentDetail, unknown>({
             detailFor: (id) => source.detailFor(id),
-            send: (id, payload) => this.#sendLocalAgent(connection, id, payload),
+            send: (id, payload, read) => this.#sendLocalAgent(connection, id, payload, read),
+            room: () => connection.content?.room !== false,
+            failed: (error) => { console.warn(`[genie] an agent's detail could not be built for its window: ${error instanceof Error ? error.message : String(error)}`); },
             schedule: this.#schedule,
             now: this.#now,
         });
@@ -1911,13 +1922,15 @@ export class RemoteHost {
     }
 
     /** A patch inline; a full ledger or a huge row through a blob the window reads, so no frame reaches the door's cap. */
-    #sendLocalAgent(connection: Connection, agentId: string, payload: unknown): void {
+    #sendLocalAgent(connection: Connection, agentId: string, payload: unknown, read: () => void): 'sent' | 'held' | 'no-room' | 'failed' {
         try {
-            this.#send(connection, { kind: 'event', channel: LOCAL_EVENT_CHANNELS.agent, payload: { agentId, payload: this.#content(connection).jsonResult(payload, 'an agent detail') } });
+            const content = this.#content(connection).jsonResult(payload, 'an agent detail', read);
+            this.#send(connection, { kind: 'event', channel: LOCAL_EVENT_CHANNELS.agent, payload: { agentId, payload: content } });
+            return content === payload ? 'sent' : 'held';
         } catch (error) {
-            // Nothing it could apply was sent: it starts again from a whole ledger at the next interval.
+            // Never asked for again from here: that was one endless call into itself, with the whole detail built each time (Tynn #1629).
             console.warn(`[genie] an agent's detail could not be held for its window: ${error instanceof Error ? error.message : String(error)}`);
-            if (this.#connections.has(connection.id)) connection.agentPush?.watch(agentId, true);
+            return error instanceof NoRoomError ? 'no-room' : 'failed';
         }
     }
 
@@ -2079,7 +2092,7 @@ export class RemoteHost {
         if (channel === ACCOUNTS_EVENT) return payload;
         if (channel === 'snapshot' || channel === 'activity' || channel === 'terminal-data' || channel === 'terminal-exit' || channel === TYPING_EVENT || channel.startsWith('agent:')) return payload;
         // That the activity history (Tynn #1139) or the councils (Tynn #867) changed: a signal with no rows; the read answers this guest its own.
-        if (channel === ACTIVITY_LOG_EVENT || channel === COUNCILS_EVENT) return payload;
+        if (channel === ACTIVITY_LOG_EVENT || channel === COUNCILS_EVENT || channel === PINS_EVENT) return payload;
         // That a review went on (Tynn #520): of which workspace, and no more.
         if (channel === COMPLIANCE_EVENT) return payload;
         return NOT_SENT;

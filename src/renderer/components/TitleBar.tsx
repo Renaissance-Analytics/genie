@@ -507,8 +507,9 @@ export function TitleBar(props: TitleBarProps) {
             </div>
             {workspace?.color ? <span aria-hidden="true" data-title-edge="" style={wsStyle(workspace.color)} className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-[var(--ws)]" /> : null}
             {fit.second === 'end' ? <TitleBreak /> : null}
-            {/* The right end: the machine and what goes on there. Too much for one row of its own, it breaks between its parts. */}
-            <div data-title-end="" className={`ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-3 gap-y-1 ${fit.second ? 'min-h-[30px]' : ''}`}>
+            {/* The right end: the machine and what goes on there. Too much for one row of its own, it breaks between its parts, and the first
+                part stays where it was: an open panel hangs on it (Tynn #1591). */}
+            <div data-title-end="" className={`ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-3 gap-y-1 ${fit.second ? 'min-h-[30px] content-start py-0.5' : ''}`}>
 
             {/*
              * The workstation chip. Health is a DOT, not a word — the word would be read as a

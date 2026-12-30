@@ -137,7 +137,7 @@ describe('Genie started again after that', () => {
     const hosts: SessionHost[] = [];
     const end = async () => { for (const h of hosts.splice(0)) { h.stopAll(); await h.drained(0); await h.settled(); } };
     afterEach(end);
-    function genie() {
+    function genie(options: { readLater?: (ms: number, fire: () => void) => () => void } = {}) {
         const store = new Held(sessionsDir(dir)), runs: { events: DriverEvents; prompts: string[] }[] = [];
         let processes: ProcessInfo[] = [];
         const tree: ProcessTree = { snapshot: () => [...processes], killTree: (gone) => { const ids = new Set(gone.map((p) => p.pid)); processes = processes.filter((p) => !ids.has(p.pid)); return { killed: gone.length, refused: false }; } };
@@ -151,7 +151,7 @@ describe('Genie started again after that', () => {
                 get running() { return up; }, get cliSessionId() { return record.threadId; },
             } as SessionDriver;
         };
-        const host = new SessionHost({ userData: dir, driverFor, processTree: tree, stopGraceMs: 0, store: () => store }); hosts.push(host);
+        const host = new SessionHost({ userData: dir, driverFor, processTree: tree, stopGraceMs: 0, store: () => store, ...options }); hosts.push(host);
         return { host, store, runs, say: (...updates: object[]) => { for (const u of updates) runs.at(-1)!.events.onUpdate?.(u as never); }, asked: async (n: number) => { await vi.waitFor(() => { expect(runs[n]?.prompts).toHaveLength(1); }, slow); return runs[n]!.prompts[0]!; } };
     }
 
@@ -170,6 +170,37 @@ describe('Genie started again after that', () => {
         go(); await handed;
         expect(await g.asked(1)).toContain('carry on');
         expect(g.host.probe(record.id)?.starting).toBe(false);
+    }, 30_000);
+
+    it('a write that never ends holds what waited for 30 s: then the agent is told to carry on, the chat says what may not have been sent, and the next Restart sends it', async () => {
+        // The limit on the read is over when this test says so.
+        const limits = new Map<() => void, number>();
+        const g = genie({ readLater: (ms, fire) => { limits.set(fire, ms); return () => { limits.delete(fire); }; } });
+        const notices = () => g.host.ledgerFor(record.id).flatMap((r) => (r.event.kind === 'notice' ? [r.event.message] : []));
+        const told = (words: string) => g.runs.map((r) => r.prompts.filter((p) => p.includes(words)).length);
+        expect(g.host.start(record, dir)).toEqual({ ok: true });
+        await g.host.settled();
+        await g.host.recordOwed(record.id, 'and the tests too', 'you');
+        const go = g.store.holdNext();
+        g.host.prompt(record.id, 'work', 'you');
+        g.runs[0]!.events.onTurnEnd?.({ stopReason: 'end_turn', isError: false, raw: 'end_turn' } as never);
+        g.host.stop(record.id, { graceful: false }); await g.host.ended(record.id);
+        expect(g.host.start(record, dir, { why: 'restart' })).toEqual({ ok: true });
+        const handed = g.host.deliverOwed(record.id, { text: 'carry on', by: 'genie' });
+        await vi.waitFor(() => { expect([...limits.values()]).toEqual([30_000]); }, slow);
+        await sleep(300);
+        expect(g.runs[1]!.prompts).toEqual([]);
+        for (const fire of [...limits.keys()]) fire();
+        expect(await handed).toBe(0);
+        expect([told('carry on'), told('and the tests too')]).toEqual([[0, 1], [0, 0]]);
+        expect(notices()).toContain('Genie could not read this chat (This chat did not answer), so a message that waited here may not have been sent. Press Restart to send it.');
+        // It is still owed: the write ends after all, and the next Restart sends it, once.
+        go();
+        g.runs[1]!.events.onTurnEnd?.({ stopReason: 'end_turn', isError: false, raw: 'end_turn' } as never);
+        g.host.stop(record.id, { graceful: false }); await g.host.ended(record.id);
+        expect(g.host.start(record, dir, { why: 'restart' })).toEqual({ ok: true });
+        await g.host.deliverOwed(record.id);
+        await vi.waitFor(() => { expect([told('carry on'), told('and the tests too')]).toEqual([[0, 1, 0], [0, 0, 1]]); }, slow);
     }, 30_000);
 
     it('background work that ran again and was over is not asked for once more', async () => {

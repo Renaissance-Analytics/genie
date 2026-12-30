@@ -3,6 +3,7 @@
  * FROM A MESSAGE TO ITS ANSWER THE CHAT SAYS WHAT THE AGENT IS DOING (Tynn #1549), in the real app, with stand-ins for Claude Code and Codex.
  *
  *   1. Claude, idle in a long chat, its account switched, a message sent: switching or starting, working, the answer. Never a moment without words.
+ *      The Stream says once that the message waits, for the switch while it is known, then that it was sent; never an unsent draft (Tynn #1612).
  *   2. Claude stopped, a message sent: starting, working, the answer.
  *   3. Codex compacts in the middle of a turn: the line comes as it begins, its words stand once, and it becomes the finished one.
  *   4. The same while the person reads further up: nothing of what is read moves.
@@ -132,8 +133,10 @@ async function send(id, text) {
 /** Ten times a second, in the page: what the chat's end says, and whether the answer is there. Each change is kept with its time. */
 const watch = (id, message, answer) => p.evaluate((sel, mine, ends, compacting, agent) => {
     clearInterval(window.__watch);
-    const seen = window.__seen = [], silence = window.__silence = [];
+    const seen = window.__seen = [], silence = window.__silence = [], stream = window.__stream = [];
     window.__watch = setInterval(() => {
+        const queued = [...document.querySelectorAll('[data-stream]')].flatMap((el) => el.textContent.match(/Queued input (?:kept as an unsent draft|waits for the switch to [^·]*· sent then|waits · sent when the agent can take it|sent)/g) ?? []);
+        if (JSON.stringify(stream.at(-1)) !== JSON.stringify(queued)) stream.push(queued);
         const c = document.querySelector(sel);
         const s = c?.querySelector('[data-chat-scroll]');
         if (!s || c.getBoundingClientRect().width === 0) return;
@@ -167,6 +170,13 @@ async function told(what, wants) {
     check(!all.some((s) => s.twice || (s.runs && s.line !== null)), `${what}-the-words-stand-once`);
     check(all.at(-1)?.line === null && all.at(-1)?.runs === false, `${what}-and-nothing-once-it-has-answered`, all.at(-1));
 }
+/** What the Stream said of queued messages, from the message on: each change, in order. */
+async function streamed(what) {
+    const all = await p.evaluate(() => window.__stream), waits = (rows) => rows.filter((r) => r.includes(' waits '));
+    console.log(`${what}: the Stream said ${JSON.stringify(all)}`);
+    check(all.every((rows) => !rows.some((r) => r.includes('draft'))), `${what}-the-stream-calls-it-no-draft`, all);
+    return { all, most: Math.max(0, ...all.map((rows) => waits(rows).length)), last: all.at(-1) ?? [] };
+}
 const state = (test, ms = 40_000) => until(async () => { const s = (await seen()).at(-1); return s !== undefined && !s.answered && test(s); }, ms, 100);
 const compactFor = (text) => writeFileSync(COMPACT, JSON.stringify({ owner: process.pid, before: 8_000, ms: 24_000, after: 12_000, text }));
 const stands = (id) => p.evaluate((sel) => {
@@ -198,10 +208,15 @@ try {
     await send(atlas.id, 'Tell me where we are');
     const moving = await state((s) => s.sent && /^(Switching to|Starting)/.test(s.line ?? ''));
     check(moving, '1a-it-says-that-it-switches', (await seen()).at(-1));
+    // The row is written as the old process ends, which has up to half a minute for it.
+    const named = await until(() => p.evaluate(() => window.__stream.at(-1)?.some((r) => r === 'Queued input waits for the switch to Second · sent then') === true), 40_000, 100);
+    check(named, '1a-the-stream-says-that-it-waits-for-the-switch', await p.evaluate(() => window.__stream));
     if (moving) await pictures('1a-switching');
     if (await state((s) => s.line === 'Working')) await pictures('1b-working');
     await answered('1');
     await told('1', [/^Switching to Second$/, /^Working$/]);
+    const inStream = await streamed('1');
+    check(inStream.most === 1 && inStream.last.filter((r) => r.includes(' waits ')).length === 1 && inStream.last.at(-1) === 'Queued input sent', '1-the-stream-says-once-that-it-waits-and-then-that-it-was-sent', inStream);
     await sleep(1_000);
     await pictures('1c-answered', [1440]);
 
@@ -213,6 +228,7 @@ try {
     if (await state((s) => s.sent && s.line === 'Working')) await pictures('2-started-and-working');
     await answered('2');
     await told('2', [/^Starting$/, /^Working$/]);
+    await streamed('2');
 
     // 3. Codex compacts in the middle of a turn.
     await open(wren.id);
