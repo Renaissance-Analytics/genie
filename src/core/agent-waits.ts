@@ -477,7 +477,8 @@ export class AgentWaits {
                 if (w.on === null) { if ((w.until ?? w.since + OUTSIDE_MS) > now) live.add(id); continue; }
                 if (w.onlyWhileItWorks) { if (this.#inItsTurn(w)) live.add(id); continue; }
                 const at = this.#helper(w.on, look);
-                if (at === 'works' || at === 'asks' || (at === 'rests' && !w.read && w.since + UNREAD_MS > now)) { live.add(id); continue; }
+                // Mail on its way starts one that failed or was stopped, too.
+                if (at === 'works' || at === 'asks' || (!FOR_GOOD.includes(at) && !w.read && w.since + UNREAD_MS > now)) { live.add(id); continue; }
                 if (at !== 'rests' || !w.read) continue;
                 mine.push(w.on); all.add(w.on);
                 const up = ups.get(w.on); if (up) up.push(id); else ups.set(w.on, [id]);

@@ -90,6 +90,7 @@ function part(c: Case, seed: number): { how: 'same' | 'out' | 'sooner' | 'other'
         if (JSON.stringify(a) !== JSON.stringify(b)) {
             const more = b.said.slice(a.said.length), id = more[0]?.split(' ')[0] ?? '', at = c.ids.indexOf(id);
             const oneMore = more.length === 1 && JSON.stringify(b.said.slice(0, -1)) === JSON.stringify(a.said) && a.words[at] !== '-' && b.words[at] === '-' && a.words.every((w, k) => k === at || w === b.words[k]);
+            if (!oneMore) console.log(`CASE parted, seed ${seed}, look ${i}: ${c.show} | before ${JSON.stringify(a)} | now ${JSON.stringify(b)} | ${JSON.stringify([...is.at])}`);
             if (!oneMore) return { how: 'other', look: i, said, lines: is.log };
             const tangle = was.tangle(id);
             for (let k = 0; k < 8 * c.ids.length; k += 1) { was.pass(true); const later = was.look(); if (later.said.some((x) => tangle.has(x.split(' ')[0]!))) return { how: 'sooner', look: i, said, lines: is.log }; }

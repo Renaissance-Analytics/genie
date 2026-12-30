@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AgentWaits, REST_MS, type HelperAt, type Wait } from '../src/core/agent-waits.js';
+import { AgentWaits, REST_MS, UNREAD_MS, type HelperAt, type Wait } from '../src/core/agent-waits.js';
 
 /** A TANGLE IN WHICH NOBODY WORKS DOES NOT STAY QUIET FOR GOOD (Tynn #1629): each was quiet because another one would hear first. */
 const NOW = Date.parse('2026-12-30T12:00:00Z');
@@ -10,10 +10,10 @@ const FOUR: Who = { a: { d: 7_599 }, b: { a: 260, d: 137 }, c: { b: 1_850 }, d: 
 /** Two that wait for each other directly, twice: a plan names the other one too. */
 const THREE: Who = { a: { b: 486, c: 669 }, b: { a: 4_024 }, c: { a: 4_151 } };
 
-function world(who: Who, how: Record<string, HelperAt> = {}) {
+function world(who: Who, how: Record<string, HelperAt> = {}, unread: readonly string[] = []) {
     let now = NOW;
     const at = new Map<string, HelperAt>(Object.keys(who).map((id) => [id, how[id] ?? 'rests'])), told: string[] = [], tells: Array<{ id: string; text: string; look: number }> = [];
-    const waits = new Map(Object.entries(who).map(([id, on]) => [id, Object.entries(on).map(([o, s]): Wait => ({ on: o, what: null, mail: `${id}${o}`, since: NOW - s * 1_000, until: null, read: true, told: false, onlyWhileItWorks: false }))]));
+    const waits = new Map(Object.entries(who).map(([id, on]) => [id, Object.entries(on).map(([o, s]): Wait => ({ on: o, what: null, mail: `${id}${o}`, since: NOW - s * 1_000, until: null, read: !unread.includes(`${id}${o}`), told: false, onlyWhileItWorks: false }))]));
     let looks = 0;
     const w: AgentWaits = new AgentWaits({
         now: () => now, schedule: () => () => undefined, waiters: () => [...at].filter(([, h]) => h === 'rests').map(([id]) => id), waits: (id) => waits.get(id) ?? [], helper: (id) => at.get(id) ?? 'gone', busy: (id) => at.get(id) === 'works', name: (id) => id,
@@ -59,6 +59,14 @@ describe('who is left alone', () => {
         expect(w.tells.map((t) => t.id)).toContain('a');
         expect(w.tells.map((t) => t.id)).not.toContain('driver');
         expect(w.quiet()).toContain('driver');
+    });
+    it.each(['failed', 'stopped', 'rests'] as const)('one whose mail is on its way to an agent that is %s: that mail starts it', (how) => {
+        const w = world({ a: { b: 0 }, b: {} }, { b: how }, ['ab']);
+        w.look(UNREAD_MS / REST_MS);
+        expect(w.tells).toEqual([]);
+        expect(w.quiet()).toContain('a');
+        w.look();
+        expect(w.tells.map((t) => t.id), 'CONTROL: nobody took it for ten minutes').toEqual(['a']);
     });
     it.each(['stopped', 'held', 'asleep', 'signed-out', 'failed', 'asks'] as const)('one that is %s is not woken, though it waits longest', (how) => {
         const w = world(FOUR, { a: how });
