@@ -72,11 +72,11 @@ describe('an address a person gives', () => {
         ['[::1]:1234', 'http://[::1]:1234'],
     ])('%s', (typed, address) => { expect(readLocalAddress(typed)).toMatchObject({ ok: true, address }); });
 
-    it.each(['', '   ', 'ftp://192.168.1.20', 'file:///etc/passwd', 'http://', 'http://someone:word@192.168.1.20:1234', 'http://192.168.1.20:1234/other', 'http://192.168.1.20:1234/?a=1', 'not an address'])('refused: %j', (typed) => {
+    it.each(['', '   ', 'ftp://192.168.1.20', 'file:///etc/passwd', 'http://', 'http://birch:marmalade@192.168.1.20:1234', 'http://192.168.1.20:1234/other', 'http://192.168.1.20:1234/?a=1', 'not an address'])('refused: %j', (typed) => {
         const read = readLocalAddress(typed);
         expect(read.ok).toBe(false);
-        // A word typed into the address is not said again.
-        if (!read.ok) expect(read.reason).not.toContain('word');
+        // A name and a word typed into the address are not said again.
+        if (!read.ok) expect(read.reason).not.toMatch(/birch|marmalade/i);
     });
 
     it('without a port, both servers\' own ports are tried', () => {
