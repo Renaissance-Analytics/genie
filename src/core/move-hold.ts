@@ -26,8 +26,20 @@ export const HOLD_LEFT_PCT = 3;
 /** What holds it. `until`: the latest it can, for one that works on; `null` while a helper from before the switch works, which has no such time. */
 export interface MoveHold { readonly helpers: number; readonly commands: number; readonly until: number | null }
 
-/** Whether the account's last readings leave it no room for that. A window past its reset has its room back. */
-export const outOfRoom = (windows: Iterable<LimitWindow>, nowMs: number): boolean => [...windows].some((w) => w.resetsAtMs > nowMs && (w.over || w.leftPct <= HOLD_LEFT_PCT));
+const FAMILY = /\b(opus|sonnet|haiku|fable)\b/i;
+const familyOf = (name: string | null): string | null => (name === null ? null : FAMILY.exec(name)?.[1]?.toLowerCase() ?? null);
+/** A window of one model (`7d opus`), and the agent runs on another. Where either cannot be told, it is not left out. */
+const ofAnotherModel = (window: string, model: string | null): boolean => {
+    const its = familyOf(window), runs = familyOf(model);
+    return its !== null && runs !== null && its !== runs;
+};
+
+/**
+ * Whether the account's last readings leave it no room for that. A window past its reset has its room back. `model`: what the agent runs
+ * on, as the provider said; a helper of it on another model, whose own window is spent, meets the refusal, which ends the hold too.
+ */
+export const outOfRoom = (windows: Iterable<LimitWindow>, nowMs: number, model: string | null = null): boolean =>
+    [...windows].some((w) => w.resetsAtMs > nowMs && !ofAnotherModel(w.window, model) && (w.over || w.leftPct <= HOLD_LEFT_PCT));
 
 /** One task: whether it runs, since when, and its last sign of life. */
 interface Seen { running: boolean; from: number; step: number; owner: string | null }

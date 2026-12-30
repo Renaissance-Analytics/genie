@@ -2916,7 +2916,7 @@ export class SessionHost {
         if (entry.switchSeen?.to !== to.id) entry.switchSeen = { to: to.id, at: now };
         // Another agent's one refusal, with no reading of the account, is not this one's (Tynn #556).
         if (entry.session.signedOut || this.#limitOf(this.#runLogin(entry), entry.session.held).state !== 'open') return null;
-        if (outOfRoom(this.#windowsOf.get(this.#readingAccount(entry).accountId)?.values() ?? [], now)) return null;
+        if (outOfRoom(this.#windowsOf.get(this.#readingAccount(entry).accountId)?.values() ?? [], now, entry.readings.model)) return null;
         return entry.holding.at(entry.rows, entry.switchSeen.at, now).hold;
     }
 
