@@ -45,15 +45,151 @@ export function ownNameOf(original: string, context: number): string {
     return `genie.local/agent/${plain}-${createHash('sha256').update(original).digest('hex').slice(0, 8)}:${context}`;
 }
 
+interface Listed { readonly digest: string; readonly parent: string }
+const text = (from: unknown, name: string): string => { const v = (from as Record<string, unknown> | null | undefined)?.[name]; return typeof v === 'string' ? v : ''; };
+const whole = (k: KeptName | null | undefined): boolean => typeof k?.name === 'string' && typeof k.original === 'string' && typeof k.context === 'number';
+const no = (why: 'server' | 'gone' | 'taken' | 'failed'): Room => ({ ok: false, why });
+
 export class OllamaRoom {
     readonly #kept: AskedList<KeptName>;
-    constructor(private readonly o: OllamaRoomOptions) { this.#kept = new AskedList(o.file, 'the list', () => true, () => undefined); void afterLook; void isThisComputer; }
-    get names(): readonly string[] { return this.#kept.all.map((k) => k.name); }
-    async prepare(original: string, context: number): Promise<Room> {
-        await fetch(`${this.o.address}/api/create`, { method: 'POST', body: JSON.stringify({ model: ownNameOf(original, context), from: original, parameters: { num_ctx: context }, stream: false }) }).catch(() => undefined);
-        return { ok: true, name: ownNameOf(original, context), context };
+    readonly #now: () => number;
+    #last: Promise<unknown> = Promise.resolve();
+
+    constructor(private readonly o: OllamaRoomOptions) {
+        if (!isThisComputer(o.address)) throw new Error('Genie makes no names in an Ollama on another computer');
+        this.#now = o.now ?? Date.now;
+        this.#kept = new AskedList(o.file, 'the names Genie made in Ollama', whole, o.log ?? (() => undefined), this.#now);
     }
-    beforeTurn(name: string): Promise<Room> { return Promise.resolve({ ok: true, name, context: 65_536 }); }
-    release(_name: string): Promise<void> { return Promise.resolve(); }
-    tidy(): Promise<void> { return Promise.resolve(); }
+
+    /** Every name written down. At the start a caller releases those no agent uses. */
+    get names(): readonly string[] { return this.#kept.all.map((k) => k.name); }
+
+    /** The person picked this model. */
+    prepare(original: string, context: number): Promise<Room> {
+        return this.#alone(async () => {
+            const list = await this.#list(), name = ownNameOf(original, context);
+            if (list === null) return no('server');
+            if (!list.has(original)) return no('gone');
+            const made = await this.#made(name, original, context, list);
+            return made ?? { ok: true, name, context };
+        });
+    }
+
+    /** What is really loaded, before each turn. It is loaded when it is not, and made again when it is gone or the model was updated. */
+    beforeTurn(name: string): Promise<Room> {
+        return this.#alone(async () => {
+            const kept = this.#one(name), list = await this.#list();
+            if (list === null) return no('server');
+            if (!kept) return no('failed');
+            // The original gone and Genie's name still there: it holds the weights, so the agent goes on until the name is taken away.
+            if (list.has(kept.original)) { const failed = await this.#made(name, kept.original, kept.context, list); if (failed) return failed; }
+            else if (!this.#ours(kept, list)) return no('gone');
+            let have = await this.#loaded(name);
+            if (have === null || have < kept.context) {
+                // Without a text: this only loads it.
+                if ((await this.#ask('POST', '/api/generate', { model: name, stream: false }, 600_000))?.status !== 200) return no('failed');
+                have = await this.#loaded(name);
+            }
+            if (have === null) return no('failed');
+            return have < kept.context ? { ok: false, why: 'small', have, want: kept.context } : { ok: true, name, context: have };
+        });
+    }
+
+    /** A pick called off, or the last agent on it went to another model. */
+    release(name: string): Promise<void> {
+        return this.#alone(async () => {
+            const kept = this.#one(name);
+            if (!kept) return;
+            kept.unwanted = true;
+            await this.#kept.save();
+            const list = await this.#list();
+            if (list !== null) await this.#away(kept, list);
+        });
+    }
+
+    /** Now and then: names no agent uses, and those whose original the person removed (core/local-own-names.ts says when). */
+    tidy(): Promise<void> {
+        return this.#alone(async () => {
+            const list = await this.#list(), all = [...this.#kept.all], seen = afterLook(all, list === null || list.size === 0 ? null : [...list.keys()], this.o.busy(), this.#now());
+            let changed = false;
+            all.forEach((k, i) => { const since = seen.own[i]!.missingSince; if (k.missingSince !== since) { k.missingSince = since; changed = true; } });
+            if (changed) await this.#kept.save();
+            if (list === null) return;
+            for (const k of all) if (k.unwanted) await this.#away(k, list);
+                else if (seen.remove.includes(k.name)) {
+                    // Looked at once more right before: it may have come back.
+                    const again = await this.#list();
+                    if (again !== null && !again.has(k.original)) await this.#away(k, again);
+                }
+        });
+    }
+
+    #one(name: string): KeptName | undefined { return this.#kept.all.find((k) => k.name === name); }
+
+    /** Genie's own: made as it was written down, or being made from that original when Genie was stopped. */
+    #ours(kept: KeptName, list: ReadonlyMap<string, Listed>): boolean {
+        const there = list.get(kept.name);
+        return there !== undefined && (kept.digest === null ? there.parent === kept.original : there.digest === kept.digest);
+    }
+
+    /** There, Genie's own, and made from the original as it is now. `null`: it is. */
+    async #made(name: string, original: string, context: number, list: ReadonlyMap<string, Listed>): Promise<Room | null> {
+        const from = list.get(original)!.digest;
+        let kept = this.#one(name);
+        if (list.has(name) && !(kept && this.#ours(kept, list))) return no('taken');
+        const fresh = kept === undefined;
+        if (!kept) { kept = { name, original, context, digest: null, from: null, missingSince: null, unwanted: false }; await this.#kept.add(kept); }
+        if (kept.unwanted) { kept.unwanted = false; await this.#kept.save(); }
+        if (list.has(name) && kept.digest !== null && kept.from === from) return null;
+        kept.digest = null;
+        await this.#kept.save();
+        const answer = await this.#ask('POST', '/api/create', { model: name, from: original, parameters: { num_ctx: context }, stream: false }, 60_000);
+        const after = await this.#list(), there = after?.get(name);
+        if (answer?.status !== 200 || !there) {
+            // Nothing was made: nothing stays written down. When the list cannot be read it stays, to be looked at later.
+            if (fresh && after && !there) await this.#kept.remove(kept);
+            return no(after === null ? 'server' : 'failed');
+        }
+        kept.digest = there.digest;
+        kept.from = from;
+        await this.#kept.save();
+        return null;
+    }
+
+    /** Takes one of Genie's names away. Never while a turn runs on it, never one that is another's by now. */
+    async #away(kept: KeptName, list: ReadonlyMap<string, Listed>): Promise<void> {
+        if (this.o.busy().has(kept.name)) return;
+        if (this.#ours(kept, list) && (await this.#ask('DELETE', '/api/delete', { model: kept.name }, 60_000))?.status !== 200) return;
+        await this.#kept.remove(kept);
+    }
+
+    /** Ollama's list. `null`: it was not read. */
+    async #list(): Promise<ReadonlyMap<string, Listed> | null> {
+        const answer = await this.#ask('GET', '/api/tags', null, 5_000), models = (answer?.body as { readonly models?: unknown } | null | undefined)?.models;
+        if (answer?.status !== 200 || !Array.isArray(models)) return null;
+        return new Map((models as readonly { readonly details?: unknown }[]).filter((m) => text(m, 'name') !== '').map((m) => [text(m, 'name'), { digest: text(m, 'digest'), parent: text(m?.details, 'parent_model') }]));
+    }
+
+    /** The context it is loaded with. `null`: it is not loaded, or Ollama does not say. */
+    async #loaded(name: string): Promise<number | null> {
+        const models = ((await this.#ask('GET', '/api/ps', null, 5_000))?.body as { readonly models?: unknown } | null | undefined)?.models;
+        const context = Array.isArray(models) ? (models as readonly { readonly context_length?: unknown }[]).find((m) => text(m, 'name') === name)?.context_length : null;
+        return typeof context === 'number' ? context : null;
+    }
+
+    async #ask(method: string, path: string, body: unknown, timeoutMs: number): Promise<{ readonly status: number; readonly body: unknown } | null> {
+        try {
+            const answer = await fetch(this.o.address + path, { method, redirect: 'manual', credentials: 'omit', signal: AbortSignal.timeout(timeoutMs), ...(body === null ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) }), said = await answer.text();
+            let read: unknown = null;
+            try { read = JSON.parse(said); } catch { /* DELETE says nothing */ }
+            return { status: answer.status, body: read };
+        } catch { return null; }
+    }
+
+    /** One at a time: a look between another's look and its deed would judge what is no longer so. */
+    #alone<T>(run: () => Promise<T>): Promise<T> {
+        const mine = this.#last.then(run);
+        this.#last = mine.catch(() => undefined);
+        return mine;
+    }
 }
