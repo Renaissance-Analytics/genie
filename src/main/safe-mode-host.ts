@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { crashCause } from '../core/crash-record.js';
 import {
     ALIVE_FILE, ALIVE_PREV_FILE, CLEAN_EXIT_FILE, NOT_SAFE, SAFE_MODE_FILE, UNKNOWN_CAUSE,
-    bootDecision, parseAlive, parseCleanExit, parseRecord,
-    type ComingBack, type SafeModeItem, type SafeModeRecord, type SafeModeView,
+    bootDecision, nextOrder, parseAlive, parseCleanExit, parseRecord,
+    type ComingBack, type SafeModeItem, type SafeModeRecord, type SafeModeView, type SuddenEnds,
 } from '../core/safe-mode.js';
 
 type Beat = { at: number; pid: number; agents: string[]; midTurn?: string[] };
@@ -57,9 +57,10 @@ export class SafeMode {
         };
         let bootedAt: number | undefined;
         try { bootedAt = options.machineBootedAt?.(); } catch { bootedAt = undefined; }
+        const before = parseRecord(read(SAFE_MODE_FILE));
         const decision = bootDecision({
             cleanExit,
-            record: parseRecord(read(SAFE_MODE_FILE)),
+            record: before,
             alive: parseAlive(read(ALIVE_FILE)) ?? parseAlive(read(ALIVE_PREV_FILE)),
             now: now(),
             ...(options.unattended === true ? { unattended: true } : {}),
@@ -72,11 +73,14 @@ export class SafeMode {
         let cause = UNKNOWN_CAUSE;
         if (decision.active && cleanExit === null && options.cause) cause = causeOf();
         const view: SafeModeView = decision.active
-            ? { active: true, at: decision.at, cause, crashLoop: decision.crashLoop, agents: [...decision.agents], processes: [], sites: [] }
+            ? { active: true, at: decision.at, cause, crashLoop: decision.crashLoop, agents: [...decision.agents], processes: [], sites: [], ...(options.unattended === true ? { unattended: true as const } : {}) }
             : NOT_SAFE;
         const mode = new SafeMode(runtimeDir, now, options.pid ?? process.pid, log, decision.record, view);
         mode.#asyncBeat = options.asyncBeat === true;
         mode.#comingBack = decision.comingBack ?? null;
+        mode.#unattended = options.unattended === true;
+        // Another sudden end, or the first record of this machine: news for Tynn. A start after a clean end is none.
+        if (mode.#unattended && (decision.record !== before || decision.record.changedAt === undefined)) mode.#changed();
         // REMOVED AT BOOT: from here on, only this run's own clean end can write it again. genie-host removes it once it SERVES
         // (`untilServed`, its build; Tynn #1153): until then it is signed, so that a launcher that ends this host and starts
         // the build before it finds that build's clean end still there.
@@ -88,6 +92,15 @@ export class SafeMode {
         if (view.active) log(`safe mode: the last run did not end cleanly${decision.crashLoop ? ' (a crash loop: kept until the person leaves it)' : ''}; nothing starts by itself`);
         if (mode.#comingBack) log(`the last run did not end cleanly; its ${mode.#comingBack.running.length} agents go on by themselves (${mode.#comingBack.midTurn.length} mid-turn)`);
         return mode;
+    }
+
+    #unattended = false;
+    #changed(): void {
+        if (this.#unattended) this.#record = { ...this.#record, changedAt: nextOrder(this.#record.changedAt, this.#now()) };
+    }
+    /** What Tynn is told of this machine (Tynn #1650); `null` = it is a person's own computer. */
+    suddenEnds(): SuddenEnds | null {
+        return this.#unattended ? { order: this.#record.changedAt ?? 0, safeMode: this.#view.active, ends: this.#record.uncleanEnds } : null;
     }
 
     #comingBack: ComingBack | null = null;
@@ -119,6 +132,7 @@ export class SafeMode {
     leave(): SafeModeView {
         if (!this.#view.active) return this.#view;
         this.#record = { ...this.#record, kept: false };
+        this.#changed();
         this.#writeRecord();
         this.#view = NOT_SAFE;
         this.#log('safe mode: left by the person; automatic starts are back on');

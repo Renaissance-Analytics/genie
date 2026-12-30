@@ -59,7 +59,16 @@ export interface SafeModeRecord {
     readonly uncleanEnds: readonly number[];
     /** A crash loop: safe mode stays on, restart after restart, until the person leaves it. */
     readonly kept: boolean;
+    /** When this record last changed: the order of what Tynn is told (Tynn #1650). Only an unattended host writes it. */
+    readonly changedAt?: number;
 }
+
+/** What Tynn is told of an unattended machine (Tynn #1650). */
+export interface SuddenEnds { readonly order: number; readonly safeMode: boolean; readonly ends: readonly number[] }
+
+/** The order of a change now: after the one before it, also when the clock was put back a little. One from a clock that was far ahead is not followed: Tynn did not take it. */
+export const CLOCK_AHEAD_MS = 5 * 60 * 1000;
+export const nextOrder = (before: number | undefined, now: number): number => (before !== undefined && before <= now + CLOCK_AHEAD_MS ? Math.max(now, before + 1) : now);
 
 export interface SafeModeItem {
     readonly id: string;
@@ -78,6 +87,8 @@ export interface SafeModeView {
     /** The kept processes and the sites this start held down. */
     readonly processes: readonly SafeModeItem[];
     readonly sites: readonly SafeModeItem[];
+    /** Nobody sits at this machine (a cloud workstation): it is the machine that stopped (Tynn #1618). */
+    readonly unattended?: true;
 }
 
 export const NOT_SAFE: SafeModeView = { active: false, at: null, cause: UNKNOWN_CAUSE, crashLoop: false, agents: [], processes: [], sites: [] };
@@ -118,7 +129,7 @@ export function parseRecord(raw: string | null): SafeModeRecord | 'absent' | 'un
     const o = objectOf(raw);
     if (!o) return 'unreadable';
     const ends = Array.isArray(o.uncleanEnds) ? o.uncleanEnds.filter(isNumber) : [];
-    return { uncleanEnds: ends, kept: o.kept === true };
+    return { uncleanEnds: ends, kept: o.kept === true, ...(isNumber(o.changedAt) ? { changedAt: o.changedAt } : {}) };
 }
 
 export interface BootDecision {
@@ -158,7 +169,7 @@ export function bootDecision(input: {
     const end = alive?.at ?? now;
     const previous = record.uncleanEnds.at(-1);
     const loop = record.kept || (previous !== undefined && Math.abs(end - previous) <= CRASH_LOOP_MS);
-    const seen: SafeModeRecord = { uncleanEnds: [...record.uncleanEnds, end].slice(-KEPT_ENDS), kept: loop };
+    const seen: SafeModeRecord = { ...record, uncleanEnds: [...record.uncleanEnds, end].slice(-KEPT_ENDS), kept: loop };
     if (input.unattended === true && !loop) {
         return { active: false, at: null, crashLoop: false, agents: [], record: seen, comingBack: { running: alive?.agents ?? [], midTurn: alive?.midTurn ?? [] } };
     }

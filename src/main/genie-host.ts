@@ -236,7 +236,7 @@ import { launcherLink } from '../core/launcher-link.js';
 import { restoresAtBoot } from './boot-restore-owner.js';
 import { MAKE_UP_WAIT_MS, UpdateHold } from './update-hold.js';
 import { restoreAfterRelaunch } from './relaunch-restore.js';
-import { RESTORE_GAP_MS, RESUME_AFTER_CALLED_OFF, RESUME_AFTER_RESTART } from '../core/upgrade-drain.js';
+import { RESTORE_GAP_MS, RESUME_AFTER_CALLED_OFF, RESUME_AFTER_RESTART, RESUME_AFTER_SUDDEN_END } from '../core/upgrade-drain.js';
 import { cannotRunWords, providerName } from '../core/provider-health.js';
 import { FilesWatchHub } from './files-watch-hub.js';
 import { workerWatchSource } from './files-watch-worker.js';
@@ -367,7 +367,7 @@ import { TynnAccountService } from './tynn-account-service.js';
 import { openSecretKeychain } from './file-secrets.js';
 import { TYNN_HOST } from '../core/tynn.js';
 import { startMachineStatus } from './managed-status.js';
-import { MACHINE_ENV, MachineSignIn, machineTynnCalls, managedIdentityStore, managedMachineFrom, RemoteAccessReport } from './managed-machine.js';
+import { MACHINE_ENV, MachineReport, MachineSignIn, machineTynnCalls, managedIdentityStore, managedMachineFrom, RemoteAccessReport } from './managed-machine.js';
 import { procStart, readPtyLedger, reapLeftoverPtys, realReapPorts, writePtyLedger } from './pty-ledger.js';
 import { AgentStoresService } from './agent-stores-host.js';
 import { APPROVAL_SWEEP_MS, ApprovalQueue, SWITCH_ANSWERS } from './approval-queue.js';
@@ -1745,6 +1745,12 @@ async function main(): Promise<void> {
         workstationId: () => { const w = relayHostService.status().workstation; return w?.registered ? w.workstationId : null; },
         on: () => remoteOn(), say: (workstationId, on) => tynnCallsOf(workstationId).remoteAccess(on), schedule: inMs,
     });
+    // Its owner is told that it was cut off, and whether its agents wait, with no window open to it (Tynn #1650).
+    if (managed) {
+        const endsReport = new MachineReport({ workstationId: () => managed.workstationId, what: () => safeMode.suddenEnds()!, say: (workstationId, ends) => tynnCallsOf(workstationId).suddenEnds(ends), schedule: inMs });
+        safeMode.onChange(() => { endsReport.check(); });
+        endsReport.check();
+    }
     // NOBODY SITS HERE (Tynn #1567): this machine signs in to Tynn by itself, and again whenever that sign-in ends.
     let machineSignIn: MachineSignIn | null = null;
     if (managed) void tynnOpening.then((account) => { machineSignIn = new MachineSignIn({ account, ask: () => tynnCallsOf(managed.workstationId).signIn(), schedule: inMs, log: (line) => { say(line); lifecycleLog(line); } }); machineSignIn.start(); }, () => {});
@@ -4633,15 +4639,16 @@ async function main(): Promise<void> {
                 await toolServerWaits.hold(record.name);
                 // Still on the list the shutdown wrote or kept: the next host starts it.
                 if (shuttingDown) throw new Error('Genie is shutting down');
+                const goOn = safeMode.comingBack()?.midTurn.includes(record.id) === true ? RESUME_AFTER_SUDDEN_END : RESUME_AFTER_RESTART;
                 const started = await startAgent(record, phoneCwd(record), { why: 'boot-restore' });
                 if (!started.ok) {
                     restoreStates.failed(record.id, started.reason);
                     phoneRegistryNow?.touch();
-                    if (resume) await host.recordOwed(record.id, RESUME_AFTER_RESTART, 'genie');
+                    if (resume) await host.recordOwed(record.id, goOn, 'genie');
                     throw new Error(started.reason);
                 }
                 // What was held over the restart goes first, then the word to go on (Tynn #1535).
-                await host.deliverKept(record.id, resume ? { text: RESUME_AFTER_RESTART, by: 'genie' } : undefined);
+                await host.deliverKept(record.id, resume ? { text: goOn, by: 'genie' } : undefined);
             },
             log: (line) => { say(line); lifecycleLog(line); },
         }).then(async (outcome) => {
