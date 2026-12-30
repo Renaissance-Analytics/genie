@@ -90,17 +90,19 @@ async function line(signedIn: () => boolean = () => t.state.signedIn) {
     const keys = host(() => { void attach?.refresh(); });
     attach = await AttachHost.open({ file: join(dir, 'attach-report.json'), attach: { kind: 'same', notRemoved: [] }, secrets: keychain as never, mailInboxIds: async () => [], now: () => 5 });
     const drawn: (DeckItem | undefined)[] = [];
+    /** Whom the press asked a key for, one entry for each time. */
+    const askedFor: string[] = [];
     const item = () => attach!.items().find((i) => i.id === ITEM);
     attach.onChange(() => { drawn.push(item()); });
     await attach.wire({
         tynn: () => ({ onRecord: true, signedIn: signedIn() }), githubLogin: () => null,
         agentKeys: async () => (await keys.onRecord()).map((r: any) => ({ ...r, name: nameOf(r.agentId), state: keys.keyState(r.agentId) })),
         workstation: async () => ({ id: null, secret: 'workstation/x' }), deviceUrls: () => [], sites: () => 0, engines: () => 0, tynnWorkstationsUrl: 'https://tynn.ai/account/workstations',
-        act: { tynnSignIn: async () => {}, githubSignIn: async () => {}, agentKey: (id: string) => keys.renew(crew.find((a) => a.id === id)!), workstationRegister: async () => ({ ok: false, reason: 'no' }) },
+        act: { tynnSignIn: async () => {}, githubSignIn: async () => {}, agentKey: (id: string) => { askedFor.push(nameOf(id)); return keys.renew(crew.find((a) => a.id === id)!); }, workstationRegister: async () => ({ ok: false, reason: 'no' }) },
     } as never);
     held.set('tynn/pairing', 'held');
     await keys.look(); await attach.refresh();
-    return { keys, attach, item, drawn };
+    return { keys, attach, item, drawn, askedFor };
 }
 const options = (item: DeckItem | undefined) => (item?.answer.kind === 'inline' ? item.answer.options.map((o) => o.label) : null);
 
@@ -234,7 +236,7 @@ describe('the one line', () => {
 
     it('AN UNUSED KEY IS NEVER REVOKED BY THIS PRESS: the agent is named and its own page asks', async () => {
         await allRevoked();
-        const { attach, item, keys } = await line();
+        const { attach, item, keys, askedFor } = await line();
         t.state.minted += 1;
         // A request whose answer was lost, and a key nobody used: whose it is Tynn does not say.
         const vault = join(dir, 'agent-credentials', 'agents.json');
@@ -247,6 +249,7 @@ describe('the one line', () => {
         await keys.look(); await attach.refresh();
         expect(item()!.lines).toEqual([{ label: 'atlas', text: expect.stringContaining('unused key') }]);
         await attach.answer(ITEM, PRESS);
+        expect(askedFor, 'nothing is asked for the one its own page asks about').toEqual(['birch', 'cedar']);
         expect(t.agents[0]!.tokens).toHaveLength(1);
         expect(t.agents[0]!.tokens[0]!.active).toBe(true);
         expect(item()!.title).toBe('1 agent needs a new Tynn key');
@@ -263,6 +266,18 @@ describe('the one line', () => {
         expect(item()).toBeDefined();
     });
 
+    it('one put away with an older Genie does not hide who got no key, either', async () => {
+        await allRevoked();
+        // Lost here, so the line is there at the first look and what was put away is not forgotten before.
+        for (const name of [...held.keys()]) held.delete(name);
+        writeFileSync(join(dir, 'attach-report.json'), JSON.stringify({ attach: 'same', at: 1, dismissed: [ITEM], said: [] }));
+        const { attach, item } = await line();
+        expect(item()!.title).toBe('3 agents need a new Tynn key');
+        t.agents[1]!.status = 'suspended';
+        await attach.answer(ITEM, PRESS);
+        expect(item()?.title).toBe('1 agent got no new Tynn key');
+    });
+
     it('signed out it says to sign in first and has no button', async () => {
         await allRevoked();
         const { attach, item } = await line();
@@ -275,8 +290,9 @@ describe('the one line', () => {
 
     it('pressed in two windows it is one piece of work', async () => {
         await allRevoked();
-        const { attach } = await line();
+        const { attach, askedFor } = await line();
         await Promise.all([attach.answer(ITEM, PRESS), attach.answer(ITEM, PRESS)]);
+        expect(askedFor).toEqual(['atlas', 'birch', 'cedar']);
         expect(t.state.minted).toBe(6);
     });
 
