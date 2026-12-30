@@ -20,8 +20,8 @@ const folder = (): string => { const d = mkdtempSync(join(tmpdir(), 'sudden-end-
 const MIN = 60_000;
 const T0 = Date.UTC(2026, 11, 30, 12, 0, 0);
 
-const open = (dir: string, at: number, o: { unattended?: boolean; machineBootedAt?: number } = {}) => SafeMode.open(dir, {
-    now: () => at, pid: 7, unattended: o.unattended ?? true, ...(o.machineBootedAt === undefined ? {} : { machineBootedAt: () => o.machineBootedAt! }), cause: () => 'the host was ended',
+const open = (dir: string, at: number, o: { unattended?: boolean; machineBootedAt?: number; cause?: string } = {}) => SafeMode.open(dir, {
+    now: () => at, pid: 7, unattended: o.unattended ?? true, ...(o.machineBootedAt === undefined ? {} : { machineBootedAt: () => o.machineBootedAt! }), cause: () => o.cause ?? 'the host was ended',
 });
 /** A run that has these agents, some of them mid-turn, and is killed. */
 function killed(dir: string, at: number, agents: readonly string[], midTurn: readonly string[], unattended = true): SafeMode {
@@ -38,10 +38,10 @@ describe('one sudden end', () => {
         expect(next.active()).toBe(false);
         expect(next.comingBack()).toEqual({ running: ['a', 'b'], midTurn: ['a'] });
     });
-    it('also when the whole machine went down with it', () => {
+    it('also when the whole machine went down with it, and it left no word of why', () => {
         const dir = folder();
         killed(dir, T0, ['a'], ['a']);
-        const next = open(dir, T0 + 2 * MIN, { machineBootedAt: T0 + MIN });
+        const next = open(dir, T0 + 2 * MIN, { machineBootedAt: T0 + MIN, cause: 'unknown' });
         expect([next.active(), next.comingBack()]).toEqual([false, { running: ['a'], midTurn: ['a'] }]);
     });
     it('and one much later is one again', () => {
