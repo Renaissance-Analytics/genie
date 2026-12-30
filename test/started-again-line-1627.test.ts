@@ -194,6 +194,13 @@ describe('the line of a restart, and a command that the helper wrote a little di
             expect(got.said).toEqual([NOT_CLEAR]);
             expect(run(kept, []).asks, 'CONTROL: with nothing started it is asked for once more').toBe(2);
         });
+
+        it('the new one is over before the turn ends: the agent is not asked for it again either', () => {
+            const kept = keptCut(cutWork(rows(...command('b1', long('one'), 'Run it in background', null)), 5_000));
+            const got = run(kept, [...started(long('one'), null), task({ event: 'ended', taskId: 'b2', status: 'completed', summary: 'done' })]);
+            expect(got.open, 'CONTROL: it is still open, so only the rule keeps it from being asked for').toEqual(['b1']);
+            expect([got.asks, got.said]).toEqual([1, [NOT_CLEAR]]);
+        });
     });
 
     /** Begun in the foreground, and put in the background later: its call does not say so, and its text is not known. */
