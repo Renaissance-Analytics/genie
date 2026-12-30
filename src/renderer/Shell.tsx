@@ -93,9 +93,11 @@ import type { SiteGuest } from './components/hosting-rows.js';
 import type { SharedSitesView } from './shared-sites-view.js';
 import { BrowserSurface, FlowsSurface, HostingSurface, KnowledgeSurface, SettingsSurface, type RemoteConnectProps } from './components/FeatureSurfaces.js';
 import { InboxFlyout } from './components/InboxFlyout.js';
+import type { AddedLater } from './adding.js';
 import { GenieMailPage, mailCame } from './components/PersonInbox.js';
 import { MAIL_KEPT_KEY } from '../core/genie-mail-keep.js';
 import { mailRoute } from '../core/person-inbox.js';
+import { openYours, pressOfFeature } from '../core/feature-press.js';
 import { EMPTY_FEATURES, type ActOutcome, type FeatureAction, type FeatureData } from './features.js';
 import { pressMailSetup } from './mail-setup.js';
 import type { MarketplaceApi } from '../core/marketplace.js';
@@ -254,6 +256,8 @@ export interface ShellProps {
     mailAt?: string | undefined;
     /** The host's file picker for attachments (§6.4); absent = no Attach button. */
     pickFiles?: (() => Promise<string[]>) | undefined;
+    /** Says in the window, until it is closed, what came after its button was gone (Tynn #1285). */
+    onLater?: ((said: AddedLater) => void) | undefined;
     /** The browser surface's box, for main to place the view over. */
     onBrowserBounds?: ((b: { x: number; y: number; width: number; height: number }) => void) | undefined;
     /** NOT DRAWN since 2026-10-19 (the chat holds the side for good); the pin model is removed in its own cleanup row. */
@@ -580,6 +584,7 @@ function ShellBody({
     featureAsk,
     mailAt,
     pickFiles,
+    onLater,
     onBrowserBounds,
     agentDetail: suppliedAgentDetail,
     agentResolved,
@@ -881,16 +886,6 @@ function ShellBody({
     // The native window buttons: the space they take, and the theme's colours on them (the owner: content covered, wrong colours).
     const controlsInset = useControlsInset(windowChrome?.overlay === true);
     useOverlayColors(windowChrome);
-    // The AgentInbox composer's picked files (§6.4): held here, cleared after a send.
-    const [attachments, setAttachments] = useState<readonly string[]>([]);
-    const inboxCompose = pickFiles
-        ? {
-              attachments,
-              onPick: () => { void pickFiles().then((paths) => setAttachments((a) => [...a, ...paths.filter((p) => !a.includes(p))])); },
-              onRemove: (path: string) => setAttachments((a) => a.filter((p) => p !== path)),
-              onClear: () => setAttachments([]),
-          }
-        : undefined;
     /** The workspace a route names, from the snapshot — `null` both for unknown and not-yet-loaded; the caller tells them apart. */
     const workspaceFor = (id: string) => snapshot.workspaces?.find((w) => w.id === id) ?? null;
     // The hibernated workspace this page is of (Tynn #1285): it is in no list the pages read, so it is looked for on its own.
@@ -1500,6 +1495,7 @@ function ShellBody({
                             {...(onOpenScratchTerminal && !readOnly ? { onOpenScratchTerminal: () => onOpenScratchTerminal(parsed.workspaceId) } : {})}
                             sitePanels={sitePanels}
                             onOpenSiteInYourBrowser={onOpenSiteInYourBrowser}
+                            yoursOf={(host) => pressOfFeature(openYours(features.hosting?.sites ?? [], host))}
                             feeds={activityFeeds}
                             onStartAgent={readOnly ? undefined : onStartAgent}
                             panel={parsed.panel}
@@ -1656,7 +1652,8 @@ function ShellBody({
                     <InboxFlyout
                         value={inboxOpen ? parsed.inbox ?? '' : null}
                         inbox={features.inbox}
-                        compose={inboxCompose}
+                        pickFiles={pickFiles}
+                        onLater={onLater}
                         loadThread={(req) => featureAsk({ kind: 'inbox.thread', ...req }).then((d) => d.inbox?.thread ?? null)}
                         searchThread={(key, query) => featureAsk({ kind: 'inbox.search', key, query }).then((d) => d.inbox?.search ?? null)}
                         loadQuestion={(questionId) => featureAsk({ kind: 'inbox.question', questionId }).then((d) => d.inbox?.question ?? null)}

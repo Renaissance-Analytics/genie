@@ -5,6 +5,7 @@ import type { BrowserSnapshot } from '../main/genie-browser-window.js';
 import { GenieBrowserChrome } from './components/GenieBrowserChrome.js';
 import { SingleSiteWindow } from './components/SingleSiteWindow.js';
 import { registerAppIcons } from './icons.js';
+import { refusalReason } from './site-actions.js';
 import { useControlsInset, useOverlayColors } from './window-chrome.js';
 import './styles.css';
 
@@ -74,32 +75,37 @@ function Browser({ bridge }: { bridge: BrowserBridge }) {
     // The rows above the page change height (a site row, an error line): the box moved.
     const active = snapshot.tabs.find((t) => t.id === snapshot.active);
     useLayoutEffect(report, [report, snapshot.sites.length, snapshot.notice, active?.error, refusal]);
-    const answer = (call: Promise<Answer>) => { void call.then((a) => setRefusal(a.ok ? null : a.error)); };
+    // Whatever is pressed here: why it was not done is said in the window's own line, also when there was no answer (Tynn #1285).
+    const failed = (error: unknown) => { setRefusal(refusalReason(error)); };
+    const answer = (call: Promise<Answer | void>) => call.then((a) => { if (a) setRefusal(a.ok ? null : a.error); }, failed);
+    const dismiss = () => { setRefusal(null); };
+    const yours = bridge.openInYourBrowser ? { onOpenInYourBrowser: (host: string) => { const call = bridge.openInYourBrowser!(host); void answer(call); return call; } } : {};
     if (new URLSearchParams(window.location.search).has('single')) {
-        return <SingleSiteWindow snapshot={snapshot} pageRef={pageRef} onBack={() => void bridge.back()} onForward={() => void bridge.forward()} onReload={() => void bridge.reload()} onPop={() => void bridge.popBack()} {...(bridge.openInYourBrowser ? { onOpenInYourBrowser: (host: string) => bridge.openInYourBrowser!(host) } : {})} />;
+        return <SingleSiteWindow snapshot={snapshot} pageRef={pageRef} refusal={refusal} onDismissRefusal={dismiss} onBack={() => answer(bridge.back())} onForward={() => answer(bridge.forward())} onReload={() => answer(bridge.reload())} onPop={() => answer(bridge.popBack())} {...yours} />;
     }
     return (
         <GenieBrowserChrome
             snapshot={snapshot}
             refusal={refusal}
+            onDismissRefusal={dismiss}
             pageRef={pageRef}
             isMac={/Mac/i.test(navigator.platform ?? '')}
             controlsInset={controlsInset}
             onNavigate={(address) => answer(bridge.navigate(address))}
             onOpen={(address) => answer(bridge.showSite(address))}
             onNewTab={() => answer(bridge.newTab())}
-            onNewWindow={() => void bridge.newWindow()}
-            onActivate={(id) => { setRefusal(null); void bridge.activate(id); }}
-            onClose={(id) => void bridge.close(id)}
-            onBack={() => void bridge.back()}
-            onForward={() => void bridge.forward()}
-            onReload={() => void bridge.reload()}
-            onPreset={(id) => void bridge.setPreset(id)}
+            onNewWindow={() => answer(bridge.newWindow())}
+            onActivate={(id) => { dismiss(); void answer(bridge.activate(id)); }}
+            onClose={(id) => answer(bridge.close(id))}
+            onBack={() => answer(bridge.back())}
+            onForward={() => answer(bridge.forward())}
+            onReload={() => answer(bridge.reload())}
+            onPreset={(id) => answer(bridge.setPreset(id))}
             onMachine={(key) => answer(bridge.chooseMachine(key))}
-            onSitesMenu={(hosts, at) => bridge.sitesMenu(hosts, at)}
-            onRestart={() => void bridge.restart()}
-            onAnswer={(id, close) => void bridge.answer(id, close)}
-            {...(bridge.openInYourBrowser ? { onOpenInYourBrowser: (host: string) => { const call = bridge.openInYourBrowser!(host); answer(call); return call; } } : {})}
+            onSitesMenu={(hosts, at) => bridge.sitesMenu(hosts, at).catch((error: unknown) => { failed(error); return null; })}
+            onRestart={() => answer(bridge.restart())}
+            onAnswer={(id, close) => answer(bridge.answer(id, close))}
+            {...yours}
         />
     );
 }
