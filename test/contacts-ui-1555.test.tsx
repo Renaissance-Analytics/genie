@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
-import type { Contact } from '../src/core/contacts.js';
+import { parseContacts, type Contact } from '../src/core/contacts.js';
 import type { ContactsApi, ContactsView, Offer } from '../src/core/contacts-page.js';
 import { Dashboard } from '../src/renderer/components/Dashboard.js';
 
@@ -102,6 +102,21 @@ describe('the tab', () => {
         expect(await says(knock({}), knock({ id: 'k2', state: 'connected' }))).toEqual(['', '']);
         // Words only: nothing to press, and no other person's words.
         expect(document.body.querySelectorAll('[data-contact-agent] button')).toHaveLength(0);
+    });
+    it('"12 hours" stands only where Tynn says that one: a connection a person ended is not in its answer any more, a cut one takes its contact along, and a state not known here says nothing', async () => {
+        const agent = (id: string, name: string) => ({ id, name, workspace: null });
+        const says = async (...knocks: unknown[]) => {
+            const contacts = parseContacts({ relationships: [{ id: 'rel_1', contact: { role: 'client', name: 'Mara Lindqvist', email: 'mara@example.com', workstation_id: 'ws_2', workstation: 'Harbour PC', agents: [agent('agent_k', 'stock-keeper')], status: 'online' }, agents: [agent('agent_1', 'front-desk')], rights: {}, stands: true, paused: null, knocks }] });
+            await page(view({ contacts })); await open();
+            return words(q('[data-contact-agent="agent_k"]'));
+        };
+        const knock = (state: string) => ({ id: 'k1', state, sent: true, agent: agent('agent_1', 'front-desk'), their_agent: agent('agent_k', 'stock-keeper'), note: null, message: null, paused: null, at: '2026-12-30T10:00:00Z' });
+        expect(await says(knock('unreachable'))).toBe('stock-keeperConnection ended, not reachable for 12 hours. It was with front-desk.');
+        expect(await says()).toBe('stock-keeper');
+        expect(await says(knock('ended'))).toBe('stock-keeper');
+        await page(view({ contacts: parseContacts({ relationships: [] }) })); await open();
+        expect(words()).not.toContain('Connection ended');
+        expect(q('[data-contact]')).toBeNull();
     });
     it('what may be cut short in the list says itself whole under the mouse', async () => {
         await page(); await open();
