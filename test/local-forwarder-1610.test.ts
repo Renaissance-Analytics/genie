@@ -31,6 +31,15 @@ describe('the instructions of a request', () => {
         expect(got.input).toEqual([say('system', 'one\n\ntwo\n\nthree'), say('user', 'a'), say('assistant', 'b'), say('user', 'c'), say('user', 'd')]);
     });
 
+    it('a note about running commands stays where it stands: what the server has read stays the same, so it reads only what is new', () => {
+        const note = '<command_sessions>running 81146</command_sessions>', before = [say('developer', 'one'), say('user', 'a'), { type: 'function_call_output', call_id: 'c1', output: 'x' }];
+        const start = JSON.parse(carried(JSON.stringify({ input: before })).body) as { input: unknown[] }, got = JSON.parse(carried(JSON.stringify({ input: [...before, say('developer', note), say('user', 'b')] })).body) as { input: unknown[] };
+        expect(got.input).toEqual([...start.input, say('user', note), say('user', 'b')]);
+        // An instruction that only speaks of it, or holds more than it, is one like the others.
+        for (const other of [`Be careful. ${note}`, `${note}\nBe careful.`, `${note} Be careful. ${note}`, '<command_sessions>running 81146'])
+            expect((JSON.parse(carried(JSON.stringify({ input: [...before, say('developer', other)] })).body) as { input: unknown[] }).input[0]).toEqual(say('system', `one\n\n${other}`));
+    });
+
     it('all else stays as it was written, to the byte: odd spaces, escapes, numbers and tool calls', () => {
         const call = '{ "type":"function_call" , "name":"exec_command","arguments":"{\\"cmd\\":\\"echo \\\\u00e9 \\u00e9 ]}\\"}","call_id":"c1", "n":1.0, "big":12345678901234567890 }';
         const out = '{"type":"function_call_output","call_id":"c1","output":"[{\\"role\\":\\"developer\\"}] \\ud83d\\ude00"}';
