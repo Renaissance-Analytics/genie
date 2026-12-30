@@ -23,7 +23,7 @@ import { ledgerCut, type OlderPages } from './older-chat.js';
 import { UNNAMED_AGENT } from './inbox.js';
 import { readPeer } from './cross-station.js';
 import { outsideSender } from './outside-comms.js';
-import { continuesReply } from './whole-replies.js';
+import { continuesReply, joinThoughts } from './whole-replies.js';
 import { unaskedNothing } from './no-reply.js';
 import type { HelperEnd } from './helpers.js';
 
@@ -381,8 +381,6 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
     const replaced = replacedEnds(detail.rows);
     // Whether the row before was a thought: a reply (or any other row) between two thoughts splits them.
     let lastWasThink = false;
-    /** The space its text ended with, for a row that `joins` it. */
-    let thoughtTail = '';
     // The row before, debug notices aside: a compaction repeating it is the same compaction (genie#1249).
     let previous: StreamEvent | undefined;
     // The agent's reply newest in this turn: a row that continues it puts its whole text there (Tynn #1235, core/whole-replies.ts).
@@ -392,7 +390,7 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
     // The agent's last sign of life: any row that is not the person's own message (Tynn #699).
     let lastOutputAt: number | null = null;
     for (const row of detail.rows) if (!(row.event.kind === 'message' && row.event.speaker === 'you') && row.at !== null && (lastOutputAt === null || row.at > lastOutputAt)) lastOutputAt = row.at;
-    const rows = joinCompactions(detail.rows), twice = saidTwice(rows), live = inTurnNow(detail.session);
+    const rows = joinThoughts(joinCompactions(detail.rows)), twice = saidTwice(rows), live = inTurnNow(detail.session);
     for (const row of rows) {
         const e = row.event;
         if (twice.has(row.id)) continue;
@@ -454,10 +452,9 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
             const text = e.text.trim();
             if (text === '' || nothing.has(row.id)) continue;
             const last = out[out.length - 1];
-            if (last?.who === 'thinking' && lastWasThink) last.text = e.joins ? `${last.text}${thoughtTail}${e.text}`.trimEnd() : `${last.text}\n\n${text}`;
+            if (last?.who === 'thinking' && lastWasThink) last.text = `${last.text}\n\n${text}`;
             else out.push({ id: row.id, who: 'thinking', from: detail.agent.name, text, delivered: true, at: row.at });
             lastWasThink = true;
-            thoughtTail = e.text.slice(e.text.trimEnd().length);
             continue;
         }
         lastWasThink = false;

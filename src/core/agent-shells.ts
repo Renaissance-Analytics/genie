@@ -1,3 +1,4 @@
+import { turnIsOver } from './stream-event.js';
 import type { TimedEvent } from './stream-view.js';
 
 /**
@@ -125,7 +126,7 @@ export function agentShells(rows: readonly TimedEvent[]): AgentShells {
             continue;
         }
 
-        if (e.kind === 'finished' || e.kind === 'stopped') { waitedForBy(undefined, at); continue; }
+        if (turnIsOver(e)) { waitedForBy(undefined, at); continue; }
 
         if (e.kind !== 'notice') continue;
 

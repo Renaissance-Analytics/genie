@@ -1,6 +1,6 @@
 import type { TaskEvent } from './background-tasks.js';
 import { cutWords, lastDid, LINE_REPORT, reportStart } from './helper-words.js';
-import type { StreamEvent } from './stream-event.js';
+import { turnIsOver, type StreamEvent } from './stream-event.js';
 
 /**
  * AN AGENT'S HELPERS, WHAT EACH IS DOING (Tynn #1426; the owner: "i do want status updates on what your helpers are doing
@@ -139,7 +139,8 @@ export class Helpers {
         } else if (e.kind === 'message') {
             // The person has written, so they were here: a failure needs no more keeping.
             if (e.speaker === 'you' && e.recoveredFrom === undefined) for (const h of this.#helpers.values()) if (h.failedAt !== null) { h.failedAt = null; this.#changed(true); }
-        } else if (e.kind === 'finished' || e.kind === 'stopped') {
+        }
+        if (turnIsOver(e)) {
             // One the provider never listed ran inside the turn, and cannot outlive it. With no list at all, nobody can say.
             if (this.#setSeen) for (const h of this.#helpers.values()) if (h.running && !h.listed) this.#left(h, at);
         }

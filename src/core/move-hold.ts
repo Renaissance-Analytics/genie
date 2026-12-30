@@ -1,6 +1,6 @@
 import { agentShells } from './agent-shells.js';
 import type { LimitWindow } from './headroom.js';
-import type { StreamEvent } from './stream-event.js';
+import { turnIsOver, type StreamEvent } from './stream-event.js';
 import type { TimedEvent } from './stream-view.js';
 
 /**
@@ -131,7 +131,7 @@ export class HoldReading {
     #kept: ReturnType<typeof moveHold> = { hold: null, next: null };
 
     changed(e: StreamEvent): void {
-        if (e.kind === 'run' || e.kind === 'tool' || e.kind === 'finished' || e.kind === 'stopped' || (e.kind === 'notice' && (e.task !== undefined || e.tasks !== undefined))) this.#stale = true;
+        if (e.kind === 'run' || e.kind === 'tool' || turnIsOver(e) || (e.kind === 'notice' && (e.task !== undefined || e.tasks !== undefined))) this.#stale = true;
     }
 
     at(rows: readonly TimedEvent[], switchedAt: number, now: number): ReturnType<typeof moveHold> {

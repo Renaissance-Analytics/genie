@@ -2,6 +2,7 @@ import type { SessionModelState } from '@particle-academy/prism-acp';
 import type { JsonObject, SessionStore } from '@particle-academy/prism-harness';
 import type { CommandRunRef } from './command-run.js';
 import { touchesBackground } from './background-count.js';
+import type { TaskEvent } from './background-tasks.js';
 import { keptCut, type CutWork } from './cut-work.js';
 import type { HelperEnd } from './helpers.js';
 import { BEGAN_FIELD, openAgentThread, readHistory, RUN_FIELD, ThreadStore } from './thread-store.js';
@@ -844,7 +845,7 @@ export class AgentSession {
      * written once when it closes rather than once per chunk. `messageId`: the provider's own id for it, when it gives one
      * (Codex's item id): a chunk with another id is another message.
      */
-    #openMessage: { event: Extract<StreamEvent, { kind: 'message' | 'think' }>; began: number; persisted: boolean; messageId?: string | null } | null = null;
+    #openMessage: { event: Extract<StreamEvent, { kind: 'message' | 'think' }>; began: number; persisted: boolean; messageId?: string | null; /** A thought that `joins` words nobody wrote down: on disk it stands by itself. */ alone?: boolean } | null = null;
     /**
      * ROWS THAT ARRIVED BESIDE THE OPEN MESSAGE (genie#1456): emitted and written right after it closes (`#besideTheOpen`).
      * Holding them keeps the two rules everything downstream relies on: the growing message is the NEWEST row (the host's
@@ -858,8 +859,10 @@ export class AgentSession {
      * provider's id nothing says whether the next words are this reply or the answer to that prompt.
      */
     #setAside: { event: Extract<StreamEvent, { kind: 'message' }>; messageId: string | null; answered: boolean } | null = null;
-    /** The same for a thought (Tynn #1542): its next words are a row of their own that `joins` it. */
-    #thoughtCut = false;
+    /** The same for a thought (Tynn #1542): its next words are a row of their own that `joins` it. `words`: it had some, so it is written down. */
+    #thoughtCut: { words: boolean } | null = null;
+    /** The tasks the agent waits for in its turn: they end with it, and a turn that ends without a row of its own says so (`turnOver`). */
+    readonly #waitedFor = new Set<string>();
     /** A subagent's calls not yet answered, and the call that spawned each: a row of one is known as theirs even if it comes without the mark. */
     #subagentCalls = new Map<string, string>();
     /** The carry-over waiting for the next prompt, and the one sent with the turn now running (Tynn story #380). */
@@ -3106,7 +3109,7 @@ export class AgentSession {
      */
     #closeMessage(): void {
         this.#setAside = null;
-        this.#thoughtCut = false;
+        this.#thoughtCut = null;
         const open = this.#openMessage;
         this.#openMessage = null;
         this.#enqueue(open);
@@ -3127,14 +3130,14 @@ export class AgentSession {
      */
     #interruptMessage(by: StreamEvent): void {
         const open = this.#openMessage;
-        const thought = open?.event.kind === 'think' || (open === null && this.#thoughtCut);
+        const thought = open?.event.kind === 'think' ? { words: open.event.text !== '' || (open.event.joins === true && open.alone !== true) } : open === null ? this.#thoughtCut : null;
         const cut = open && open.event.kind === 'message' && open.event.speaker === 'agent'
             ? { event: open.event, messageId: open.messageId ?? null, answered: false }
             : this.#setAside;
         this.#closeMessage();
         const reachedTheAgent = (by.kind === 'message' && by.pending === undefined) || (by.kind === 'prompt_delivery' && by.status === 'sent');
         this.#setAside = cut === null ? null : { ...cut, answered: cut.answered || reachedTheAgent };
-        this.#thoughtCut = thought && !reachedTheAgent;
+        this.#thoughtCut = reachedTheAgent ? null : thought;
     }
 
     /** Whether these words are more of the reply set aside: the provider's id says so; without one, only while no prompt came between. */
@@ -3185,10 +3188,12 @@ export class AgentSession {
      * recorded from then on — it is counted instead, so a surface can say this conversation is
      * not being saved.
      */
-    #enqueue(open: { event: Extract<StreamEvent, { kind: 'message' | 'think' }>; began: number; persisted: boolean } | null): void {
+    #enqueue(open: { event: Extract<StreamEvent, { kind: 'message' | 'think' }>; began: number; persisted: boolean; alone?: boolean } | null): void {
         if (!open || open.persisted || open.event.text.length === 0) return;
         open.persisted = true;
-        void this.#record(open.event, null, [], open.began);
+        let event: StreamEvent = open.event;
+        if (event.kind === 'think' && open.alone === true) { const { joins: _nothing, ...itself } = event; event = itself; }
+        void this.#record(event, null, [], open.began);
     }
 
     /**
@@ -3498,10 +3503,14 @@ export class AgentSession {
         // A turn that ends cleanly closes the interrupt; one ended by its run's own stop keeps it (Tynn #702).
         if (!this.#needsNewDriver) this.#interruptAsked = false;
         // No "Stopped" for a run an unconfirmed interrupt ended: the agent starts again at once, and says so.
-        if (outcome.stopReason === 'cancelled' && !outcome.isError && !this.#carryQueue) void this.#emitRow({ kind: 'stopped', n: Math.max(this.#marked, this.#turns), by: stopper });
+        const saysStopped = outcome.stopReason === 'cancelled' && !outcome.isError && !this.#carryQueue;
+        if (saysStopped) void this.#emitRow({ kind: 'stopped', n: Math.max(this.#marked, this.#turns), by: stopper });
         // A TURN THAT FINISHED SAYS SO too (beta.33 item 10): the lanes' "finished" is this row, as it happens —
         // never the agent's last handoff, which a session answering in chat never files.
         if (this.#lastTurnEnd === 'replied') void this.#emitRow({ kind: 'finished', n: Math.max(this.#marked, this.#turns) });
+        // One that ended any other way has no row that says it, and what it waited for would read as at work for good (Tynn #1542).
+        else if (!saysStopped && this.#waitedFor.size > 0) void this.#emitRow({ kind: 'notice', level: 'debug', message: 'turn over', turnOver: true });
+        this.#waitedFor.clear();
         // COOLING (COOLING_MS): only a turn that REPLIED — a failed, stopped, held or signed-out turn keeps its
         // own state. Started before the flush below: a prompt that waited opens a turn there, which ends it.
         if (this.#lastTurnEnd === 'replied') this.#startCooling();
@@ -3715,9 +3724,10 @@ export class AgentSession {
                 this.#options.onEvent?.(open.event, { replacesLast: true });
                 return; // Written to the thread once, when it closes.
             }
-            const next = this.#thoughtCut ? { ...event, joins: true as const } : event;
+            const cut = this.#thoughtCut;
+            const next = cut !== null ? { ...event, joins: true as const } : event;
             this.#closeMessage();
-            this.#openMessage = { event: next, began: Date.now(), persisted: false };
+            this.#openMessage = { event: next, began: Date.now(), persisted: false, alone: cut?.words === false };
             this.#options.onEvent?.(next, { replacesLast: false });
             return;
         }
@@ -3765,11 +3775,19 @@ export class AgentSession {
         await this.#wireRow(event);
     }
 
+    /** What the agent itself waits for: a helper's own waiting is the helper's (core/agent-shells.ts). */
+    #noteWaited(t: TaskEvent): void {
+        if (t.event === 'started' && t.backgrounded === false && t.parentTaskId === undefined) this.#waitedFor.add(t.taskId);
+        else if (t.backgrounded === true || t.event === 'ended') this.#waitedFor.delete(t.taskId);
+    }
+
     /** A row off the wire that is not a message chunk, arriving now or held until now: emitted, and what it says acted on. */
     #wireRow(event: StreamEvent): Promise<void> {
         // A subagent's row or a notice beside a reply set aside does not end that either.
         if (besideReply(event)) this.#interruptMessage(event);
         else this.#closeMessage();
+        if (event.kind === 'notice' && event.task) this.#noteWaited(event.task);
+        if (event.kind === 'notice') for (const t of event.tasks ?? []) this.#waitedFor.delete(t.taskId);
         return this.#writeRow(event);
     }
 

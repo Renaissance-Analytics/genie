@@ -97,7 +97,7 @@ export type StreamEvent =
            * estimate. Shown as `~842 tok`; `null` (or absent, in older threads) when the provider gave none.
            */
           estimate?: number | null;
-          /** More of the thought before it, which a row arrived in the middle of (Tynn #1542): read as one, with no break in its words. */
+          /** More of the thought before it, which a row arrived in the middle of (Tynn #1542): read as one (core/whole-replies.ts `joinThoughts`). */
           joins?: true;
       }
     | {
@@ -236,6 +236,8 @@ export type StreamEvent =
           tasks?: BackgroundTask[];
           /** One background task's event — started, updated, ended; absent when the notice is not one. */
           task?: TaskEvent;
+          /** The turn is over (Tynn #1542): written where nothing else says so (an error, a limit, a login), and only if the agent waited for something in it. Minted by the session. */
+          turnOver?: true;
           /** Genie's own note of the background work a process ended with (Tynn #1119): `open` = to be started again, `null` = done with. */
           cutWork?: { open: CutWork | null; paused?: true };
           /**
@@ -260,6 +262,9 @@ export type StreamEvent =
      * the failure this product is least equipped to notice.
      */
     | { kind: 'unknown'; sessionUpdate: string; raw: Record<string, unknown> };
+
+/** Whether this row ends the agent's turn, however it ended: what it waited for in it is over too. */
+export const turnIsOver = (e: StreamEvent): boolean => e.kind === 'finished' || e.kind === 'stopped' || (e.kind === 'notice' && e.turnOver === true);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);

@@ -1,6 +1,6 @@
 import { agentShells, type AgentShell } from './agent-shells.js';
 import { limitedHelpers } from './cut-work.js';
-import type { StreamEvent } from './stream-event.js';
+import { turnIsOver, type StreamEvent } from './stream-event.js';
 import type { TimedEvent } from './stream-view.js';
 
 /**
@@ -35,7 +35,7 @@ export class BackgroundCount {
     /** A row arrived or was replaced: its event (and, for a replacement, the one it held). */
     changed(e: StreamEvent): void {
         // What the agent waited for ends with its turn (core/agent-shells.ts).
-        const changes = touchesBackground(e) || e.kind === 'finished' || e.kind === 'stopped';
+        const changes = touchesBackground(e) || turnIsOver(e);
         if (changes) this.#stale = true;
         if (changes) this.#limitedStale = true;
         if (e.kind !== 'tool' && !changes) return;

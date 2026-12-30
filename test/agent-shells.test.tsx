@@ -107,6 +107,8 @@ describe('agentShells', () => {
         const rows = [task(waited, 1), task({ event: 'updated', taskId: 'h1', patch: { isBackgrounded: true } }, 2), live([{ taskId: 'h1', taskType: 'local_agent', description: 'Fix the links' }], 3), row({ kind: 'finished', n: 1 } as StreamEvent, 4)];
         expect(states(rows)).toEqual({ h1: 'running' });
         expect(states([...rows, live([], 5)])).toEqual({ h1: 'gone' });
+        // Its own word is enough: the turn can end before the set comes.
+        expect(states([rows[0]!, rows[1]!, rows[3]!])).toEqual({ h1: 'running' });
     });
     it('a command a helper waits for runs until its own end or the helper’s, also after the agent’s turn', () => {
         const rows = [live([{ taskId: 'h2', taskType: 'local_agent', description: 'tests' }], 1), task({ event: 'started', taskId: 'h2', taskType: 'local_agent' }, 2), task({ event: 'started', taskId: 'b2', taskType: 'local_bash', parentTaskId: 'h2', isBackgrounded: false }, 3), row({ kind: 'finished', n: 1 } as StreamEvent, 4), live([{ taskId: 'h2', taskType: 'local_agent', description: 'tests' }], 5)];
