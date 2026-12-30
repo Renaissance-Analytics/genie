@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Flash } from '../src/renderer/components/Flash.js';
 import { HostButton, NO_ANSWER_MS } from '../src/renderer/components/HostButton.js';
 import { HostChoice } from '../src/renderer/components/HostChoice.js';
+import { HostRow } from '../src/renderer/components/HostRow.js';
 import { RowMenu } from '../src/renderer/components/RowMenu.js';
 
 /**
@@ -40,6 +41,12 @@ describe('one control, and no button around it', () => {
         expect([buttons(), box.querySelector('select')!.closest('button')]).toEqual([[], null]);
         await act(async () => { const list = box.querySelector('select')!; list.value = 'b'; list.dispatchEvent(new Event('change', { bubbles: true })); });
         expect([roles(), buttons()]).toEqual([['alert'], []]);
+    });
+    it('a row of the sidebar', async () => {
+        await draw(<HostRow action="workspace.wake" of={`s${n}`} run={no}>{({ press: ask }) => <button type="button" onClick={ask}>Lab</button>}</HostRow>);
+        expect(buttons()).toEqual([['Lab', null, null]]);
+        await press(box.querySelector('button'));
+        expect([roles(), buttons()]).toEqual([['alert'], [['Lab', null, null]]]);
     });
     it('a confirmation, with something in it and alone', async () => {
         await draw(<><Flash note="Saved" /><Flash note="Opened"><button type="button">Open</button></Flash></>);

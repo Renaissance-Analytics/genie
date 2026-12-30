@@ -29,6 +29,9 @@ import { useNow } from '../use-now.js';
 import { ApprovalCard } from './ApprovalCard.js';
 import { MobileKeep, type MobileKeepProps } from './MobileKeep.js';
 import { ChatActivityLine } from './ChatActivityLine.js';
+import { PinnedTab } from './PinnedTab.js';
+import { usePinned } from '../use-pins.js';
+import { pinsFresh, pinsShown } from '../../core/pins.js';
 import { ChatEarlier, ChatMessages, ComposerSendError } from './ChatFlyout.js';
 import { messagesInView, movedBy, type Place } from '../reader-place.js';
 import type { PhoneOlder } from '../older-chat.js';
@@ -112,6 +115,8 @@ export interface MobileShellProps {
     onOpenFiles?: ((workspaceId: string) => void) | undefined;
     /** The councils (Tynn #867), at an address of theirs. */
     onOpenCouncils?: ((route: string) => void) | undefined;
+    /** What is pinned for the person (Tynn #1611): a button with its own count, where the host shows its pins. */
+    onOpenPinned?: (() => void) | undefined;
     onOpenCompliance?: ((workspaceId: string) => void) | undefined;
     /** The socket dropped and the phone is dialing again: said over this screen. */
     reconnecting?: boolean | undefined;
@@ -163,7 +168,7 @@ function Reconnecting() {
     );
 }
 
-export function MobileShell({ host, locked, refusal, items: reportedItems, answering, refusedAnswer, onAnswer, onAnswerForm, onTell, onDisconnect, agents, workspaces: registeredWorkspaces, selectedWorkspace: requestedWorkspace = null, onSelectWorkspace, onOpenFiles, onOpenCouncils, onOpenCompliance, reconnecting = false, keep = null }: MobileShellProps) {
+export function MobileShell({ host, locked, refusal, items: reportedItems, answering, refusedAnswer, onAnswer, onAnswerForm, onTell, onDisconnect, agents, workspaces: registeredWorkspaces, selectedWorkspace: requestedWorkspace = null, onSelectWorkspace, onOpenFiles, onOpenCouncils, onOpenPinned, onOpenCompliance, reconnecting = false, keep = null }: MobileShellProps) {
     const hibernated = new Set((registeredWorkspaces ?? []).filter((workspace) => workspace.asleep === true).map((workspace) => workspace.id));
     const workspaces = registeredWorkspaces?.filter((workspace) => !hibernated.has(workspace.id)) ?? registeredWorkspaces;
     const selectedWorkspace = requestedWorkspace !== null && hibernated.has(requestedWorkspace) ? null : requestedWorkspace;
@@ -212,8 +217,9 @@ export function MobileShell({ host, locked, refusal, items: reportedItems, answe
                         ) : null}
                     </div>
                 ) : null}
-                <div className="flex items-center justify-between">
-                    <h1 className="text-sm font-semibold">Needs you</h1>
+                <div className="flex items-center gap-2">
+                    <h1 className="mr-auto text-sm font-semibold">Needs you</h1>
+                    {onOpenPinned ? <OpenPinned hibernated={hibernated} onOpen={onOpenPinned} /> : null}
                     {onOpenCouncils ? <Button type="button" size="sm" icon="vote" data-action="open-councils" onClick={() => onOpenCouncils(councilRoute())} className={TOUCH}>Councils</Button> : null}
                 </div>
                 {shownItems === null ? (
@@ -284,6 +290,38 @@ function NeedsYou({ item, onOpenCouncils, host, answering, refused, onAnswer, on
                 </p>
             ) : null}
         </>
+    );
+}
+
+/** The way to the pins (Tynn #1611), with how many there are: a count of its own, never part of what needs the person. */
+function OpenPinned({ hibernated, onOpen }: { hibernated: ReadonlySet<string>; onOpen: () => void }) {
+    const { pins, problem } = usePinned();
+    if (pins === null && problem === null) return null;
+    const shown = pinsShown(pins ?? [], hibernated), fresh = pinsFresh(shown);
+    return (
+        <Button type="button" size="sm" icon="pin" data-action="open-pinned" onClick={onOpen} className={TOUCH}>
+            Pinned
+            {problem !== null ? <span role="img" aria-label="The pins cannot be read" className="ml-1.5 text-[var(--danger)]"><Icon name="triangle-alert" size="xs" /></span>
+                : shown.length > 0 ? <span data-pins-count={shown.length} data-pins-fresh={fresh ? '' : undefined} className={`ml-1.5 rounded-full px-1.5 font-mono text-[11px] leading-[17px] ${fresh ? 'bg-[color-mix(in_srgb,var(--accent)_16%,transparent)] text-[var(--violet-400)]' : 'bg-[var(--bg-2)] text-[var(--fg-2)]'}`}>{shown.length}</span> : null}
+        </Button>
+    );
+}
+
+/** WHAT IS PINNED, on the phone (Tynn #1611): the window's own Pinned tab as the whole screen, its buttons a thumb's size. */
+export function MobilePinned({ workspaces, onBack, reconnecting = false }: { workspaces: readonly Workspace[] | null | undefined; onBack: () => void; reconnecting?: boolean }) {
+    const { pins, problem } = usePinned();
+    return (
+        <div data-mobile="pinned" className={SCREEN}>
+            <header className={`flex shrink-0 items-center gap-2 border-b border-[var(--border-1)] bg-[var(--bg-0)] px-4 pb-3 ${SAFE_TOP}`}>
+                <Button size="xs" type="button" data-action="back" onClick={onBack} className={`${TOUCH} text-sm text-[var(--fg-3)]`}>← back</Button>
+                <h1 className="text-sm font-semibold">Pinned</h1>
+            </header>
+            {reconnecting ? <Reconnecting /> : null}
+            <main className={`flex min-h-0 flex-1 flex-col [&_button]:min-h-11 ${SAFE_BOTTOM}`}>
+                {pins === null && problem === null ? <div aria-busy className="m-4 h-16 animate-pulse rounded-xl bg-[var(--bg-2)]" />
+                    : <PinnedTab onPhone hibernated={new Set((workspaces ?? []).filter((w) => w.asleep === true).map((w) => w.id))} />}
+            </main>
+        </div>
     );
 }
 

@@ -81,6 +81,7 @@ export const DATA_ROOT_RULES: readonly DataRootRule[] = [
     state('runtime/attention.json', true, 'the questions, lists and handoffs that wait for the person'),
     state('runtime/attention-history.json', true, 'the finished ones'),
     state('runtime/attention-archive.jsonl', true, 'the finished ones, archived'),
+    state('runtime/pins.json', true, 'what is pinned for the person'),
     state('runtime/knowledge.db', true, 'the knowledge store', { atStart: true }),
     state('runtime/settings.json', true, 'the person’s settings'),
     state('runtime/chat-drafts.json', true, 'unsent chat drafts'),

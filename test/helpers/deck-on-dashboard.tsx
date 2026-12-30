@@ -31,7 +31,6 @@ export interface DeckOnDashboardProps {
     onDismissStale?: ((ids: string[]) => void) | undefined;
     onTrustWorkspace?: ((workspaceId: string) => Promise<unknown>) | undefined;
     initiallyExpanded?: readonly string[] | undefined;
-    busy?: { itemId: string; optionId: string } | null | undefined;
     toastIds?: ReadonlySet<string> | undefined;
     now?: number | undefined;
     /** The board's own width, where a test says it. */
@@ -68,7 +67,7 @@ export function DeckOnDashboard(props: DeckOnDashboardProps) {
                 <NoticeToastStack view={view} onExpand={() => {}} row={{
                     answering: props.answering, onAnswer: props.onAnswer, onOpenItem: props.onOpenItem, onAnswerForm: props.onAnswerForm,
                     formRefusal: props.formRefusal ?? null, focusId: focusId ?? null, focusRef: { current: null }, onDismiss: props.onDismiss,
-                    now: props.now ?? Date.now(), initiallyExpanded: props.initiallyExpanded, busy: props.busy, onTrustWorkspace: props.onTrustWorkspace,
+                    now: props.now ?? Date.now(), initiallyExpanded: props.initiallyExpanded, onTrustWorkspace: props.onTrustWorkspace,
                 }} />
             </div>
         </>
