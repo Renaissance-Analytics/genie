@@ -63,6 +63,8 @@ export const MAIL_COPY_SOURCE = [
     '        try { fs.renameSync(temp, json); break; } catch (e) {',
     // Windows: a scanner holds the file for a moment.
     "            if (n >= 20 || !['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) { fs.rmSync(temp, { force: true }); throw e; }",
+    // Tried again is not standing still.
+    '            on();',
     '            await new Promise((again) => { setTimeout(again, 100); });',
     '        }',
     '    }',
