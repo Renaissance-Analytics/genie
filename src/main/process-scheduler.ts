@@ -1,4 +1,4 @@
-import type { HeldClock } from './update-hold.js';
+import type { Fired, HeldClock } from './update-hold.js';
 import { nextCronAfter } from '../core/cron.js';
 import type { LastRunStatus, ScheduledRun } from '../core/scheduled-task.js';
 import { UNTRUSTED_REASON, type KeptProcess, type ProcessBook } from './process-book.js';
@@ -61,6 +61,7 @@ export class ProcessScheduler implements HeldClock {
     #held = false;
     /** When each task last fired here: what came due before that is not made up for beside it. */
     readonly #fired = new Map<string, number>();
+    #tellFired: (id: string, at: number) => void = () => undefined;
     /** Command runs in flight: the task id → its run's start, settled when the supervisor reports its exit. */
     readonly #inFlight = new Map<string, { at: number; done: Promise<void>; finish: () => void }>();
     /** Outcome writes not yet on disk (and not yet told to the book's listeners) — `settled()` waits for these too. */
@@ -91,20 +92,22 @@ export class ProcessScheduler implements HeldClock {
         if (at === null) return;
         const target = at;
         const ids = due;
-        this.#cancel = this.#deps.schedule(() => this.#fire(ids), Math.max(0, target - now));
+        this.#cancel = this.#deps.schedule(() => this.#fire(ids, target), Math.max(0, target - now));
     }
 
     hold(): void { this.#held = true; this.plan(); }
 
+    onFired(tell: (id: string, at: number) => void): void { this.#tellFired = tell; }
+
     release(): void { this.#held = false; this.plan(); }
 
     /** The tasks that came due while nothing could fire, each once however often it did (Tynn #1535). */
-    makeUp(since: number): void {
+    makeUp(since: number, _landed: readonly unknown[] = [], fired: Fired = new Map()): void {
         if (this.#stopped || this.#deps.safeMode?.() === true) return;
         const now = this.#deps.now();
         this.#runAll(this.#deps.book.scheduledTasks().filter((p) => {
             if (!p.wanted || this.#deps.asleep(p.workspaceId) || this.#untrusted(p.workspaceId)) return false;
-            const at = nextCronAfter(p.schedule!.cron, Math.max(since, this.#fired.get(p.id) ?? since), undefined);
+            const at = nextCronAfter(p.schedule!.cron, Math.max(since, this.#fired.get(p.id) ?? since, fired.get(p.id) ?? since), undefined);
             return at !== null && at <= now;
         }));
     }
@@ -138,17 +141,19 @@ export class ProcessScheduler implements HeldClock {
         this.#cancel = null;
     }
 
-    #fire(ids: readonly string[]): void {
+    #fire(ids: readonly string[], slot: number): void {
         this.#cancel = null;
         if (this.#stopped || this.#deps.safeMode?.() === true) return;
         const tasks = this.#deps.book.scheduledTasks().filter((p) => ids.includes(p.id) && p.wanted);
         // Re-plan FIRST, so the next due is held whatever the runs do.
         this.plan();
-        this.#runAll(tasks);
+        this.#runAll(tasks, slot);
     }
 
-    #runAll(tasks: readonly KeptProcess[]): void {
-        for (const p of tasks) this.#fired.set(p.id, this.#deps.now());
+    #runAll(tasks: readonly KeptProcess[], slot = this.#deps.now()): void {
+        // The timer may come a moment before the slot it was set for.
+        const at = Math.max(slot, this.#deps.now());
+        for (const p of tasks) { this.#fired.set(p.id, at); this.#tellFired(p.id, at); }
         for (const p of tasks) void this.#run(p).catch((error: unknown) => console.error(`[genie] scheduled task ${p.name}: ${error instanceof Error ? error.message : String(error)}`));
     }
 

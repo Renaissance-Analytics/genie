@@ -101,7 +101,7 @@ const messageRows = (record: AgentRecord): string[] =>
 describe('the composer (SessionHost.promptWith)', () => {
     it('CODEX: `/compact` is NOT sent to the model; the composer is told why; nothing lands in the chat as your message', async () => {
         const record = await started('codex');
-        const sent = host.promptWith(record.id, '/compact', [], 'you');
+        const sent = await host.promptWith(record.id, '/compact', [], 'you');
         expect(sent.ok).toBe(false);
         expect(sent.ok ? null : sent.reason).toContain('/compact');
         expect(fakes.get(record.id)!.prompts).toEqual([]);
@@ -130,7 +130,7 @@ describe('the composer (SessionHost.promptWith)', () => {
     it('CLAUDE that reported NO commands: refused, as for any agent that offers none', async () => {
         const record = await started('claude');
         await report(record, []);
-        const sent = host.promptWith(record.id, '/compact', [], 'you');
+        const sent = await host.promptWith(record.id, '/compact', [], 'you');
         expect(sent.ok).toBe(false);
         expect(fakes.get(record.id)!.prompts).toEqual([]);
     });

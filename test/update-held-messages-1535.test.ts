@@ -52,7 +52,7 @@ describe('an agent that was stopped because it is ready', () => {
         expect(old.host.start(record, dir)).toEqual({ ok: true });
         expect(old.starts).toBe(starts);
         expect(old.host.deliver(record.id, 'nudge: look at the build', 'nightly build')).toBe(true);
-        expect(old.host.promptWith(record.id, 'and please keep the old name', [])).toEqual({ ok: true });
+        expect(await old.host.promptWith(record.id, 'and please keep the old name', [])).toEqual({ ok: true });
         expect(old.host.prompt(record.id, 'second thought: rename it', 'you')).toBe(true);
         // A notice its sender tells again by itself is not kept: it would come twice.
         expect(old.host.handOff(record.id, 'You have 2 new messages', 'genie', { retold: true })).toBeNull();
@@ -77,14 +77,14 @@ describe('an agent that was stopped because it is ready', () => {
         const old = genie();
         old.host.start(record, dir);
         old.host.holdForShutdown(); old.host.endForShutdown(record.id);
-        expect(old.host.promptWith(record.id, '/compact', [])).toMatchObject({ ok: false, reason: expect.stringMatching(/about to stop/) });
+        expect(await old.host.promptWith(record.id, '/compact', [])).toMatchObject({ ok: false, reason: expect.stringMatching(/about to stop/) });
     });
 
     it('the update called off: it starts again, and gets what was kept', async () => {
         const old = genie();
         old.host.start(record, dir);
         old.host.holdForShutdown(); old.host.endForShutdown(record.id); await old.host.ended(record.id);
-        old.host.promptWith(record.id, 'kept meanwhile', []);
+        await old.host.promptWith(record.id, 'kept meanwhile', []);
         old.host.releaseAfterShutdown();
         const starts = old.starts;
         expect(old.host.start(record, dir)).toEqual({ ok: true });

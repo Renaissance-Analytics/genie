@@ -1,4 +1,4 @@
-import type { HeldClock } from './update-hold.js';
+import type { Fired, HeldClock } from './update-hold.js';
 import { nextCronAfter } from '../core/cron.js';
 import { matchesFileTrigger, type FileAddedProps, type FileTriggerConfig } from '../core/file-trigger.js';
 import type { NodeOutcome } from '../core/flow-canvas.js';
@@ -129,6 +129,7 @@ export class FlowScheduler implements HeldClock {
     readonly #records = new Set<Promise<unknown>>();
     /** Each flow's latest slot the timer fired: never planned for that flow again (genie#1363). */
     readonly #fired = new Map<string, number>();
+    #tellFired: (id: string, at: number) => void = () => undefined;
     #stopped = false;
     /** An update or a quit is on (Tynn #1535): since when, what landed meanwhile, and what lets the runs under way go on. */
     #held: { landed: Landed[]; told: () => void; on: Promise<void>; go: () => void } | null = null;
@@ -187,16 +188,18 @@ export class FlowScheduler implements HeldClock {
         this.plan();
     }
 
+    onFired(tell: (id: string, at: number) => void): void { this.#tellFired = tell; }
+
     /** `null` = a step may begin; else it waits for this. */
     mayStep(): Promise<void> | null { return this.#held?.on ?? null; }
 
     /** What came due or landed while no flow could run: each flow whose schedule came due runs ONCE, however often it did. */
-    makeUp(since: number, landed: readonly Landed[] = []): void {
+    makeUp(since: number, landed: readonly Landed[] = [], fired: Fired = new Map()): void {
         if (this.#stopped || this.#deps.safeMode?.() === true) return;
         const now = this.#deps.now();
         for (const flow of this.#deps.store.list()) {
             if (!flow.armed || this.#untrusted(flow.workspaceId)) continue;
-            const from = Math.max(since, this.#fired.get(flow.id) ?? since);
+            const from = Math.max(since, this.#fired.get(flow.id) ?? since, fired.get(flow.id) ?? since);
             const due = this.#deps.store.schedules(flow.id).find((t) => { const at = nextCronAfter(t.cron, from, t.timezone); return at !== null && at <= now; });
             if (due) this.#startReported(flow, due, 'schedule');
         }
@@ -338,7 +341,7 @@ export class FlowScheduler implements HeldClock {
         this.#cancel = null;
         // This slot is spent for every flow it fires, BEFORE the re-plan: the timer can wake while the wall clock still
         // reads before the slot, and planning from that reading would arm the same slot again (genie#1363).
-        for (const d of due.flows) this.#fired.set(d.flowId, Math.max(due.at, this.#fired.get(d.flowId) ?? due.at));
+        for (const d of due.flows) { this.#fired.set(d.flowId, Math.max(due.at, this.#fired.get(d.flowId) ?? due.at)); this.#tellFired(d.flowId, due.at); }
         const flows = due.flows.map((d) => ({ flow: this.#deps.store.get(d.flowId), trigger: d.trigger }));
         // Replan FIRST, so the next due is held whatever the runs do — and so a slow run cannot
         // delay the schedule behind it.

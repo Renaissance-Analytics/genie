@@ -75,6 +75,11 @@ export class AgentShutdownDrain {
     /** The agents ended because they were ready: they come back after the restart as every other one does. */
     ended(): readonly EndedAgent[] { return this.#ended; }
 
+    /** One of them does not come back after all: the person stopped it in the wait. */
+    drop(id: string): void { this.#ended = this.#ended.filter((a) => a.id !== id); }
+    /** It does: started again after that, or stopped still when another wait began. */
+    add(agent: EndedAgent): void { this.#ended = [...this.#ended.filter((a) => a.id !== agent.id), agent]; }
+
     /** Whom the wait is for now, and how many are ready; `null` = no wait is on. */
     now(): { readonly waiting: readonly { id: string; name: string }[]; readonly ready: number } | null {
         return this.#active === null ? null : { waiting: [...this.#active.waiting.values()], ready: this.#active.ready };

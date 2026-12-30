@@ -6,12 +6,12 @@ import type { Store } from './store.js';
 
 /**
  * WHO WAS STOPPED BECAUSE IT WAS READY FOR AN UPDATE COMES BACK (Tynn #1535): on the lists of the restart from its stop on, and started
- * here when the update is called off.
+ * here when the update is called off. A Stop of the person's in between takes it off again, and a start after that puts it back.
  */
 export interface ComesBackPorts {
-    readonly host: Pick<SessionHost, 'endForShutdown' | 'ended' | 'deliverKept'>;
+    readonly host: Pick<SessionHost, 'endForShutdown' | 'endedForShutdown' | 'ended' | 'startedIds' | 'deliverKept' | 'notComingBack' | 'setReturns'>;
     readonly lists: Pick<Store, 'addToAtQuit' | 'dropFromAtQuit'>;
-    readonly drain: () => Pick<AgentShutdownDrain, 'ended'>;
+    readonly drain: () => Pick<AgentShutdownDrain, 'add' | 'drop'>;
     readonly find: (id: string) => AgentRecord | null;
     readonly start: (record: AgentRecord) => Promise<{ ok: true } | StartRefused>;
     /** What an agent cut in a turn is told after an update that was called off. */
@@ -27,15 +27,28 @@ export class ComesBack {
     readonly #ports: ComesBackPorts;
     #written: Promise<unknown> = Promise.resolve();
 
-    constructor(ports: ComesBackPorts) { this.#ports = ports; }
+    constructor(ports: ComesBackPorts) {
+        this.#ports = ports;
+        ports.host.setReturns((id, comes) => {
+            // Stopped by the person: no turn of it is to go on.
+            if (comes) { ports.drain().add({ id, interrupted: false }); this.#write(() => ports.lists.addToAtQuit(id, false)); }
+            else { ports.drain().drop(id); this.#write(() => ports.lists.dropFromAtQuit(id)); }
+            ports.changed();
+        });
+    }
+
+    /** The list is changed at once; a failure is said, and stops nothing. */
+    #write(change: () => Promise<void>): void {
+        this.#written = Promise.all([this.#written, change().catch((error: unknown) => { this.#ports.say(`who comes back after the shutdown could not be recorded: ${wordsOf(error)}`); })]);
+    }
 
     /** What was put on the lists so far is on disk. */
     async written(): Promise<void> { await this.#written; }
 
     end(id: string, interrupted: boolean): void {
-        const { host, lists, log, say, changed } = this.#ports;
+        const { host, lists, log, changed } = this.#ports;
         // On the lists first: whoever records this shutdown finds it there, and it comes back.
-        this.#written = Promise.all([this.#written, lists.addToAtQuit(id, interrupted).catch((error: unknown) => { say(`an agent stopped for the shutdown could not be recorded: ${wordsOf(error)}`); })]);
+        this.#write(() => lists.addToAtQuit(id, interrupted));
         log(`${this.#name(id)} is ready for the shutdown and stopped now`);
         host.endForShutdown(id as AgentId);
         changed();
@@ -50,14 +63,25 @@ export class ComesBack {
     }
 
     async #back({ id, interrupted }: EndedAgent): Promise<void> {
-        const { host, lists, find, start, goOn } = this.#ports;
+        const { host, lists, drain, find, start, goOn } = this.#ports;
         const record = find(id);
         if (!record) return;
+        const then = interrupted ? { text: goOn, by: 'genie', turn: true as const } : undefined;
         await host.ended(record.id);
+        // Stopped by the person meanwhile.
+        if (!host.endedForShutdown(record.id) && !host.startedIds().includes(record.id)) return;
         const started = await start(record);
-        if (!started.ok) throw new Error(started.reason);
+        if (!host.startedIds().includes(record.id)) {
+            if (!host.endedForShutdown(record.id)) return;
+            // Another update began before it was up: it comes back with that one.
+            if (started.ok) { drain().add({ id, interrupted }); return; }
+            // It waits for something short, and starts by itself then, with what waited (`launchUnblocked`).
+            if (started.held) { await lists.dropFromAtQuit(id); await host.deliverKept(record.id, then); return; }
+            host.notComingBack(record.id);
+            throw new Error(started.reason);
+        }
         await lists.dropFromAtQuit(id);
-        await host.deliverKept(record.id, interrupted ? { text: goOn, by: 'genie', turn: true } : undefined);
+        await host.deliverKept(record.id, then);
     }
 
     #name(id: string): string { return this.#ports.find(id)?.name ?? id; }

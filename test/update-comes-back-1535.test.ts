@@ -143,8 +143,8 @@ describe('a message kept over the update is the person\'s to take back', () => {
         await old.host.promptWith(atlas.id, 'keep the old name', []);
         old.host.deliver(atlas.id, 'the build is red', 'nightly build');
         expect(await old.host.resolvePrompt(atlas.id, await idOf(old, 'rename the folder'), action)).toEqual({ ok: true });
-        const shown = messages(old).filter((m) => m.text === 'rename the folder');
-        if (action === 'withdraw') expect(shown).toMatchObject([{ withdrawn: true }]); else expect(shown).toEqual([]);
+        const shown = expect.poll(() => messages(old).filter((m) => m.text === 'rename the folder'));
+        if (action === 'withdraw') await shown.toMatchObject([{ withdrawn: true }]); else await shown.toEqual([]);
         // Not theirs: what a schedule or another agent sent is not taken back here, as before an update.
         const notYours = await old.host.resolvePrompt(atlas.id, await idOf(old, 'the build is red'), action);
         expect(notYours.ok ? '' : notYours.reason).toMatch(/only your own/i);
@@ -277,6 +277,17 @@ describe('what cannot be written down', () => {
         await old.ends();
         expect(times('the build is red', await given(await next()))).toBe(1);
     }, 20_000);
+
+    it('one that was written is not written again when Genie ends: the chat has it once', async () => {
+        const old = genie();
+        await old.waiting();
+        old.host.deliver(atlas.id, 'the build is red', 'nightly build');
+        await idOf(old, 'the build is red');
+        await old.ends();
+        const g = genie(), rows = () => g.host.ledgerFor(atlas.id).filter(({ event: e }) => e.kind === 'message' && e.text === 'the build is red').length;
+        await expect.poll(rows).toBeGreaterThan(0);
+        expect(rows()).toBe(1);
+    });
 
     it('and with the update called off the agent gets it all the same, once', async () => {
         const g = genie();
