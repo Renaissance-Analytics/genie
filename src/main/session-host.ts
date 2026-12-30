@@ -3315,8 +3315,8 @@ export class SessionHost {
                     release: (failed) => { session.releaseWork(); if (failed) void this.deliverOwed(record.id).catch(() => undefined); },
                     releaseIntoTurn: () => { session.releaseIntoTurn(); },
                     say: (words) => { session.notice(words, { level: 'info', chat: true }); },
-                    goesOn: () => !session.stoppedByYou && !session.stopAskedByYou && session.pendingApproval === null,
-                    goOn: () => { this.#tellToGoOn(record.id, entry, record.name); },
+                    goesOn: () => (session.stoppedByYou || session.stopAskedByYou || session.pendingApproval !== null ? 'no' : session.toldByGenie || this.#owedWords.has(record.id) ? 'told' : 'untold'),
+                    goOn: () => this.#tellToGoOn(record.id, entry, record.name),
                     letGo: () => { entry.helpers.release(this.#clock()); this.#helpersMoved(record.id, entry); },
                     keep: (open) => { session.noteCut(open); },
                     rows: () => entry.rows,
@@ -3344,14 +3344,13 @@ export class SessionHost {
         this.#emit(record.id);
     }
 
-    /** The rest of its work, after its background work (Tynn #1537): once, and not when its cut turn is told of. Above what waits, or by itself. */
-    #tellToGoOn(agentId: AgentId, entry: Running, name: string): void {
+    /** The rest of its work, after its background work (Tynn #1537). Above what waits, or by itself. `false`: it did not take it, which is said. */
+    #tellToGoOn(agentId: AgentId, entry: Running, name: string): boolean {
         const { session } = entry;
-        if (session.toldByGenie || this.#owedWords.has(agentId)) return;
         // A provider's command goes alone, so nothing can go above it.
-        if (session.queuedPromptIds.length > session.waitingCommandIds.length) { this.#holdForNext(entry, GO_ON, 'Genie told it to go on with its work.'); return; }
-        try { session.deliver(GO_ON, 'genie', null, { behind: toldLine(name) }); }
-        catch (error) { this.#sayNotTold(agentId, error instanceof Error ? error.message : String(error)); }
+        if (session.queuedPromptIds.length > session.waitingCommandIds.length) { this.#holdForNext(entry, GO_ON, 'Genie told it to go on with its work.'); return true; }
+        try { session.deliver(GO_ON, 'genie', null, { behind: toldLine(name) }); return true; }
+        catch (error) { this.#sayNotTold(agentId, error instanceof Error ? error.message : String(error)); return false; }
     }
 
     /** Something this run's work waited for is over: its background work goes first, then the rest. */

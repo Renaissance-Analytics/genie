@@ -171,10 +171,10 @@ export interface BringBackPorts {
     /** What waited goes now, into the turn that is running. */
     releaseIntoTurn(): void;
     say(words: string): void;
-    /** Whether it goes on with its work by itself now: not when the next move is the person's. */
-    goesOn(): boolean;
-    /** It is told to, unless something told it already. Before what waited goes. */
-    goOn(): void;
+    /** Whether it goes on with its work by itself now: `no` when the next move is the person's; `told`: something told it already; `untold`: `goOn` has to. */
+    goesOn(): 'no' | 'told' | 'untold';
+    /** It is told to, before what waited goes. `false`: it could not be, and that is said. */
+    goOn(): boolean;
     /** The agent has had its turn for it, or goes on without one: what stood back for it does so no longer. */
     letGo(): void;
     /** Kept with the chat: what is still open, or `null` once it is over. */
@@ -290,7 +290,13 @@ export class BringBack {
         const end = this.#ports.lastEnd();
         if (end !== 'stopped' && (end !== 'replied' || !this.#ports.lastBegun())) return;
         this.#failedAt = null;
-        if (end === 'replied' && this.#ports.goesOn()) this.#ports.goOn();
+        if (end === 'replied') this.#sendOn();
+    }
+
+    /** It goes on: it was told to, or is now. The line in the chat says only what comes of this. */
+    #sendOn(): boolean {
+        const goes = this.#ports.goesOn();
+        return goes === 'told' || (goes === 'untold' && this.#ports.goOn());
     }
 
     /** A minute: whatever the turn does, what waited goes. */
@@ -329,13 +335,14 @@ export class BringBack {
         const held = this.#holds;
         this.#holds = false;
         this.#phase = 'settling';
-        this.#goesOn = this.#lastEnd === 'replied' && this.#ports.goesOn();
         if (this.#lastEnd === 'failed') this.#failedAt = this.#ports.turnsEnded();
-        // The line first, when all is known: it is of this turn, not of the one that what waited begins.
-        try { this.#settle(false); }
+        // Told first, then the line: it says that the agent goes on only when it does. Both before what waited begins a turn.
+        try {
+            this.#goesOn = this.#lastEnd === 'replied' && this.#sendOn();
+            this.#settle(false);
+        }
         // Whatever became of the line, what waited goes.
         finally {
-            if (this.#goesOn) this.#ports.goOn();
             if (held) this.#ports.release(failed);
         }
         if (this.#phase === 'settling') this.#cancel = this.#ports.later(BRING_BACK_MS, () => { this.#cancel = null; this.#settle(true); });

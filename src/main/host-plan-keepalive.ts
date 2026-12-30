@@ -205,7 +205,7 @@ export function wireHostPlanKeepalive(p: {
             }
         },
         nudge: (id, ms) => {
-            quietly(() => { p.host.prompt(id as AgentId, `Your turn has been silent for ${minutes(ms)} minutes. If you are waiting on something, say what; otherwise carry on with the plan.`, 'genie'); });
+            quietly(() => { p.host.prompt(id as AgentId, `Your turn has been silent for ${minutes(ms)} minutes. If you are waiting on something, say what; otherwise carry on with the plan.`, 'genie', { aside: true }); });
         },
     });
     const offActivity = p.host.subscribe((id) => {

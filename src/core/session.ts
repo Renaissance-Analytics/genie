@@ -2254,7 +2254,7 @@ export class AgentSession {
         this.#carryOver = carryOver;
     }
 
-    /** Genie gave this run work: to continue its cut turn, that its wait is over. Not a notice of mail, nor what stands folded in the chat. */
+    /** Genie gave this run work: to continue its cut turn, that its wait is over. Not a notice of mail, what stands folded in the chat, nor a word beside its work (`aside`). */
     get toldByGenie(): boolean {
         return this.#toldByGenie;
     }
@@ -2262,7 +2262,7 @@ export class AgentSession {
     #noteTold(text: string, by: string | null, context: PromptContext): void {
         // Told to continue after a limit or an overload: that is a turn of this run, not what it did before.
         if (text.startsWith(LIMIT_RESUME_PROMPT) || text.startsWith(OVERLOAD_RESUME_PROMPT)) return;
-        if (by === 'genie' && context.retold !== true && context.foldedAs === undefined && !context.mail?.length) this.#toldByGenie = true;
+        if (by === 'genie' && context.retold !== true && context.aside !== true && context.foldedAs === undefined && !context.mail?.length) this.#toldByGenie = true;
     }
 
     /** Work is held (`mayTakeWork`, a limit, a start). */
@@ -2823,7 +2823,7 @@ export class AgentSession {
         const at = this.#now();
         void this.#emitRow({ kind: 'notice', level: 'warning', message: callEndedNotice(call, cause, ended, at) });
         // The agent is told in the turn it is in: a typed message reaches it mid-turn the same way.
-        try { this.deliver(callEndedText(call, cause, at), 'genie'); } catch { /* not running: there is no one to tell */ }
+        try { this.deliver(callEndedText(call, cause, at), 'genie', null, { aside: true }); } catch { /* not running: there is no one to tell */ }
         this.#changed();
         return { ok: true, ended };
     }
@@ -3792,6 +3792,8 @@ export interface PromptContext {
      * it is discarded, never kept as a draft the next Restart owes (`#leaveQueuedAsDrafts`). Never written to the row.
      */
     readonly retold?: boolean | undefined;
+    /** Genie's word about the turn it goes into (a call was ended, it is silent): it gives the agent no work to go on with (`toldByGenie`). Never written to the row. */
+    readonly aside?: true | undefined;
     /** A provider's command that waited: it goes as `promptCommand` sends one. Never written to the row. */
     readonly alone?: true | undefined;
     /** Genie's words for the agent alone: the one line the chat shows for them (Tynn #1119). */
