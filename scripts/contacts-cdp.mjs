@@ -299,6 +299,13 @@ try {
     const places = [WORKSPACE, DOCS, ...more.map(([id]) => id)];
     const many = Array.from({ length: 21 }, (_, i) => ({ id: `agent_${String(i + 10).repeat(16)}`, name: `${duties[i % 7]}${i < 7 ? '' : `-${Math.floor(i / 7) + 1}`}`, workspaceId: places[i % 4] }));
     many.push({ id: `agent_${'9a'.repeat(16)}`, name: 'front-desk', workspaceId: 'bookings' });
+    // Something behind every tab: `events` of Activity, the first `asks` of them asking the person, and `pins`, one of which is new.
+    const fill = (events, asks, pins) => {
+        const now = Date.now(), from = { agentId: DESK, agentName: 'front-desk', workspaceId: WORKSPACE, workspaceName: 'Shop front' };
+        writeFileSync(join(g.host.runtime, 'pins.json'), JSON.stringify({ v: 1, pins: Array.from({ length: pins }, (_, i) => ({ id: `pin_c${i}`, kind: 'info', title: `Note ${i + 1}`, text: `Note ${i + 1}.`, ...from, at: now - i * 60_000, pinnedAt: now - i * 60_000, rev: 1, seen: i === 0 ? 0 : 1 })) }));
+        writeFileSync(join(g.host.runtime, '..', 'activity-log.json'), JSON.stringify({ version: 1, rows: Array.from({ length: events }, (_, i) => ({ id: `full:${events}:${i}`, kind: i < asks ? 'question' : 'finished', workspaceId: WORKSPACE, agentId: BUILDER, who: 'shop-builder', detail: i < asks ? 'Which price list is the right one?' : 'Finished', at: now - (i + 1) * 60_000 })), seen: {} }));
+    };
+    const everyTab = () => fill(12, 2, 12), counted = (n) => fill(n, n, n);
     await g.host.restart(() => {
         const file = join(g.host.runtime, 'agents.json'), kept = JSON.parse(readFileSync(file, 'utf8')), list = Array.isArray(kept) ? kept : kept.agents, like = list.find((a) => a.id === DESK);
         list.push(...many.map((a) => ({ ...like, ...a })));
@@ -311,11 +318,7 @@ try {
             where.push({ id, path });
         }
         writeFileSync(spaces, JSON.stringify(had));
-        // Something behind every tab: what is new, what needs the person, and pins one of which is new.
-        const now = Date.now(), from = { agentId: DESK, agentName: 'front-desk', workspaceId: WORKSPACE, workspaceName: 'Shop front' };
-        writeFileSync(join(g.host.runtime, 'pins.json'), JSON.stringify({ v: 1, pins: Array.from({ length: 12 }, (_, i) => ({ id: `pin_c${i}`, kind: 'info', title: `Note ${i + 1}`, text: `Note ${i + 1}.`, ...from, at: now - i * 60_000, pinnedAt: now - i * 60_000, rev: 1, seen: i === 0 ? 0 : 1 })) }));
-        const event = (id, kind, detail, i) => ({ id, kind, workspaceId: WORKSPACE, agentId: BUILDER, who: 'shop-builder', detail, at: now - i * 60_000 });
-        writeFileSync(join(g.host.runtime, '..', 'activity-log.json'), JSON.stringify({ version: 1, rows: [event('full:q', 'question', 'Which price list is the right one?', 1), event('full:a', 'approval', 'May I send the invoices?', 2), ...Array.from({ length: 10 }, (_, i) => event(`full:f${i}`, 'finished', 'Finished', i + 3))], seen: {} }));
+        everyTab();
     });
     p = g.host.page;
     await uncover(g.host);
@@ -437,6 +440,32 @@ try {
     check(await has(p, '[data-contacts="signed-out"]', 30_000) && await has(p, PERSON('mara')), '6b-signed-out-is-said-and-the-contacts-stay');
     await pictures(p, '7-signed-out');
     check(await click(p, act('sign-in')) && await has(p, '[data-settings-page="tynn"]'), '6c-and-leads-to-signing-in');
+
+    // ── A COUNT THAT COMES, GOES OR GROWS MOVES NO TAB (Tynn #1555): none, 9, 10, 99 and 100 of each, on the Dashboard as it opens. ──
+    tynn.mode = 'own';
+    const stood = [];
+    for (const n of [0, 9, 10, 99, 100]) {
+        await g.host.restart(() => counted(n));
+        p = g.host.page;
+        await uncover(g.host);
+        await go(p, 'genie://dashboard');
+        await has(p, '[data-dashboard-tab="contacts"]', 60_000);
+        const said = n === 0 ? '[null,null,null]' : JSON.stringify([n, n, n].map((x) => (x > 99 ? '99+' : String(x))));
+        const counts = () => p.evaluate(() => JSON.stringify(['[data-activity-new]', '[data-activity-needs]', '[data-pins-count]'].map((s) => document.querySelector(`[data-dashboard-top] ${s}`)?.firstChild?.textContent ?? null)));
+        check(await until(async () => (await counts()) === said, 60_000), `8-CONTROL-${n}-of-each-is-said`, await counts());
+        for (const [width, over] of [[1440, false], [1100, false], [480, false], [480, true]]) {
+            await p.size(width, 900); await sleep(400);
+            if (over) { await click(p, '[data-chat-strip]'); await sleep(500); }
+            stood.push({ n, at: `${width}${over ? '-chat-opened' : ''}`, left: (await edges()).left });
+            if (over) { for (const type of ['keyDown', 'keyUp']) await p.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }); await sleep(400); }
+        }
+        if (n === 0 || n === 100) await pictures(p, `9-tabs-${n === 0 ? 'without-counts' : '99-and-more'}`);
+        await wide(p);
+    }
+    for (const where of ['1440', '1100', '480', '480-chat-opened']) {
+        const all = stood.filter((x) => x.at === where);
+        check(all.length === 5 && all.every((x) => x.left.length === 4 && x.left.every((v, i) => Math.abs(v - all[0].left[i]) < 0.15)), `8b-a-count-moves-no-tab-at-${where}`, JSON.stringify(all.map((x) => [x.n, ...x.left])));
+    }
 
     // ── SOMEBODY NEW: signed in, with no workspace yet ──
     await g.viewer.start();

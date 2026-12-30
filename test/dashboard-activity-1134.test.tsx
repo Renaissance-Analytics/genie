@@ -85,19 +85,23 @@ describe('the main Dashboard view: two tabs, and no notice strip', () => {
         expect(text(root.querySelector('[data-activity-needs]'))).toBe('4 need you');
     });
 
-    it('WHERE IT IS NARROW, a count is its number: its words are its title and a reader\'s, and what is new comes before how many there are', () => {
-        const root = dom(html({}, board()));
-        for (const [name, words] of [['new', '7 new'], ['needs', '4 need you']] as const) {
-            const pill = root.querySelector(`[data-activity-${name}]`)!;
-            expect(pill.getAttribute('title')).toBe(words);
-            // The number stands bare; its words show from a wide row on, and are read out in any.
-            expect(pill.firstChild?.textContent).toBe(words.split(' ')[0]);
-            expect(pill.querySelector('span')?.className.split(' ')).toEqual(expect.arrayContaining(['sr-only', '@3xl:not-sr-only']));
+    it('a count is its number, up to 99+: its words are its title and a reader\'s, and it has the same place whatever it is, or is not (Tynn #1555)', () => {
+        const many = (n: number) => dom(html({ cues: cuesOf(Array.from({ length: n }, (_, i): NewCue => ({ id: `x${i}`, kind: 'replied', workspaceId: 'orbitapi', agentId: 'a1', who: 'atlas', detail: 'Replied', at: at(1000 - i) })), []) }, board({ waiting: waitingOf({ items: [] }) })));
+        const places = (root: ParentNode) => [...root.querySelectorAll('[data-dashboard-tab] [data-tab-place]')].map((e) => e.className);
+        const none = many(0);
+        // Agents, Activity, and Pinned where there is one: a place each, also with nothing in it.
+        expect(places(none).length).toBeGreaterThanOrEqual(2);
+        expect(none.querySelector('[data-activity-new]')).toBeNull();
+        for (const [n, said] of [[9, '9'], [10, '10'], [99, '99'], [100, '99+']] as const) {
+            const root = many(n), pill = root.querySelector('[data-activity-new]')!;
+            expect([pill.firstChild?.textContent, pill.getAttribute('title'), pill.getAttribute('data-activity-new')]).toEqual([said, `${n} new`, String(n)]);
+            expect(pill.querySelector('.sr-only')?.textContent).toBe(' new');
+            expect(places(root)).toEqual(places(none));
         }
-        const total = (markup: string) => dom(markup).querySelector('[data-agents-count]')!.className.split(' ');
-        expect(total(html({}, board()))).toEqual(expect.arrayContaining(['hidden', '@lg:inline']));
-        // By the width only: with nothing new and nothing waiting it is the same, so what comes or goes there does not move the tabs.
-        expect(total(html({ cues: seeCues(cuesOf(EVENTS), EVENTS.map((e) => e.id)) }, board({ waiting: waitingOf({ items: [] }) })))).toEqual(total(html({}, board())));
+        // Only how many there are gives way, and by the width of the bar alone.
+        const [agents, activity] = places(none);
+        expect(agents!.split(' ')).toEqual(expect.arrayContaining(['hidden', '@lg:inline-flex']));
+        expect(activity!.split(' ')).not.toContain('hidden');
     });
 
     it('THE OWNER\'S ASK: the chip strip is gone from the main view, with seven unseen events in the store', () => {
