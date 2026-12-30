@@ -513,14 +513,15 @@ function WindowRow({ w, now, unavailable }: { w: AccountWindowRow; now: number; 
     }
     const level = limitLevel(w);
     return (
-        <div data-account-window={w.window} data-level={level} className="flex flex-col gap-0.5">
+        <div data-account-window={w.window} data-level={level} className="@container flex flex-col gap-0.5">
             <div className="flex items-center gap-2">
                 <span className="w-12 shrink-0 text-[var(--fg-2)]">{w.window}</span>
                 <Progress value={usedPct(w)} max={100} size="sm" color={LEVEL_COLOR[level]} aria-label={`${w.window} used`} className="flex-1" />
                 <span className={`w-16 shrink-0 text-right tabular-nums ${LEVEL_TEXT[level]}`}>{usedWords(w)}</span>
             </div>
-            <div className="flex gap-2 pl-14 text-[11px]">
-                <span className="text-[var(--fg-2)]">{resetsIn(w.resetsAtMs, now)}</span>
+            {/* Each on one line, and in a narrow column one under the other: "3h" that became "2h 59m" broke the date into a third line and moved what stands below (Tynn #1643). */}
+            <div className="flex gap-x-2 whitespace-nowrap pl-14 text-[11px] @max-[18rem]:flex-col @max-[18rem]:pl-0">
+                <span data-account-resets-in="" className="text-[var(--fg-2)]">{resetsIn(w.resetsAtMs, now)}</span>
                 <span data-account-reset-at="" className="text-[var(--fg-4)]">{shortDateTime(w.resetsAtMs)}</span>
             </div>
         </div>

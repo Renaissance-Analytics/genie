@@ -182,6 +182,14 @@ try {
     await click(`${POP} [data-account="${MAIN}"][data-active="true"] [data-action="check-usage"]`);
     const near = await maybe('the offer', () => text(OFFER), 60_000), before = await page.evaluate(PLACES);
     check('P1', all !== null && /Switch.*Not now$/.test(near ?? '') && before.map((p) => p.has).join() === 'switching,offer', 'three switch with their next work, and under it a switch is offered', { all, near, before });
+    // "resets in 3h" is "resets in 2h 59m" a minute later: each stands on one line, so nothing under it moves for that.
+    const times = await page.evaluate((p) => [...document.querySelectorAll(`${p} [data-account="account_legacy_claude"] :is([data-account-resets-in], [data-account-reset-at])`)].map((el) => {
+        const r = el.getBoundingClientRect(), was = el.textContent, before = el.parentElement.getBoundingClientRect().height;
+        if (el.hasAttribute('data-account-resets-in')) el.textContent = 'resets in 23h 59m';
+        const longest = el.parentElement.getBoundingClientRect().height; el.textContent = was;
+        return { says: was, high: Math.round(r.height), before: Math.round(before), longest: Math.round(longest), whole: el.scrollWidth <= el.clientWidth + 1 || el.clientWidth === 0 };
+    }), POP);
+    check('P1b', times.length >= 2 && times.every((t) => t.high > 0 && t.high < 24 && t.before === t.longest), 'when each window resets is on one line, however long the words', times);
     // The mouse stands on Not now, as of a person about to press it.
     const aim = await until('Not now in view', () => page.evaluate((s) => { const el = document.querySelector(s); if (!el) return null; el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }, `${OFFER} [data-action="switch-offer-dismiss"]`), 10_000).catch(() => ({ x: 5, y: 400 }));
     await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...aim, button: 'none', clickCount: 0 });
