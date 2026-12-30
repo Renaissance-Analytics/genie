@@ -19,7 +19,7 @@ import { helperEndWords, Helpers, type HelperMemo, type HelperView } from '../co
 import { MOVE_BOUND_MS, MOVE_EDIT_MS, MOVE_GAP_MS, MOVE_SETTLE_MS, moveAfter, moveWhen, restartingWords, runningWords, type MoveAfter, type MoveWhen } from '../core/account-move.js';
 import type { StillOnAccount } from '../core/accounts-view.js';
 import { followsWords, type Follower } from '../core/switch-back.js';
-import { askedLine, askWords, backIn, BringBack, GO_ON, lostWords, mergeCut, nothingToAsk, toldLine } from '../core/bring-back.js';
+import { askedLine, askWords, BringBack, GO_ON, leftOpen, lostWords, mergeCut, nothingToAsk, toldLine } from '../core/bring-back.js';
 import { cutWork, cutWorkWords, onlyTheTurn, type CutWork, type MoveCut, waitedFor } from '../core/cut-work.js';
 import { agentActionOf, type AgentActionKind } from '../core/agent-actions.js';
 import { RateLimitGate, type GateView, type LimitReading } from '../core/rate-limit-gate.js';
@@ -3522,9 +3522,7 @@ export class SessionHost {
         const rows: TimedEvent[] = saved.rows.map((r) => ({ id: `saved:${r.position}`, event: r.event, at: r.at }));
         const now = cutWork(rows, this.#clock());
         if (saved.open === null) return { cut: now, paused: false };
-        const back = backIn(saved.open, rows);
-        const open = { ...saved.open, subagents: saved.open.subagents.filter((s) => !back.has(s.id)), tasks: saved.open.tasks.filter((t) => !back.has(t.id)) };
-        return { cut: mergeCut(open, now), paused: saved.paused };
+        return { cut: mergeCut(leftOpen(saved.open, rows), now), paused: saved.paused };
     }
 
     /**

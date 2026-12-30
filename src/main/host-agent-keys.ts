@@ -64,8 +64,11 @@ export type HostAgentKeys = ((agent: AgentRecord, cwd: string, signal?: AbortSig
     hasKey(agentId: string): Promise<boolean>;
     recovery(options?: { readonly secretsMoved?: boolean }): Promise<string[]>;
     waiting(): boolean;
-    /** The keys the keychain lost: their ids on record, and forgetting them so each agent's next start mints one (P7.3). */
-    readonly lostKeys: { ids(): Promise<string[]>; forget(): Promise<number> };
+    /** The agents that have a Tynn key on record here, and the public id it is kept under (P7.3, Tynn #1616). */
+    onRecord(): Promise<readonly { readonly agentId: string; readonly projectId: string; readonly publicId: string | null }[]>;
+    /** Every key here looked at with Tynn, as after a sign-in; makes none. `looked`: the look under way is over. */
+    look(): Promise<void>;
+    looked(): Promise<void>;
     /** The Tynn agents its settings are sent to, one for each person; null = not now (Tynn #1005). */
     bindings(agent: AgentRecord): Promise<readonly SyncBinding[] | null>;
     /** What it is for, as its workspace says it. */
@@ -104,5 +107,5 @@ export function hostAgentKeys(options: HostAgentKeysOptions): HostAgentKeys {
     const mount = async (agent: AgentRecord): Promise<string | null> => { try { return await prep.mount(agent); } finally { options.onPrepared?.(); } };
     // An agent mounted by it has its settings to send, as after a Take Over's asking.
     const recovery = async (asked?: { readonly secretsMoved?: boolean }): Promise<string[]> => { try { return await prep.recovery(asked); } finally { options.onTakeOverAsked?.(); } };
-    return Object.assign(read, { takeOver: prep.takeOver, mount, missing: prep.missing, leave: prep.leave, hasKey: prep.hasKey, placeOf: prep.placeOf, whoIs: prep.whoIs, restored: prep.restored, owedFromBefore: prep.owedFromBefore, recovery, waiting: prep.waiting, lostKeys: prep.lostKeys, bindings: prep.bindings, purposeOf: prep.purposeOf, keyState: prep.keyState, renew: prep.renew });
+    return Object.assign(read, { takeOver: prep.takeOver, mount, missing: prep.missing, leave: prep.leave, hasKey: prep.hasKey, placeOf: prep.placeOf, whoIs: prep.whoIs, restored: prep.restored, owedFromBefore: prep.owedFromBefore, recovery, waiting: prep.waiting, onRecord: prep.onRecord, look: prep.look, looked: prep.looked, bindings: prep.bindings, purposeOf: prep.purposeOf, keyState: prep.keyState, renew: prep.renew });
 }
