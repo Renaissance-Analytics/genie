@@ -472,7 +472,16 @@ try {
     await click(p, '[data-dashboard-tab="agents"]'); await click(p, '[data-dashboard-tab="contacts"]');
     const LAST = `full${people.length - 1}`, everybody = kept.relations.length + people.length;
     check(await has(p, PERSON(LAST), 30_000) && await until(async () => await text(p, '[data-contacts-count]') === String(everybody), 10_000), '5i-everybody-is-listed', await text(p, '[data-contacts-count]'));
+    const over = (id) => text(p, `${PERSON(id)} [data-contact-over]`);
+    check(await over('full1') === 'Connection ended, not reachable for 12 hours. It was with front-desk.', '5i2-a-connection-that-ended-says-so', await over('full1'));
+    check(await over('full3') === 'Not answered. front-desk knocked, and nobody answered in time.', '5i3-and-so-does-a-knock-nobody-answered', await over('full3'));
+    check(await p.evaluate(() => document.querySelectorAll('[data-contact-over]').length) === 2, '5i4-and-no-other-row-says-it');
+    check(await p.evaluate(() => document.querySelectorAll('[data-contacts-waiting] [data-action="contacts-withdraw"]').length) === 2, '5i5-an-invitation-nobody-answered-can-be-taken-back');
     await pictures(p, '1c-many-contacts');
+    // The two of them in the middle of the page: the pictures above begin at its top.
+    await p.evaluate((q) => { document.querySelector(q).scrollIntoView({ block: 'center' }); return true; }, PERSON('full2'));
+    await pictures(p, '1d-ended-and-not-answered');
+    await p.evaluate(() => { document.querySelector('[data-contacts]').scrollTop = 0; return true; });
     /** What is cut short says itself whole when the mouse is on it. */
     const mute = () => p.evaluate(() => [...document.querySelectorAll('[data-contacts] li *, [data-contacts] li')].filter((e) => getComputedStyle(e).textOverflow === 'ellipsis' && e.scrollWidth > e.clientWidth + 1).map((e) => ({ text: e.textContent.slice(0, 40), whole: (e.closest('[title]')?.getAttribute('title') ?? '').includes(e.textContent) })));
     for (const width of [1440, 480]) {
@@ -500,7 +509,7 @@ try {
         await has(p, PERSON(LAST));
         await sleep(400);
         check(await inView(door), `5n-back-is-where-the-person-was-at-${width}`);
-        await p.evaluate(() => { document.querySelector('main').scrollTop = 0; return true; });
+        await p.evaluate(() => { document.querySelector('[data-contacts]').scrollTop = 0; return true; });
     }
     await wide(p);
     await click(p, `${PERSON('full0')} ${act('open')}`);

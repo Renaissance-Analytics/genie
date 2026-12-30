@@ -93,6 +93,33 @@ describe('the tab', () => {
         expect(words()).not.toMatch(/Knock|Pause|by email/);
         expect(document.body.querySelectorAll('[data-contact-agent] [data-place="act"]')).toHaveLength(3);
     });
+    it('a connection that ended and a Knock nobody answered are said in words, with whom it was; the others say nothing', async () => {
+        const knock = (over: Partial<Contact['knocks'][number]>): Contact['knocks'][number] => ({ id: 'k1', state: 'unreachable', sent: true, ours: mara.ours[0]!, theirs: mara.theirs[0]!, note: null, message: null, paused: null, at: '2026-12-30T10:00:00Z', ...over });
+        const says = async (...knocks: Contact['knocks']) => { await page(view({ contacts: [{ ...mara, knocks }] })); await open(); return [...document.body.querySelectorAll('[data-contact-agent]')].map((e) => words(e.querySelector('[data-contact-over]'))); };
+        expect(await says(knock({}))).toEqual(['Connection ended, not reachable for 12 hours. It was with front-desk.', '']);
+        expect(await says(knock({ state: 'missed' }))).toEqual(['Not answered. front-desk knocked, and nobody answered in time.', '']);
+        expect(await says(knock({ state: 'missed', sent: false }))).toEqual(['Not answered. It knocked on front-desk, and nobody here answered in time.', '']);
+        expect(await says(knock({}), knock({ id: 'k2', state: 'connected' }))).toEqual(['', '']);
+        // Words only: nothing to press, and no other person's words.
+        expect(document.body.querySelectorAll('[data-contact-agent] button')).toHaveLength(0);
+    });
+    it('what may be cut short in the list says itself whole under the mouse', async () => {
+        await page(); await open();
+        const cut = [...document.body.querySelectorAll('[data-contact] .truncate')];
+        expect(cut.length).toBeGreaterThan(6);
+        for (const e of cut) expect(e.getAttribute('title')).toBe(e.textContent);
+    });
+    it('the list scrolls by itself under the header and the tabs, and is where it was when the person comes back from a contact', async () => {
+        await page(); await open();
+        const list = () => q<HTMLDivElement>('[data-contacts]')!;
+        expect(list().className.split(' ')).toEqual(expect.arrayContaining(['min-h-0', 'flex-1', 'overflow-y-auto']));
+        expect(q('[data-surface="dashboard"]')!.className.split(' ')).toContain('h-full');
+        await act(async () => { list().scrollTop = 420; list().dispatchEvent(new Event('scroll')); });
+        await press('[data-contact="rel_2"] [data-action="contacts-open"]');
+        expect(q('[data-contacts]')).toBeNull();
+        await press('[data-action="contacts-back"]');
+        expect(list().scrollTop).toBe(420);
+    });
     it('a change told by the machine is read, without asking Tynn again', async () => {
         let now = view(); const { api, tell } = await page(() => now);
         await open(); now = view({ contacts: [tobias] });

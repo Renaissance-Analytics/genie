@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { doorOf, mayWrite, missedKnocks, parseContacts, type Contact } from '../src/core/contacts.js';
+import { doorOf, mayWrite, missedKnocks, overWith, parseContacts, type Contact } from '../src/core/contacts.js';
 import { ContactBook, type ContactBookPorts, type TynnAnswer } from '../src/main/contact-book.js';
 import { CHANNEL_RETRY_MS, WorkstationChannel, type WorkstationChannelPorts } from '../src/main/workstation-channel.js';
 import type { SocketLike } from '../src/main/issue-watch-client.js';
@@ -85,6 +85,23 @@ describe('what may be done between two agents', () => {
     it('lists the Knocks that were missed here until each is closed, also once somebody has knocked back', () => {
         const contact = one({ knocks: [knock({ id: 'k0', state: 'missed', sent: false, note: 'Prices.' }), knock({ id: 'k1', state: 'missed' }), knock({ id: 'k2' })] });
         expect(missedKnocks([contact]).map((m) => [m.contact.id, m.knock.id, m.knock.note])).toEqual([['r1', 'k0', 'Prices.']]);
+    });
+
+    it('says of one of their agents what is over with it, whichever of ours it was with, and nothing while something is going on', () => {
+        const over = (...knocks: Array<Record<string, unknown>>) => { const k = overWith(one({ knocks }), KEEPER); return k && [k.id, k.state]; };
+        const other = { id: 'agent_2', name: 'docs-writer', workspace: null };
+        expect(over()).toBeNull();
+        expect(over(knock({ state: 'unreachable' }))).toEqual(['k1', 'unreachable']);
+        expect(over(knock({ state: 'missed' }))).toEqual(['k1', 'missed']);
+        // Tynn lists the oldest first: the newest is said.
+        expect(over(knock({ id: 'k0', state: 'missed' }), knock({ id: 'k1', state: 'unreachable', agent: other }))).toEqual(['k1', 'unreachable']);
+        for (const state of ['connected', 'waiting']) for (const now of [knock({ id: 'k2', state }), knock({ id: 'k2', state, agent: other })]) {
+            expect(over(knock({ state: 'unreachable' }), now)).toBeNull();
+            expect(over(now, knock({ state: 'unreachable' }))).toBeNull();
+        }
+        // A refusal after it is the last word, and not one of these two.
+        expect(over(knock({ state: 'missed' }), knock({ id: 'k2', state: 'refused' }))).toBeNull();
+        expect(overWith(one({ knocks: [knock({ state: 'unreachable' })] }), { id: 'agent_other' })).toBeNull();
     });
 
     it('follows a pause of the whole relationship: nothing can be knocked, and only who paused resumes it', () => {
