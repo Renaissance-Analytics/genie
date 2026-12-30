@@ -7,6 +7,7 @@ import type { TailscaleStatus } from '../main/tailscale-cli.js';
 import type { KeyringView } from '../main/linux-keyring.js';
 import type { IssueWatchPanelView } from '../core/issue-watch.js';
 import type { StorageView, TrashApproval } from '../core/workspace-storage.js';
+import type { KeepRule, KeptView } from '../core/kept-files.js';
 import type { AgentFilesReport } from '../core/agent-files-health.js';
 import type { FlowForm, KnowledgeForm, Problem, ServiceForm, SiteForm, SiteFormDefaults } from '../core/forms.js';
 import type { DockerView } from '../core/docker-keeper.js';
@@ -410,6 +411,8 @@ export interface FeatureData {
     readonly issueWatch: Readonly<Record<string, IssueWatchPanelView>> | null;
     /** Each workspace's Storage tab (Tynn #697), as main holds it; absent/`null` = this window cannot measure. */
     readonly storage?: Readonly<Record<string, StorageView>> | null;
+    /** What is kept beside the agents' chats on the machine Genie runs on, and the limit (Tynn #1526); absent/`null` = it cannot be read here. */
+    readonly kept?: KeptView | null;
     /** What's New for the running version, once (Tynn #762); `null`/absent = nothing to show. */
     readonly whatsNew?: { version: string; notes: string } | null;
     /** The running version (Tynn #763: the header shows it); absent/`null` = not known yet. */
@@ -532,6 +535,12 @@ export type FeatureAction =
     /** The one-click clean-up: the host moves only those of these ids that a fresh measure still suggests. */
     | { kind: 'storage.cleanUp'; workspaceId: string; itemIds: string[] }
     | { kind: 'storage.emptyTrash'; workspaceId: string; approval: TrashApproval }
+    /** SETTINGS, STORAGE (Tynn #1526): measure; count what a limit would remove; put that question away; set it and remove just that; no limit. */
+    | { kind: 'kept.measure' }
+    | { kind: 'kept.plan'; rule: KeepRule }
+    | { kind: 'kept.forget' }
+    | { kind: 'kept.confirm'; planId: string }
+    | { kind: 'kept.everything' }
     /** One repo's IssueWatch switch in Tynn (watch it; include a fork's upstream) — one field at a time. */
     | { kind: 'issueWatch.setRepo'; workspaceId: string; owner: string; repo: string; enabled?: boolean; includeUpstream?: boolean }
     | { kind: 'whatsNew.show' }

@@ -89,6 +89,8 @@ import { describeCodexAccount, readCodexUsage, signInCodexAccount, signOutCodexA
 import { removeAccountDir, signInFolderRefusal } from './claude-account-dirs.js';
 import { AgentChats } from './agent-chats.js';
 import { CHAT_DATE_LOOK_MS, ChatDates, claudeRetentionFiles } from './chat-dates.js';
+import { KeptFiles } from './kept-files.js';
+import { claudeProcesses, diskDeckItem } from '../core/kept-files.js';
 import { HostRegistryStore } from './agent-stores-replica.js';
 import { ProviderModelCache } from '../core/provider-models.js';
 import { HeadroomFeed, headroomBufferMs } from '../core/headroom-board.js';
@@ -494,6 +496,8 @@ const sleepFor = (ms: number): Promise<void> => (ms > 0 ? new Promise((done) => 
 
 /** Longer than a save whose Windows helper hangs (windows-helper.ts), shorter than the launcher's own limit for a step that stands still (native/launcher/src/host.rs StopBounds). */
 const SAVES_ON_STOP_MS = 30_000;
+/** The longest the agents that come back wait for the limit on what is kept beside their chats (Tynn #1526). */
+const TRIM_WAIT_MS = 3_000;
 
 async function main(): Promise<void> {
     // FTS5 FIRST (P10.1b): a Node whose node:sqlite has none (before 22.16) refuses here, in words, with nothing bound.
@@ -658,10 +662,11 @@ async function main(): Promise<void> {
     // Every Codex one too: its conversations still the main account's (Tynn #1190).
     for (const line of accounts.syncCodexDirs()) say(`accounts: ${line}`);
     // Claude Code deletes old chats by itself: the dates of the agents' own are kept fresh (Tynn #1286).
+    const claudeHomes = (): string[] => [legacyProviderHomes().claude, ...accounts.list().flatMap((a) => (a.provider === 'claude' && a.configDir !== undefined ? [a.configDir] : []))];
     const chatDates = new ChatDates({
         store: () => accounts.chatPlaces('claude').store,
         agents: () => hostRegistry.everyAgent(),
-        retention: () => claudeRetentionFiles([legacyProviderHomes().claude, ...accounts.list().flatMap((a) => (a.provider === 'claude' && a.configDir !== undefined ? [a.configDir] : []))]),
+        retention: () => claudeRetentionFiles(claudeHomes()),
         log: (line) => { say(line); },
     });
     // Chats are the machine's (Tynn #1244): what a start, a move and Take Over do before they look for one.
@@ -2804,6 +2809,23 @@ async function main(): Promise<void> {
     });
     // Who stays after a switch that did not take (Tynn #1248): one card, however many.
     const accountStays = new AccountStaysNotices((): readonly FailedMove[] => host.failedMoves());
+    // What is kept beside the agents' chats, and the limit a person may set (Tynn #1526).
+    const kept: KeptFiles = await KeptFiles.open({
+        file: join(home, 'kept-files.json'),
+        store: () => accounts.chatPlaces('claude').store,
+        homes: claudeHomes,
+        agents: () => hostRegistry.everyAgent(),
+        workspaceName: (id) => workspaceNamed(id) ?? '',
+        isOpen: (id) => host.isOpen(id as AgentId) || takeOverHost.probe(id as AgentId) !== null,
+        held: (id) => host.helpersLeft(id as AgentId),
+        retention: () => claudeRetentionFiles(claudeHomes()),
+        version: async () => (providerHealth.latest('claude') ?? await providerHealth.refresh('claude'))?.version ?? null,
+        running: async () => claudeProcesses(await listProcessesAsync()),
+        changed: () => { featureChanged(); },
+        log: (line) => { say(line); lifecycleLog(line); },
+    });
+    let diskNoticeSince = 0;
+    const diskNotices = () => { const due = kept.notice(); if (due === null) { diskNoticeSince = 0; return []; } diskNoticeSince ||= Date.now(); return [diskDeckItem({ ...due, machine: hostname(), at: diskNoticeSince })]; };
     const host = new SessionHost({
         ...pluginGuardOption(runtime),
         // The active account: the same lookup doctor mode's loaded agent gets (session-accounts.ts, Tynn #1142).
@@ -2914,10 +2936,12 @@ async function main(): Promise<void> {
             launched: (agentId, run, pids) => { loadTold.agentStarted(agentId, run, pids); },
             phase: (agentId, run, phase) => { lifecycleLog(`agent start owner=${agentId} run=${run} phase=${phase}`); },
             // WHY each run started (Tynn #1085): one line per run, so a restart of every agent at once can be traced.
-            starting: (agentId, run, why) => { lifecycleLog(agentRunLine(agentId, run, why)); },
+            starting: (agentId, run, why) => { lifecycleLog(agentRunLine(agentId, run, why)); kept.tell(); },
             ended: (agentId, run, verdict) => {
                 hostingNow?.processEnded();
                 loadTold.agentEnded(agentId, run);
+                // Before another run can begin: what is over its limit goes now (Tynn #1526).
+                kept.stopped(agentId, host.helpersLeftNow(agentId));
                 const untracked = verdict.untracked && verdict.untracked.length > 0 ? ` untracked=${verdict.untracked.join(',')}` : '';
                 if (verdict.verified) {
                     spawnLedger.forget('agent', agentId, run);
@@ -2934,6 +2958,10 @@ async function main(): Promise<void> {
         },
     });
     engine.attach(host);
+    host.subscribe((id) => { kept.turnOver(id); });
+    // The room on the disk, with the look at the chats' dates and never oftener.
+    void kept.lookAtDisk();
+    setInterval(() => { void kept.lookAtDisk(); }, CHAT_DATE_LOOK_MS).unref();
     hostForNotes = host;
     // A tool setting changed in any window or by a tool reaches the running session at once (Tynn #1192).
     followToolSetting(hostRegistry, host);
@@ -3212,7 +3240,7 @@ async function main(): Promise<void> {
         // What its hosting asks, and what waits for a window to ask it in (WindowElevation): before the split a window read the
         // latter from the hosting replica's dump; genie-host's own Deck says it now, to deck.watch and every client (2g-4d E2b).
         trust: [...(hostingStack?.trustDeckItems() ?? []), ...hostingElevation.deckItems()],
-        notices: [...attachHost.items(), ...limitNotices.items(Date.now()), ...playwrightInstaller.items(), ...phpPatchNotices.items(), ...notStarted.items(), ...stalledTurns.items(), ...chatsNotSaved(), ...mailClosed(), ...accountStays.items(), ...agentsWider(), ...securityNotices.items(), ...complianceHeld.items(), ...councilNotices.notices()],
+        notices: [...attachHost.items(), ...limitNotices.items(Date.now()), ...playwrightInstaller.items(), ...phpPatchNotices.items(), ...notStarted.items(), ...stalledTurns.items(), ...chatsNotSaved(), ...mailClosed(), ...accountStays.items(), ...agentsWider(), ...diskNotices(), ...securityNotices.items(), ...complianceHeld.items(), ...councilNotices.notices()],
         attention: own.attention,
         inbox: own.inbox,
         agents: phoneAgents(), workspaceColor: path => workspaceColors.colorOf(path),
@@ -3273,6 +3301,7 @@ async function main(): Promise<void> {
     // none touched it — so the owner's Dashboard kept a reset window's notice, and Dismiss left a dismissed one on screen.
     limitNotices.onChange(() => { phoneTouch(); });
     accountStays.onChange(() => { phoneTouch(); });
+    kept.onNotice(() => { phoneTouch(); });
     playwrightInstaller.onChange(() => { phoneTouch(); });
     stalledTurns.onChange(() => { phoneTouch(); });
     stores.onEvent((event) => { if (event.store === 'registry') void phoneRegistry.refresh(); else phoneTouch(); });
@@ -3490,6 +3519,7 @@ async function main(): Promise<void> {
     });
     const featureEffects: MachineFeaturePorts = {
         storage: storagePort,
+        kept,
         tynnAccount: {
             status: () => featureTynn.dump().status, host: () => featureTynn.dump().host,
             unreachableThrough: () => featureTynn.dump().unreachableThrough, onChange: listener => featureTynn.onEvent(listener),
@@ -3523,7 +3553,7 @@ async function main(): Promise<void> {
         featureChanges.add(listener);
         const offs = [featureTynn.onEvent(listener), featureGithub.onEvent(listener), featureKeyring.onEvent(listener),
             pluginsService.onEvent(listener), catalogService.onEvent(listener), remoteAccessHost.onChange(listener),
-            own.attention.onChange(listener), limitNotices.onChange(listener), accountStays.onChange(listener), playwrightInstaller.onChange(listener), phpPatchNotices.onChange(listener), notStarted.onChange(listener), securityNotices.onChange(listener), tynnApprovals.onChange(listener), complianceHeld.onChange(listener), councilNotices.onChange(listener), stalledTurns.onChange(listener), attachHost.onChange(listener), approvals.onChange(listener), stores.onEvent(listener)];
+            own.attention.onChange(listener), limitNotices.onChange(listener), accountStays.onChange(listener), kept.onNotice(listener), playwrightInstaller.onChange(listener), phpPatchNotices.onChange(listener), notStarted.onChange(listener), securityNotices.onChange(listener), tynnApprovals.onChange(listener), complianceHeld.onChange(listener), councilNotices.onChange(listener), stalledTurns.onChange(listener), attachHost.onChange(listener), approvals.onChange(listener), stores.onEvent(listener)];
         return () => { featureChanges.delete(listener); for (const off of offs) off(); };
     };
     hostFeatures = new HostFeatures({ lifecycleLog, signIn: (provider, context) => signIns.loginFor(provider, context), elevation: hostElevation, slowPart: { ms: 1_000, log: (part, ms) => lifecycleLog(`features slow part=${part} ms=${ms}`) }, settings, knowledge: own.knowledge, inbox: own.inbox, attention: own.attention, flows: hostFlows,
@@ -3568,6 +3598,7 @@ async function main(): Promise<void> {
             securityNotices: { dismiss: (id) => securityNotices.dismiss(id) },
             hostErrors,
             saveChat: (agentId) => host.saveChat(agentId as AgentId),
+            deferDiskNotice: () => kept.notNow(),
             openMail: (empty) => (empty ? own.inbox.startEmpty() : own.inbox.openNow()),
             // A stalled turn's Stop / Restart / Dismiss (Tynn #855): on this host's session host; Restart is the one Restart.
             stalledTurns: { act: async (agentId, action) => {
@@ -4494,6 +4525,8 @@ async function main(): Promise<void> {
     // THE AGENTS COME BACK HERE when the launcher started this host (Tynn #1058 L6, boot-restore-owner.ts): it swaps hosts
     // with no window open, so the record the drain wrote is this host's to restore, once, as the window's boot does
     // without a launcher (§7.6, relaunch-restore.ts: spaced starts, the mid-turn ones resumed, each kept until it started).
+    // An agent that is always open has its turn before it is started again (Tynn #1526). It waits for that a moment at most.
+    const trimmed = Promise.race([kept.beforeStarts(), sleepFor(TRIM_WAIT_MS)]);
     if (restoresAtBoot('host', process.env)) {
         // An agent whose provider is held (its CLI is being replaced) waits for it, then takes its turn.
         const turn = spacedAfterHold(providerHold, RESTORE_GAP_MS);
@@ -4512,6 +4545,7 @@ async function main(): Promise<void> {
                 await mcpTurn(GENIE_MCP);
                 await turn(record.provider);
                 await folderFree(accounts.activeFor(record.provider));
+                await trimmed;
                 // A tool server that said "too many requests" to one started before it (Tynn #1483): not into the same full minute.
                 await toolServerWaits.hold(record.name);
                 // Still on the list the shutdown wrote or kept: the next host starts it.

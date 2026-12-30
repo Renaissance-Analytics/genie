@@ -74,6 +74,11 @@ export const FEATURE_PRESSES = {
     'storage.trash': { ids: (a) => [a.workspaceId, a.itemId], lanes: (a) => [`storage ${a.workspaceId}`] },
     'storage.restore': { ids: (a) => [a.workspaceId, a.trashId], lanes: (a) => [`storage ${a.workspaceId}`] },
     'storage.cleanUp': { ...workspace, long: true, lanes: (a) => [`storage ${a.workspaceId}`] },
+    'kept.measure': { lanes: on('kept') },
+    'kept.plan': { lanes: on('kept') },
+    'kept.forget': { ...quiet, lanes: NONE },
+    'kept.confirm': { ...once, ids: (a) => [a.planId], lanes: on('kept') },
+    'kept.everything': { lanes: NONE },
     'storage.emptyTrash': { ...once, ...workspace, long: true, lanes: (a) => [`storage ${a.workspaceId}`] },
     'issueWatch.setRepo': { ids: (a) => [a.workspaceId, a.owner, a.repo], lanes: (a) => [`issues ${a.workspaceId}`] },
     'whatsNew.show': { ...quiet, lanes: own('news') },
@@ -287,7 +292,7 @@ export function sameFeature(action: FeatureAction): string | undefined {
 
 const LANE_WORDS: Readonly<Record<string, string>> = {
     sites: 'the last change of a site', site: 'this site’s last action', proc: 'this process’s last action', procs: 'the last new process', service: 'this engine’s last action', engines: 'the last change of the workspace’s engines',
-    flow: 'this flow’s last action', flows: 'the last new flow', setting: 'this setting’s last change', storage: 'the workspace’s last clean-up', scan: 'the tool scan', versions: 'the last look for its versions', 'genie-mail': 'the last change of Genie Mail', certificate: 'the certificate work', question: 'your last answer',
+    flow: 'this flow’s last action', flows: 'the last new flow', setting: 'this setting’s last change', storage: 'the workspace’s last clean-up', kept: 'the last look at what is kept', scan: 'the tool scan', versions: 'the last look for its versions', 'genie-mail': 'the last change of Genie Mail', certificate: 'the certificate work', question: 'your last answer',
     tynn: 'the Tynn sign-in', github: 'the GitHub sign-in', tailscale: 'Tailscale', firewall: 'the firewall change', remote: 'the last remote access change', plugin: 'this plugin’s last change', keyring: 'the keyring',
 };
 /** What it is, for whoever waits for it in that lane. */

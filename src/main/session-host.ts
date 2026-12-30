@@ -914,6 +914,9 @@ interface CutBefore { readonly cut: CutWork; readonly paused: boolean; readonly 
 /** `keep`: not a word of Genie's about the run, but a message for the next one that could not be written down yet (Tynn #1535). */
 interface OwedWords { readonly id: string; readonly text: string; readonly by: string | null; readonly turn?: true; keep?: true }
 
+/** Every helper a cut run's work names: those cut, those that were over with work of their own, and those that started one of its tasks. */
+const helpersIn = (cut: CutWork): ReadonlySet<string> => new Set([...cut.subagents.flatMap((s) => [s.id, s.owner ?? s.id]), ...(cut.over ?? []).map((s) => s.id), ...cut.tasks.flatMap((t) => t.owner ?? [])]);
+
 export class SessionHost {
     /** Serialises one agent's draft actions: two rapid Send presses must never deliver the same draft twice. */
     readonly #promptActions = new Map<AgentId, Promise<void>>();
@@ -1577,6 +1580,23 @@ export class SessionHost {
     /** Which agents have a live session — what this Genie publishes for doctor mode (core/genie-running.ts). */
     startedIds(): AgentId[] {
         return [...this.#running.keys()];
+    }
+
+    /** Whether this agent has a run: one that is up, ending, or that left processes (Tynn #1526). */
+    isOpen(agentId: AgentId): boolean { return this.#running.has(agentId) || this.#ending.has(agentId) || this.#leftovers.has(agentId); }
+
+    /**
+     * THE HELPERS THE LAST RUN LEFT CUT OFF OR STILL WAITED FOR, by id, of an agent that has stopped (Tynn #1526): their chats are gone on
+     * with. Right at the stop they are known here (`now`); later the saved chat says them. `null` = it cannot be told.
+     */
+    helpersLeftNow(agentId: AgentId): ReadonlySet<string> | null {
+        const left = this.#cutAtStop.get(agentId);
+        return left === undefined || this.#cutUnread.has(agentId) ? null : helpersIn(left.cut);
+    }
+    async helpersLeft(agentId: AgentId): Promise<ReadonlySet<string> | null> {
+        const now = this.helpersLeftNow(agentId);
+        if (now !== null) return now;
+        try { const saved = await this.#savedCut(agentId, ''); return saved === null ? new Set() : helpersIn(saved.cut); } catch { return null; }
     }
 
     /** A provider's CLI was looked for (every check, install and start does): an agent that says it is not installed stops saying so once it is there. */

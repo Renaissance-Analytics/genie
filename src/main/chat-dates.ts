@@ -37,9 +37,13 @@ export function claudeRetentionFiles(homes: readonly string[], dir: string | und
     return [join(dir, 'managed-settings.json'), ...names.map((name) => join(parts, name)), ...files];
 }
 
-/** Whether one of them says how long chats are kept. One that is there and cannot be read may. */
-function saysHowLong(file: string): boolean {
-    try { return readFileSync(file, 'utf8').includes('"cleanupPeriodDays"'); } catch (error) { return !['ENOENT', 'ENOTDIR'].includes(codeOf(error)); }
+/** Whether one of them says how long chats are kept (`says`). One that is there and cannot be read may (`unread`). */
+export function organisationSays(files: readonly string[]): 'says' | 'unread' | null {
+    let unread = false;
+    for (const file of files) {
+        try { if (readFileSync(file, 'utf8').includes('"cleanupPeriodDays"')) return 'says'; } catch (error) { if (!['ENOENT', 'ENOTDIR'].includes(codeOf(error))) unread = true; }
+    }
+    return unread ? 'unread' : null;
 }
 
 export interface ChatDatesOptions {
@@ -116,7 +120,7 @@ export class ChatDates {
 
     /** Looked at each time: an organisation's rule can come at any moment. Logged when it is first seen. */
     #organisationSays(): boolean {
-        const says = this.#o.retention().some(saysHowLong);
+        const says = organisationSays(this.#o.retention()) !== null;
         if (says && !this.#told) this.#o.log('chats: this computer\'s organisation says how long chats are kept, so Genie leaves the dates of its agents\' chats as they are');
         this.#told = says;
         return says;
