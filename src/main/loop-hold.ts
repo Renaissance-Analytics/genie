@@ -11,11 +11,18 @@ import { performance } from 'node:perf_hooks';
 import { performance } from 'node:perf_hooks';
 
 /**
- * A hold as long as this is not ordinary work. Taken from what was logged, not chosen: of 787 holds of over a second on a busy machine in
- * three days, those of the fault itself left out, half were under 1.5 s, one in a hundred over 8.2 s, and the longest was 17.2 s. The fault
- * held for minutes.
+ * A caller has gone because its own patience ended, so this is the shortest patience of the clients Genie knows, each measured with its
+ * own defaults on Linux and Windows against a server that never answers (2026-12-30):
+ *
+ *   Claude Code 2.1.358    starting 25 s, a tool call 60 s, a curl it runs in a command 12 min
+ *   Codex (client 0.180.0) starting 30 s, a tool call 300 s
+ *   curl, and PowerShell's Invoke-RestMethod, as Genie's own hooks use them: still waiting after 13 min
+ *
+ * None of them ended only its own side of the connection while a tool call waited; Codex does so for the DELETE it closes its session with
+ * as it ends, which is no tool call. A person who stops a turn, or a program that ends, can go sooner: that call still runs after a
+ * shorter hold.
  */
-export const LONG_HOLD_MS = 20_000;
+export const LONG_HOLD_MS = 25_000;
 /** How often the loop shows that it goes on. */
 const BEAT_MS = 200;
 /** Asking what is there takes a few microseconds each time, and counts as waiting too. */
