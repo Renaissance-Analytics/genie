@@ -96,8 +96,8 @@ describe('the main Dashboard view: two tabs, and no notice strip', () => {
         }
         const total = (markup: string) => dom(markup).querySelector('[data-agents-count]')!.className.split(' ');
         expect(total(html({}, board()))).toEqual(expect.arrayContaining(['hidden', '@lg:inline']));
-        // CONTROL: with nothing new and nothing waiting there is room, and it stands there as it did.
-        expect(total(html({ cues: seeCues(cuesOf(EVENTS), EVENTS.map((e) => e.id)) }, board({ waiting: waitingOf({ items: [] }) })))).not.toContain('hidden');
+        // By the width only: with nothing new and nothing waiting it is the same, so what comes or goes there does not move the tabs.
+        expect(total(html({ cues: seeCues(cuesOf(EVENTS), EVENTS.map((e) => e.id)) }, board({ waiting: waitingOf({ items: [] }) })))).toEqual(total(html({}, board())));
     });
 
     it('THE OWNER\'S ASK: the chip strip is gone from the main view, with seven unseen events in the store', () => {

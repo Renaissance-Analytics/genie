@@ -737,8 +737,8 @@ const SIGNAL_ICON: Readonly<Record<SignalKind, string>> = { flows: 'workflow', m
 const TAB_PILL = 'relative rounded-full bg-[var(--bg-2)] px-1.5 font-mono text-[11px] leading-[17px] text-[var(--fg-2)]';
 /** Four tabs with every count do not fit a narrow Dashboard: there a count is its number, and its words are its title and a reader's. */
 const TAB_WORDS = 'sr-only @3xl:not-sr-only @3xl:whitespace-nowrap';
-/** ...and while Activity has counts, how many there are of the others waits for room: what is new and what needs the person comes first. */
-const TAB_TOTAL = (crowded: boolean) => (crowded ? `${TAB_PILL} hidden @lg:inline` : TAB_PILL);
+/** ...and how many there are of a thing is not said there at all: what is new and what needs the person has the room. By the width only, so that nothing coming or going moves a tab. */
+const TAB_TOTAL = `${TAB_PILL} hidden @lg:inline`;
 
 /** Something in it the person has not seen. */
 const PILL_FRESH = 'bg-[color-mix(in_srgb,var(--accent)_16%,transparent)] text-[var(--violet-400)]';
@@ -805,7 +805,6 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
     const tabCounts = activityTabCounts(cues, waiting ? new Map(items.map((item) => [item.id, item])) : null);
     const [tabsRow, setTabsRow] = useState<HTMLDivElement | null>(null);
     useChosenTabInView(tabsRow, tab);
-    const crowded = tabCounts.fresh + tabCounts.needs > 0;
     // "Needs you": only the agents with something waiting - the Sleeping / Stopped filters do not hide one that needs the person.
     const shown = waiting && needsYou.on ? dashboardRows(needsYouRows(all, items), { sleeping: true, stopped: true }) : dashboardRows(all, filter);
     // A WORKSPACE'S OWN LINE: one without agents, and one whose folder is not there while a filter hides all its agents. What a person
@@ -1021,7 +1020,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
             <Tabs className="w-max" activeTab={tab} onTabChange={(next) => setTab(next === 'activity' || next === 'pinned' || next === 'contacts' ? next : 'agents')}>
                 <Tabs.List className="flex w-max shrink-0 items-end gap-0.5 border-b-0 bg-transparent dark:bg-transparent">
                     <Tabs.Tab value="agents" data-dashboard-tab="agents" data-selected={String(tab === 'agents')} className={TAB_BUTTON(tab === 'agents')}>
-                        <Icon name="users" size="sm" className="hidden @2xl:inline-flex" /><TabName>Agents</TabName><span data-agents-count={all.length} className={TAB_TOTAL(crowded)}>{all.length}</span>
+                        <Icon name="users" size="sm" className="hidden @2xl:inline-flex" /><TabName>Agents</TabName><span data-agents-count={all.length} className={TAB_TOTAL}>{all.length}</span>
                     </Tabs.Tab>
                     <Tabs.Tab value="activity" data-dashboard-tab="activity" data-selected={String(tab === 'activity')} className={TAB_BUTTON(tab === 'activity')}>
                         <Icon name="activity" size="sm" className="hidden @2xl:inline-flex" /><TabName>Activity</TabName>
@@ -1036,7 +1035,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
                         </Tabs.Tab>
                     ) : null}
                     {people ? <Tabs.Tab value="contacts" data-dashboard-tab="contacts" data-selected={String(tab === 'contacts')} className={TAB_BUTTON(tab === 'contacts')}>
-                        <Icon name="contact" size="sm" className="hidden @2xl:inline-flex" /><TabName>Contacts</TabName>{people.view?.contacts ? <span data-contacts-count={people.view.contacts.length} className={TAB_TOTAL(crowded)}>{people.view.contacts.length}</span> : null}
+                        <Icon name="contact" size="sm" className="hidden @2xl:inline-flex" /><TabName>Contacts</TabName>{people.view?.contacts ? <span data-contacts-count={people.view.contacts.length} className={TAB_TOTAL}>{people.view.contacts.length}</span> : null}
                     </Tabs.Tab> : null}
                 </Tabs.List>
             </Tabs>
