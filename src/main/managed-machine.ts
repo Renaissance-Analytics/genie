@@ -80,6 +80,7 @@ export function machineTynnCalls(input: { tynnHost: string; workstationId: strin
             const tooOld = tynnTooOld(res.status, body);
             if (tooOld) return { kind: 'no-answer', reason: tooOld.reason };
             if (res.status === 409 && typeof body?.error === 'string') return { kind: 'refused', error: body.error, message: typeof body.message === 'string' && body.message !== '' ? body.message : `Tynn refused the sign-in (${body.error})` };
+            if (res.status === 410) return { kind: 'refused', error: 'workstation_removed', message: 'This workstation was removed in Tynn.' };
             // Tynn's one answer for no proof, a wrong one and no such machine.
             if (res.status === 404) return { kind: 'no-answer', reason: 'Tynn did not take this workstation’s key' };
             if (!res.ok) return { kind: 'no-answer', reason: `Tynn answered ${res.status}` };

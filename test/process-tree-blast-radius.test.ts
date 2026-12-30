@@ -194,8 +194,10 @@ describe('reading the machine', () => {
     it('a process that has ended and was not collected by its parent is not running', async () => {
         const { parsePosixSnapshot } = await import('../src/core/process-tree.js');
         const at = 'Tue Oct 20 12:00:00 2026';
-        const rows = parsePosixSnapshot([`100 1 Sl ${at} node`, `158 1 Z ${at} sleep`, `159 1 Zs ${at} sleep <defunct>`, `160 1 X ${at} sleep`, `161 1 T ${at} sleep`, `162 1 D ${at} sleep`].join('\n'), 100);
-        expect(rows.map((p) => p.pid)).toEqual([100, 161, 162]); // Stopped, or waiting for a disk, is running.
+        const rows = parsePosixSnapshot([`100 1 Sl ${at} node`, `158 1 Z ${at} sleep`, `159 1 Zs ${at} sleep <defunct>`, `160 1 X ${at} sleep`, `161 1 T ${at} sleep`, `162 1 D ${at} sleep`,
+            `163 1 Zl ${at} node`, `164 1 Zsl+ ${at} node`, `165 1 Z+ ${at} sleep`].join('\n'), 100);
+        // Stopped, or waiting for a disk, is running; so is one whose main thread ended and whose others (l) go on.
+        expect(rows.map((p) => p.pid)).toEqual([100, 161, 162, 163, 164]);
     });
 
     it.runIf(process.platform === 'linux')('and so on a real machine: the shell became another program, which never collects the child', async () => {

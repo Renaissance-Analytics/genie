@@ -18,6 +18,8 @@ export interface MachineStatusNow {
     /** What a restart now would cut off. */
     readonly agentsWorking: number;
     readonly terminals: number;
+    /** Its last run did not end as it should, so its agents wait for a person (Tynn #386). */
+    readonly safeMode: boolean;
 }
 
 export function startMachineStatus(p: {

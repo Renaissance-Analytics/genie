@@ -10,14 +10,14 @@ describe('genie-host.ts', () => {
 
     it('the idle exit asks hostIdleStep, with the armed flows and scheduled tasks from its own replicas', () => {
         const src = host();
-        expect(src).toMatch(/hostIdleStep\(\{ agents: host\.count, windows: engine\.clients, ptys: relay\?\.live\(\) \?\? 0, \.\.\.onTheClock\(hostFlows\.list\(\), hostBook\.kept\(\)\) \}, lastBusy, Date\.now\(\), IDLE_MS\)/);
+        expect(src).toMatch(/hostIdleStep\(\{ agents: host\.count, windows: engine\.clients, ptys: relay\?\.live\(\) \?\? 0, \.\.\.onTheClock\(hostFlows\.list\(\), hostBook\.kept\(\)\) \}, lastBusy, Date\.now\(\), idleMs\)/);
     });
 
     it('the wait is hostIdleMs of GENIE_HOST_IDLE_MS, and with none (0 = never) no idle clock is started (P10.1c)', () => {
         const src = host();
-        expect(src).toMatch(/const IDLE_MS = hostIdleMs\(process\.env\.GENIE_HOST_IDLE_MS\);/);
+        expect(src).toMatch(/const idleMs = hostIdleMs\(process\.env\.GENIE_HOST_IDLE_MS, managed !== null\);/);
         expect(src).not.toMatch(/Number\(process\.env\.GENIE_HOST_IDLE_MS/);
-        expect(src).toMatch(/if \(IDLE_MS !== null\) \{\s*setInterval\(\(\) => \{\s*const step = hostIdleStep\(/);
+        expect(src).toMatch(/if \(idleMs !== null\) \{\s*setInterval\(\(\) => \{\s*const step = hostIdleStep\(/);
     });
 
     it('no second reading of the clock is left beside it', () => {

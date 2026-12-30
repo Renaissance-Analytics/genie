@@ -3571,19 +3571,24 @@ export function RemoteAccess({ remote, workspaces, onAction, onNavigate = () => 
                 <>
                     {/* THE SWITCH (Tynn #820; the owner: "Off by default", as Genie 1 had it): off, nothing listens. It is ALSO what
                         makes this machine reachable through the Tynn relay (main.ts relayAfterSwitch), so it says Tynn first. */}
-                    <div data-remote-enabled={remote.enabled ? 'true' : 'false'} className="flex flex-wrap items-center gap-3 text-sm">
+                    {remote.alwaysOn ? (
+                        // A machine nobody sits at (Tynn #1567): no switch, for turned off there nobody could turn it on again.
+                        <p data-remote-always-on="" className="text-sm">{remote.machineLock ? `Remote access is always on here, but nothing can reach ${remote.host} while it is locked.`
+                            : tynnTooOld.tooOld ? `Remote access is always on here, but ${remote.host} cannot be reached through Tynn until Genie is updated.`
+                            : `Remote access is always on here: ${remote.host} runs in the cloud and is only reached through Tynn. It cannot be turned off.`}</p>
+                    ) : <div data-remote-enabled={remote.enabled ? 'true' : 'false'} className="flex flex-wrap items-center gap-3 text-sm">
                         <HostChoice {...pressOfSetting('remote_access')} value={remote.enabled} run={(value) => onAction({ kind: 'settings.set', key: 'remote_access', value })}>{(at) => <Switch checked={remote.enabled} disabled={at.busy} onCheckedChange={at.change} aria-label="Let your other machines reach this Genie" />}</HostChoice>
                         <span>{remote.enabled && remote.machineLock ? `Remote access is on, but nothing can reach ${remote.host} while it is locked.` : remote.enabled
                             // Too old for Tynn (Tynn #1106): the relay is off until Genie is updated; the tailnet is not Tynn's.
                             ? tynnTooOld.tooOld ? `Remote access is on, but your other machines cannot reach ${remote.host} through Tynn until Genie is updated. Devices on your tailnet still can.` : `Your other machines can reach ${remote.host} through Tynn, and devices on your tailnet.`
                             : `Remote access is off: your other machines cannot reach ${remote.host} through Tynn or your tailnet.`}</span>
                         {remote.enabled ? <ActButton size="xs" type="button" data-action="remote-restart" className={button} ask={{ kind: 'remote.restart' }} onAction={onAction}>Restart</ActButton> : null}
-                    </div>
+                    </div>}
                     {/* WINDOWS FIREWALL (Tynn #685): whether Genie's rule is there, as Windows reports it; Remove when it is. */}
-                    {remote.firewall ? <FirewallRow rule={remote.firewallRule ?? null} enabled={remote.enabled} outcome={remote.firewallOutcome ?? null} onAction={onAction} button={button} /> : null}
+                    {remote.firewall && !remote.alwaysOn ? <FirewallRow rule={remote.firewallRule ?? null} enabled={remote.enabled} outcome={remote.firewallOutcome ?? null} onAction={onAction} button={button} /> : null}
                     {/* TAILSCALE (Tynn #821; Genie 1's tailscale.status / install / up): remote access runs over the tailnet, so
                         where Tailscale stands, and the one action that moves it on. */}
-                    {remote.tailscale ? <TailscaleRow tailscale={remote.tailscale} outcome={remote.tailscaleOutcome ?? null} browse={browse} onAction={onAction} button={button} /> : null}
+                    {remote.tailscale && !remote.alwaysOn ? <TailscaleRow tailscale={remote.tailscale} outcome={remote.tailscaleOutcome ?? null} browse={browse} onAction={onAction} button={button} /> : null}
                     {/* THE TYNN NETWORK (Tynn #836): this machine registered with Tynn as a workstation — what a share, the
                         relay and the Tynn workstations list stand on — or why it is not. */}
                     {remote.tynnWorkstation ? (
@@ -3600,7 +3605,7 @@ export function RemoteAccess({ remote, workspaces, onAction, onNavigate = () => 
                                             {remote.tynnWorkstation.relay.state === 'reachable' ? `Reachable through the Tynn relay (${remote.tynnWorkstation.relay.relay.replace(/^wss?:\/\//, '')}).`
                                                 : remote.tynnWorkstation.relay.state === 'reconnecting' ? <>Reconnecting to the Tynn relay since <time dateTime={new Date(remote.tynnWorkstation.relay.since).toISOString()}>{sinceWords(remote.tynnWorkstation.relay.since, now)}</time>: {remote.tynnWorkstation.relay.reason}.</>
                                                 : remote.tynnWorkstation.relay.state === 'unavailable' ? `Not reachable through Tynn: ${remote.tynnWorkstation.relay.reason}`
-                                                : remote.tynnWorkstation.relay.state === 'connecting' ? 'Connecting to the Tynn relay…'
+                                                : remote.tynnWorkstation.relay.state === 'connecting' || remote.alwaysOn ? 'Connecting to the Tynn relay…'
                                                 : 'Turn on remote access to be reachable through Tynn.'}
                                         </span>
                                     ) : null}
@@ -3611,7 +3616,7 @@ export function RemoteAccess({ remote, workspaces, onAction, onNavigate = () => 
                         </div>
                     ) : null}
                     {remote.machineLock ? <MachineLockedNotice lock={remote.machineLock} removed={remote.tynnWorkstation?.registered === false && remote.tynnWorkstation.removed === true} tooOld={tynnTooOld.tooOld !== null} onNavigate={onNavigate} /> : null}
-                    {!remote.enabled || remote.machineLock ? null : remote.url === null ? (
+                    {!remote.enabled || remote.machineLock || (remote.alwaysOn && remote.url === null) ? null : remote.url === null ? (
                         <p className="text-sm text-[var(--fg-3)]">Nothing is listening on {remote.host}, so devices cannot connect yet: {remote.unavailable ?? 'no reason reported'}. The in-app surfaces are unaffected.</p>
                     ) : (
                         // Pair a device: the phone's app first, then the PIN; the address the phone keeps (Tynn #750, #752, #751).
@@ -3621,7 +3626,8 @@ export function RemoteAccess({ remote, workspaces, onAction, onNavigate = () => 
                         <ActButton size="xs" type="button" className={button} ask={{ kind: remote.locked ? 'remote.unlock' : 'remote.lock' }} onAction={onAction}>{remote.locked ? 'Allow changes' : 'Block changes'}</ActButton>
                         <span className="text-xs text-[var(--fg-3)]">{remote.locked ? 'Changes from other machines are refused until you allow them again; they can still look.' : 'Refuses changes from other machines until you allow them again; they can still look.'}</span>
                     </div>}
-                    <div>
+                    {/* No device pairs with one that is only reached through Tynn. */}
+                    {remote.alwaysOn && remote.devices.length === 0 ? null : <div>
                         <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--fg-4)]">Paired devices</h3>
                         {remote.devices.length === 0 ? <p className="text-sm text-[var(--fg-3)]">No device has paired with {remote.host}.</p> : (
                             <ul className="divide-y divide-[var(--border-1)]">
@@ -3646,7 +3652,7 @@ export function RemoteAccess({ remote, workspaces, onAction, onNavigate = () => 
                                 })}
                             </ul>
                         )}
-                    </div>
+                    </div>}
                     <div>
                         <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--fg-4)]">Connected now</h3>
                         {remote.connections.length === 0 ? <p className="text-sm text-[var(--fg-3)]">Nobody is connected.</p> : (

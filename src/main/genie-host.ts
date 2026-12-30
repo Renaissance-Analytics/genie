@@ -441,7 +441,8 @@ import { browserDoorOf, hostOpensSite } from './host-browser.js';
  *  - `host.sock`  — the endpoint (not Windows, where it is a per-user named pipe).
  *
  * It exits when told to (`engine.shutdown`, SIGTERM), or once it has held nothing (core/host-idle.ts) and no window has been
- * connected for `GENIE_HOST_IDLE_MS` (10 minutes; `0` = never, for a host no window will come back to: genie-cloud's, P10).
+ * connected for `GENIE_HOST_IDLE_MS` (10 minutes; `0` = never, for a host no window will come back to: genie-cloud's, P10;
+ * never on a cloud workstation, Tynn #1567).
  *
  * It runs on Electron's binary as Node in the app, and on plain Node 22.13+ in genie-cloud's container (P10.1b): there, what
  * needs Electron — the Genie browser's process, and so `pages` — says it is not available on this host.
@@ -462,7 +463,6 @@ const hostGenieVersion = runningGenieVersion(join(dirname(fileURLToPath(import.m
 const hostAppVersion = build.includes('+') ? build.slice(0, build.lastIndexOf('+')) : build;
 /** How long a stop waits for a reading of an account to end by itself: as long as for the agents, beside them (Tynn #1378). */
 const QUIT_READING_MS = 10_000;
-const IDLE_MS = hostIdleMs(process.env.GENIE_HOST_IDLE_MS);
 /** What this host can have — a window, the Genie browser, an elevation — from ONE helper: all three in the app, none on plain Node (genie-cloud). */
 const capabilities = hostCapabilities();
 const recordFile = join(runtime, 'host.json');
@@ -1906,6 +1906,7 @@ async function main(): Promise<void> {
     promptHost = remoteAccessHost.remote;
     applyCloud = () => { cloudNeverLocks(remoteAccessHost, managed !== null || relayHostService.cloud(), say); machineLock.look(); };
     applyCloud();
+    if (managed) remoteAccessHost.remote.setAlwaysOn();
     // Before the tailnet listener starts: a machine locked when Genie closed lets no paired device in, whatever Tynn answers now.
     remoteAccessHost.remote.setLockAsk(() => machineLock.askNow());
     machineLock.onChange((lock) => remoteAccessHost.remote.setMachineLock(lock));
@@ -4455,7 +4456,7 @@ async function main(): Promise<void> {
         file: join(runtime, 'workstation-status.json'), pid: process.pid, version: hostGenieVersion, schedule: inMs, log: say,
         read: () => ({
             relay: relayHostService.status().relay.state, signedIn: tynnAccountNow?.status().signedIn === true, why: machineSignIn?.why() ?? null,
-            agentsWorking: hostRegistry.listAgents().filter((a) => host.probe(a.id)?.inTurn === true).length, terminals: terminalHost.list().length,
+            agentsWorking: hostRegistry.listAgents().filter((a) => host.probe(a.id)?.inTurn === true).length, terminals: terminalHost.list().length, safeMode: safeNow(),
         }),
     });
     // THE AGENTS COME BACK HERE when the launcher started this host (Tynn #1058 L6, boot-restore-owner.ts): it swaps hosts
@@ -4598,16 +4599,17 @@ async function main(): Promise<void> {
     process.on('SIGTERM', () => void shutdown('SIGTERM'));
     process.on('SIGINT', () => void shutdown('SIGINT'));
 
-    // IDLE EXIT: nothing running and no window for IDLE_MS. While an agent runs, the host stays — that is the point.
-    // With GENIE_HOST_IDLE_MS=0 there is no idle exit at all (P10.1c), so no clock.
-    if (IDLE_MS !== null) {
+    // IDLE EXIT: nothing running and no window for that long. While an agent runs, the host stays — that is the point.
+    // With GENIE_HOST_IDLE_MS=0, and on a cloud workstation, there is no idle exit at all (P10.1c, Tynn #1567), so no clock.
+    const idleMs = hostIdleMs(process.env.GENIE_HOST_IDLE_MS, managed !== null);
+    if (idleMs !== null) {
         setInterval(() => {
-            const step = hostIdleStep({ agents: host.count, windows: engine.clients, ptys: relay?.live() ?? 0, ...onTheClock(hostFlows.list(), hostBook.kept()) }, lastBusy, Date.now(), IDLE_MS);
+            const step = hostIdleStep({ agents: host.count, windows: engine.clients, ptys: relay?.live() ?? 0, ...onTheClock(hostFlows.list(), hostBook.kept()) }, lastBusy, Date.now(), idleMs);
             lastBusy = step.lastBusy;
-            if (step.exit) void shutdown(`idle ${Math.round(IDLE_MS / 1000)} s with nothing held and no window`);
-        }, Math.min(30_000, Math.max(1_000, Math.floor(IDLE_MS / 4)))).unref?.();
+            if (step.exit) void shutdown(`idle ${Math.round(idleMs / 1000)} s with nothing held and no window`);
+        }, Math.min(30_000, Math.max(1_000, Math.floor(idleMs / 4)))).unref?.();
     } else {
-        say('idle exit off (GENIE_HOST_IDLE_MS=0)');
+        say(managed ? 'idle exit off (a cloud workstation)' : 'idle exit off (GENIE_HOST_IDLE_MS=0)');
     }
     // Kept alive by the server; the interval above is unref'd so it never holds a host that is otherwise done.
 }

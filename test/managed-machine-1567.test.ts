@@ -285,6 +285,7 @@ describe('what the machine asks Tynn with its key', () => {
     });
     it('409 is Tynn’s refusal in its words; a 404, a fault, silence and another machine’s answer are no answer', async () => {
         expect(await tynn(409, { error: 'signed_out_by_owner', message: 'Its owner signed this workstation out in Tynn.' }).calls.signIn()).toEqual(OUT);
+        expect(await tynn(410, { error: 'gone' }).calls.signIn()).toEqual({ kind: 'refused', error: 'workstation_removed', message: 'This workstation was removed in Tynn.' });
         expect(await tynn(404).calls.signIn()).toMatchObject({ kind: 'no-answer', reason: expect.stringMatching(/did not take this workstation’s key/) });
         expect(await tynn(500).calls.signIn()).toMatchObject({ kind: 'no-answer' });
         expect(await tynn(0).calls.signIn()).toMatchObject({ kind: 'no-answer', reason: expect.stringMatching(/could not be reached/) });
@@ -317,7 +318,11 @@ describe('Tynn knows whether remote access is on at this machine', () => {
     function report(take = true) {
         const c = clock(); const said: string[] = [];
         const s = { id: ID as string | null, on: false, take };
-        return { c, said, s, r: new RemoteAccessReport({ workstationId: () => s.id, on: () => s.on, say: async (id, on) => { said.push(`${id} ${on}`); return s.take; }, schedule: c.schedule }) };
+        return { c, said, s, r: new RemoteAccessReport({ workstationId: () => s.id, on: () => s.on, say: async (id, on) => {
+            said.push(`${id} ${on}`);
+            // Said without end: held here, so that the test's own words say so and not the machine's memory.
+            return said.length > 20 ? new Promise<boolean>(() => {}) : s.take;
+        }, schedule: c.schedule }) };
     }
     it('said once it is registered, and at each change only', async () => {
         const t = report(); t.s.id = null;

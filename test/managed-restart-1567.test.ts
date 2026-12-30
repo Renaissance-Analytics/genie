@@ -15,7 +15,7 @@ import { MACHINE_STATUS_MS, startMachineStatus, type MachineStatusNow } from '..
 const dirs: string[] = [];
 afterEach(async () => { for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true }); });
 const settle = () => new Promise<void>((r) => setTimeout(r, 0));
-const NOW: MachineStatusNow = { relay: 'reachable', signedIn: true, why: null, agentsWorking: 0, terminals: 0 };
+const NOW: MachineStatusNow = { relay: 'reachable', signedIn: true, why: null, agentsWorking: 0, terminals: 0, safeMode: false };
 
 function rig(write?: (file: string, text: string) => Promise<void>) {
     const files: string[] = [], texts: string[] = [], log: string[] = [], waits: number[] = [];
@@ -38,14 +38,17 @@ describe('how the machine is, for the program that keeps it', () => {
         expect(classifyDataPath(`runtime/${name}`)?.kind).toBe('machine');
     });
 
+    it('its host says there that its agents wait for a person, after an end that was none', () => {
+        expect(readFileSync('src/main/genie-host.ts', 'utf8').split('startMachineStatus({')[1]?.split('});')[0]).toContain('safeMode: safeNow()');
+    });
     it('written at once and again and again, with the time, so that one that hangs is seen to', async () => {
         const t = rig(); await settle();
-        t.s.now = { ...NOW, signedIn: false, why: 'Tynn did not answer', agentsWorking: 2, terminals: 1 };
+        t.s.now = { ...NOW, signedIn: false, why: 'Tynn did not answer', agentsWorking: 2, terminals: 1, safeMode: true };
         await t.tick();
         expect(t.files).toEqual(['/run/workstation-status.json', '/run/workstation-status.json']);
         expect(t.texts.map((x) => JSON.parse(x) as unknown)).toEqual([
             { v: 1, pid: 42, version: '2.0.0', at: 1000, ...NOW },
-            { v: 1, pid: 42, version: '2.0.0', at: 1000 + MACHINE_STATUS_MS, relay: 'reachable', signedIn: false, why: 'Tynn did not answer', agentsWorking: 2, terminals: 1 },
+            { v: 1, pid: 42, version: '2.0.0', at: 1000 + MACHINE_STATUS_MS, relay: 'reachable', signedIn: false, why: 'Tynn did not answer', agentsWorking: 2, terminals: 1, safeMode: true },
         ]);
         expect(t.waits).toEqual([MACHINE_STATUS_MS, MACHINE_STATUS_MS]);
     });
