@@ -24,9 +24,10 @@
  * Exit: 0 every check passed; 1 a check failed; 2 cannot run here.
  */
 import {
-    alive, attach, check, cleanQuit, failures, finish, gone, hostLogSince, hostPid, killHard, launch, makeHome,
+    alive, attach, check, cleanQuit, failures, finish, gone, hostLogSince, hostPid, hostRun, killHard, launch, makeHome,
     readOr, refuseOffTestMachines, running, sleep, step, stubPids, tickerOn, ticksOf, twoStreamingAgents, until, whyOf,
 } from './crash-cdp-lib.mjs';
+import { newHostSince } from './host-record.mjs';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { callFunction } from './cdp-call.mjs';
@@ -84,7 +85,7 @@ try {
 
     // ------------------------------------------------------------------ CONTROL: a clean quit
     step('A3', 'a CLEAN quit: the product\'s own, answered "Shut down everything"');
-    const hostA = hostPid(h);
+    const runA = hostRun(h), hostA = hostPid(h);
     check(await cleanQuit(session.inspector) === 'ok', 'A3. the quit was asked through the product\'s own app.quit()');
     /*
      * A QUIT WAITS FOR AGENTS MID-TURN (Tynn #616): up to 120 s, on the quit screen, for each turn to reach a safe point.
@@ -105,7 +106,7 @@ try {
     step('B1', 'relaunch after the clean quit');
     app = launch(h, { port: PORT, inspect: INSPECT, label: 'after-clean' });
     session = await attach({ port: PORT, inspect: INSPECT, label: 'after-clean' });
-    const hostB = await until(() => { const p = hostPid(h); return p !== null && p !== hostA ? p : null; }, 30_000);
+    const hostB = await until(() => newHostSince(runA, hostRun(h), alive)?.pid ?? null, 30_000);
     check(hostB !== null, 'B1. on a new genie-host', `${hostA} -> ${hostB}`);
     const restarted = await until(async () => (await Promise.all(agents.map((a) => running(session.cdp, a.id)))).every(Boolean), 60_000);
     check(restarted === true, 'B2. CONTROL: after a clean quit both agents start again by themselves', restarted === true ? '' : (await Promise.all(agents.map((a) => whyOf(session.cdp, a.id)))).join(' | '));
@@ -119,7 +120,7 @@ try {
     // ------------------------------------------------------------------ THE CRASH: both processes, by pid, at once
     step('C1', 'ending the window and genie-host uncleanly, by pid');
     const windowPid = session.windowPid;
-    const hostC = hostPid(h);
+    const runC = hostRun(h), hostC = hostPid(h);
     const stubsBefore = new Set(stubPids());
     const ticksBefore = new Map();
     for (const a of agents) ticksBefore.set(a.id, await ticksOf(session.cdp, a.id));
@@ -135,7 +136,7 @@ try {
     step('D1', 'relaunch after the crash');
     app = launch(h, { port: PORT, inspect: INSPECT, label: 'after-crash' });
     session = await attach({ port: PORT, inspect: INSPECT, label: 'after-crash' });
-    const hostD = await until(() => { const p = hostPid(h); return p !== null && p !== hostC ? p : null; }, 30_000);
+    const hostD = await until(() => newHostSince(runC, hostRun(h), alive)?.pid ?? null, 30_000);
     check(hostD !== null, 'D1. on a new genie-host', `${hostC} -> ${hostD}`);
     check(await until(bannerShown, 30_000) === true, 'D2. the safe-mode banner shows');
     check(await until(() => DID_NOT_END.test(hostLogSince(h, logAtD)), 15_000) === true, 'D3. genie-host says the last run did not end cleanly and nothing starts by itself');

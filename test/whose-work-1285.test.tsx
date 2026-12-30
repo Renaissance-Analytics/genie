@@ -3,7 +3,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { HostButton, hostSays, NO_ANSWER_MS, useAtWork, useHeldUp, useHostSays, useMenuWork, type HostAsk } from '../src/renderer/components/HostButton.js';
+import { HeldLine, HostButton, hostSays, NO_ANSWER_MS, useAtWork, useHeldUp, useHostSays, useMenuWork, type HostAsk } from '../src/renderer/components/HostButton.js';
 import { HostChoice } from '../src/renderer/components/HostChoice.js';
 import { ShownComputerContext } from '../src/renderer/shown-computer.js';
 
@@ -51,7 +51,7 @@ describe('what one computer is at', () => {
 describe('what waits on one computer', () => {
     it('is not said on the other one: its Cancel or Stop would go to the computer that is shown', async () => {
         const Probe = () => <i>{String(useHeldUp()({ action: 'accounts.remove', of: ACCOUNT })?.waits ?? null)}</i>;
-        const button = <HostButton action="accounts.remove" of={ACCOUNT} run={() => undefined}>Remove</HostButton>;
+        const button = <><HeldLine asks={[{ action: 'accounts.remove', of: ACCOUNT }]} /><HostButton action="accounts.remove" of={ACCOUNT} run={() => undefined}>Remove</HostButton></>;
         await act(async () => { hostSays({ atWork: [{ action: 'accounts.remove', of: ACCOUNT, waits: 'the PHP install', back: true }] }, 'desk'); });
         await show('desk', <><Probe />{button}</>);
         expect([box.querySelector('i')!.textContent, document.querySelector('[data-work-held]') !== null]).toEqual(['the PHP install', true]);

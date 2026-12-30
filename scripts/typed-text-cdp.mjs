@@ -13,6 +13,7 @@
  */
 import { callFunction } from './cdp-call.mjs';
 import { mainWindow } from './cdp-main-window.mjs';
+import { WHICH_RUN } from './host-record.mjs';
 import { closeWhatsNew } from './cdp-whats-new.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
@@ -215,14 +216,14 @@ try {
     check('6-left-and-come-back', whole(await form()), 'the questions and the answer are there', await form());
     await shot('6-questions-half-answered');
     await sleep(1_000);
-    const pid = await main.evaluate('process.pid');
+    const pid = await main.evaluate('process.pid'), run = await main.evaluate(WHICH_RUN);
     process.kill(pid, 'SIGKILL');
     await until('the window to be gone', async () => { try { await targets(PORT); return false; } catch { return true; } });
     await sleep(1_500);
     // Windows still has the first port in use for a while after its process was killed.
     ({ PORT, INSPECT } = SECOND);
     await boot();
-    demand((await main.evaluate('process.pid')) !== pid, 'Genie was opened again');
+    demand((await main.evaluate(WHICH_RUN)) !== run, 'Genie was opened again');
     demand(!(await show(QUESTIONS)), 'the form is not drawn before it is opened');
     await openForm();
     check('7-genie-killed-and-opened-again', whole(await form()), 'the questions and the answer are there', await form());

@@ -5,22 +5,20 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { settingsSections, type SettingsFacts } from '../src/core/agent-settings-view.js';
 import type { AgentRow } from '../src/core/dashboard-view.js';
-import type { RailItem } from '../src/core/rail-view.js';
 import { EMPTY_SNAPSHOT, NO_FILES, type GenieSnapshot } from '../src/renderer/bridge.js';
 import { AgentView, type AgentOpsProps } from '../src/renderer/components/AgentView.js';
-import { Sidebar } from '../src/renderer/components/Sidebar.js';
 import { Shell } from '../src/renderer/Shell.js';
 
 /**
- * THE AGENTS SIDEBAR'S TERMINAL BUTTON (Tynn #851). The owner: "this terminal button in the agents sidebar should open a
+ * A TERMINAL FOR AN AGENT'S WORKSPACE, AND THE AGENT'S OWN TUI (Tynn #851). The owner: "this terminal button in the agents sidebar should open a
  * terminal to the workspace, not start the TUI version of the agent. that access should be in the settings because it's a
  * diagnostics ui only really and used for logins."
  *
- * - The row's terminal button opens a SHELL in the agent's WORKSPACE, in a window of its own: the workspace header's
- *   Terminal button's path (Tynn #378, `scratchTerminal`). It never calls Take Over.
+ * - That button went with the sidebar's agents (Tynn #1594). The Dashboard row's menu opens the same: a SHELL in the agent's
+ *   WORKSPACE, in a window of its own (Tynn #378, `scratchTerminal`). It never calls Take Over.
  * - The agent's TUI (Take Over) is in the agent's Settings → General, said to be for diagnostics and logins.
  *
- * Interaction is a claim about a live DOM, so the clicks run in happy-dom through the real Shell → Sidebar wiring.
+ * Interaction is a claim about a live DOM, so the clicks run in happy-dom through the real Shell.
  */
 
 const row = (over: Partial<AgentRow>): AgentRow => ({
@@ -38,13 +36,11 @@ let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
     g.IS_REACT_ACT_ENVIRONMENT = true;
-    // The whole sidebar: under 1068 px it is its icons (Tynn #1306), and those have no terminal button.
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
     host = document.createElement('div');
     document.body.appendChild(host);
     root = createRoot(host);
     window.localStorage.clear();
-    window.localStorage.setItem('genie.rail.view', 'agents');
 });
 afterEach(() => {
     act(() => root.unmount());
@@ -54,68 +50,11 @@ afterEach(() => {
 });
 const flush = async () => { await act(async () => { await Promise.resolve(); await Promise.resolve(); }); };
 const click = (el: Element | null | undefined) => { act(() => { (el as HTMLElement).click(); }); };
-const terminalButton = (agentId: string) => host.querySelector<HTMLButtonElement>(`[data-agent-open-terminal="${agentId}"]`);
 
-describe('the sidebar row’s terminal button, through the Shell', () => {
-    const snapshot: GenieSnapshot = {
-        ...EMPTY_SNAPSHOT,
-        agents: AGENTS,
-        workspaces: [{ id: 'tynn', path: '/w/tynn', agentsKnown: true }, { id: 'fancy', path: '/w/fancy', agentsKnown: true }],
-        deckItems: [],
-        signals: { flowsRunning: 0, uncollectedMail: 0, githubBlocked: false, osAgentWorking: false },
-        workstation: { name: 'alphar', healthy: true },
-    };
-    let takeOvers: string[];
-    let shells: string[];
-    let navigated: string[];
-    const mount = (over: Record<string, unknown> = {}) => {
-        takeOvers = []; shells = []; navigated = [];
-        act(() => root.render(
-            <Shell
-                route="genie://dashboard" snapshot={snapshot} servable={['dashboard', 'agent', 'workspace']} agentDetail={null} agentResolved={false}
-                selectedRowId={null} chatThread={null} pinned={null} files={NO_FILES} onNavigate={(r) => navigated.push(r)} onOpenAgent={() => {}} onAddAgent={() => {}}
-                onAddWorkspace={() => {}} onOpenPalette={() => {}} onSelectRow={() => {}} onSend={() => {}} onToggleFilesPin={() => {}} onCloseChat={() => {}}
-                answeringApproval={null} onAnswerApproval={() => {}} onAnswerDeckItem={() => {}}
-                onTakeOver={(id: string) => { takeOvers.push(id); }}
-                onOpenScratchTerminal={async (workspaceId: string) => { shells.push(workspaceId); return { ok: true as const }; }}
-                {...over}
-            />,
-        ));
-    };
-
-    it('opens a shell in the AGENT’S WORKSPACE, never the agent’s TUI', async () => {
-        mount();
-        const button = terminalButton('a_fancy');
-        expect(button, 'the row’s terminal button').not.toBeNull();
-        click(button);
-        await flush();
-        expect(shells).toEqual(['fancy']);
-        expect(takeOvers).toEqual([]);
-        expect(navigated).toEqual([]);
-    });
-
-    it('each row opens its own workspace (control: a different agent, a different workspace)', async () => {
-        mount();
-        click(terminalButton('a_tynn'));
-        await flush();
-        expect(shells).toEqual(['tynn']);
-        expect(takeOvers).toEqual([]);
-    });
-
-    it('a window that cannot open a workspace shell draws the button disabled — it does not fall back to Take Over', async () => {
-        mount({ onOpenScratchTerminal: undefined });
-        const button = terminalButton('a_fancy');
-        expect(button?.disabled).toBe(true);
-        click(button);
-        await flush();
-        expect(takeOvers).toEqual([]);
-        expect(navigated).toEqual([]);
-    });
-});
 
 describe('the Dashboard row’s Open window → Terminal, through the Shell (Tynn #851, the owner’s screenshot)', () => {
     // It opened a whole second Genie window — rail, chat, and a workspace panel saying "No terminals open in Tynn" — not a
-    // terminal. It is the same door as the sidebar button: a shell in the row's workspace, in a window of its own.
+    // terminal. It is a shell in the row's workspace, in a window of its own.
     const snapshot: GenieSnapshot = {
         ...EMPTY_SNAPSHOT,
         agents: AGENTS,
@@ -157,6 +96,17 @@ describe('the Dashboard row’s Open window → Terminal, through the Shell (Tyn
         expect(takeOvers).toEqual([]);
     });
 
+    it('each row opens its own workspace, and a shell that does not open is said on the row, never a dead press', async () => {
+        const asked: string[] = [];
+        mount({ onOpenScratchTerminal: async (id: string) => { asked.push(id); return { ok: false as const, reason: 'Terminals are not ready yet.' }; } });
+        click(trigger('a_tynn'));
+        click(item('Terminal'));
+        await flush();
+        expect(asked).toEqual(['tynn']);
+        expect(trigger('a_tynn')?.getAttribute('title')).toContain('Terminals are not ready yet.');
+        expect(trigger('a_fancy')?.getAttribute('title')).toBe('Open in a new window');
+    });
+
     it('CONTROL: Files still opens the row’s Files window', async () => {
         mount();
         click(trigger('a_tynn'));
@@ -174,36 +124,6 @@ describe('the Dashboard row’s Open window → Terminal, through the Shell (Tyn
         await flush();
         expect(popOuts).toEqual([]);
         expect(shells).toEqual([]);
-    });
-});
-
-describe('the button’s words', () => {
-    const ws = (id: string, name: string): RailItem => ({
-        id, path: `/w/${id}`, name, count: 1, alert: null, processes: 'running', processesTitle: '1 process', sites: 'running', sitesTitle: '1 site', working: 0, color: 'teal',
-    });
-    const render = (open: (workspaceId: string) => Promise<{ ok: true } | { ok: false; reason: string }>) => act(() => root.render(
-        <Sidebar
-            route="genie://dashboard" deckCount={0} workspaces={[ws('tynn', 'Tynn.ai'), ws('fancy', 'Fancy')]}
-            available={['dashboard', 'genie', 'workspace', 'settings']} onNavigate={() => {}} agents={AGENTS} onChatAgent={() => {}}
-            {...({ onOpenWorkspaceTerminal: open } as Record<string, unknown>)}
-        />,
-    ));
-
-    it('name the WORKSPACE, not the agent: a terminal in Fancy, in a new window', () => {
-        render(async () => ({ ok: true }));
-        const button = terminalButton('a_fancy')!;
-        expect(button.getAttribute('aria-label')).toBe('Open a terminal in Fancy (new window)');
-        expect(button.getAttribute('title')).toBe('Open a terminal in Fancy (new window)');
-        expect(button.getAttribute('aria-label')).not.toContain('fancy-one');
-    });
-
-    it('a shell that does not open is said on the button, never a dead click', async () => {
-        render(async () => ({ ok: false, reason: 'Terminals are not ready yet.' }));
-        click(terminalButton('a_fancy'));
-        await flush();
-        const button = terminalButton('a_fancy')!;
-        expect(button.getAttribute('data-terminal-failed')).toBe('');
-        expect(button.getAttribute('title')).toContain('Terminals are not ready yet.');
     });
 });
 

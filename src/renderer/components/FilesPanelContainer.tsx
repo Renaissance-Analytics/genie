@@ -96,8 +96,13 @@ function PanelOfWorkspace({ machine, workspace, files, visible = true, pinned, o
     const [expanded, setExpanded] = useState<readonly string[]>(() => revealFor(routeFile ?? null, prefs.expanded));
     const loadedRef = useRef(loaded);
     loadedRef.current = loaded;
+    // Of two listings of a folder at once the one asked for last is shown, whichever answers last (Tynn #1615).
+    const listing = useRef({ asked: 0, shown: new Map<string, number>() });
     const loadDir = useCallback((dir: string) => {
+        const turn = (listing.current.asked += 1);
         void settle(() => files.children!(workspace.id, dir)).then((r) => {
+            if (turn < (listing.current.shown.get(dir) ?? 0)) return;
+            listing.current.shown.set(dir, turn);
             if (!r.ok) { if (dir === lockedRoot) setTreeError(r.error); return; }
             if (r.value === null) return;
             if (dir === lockedRoot) setTreeError(null);
@@ -274,12 +279,26 @@ function PanelOfWorkspace({ machine, workspace, files, visible = true, pinned, o
 
     // Read a text tab (never a plugin tab: its editor reads the bytes itself). A dirty tab's read is kept out by the workbench.
     // One read per path at a time: a click and a disk change landing together read once.
+    // A read that began before a change may not have it (Tynn #1615: a folder that is back while its files are still being read as
+    // gone), so the file is read once more after that one.
     const inflight = useRef(new Set<string>());
+    const changedMeanwhile = useRef(new Set<string>());
     const load = useCallback((path: string) => {
         if (inflight.current.has(path)) return;
         inflight.current.add(path);
-        void read(path).then((file) => { inflight.current.delete(path); act({ kind: 'loaded', file }); });
+        const once = () => {
+            changedMeanwhile.current.delete(path);
+            void read(path).then((file) => {
+                act({ kind: 'loaded', file });
+                if (changedMeanwhile.current.has(path)) once(); else inflight.current.delete(path);
+            });
+        };
+        once();
     }, [read, act]);
+    const changedOnDisk = useCallback((paths: readonly string[]) => {
+        for (const path of paths) if (inflight.current.has(path)) changedMeanwhile.current.add(path);
+        act({ kind: 'disk-changed', paths });
+    }, [act]);
 
     const refresh = useCallback(() => {
         // Single mode draws no tree (§4.6), so it does not walk one: on a large workspace that walk is the whole disk
@@ -333,12 +352,12 @@ function PanelOfWorkspace({ machine, workspace, files, visible = true, pinned, o
     // Only the tabs among the changes (genie#921): a build elsewhere in the workspace re-reads nothing.
     useEffect(() => visible ? files.onChange((id, paths) => {
         if (id !== workspace.id) return;
-        act({ kind: 'disk-changed', paths: paths ?? benchRef.current.tabs });
-    }) : undefined, [files, workspace.id, act, visible]);
+        changedOnDisk(paths ?? benchRef.current.tabs);
+    }) : undefined, [files, workspace.id, changedOnDisk, visible]);
     // A redock rereads clean tabs while the bench preserves dirty buffers and their conflict baseline.
-    useEffect(() => { if (visible) act({ kind: 'disk-changed', paths: benchRef.current.tabs }); }, [visible, act]);
-    const rereadKey = bench.reread.join('\n');
-    useEffect(() => { for (const path of benchRef.current.reread) load(path); }, [rereadKey, load]);
+    useEffect(() => { if (visible) changedOnDisk(benchRef.current.tabs); }, [visible, changedOnDisk]);
+    // By the count of changes, not by the names: a file answered and changed again within one drawing has the same name before and after.
+    useEffect(() => { for (const path of benchRef.current.reread) load(path); }, [bench.changes, load]);
 
     const openPath = useCallback((path: string) => {
         setRequested(path);

@@ -1,14 +1,16 @@
-import { Button, Icon, Tooltip } from '@particle-academy/react-fancy';
+import { Icon, Tooltip } from '@particle-academy/react-fancy';
 import type { HostDirectoryView, HostRow } from '../../core/host-directory.js';
 import type { HostDirectoryAction } from '../../main/host-directory-window.js';
 import { GenieLogo } from './GenieLogo.js';
+import { HostButton } from './HostButton.js';
 
 /**
  * THE HOST DIRECTORY (Tynn #1058 L4): the hosts a client with no host to link to can pick, in Genie's own window and design
  * system (the coordinator's review, 2026-11-27). Genie's title bar; each host a row with its icon, a status dot and its
  * name in bold; one short line under it, the rest behind an info icon; Add a host and Start the primary actions, Start
- * saying Starting… and then its result on the row. Hook-free, so a test can render it.
+ * saying Starting… and then its result on the row. Each works from its press (Tynn #1285), until the window that was asked has answered.
  */
+const ASKS = { start: 'host-directory.start', 'open-log': 'host-directory.open-log', 'add-host': 'host-directory.add-host' } as const satisfies Record<HostDirectoryAction, string>;
 const DOT: Record<HostRow['dot'], string> = {
     green: 'bg-[var(--success)]',
     amber: 'bg-[var(--amber-500)]',
@@ -17,7 +19,7 @@ const DOT: Record<HostRow['dot'], string> = {
 };
 const DOT_WORDS: Record<HostRow['state'], string> = { running: 'Running', stopped: 'Stopped', failed: 'Could not start', incompatible: 'Needs an update', paired: 'Paired, not reachable from here yet' };
 
-function HostRowView({ h, busy, onAction }: { h: HostRow; busy: string | null; onAction: (action: HostDirectoryAction) => void }) {
+function HostRowView({ h, busy, onAction }: { h: HostRow; busy: string | null; onAction: (action: HostDirectoryAction) => unknown }) {
     const starting = busy === h.id && h.action?.kind === 'start';
     return (
         <li data-host-row={h.id} data-host-state={h.state} className="flex items-center gap-3 rounded-xl border border-[var(--border-1)] bg-[var(--bg-1)] px-4 py-3">
@@ -43,18 +45,16 @@ function HostRowView({ h, busy, onAction }: { h: HostRow; busy: string | null; o
             </div>
             {h.action ? (
                 h.action.kind === 'start' ? (
-                    <Button size="sm" type="button" color="blue" data-action="start" data-primary="" loading={starting} disabled={busy !== null} onClick={() => onAction('start')}>
-                        {starting ? 'Starting…' : h.action.label}
-                    </Button>
+                    <HostButton action={ASKS.start} underWay={starting} busyWords="Starting…" size="sm" type="button" color="blue" data-action="start" data-primary="" disabled={busy !== null} run={() => onAction('start')}>{h.action.label}</HostButton>
                 ) : (
-                    <Button size="sm" type="button" data-action={h.action.kind} disabled={busy !== null} onClick={() => onAction(h.action!.kind)}>{h.action.label}</Button>
+                    <HostButton action={ASKS[h.action.kind]} size="sm" type="button" data-action={h.action.kind} disabled={busy !== null} run={() => onAction(h.action!.kind)}>{h.action.label}</HostButton>
                 )
             ) : null}
         </li>
     );
 }
 
-export function HostDirectoryScreen({ view, busy, notice = null, onAction }: { view: HostDirectoryView; busy: string | null; notice?: { ok: boolean; text: string } | null; onAction: (action: HostDirectoryAction) => void }) {
+export function HostDirectoryScreen({ view, busy, notice = null, onAction }: { view: HostDirectoryView; busy: string | null; notice?: { ok: boolean; text: string } | null; onAction: (action: HostDirectoryAction) => unknown }) {
     return (
         <div data-host-directory="" className="flex h-screen flex-col bg-[var(--bg-0)] text-[13px] text-[var(--fg-1)]">
             {/* Genie's title bar: the window's drag region (the OS title bar is hidden; the native buttons sit at the right). */}
@@ -70,9 +70,9 @@ export function HostDirectoryScreen({ view, busy, notice = null, onAction }: { v
                             <h1 className="text-[20px] font-semibold tracking-tight">{view.title}</h1>
                             <p className="text-[var(--fg-3)]">Pick the host to open a window on.</p>
                         </div>
-                        <Button size="sm" type="button" color="blue" data-action="add-host" data-primary="" disabled={busy !== null} onClick={() => onAction('add-host')}>
+                        <HostButton action={ASKS['add-host']} size="sm" type="button" color="blue" data-action="add-host" data-primary="" disabled={busy !== null} run={() => onAction('add-host')}>
                             <Icon name="plus" size="xs" /> {view.add.label}
-                        </Button>
+                        </HostButton>
                     </header>
                     {view.empty !== null ? (
                         <div data-host-directory-empty="" className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-[var(--border-2)] bg-[var(--bg-1)] px-6 py-12 text-center">
