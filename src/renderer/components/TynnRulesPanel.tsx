@@ -21,6 +21,7 @@ import {
     type RulesView,
     type RuleValue,
 } from '../../core/tynn-rules.js';
+import { momentDay } from '../day.js';
 import { NewerValue, sentFrom, sentOn, useFormHere, useKeptOvers, useSavedOnce } from '../kept-forms.js';
 import { inputClass, SendButton, WordButton } from './TynnBoardForms.js';
 
@@ -42,7 +43,6 @@ export interface TynnRulesPanelProps {
     onAction: (input: TynnPageActionInput) => void;
 }
 
-const day = (iso: string | null) => (iso ? iso.slice(0, 10) : null);
 const detailOf = (r: BoardRefusal): SliceRefusalDetail => (r.state === 'mismatch' ? {} : r);
 
 function Section({ icon, title, count, data, children }: { icon: string; title: string; count?: number; data: Record<string, string>; children: React.ReactNode }) {
@@ -102,7 +102,7 @@ function Proposal({ p, view, busy, onAction }: { p: RuleProposal; view: RulesOwn
             <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
                 <Icon name="bot" size="xs" />
                 <span className="font-medium text-[var(--fg-1)]">{p.agent ?? 'An agent'}</span>
-                <span className="text-[var(--fg-3)]">{`proposes for ${p.repo ?? 'a repository'}${p.createdAt ? ` · ${day(p.createdAt)}` : ''}${p.expiresIn ? ` · expires in ${p.expiresIn}` : ''}`}</span>
+                <span className="text-[var(--fg-3)]">{`proposes for ${p.repo ?? 'a repository'}${p.createdAt ? ` · ${momentDay(p.createdAt)}` : ''}${p.expiresIn ? ` · expires in ${p.expiresIn}` : ''}`}</span>
                 {p.widens.length > 0 ? <span data-proposal-widens=""><Badge color="amber" variant="soft" size="sm"><Icon name="triangle-alert" size="xs" /> Widens what agents can do</Badge></span> : null}
             </div>
             <ul className="flex flex-col gap-0.5">
@@ -314,7 +314,7 @@ function Overrides({ view, op, onAction }: { view: RulesOwnerView; op: RulesOp |
                             <span className="font-medium text-[var(--fg-1)]">{ruleLabel(view.catalogue, o.key)}</span>
                             <span className="text-[var(--fg-2)]">{`${agent(o.agentId)} ${where(o.repositoryId)}`}</span>
                             {o.reason ? <span className="text-[var(--fg-3)]">{`· ${o.reason}`}</span> : null}
-                            {o.selectedBy ? <span className="text-[11px] text-[var(--fg-3)]">{`· ${o.selectedBy}${o.createdAt ? `, ${day(o.createdAt)}` : ''}`}</span> : null}
+                            {o.selectedBy ? <span className="text-[11px] text-[var(--fg-3)]">{`· ${o.selectedBy}${o.createdAt ? `, ${momentDay(o.createdAt)}` : ''}`}</span> : null}
                             {view.canManage ? (
                                 <span className="ml-auto">
                                     <WordButton icon="x" label={`Clear the ${o.key} override`} word="Clear" disabled={op?.phase === 'running'}

@@ -5,6 +5,7 @@ import { FormRefused, useSend } from '../typed.js';
 import type { LiveState } from '../../core/tynn-board.js';
 import { SLICE_STATE_LABEL } from '../../core/slice-state.js';
 import { HOME_FIELDS, HOME_RANGES, pickedRelease, type ChartData, type HomeDashboard, type HomeDetails, type HomeSection, type HomeView, type TynnPageActionInput, type TynnPageQuery, type TynnPageState } from '../../core/tynn-pages.js';
+import { plainDay } from '../day.js';
 import { LiveMark, OpLine } from './TynnBoardPanel.js';
 
 /**
@@ -48,14 +49,6 @@ function thinLabels(labels: readonly string[], max = 8): string[] {
     if (short.length <= max) return short;
     const step = Math.ceil(short.length / max);
     return short.map((l, i) => (i % step === 0 || i === short.length - 1 ? l : ''));
-}
-/** A YYYY-MM-DD date as tynn.ai shows it (`Nov 10`), read as a calendar day, never shifted by the time zone. */
-function shortDate(iso: string | null): string {
-    if (!iso) return '';
-    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
-    if (!m) return iso;
-    const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
-    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
 const sum = (b: Readonly<Record<string, number>>) => Object.values(b).reduce((a, n) => a + n, 0);
 const text = (v: unknown) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');
@@ -110,7 +103,7 @@ function verdictLine(f: NonNullable<HomeDashboard['release']>['forecast'], veloc
     return [
         `${f.remaining} ${f.remaining === 1 ? 'task' : 'tasks'} left`,
         velocity > 0 ? ` at the current ${velocity} / day` : '',
-        f.daysDelta !== null && f.targetDate ? (f.daysDelta === 0 ? ` — landing exactly on the ${shortDate(f.targetDate)} target.` : ` — ${Math.abs(f.daysDelta)} ${Math.abs(f.daysDelta) === 1 ? 'day' : 'days'} ${f.daysDelta > 0 ? 'inside' : 'past'} the ${shortDate(f.targetDate)} target.`) : '',
+        f.daysDelta !== null && f.targetDate ? (f.daysDelta === 0 ? ` — landing exactly on the ${plainDay(f.targetDate)} target.` : ` — ${Math.abs(f.daysDelta)} ${Math.abs(f.daysDelta) === 1 ? 'day' : 'days'} ${f.daysDelta > 0 ? 'inside' : 'past'} the ${plainDay(f.targetDate)} target.`) : '',
         f.daysDelta === null && f.tone === 'no_target' ? ' — no target date is set for this release.' : '',
         f.daysDelta === null && f.tone === 'unknown' ? ' — no completed work yet, so there is nothing to forecast from.' : '',
     ].join('');
@@ -136,18 +129,18 @@ function Dashboard({ d, onQuery }: { d: HomeDashboard; onQuery: TynnHomePanelPro
                 ) : null}
             </div>
 
-            <Eyebrow label={v ? `Will v${v.number ?? ''} land?` : 'Delivery'} aside={v?.window.endsAt ? `target ${shortDate(v.window.endsAt)}` : 'no target set'} />
+            <Eyebrow label={v ? `Will v${v.number ?? ''} land?` : 'Delivery'} aside={v?.window.endsAt ? `target ${plainDay(v.window.endsAt)}` : 'no target set'} />
             {v && f ? (
                 <div data-home-verdict="" className="grid gap-4 rounded-lg border border-[var(--border-1)] bg-[var(--bg-1)] p-3 md:grid-cols-2">
                     <div className="flex min-w-0 flex-col gap-2">
                         <span className={`text-[11px] font-medium ${VERDICT_TONE[f.tone] ?? 'text-[var(--fg-3)]'}`}>{f.label}</span>
-                        <h2 className="text-[18px] font-semibold text-[var(--fg-1)]">{f.tone === 'complete' ? 'All work delivered' : f.etaDate ? `Lands ${shortDate(f.etaDate)}` : 'No forecast yet'}</h2>
+                        <h2 className="text-[18px] font-semibold text-[var(--fg-1)]">{f.tone === 'complete' ? 'All work delivered' : f.etaDate ? `Lands ${plainDay(f.etaDate)}` : 'No forecast yet'}</h2>
                         <p className="text-[12px] text-[var(--fg-2)]">{verdictLine(f, velocity)}</p>
                         <Bar label="Tasks" done={v.completedTasks} total={v.totalTasks} />
                         <Bar label="Slices" done={v.completedSlices} total={v.totalSlices} />
                         <div className="grid grid-cols-3 gap-2">
-                            <Fact label="Forecast" value={f.etaDate ? shortDate(f.etaDate) : '—'} />
-                            <Fact label="Target" value={v.window.endsAt ? shortDate(v.window.endsAt) : '—'} />
+                            <Fact label="Forecast" value={f.etaDate ? plainDay(f.etaDate) : '—'} />
+                            <Fact label="Target" value={v.window.endsAt ? plainDay(v.window.endsAt) : '—'} />
                             <Fact label="Scope added" value={v.creep?.addedAfter ? `+${v.creep.addedAfter}` : '—'} warn={(v.creep?.addedAfter ?? 0) > 0} />
                         </div>
                     </div>
@@ -182,7 +175,7 @@ function Dashboard({ d, onQuery }: { d: HomeDashboard; onQuery: TynnHomePanelPro
                                     ['Slices', (r) => `${text(r.slices_accepted) || '0'} / ${text(r.slices_total) || '0'}`],
                                     ['Scope change', (r) => (typeof r.scope_added === 'number' ? (r.scope_added > 0 ? `+${r.scope_added}` : String(r.scope_added)) : '—')],
                                     ['Cycle time', (r) => (typeof r.cycle_time_days === 'number' ? `${r.cycle_time_days} d` : '—')],
-                                    ['Window', (r) => (r.starts_at || r.ends_at ? `${r.starts_at ? shortDate(text(r.starts_at)) : '—'} → ${r.ends_at ? shortDate(text(r.ends_at)) : '—'}` : '—')],
+                                    ['Window', (r) => (r.starts_at || r.ends_at ? `${r.starts_at ? plainDay(text(r.starts_at)) : '—'} → ${r.ends_at ? plainDay(text(r.ends_at)) : '—'}` : '—')],
                                 ] as Array<[string, (r: Readonly<Record<string, unknown>>) => string]>).map(([label, cell]) => (
                                     <tr key={label} className="border-t border-[var(--border-1)]"><td className="p-2 text-[var(--fg-3)]">{label}</td>{d.comparison.map((r) => <td key={r.id} className={`p-2 ${r.status === 'active' ? 'bg-[var(--accent)]/5' : ''}`}>{cell(r)}</td>)}</tr>
                                 ))}
