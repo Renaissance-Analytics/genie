@@ -10,6 +10,7 @@ import type { ComingAgent } from './restore-states.js';
 import type { LiveSession } from './roster.js';
 import type { ProviderStopState } from './provider-stops.js';
 import type { StartFailure } from './claude-start-failure.js';
+import { GOES_ON } from './bring-back.js';
 import { toolsBackWords } from './mcp-wait.js';
 import { compactionWords, joinCompactions, saidTwice } from './compaction.js';
 import { repeatsCompaction, type TimedEvent } from './stream-view.js';
@@ -350,11 +351,29 @@ function replacedEnds(rows: readonly TimedEvent[]): ReadonlySet<string> {
 /** In a turn, by the protocol's word: what began and has no end yet runs. */
 const inTurnNow = (s: LiveSession | null): boolean => s?.running === true && (s.turnState === 'working' || s.compactingSince != null);
 
+/**
+ * What Genie told an agent so that it goes on (Tynn #1537): the words are the agent's, so they are in the line of the same run that says
+ * it goes on, whichever came first. `line`: that notice's row, with the words; `inside`: the messages that are in one.
+ */
+function toldToGoOn(rows: readonly TimedEvent[], discarded: (id: string) => boolean): { readonly line: ReadonlyMap<string, string>; readonly inside: ReadonlySet<string> } {
+    const line = new Map<string, string>(), inside = new Set<string>();
+    let says: string | null = null, told: { readonly id: string; readonly text: string } | null = null;
+    for (const { id, event: e } of rows) {
+        if (e.kind === 'run') { says = null; told = null; continue; }
+        if (e.kind === 'notice' && e.chat === true && e.message.endsWith(GOES_ON)) says = id;
+        else if (e.kind === 'message' && e.behind !== undefined && !(e.pending && discarded(e.pending.id))) told = { id, text: e.text };
+        else continue;
+        if (says !== null && told !== null) { line.set(says, told.text); inside.add(told.id); }
+    }
+    return { line, inside };
+}
+
 export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []): ChatMessage[] {
     const out: ChatMessage[] = [];
     const waiting = waitingMessages(detail.rows);
     const deliveries = promptDeliveries(detail.rows);
     const ofTools = toolLines(detail.rows);
+    const goesOn = toldToGoOn(detail.rows, (id) => deliveries.get(id) === 'discarded');
     const nothing = unaskedNothing(detail.rows, detail.session?.running === true && detail.session.turnState === 'working');
     const replaced = replacedEnds(detail.rows);
     // Whether the row before was a thought: a reply (or any other row) between two thoughts splits them.
@@ -382,6 +401,12 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
             out.push({ id: row.id, who: 'system', from: '', text: e.foldedAs, delivered: true, at: row.at, carried: e.text });
             continue;
         }
+        if (e.kind === 'message' && e.behind !== undefined) {
+            lastWasThink = false;
+            if (goesOn.inside.has(row.id) || (e.pending && deliveries.get(e.pending.id) === 'discarded')) continue;
+            out.push({ id: row.id, who: 'system', from: '', text: e.behind, delivered: true, at: row.at, carried: e.text });
+            continue;
+        }
         if (asked !== null && (e.kind === 'think' || (e.kind === 'message' && e.speaker === 'agent'))) {
             if (e.text.trim() === '') continue;
             if (e.kind === 'message' && asked.reply !== null && continuesReply(e, asked.reply)) asked.parts.pop();
@@ -404,7 +429,7 @@ export function chatMessages(detail: ChatDetail, _rows: readonly AgentRow[] = []
         if (e.kind === 'notice' && e.chat === true) {
             const text = ofTools.has(row.id) ? ofTools.get(row.id)! : e.message;
             if (text === null) continue;
-            out.push({ id: row.id, who: 'system', from: '', text, delivered: true, at: row.at, ...(e.switchedOff === undefined ? {} : { switchedOff: e.switchedOff }) });
+            out.push({ id: row.id, who: 'system', from: '', text, delivered: true, at: row.at, ...(e.switchedOff === undefined ? {} : { switchedOff: e.switchedOff }), ...(goesOn.line.has(row.id) ? { carried: goesOn.line.get(row.id)! } : {}) });
             continue;
         }
         // A helper's end, said once (Tynn #1426).
