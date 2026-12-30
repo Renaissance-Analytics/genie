@@ -104,6 +104,13 @@ const toolOn = (config: Table): boolean => Object.entries(TOOLS_OFF).some(([name
     return now === true || table(now)['enabled'] === true;
 });
 
+/** The same by Codex's own list of what is on: whether one is, and those it does not say to be off. */
+function toolsListed(data: unknown): { readonly on: boolean; readonly missing: readonly string[] } {
+    const listed = new Map((Array.isArray(data) ? data : []).map((one) => [table(one)['name'], table(one)['enabled']]));
+    const names = Object.keys(TOOLS_OFF).filter((name) => name.startsWith('features.')).map((name) => name.slice('features.'.length));
+    return { on: names.some((name) => listed.get(name) === true), missing: names.filter((name) => typeof listed.get(name) !== 'boolean') };
+}
+
 /** Runs Codex so and lets `use` have it; it is ended, with all it started, before this settles. */
 async function runOnce<T>(launch: CodexReviewLaunch, cwd: string, args: readonly string[], ms: number, use: (io: { readonly out: (listener: (chunk: Buffer) => void) => void; readonly write: (line: string) => void; readonly ended: Promise<void>; /** The end of what it wrote beside its answers, once it has ended by itself. */ readonly lastWords: () => string }) => Promise<T>): Promise<T> {
     const run = launchProvider(launch.binary ?? 'codex', [...launch.binaryArgs, ...args], { cwd, env: { ...launch.parentEnv } });
@@ -181,6 +188,10 @@ export async function codexReviewReady(launch: CodexReviewLaunch, cwd: string, i
         if (config['default_permissions'] !== profile) return { why: CODEX_REVIEW.replaced, servers, limits: ['the profile in the settings'] };
         // What a company puts over everything holds over the launch too.
         if (toolOn(config)) return { why: CODEX_REVIEW.replaced, servers, limits: ['the tools in the settings'] };
+        // Codex's own list has to say the same.
+        const { on, missing } = toolsListed(table(await peer.request('experimentalFeature/list', { limit: 1_000 }))['data']);
+        if (on) return { why: CODEX_REVIEW.replaced, servers, limits: ['the tools Codex has on'] };
+        if (missing.length > 0) return { why: CODEX_REVIEW.notHeld, servers, limits: missing.map((name) => `${name} is not in the list of Codex`) };
         const variable = variableMissing(config, launch);
         if (variable !== null) return { why: CODEX_REVIEW.needs(variable), servers, limits: [] };
         // A command first: where Codex's sandbox cannot run, no conversation starts either, and this one says it plainly.
