@@ -38,16 +38,16 @@ const AGENTS: AgentRow[] = [
 ];
 const ws = (id: string): RailItem => ({ id, path: `/w/${id}`, name: id, count: 1, alert: null } as RailItem);
 const WORKSPACES = [ws('tynn'), ws('fancy')];
-const memory = (view: 'workspaces' | 'agents'): Pick<Storage, 'getItem' | 'setItem'> => {
-    const data = new Map([['genie.rail.collapsed', '0'], ['genie.rail.view', view]]);
+const memory = (): Pick<Storage, 'getItem' | 'setItem'> => {
+    const data = new Map([['genie.rail.collapsed', '0']]);
     return { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => { data.set(k, v); } };
 };
 const cue = (kind: CueKind, over: Partial<NewCue> = {}): NewCue => ({ id: `c_${kind}`, kind, workspaceId: 'tynn', agentId: 'a1', who: 'atlas', detail: `${kind} happened`, at: 1_000, ...over });
 const cuesOf = (...list: NewCue[]): SoundCues => list.reduce<SoundCues>((s, c) => addCue(s, c), NO_CUES);
 const within = (view: SoundCuesView, el: ReactElement) => renderToStaticMarkup(<SoundCuesContext.Provider value={view}>{el}</SoundCuesContext.Provider>);
 
-const sidebar = (cues: SoundCues, view: 'workspaces' | 'agents' = 'workspaces') => within({ cues, osAgentId: 'genie' },
-    <Sidebar route="genie://dashboard" deckCount={0} workspaces={WORKSPACES} available={['dashboard', 'genie', 'workspace', 'settings']} onNavigate={() => {}} railStorage={memory(view)} agents={AGENTS} />);
+const sidebar = (cues: SoundCues) => within({ cues, osAgentId: 'genie' },
+    <Sidebar route="genie://dashboard" deckCount={0} workspaces={WORKSPACES} available={['dashboard', 'genie', 'workspace', 'settings']} onNavigate={() => {}} railStorage={memory()} />);
 /** From an attribute to the end of the item's own button: the row's markup, its icon slot and badge included. */
 const rowOf = (html: string, attr: string): string => {
     const at = html.indexOf(attr);
@@ -77,16 +77,16 @@ describe('THE GUARD: every sound event key has a visual in the sidebar, the Dash
         expect(['needs', 'bad', 'ok', 'info', 'muted']).toContain(look!.tone);
     });
 
-    it.each(KINDS)('%s, on an agent: its WORKSPACE row and its AGENT row in the sidebar', (kind) => {
+    it.each(KINDS)('%s, on an agent: its WORKSPACE row in the sidebar, and the Dashboard’s Activity says whose it is (Tynn #1594: the sidebar lists no agents)', (kind) => {
         const html = sidebar(cuesOf(cue(kind)));
         expect(marks(rowOf(html, 'data-workspace="tynn"'), kind), 'the workspace row').toBe(1);
         // Control: the other workspace's row is drawn, and has no mark.
         expect(rowOf(html, 'data-workspace="fancy"')).toContain('fancy');
         expect(marks(rowOf(html, 'data-workspace="fancy"'), kind)).toBe(0);
-        const agents = sidebar(cuesOf(cue(kind)), 'agents');
-        expect(marks(rowOf(agents, 'data-rail-agent="a1"'), kind), 'the agent row').toBe(1);
-        expect(rowOf(agents, 'data-rail-agent="a2"')).toContain('wren');
-        expect(marks(rowOf(agents, 'data-rail-agent="a2"'), kind)).toBe(0);
+        const activity = dashboard(cuesOf(cue(kind), cue(kind, { id: 'other', agentId: 'a2', who: 'wren', workspaceId: 'fancy' })));
+        const line = (id: string) => { const from = activity.indexOf(`data-activity-row="${id}"`), to = activity.indexOf('data-activity-row=', from + 1); return from < 0 ? '' : activity.slice(from, to < 0 ? undefined : to); };
+        expect([line(`c_${kind}`).includes('atlas'), marks(line(`c_${kind}`), kind) > 0, line(`c_${kind}`).includes('wren')], 'its own line').toEqual([true, true, false]);
+        expect([line('other').includes('wren'), line('other').includes('atlas')], 'the other’s').toEqual([true, false]);
     });
 
     it.each(KINDS)('%s, of no workspace (a shared service, the toolchain, a rate limit): the sidebar’s Dashboard row', (kind) => {
