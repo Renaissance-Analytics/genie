@@ -8,7 +8,7 @@ import { redactSecrets } from '../src/main/deploy-audit.js';
 import { keyLook, type OwnTexts } from '../src/main/deploy-keys.js';
 import { approvalClass, makePlan, type PlanInput } from '../src/main/deploy-plan.js';
 import { ProviderSessions } from '../src/main/deploy-session.js';
-import { USUAL } from '../src/core/deploy-rules.js';
+import { rulesFrom } from '../src/core/deploy-rules.js';
 
 /** KEYS IN WHAT IS ABOUT TO BE DEPLOYED (Tynn #876). The repositories are real ones, made here. Every key is made up, and put together here, so that no scanner takes this file for a leak. */
 const A = 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8';
@@ -122,6 +122,9 @@ describe('the shapes', () => {
 
     it.each([s('doo', '_v1_', A), s('dor', '_v1_', A), DO])('the record holds none of DigitalOcean\'s either', (key) => { expect(redactSecrets(`x ${key} y`, [])).toBe('x [redacted] y'); });
 });
+
+/** Of a person who lets agents deploy again. */
+const USUAL = rulesFrom([{ deeds: { again: 'alone' } }]);
 
 describe('the sign-in of the account', () => {
     const find = async (kept: string | null, text: string) => (await new ProviderSessions({ markKey: 'x', run: async () => ({ ok: true, text: '', errors: '', exit: 0 }), fetch }).ownTexts({ accountId: 'a', how: 'key', signIn: 's', identity: null, kept: { read: async () => ({ ok: true, kept }), write: async () => ({ ok: true }) } }))(text);

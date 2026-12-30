@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { USUAL, type DeployRules } from '../src/core/deploy-rules.js';
+import { rulesFrom, type DeployRules } from '../src/core/deploy-rules.js';
 import type { BillChange } from '../src/core/deploy-estimate.js';
 import { approvalClass, canonicalJson, makePlan, type DeployTarget, type PlanInput, type PlanStep } from '../src/main/deploy-plan.js';
 
@@ -63,6 +63,8 @@ describe('the plan hash', () => {
 
 type Kind = PlanInput['steps'][number]['kind'];
 const doing = (kind: Kind, over: Partial<PlanInput> = {}) => makePlan(input({ steps: [{ kind, resource: { kind: 'app', name: 'shop' } }], ...over }));
+/** Of a person who lets agents deploy again and go back. */
+const USUAL = rulesFrom([{ deeds: { again: 'alone', back: 'alone' } }]);
 const agent = (plan: ReturnType<typeof makePlan>, rules: DeployRules = USUAL) => approvalClass(plan, rules, 'agent');
 
 describe('what an agent may do as the rules come', () => {
