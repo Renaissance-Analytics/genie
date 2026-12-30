@@ -8,15 +8,16 @@ import { LOCAL_ADDRESS, lmStudioModels, ollamaModels, type LocalModel, type Loca
  * - `absent`: nobody listens there. On this computer that is "not started" or "not installed".
  * - `silent`: somebody takes the connection and says nothing in time. Not "absent": a server that loads a model can be slow.
  * - `locked`: it wants a key.
+ * - `untrusted`: its certificate is not one this computer trusts.
  * - `other`: something else answers.
  */
 export type FoundServer =
     | { readonly kind: 'running'; readonly server: LocalServer; readonly address: string; readonly models: readonly LocalModel[] }
-    | { readonly kind: 'absent' | 'silent' | 'locked' | 'other'; readonly address: string };
+    | { readonly kind: 'absent' | 'silent' | 'locked' | 'untrusted' | 'other'; readonly address: string };
 
-export interface LookLimits { readonly timeoutMs?: number; readonly maxBytes?: number }
+export interface LookLimits { readonly timeoutMs?: number; readonly maxBytes?: number; /** The certificates to trust. Tests name theirs. */ readonly roots?: () => readonly string[] }
 
-type Answer = { readonly kind: 'json'; readonly body: unknown } | { readonly kind: 'absent' | 'silent' | 'locked' | 'other' };
+type Answer = { readonly kind: 'json'; readonly body: unknown } | { readonly kind: 'absent' | 'silent' | 'locked' | 'untrusted' | 'other' };
 
 /** One GET, never sent on to another address, ended at the limit of time or size. */
 async function read(url: string, { timeoutMs = 5_000, maxBytes = 8 * 1_048_576 }: LookLimits): Promise<Answer> {
