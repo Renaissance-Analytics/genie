@@ -7,6 +7,7 @@ import {
     relayHostPorts,
     startRelayHost,
     type RelayHostStatus,
+    TynnUnansweredError,
 } from '../src/main/tynn-network.js';
 import { PopKeypair } from '../src/main/relay-member.js';
 import { fakeRelay, settle } from './relay-fake.js';
@@ -143,9 +144,11 @@ describe('relayHostPorts — the host’s own calls, with its own proof and no s
         expect(await ports.introspect('jws')).toBe(true);
     });
 
-    it('introspection that cannot be asked is NOT active (fail closed)', async () => {
-        const ports = relayHostPorts({ tynnHost: 'https://tynn.example.com', workstationId: 'ws_me', authHeader: () => 'x', fetch: async () => { throw new Error('offline'); } });
-        expect(await ports.introspect('jws')).toBe(false);
+    it('introspection that has no answer is said as that, never as active (Tynn #1587); any other answer without a yes is a no', async () => {
+        const answers = (fetch: () => Promise<Response>) => relayHostPorts({ tynnHost: 'https://tynn.example.com', workstationId: 'ws_me', authHeader: () => 'x', fetch }).introspect('jws');
+        await expect(answers(async () => { throw new Error('offline'); })).rejects.toBeInstanceOf(TynnUnansweredError);
+        for (const status of [408, 429, 500, 502, 503]) await expect(answers(async () => new Response('{"active":true}', { status })), String(status)).rejects.toBeInstanceOf(TynnUnansweredError);
+        for (const [status, body] of [[401, '{"active":false}'], [404, '{"active":false}'], [404, '<html>'], [426, '{}'], [200, '<html>'], [200, '{}'], [200, '{"active":"true"}'], [200, 'null']] as const) expect(await answers(async () => new Response(body, { status })), `${status} ${body}`).toBe(false);
     });
 });
 

@@ -1,0 +1,256 @@
+import { createHash, generateKeyPairSync, sign, verify } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ServerConnection } from '../src/core/remote-protocol.js';
+import type { TynnJwk } from '../src/main/relay-grant.js';
+import { relayHostLink } from '../src/main/relay-host.js';
+import { openRelayMember, PopKeypair, type RelayMemberTransport } from '../src/main/relay-member.js';
+import { buildTicketHostHello } from '../src/main/relay-wire.js';
+import { grantValidator, relayHostPorts } from '../src/main/tynn-network.js';
+import { fakeRelay } from './relay-fake.js';
+
+/**
+ * A SESSION IS NOT ENDED BECAUSE TYNN WAS BUSY (Tynn #1587). Twice a minute this host asks Tynn whether each open session's
+ * grant still holds. "Too many requests" and a fault were read as "no", and the session ended. Now only a no is a no; without
+ * an answer a session goes on for two minutes after Tynn's last yes, then ends, in words. Nobody new is let in without one.
+ *
+ * The host's own code asks here (relayHostPorts, grantValidator, relayHostLink), over HTTP answers as Tynn gives them.
+ */
+
+const WS_ID = 'ws_host_1';
+const RELAY = 'wss://relay.example.com';
+const tynnKey = generateKeyPairSync('ed25519');
+const tynnJwk = { ...(tynnKey.publicKey.export({ format: 'jwk' }) as { kty: string; crv: string; x: string }), kid: 'tynn-1', alg: 'EdDSA' } as TynnJwk;
+const hostKey = generateKeyPairSync('ed25519');
+const hostDer = hostKey.publicKey.export({ type: 'spki', format: 'der' }) as Buffer;
+const fingerprint = createHash('sha256').update(hostDer).digest('hex');
+const signs = (d: Buffer) => sign(null, d, hostKey.privateKey);
+const thumbprint = (jwk: { crv: string; kty: string; x: string }) => createHash('sha256').update(`{"crv":"${jwk.crv}","kty":"${jwk.kty}","x":"${jwk.x}"}`, 'utf8').digest('base64url');
+let serial = 0;
+function grantFor(pop: PopKeypair, claims: Record<string, unknown> = {}, kid = 'tynn-1'): string {
+    const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
+    const head = b64({ alg: 'EdDSA', typ: 'wsgrant+jwt', kid });
+    const body = b64({ jti: `g${++serial}`, aud: WS_ID, exp: Math.floor(Date.now() / 1000) + 900, sub: 'guest_1', name: 'Sam', aud_role: 'pilot', src: 'share', share_origin: 'member', cap: 'control', scope: ['workspace:tynn'], cnf: { jkt: thumbprint(pop.publicJwk) }, ...claims });
+    return `${head}.${body}.${sign(null, Buffer.from(`${head}.${body}`), tynnKey.privateKey).toString('base64url')}`;
+}
+const verifyHost = (hello: Record<string, unknown>): string | null => {
+    const signed = `genie-relay-host-hello\n${String(hello.workstationId)}.${String(hello.fingerprint)}.${String(hello.nonce)}.${String(hello.ts)}`;
+    return verify(null, Buffer.from(signed), hostKey.publicKey, Buffer.from(String(hello.sig), 'base64url')) ? WS_ID : null;
+};
+
+/** How Tynn answers now. */
+type Mood = 'yes' | 'no' | 'unknown grant' | 'busy' | 'fault' | 'gateway' | 'not reached' | 'hangs';
+const SILENT: Mood[] = ['busy', 'fault', 'gateway', 'not reached', 'hangs'];
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+const ANSWERS: Record<Mood, () => Promise<Response>> = {
+    yes: async () => json(200, { active: true }),
+    no: async () => json(200, { active: false, revoked: true }),
+    'unknown grant': async () => json(404, { active: false, error: 'unknown_grant' }),
+    busy: async () => json(429, { message: 'Too Many Attempts.' }),
+    fault: async () => json(500, { message: 'Server Error' }),
+    gateway: async () => new Response('<html>Bad Gateway</html>', { status: 502 }),
+    'not reached': async () => { throw new Error('getaddrinfo ENOTFOUND'); },
+    hangs: () => new Promise(() => {}),
+};
+
+let mood: Mood;
+let asked: number[];
+let lastYes: number;
+let narrow: boolean;
+let relay: ReturnType<typeof fakeRelay>;
+let link: ReturnType<typeof relayHostLink>;
+let connections: ServerConnection[];
+
+const settle = async () => { for (let i = 0; i < 20; i++) await vi.advanceTimersByTimeAsync(0); };
+const seconds = async (n: number) => { await vi.advanceTimersByTimeAsync(n * 1000); await settle(); };
+
+beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    mood = 'yes'; asked = []; lastYes = 0; narrow = false; connections = [];
+    relay = fakeRelay(verifyHost);
+    const ports = relayHostPorts({
+        tynnHost: 'https://tynn.example.com', workstationId: WS_ID, authHeader: () => 'x',
+        fetch: async (url) => {
+            const now = mood;
+            if (url.endsWith('/grants/public-keys')) return now === 'yes' ? json(200, { keys: [tynnJwk] }) : ANSWERS[now]();
+            asked.push(Date.now());
+            if (now === 'yes') lastYes = Date.now();
+            return ANSWERS[now]();
+        },
+    });
+    link = relayHostLink({
+        socket: relay.socket, relayUrl: RELAY, workstationId: WS_ID, fingerprint, sign: signs,
+        hello: async () => buildTicketHostHello({ ticket: 'ticket-1', workstationId: WS_ID, fingerprint, sign: signs }),
+        signedInHere: () => 'user_1', restrictedNow: () => narrow,
+        validateGrant: grantValidator({ workstationId: WS_ID, keys: () => ports.keys(), introspect: (t) => ports.introspect(t) }),
+        reconnect: { minMs: 0, maxMs: 0 }, silentMs: 0, popTimeoutMs: 1_000,
+    });
+    link.onConnection((c) => connections.push(c));
+    link.connect();
+    await settle();
+});
+afterEach(() => { link.close(); vi.useRealTimers(); });
+
+async function open(renew = false, kid?: string): Promise<{ ok: true; transport: RelayMemberTransport } | { ok: false; reason: string }> {
+    const pop = PopKeypair.generate();
+    const opening = openRelayMember({
+        socket: relay.socket, relayUrl: RELAY, workstationId: WS_ID, grant: grantFor(pop, {}, kid), hostPublicKey: hostDer.toString('base64'), pop,
+        ...(renew ? { renew: async () => ({ ok: true as const, token: grantFor(pop) }) } : {}),
+    });
+    await seconds(1);
+    return opening;
+}
+async function guest(renew = false): Promise<RelayMemberTransport> {
+    const r = await open(renew);
+    if (!r.ok) throw new Error(r.reason);
+    return r.transport;
+}
+/** Whether what the guest sends still arrives. */
+async function works(t: RelayMemberTransport): Promise<boolean> {
+    const got: string[] = [];
+    const off = connections[0]!.onMessage((text) => got.push(text));
+    t.send('ping'); await settle(); off();
+    return got.includes('ping') && t.closedBecause() === null;
+}
+/** The moment it ended, looked at every second for `most` seconds; null = it did not. */
+async function endedWithin(t: RelayMemberTransport, most: number): Promise<number | null> {
+    for (let i = 0; i < most; i++) { if (t.closedBecause() !== null) return Date.now(); await seconds(1); }
+    return t.closedBecause() === null ? null : Date.now();
+}
+
+describe('an open session, when Tynn does not answer', () => {
+    it.each(SILENT)('%s for most of a minute: it goes on', async (how) => {
+        const t = await guest();
+        await seconds(40);
+        const before = asked.length;
+        mood = how; await seconds(55);
+        expect(asked.length).toBeGreaterThan(before);
+        mood = 'yes';
+        expect(await works(t)).toBe(true);
+        // A question that hangs never comes back: a real one is given up after 20 seconds (host-relay-fetch.ts).
+        if (how !== 'hangs') { await seconds(10 * 60); expect(await works(t)).toBe(true); }
+    });
+
+    it.each(SILENT)('%s for good: it ends two minutes after the last yes, not later, and says why', async (how) => {
+        const t = await guest();
+        await seconds(40);
+        mood = how;
+        const at = await endedWithin(t, 300);
+        expect(at).not.toBeNull();
+        expect(at! - lastYes).toBeGreaterThan(118_000);
+        expect(at! - lastYes).toBeLessThanOrEqual(121_000);
+        expect(t.closedBecause()).toMatch(/^Tynn did not answer for 2 minutes/);
+    });
+
+    it('silences that each end in time do not add up', async () => {
+        const t = await guest();
+        for (let i = 0; i < 5; i++) { mood = 'busy'; await seconds(80); mood = 'yes'; await seconds(70); }
+        expect(await works(t)).toBe(true);
+    });
+
+    it('Tynn is asked no oftener than before, with growing pauses', async () => {
+        await guest();
+        await seconds(40);
+        const from = asked.length;
+        mood = 'busy'; await seconds(130);
+        const tries = asked.slice(from);
+        const pauses = tries.slice(1).map((x, i) => x - tries[i]!);
+        expect(tries.length).toBeGreaterThanOrEqual(3);
+        expect(tries.length).toBeLessThanOrEqual(4);
+        expect(pauses[1]).toBeGreaterThan(pauses[0]!);
+    });
+
+    it('one session that hangs keeps no other from being asked about', async () => {
+        const first = await guest(), second = await guest();
+        await seconds(10);
+        const from = asked.length;
+        mood = 'hangs'; await seconds(35);
+        expect(asked.length - from).toBe(2);
+        expect([first.closedBecause(), second.closedBecause()]).toEqual([null, null]);
+    });
+});
+
+describe('what ends a session at once, as before', () => {
+    it.each(['no', 'unknown grant'] as const)('a clear no (%s)', async (how) => {
+        const t = await guest();
+        mood = how; await seconds(31);
+        expect(t.closedBecause()).toBe('grant is no longer active');
+    });
+    it('a clear no after a silence, at the next question', async () => {
+        const t = await guest();
+        await seconds(10);
+        mood = 'busy'; await seconds(25);
+        expect(await works(t)).toBe(true);
+        mood = 'no'; await seconds(21);
+        expect(t.closedBecause()).toBe('grant is no longer active');
+    });
+    it.each(['busy', 'fault', 'not reached'] as const)('a revocation told to this machine, though Tynn does not confirm it (%s)', async (how) => {
+        const t = await guest();
+        mood = how; await link.revalidate(); await settle();
+        expect(t.closedBecause()).toMatch(/^Tynn did not answer/);
+    });
+    it('a revocation told to this machine while a question is under way that Tynn does not answer', async () => {
+        const t = await guest();
+        mood = 'busy';
+        const mail = connections[0]!.recheck!();
+        await link.revalidate(); await mail; await settle();
+        expect(t.closedBecause()).toMatch(/^Tynn did not answer/);
+    });
+    it('this machine lets fewer people in, and Tynn does not answer', async () => {
+        const t = await guest();
+        mood = 'busy'; narrow = true; await seconds(31);
+        expect(t.closedBecause()).toMatch(/share link/);
+    });
+    it('its grant is over, and Tynn does not answer', async () => {
+        const t = await guest();
+        await seconds(955);
+        expect(await works(t)).toBe(true);
+        mood = 'busy'; await seconds(40);
+        expect(t.closedBecause()).toBe('grant expired');
+    });
+});
+
+describe('without an answer nothing new is taken', () => {
+    it.each(['busy', 'fault', 'gateway', 'not reached'] as const)('nobody is let in (%s)', async (how) => {
+        // Its keys are known already, so it is the question about the grant that has no answer.
+        await guest();
+        mood = how;
+        expect(await open()).toEqual({ ok: false, reason: 'Tynn did not answer whether this access still holds. Try again in a moment.' });
+        expect(connections).toHaveLength(1);
+    });
+    it('what asks before it takes something from a guest (their agents’ mail) is told no, and the session goes on', async () => {
+        const t = await guest();
+        expect(await connections[0]!.recheck!()).toBeNull();
+        mood = 'busy';
+        expect(await connections[0]!.recheck!()).toMatch(/^Tynn did not answer/);
+        await settle();
+        expect(await works(t)).toBe(true);
+        mood = 'yes';
+        expect(await connections[0]!.recheck!()).toBeNull();
+    });
+});
+
+describe('a renewal that meets a silence', () => {
+    // The member renews five minutes before its fifteen are over: after ten minutes.
+    it('is taken once Tynn answers, and the session outlives its first grant', async () => {
+        const t = await guest(true);
+        await seconds(9 * 60 + 50);
+        mood = 'busy'; await seconds(50); mood = 'yes';
+        await seconds(8 * 60);
+        expect(await works(t)).toBe(true);
+    });
+    it('ends the session when Tynn then says no', async () => {
+        const t = await guest(true);
+        await seconds(9 * 60 + 50);
+        mood = 'busy'; await seconds(12); mood = 'no'; await seconds(45);
+        expect(t.closedBecause()).toMatch(/no longer active/);
+    });
+});
+
+it('Tynn’s keys are not forgotten because it was busy when somebody came with a new one', async () => {
+    const t = await guest();
+    mood = 'busy';
+    expect(await open(false, 'tynn-2')).toMatchObject({ ok: false, reason: 'unknown signing key' });
+    // Still busy at the next look at the first one, whose key was known.
+    await seconds(35); mood = 'yes'; await seconds(60);
+    expect(await works(t)).toBe(true);
+});
