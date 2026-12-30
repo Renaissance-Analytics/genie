@@ -85,6 +85,21 @@ describe('the main Dashboard view: two tabs, and no notice strip', () => {
         expect(text(root.querySelector('[data-activity-needs]'))).toBe('4 need you');
     });
 
+    it('WHERE IT IS NARROW, a count is its number: its words are its title and a reader\'s, and what is new comes before how many there are', () => {
+        const root = dom(html({}, board()));
+        for (const [name, words] of [['new', '7 new'], ['needs', '4 need you']] as const) {
+            const pill = root.querySelector(`[data-activity-${name}]`)!;
+            expect(pill.getAttribute('title')).toBe(words);
+            // The number stands bare; its words show from a wide row on, and are read out in any.
+            expect(pill.firstChild?.textContent).toBe(words.split(' ')[0]);
+            expect(pill.querySelector('span')?.className.split(' ')).toEqual(expect.arrayContaining(['sr-only', '@3xl:not-sr-only']));
+        }
+        const total = (markup: string) => dom(markup).querySelector('[data-agents-count]')!.className.split(' ');
+        expect(total(html({}, board()))).toEqual(expect.arrayContaining(['hidden', '@lg:inline']));
+        // CONTROL: with nothing new and nothing waiting there is room, and it stands there as it did.
+        expect(total(html({ cues: seeCues(cuesOf(EVENTS), EVENTS.map((e) => e.id)) }, board({ waiting: waitingOf({ items: [] }) })))).not.toContain('hidden');
+    });
+
     it('THE OWNER\'S ASK: the chip strip is gone from the main view, with seven unseen events in the store', () => {
         const markup = html({}, board());
         expect(markup).not.toContain('data-sound-activity');

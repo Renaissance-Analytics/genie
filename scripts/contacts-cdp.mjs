@@ -311,6 +311,11 @@ try {
             where.push({ id, path });
         }
         writeFileSync(spaces, JSON.stringify(had));
+        // Something behind every tab: what is new, what needs the person, and pins one of which is new.
+        const now = Date.now(), from = { agentId: DESK, agentName: 'front-desk', workspaceId: WORKSPACE, workspaceName: 'Shop front' };
+        writeFileSync(join(g.host.runtime, 'pins.json'), JSON.stringify({ v: 1, pins: Array.from({ length: 12 }, (_, i) => ({ id: `pin_c${i}`, kind: 'info', title: `Note ${i + 1}`, text: `Note ${i + 1}.`, ...from, at: now - i * 60_000, pinnedAt: now - i * 60_000, rev: 1, seen: i === 0 ? 0 : 1 })) }));
+        const event = (id, kind, detail, i) => ({ id, kind, workspaceId: WORKSPACE, agentId: BUILDER, who: 'shop-builder', detail, at: now - i * 60_000 });
+        writeFileSync(join(g.host.runtime, '..', 'activity-log.json'), JSON.stringify({ version: 1, rows: [event('full:q', 'question', 'Which price list is the right one?', 1), event('full:a', 'approval', 'May I send the invoices?', 2), ...Array.from({ length: 10 }, (_, i) => event(`full:f${i}`, 'finished', 'Finished', i + 3))], seen: {} }));
     });
     p = g.host.page;
     await uncover(g.host);
@@ -319,6 +324,24 @@ try {
     const row = `[data-surface="dashboard"] [data-agent="${DESK}"] [data-agent-name]`;
     if (!(await has(p, row, 10_000))) await click(p, '[data-dashboard-filter="stopped"]', 60_000);
     check(await click(p, row, 60_000) && await until(async () => (await text(p, '[data-chat]'))?.includes('front-desk'), 20_000), '5d-an-agent-is-open-again');
+    // THE FOUR TABS, with every count there can be: each whole in the bar, none under what stands beside it (Tynn #1555).
+    await has(p, '[data-contacts-count]', 60_000);
+    const bar = () => p.evaluate(() => {
+        const top = document.querySelector('[data-dashboard-top]'), box = top.getBoundingClientRect(), strip = document.querySelector('[data-signal-strip]')?.getBoundingClientRect();
+        const tabs = [...top.querySelectorAll('[data-dashboard-tab]')].map((e) => {
+            const b = e.getBoundingClientRect(), hit = (x) => e.contains(document.elementFromPoint(x, (b.top + b.bottom) / 2));
+            return { name: e.dataset.dashboardTab, left: Math.round(b.left), right: Math.round(b.right), whole: b.left >= box.left && b.right <= (strip?.left ?? box.right) + 1 && hit(b.left + 3) && hit(b.right - 3) };
+        });
+        const count = (s) => { const e = top.querySelector(s); return e ? { n: e.textContent.trim(), w: Math.round(e.getBoundingClientRect().width) } : null; };
+        return { bar: [Math.round(box.left), Math.round(box.right)], strip: strip ? Math.round(strip.left) : null, tabs, fresh: count('[data-activity-new]'), needs: count('[data-activity-needs]'), pins: count('[data-pins-count]') };
+    });
+    for (const width of [1440, 1100, 900, 760, 620, 480]) {
+        await p.size(width, 900); await sleep(400);
+        const at = await bar();
+        check(at.tabs.length === 4 && at.tabs.every((t) => t.whole) && Number.parseInt(at.fresh?.n) >= 10 && Number.parseInt(at.needs?.n) >= 2 && at.pins?.n === '12', `5d2-four-tabs-with-every-count-are-whole-at-${width}`, JSON.stringify(at));
+    }
+    await pictures(p, '5d-four-tabs');
+    await wide(p);
     await click(p, '[data-dashboard-tab="contacts"]');
     await has(p, PERSON('mara'), 60_000);
     await click(p, act('invite')); await has(p, '[data-invite]');
