@@ -85,8 +85,10 @@ describe('THE GUARD: every sound event key has a visual in the sidebar, the Dash
         expect(marks(rowOf(html, 'data-workspace="fancy"'), kind)).toBe(0);
         const activity = dashboard(cuesOf(cue(kind), cue(kind, { id: 'other', agentId: 'a2', who: 'wren', workspaceId: 'fancy' })));
         const line = (id: string) => { const from = activity.indexOf(`data-activity-row="${id}"`), to = activity.indexOf('data-activity-row=', from + 1); return from < 0 ? '' : activity.slice(from, to < 0 ? undefined : to); };
-        expect([line(`c_${kind}`).includes('atlas'), marks(line(`c_${kind}`), kind) > 0, line(`c_${kind}`).includes('wren')], 'its own line').toEqual([true, true, false]);
-        expect([line('other').includes('wren'), line('other').includes('atlas')], 'the other’s').toEqual([true, false]);
+        // In the column that names the agent: its name in what the line says of the event is not enough.
+        const whose = (id: string) => line(id).split('data-activity-col=').find((c) => c.startsWith('"agent"')) ?? '';
+        expect([whose(`c_${kind}`).includes('atlas'), marks(line(`c_${kind}`), kind) > 0, whose(`c_${kind}`).includes('wren')], 'its own line').toEqual([true, true, false]);
+        expect([whose('other').includes('wren'), whose('other').includes('atlas')], 'the other’s').toEqual([true, false]);
     });
 
     it.each(KINDS)('%s, of no workspace (a shared service, the toolchain, a rate limit): the sidebar’s Dashboard row', (kind) => {
