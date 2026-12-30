@@ -359,8 +359,8 @@ function ActiveAccount({ account, now, onSignIn, onCheck, ...key }: KeyCalls & {
             <div className="flex items-center gap-3">
                 <Avatar size="lg" fallback={initial(account.label)} />
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="truncate text-sm font-semibold">{account.label}</span>
-                    {account.email && account.email !== account.label ? <span data-account-email="" className="truncate text-[var(--fg-3)]">{account.email}</span> : null}
+                    <span title={account.label} className="truncate text-sm font-semibold">{account.label}</span>
+                    {account.email && account.email !== account.label ? <span data-account-email="" title={account.email} className="truncate text-[var(--fg-3)]">{account.email}</span> : null}
                 </div>
             </div>
             {/* A LINE FOR EACH KIND IN A NARROW WINDOW, there also when it is empty (Tynn #1591): the longest badge took a line more, and every
@@ -391,7 +391,7 @@ function OtherAccount({ account, rank, now, action, signingIn, onCheck, ...key }
         <section data-account={account.id} data-active="false" {...(rank !== undefined ? { 'data-switch-rank': rank } : {})} className="flex min-w-0 flex-col gap-1.5 rounded-md border border-[var(--border-1)] bg-[var(--surface-raised)] p-2">
             <div className="flex items-center gap-1.5">
                 <Avatar size="xs" fallback={initial(account.label)} />
-                <span className="min-w-0 flex-1 truncate font-medium" title={account.email ?? account.label}>{account.label}</span>
+                <span className="min-w-0 flex-1 truncate font-medium" title={[account.label, account.email].filter((x, i, all) => x && all.indexOf(x) === i).join(', ')}>{account.label}</span>
                 <PlanChip plan={account.plan} />
             </div>
             {/* One line for its badge, there before it is known; who pays has one of its own where the badge is a long one (Tynn #1591). */}
