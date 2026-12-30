@@ -37,6 +37,8 @@ export interface ProviderSession {
     http(request: HttpRequest): Promise<HttpAnswer>;
     /** The host's digest of an env var's value, as in `TargetSpec.env[].mark`: for a provider that answers with the values themselves. */
     mark(name: string, value: string): string;
+    /** What `OpenSignIn.granted` said, for a provider that says it nowhere else. Null: not known. */
+    granted(): Promise<readonly string[] | null>;
     readonly signal: AbortSignal;
     now(): number;
 }
@@ -78,7 +80,7 @@ export class ProviderProblem extends Error {
  * own program answers through `run`, which the host gives: the program it manages, with fixed arguments and no shell.
  */
 export interface SignInPorts { http(request: HttpRequest): Promise<HttpAnswer>; run(args: readonly string[]): Promise<Reply<{ readonly text: string }>>; now(): number }
-export interface OpenSignIn { readonly kept: string | null; readonly until: number | null; /** The headers that sign this one request. */ sign(request: HttpRequest): Promise<Readonly<Record<string, string>>> }
+export interface OpenSignIn { readonly kept: string | null; readonly until: number | null; /** The scopes the provider named when it gave this sign-in; null or left out: it named none. */ readonly granted?: readonly string[] | null; /** The headers that sign this one request. */ sign(request: HttpRequest): Promise<Readonly<Record<string, string>>> }
 
 /**
  * ONE SIGN-IN ON THE PROVIDER'S PAGE, IN THE PERSON'S BROWSER. The host makes all of it anew each time and catches the answer: the browser is
@@ -99,7 +101,7 @@ export interface BrowserPorts extends Pick<SignInPorts, 'http' | 'now'> { readon
 
 /** A way an account can be connected. `allows`: one plain sentence, shown before the person picks it. */
 export type ConnectWay = { readonly allows: string; open(kept: string | null, ports: SignInPorts): Promise<Reply<OpenSignIn>> } & (
-    | { readonly how: 'browser'; readonly registerUrl: string | null; readonly scopes: readonly string[]; /** The one host of the provider's sign-in page. It is no host of its API. */ readonly pageHost: string; /** Registers when the provider asks for it, asks the person, and changes the code for what is kept. */ signIn(ports: BrowserPorts): Promise<Reply<{ readonly kept: string }>> }
+    | { readonly how: 'browser'; readonly registerUrl: string | null; readonly scopes: readonly string[]; /** The one host of the provider's sign-in page. Name it in `hosts` only when Genie itself must call it too; `sign` gives the sign-in to the API's host alone. */ readonly pageHost: string; /** Registers when the provider asks for it, asks the person, and changes the code for what is kept. */ signIn(ports: BrowserPorts): Promise<Reply<{ readonly kept: string }>>; /** The person disconnects: the access is ended at the provider too. `pageUrl`: where the person can do it when this fails. */ readonly end?: { readonly pageUrl: string; now(kept: string, ports: Pick<SignInPorts, 'http' | 'now'>): Promise<Reply<object>> } }
     | { readonly how: 'tool'; readonly tool: string; readonly login: readonly string[] }
     | { readonly how: 'key'; readonly pageUrl: string; readonly scopes: readonly string[] });
 

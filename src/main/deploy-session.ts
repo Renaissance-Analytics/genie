@@ -52,12 +52,13 @@ function actionFits(request: HttpRequest, action: NonNullable<ReadByPost['action
 }
 
 /** Why this request may not go out, or null. Judged on what would be sent, not on what the adapter says of it. */
-export function refusalOf(adapter: Pick<ProviderAdapter, 'hosts' | 'reads'>, request: HttpRequest, applying: boolean): string | null {
+/** `signingIn`: the way that opens, makes or ends a sign-in has it in hand, and may send it itself. */
+export function refusalOf(adapter: Pick<ProviderAdapter, 'hosts' | 'reads'>, request: HttpRequest, applying: boolean, signingIn = false): string | null {
     let url: URL;
     try { url = new URL(request.url); } catch { return 'it has no address'; }
     if (url.protocol !== 'https:' || url.port !== '' || url.username !== '' || url.password !== '') return 'its address is not plain https';
     if (!adapter.hosts.some((h) => hostFits(url.hostname, h))) return `${url.hostname} is not one of the provider's hosts`;
-    if (Object.keys(request.headers ?? {}).some((h) => SIGN_HEADERS.has(h.toLowerCase()))) return 'the sign-in is added by Genie, not by the adapter';
+    if (!signingIn && Object.keys(request.headers ?? {}).some((h) => SIGN_HEADERS.has(h.toLowerCase()))) return 'the sign-in is added by Genie, not by the adapter';
     const method = request.method.toUpperCase();
     if (method === 'GET' || method === 'HEAD') return null;
     if (applying) return null;
@@ -137,6 +138,16 @@ export class ProviderSessions {
         this.#now = ports.now ?? Date.now;
     }
 
+    get now(): () => number { return this.#now; }
+
+    /** The way to the provider for signing in itself: nothing is added. It is a POST by its nature; where it goes is held to the same hosts. */
+    withoutSignIn(adapter: ProviderAdapter, signal: AbortSignal): SignInPorts['http'] {
+        return async (request) => {
+            const refusal = refusalOf(adapter, request, true, true);
+            return refusal === null ? this.#send(request, {}, signal) : stop('refused', `Genie did not send this: ${refusal}.`);
+        };
+    }
+
     /** What was opened for this account is not used again: it was refused, or the account was connected anew or removed. */
     forget(accountId: string): void {
         this.#open.delete(accountId);
@@ -156,6 +167,7 @@ export class ProviderSessions {
         return {
             accountId: account.accountId, signal, now: this.#now,
             mark: (name, value) => this.mark(account.accountId, name, value),
+            granted: async () => (await this.#signedIn(adapter, account)).granted ?? null,
             http: async (request) => {
                 const refusal = refusalOf(adapter, request, step !== null);
                 if (refusal !== null) return stop('refused', `Genie did not send this: ${refusal}.`);
@@ -246,11 +258,7 @@ export class ProviderSessions {
         const ports: SignInPorts = {
             now: this.#now,
             run: (args) => this.#ports.run(adapter.provider, args),
-            http: async (request) => {
-                // A renewal is a POST by its nature; where it goes is held to the same hosts.
-                const refusal = refusalOf(adapter, request, true);
-                return refusal === null ? this.#send(request, {}, new AbortController().signal) : stop('refused', `Genie did not send this: ${refusal}.`);
-            },
+            http: this.withoutSignIn(adapter, new AbortController().signal),
         };
         const opened = await way.open(read.kept, ports);
         if (!opened.ok) throw new ProviderProblem(opened, false);

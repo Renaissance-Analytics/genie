@@ -76,3 +76,22 @@ export async function checkAccount(sessions: ProviderSessions, book: CloudAccoun
     const now = book.update(accountId, { identity: who.identity, capabilities, tooWide, tooWideKnown, expiresAt: expiresAt ?? account.expiresAt, status: 'ok' });
     return now ? { ok: true, account: now } : { ok: false, why: 'not-found', reason: 'The account was removed meanwhile.' };
 }
+
+/**
+ * The person disconnects. Where the provider lets Genie, the access is ended there too; else the sign-in would go on being valid at the
+ * provider. When that fails Genie forgets it all the same, and says what stays and where the person can end it.
+ */
+export async function disconnectAccount(sessions: ProviderSessions, book: CloudAccountBook, adapter: ProviderAdapter, accountId: string): Promise<{ readonly ok: true; readonly stays: { readonly reason: string; readonly pageUrl: string } | null } | { readonly ok: false; readonly reason: string }> {
+    const account = book.list().find((a) => a.id === accountId), way = adapter.ways.find((w) => w.how === account?.how);
+    if (!account) return { ok: true, stays: null };
+    let stays: { reason: string; pageUrl: string } | null = null;
+    if (way?.how === 'browser' && way.end) {
+        const kept = await book.keptFor(accountId);
+        let ended = false;
+        if (kept.kind === 'value') { try { ended = (await way.end.now(kept.value, { http: sessions.withoutSignIn(adapter, new AbortController().signal), now: sessions.now })).ok; } catch { /* said below */ } }
+        if (!ended) stays = { reason: 'Genie forgot this sign-in, but could not end it at the provider.', pageUrl: way.end.pageUrl };
+    }
+    sessions.forget(accountId);
+    const gone = await book.remove(accountId);
+    return gone.ok ? { ok: true, stays } : { ok: false, reason: gone.reason };
+}
