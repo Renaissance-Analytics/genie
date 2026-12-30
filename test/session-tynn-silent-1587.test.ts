@@ -159,6 +159,17 @@ describe('an open session, when Tynn does not answer', () => {
         expect(pauses[1]).toBeGreaterThan(pauses[0]!);
     });
 
+    it('it is asked once more just before its time is up, so a Tynn that is back by then is not missed', async () => {
+        const t = await guest();
+        await seconds(40);
+        const from = lastYes;
+        mood = 'busy'; await seconds((from + 105_000 - Date.now()) / 1000);
+        expect(lastYes).toBe(from);
+        mood = 'yes'; await seconds(60);
+        expect(lastYes).toBeGreaterThan(from);
+        expect(await works(t)).toBe(true);
+    });
+
     it('one session that hangs keeps no other from being asked about', async () => {
         const first = await guest(), second = await guest();
         await seconds(10);
