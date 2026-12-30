@@ -596,7 +596,8 @@ export function chatThreadFrom(detail: ChatDetail | null, subjectId: string, row
         start = lines !== undefined ? chatTailStart(read.rows, lines) : 0;
     }
     const drawn = read ? tailMessages(read, rows, start, more) : [];
-    const activity = conversation ? chatActivity(conversation, drawn, coming) : null, messages = conversation ? namedOnce(drawn, conversation, activity) : drawn;
+    // From the rows the messages were read from, never from further back: an update reads the ledger's tail.
+    const activity = read ? chatActivity(read, start > 0 ? read.rows.slice(start) : read.rows, drawn, coming) : null, messages = conversation ? namedOnce(drawn, conversation, activity) : drawn;
     // NEVER THE MAIL ALONE while the log may hold what was said (Tynn #1252): still loading, until a page has it or none does.
     const waiting = more && (pages?.problem ?? null) === null && messages.length === 0;
     return {
@@ -627,20 +628,20 @@ const saidByGenie = (e: StreamEvent): boolean => e.kind === 'notice' && e.chat =
  * WHAT THE AGENT IS DOING, FROM A MESSAGE TO ITS ANSWER (Tynn #1549; the owner: "I saw no activity until the response came"). What waits for
  * the person, for a limit or on a failure has its own words, and so has a compaction that runs: its line.
  */
-function chatActivity(detail: ChatDetail, messages: readonly ChatMessage[], coming?: ComingAgent | null): ChatActivity | null {
+function chatActivity(detail: ChatDetail, rows: readonly TimedEvent[], messages: readonly ChatMessage[], coming?: ComingAgent | null): ChatActivity | null {
     const s = detail.session;
     if (detail.agent.fidelity !== 'declared' || (coming && s?.running !== true)) return null;
-    const owed = unanswered(detail.rows, messages, s), still = { words: owed?.queued ? 'Waiting until it runs again' : 'Stopped before it answered', since: null, still: true as const };
+    const owed = unanswered(rows, messages, s), still = { words: owed?.queued ? 'Waiting until it runs again' : 'Stopped before it answered', since: null, still: true as const };
     if (!s) return owed ? still : null;
     if (s.pendingApproval !== null || s.failure !== null || messages.some((m) => m.runsSince !== undefined)) return null;
-    const said = lastAt(detail.rows, saidByGenie), sent = owed?.at ?? null, { account } = s, works = s.running && (s.turnState === 'working' || s.inTurn === true);
+    const said = lastAt(rows, saidByGenie), sent = owed?.at ?? null, { account } = s, works = s.running && (s.turnState === 'working' || s.inTurn === true);
     if (!works) {
         // From the message on, through the wait for the switch and the restart: one line, one clock. What holds the old account does not hold this.
         if (account?.restarting === true) return { words: switchingTo(account.movesTo?.label ?? account.label), since: sent ?? said };
         if (owed && (s.running || s.starting === true) && account?.movesTo && account.stays === undefined && !account.movesTo.whenQuiet) return { words: `${switchingTo(account.movesTo.label)}${account.movesTo.after === 'account' ? ' once it is ready' : ''}`, since: sent };
     }
     if (s.accountPaused || s.signedOut || s.keyRefused || s.overloadRetry || limitWords(s.limit)) return null;
-    if (works) return { words: 'Working', since: lastAt(detail.rows, (e) => e.kind === 'turn') };
+    if (works) return { words: 'Working', since: lastAt(rows, (e) => e.kind === 'turn') };
     if (s.starting === true) return { words: 'Starting', since: sent === null || (said !== null && said > sent) ? said : sent };
     if (!owed) return null;
     if (s.bringsBack === true) return { words: 'Starting its background work again', since: sent };
