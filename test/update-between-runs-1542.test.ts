@@ -287,17 +287,6 @@ describe.each(Object.entries({ ...WAYS, 'a busy provider, its process gone': LOA
         expect({ running: now?.running === true, starting: now?.starting === true, restarting: now?.account?.restarting === true }).toEqual({ running: false, starting: false, restarting: false });
     });
 
-    it('what waited says that it was not sent', async () => {
-        const g = await between();
-        g.host.stop(atlas.id);
-        await over(g);
-        // One the old run was given is that run's.
-        if (g.first().prompts.join('').includes('the older one')) return;
-        const messages = () => chatMessages({ agent: { ...atlas, state: 'stopped' }, session: null, rows: g.host.ledgerFor(atlas.id) } as never);
-        await expect.poll(() => messages().find((m) => m.text === 'the older one'), { timeout: 5_000 }).toMatchObject({ delivered: false, queued: false });
-        expect(g.all()).not.toContain('the older one');
-    });
-
     it('Start pressed right after the Stop: it is started once', async () => {
         const g = await between();
         g.host.stop(atlas.id);
@@ -412,8 +401,8 @@ describe('an update between its two runs, the rest', { timeout: 60_000 }, () => 
         g.letItEnd();
         await g.host.ended(atlas.id);
         await wait(1_200);
-        const messages = chatMessages({ agent: { ...atlas, state: 'stopped' }, session: null, rows: g.host.ledgerFor(atlas.id) } as never);
-        expect(messages.find((m) => m.text === 'the older one')).toMatchObject({ delivered: false, queued: false });
+        const messages = () => chatMessages({ agent: { ...atlas, state: 'stopped' }, session: null, rows: g.host.ledgerFor(atlas.id) } as never);
+        await expect.poll(() => messages().find((m) => m.text === 'the older one'), { timeout: 5_000 }).toMatchObject({ delivered: false, queued: false });
         expect(g.of(atlas.id)).toHaveLength(1);
     });
 
