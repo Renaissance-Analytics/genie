@@ -1,5 +1,7 @@
 import { Icon } from '@particle-academy/react-fancy';
+import type { ReactNode } from 'react';
 import { usageFailureWords } from '../../core/usage-failure.js';
+import type { UsageProbeState } from '../../core/usage-probe.js';
 
 /**
  * WHY AN ACCOUNT'S USAGE COULD NOT BE READ (Tynn #789): plain words and the next step, the raw detail behind "details".
@@ -19,6 +21,29 @@ export function UsageFailureNote({ code, reason, provider, className = '' }: { c
                 <summary className="cursor-pointer select-none">Details</summary>
                 <code data-usage-failure-raw="" className="mt-1 block min-w-0 whitespace-pre-wrap font-mono text-[10px] [overflow-wrap:anywhere]">{reason}</code>
             </details>
+        </div>
+    );
+}
+
+/**
+ * THE ONE LINE A CARD KEEPS FOR WHAT IS SAID OF ITS USAGE (Tynn #1591): there also when nothing is said, so no card and no button moves when
+ * it comes, changes or goes. A few words, whole in its title; Why opens the rest, and only that press makes the card taller.
+ */
+export function UsageLine({ usage, reading, provider, className = '' }: { usage: UsageProbeState | undefined; /** Said here while it is read; absent: said in another place, or by the button. */ reading?: ReactNode; provider: string; className?: string }) {
+    const why = usage?.state === 'failed' ? <UsageFailureNote code={usage.code} reason={usage.reason} provider={provider} /> : usage?.state === 'again' ? <UsageReadAgain /> : null;
+    const short = usage?.state === 'failed' ? usageFailureWords(usage.code, provider).short : 'Tried again soon';
+    return (
+        <div data-account-line="" className={`min-h-5 min-w-0 text-[11px] ${className}`.trim()}>
+            {why ? (
+                <details data-usage-why="" className="min-w-0">
+                    <summary title={short} className="flex h-5 min-w-0 cursor-pointer select-none list-none items-center gap-1.5 [&::-webkit-details-marker]:hidden">
+                        {usage?.state === 'failed' ? <Icon name="triangle-alert" size="xs" className="shrink-0 text-[var(--warning)]" /> : null}
+                        <span data-usage-short="" className={`min-w-0 truncate ${usage?.state === 'failed' ? 'text-[var(--warning)]' : 'text-[var(--fg-3)]'}`}>{short}</span>
+                        <span className="shrink-0 text-[var(--fg-2)] underline">Why</span>
+                    </summary>
+                    <div className="pt-1">{why}</div>
+                </details>
+            ) : usage?.state === 'reading' && reading ? <div className="flex h-5 min-w-0 items-center">{reading}</div> : null}
         </div>
     );
 }
