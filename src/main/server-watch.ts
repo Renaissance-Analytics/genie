@@ -1,11 +1,10 @@
-import { execFile } from 'node:child_process';
 import { readdirSync, readFileSync, readlinkSync, statSync } from 'node:fs';
-import { promisify } from 'node:util';
 import type { RawReading } from '../core/load-attribution.js';
 import { isThisComputer } from '../core/local-models.js';
 import { resolveProgram } from '../core/program-lookup.js';
 import { judge, NOTHING_SEEN, type Look, type ServerState } from '../core/server-watch.js';
 import { askLocal } from './local-http.js';
+import { execFileText } from './toolchain-runner.js';
 
 /**
  * THE WATCH ON A MODEL SERVER WHILE AN AGENT'S TURN RUNS ON IT (Tynn #1610); what the looks mean is in core/server-watch.ts. The programs
@@ -98,7 +97,8 @@ export function listenerOf(netstat: string, port: number): number | null {
 /** The program that listens at this port of this computer. */
 export async function whoListens(port: number, processes: Counted['processes']): Promise<number | null> {
     if (process.platform === 'linux') return onLinux(port, processes);
-    const run = async (program: string, args: string[]): Promise<string> => (await promisify(execFile)(program, args, { encoding: 'utf8', timeout: 5_000, maxBuffer: 16 * 1_048_576, windowsHide: true })).stdout;
+    // `lsof` ends with an error when it finds nobody.
+    const run = (program: string, args: string[]): Promise<string> => execFileText(program, args, { timeoutMs: 5_000 }).catch(() => '');
     if (process.platform === 'win32') return listenerOf(await run(resolveProgram('netstat'), ['-ano']), port);
     return Number(/^p([0-9]+)$/m.exec(await run('/usr/sbin/lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-Fp']))?.[1] ?? 0) || null;
 }
