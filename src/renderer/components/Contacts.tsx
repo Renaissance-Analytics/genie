@@ -1,7 +1,7 @@
 import { Avatar, Badge, Button, Card, Checkbox, Icon, Input, Modal, RadioGroup, Skeleton, Switch, Toast, useToast } from '@particle-academy/react-fancy';
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { MIRROR, ROLE_WORD, usedWords, type ContactsAnswer, type ContactsBridge, type ContactsTrouble, type ContactsView, type InvitedAs, type Offer, type OpenInvitation, type OwnAgentHere } from '../../core/contacts-page.js';
-import type { Contact } from '../../core/contacts.js';
+import { ENDED_BY_GAP, overWith, type Contact, type ContactKnock } from '../../core/contacts.js';
 import { dayWords } from '../../core/who-has-access.js';
 import { CopyAnnounce, copyWords, useCopyText } from './CopyText.js';
 import { HostButton, hostSays } from './HostButton.js';
@@ -47,6 +47,8 @@ export function useContacts(props: ContactsProps | undefined, shown: boolean, he
     const [opened, setOpened] = useState<string | null>(null);
     const [said, setSaid] = useState<{ readonly text: string } | null>(null);
     const turn = useRef(0), ask = useRef(api);
+    /** How far down the list the person was: they are there again when they come back from a contact. */
+    const place = useRef(0);
     ask.current = api;
     const read = useCallback(async (fresh: boolean): Promise<void> => {
         const mine = (turn.current += 1), from = ask.current;
@@ -63,6 +65,7 @@ export function useContacts(props: ContactsProps | undefined, shown: boolean, he
         if (of.current === api) return;
         of.current = api;
         turn.current += 1;
+        place.current = 0;
         setView(null); setOpened(null); setDialog(null);
     }, [api]);
     useEffect(() => {
@@ -77,7 +80,7 @@ export function useContacts(props: ContactsProps | undefined, shown: boolean, he
     // It ended, here or on the other side: whoever looked at it is back at the list.
     useEffect(() => { if (opened !== null && view?.contacts && !contact) setOpened(null); }, [opened, view, contact]);
     if (!props) return null;
-    return { ...props, addWorkspace: here.addWorkspace, view, read, dialog, setDialog, contact: shown ? contact : null, open: setOpened, said, say: (text: string) => setSaid({ text }), heard: () => setSaid(null) };
+    return { ...props, addWorkspace: here.addWorkspace, view, read, dialog, setDialog, contact: shown ? contact : null, open: setOpened, place, said, say: (text: string) => setSaid({ text }), heard: () => setSaid(null) };
 }
 export type ContactsState = NonNullable<ReturnType<typeof useContacts>>;
 
@@ -113,9 +116,12 @@ function Says({ said, heard }: Pick<ContactsState, 'said' | 'heard'>) {
 /* ---------------------------------------------------------------- the list */
 
 export function ContactsTab({ state }: { state: ContactsState }) {
-    const { view } = state;
+    const { view, place } = state;
+    const list = useRef<HTMLDivElement>(null);
+    useLayoutEffect(() => { if (list.current) list.current.scrollTop = place.current; }, [place]);
+    // It scrolls by itself: inviting somebody and the tabs stay in view, however many there are.
     return (
-        <div data-contacts={view === null ? 'reading' : view.trouble?.kind ?? 'read'} className="@container flex flex-col">
+        <div ref={list} onScroll={(e) => { place.current = e.currentTarget.scrollTop; }} data-contacts={view === null ? 'reading' : view.trouble?.kind ?? 'read'} className="@container flex min-h-0 flex-1 flex-col overflow-y-auto">
             {view === null ? <div data-skeleton="" className="flex flex-col gap-3 px-5 py-4">{[60, 45, 52].map((w) => <Skeleton key={w} shape="text" width={`${w}%`} />)}</div> : null}
             {view?.trouble ? <Trouble state={state} trouble={view.trouble} known={view.contacts !== null} /> : null}
             {view?.contacts?.length === 0 && view.invitations.length === 0 ? (
@@ -132,14 +138,18 @@ function Person({ name, email, workstation, big = false }: { name: string; email
         <div className="min-w-0 flex-1">
             {big ? <h1 className={`${WHOLE} text-base leading-5 font-semibold tracking-tight`}>{name}</h1> : <p className="truncate text-[13px] leading-[18px] font-semibold" title={name}>{name}</p>}
             {big ? <p className={`${TONE} ${WHOLE}`}>{[email, workstation].filter(Boolean).join(' · ')}</p> : <p className={`${TONE} flex min-w-0 flex-col @min-[560px]:flex-row`}>
-                <span className="truncate">{email}</span>
+                <span className="truncate" title={email}>{email}</span>
                 {workstation && email ? <span aria-hidden="true" className="hidden whitespace-pre @min-[560px]:inline"> · </span> : null}
-                <span className="truncate">{workstation}</span>
+                <span className="truncate" title={workstation}>{workstation}</span>
             </p>}
         </div>
     );
 }
 const RoleBadge = ({ role }: { role: Contact['role'] }) => <Badge data-role={role} variant="outline" size="sm" className="shrink-0 rounded-full whitespace-nowrap">{ROLE_WORD[role]}</Badge>;
+
+/** In words, and with which agent here. The other person's own words are not among them. */
+const overWords = (k: ContactKnock): string => (k.state === 'unreachable' ? `${ENDED_BY_GAP} It was with ${k.ours.name}.`
+    : k.sent ? `Not answered. ${k.ours.name} knocked, and nobody answered in time.` : `Not answered. It knocked on ${k.ours.name}, and nobody here answered in time.`);
 
 function ContactRow({ contact, onOpen }: { contact: Contact; onOpen: () => void }) {
     const name = nameOf(contact);
@@ -153,14 +163,16 @@ function ContactRow({ contact, onOpen }: { contact: Contact; onOpen: () => void 
             </div>
             <ul className="pl-[38px]">
                 {contact.theirs.length === 0 ? <li className={`${TONE} py-2`}>You see none of their agents.</li> : null}
-                {contact.theirs.map((a) => (
-                    <li key={a.id} data-contact-agent={a.id} className="grid min-h-[38px] grid-cols-[minmax(0,1fr)_auto_6rem] items-center gap-x-3 border-b border-[var(--border-1)] text-[13px] last:border-b-0 @min-[720px]:grid-cols-[minmax(0,12fr)_minmax(0,10fr)_minmax(0,5fr)_6rem]">
-                        <span className="flex min-w-0 items-center gap-2"><Icon name="bot" size="xs" className="shrink-0 text-[var(--fg-3)]" /><span className="truncate" title={a.name}>{a.name}</span>{a.workspace ? <span className={`${TONE} truncate`}>{a.workspace}</span> : null}</span>
+                {contact.theirs.map((a) => {
+                    const over = overWith(contact, a);
+                    return <li key={a.id} data-contact-agent={a.id} className="grid grid-cols-[minmax(0,1fr)_auto_6rem] items-center gap-x-3 border-b border-[var(--border-1)] text-[13px] last:border-b-0 @min-[720px]:grid-cols-[minmax(0,12fr)_minmax(0,10fr)_minmax(0,5fr)_6rem]">
+                        <span className="flex min-h-[37px] min-w-0 items-center gap-2"><Icon name="bot" size="xs" className="shrink-0 text-[var(--fg-3)]" /><span className={over ? 'truncate text-[var(--fg-3)]' : 'truncate'} title={a.name}>{a.name}</span>{a.workspace ? <span className={`${TONE} truncate`} title={a.workspace}>{a.workspace}</span> : null}</span>
                         <span data-place="with" className="hidden @min-[720px]:block" />
                         <span data-place="state" />
                         <span data-place="act" />
-                    </li>
-                ))}
+                        {over ? <p data-contact-over={over.state} className={`${TONE} ${WHOLE} col-span-full -mt-1.5 pb-2 pl-[21px]`}>{overWords(over)}</p> : null}
+                    </li>;
+                })}
             </ul>
         </li>
     );

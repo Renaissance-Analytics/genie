@@ -960,7 +960,7 @@ export function Dashboard({ rows: reportedRows, genie = null, workspaces: knownW
     if (people?.contact) return <><RelationshipPage key={people.contact.id} state={people} contact={people.contact} workspaces={named} /><ContactsOver state={people} workspaces={named} /></>;
 
     return (
-        <div ref={arcs.surface} data-surface="dashboard" className={`relative flex min-h-0 flex-col ${tab === 'pinned' ? 'h-full' : ''}`}>
+        <div ref={arcs.surface} data-surface="dashboard" className={`relative flex min-h-0 flex-col ${tab === 'pinned' || (tab === 'contacts' && people) ? 'h-full' : ''}`}>
             <div data-view-header="" className="@container shrink-0 border-b border-[var(--border-1)] px-5 py-2">
             <div className="grid grid-cols-[minmax(0,1fr)_auto] grid-rows-[2.5rem_1.75rem] items-center gap-x-3 @min-[880px]:flex @min-[880px]:h-10">
                 <div className="flex min-w-0 flex-1 items-center gap-3 overflow-hidden whitespace-nowrap">

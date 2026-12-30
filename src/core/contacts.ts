@@ -163,6 +163,14 @@ function between(contact: Contact, ours: AgentRef, theirs: AgentRef): ContactKno
     return all.find((k) => k.state === 'connected') ?? all.find((k) => k.state === 'waiting') ?? all.at(-1) ?? null;
 }
 
+/** What is over with one of their agents, whichever of ours it was with: it ended, or was not answered. Null while anything is going on, and where the last word was another. */
+export function overWith(contact: Contact, theirs: AgentRef): ContactKnock | null {
+    const all = contact.knocks.filter((k) => sameAgent(k.theirs, theirs));
+    const last = all.at(-1);
+    if (last === undefined || all.some((k) => k.state === 'connected' || k.state === 'waiting')) return null;
+    return last.state === 'unreachable' || last.state === 'missed' ? last : null;
+}
+
 /** The Knocks nobody here answered in time. Each stays until the person closes it. */
 export function missedKnocks(contacts: readonly Contact[]): Array<{ readonly contact: Contact; readonly knock: ContactKnock }> {
     return contacts.flatMap((contact) => contact.knocks.filter((k) => k.state === 'missed' && !k.sent).map((knock) => ({ contact, knock })));
