@@ -321,6 +321,7 @@ describe('only Tynn-dependent features stop', () => {
         'src/core/tynn-apart.ts',
         'src/core/tynn-too-old.ts',
         'src/main/host-relay-fetch.ts',
+        'src/main/managed-machine.ts',
         'src/main/tynn-account.ts',
         'src/main/tynn-network.ts',
         'src/main/tynn-too-old-latch.ts',
