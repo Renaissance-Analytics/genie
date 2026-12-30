@@ -21,7 +21,7 @@ import { askedOf, confirmedAction, isYes, type AccountsAction, type AccountsActR
 import type { ClaudeSignInFailure, ClaudeSignInView } from '../../core/claude-accounts.js';
 import { ProviderLogo, providerName } from './ProviderLogo.js';
 import { Acts } from '../only-look.js';
-import { UsageFailureNote, UsageReadAgain } from './UsageFailureNote.js';
+import { UsageLine } from './UsageFailureNote.js';
 
 /**
  * THE PROVIDER'S ACCOUNT CHIP (Tynn #483, Accounts S10). The chip names the account signed in on the host, which every agent
@@ -30,7 +30,7 @@ import { UsageFailureNote, UsageReadAgain } from './UsageFailureNote.js';
  * its name, its plan (a chip only when known), one bar per window with the share left and the local reset time ("unknown" for a window not reported,
  * "Refreshed" past its reset, "Usage unavailable" when the read since failed, Tynn #789), and, on every account but the signed-in one, one click to switch: the provider's own login, in
  * its one home (S9). Below them, always, the way to one Genie does not know yet: Add account (Tynn #1181, Codex too since #1190), whose
- * form takes the left pane; where nothing can be asked of the host's accounts, "Use another account" (Tynn #850). A standing switch offer (S8) leads the popover and marks the chip. Every action is a react-fancy Button.
+ * form takes the left pane; where nothing can be asked of the host's accounts, "Use another account" (Tynn #850). A standing switch offer (S8) stands under the signed-in account and marks the chip. Every action is a react-fancy Button.
  */
 export interface AccountsChipProps {
     readonly view: ProviderAccountsView;
@@ -74,6 +74,22 @@ function tightest(account: AccountView): LiveWindow | null {
     return live.reduce((a, b) => ((b.over ? -1 : b.leftPct) < (a.over ? -1 : a.leftPct) ? b : a));
 }
 
+/**
+ * THE ORDER OF THE OTHER ACCOUNTS IS KEPT WHILE THE PANEL IS OPEN (Tynn #1591): each reading ranked them again, and the card under the mouse
+ * changed places with its neighbour. It is made when the panel opens, and when another account becomes the active one; one that is new comes last.
+ */
+function useKeptOrder(open: boolean, activeId: string | undefined): (ranked: readonly AccountView[]) => AccountView[] {
+    const kept = useRef<{ activeId: string | undefined; ids: string[] } | null>(null);
+    if (!open) kept.current = null;
+    else if (kept.current?.activeId !== activeId) kept.current = { activeId, ids: [] };
+    return (ranked) => {
+        const order = kept.current?.ids;
+        if (!order) return [...ranked];
+        for (const a of ranked) if (!order.includes(a.id)) order.push(a.id);
+        return [...ranked].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+    };
+}
+
 export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAccountsAct: perform, signIns, signInFailures, clouds, awsSetUp, keys, onKeepKey: keep, onOpenSettings }: AccountsChipProps) {
     // Only the owner of a host that keeps keys is told so (Tynn #1452).
     const onKeepKey = keys ? keep : undefined;
@@ -107,7 +123,7 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
     const [refused, setRefused] = useState<{ kind: AccountsAction['kind']; retry: AccountsAction | null; reason: string } | null>(null);
     // WHO IS BILLED, ASKED BEFORE THE SWITCH (Tynn #1205): the host's question about an account paid per use, and the action it is about.
     const [asking, setAsking] = useState<{ action: AccountsAction; question: PerUseQuestion } | null>(null);
-    const activeId = active?.id;
+    const activeId = active?.id, inOrder = useKeptOrder(open, activeId);
     useEffect(() => { setRefused(null); setAsking(null); }, [activeId]);
     const onAccountsAct = perform ? async (action: AccountsAction): Promise<void> => {
         setRefused(null);
@@ -134,9 +150,9 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
     const firstTarget = offer?.targets[0];
     const firstAccount = firstTarget ? view.accounts.find((a) => a.id === firstTarget.accountId) : undefined;
     const offerChoose = firstAccount ? chooseWords(firstAccount) : firstTarget?.label;
-    const others = rankSwitchNext(view.accounts.filter((a) => a.id !== active.id && a.perUse === undefined), now);
+    const others = inOrder(rankSwitchNext(view.accounts.filter((a) => a.id !== active.id && a.perUse === undefined), now));
     // Never suggested as the next one (Tynn #1205): listed apart, for the person to choose.
-    const perUse = rankSwitchNext(view.accounts.filter((a) => a.id !== active.id && a.perUse !== undefined), now);
+    const perUse = inOrder(rankSwitchNext(view.accounts.filter((a) => a.id !== active.id && a.perUse !== undefined), now));
     const apart = apartOf(perUse.map((a) => a.perUse!));
     /*
      * HOW AN ACCOUNT IS SWITCHED TO (Tynn #1011, Codex too since #1190). One its provider reports signed in where it lives (its own
@@ -204,18 +220,6 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
                     {adding && onAccountsAct ? (
                         <AddAccountForm provider={provider} clouds={clouds} awsSetUp={awsSetUp} keys={keys} onKeepKey={onKeepKey} onCancel={() => setAdding(false)} onAdd={(action) => onAccountsAct(action).then(() => setAdding(false))} />
                     ) : <>
-                    {offer ? (
-                        <Callout color="amber" icon={<Icon name="arrow-right-left" size="sm" />} data-switch-offer={offer.id}>
-                            <p>{offerWords(offer)}</p>
-                            {offer.targets.length > 0
-                                ? <p className="text-[var(--fg-3)]">Room: {offer.targets.map(targetWords).join(', ')}</p>
-                                : <p className="text-[var(--fg-3)]">No other signed-in {name} {noneWords(apart)} has room.</p>}
-                            <Acts><div className="mt-1.5 flex gap-1.5">
-                                {firstTarget ? <HostButton action="accounts.switch" of={firstTarget.accountId} type="button" size="xs" icon="arrow-right-left" data-action="switch-offer-switch" run={switchToOffer}>Switch</HostButton> : null}
-                                <HostButton action="accounts.dismiss-offer" of={offer.id} type="button" size="xs" variant="ghost" data-action="switch-offer-dismiss" run={() => onDismissOffer?.(offer.id)}>Not now</HostButton>
-                            </div></Acts>
-                        </Callout>
-                    ) : null}
                     {asking ? <PerUseConfirm key={askedOf(asking.action)} question={asking.question} of={askedOf(asking.action)} onCancel={() => setAsking(null)} onConfirm={() => onAccountsAct?.(confirmedAction(asking.action))} /> : null}
                     {refused ? (
                         <AccountFailure reason={refused.reason} retry={refused.retry && onAccountsAct ? { action: refused.retry, run: () => onAccountsAct(refused.retry!) } : undefined} onDismiss={() => setRefused(null)} mark={{ 'data-account-refused': refused.kind }} />
@@ -254,12 +258,26 @@ export function AccountsChip({ view, offer, now, onSwitch, onDismissOffer, onAcc
                         </Callout>
                     ) : null}
                     <ActiveAccount account={active} now={now} onKeepKey={onKeepKey} onCheckKey={checkKey(active)} onCheck={onAccountsAct ? () => onAccountsAct(ask(active)) : undefined} onSignIn={onAccountsAct && canSignIn(active) && !signingIn(active.id) ? () => onAccountsAct({ kind: 'sign-in', id: active.id }) : undefined} />
+                    {/* Under the account it is about, last in the pane: it comes and goes with a reading, and nothing to press moves for it (Tynn #1591). */}
+                    {offer ? (
+                        <Callout color="amber" icon={<Icon name="arrow-right-left" size="sm" />} data-switch-offer={offer.id}>
+                            <p>{offerWords(offer)}</p>
+                            {offer.targets.length > 0
+                                ? <p className="text-[var(--fg-3)]">Room: {offer.targets.map(targetWords).join(', ')}</p>
+                                : <p className="text-[var(--fg-3)]">No other signed-in {name} {noneWords(apart)} has room.</p>}
+                            <Acts><div className="mt-1.5 flex flex-wrap gap-1.5">
+                                {firstTarget ? <HostButton action="accounts.switch" of={firstTarget.accountId} type="button" size="xs" icon="arrow-right-left" data-action="switch-offer-switch" run={switchToOffer}>Switch</HostButton> : null}
+                                <HostButton action="accounts.dismiss-offer" of={offer.id} type="button" size="xs" variant="ghost" data-action="switch-offer-dismiss" run={() => onDismissOffer?.(offer.id)}>Not now</HostButton>
+                            </div></Acts>
+                        </Callout>
+                    ) : null}
                     </>}
                 </div>
                 <div data-accounts-pane="others" className="flex w-60 shrink-0 flex-col border-l border-[var(--border-1)] bg-[var(--bg-1)]">
                     {/* The list scrolls; Use another account stays below it, always in view (measured in the real app: at a
-                        640 px window it had scrolled out of the popover). */}
-                    <div data-accounts-others-list="" className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden p-3">
+                        640 px window it had scrolled out of the popover). It stands right under the list, not at the foot of the pane, which moves
+                        when the other pane gets taller (Tynn #1591). */}
+                    <div data-accounts-others-list="" className="flex min-h-0 min-w-0 flex-col gap-2 overflow-y-auto overflow-x-hidden p-3">
                         <span className="text-[11px] font-medium uppercase tracking-wide text-[var(--fg-3)]">{others.length > 0 ? 'Switch to next' : 'Other accounts'}</span>
                         {others.length === 0 ? <span className="text-[var(--fg-3)]">No other {name} {noneWords(apart)} yet.</span> : null}
                         {others.map((a, i) => other(a, i + 1))}
@@ -331,24 +349,25 @@ function ActiveAccount({ account, now, onSignIn, onCheck, ...key }: KeyCalls & {
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span className="truncate text-sm font-semibold">{account.label}</span>
                     {account.email && account.email !== account.label ? <span data-account-email="" className="truncate text-[var(--fg-3)]">{account.email}</span> : null}
-                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                        <PlanChip plan={account.plan} />
-                        {/* Only what its provider said of THIS account (Tynn #1325); this pane is the active one, so no "Active" beside it. */}
-                        {account.live ? <LiveBadge live={account.live} /> : null}
-                        <BillingChip account={account} />
-                    </div>
-                    {account.live?.org ? <span data-account-org="" className="truncate text-[var(--fg-3)]">{account.live.org}</span> : null}
-                    {account.live?.loginExpiresAt ? <span data-account-login-expires="" className="text-[11px] text-[var(--fg-4)]">Sign-in good until {shortDateTime(Date.parse(account.live.loginExpiresAt))}</span> : null}
                 </div>
+            </div>
+            {/* A LINE FOR EACH KIND IN A NARROW WINDOW, there also when it is empty (Tynn #1591): the longest badge took a line more, and every
+                button under it moved. */}
+            <div data-account-badges="" className="flex h-6 items-center gap-1.5 max-sm:h-auto max-sm:flex-col max-sm:items-start max-sm:gap-1">
+                <div className="flex h-6 min-w-0 items-center gap-1.5"><PlanChip plan={account.plan} /><BillingChip account={account} /></div>
+                {/* Only what its provider said of THIS account (Tynn #1325); this pane is the active one, so no "Active" beside it. */}
+                <div className="flex h-6 min-w-0 items-center">{account.live ? <LiveBadge live={account.live} /> : null}</div>
             </div>
             <div className="flex min-w-0 flex-col gap-2.5 border-t border-[var(--border-1)] pt-3">
                 {/* Beside it, not above: it comes and goes with the sign-in, and nothing to press moves for it (Tynn #1579). */}
-                <div className="flex min-w-0 flex-wrap items-start gap-2">
+                <div className={`flex min-w-0 flex-wrap items-start gap-2 ${account.method === 'key' || account.cloud ? '' : 'max-sm:min-h-16 max-sm:content-start'}`.trim()}>
                     <UsageState account={account} onCheck={onCheck} {...key} />
                     {onSignIn ? <HostButton action="accounts.sign-in" of={account.id} type="button" size="sm" icon="log-in" data-action="account-sign-in" run={onSignIn}>{signInWords(account)}</HostButton> : null}
                 </div>
                 {account.windows.map((w) => <WindowRow key={w.window} w={w} now={now} unavailable={account.usage?.state === 'failed'} />)}
                 <UsageSays account={account} asks={onCheck !== undefined} />
+                {account.live?.org ? <span data-account-org="" className="truncate text-[var(--fg-3)]">{account.live.org}</span> : null}
+                {account.live?.loginExpiresAt ? <span data-account-login-expires="" className="text-[11px] text-[var(--fg-4)]">Sign-in good until {shortDateTime(Date.parse(account.live.loginExpiresAt))}</span> : null}
             </div>
         </section>
     );
@@ -363,15 +382,18 @@ function OtherAccount({ account, rank, now, action, signingIn, onCheck, ...key }
                 <span className="min-w-0 flex-1 truncate font-medium" title={account.email ?? account.label}>{account.label}</span>
                 <PlanChip plan={account.plan} />
             </div>
-            {account.live || account.perUse ? <div className="flex flex-wrap gap-1">{account.live ? <LiveBadge live={account.live} /> : null}<BillingChip account={account} /></div> : null}
+            {/* One line for its badge, there before it is known; who pays has one of its own where the badge is a long one (Tynn #1591). */}
+            <div className="flex h-6 min-w-0 items-center gap-1">{account.live ? <LiveBadge live={account.live} /> : null}{account.perUse ? null : <BillingChip account={account} />}</div>
+            {account.perUse ? <div className="flex h-6 min-w-0 items-center gap-1"><BillingChip account={account} /></div> : null}
             <UsageState account={account} onCheck={onCheck} {...key} />
             {account.windows.map((w) => <CompactWindow key={w.window} w={w} now={now} unavailable={account.usage?.state === 'failed'} />)}
+            {account.read === false && !usageReadPaid(account) && account.method !== 'key' && !account.cloud ? <UsageUnknown reading={account.usage?.state === 'reading'} /> : null}
             {signingIn
-                ? <span data-account-signing-in="" className="self-end text-[11px] text-[var(--fg-3)]">Signing in…</span>
-                : <Acts><div className="flex justify-end">{action.kind === 'switch'
+                ? <span data-account-signing-in="" className="flex h-7 items-center self-end text-[11px] text-[var(--fg-3)]">Signing in…</span>
+                : <Acts><div className="flex h-7 items-center justify-end">{action.kind === 'switch'
                 ? <HostButton action="accounts.switch" of={account.id} type="button" size="xs" icon="arrow-right-left" data-action="account-switch" aria-label={`Switch to ${account.label}`} run={action.run}>Switch</HostButton>
                 : <HostButton action="accounts.sign-in" of={account.id} type="button" size="xs" icon="log-in" data-action="account-sign-in" aria-label={`${signInWords(account)} to ${account.label}`} run={action.run}>{signInWords(account)}</HostButton>}</div></Acts>}
-            <UsageSays account={account} asks={onCheck !== undefined} />
+            <UsageSays account={account} asks={onCheck !== undefined} apart />
         </section>
     );
 }
@@ -399,35 +421,26 @@ function UsageState({ account, onCheck, onKeepKey, onCheckKey }: KeyCalls & { ac
 }
 
 /**
- * What is said of that read, under everything the card can be asked (Tynn #1579): it comes and goes by itself, and a button that moved with
- * it was no longer where the mouse was pressed. Being read replaces "not read yet"; a read that failed says why, under "Usage unknown" when
- * the account was never read.
+ * What is said of that read, under everything the card can be asked (Tynn #1579), on the one line that is always there (Tynn #1591). Being
+ * read replaces "not read yet"; `apart`: that is said in the place of the figures, above.
  */
-function UsageSays({ account, asks }: { account: AccountView; asks: boolean }) {
-    const reading = account.usage?.state === 'reading', paid = usageReadPaid(account);
+function UsageSays({ account, asks, apart = false }: { account: AccountView; asks: boolean; apart?: boolean }) {
+    const reading = account.usage?.state === 'reading', paid = usageReadPaid(account), unread = account.read === false;
     if (account.method === 'key' || account.cloud) return null;
     // The button draws the work; the line does only where there is no button.
     const ask = asks && !(paid && account.live?.signedIn === false);
-    return (
-        <>
-            {reading
-                // Never read: still "unknown" (#1070), and being read now.
-                ? <div data-account-usage-reading="" {...(account.read === false ? { 'data-account-usage-unknown': '' } : {})} className="flex items-center gap-2 text-[11px] text-[var(--fg-3)]">{ask ? null : <Icon name="loader" size="xs" className="animate-spin" />}<span>{account.read === false ? 'Usage unknown · Reading usage…' : 'Reading usage…'}</span></div>
-                : account.read === false && !paid ? <UsageUnknown /> : null}
-            {account.usage?.state === 'again' ? <UsageReadAgain /> : null}
-            {!reading && account.usage?.state === 'failed'
-                ? <UsageFailureNote code={account.usage.code} reason={account.usage.reason} provider={account.provider} />
-                : null}
-        </>
-    );
+    return <>
+        {unread && !apart && !paid ? <UsageUnknown reading={reading} /> : null}
+        <UsageLine usage={account.usage} provider={account.provider} reading={unread && !paid ? undefined : <span data-account-usage-reading="" className="flex items-center gap-2 text-[var(--fg-3)]">{ask ? null : <Icon name="loader" size="xs" className="animate-spin" />}<span>Reading usage…</span></span>} />
+    </>;
 }
 
-/** Tynn #1070: an account with no reading of its own yet. Its usage is unknown; no other account's figures stand in for it. */
-function UsageUnknown() {
+/** Tynn #1070: an account with no reading of its own yet. Its usage is unknown, also while it is read; no other account's figures stand in for it. */
+function UsageUnknown({ reading }: { reading: boolean }) {
     return (
-        <div data-account-usage-unknown="" className="flex items-center gap-2 text-[11px] text-[var(--fg-3)]">
+        <div data-account-usage-unknown="" {...(reading ? { 'data-account-usage-reading': '' } : {})} className="flex h-5 items-center gap-2 text-[11px] text-[var(--fg-3)]">
             <Icon name="circle-help" size="xs" />
-            <span>Usage unknown: not read yet</span>
+            <span>{reading ? 'Usage unknown · Reading usage…' : 'Usage unknown: not read yet'}</span>
         </div>
     );
 }

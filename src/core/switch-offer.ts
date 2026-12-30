@@ -217,7 +217,8 @@ export function parseSavedSwitchOffers(raw: unknown): SavedSwitchOffers {
 
 /**
  * THE HOST'S HALF: checked at each shown reading (a comparison when nothing is near), it keeps the offers still standing for
- * a window to show. An offer stands until the person says Not now, its account stops being the active one, its window
+ * a window to show. It is shown while its account is near that limit (Tynn #1591): a reading with more room takes it away, and it is there
+ * again when the same window is near once more. An offer stands until the person says Not now, its account stops being the active one, its window
  * resets, or the window choice stops watching it. Its suggestions are read again each time it is listed, so they follow
  * the board.
  */
@@ -266,6 +267,8 @@ export class SwitchOfferService {
             if (!w) return p;
             if (w.refreshed) return null;
             if (Math.abs(w.resetsAtMs - p.resetsAtMs) >= SAME_WINDOW_MS) return p;
+            // Read with more room since (a limit raised, a reading put right): nothing to offer now.
+            if (!nearLimit(w)) return null;
             return { ...p, leftPct: w.leftPct, over: w.over };
         };
         return this.#pending

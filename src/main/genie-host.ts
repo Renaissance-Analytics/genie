@@ -1964,6 +1964,7 @@ async function main(): Promise<void> {
         signedOut: refusedSignIns,
         accounts: () => accounts.list(),
         describe: (dir) => describeCodex(dir ?? legacyProviderHomes().codex),
+        defaultDir: () => legacyProviderHomes().codex,
         recordIdentity: (id, identity) => accounts.recordIdentity(id, identity),
         changed: () => { accountsChangedNow?.(); checkActiveOutNow?.(); },
     });

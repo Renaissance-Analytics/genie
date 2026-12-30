@@ -23,7 +23,7 @@ import { HostButton, type HostAsk } from './HostButton.js';
 import { HostChoice } from './HostChoice.js';
 import { RowMenu } from './RowMenu.js';
 import type { RowAction } from './hosting-rows.js';
-import { UsageFailureNote, UsageReadAgain } from './UsageFailureNote.js';
+import { UsageLine } from './UsageFailureNote.js';
 
 /**
  * SETTINGS → PROVIDERS → ACCOUNTS (Tynn #484, Accounts S11). Every known account of each provider with its usage, the one
@@ -247,19 +247,17 @@ function AccountRow({ account, now, onSwitch, onAct, onKeepKey, replaceNow, onRe
     };
     return (
         <li ref={place} data-settings-account={account.id} data-active={account.active ? 'true' : 'false'} className="flex min-w-0 flex-col gap-1 py-2 text-sm">
-            <div className="flex flex-wrap items-center gap-2">
+            {/* WHAT CAN BE PRESSED STANDS AT THE RIGHT, and the badges on a line of their own under the name (Tynn #1591): a longer badge moved the buttons. */}
+            <div className="flex items-center gap-2">
+                <div className="flex h-7 min-w-0 flex-1 items-center gap-2">
                 <Avatar size="xs" fallback={(account.label.trim()[0] ?? '?').toUpperCase()} />
                 {renaming === null ? (
                     <span className="min-w-0 truncate font-medium">{account.label}</span>
                 ) : (
                     <Input size="sm" value={renaming} onValueChange={setRenaming} data-account-rename-input="" aria-label={`New name for ${account.label}`} className="w-48" />
                 )}
-                {account.email && account.email !== account.label ? <span className="truncate text-xs text-[var(--fg-3)]">{account.email}</span> : null}
-                <PlanChip plan={account.plan} />
-                {account.active ? <Badge size="sm" variant="outline" color="blue" data-account-active="">Active</Badge> : null}
-                {account.live ? <LiveBadge live={account.live} /> : null}
-                {keyed ? <AccountKeyBadge /> : null}
-                {account.perUse ? <PerUseBadge perUse={account.perUse} /> : null}
+                {account.email && account.email !== account.label ? <span title={account.email} className="min-w-0 shrink-[99] truncate text-xs text-[var(--fg-3)]">{account.email}</span> : null}
+                </div>
                 {renaming !== null ? (
                     <span className="ml-auto flex items-center gap-1.5">
                         <HostButton action="accounts.rename" of={account.id} type="button" size="xs" data-action="account-rename-save" disabled={!renaming.trim()} run={() => act({ kind: 'rename', id: account.id, label: renaming.trim() })}>Save</HostButton>
@@ -276,21 +274,31 @@ function AccountRow({ account, now, onSwitch, onAct, onKeepKey, replaceNow, onRe
                     </span>
                 )}
             </div>
+            {/* A line for each kind in a narrow window, as on the card in the panel: the longest badge took a line more. */}
+            <div data-account-badges="" className="flex h-6 min-w-0 items-center gap-1.5 whitespace-nowrap pl-7 max-sm:h-auto max-sm:flex-col max-sm:items-start max-sm:gap-1">
+                <div className="flex h-6 min-w-0 items-center gap-1.5">
+                    {account.active ? <Badge size="sm" variant="outline" color="blue" data-account-active="">Active</Badge> : null}
+                    {account.live ? <LiveBadge live={account.live} /> : null}
+                </div>
+                <div className="flex h-6 min-w-0 items-center gap-1.5">
+                    <PlanChip plan={account.plan} />
+                    {keyed ? <AccountKeyBadge /> : null}
+                    {account.perUse ? <PerUseBadge perUse={account.perUse} /> : null}
+                </div>
+            </div>
             {signIn ? <div className="pl-7 text-xs"><SignInPending signIn={signIn} onAct={onAct} /></div> : null}
-            {signedOut && !signIn ? <div data-account-signed-out="" className="pl-7 text-xs text-[var(--warning)]">{`${signInWords(account)} before agents can use it.`}</div> : null}
             <div className="flex flex-wrap gap-3 pl-7 text-xs text-[var(--fg-3)]">
                 {/* Tynn #1070: an account never read says so; one read lists the windows IT has, and only those. */}
-                {/* Tynn #1084: being read now, or why it could not be; "Check usage now" reads it at once. */}
                 {keyed ? <AccountKeyTry account={account} replacing={replacing} onReplacing={setReplacing} onKeepKey={onKeepKey} onTest={onAct ? () => act({ kind: 'test-account', id: account.id }) : undefined} onCheck={onAct ? () => onAct({ kind: 'check-key', id: account.id }) : undefined} />
-                    : account.cloud ? <CloudAccountTry account={account} onTest={onAct ? () => act({ kind: 'test-account', id: account.id }) : undefined} /> : account.usage?.state === 'reading'
-                    ? <span data-account-usage-reading="" {...(account.read === false ? { 'data-account-usage-unknown': '' } : {})}>{account.read === false ? 'Usage unknown · Reading usage…' : 'Reading usage…'}</span>
-                    : account.read === false && !usageReadPaid(account) ? <span data-account-usage-unknown="">Usage unknown: not read yet</span> : null}
+                    : account.cloud ? <CloudAccountTry account={account} onTest={onAct ? () => act({ kind: 'test-account', id: account.id }) : undefined} /> : account.read === false && !usageReadPaid(account)
+                    ? <span data-account-usage-unknown="" {...(account.usage?.state === 'reading' ? { 'data-account-usage-reading': '' } : {})}>{account.usage?.state === 'reading' ? 'Usage unknown · Reading usage…' : 'Usage unknown: not read yet'}</span> : null}
                 {usageReadPaid(account) && !account.cloud && !keyed ? <PaidUsageRead of={account.id} perUse={account.perUse} unread={account.read === false} reading={account.usage?.state === 'reading'} onCheck={onAct && !signedOut ? () => act({ kind: 'read-usage', provider: account.provider, id: account.id, manual: true }) : undefined} /> : null}
-                {account.usage?.state === 'again' ? <UsageReadAgain /> : null}
-                {/* Signed out is why it could not be read, and the line above says that. */}
-                {account.usage?.state === 'failed' && !signedOut ? <UsageFailureNote code={account.usage.code} reason={account.usage.reason} provider={account.provider} /> : null}
                 {account.windows.map((w) => <span key={w.window} data-account-usage={w.window}><span className="text-[var(--fg-2)]">{w.window}</span> {usageWords(w, now)}</span>)}
             </div>
+            {/* ONE LINE FOR WHAT IS SAID OF IT, there also when it is empty (Tynn #1591), so the rows below never move: to sign in, being read
+                now, or why it could not be (Tynn #1084). Signed out is why it could not be read, so that is not said twice. */}
+            {signedOut && !signIn ? <div data-account-signed-out="" data-account-line="" title={`${signInWords(account)} before agents can use it.`} className="flex h-5 min-w-0 items-center pl-7 text-[11px] text-[var(--warning)]"><span className="truncate">{`${signInWords(account)} before agents can use it.`}</span></div>
+                : keyed || account.cloud ? null : <UsageLine className="pl-7" usage={account.usage} provider={account.provider} reading={account.read === false ? undefined : <span data-account-usage-reading="" className="text-[var(--fg-3)]">Reading usage…</span>} />}
             {failure ? <div className="pl-7 text-xs"><AccountFailure reason={failure.reason} install={failure.install} installing={failure.installing} getIt={{ action: { kind: 'install-program', key: failure.key }, run: () => act({ kind: 'install-program', key: failure.key }) }} setUp={failure.setUp} setItUp={(names) => { const action: AccountsAction = { kind: 'set-up-profile', key: failure.key, setUp: names }; return { action, run: () => act(action) }; }} retry={{ action: failure.retry, run: () => act(failure.retry) }} putAway={{ action: { kind: 'cancel-sign-in', id: failure.accountId }, run: () => act({ kind: 'cancel-sign-in', id: failure.accountId }) }} mark={{ 'data-sign-in-failed': failure.accountId }} /></div> : null}
             {asking ? <div className="pl-7"><PerUseConfirm key={askedOf(asking.action)} question={asking.question} of={askedOf(asking.action)} onCancel={() => setAsking(null)} onConfirm={() => act(confirmedAction(asking.action))} /></div> : null}
             {refused ? <div className="pl-7 text-xs"><AccountFailure reason={refused.reason} retry={{ action: refused.action, run: retry }} onDismiss={() => setRefused(null)} mark={{ 'data-account-refused': refused.action.kind }} /></div> : null}
