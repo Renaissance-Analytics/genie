@@ -42,7 +42,7 @@ describe('a NEW window is shown when Wayland lets it be (genie#1370)', () => {
         expect(bare).toEqual([]);
         const through = sources.flatMap(({ file, text }) => (text.match(/onceShowable\(\w+, process\.platform, /g) ?? []).map(() => file)).sort();
         // main.ts: the take-over, route, files and flow windows, and the host directory (Tynn #1058 L4).
-        expect(through).toEqual(['doctor.ts', 'genie-browser-electron.ts', 'main.ts', 'main.ts', 'main.ts', 'main.ts', 'main.ts', 'question-window-electron.ts']);
+        expect(through).toEqual(['close-question-window.ts', 'doctor.ts', 'genie-browser-electron.ts', 'main.ts', 'main.ts', 'main.ts', 'main.ts', 'main.ts', 'question-window-electron.ts']);
     });
 });
 

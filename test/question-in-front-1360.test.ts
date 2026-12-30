@@ -70,8 +70,10 @@ describe('which question', () => {
 
     it('main asks it so', () => {
         const main = readFileSync('src/main/main.ts', 'utf8');
-        expect(main).toContain('return front && over ? inFront(over, ask) : ask();');
-        expect(main).toContain('const over = front ? questionOver(BrowserWindow.getAllWindows(), (w) => w.webContents.id, holding, overWindow()) : overWindow();');
+        expect(main).toContain('return over ? inFront(over, ask) : ask();');
+        // Not the system's message box, which has a button that Enter presses.
+        expect(main).toContain('const ask = () => askInWindow(here, over, options);');
+        expect(main).toContain('const over = questionOver(BrowserWindow.getAllWindows(), (w) => w.webContents.id, holding, overWindow());');
         expect(main).toContain('shelf: unsavedFiles, show: message,');
     });
 });
