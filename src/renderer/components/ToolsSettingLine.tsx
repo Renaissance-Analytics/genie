@@ -1,3 +1,4 @@
+import { Button } from '@particle-academy/react-fancy';
 import type { AgentRow } from '../../core/dashboard-view.js';
 import { ProviderLogo } from './ProviderLogo.js';
 
@@ -12,10 +13,10 @@ export function ToolsSettingLine({ agents = [] }: { agents?: readonly AgentRow[]
             <p className="basis-full">What a Claude agent may run without asking you is set on the agent: Settings, Permissions, Tools. A Codex agent has no such setting.</p>
             {having.map((a) => (
                 // A link, not a button: a window that may only look can still go and read it.
-                <a key={a.id} href={`#${toolsSettingRoute(a.id)}`} data-tools-setting-of={a.id} title={`Open ${a.name}’s permissions`} className="flex items-center gap-1.5 rounded-md border border-[var(--border-1)] px-2 py-0.5 text-[var(--fg-1)] hover:bg-[var(--bg-2)]">
+                <Button key={a.id} href={`#${toolsSettingRoute(a.id)}`} data-tools-setting-of={a.id} title={`Open ${a.name}’s permissions`} size="xs" variant="ghost">
                     <ProviderLogo provider={a.provider} size="xs" />
                     {a.name}
-                </a>
+                </Button>
             ))}
         </div>
     );

@@ -25,12 +25,15 @@ const NAMES_ONLY = ['src/core/settings.ts', 'src/core/settings-nav.ts', 'src/cor
 const code = (text: string): string[] => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[\s;{(,])\/\/[^\n]*/g, '$1').split('\n')
     // Not a read: which names travel to a repo, a save, a change's name, the press of a control.
     .filter((l) => !/SAFETY_SETTINGS|^\s*\{ key: '\w+', setting: '|^\s*import /.test(l))
-    .map((l) => l.replace(/kind: 'settings\.set', key: [\w']+/g, '').replace(/pressOfSetting\([^)]*\)|\bof="\w+"|\bset(For)?\((\w+, )?[\w']+,/g, '').replace(/key [!=]== [\w']+/g, ''));
+    .map((l) => l.replace(/kind: 'settings\.set', key: [\w']+/g, '').replace(/pressOfSetting\([^)]*\)|\bof="\w+"|\bset(For)?\((\w+, )?[\w']+,/g, '').replace(/\bkey [!=]== [\w']+/g, ''));
 const SOURCE = sources('src').filter((f) => !NAMES_ONLY.includes(f)).map((f) => code(readFileSync(f, 'utf8')));
 /** The lines that read `key`: out of the settings' values, by its name, or through a constant or a table that holds it. */
 function readersOf(key: string, source: readonly (readonly string[])[] = SOURCE): string[] {
-    const by = (word: string, held = ''): string[] => source.flatMap((lines) => lines.filter((l) => new RegExp(`(\\.|\\[')${word}\\b(?!\\()|\\bget\\('${word}'\\)|\\bnum\\('${word}'|\\[${word}[\\].[]${held}`).test(l)));
-    const holders = source.flat().filter((l) => new RegExp(`: '${key}'|= '${key}'`).test(l)).map((l) => /const (\w+)[^=]*=/.exec(l)?.[1]).filter((n): n is string => n !== undefined);
+    const by = (word: string, held = ''): string[] => {
+        const read = new RegExp(`(\\.|\\[')${word}\\b(?!\\()|\\bget\\('${word}'\\)|\\bnum\\('${word}'|\\[${word}[\\].[]${held}`);
+        return source.flatMap((lines) => lines.filter((l) => l.includes(word) && read.test(l)));
+    };
+    const holders = source.flat().filter((l) => l.includes(`: '${key}'`) || l.includes(`= '${key}'`)).map((l) => /const (\w+)[^=]*=/.exec(l)?.[1]).filter((n): n is string => n !== undefined);
     return [...by(key), ...holders.flatMap((n) => by(n, `|\\(${n}\\)|\\b${n}\\[`))];
 }
 /** Read through a table or a pattern the search above cannot follow; each names the line that does it. */
