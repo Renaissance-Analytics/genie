@@ -221,10 +221,28 @@ describe('the window', () => {
         expect(TYNN_ENDED).toBe('Tynn ended this sign-in. Sign in again to use Tynn here.');
         press('tynn-ended-sign-in');
         expect(went).toEqual(['genie://settings/tynn']);
+        expect(asked).toEqual([{ kind: 'integrations.tynnSignIn' }]);
         // It stays until they are signed in.
         expect(bar()).not.toBeNull();
         show(features(null, true));
         expect(bar()).toBeNull();
+    });
+
+    it('one press goes to Tynn’s settings and starts the sign-in, there too, and shows the work at both buttons; pressed again meanwhile it asks nothing twice (Tynn #1654)', async () => {
+        const waiting: Array<(outcome: unknown) => void> = [];
+        const there = { route: 'genie://settings/tynn', servable: ['settings'], onFeature: (a: unknown) => { asked.push(a); return new Promise((done) => { waiting.push(done); }); } };
+        show(features('one'), there);
+        const button = (from: ParentNode, action: string): HTMLElement => from.querySelector<HTMLElement>(`[data-action="${action}"]`)!;
+        const busy = (b: HTMLElement): boolean => b.getAttribute('aria-busy') === 'true';
+        expect([busy(button(bar()!, 'tynn-ended-sign-in')), busy(button(host, 'tynn-sign-in'))]).toEqual([false, false]);
+        press('tynn-ended-sign-in');
+        await act(async () => { await new Promise((r) => setTimeout(r, 600)); });
+        expect(asked).toEqual([{ kind: 'integrations.tynnSignIn' }]);
+        expect([busy(button(bar()!, 'tynn-ended-sign-in')), busy(button(host, 'tynn-sign-in'))]).toEqual([true, true]);
+        press('tynn-ended-sign-in');
+        expect(asked).toHaveLength(1);
+        await act(async () => { waiting[0]!({ ok: false, reason: 'no browser could be opened' }); await Promise.resolve(); });
+        expect(document.body.textContent).toContain('no browser could be opened');
     });
 
     it('closed, it stays closed after a restart of the window; the next one that ends is said', () => {
