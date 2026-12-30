@@ -88,7 +88,8 @@ function activateLane(agentId: string, deckItems: readonly DeckItem[], how: How)
     if (!props) throw new Error('the Shell did not render the workspace dashboard for a workspace route');
     const lane = lanes(WorkspaceDashboard(props)).find((l) => l.props['data-dash-lane'] === agentId);
     if (!lane) throw new Error(`no lane for ${agentId} on the workspace dashboard`);
-    if (how === 'click') (lane.props.onClick as () => void)();
+    // A click on the card itself: on nothing in it that has a press of its own.
+    if (how === 'click') (lane.props.onClick as (e: unknown) => void)({ target: { closest: () => null }, currentTarget: { contains: () => true } });
     else {
         const target = {};
         let prevented = false;
