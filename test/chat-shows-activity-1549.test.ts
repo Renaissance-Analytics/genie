@@ -44,7 +44,7 @@ const working = session({ turnState: 'working' });
 
 describe('the end of the chat, from the message to the answer', () => {
     it.each<[string, number, Session, { words: string; since: number | null } | null]>([
-        ['its restart on the other account', 2, session({ running: false, starting: true, account: moving }), { words: 'Switching to Work', since: WRITTEN + 200 }],
+        ['its restart on the other account', 2, session({ running: false, starting: true, account: moving }), { words: 'Switching to Work', since: WRITTEN }],
         ['it is up and has not begun', 3, session({ starting: true }), { words: 'Starting', since: WRITTEN + 5_000 }],
         ['its turn has begun and says nothing yet', 4, working, { words: 'Working', since: WRITTEN + 5_100 }],
         // Its own line says it, with the movement and the time: the same words never stand twice.
@@ -54,6 +54,78 @@ describe('the end of the chat, from the message to the answer', () => {
         ['its turn is over', 8, session({}), null],
     ])('%s', (_when, n, s, want) => {
         expect(thread(rowsUpTo(n), s).activity).toEqual(want);
+    });
+});
+
+/** What the chat's end or the line above it says for a message with no answer; `null` = nothing: the person sees an agent that does nothing. */
+const says = (rows: Row[], s: Session | null): string | null => {
+    const t = thread(rows, s as Session);
+    return t.activity?.words ?? t.messages.find((m) => m.runsSince !== undefined)?.text ?? (t.context && ['warn', 'bad'].includes(t.context.tone) ? t.context.text : null);
+};
+const asked: StreamEvent = { kind: 'message', speaker: 'you', peerName: null, text: 'Is it done?' };
+const waits = { ...asked, pending: { id: 'p1' } } as unknown as StreamEvent;
+const delivery = (status: string): StreamEvent => ({ kind: 'prompt_delivery', id: 'p1', status } as unknown as StreamEvent);
+const at = (...events: StreamEvent[]): Row[] => events.map((event, i) => ({ id: `m${i}`, event, at: WRITTEN + i * 100 }));
+const before: StreamEvent[] = [{ kind: 'turn', n: 1, by: 'you' }, { kind: 'message', speaker: 'agent', peerName: null, text: 'An earlier answer.' }, { kind: 'finished', n: 1 }];
+const OPEN: Record<string, Row[]> = {
+    'handed over': at(...before, asked),
+    'waiting its turn': at(...before, waits),
+    'kept for the next run': at(...before, waits, delivery('carried')),
+    'waited, then handed over': at(...before, waits, delivery('sent')),
+    'its turn begun': at(...before, asked, { kind: 'turn', n: 2, by: 'you' }),
+    'its turn begun, then moved to another run': at(...before, asked, { kind: 'turn', n: 2, by: 'you' }, { kind: 'run', resumed: true, quiet: true }),
+};
+
+describe('from a message until its answer no state of an agent is without words', () => {
+    const flags = <K extends string>(...keys: K[]): Partial<Record<K, true>>[] => Array.from({ length: 2 ** keys.length }, (_, n) => Object.fromEntries(keys.flatMap((k, i) => ((n >> i) & 1 ? [[k, true]] : []))) as Partial<Record<K, true>>);
+    const accounts = [
+        undefined, { label: 'Home' }, { label: 'Home', movesTo: { label: 'Work' } }, { label: 'Home', movesTo: { label: 'Work', withWork: true } }, { label: 'Home', movesTo: { label: 'Work', whenQuiet: true } },
+        ...['answer', 'message', 'account'].map((after) => ({ label: 'Home', movesTo: { label: 'Work', after } })), { label: 'Home', stays: { id: 'w', label: 'Work', why: 'It cannot.' } }, { label: 'Work', restarting: true },
+    ];
+    const held: Partial<Session>[] = [
+        {}, { failure: { reason: 'It broke.', fixes: [] } }, { signedOut: true }, { limit: { state: 'needs-person', message: null } as unknown as Session['limit'] }, { keyRefused: { id: 'a', label: 'Home' } },
+        { overloadRetry: { at: WRITTEN, attempt: 1, of: 3, reason: 'overloaded' } as unknown as Session['overloadRetry'] }, { pendingApproval: { question: 'May I?', options: [] } as unknown as Session['pendingApproval'] },
+        { accountPaused: { words: 'Paused' } as unknown as Session['accountPaused'] },
+    ];
+    const states: Session[] = held.flatMap((h) => accounts.flatMap((account) => (['idle', 'working', 'failed', 'stopped', 'unknown'] as const).flatMap((turnState) =>
+        flags('running', 'starting', 'inTurn', 'cooling', 'waitsForReading', 'bringsBack', 'stoppedByYou').map((f) => session({ running: false, turnState, ...(account ? { account: account as unknown as Session['account'] } : {}), ...f, ...h })))));
+
+    it.each(Object.entries(OPEN))('a message %s: every state says something', (_how, rows) => {
+        const wordless = states.filter((s) => says(rows, s) === null);
+        expect(wordless.slice(0, 5)).toEqual([]);
+        expect(says(rows, null)).not.toBeNull();
+    });
+
+    it('an agent that does not run says whether the message is kept for it or was cut off', () => {
+        const off = session({ running: false, turnState: 'stopped' });
+        expect(thread(OPEN['kept for the next run']!, off).activity).toEqual({ words: 'Waiting until it runs again', since: null, still: true });
+        expect(thread(OPEN['its turn begun']!, off).activity).toEqual({ words: 'Stopped before it answered', since: null, still: true });
+    });
+
+    it('CONTROL: with the answer there and nothing going on, nothing is said', () => {
+        expect(says(at(...before), session({}))).toBeNull();
+        expect(says(at(...before, asked, { kind: 'turn', n: 2, by: 'you' }, ...before.slice(1)), session({}))).toBeNull();
+        expect(says(at(...before, asked, { kind: 'turn', n: 2, by: 'you' }, { kind: 'stopped', n: 2, by: 'you' }), session({}))).toBeNull();
+    });
+
+    it('a message sent in the seconds after an answer waits for the switch, and the chat says so (the 11 seconds without words)', () => {
+        const s = session({ cooling: true, account: { label: 'Home', movesTo: { label: 'Work' } } as unknown as Session['account'] });
+        expect(thread(OPEN['waiting its turn']!, s).activity).toEqual({ words: 'Switching to Work', since: WRITTEN + 300 });
+        expect(thread(at(...before), s).activity).toBeNull();
+    });
+});
+
+describe('a switch is one line while it goes on', () => {
+    const between = session({ running: false, starting: true, account: { label: 'Work', restarting: true } as unknown as Session['account'] });
+    it('"Restarting on …" is not drawn above "Switching to …", and is the record once that is gone', () => {
+        expect(thread(rowsUpTo(2), between).activity?.words).toBe('Switching to Work');
+        expect(lines(rowsUpTo(2), between)).toEqual(['Is it done?']);
+        expect(lines(rowsUpTo(3), session({}))).toEqual(['Is it done?', 'Restarting on Work.', 'Running on Work now.']);
+    });
+
+    it('a restart from an earlier switch stays where it is', () => {
+        const earlier = [...rowsUpTo(8), { id: 'n1', event: asked, at: WRITTEN + 200_000 }];
+        expect(lines(earlier, between)).toContain('Restarting on Work.');
     });
 });
 
